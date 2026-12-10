@@ -15,6 +15,7 @@ on:
       - pyproject.toml
       - uv.lock
       - hatch_build.py
+      - scripts/build-constraints.txt
       - components/registry.yaml
       - ui/package.json
       - ui/package-lock.json
@@ -27,6 +28,7 @@ on:
       - pyproject.toml
       - uv.lock
       - hatch_build.py
+      - scripts/build-constraints.txt
       - components/registry.yaml
       - ui/package.json
       - ui/package-lock.json
@@ -72,7 +74,7 @@ jobs:
         with: {node-version: "22.24.0"}
       - name: Build the sdist and the wheel from it (with the web UI); check both
         run: |
-          uv build -o dist
+          uv build -o dist --build-constraint scripts/build-constraints.txt --require-hashes
           unzip -l dist/*.whl | grep -q 'rushes/data/ui/index.html'
           uvx --from 'twine==7.0.0' twine check --strict dist/*
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -144,6 +146,14 @@ jobs:
           out="$RUNNER_TEMP/sample-take/_rushes/talking-head/out"
           ls -l "$out"
           test -s "$out/master.mp4" && test -s "$out/qa.json" && test -s "$out/captions.srt"
+      - name: The full README Quickstart (asr + align extras, core models, transcribing the take itself), one cell
+        if: matrix.os == 'ubuntu-latest' && matrix.python == '3.13'
+        run: |
+          "$VENV_BIN/python" -m pip install "${WHEEL}[asr,align]"
+          "$VENV_BIN/rushes" models fetch --core
+          cp -R examples/sample-take "$RUNNER_TEMP/my-take" && rm "$RUNNER_TEMP/my-take/transcript.json"
+          "$VENV_BIN/rushes" run "$RUNNER_TEMP/my-take" --profile talking-head
+          test -s "$RUNNER_TEMP/my-take/_rushes/talking-head/out/master.mp4"
       - name: Upload the run's reports on failure
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
