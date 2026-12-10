@@ -10,10 +10,10 @@ One profile file per video type. Driven from the command line or by your AI agen
 You steer every decision alongside the agent, or hand it the whole run.</p>
 
 <p align="center">
-  <a href="docs/assets/demo/before-after.mp4"><img src="docs/assets/demo/before-after.webp" width="800"
+  <a href="#example"><img src="docs/assets/demo/before-after.webp" width="800"
     alt="Before and after: a wipe moves between a raw interview take and the same moment edited by Rushes, with the pauses and fillers cut, captions, a blurred background and a temperature-map B-roll with the speaker in a corner card. A strip below marks the 10 cuts across the 52-second raw take."></a><br>
   <sub>Raw take on the left, the same moment after <code>rushes run</code> on the right: 52 s in, 46 s out, one profile.
-  <a href="#example">How it was made</a> · <a href="docs/assets/demo/before-after.mp4">MP4</a><br>
+  <a href="#example">How it was made</a><br>
   Footage: NASA / Goddard Scientific Visualization Studio (public domain). NASA does not endorse this project.</sub>
 </p>
 
@@ -69,7 +69,7 @@ seconds you need rather than the whole 5.9 GB interview. The profile uses word-l
 matte and a link card, so install those extras, their models and the card renderer (Node 22.19+) first:
 
 ```bash
-pip install "rushes[asr,align,matte,face,graphics]"
+pipx install "rushes[asr,align,matte,face,graphics]"
 rushes models fetch --core
 rushes tools install hyperframes
 SVS=https://svs.gsfc.nasa.gov/vis

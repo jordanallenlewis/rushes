@@ -2,8 +2,10 @@
 
 | File | What | Licence |
 |---|---|---|
-| `before-after.mp4` | 24 s silent loop, 1280x784, 29.97 fps, H.264 with faststart: a wipe between the raw take and the Rushes edit of the same moment, over a strip of the raw take's cuts | Public domain footage; the frame, labels and strip are Apache-2.0 like the repository |
-| `before-after.webp` | The same loop as an animated WebP, 800 px wide, 12 fps (the README hero) | as above |
+| `before-after.webp` | 24 s silent loop as an animated WebP, 800x490, 12 fps (the README hero): a wipe between the raw take and the Rushes edit of the same moment, over a strip of the raw take's cuts | Public domain footage; the frame, labels and strip are Apache-2.0 like the repository |
+
+The script also writes a 1280x784 H.264 MP4 of the same loop. It is not committed: large media stays out of git history
+(see `docs/design/demo-plan.md`, section 4); rebuild it with the steps below.
 
 Use: the README hero and the Example section, and the docs. Not the link-preview / social card or `og:image` (that
 stays `docs/assets/brand/og-image-1200x630.png`).
@@ -27,7 +29,6 @@ It is the one documented exception to the sample-take rule on identifiable peopl
 sha256:
 
 ```text
-a03e61bf6219b41cde09dc98b333a46a054e74df4ba7f2938f891d9fca11df96  before-after.mp4
 f46d68943d900b204a9cfe7960194965f7e5fc00688de84e8d888e5d4b6a172e  before-after.webp
 ```
 
