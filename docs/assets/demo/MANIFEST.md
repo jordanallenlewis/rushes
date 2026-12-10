@@ -3,15 +3,16 @@
 | File | What | Licence |
 |---|---|---|
 | `before-after.mp4` | 24 s silent loop, 1280x784, 29.97 fps, H.264 with faststart: a wipe between the raw take and the Rushes edit of the same moment, over a strip of the raw take's cuts | Public domain footage; the frame, labels and strip are Apache-2.0 like the repository |
-| `before-after.webp` | The same loop as an animated WebP, 800 px wide, 12 fps (the README hero) | as above |
-| `poster.png` | One frame of the loop at 4.5 s (the first half split), for link previews and as a still fallback | as above |
+| `before-after.webp` | The same loop as an animated WebP, 800 px wide, 12 fps (shown in the README's Example section) | as above |
+
+Use: a technical example in the README's Example section and the docs only. Not for the README hero, link-preview or
+social cards, posts or any other promotion (NASA's media guidelines on current employees' likenesses).
 
 sha256:
 
 ```text
 a03e61bf6219b41cde09dc98b333a46a054e74df4ba7f2938f891d9fca11df96  before-after.mp4
 f46d68943d900b204a9cfe7960194965f7e5fc00688de84e8d888e5d4b6a172e  before-after.webp
-fee1fba795ebdeed072f3a55f05d32cc22f544bb3c0a0efb0d0fc744994eb93e  poster.png
 ```
 
 ## Source footage
@@ -27,8 +28,10 @@ Licence evidence: the SVS states "All of our content is in the public domain (un
 
 Short credit line used in the README:
 
-> Footage: NASA Goddard Space Flight Center / Scientific Visualization Studio (public domain). NASA does not endorse
-> Rushes.
+> Footage: NASA (public domain). NASA does not endorse this project.
+
+The Example section's detailed credit names NASA Goddard Space Flight Center / Scientific Visualization Studio and the
+GISTEMP data.
 
 Conditions kept, from NASA's media guidelines (https://www.nasa.gov/nasa-brand-center/images-and-media/): no NASA logo
 or insignia is shown or added; the speaker's name and title appear in no Rushes graphic or caption, and in no text
@@ -41,7 +44,7 @@ speaker uses or endorses Rushes.
    in the README's Example section.
 2. `rushes run ./take --profile nasa-interview --profile-path examples/profiles`.
 3. `python scripts/make_readme_demo.py take/_rushes/nasa-interview take/cam.mp4 docs/assets/demo --font <Inter variable
-   font> --poster-at 4.5`. The script reads the run's `work/edl.json` and `out/master.json`, maps every output frame
+   font>` (the poster it also writes is not committed). The script reads the run's `work/edl.json` and `out/master.json`, maps every output frame
    to its source frame, and draws the labels with Inter (OFL-1.1; rendered into the pixels, the font file is not
    included).
 
