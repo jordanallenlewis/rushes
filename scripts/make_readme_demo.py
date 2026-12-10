@@ -19,6 +19,7 @@ import argparse
 import json
 import subprocess
 import sys
+from fractions import Fraction
 from pathlib import Path
 
 import numpy as np
@@ -32,7 +33,7 @@ BG = (10, 10, 10)
 
 def ffmpeg_frames(args: list[str], w: int, h: int):
     """Yield RGB frames from an ffmpeg command that writes rawvideo rgb24 to stdout."""
-    cmd = ["ffmpeg", "-v", "error", *args, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
+    cmd = ["ffmpeg", "-v", "error", *args, "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
     p = subprocess.Popen(cmd, stdout=subprocess.PIPE)
     assert p.stdout is not None
     size, done = w * h * 3, False
@@ -52,13 +53,14 @@ def ffmpeg_frames(args: list[str], w: int, h: int):
         sys.exit(f"ffmpeg failed: {' '.join(cmd)}")
 
 
-def window_pieces(pieces: list[dict], t0: float, t1: float) -> list[tuple[float, float, float, float]]:
-    """EDL pieces clipped to output [t0, t1): (src0, src1, out0, out1)."""
+def window_pieces(pieces: list[dict], f0: int, f1: int, fps: float) -> list[tuple[int, int]]:
+    """Source frame ranges [s0, s1) that make up output frames [f0, f1), from the EDL's exact output frames."""
     out = []
     for p in pieces:
-        a, b = max(p["out0"], t0), min(p["out1"], t1)
-        if b - a > 1e-3:
-            out.append((p["src0"] + a - p["out0"], p["src0"] + b - p["out0"], a, b))
+        a, b = max(p["f0"], f0), min(p["f1"], f1)
+        if b > a:
+            s0 = round(p["src0"] * fps) + (a - p["f0"])
+            out.append((s0, s0 + b - a))
     return out
 
 
@@ -168,74 +170,77 @@ def main() -> int:
     if not qa.get("pass") and not a.allow_failed_qa:
         sys.exit(f"QA failed for {a.run} ({', '.join(qa.get('failed', []))}); re-render, or --allow-failed-qa for a draft")
     edl = json.loads((a.run / "work/edl.json").read_text())
+    master = json.loads((a.run / "out/master.json").read_text())
     pieces, fps = edl["pieces"], edl["out_fps"]
+    rate = str(Fraction(fps).limit_denominator(1001))  # 30000/1001, not 29.97002997: a float rate drops frames in fps=
     raw_len, cut_len = float(edl["source_duration"]), float(edl["runtime"])
-    t0, t1 = a.start, min(a.start + a.length, cut_len)
-    length = t1 - t0
-    win = window_pieces(pieces, t0, t1)
+    # EDL output frame f sits at master frame f + intro + bumper (frames placed before the edit, if any)
+    offset = int(master.get("intro_frames", 0)) + int(master.get("bumper_frames", 0))
+    f_start = round(a.start * fps)
+    f_end = min(f_start + round(a.length * fps), pieces[-1]["f1"])
+    n_expected = f_end - f_start
+    if n_expected <= 0:
+        sys.exit("the window is empty: check --start and --length")
+    length = n_expected / fps
+    t0 = f_start / fps
+    win = window_pieces(pieces, f_start, f_end, fps)
+    if sum(s1 - s0 for s0, s1 in win) != n_expected:
+        sys.exit("the EDL does not cover the window frame for frame")
 
-    scale = f"scale={W}:{H}:flags=lanczos,format=rgb24"
-    chains = [f"[0:v]trim={s0:.4f}:{s1:.4f},setpts=PTS-STARTPTS,fps={fps}[p{i}]" for i, (s0, s1, _, _) in enumerate(win)]
-    graph = ";".join(chains) + ";" + "".join(f"[p{i}]" for i in range(len(win))) + f"concat=n={len(win)}:v=1:a=0,{scale}[v]"
-    raw_frames = ffmpeg_frames(["-i", str(a.raw), "-filter_complex", graph, "-map", "[v]"], W, H)
-    cut_frames = ffmpeg_frames(
-        ["-ss", f"{t0:.4f}", "-i", str(a.run / "out/master.mp4"), "-t", f"{length:.4f}", "-vf", f"fps={fps},{scale}", "-an"], W, H
-    )
-
-    a.out.mkdir(parents=True, exist_ok=True)
-    mp4, webp, poster = a.out / "before-after.mp4", a.out / "before-after.webp", a.out / "poster.png"
-    painter = Painter(a.font, raw_len, pieces, cut_len)
     # default poster: the middle of the first half split, where both sides show
     k = (length / 3) / sum(d for d, _ in CYCLE)
     poster_at = a.poster_at if a.poster_at is not None else k * (CYCLE[0][0] + CYCLE[1][0] + CYCLE[2][0] / 2)
-    enc = subprocess.Popen(
+    poster_frame = round(poster_at * fps)
+    if not 0 <= poster_frame < n_expected:
+        sys.exit(f"--poster-at {poster_at} is outside the {length:.2f} s window")
+
+    a.out.mkdir(parents=True, exist_ok=True)
+    mp4, webp, poster = a.out / "before-after.mp4", a.out / "before-after.webp", a.out / "poster.png"
+    for f in (mp4, webp, poster):
+        f.unlink(missing_ok=True)
+
+    scale = f"scale={W}:{H}:flags=lanczos,format=rgb24"
+    chains = [f"[0:v]fps={rate},trim=start_frame={s0}:end_frame={s1},setpts=PTS-STARTPTS[p{i}]" for i, (s0, s1) in enumerate(win)]
+    graph = ";".join(chains) + ";" + "".join(f"[p{i}]" for i in range(len(win))) + f"concat=n={len(win)}:v=1:a=0,{scale}[v]"
+    raw_frames = ffmpeg_frames(["-i", str(a.raw), "-filter_complex", graph, "-map", "[v]"], W, H)
+    m0 = f_start + offset
+    cut_frames = ffmpeg_frames(
         [
-            "ffmpeg",
-            "-v",
-            "error",
-            "-y",
-            "-f",
-            "rawvideo",
-            "-pix_fmt",
-            "rgb24",
-            "-s",
-            f"{W}x{H + STRIP}",
-            "-r",
-            f"{fps}",
             "-i",
-            "-",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "slow",
-            "-crf",
-            "24",
-            "-pix_fmt",
-            "yuv420p",
-            "-movflags",
-            "+faststart",
-            "-tune",
-            "film",
-            str(mp4),
+            str(a.run / "out/master.mp4"),
+            "-an",
+            "-vf",
+            f"fps={rate},trim=start_frame={m0}:end_frame={m0 + n_expected},{scale}",
         ],
+        W,
+        H,
+    )
+    painter = Painter(a.font, raw_len, pieces, cut_len)
+    enc = subprocess.Popen(
+        ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H + STRIP}", "-r", rate]
+        + ["-i", "-", "-c:v", "libx264", "-preset", "slow", "-crf", "24", "-tune", "film", "-pix_fmt", "yuv420p"]
+        + ["-movflags", "+faststart", str(mp4)],
         stdin=subprocess.PIPE,
     )
     assert enc.stdin is not None
     n = 0
-    for raw, cut in zip(raw_frames, cut_frames):
-        t_rel = n / fps
-        if t_rel >= length:
-            break
-        img = painter.frame(raw, cut, t0 + t_rel, t_rel, length)
-        if abs(t_rel - poster_at) < 0.5 / fps:
-            img.save(poster, optimize=True)
-        enc.stdin.write(img.tobytes())
-        n += 1
-    enc.stdin.close()
-    raw_frames.close()
-    cut_frames.close()
-    if enc.wait() != 0:
+    try:
+        for n, (raw, cut) in enumerate(zip(raw_frames, cut_frames, strict=False), start=1):
+            t_rel = (n - 1) / fps
+            img = painter.frame(raw, cut, t0 + t_rel, t_rel, length)
+            if n - 1 == poster_frame:
+                img.save(poster, optimize=True)
+            enc.stdin.write(img.tobytes())
+    finally:
+        raw_frames.close()
+        cut_frames.close()
+        enc.stdin.close()
+        rc = enc.wait()
+    if rc != 0:
         sys.exit("x264 encode failed")
+    if n != n_expected or not poster.exists():
+        mp4.unlink(missing_ok=True)
+        sys.exit(f"got {n} frames, expected {n_expected}: the raw take or the master is shorter than the EDL says")
     hh = round(a.webp_width * (H + STRIP) / W / 2) * 2
     subprocess.run(
         [
@@ -252,7 +257,7 @@ def main() -> int:
             "-lossless",
             "0",
             "-quality",
-            "70",
+            "60",
             "-compression_level",
             "6",
             "-loop",
@@ -266,7 +271,7 @@ def main() -> int:
             {
                 "frames": n,
                 "seconds": round(n / fps, 2),
-                "window": [round(t0, 3), round(t1, 3)],
+                "window": [round(t0, 3), round(t0 + length, 3)],
                 "raw_s": round(raw_len, 2),
                 "finished_s": round(cut_len, 2),
                 "cuts": len(pieces) - 1,

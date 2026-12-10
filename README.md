@@ -60,17 +60,22 @@ in one run with one profile, [`examples/profiles/nasa-interview.toml`](examples/
 
 Footage: [NASA SVS 14553](https://svs.gsfc.nasa.gov/14553/) (the interview, 129.45-181.75 s) and
 [NASA SVS 5207](https://svs.gsfc.nasa.gov/5207/) (the map), NASA Goddard Space Flight Center / Scientific
-Visualization Studio, public domain (US government work). No NASA logo is shown or added, and NASA does not endorse
-Rushes.
+Visualization Studio, public domain (US government work); map data: NASA GISS GISTEMP. No NASA logo is shown or
+added, and NASA does not endorse Rushes. Full provenance, hashes and credits: [docs/assets/demo/MANIFEST.md](docs/assets/demo/MANIFEST.md).
 
-Re-make it from a checkout of this repository. `ffmpeg` reads only the 52-second answer from NASA's server, not the whole 6 GB file:
+Re-make it from a checkout of this repository. `ffmpeg` range-seeks into NASA's file, so you download about the 52
+seconds you need rather than the whole 5.9 GB interview. The profile uses word-level cuts, the filler aligner, the subject
+matte and a link card, so install those extras, their models and the card renderer (Node 22.19+) first:
 
 ```bash
+pip install "rushes[asr,align,matte,face,graphics]"
+rushes models fetch --core
+rushes tools install hyperframes
 SVS=https://svs.gsfc.nasa.gov/vis
-mkdir take
-ffmpeg -ss 129.45 -to 181.75 -i $SVS/a010000/a014500/a014553/Gavin_SVS_Final_Questions_2.mp4 \
+mkdir -p take
+ffmpeg -y -ss 129.45 -to 181.75 -i "$SVS/a010000/a014500/a014553/Gavin_SVS_Final_Questions_2.mp4" \
   -vf scale=1920:1080 -c:v libx264 -crf 16 -c:a aac -b:a 256k take/cam.mp4
-curl -L -o take/screen-gistemp.mp4 $SVS/a000000/a005200/a005207/2023GISTEMP_Map_HD.mp4
+curl --fail --location -o take/screen-gistemp.mp4 "$SVS/a000000/a005200/a005207/2023GISTEMP_Map_HD.mp4"
 rushes run ./take --profile nasa-interview --profile-path examples/profiles
 rushes showcase ./take/_rushes/nasa-interview      # 60-90 s layer-by-layer reel of what each stage did
 ```
