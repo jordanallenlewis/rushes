@@ -27,8 +27,8 @@ fi
 pat=$(IFS='|'; echo "${P[*]}")
 # The project's own public addresses (repository, raw files, container image) carry the account name; they are the only
 # allowed form of it. Exact-match only: any other use of the name still fails.
-OWN='(github\.com|raw\.githubusercontent\.com|ghcr\.io)/''jor''danallenlewis/rushes([/#.:"'"'"')]|$)'
-own() { sed -E "s,${OWN},<repo>\\2,Ig"; }
+OWN='(github\.com|raw\.githubusercontent\.com|ghcr\.io)/''jor''danallenlewis/rushes(\.git)?([/#:@"'"'"'`)>[:space:]]|$)'
+own() { sed -E "s,${OWN},<repo>\\3,Ig"; }
 
 # Test fixtures that exist to exercise the secret scanner are allowed their fake keys only.
 mapfile -t files < <(git ls-files --cached --others --exclude-standard 2>/dev/null || find . -type f -not -path './.git/*')
