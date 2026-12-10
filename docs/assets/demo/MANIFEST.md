@@ -3,10 +3,26 @@
 | File | What | Licence |
 |---|---|---|
 | `before-after.mp4` | 24 s silent loop, 1280x784, 29.97 fps, H.264 with faststart: a wipe between the raw take and the Rushes edit of the same moment, over a strip of the raw take's cuts | Public domain footage; the frame, labels and strip are Apache-2.0 like the repository |
-| `before-after.webp` | The same loop as an animated WebP, 800 px wide, 12 fps (shown in the README's Example section) | as above |
+| `before-after.webp` | The same loop as an animated WebP, 800 px wide, 12 fps (the README hero) | as above |
 
-Use: a technical example in the README's Example section and the docs only. Not for the README hero, link-preview or
-social cards, posts or any other promotion (NASA's media guidelines on current employees' likenesses).
+Use: the README hero and the Example section, and the docs. Not the link-preview / social card or `og:image` (that
+stays `docs/assets/brand/og-image-1200x630.png`).
+
+## Decision (maintainer, 2026-12-10)
+
+The README hero is this public-domain NASA example. NASA's media guidelines say current employees' likenesses should
+not appear on promotional material; after weighing that, the maintainer decided on 2026-12-10 to keep the NASA
+interview as the hero, with these mitigations:
+
+- a visible credit line under the hero: "Footage: NASA / Goddard Scientific Visualization Studio (public domain). NASA
+  does not endorse this project.";
+- no NASA logo or insignia in any frame or caption (none is visible in the trim, and the profile adds no lower third
+  or title card);
+- neutral wording that shows what the tool did, never that NASA or the speaker uses or endorses it;
+- not used as the social card or `og:image`.
+
+The footage is a US government work in the public domain, so it meets the repository's media rule (AGENTS.md rule 7).
+It is the one documented exception to the sample-take rule on identifiable people without a written release.
 
 sha256:
 
@@ -28,7 +44,7 @@ Licence evidence: the SVS states "All of our content is in the public domain (un
 
 Short credit line used in the README:
 
-> Footage: NASA (public domain). NASA does not endorse this project.
+> Footage: NASA / Goddard Scientific Visualization Studio (public domain). NASA does not endorse this project.
 
 The Example section's detailed credit names NASA Goddard Space Flight Center / Scientific Visualization Studio and the
 GISTEMP data.
