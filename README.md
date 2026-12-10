@@ -9,6 +9,12 @@
 One profile file per video type. Driven from the command line or by your AI agent.<br>
 You steer every decision alongside the agent, or hand it the whole run.</p>
 
+> [!WARNING]
+> Rushes is in early development (v0.x, pre-alpha) and changes quickly. Expect rough edges and breaking changes between
+> releases, including to the CLI, profiles and output layout; it is not yet ready for production work. Bug reports and
+> feedback are very welcome in [Issues](https://github.com/jordanallenlewis/rushes/issues) and
+> [Discussions](https://github.com/jordanallenlewis/rushes/discussions).
+
 <p align="center">
   <a href="#example"><img src="docs/assets/demo/before-after.webp" width="800"
     alt="Before and after: a wipe moves between a raw interview take and the same moment edited by Rushes, with the pauses and fillers cut, captions, a blurred background and a temperature-map B-roll with the speaker in a corner card. A strip below marks the 10 cuts across the 52-second raw take."></a><br>
@@ -20,7 +26,7 @@ You steer every decision alongside the agent, or hand it the whole run.</p>
 <p align="center">
   <img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-blue">
   <img alt="Python 3.11+" src="https://img.shields.io/badge/python-3.11%2B-blue">
-  <img alt="Status: alpha" src="https://img.shields.io/badge/status-alpha-orange">
+  <img alt="Status: pre-alpha" src="https://img.shields.io/badge/status-pre--alpha-orange">
   <img alt="Runs on CPU, faster on any GPU" src="https://img.shields.io/badge/runs%20on-CPU%20%7C%20NVIDIA%20%7C%20AMD%20%7C%20Intel%20%7C%20Apple-555">
 </p>
 
@@ -309,11 +315,13 @@ never code, and stop when out/qa.json passes. Do not publish.
 
 ## Status
 
-Alpha, pre-1.0: the CLI, the JSON contract (`rushes contract --json`), the profile format and the stage contract are
-usable today and may still change between minor versions. The picture stages (subject matte, skin evening, background
-blur, camera overlay, motion graphics, thumbnail cut-outs, on-screen redaction) each have their own QA gates. Some
-stages are still simple working versions with the stronger tool on the roadmap (marked above and in each stage page).
-What each release added is in [CHANGELOG.md](CHANGELOG.md); what comes next is in [ROADMAP.md](ROADMAP.md).
+Pre-alpha, under heavy development (v0.x). The CLI, the JSON contract (`rushes contract --json`), the profile format,
+the stage contract and the output layout work today, and any 0.x minor release may change them in breaking ways; the
+changelog says what changed and how to migrate. 1.0 comes only once the pipeline is stable and proven on real videos,
+not on a date. The picture stages (subject matte, skin evening, background blur, camera overlay, motion graphics,
+thumbnail cut-outs, on-screen redaction) each have their own QA gates. Some stages are still simple working versions
+with the stronger tool on the roadmap (marked above and in each stage page). What each release added is in
+[CHANGELOG.md](CHANGELOG.md); what comes next is in [ROADMAP.md](ROADMAP.md).
 
 ## Contributing
 
