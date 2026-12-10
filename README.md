@@ -86,12 +86,20 @@ non-interactive, every result is a file, and every model output is checked by co
 
 ## Install
 
-Rushes needs Python 3.11 or newer and FFmpeg on your `PATH`. Install FFmpeg and pipx first:
+Rushes needs Python 3.11 or newer (Debian 12, Ubuntu 24.04 and later ship it) and FFmpeg on your `PATH`. Install
+FFmpeg and pipx first, then open a new terminal:
 
 ```bash
-sudo apt install ffmpeg pipx && pipx ensurepath   # Debian, Ubuntu; then open a new terminal
+sudo apt install ffmpeg pipx && pipx ensurepath   # Debian, Ubuntu
 brew install ffmpeg pipx && pipx ensurepath       # macOS
-winget install Gyan.FFmpeg; winget install Python.Python.3.13   # Windows; then: py -m pip install --user pipx; py -m pipx ensurepath
+```
+
+```powershell
+winget install Gyan.FFmpeg
+winget install Python.Python.3.13
+# open a new PowerShell, then:
+py -m pip install --user pipx
+py -m pipx ensurepath
 ```
 
 Then any one of:
@@ -104,7 +112,7 @@ docker run --rm ghcr.io/jordanallenlewis/rushes --help  # CPU image: FFmpeg and 
 
 > [!NOTE]
 > PyPI (`pipx install rushes`, `uvx rushes`) and the container image are published from the first release on. Until
-> then, install from a clone:
+> then, install from a clone (needs git: `sudo apt install git` on Debian and Ubuntu):
 >
 > ```bash
 > git clone https://github.com/jordanallenlewis/rushes && cd rushes
