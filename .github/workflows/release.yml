@@ -5,6 +5,7 @@ name: Release
 # A manual run (workflow_dispatch) builds the same way and publishes to TestPyPI only.
 # One-time setup: a pending trusted publisher on pypi.org and test.pypi.org (this repository, workflow release.yml,
 # environment pypi / testpypi) and the GitHub environments pypi and testpypi.
+# Re-running only the failed jobs reuses this run's dists, so PyPI and the GitHub Release always carry the same files.
 on:
   push:
     tags: ["v*"]
@@ -25,7 +26,12 @@ jobs:
     permissions: {contents: read}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with: {persist-credentials: false}
+        with: {persist-credentials: false, fetch-depth: 0}
+      - name: The tagged commit is on main (a tag on an unreviewed commit never publishes)
+        if: github.event_name == 'push'
+        run: |
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
       - name: Tag parses and has release notes
         if: github.event_name == 'push'
         env: {TAG: "${{ github.ref_name }}"}
@@ -41,14 +47,22 @@ jobs:
         with: {persist-credentials: false}
       # No dependency caches in the release path: nothing restored from a cache another workflow could have written.
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
-        with: {enable-cache: false}
+        with: {version: "0.13.7", enable-cache: false}
       # setup-node v4 caches only when `cache:` is set; it is not.
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0  # zizmor: ignore[cache-poisoning]
         with: {node-version: "22.24.0"}
+      # The build backend (hatchling + the readme plugin and their dependencies) is hash-pinned.
       - name: Build the sdist, then the wheel from it (the wheel's build hook builds and ships the web UI)
         run: |
           export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
-          uv build -o dist
+          uv build -o dist --build-constraint scripts/build-constraints.txt --require-hashes
+      - name: The dists carry the tag's version
+        if: github.event_name == 'push'
+        env: {TAG: "${{ github.ref_name }}"}
+        run: |
+          version="$(python3 scripts/release_notes.py version "$TAG")"
+          test -f "dist/rushes-$version-py3-none-any.whl" && test -f "dist/rushes-$version.tar.gz" \
+            || { echo "tag $TAG wants rushes $version; built: $(ls dist)"; exit 1; }
       - name: Check the dists
         run: |
           uvx --from 'twine==7.0.0' twine check --strict dist/*
@@ -106,5 +120,11 @@ jobs:
           pre=()
           case "$version" in *a[0-9]*|*b[0-9]*|*rc[0-9]*) pre=(--prerelease);; esac
           (cd dist && sha256sum * > SHA256SUMS)
-          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "Rushes $version" --notes-file notes.md "${pre[@]}"
+          # Re-runnable: a release left by an earlier attempt gets its notes and files replaced.
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --title "Rushes $version" --notes-file notes.md "${pre[@]}"
+            gh release upload "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag \
+              --title "Rushes $version" --notes-file notes.md "${pre[@]}"
+          fi
