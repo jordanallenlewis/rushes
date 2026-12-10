@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1
+# syntax=docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
 # Rushes, CPU only: the CLI with ffmpeg and the asr, align, cut and audio extras, as a non-root user.
 #
 #   docker build -t rushes .
@@ -36,7 +36,7 @@ COPY . .
 COPY --from=ui /src/ui/dist ui/dist
 # hadolint ignore=SC2086
 RUN set -eu; extras=""; IFS=,; for e in $EXTRAS; do extras="$extras --extra $e"; done; unset IFS; \
-    RUSHES_UI_PREBUILT=1 uv build --wheel -o /dist; \
+    RUSHES_UI_PREBUILT=1 uv build --wheel -o /dist --build-constraint scripts/build-constraints.txt --require-hashes; \
     uv export --frozen --no-dev --no-emit-project --format requirements.txt $extras -o /dist/requirements.txt
 
 # --- runtime ---------------------------------------------------------------------------------------------------------
@@ -53,10 +53,10 @@ RUN --mount=from=uv,source=/uv,target=/usr/local/bin/uv \
  && uv pip install --require-hashes -r /dist/requirements.txt \
  && uv pip install --no-deps /dist/rushes-*.whl
 RUN groupadd --gid 1000 rushes \
- && useradd --uid 1000 --gid 1000 --home-dir /home/rushes --create-home --shell /usr/sbin/nologin rushes \
+ && useradd --uid 1000 --gid 1000 --home-dir /var/lib/rushes --create-home --shell /usr/sbin/nologin rushes \
  && mkdir -p /work /cache \
  && chown rushes:rushes /work /cache \
- && chmod 1777 /work /cache /home/rushes
+ && chmod 1777 /work /cache /var/lib/rushes
 ENV PATH=/opt/rushes/bin:$PATH \
     PYTHONUNBUFFERED=1 \
     RUSHES_CACHE=/cache \
