@@ -62,6 +62,7 @@ from ..gatehelp import failure, track_hint
 from ..lint import MIN_FLASH_S, caption_timing, lint_text
 from ..media import count_frames, detect_runs, probe, video_stream
 from ..pipeline import MEZZ_DIR, STAGE_NAMES, Ctx, StageFailed, load_stages, load_state, stage, tool_fingerprint
+from ..render.moves_io import load_dissolves
 from ..screen import frame_gates, ocr_boxes
 from ..timeline import from_dicts, master_offset_s, output_fps, video_delay_ms
 from ..util import log, out, run, stderr_of
@@ -398,6 +399,149 @@ def picture_detector_gates(r: QARun) -> None:
         r.info["freeze_starts"] = fr
         r.gates["no_freeze"] = not fr
     insert_picture_gates(r, _qa_gray_frames(r.master))
+
+
+# ------------------------------------------------------------------------------------------------ the last second keeps one look
+
+TAIL_S = 1.0  # the stretch of the master's end the continuity gate checks
+TAIL_MAX_JUMP = 3.0  # qa.tail_max_jump default: mean luma step (8-bit levels) between two frames; chroma gets half
+
+
+def yuv_means(path: Path, start_s: float, size: tuple[int, int] = (64, 36)) -> np.ndarray:
+    """Per decoded frame from ``start_s`` to the end: mean Y, U, V (8-bit levels) at a small size, shape (n, 3)."""
+    w, h = size
+    raw = run(
+        ["ffmpeg", "-v", "error", "-ss", f"{max(0.0, start_s):.3f}", "-i", path, "-map", "0:v:0", "-an",
+         "-vf", f"scale={w}:{h}:flags=area,format=yuv444p", "-f", "rawvideo", "-"],
+        capture_output=True,
+    ).stdout  # fmt: skip
+    n = len(raw) // (3 * w * h)
+    planes = np.frombuffer(raw[: n * 3 * w * h], np.uint8).reshape(n, 3, h * w).astype(np.float32)
+    return planes.mean(axis=2)
+
+
+def tail_jumps(means: np.ndarray, first: int, planned: set[int], max_y: float, max_c: float) -> list[dict]:
+    """Frame-to-frame steps in mean Y / U / V over ``means`` (frames ``first..``) larger than ``max_y`` (luma) or
+    ``max_c`` (either chroma) at a frame no planned change explains (``planned``: master frame indices)."""
+    out = []
+    for k in range(1, len(means)):
+        f = first + k
+        d = means[k] - means[k - 1]
+        if (abs(d[0]) > max_y or max(abs(d[1]), abs(d[2])) > max_c) and f not in planned:
+            out.append({"frame": f, "dY": round(float(d[0]), 2), "dU": round(float(d[1]), 2), "dV": round(float(d[2]), 2)})
+    return out
+
+
+def planned_changes(r: QARun) -> set[int]:
+    """Master frames where the picture may change on purpose: cut joins and dissolves, overlay edges and fades
+    (graphics, B-roll, cards), the edit's fades, bumper joins and their transitions; each with a frame either side."""
+    from .. import overlays as overlays_mod  # noqa: PLC0415
+
+    fps = r.fps
+    off = round(master_offset_s(r.edl, r.master_json) * fps)
+    runtime = round(float(r.edl.get("runtime") or 0.0) * fps)
+    marks: set[int] = set()
+
+    def span(a: int, b: int) -> None:
+        marks.update(range(a - 1, b + 2))
+
+    for p in from_dicts(r.edl.get("pieces") or [], fps):
+        span(off + p.f0, off + p.f0)
+    for o in overlays_mod.load(r.ctx):
+        fade = o.get("fade") or {}
+        a, b = off + round(float(o["out0"]) * fps), off + round(float(o["out1"]) * fps)
+        span(a, a + math.ceil(float(fade.get("in") or 0.0) * fps))
+        span(b - math.ceil(float(fade.get("out") or 0.0) * fps), b)
+    fo = math.ceil(float(r.edl.get("fade_out_s") or 0.0) * fps)
+    if fo:
+        span(off + runtime - fo, off + runtime)
+    fi = math.ceil(float(r.edl.get("fade_in_s") or 0.0) * fps)
+    if fi:
+        span(off, off + fi)
+    for e in r.master_json.get("insert_edges") or []:
+        t = max(1, int(e.get("transition_frames") or 0))
+        span(int(e["frame"]) - t, int(e["frame"]) + t)
+    span(off + runtime, off + runtime)  # an outro or held tail joins here
+    for f, side in load_dissolves(r.ctx).items():
+        span(off + f - side, off + f + side)
+    return marks
+
+
+def tail_continuity_gate(r: QARun) -> None:
+    """``tail_continuity``: over the master's last second, no frame-to-frame jump in mean Y / U / V that no planned cut,
+    fade or overlay edge explains (a grade or look that drops out on the last frames, a different shot at the end)."""
+    total = int((r.info.get("frame_count") or {}).get("value") or count_frames(r.master))
+    fps = r.fps
+    k = max(2, round(TAIL_S * fps) + 1)
+    if total < 2:
+        return
+    means = yuv_means(r.master, (total - k - 15) / fps)
+    means = means[-min(k, len(means)) :]
+    first = total - len(means)
+    max_y = float(r.Q.get("tail_max_jump", TAIL_MAX_JUMP))
+    jumps = tail_jumps(means, first, planned_changes(r), max_y, max_y / 2)
+    r.gates["tail_continuity"] = not jumps
+    r.info["tail_continuity"] = {"frames": [first, total], "max_jump": max_y, "jumps": jumps[:10]}
+
+
+# ------------------------------------------------------------------------------------------------ B-roll pictures on the master
+
+
+def gray_frames(path: Path, start: int, frames: int, fps: float, width: int = 320) -> np.ndarray:
+    """``frames`` small gray frames of ``path`` from frame ``start`` (n, h, w)."""
+    v = video_stream(probe(path)) or {}
+    sw, sh = int(v.get("width") or 16), int(v.get("height") or 9)
+    h = max(2, round(sh * width / max(1, sw) / 2) * 2)
+    raw = run(
+        ["ffmpeg", "-v", "error", "-ss", f"{start / fps:.6f}", "-i", path, "-map", "0:v:0", "-an", "-frames:v", str(frames),
+         "-vf", f"scale={width}:{h}:flags=area,format=gray", "-f", "rawvideo", "-"],
+        capture_output=True,
+    ).stdout  # fmt: skip
+    n = len(raw) // (width * h)
+    return np.frombuffer(raw[: n * width * h], np.uint8).reshape(n, h, width)
+
+
+def broll_picture_gate(r: QARun) -> None:
+    """``broll_no_bars``: no B-roll span shows a pillarbox or letterbox on the master (unless ``broll.fit =
+    "contain"``); ``broll_not_static``: none holds a still picture without a push-in longer than ``broll.max_static_s``.
+    Measured on the master between each span's crossfades; a span the stage recorded no look for (``picture``) is
+    still when its measured motion is under ``broll.static_motion``."""
+    from .. import broll as B  # noqa: PLC0415
+
+    spans = (r.art("work/broll.json", "broll", {}) or {}).get("spans") or []
+    if not spans:
+        return
+    fps = r.fps
+    off = round(master_offset_s(r.edl, r.master_json) * fps)
+    contain = str(r.ctx.p("broll.fit", "auto") or "auto") == "contain"
+    max_still = float(r.ctx.p("broll.max_static_s", B.MAX_STATIC_S))
+    still_below = float(r.ctx.p("broll.static_motion", B.STATIC_MOTION))
+    shown, barred = [], []
+    for sp in spans:
+        a = off + int(sp["f0"]) + math.ceil(float(sp.get("fade_in", sp.get("fade")) or 0.0) * fps)
+        b = off + int(sp["f1"]) - math.ceil(float(sp.get("fade_out", sp.get("fade")) or 0.0) * fps)
+        if b - a < 2:
+            continue
+        frames = gray_frames(r.master, a, b - a, fps)
+        pic = sp.get("picture") or {}
+        mot = B.motion(frames, fps)
+        bars = B.bar_shares(frames)
+        row = {
+            "id": sp.get("id"),
+            "insert": sp.get("insert"),
+            "seconds": round((int(sp["f1"]) - int(sp["f0"])) / fps, 3),
+            "motion": mot,
+            "still": bool(pic["still"]) if "still" in pic else mot < still_below,
+            "push": pic.get("push"),
+            "bars": bars,
+        }
+        shown.append(row)
+        if any(v > 0 for v in bars.values()) and not contain:
+            barred.append(row)
+    still = B.still_spans(shown, max_still)
+    r.gates["broll_no_bars"] = not barred
+    r.gates["broll_not_static"] = not still
+    r.info["broll_picture"] = {"spans": shown, "barred": [x["id"] for x in barred], "still": [x["id"] for x in still]}
 
 
 # ------------------------------------------------------------------------------------------------ lip sync on full-frame presenter shots
@@ -1487,6 +1631,8 @@ GATE_FAMILIES: list[Callable[[QARun], None]] = [
     sound_gates,
     sound_licence_gates,
     picture_detector_gates,
+    tail_continuity_gate,
+    broll_picture_gate,
     lip_sync_gate,
     screen_master_gates,
     edit_gates,
@@ -1796,6 +1942,7 @@ def cleanup_after_pass(ctx: Ctx) -> None:
         *("shorts.enabled", "shorts.count", "shorts.fit", "stages.skip"),
         "audio.chain",
         "picture.layout",
+        *("broll.fit", "broll.max_static_s", "broll.static_motion"),
     ],
     inputs=_inputs,
     outputs=["out/qa.json"],

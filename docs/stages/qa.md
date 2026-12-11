@@ -18,6 +18,15 @@ three-second timed-phrase windows; between-phrase pauses are excluded. `speech_p
 Analysis frames are selected by overlap with timed phrases, including short and point-aligned words. With no word
 timings, voice consistency is reported as not measured and a notice says that speech was not confirmed.
 
+**The last second keeps one look** (`tail_continuity`). qa reads the mean Y, U and V of each frame of the master's
+last second (at 64x36) and fails a frame-to-frame step larger than `qa.tail_max_jump` (3 levels of luma, half of
+that in either chroma) that no planned change explains: a cut join or dissolve, an overlay's edge or fade (graphics,
+B-roll, cards), the edit's fade-out or a bumper join, each with a frame either side. It caught a master whose last 14
+frames were the source's next, brighter and cooler shot: the cut's tail ran past a scene cut in the source (the cut
+stage now stops it there). `info.tail_continuity` lists the steps.
+
+**B-roll pictures** (`broll_no_bars`, `broll_not_static`): see [broll.md](broll.md#picture).
+
 For a review pack an agent can read (a filmstrip and waveform at each cut, the gate table, the transcript with flags), run `rushes review <take>` afterwards: see [../review.md](../review.md).
 
 ## Status
@@ -92,6 +101,8 @@ Alternatives:
 | `qa.max_freeze` | `0.0` | Longest allowed frozen run, seconds; 0 does not check. |
 | `qa.av_sync_ms` | `100.0` | Maximum audio and video duration difference. |
 | `qa.max_pause` | `1.2` | Longest pause left between words in the master. |
+| `qa.tail_max_jump` | `3.0` | tail_continuity: largest unexplained mean-luma step between two frames of the last second (chroma: half). |
+| `broll.max_static_s` | `3.0` | broll_not_static: longest a still B-roll picture without a push-in may stay on screen. |
 | `qa.caption_min_contrast` | `4.5` | Minimum measured emphasis-card text/plate contrast. |
 | `qa.contact_sheet` | `true` | Write `out/contact.jpg`. |
 | `qa.warn_only` | `["pause_floor"]` | Gate names that warn instead of failing. |

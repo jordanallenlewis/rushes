@@ -1423,3 +1423,51 @@ def test_a_tail_that_ends_in_quiet_room_tone_needs_no_pad(tmp_path):
     assert edl["pieces"][-1]["src1"] == pytest.approx(4.25, abs=0.04) and edl["tail_pad_s"] == 0.0
     ok, info = _qa_edges_hands_off(ctx, edl)
     assert ok, info
+
+
+def test_fit_edges_tail_never_runs_into_the_next_scene():
+    # the source cuts to a brighter shot at 2.4 s, 0.4 s after the last word: the tail ends on that cut, never past it
+    # (the review's NASA take: its last 14 frames jumped to the next, ungraded-looking shot)
+    w = words_of([("Hello", 1.0, 1.4), ("there.", 1.5, 2.0)])
+    s = sentences_from_words(w)
+    e = env_of(5.0, [(1.0, 2.05)])
+    pieces = build_pieces(w, {0}, s, E)
+    info = edges.fit_edges(
+        pieces,
+        w,
+        {0},
+        s,
+        e,
+        edges.floor_db(e),
+        duration=5.0,
+        scene_starts=[2.4],
+        lead_in=0.8,
+        tail=0.7,
+        post_roll=0.45,
+        forbidden=[],
+    )
+    assert pieces[-1]["src1"] <= 2.4 + 1e-9
+    assert info["scene_end"] == pytest.approx(2.4, abs=0.005) and info["scene_follows"]
+    assert info["tail_s"] < 0.7  # short: the cut stage holds the last frame for the rest of the beat
+
+
+def test_fit_edges_inner_piece_ends_before_a_scene_cut_in_its_pause():
+    w = words_of([("One", 1.0, 1.4), ("two.", 1.5, 2.0), ("Three", 6.0, 6.4), ("four.", 6.5, 7.0)])
+    s = sentences_from_words(w)
+    e = env_of(9.0, [(1.0, 2.05), (6.0, 7.05)])
+    pieces = [{"src0": 0.8, "src1": 2.8, "sids": [0]}, {"src0": 5.6, "src1": 7.5, "sids": [1]}]
+    edges.fit_edges(
+        pieces,
+        w,
+        {0, 1},
+        s,
+        e,
+        edges.floor_db(e),
+        duration=9.0,
+        scene_starts=[2.3],
+        lead_in=0.3,
+        tail=0.3,
+        post_roll=0.3,
+        forbidden=[],
+    )
+    assert pieces[0]["src1"] == pytest.approx(2.3, abs=0.005) and pieces[0]["src1"] <= 2.3

@@ -197,6 +197,10 @@
             "type": "integer",
             "minimum": 1,
             "description": "the window's end (exclusive clip frame): past it the clip holds, slows or loops"
+          },
+          "picture": {
+            "type": "object",
+            "description": "the window's measured look and what the stage did: bars (pillarbox/letterbox shares), motion (mean luma change over 1 s), still, fit (cover | blur | null: picture.fit), box (the picture inside the bars, normalised x, y, w, h), push ([1.0, end scale] or null)"
           }
         },
         "additionalProperties": true
