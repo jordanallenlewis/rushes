@@ -20,11 +20,17 @@ test('running and paused states keep one clear action', async ({ page }) => {
   const phases = page.getByRole('list', { name: 'Phases' }).getByRole('listitem');
   await expect.poll(() => phases.count()).toBeGreaterThan(0);
   expect(await phases.count()).toBeLessThanOrEqual(4);
-  await expect(page.locator('.status-strip')).toContainText(/left|Estimating|Less than 2 min/);
+  await expect(page.locator('.status-strip')).toContainText(/left|estimating time|Less than 2 min/);
   await expect(page.locator('header').getByRole('button', { name: 'Cancel', exact: true })).toHaveCount(0);
   expect(await page.locator('.btn.primary:visible').count()).toBeLessThanOrEqual(1);
+  // Live frames from the engine that say their captions are burned in never get the caption layer on top.
+  await expect(page.getByText(/^Live ·/)).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator('figcaption.cap')).toHaveCount(0);
+  // No raw lane ids in the compute line.
+  const compute = page.locator('.status-strip .compute');
+  if (await compute.count()) await expect(compute).not.toContainText(/worker[- ]gpu|gpu GPU/i);
   // The rail says what the header says.
-  await expect.poll(async () => (await page.getByTestId('agent-now').innerText()).includes((await page.locator('.status-strip h1').innerText()).trim())).toBe(true);
+  await expect.poll(async () => (await page.locator('.status-strip h1').innerText()).includes((await page.getByTestId('agent-now').locator('b').innerText()).trim())).toBe(true);
 
   await page.getByRole('button', { name: 'More: cancel run, output folder, shortcuts' }).click();
   await page.getByRole('menuitem', { name: 'Cancel run' }).click();

@@ -7,6 +7,9 @@
   import LanePanel from './LanePanel.svelte';
   import SourceList from './SourceList.svelte';
   import Stepper from './Stepper.svelte';
+  import WhereStepsRun from './WhereStepsRun.svelte';
+  let whereOpen = $state(false);
+  let whereButton = $state<HTMLButtonElement>();
 
   let { s, run, selected = $bindable(null), onclose, onrerun }: { s: Session; run: RunView; selected?: string | null; onclose: () => void; onrerun: () => void } = $props();
   // On a phone the panel is a full-screen sheet: it takes focus while open and gives it back to its toggle.
@@ -39,6 +42,8 @@
 
 <div class="details-panel panel" bind:this={panel} role="dialog" tabindex="-1" aria-label="Run details" aria-modal={phone ? true : undefined} onkeydown={trap}>
   <header><h2>Run details</h2><button class="btn icon ghost" bind:this={closeButton} aria-label="Close run details" onclick={onclose}><Icon name="x" /></button></header>
+  <button bind:this={whereButton} class="btn sm where-link" onclick={() => (whereOpen = true)}><Icon name="chip" />Where steps run</button>
+  {#if whereOpen}<WhereStepsRun {run} lastSecs={s.lastSecs} returnTo={whereButton} onclose={() => (whereOpen = false)} />{/if}
   <div class="graph"><Stepper {run} {selected} onselect={(stage) => (selected = selected === stage ? null : stage)} /></div>
   <ul class="phone-stages" aria-label="Stage list">
     {#each run.order as name (name)}
@@ -89,4 +94,5 @@
     .status { display: flex; align-items: center; gap: var(--s-4); color: var(--c-muted); }
     .status.done { color: var(--c-success); } .status.failed { color: var(--c-danger); } .status.running { color: var(--c-running); }
   }
+  .where-link { align-self: flex-start; margin: 0 var(--s-16) var(--s-8); }
 </style>

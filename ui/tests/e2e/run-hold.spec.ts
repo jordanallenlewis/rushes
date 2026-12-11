@@ -12,7 +12,7 @@ test('a held render signs the requested group before continuing', async ({ page 
   // The banner already says it: no second "waiting" card in the rail, and the questions stay open to answer.
   await expect(page.getByTestId('agent-now')).toHaveCount(0);
   await expect(page.getByText(/the run stopped/)).toHaveCount(0);
-  await expect(page.getByRole('button', { name: /^\d+ open question/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /^Questions for you/ })).toHaveCount(0);
   const sign = page.waitForRequest((r) => r.method() === 'POST' && /\/signoff\/look/.test(r.url()));
   const run = page.waitForRequest((r) => r.method() === 'POST' && /\/api\/takes\/sample-take\/run/.test(r.url()));
   await page.getByRole('button', { name: 'Sign off the look' }).click();

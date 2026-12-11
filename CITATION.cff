@@ -1,0 +1,12 @@
+cff-version: 1.2.0
+message: "If you use Rushes, please cite it as below."
+title: Rushes
+type: software
+authors:
+  - given-names: Jordan Allen
+    family-names: Lewis
+license: Apache-2.0
+repository-code: "https://github.com/jordanallenlewis/rushes"
+url: "https://github.com/jordanallenlewis/rushes"
+version: 0.3.0rc1
+date-released: 2026-12-09

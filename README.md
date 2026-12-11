@@ -38,7 +38,8 @@ You steer every decision alongside the agent, or hand it the whole run.</p>
   <a href="#profiles">Profiles</a> ·
   <a href="#tools-per-stage">Tools</a> ·
   <a href="#for-ai-agents">Agents</a> ·
-  <a href="docs/README.md">Docs</a>
+  <a href="docs/README.md">Docs</a> ·
+  <a href="https://jordanallenlewis.github.io/rushes/">Website</a>
 </p>
 
 ```bash
@@ -161,6 +162,8 @@ docker run --rm ghcr.io/jordanallenlewis/rushes --help  # CPU image: FFmpeg and 
 > git clone https://github.com/jordanallenlewis/rushes && cd rushes
 > pipx install --editable ".[asr,align]"
 > ```
+
+Want the latest `main` instead? A nightly pre-release wheel and container image are published every day ([docs/how-to/nightly.md](docs/how-to/nightly.md)); unstable, not for real work.
 
 Optional engines are extras: `pipx install "rushes[asr,align]"` (the Quickstart's set), or `matte`, `face`, `graphics`,
 `ocr`, `publish`, `serve`, `all` ([docs/hardware.md](docs/hardware.md)); with uv, `uvx --from "rushes[asr,align]" rushes`.
@@ -326,6 +329,10 @@ thumbnail cut-outs, on-screen redaction) each have their own QA gates. Some stag
 with the stronger tool on the roadmap (marked above and in each stage page). What each release added is in
 [CHANGELOG.md](CHANGELOG.md); what comes next is in [ROADMAP.md](ROADMAP.md).
 
+## About
+
+Rushes is created and maintained by [Jordan Allen Lewis](https://jordanallenlewis.com/?utm_source=github&utm_medium=readme&utm_campaign=rushes). How the project is run is in [GOVERNANCE.md](GOVERNANCE.md); the rules for the name and logo are in [TRADEMARKS.md](TRADEMARKS.md).
+
 ## Contributing
 
 Good first contributions: a profile for a video type you make, a tool adapter behind an existing stage, a QA gate.
@@ -339,6 +346,6 @@ video-use and many more listed in the registry.
 
 ## License
 
-Apache-2.0 ([LICENSE](LICENSE), [NOTICE](NOTICE)). Third-party tools keep their own licences; GPL, AGPL,
+Copyright 2026 Jordan Allen Lewis and the Rushes contributors. Licensed under Apache-2.0 ([LICENSE](LICENSE), [NOTICE](NOTICE)). Third-party tools keep their own licences; GPL, AGPL,
 source-available and non-commercial components are only ever opt-in plugins, run as separate programs, and are
 flagged in [components/registry.yaml](components/registry.yaml).

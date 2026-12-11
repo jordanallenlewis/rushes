@@ -6,6 +6,7 @@ import type { RunView } from '../../src/lib/runModel';
 import {
   PHASES,
   computeLine,
+  computeRows,
   costLine,
   currentPhase,
   failureMeta,
@@ -181,7 +182,8 @@ describe('compute line', () => {
     ['cpu', "Blur runs on this computer's CPU, piece 4 of 13."],
     ['gpu:RTX 5080', "Blur runs on this computer's GPU, piece 4 of 13."],
     ['remote:pc', "Blur runs on your PC's GPU, piece 4 of 13."],
-    ['worker-5080', 'Blur runs on worker 5080 GPU, piece 4 of 13.'],
+    ['worker-5080', 'Blur runs on the 5080 worker, piece 4 of 13.'],
+    ['worker-gpu', 'Blur runs on a remote GPU worker, piece 4 of 13.'],
   ])('names %s in human terms', (backend, expected) => {
     seq = 0;
     const r = fold([start(['bokeh']), begin('bokeh'), event('device', 'bokeh', { backend }), event('progress', 'bokeh', { piece: 3, pieces: 13 })]);
@@ -191,5 +193,18 @@ describe('compute line', () => {
   it('returns null without a heavy running stage', () => {
     expect(computeLine(fold([start(['cut']), begin('cut')]), {})).toBeNull();
   });
-});
 
+  it('builds device and timing rows only for heavy stages in the run', () => {
+    seq = 0;
+    const r = fold([
+      start(['cut', 'transcribe', 'bokeh', 'render']), begin('cut'), done('cut', 2),
+      begin('transcribe'), event('device', 'transcribe', { backend: 'cpu' }), done('transcribe', 14),
+      begin('bokeh'), event('device', 'bokeh', { backend: 'remote:pc' }), done('bokeh', 194),
+    ]);
+    expect(computeRows(r, { render: 80 })).toEqual([
+      { stage: 'transcribe', name: 'Speech-to-text', device: 'CPU', timing: 'done 14s' },
+      { stage: 'bokeh', name: 'Blur', device: 'PC GPU', timing: 'done 3:14' },
+      { stage: 'render', name: 'Render', device: 'Not run yet', timing: 'not started 1:20' },
+    ]);
+  });
+});

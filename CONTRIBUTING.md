@@ -19,7 +19,7 @@ contributions are usually small and concrete.
   `changelog`), **a tool adapter** behind an existing stage (a new `engine` value, with a registry entry and a test),
   **a QA gate** that turns a review comment into code, and **docs** for a stage you know well.
 - Please read the [Code of Conduct](CODE_OF_CONDUCT.md). Report security problems privately, see
-  [SECURITY.md](SECURITY.md).
+  [SECURITY.md](SECURITY.md). How the project is run is in [GOVERNANCE.md](GOVERNANCE.md), and the rules for the name and logo are in [TRADEMARKS.md](TRADEMARKS.md).
 
 ## Ground rules
 
@@ -32,6 +32,10 @@ contributions are usually small and concrete.
   footage of identifiable people without a written release.
 - **No secrets, personal paths or hostnames** in code, docs, tests or fixtures. `scripts/scrub_check.sh` runs in CI.
 - **Publishing stays safe.** Anything that uploads defaults to private and reads the privacy back.
+
+## Testing the latest main
+
+To try what has merged without cloning, install the nightly wheel or pull `ghcr.io/jordanallenlewis/rushes:nightly` ([docs/how-to/nightly.md](docs/how-to/nightly.md)); it is built from `main` every night after the suite passes on Linux (macOS and Windows are tested too, reported only for now).
 
 ## Development setup (about 10 minutes)
 

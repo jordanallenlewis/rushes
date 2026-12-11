@@ -11,7 +11,8 @@ dynamic = ["readme"]
 requires-python = ">=3.11"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
-authors = [{ name = "The Rushes authors" }]
+authors = [{ name = "Jordan Allen Lewis" }]
+maintainers = [{ name = "Jordan Allen Lewis" }]
 keywords = ["video", "editing", "ffmpeg", "auto-editor", "whisper", "captions", "youtube", "shorts", "ai-agents", "automation"]
 classifiers = [
   "Development Status :: 2 - Pre-Alpha",
