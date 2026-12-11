@@ -5,6 +5,11 @@ name: Release
 # A manual run (workflow_dispatch) builds the same way and publishes to TestPyPI only.
 # One-time setup: a pending trusted publisher on pypi.org and test.pypi.org (this repository, workflow release.yml,
 # environment pypi / testpypi) and the GitHub environments pypi and testpypi.
+# Where: verify, build and github-release run on the maintainer's trusted self-hosted pool (box-release: only tag /
+# main runs of this workflow, checked again by a hook before any step). The two publish jobs stay on GitHub-hosted
+# runners on purpose: pypa/gh-action-pypi-publish is a Docker container action (the trusted pool has no Docker), and
+# its maintainers support Trusted Publishing from self-hosted runners only best-effort and recommend exactly this
+# split (build self-hosted, publish hosted). They only download the dists built here and upload them (seconds).
 # Re-running only the failed jobs reuses this run's dists, so PyPI and the GitHub Release always carry the same files.
 on:
   push:
@@ -22,10 +27,10 @@ jobs:
   # Until then it only requires the tag to parse and the CHANGELOG section to exist (the release notes need it).
   # ---------------------------------------------------------------------------------------------------------------
   verify:
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.repository_id != '1489458432' || vars.CI_HOSTED == 'true') && 'ubuntu-latest' || fromJSON('["self-hosted","linux","x64","box-release"]') }}
     permissions: {contents: read}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {persist-credentials: false, fetch-depth: 0}
       - name: The tagged commit is on main (a tag on an unreviewed commit never publishes)
         if: github.event_name == 'push'
@@ -40,13 +45,13 @@ jobs:
 
   build:
     needs: verify
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.repository_id != '1489458432' || vars.CI_HOSTED == 'true') && 'ubuntu-latest' || fromJSON('["self-hosted","linux","x64","box-release"]') }}
     permissions: {contents: read}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {persist-credentials: false}
       # No dependency caches in the release path: nothing restored from a cache another workflow could have written.
-      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with: {version: "0.13.7", enable-cache: false}
       # setup-node v4 caches only when `cache:` is set; it is not.
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0  # zizmor: ignore[cache-poisoning]
@@ -70,7 +75,7 @@ jobs:
           unzip -l dist/*.whl | grep -q 'rushes/data/registry.yaml'
           ls -l dist
           (cd dist && sha256sum *)
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: {name: dist, path: dist/, if-no-files-found: error, retention-days: 30}
 
   pypi:
@@ -103,10 +108,10 @@ jobs:
   github-release:
     name: GitHub Release
     needs: pypi
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.repository_id != '1489458432' || vars.CI_HOSTED == 'true') && 'ubuntu-latest' || fromJSON('["self-hosted","linux","x64","box-release"]') }}
     permissions: {contents: write}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {persist-credentials: false}
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with: {name: dist, path: dist/}

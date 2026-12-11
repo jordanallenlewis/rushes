@@ -1,0 +1,35 @@
+name: PR review
+# The `pr-review` check (required on main) and its one sticky comment: deterministic rules from scripts/pr_review.py,
+# listed in CONTRIBUTING.md ("What the PR bot checks"). Same rules for every author, maintainers included.
+#
+# Why pull_request_target: commenting on a pull request from a fork needs a write token, which `pull_request` never
+# gets. This workflow is safe with it because
+#   - GitHub always takes this file from the default branch, and the job checks out only the default branch
+#     (scripts/), never the pull request's code: nothing from the PR is checked out, built, installed or run;
+#   - the script reads the PR (title, body, files, patches, commits) through the API as data, in Python; nothing from
+#     the PR is put into a shell command or an expression (only the PR number, an integer);
+#   - the token can only comment and write check runs (pull-requests: write, checks: write), and the job runs on the
+#     maintainer's trusted runner pool, never on the pool that runs pull-request code.
+# The verdict is the check run named `pr-review` that the script writes on the PR's head commit (this job's own status
+# lands on main's commit and only says whether the script ran).
+on:
+  pull_request_target:  # zizmor: ignore[dangerous-triggers] reviewed: no checkout or execution of PR code, see above
+    types: [opened, edited, synchronize, reopened, labeled, unlabeled, ready_for_review]
+permissions: {}
+concurrency:
+  group: pr-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  pr-review-bot:
+    runs-on: ${{ (github.repository_id != '1489458432' || vars.CI_HOSTED == 'true') && 'ubuntu-latest' || fromJSON('["self-hosted","linux","x64","box-release"]') }}
+    permissions: {contents: read, pull-requests: write, checks: write}
+    timeout-minutes: 10
+    steps:
+      - name: Check out the default branch's scripts (never the pull request)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - name: Review the pull request and update the comment and the pr-review check
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: python3 scripts/pr_review.py --repo "$GITHUB_REPOSITORY" --pr "$PR_NUMBER" --post

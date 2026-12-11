@@ -36,3 +36,6 @@ scripts/scrub_check.sh        # must pass before every commit
 5. Uploaders always send privacy explicitly, default private, read it back; public needs an explicit flag; tests cover it.
 6. No personal data, hostnames, absolute home paths, secrets or tracking links anywhere in the repository.
 7. Only CC0 / public-domain media (US government works such as NASA footage count), with a MANIFEST.md.
+8. Pull requests: Conventional Commit title, one change per PR, tests and a CHANGELOG line for `src/` changes, the
+   template filled in. CONTRIBUTING.md "How a PR gets merged" and "What the PR bot checks" are the merge rules; run
+   `python3 scripts/pr_review.py --pr N --dry-run` to see what the PR bot will say. No tool trailers in commits or PRs.

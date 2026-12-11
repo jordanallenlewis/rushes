@@ -28,6 +28,7 @@ pat=$(IFS='|'; echo "${P[*]}")
 # The project's own public addresses (repository, raw files, container image) carry the account name; they are the only
 # allowed form of it. Exact-match only: any other use of the name still fails.
 OWN='(github\.com|raw\.githubusercontent\.com|ghcr\.io)/''jor''danallenlewis/rushes(\.git)?([/#:@"'"'"'`)>[:space:]]|$)'
+HANDLE='jor''danallenlewis'
 own() { sed -E "s,${OWN},<repo>\\3,Ig"; }
 
 # Test fixtures that exist to exercise the secret scanner are allowed their fake keys only.
@@ -37,6 +38,9 @@ for f in "${files[@]}"; do
   [[ -f "$f" ]] || continue
   case "$f" in *.mp4|*.wav|*.jpg|*.png|*.webp|*.gif|*.onnx|*.bin) continue;; esac
   hits=$(grep -nIiE "$pat" "$f" | own | grep -iE "$pat" || true)
+  if [[ "$f" == .github/CODEOWNERS ]]; then  # owners are GitHub handles: the account's handle is allowed there
+    hits=$(grep -nIiE "$pat" "$f" | own | sed -E "s,@${HANDLE}([[:space:]]|$),@<owner>\\1,Ig" | grep -iE "$pat" || true)
+  fi
   if [[ "$f" == tests/test_lint_scan.py || "$f" == src/rushes/stages/scan.py ]]; then
     hits=$(grep -viE 'AKIA|BEGIN|gh\[|sk-ant|github_pat' <<<"$hits" || true)
   fi

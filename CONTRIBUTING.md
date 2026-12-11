@@ -51,7 +51,7 @@ uv run ruff format --check src tests     # `uv run ruff format src tests` to fix
 uv run ty check src                      # type check; non-blocking in CI for now
 uv run pytest -q -n auto                 # parallel; one end-to-end run on the CC0 sample take per session (needs ffmpeg)
 scripts/scrub_check.sh
-uvx prek install                         # optional: run ruff and the scrub check on every commit (prek.toml)
+uvx prek install                         # optional: the fast checks on every commit (.pre-commit-config.yaml)
 ```
 
 While you work, run only what you touched, for example `uv run pytest -q tests/test_profiles.py` or
@@ -72,11 +72,88 @@ After changing `components/registry.yaml`: `uv run rushes deps docs`.
 
 ## Commits and pull requests
 
-Commit subjects and PR titles follow [Conventional Commits](https://www.conventionalcommits.org/): `type(scope): subject`,
-for example `fix(captions): keep cards clear of the chapter strip` or `docs(contributing): add the dev setup`. Common
-types are `feat`, `fix`, `docs`, `test`, `refactor`, `perf` and `chore`; the scope is a stage, component or area
-(`cut`, `captions`, `ui`, `profiles`, `worker`). Use the imperative mood, lower case, no trailing full stop.
+PR titles follow [Conventional Commits](https://www.conventionalcommits.org/): `type(scope): subject`, for example
+`fix(captions): keep cards clear of the chapter strip` or `docs(contributing): add the dev setup`. Types: `feat`, `fix`,
+`docs`, `test`, `refactor`, `perf`, `build`, `ci`, `chore`, `style`, `revert` and `deps`; `!` after the type or scope
+marks a breaking change. The scope is a stage, component or area (`cut`, `captions`, `ui`, `profiles`, `worker`). Use
+the imperative mood, start in lower case, no trailing full stop, at most 100 characters. The PR is squash-merged and its
+title becomes the commit subject on `main`, so the title is what is checked; the optional commit-msg hook
+(`.pre-commit-config.yaml`) checks your commit subjects the same way (`scripts/ci/check_pr_title.py`).
 
-One topic per PR, tests for behaviour changes, docs updated, a line in `CHANGELOG.md` under `[Unreleased]` for anything a
-user would notice, CI green. Describe what you verified. By contributing you agree your work is licensed under
-Apache-2.0.
+By contributing you agree your work is licensed under Apache-2.0. You are the author of what you submit: describe what
+you verified yourself, and keep tool-generated trailers and session links out of commits and the PR text (human
+`Co-authored-by:` lines are welcome).
+
+## How a PR gets merged
+
+1. **Big changes start with an issue** (or a Discussion): a new stage, a new dependency, a schema change, anything over
+   a few hundred lines. Agree the approach there first, then link the issue from the PR (`Closes #123`).
+2. **One change per PR.** A fix and a refactor are two PRs. Keep it reviewable: under about 400 changed lines and 15
+   files where you can.
+3. **Tests for behaviour changes**, a test that fails without the change. CI checks that the lines you add or change
+   under `src/` are at least 80% covered.
+4. **A `CHANGELOG.md` line** under `## [Unreleased]` for any change under `src/` (what a user notices). A maintainer
+   adds the label `no-changelog` when nothing user-visible changed.
+5. **Fill in the template**: what and why, how you verified it, the checklist.
+6. **CI must pass** (below). Pull requests from forks wait for a maintainer to approve the CI run; that is normal.
+7. **A maintainer reviews it** (a code owner's approval is required). Answer or resolve every conversation; a new push
+   after an approval needs a fresh approval.
+8. **Squash merge with the PR title** as the commit subject (the only merge method on `main`). Linear history.
+
+### Required checks
+
+All of these must be green before a PR can merge into `main` (the branch ruleset enforces it):
+
+| Check | What it runs | Locally |
+|---|---|---|
+| `lint` | `ruff check` and `ruff format --check` on `src` and `tests` | `uv run ruff check src tests && uv run ruff format --check src tests` |
+| `test (3.11)`, `test (3.13)` | the full test suite incl. the end-to-end sample take (CPU), on Python 3.11 (with the model extras) and 3.13 | `uv run pytest -q -n auto` |
+| `coverage` | changed lines under `src/` at least 80% covered (diff-cover against the PR base) | `uv run --with pytest-cov pytest -q -n auto --cov=rushes --cov-report=xml && uvx diff-cover coverage.xml --compare-branch origin/main --include 'src/*'` |
+| `ui` | the web UI: licence check, `svelte-check`, Vitest, build, Playwright smoke tests | see `ui/README.md` |
+| `secrets` | `scripts/scrub_check.sh` and gitleaks | `scripts/scrub_check.sh` |
+| `workflow-lint` | actionlint and zizmor on `.github/workflows`, every action pinned by commit SHA | `uvx prek run workflow-lint --all-files` |
+| `pr-review` | the PR bot's rules, below | `GITHUB_TOKEN=... python3 scripts/pr_review.py --repo <owner>/rushes --pr N --dry-run` |
+
+`Fresh install` (packaging, on changes to packaging files and nightly) and `Container image` (on `main` and tags) are
+not required for a PR, but a maintainer looks at them before a release.
+
+### What the PR bot checks
+
+`scripts/pr_review.py` reads the pull request (title, description, file list, patches, commits) and posts **one**
+comment that it edits in place on every push or edit, plus the `pr-review` check. It never runs your code. The rules
+are deterministic and the same for everyone, maintainers included. A maintainer still reviews the change itself.
+
+Must fix (the check fails):
+
+- the title is not a Conventional Commit subject (rules above);
+- the description does not say what the change does and why;
+- `src/` changed without a new line under `## [Unreleased]` in `CHANGELOG.md` (unless labelled `no-changelog`);
+- a new Python or npm dependency whose licence is copyleft or unknown (core dependencies must be permissive);
+- a binary, media file or file over 1 MB is added (a maintainer can allow a reviewed CC0 asset with the label
+  `binary-ok`);
+- the added lines contain private data: a personal home path, a private IP address, an email address (other than
+  `@example.com` or a GitHub noreply address), something that looks like a key or token, or one of the patterns in
+  `scripts/scrub_check.sh`;
+- a commit or the PR text carries an AI tool trailer, a "Generated with" line or a session link (human co-authors are
+  fine);
+- the branch conflicts with `main`.
+
+Suggestions (the check passes, the comment notes them):
+
+- more than about 400 changed lines or 15 files (lockfiles not counted), or one PR touching three or more areas
+  (package, UI, CI, packaging, scripts): consider splitting;
+- code under `src/` changed with no test changed;
+- a feature or a larger change with no linked issue;
+- the template's checklist is missing or nothing is ticked;
+- a CLI option added without `docs/reference/cli.md`, or a schema change without a regenerated
+  `docs/profile-reference.md`;
+- new permissively licensed dependencies (listed for the maintainer);
+- the branch is behind `main`; WIP or fixup commits (squash merge makes these a note only).
+
+### Where CI runs
+
+On this repository, CI runs on the maintainer's self-hosted Linux runners: every job gets a fresh sandboxed container
+that is destroyed afterwards, with no secrets and an internet-only network. Release and publishing jobs run on a
+separate trusted pool that never takes a pull-request job. On your fork, the same workflows run on GitHub-hosted
+runners, so you can see CI results before opening the PR. macOS and Windows install checks run on GitHub-hosted
+runners. Workflow changes in a pull request are reviewed with extra care, and every action is pinned by commit SHA.
