@@ -830,7 +830,7 @@ def build_edl(ctx: Ctx, extra_cut: set[int] | None = None, _degraded: tuple[str,
         edl["fade_in_s"] = clean_fade or (fade if fade and short_lead and not pad else 0.0)
         tail_pad = (
             math.ceil((tail_beat - edge_info["tail_s"]) * out_fps - 1e-6) / out_fps
-            if edge_info["tail_s"] < min_tail and allow_pad
+            if allow_pad and (edge_info["tail_s"] < min_tail or (edge_info.get("voice_follows") and short_tail))
             else 0.0
         )
         edl["tail_pad_s"] = round(tail_pad, 4)  # the render holds the last picture this long after the edit, silent
