@@ -35,7 +35,7 @@ contributions are usually small and concrete.
 
 ## Testing the latest main
 
-To try what has merged without cloning, install the nightly wheel or pull `ghcr.io/jordanallenlewis/rushes:nightly` ([docs/how-to/nightly.md](docs/how-to/nightly.md)); it is built from `main` every night after the suite passes on Linux, macOS and Windows.
+To try what has merged without cloning, install the nightly wheel or pull `ghcr.io/jordanallenlewis/rushes:nightly` ([docs/how-to/nightly.md](docs/how-to/nightly.md)); it is built from `main` every night after the suite passes on Linux (macOS and Windows are tested too, reported only for now).
 
 ## Development setup (about 10 minutes)
 

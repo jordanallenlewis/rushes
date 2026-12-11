@@ -1,7 +1,7 @@
 # Try the latest main (nightly builds)
 
 Every day at 09:17 UTC, when `main` has changed and its required CI is green, a workflow tests it on Linux, macOS and
-Windows (Python 3.11 and 3.13) and publishes a **nightly**: a rolling GitHub pre-release called
+Windows (Python 3.11 and 3.13; the Linux results gate publishing, macOS and Windows are reported only until the suite passes there) and publishes a **nightly**: a rolling GitHub pre-release called
 [`nightly`](https://github.com/jordanallenlewis/rushes/releases/tag/nightly) and a container image. Nothing goes to PyPI.
 
 A nightly is **unstable**: it is whatever `main` was last night. Use a release for real work.
