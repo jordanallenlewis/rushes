@@ -38,7 +38,8 @@ You steer every decision alongside the agent, or hand it the whole run.</p>
   <a href="#profiles">Profiles</a> ·
   <a href="#tools-per-stage">Tools</a> ·
   <a href="#for-ai-agents">Agents</a> ·
-  <a href="docs/README.md">Docs</a>
+  <a href="docs/README.md">Docs</a> ·
+  <a href="https://jordanallenlewis.github.io/rushes/">Website</a>
 </p>
 
 ```bash
