@@ -26,7 +26,14 @@ With a face track (the ``analyze`` stage):
    the fixed closed-mouth limit is rejected. Each candidate first moves to the best of ``NUDGE_S`` offsets by this
    weight. If every flattering expression fails, the last resort relaxes brow, blink and eye-contact gates across the
    take's time bins and pauses, but still requires the best **closed-mouth** frame; a mid-syllable frame is never returned.
-4. Ranked by eye-contact squared x expression-energy squared x pause x sharpness x exposure x motion clarity. The
+   Eyes are also held against the take's **open-eye level** (the 75th percentile of EAR): under ``MIN_EYE_OPEN`` of
+   it is a squint and is rejected; ``mouthPucker`` / ``mouthFunnel`` over ``MAX_PUCKER`` (pursed lips mid-word) is
+   rejected like an open mouth (``thumbnails.min_eye_open`` / ``max_pucker``).
+4. Ranked by eye-contact squared x expression-energy squared x pause x sharpness x exposure x motion clarity, and by
+   the **face's own focus**: the variance of the Laplacian on the face crop (landmark box, else the track's box) over
+   the take's sharp-face level (90th percentile). A face under ``MIN_FACE_SHARPNESS`` of it ranks below every sharp
+   one, a face smeared along one axis (motion blur) loses a little, and a frame whose eyes were not measured ranks
+   below every measured one. ``frame_flattering(record)`` is the thumbnail stage's gate on the result. The
    first pass keeps expressions apart by a normalised landmark/blendshape embedding as well as ``MIN_GAP_S``; only
    when the take has no three distinct expressions does it fill from the remaining flattering frames. Each pick is
    then refined to the best of the ``REFINE`` source frames on either side by EAR (mouth penalty kept).
@@ -73,6 +80,12 @@ YAW_FRONTAL = 0.35
 PITCH_FRONTAL = 0.5
 IRIS_GAZE_MAX = 0.42  # iris-centre displacement in eye-half-widths; beyond this is a definite side-look
 EYE_SYMMETRY_MIN = 0.55
+# Flattering-frame limits (``thumbnails.min_eye_open`` / ``max_pucker`` / ``min_face_sharpness`` override them).
+MIN_EYE_OPEN = 0.88  # EAR over the take's open-eye level (75th percentile): below this the eyes are narrowed (a squint)
+MAX_PUCKER = 0.35  # mouthPucker / mouthFunnel blendshape: above this the lips are pursed mid-word
+MIN_FACE_SHARPNESS = 0.75  # face-crop Laplacian variance over the take's sharp-face level (90th percentile)
+UNMEASURED = 0.1  # a frame whose eyes were not measured ranks below every measured one
+LIMITS = {"min_eye_open": MIN_EYE_OPEN, "max_pucker": MAX_PUCKER, "min_face_sharpness": MIN_FACE_SHARPNESS}
 
 LEFT_EYE = (33, 160, 158, 133, 153, 144)
 RIGHT_EYE = (362, 385, 387, 263, 373, 380)
@@ -116,6 +129,53 @@ def quality(rgb: np.ndarray) -> dict:
     }
 
 
+def face_sharpness(rgb: np.ndarray, box: list[float] | None) -> dict | None:
+    """Focus and motion blur of the face itself: the variance of the Laplacian on the face crop (``box`` = ``[x0, y0,
+    x1, y1]`` px, at the decoded size, so values compare within one take) and the crop's gradient isotropy (a smear
+    loses detail across one axis). None when the crop is too small to measure."""
+    if box is None:
+        return None
+    H, W = rgb.shape[:2]
+    x0, y0, x1, y1 = (int(round(v)) for v in box)
+    x0, y0, x1, y1 = max(0, x0), max(0, y0), min(W, x1), min(H, y1)
+    if x1 - x0 < 12 or y1 - y0 < 12:
+        return None
+    g = rgb[y0:y1, x0:x1].astype(np.float32) @ np.array([0.299, 0.587, 0.114], np.float32)
+    lap = g[1:-1, 1:-1] * 4 - g[:-2, 1:-1] - g[2:, 1:-1] - g[1:-1, :-2] - g[1:-1, 2:]
+    gx, gy = float(np.var(np.diff(g, axis=1))), float(np.var(np.diff(g, axis=0)))
+    return {"sharpness": float(lap.var()), "isotropy": min(gx, gy) / max(1e-6, max(gx, gy))}
+
+
+def frame_flattering(record: dict | None, limits: dict | None = None) -> tuple[bool, str | None]:
+    """The thumbnail gate on a picked frame's record (`pick_frame_scores`): eyes measured and open against the take,
+    mouth closed or smiling (not open, not pursed) and the face at least ``min_face_sharpness`` of the take's
+    sharp-face level. A manually chosen frame (``edits.json`` thumbnail.frame) is the user's call and passes."""
+    lim = {**LIMITS, **(limits or {})}
+    if not record:
+        return False, "no frame"
+    if record.get("manual"):
+        return True, None
+    expr = record.get("expression") or {}
+    eye_open = record.get("eye_open")
+    if eye_open is None:
+        return False, "eyes not measured (no face landmarks on this frame)"
+    if eye_open < float(lim["min_eye_open"]):
+        return False, f"eyes narrowed: {eye_open:.2f} of the take's open-eye level (min {float(lim['min_eye_open']):.2f})"
+    if expr.get("mouth_open") is None:
+        return False, "mouth not measured"
+    if expr.get("mouth_open"):
+        return False, "mouth open mid-word"
+    pucker = record.get("pucker")
+    if pucker is not None and pucker > float(lim["max_pucker"]):
+        return False, f"lips pursed (pucker {pucker:.2f} > {float(lim['max_pucker']):.2f})"
+    rel = record.get("face_sharpness_rel")
+    if rel is None:
+        return False, "face sharpness not measured"
+    if rel < float(lim["min_face_sharpness"]):
+        return False, f"soft face: {rel:.2f} of the take's sharpest (min {float(lim['min_face_sharpness']):.2f})"
+    return True, None
+
+
 def frame_scores(src: Path | str, times: list[float], w: int = SCORE_W) -> dict[float, dict]:
     """``quality`` of the frame at each rush time."""
     out = {}
@@ -157,7 +217,7 @@ def expression(points: np.ndarray, blend: dict[str, float] | None = None) -> dic
     corner_mid = (points[61] + points[291]) / 2
     smile = float(np.clip(((mouth_mid[1] - corner_mid[1]) / max(width, 1e-6) - 0.01) / 0.08, 0.0, 1.0))
     smile_method = "geometry"
-    surprise = cheek = jaw_open = brow_raise = brow_down = None
+    surprise = cheek = jaw_open = brow_raise = brow_down = pucker = squint = None
     if blend:
         if "mouthSmileLeft" in blend or "mouthSmileRight" in blend:
             smile = (blend.get("mouthSmileLeft", 0.0) + blend.get("mouthSmileRight", 0.0)) / 2
@@ -168,6 +228,8 @@ def expression(points: np.ndarray, blend: dict[str, float] | None = None) -> dic
         brow_raise = blend.get("browInnerUp", 0.0)
         brow_down = (blend.get("browDownLeft", 0.0) + blend.get("browDownRight", 0.0)) / 2
         surprise = (eye_wide + jaw_open) / 2  # raised brows alone are not an expressive thumbnail
+        pucker = max(blend.get("mouthPucker", 0.0), blend.get("mouthFunnel", 0.0))
+        squint = (blend.get("eyeSquintLeft", 0.0) + blend.get("eyeSquintRight", 0.0)) / 2
     centre = (points[33] + points[263]) / 2
     scale = max(1e-6, float(np.linalg.norm(points[33] - points[263])))
     brow_distance = float(np.linalg.norm(points[107] - points[336])) / scale
@@ -189,6 +251,9 @@ def expression(points: np.ndarray, blend: dict[str, float] | None = None) -> dic
         "brow_distance": brow_distance,
         "brow_height": brow_height,
         "surprise": surprise,
+        "pucker": pucker,
+        "squint": squint,
+        "box": [float(v) for v in (*points[:, :2].min(0), *points[:, :2].max(0))],
         "embedding": embedding,
     }
 
@@ -445,8 +510,13 @@ def expression_score(
     *,
     between_words: bool = False,
     closed_mouth_fallback: bool = False,
+    open_level: float | None = None,
+    limits: dict | None = None,
 ) -> dict:
-    """Hard expression gate. Smiles win; the last resort may relax every gate except an open mouth."""
+    """Hard expression gate. Smiles win; the last resort may relax every gate except an open mouth. ``open_level``:
+    the take's open-eye EAR (75th percentile); an EAR under ``min_eye_open`` of it is a squint and is rejected like a
+    blink. Pursed lips (``pucker`` over ``max_pucker``) are rejected like an open mouth."""
+    lim = {**LIMITS, **(limits or {})}
     if not m:
         return {
             "pass": True,
@@ -484,6 +554,11 @@ def expression_score(
     mar_value = m.get("mar")
     jaw = m.get("jaw_open")
     mouth_open = bool((mar_value is not None and float(mar_value) > MAR_OPEN) or (jaw is not None and float(jaw) > JAW_OPEN_MAX))
+    pucker = m.get("pucker")
+    pursed = pucker is not None and float(pucker) > float(lim["max_pucker"])
+    eye_open = None
+    if open_level and m.get("ear") is not None:
+        eye_open = float(m["ear"]) / open_level
     brow_state = _brow_state(m, brow)
     smile = max(
         float(np.clip(m.get("smile") or 0.0, 0.0, 1.0)),
@@ -501,9 +576,15 @@ def expression_score(
         "smile_method": m.get("smile_method"),
         "brow": brow_state,
         "pause": bool(between_words),
+        "pucker": None if pucker is None else round(float(pucker), 4),
+        "eye_open": None if eye_open is None else round(eye_open, 4),
     }
     if mouth_open:
         return {"pass": False, "score": 0.0, **common, "reason": "open_mouth"}
+    if pursed:
+        return {"pass": False, "score": 0.0, **common, "reason": "pursed_lips"}
+    if eye_open is not None and eye_open < float(lim["min_eye_open"]) and not closed_mouth_fallback:
+        return {"pass": False, "score": 0.0, **common, "reason": "squint"}
     if not brow_state["pass"] and not closed_mouth_fallback:
         return {"pass": False, "score": 0.0, **common, "reason": "brow_furrow"}
     score = eyes * (0.72 + 1.28 * energy)
@@ -532,18 +613,29 @@ def expression_distance(a: dict | None, b: dict | None) -> float | None:
 
 
 def pick_frames(
-    analysis: dict, rush: Path, n: int, words: list[dict] | None = None, measure: Measure | None | bool = True
+    analysis: dict,
+    rush: Path,
+    n: int,
+    words: list[dict] | None = None,
+    measure: Measure | None | bool = True,
+    limits: dict | None = None,
 ) -> list[float]:
     """Up to ``n`` rush times of eyes-to-camera, eyes-open, energetic sharp real frames (see the module doc).
     ``words``: the take's words (take time) for pause preference; ``measure``: an expression measure, ``True`` for
     `default_measure`, ``None``/``False`` for none."""
-    return [float(row["t"]) for row in pick_frame_scores(analysis, rush, n, words, measure)]
+    return [float(row["t"]) for row in pick_frame_scores(analysis, rush, n, words, measure, limits)]
 
 
 def pick_frame_scores(
-    analysis: dict, rush: Path, n: int, words: list[dict] | None = None, measure: Measure | None | bool = True
+    analysis: dict,
+    rush: Path,
+    n: int,
+    words: list[dict] | None = None,
+    measure: Measure | None | bool = True,
+    limits: dict | None = None,
 ) -> list[dict]:
-    """The same picks as :func:`pick_frames`, with the auditable components used to rank every returned frame."""
+    """The same picks as :func:`pick_frames`, with the auditable components used to rank every returned frame.
+    ``limits``: ``min_eye_open``, ``max_pucker``, ``min_face_sharpness`` (``LIMITS`` by default)."""
     if n <= 0:
         return []
     r = _rush_entry(analysis, rush)
@@ -553,7 +645,7 @@ def pick_frame_scores(
     if faces:
         meas = default_measure() if measure is True else (measure or None)
         try:
-            return _pick_faces(faces, rush, n, off, words, meas)
+            return _pick_faces(faces, rush, n, off, words, meas, {**LIMITS, **(limits or {})})
         finally:
             close = getattr(meas, "close", None)
             if close:
@@ -580,7 +672,16 @@ def pick_frame_scores(
     ]
 
 
-def _pick_faces(faces: list[dict], rush: Path, n: int, off: float, words: list[dict] | None, meas: Measure | None) -> list[dict]:
+def _pick_faces(
+    faces: list[dict],
+    rush: Path,
+    n: int,
+    off: float,
+    words: list[dict] | None,
+    meas: Measure | None,
+    limits: dict | None = None,
+) -> list[dict]:
+    lim = {**LIMITS, **(limits or {})}
     looks = look_scores(faces)
     t0, t1 = float(faces[0]["t"]), float(faces[-1]["t"])
     span = max(1e-6, t1 - t0)
@@ -625,6 +726,13 @@ def _pick_faces(faces: list[dict], rush: Path, n: int, off: float, words: list[d
         return frames[key]
 
     measured: dict[float, dict | None] = {}
+    sharp: dict[float, dict | None] = {}
+
+    def track_box(t: float, rgb: np.ndarray) -> list[float]:
+        s = min(faces, key=lambda f: abs(float(f["t"]) - t))
+        x, y, w, h = (float(v) for v in s["box"][:4])
+        H, W = rgb.shape[:2]
+        return [x * W, y * H, (x + w) * W, (y + h) * H]
 
     def m_at(t: float) -> dict | None:
         key = round(t, 3)
@@ -633,13 +741,29 @@ def _pick_faces(faces: list[dict], rush: Path, n: int, off: float, words: list[d
             measured[key] = meas(t + off, rgb) if (meas and rgb is not None) else None
         return measured[key]
 
+    def face_q(t: float) -> dict | None:
+        """Face-crop focus at ``t``: on the landmark box when measured, else on the analysis track's face box."""
+        key = round(t, 3)
+        if key not in sharp:
+            rgb = frame(t)
+            m = m_at(t)
+            box = (m or {}).get("box") if m else None
+            sharp[key] = None if rgb is None else face_sharpness(rgb, box or track_box(t, rgb))
+        return sharp[key]
+
     ear = mar = None
+    open_level = None
     brow: dict[str, tuple[float, float] | None] | None = None
+    idx = np.linspace(0, len(faces) - 1, min(SAMPLE, len(faces))).round().astype(int)
+    sample = [float(faces[i]["t"]) for i in sorted(set(idx))] + [t for _, t in cand]
+    # the take's sharp-face level: the 90th percentile of face-crop focus over the sample and the candidates
+    focus = [q["sharpness"] for q in (face_q(t) for t in sample) if q]
+    sharp_level = float(np.percentile(focus, 90)) if focus else None
     if meas:
-        idx = np.linspace(0, len(faces) - 1, min(SAMPLE, len(faces))).round().astype(int)
-        sample = [float(faces[i]["t"]) for i in sorted(set(idx))] + [t for _, t in cand]
         ms = [m_at(t) for t in sample]
-        ear = _stats([m["ear"] for m in ms if m and m.get("ear") is not None])
+        ears = [m["ear"] for m in ms if m and m.get("ear") is not None]
+        ear = _stats(ears)
+        open_level = float(np.percentile(ears, 75)) if ears else None
         mar = _stats([m["mar"] for m in ms if m and m.get("mar") is not None])
         brow = {
             key: _neutral_stats([m[key] for m in ms if m and m.get(key) is not None]) for key in ("brow_distance", "brow_height")
@@ -649,14 +773,31 @@ def _pick_faces(faces: list[dict], rush: Path, n: int, off: float, words: list[d
         m = m_at(t)
         contact = eye_contact(m, lk)
         pause = pause_at(t, words)
-        expr = expression_score(m, ear, mar, brow, between_words=pause, closed_mouth_fallback=closed_mouth_fallback)
+        expr = expression_score(
+            m,
+            ear,
+            mar,
+            brow,
+            between_words=pause,
+            closed_mouth_fallback=closed_mouth_fallback,
+            open_level=open_level,
+            limits=lim,
+        )
         rgb = frame(t)
         if rgb is None or (not contact["pass"] and not closed_mouth_fallback) or not expr["pass"]:
             return 0.0, {}, m
         q = quality(rgb)
+        fq = face_q(t)
+        rel = fq["sharpness"] / sharp_level if (fq and sharp_level) else None
         pause_weight = PAUSE_BONUS if pause else 1.0
         contact_score = max(0.12, contact["score"]) if closed_mouth_fallback else contact["score"]
         total = contact_score**2 * expr["score"] ** 2 * pause_weight * max(0.01, q["q"])
+        if rel is not None:  # a soft face ranks below every sharp one; among sharp ones the sharper face wins gently
+            total *= (0.25 if rel < float(lim["min_face_sharpness"]) else 1.0) * (0.85 + 0.15 * min(1.0, rel))
+            total *= 0.9 + 0.1 * float(np.sqrt(fq["isotropy"]))  # a face smeared along one axis (motion blur)
+        measured_eyes = bool(m) and m.get("ear") is not None
+        if meas and not measured_eyes:
+            total *= UNMEASURED
         record = {
             "t": round(t + off, 3),
             "total": round(float(total), 4),
@@ -664,6 +805,12 @@ def _pick_faces(faces: list[dict], rush: Path, n: int, off: float, words: list[d
             "eye_contact": contact,
             "expression": expr,
             "pause": pause,
+            "eyes_measured": measured_eyes,
+            "eye_open": expr.get("eye_open"),
+            "pucker": expr.get("pucker"),
+            "face_sharpness": None if fq is None else round(fq["sharpness"], 3),
+            "face_sharpness_rel": None if rel is None else round(rel, 4),
+            "face_isotropy": None if fq is None else round(fq["isotropy"], 4),
             **{k: round(float(q[k]), 4) for k in ("sharpness", "exposure", "motion_clarity")},
         }
         if closed_mouth_fallback:
@@ -695,10 +842,13 @@ def _pick_faces(faces: list[dict], rush: Path, n: int, off: float, words: list[d
                 fallback.append((total, t, measured_at, record, lk))
         ranked += sorted(fallback, key=lambda x: -x[0])
     # First keep both time and expression apart. A second pass fills from the remaining flattering frames when the
-    # speaker simply did not make enough different expressions; absence of landmarks never costs a candidate.
+    # speaker simply did not make enough different expressions. With a measure, a frame whose face was not measured
+    # waits for the second pass (it cannot prove a distinct expression, and ranks below every measured frame).
     picks: list[tuple[float, dict, float]] = []
     picked_m: list[dict | None] = []
     for _score, t, m, record, lk in ranked:
+        if meas and not m:
+            continue
         distances = [expression_distance(m, old) for old in picked_m]
         if all(abs(t - old[0]) >= MIN_GAP_S for old in picks) and all(d is None or d >= EXPRESSION_DISTANCE for d in distances):
             picks.append((t, record, lk))

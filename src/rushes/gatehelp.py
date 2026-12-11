@@ -379,6 +379,48 @@ GATE_HELP: dict[str, GateHelp] = {
         "An overlay sits outside the safe zone, where a player or platform UI can hide it.",
         "Raise its margin (picture.pip_margin, camoverlay.margin) or lower qa.overlay_margin.",
     ),
+    # ---- thumbnails (out/thumbnails.json, per candidate)
+    "frame_flattering": GateHelp(
+        "The thumbnail's frame is unflattering or unmeasured: eyes narrowed, a mouth open mid-word or pursed lips, or "
+        "a face softer than the take's sharp frames (thumbnails.json quality.frame says which).",
+        "Fetch the landmark model (rushes models fetch mediapipe-face-landmarker); pick a frame by hand with edits.json "
+        "thumbnail.frame; or relax thumbnails.min_eye_open, thumbnails.max_pucker or thumbnails.min_face_sharpness.",
+    ),
+    "edge_halo": GateHelp(
+        "A light ring shows along the cut-out's edge (wall spill, a soft light matte ramp or a rim light): it reads as "
+        "a glow around the head on the new background.",
+        "Widen the defringe band with thumbnails.defringe_px, use a sharper matte model (matte.params), or allow more "
+        "with thumbnails.max_edge_halo.",
+    ),
+    "face_detail": GateHelp(
+        "The thumbnail face is softer than the source face at the same size, enlarged, or cut from a frame that is not "
+        "the full-resolution source.",
+        "Keep the thumbnail face no larger than the source face (thumbnails.face_range), lower thumbnails.skin_finish, "
+        "or lower thumbnails.min_face_detail.",
+    ),
+    "background_filled": GateHelp(
+        "The background behind the subject is near-black or empty (a flat brand surface or a dark, heavily blurred room).",
+        "Give the edit B-roll (broll.inserts) so thumbnails.broll_backgrounds can use it, or lower "
+        "thumbnails.min_background_luma / thumbnails.min_background_detail.",
+    ),
+    "broll_background": GateHelp(
+        "The edit has B-roll but this concept, chosen to show it, has none behind the subject (its frame could not be read).",
+        "Check the B-roll insert files exist (broll.inserts), or set thumbnails.broll_backgrounds = 0.",
+    ),
+    "text_not_raw_transcript": GateHelp(
+        "The headline is a raw transcript fragment: words copied from the speech with no number and no hook word.",
+        "Give the edit stat cards or callouts (graphics.callouts), set the copy with thumbnails.text, or add hook words "
+        "to thumbnails.hook_words.",
+    ),
+    "text_from_beats": GateHelp(
+        "The headline ignores the edit's own beats (stat cards, callouts, title or end card) while one is still unused.",
+        "Re-run thumbnails; if a beat line is unwanted, change graphics.callouts or set thumbnails.text.",
+    ),
+    "text_no_names": GateHelp(
+        "The headline names the speaker or a banned word (a lower-third word or thumbnails.banned_words): a thumbnail "
+        "never names a person or organisation or implies an endorsement.",
+        "Set other copy with thumbnails.text, or edit thumbnails.banned_words.",
+    ),
 }
 
 

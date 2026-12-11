@@ -179,3 +179,73 @@ def camera_backdrop(img: Image.Image, *, variant: int = 0) -> tuple[Image.Image,
     softened = img.convert("RGB").filter(ImageFilter.GaussianBlur(radius=radius))
     softened = ImageEnhance.Brightness(softened).enhance(dim)
     return softened, {"blur_px": round(radius, 2), "brightness": dim, "kind": "camera-room"}
+
+
+# ------------------------------------------------------------------------------------------------- B-roll behind
+BROLL_SAMPLES = 6  # frames sampled across each B-roll span the edit shows
+BROLL_SCORE_W = 480
+
+
+def _grab_rgb(src: str, t: float, w: int | None) -> np.ndarray | None:
+    import io  # noqa: PLC0415
+    import subprocess  # noqa: PLC0415
+
+    cmd = ["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{max(0.0, t):.3f}", "-i", src, "-frames:v", "1"]
+    cmd += (["-vf", f"scale='min({w},iw)':-2"] if w else []) + ["-f", "image2pipe", "-c:v", "png", "-"]
+    raw = subprocess.run(cmd, capture_output=True).stdout
+    return np.asarray(Image.open(io.BytesIO(raw)).convert("RGB")) if raw else None
+
+
+def broll_frames(broll: dict | None, ingest: dict | None = None, samples: int = BROLL_SAMPLES) -> list[dict]:
+    """The most colourful, detailed frame of each B-roll insert the edit shows (``work/broll.json`` spans: the insert's
+    file and the clip frames ``clip_f0..clip_f1`` actually on screen), best first:
+    ``{insert, file, t, colourfulness, detail, luma, score}``. A missing insert file is skipped."""
+    from pathlib import Path  # noqa: PLC0415
+
+    from .score import background_stats  # noqa: PLC0415
+
+    broll = broll or {}
+    inserts = broll.get("inserts") or {}
+    meta = (ingest or {}).get("broll") or {}
+    best: dict[str, dict] = {}
+    for span in broll.get("spans") or []:
+        name = str(span.get("insert") or "")
+        f = str((inserts.get(name) or {}).get("file") or (meta.get(name) or {}).get("file") or "")
+        if not f or not Path(f).is_file():
+            continue
+        fps = float((meta.get(name) or {}).get("fps") or broll.get("fps") or 30.0)
+        f0 = float(span.get("clip_f0") or 0)
+        f1 = float(span.get("clip_f1") or f0 + 1)
+        for k in range(max(1, samples)):
+            t = (f0 + (f1 - 1 - f0) * (k + 0.5) / max(1, samples)) / fps
+            rgb = _grab_rgb(f, t, BROLL_SCORE_W)
+            if rgb is None:
+                continue
+            st = background_stats(rgb)
+            score = st["colourfulness"] * float(np.log1p(st["detail"])) * min(1.0, st["luma"] / 60.0)
+            row = {"insert": name, "file": f, "t": round(t, 3), **st, "score": round(score, 3)}
+            if name not in best or row["score"] > best[name]["score"]:
+                best[name] = row
+    return sorted(best.values(), key=lambda r: -r["score"])
+
+
+def broll_backdrop(row: dict, size: tuple[int, int], text_side: str) -> tuple[Image.Image, dict[str, Any]]:
+    """The chosen B-roll frame at full resolution, cover-fitted to ``size``, lightly softened (the subject and words
+    stay the sharpest thing) and darkened toward ``text_side`` ("left"/"right") so the headline keeps its contrast."""
+    rgb = _grab_rgb(str(row["file"]), float(row["t"]), None)
+    if rgb is None:
+        raise ValueError(f"no frame at {row['t']} s in {row['file']}")
+    img = Image.fromarray(rgb)
+    W, H = size
+    s = max(W / img.width, H / img.height)
+    img = img.resize((max(W, round(img.width * s)), max(H, round(img.height * s))), Image.LANCZOS)
+    ox, oy = (img.width - W) // 2, (img.height - H) // 2
+    img = img.crop((ox, oy, ox + W, oy + H)).filter(ImageFilter.GaussianBlur(radius=max(1.0, W / 960)))
+    x = np.linspace(0.0, 1.0, W, dtype=np.float32)
+    ramp = x if text_side == "left" else 1.0 - x  # 0 at the text edge, 1 at the subject edge
+    gain = 0.42 + 0.48 * np.clip(ramp * 1.6, 0.0, 1.0)
+    arr = np.asarray(img, np.float32) * gain[None, :, None]
+    out = Image.fromarray(np.clip(np.rint(arr), 0, 255).astype(np.uint8))
+    info = {"kind": "broll", "insert": row["insert"], "t": row["t"], "text_side": text_side}
+    info |= {k: row.get(k) for k in ("colourfulness", "detail", "luma", "score")}
+    return out, info

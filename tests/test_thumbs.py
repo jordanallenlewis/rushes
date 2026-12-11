@@ -349,7 +349,14 @@ def test_pick_frames_rejects_blinks_and_open_mouths_and_prefers_pauses(tmp_path)
     picks = pick_frames(_analysis(rows), rush, 2, measure=measure)
     assert len(picks) == 2 and all(p >= 30 for p in picks), picks  # eyes open and mouth at rest only after 30 s
     words = [{"w": "a", "t0": 0.0, "t1": 35.0}, {"w": "b.", "t0": 35.6, "t1": 40.0}]  # one pause: 35.0-35.6
-    one = pick_frames(_analysis(rows), rush, 1, words=words, measure=lambda t, rgb: {"ear": 0.3, "mar": 0.05, "smile": None})
+    # a still picture: every frame equally sharp, so only the pause can decide (face focus also ranks frames)
+    still = tmp_path / "still.mp4"
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=10:duration=40"]
+        + ["-vf", "trim=end_frame=1,loop=loop=-1:size=1,setpts=N/10/TB", "-t", "40", "-pix_fmt", "yuv420p", still],
+        check=True,
+    )
+    one = pick_frames(_analysis(rows), still, 1, words=words, measure=lambda t, rgb: {"ear": 0.3, "mar": 0.05, "smile": None})
     assert 34.9 <= one[0] <= 35.7, one  # the pause between words wins (mouth at rest)
 
 
