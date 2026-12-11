@@ -303,6 +303,7 @@ def _run_matte(
     clip: Path,
     scratch: Path,
     engine_params: dict[str, dict[str, Any]] | None = None,
+    threads: int = 1,
 ) -> tuple[Any, str]:
     last: EngineError | None = None
     for b in matte.backends[matte.backends.index(matte.backend) :]:
@@ -311,7 +312,9 @@ def _run_matte(
         params = dict((engine_params or {}).get(b) or matte.manifest.param_defaults())
         if "temporal" in params:
             params["temporal"] = 0.0
-        ectx = EngineCtx(backend=b, scratch=d, params=params, log=lambda s, _id=matte.manifest.id: log(f"{_id}: {s}"))
+        ectx = EngineCtx(
+            backend=b, scratch=d, params=params, log=lambda s, _id=matte.manifest.id: log(f"{_id}: {s}"), threads=threads
+        )
         try:
             return matte.engine.run(MatteReq(rush=clip, f0=0, f1=1, fps=STILL_FPS), ectx), b
         except EngineError as e:
@@ -330,9 +333,11 @@ def cutout(
     accent: str | None = None,
     engine_params: dict[str, dict[str, Any]] | None = None,
     defringe_px: float = RIM_BAND_AT_2160P,
+    threads: int = 1,
 ) -> tuple[Path, dict]:
     """The subject of ``frame`` as an RGBA PNG at the frame's size (next to it, ``<stem>.cutout.png``) and its info.
-    ``defringe_px``: the `suppress_rim` band at 2160p (scaled with the frame; 0 = off)."""
+    ``defringe_px``: the `suppress_rim` band at 2160p (scaled with the frame; 0 = off). ``threads``: the CPU threads a
+    local matte engine may use (one thread made a 4K BiRefNet still take over a minute)."""
     frame = Path(frame)
     img = Image.open(frame).convert("RGB")
     rgb = np.asarray(img)
@@ -344,13 +349,13 @@ def cutout(
     try:
         clip = _still_clip(frame, scratch)
         try:
-            res, backend = _run_matte(matte, clip, scratch, engine_params)
+            res, backend = _run_matte(matte, clip, scratch, engine_params, threads)
         except EngineError as e:  # a worker-only engine refused (busy, gone): the local choice, when there is one
             if matte.local is None or e.kind not in ("unavailable", "oom") or not e.fallback:
                 raise
             used = matte.local
             log(f"{matte.manifest.id}: {e.message}; cutting out with {used.manifest.id} on {used.backend} instead")
-            res, backend = _run_matte(used, clip, scratch, engine_params)
+            res, backend = _run_matte(used, clip, scratch, engine_params, threads)
         a = next(iter(read_alpha(Path(res.alpha))), None)
     finally:
         shutil.rmtree(scratch, ignore_errors=True)

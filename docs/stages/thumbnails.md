@@ -26,15 +26,19 @@ subject) and skip the screen gates (`screen_context`, `screen_grade`, `callout_c
 
 **Copy is required, and it comes from the edit first.** Every candidate gets 2--4 words, in this order: the
 configured text; the edit's own beats (`rushes.thumbs.beats`): the stat cards and callouts of `graphics` (title plus
-the first clause of the subtitle, `~10°F colder`; a lone number such as `1/5` when the combination is too long), the
+the first clause of the subtitle, `+2°F since the 1800s`; a subtitle `colder: the last ice age` also gives the line
+that names its reference, `Ice age: ~10°F colder`; a lone number such as `1/5` when the combination is too long), the
 title card and end card titles (a leading article dropped to fit), then phrases the captions accent
 (`captions.accent_numbers` / `accent_words`), the ones with a number first; then the model tier's lines from
 `package`; then transcript phrases and the deterministic angle lines, but only those with a number or a hook word
 (`thumbnails.hook_words`). A bare transcript fragment ("Planet has seen") is the very last resort and fails the
-`text_not_raw_transcript` gate. The number slot (`face-number`, `reaction-stat`) takes the first stat-card line.
+`text_not_raw_transcript` gate. **A line must stand on its own** (`rushes.thumbs.beats.stands_alone`): a bare
+number, date or era with no claim (`1/5`, `19th century`, `2023 was the year`) and a comparison with no reference
+(`~10°F colder`: colder than what?) go after every line that carries its own claim or comparison, and fail the
+`text_stands_alone` gate when used. The number slot (`face-number`, `reaction-stat`) takes the first stat-card line.
 A lower third (the speaker's name and role) and an end card's credit line are never used, nor any line with a lower-third
 word or a `thumbnails.banned_words` word: a thumbnail never names the speaker or an organisation, so it implies no
-endorsement. A line that repeats a title word is left out (the thumbnail complements the title). `text_source` says
+endorsement. A line that repeats a title word is left out (the thumbnail complements the title); a number may repeat. `text_source` says
 which (`configured`, `beat:stat-card`, `beat:callout`, `beat:title-card`, `beat:end-card`, `beat:accent`, `local`,
 `hosted`, `transcript`, `rules`). A slot left without any copy fails the stage with the reason and the fix; an empty headline
 is never shipped.
@@ -42,10 +46,16 @@ is never shipped.
 **Backgrounds use the edit's own visuals.** When the edit has B-roll (`work/broll.json`), the most colourful, detailed
 frame of each insert the edit actually shows (sampled across `clip_f0..clip_f1`) is found, and
 `thumbnails.broll_backgrounds` camera-only concepts (default 1: `face-number` first, then `face-close`, then
-`face-headline`) put B-roll behind the subject. A stat or callout line takes the frame the edit shows at (or within
-3 s of) its beat; a frame never says the opposite of the line ("colder" on a warming map). When nothing suitable
-fits a slot's line (every frame contradicts it, or only one much weaker than the edit's best does), the B-roll moves
-to the next slot. The frame is cover-fitted, lightly softened and darkened toward the text side. The
+`face-headline`) put B-roll behind the subject. Line and frame are paired by meaning first: among the strong frames (at least 0.6 of
+the edit's best), one whose insert agrees with the line (`+2°F since the 1800s` on a warming map) wins, then the one
+the edit shows at (or within 3 s of) the line's beat, then the stronger. A frame never says the opposite of the line
+("colder" on a warming map); the B-roll slot's line is chosen to agree with the strongest frame when one does. When
+nothing suitable fits a slot's line (every frame contradicts it, or only one much weaker than the edit's best does),
+the B-roll moves to the next slot. Up to `thumbnails.broll_backgrounds_max` (default 2) thumbnails show B-roll: a
+slot whose room is dim or flat (`thumbnails.dim_room_luma` / `dim_room_detail`) takes an unused frame that fits its
+line and beats the room. **No burned-in text:** OCR reads the frame (a timestamp, a legend, a title); it is cropped
+at most 1.6x in to leave every word out, and a frame that still shows text gives way to the next one
+(`background_no_text`). The frame is cover-fitted, lightly softened and darkened toward the text side. The
 others use the presenter's room (blurred and dimmed); the flat brand surface is only for a slot without any frame.
 
 1. **Pick frames** (`rushes.thumbs.pick`). Presenter frames come from the kept pieces only. With
@@ -61,7 +71,10 @@ others use the presenter's room (blurred and dimmed); the flat brand surface is 
    contact. If every normal gate leaves nothing, the last resort may relax brow, blink and eye-contact gates across
    the take's bins and pauses, but it still takes the best closed mouth and never returns a mid-syllable frame. The
    recorded audit for every decoded candidate includes MAR, jaw, smile and brow
-   measurements. Without MediaPipe, YuNet eye openness still applies and unmeasured expression fields are recorded.
+   measurements. The candidates (often well over a thousand frames of a one-minute take, with the pause search,
+   nudges and refinement) are read in a few sequential decodes at 960 px, not one seek each: a seek decodes a whole
+   group of pictures of a 4K rush, which took 20+ minutes. Each frame is reduced on arrival to its measurements, so
+   memory stays flat; the decoder uses the stage's CPU share, since render and qa can run beside it. Without MediaPipe, YuNet eye openness still applies and unmeasured expression fields are recorded.
    A take with no face gets sharp, well-exposed frames, preferring pauses. When the presenter comes from the camera,
    a sharp, active main-rush frame supplies the screen context independently.
 2. **Skip redacted moments.** A frame whose time falls inside a window of `work/redact.json` (on-screen secrets the
@@ -106,6 +119,8 @@ others use the presenter's room (blurred and dimmed); the flat brand surface is 
 6. **Score and research again** (`rushes.thumbs.score`, see below). A failing slot searches the next frame, context,
    screen grade, copy and layout variant, up to `thumbnails.attempts` times. Passing candidates rank first. Only when
    all attempts fail is the best-scoring failure written, with a clear `warning` in `thumbnails.json` and the run log.
+   A retry only moves to frames that pass `frame_flattering` and that no other thumbnail shows, so trying another
+   line never trades a good face for an unflattering or repeated one.
 
 A frame without a face, a missing face or matte engine, or a failed cut-out all give a **text layout** (`layout:
 "text"`, `face_reason` says why), never a failure.
@@ -150,6 +165,8 @@ Every card records these gates and their measurements under `quality`:
 | `face_detail` | The thumbnail face's focus against the full-resolution source face resampled to the same size; the face is never enlarged (`scale <= 1`) and the frame is the source at its native size (never the master). | `ratio >= thumbnails.min_face_detail` |
 | `background_filled` | Camera-only concepts: mean luma and detail (mean gradient at 320 px) of the background around the subject; a brand surface always fails. | `>= thumbnails.min_background_luma`, `>= thumbnails.min_background_detail` |
 | `broll_background` | A slot chosen for B-roll shows it. | backdrop kind `broll` |
+| `background_no_text` | A B-roll background shows no burned-in text after the crop (OCR). | true |
+| `text_stands_alone` | The line is a complete idea: not a bare number, date or era, and no comparison without its reference. | true |
 | `broll_background_matches_text` (warn-level, under `warn_gates`) | The B-roll frame does not say the opposite of the line ("colder" on a warming map): the insert's name and trigger phrases against the line's direction words. | true |
 | `text_not_raw_transcript` | The copy is not a verbatim transcript run without a number or hook word (the edit's own card lines are exempt). | true |
 | `text_from_beats` | While an edit beat is unused, the copy is one. | true |
@@ -197,6 +214,7 @@ Every candidate is scored at full size and at 320 px wide (the feed tile, saved 
 | `thumbnails.defringe_px`, `max_edge_halo` | `40`, `15` | Cut-out edge defringe band at 2160p and the `edge_halo` limit. |
 | `thumbnails.min_face_detail` | `0.8` | `face_detail` limit. |
 | `thumbnails.broll_backgrounds` | `1` | Camera-only concepts with a B-roll frame behind the subject (0 = never). |
+| `thumbnails.broll_backgrounds_max`, `dim_room_luma`, `dim_room_detail` | `2`, `50`, `1.0` | At most this many B-roll backgrounds; beyond `broll_backgrounds`, only for a slot whose room is dimmer or flatter than these. |
 | `thumbnails.min_background_luma`, `min_background_detail` | `30`, `0.3` | `background_filled` limits. |
 | `brand_values.font`, `font_dir`, `accent_color` | from the brand file | Font (both engines use the same file) and the accent of the last word. |
 

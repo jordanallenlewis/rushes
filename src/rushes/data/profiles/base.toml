@@ -429,6 +429,9 @@ defringe_px = 40.0
 max_edge_halo = 15.0
 min_face_detail = 0.8
 broll_backgrounds = 1
+broll_backgrounds_max = 2
+dim_room_luma = 50.0
+dim_room_detail = 1.0
 min_background_luma = 30.0
 min_background_detail = 0.3
 

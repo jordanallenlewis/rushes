@@ -53,6 +53,22 @@ ARTICLES = ("the ", "a ", "an ")
 ARTICLES_WORDS = {"the", "a", "an"}
 CREDIT = re.compile(r"\b(?:footage|courtesy|credit|source|©|copyright|public domain)\b", re.I)
 KIND_RANK = {"stat-card": 0, "callout": 0, "title-card": 1, "end-card": 1, "accent": 2}
+# A line must say something on its own: no bare number, date or era ("19th century"), no comparison without what it
+# compares to ("~10°F colder").
+ERA = {
+    "century", "centuries", "decade", "decades", "year", "years", "era", "eras", "age", "ages", "month", "months",
+    "day", "days", "week", "weeks", "today", "now", "then",
+}  # fmt: skip
+UNITS = {
+    "f", "c", "k", "m", "x", "km", "kg", "mph", "mm", "cm", "ft", "lb", "lbs", "gb", "mb", "ms", "s", "h", "hr", "hrs",
+    "degree", "degrees", "percent", "pct", "°f", "°c",
+}  # fmt: skip
+COMPARATIVES = {
+    "colder", "warmer", "hotter", "cooler", "more", "less", "fewer", "higher", "lower", "bigger", "smaller", "larger",
+    "faster", "slower", "greater", "worse", "better", "cheaper", "older", "newer", "longer", "shorter", "stronger",
+    "weaker", "heavier", "lighter", "deeper", "wetter", "drier",
+}  # fmt: skip
+REFERENCE = {"than", "since", "vs", "versus", "before", "ago", "ever", "already", "from", "compared", "until", "after"}
 
 
 def tokens(text: str) -> list[str]:
@@ -67,6 +83,27 @@ def has_number(text: str) -> bool:
 def has_hook(text: str, hooks: tuple[str, ...] | list[str] = HOOK_WORDS) -> bool:
     want = {h.lower() for h in hooks}
     return bool(set(tokens(text)) & want)
+
+
+def _numeric(tok: str) -> bool:
+    return bool(re.fullmatch(r"[\d.,/%$€£'-]*\d[\d.,/%$€£'-]*(?:st|nd|rd|th|s|k|m|bn)?", tok)) or bool(NUM.fullmatch(tok))
+
+
+def stands_alone(text: str) -> tuple[bool, str | None]:
+    """A complete idea on its own: ``(True, None)``, else ``(False, why)``. A bare number, date or era with no claim
+    ("1/5", "19th century", "2023 was the year") and a comparison with no reference ("~10°F colder": colder than
+    what?) fail; a line that names what it compares to ("+2°F since the 1800s", "Ice age: ~10°F colder",
+    "Already warmer") or makes a claim ("The year of finding out") passes."""
+    toks = tokens(text)
+    if not toks:
+        return False, "no words"
+    ref = bool(set(toks) & REFERENCE) or ":" in str(text)
+    if set(toks) & COMPARATIVES and not ref:
+        return False, f"comparison with no reference ({', '.join(sorted(set(toks) & COMPARATIVES))} than what?)"
+    content = [t for t in toks if t not in FUNCTION and t not in ERA and t not in UNITS and not _numeric(t)]
+    if not content and not ref:
+        return False, "a bare number, date or era with no claim"
+    return True, None
 
 
 def spoken_ngram(text: str, words: list[dict]) -> bool:
@@ -104,6 +141,19 @@ def _fit(text: str, max_words: int) -> str | None:
     return " ".join(words) if 0 < len(words) <= max_words else None
 
 
+def _reference_line(rest: str, value: str, max_words: int) -> str | None:
+    """``rest: value`` within ``max_words`` ("the last ice age" + "~10°F colder" -> "Ice age: ~10°F colder"): the
+    leading article and then the leading words of ``rest`` go first (its head noun is last)."""
+    head = _clause(rest).split()
+    vals = value.split()
+    while head and (head[0].lower() in ARTICLES_WORDS or len(head) + len(vals) > max_words):
+        head = head[1:]
+    if not head or not vals:
+        return None
+    head[0] = head[0][:1].upper() + head[0][1:]
+    return f"{' '.join(head)}: {' '.join(vals)}"
+
+
 def never_words(graphics: dict | None, banned: list[str] | tuple[str, ...] = ()) -> set[str]:
     """Words a thumbnail never shows: ``banned`` (``thumbnails.banned_words``) and the words of every lower third (the
     speaker's name and role)."""
@@ -128,7 +178,7 @@ def edit_beats(
     (a line repeating one of its words is left out, the thumbnail complements it); ``banned``: words never shown."""
     cues = list((graphics or {}).get("cues") or [])
     stop = {"a", "the", "i", "my", "to", "of"}
-    title_words = set(tokens(title)) - stop
+    title_words = {t for t in tokens(title) if not _numeric(t)} - stop  # a number may repeat the title's
     never = never_words(graphics, banned)
     out: list[dict] = []
 
@@ -149,11 +199,16 @@ def edit_beats(
         head, sub = str(p.get("title") or "").strip(), str(p.get("subtitle") or "").strip()
         callout = kind == "stat-card" or str(c.get("reason") or "").startswith("callout")
         if callout:
+            src = "stat-card" if kind == "stat-card" else "callout"
             clause = _clause(sub)
             combined = _fit(f"{head} {clause}", max_words) if clause else None
-            add(combined, "stat-card" if kind == "stat-card" else "callout", c)
+            # "~10°F" + "colder: the last ice age" -> "Ice age: ~10°F colder" (the comparison names its reference)
+            rest = sub.split(":", 1)[1].strip() if ":" in sub and clause else ""
+            ref_line = _reference_line(rest, f"{head} {clause}", max_words) if rest else None
+            for line in sorted(filter(None, [combined, ref_line]), key=lambda x: not stands_alone(x)[0]):
+                add(line, src, c)
             if combined is None and has_number(head):
-                add(_fit(head, max_words), "stat-card" if kind == "stat-card" else "callout", c)
+                add(_fit(head, max_words), src, c)
         elif kind in ("title-card", "end-card"):
             add(_fit(_clause(head), max_words), kind, c)
     for cue in (captions or {}).get("cues") or []:
@@ -172,9 +227,10 @@ def edit_beats(
             if len(run) >= 2:
                 add(" ".join(run), "accent", None)
 
-    def rank(x: dict) -> tuple:  # a lone number ("1/5") reads after every full line
+    def rank(x: dict) -> tuple:  # a line that does not stand alone ("~10°F colder", "1/5") reads after every full one
+        alone = stands_alone(x["text"])[0]
         lone = len(x["text"].split()) < 2
-        return (KIND_RANK.get(x["source"].split(":", 1)[1], 3) + (2.5 if lone else 0.0), not x["number"])
+        return (not alone, KIND_RANK.get(x["source"].split(":", 1)[1], 3) + (2.5 if lone else 0.0), not x["number"])
 
     out.sort(key=rank)
     return out
@@ -192,9 +248,11 @@ WARM = {
 
 
 def polarity(text: str) -> int:
-    """+1 when ``text`` speaks of more/warmer/rising, -1 of less/colder/falling, 0 when neither or both."""
+    """+1 when ``text`` speaks of more/warmer/rising (or a signed rise, ``+2°F``), -1 of less/colder/falling (``-3%``),
+    0 when neither or both."""
     words = set(tokens(text))
-    up, down = bool(words & WARM), bool(words & COLD)
+    up = bool(words & WARM) or bool(re.search(r"(?:^|\s)\+\d", str(text)))
+    down = bool(words & COLD) or bool(re.search(r"(?:^|\s)[-−]\d", str(text)))
     return 0 if up == down else (1 if up else -1)
 
 
