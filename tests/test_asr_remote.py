@@ -129,3 +129,87 @@ def test_a_remote_stage_is_placed_on_the_worker_lane_and_re_admitted_where_it_fa
     run_ctx.on_backend = lambda bound, b: asked.append(backend_placement(run_ctx, bound, b))
     assert tr.faster_whisper(run_ctx, _wav(run_ctx)) == WORDS
     assert asked and not asked[-1].lane.startswith("remote:")
+
+
+# ---- the worker offers asr/faster-whisper on CUDA only when CTranslate2 can load its CUDA libraries
+
+
+@pytest.fixture
+def ct2_env(monkeypatch, tmp_path):
+    """faster-whisper "installed", one CUDA device, CTranslate2 4.x, no NVIDIA wheels and nothing on the system path:
+    each test adds what it needs. Records every library load (by full path or by name)."""
+    real = importlib.util.find_spec
+    monkeypatch.setattr(importlib.util, "find_spec", lambda name, *a: object() if name == "faster_whisper" else real(name, *a))
+    monkeypatch.setattr(asr_mod, "cuda_devices", lambda: 1)
+    monkeypatch.setattr(asr_mod, "_ct2_major", lambda: 4)
+    monkeypatch.setattr(asr_mod, "_platform", "win32")
+    monkeypatch.setattr(asr_mod, "_nvidia_roots", lambda: [])
+    monkeypatch.setattr(asr_mod, "_add_dll_dir", lambda d: None)
+    asr_mod.cuda_libs_missing.cache_clear()
+    loaded: list[str] = []
+    system: set[str] = set()
+
+    def load(name: str) -> None:
+        if Path(name).is_absolute() and Path(name).is_file() or name in system:
+            loaded.append(name)
+            return
+        raise OSError(f"cannot load {name}")
+
+    monkeypatch.setattr(asr_mod, "_load_library", load)
+    yield {"loaded": loaded, "system": system, "root": tmp_path / "site" / "nvidia"}
+    asr_mod.cuda_libs_missing.cache_clear()
+
+
+def _offered_backends(tmp_path) -> list[str]:
+    w = Worker(token=TOKEN, root=tmp_path / "w", engines=["asr/faster-whisper"])
+    return w.health()["engines"]["asr/faster-whisper"]["backends"]
+
+
+def test_cuda_is_not_offered_when_cublas_12_and_cudnn_9_are_missing(ct2_env, tmp_path, capsys):
+    """The PC worker had a CUDA driver (ctranslate2 counts the device) but only the CUDA 13 wheels onnxruntime uses: a
+    transcription there would fail at the first cuBLAS call. It must advertise CPU only, and say what is missing."""
+    eng = ASR.engines()["asr/faster-whisper"]
+    assert not eng.probe("cuda") and eng.probe("cpu")
+    assert _offered_backends(tmp_path) == ["cpu"]
+    err = capsys.readouterr().err
+    assert "cublas64_12.dll" in err and "nvidia-cublas-cu12" in err
+
+
+def test_cuda_is_offered_with_the_nvidia_wheels_loaded_by_full_path(ct2_env, tmp_path, monkeypatch):
+    import os
+
+    root = ct2_env["root"]
+    for rel in asr_mod.CT2_CUDA_LIBS["win32"]:
+        sub = "cublas/bin" if rel.startswith("cublas") else "cudnn/bin"
+        (root / sub).mkdir(parents=True, exist_ok=True)
+        (root / sub / rel).write_bytes(b"MZ")
+    dirs: list[str] = []
+    monkeypatch.setattr(asr_mod, "_nvidia_roots", lambda: [root])
+    monkeypatch.setattr(asr_mod, "_add_dll_dir", dirs.append)
+    monkeypatch.setenv("PATH", os.environ.get("PATH", ""))
+    eng = ASR.engines()["asr/faster-whisper"]
+    assert eng.probe("cuda")
+    assert _offered_backends(tmp_path) == ["cuda", "cpu"]
+    assert ct2_env["loaded"] and all(Path(p).is_absolute() for p in ct2_env["loaded"])  # the wheel copy first
+    assert sorted(dirs) == sorted({str(root / "cublas" / "bin"), str(root / "cudnn" / "bin")})
+    assert str(root / "cublas" / "bin") in os.environ["PATH"].split(os.pathsep)  # for CTranslate2's by-name loads
+
+
+def test_system_cuda_libraries_count_too(ct2_env):
+    ct2_env["system"].update(asr_mod.CT2_CUDA_LIBS["win32"])
+    assert ASR.engines()["asr/faster-whisper"].probe("cuda")
+
+
+def test_linux_names_and_unknown_ctranslate2_majors(ct2_env, monkeypatch):
+    monkeypatch.setattr(asr_mod, "_platform", "linux")
+    assert "libcublas.so.12" in asr_mod.cuda_libs_missing()
+    asr_mod.cuda_libs_missing.cache_clear()
+    monkeypatch.setattr(asr_mod, "_ct2_major", lambda: 5)  # built against another CUDA: trust the device count
+    assert asr_mod.cuda_libs_missing() == ()
+    assert ASR.engines()["asr/faster-whisper"].probe("cuda")
+
+
+def test_no_cuda_device_never_touches_the_libraries(ct2_env, monkeypatch):
+    monkeypatch.setattr(asr_mod, "cuda_devices", lambda: 0)
+    assert not ASR.engines()["asr/faster-whisper"].probe("cuda")
+    assert ct2_env["loaded"] == []

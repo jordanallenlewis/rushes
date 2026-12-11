@@ -38,9 +38,24 @@ input files), and the token is sent over **plain HTTP** unless a TLS proxy is in
        --allow-ip 192.168.1.10 --engines matte/birefnet --idle-exit 1800
    ```
 
-   Add `asr/faster-whisper` to `--engines` (and `pip install "rushes[asr]"` on the worker) to transcribe there too:
-   speech recognition is the `asr` engine family, so with the worker set it runs on its CUDA first and falls back to
-   this machine like any other engine. Only faster-whisper goes out; whisper.cpp and sidecar transcripts stay local.
+   Add `asr/faster-whisper` to `--engines` to transcribe there too: speech recognition is the `asr` engine family, so
+   with the worker set it runs on its CUDA first and falls back to this machine like any other engine. Only
+   faster-whisper goes out; whisper.cpp and sidecar transcripts stay local. Install it into the worker environment
+   without its dependency on the CPU `onnxruntime` package (which would overwrite `onnxruntime-gpu`), plus cuBLAS 12
+   for CTranslate2 4.x, which the CUDA 13 wheels of `onnxruntime-gpu` do not include:
+
+   ```bash
+   uv pip install --python worker-venv --no-deps "faster-whisper>=1.1"
+   uv pip install --python worker-venv "ctranslate2>=4,<5" "huggingface-hub>=0.21" "tokenizers>=0.13,<1" av tqdm \
+       nvidia-cublas-cu12
+   ```
+
+   The cuDNN 9 wheel `onnxruntime-gpu[cuda,cudnn]` installed serves CTranslate2 too; add `nvidia-cudnn-cu12` only on a
+   worker without one, since the two cuDNN wheels share a folder. The worker loads these libraries from the NVIDIA
+   wheels itself and advertises `asr/faster-whisper` on `cuda` only when they load; otherwise its health lists `cpu`
+   only, its log names the missing library, and the client keeps transcription local with `the worker offers
+   asr/faster-whisper on no GPU backend`. Whisper weights are downloaded by the worker on its first transcription
+   (into `RUSHES_MODELS` when set).
    While the worker transcribes or mattes, this machine runs the stages that do not need it (audio, captions) at the
    same time (ADR 0020).
 5. Allow TCP 8792 **from the client's address only** in the host firewall. Never forward the port from your router.
