@@ -26,9 +26,9 @@ if [[ -n "${RUSHES_SCRUB_EXTRA:-}" && -f "$RUSHES_SCRUB_EXTRA" ]]; then
 fi
 pat=$(IFS='|'; echo "${P[*]}")
 # The project's own public addresses (repository, raw files, container image) carry the account name, and the owner's
-# name (the maintainer) and the one tracked README link to his site are allowed (project ownership, see GOVERNANCE.md);
+# name (the maintainer) and links to his site that carry the three UTM parameters (campaign rushes) are allowed (project ownership, see GOVERNANCE.md);
 # they are the only allowed forms of it. Exact-match only: any other use of the name still fails.
-OWN='(github\.com|raw\.githubusercontent\.com|ghcr\.io)/''jor''danallenlewis/rushes(\.git)?([/#:@"'"'"'`)>[:space:]]|$)|Jor''dan Allen( Lewis)?|jor''danallenlewis\.com/\?ut''m_source=github&ut''m_medium=readme&ut''m_campaign=rushes'
+OWN='(github\.com|raw\.githubusercontent\.com|ghcr\.io)/''jor''danallenlewis/rushes(\.git)?([/#:@"'"'"'`)>[:space:]]|$)|Jor''dan Allen( Lewis)?|jor''danallenlewis\.com/\?ut''m_source=[a-z0-9-]+&ut''m_medium=[a-z0-9-]+&ut''m_campaign=rushes'
 HANDLE='jor''danallenlewis'
 own() { sed -E "s,${OWN},<repo>\\3,Ig"; }
 
