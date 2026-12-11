@@ -33,6 +33,10 @@ contributions are usually small and concrete.
 - **No secrets, personal paths or hostnames** in code, docs, tests or fixtures. `scripts/scrub_check.sh` runs in CI.
 - **Publishing stays safe.** Anything that uploads defaults to private and reads the privacy back.
 
+## Testing the latest main
+
+To try what has merged without cloning, install the nightly wheel or pull `ghcr.io/jordanallenlewis/rushes:nightly` ([docs/how-to/nightly.md](docs/how-to/nightly.md)); it is built from `main` every night after the suite passes on Linux, macOS and Windows.
+
 ## Development setup (about 10 minutes)
 
 You need Git, Python 3.11 or newer, [uv](https://docs.astral.sh/uv/getting-started/installation/) and `ffmpeg` (with

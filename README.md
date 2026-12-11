@@ -162,6 +162,8 @@ docker run --rm ghcr.io/jordanallenlewis/rushes --help  # CPU image: FFmpeg and 
 > pipx install --editable ".[asr,align]"
 > ```
 
+Want the latest `main` instead? A nightly pre-release wheel and container image are published every day ([docs/how-to/nightly.md](docs/how-to/nightly.md)); unstable, not for real work.
+
 Optional engines are extras: `pipx install "rushes[asr,align]"` (the Quickstart's set), or `matte`, `face`, `graphics`,
 `ocr`, `publish`, `serve`, `all` ([docs/hardware.md](docs/hardware.md)); with uv, `uvx --from "rushes[asr,align]" rushes`.
 The container keeps your footage under `/work` and downloaded models in `/cache`:
