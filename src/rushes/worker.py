@@ -853,6 +853,7 @@ class Worker:
         error: dict[str, str] | None = None
         cancel_at: float | None = None
         done_at: float | None = None
+        t_spawn = time.monotonic()
         process.start()
         child.close()
         try:
@@ -883,6 +884,10 @@ class Worker:
                     kind, value = parent.recv()
                 except (EOFError, BrokenPipeError, OSError):
                     break
+                if "first_message_s" not in vram:
+                    vram["first_message_s"] = round(time.monotonic() - t_spawn, 2)  # spawn + imports + registry
+                if kind == "log" and "first_batch_s" not in vram and " batch " in str(value):
+                    vram["first_batch_s"] = round(time.monotonic() - t_spawn, 2)  # + model and session load
                 if kind == "log":
                     job_log(value)
                 elif kind == "warning":
@@ -905,6 +910,11 @@ class Worker:
                     process.join(5)
             parent.close()
         vram["after_exit"] = self.sessions.probe(backend)
+        vram["child_total_s"] = round(time.monotonic() - t_spawn, 2)
+        job_log(
+            f"child startup: first message {vram.get('first_message_s', '-')} s, first batch "
+            f"{vram.get('first_batch_s', '-')} s, whole child {vram['child_total_s']} s"
+        )
         if control.event.is_set():
             raise EngineError("failed", f"remote job cancelled ({control.reason or 'client request'})")
         if error is not None:

@@ -12,12 +12,14 @@ import shutil
 import struct
 import subprocess
 import tempfile
+import threading
 import uuid
 import wave
 from pathlib import Path
 
 from rushes.engines.asr import AsrReq
 from rushes.engines.matte import MatteLowReq
+from rushes.engines.ports import EngineError
 from rushes.engines.remote import PROTOCOL, PROTOCOL_MINOR, Client, RemoteConfig, encode_value
 from rushes.worker import Worker
 
@@ -117,7 +119,17 @@ class Runner:
         if self.client:
             return self.client.run(msg, logs.append)
         lines: list[dict] = []
-        result = self.worker.run(msg, lines.append)
+        done = threading.Event()
+
+        def beat() -> None:  # the client does this for a real run; without it the lease expires after 90 s
+            while not done.wait(10.0):
+                self.worker.heartbeat_job(msg["job"])
+
+        threading.Thread(target=beat, daemon=True).start()
+        try:
+            result = self.worker.run(msg, lines.append)
+        finally:
+            done.set()
         logs.extend(str(line["log"]) for line in lines if isinstance(line.get("log"), str))
         return result
 
@@ -126,7 +138,12 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--worker", help="worker base URL; token comes from RUSHES_REMOTE_TOKEN")
     parser.add_argument("--matte-video", type=Path, help="local video used to build the lossless matte proxy")
+    parser.add_argument("--models", type=Path, help="model folder (RUSHES_MODELS) for an in-process run")
     args = parser.parse_args()
+    if args.models:
+        os.environ["RUSHES_MODELS"] = str(args.models)
+    if not args.worker and not os.environ.get("RUSHES_MODELS"):
+        print("note: RUSHES_MODELS is not set; an in-process run uses the default cache. Pass --models DIR if a model is 'not downloaded'.")
     failures: list[str] = []
     with tempfile.TemporaryDirectory(prefix="rushes-worker-vram-") as raw:
         root = Path(raw)
@@ -141,7 +158,14 @@ def main() -> int:
         matte_samples: list[tuple[int, int, float]] = []
         for label, eid, req, params in jobs:
             before, logs = gpu_used(), []
-            result = runner.run(eid, req, params, logs)
+            try:
+                result = runner.run(eid, req, params, logs)
+            except EngineError as e:
+                hint = " (set --models DIR or RUSHES_MODELS to the worker's model folder)" if "not downloaded" in str(e) else ""
+                failures.append(f"{label}: {e}{hint}")
+                continue
+            startup = result.get("vram") or {}
+            print(f"{label}: child startup first message {startup.get('first_message_s')} s, first batch {startup.get('first_batch_s')} s")
             after = gpu_used()
             print(f"{label}: {before} MiB before, {after} MiB after exit; vram={result.get('vram')}")
             if after > before + 600:

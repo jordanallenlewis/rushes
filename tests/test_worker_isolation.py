@@ -52,7 +52,7 @@ def test_gpu_jobs_spawn_fresh_children_and_forward_events(tmp_path):
     with pytest.raises(ProcessLookupError):
         os.kill(first.pid, 0)
     assert {next(iter(line)) for line in lines if line} >= {"log", "warning", "diagnostics"}
-    assert {"before", "after_exit", "child_peak"} <= set(first_result["vram"])
+    assert {"before", "after_exit", "child_peak", "first_message_s", "child_total_s"} <= set(first_result["vram"])
 
 
 def test_cancel_terminates_a_stuck_child(tmp_path, monkeypatch):
