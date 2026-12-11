@@ -6,6 +6,7 @@ import type { RunView } from '../../src/lib/runModel';
 import {
   PHASES,
   computeLine,
+  computeRows,
   costLine,
   currentPhase,
   failureMeta,
@@ -191,5 +192,18 @@ describe('compute line', () => {
   it('returns null without a heavy running stage', () => {
     expect(computeLine(fold([start(['cut']), begin('cut')]), {})).toBeNull();
   });
-});
 
+  it('builds device and timing rows only for heavy stages in the run', () => {
+    seq = 0;
+    const r = fold([
+      start(['cut', 'transcribe', 'bokeh', 'render']), begin('cut'), done('cut', 2),
+      begin('transcribe'), event('device', 'transcribe', { backend: 'cpu' }), done('transcribe', 14),
+      begin('bokeh'), event('device', 'bokeh', { backend: 'remote:pc' }), done('bokeh', 194),
+    ]);
+    expect(computeRows(r, { render: 80 })).toEqual([
+      { stage: 'transcribe', name: 'Speech-to-text', device: 'CPU', timing: 'done 14s' },
+      { stage: 'bokeh', name: 'Blur', device: 'PC GPU', timing: 'done 3:14' },
+      { stage: 'render', name: 'Render', device: 'Not run yet', timing: 'not started 1:20' },
+    ]);
+  });
+});

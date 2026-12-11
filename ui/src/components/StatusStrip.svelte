@@ -1,9 +1,10 @@
 <script lang="ts">
   import type { RunSummary, RemedyAction } from '../lib/runState';
-  import { computeLine, failureMeta, phases as phaseViews, remedyCostLine } from '../lib/runState';
+  import { computeLine, computeRows, failureMeta, phases as phaseViews, remedyCostLine } from '../lib/runState';
   import { leadStage, type RunView } from '../lib/runModel';
   import Icon from './Icon.svelte';
   import PhaseBar from './PhaseBar.svelte';
+  import WhereStepsRun from './WhereStepsRun.svelte';
 
   let {
     summary, run, lastSecs, detailsOpen = false, allSigned = false, busy = false,
@@ -16,8 +17,11 @@
   const ps = $derived(phaseViews(run));
   const cur = $derived(leadStage(run, lastSecs));
   const compute = $derived(computeLine(run, lastSecs));
+  const hasComputeRows = $derived(computeRows(run, lastSecs).length > 0);
   const started = $derived(run.started == null ? null : new Date(run.started * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }));
   const icon = $derived(summary.kind === 'failed' ? 'octagon' : summary.kind === 'needs-you' ? 'person' : summary.kind === 'done' ? 'check' : summary.kind === 'running' || summary.kind === 'starting' ? 'dot-lg' : 'pause');
+  let whereOpen = $state(false);
+  let whereButton = $state<HTMLButtonElement>();
 </script>
 
 <section class="status-strip panel {summary.kind}">
@@ -80,8 +84,9 @@
   {/if}
 
   {#if ps.length}<PhaseBar phases={ps} waitingForSignoff={summary.kind === 'needs-you'} />{/if}
-  {#if compute}<p class="compute"><Icon name="chip" />{compute}</p>{/if}
+  {#if compute || hasComputeRows}<p class="compute">{#if compute}<Icon name="chip" />{compute}{/if} <button bind:this={whereButton} class="where" onclick={() => (whereOpen = true)}>Where steps run</button></p>{/if}
 </section>
+{#if whereOpen}<WhereStepsRun {run} {lastSecs} returnTo={whereButton} onclose={() => (whereOpen = false)} />{/if}
 
 <style>
   .status-strip { position: relative; padding: var(--s-16) var(--s-24); border-radius: var(--r-lg); overflow: hidden; }
@@ -100,6 +105,7 @@
   .sub { margin-top: var(--s-4); }
   .timing { text-align: right; }
   .timing b { display: block; font-size: var(--fs-xl); line-height: var(--lh-xl); font-weight: 600; }
+  .timing small { display: block; }
   .timing .unknown { color: var(--c-muted); font-size: var(--fs-sm); }
   .timing small, .meta, .cost, .finishing { color: var(--c-faint); font-size: var(--fs-xs); line-height: var(--lh-xs); }
   .why, .meta { margin-top: var(--s-8); }
@@ -115,6 +121,8 @@
   .sign-steps .current { color: var(--c-info); }
   .sign-steps .stale { color: var(--c-warning); }
   .compute { display: flex; align-items: center; gap: var(--s-8); margin-top: var(--s-16); color: var(--c-muted); font-size: var(--fs-md); }
+  .where { min-height: 36px; padding: 0; border: 0; background: transparent; color: var(--c-text); font: inherit; text-decoration: underline; cursor: pointer; }
+  @media (pointer: coarse) { .where { min-height: 44px; } }
   @media (max-width: 600px) {
     .status-strip { padding: var(--s-16); }
     .top { grid-template-columns: minmax(0, 1fr) auto; }

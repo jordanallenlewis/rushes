@@ -62,6 +62,7 @@
         }
       ],
       "confidence": 0.92,
+      "video_t": 7.1,
       "decision": "removed:7.1"
     }
   ],
@@ -81,7 +82,8 @@
           "why": "sounds rushed"
         }
       ],
-      "confidence": 0.8
+      "confidence": 0.8,
+      "video_t": 4.0
     }
   ],
   "captions": [
@@ -163,6 +165,7 @@
         }
       ],
       "confidence": 0.865,
+      "video_t": 12.4,
       "decision_id": "move:5c1e0a9b2d",
       "candidates": null,
       "criteria": null,

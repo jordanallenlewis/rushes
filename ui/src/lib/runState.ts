@@ -345,6 +345,37 @@ const COMPUTE_NAMES: Record<string, string> = {
   transcribe: 'Speech-to-text', matte: 'Matting', skin: 'Skin', bokeh: 'Blur', render: 'Render', thumbnails: 'Thumbnails',
 };
 
+export interface ComputeRow {
+  stage: string;
+  name: string;
+  device: string;
+  timing: string;
+}
+
+function computeDevice(raw: string | null): string {
+  if (!raw) return 'Not run yet';
+  const device = deviceLabel(raw);
+  if (device.kind === 'cpu') return /local/i.test(device.name) ? 'This computer · CPU' : device.name;
+  if (device.kind === 'gpu') return `This computer · ${device.name === 'GPU' ? 'GPU' : device.name}`;
+  if (/^(pc|worker pc)$/i.test(device.name)) return 'PC GPU';
+  return `${device.name.replace(/[-_]+/g, ' ')} GPU`;
+}
+
+export function computeRows(r: RunView, lastSecs: Record<string, number>): ComputeRow[] {
+  return r.order.flatMap((name) => {
+    if (!HEAVY.has(name)) return [];
+    const stage = r.stages[name];
+    const secs = stage?.secs ?? lastSecs[name];
+    const state = stage?.status === 'done' ? 'done' : stage?.status === 'running' ? 'running' : stage?.status === 'failed' ? 'failed' : 'not started';
+    return [{
+      stage: name,
+      name: COMPUTE_NAMES[name] ?? capitalize(plainStage(name).replace(/^the /, '')),
+      device: computeDevice(stage?.backend ?? stage?.lane ?? null),
+      timing: secs == null ? state : `${state} ${fmtSecs(secs)}`,
+    }];
+  });
+}
+
 export function computeLine(r: RunView, lastSecs: Record<string, number>): string | null {
   const running = r.order.map((name) => r.stages[name]).filter((stage) => stage?.status === 'running' && HEAVY.has(stage.name));
   if (!running.length) return null;

@@ -4,6 +4,7 @@
   import type { Session } from '../lib/session.svelte';
   import { bindKeys } from '../lib/keys';
   import { newestFrame, type KeptFrame } from '../lib/frameStrip';
+  import { seek } from '../lib/seek.svelte';
   import { withSchedStatus } from '../lib/runModel';
   import type { RunSummary, RemedyAction } from '../lib/runState';
   import Details from '../components/Details.svelte';
@@ -33,7 +34,28 @@
   const scrubStage = $derived(!following && holdStage ? holdStage : autoStage);
   const kept = $derived(scrubStage ? (s.frames.byStage[scrubStage] ?? []) : []);
   $effect(() => { const first = reducedMotion && !following && !pinned ? kept[0] : null; if (first) untrack(() => (pinned = first)); });
-  $effect(() => { const stage = r.current; if (stage && app.caps.frame_history && !untrack(() => s.frames.byStage[stage])) s.frames.reload(stage, true); });
+  $effect(() => {
+    if (!app.caps.frame_history) return;
+    const names = r.order.filter((name) => name === r.current || !!r.stages[name]?.frame);
+    for (const name of names) if (!untrack(() => s.frames.byStage[name])) s.frames.reload(name, true);
+  });
+  $effect(() => {
+    const request = seek.value;
+    if (!request) return;
+    let best: { stage: string; frame: KeptFrame; distance: number } | null = null;
+    for (const [stage, frames] of Object.entries(s.frames.byStage)) {
+      for (const frame of frames) {
+        const distance = Math.abs(frame.t_out - request.t);
+        if (!best || distance < best.distance || (distance === best.distance && frame.seq < best.frame.seq)) best = { stage, frame, distance };
+      }
+    }
+    if (best) {
+      holdStage = best.stage;
+      following = false;
+      pinned = best.frame;
+      seek.consume(request.id);
+    }
+  });
 
   onMount(() => bindKeys([
     { keys: 'Space', what: 'Play or pause the preview', group: 'Run', run: () => togglePreview() },

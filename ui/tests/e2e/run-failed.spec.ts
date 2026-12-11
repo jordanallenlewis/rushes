@@ -19,7 +19,8 @@ test('a failed check explains the problem and sends the named repair', async ({ 
   await expect(page.locator('figcaption.cap')).toHaveCount(0); // the rendered frame has its captions burned in
   await expect(page.getByRole('button', { name: 'Let the agent decide' })).toHaveCount(0);
   await expect(page.getByText(/^Live ·/)).toHaveCount(0);
-  const cards = await page.locator('.decs').evaluate((el) => { const c = el.cloneNode(true) as HTMLElement; c.querySelectorAll('.raw').forEach((n) => n.remove()); return c.textContent ?? ''; });
+  await page.getByRole('region', { name: 'Agent decisions' }).getByRole('button', { name: /Camera moves/ }).click();
+  const cards = await page.getByRole('complementary', { name: 'Agent' }).evaluate((el) => { const c = el.cloneNode(true) as HTMLElement; c.querySelectorAll('.raw').forEach((n) => n.remove()); return c.textContent ?? ''; });
   expect(cards).not.toMatch(/scale0|move:|removed:|not: scale/);
   await expect(page.locator('summary', { hasText: 'Mode' })).toBeVisible();
   await expect(page.getByRole('radiogroup')).toHaveCount(0);

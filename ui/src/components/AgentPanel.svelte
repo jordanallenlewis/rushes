@@ -5,13 +5,17 @@
   import type { RunSummary } from '../lib/runState';
   import { plainStage } from '../lib/remedies';
   import type { Candidate } from '../lib/agentModel';
+  import { confidenceWord, groupDecisions, groupSummary, worthALook } from '../lib/decisionGroups';
+  import { seek } from '../lib/seek.svelte';
   import Icon from './Icon.svelte';
 
   // Always visible: what the agent is doing, what is next, what it is preparing, what it is deciding between and
   // why it decided. Fed only by structured events; before the agent emits its own (A6/A7), the pipeline's own
   // events fill Now / Up next, labelled as such. The same view renders a finished run's recorded events (audit).
   let { s, summary }: { s: Session; summary: RunSummary } = $props();
-  let filter = $state<string>('all');
+  let dismissed = $state<string[]>([]);
+  let accepted = $state<string[]>([]);
+  let openGroups = $state<string[]>([]);
 
   const a = $derived(s.agent);
   const r = $derived(s.run);
@@ -27,9 +31,12 @@
   const waitingNow = $derived(live ? a.waiting : null);
   const quietQuestions = $derived(summary.kind === 'failed' || summary.kind === 'stopped' || summary.kind === 'done');
   let questionsOpen = $state(false);
-  const stages = $derived([...new Set(a.decisions.map((d) => d.stage).filter(Boolean))] as string[]);
-  const shown = $derived(filter === 'all' ? a.decisions : a.decisions.filter((d) => d.stage === filter));
+  const groups = $derived(groupDecisions(a.decisions));
+  const skipped = $derived(groups.find((group) => group.id === 'skipped')?.count ?? 0);
+  const shownGroups = $derived(groups.filter((group) => group.id !== 'skipped'));
+  const worth = $derived(worthALook(a.decisions).filter((decision) => !dismissed.includes(decision.id)));
   const canWrite = $derived(app.caps.feedback);
+  $effect(() => { const run = a.run; if (run) { dismissed = []; accepted = []; openGroups = []; } });
 
   function pick(id: string, c: Candidate) {
     if (!canWrite) return app.toast('info', 'Picking for the agent comes with the feedback step (R3).');
@@ -40,6 +47,14 @@
     if (!canWrite) return app.toast('info', 'Answering the agent comes with the feedback step (R3).');
     s.edit((fb, changes) => ({ fb, changes: [...changes.filter((x) => x.id !== id), { id, value: { answer: value ?? 'default' }, label: value ? `answer: ${value}` : 'let the agent decide' }] }));
   }
+  function rejectGroup(id: string, name: string) {
+    if (!canWrite) return app.toast('info', 'Rejecting decisions comes with the feedback step (R3).');
+    const changeId = `agent-group:${id}`;
+    s.edit((fb, changes) => ({ fb, changes: [...changes.filter((x) => x.id !== changeId), { id: changeId, value: { reject: id }, label: `reject: ${name}` }] }));
+    app.toast('ok', `Marked ${name} for a change; save feedback to send it.`);
+  }
+  function show(t: number | undefined) { if (t != null) seek.request(t); }
+  function toggleGroup(id: string) { openGroups = openGroups.includes(id) ? openGroups.filter((item) => item !== id) : [...openGroups, id]; }
   const preview = (p?: string) => (p ? app.client.preview(s.take, s.profile, p) : null);
   const ago = (t: number) => (r.started ? fmtTime(Math.max(0, t - r.started)) : '');
 </script>
@@ -62,6 +77,23 @@
         <p class="quiet">Waiting for a run.</p>
       {/if}
     </section>
+    {/if}
+
+    {#if worth.length}
+      <section aria-label="Worth a look">
+        <h3 class="label">Worth a look</h3>
+        <ol class="worth">
+          {#each worth as d (d.id)}
+            {@const confidence = confidenceWord(d.confidence)}
+            <li>
+              <b>{d.choice}</b>
+              {#if confidence.word}<span class="confidence"><i class:amber={confidence.badge === 'amber'} class:hollow={confidence.badge === 'hollow'}></i>{confidence.word} {confidence.pct}%</span>{/if}
+              <p>{d.why}</p>
+              <div class="item-actions"><button class="btn sm" disabled={d.video_t == null} title={d.video_t == null ? 'This decision has no video time.' : 'Pin the nearest rendered frame'} onclick={() => show(d.video_t)}>Show me</button><button class="btn sm" onclick={() => (dismissed = [...dismissed, d.id])}>Keep</button></div>
+            </li>
+          {/each}
+        </ol>
+      </section>
     {/if}
 
     {#if !waitingNow && next.length}
@@ -111,28 +143,40 @@
       </section>
     {/if}
 
-    <section>
+    <section aria-label="Agent decisions">
       <div class="dh">
-        <h3 class="label">Decisions</h3>
-        {#if stages.length > 1}
-          <select bind:value={filter} aria-label="Filter decisions by stage">
-            <option value="all">all stages</option>
-            {#each stages as st (st)}<option value={st}>{st}</option>{/each}
-          </select>
-        {/if}
+        <h3 class="label">Decisions{skipped ? ` · ${skipped} skipped` : ''}</h3>
       </div>
-      {#if shown.length}
-        <ol class="decs">
-          {#each shown as d (d.id)}
-            <li class="enter">
-              <div class="top"><b>{d.choice}</b>{#if d.confidence != null}<span class="conf num" title="How sure the agent is that this was the right call: higher means it had stronger evidence.">{Math.round(d.confidence * 100)}% sure</span>{/if}</div>
-              <p>{d.why}</p>
-              {#if d.rejected.length}<p class="rej">Instead of: {d.rejected.map((x) => x.label + (x.why ? ` (${x.why})` : '')).join('; ')}</p>{/if}
-              <small>{d.stage ? plainStage(d.stage).replace(/^the /, '') : ''}{ago(d.t) ? ` · ${ago(d.t)}` : ''}</small>
-              {#if d.decision || d.raw}<details class="raw"><summary>Details</summary><p class="mono">{#if d.raw}{d.raw}<br />{/if}{#if d.decision}{d.decision}<br />{/if}{#if d.stage}stage: {d.stage}{/if}</p></details>{/if}
-            </li>
+      {#if shownGroups.length}
+        <div class="groups">
+          {#each shownGroups as group (group.id)}
+            <div class="decision-group" class:accepted={accepted.includes(group.id)}>
+              <button class="group-row" aria-expanded={openGroups.includes(group.id)} onclick={() => toggleGroup(group.id)}>
+                <span class="group-icon" aria-hidden="true"><Icon name={group.id === 'sound' ? 'note' : group.id === 'titles' ? 'note' : group.id === 'broll' ? 'film' : group.id === 'camera' ? 'eye' : group.id === 'layout' ? 'split' : 'spark'} /></span>
+                <span class="group-copy"><b>{group.name}</b><small>{groupSummary(group)}</small></span>
+                <span class="count num">{group.count}</span>
+                {#if group.unsure}<span class="unsure num"><Icon name="warn" size={13} />{group.unsure} unsure</span>{/if}
+                <Icon name="chevron-down" size={14} />
+              </button>
+              <div class="group-actions"><button class="btn sm" onclick={() => (accepted = [...new Set([...accepted, group.id])])}>{accepted.includes(group.id) ? 'Kept' : 'Keep'}</button><button class="btn sm" onclick={() => rejectGroup(group.id, group.name)}>Reject</button></div>
+              {#if openGroups.includes(group.id)}
+                <ol class="decs">
+                  {#each group.items as d (d.id)}
+                    {@const confidence = confidenceWord(d.confidence)}
+                    <li class="enter">
+                      <button class="decision-title" disabled={d.video_t == null} title={d.video_t == null ? 'This decision has no video time.' : 'Pin the nearest rendered frame'} onclick={() => show(d.video_t)}>{d.choice}</button>
+                      {#if confidence.word}<span class="confidence"><i class:amber={confidence.badge === 'amber'} class:hollow={confidence.badge === 'hollow'}></i>{confidence.word} {confidence.pct}%</span>{/if}
+                      <p>{d.why}</p>
+                      {#if d.rejected.length}<p class="rej">Instead of: {d.rejected.map((x) => x.label + (x.why ? ` (${x.why})` : '')).join('; ')}</p>{/if}
+                      <small>{d.stage ? plainStage(d.stage).replace(/^the /, '') : ''}{ago(d.t) ? ` · ${ago(d.t)}` : ''}</small>
+                      {#if d.raw}<details class="raw"><summary>Details</summary><p class="mono">{d.raw}</p></details>{/if}
+                    </li>
+                  {/each}
+                </ol>
+              {/if}
+            </div>
           {/each}
-        </ol>
+        </div>
       {:else}
         <p class="quiet">{a.seen ? 'No decisions yet.' : 'The agent reports each choice here, with its reasons and the options it turned down.'}</p>
       {/if}
@@ -175,10 +219,30 @@
     .opts { gap: 8px; }
   }
   .dh { display: flex; align-items: center; justify-content: space-between; }
-  select { background: var(--c-raised); color: var(--c-text); border: 1px solid var(--c-line); border-radius: var(--r-sm); padding: 3px 6px; font: inherit; font-size: var(--fs-sm); }
+  .worth, .decs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-8); }
+  .worth li { padding: var(--s-8); border: 1px solid var(--c-line); border-radius: var(--r-md); background: var(--c-raised); }
+  .worth b { display: block; }
+  .worth p { margin-top: var(--s-4); color: var(--c-muted); font-size: var(--fs-sm); }
+  .item-actions, .group-actions { display: flex; gap: var(--s-8); margin-top: var(--s-8); }
+  .confidence { display: inline-flex; align-items: center; gap: var(--s-4); color: var(--c-muted); font-size: var(--fs-xs); }
+  .confidence i { width: 7px; height: 7px; border-radius: 50%; }
+  .confidence i.amber { background: var(--c-warning); }
+  .confidence i.hollow { border: 1px solid var(--c-muted); }
+  .groups { display: flex; flex-direction: column; gap: var(--s-8); }
+  .decision-group { padding: var(--s-8); border: 1px solid var(--c-line); border-radius: var(--r-md); background: var(--c-raised); }
+  .decision-group.accepted { border-color: var(--c-success); }
+  .group-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto auto; align-items: center; gap: var(--s-8); width: 100%; min-height: 44px; padding: 0; border: 0; background: transparent; color: var(--c-text); text-align: left; cursor: pointer; }
+  .group-copy { display: flex; flex-direction: column; min-width: 0; }
+  .group-copy small { overflow: hidden; color: var(--c-muted); font-size: var(--fs-xs); text-overflow: ellipsis; white-space: nowrap; }
+  .group-icon { display: grid; place-items: center; color: var(--c-muted); }
+  .count { color: var(--c-muted); }
+  .unsure { display: flex; align-items: center; gap: var(--s-4); color: var(--c-warning); font-size: var(--fs-xs); }
+  .group-actions { justify-content: flex-end; margin-top: 0; }
   .decs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
-  .decs li { padding: 10px; border-radius: var(--r-md); background: var(--c-raised); border: 1px solid var(--c-line); }
-  .decs .top { display: flex; justify-content: space-between; gap: 8px; }
+  .decs { margin-top: var(--s-8); }
+  .decs li { padding: var(--s-8); border-top: 1px solid var(--c-line); }
+  .decision-title { min-height: 36px; padding: 0; border: 0; background: transparent; color: var(--c-text); font: inherit; font-weight: 600; text-align: left; cursor: pointer; }
+  .decision-title:disabled { cursor: default; }
   .decs p { color: var(--c-muted); font-size: var(--fs-sm); margin-top: 2px; }
   .decs .rej { color: var(--c-faint); }
   .decs small { color: var(--c-faint); font-size: var(--fs-xs); }
@@ -187,5 +251,5 @@
   .badge { min-width: 22px; padding: 0 6px; border-radius: var(--r-pill); background: var(--c-info-tint); color: var(--c-info); text-align: center; font-size: var(--fs-xs); }
   .raw summary { cursor: pointer; color: var(--c-faint); font-size: var(--fs-xs); margin-top: 4px; }
   .raw p { color: var(--c-faint); font-size: var(--fs-xs); word-break: break-all; }
-  .conf { font-size: var(--fs-xs); color: var(--c-muted); }
+  @media (pointer: coarse) { .item-actions .btn, .group-actions .btn, .decision-title { min-height: 44px; } }
 </style>

@@ -29,6 +29,7 @@ export interface Decided {
   raw?: string; // the recorded choice text before it was put into plain words
   stage: string | null;
   t: number;
+  video_t?: number;
 }
 export interface Uncertain {
   id: string;
@@ -130,6 +131,7 @@ export function agentReduce(s: AgentView, ev: { type: string; run?: string }): A
         choice: str(e.choice) || (e.chosen == null ? (e.type === 'decided' && 'chosen' in e ? 'none of them' : '') : describe(e.chosen)),
         why: str(e.why) || str(e.reason), rejected: rejectedAny(e.rejected),
         confidence: num(e.confidence) ?? null, decision: str(e.decision) || str(e.decision_id) || null, stage: e.stage, t: e.t,
+        ...(num(e.video_t) != null ? { video_t: num(e.video_t) } : {}),
       };
       if (str(e.message) && !str(e.choice)) d.choice = d.choice ? `${str(e.message)}: ${d.choice}` : str(e.message);
       const plain = plainChoice(str(e.message), e.chosen);

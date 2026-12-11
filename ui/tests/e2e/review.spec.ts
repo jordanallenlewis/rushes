@@ -2,11 +2,11 @@ import { expect, test } from '@playwright/test';
 
 test.beforeEach(async ({ page }) => {
   await page.goto('#/take/sample-take/talking-head/review');
-  await expect(page.getByRole('region', { name: 'Decisions' }).locator('li.dec').first()).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Decisions', exact: true }).locator('li.dec').first()).toBeVisible();
 });
 
 test('approve, reject, undo and note at the playhead, then save', async ({ page }) => {
-  const list = page.getByRole('region', { name: 'Decisions' });
+  const list = page.getByRole('region', { name: 'Decisions', exact: true });
   const first = list.locator('li.dec').first();
   await first.getByRole('button', { name: /^Approve/ }).click();
   await expect(first.getByRole('button', { name: /^Approve/ })).toHaveAttribute('aria-pressed', 'true');
@@ -24,7 +24,7 @@ test('approve, reject, undo and note at the playhead, then save', async ({ page 
 });
 
 test('clicking a decision seeks the player and marks it current', async ({ page }) => {
-  const item = page.getByRole('region', { name: 'Decisions' }).locator('li.dec').nth(4);
+  const item = page.getByRole('region', { name: 'Decisions', exact: true }).locator('li.dec').nth(4);
   await item.locator('button.body').click();
   await expect(item).toHaveAttribute('aria-current', 'true');
 });
