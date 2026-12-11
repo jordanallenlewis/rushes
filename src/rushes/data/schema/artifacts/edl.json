@@ -50,6 +50,9 @@
         "at_frame": {"type": "integer", "minimum": 0},
         "at": {"type": "number", "minimum": 0},
         "at_take": {"type": "number", "minimum": 0},
+        "tail_s": {"type": "number", "minimum": 0},
+        "speech_end": {"type": ["number", "null"]},
+        "tight": {"type": "boolean"},
         "frames": {"type": "integer", "minimum": 1},
         "duration": {"type": "number", "exclusiveMinimum": 0},
         "reason": {"type": "string", "minLength": 1}
