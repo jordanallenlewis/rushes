@@ -67,6 +67,11 @@ jobs:
         env: {RUSHES_ASR_SMOKE: "1"}
         run: uv run pytest -q -n auto -m "not budget"
       - name: Time and CPU budgets (alone, after the parallel suite)
+        # The self-hosted pool shares its CPUs with heavier work at a lower priority, by design: there the budgets are looser.
+        env:
+          RUSHES_E2E_BUDGET_S: ${{ runner.environment == 'self-hosted' && '300' || '' }}
+          RUSHES_SMOKE_BUDGET_S: ${{ runner.environment == 'self-hosted' && '300' || '' }}
+          RUSHES_DRAFT_CPU_RATIO: ${{ runner.environment == 'self-hosted' && '0.4' || '' }}
         run: uv run pytest -q -m budget
 
   build:

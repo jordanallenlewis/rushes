@@ -383,7 +383,7 @@ def test_smoke_screen_camera_whole_pipeline(tmp_path: Path, monkeypatch: pytest.
         assert main(["review-pack", str(take), "--profile", str(profile), "--hardware", "cpu", "--out", str(out)]) == 0
     assert not calls
     elapsed = time.perf_counter() - started
-    budget = float(os.environ.get("RUSHES_SMOKE_BUDGET_S", "90"))
+    budget = float(os.environ.get("RUSHES_SMOKE_BUDGET_S") or "90")
     assert elapsed < budget, f"synthetic screen/camera smoke took {elapsed:.1f} s (budget {budget:.0f} s)"
 
     ingest = read_artifact(out / "work" / "ingest.json", "ingest")
