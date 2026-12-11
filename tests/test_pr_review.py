@@ -245,3 +245,23 @@ def test_pr_for_head_finds_the_one_open_pr_with_that_head_fork_or_not():
     assert pr_review.pr_for_head(_FakeGitHub([{"number": 1, "head": {"sha": a}}, {"number": 2, "head": {"sha": a}}]), a) is None
     with pytest.raises(SystemExit):
         pr_review.pr_for_head(gh, "main; rm -rf /")
+
+
+def test_owner_name_and_tracked_site_links_pass_but_untracked_fail():
+    site = "https://jor" + "danallenlewis.com/"
+    utm = "?ut" + "m_source=%s&ut" + "m_medium=%s&ut" + "m_campaign=rushes"
+    ok = [
+        "+By Jor" + "dan Allen Lewis.",
+        "+[site](" + site + utm % ("github", "readme") + ")",
+        "+[space](" + site + utm % ("hf", "space") + ")",
+    ]
+    bad = ["+[site](" + site + ")", "+[site](" + site + "?ut" + "m_source=x)"]
+    pages = "jor" + "danallenlewis.github.io/"
+    ok += ["+[web](https://" + pages + "rushes/docs/)", "+[web](https://" + pages + "rushes)"]
+    bad += ["+[x](https://" + pages + "other/)", "+[x](https://" + pages + "rushes-evil/)"]
+    for line in ok:
+        r = run(files=GOOD_FILES + [f("docs/x.md", patch="@@ -0,0 +1 @@\n" + line + "\n")])
+        assert "**Private data:**" not in joined(r.must), line
+    for line in bad:
+        r = run(files=GOOD_FILES + [f("docs/x.md", patch="@@ -0,0 +1 @@\n" + line + "\n")])
+        assert "**Private data:**" in joined(r.must), line
