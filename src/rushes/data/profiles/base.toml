@@ -239,6 +239,10 @@ lead_s = 0.2
 merge_gap_s = 2.0
 join_guard_s = 0.3
 transition_s = 0.4
+fit = "auto"
+push_in = 1.06
+static_motion = 10.0
+max_static_s = 3.0
 
 [broll.inserts]
 
@@ -367,6 +371,7 @@ av_sync_ms = 100.0
 max_pause = 1.2
 min_lead_s = 0.1
 min_tail_s = 0.3
+tail_max_jump = 3.0
 caption_min_contrast = 4.5
 caption_legible_contrast = 3.0  # caption_legibility: text vs the brightest detail under a busy cue, after its scrim
 contact_sheet = true

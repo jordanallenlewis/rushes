@@ -923,6 +923,30 @@ SPEC: dict[str, dict[str, tuple]] = {
             {"minimum": 0, "maximum": 2},
         ),
         "transition_s": (F, "broll: crossfade in and out of each span (seconds, inside the span).", {"minimum": 0, "maximum": 2}),
+        "fit": (
+            S,
+            "broll: a clip with black bars (a pillarbox or letterbox) is cropped to its picture, then fills the frame: "
+            "auto (cropped to fill when that loses at most 12%, else over a blurred fill of itself), cover, blur, or "
+            "contain (picture.fit as it is, bars kept).",
+            {"enum": ["auto", "cover", "blur", "contain"]},
+        ),
+        "push_in": (
+            F,
+            "broll: a still insert (motion under broll.static_motion) eases in from 1.0 to this scale over its span, "
+            "at most 0.02 per second (1 = no push-in).",
+            {"minimum": 1, "maximum": 1.2},
+        ),
+        "static_motion": (
+            F,
+            "broll: an insert whose mean luma change over one second (0..255, measured at 320 px) is under this is a "
+            "still picture (a slow globe, a held chart).",
+            {"minimum": 0, "maximum": 255},
+        ),
+        "max_static_s": (
+            F,
+            "broll_not_static gate: the longest a still B-roll picture may stay on screen without a push-in (seconds).",
+            {"minimum": 0},
+        ),
     },
     "layout": {
         "enabled": (
@@ -1352,6 +1376,12 @@ SPEC: dict[str, dict[str, tuple]] = {
         "min_tail_s": (
             F,
             "edges_clean gate: the master runs at least this long (s) after its last word, so it never ends on the word.",
+            {"minimum": 0},
+        ),
+        "tail_max_jump": (
+            F,
+            "tail_continuity gate: the largest step in mean luma (8-bit levels; chroma half of it) between two frames "
+            "of the master's last second that no planned cut, fade or overlay edge explains.",
             {"minimum": 0},
         ),
         "min_lead_s": (

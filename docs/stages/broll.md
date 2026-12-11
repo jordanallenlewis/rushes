@@ -90,6 +90,25 @@ master frame with `picture.fit`:
   (down to half speed); `"loop"` starts the clip again with a crossfade (`broll.transition_s`, at most a third of the
   clip).
 
+**Black bars and still pictures.** Before it renders a span the stage measures the part of the clip the span shows,
+on small gray frames (`rushes.broll.bar_shares`, `motion`, `picture_plan`), and records what it found and did under
+the span's `picture` in `work/broll.json`:
+
+- A **pillarbox or letterbox** (a matched pair of black bars, centred as a fit pads them, while the picture reaches the
+  other two edges) is cropped away, and the picture then fills the frame. `broll.fit = "auto"` (the default) crops it
+  to fill (`cover`) when that loses at most 12% of it, else lays it over a blurred, dimmed fill of itself (`blur`,
+  like `picture.fit = "blur"`); `"cover"` or `"blur"` forces one; `"contain"` keeps `picture.fit` and the bars. A chart
+  or globe on its own black background with margins all round (or off-centre) has no bars and is left as it is.
+- A **still picture** (mean luma change over one second under `broll.static_motion`, 10 on 0..255: a slowly turning
+  globe, a held chart) gets a slow push-in, eased in and out (`ease-in-out`, centred, the moves stage's sub-pixel
+  `perspective` path) from 1.0 to `broll.push_in` (1.06) over the span, never faster than 0.02 scale per second, so a
+  short insert pushes less. `broll.push_in = 1` turns it off.
+
+qa measures the same on the master between each span's crossfades: `broll_no_bars` fails a pillarbox or letterbox
+(unless `broll.fit = "contain"`), and `broll_not_static` fails a still picture without a push-in on screen longer than
+`broll.max_static_s` (3 s). In the review that added them, a slowly turning sea-level globe sat pillarboxed on black
+for 3.5 s.
+
 Each clip is registered as a **base-layer overlay** (`layer = "base"`, the full frame, z 5). The render composites it
 like any overlay (the window path), with an alpha crossfade at both ends (at most a third of the span). A data insert
 eases in and out over 1 s (`transition_s` per insert; a smoothstep curve, `fade.ease = "smooth"` in the overlay

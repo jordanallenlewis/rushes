@@ -476,3 +476,107 @@ def covered(spans: list[dict], f0: int, f1: int) -> dict | None:
 def touching(spans: list[dict], f0: int, f1: int) -> dict | None:
     """A span that shares any frame with ``[f0, f1)``, if any."""
     return next((s for s in spans if int(s["f0"]) < f1 and f0 < int(s["f1"])), None)
+
+
+# ------------------------------------------------------------------------------------------------ an insert's picture
+# The stage measures each span's window of its clip on small gray frames (8-bit, about 320 px wide) and plans the fit
+# and a slow push-in from these; qa measures the same on the master. Pure: numpy arrays in, numbers out.
+
+BAR_LUMA = 24.0  # a column or row whose brightest pixels stay under this over the window is a black bar
+BAR_MIN = 0.03  # a dark edge narrower than this share of the frame is not a pillarbox or letterbox
+BAR_SYM = 0.015  # the two bars of a pillarbox (letterbox) differ by at most this share: a fit centres the picture
+BAR_ACROSS = 0.06  # and the picture reaches within this share of the other two edges
+COVER_MAX_CROP = 0.12  # fit = auto: content that fills the frame losing at most this share is cropped to fill
+STATIC_MOTION = 10.0  # broll.static_motion default: mean luma change over 1 s under this is a still picture
+PUSH_IN = 1.06  # broll.push_in default: a still insert's slow push-in ends at this scale
+PUSH_RATE = 0.02  # the push-in never runs faster than this much scale per second (a short insert pushes less)
+MAX_STATIC_S = 3.0  # broll.max_static_s default: qa fails a still B-roll picture (no push) on screen longer than this
+FITS = ("auto", "cover", "blur", "contain")
+
+
+def bar_shares(frames) -> dict[str, float]:  # noqa: ANN001 - (n, h, w) uint8 / float array
+    """Share of the frame each black bar takes (``left``, ``right``, ``top``, ``bottom``; 0 = none): the run of
+    columns / rows from that edge whose brightest pixels (99.5th percentile) stay under ``BAR_LUMA`` in the typical
+    (median) frame, so a crossfade's few frames do not hide a bar; only a pillarbox or letterbox pair counts
+    (``boxed``)."""
+    import numpy as np  # noqa: PLC0415
+
+    f = np.asarray(frames, dtype=np.float32)
+    if f.ndim != 3 or not f.size:
+        return {"left": 0.0, "right": 0.0, "top": 0.0, "bottom": 0.0}
+    _, h, w = f.shape
+    cols = np.median(np.percentile(f, 99.5, axis=1), axis=0) >= BAR_LUMA  # per frame, then the typical frame
+    rows = np.median(np.percentile(f, 99.5, axis=2), axis=0) >= BAR_LUMA
+
+    def run(lit, n: int) -> float:
+        k = int(np.argmax(lit)) if lit.any() else n
+        return round(k / n, 4) if k / n >= BAR_MIN else 0.0
+
+    if not cols.any():  # an all-black window: nothing to fit, no bars to report
+        return {"left": 0.0, "right": 0.0, "top": 0.0, "bottom": 0.0}
+    return boxed({"left": run(cols, w), "right": run(cols[::-1], w), "top": run(rows, h), "bottom": run(rows[::-1], h)})
+
+
+def boxed(edges: dict[str, float]) -> dict[str, float]:
+    """The dark edges that are a pillarbox or letterbox: a matched pair (both at least ``BAR_MIN``, within ``BAR_SYM``
+    of each other, as a fit pads) while the other axis' picture all but reaches the frame (under ``BAR_ACROSS``). A
+    chart or globe on its own black background, with margins all round or off-centre, has none."""
+    out = {"left": 0.0, "right": 0.0, "top": 0.0, "bottom": 0.0}
+    for a, b, c, d in (("left", "right", "top", "bottom"), ("top", "bottom", "left", "right")):
+        pair = edges[a] >= BAR_MIN and edges[b] >= BAR_MIN and abs(edges[a] - edges[b]) <= BAR_SYM
+        if pair and max(edges[c], edges[d]) < BAR_ACROSS:
+            out[a], out[b] = edges[a], edges[b]
+    return out
+
+
+def content_box(bars: dict[str, float]) -> tuple[float, float, float, float]:
+    """``(x, y, w, h)``, normalised: the picture inside the bars."""
+    x, y = float(bars["left"]), float(bars["top"])
+    return x, y, max(0.05, 1.0 - x - float(bars["right"])), max(0.05, 1.0 - y - float(bars["bottom"]))
+
+
+def motion(frames, fps: float) -> float:  # noqa: ANN001
+    """Median mean-absolute luma change between frames one second apart (or first to last when shorter)."""
+    import numpy as np  # noqa: PLC0415
+
+    f = np.asarray(frames, dtype=np.float32)
+    if len(f) < 2:
+        return 0.0
+    lag = max(1, min(len(f) - 1, round(fps)))
+    return round(float(np.median([np.abs(f[i + lag] - f[i]).mean() for i in range(len(f) - lag)])), 3)
+
+
+def picture_plan(bars: dict[str, float], mot: float, dur_s: float, src: tuple[int, int], out: tuple[int, int], cfg: dict) -> dict:
+    """How one span's clip is fitted and moved. ``cfg``: ``fit`` (auto | cover | blur | contain), ``push_in`` (the end
+    scale of a still picture's push-in; 1 = none), ``static_motion``.
+
+    * ``fit``: ``contain`` keeps the profile's ``picture.fit`` and any bars. Otherwise a clip with bars is cropped to
+      its picture first; ``auto`` then fills the frame (``cover``) when that loses at most ``COVER_MAX_CROP`` of it,
+      else puts it over a blurred fill of itself (``blur``); ``cover`` / ``blur`` force one.
+    * ``push``: a still picture (``motion`` under ``static_motion``) eases in from 1.0 to ``push_in``, never faster
+      than ``PUSH_RATE`` per second, so a still never sits on screen without moving."""
+    fit = str(cfg.get("fit") or "auto")
+    has_bars = any(v > 0 for v in bars.values())
+    box = content_box(bars)
+    if fit == "contain" or not has_bars:
+        how, box_out = None, None
+    else:
+        ca = (box[2] * src[0]) / max(1e-6, box[3] * src[1])
+        ta = out[0] / max(1, out[1])
+        loss = 1.0 - min(ca / ta, ta / ca)
+        how = fit if fit in ("cover", "blur") else ("cover" if loss <= COVER_MAX_CROP else "blur")
+        box_out = [round(v, 4) for v in box]
+    still = mot < float(cfg.get("static_motion", STATIC_MOTION))
+    target = float(cfg.get("push_in", PUSH_IN))
+    push = None
+    if still and target > 1.0 and dur_s > 0:
+        push = [1.0, round(min(target, 1.0 + PUSH_RATE * dur_s), 4)]
+        if push[1] <= 1.001:
+            push = None
+    return {"bars": bars, "motion": mot, "still": still, "fit": how, "box": box_out, "push": push}
+
+
+def still_spans(shown: list[dict], max_static_s: float) -> list[dict]:
+    """qa: the spans (``{"id", "seconds", "still", "push"}``) that show a still picture without a push-in for longer
+    than ``max_static_s``."""
+    return [s for s in shown if s["seconds"] > max_static_s and s["still"] and not s.get("push")]

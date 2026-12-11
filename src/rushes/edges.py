@@ -446,6 +446,16 @@ def key_points(plan: dict | None) -> KeyPoints:
 # ------------------------------------------------------------------------------------------------ the edges of the edit
 
 
+SCENE_END_GUARD = 0.004  # an end on a scene cut stops this far before it: the frame snap (ends round up) stays out of it
+
+
+def next_scene(scene_starts: list[float], t: float) -> float | None:
+    """Where a piece whose last word ends at source time ``t`` must end at the latest: just before the first scene
+    start (a hard picture cut in the source) after ``t``, or None when no cut follows."""
+    c = min((float(x) for x in scene_starts if float(x) > t + 1e-6), default=None)
+    return None if c is None else max(t, c - SCENE_END_GUARD)
+
+
 def fit_edges(
     pieces: list[dict],
     words: list[dict],
@@ -469,8 +479,11 @@ def fit_edges(
     * start: ``max(room, onset - lead_in)`` where ``onset`` walks back from the first kept word along the envelope and
       ``room`` is the latest of the scene start, the end of speech the cut removes and t = 0. A piece whose first word
       lies in a later scene never starts before that scene (a black card ends there).
-    * end: the last piece runs to ``voice_end + max(post_roll, tail)``, held back by the source end, cut speech and
-      voice the transcript has no words for (``voice_follows``: the cut holds the last picture for the rest of the beat).
+    * end: the last piece runs to ``voice_end + max(post_roll, tail)``, held back by the source end, cut speech,
+      voice the transcript has no words for (``voice_follows``: the cut holds the last picture for the rest of the beat)
+      and the next scene start after the last word (``scene_end``: the next shot, often another exposure or grade,
+      never shows for the last frames; the cut holds the last picture for the rest of the beat). No piece ends in the
+      scene after the one its last word is in.
 
     Returns the facts the EDL records under ``edges`` (``onset``, ``lead_s``, ``tail_s``, ``scene_start``,
     ``last_word_t1``, ``sentence_end``, ...)."""
@@ -478,12 +491,17 @@ def fit_edges(
     kw = [w for w in words if sent_of.get(w["i"]) in kept]
     if not pieces or not kw:
         return {}
-    for p in pieces:  # never start in a scene before the one the piece's first word is in
+    for p in pieces:  # never start in a scene before the one the piece's first word is in, nor end in the next one
         first = next((w for w in kw if w["t1"] > p["src0"]), None)
         if first is not None:
             c = max((x for x in scene_starts if x <= first["t0"] + 0.01), default=0.0)
             if p["src0"] < c < p["src1"]:
                 p["src0"] = c
+        last = next((w for w in reversed(kw) if w["t0"] < p["src1"]), None)
+        if last is not None:
+            c = next_scene(scene_starts, last["t1"])
+            if c is not None and p["src0"] < c < p["src1"]:
+                p["src1"] = c  # the pause after its last word crosses a picture cut: the next shot never flashes in
     p0, pn = pieces[0], pieces[-1]
     w0 = next((w for w in kw if w["t1"] > p0["src0"]), kw[0])
     scene = max((x for x in scene_starts if x <= w0["t0"] + 0.01), default=0.0)
@@ -513,7 +531,9 @@ def fit_edges(
     # hears it in the last 0.1 s): while the last BUS_TAIL_S before the end holds 30 ms or more of it, the end moves
     # back before that run of voice, far enough that the frame snap (the end rounds up) stays out of it, never into
     # the last word. The render holds the last picture, silent, for the rest of the beat (``voice_follows``).
-    hi = min([duration] + [max(ve, a - 0.03) for a in nxt_cut])
+    scene_end = next_scene(scene_starts, wl["t1"])  # the tail beat stays in the last word's shot (a hard picture cut
+    # after it is another shot, often another exposure or grade; the render holds the last frame for the rest)
+    hi = min([duration] + [max(ve, a - 0.03) for a in nxt_cut] + ([max(wl["t1"], scene_end)] if scene_end is not None else []))
     end = min(hi, max(pn["src1"], ve + max(post_roll, tail)))
     lv, voice_follows = set(live), False
     while end > ve:
@@ -527,6 +547,8 @@ def fit_edges(
     info = {
         "onset": round(onset, 4),
         "scene_start": round(scene, 4),
+        "scene_end": None if scene_end is None else round(scene_end, 4),
+        "scene_follows": scene_end is not None and float(end) >= scene_end - 1e-6,  # the tail stops on that cut
         "first_word_t0": w0["t0"],
         "voice_end": round(ve, 4),
         "last_word_t1": wl["t1"],

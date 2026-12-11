@@ -256,6 +256,24 @@ GATE_HELP: dict[str, GateHelp] = {
         "Re-run from the broll stage: it butt-joins spans closer than 0.5 s. To keep the speaker on screen between "
         "shots instead, raise broll.min_gap_s; a span set by hand should touch the next or leave a real pause.",
     ),
+    "broll_no_bars": GateHelp(
+        "A B-roll shot shows black bars (a pillarbox or letterbox) around its picture; qa.json info.broll_picture "
+        "lists the spans and the bars measured on the master.",
+        'Re-run from the broll stage with broll.fit = "auto" (the default: cropped to fill, or over a blurred fill of '
+        'itself), "cover" or "blur"; set broll.fit = "contain" only to keep the bars on purpose.',
+    ),
+    "broll_not_static": GateHelp(
+        "A B-roll shot holds a still picture (no camera movement, little motion) on screen too long; qa.json "
+        "info.broll_picture lists the spans.",
+        "Re-run from the broll stage: a still insert gets a slow push-in (broll.push_in, default 1.06; keep it above "
+        "1). Lower that insert's max_s, or raise broll.max_static_s to accept a longer still shot.",
+    ),
+    "tail_continuity": GateHelp(
+        "The picture jumps in brightness or colour on the master's last frames with no cut or fade there (the look "
+        "drops out, or the source's next shot shows); qa.json info.tail_continuity lists the frames.",
+        "Re-run from the cut stage: the tail now stops at the source's next scene start and holds the last frame "
+        "(cut.tail, cut.lead_pad). If the jump is intended, raise qa.tail_max_jump.",
+    ),
     "moves_cut_step": GateHelp(
         "A cut changes the framing by more than 7% from one frame to the next (a hard punch-in): it reads as a jolt.",
         'Re-run from the moves stage: its presets (moves.style = "subtle" or "energetic") keep hard punches at '
