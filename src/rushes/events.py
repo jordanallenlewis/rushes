@@ -208,6 +208,9 @@ class Events:
         self._started = 0
         self._last_progress: dict[str, float] = {}
         self._high: dict[str, float] = {}  # per stage, its highest fraction so far: progress never runs backwards
+        self._last_event: dict[str, float] = {}  # per open stage, monotonic time of its last emitted event
+        self._last_fraction: dict[str, float] = {}  # per stage, its last known progress fraction
+        self._last_message: dict[str, str] = {}  # per stage, its last non-empty progress message
         self._last_frame: dict[str, float] = {}
         self._live_busy = False  # a live frame is being read back from a video in the background
         self._live_thread: threading.Thread | None = None
@@ -274,7 +277,21 @@ class Events:
                 validate(ev)
             self._seq += 1
             self._write(json.dumps(ev, separators=(",", ":"), default=str) + "\n")
+            if stage is not None:
+                self._last_event[stage] = _clock()
+                if type_ == "progress":
+                    if ev.get("fraction") is not None:
+                        self._last_fraction[stage] = float(ev["fraction"])
+                    if ev.get("message"):
+                        self._last_message[stage] = str(ev["message"])
             return ev
+
+    def stage_activity(self, stage: str) -> tuple[float, float | None, str | None] | None:
+        """Last event time and known progress for an open stage, atomically; ``None`` once it is closed."""
+        with self._lock:
+            if stage not in self._open:
+                return None
+            return self._last_event[stage], self._last_fraction.get(stage), self._last_message.get(stage)
 
     def close(self) -> None:
         """Close the work file and every sink this emitter opened from a path or fd (never stdout / stderr)."""
@@ -318,6 +335,7 @@ class Events:
             self._run = f"{time.strftime('%Y%m%dT%H%M%S')}-{uuid.uuid4().hex[:8]}"
             self._seq, self._t_run, self._stages, self._started = 0, _clock(), list(stages), 0
             self._open, self._lane, self._last_progress, self._high = {}, {}, {}, {}
+            self._last_event, self._last_fraction, self._last_message = {}, {}, {}
             self._last_frame, self._devices, self._kept = {}, set(), {}
             self._mode = mode
             graph = {k: list(v) for k, v in deps.items()} if deps is not None else None
@@ -438,6 +456,7 @@ class Events:
         message: str | None = None,
         force: bool = False,
         stage: str | None = None,
+        heartbeat: bool = False,
     ) -> None:
         """Report progress of the running stage. Without ``fraction``, ``piece`` of ``pieces`` (0-based, the piece just
         finished) gives it; without ``fps`` / ``eta_s``, frames and the stage's elapsed time give them. Throttled to
@@ -464,7 +483,17 @@ class Events:
                 eta_s = round(elapsed * (1 - fraction) / fraction, 1)
             fields = {"fraction": None if fraction is None else round(fraction, 4), "piece": piece, "pieces": pieces}
             lane = self._lane.get(stage)
-            self.emit("progress", stage, **fields, frames=frames, fps=fps, eta_s=eta_s, message=message, lane=lane)
+            self.emit(
+                "progress",
+                stage,
+                **fields,
+                frames=frames,
+                fps=fps,
+                eta_s=eta_s,
+                message=message,
+                lane=lane,
+                heartbeat=heartbeat or None,
+            )
 
     def preview(self, path: str | Path, kind: str | None = None, piece: int | None = None) -> None:
         """A file the running stage wrote for people to look at (a still, a contact sheet, a short clip)."""
