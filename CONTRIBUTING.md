@@ -126,6 +126,8 @@ not required for a PR, but a maintainer looks at them before a release.
 `scripts/pr_review.py` reads the pull request (title, description, file list, patches, commits) and posts **one**
 comment that it edits in place on every push or edit, plus the `pr-review` check. It never runs your code. The rules
 are deterministic and the same for everyone, maintainers included. A maintainer still reviews the change itself.
+It runs after the small `PR review trigger` workflow finishes, so on a first-time contributor's pull request it
+waits, like CI, until a maintainer approves the workflow runs.
 
 Must fix (the check fails):
 

@@ -427,15 +427,30 @@ def post(gh: GitHub, number: int, pr: dict, r: Report, text: str) -> str:
     return url
 
 
+def pr_for_head(gh: GitHub, sha: str) -> int | None:
+    """The open pull request whose head is commit `sha` (a fork's PR included), or None."""
+    if not re.fullmatch(r"[0-9a-f]{40}", sha or ""):
+        raise SystemExit(f"not a commit sha: {sha!r}")
+    found = [p["number"] for p in gh.pages("/pulls?state=open", limit=5) if p["head"]["sha"] == sha]
+    return found[0] if len(found) == 1 else None
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY"))
-    ap.add_argument("--pr", type=int, required=True)
+    which = ap.add_mutually_exclusive_group(required=True)
+    which.add_argument("--pr", type=int)
+    which.add_argument("--head-sha", help="review the one open PR whose head is this commit")
     mode = ap.add_mutually_exclusive_group(required=True)
     mode.add_argument("--dry-run", action="store_true", help="print the comment, change nothing")
     mode.add_argument("--post", action="store_true", help="create or update the sticky comment and the check run")
     a = ap.parse_args(argv)
     gh = GitHub(a.repo, os.environ["GITHUB_TOKEN"])
+    if a.head_sha:
+        a.pr = pr_for_head(gh, a.head_sha)
+        if a.pr is None:
+            print(f"no single open pull request has head {a.head_sha}; nothing to review")
+            return 0
     data, kw = gather(gh, a.pr)
     r = review(data["pr"], data["files"], data["commits"], **kw)
     text = render(r, data["pr"]["head"]["sha"], data["pr"]["user"]["login"])
