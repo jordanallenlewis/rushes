@@ -53,7 +53,9 @@ For a single-camera talking head, when skin is the last enabled pixel-changing s
 `rushes.mezzanine.write_piece` / `skip_piece` / `write_manifest` (`work/mezz.json`); with bokeh on, bokeh reads
 `work/skin/<piece>.mkv` and writes the mezzanine. Retouched pieces are cached per source range, keyed on the rush hash,
 the range, the algorithm version, the strength, redness and beard keys, the models and the output format, so after an
-edit only changed pieces are retouched again.
+edit only changed pieces are retouched again. Pieces still to retouch run several at once (one per five threads of the
+stage's CPU share, at most four, the longest first): a piece's landmarks, masks and encode run in frame order, so one
+piece at a time left most cores idle. The pixels and records are those of one piece at a time.
 
 **Screen plus camera takes.** Skin writes camera pieces below `work/skin/cam/`. The full-frame `face` clips made by
 [layout](layout.md), the rounded/circle/cut-out card made by [camoverlay](camoverlay.md), and its morph transitions all

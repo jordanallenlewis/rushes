@@ -1,0 +1,170 @@
+"""Thumbnail picking speed: one sequential decode for many frames, the same pixels and picks as one seek per frame."""
+
+from __future__ import annotations
+
+import subprocess
+from fractions import Fraction
+
+import numpy as np
+import pytest
+
+from .test_thumbs import _analysis, _row, ffmpeg_only
+
+
+def _ntsc_clip(tmp_path, seconds: int = 6, gop: int = 59):  # noqa: ANN001, ANN202
+    """A 29.97 fps H.264 clip with B-frames and a long GOP (like a camera file): every frame looks different."""
+    rush = tmp_path / "ntsc.mp4"
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"testsrc2=size=640x360:rate=30000/1001:duration={seconds}"]
+        + ["-c:v", "libx264", "-g", str(gop), "-bf", "2", "-pix_fmt", "yuv420p", rush],
+        check=True,
+    )
+    return rush
+
+
+@ffmpeg_only
+def test_grab_many_returns_exactly_the_frames_one_seek_each_returns(tmp_path):
+    from rushes.thumbs.pick import grab_many, grab_rgb
+
+    rush = _ntsc_clip(tmp_path)
+    f = Fraction(1001, 30000)
+    exact = [float(k * f) for k in (1, 30, 59, 60, 61, 119)]  # on a frame boundary, at and around keyframes
+    times = [0.0, 0.01, 1.0, 1.001, 2.5, 3.3337, 4.9999, 5.85, *exact, *(t + 0.0004 for t in exact), *(t - 0.0004 for t in exact)]
+    got: dict[float, np.ndarray] = {}
+    for ts, rgb in grab_many(rush, times, w=320):
+        assert rgb is not None
+        for t in ts:
+            got[t] = rgb
+    assert sorted(got) == sorted({round(t, 3) for t in times})
+    for t, rgb in got.items():
+        one = grab_rgb(rush, t, 320)
+        assert one is not None and one.shape == rgb.shape
+        assert np.array_equal(one, rgb), t
+
+
+@ffmpeg_only
+def test_grab_many_reads_hundreds_of_scattered_frames_in_one_decode(tmp_path, monkeypatch):
+    """A real pick asks for ~1200 scattered frames: the selection must stay one decode (ffmpeg refuses a flat sum of a
+    few hundred terms, which silently fell back to one seek per frame)."""
+    from rushes.thumbs import pick as P
+
+    rush = _ntsc_clip(tmp_path, seconds=14)
+    fps = Fraction(30000, 1001)
+    times = [float(k / fps) + 0.001 for k in range(0, 410, 2)]  # 205 separate frames, no two adjacent
+    seeks = []
+    monkeypatch.setattr(P, "grab_rgb", lambda *a, **k: seeks.append(a[1]))
+    got = list(P.grab_many(rush, times, w=64))
+    assert not seeks, f"{len(seeks)} frames fell back to a seek"
+    assert len(got) == len(times) and all(rgb is not None for _, rgb in got)
+
+
+@ffmpeg_only
+def test_grab_many_past_the_end_falls_back_to_a_seek(tmp_path):
+    from rushes.thumbs.pick import grab_many
+
+    rush = _ntsc_clip(tmp_path, seconds=2)
+    out = dict((tuple(ts), rgb) for ts, rgb in grab_many(rush, [0.5, 1.0, 30.0], w=160))
+    assert out[(0.5,)] is not None and out[(1.0,)] is not None
+    assert out[(30.0,)] is None  # nothing there: what one seek gives
+
+
+@ffmpeg_only
+def test_picker_decodes_the_rush_in_a_few_passes_not_one_seek_per_frame(tmp_path, monkeypatch):
+    """The candidate pool of a talking-head take is hundreds of frames (dense pause search, nudges, refinement); each
+    ``grab_rgb`` seek decodes a whole GOP, which made thumbnails take 20+ minutes on a 4K minute. The picker now reads
+    its frames in batches; the picks stay those of the per-frame path."""
+    from rushes.thumbs import pick as P
+
+    rush = _ntsc_clip(tmp_path, seconds=12)
+    rows = [_row(i / 2, 0.1, 0.02) for i in range(24)]
+    words = [{"w": f"w{i}{'.' if i % 3 == 2 else ''}", "t0": i * 0.8, "t1": i * 0.8 + 0.6} for i in range(14)]
+
+    def measure(t, rgb):  # noqa: ANN001, ANN202 - a pixel-driven measure: the picks depend on the frames read
+        v = float(rgb[::8, ::8].mean()) / 255.0
+        return {"ear": 0.25 + 0.1 * v, "mar": 0.03 + 0.02 * v, "smile": v, "pucker": 0.0}
+
+    single = P.grab_rgb
+    calls = {"seek": 0, "batch": 0}
+
+    def counted(*a, **k):  # noqa: ANN002, ANN003, ANN202
+        calls["seek"] += 1
+        return single(*a, **k)
+
+    many = P.grab_many
+
+    def batched(*a, **k):  # noqa: ANN002, ANN003, ANN202
+        calls["batch"] += 1
+        return many(*a, **k)
+
+    monkeypatch.setattr(P, "grab_rgb", counted)
+    monkeypatch.setattr(P, "grab_many", batched)
+    fast = P.pick_frame_scores(_analysis(rows), rush, 3, words=words, measure=measure)
+    assert calls["batch"] >= 1 and calls["seek"] <= 2, calls  # a seek only for what the batches did not cover
+    monkeypatch.setattr(P, "grab_many", lambda src, times, w=P.MEASURE_W, threads=0: ([[t], single(src, t, w)] for t in times))
+    slow = P.pick_frame_scores(_analysis(rows), rush, 3, words=words, measure=measure)
+    assert [r["t"] for r in fast] == [r["t"] for r in slow]
+    assert [r["total"] for r in fast] == pytest.approx([r["total"] for r in slow])
+
+
+@ffmpeg_only
+def test_cutout_gives_the_matte_engine_the_stage_threads(tmp_path):
+    """The cut-out's local matte ran with one thread (``EngineCtx`` default): over a minute per 4K BiRefNet still."""
+    from PIL import Image
+
+    from rushes.engines.matte import MATTE
+    from rushes.engines.matte import fake_engine as fake_matte
+    from rushes.engines.ports import BoundEngine
+    from rushes.thumbs.cutout import cutout
+
+    frame = tmp_path / "frame.png"
+    Image.new("RGB", (320, 180), (90, 120, 150)).save(frame)
+    eng = fake_matte("disc", id="matte/fake-thumbs-threads")
+    seen = []
+    run = eng.run
+
+    def spy(req, ectx):  # noqa: ANN001, ANN202
+        seen.append(ectx.threads)
+        return run(req, ectx)
+
+    eng.run = spy
+    MATTE.register(eng)
+    try:
+        cutout(frame, BoundEngine(eng, ("cpu",)), threads=7)
+    finally:
+        MATTE._engines.pop(eng.manifest.id, None)  # noqa: SLF001
+    assert seen == [7]
+
+
+@ffmpeg_only
+def test_thumbnails_stage_reports_progress_through_its_phases(ctx_factory, tmp_path):
+    """The stage was silent for 20+ minutes (a stall alarm): it now reports progress while picking frames and for
+    every slot attempt, the fraction never running backwards, with an estimate of the time left."""
+    import io
+    import json
+
+    from rushes.engines.matte import MATTE
+    from rushes.engines.matte import fake_engine as fake_matte
+    from rushes.events import Events, check_sequence
+    from rushes.pipeline import load_stages, run_stage
+
+    from .test_thumbs import _stage_ctx
+
+    eng = fake_matte("disc", id="matte/fake-progress")
+    MATTE.register(eng)
+    try:
+        ctx = _stage_ctx(ctx_factory, tmp_path, face=True, **{"matte.engine": "matte/fake-progress"})
+        buf = io.StringIO()
+        ctx.events = Events(sinks=[buf], throttle_s=0.0, work_file=False)
+        ctx.events.start_run(ctx.outdir, ["thumbnails"], take=str(ctx.take), profile="t")
+        assert run_stage(ctx, load_stages()["thumbnails"])
+        ctx.events.end_run(True, None)
+    finally:
+        MATTE._engines.pop(eng.manifest.id, None)  # noqa: SLF001
+    evs = [json.loads(x) for x in buf.getvalue().splitlines()]
+    assert check_sequence(evs) == []
+    prog = [e for e in evs if e["type"] == "progress" and e.get("stage") == "thumbnails"]
+    fr = [e["fraction"] for e in prog]
+    assert len(prog) >= 5 and fr == sorted(fr) and fr[-1] > 0.5, fr
+    msgs = [e.get("message") or "" for e in prog]
+    assert any("candidate frames" in m for m in msgs) and any(m.startswith("thumbnail 3") for m in msgs), msgs
+    assert any(e.get("eta_s") is not None for e in prog)

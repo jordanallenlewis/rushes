@@ -592,6 +592,62 @@ def test_pooled_skin_stage_is_bit_identical_to_one_worker(ctx_factory, tmp_path,
 
 
 @ffmpeg_only
+def test_pieces_retouched_at_once_are_bit_identical_to_one_at_a_time(ctx_factory, tmp_path, fake_models, monkeypatch):
+    """Pieces never depend on each other, so skin retouches several at once (one piece alone left most cores idle
+    behind its ordered landmark, mask and encode steps: 10 minutes for a 4K minute). Every sample and every record
+    stays what one piece at a time gives."""
+    import shutil
+    import threading
+    import time
+
+    import rushes.stages.skin as mod
+
+    main = _face_clip(tmp_path / "take.mkv", 40)
+    spans = [(0.0, 0.3), (0.35, 0.6), (0.65, 1.0), (1.05, 1.3)]
+    monkeypatch.setattr(mod, "piece_concurrency", lambda budget, pieces: 1)
+    ctx, _ = _ctx(ctx_factory, main, 1.33, spans)
+    assert run_stage(ctx, load_stages()["skin"])
+    one = {f.name: _yuv(f, 0, count_frames(f)) for f in sorted(ctx.w("skin").glob("*.mkv"))}
+    one_doc = read_artifact(ctx.w("skin.json"), "skin")
+
+    shutil.rmtree(ctx.outdir)
+    monkeypatch.setenv("RUSHES_CACHE", str(tmp_path / "at-once-cache"))
+    monkeypatch.setattr(mod, "piece_concurrency", lambda budget, pieces: min(3, pieces))
+    live, peak, lock = [0], [0], threading.Lock()
+    real = mod._retouch_piece
+
+    def counted(*a, **k):  # noqa: ANN002, ANN003, ANN202
+        with lock:
+            live[0] += 1
+            peak[0] = max(peak[0], live[0])
+        try:
+            time.sleep(0.2)  # let the others start
+            return real(*a, **k)
+        finally:
+            with lock:
+                live[0] -= 1
+
+    monkeypatch.setattr(mod, "_retouch_piece", counted)
+    ctx, _ = _ctx(ctx_factory, main, 1.33, spans)
+    assert run_stage(ctx, load_stages()["skin"])
+    at_once = {f.name: _yuv(f, 0, count_frames(f)) for f in sorted(ctx.w("skin").glob("*.mkv"))}
+    assert peak[0] >= 2
+    assert sorted(at_once) == sorted(one) and len(one) == 4
+    for name in one:
+        assert np.array_equal(at_once[name], one[name]), name
+    assert read_artifact(ctx.w("skin.json"), "skin")["pieces"] == one_doc["pieces"]
+
+
+def test_piece_concurrency_follows_the_cpu_share():
+    from rushes.stages.skin import PIECE_THREADS, PIECES_AT_ONCE, piece_concurrency
+
+    assert piece_concurrency(1, 10) == 1
+    assert piece_concurrency(PIECE_THREADS * 2, 10) == 2
+    assert piece_concurrency(64, 10) == PIECES_AT_ONCE
+    assert piece_concurrency(64, 2) == 2 and piece_concurrency(64, 0) == 1
+
+
+@ffmpeg_only
 def test_second_run_serves_every_piece_from_the_range_cache(ctx_factory, tmp_path, fake_models):
     """Retouched pieces and pieces where the landmarker found no face are both cached: a forced re-run reads no
     frame through the landmarker and records the same pieces."""

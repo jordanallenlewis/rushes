@@ -22,6 +22,7 @@ from __future__ import annotations
 import json
 import re
 import shutil
+import time
 from pathlib import Path
 
 import numpy as np
@@ -67,6 +68,7 @@ from ..util import log, run
 from .package import rules_thumb_text, thumb_line_source
 
 DIR = "thumbs"
+PICK_SHARE = 0.4  # of the stage's progress: picking the frames; the rest is the slots' attempts
 FACE_NEAR_S = 0.6  # a pick uses the face track sample at most this far away
 NUMBER = re.compile(r"^(?:[$€£]?\d[\d,.]*(?:%|x)?|zero|one|two|three|four|five|six|seven|eight|nine|ten|hundred|thousand)$", re.I)
 
@@ -626,7 +628,28 @@ def thumbnails(ctx: Ctx) -> None:
     transcript = read_artifact(ctx.w("words.json"), "words") if ctx.w("words.json").exists() else []
     pool_n = max(n, n * attempts)
     limits = {k: float(T.get(k, v)) for k, v in LIMITS.items()}
-    pick_rows = pick_frame_scores(ana, rush, pool_n, words=transcript, limits=limits, need=n)
+    threads = ctx.compute_threads()  # its share of the run: render and qa may be running beside it
+    t_start = time.monotonic()
+
+    def report(fraction: float, what: str) -> None:
+        """Stage progress (picking is the first ``PICK_SHARE``, then each slot's attempts), with an estimate."""
+        fraction = min(1.0, max(0.0, fraction))
+        spent = time.monotonic() - t_start
+        eta = spent * (1 - fraction) / fraction if fraction > 0.02 else None
+        ctx.events.progress(fraction=fraction, eta_s=None if eta is None else round(eta, 1), message=what)
+
+    report(0.0, "picking frames")
+    pick_rows = pick_frame_scores(
+        ana,
+        rush,
+        pool_n,
+        words=transcript,
+        limits=limits,
+        need=n,
+        threads=threads,
+        on_progress=lambda f, what: report(PICK_SHARE * f, what),
+    )
+    report(PICK_SHARE, "frames picked")
     relaxed = max((int(r.get("relax_step") or 0) for r in pick_rows), default=0)
     if relaxed:
         used = (pick_rows[0].get("limits") or {}) if pick_rows else {}
@@ -778,6 +801,7 @@ def thumbnails(ctx: Ctx) -> None:
         frame_order = [u for u in good if round(u, 3) not in taken] or good or own
         history, best = [], None
         for attempt in range(max(1, attempts)):
+            report(PICK_SHARE + (1 - PICK_SHARE) * (i + attempt / max(1, attempts)) / n, f"thumbnail {i + 1} of {n}")
             t = frame_order[attempt % len(frame_order)] if frame_order else None
             frame_score = pick_scores.get(round(t, 3)) if t is not None else None
             context_t = backgrounds[(i + attempt) % len(backgrounds)] if backgrounds else None
@@ -809,6 +833,7 @@ def thumbnails(ctx: Ctx) -> None:
                                     accent=brand_accent,
                                     engine_params=matte_params,
                                     defringe_px=float(T.get("defringe_px", 40.0)),
+                                    threads=threads,
                                 )
                             except RushesError as e:
                                 cuts[t] = None
@@ -926,6 +951,7 @@ def thumbnails(ctx: Ctx) -> None:
             )
             if scene["reasons"].get("layout"):
                 reason = scene["reasons"]["layout"]
+            report(PICK_SHARE + (1 - PICK_SHARE) * (i + (attempt + 0.5) / max(1, attempts)) / n, f"thumbnail {i + 1}: render")
             res = engine.run(ThumbReq(tdir, scene, assets, W, H, family, fdir), ctx)
             rendered_words = decode_words(res.mask, scene)
             png = cdir / "thumb.png"

@@ -71,7 +71,10 @@ others use the presenter's room (blurred and dimmed); the flat brand surface is 
    contact. If every normal gate leaves nothing, the last resort may relax brow, blink and eye-contact gates across
    the take's bins and pauses, but it still takes the best closed mouth and never returns a mid-syllable frame. The
    recorded audit for every decoded candidate includes MAR, jaw, smile and brow
-   measurements. Without MediaPipe, YuNet eye openness still applies and unmeasured expression fields are recorded.
+   measurements. The candidates (often well over a thousand frames of a one-minute take, with the pause search,
+   nudges and refinement) are read in a few sequential decodes at 960 px, not one seek each: a seek decodes a whole
+   group of pictures of a 4K rush, which took 20+ minutes. Each frame is reduced on arrival to its measurements, so
+   memory stays flat; the decoder uses the stage's CPU share, since render and qa can run beside it. Without MediaPipe, YuNet eye openness still applies and unmeasured expression fields are recorded.
    A take with no face gets sharp, well-exposed frames, preferring pauses. When the presenter comes from the camera,
    a sharp, active main-rush frame supplies the screen context independently.
 2. **Skip redacted moments.** A frame whose time falls inside a window of `work/redact.json` (on-screen secrets the

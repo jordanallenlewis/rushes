@@ -200,6 +200,33 @@ class _Segmenter:
         self.seg.close()
 
 
+class _Shared:
+    """One segmenter for pieces retouched at once: calls take turns (it runs on every ``SEG_EVERY``-th frame only)."""
+
+    def __init__(self, seg):  # noqa: ANN001
+        import threading  # noqa: PLC0415
+
+        self.inner = seg
+        self.lock = threading.Lock()
+
+    def segment(self, rgb: np.ndarray) -> np.ndarray:
+        with self.lock:
+            return self.inner.segment(rgb)
+
+    def close(self) -> None:
+        self.inner.close()
+
+
+PIECE_THREADS = 5  # threads per piece when several pieces are retouched at once
+PIECES_AT_ONCE = 4
+
+
+def piece_concurrency(budget: int, pieces: int) -> int:
+    """How many pieces skin retouches at once: one per ``PIECE_THREADS`` of the stage's CPU share, at most
+    ``PIECES_AT_ONCE`` (each holds a few full-resolution frames in flight) and never more than there are pieces."""
+    return max(1, min(pieces, PIECES_AT_ONCE, budget // PIECE_THREADS))
+
+
 def open_models(ctx: Ctx):  # noqa: ANN201
     """(landmarker factory, segmenter or None, info). A fresh landmarker is made per piece (VIDEO mode tracks across
     frames: a piece's landmarks must not depend on the pieces before it). The landmarker is required (the stage was asked to run); the segmenter
@@ -860,99 +887,136 @@ def skin(ctx: Ctx) -> None:
     rhash = None
     total = sum(q.frames for q, _, _ in placed)
     before = 0
-    try:
-        for k, (p, _, _) in enumerate(placed):
-            key = mezzanine.piece_name(k)
-            raw0 = round((p.src0 + offset) * out_fps)
-            s0, s1 = piece_range(p, out_fps, out_fps, offset=offset)
-            dst = piece_file(ctx, role, key)
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            reason = _coverage(p, raw0, n_rush, role, out_fps, tail_clone) if p.frames > 0 else "empty piece"
-            if reason is None and _has_face(track, p.src0, p.src1) is False:
-                reason = f"no face in the face track for {p.src0:.2f}-{p.src1:.2f} s"
-            rec = {"frames": p.frames, "src": [s0, s1]}
-            if reason is None and unavailable:
-                reason = unavailable
-            if reason is None and models is None:
-                try:
-                    new_lm, sg, info = open_models(ctx)
-                except StageFailed as e:
-                    # a default-on finish must not stop a hands-off run: pass every piece through, say why and how
-                    from ..models import degraded  # noqa: PLC0415
+    # 1. in order: what each piece needs (pass through, the range cache, or a retouch)
+    plan: list[dict] = []
+    for k, (p, _, _) in enumerate(placed):
+        key = mezzanine.piece_name(k)
+        raw0 = round((p.src0 + offset) * out_fps)
+        s0, s1 = piece_range(p, out_fps, out_fps, offset=offset)
+        dst = piece_file(ctx, role, key)
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        reason = _coverage(p, raw0, n_rush, role, out_fps, tail_clone) if p.frames > 0 else "empty piece"
+        if reason is None and _has_face(track, p.src0, p.src1) is False:
+            reason = f"no face in the face track for {p.src0:.2f}-{p.src1:.2f} s"
+        rec = {"frames": p.frames, "src": [s0, s1]}
+        if reason is None and unavailable:
+            reason = unavailable
+        if reason is None and models is None:
+            try:
+                new_lm, sg, info = open_models(ctx)
+            except StageFailed as e:
+                # a default-on finish must not stop a hands-off run: pass every piece through, say why and how
+                from ..models import degraded  # noqa: PLC0415
 
-                    if degraded(ctx, [LANDMARKER_MODEL], "skin passes every piece through unretouched", fix=e.fix):
-                        new_lm, sg, info = open_models(ctx)
-                    else:
-                        unavailable = reason = f"skin unavailable: {e.message}"
-                if reason is None:
-                    models = (new_lm, sg)
-                    rhash = rush_hash(rush_path, hashes_memo(ctx.outdir))
-            if reason is None:
-                mrec = mattes.get(key)
-                matte_file = ctx.w("matte") / f"{key}.mkv"
-                matte_file = matte_file if mrec and not mrec.get("skipped") and matte_file.is_file() else None
-                material = {
-                    "algo": ALGO,
-                    **params,
-                    **info,
-                    "fps": str(fps_rational(out_fps)),
-                    "matte": fhash([matte_file]) if matte_file is not None else None,
-                    **{k_: str(v) for k_, v in fmt.items()},
-                }
-                ckey = cache.key(rhash or "", s0, s1, ALGO, material, engine="skin")
-                hit = cache.get(ckey)
-                meta = (cache.record(ckey) or {}).get("meta") if hit else None
-                if hit is not None and meta:
-                    _link(hit, dst)
-                    rec |= meta
-                    log(f"skin: piece {key} from the range cache")
+                if degraded(ctx, [LANDMARKER_MODEL], "skin passes every piece through unretouched", fix=e.fix):
+                    new_lm, sg, info = open_models(ctx)
                 else:
-                    with ctx.events.piece(piece=k, pieces=len(placed), before=before, frames=p.frames, total=total,
-                                          t_out0=p.out0, fps=out_fps):  # fmt: skip
-                        rec |= _retouch_piece(
-                            rush_path,
-                            s0,
-                            p.frames,
-                            out_fps,
-                            dst,
-                            models,
-                            params,
-                            fmt,
-                            ctx.compute_threads(),
-                            matte_file,
-                            tail_clone,
-                        )
-                    # cached also when no frame had a face (a pass-through result): a re-run skips its decode
-                    scratch = ctx.w("scratch") / f"skin-{os.getpid()}-{key}.mkv"
-                    _link(dst, scratch)
-                    cache.put(ckey, scratch, meta={k_: rec[k_] for k_ in rec if k_ not in ("frames", "src")})
-                if rec["face_frames"] == 0:
-                    reason = "no face landmarks on any frame of the piece"
-            if reason:
-                dst.unlink(missing_ok=True)
-                recs[key] = {"frames": p.frames, "src": [s0, s1], "skipped": reason}
-                if writer:
-                    mezz[key] = mezzanine.skip_piece(p.frames, reason)
-                log(f"skin: piece {key} passed through ({reason})")
-                before += p.frames
-                ctx.events.progress(piece=k, pieces=len(placed), frames=before, fraction=before / max(1, total))
-                continue
-            recs[key] = rec
-            if writer and role == "main":
-                material = {"rush": rhash, "src": [s0, s1], "engine": ALGO, **params, **(info or {}), "codec": fmt["kind"]}
-                mezz[key] = mezzanine.write_piece(ctx, k, dst, p.frames, out_fps, material | {"skin_key": ckey})
-            elif writer:
-                mezz[key] = mezzanine.skip_piece(p.frames, "skin retouched the camera rush; the main screen stays unchanged")
-            log(
-                f"skin: piece {key} {p.frames} frames ({rec['face_frames']} with a face): change {rec['change_mean'] * 255:.3f}/255,"
-                f" texture {rec['texture']:.4f}, shimmer {rec['shimmer'] * 255:.3f}/255"
+                    unavailable = reason = f"skin unavailable: {e.message}"
+            if reason is None:
+                models = (new_lm, _Shared(sg) if sg is not None else None)
+                rhash = rush_hash(rush_path, hashes_memo(ctx.outdir))
+        job = {"k": k, "p": p, "key": key, "s0": s0, "s1": s1, "dst": dst, "rec": rec, "reason": reason, "ckey": None}
+        if reason is None:
+            mrec = mattes.get(key)
+            matte_file = ctx.w("matte") / f"{key}.mkv"
+            matte_file = matte_file if mrec and not mrec.get("skipped") and matte_file.is_file() else None
+            material = {
+                "algo": ALGO,
+                **params,
+                **info,
+                "fps": str(fps_rational(out_fps)),
+                "matte": fhash([matte_file]) if matte_file is not None else None,
+                **{k_: str(v) for k_, v in fmt.items()},
+            }
+            job["ckey"] = ckey = cache.key(rhash or "", s0, s1, ALGO, material, engine="skin")
+            job["matte"] = matte_file
+            hit = cache.get(ckey)
+            meta = (cache.record(ckey) or {}).get("meta") if hit else None
+            if hit is not None and meta:
+                _link(hit, dst)
+                rec |= meta
+                job["cached"] = True
+                log(f"skin: piece {key} from the range cache")
+        plan.append(job)
+    # 2. the retouches, several pieces at once: a piece never depends on another (a landmarker fresh for each), and
+    # one piece alone leaves most cores idle behind its ordered landmark/mask/encode steps
+    todo = [j for j in plan if j["reason"] is None and not j.get("cached")]
+    budget = ctx.compute_threads()
+    conc = piece_concurrency(budget, len(todo))
+    starts = {j["k"]: sum(q.frames for q, _, _ in placed[: j["k"]]) for j in todo}
+
+    def retouch(job: dict) -> dict:
+        p = job["p"]
+        with ctx.events.stage_thread(ctx.stage), ctx.events.piece(
+            piece=job["k"], pieces=len(placed), before=starts[job["k"]], frames=p.frames, total=total, t_out0=p.out0,
+            fps=out_fps,
+        ):  # fmt: skip
+            return _retouch_piece(
+                rush_path,
+                job["s0"],
+                p.frames,
+                out_fps,
+                job["dst"],
+                models,
+                params,
+                fmt,
+                max(1, budget // conc),
+                job["matte"],
+                tail_clone,
             )
-            ctx.events.frame(dst, t=p.frames / 2 / out_fps, piece=k, t_out=p.out0 + p.frames / 2 / out_fps)  # live, throttled
-            before += p.frames
-            ctx.events.progress(piece=k, pieces=len(placed), frames=before, fraction=before / max(1, total))
+
+    done_jobs: dict[int, dict] = {}
+    try:
+        if conc <= 1:
+            for job in todo:
+                done_jobs[job["k"]] = retouch(job)
+        else:
+            from concurrent.futures import ThreadPoolExecutor  # noqa: PLC0415
+
+            log(f"skin: {len(todo)} pieces to retouch, {conc} at a time")
+            with ThreadPoolExecutor(conc, thread_name_prefix="rushes-skin-piece") as pool:
+                # the longest pieces first, so the last one to finish is a short one
+                futures = {j["k"]: pool.submit(retouch, j) for j in sorted(todo, key=lambda j: -j["p"].frames)}
+                for k_, fut in futures.items():
+                    done_jobs[k_] = fut.result()
     finally:
         if models is not None and models[1] is not None:
             models[1].close()
+    # 3. in order: cache, records, the mezzanine, progress
+    for job in plan:
+        k, p, key, s0, s1, dst, rec = job["k"], job["p"], job["key"], job["s0"], job["s1"], job["dst"], job["rec"]
+        reason = job["reason"]
+        if reason is None:
+            if not job.get("cached"):
+                rec |= done_jobs[k]
+                # cached also when no frame had a face (a pass-through result): a re-run skips its decode
+                scratch = ctx.w("scratch") / f"skin-{os.getpid()}-{key}.mkv"
+                _link(dst, scratch)
+                cache.put(job["ckey"], scratch, meta={k_: rec[k_] for k_ in rec if k_ not in ("frames", "src")})
+            if rec["face_frames"] == 0:
+                reason = "no face landmarks on any frame of the piece"
+        if reason:
+            dst.unlink(missing_ok=True)
+            recs[key] = {"frames": p.frames, "src": [s0, s1], "skipped": reason}
+            if writer:
+                mezz[key] = mezzanine.skip_piece(p.frames, reason)
+            log(f"skin: piece {key} passed through ({reason})")
+            before += p.frames
+            ctx.events.progress(piece=k, pieces=len(placed), frames=before, fraction=before / max(1, total))
+            continue
+        recs[key] = rec
+        if writer and role == "main":
+            material = {"rush": rhash, "src": [s0, s1], "engine": ALGO, **params, **(info or {}), "codec": fmt["kind"]}
+            mezz[key] = mezzanine.write_piece(ctx, k, dst, p.frames, out_fps, material | {"skin_key": job["ckey"]})
+        elif writer:
+            mezz[key] = mezzanine.skip_piece(p.frames, "skin retouched the camera rush; the main screen stays unchanged")
+        log(
+            f"skin: piece {key} {p.frames} frames ({rec['face_frames']} with a face): change {rec['change_mean'] * 255:.3f}/255,"
+            f" texture {rec['texture']:.4f}, shimmer {rec['shimmer'] * 255:.3f}/255"
+        )
+        ctx.events.frame(dst, t=p.frames / 2 / out_fps, piece=k, t_out=p.out0 + p.frames / 2 / out_fps)  # live, throttled
+        before += p.frames
+        ctx.events.progress(piece=k, pieces=len(placed), frames=before, fraction=before / max(1, total))
     for f in out_dir.rglob("*.mkv"):
         if f.stem not in recs or recs[f.stem].get("skipped"):
             f.unlink(missing_ok=True)

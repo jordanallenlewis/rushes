@@ -47,8 +47,10 @@ sample the picker falls back to sharp, well-exposed frames over the analysed spa
 from __future__ import annotations
 
 import functools
+import math
 import subprocess
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from fractions import Fraction
 from pathlib import Path
 
 import numpy as np
@@ -150,6 +152,156 @@ def grab_rgb(src: Path | str, t: float, w: int = MEASURE_W) -> np.ndarray | None
     return np.asarray(Image.open(io.BytesIO(raw)).convert("RGB"))
 
 
+@functools.cache
+def _cfr(src: str) -> Fraction | None:
+    """The exact constant frame rate of ``src``'s video, or None when it is variable or unknown (then frames are
+    grabbed one seek at a time)."""
+    from ..media import probe, video_stream  # noqa: PLC0415
+
+    try:
+        vs = video_stream(probe(Path(src))) or {}
+        r, avg = Fraction(vs.get("r_frame_rate") or "0/1"), Fraction(vs.get("avg_frame_rate") or "0/1")
+    except Exception:  # noqa: BLE001 - unreadable: the per-frame path reports it
+        return None
+    return r if r > 0 and r == avg else None
+
+
+def frame_index(t: float, fps: Fraction) -> int:
+    """The frame ``grab_rgb(src, t)`` returns on a constant-rate rush: the first frame at or after ``t`` as passed to
+    ``-ss`` (millisecond precision), counted from the stream start."""
+    return math.ceil(Fraction(round(max(0.0, t) * 1000), 1000) * fps)
+
+
+def _select(indices: list[int]) -> str:
+    """An ffmpeg ``select`` expression for these frame numbers, consecutive runs merged."""
+    runs: list[list[int]] = []
+    for k in sorted(set(indices)):
+        if runs and k == runs[-1][1] + 1:
+            runs[-1][1] = k
+        else:
+            runs.append([k, k])
+    terms = [f"eq(n\\,{a})" if a == b else f"between(n\\,{a}\\,{b})" for a, b in runs]
+
+    def tree(t: list[str]) -> str:  # balanced: ffmpeg refuses a flat sum of a few hundred terms (parser depth)
+        if len(t) == 1:
+            return t[0]
+        mid = len(t) // 2
+        return f"({tree(t[:mid])})+({tree(t[mid:])})"
+
+    return tree(terms)
+
+
+def _ppm_frames(stream) -> Iterator[np.ndarray]:  # noqa: ANN001 - a binary pipe
+    """RGB arrays from a stream of binary PPM (P6, maxval 255) images."""
+    while True:
+        tokens: list[bytes] = []
+        while len(tokens) < 4:
+            tok = b""
+            while True:
+                c = stream.read(1)
+                if not c:
+                    return
+                if c.isspace():
+                    if tok:
+                        break
+                    continue
+                tok += c
+            tokens.append(tok)
+        w, h = int(tokens[1]), int(tokens[2])
+        buf = stream.read(w * h * 3)
+        if len(buf) < w * h * 3:
+            return
+        yield np.frombuffer(buf, np.uint8).reshape(h, w, 3)
+
+
+READ_AHEAD = 8  # decoded frames waiting while the caller measures the previous ones (~1.5 MB each at 960 px)
+
+
+def _read_ahead(frames: Iterator[np.ndarray], n: int) -> Iterator[np.ndarray]:
+    """``frames`` pulled by a thread up to ``n`` ahead, so the decoder keeps going while the caller works."""
+    import queue  # noqa: PLC0415
+    import threading  # noqa: PLC0415
+
+    q: queue.Queue = queue.Queue(maxsize=max(1, n))
+    end = object()
+    stop = threading.Event()
+
+    def put(item: object) -> bool:
+        while not stop.is_set():  # the caller may stop reading at any time: never block on a full queue then
+            try:
+                q.put(item, timeout=0.2)
+                return True
+            except queue.Full:
+                continue
+        return False
+
+    def pump() -> None:
+        try:
+            for f in frames:
+                if not put(f):
+                    return
+        except Exception as e:  # noqa: BLE001 - handed to the caller
+            put(e)
+        put(end)
+
+    th = threading.Thread(target=pump, name="rushes-thumbs-decode", daemon=True)
+    th.start()
+    try:
+        while True:
+            item = q.get()
+            if item is end:
+                return
+            if isinstance(item, Exception):
+                raise item
+            yield item
+    finally:
+        stop.set()
+
+
+def grab_many(
+    src: Path | str, times: list[float], w: int = MEASURE_W, threads: int = 0
+) -> Iterator[tuple[list[float], np.ndarray | None]]:
+    """``(times, rgb)`` for every distinct frame behind ``times`` (rush seconds), in frame order: the same pixels as
+    ``grab_rgb(src, t, w)`` for each of those times, from **one** sequential decode that keeps only the frames asked
+    for (a seek per frame decodes a whole GOP of a 4K rush each time). A variable-rate rush, or a decode that ends
+    early, falls back to one ``grab_rgb`` per remaining time. ``threads``: the decoder's threads (0 = ffmpeg's own)."""
+    want = sorted({round(float(t), 3) for t in times})
+    if not want:
+        return
+    fps = _cfr(str(src))
+    if fps is None or len(want) == 1:
+        for t in want:
+            yield [t], grab_rgb(src, t, w)
+        return
+    by_index: dict[int, list[float]] = {}
+    for t in want:
+        by_index.setdefault(frame_index(t, fps), []).append(t)
+    order = sorted(by_index)
+    cmd = ["ffmpeg", "-v", "error", "-nostdin", *(["-threads", str(threads)] if threads else []), "-i", str(src)]
+    cmd += ["-map", "0:v:0", "-an", "-vf", f"select='{_select(order)}',scale='min({w},iw)':-2", "-fps_mode", "passthrough"]
+    cmd += ["-frames:v", str(len(order)), "-f", "image2pipe", "-c:v", "ppm", "-"]
+    done = 0
+    import tempfile  # noqa: PLC0415
+
+    with tempfile.TemporaryFile() as err, subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=err) as proc:
+        assert proc.stdout is not None
+        try:
+            for rgb in _read_ahead(_ppm_frames(proc.stdout), READ_AHEAD):
+                yield by_index[order[done]], rgb
+                done += 1
+                if done == len(order):
+                    break
+        finally:
+            proc.kill()
+        if done < len(order):
+            err.seek(0)
+            why = err.read().decode(errors="replace").strip()[-300:]
+            log(f"thumbnails: one decode read {done} of {len(order)} frames ({why or 'the rush ended'}); seeking the rest")
+    for k in order[done:]:  # past the decodable end (or the decode failed): what one seek per time gives
+        for t in by_index[k]:
+            yield [t], grab_rgb(src, t, w)
+
+
 def quality(rgb: np.ndarray) -> dict:
     """Laplacian sharpness, exposure and directional motion clarity, plus their combined quality ``q``."""
     im = Image.fromarray(rgb).convert("L")
@@ -225,13 +377,18 @@ def frame_flattering(record: dict | None, limits: dict | None = None) -> tuple[b
 
 
 def frame_scores(src: Path | str, times: list[float], w: int = SCORE_W) -> dict[float, dict]:
-    """``quality`` of the frame at each rush time."""
-    out = {}
+    """``quality`` of the frame at each rush time (one sequential decode, `grab_many`)."""
+    by_key: dict[float, list[float]] = {}
     for t in times:
-        rgb = grab_rgb(src, t, w)
+        by_key.setdefault(round(float(t), 3), []).append(t)
+    out = {}
+    for keys, rgb in grab_many(src, list(times), w):
         if rgb is not None:
-            out[t] = quality(rgb)
-    return out
+            q = quality(rgb)
+            for k in keys:
+                for t in by_key.get(k, []):
+                    out[t] = q
+    return {t: out[t] for t in times if t in out}  # in the order asked (ties rank in that order)
 
 
 # ------------------------------------------------------------------------------------------------- expression
@@ -336,6 +493,7 @@ def _landmarker_measure() -> Measure | None:
 
     measure.close = lm.close  # type: ignore[attr-defined]
     measure.name = "mediapipe-face-landmarker"  # type: ignore[attr-defined]
+    measure.per_frame = True  # type: ignore[attr-defined]
     return measure
 
 
@@ -364,6 +522,7 @@ def _yunet_measure() -> Measure | None:
         return {"ear": min(opens) if opens else None, "mar": None, "gaze": None, "eye_symmetry": symmetry, "smile": None}
 
     measure.name = "yunet-points"  # type: ignore[attr-defined]
+    measure.per_frame = True  # type: ignore[attr-defined]
     return measure
 
 
@@ -686,11 +845,14 @@ def pick_frame_scores(
     measure: Measure | None | bool = True,
     limits: dict | None = None,
     need: int | None = None,
+    threads: int = 0,
+    on_progress: Callable[[float, str], None] | None = None,
 ) -> list[dict]:
     """The same picks as :func:`pick_frames`, with the auditable components used to rank every returned frame.
     ``limits``: ``min_eye_open``, ``max_pucker``, ``min_face_sharpness``, ``max_mouth_open`` (``LIMITS`` by default).
     ``need``: how many picks must meet the limits (default ``n``); when fewer do, the limits relax step by step
-    (`relax_steps`) and every record carries the ``limits`` and ``relax_step`` it was chosen under."""
+    (`relax_steps`) and every record carries the ``limits`` and ``relax_step`` it was chosen under. ``threads``: the
+    decoder's threads (0 = ffmpeg's own). ``on_progress(fraction, what)``: called as frames are read and measured."""
     if n <= 0:
         return []
     r = _rush_entry(analysis, rush)
@@ -700,7 +862,7 @@ def pick_frame_scores(
     if faces:
         meas = default_measure() if measure is True else (measure or None)
         try:
-            return _pick_faces(faces, rush, n, off, words, meas, {**LIMITS, **(limits or {})}, need)
+            return _pick_faces(faces, rush, n, off, words, meas, {**LIMITS, **(limits or {})}, need, threads, on_progress)
         finally:
             close = getattr(meas, "close", None)
             if close:
@@ -736,6 +898,8 @@ def _pick_faces(
     meas: Measure | None,
     limits: dict | None = None,
     need: int | None = None,
+    threads: int = 0,
+    on_progress: Callable[[float, str], None] | None = None,
 ) -> list[dict]:
     steps = relax_steps(limits)
     lim = steps[0]
@@ -771,19 +935,13 @@ def _pick_faces(
         key = round(t, 3)
         fallback_by_time[key] = max(fallback_by_time.get(key, 0.0), lk)
     fallback_cand = [(lk, t) for t, lk in sorted(fallback_by_time.items())]
-    frames: dict[float, np.ndarray] = {}
-
-    def frame(t: float) -> np.ndarray | None:
-        key = round(t + off, 3)
-        if key not in frames:
-            got = grab_rgb(rush, key)
-            if got is None:
-                return None
-            frames[key] = got
-        return frames[key]
-
+    # Every frame the picker looks at is reduced on arrival to what it needs: the measure, the face-crop focus and
+    # the frame quality (keyed by take time). Frames come in batches from one sequential decode (`grab_many`); a time
+    # no batch covered is grabbed on its own. Nothing keeps the frames themselves (a minute of 960 px frames is GBs).
     measured: dict[float, dict | None] = {}
     sharp: dict[float, dict | None] = {}
+    qual: dict[float, dict | None] = {}  # None: no frame at that time
+    per_frame = bool(getattr(meas, "per_frame", False))  # the measure ignores the time: one call per decoded frame
 
     def track_box(t: float, rgb: np.ndarray) -> list[float]:
         s = min(faces, key=lambda f: abs(float(f["t"]) - t))
@@ -791,28 +949,64 @@ def _pick_faces(
         H, W = rgb.shape[:2]
         return [x * W, y * H, (x + w) * W, (y + h) * H]
 
-    def m_at(t: float) -> dict | None:
+    def fill(t: float, rgb: np.ndarray | None, memo: dict | None = None) -> None:
         key = round(t, 3)
-        if key not in measured:
-            rgb = frame(t)
-            measured[key] = meas(t + off, rgb) if (meas and rgb is not None) else None
-        return measured[key]
+        if rgb is None:
+            measured[key] = sharp[key] = qual[key] = None
+            return
+        if memo is not None and "m" in memo:
+            m = memo["m"]
+        else:
+            m = meas(t + off, rgb) if meas else None
+            if memo is not None:
+                memo["m"] = m
+        box = (m or {}).get("box") if m else None
+        measured[key] = m
+        sharp[key] = face_sharpness(rgb, box or track_box(t, rgb))
+        qual[key] = quality(rgb)
+
+    seen = [0, 0]  # frames read, frames asked for (progress)
+
+    def prefetch(times: list[float]) -> None:
+        """Read the frames of these take times that are not known yet, in one decode."""
+        by_rush: dict[float, list[float]] = {}
+        for t in times:
+            if round(t, 3) not in qual:
+                by_rush.setdefault(round(t + off, 3), []).append(t)
+        if not by_rush:
+            return
+        seen[1] += len(by_rush)
+        for keys, rgb in grab_many(rush, list(by_rush), MEASURE_W, threads):
+            seen[0] += len(keys)
+            if on_progress is not None:  # the first pass is most of the work; refinement adds a little at the end
+                on_progress(min(0.99, seen[0] / max(1, seen[1])), f"measured {seen[0]} of {seen[1]} candidate frames")
+            memo: dict | None = {} if per_frame else None
+            for k in keys:
+                for t in by_rush.get(round(k, 3), []):
+                    if round(t, 3) not in qual:
+                        fill(t, rgb, memo)
+
+    def known(t: float) -> None:
+        if round(t, 3) not in qual:
+            fill(t, grab_rgb(rush, round(t + off, 3)))
+
+    def m_at(t: float) -> dict | None:
+        known(t)
+        return measured[round(t, 3)]
 
     def face_q(t: float) -> dict | None:
         """Face-crop focus at ``t``: on the landmark box when measured, else on the analysis track's face box."""
-        key = round(t, 3)
-        if key not in sharp:
-            rgb = frame(t)
-            m = m_at(t)
-            box = (m or {}).get("box") if m else None
-            sharp[key] = None if rgb is None else face_sharpness(rgb, box or track_box(t, rgb))
-        return sharp[key]
+        known(t)
+        return sharp[round(t, 3)]
 
     ear = mar = None
     open_level = None
     brow: dict[str, tuple[float, float] | None] | None = None
     idx = np.linspace(0, len(faces) - 1, min(SAMPLE, len(faces))).round().astype(int)
     sample = [float(faces[i]["t"]) for i in sorted(set(idx))] + [t for _, t in cand]
+    # one decode for everything the first pass can look at: the sample, the candidates, their nudges, the fallbacks
+    nudges = [t + d for _, t in cand for d in NUDGE_S if t + d >= 0] if meas else []
+    prefetch(sample + nudges + [t for _, t in fallback_cand])
     # the take's sharp-face level: the 90th percentile of face-crop focus over the sample and the candidates
     focus = [q["sharpness"] for q in (face_q(t) for t in sample) if q]
     sharp_level = float(np.percentile(focus, 90)) if focus else None
@@ -840,10 +1034,9 @@ def _pick_faces(
             open_level=open_level,
             limits=lim,
         )
-        rgb = frame(t)
-        if rgb is None or (not contact["pass"] and not closed_mouth_fallback) or not expr["pass"]:
+        q = qual[round(t, 3)]
+        if q is None or (not contact["pass"] and not closed_mouth_fallback) or not expr["pass"]:
             return 0.0, {}, m
-        q = quality(rgb)
         fq = face_q(t)
         rel = fq["sharpness"] / sharp_level if (fq and sharp_level) else None
         pause_weight = PAUSE_BONUS if pause else 1.0
@@ -927,6 +1120,7 @@ def _pick_faces(
                     break
         if meas and ear:
             dt = 1.0 / _src_fps(str(rush))
+            prefetch([t + k * dt for t, _record, _lk in picks for k in range(-REFINE, REFINE + 1)])
             refined = []
             for t, record, lk in picks:
                 opts = [t + k * dt for k in range(-REFINE, REFINE + 1)]
