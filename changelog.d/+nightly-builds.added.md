@@ -1,0 +1,1 @@
+Nightly builds: every day `main` is tested on Linux, macOS and Windows and published as a rolling `nightly` pre-release (wheel, sdist, checksums, build provenance) and as `ghcr.io/jordanallenlewis/rushes:nightly`; see docs/how-to/nightly.md.

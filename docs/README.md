@@ -24,6 +24,7 @@ to look things up, explanations for the reasons.
 | [remote-workers.md](remote-workers.md) | Run heavy engines on another machine's GPU over the LAN |
 | [agents.md](agents.md) | Drive Rushes from an AI agent |
 | [review.md](review.md) | Check an edit with `rushes review` (filmstrip + waveform at each cut, gate table) |
+| [how-to/nightly.md](how-to/nightly.md) | Try the latest `main`: the rolling nightly wheel and container image, with checksum and attestation checks |
 | [how-to/sign-off.md](how-to/sign-off.md) | Sign off cut, look and package before the final render (`rushes signoff`) |
 | [how-to/feedback.md](how-to/feedback.md) | Give feedback on a draft by decision id (`feedback.json`, `rushes feedback apply`) |
 | [how-to/reproduce-examples.md](how-to/reproduce-examples.md) | Fetch a public example by hash, compare a run by tolerance, and build its layer reel |

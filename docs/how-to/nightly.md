@@ -1,0 +1,63 @@
+# Try the latest main (nightly builds)
+
+Every day at 09:17 UTC, when `main` has changed and its required CI is green, a workflow tests it on Linux, macOS and
+Windows (Python 3.11 and 3.13) and publishes a **nightly**: a rolling GitHub pre-release called
+[`nightly`](https://github.com/jordanallenlewis/rushes/releases/tag/nightly) and a container image. Nothing goes to PyPI.
+
+A nightly is **unstable**: it is whatever `main` was last night. Use a release for real work.
+
+## Versions
+
+A nightly is a PEP 440 development release of the next version, with the build date as the dev number:
+`0.3.0rc2.dev20261211` (after `0.3.0rc1`) or `0.4.0.dev20261211` (after `0.3.0`). It sorts after the release it follows and
+before the one it leads to. `rushes --version` prints it. Each night replaces the last one: the `nightly` tag moves and
+all assets are replaced.
+
+## Install the wheel
+
+```bash
+pipx install --force https://github.com/jordanallenlewis/rushes/releases/download/nightly/rushes-<version>-py3-none-any.whl
+```
+
+`<version>` is in the release title and notes (for example `0.3.0rc2.dev20261211`). To get the name from the command line:
+
+```bash
+export GH_REPO=<owner>/rushes   # <owner>: the account that owns this repository
+gh release view nightly --json assets --jq '.assets[].name'
+gh release download nightly --pattern '*.whl' --pattern SHA256SUMS
+```
+
+With extras, install the downloaded file: `pipx install --force "rushes[asr,align] @ file:///path/to/rushes-<version>-py3-none-any.whl"`.
+With uv: `uvx --from <wheel URL or file> rushes --help`. You still need FFmpeg on your `PATH` (README, Install).
+
+## Run the container image
+
+```bash
+docker pull ghcr.io/jordanallenlewis/rushes:nightly              # the latest nightly
+docker pull ghcr.io/jordanallenlewis/rushes:nightly-20261211     # one night (kept for 30 days)
+docker run --rm ghcr.io/jordanallenlewis/rushes:nightly --version
+```
+
+It is the CPU image (linux/amd64 and linux/arm64), built the same way as the release image, with an SBOM and build
+provenance attached by BuildKit.
+
+## Check what you downloaded
+
+The release carries `rushes-<version>-py3-none-any.whl`, `rushes-<version>.tar.gz`, `rushes-<version>.cdx.json` (a
+CycloneDX SBOM of the locked runtime dependencies) and `SHA256SUMS`.
+
+```bash
+sha256sum --check --ignore-missing SHA256SUMS      # macOS: shasum -a 256 -c SHA256SUMS
+gh attestation verify rushes-<version>-py3-none-any.whl --repo <owner>/rushes
+```
+
+`gh attestation verify` checks the signed build provenance: that GitHub Actions built this file from this repository
+(`.github/workflows/nightly.yml`), at the commit named in the release notes.
+
+## When the nightly breaks
+
+A failing night opens one issue, "Nightly build failing", with the run link and the failed jobs; the next good night
+closes it. The previous nightly stays in place meanwhile. A night is skipped (not failed) when `main` has not changed
+or its required CI is not green.
+
+To build one on demand: Actions, Nightly, Run workflow (tick *force* to build an unchanged `main`).
