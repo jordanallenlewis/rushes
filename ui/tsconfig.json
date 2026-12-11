@@ -3,15 +3,8 @@
     "target": "ES2022",
     "module": "ESNext",
     "moduleResolution": "bundler",
-    "lib": [
-      "ES2022",
-      "DOM",
-      "DOM.Iterable"
-    ],
-    "types": [
-      "vitest/globals",
-      "node"
-    ],
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "types": ["vitest/globals", "node"],
     "strict": true,
     "noEmit": true,
     "skipLibCheck": true,
@@ -19,22 +12,7 @@
     "verbatimModuleSyntax": true,
     "resolveJsonModule": true,
     "allowJs": true,
-    "checkJs": false,
-    "paths": {
-      "$lib": [
-        "./src/lib"
-      ],
-      "$lib/*": [
-        "./src/lib/*"
-      ]
-    },
-    "baseUrl": "."
+    "checkJs": false
   },
-  "include": [
-    "src/**/*.ts",
-    "src/**/*.svelte",
-    "tests/**/*.ts",
-    "vite.config.ts",
-    "playwright.config.ts"
-  ]
+  "include": ["src/**/*.ts", "src/**/*.svelte", "tests/**/*.ts", "vite.config.ts", "playwright.config.ts"]
 }

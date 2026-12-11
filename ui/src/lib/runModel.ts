@@ -221,52 +221,25 @@ export function reduceAll(events: RushesEvent[], s: RunView = emptyRun()): RunVi
   return events.reduce(reduce, s);
 }
 
-// Cold-start costs keep the first run useful; a stage's duration from the previous run wins as soon as one exists.
-// These are deliberately coarse estimates rather than promises: elapsed progress continuously replaces them.
-const EXPECTED_COST_S: Record<string, number> = {
-  ingest: 3, analyze: 12, transcribe: 20, retakes: 3, plan: 3, cut: 4, scan: 10,
-  picture: 3, broll: 5, layout: 4, audio: 10, matte: 24, skin: 18, bokeh: 18, moves: 3,
-  camoverlay: 10, graphics: 8, chapterstrip: 3, captions: 5, sfx: 3, render: 30, qa: 10,
-  package: 3, thumbnails: 10, shorts: 18,
-};
-
-function expectedSeconds(st: StageView, lastSecs: Record<string, number>): number {
-  const historic = lastSecs[st.name] ?? st.secs;
-  if (historic != null && Number.isFinite(historic) && historic > 0) return historic;
-  if (EXPECTED_COST_S[st.name] != null) return EXPECTED_COST_S[st.name];
-  const known = Object.values(lastSecs).filter((v) => Number.isFinite(v) && v > 0).sort((a, b) => a - b);
-  return known.length ? known[Math.floor(known.length / 2)] : 8;
+function remaining(st: StageView, now: number, lastSecs: Record<string, number>): number {
+  if (st.eta_s != null) return st.eta_s;
+  const expected = lastSecs[st.name];
+  if (expected != null) return Math.max(0, expected * (1 - (st.fraction ?? 0)));
+  return st.started == null ? 0 : Math.max(0, now - st.started);
 }
 
-/** Seconds left in one stage, using server ETA, observed fraction, then run history / expected cost. */
-export function stageEta(st: StageView, lastSecs: Record<string, number>, now: number): number | null {
+/** A stage duration from this instant. Unlike lead selection, an unknown running duration stays unknown. */
+function etaRemaining(st: StageView, now: number, lastSecs: Record<string, number>): number | null {
   if (st.status === 'done') return 0;
-  if (st.status === 'waiting') return expectedSeconds(st, lastSecs);
+  if (st.status === 'waiting') {
+    const expected = lastSecs[st.name] ?? st.secs;
+    return expected != null && Number.isFinite(expected) ? Math.max(0, expected) : null;
+  }
   if (st.status !== 'running') return null;
   if (st.eta_s != null && Number.isFinite(st.eta_s)) {
     return Math.max(0, st.eta_s - Math.max(0, now - (st.eta_updated ?? now)));
   }
-  const elapsed = Math.max(0, now - (st.started ?? now));
-  const fraction = st.fraction == null ? null : Math.max(0, Math.min(1, st.fraction));
-  if (fraction != null && fraction > 0) return Math.max(0, elapsed * (1 - fraction) / fraction);
-  const expected = expectedSeconds(st, lastSecs);
-  return Math.max(1, expected - elapsed, elapsed * 0.5);
-}
-
-/** Live throughput label. Frames win; stages without frames report observed or estimated percent per second. */
-export function stageSpeed(st: StageView, lastSecs: Record<string, number>, now: number): string | null {
-  if (st.status !== 'running') return null;
-  if (st.fps != null && Number.isFinite(st.fps) && st.fps > 0) return `${st.fps.toFixed(1)} fps`;
-  const elapsed = Math.max(0, now - (st.started ?? now));
-  if (st.frames != null && st.frames > 0 && elapsed > 0) return `${(st.frames / elapsed).toFixed(1)} fps`;
-  const observed = st.fraction != null && st.fraction > 0 && elapsed > 0 ? 100 * st.fraction / elapsed : null;
-  const rate = observed ?? 100 / expectedSeconds(st, lastSecs);
-  const shown = rate < 0.1 ? '<0.1' : rate < 10 ? rate.toFixed(1) : Math.round(rate).toString();
-  return `${observed == null ? '~' : ''}${shown}%/s`;
-}
-
-function remaining(st: StageView, now: number, lastSecs: Record<string, number>): number {
-  return stageEta(st, lastSecs, now) ?? 0;
+  return null;
 }
 
 /** The running stage with the most work left. With no estimates yet, the one running longest leads. */
@@ -280,16 +253,16 @@ export function leadStage(s: RunView, lastSecs: Record<string, number> = {}): St
 /**
  * Seconds left in the whole run. Explicit DAG schedules use their critical path; serial, absent and unknown modes
  * conservatively add every unfinished stage.
- * History is preferred; expected stage costs make this available on a take's first run too.
+ * Null means at least one unfinished stage has no estimate, so the UI says "estimating".
  */
-export function runEta(s: RunView, lastSecs: Record<string, number>, at?: number): number | null {
+export function runEta(s: RunView, lastSecs: Record<string, number>): number | null {
   if (!s.run || s.ended) return null;
-  const now = at ?? s.lastT ?? 0;
+  const now = s.lastT ?? 0;
   const unfinished = s.order.filter((n) => s.stages[n].status === 'running' || s.stages[n].status === 'waiting');
   const durations = new Map<string, number>();
   for (const n of unfinished) {
-    const secs = stageEta(s.stages[n], lastSecs, now);
-    if (secs == null) continue;
+    const secs = etaRemaining(s.stages[n], now, lastSecs);
+    if (secs == null) return null;
     durations.set(n, secs);
   }
 
@@ -400,16 +373,10 @@ export function withStatus(r: RunView, stages: Record<string, { status: string; 
     const st = stages?.[n];
     const s = stage(n, i);
     if (st?.status === 'done' || st?.status === 'failed') s.status = st.status;
-    else if (st?.status === 'skipped') {
-      s.status = 'done';
-      s.cache = 'skip';
-    }
-    // A stage present in full status but absent from this run_start was carried through a partial re-run.
-    if (s.status === 'done' && !s.cache) s.cache = 'hit';
     if (typeof st?.secs === 'number') s.secs = st.secs;
     out[n] = s;
   });
-  return { ...r, order, stages: out, doneCount: order.filter((n) => out[n].status === 'done').length };
+  return { ...r, order, stages: out };
 }
 
 // ---- SCHED lanes (GUI2). `lane` / `waits_on` arrive on progress and considering events and in run state.
@@ -442,11 +409,7 @@ export function withSchedStatus(
   deps?: unknown,
   mode?: unknown,
 ): RunView {
-  const fromStatus = dependencyGraph(deps, r.order);
-  // A stage-only re-run carries a deliberately small graph in run_start. Status describes the whole pipeline;
-  // merge the two so the strip still shows the untouched cached branches. Full status wins for shared nodes: a
-  // one-stage run_start deliberately has no selected parents, but render still belongs after its full-pipeline needs.
-  const statusDeps = fromStatus ? { ...(r.deps ?? {}), ...fromStatus } : r.deps;
+  const statusDeps = r.deps === null ? dependencyGraph(deps, r.order) : r.deps;
   const statusMode = r.mode === null && typeof mode === 'string' ? mode : r.mode;
   if (!stages) return statusDeps === r.deps && statusMode === r.mode ? r : { ...r, deps: statusDeps, mode: statusMode };
   let out: Record<string, StageView> | null = null;
