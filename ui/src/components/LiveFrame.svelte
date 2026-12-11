@@ -66,7 +66,8 @@
         <span class="chip pin"><i></i>{pinnedStage ?? latest?.name ?? 'rendered'} · rendered frame</span>
         <span class="chip num">{fmtTime(pinned.t_out, true)}</span>
       {:else if latest}
-        <span class="chip live" class:on={s.run.current === latest.name}><i></i>Live · {latest.name}</span>
+        {#if s.active && !s.run.ended}<span class="chip live" class:on={s.run.current === latest.name}><i></i>Live · {latest.name}</span>
+        {:else}<span class="chip"><i></i>Last frame rendered</span>{/if}
         {#if tOut !== null}<span class="chip num">{fmtTime(tOut, true)}</span>{/if}
       {:else if lastImage}
         <span class="chip">{lastImage.stage} preview</span>

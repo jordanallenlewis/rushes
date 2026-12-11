@@ -18,12 +18,14 @@ test('agent panel shows decisions with reasons from a recorded run (audit view)'
   await page.goto('#/take/sample-take/talking-head/run');
   const agent = page.getByRole('complementary', { name: 'Agent' });
   await expect(agent).toContainText('Keep the second attempt');
-  await expect(agent).toContainText('not: First attempt (false start)');
+  await expect(agent).toContainText('Instead of: First attempt (false start)');
   // serve's own shapes (events.py): decided with message / chosen / reason / decision_id, and a notice
-  await expect(agent).toContainText('punch-in at 12.40 s');
-  await expect(agent).toContainText('covers the jump cut at 12.40 s');
+  await expect(agent).toContainText('Push in to 112% at 0:12');
+  await expect(agent).toContainText('covers the jump cut at 0:12');
+  await agent.getByText('Details', { exact: true }).first().click(); // the raw record lives behind the card's details
   await expect(agent).toContainText('move:5c1e0a9b2d');
-  await expect(page.getByRole('button', { name: /note.*no face track on piece 4/i })).toBeVisible();
+  await expect(page.getByRole('button', { name: /note.*no face track on part 4 of the video/i })).toBeVisible();
+  await agent.getByRole('button', { name: /open question/ }).click(); // a finished run folds its questions away
   await expect(agent.getByRole('button', { name: 'Let the agent decide' })).toBeVisible();
 });
 
@@ -38,7 +40,9 @@ test('run view follows a live run: stages, frame, device, pause and cancel', asy
   await expect(page.getByLabel('Pipeline stages')).toBeVisible();
   await waitIdle(page);
   // This mock serves capabilities.signoff: hands-on sends `signoff: true` and the server takes it.
+  await page.locator('summary', { hasText: 'Mode' }).click();
   await page.getByRole('radio', { name: 'Hands-on' }).click();
+  await page.keyboard.press('Escape');
   const req = page.waitForRequest((r) => r.method() === 'POST' && /\/api\/takes\/[^/]+\/run/.test(r.url()));
   await startExistingRun(page);
   expect((await req).postDataJSON()).toEqual({ profile: 'talking-head', signoff: true });

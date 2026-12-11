@@ -165,6 +165,7 @@ function gateName(name: string): string {
     bokeh_plate_flicker: 'background flicker',
     bokeh_subject: 'subject sharpness',
     caption_timing: 'caption timing',
+    pause_floor: 'pauses: a few still feel long',
   };
   return known[name] ?? name.replace(/_/g, ' ');
 }
@@ -212,7 +213,7 @@ function makeFailure(r: RunView, lastSecs: Record<string, number>): Failure | nu
   const log = error?.message.match(/details:\s*([^;)]+)/i)?.[1]?.trim() ?? null;
   return {
     title,
-    why: isGate ? `${cause.replace(/\s*$/, '')}${/[.!?]$/.test(cause) ? '' : '.'} Nothing was published: a video that fails a check can't be.` : cause,
+    why: isGate ? "Nothing was published: a video that fails a check can't be." : 'Nothing was published.',
     stoppedAt: r.lastT == null ? '' : new Date(r.lastT * 1000).toISOString(),
     ranSecs: runSeconds(r),
     kept: { done: r.doneCount, total: r.order.length },

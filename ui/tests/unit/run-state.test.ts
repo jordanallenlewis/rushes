@@ -101,7 +101,7 @@ describe('run summaries', () => {
     expect(summary.pill.label).toBe('Failed a check');
     expect(summary.finishing).toBe(true);
     expect(summary.failure?.title).toBe("The final check failed: the blur's edge band around the person is too wide or too narrow in places");
-    expect(summary.failure?.why).toContain("The blur's edge band around the person is too wide or too narrow in places.");
+    expect(summary.failure?.why).not.toContain('blur');  // the headline already says it; the body adds only what is new
     expect(summary.failure?.why).toContain('Nothing was published');
     expect(summary.failure?.technical.log).toBe('out/qa.json');
     expect(summary.failure?.remedy?.primary.label).toBe('Re-run with softer blur');

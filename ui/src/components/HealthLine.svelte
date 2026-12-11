@@ -3,7 +3,7 @@
   import Icon from './Icon.svelte';
   let { notices }: { notices: RunView['notices'] } = $props();
   let open = $state(false);
-  const plain = (text: string) => text.replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const plain = (text: string) => text.replace(/\bpiece (\d+)/gi, 'part $1 of the video').replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
 </script>
 
 {#if notices.length}
@@ -21,11 +21,11 @@
 
 <style>
   .health { border-top: 1px solid var(--c-line); }
-  button { display: flex; align-items: center; gap: var(--s-4); width: 100%; min-height: 48px; padding: var(--s-8) var(--s-16); border: 0; background: transparent; color: var(--c-muted); text-align: left; cursor: pointer; }
-  .line { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  button { display: flex; align-items: center; gap: var(--s-4); width: 100%; min-height: 48px; align-items: flex-start; padding: var(--s-8) var(--s-16); border: 0; background: transparent; color: var(--c-muted); text-align: left; cursor: pointer; }
+  .line { flex: 1; min-width: 0; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
   button b { color: var(--c-text); }
   button :global(svg) { flex: none; }
-  .dot { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--c-warning); }
+  .dot { margin-top: 6px; width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--c-warning); }
   ul { margin: 0; padding: 0 var(--s-16) var(--s-16) var(--s-32); color: var(--c-muted); font-size: var(--fs-xs); }
   li + li { margin-top: var(--s-8); }
   details { margin-top: var(--s-4); }

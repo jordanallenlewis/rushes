@@ -29,6 +29,7 @@ test('no SCHED fields: no lanes; scrub from captured frames', async ({ page }) =
 
 test('without capabilities.signoff, Hands-on is off: a tap explains, and the run goes as guided', async ({ page }) => {
   await page.goto('#/take/sample-take/talking-head/run');
+  await page.locator('summary', { hasText: 'Mode' }).click();
   const on = page.getByRole('radio', { name: 'Hands-on' });
   await expect(on).toHaveAttribute('aria-disabled', 'true');
   await on.click({ force: true }); // aria-disabled: Playwright would wait; a real tap reaches it
@@ -36,6 +37,7 @@ test('without capabilities.signoff, Hands-on is off: a tap explains, and the run
   await expect(page.getByRole('radio', { name: 'Guided' })).toHaveAttribute('aria-checked', 'true'); // the default
   await page.evaluate(() => localStorage.setItem('rushes.autonomy', 'hands-on')); // chosen on a newer serve earlier
   await page.reload();
+  await page.locator('summary', { hasText: 'Mode' }).click();
   await expect(page.getByRole('radio', { name: 'Guided' })).toHaveAttribute('aria-checked', 'true');
   const req = page.waitForRequest((r) => r.method() === 'POST' && /\/api\/takes\/[^/]+\/run/.test(r.url()));
   await page.getByRole('button', { name: 'More: cancel run, output folder, shortcuts' }).click();

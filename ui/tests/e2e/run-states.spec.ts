@@ -23,6 +23,8 @@ test('running and paused states keep one clear action', async ({ page }) => {
   await expect(page.locator('.status-strip')).toContainText(/left|Estimating|Less than 2 min/);
   await expect(page.locator('header').getByRole('button', { name: 'Cancel', exact: true })).toHaveCount(0);
   expect(await page.locator('.btn.primary:visible').count()).toBeLessThanOrEqual(1);
+  // The rail says what the header says.
+  await expect.poll(async () => (await page.getByTestId('agent-now').innerText()).includes((await page.locator('.status-strip h1').innerText()).trim())).toBe(true);
 
   await page.getByRole('button', { name: 'More: cancel run, output folder, shortcuts' }).click();
   await page.getByRole('menuitem', { name: 'Cancel run' }).click();

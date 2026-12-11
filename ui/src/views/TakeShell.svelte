@@ -8,7 +8,7 @@
   import { summarize } from '../lib/runState';
   import { withSchedStatus } from '../lib/runModel';
   import AgentPanel from '../components/AgentPanel.svelte';
-  import AutonomyDial from '../components/AutonomyDial.svelte';
+  import ModeChip from '../components/ModeChip.svelte';
   import ConfirmDialog from '../components/ConfirmDialog.svelte';
   import EmptyState from '../components/EmptyState.svelte';
   import FinalCheck from '../components/FinalCheck.svelte';
@@ -148,9 +148,7 @@
   <div class="sp"></div>
   {#if s.conn !== 'live' && s.conn !== 'norun' && !s.loadError}<span class="conn">Reconnecting</span>{/if}
   <span class="status-pill {summary.pill.tone}" role="status"><Icon name={statusIcon} size={13} />{summary.pill.label}</span>
-  {#if modeLive}
-    <details class="mode"><summary>Mode <b>{runMode === 'hands-off' ? 'Hands-off' : runMode === 'hands-on' ? 'Hands-on' : 'Guided'}</b></summary><div>Hands-off never stops.<br />Guided stops where your profile asks for a sign-off.<br />Hands-on stops at every sign-off.<small>Mode is set when a run starts.</small></div></details>
-  {:else}<AutonomyDial />{/if}
+  <ModeChip liveMode={modeLive ? runMode : null} />
   {#if live && !paused && !s.loadError}<button class="btn" disabled={busy} onclick={() => control('pause')}><Icon name="pause" />Pause</button>
   {:else if live && paused}<button class="btn primary" disabled={busy} onclick={() => control('resume')}><Icon name="play" />Resume</button>
   {:else if summary.kind === 'idle' && !s.loadError}<button class="btn primary" disabled={busy} onclick={startFromHeader}><Icon name="play" />Run</button>{/if}
@@ -181,7 +179,7 @@
   </div>
   <aside class="side" class:open={app.agentOpen} aria-label="Run assistant">
     {#if summary.failure}<FinalCheck failure={summary.failure} />{/if}
-    <div class="agent-panel"><AgentPanel {s} /></div>
+    <div class="agent-panel"><AgentPanel {s} {summary} /></div>
     <HealthLine notices={run.notices} />
   </aside>
 </div>
@@ -219,11 +217,6 @@
   .status-pill.success { background: var(--c-success-tint); color: var(--c-success); }
   .status-pill.danger { background: var(--c-danger-tint); color: var(--c-danger); }
   .status-pill.info { background: var(--c-info-tint); color: var(--c-info); }
-  .mode { position: relative; }
-  .mode summary { min-height: 36px; padding: 7px var(--s-8); border: 1px solid var(--c-line); border-radius: var(--r-md); color: var(--c-muted); cursor: pointer; list-style: none; }
-  .mode b { color: var(--c-text); }
-  .mode div { position: absolute; z-index: 45; top: calc(100% + var(--s-8)); right: 0; width: 340px; padding: var(--s-16); border: 1px solid var(--c-line); border-radius: var(--r-md); background: var(--c-raised); box-shadow: var(--e-2); color: var(--c-muted); }
-  .mode small { display: block; margin-top: var(--s-8); color: var(--c-faint); }
   .more-wrap { position: relative; }
   .menu { position: absolute; z-index: 50; top: calc(100% + var(--s-8)); right: 0; width: 230px; padding: var(--s-8); box-shadow: var(--e-2); }
   .menu button { display: block; width: 100%; min-height: 40px; padding: 0 var(--s-8); border: 0; border-radius: var(--r-sm); background: transparent; text-align: left; cursor: pointer; }
@@ -257,7 +250,7 @@
     .bar { min-height: 68px; flex-wrap: nowrap; padding: var(--s-8) var(--s-16); }
     .menu .phone-profile { display: block; }
     .menu .agent-toggle { display: none; }
-    .brand, .crumb :global(.cur), .tabs, .mode, .bar > :global(.dial), .bar > .btn, .conn { display: none; }
+    .brand, .crumb :global(.cur), .tabs, .bar > :global(.mode), .bar > .btn, .conn { display: none; }
     .crumb { display: block; }
     .take { display: block; max-width: 150px; }
     .body { display: block; padding: var(--s-16) var(--s-16) calc(88px + env(safe-area-inset-bottom)); overflow-x: hidden; }
