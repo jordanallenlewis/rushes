@@ -541,11 +541,18 @@ def _tier(w: list) -> int:
     return 3 if re.search(r"[.?!]$", w[2]) else 2 if re.search(r"[;:]$", w[2]) else 1 if w[2].endswith(",") else 0
 
 
-def _phrase_split(c: list[list], fits_one: Callable[[list[list]], bool]) -> list[list[list]]:
+def _phrase_split(
+    c: list[list],
+    fits_one: Callable[[list[list]], bool],
+    cut_between: Callable[[list, list], bool] = lambda a, b: False,
+) -> list[list[list]]:
     """Split a run of words (no sentence end inside it, no long pause) into cues that each ``fits_one``: at the
-    strongest punctuation first (semicolon or colon, then comma), then at the widest pause, then near the middle;
-    never leaving a dangling function word before the break or a particle after it when another break exists, and
-    never a tiny leading or trailing fragment while a balanced one does."""
+    strongest punctuation first (semicolon or colon, then comma), then at a breath or an edit cut, then near the
+    middle; never leaving a dangling function word before the break or a particle after it when another break exists,
+    and never a tiny leading or trailing fragment while a balanced one does.
+
+    A break across a cut (``cut_between``) counts as a breath whatever its length: the pause there is the editor's,
+    and trimming the cut by a frame must not move the split elsewhere in the run (review-pack caption ids)."""
     if fits_one(c) or len(c) < 2:
         return [c]
     n = len(" ".join(x[2] for x in c))
@@ -556,11 +563,14 @@ def _phrase_split(c: list[list], fits_one: Callable[[list[list]], bool]) -> list
 
     sized = [j for j in cands if size(j) >= 10] or cands
 
+    def breath(j: int) -> bool:
+        return cut_between(c[j - 1], c[j]) or c[j][0] - c[j - 1][1] > SOFT_PAUSE_S + EPS_T
+
     def key(j: int) -> tuple:
-        return (_tier(c[j - 1]), c[j][0] - c[j - 1][1] > SOFT_PAUSE_S + EPS_T, -abs(len(_txt(c[:j])) - n / 2))
+        return (_tier(c[j - 1]), breath(j), -abs(len(_txt(c[:j])) - n / 2))
 
     j = max(sized, key=key)
-    return _phrase_split(c[:j], fits_one) + _phrase_split(c[j:], fits_one)
+    return _phrase_split(c[:j], fits_one, cut_between) + _phrase_split(c[j:], fits_one, cut_between)
 
 
 def fits(c: list[list], max_chars: int, lines: int) -> bool:
@@ -937,7 +947,7 @@ def chunk_words(
 
     def flush(nxt: list | None) -> None:
         nonlocal cur
-        parts = _phrase_split(cur, fits_one)
+        parts = _phrase_split(cur, fits_one, cut_between)
         carry: list[list] = []
         last = parts[-1]
         # a dangling function word at the end of a hard break (sentence end, pause) belongs to the next cue

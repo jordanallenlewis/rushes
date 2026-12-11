@@ -64,7 +64,8 @@ The picture probe samples the main rush at 2 frames a second at 320 px wide, onl
     edit). A sentence that fits the cue (`lines` rows of `max_chars`, the reading speed and `max_duration`) stays one
     cue, so a short "..., right?" is never cut off from its sentence;
   - a sentence that does not fit splits at punctuation first (a semicolon or colon, then a comma), then at the widest
-    pause, then near the middle, preferring balanced halves over tiny fragments. Both rows of a two-row cue break the
+    pause (a breath over 0.15 s, or an edit cut whatever its gap, so trimming the cut never moves the split), then
+    near the middle, preferring balanced halves over tiny fragments. Both rows of a two-row cue break the
     same way (comma first, never after a function word);
   - a line never exceeds `max_chars`;
   - a cue never ends on a dangling function word (a preposition, article, conjunction, auxiliary or pronoun: "of",
