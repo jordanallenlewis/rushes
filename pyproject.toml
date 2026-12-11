@@ -141,3 +141,23 @@ markers = [
 
 [dependency-groups]
 dev = ["pytest>=8", "ruff>=0.6", "hypothesis>=6.100", "ty", "pytest-xdist>=3.8", "mcp>=2.3,<3", "httpx>=0.27"]  # pytest-xdist, execnet, mcp: MIT; httpx (BSD-3): the serve test client
+
+[tool.towncrier]
+# One file per change in changelog.d/ (no PR ever edits CHANGELOG.md, so PRs never conflict over it); the release
+# writes them into CHANGELOG.md: `uvx --from towncrier==26.9.0 towncrier build --version X.Y.Z` (CONTRIBUTING.md).
+directory = "changelog.d"
+filename = "CHANGELOG.md"
+start_string = "<!-- changelog fragments go below this line at release -->\n"
+title_format = "## [{version}] - {project_date}"
+issue_format = "[#{issue}](https://github.com/jordanallenlewis/rushes/pull/{issue})"
+orphan_prefix = "+"
+underlines = ["", "", ""]
+wrap = false
+type = [
+  {directory = "added", name = "Added", showcontent = true},
+  {directory = "changed", name = "Changed", showcontent = true},
+  {directory = "deprecated", name = "Deprecated", showcontent = true},
+  {directory = "removed", name = "Removed", showcontent = true},
+  {directory = "fixed", name = "Fixed", showcontent = true},
+  {directory = "security", name = "Security", showcontent = true},
+]

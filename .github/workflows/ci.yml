@@ -26,6 +26,8 @@ jobs:
         run: uv run --only-group dev ruff check src tests
       - name: Format (ruff format --check; `uv run ruff format src tests` fixes it)
         run: uv run --only-group dev ruff format --check src tests
+      - name: Changelog fragments build (changelog.d/README.md)
+        run: uvx --from 'towncrier==26.9.0' towncrier build --draft --version next > /dev/null
 
   test:
     runs-on: ${{ (github.repository_id != '1489458432' || vars.CI_HOSTED == 'true') && 'ubuntu-latest' || fromJSON('["self-hosted","linux","x64","box-public"]') }}
