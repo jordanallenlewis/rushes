@@ -30,8 +30,9 @@ contributions are usually small and concrete.
 ## Development setup (about 10 minutes)
 
 You need Git, Python 3.11 or newer, [uv](https://docs.astral.sh/uv/getting-started/installation/) and `ffmpeg` (with
-`ffprobe`) on your `PATH`. Install ffmpeg with `sudo apt install ffmpeg` (Debian/Ubuntu), `brew install ffmpeg` (macOS) or
-`winget install ffmpeg` (Windows).
+`ffprobe`) on your `PATH`. Install ffmpeg with `sudo apt install ffmpeg` (Debian/Ubuntu), `brew install ffmpeg-full`
+(macOS; it is keg-only, so add `$(brew --prefix ffmpeg-full)/bin` to your `PATH`, see the README's Install section) or
+`winget install Gyan.FFmpeg` (Windows).
 
 ```bash
 git clone <this repository or your fork> && cd rushes
