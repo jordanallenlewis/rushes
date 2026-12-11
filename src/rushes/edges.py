@@ -39,6 +39,7 @@ MIN_START_LEAD = 0.1  # gate: the first piece starts at least this long before t
 MIN_SOURCE_END = 0.15  # gate: the last kept word ends at least this long before the source end
 BUS_HEAD_S = 0.15
 BUS_TAIL_S = 0.1
+SENTENCE_GAP = 0.4  # quiet after a word's voice this long is a sentence pause
 FOLLOW_GAP = 0.07  # the tail stops this long before voice that follows the last word (a 24 fps frame snap stays clear)
 
 
@@ -508,6 +509,14 @@ def fit_edges(
     covered = [(onset_back(env, a, floor, lo=ve, hop=hop) - 0.05, b + 0.3) for a, b in forbidden if a >= wl["t1"] - 1e-6]
     after = np.arange(_i(ve + 0.05, len(env), hop), len(env))
     live = [k for k in after if env[k] > floor + VOICED_DB and not any(c0 <= k * hop <= c1 for c0, c1 in covered)]
+    # unless it is the next sentence: a last word that ends its thought (a full stop, no dangling word) and a sentence
+    # pause before that voice (a clip of a longer talk stops inside a sentence the recogniser has no words for). How much
+    # of it the source holds says nothing about the edit; the edit ends before it (``next_voice``) and the gate checks that
+    next_voice = None
+    bare = wl["w"].rstrip().rstrip("\"')]\u201d\u2019").rstrip(".?!").lower()
+    if live and _complete(wl["w"]) and bare not in DANGLING and live[0] * hop - ve >= SENTENCE_GAP:
+        next_voice = onset_back(env, live[0] * hop, floor, lo=ve + SENTENCE_GAP / 2, hop=hop)
+        live = [k for k in live if k * hop < next_voice]
     unaccounted = round(len(live) * hop, 3)
     # the edit never ends on that voice either (a clip of a longer talk ends on the next word's first sound, the gate
     # hears it in the last 0.1 s): while the last BUS_TAIL_S before the end holds 30 ms or more of it, the end moves
@@ -516,6 +525,8 @@ def fit_edges(
     hi = min([duration] + [max(ve, a - 0.03) for a in nxt_cut])
     end = min(hi, max(pn["src1"], ve + max(post_roll, tail)))
     lv, voice_follows = set(live), False
+    if next_voice is not None and end > next_voice - FOLLOW_GAP:  # stop before the next sentence; a silent hold pads
+        end, voice_follows = max(ve, next_voice - FOLLOW_GAP), True
     while end > ve:
         heard = [k for k in range(_i(end - BUS_TAIL_S, len(env), hop), _i(end, len(env), hop) + 1) if k in lv]
         if len(heard) < 3:
@@ -532,6 +543,7 @@ def fit_edges(
         "last_word_t1": wl["t1"],
         "unaccounted_s": unaccounted,
         "voice_follows": voice_follows,
+        "next_voice": None if next_voice is None else round(float(next_voice), 4),
         "inpoint_clean": not needs_fade,
         "inpoint_reason": clean_reason,
         "needs_fade_in": needs_fade,
@@ -631,7 +643,10 @@ def edges_gate(
         "tail_ok": master_s - last_word_out_s >= min_tail_s - 1e-6 or override,
         "source_end_ok": float(edl.get("source_duration", 0.0)) - t1 >= MIN_SOURCE_END - 1e-6 or override,
         "sentence_ok": bool(e.get("sentence_end", True)) or override,
-        "complete_ok": float(e.get("unaccounted_s", 0.0)) < 0.3 or override,
+        "complete_ok": (
+            float(e.get("unaccounted_s", 0.0)) < 0.3 and (e.get("next_voice") is None or src1 <= float(e["next_voice"]))
+        )
+        or override,
         "quiet_ok": bool(len(env) == 0 or np.any(env[a:b] <= thr)) or override or tail_pad_s >= BUS_TAIL_S,
     }
     if tail_hold_ok is not None:
