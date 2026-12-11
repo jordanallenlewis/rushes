@@ -1653,3 +1653,16 @@ def test_the_stage_engine_record_keeps_the_worker_batches_used(ctx_factory):
     b.note_engine(ctx, "remote:cuda")
     (entry,) = ctx.state["stages"]["matte"]["engines"]
     assert entry["worker_inference_batches"] == [4, 2, 1]
+
+
+def test_auto_stride_without_opencv_runs_every_frame(monkeypatch):
+    """The in-between frames of a stride need OpenCV DIS (the matte extra): without it auto is stride 1, never a failed
+    stage; an explicit stride is kept (and fails loudly at reconstruction)."""
+    import importlib.util
+
+    from rushes.stages.matte import resolve_stride
+
+    real = importlib.util.find_spec
+    monkeypatch.setattr(importlib.util, "find_spec", lambda name, *a: None if name == "cv2" else real(name, *a))
+    assert resolve_stride("auto", None, 0.0, 10.0) == 1
+    assert resolve_stride(2, None, 0.0, 10.0) == 2

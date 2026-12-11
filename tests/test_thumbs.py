@@ -29,6 +29,17 @@ from rushes.thumbs.score import hash_distance, head_margin, layout_distance, lay
 from .conftest import has_ffmpeg
 
 ffmpeg_only = pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+
+
+def _ocr_installed() -> bool:
+    """An OCR engine the scorecard can use, checked without loading a model at collection."""
+    import importlib.util
+
+    from rushes.screen import tesseract_available
+
+    return importlib.util.find_spec("rapidocr") is not None or tesseract_available()
+
+
 FONT = str(FONTS_DIR / "Inter-700.woff2")
 TEMPLATES = ("split", "text-behind", "screen-callout")
 W, H = 1280, 720
@@ -56,6 +67,7 @@ def _spec(text: str, **kw) -> dict:  # noqa: ANN003
 
 
 # ------------------------------------------------------------------------------------------------- scorecard
+@pytest.mark.skipif(not _ocr_installed(), reason="needs an OCR engine (the ocr extra or tesseract)")
 def test_scorecard_fails_unreadable_small_text(tmp_path):
     text = "Readable Words Here"
     small, words = _text_image(text, 12, (80, 80))

@@ -18,6 +18,7 @@ from rushes.stages import transcribe
 
 class _Ctx:
     caps: dict = {}
+    profile = types.SimpleNamespace(section=lambda _name: {})  # engine params read <family>.params from the profile
 
     def p(self, key, default=None):
         return {"transcribe.model": "tiny", "transcribe.language": "en", "hardware.accel": "cpu"}.get(key, default)

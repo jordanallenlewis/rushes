@@ -42,6 +42,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import importlib.util
 import json
 import math
 import os
@@ -385,10 +386,13 @@ def resolve_stride(value: str | int, rush: dict | None, t0: float, t1: float) ->
 
     Auto uses stride 1 when either maximum activity is at least `AUTO_HIGH_ACTIVITY` or maximum face-centre speed is
     at least `AUTO_HIGH_FACE_SPEED`; stride 3 when available measures are all at or below the low thresholds; otherwise
-    stride 2. Missing analysis therefore takes the safe middle choice.
+    stride 2. Missing analysis therefore takes the safe middle choice. Without OpenCV (the matte extra), which the
+    in-between frames need, auto is stride 1: every frame from the engine, never a failed stage.
     """
     if value != "auto":
         return max(1, min(3, int(value)))
+    if importlib.util.find_spec("cv2") is None:
+        return 1
     activity = [float(a["value"]) for a in (rush or {}).get("activity") or [] if t0 <= float(a["t"]) < t1]
     faces = [s for s in (rush or {}).get("faces") or [] if t0 <= float(s["t"]) < t1 and s.get("box")]
     speeds = []
