@@ -770,6 +770,62 @@ def test_an_edit_that_ends_before_unrecognised_speech_fails_the_gate(tmp_path):
     assert not ok and not info["end"]["complete_ok"]
 
 
+def test_the_next_sentence_the_recogniser_missed_is_not_an_unfinished_ending(tmp_path):
+    from rushes.stages.cut import build_edl
+
+    # a clip of a longer talk: "...everyone." ends, a pause, then the next sentence starts and the source stops 0.6 s
+    # into it with no words for it. The edit ends before that voice, so the ending is complete whatever the clip's length
+    spec = [("Hello", 2.0, 2.4), ("there", 2.5, 2.9), ("everyone.", 3.0, 3.6)]
+    ctx = _cut_ctx(tmp_path, spec, [(2.0, 3.6), (4.4, 5.0)], 5.0)
+    edl = build_edl(ctx)
+    e = edl["edges"]
+    assert e["unaccounted_s"] < 0.3 and e["sentence_end"]
+    assert e["next_voice"] == pytest.approx(4.4, abs=0.03)
+    assert edl["pieces"][-1]["src1"] <= e["next_voice"] - 0.02  # the end (after the frame snap) stops before it
+    ok, info = edges.edges_gate(
+        edl,
+        _env_for(ctx),
+        min_tail_s=0.3,
+        master_s=edl["runtime"] + edl["tail_pad_s"],
+        last_word_out_s=edl["runtime"] - edl["tail_s"],
+    )
+    assert info["end"]["complete_ok"] and info["end"]["quiet_ok"], info
+
+
+def test_an_edit_that_runs_into_the_next_sentence_fails_complete(tmp_path):
+    from rushes.stages.cut import build_edl
+
+    spec = [("Hello", 2.0, 2.4), ("there", 2.5, 2.9), ("everyone.", 3.0, 3.6)]
+    ctx = _cut_ctx(tmp_path, spec, [(2.0, 3.6), (4.4, 5.0)], 5.0)
+    edl = build_edl(ctx)
+    edl["pieces"][-1]["src1"] = 4.6  # an end that takes in the next sentence's first sound
+    ok, info = edges.edges_gate(
+        edl, _env_for(ctx), min_tail_s=0.3, master_s=edl["runtime"] + 1.0, last_word_out_s=edl["runtime"] - 1.0
+    )
+    assert not ok and not info["end"]["complete_ok"]
+
+
+@pytest.mark.parametrize("last", ["everyone", "everyone,", "to."])
+def test_missed_voice_after_an_unfinished_last_word_still_counts(tmp_path, last):
+    from rushes.stages.cut import build_edl
+
+    # no full stop, a trailing comma or a dangling word: the voice after the pause may be the rest of the sentence
+    spec = [("Hello", 2.0, 2.4), ("there", 2.5, 2.9), (last, 3.0, 3.6)]
+    ctx = _cut_ctx(tmp_path, spec, [(2.0, 3.6), (4.4, 5.0)], 5.0)
+    e = build_edl(ctx)["edges"]
+    assert e["unaccounted_s"] >= 0.3 and e.get("next_voice") is None
+
+
+def test_missed_voice_straight_after_a_full_stop_still_counts(tmp_path):
+    from rushes.stages.cut import build_edl
+
+    # voice 0.15 s after "everyone." is no sentence pause: the recogniser may have missed more of the same thought
+    spec = [("Hello", 2.0, 2.4), ("there", 2.5, 2.9), ("everyone.", 3.0, 3.6)]
+    ctx = _cut_ctx(tmp_path, spec, [(2.0, 3.6), (3.75, 4.6)], 5.0)
+    e = build_edl(ctx)["edges"]
+    assert e["unaccounted_s"] >= 0.3 and e.get("next_voice") is None
+
+
 def test_cut_speech_that_starts_before_its_word_time_is_accounted_for(tmp_path):
     from rushes.stages.cut import build_edl
 

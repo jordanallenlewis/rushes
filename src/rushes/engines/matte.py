@@ -55,8 +55,9 @@ OVERLAP_S = 0.5  # temporal context on each side of a piece (warms the temporal 
 # the subject, so exact constancy alone computes about 3/4 of every 4K frame. Invisible: a 10-bit picture step is 64.
 FILL_NEAR = 4 / 65535
 PREROLL_S = 1.0  # decode starts this long before a range, so the conform grid is settled at its first frame
-WARP_DISAGREEMENT = 0.12  # refine when the 95th percentile of the two warped key alphas differs by more than this
-WARP_DISAGREEMENT_SHARE = 0.05  # equivalent guard: more than this share differs by WARP_DISAGREEMENT
+RECONSTRUCT_VERSION = 2  # 2: disagreement is a share of the subject, not of the frame
+WARP_DISAGREEMENT = 0.12  # refine when the 90th percentile (over the subject) of the two warped key alphas differs by more
+WARP_DISAGREEMENT_SHARE = 0.10  # equivalent guard: more than this share of the subject differs by WARP_DISAGREEMENT
 
 TEMPORAL = {
     "temporal": {
@@ -86,7 +87,10 @@ class MatteReq:
 
     def engine_cache_material(self) -> dict[str, int]:
         """Output-affecting temporal sampling, folded into local and remote engine fingerprints."""
-        return {"stride": int(self.stride), "tail_clone": int(self.tail_clone)}
+        material = {"stride": int(self.stride), "tail_clone": int(self.tail_clone)}
+        if self.stride > 1:  # the in-between frames' reconstruction: bump when its guard or blend changes
+            material["reconstruct"] = RECONSTRUCT_VERSION
+        return material
 
 
 @dataclass(frozen=True)
@@ -750,8 +754,10 @@ def _flow_reconstruct(
     """Warp neighbouring low-resolution alphas into one frame and blend them by temporal distance.
 
     DIS is asked for target-to-neighbour flow, which is directly usable as a remap from each neighbour into target
-    coordinates. Disagreement is the share of warped-alpha pixels farther apart than `WARP_DISAGREEMENT`; testing it
-    against 5% is the guard that their 95th percentile exceeds that threshold, without computing a quantile.
+    coordinates. Disagreement is the share of the subject's pixels (either warped alpha >= 0.5) whose two warped
+    alphas lie farther apart than `WARP_DISAGREEMENT`; testing it against 10% is the guard that their 90th percentile
+    exceeds that threshold, without computing a quantile. Counted against the whole frame, a hand that appears between
+    two keyframes (4.96 % of a 4K frame, 16 % of the subject) passed, and the blend drew it at half opacity.
     """
     try:
         import cv2  # type: ignore[import-not-found]  # noqa: PLC0415
@@ -777,7 +783,9 @@ def _flow_reconstruct(
         )
 
     a, b = warped(previous, previous_luma), warped(following, following_luma)
-    disagreement = float(np.count_nonzero(np.abs(a - b) > WARP_DISAGREEMENT)) / a.size
+    differ = np.count_nonzero(np.abs(a - b) > WARP_DISAGREEMENT)
+    subject = np.count_nonzero((a >= 0.5) | (b >= 0.5))
+    disagreement = float(differ) / max(subject, 1) if differ else 0.0
     return _quant_lo((1.0 - weight) * a + weight * b), disagreement
 
 

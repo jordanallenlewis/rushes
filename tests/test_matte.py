@@ -1667,3 +1667,25 @@ def test_auto_stride_without_opencv_runs_every_frame(monkeypatch):
     monkeypatch.setattr(importlib.util, "find_spec", lambda name, *a: None if name == "cv2" else real(name, *a))
     assert resolve_stride("auto", None, 0.0, 10.0) == 1
     assert resolve_stride(2, None, 0.0, 10.0) == 2
+
+
+def test_flow_reconstruct_disagreement_is_a_share_of_the_subject_not_the_frame():
+    """A hand that appears between two keyframes covers a small share of the frame but a large share of the subject:
+    the blend of the two warped keys would draw it at half opacity (a ghost hand the bokeh composite cuts out of the
+    sharp source), so the frame must be inferred. Disagreement counts against the subject's area (either key's
+    alpha >= 0.5), not the whole frame."""
+    pytest.importorskip("cv2")
+    from rushes.engines import matte as mt
+
+    h, w = 90, 160
+    left = np.zeros((h, w), np.float32)
+    left[20:, 40:100] = 1.0  # the body: 70 x 60 px, 29 % of the frame
+    right = left.copy()
+    right[30:54, 110:134] = 1.0  # a hand: 24 x 24 px, 4 % of the frame
+    luma_ = np.full((h, w), 0.5, np.float32)
+    q = lambda x: mt._quant_lo(x)  # noqa: E731
+    alpha, disagreement = mt._flow_reconstruct(q(left), q(right), luma_, luma_, luma_, 0.5)
+    assert float(np.count_nonzero(np.abs(left - right) > 0) / left.size) < mt.WARP_DISAGREEMENT_SHARE
+    assert disagreement > mt.WARP_DISAGREEMENT_SHARE
+    same, still = mt._flow_reconstruct(q(left), q(left), luma_, luma_, luma_, 0.5)
+    assert still == 0.0

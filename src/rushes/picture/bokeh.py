@@ -55,6 +55,7 @@ __all__ = [
     "layered_blur",
     "refine_alpha",
     "sharpen_face",
+    "subject_luma_range",
 ]
 
 GAMMA = 2.2  # sRGB-like transfer to linear light and back
@@ -65,6 +66,8 @@ EDGE_LO, EDGE_HI = 0.02, 0.10  # the composite's band fades in over this alpha r
 CLAMP_TOL = 0.05  # refine_alpha: how far outside every background estimate a band pixel may lie (0..1, per channel)
 GUIDE_EPS = 1e-3  # guided filter regulariser (luma variance units)
 RANGE_TOL = 0.05  # band_range: allowed excess over the local [min, max] luma
+SUBJECT_REACH = 24  # composite_yuv: px (at 1920 wide, at least 12) of subject whose luma range bounds an edge's foreground
+SUBJECT_ALPHA = 0.95  # composite_yuv: the subject samples that range is taken from (definite foreground)
 REC709 = np.array([0.2126, 0.7152, 0.0722], np.float32)
 FOCUS_EMA = 0.8  # weight of the previous frame's focus disparity (no focus breathing)
 MIN_PX = 64  # pixels needed to measure the focus or the far plane
@@ -183,6 +186,12 @@ def composite_yuv(
     full-resolution alpha refinement do not commute with YUV and stay omitted; this is bounded against
     `edge_composite_reference` by the bokeh equivalence test.
 
+    The bound is tighter than ``[0, a]``: an edge pixel's foreground colour is the subject's own nearby colour (the
+    local colour model of natural-image matting), so ``aF`` lies within ``a`` times the luma range of the subject's
+    definite samples (alpha >= `SUBJECT_ALPHA`) within `SUBJECT_REACH` px at 1920 wide (`subject_luma_range`).  Where the low-resolution
+    plate misses a thin background detail (a bright gap of wall between a chair arm and a shirt), ``[0, a]`` still
+    lets the miss through as subject, a sharp sliver brighter than both sides; the subject range blurs it.
+
     ``return_clipped`` marks band samples the composite pushed out of the legal range: further out than the source
     sample itself, by more than the half code rounding absorbs.  Camera footroom (luma stored below code 16) that is
     clamped to black is the source's own excursion, not a clip.
@@ -202,8 +211,9 @@ def composite_yuv(
         if band.any():
             av = ap[band]
             sv, nv, ov = (x[band].astype(np.float32) for x in (src, bn, bo))
-            if i == 0:  # aF within [0, a] in normalised luma: codes relative to black, a * span at most
-                fg = np.clip((sv - lo) - (1.0 - av) * (ov - lo), 0.0, av * float(hi - lo))
+            if i == 0:  # aF within a * the local subject luma range (codes relative to black; [0, a] without one)
+                f_lo, f_hi = subject_luma_range(src, ap, band, float(lo), float(hi))
+                fg = np.clip((sv - lo) - (1.0 - av) * (ov - lo), av * (f_lo - lo), av * (f_hi - lo))
                 physical = lo + fg + (1.0 - av) * (nv - lo)
             else:
                 physical = sv + (1.0 - av) * (nv - ov)
@@ -236,6 +246,36 @@ def composite_yuv(
     if return_clipped:
         return planes, clipped_full
     return planes
+
+
+def subject_luma_range(
+    y: np.ndarray, alpha: np.ndarray, band: np.ndarray, black: float, white: float
+) -> tuple[np.ndarray, np.ndarray]:
+    """Per ``band`` sample of the luma plane ``y`` (stored codes): the min and max of the subject's definite samples
+    (``alpha >= SUBJECT_ALPHA``) within `SUBJECT_REACH` px at 1920 wide (at least 12 px); ``(black, white)`` where no
+    subject sample is in reach.
+
+    Measured on blocks of ``W // 960`` px (each block's min and max, so no sample is averaged away), the same scale
+    as the ``bokeh_band_range`` window."""
+    H, W = y.shape
+    k = max(1, W // 960)
+    reach = max(12, round(SUBJECT_REACH * W / 1920))
+    rows, cols = np.nonzero(band)
+    y0, y1 = max(0, int(rows.min()) - reach) // k * k, min(H, int(rows.max()) + reach + 1)
+    x0, x1 = max(0, int(cols.min()) - reach) // k * k, min(W, int(cols.max()) + reach + 1)
+    yc = np.asarray(y[y0:y1, x0:x1], np.float32)
+    sub = np.asarray(alpha[y0:y1, x0:x1]) >= SUBJECT_ALPHA
+    h, w = yc.shape
+    ph, pw = -(-h // k) * k, -(-w // k) * k
+    pad = ((0, ph - h), (0, pw - w))
+    lo_b = np.pad(np.where(sub, yc, np.inf), pad, constant_values=np.inf).reshape(ph // k, k, pw // k, k).min((1, 3))
+    hi_b = np.pad(np.where(sub, yc, -np.inf), pad, constant_values=-np.inf).reshape(ph // k, k, pw // k, k).max((1, 3))
+    size = 2 * max(1, -(-reach // k)) + 1
+    lo_b, hi_b = ndi.minimum_filter(lo_b, size), ndi.maximum_filter(hi_b, size)
+    by, bx = (rows - y0) // k, (cols - x0) // k
+    f_lo, f_hi = lo_b[by, bx], hi_b[by, bx]
+    found = np.isfinite(f_lo)
+    return np.where(found, f_lo, black).astype(np.float32), np.where(found, f_hi, white).astype(np.float32)
 
 
 def composite_yuv_backgrounds(

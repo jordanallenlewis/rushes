@@ -38,8 +38,11 @@ the motion-adaptive temporal filter (still pixels average over frames, moving pi
 
 `matte.stride` controls low-resolution inference. `1` infers every frame. `2` or `3` infers the first, last and every
 stride-th frame; an in-between alpha is reconstructed before temporal smoothing by warping both neighbouring keyframe
-alphas into it with OpenCV DIS flow on low-resolution luma, then blending by temporal distance. If the 95th percentile
-of the two warped alphas' absolute disagreement exceeds 0.12, that frame is inferred too. `auto` resolves per range:
+alphas into it with OpenCV DIS flow on low-resolution luma, then blending by temporal distance. If more than 10 % of
+the subject (either warped alpha at least 0.5) disagrees by more than 0.12, that frame is inferred too. The share is
+of the subject, not of the frame: a hand that appears between two keyframes is a few percent of a 4K frame but a large
+part of the subject, and the blend would draw it at half opacity (a ghost hand that bokeh then cuts out of the sharp
+picture). `auto` resolves per range:
 stride 1 when analyze activity reaches 0.08 or normalized face-centre speed reaches 0.08 frame diagonals/s; stride 3
 when the available measures stay at or below 0.012 and 0.015/s respectively; otherwise stride 2 (including missing
 analysis). The resolved stride and adaptive inference count are recorded. On a remote run the client sends only the

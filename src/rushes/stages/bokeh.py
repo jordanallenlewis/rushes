@@ -93,7 +93,8 @@ from .broll import broll_input, load_spans
 from .matte import _coverage, _frame_flags, _has_face, matte_asset, rush_frames
 
 DIR = "bokeh"
-ALGO = "bokeh/5"  # bokeh/4 + the planar luma foreground clamp; bump when its pixels change (range cache key)
+# bokeh/5 + the foreground kept within the local subject luma range; bump when its pixels change (range cache key)
+ALGO = "bokeh/6"
 WORK_WIDTH = 960  # plate, depth, blur and the flicker measurements at most this wide (the blur hides the resolution)
 PLATE_SAMPLES = 48  # frames spread over a piece that build its clean plate
 MAX_COC_SHARE = 0.025  # the largest blur disc's diameter at strength 1, as a share of the frame width

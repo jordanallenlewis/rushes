@@ -37,7 +37,11 @@ every webcam blur) and leaves the old background in the hair as a rim. Bokeh avo
    stored YUV planes, where the per-channel RGB clamp and the alpha refinement do not commute; it keeps the luma form
    of the clamp (`aF` within `[0, a]` in normalised luma, bokeh/5), so a black chair arm seen through a band at alpha
    0.1 is blurred like the rest of the background instead of staying a sharp dark rim, and a lit shirt edge the
-   matte left mostly background does not stay a bright notch.
+   matte left mostly background does not stay a bright notch. Tighter still (bokeh/6), an edge's foreground colour is
+   the subject's own nearby colour: `aF` stays within `a` times the luma range of the subject's definite samples
+   (alpha >= 0.95) within 24 px at 1920 wide (at least 12 px), and within `[0, a]` only where no subject is in reach.
+   A thin bright gap of wall between a chair arm and a shirt, which the low-resolution plate under-reads, is then
+   blurred with the background instead of staying a sharp sliver brighter than both sides.
 6. **Grain.** The camera's noise (robust temporal and spatial estimates on flat background, the smaller one) is added
    back where the blur removed it (`bokeh.grain`), seeded per source frame so a re-run is identical.
 7. **Face sharpen** (`bokeh.face_sharpen`, default 0): a very gentle unsharp mask inside an ellipse on the analyze face
