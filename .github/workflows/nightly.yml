@@ -83,7 +83,7 @@ jobs:
     permissions: {contents: read}
     timeout-minutes: ${{ matrix.blocking && 45 || 30 }}
     # The Linux legs gate publishing. The macOS and Windows legs run the same suite and report, but do not block yet:
-    # the suite does not pass there today (FFmpeg 9.1 hangs in the AAC encode, issue #11, plus platform-specific
+    # the suite does not pass there today (FFmpeg 9.1 hangs in the AAC encode, issue #11, tracked with the real fix in issue #101, plus platform-specific
     # failures). Set `blocking: true` on a leg once it is green to make it gate publishing too.
     continue-on-error: ${{ !matrix.blocking }}
     defaults: {run: {shell: bash}}
