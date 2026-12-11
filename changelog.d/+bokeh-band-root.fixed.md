@@ -1,0 +1,1 @@
+Background blur no longer turns a fast, motion-blurred hand into a translucent grey ghost: where the subject matte is too faint to explain a dark or bright edge pixel, the composite raises it to the least opacity that does (as the full-colour path always did), and `bokeh_band_range` measures against the opacity used.

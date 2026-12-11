@@ -939,10 +939,16 @@ def test_planar_composite_bounds_the_premultiplied_foreground(source_luma):
 
     lay, a, base, plate = _band_scene(source_luma)
     H, W = a.shape
-    planes, background, clipped = composite_yuv(
-        base, a, plate, plate, (W, H), "bt709", "tv", lay, keep=a >= 1.0, return_background=True, return_clipped=True
+    planes, background, clipped, used = composite_yuv(
+        base, a, plate, plate, (W, H), "bt709", "tv", lay, keep=a >= 1.0,
+        return_background=True, return_clipped=True, return_alpha=True,
+    )  # fmt: skip
+    # Nothing in the background explains a black or near-white sample: it is foreground (bokeh/2's refine_alpha),
+    # so it keeps its own luma and the gate measures it against the alpha the composite used.
+    assert float(used[:, 32:36].min()) > 0.5
+    qa_out, qa_src, qa_blur, qa_a, qa_clipped = _qa_luma_planes(
+        planes[0], base[0], background[0], used, clipped, (W, H), "tv", lay
     )
-    qa_out, qa_src, qa_blur, qa_a, qa_clipped = _qa_luma_planes(planes[0], base[0], background[0], a, clipped, (W, H), "tv", lay)
     bad, total, n_clipped = band_range_luma(qa_out, qa_a, qa_blur, qa_src, quantum=1 / 219, clipped=qa_clipped)
     assert total == H * 4 and n_clipped == 0
     assert bad == 0
@@ -991,9 +997,73 @@ def test_planar_composite_without_subject_in_reach_keeps_the_physical_clamp():
     a[:, 8:12] = 0.3
     a[:, 150:] = 1.0  # out of the window's reach
     frame = np.full((H, W, 3), 0.3, np.float32)
-    frame[:, 8:12] = 0.6
-    plate = np.full((H, W, 3), 0.3, np.float32)
+    frame[:, 2:12] = 0.6  # visible beside the band too (2-8): the background explains it, so alpha stays 0.3
+    plate = np.full((H, W, 3), 0.3, np.float32)  # the low-resolution plate misses that brightness
     base = rgb_to_yuv(frame, "bt709", "tv", lay)
     planes = composite_yuv(base, a, plate, plate, (W, H), "bt709", "tv", lay, keep=a >= 1.0)
     # aF = min(0.6 - 0.7 * 0.3, 0.3) = 0.3: out = 0.3 + 0.7 * 0.3 = 0.51
     assert abs(float(planes[0][:, 8:12].mean()) - (16 + 0.51 * 219)) <= 1.0
+
+
+def _ghost_hand_scene(width: int = 192):
+    """A dark motion-blurred hand (luma 0.2) over a bright wall (0.6) that the matte gave only alpha 0.5, far from any
+    definite subject: the nasa-60 0012 failure (out 0.315, the blurred wall 0.63, no subject sample in the window)."""
+    from rushes.picture.yuv import layout, rgb_to_yuv
+
+    H, W = 64, width
+    lay = layout("yuv420p")
+    assert lay is not None
+    a = np.zeros((H, W), np.float32)
+    a[20:44, 40:72] = 0.5
+    frame = np.full((H, W, 3), 0.6, np.float32)
+    frame[20:44, 40:72] = 0.2
+    plate = np.full((H, W, 3), 0.6, np.float32)
+    return lay, a, rgb_to_yuv(frame, "bt709", "tv", lay), plate
+
+
+def test_planar_composite_makes_an_inconsistent_alpha_consistent_instead_of_a_ghost():
+    """bokeh/2 raised a band alpha that cannot explain the frame (`refine_alpha`); the planar path dropped that step
+    and clamped the foreground instead, so an under-matted dark hand came out a translucent grey ghost far outside the
+    band's local range (``bokeh_band_range`` 0.000135 on the nasa-60 benchmark). The alpha is now raised to the least
+    value that explains the pixel, the hand keeps its own luma, and the gate measures against the alpha used."""
+    from rushes.picture.bokeh import band_range_luma, composite_yuv
+    from rushes.stages.bokeh import _qa_luma_planes
+
+    lay, a, base, plate = _ghost_hand_scene()
+    H, W = a.shape
+    planes, background, clipped, used = composite_yuv(
+        base, a, plate, plate, (W, H), "bt709", "tv", lay, keep=a >= 1.0,
+        return_background=True, return_clipped=True, return_alpha=True,
+    )  # fmt: skip
+    hand = (slice(22, 42), slice(42, 70))
+    assert float(used[hand].min()) >= 0.6  # (0.6 - 0.2) / 0.6 = 0.67 explains a black-or-darker foreground
+    assert float(used[a == 0].max()) == 0.0  # outside the band nothing changes
+    src_y = (base[0][hand].astype(np.float32) - 16) / 219
+    out_y = (planes[0][hand].astype(np.float32) - 16) / 219
+    assert float(np.abs(out_y - src_y).max()) <= 0.02  # not lightened towards the wall: no ghost
+    qa_out, qa_src, qa_blur, qa_a, qa_clipped = _qa_luma_planes(
+        planes[0], base[0], background[0], used, clipped, (W, H), "tv", lay
+    )
+    bad, total, _ = band_range_luma(qa_out, qa_a, qa_blur, qa_src, quantum=1 / 219, clipped=qa_clipped)
+    assert total > 0 and bad == 0
+
+
+def test_planar_composite_leaves_a_band_alpha_the_visible_background_explains():
+    """A dark chair arm seen through the band at alpha 0.1 that is also visible beside it lies inside the background
+    envelope: its alpha stays, so the arm is blurred with the background instead of becoming sharp subject."""
+    from rushes.picture.bokeh import composite_yuv
+    from rushes.picture.yuv import layout, rgb_to_yuv
+
+    H, W = 32, 96
+    lay = layout("yuv420p")
+    assert lay is not None
+    a = np.zeros((H, W), np.float32)
+    a[:, 40:44] = 0.1
+    a[:, 44:] = 1.0
+    frame = np.full((H, W, 3), 0.6, np.float32)
+    frame[:, 30:44] = 0.05  # the arm: visible at 30-40, under the band at 40-44
+    frame[:, 44:] = 0.4
+    plate = np.full((H, W, 3), 0.6, np.float32)
+    base = rgb_to_yuv(frame, "bt709", "tv", lay)
+    _, used = composite_yuv(base, a, plate, plate, (W, H), "bt709", "tv", lay, keep=a >= 1.0, return_alpha=True)
+    assert np.array_equal(used, a)

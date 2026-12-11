@@ -93,8 +93,8 @@ from .broll import broll_input, load_spans
 from .matte import _coverage, _frame_flags, _has_face, matte_asset, rush_frames
 
 DIR = "bokeh"
-# bokeh/5 + the foreground kept within the local subject luma range; bump when its pixels change (range cache key)
-ALGO = "bokeh/6"
+# bokeh/6 + the band alpha made consistent with the frame on luma; bump when its pixels change (range cache key)
+ALGO = "bokeh/7"
 WORK_WIDTH = 960  # plate, depth, blur and the flicker measurements at most this wide (the blur hides the resolution)
 PLATE_SAMPLES = 48  # frames spread over a piece that build its clean plate
 MAX_COC_SHARE = 0.025  # the largest blur disc's diameter at strength 1, as a share of the frame width
@@ -440,7 +440,7 @@ def _bokeh_piece(
 
             def prepare(item):  # noqa: ANN001, ANN202
                 i, (pl, a) = item
-                planes, clipped = composite_yuv(
+                planes, clipped, a_used = composite_yuv(
                     pl,
                     a,
                     static_blurred,
@@ -452,10 +452,11 @@ def _bokeh_piece(
                     keep=a >= 1.0,
                     backgrounds=static_backgrounds,
                     return_clipped=True,
+                    return_alpha=True,
                 )
                 if sigma > 0.0:
                     rng = np.random.default_rng([s0 + i, 7])
-                    g = rng.normal(0.0, sigma, (H, W)).astype(np.float32) * (1.0 - a)
+                    g = rng.normal(0.0, sigma, (H, W)).astype(np.float32) * (1.0 - a_used)
                     original_y = planes[0]
                     Y, grain_clipped = _grain_luma(
                         original_y, g * span / 255.0, colour.src_range, lay, return_clipped=True, source=pl[0]
@@ -466,7 +467,7 @@ def _bokeh_piece(
                     planes = (Y, planes[1], planes[2])
                     clipped |= grain_clipped
                 qa_out, qa_src, qa_blur, a_s, qa_clipped = _qa_luma_planes(
-                    planes[0], pl[0], background_y, a, clipped, work, colour.src_range, lay
+                    planes[0], pl[0], background_y, a_used, clipped, work, colour.src_range, lay
                 )
                 bad = band_range_luma(qa_out, a_s, qa_blur, qa_src, quantum=1.0 / span, clipped=qa_clipped)
                 halo = None
@@ -540,12 +541,11 @@ def _bokeh_piece(
                 qa_out = _resize(out @ rec709, work, area=True)
                 qa_blur = _resize(out_bg @ rec709, work, area=True)
                 qa_src = _resize(rgb @ rec709, work, area=True)
-                qa_a = resize(a, work)
+                qa_a = resize(a_used, work)
                 spliced = False
                 preview = out
             else:
-                a_used = a
-                planes, background_planes, clipped_full = composite_yuv(
+                planes, background_planes, clipped_full, a_used = composite_yuv(
                     pl,
                     a,
                     blurred,
@@ -558,6 +558,7 @@ def _bokeh_piece(
                     backgrounds=static_backgrounds,
                     return_background=True,
                     return_clipped=True,
+                    return_alpha=True,
                 )
                 spliced = True
                 preview = None
@@ -581,7 +582,7 @@ def _bokeh_piece(
                 quantum = 0.0
             else:
                 qa_out, qa_src, qa_blur, qa_a, qa_clipped = _qa_luma_planes(
-                    planes[0], pl[0], background_planes[0], a, clipped_full, work, colour.src_range, lay
+                    planes[0], pl[0], background_planes[0], a_used, clipped_full, work, colour.src_range, lay
                 )
                 quantum = 1.0 / span
             bad, nb, clipped = band_range_luma(qa_out, qa_a, qa_blur, qa_src, quantum=quantum, clipped=qa_clipped)

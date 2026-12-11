@@ -34,8 +34,12 @@ every webcam blur) and leaves the old background in the hair as a rim. Bokeh avo
    threshold, no erosion), faded in over `B_new` with `smoothstep(0.02, 0.10, a)`. Bounded: no pixel can go below
    `(1 - a) B_new` or above `a + (1 - a) B_new`, so a wrong `B_old` gives no black rim and nothing clips, which is `a F + (1 - a) B_new`: no rim of the old background,
    no division by alpha. Where alpha is 1 the frame is untouched. The default flat-depth path composites in the
-   stored YUV planes, where the per-channel RGB clamp and the alpha refinement do not commute; it keeps the luma form
-   of the clamp (`aF` within `[0, a]` in normalised luma, bokeh/5), so a black chair arm seen through a band at alpha
+   stored YUV planes, where the per-channel RGB clamp and the guided filter do not commute. It keeps the
+   refinement's consistency step on luma (bokeh/7): a band sample outside the envelope of the old background and the
+   visible background within 12 px at 1920 wide by more than 0.05 of the code span gets the least alpha that explains
+   it, with the subject's local luma range as the foreground (black or white without one). Without it a dark,
+   motion-blurred hand the matte gave alpha 0.5 over a bright wall had its foreground clamped to black and came out a
+   translucent grey ghost; no clamp can repair an alpha that is too low. It keeps the luma form of the clamp (`aF` within `[0, a]` in normalised luma, bokeh/5), so a black chair arm seen through a band at alpha
    0.1 is blurred like the rest of the background instead of staying a sharp dark rim, and a lit shirt edge the
    matte left mostly background does not stay a bright notch. Tighter still (bokeh/6), an edge's foreground colour is
    the subject's own nearby colour: `aF` stays within `a` times the luma range of the subject's definite samples
@@ -104,8 +108,8 @@ each one's scale and shift is fitted to the previous one, so a piece has one rel
 
 `bokeh_halo` (halo score of the composite at most 0.05 above the source's on the same alpha), `bokeh_halo_p90` (the
 90th percentile of the per-pixel halo deviation at most 0.10 above the source's; the 99th saturates at the cap of 1
-even in the source), `bokeh_band_range` (on every frame, measured on an at-most-960 px proxy of the stored luma: the
-output, source and background use the same source colour matrix; at most 1e-4 of the soft band's pixel-frames may lie
+even in the source), `bokeh_band_range` (on every frame, measured on an at-most-960 px proxy of the stored luma against the alpha the
+composite used, after the consistency step: the output, source and background use the same source colour matrix; at most 1e-4 of the soft band's pixel-frames may lie
 outside the local [min, max] by more than 0.05 plus one stored luma code of rounding uncertainty, or be clipped:
 pushed out of the legal range further than the source sample itself, beyond the half code rounding absorbs; camera
 footroom, luma stored below code 16 that the limited-range clamp sets to black, is the source's and is not counted),

@@ -45,6 +45,7 @@ __all__ = [
     "composite",
     "composite_yuv",
     "composite_yuv_backgrounds",
+    "consistent_alpha_yuv",
     "defocus",
     "disc_kernel",
     "edge_composite",
@@ -171,6 +172,7 @@ def composite_yuv(
     return_background: bool = False,
     return_clipped: bool = False,
     backgrounds=None,  # noqa: ANN001
+    return_alpha: bool = False,
 ):  # noqa: ANN201
     """Fast bokeh/3 composite in the base's stored YUV planes.
 
@@ -182,9 +184,9 @@ def composite_yuv(
     On luma the premultiplied foreground ``aF = I - (1-a) B_old`` is kept within ``[0, a]`` (normalised luma), the
     luma form of bokeh/2's clamp: where the matte is inconsistent with the frame (a black chair arm seen through a
     band at alpha 0.1, a lit shirt edge the matte left mostly background) the unclamped equation keeps the source's
-    sharp sample, a dark rim or bright notch outside the band's local range.  The per-channel RGB clamp and the
-    full-resolution alpha refinement do not commute with YUV and stay omitted; this is bounded against
-    `edge_composite_reference` by the bokeh equivalence test.
+    sharp sample, a dark rim or bright notch outside the band's local range.  The per-channel RGB clamp and the guided
+    filter do not commute with YUV and stay omitted; the refinement's consistency step runs on luma (below).  This is
+    bounded against `edge_composite_reference` by the bokeh equivalence test.
 
     The bound is tighter than ``[0, a]``: an edge pixel's foreground colour is the subject's own nearby colour (the
     local colour model of natural-image matting), so ``aF`` lies within ``a`` times the luma range of the subject's
@@ -195,11 +197,21 @@ def composite_yuv(
     ``return_clipped`` marks band samples the composite pushed out of the legal range: further out than the source
     sample itself, by more than the half code rounding absorbs.  Camera footroom (luma stored below code 16) that is
     clamped to black is the source's own excursion, not a clip.
+
+    Before any of that the band's alpha is made consistent with the frame (`consistent_alpha_yuv`, bokeh/2's
+    `refine_alpha` consistency step on luma): a band sample outside every estimate of the background under it cannot
+    be mostly background, so its alpha is raised to the least value that explains it.  Without it a dark,
+    motion-blurred hand the matte gave 0.5 over a bright wall had its foreground clamped to black and came out a
+    translucent ghost hand, far outside the band's local range; clamps alone cannot fix an alpha that is too low.
+    ``return_alpha`` appends the alpha actually used (the qa gates measure against it).
     """
     from .yuv import _resize, plane_bounds  # noqa: PLC0415
 
     new, old = backgrounds or composite_yuv_backgrounds(blurred, plate_fill, size, matrix, rng, lay)
     a = np.asarray(alpha, np.float32)
+    if a.shape == base[0].shape:
+        y_lo, y_hi = plane_bounds(lay, rng, 0)
+        a = consistent_alpha_yuv(base[0], a, old[0], float(y_lo), float(y_hi))
     out = []
     clipped_full = np.zeros(a.shape, bool)
     for i, (src, bn, bo) in enumerate(zip(base, new, old)):
@@ -239,13 +251,52 @@ def composite_yuv(
             dst[kept] = src[kept]
         out.append(dst)
     planes = (out[0], out[1], out[2])
-    if return_background and return_clipped:
-        return planes, new, clipped_full
+    result: tuple = (planes,)
     if return_background:
-        return planes, new
+        result += (new,)
     if return_clipped:
-        return planes, clipped_full
-    return planes
+        result += (clipped_full,)
+    if return_alpha:
+        result += (a,)
+    return result[0] if len(result) == 1 else result
+
+
+A_MAX = 0.999  # consistent_alpha_yuv never makes a band sample hard subject (the splice keeps the matte's own alpha 1)
+
+
+def consistent_alpha_yuv(y: np.ndarray, alpha: np.ndarray, old_y: np.ndarray, black: float, white: float) -> np.ndarray:
+    """The matte's soft band (``EDGE_LO <= a < 1``) made consistent with the luma plane ``y`` (stored codes).
+
+    On the band ``I = a F + (1 - a) B``.  The background under a band sample is somewhere in the envelope of the old
+    background estimate ``old_y`` and the visible background (alpha below ``EDGE_LO``) within 12 px at 1920 wide (at
+    least 6), as in `refine_alpha`.  A sample darker than that envelope by more than `CLAMP_TOL` (of the code span)
+    needs at least ``(B - I) / (B - F_lo)`` of foreground, brighter ``(I - B) / (F_hi - B)``, where ``F_lo`` / ``F_hi``
+    is the local subject luma range (`subject_luma_range`, black / white without one); alpha is raised to that, never
+    lowered, at most `A_MAX`.  A dark chair arm the matte left in the band stays background while the same arm is
+    visible beside it (it lies inside the envelope)."""
+    a = np.asarray(alpha, np.float32)
+    band = (a >= EDGE_LO) & (a < 1.0)
+    if not band.any():
+        return a
+    H, W = a.shape
+    I = np.asarray(y, np.float32)[band]
+    B = np.asarray(old_y, np.float32)[band]
+    reach = max(6, round(12 * W / 1920))
+    v_lo, v_hi = _masked_range(y, a < EDGE_LO, band, reach)
+    env_lo = np.minimum(B, np.where(np.isfinite(v_lo), v_lo, B))
+    env_hi = np.maximum(B, np.where(np.isfinite(v_hi), v_hi, B))
+    tol = CLAMP_TOL * (white - black)
+    f_lo, f_hi = subject_luma_range(y, a, band, black, white)
+    den_dark = np.where(B - f_lo > tol, B - f_lo, B - black)
+    den_bright = np.where(f_hi - B > tol, f_hi - B, white - B)
+    need = np.where(
+        I < env_lo - tol,
+        (B - I) / np.maximum(den_dark, 1.0),
+        np.where(I > env_hi + tol, (I - B) / np.maximum(den_bright, 1.0), 0.0),
+    )
+    out = a.copy()
+    out[band] = np.maximum(a[band], np.clip(need, 0.0, A_MAX))
+    return out
 
 
 def subject_luma_range(
@@ -257,14 +308,23 @@ def subject_luma_range(
 
     Measured on blocks of ``W // 960`` px (each block's min and max, so no sample is averaged away), the same scale
     as the ``bokeh_band_range`` window."""
+    W = y.shape[1]
+    reach = max(12, round(SUBJECT_REACH * W / 1920))
+    f_lo, f_hi = _masked_range(y, np.asarray(alpha) >= SUBJECT_ALPHA, band, reach)
+    found = np.isfinite(f_lo)
+    return np.where(found, f_lo, black).astype(np.float32), np.where(found, f_hi, white).astype(np.float32)
+
+
+def _masked_range(y: np.ndarray, mask: np.ndarray, band: np.ndarray, reach: int) -> tuple[np.ndarray, np.ndarray]:
+    """Per ``band`` sample: the min and max of ``y`` over ``mask`` samples within ``reach`` px (inf / -inf: none),
+    on blocks of ``W // 960`` px (each block's min and max, so no sample is averaged away)."""
     H, W = y.shape
     k = max(1, W // 960)
-    reach = max(12, round(SUBJECT_REACH * W / 1920))
     rows, cols = np.nonzero(band)
     y0, y1 = max(0, int(rows.min()) - reach) // k * k, min(H, int(rows.max()) + reach + 1)
     x0, x1 = max(0, int(cols.min()) - reach) // k * k, min(W, int(cols.max()) + reach + 1)
     yc = np.asarray(y[y0:y1, x0:x1], np.float32)
-    sub = np.asarray(alpha[y0:y1, x0:x1]) >= SUBJECT_ALPHA
+    sub = np.asarray(mask[y0:y1, x0:x1], bool)
     h, w = yc.shape
     ph, pw = -(-h // k) * k, -(-w // k) * k
     pad = ((0, ph - h), (0, pw - w))
@@ -273,9 +333,7 @@ def subject_luma_range(
     size = 2 * max(1, -(-reach // k)) + 1
     lo_b, hi_b = ndi.minimum_filter(lo_b, size), ndi.maximum_filter(hi_b, size)
     by, bx = (rows - y0) // k, (cols - x0) // k
-    f_lo, f_hi = lo_b[by, bx], hi_b[by, bx]
-    found = np.isfinite(f_lo)
-    return np.where(found, f_lo, black).astype(np.float32), np.where(found, f_hi, white).astype(np.float32)
+    return lo_b[by, bx], hi_b[by, bx]
 
 
 def composite_yuv_backgrounds(
