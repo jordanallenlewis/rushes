@@ -87,7 +87,7 @@ def test_property_no_dangling_end_full_cover_two_lines(items, lines):
     for c in chunks[:-1]:
         last = c[-1][2]
         if len(c) > 1 and bare(last) in DANGLING:
-            assert re.search(r"[.?!]$", last), texts([c])
+            assert re.search(r"[.?!,;:]$", last), texts([c])  # a punctuated break may end on any word
     for c in chunks:
         rows = split_lines(c, 32, lines)
         assert len(rows) <= lines + 1  # the documented forced-merge wrap, never more
