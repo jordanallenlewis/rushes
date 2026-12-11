@@ -1,27 +1,32 @@
 <script lang="ts">
   import { app } from '../lib/app.svelte';
   import type { Session } from '../lib/session.svelte';
-  import { headline, fmtTime } from '../lib/runModel';
+  import { headline, fmtTime, leadStage } from '../lib/runModel';
+  import type { RunSummary } from '../lib/runState';
+  import { plainStage } from '../lib/remedies';
   import type { Candidate } from '../lib/agentModel';
   import Icon from './Icon.svelte';
 
   // Always visible: what the agent is doing, what is next, what it is preparing, what it is deciding between and
   // why it decided. Fed only by structured events; before the agent emits its own (A6/A7), the pipeline's own
   // events fill Now / Up next, labelled as such. The same view renders a finished run's recorded events (audit).
-  let { s }: { s: Session } = $props();
+  let { s, summary }: { s: Session; summary: RunSummary } = $props();
   let filter = $state<string>('all');
 
   const a = $derived(s.agent);
   const r = $derived(s.run);
-  const pipelineNow = $derived(r.current ? { text: headline(r.current), stage: r.current } : null);
-  const pipelineNext = $derived(
-    r.order.filter((n) => r.stages[n].status === 'waiting').slice(0, 3).map((n) => ({ text: headline(n), reason: `${n} after ${r.current ?? 'the current stage'}` })),
+  // Now and Up next come from the same run state as the status strip, so the two can never disagree. The agent's own
+  // `now`/`next` events are not used here: they are recorded narration and can lag the pipeline.
+  const lead = $derived(leadStage(r, s.lastSecs));
+  const live = $derived(summary.kind === 'running' || summary.kind === 'starting' || summary.kind === 'paused');
+  const now = $derived(live && lead ? { text: headline(lead.name), stage: plainStage(lead.name).replace(/^the /, '') } : null);
+  const next = $derived(
+    live && lead ? r.order.slice(r.order.indexOf(lead.name) + 1).filter((n) => r.stages[n]?.status === 'waiting').slice(0, 3).map((n) => ({ text: headline(n) })) : [],
   );
-  // Not live: a finished, cancelled or recorded run. Then the agent waits on the user, whatever the last `now` said.
-  const idle = $derived(r.ended || (!s.active && !r.current));
-  const waitingNow = $derived(a.waiting ?? (idle && r.run ? { on: 'user', text: r.ok === false ? 'Waiting for you: the run stopped' : 'Waiting for your review' } : null));
-  const now = $derived(waitingNow ? null : (a.now ?? pipelineNow));
-  const next = $derived(a.next.length ? a.next : pipelineNext);
+  // A failed or sign-off-held run already says so in the banner above, so the rail adds no second card.
+  const waitingNow = $derived(summary.kind === 'done' ? (a.waiting ?? { on: 'user', text: 'Waiting for your review' }) : live ? a.waiting : null);
+  const quietQuestions = $derived(summary.kind === 'failed' || summary.kind === 'stopped' || summary.kind === 'done');
+  let questionsOpen = $state(false);
   const stages = $derived([...new Set(a.decisions.map((d) => d.stage).filter(Boolean))] as string[]);
   const shown = $derived(filter === 'all' ? a.decisions : a.decisions.filter((d) => d.stage === filter));
   const canWrite = $derived(app.caps.feedback);
@@ -46,6 +51,7 @@
   </header>
 
   <div class="scroll">
+    {#if waitingNow || now || summary.kind === 'done' || summary.kind === 'idle'}
     <section>
       <h3 class="label">Now</h3>
       {#if waitingNow}
@@ -53,16 +59,16 @@
       {:else if now}
         <div class="now enter" data-testid="agent-now"><i class="pulse" aria-hidden="true"></i><div><b>{now.text}</b>{#if now.stage}<span class="st">{now.stage}</span>{/if}</div></div>
       {:else}
-        <p class="quiet">{r.ended ? (r.ok ? 'Finished. Nothing running.' : 'Stopped.') : 'Waiting for a run.'}</p>
+        <p class="quiet">{summary.kind === 'done' ? 'Finished. Nothing running.' : 'Waiting for a run.'}</p>
       {/if}
     </section>
+    {/if}
 
-    {#if !waitingNow && (next.length || a.preparing.length)}
+    {#if !waitingNow && next.length}
       <section>
         <h3 class="label">Up next</h3>
         <ol class="queue">
-          {#each a.preparing as p (p)}<li class="prep"><span class="tag">preparing</span>{p}</li>{/each}
-          {#each next as n, i (i)}<li><span>{n.text}</span>{#if n.reason}<small>{n.reason}</small>{/if}</li>{/each}
+          {#each next as n, i (i)}<li><span>{n.text}</span></li>{/each}
         </ol>
       </section>
     {/if}
@@ -87,7 +93,9 @@
       </section>
     {/if}
 
-    {#if a.uncertain.length}
+    {#if a.uncertain.length && quietQuestions && !questionsOpen}
+      <button class="linkish" onclick={() => (questionsOpen = true)}>{a.uncertain.length} open question{a.uncertain.length === 1 ? '' : 's'}</button>
+    {:else if a.uncertain.length}
       <section>
         <h3 class="label">Questions for you</h3>
         {#each a.uncertain as u (u.id)}
@@ -119,8 +127,9 @@
             <li class="enter">
               <div class="top"><b>{d.choice}</b>{#if d.confidence != null}<span class="conf num" title="confidence">{Math.round(d.confidence * 100)}%</span>{/if}</div>
               <p>{d.why}</p>
-              {#if d.rejected.length}<p class="rej">not: {d.rejected.map((x) => x.label + (x.why ? ` (${x.why})` : '')).join('; ')}</p>{/if}
-              <small>{d.stage ?? ''}{d.decision ? ` · ${d.decision}` : ''} · {ago(d.t)}</small>
+              {#if d.rejected.length}<p class="rej">Instead of: {d.rejected.map((x) => x.label + (x.why ? ` (${x.why})` : '')).join('; ')}</p>{/if}
+              <small>{d.stage ? plainStage(d.stage).replace(/^the /, '') : ''}{ago(d.t) ? ` · ${ago(d.t)}` : ''}</small>
+              {#if d.decision || d.raw}<details class="raw"><summary>Details</summary><p class="mono">{#if d.raw}{d.raw}<br />{/if}{#if d.decision}{d.decision}<br />{/if}{#if d.stage}stage: {d.stage}{/if}</p></details>{/if}
             </li>
           {/each}
         </ol>
@@ -136,22 +145,19 @@
   header { display: flex; align-items: center; gap: 10px; padding: 14px 16px; border-bottom: 1px solid var(--c-line); }
   header h2 { font-size: var(--fs-lg); }
   header p { color: var(--c-muted); font-size: var(--fs-xs); }
-  .av { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; color: var(--c-accent); background: var(--c-accent-soft); }
+  .av { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; color: var(--c-muted); background: var(--c-raised); }
   .scroll { overflow: auto; padding: 8px 16px 16px; display: flex; flex-direction: column; gap: 16px; }
   section h3 { margin: 8px 0 8px; }
   .now { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-radius: var(--r-md); background: var(--c-raised); border: 1px solid var(--c-line); }
   .now b { display: block; font-weight: 600; }
-  .now.wait { color: var(--c-warn); border-color: color-mix(in srgb, var(--c-warn) 35%, var(--c-line)); }
+  .now.wait { color: var(--c-info); border-color: var(--c-info); }
   .now.wait b { color: var(--c-text); }
   .st { font-size: var(--fs-xs); color: var(--c-muted); }
-  .pulse { width: 8px; height: 8px; margin-top: 6px; border-radius: 50%; background: var(--c-accent); box-shadow: 0 0 0 4px var(--c-accent-soft); animation: pulse 1.6s ease-in-out infinite; flex: none; }
+  .pulse { width: 8px; height: 8px; margin-top: 6px; border-radius: 50%; background: var(--c-running); box-shadow: 0 0 0 4px var(--c-running-tint); animation: pulse 1.6s ease-in-out infinite; flex: none; }
   .quiet { color: var(--c-muted); font-size: var(--fs-sm); }
   .queue { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
   .queue li { display: flex; flex-direction: column; padding: 8px 10px; border-left: 2px solid var(--c-line); }
-  .queue li small { color: var(--c-faint); font-size: var(--fs-xs); }
-  .queue .prep { flex-direction: row; gap: 8px; align-items: center; border-left-color: var(--c-accent); }
-  .tag { font-size: var(--fs-xs); color: var(--c-accent); }
-  .deciding { padding: 12px; border-radius: var(--r-lg); border: 1px solid color-mix(in srgb, var(--c-accent) 40%, var(--c-line)); background: var(--c-accent-soft); }
+  .deciding { padding: 12px; border-radius: var(--r-lg); border: 1px solid var(--c-info); background: var(--c-info-tint); }
   .deciding h3 { margin-top: 0; }
   .q { font-weight: 600; }
   .crit { color: var(--c-muted); font-size: var(--fs-sm); margin-bottom: 8px; }
@@ -160,7 +166,7 @@
   .cand img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 6px; }
   .cand small { color: var(--c-muted); font-size: var(--fs-xs); }
   .score { position: relative; display: flex; align-items: center; gap: 6px; font-size: var(--fs-xs); color: var(--c-muted); }
-  .score i { height: 4px; border-radius: 2px; background: var(--c-accent); }
+  .score i { height: 4px; border-radius: 2px; background: var(--c-muted); }
   .ask { padding: 10px; border-radius: var(--r-md); background: var(--c-raised); border: 1px solid var(--c-line); margin-bottom: 8px; }
   .ask p { display: flex; gap: 6px; align-items: flex-start; font-weight: 500; }
   .ask small { color: var(--c-muted); display: block; margin: 4px 0 8px; }
@@ -176,5 +182,8 @@
   .decs p { color: var(--c-muted); font-size: var(--fs-sm); margin-top: 2px; }
   .decs .rej { color: var(--c-faint); }
   .decs small { color: var(--c-faint); font-size: var(--fs-xs); }
-  .conf { font-size: var(--fs-xs); color: var(--c-accent); }
+  .linkish { align-self: flex-start; background: none; border: 0; padding: 4px 0; color: var(--c-muted); font: inherit; font-size: var(--fs-sm); text-decoration: underline; cursor: pointer; min-height: 32px; }
+  .raw summary { cursor: pointer; color: var(--c-faint); font-size: var(--fs-xs); margin-top: 4px; }
+  .raw p { color: var(--c-faint); font-size: var(--fs-xs); word-break: break-all; }
+  .conf { font-size: var(--fs-xs); color: var(--c-muted); }
 </style>

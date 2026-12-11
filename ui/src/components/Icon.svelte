@@ -25,18 +25,23 @@
     bot: 'M4 5.5h8v6.5H4zM8 3v2.5M6 8.5h.01M10 8.5h.01M2.5 8v2M13.5 8v2',
     send: 'M2.5 8L13.5 3l-3.5 10.5-2-4.5z',
     dot: 'M8 8h.01',
+    'dot-lg': 'M8 4.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z',
     warn: 'M8 2.5l6 10.5H2zM8 6.5v3M8 11.5h.01',
     eye: 'M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8zM8 10a2 2 0 1 0 0-4 2 2 0 0 0 0 4z',
     copy: 'M5.5 5.5h7v8h-7zM3.5 10.5v-8h7',
     sliders: 'M3 4.5h10M3 11.5h10M6 3v3M10 10v3',
     gauge: 'M2.5 11a5.5 5.5 0 1 1 11 0M8 11l2.5-3.5',
     question: 'M6 6a2 2 0 1 1 2.8 1.8c-.5.3-.8.7-.8 1.2v.5M8 12h.01',
+    octagon: 'M5 1.8h6l3.2 3.2v6L11 14.2H5L1.8 11V5zM8 5v4M8 11.5h.01',
+    person: 'M8 8a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM3.5 14v-1.2A4.5 4.5 0 0 1 8 8.5a4.5 4.5 0 0 1 4.5 4.3V14',
+    more: 'M3 8h.01M8 8h.01M13 8h.01',
+    'chevron-down': 'M4 6l4 4 4-4',
   };
 </script>
 
 <script lang="ts">
   let { name, size = 16, label }: { name: keyof typeof PATHS | string; size?: number; label?: string } = $props();
-  const filled = $derived(name === 'play' || name === 'stop');
+  const filled = $derived(name === 'play' || name === 'stop' || name === 'dot-lg');
 </script>
 
 <svg

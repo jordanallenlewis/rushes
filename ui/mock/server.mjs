@@ -40,7 +40,9 @@ const SCHED = !argv.includes('--no-sched');
 CAPS.outputs = !NO_OUTPUTS;
 CAPS.cam_corner = argv.includes('--cam-corner');
 // `signoff: true` on run / rerun (hands-on) arrives with a newer serve (capabilities.signoff); off unless --signoff.
+// `--scenario failed|hold` replaces the end of each simulated run with a deterministic check failure or sign-off hold.
 if (argv.includes('--signoff')) CAPS.signoff = true;
+const SCENARIO = opt('--scenario', '');
 const SAFE = /^[A-Za-z0-9][A-Za-z0-9._ -]*$/;
 
 // ---------------------------------------------------------------- helpers
@@ -234,6 +236,32 @@ function startRun(take, profile, argvList, filter) {
     const end = evs.find((e) => e.type === 'run_end');
     evs = [{ ...start, stages: filter }, ...body, end];
   }
+  if (!filter && SCENARIO) {
+    const cutStage = SCENARIO === 'failed' ? 'qa' : SCENARIO === 'hold' ? 'render' : null;
+    if (cutStage) {
+      const at = evs.findIndex((e) => e.stage === cutStage);
+      const kept = at >= 0 ? evs.slice(0, at) : evs.filter((e) => e.type !== 'run_end');
+      const base = kept.at(-1)?.t ?? evs[0]?.t ?? 0;
+      if (SCENARIO === 'failed') {
+        evs = [...kept,
+          { type: 'start', stage: 'qa', layer: 'gate', index: Math.max(0, (evs[0]?.stages ?? []).indexOf('qa')), of: evs[0]?.stages?.length ?? 0, t: base + .1 },
+          { type: 'gate', stage: 'qa', gate: 'master_exists', ok: true, warn_only: false, t: base + .2 },
+          { type: 'gate', stage: 'qa', gate: 'video_stream', ok: true, warn_only: false, t: base + .3 },
+          { type: 'gate', stage: 'qa', gate: 'bokeh_band_range', ok: false, warn_only: false, t: base + .4 },
+          { type: 'gate', stage: 'qa', gate: 'pause_floor', ok: false, warn_only: true, t: base + .5 },
+          { type: 'error', stage: 'qa', kind: 'gate_failed', message: "QA: The blur's edge band around the person is too wide or too narrow in places. (gates failed: bokeh_band_range; details: out/qa.json; nothing made from a failing master can be published)", fix: 'Lower bokeh.strength, or turn it off with bokeh.enabled = false.', t: base + .6 },
+          { type: 'run_end', stage: null, ok: false, failed: 'qa', t: base + .7 },
+        ];
+      } else {
+        evs = [...kept,
+          { type: 'start', stage: 'render', layer: 'derived', index: Math.max(0, (evs[0]?.stages ?? []).indexOf('render')), of: evs[0]?.stages?.length ?? 0, t: base + .1 },
+          { type: 'error', stage: 'render', kind: 'gate_failed', message: 'sign-off missing: look is not signed (the render is held until you sign off cut, look and package)', fix: 'sign off the look', t: base + .2 },
+          { type: 'run_end', stage: null, ok: false, failed: 'render', t: base + .3 },
+        ];
+      }
+    }
+  }
+  evs = evs.map((event) => ({ schema: event.schema ?? 'rushes.event/1', ...event }));
   const id = `${new Date().toISOString().replace(/[-:]/g, '').slice(0, 15)}-${crypto.randomBytes(4).toString('hex')}`;
   const run = { run_id: id, state: 'running', take, profile, argv: argvList, pid: 40000 + runs.size, started: Date.now() / 1000, ended: null, exit_code: null, events_run: id, last_event: null, envelope: null, stderr_tail: '', _evs: evs, _i: 0, _timer: null, _t0: evs[0]?.t ?? 0 };
   runs.set(id, run);
@@ -286,8 +314,11 @@ function defaultSignoff(take, profile) {
 }
 function signoffData(take, profile, signed = null) {
   const groups = defaultSignoff(take, profile);
+  if (SCENARIO === 'hold' && !groups.some((group) => group.state === 'signed')) {
+    Object.assign(groups.find((group) => group.group === 'cut'), { state: 'signed', at: new Date().toISOString().replace(/\.\d+Z$/, 'Z'), missing: [] });
+  }
   groups.forEach((g, i) => (g.can_sign = groups.slice(0, i).every((x) => x.state === 'signed')));
-  return { path: path.join(runDir(take, profile), 'signoff.json'), enforced: false, signed, groups };
+  return { path: path.join(runDir(take, profile), 'signoff.json'), enforced: SCENARIO === 'hold', signed, groups };
 }
 
 // ---------------------------------------------------------------- SCHED lanes (MOCK-ONLY until SCHED merges)

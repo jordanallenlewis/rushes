@@ -1,0 +1,195 @@
+import { describe, expect, it } from 'vitest';
+import safeSetKeys from '../../mock/safe-set-keys.json';
+import type { Uncertain } from '../../src/lib/agentModel';
+import { emptyRun, reduceAll } from '../../src/lib/runModel';
+import type { RunView } from '../../src/lib/runModel';
+import {
+  PHASES,
+  computeLine,
+  costLine,
+  currentPhase,
+  failureMeta,
+  phaseOf,
+  phases,
+  remedyFor,
+  summarize,
+} from '../../src/lib/runState';
+import type { SignoffStatus } from '../../src/lib/types';
+
+let seq = 0;
+const event = (type: string, stage: string | null, extra: Record<string, unknown> = {}) => ({
+  schema: 'rushes.event/1', seq: seq++, t: 1000 + seq, run: 'r1', type, stage, ...extra,
+});
+const start = (stages: string[], deps?: Record<string, string[]>) => event('run_start', null, {
+  stages, deps, mode: deps ? 'dag' : 'serial', take: 'take', outdir: 'out', profile: 'talking-head',
+});
+const begin = (stage: string, index = 0, of = 1) => event('start', stage, { layer: 'picture', index, of });
+const done = (stage: string, secs = 1) => event('done', stage, { secs, cache: 'miss' });
+const end = (ok: boolean, failed: string | null = null, extra: Record<string, unknown> = {}) => event('run_end', null, { ok, failed, ...extra });
+const fold = (events: unknown[]): RunView => reduceAll(events as never);
+
+const baseInput = (r: RunView) => ({
+  r, active: false, paused: false, lastSecs: {}, now: r.lastT ?? 1000,
+  signoff: null, questions: [] as Uncertain[], stopped: null, videoSecs: null,
+});
+
+const signoff = (states: ('signed' | 'unsigned' | 'stale')[]): SignoffStatus => ({
+  path: 'signoff.json', enforced: true, signed: null,
+  groups: (['cut', 'look', 'package'] as const).map((group, index) => ({
+    group, stages: [], missing: [], state: states[index], changed: [], drafts_changed: [], at: null,
+    note: '', sample: '', can_sign: index === states.findIndex((state) => state !== 'signed'),
+  })),
+});
+
+describe('run phases', () => {
+  it('counts all 26 stages and omits empty phases in a partial run', () => {
+    seq = 0;
+    const order = PHASES.flatMap((phase) => phase.stages);
+    const full = phases(fold([start(order), ...order.flatMap((stage, index) => [begin(stage, index, order.length), done(stage)])]));
+    expect(full.map((phase) => [phase.name, phase.total, phase.done, phase.state])).toEqual([
+      ['Cut', 11, 11, 'done'], ['Look & sound', 7, 7, 'done'], ['Package', 3, 3, 'done'], ['Deliver', 5, 5, 'done'],
+    ]);
+    const partial = phases(fold([start(['matte', 'skin']), begin('matte', 0, 2), done('matte')]));
+    expect(partial).toHaveLength(1);
+    expect(partial[0]).toMatchObject({ id: 'look', total: 2, done: 1, state: 'running' });
+    expect(currentPhase(partial)?.id).toBe('look');
+  });
+
+  it('puts an unknown stage with the nearest known stage before it', () => {
+    const order = ['matte', 'plugin-pass', 'captions'];
+    expect(phaseOf('plugin-pass', order)).toBe('look');
+    expect(phaseOf('first-plugin', ['first-plugin', 'render'])).toBe('cut');
+    expect(phases(fold([start(order)])).map((phase) => [phase.id, phase.total])).toEqual([['look', 2], ['package', 1]]);
+  });
+});
+
+describe('run summaries', () => {
+  it('covers every run kind and exact pill copy', () => {
+    seq = 0;
+    const idle = emptyRun();
+    const running = fold([start(['skin']), begin('skin'), event('progress', 'skin', { piece: 3, pieces: 13, eta_s: 90 })]);
+    const finished = fold([start(['qa']), begin('qa'), event('gate', 'qa', { gate: 'all_good', ok: true, warn_only: false }), done('qa'), end(true, null, { secs: 954 })]);
+    const errored = fold([start(['matte']), begin('matte'), event('error', 'matte', { kind: 'tool', message: 'Worker stopped', fix: 'retry' }), end(false, 'matte', { secs: 20 })]);
+    const stopped = summarize({ ...baseInput(running), stopped: { stage: 'matte', done: 12 } });
+    const question = { id: 'q', question: 'Which title should I use?', default: null, options: [], assumption: false, stage: 'plan', t: 1 };
+    const rows = [
+      summarize(baseInput(idle)),
+      summarize({ ...baseInput(idle), active: true }),
+      summarize({ ...baseInput(running), active: true }),
+      summarize({ ...baseInput(running), active: true, paused: true }),
+      summarize({ ...baseInput(running), active: true, questions: [question] }),
+      summarize(baseInput(errored)),
+      stopped,
+      summarize({ ...baseInput(finished), videoSecs: 56 }),
+    ];
+    expect(rows.map((row) => row.kind)).toEqual(['idle', 'starting', 'running', 'paused', 'needs-you', 'failed', 'stopped', 'done']);
+    expect(rows.map((row) => row.pill.label)).toEqual(['Idle', 'Running', 'Running', 'Paused', 'Needs you', 'Failed', 'Stopped', 'Done · checks passed']);
+    expect(rows[3].headline).toBe('Paused at skin, piece 4 of 13');
+    expect(rows[6].headline).toBe('Stopped at matte. Not a failure: 12 finished stages are kept.');
+    expect(rows[7].headline).toBe('Finished in 15:54 · 56 s video · 1 checks passed');
+  });
+
+  it('surfaces a failed gate immediately while the remaining run finishes', () => {
+    seq = 0;
+    const message = "QA: The blur's edge band around the person is too wide or too narrow in places. (gates failed: bokeh_band_range; details: out/qa.json)";
+    const r = fold([
+      start(['qa', 'thumbnails']), begin('qa', 0, 2), event('gate', 'qa', { gate: 'bokeh_band_range', ok: false, warn_only: false }),
+      event('error', 'qa', { kind: 'quality', message, fix: 'lower strength' }), begin('thumbnails', 1, 2),
+    ]);
+    const summary = summarize({ ...baseInput(r), active: true });
+    expect(summary.kind).toBe('failed');
+    expect(summary.pill.label).toBe('Failed a check');
+    expect(summary.finishing).toBe(true);
+    expect(summary.failure?.title).toBe("The final check failed: the blur's edge band around the person is too wide or too narrow in places");
+    expect(summary.failure?.why).not.toContain('blur');  // the headline already says it; the body adds only what is new
+    expect(summary.failure?.why).toContain('Nothing was published');
+    expect(summary.failure?.technical.log).toBe('out/qa.json');
+    expect(summary.failure?.remedy?.primary.label).toBe('Re-run with softer blur');
+  });
+
+  it('recognises a sign-off hold, including signed/current/next and stale steps', () => {
+    seq = 0;
+    const held = fold([start(['render']), begin('render'), event('error', 'render', { kind: 'signoff', message: 'Sign-off required', fix: 'sign' }), end(false, 'render')]);
+    const needed = summarize({ ...baseInput(held), signoff: signoff(['signed', 'unsigned', 'unsigned']) });
+    expect(needed.kind).toBe('needs-you');
+    expect(needed.needsYou).toMatchObject({ title: 'Your turn: sign off the look', group: 'look', waits: 'The render waits for you.' });
+    expect(needed.needsYou?.steps.map((step) => step.state)).toEqual(['signed', 'current', 'next']);
+    const stale = summarize({ ...baseInput(held), signoff: signoff(['stale', 'unsigned', 'unsigned']) });
+    expect(stale.needsYou?.steps[0].state).toBe('stale');
+  });
+
+  it('a failure in this run outranks an older interruption, and a sign-off failure without status is still a failure', () => {
+    seq = 0;
+    const failed = fold([start(['qa']), begin('qa'), event('gate', 'qa', { gate: 'bokeh_halo_p90', ok: false, warn_only: false }), event('error', 'qa', { kind: 'quality', message: 'QA: The halo is too strong.', fix: 'lower' }), end(false, 'qa')]);
+    const s1 = summarize({ ...baseInput(failed), stopped: { stage: 'matte', done: 9 } });
+    expect(s1.kind).toBe('failed');
+    expect(s1.failure?.remedy?.primary.label).toBe('Re-run with softer blur');
+    seq = 0;
+    const held = fold([start(['render']), begin('render'), event('error', 'render', { kind: 'signoff', message: 'Sign-off required', fix: 'sign' }), end(false, 'render')]);
+    expect(summarize({ ...baseInput(held), signoff: null }).kind).toBe('failed');
+  });
+
+  it('a cancelled run is stopped, not failed', () => {
+    seq = 0;
+    const r = fold([start(['matte']), begin('matte'), event('error', 'matte', { kind: 'interrupted', message: 'cancelled', fix: 'run again' }), end(false, 'matte')]);
+    expect(summarize({ ...baseInput(r), stopped: { stage: 'matte', done: 3 } }).kind).toBe('stopped');
+  });
+
+  it('says the cost is unknown when the remedy starts outside a partial run', () => {
+    seq = 0;
+    const r = fold([start(['qa']), begin('qa'), event('gate', 'qa', { gate: 'bokeh_band_range', ok: false, warn_only: false }), event('error', 'qa', { kind: 'quality', message: 'QA: x.', fix: 'y' }), end(false, 'qa')]);
+    const remedy = summarize({ ...baseInput(r) }).failure?.remedy;
+    expect(remedy?.primary.costSecs).toBeNull();
+    expect(costLine(remedy!.primary, r)).toContain('time unknown');
+  });
+
+  it('formats known, short, and unknown ETAs', () => {
+    seq = 0;
+    const known = fold([start(['render']), begin('render'), event('progress', 'render', { eta_s: 1560 })]);
+    expect(summarize({ ...baseInput(known), active: true }).eta.text).toBe('About 26 min left');
+    const short = fold([start(['render']), begin('render'), event('progress', 'render', { eta_s: 119 })]);
+    expect(summarize({ ...baseInput(short), active: true }).eta.text).toBe('Less than 2 min');
+    const unknown = fold([start(['render']), begin('render')]);
+    expect(summarize({ ...baseInput(unknown), active: true }).eta).toEqual({ text: 'Estimating...', finish: null });
+  });
+});
+
+describe('failures and remedies', () => {
+  it('calculates a remedy cost across downstream DAG stages and uses only safe keys', () => {
+    seq = 0;
+    const deps = { bokeh: [], captions: [], render: ['bokeh', 'captions'], qa: ['render'] };
+    const r = fold([start(Object.keys(deps), deps)]);
+    const remedy = remedyFor(['bokeh_band_range'], 'qa', r, { bokeh: 120, captions: 20, render: 240, qa: 60 });
+    expect(remedy.primary).toMatchObject({ label: 'Re-run with softer blur', from: 'bokeh', set: ['bokeh.strength=0.3'], costSecs: 420 });
+    expect(costLine(remedy.primary, r)).toBe('about 7 min: blur, render, check. Everything else is reused.');
+    const skin = remedyFor(['skin_tone'], 'qa', r, {});
+    const actions = [remedy.primary, remedy.fallback!, skin.primary, skin.fallback!];
+    for (const action of actions) {
+      for (const setting of action.set) expect(safeSetKeys).toContain(setting.split('=')[0]);
+    }
+  });
+
+  it('renders failure metadata', () => {
+    const f = summarize(baseInput(fold([start(['matte']), begin('matte'), done('matte', 10), end(false, 'matte', { kind: 'tool', message: 'stopped', secs: 1140 })]))).failure!;
+    expect(failureMeta(f)).toContain('Ran 19 min');
+    expect(failureMeta(f)).toContain('1 of 1 stages kept');
+  });
+});
+
+describe('compute line', () => {
+  it.each([
+    ['cpu', "Blur runs on this computer's CPU, piece 4 of 13."],
+    ['gpu:RTX 5080', "Blur runs on this computer's GPU, piece 4 of 13."],
+    ['remote:pc', "Blur runs on your PC's GPU, piece 4 of 13."],
+    ['worker-5080', 'Blur runs on worker 5080 GPU, piece 4 of 13.'],
+  ])('names %s in human terms', (backend, expected) => {
+    seq = 0;
+    const r = fold([start(['bokeh']), begin('bokeh'), event('device', 'bokeh', { backend }), event('progress', 'bokeh', { piece: 3, pieces: 13 })]);
+    expect(computeLine(r, {})).toBe(expected);
+  });
+
+  it('returns null without a heavy running stage', () => {
+    expect(computeLine(fold([start(['cut']), begin('cut')]), {})).toBeNull();
+  });
+});
+

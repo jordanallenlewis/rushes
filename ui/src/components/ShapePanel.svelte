@@ -104,16 +104,16 @@
 
 <style>
   .shape { padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
-  .dir { display: flex; align-items: center; gap: 10px; color: var(--c-accent); }
+  .dir { display: flex; align-items: center; gap: 10px; color: var(--c-text); }
   .dir input { flex: 1; min-height: 36px; border-radius: var(--r-md); border: 1px solid var(--c-line); background: var(--c-raised); color: var(--c-text); padding: 0 12px; font: inherit; }
   .dir input::placeholder { color: var(--c-faint); }
   .row { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
   .slider { display: flex; flex-direction: column; gap: 2px; min-width: 200px; flex: 1; font-size: var(--fs-sm); color: var(--c-muted); }
   .slider b { color: var(--c-text); font-weight: 600; }
   input[type='range'] { accent-color: var(--c-accent); width: 100%; }
-  .soon { margin-left: 6px; font-size: var(--fs-xs); color: var(--c-warn); }
+  .soon { margin-left: 6px; font-size: var(--fs-xs); color: var(--c-warning); }
   .proposed ul { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
-  .proposed li { display: inline-flex; align-items: center; gap: 4px; padding-left: 10px; border-radius: var(--r-pill); background: var(--c-accent-soft); font-size: var(--fs-sm); }
+  .proposed li { display: inline-flex; align-items: center; gap: 4px; padding-left: 10px; border-radius: var(--r-pill); background: var(--c-info-tint); font-size: var(--fs-sm); }
   .nudge { font-size: var(--fs-sm); color: var(--c-muted); gap: 8px; }
   @media (pointer: coarse) {
     .dir input { min-height: 44px; }

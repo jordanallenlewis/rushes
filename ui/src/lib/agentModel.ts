@@ -1,3 +1,4 @@
+import { plainChoice, plainRejected, plainTimes } from './decisionText';
 // The agent's mind, from structured events only (never logs): what it is doing now, what is next, what it prepares,
 // what it is deciding between, what it decided and why, what it waits on, and what it is unsure about.
 // Event types (planned D1 additions, DESIGN.md "North Star / Agent mind"): now, next, preparing, considering,
@@ -25,6 +26,7 @@ export interface Decided {
   rejected: { label: string; why?: string }[];
   confidence: number | null;
   decision: string | null; // the R2 decision id it wrote, when it maps to one
+  raw?: string; // the recorded choice text before it was put into plain words
   stage: string | null;
   t: number;
 }
@@ -130,6 +132,10 @@ export function agentReduce(s: AgentView, ev: { type: string; run?: string }): A
         confidence: num(e.confidence) ?? null, decision: str(e.decision) || str(e.decision_id) || null, stage: e.stage, t: e.t,
       };
       if (str(e.message) && !str(e.choice)) d.choice = d.choice ? `${str(e.message)}: ${d.choice}` : str(e.message);
+      const plain = plainChoice(str(e.message), e.chosen);
+      if (plain) { d.raw = d.choice; d.choice = plain; }
+      d.why = plainTimes(d.why);
+      d.rejected = d.rejected.map((x) => ({ ...x, label: plainRejected(x.label) }));
       // A decided closes the open considering (the one it names with `of`, when it names one).
       const closes = s.considering && (!str(e.of) || s.considering.id === str(e.of));
       const considering = closes ? null : s.considering;

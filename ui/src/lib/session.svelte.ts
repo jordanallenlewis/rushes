@@ -5,7 +5,7 @@ import { app } from './app.svelte';
 import { changesFrom, plainText, withChanges, type Change } from './changes';
 import { emptyRun, reduce, type RunView } from './runModel';
 import { agentReduce, emptyAgent, type AgentView } from './agentModel';
-import type { Edl, Feedback, Peaks, Run, RushesEvent, Source, Status, WordsOut } from './types';
+import type { Edl, Feedback, Peaks, Run, RushesEvent, SignoffStatus, Source, Status, WordsOut } from './types';
 import { takeSources } from './sources';
 import { emptyFeedback, fromFeedback, toFeedback, type FeedbackState } from './reviewModel';
 import { ApiError } from './api';
@@ -33,6 +33,7 @@ export class Session {
   edl = $state<Edl | null>(null);
   peaks = $state<Peaks | null>(null);
   active = $state<Run | null>(null);
+  signoff = $state<SignoffStatus | null>(null);
   lastSecs = $state<Record<string, number>>({});
   loadError = $state<{ status: number; message: string; fix: string } | null>(null);
   /** #22 live scrub: frames each stage rendered so far in this run. */
@@ -154,12 +155,13 @@ export class Session {
 
   async refresh(): Promise<void> {
     const c = app.client;
-    const [status, words, edl, peaks, takes] = await Promise.allSettled([
+    const [status, words, edl, peaks, takes, signoff] = await Promise.allSettled([
       c.status(this.take, this.profile),
       c.words(this.take, this.profile),
       c.edl(this.take, this.profile),
       c.peaks(this.take, this.profile, 1600),
       c.takes(),
+      c.signoff(this.take, this.profile),
     ]);
     const knownTake = takes.status === 'fulfilled' ? takes.value.find((x) => x.take === this.take) : undefined;
     if (knownTake) this.sources = takeSources(knownTake);
@@ -178,6 +180,7 @@ export class Session {
     if (words.status === 'fulfilled') this.words = words.value;
     if (edl.status === 'fulfilled') this.edl = edl.value;
     if (peaks.status === 'fulfilled') this.peaks = peaks.value;
+    if (signoff.status === 'fulfilled') this.signoff = signoff.value;
     await this.refreshRun();
   }
 
@@ -196,7 +199,9 @@ export class Session {
       // SCHED: run state carries each stage's lane and what it waits on; re-read it now and then while a run goes.
       if (this.active && ++this.statusTick % 3 === 0) {
         try {
-          this.status = await app.client.status(this.take, this.profile);
+          const [status, signoff] = await Promise.all([app.client.status(this.take, this.profile), app.client.signoff(this.take, this.profile)]);
+          this.status = status;
+          this.signoff = signoff;
         } catch {
           /* keep the last status */
         }

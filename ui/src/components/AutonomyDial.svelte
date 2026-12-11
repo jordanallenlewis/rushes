@@ -25,5 +25,6 @@
   .thumb { position: absolute; top: 3px; bottom: 3px; left: 3px; width: calc((100% - 6px) / 3); border-radius: var(--r-pill); background: var(--c-accent-soft); border: 1px solid color-mix(in srgb, var(--c-accent) 45%, transparent); transform: translateX(calc(var(--i) * 100%)); transition: transform var(--m-base) var(--m-ease); }
   button { position: relative; border: none; background: none; color: var(--c-muted); font-size: var(--fs-sm); font-weight: 500; padding: 5px 12px; min-height: 30px; cursor: pointer; border-radius: var(--r-pill); transition: color var(--m-fast); }
   button.on { color: var(--c-text); }
+  @media (pointer: coarse) { button { min-height: 44px; } }
   button.off { color: var(--c-faint); cursor: not-allowed; }
 </style>

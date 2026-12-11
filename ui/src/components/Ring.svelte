@@ -9,7 +9,7 @@
   <circle cx="46" cy="46" r={r} stroke="var(--c-hover)" stroke-width="8" fill="none" />
   <circle
     class:indet={value === null}
-    cx="46" cy="46" r={r} stroke="var(--c-accent)" stroke-width="8" fill="none" stroke-linecap="round"
+    cx="46" cy="46" r={r} stroke="var(--c-running)" stroke-width="8" fill="none" stroke-linecap="round"
     stroke-dasharray="{v * c} {c}" transform="rotate(-90 46 46)"
   />
   <text x="46" y="52" text-anchor="middle" fill="var(--c-text)" font-weight="650" font-size="18" class="num">{value === null ? '' : `${Math.round(v * 100)}%`}</text>

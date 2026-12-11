@@ -202,22 +202,22 @@
   .tl { position: relative; padding: 12px 18px 14px; --lab: 76px; }
   .rows { display: grid; grid-template-columns: var(--lab) 1fr; row-gap: 8px; align-items: center; }
   .lab { font-size: var(--fs-xs); font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--c-faint); }
-  .ruler { position: relative; height: 14px; font: 500 11px 'JetBrains Mono Variable', monospace; color: var(--c-faint); }
+  .ruler { position: relative; height: 14px; font: 500 var(--fs-xs) 'JetBrains Mono Variable', monospace; color: var(--c-faint); }
   .ruler span { position: absolute; transform: translateX(-50%); }
   .ruler span:first-child { transform: none; }
   .lane { position: relative; border-radius: 8px; background: var(--c-raised); overflow: hidden; }
   .stages { height: 18px; display: flex; gap: 2px; background: transparent; }
   .wave { height: 64px; cursor: ew-resize; touch-action: none; }
   .wave svg { position: absolute; inset: 0; width: 100%; height: 100%; }
-  .wave path { stroke: var(--c-source); stroke-width: 1.4; vector-effect: non-scaling-stroke; opacity: 0.85; }
+  .wave path { stroke: var(--c-muted); stroke-width: 1.4; vector-effect: non-scaling-stroke; opacity: 0.85; }
   .nowave { position: absolute; inset: 0; display: grid; place-items: center; color: var(--c-faint); font-size: var(--fs-sm); }
-  .cut { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--c-safety); opacity: 0.9; }
-  .handle { position: absolute; top: 4px; bottom: 4px; width: 12px; margin-left: -6px; border-radius: 4px; border: none; padding: 0; cursor: ew-resize; background: color-mix(in srgb, var(--c-safety) 75%, white); box-shadow: var(--e-2); touch-action: none; }
+  .cut { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--c-line-strong); opacity: 0.9; }
+  .handle { position: absolute; top: 4px; bottom: 4px; width: 12px; margin-left: -6px; border-radius: 4px; border: none; padding: 0; cursor: ew-resize; background: var(--c-line-strong); box-shadow: var(--e-2); touch-action: none; }
   .handle::after { content: ''; position: absolute; inset: -8px -10px; }
-  .pin { position: absolute; top: 2px; width: 10px; height: 10px; margin-left: -5px; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); background: var(--c-warn); box-shadow: var(--e-1); }
+  .pin { position: absolute; top: 2px; width: 10px; height: 10px; margin-left: -5px; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); background: var(--c-warning); box-shadow: var(--e-1); }
   .words { height: 18px; }
   .words i { position: absolute; top: 4px; bottom: 4px; border-radius: 3px; background: var(--c-hover); transition: background-color var(--m-base) var(--m-ease); }
-  .words i.lit { background: color-mix(in srgb, var(--c-words) 80%, transparent); }
+  .words i.lit { background: var(--c-muted); }
   .marks { height: 24px; overflow: visible; background: var(--c-raised); }
   .mark { position: absolute; top: 5px; height: 14px; min-width: 6px; border-radius: 4px; border: none; padding: 0; cursor: pointer; background: color-mix(in srgb, var(--mc) 55%, transparent); transition-property: transform, background-color; transition-duration: var(--m-fast); }
   .mark:not(.span) { width: 6px; margin-left: -3px; background: var(--mc); }
@@ -225,13 +225,13 @@
   .mark:hover { transform: scaleY(1.25); }
   .headwrap { position: absolute; top: 8px; bottom: 8px; left: calc(18px + var(--lab)); right: 18px; pointer-events: none; }
   .playhead { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--c-text); border-radius: 1px; box-shadow: 0 0 10px rgba(255, 255, 255, 0.35); }
-  .playhead span { position: absolute; top: -2px; left: 6px; font-size: 11px; padding: 1px 5px; border-radius: 4px; background: var(--c-text); color: var(--c-bg); white-space: nowrap; }
+  .playhead span { position: absolute; top: -2px; left: 6px; font-size: var(--fs-xs); padding: 1px 5px; border-radius: 4px; background: var(--c-text); color: var(--c-bg); white-space: nowrap; }
   /* Touch: the decision marks are too thin to tap; a tap on the timeline seeks there, and the decision list
      (44 px rows and buttons) is the way to pick one. Cut handles grow to a 44 px grip. */
   @media (pointer: coarse) {
     .mark { pointer-events: none; min-height: 0; min-width: 0; }
     .handle { min-width: 44px; min-height: 44px; margin-left: -22px; background: transparent; box-shadow: none; }
-    .handle::before { content: ""; position: absolute; left: 16px; right: 16px; top: 0; bottom: 0; border-radius: 4px; background: color-mix(in srgb, var(--c-safety) 75%, white); box-shadow: var(--e-2); }
+    .handle::before { content: ""; position: absolute; left: 16px; right: 16px; top: 0; bottom: 0; border-radius: 4px; background: var(--c-line-strong); box-shadow: var(--e-2); }
   }
   @media (max-width: 600px) {
     .tl { padding: 10px; --lab: 48px; }

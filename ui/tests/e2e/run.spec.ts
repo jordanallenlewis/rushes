@@ -1,17 +1,31 @@
 import { expect, test } from '@playwright/test';
 import { waitIdle } from './util';
 
+async function startExistingRun(page: import('@playwright/test').Page) {
+  await page.getByRole('button', { name: 'More: cancel run, output folder, shortcuts' }).click();
+  await page.getByRole('menuitem', { name: /Run again|Run from the start/ }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Run again' }).click();
+}
+
+async function cancelLiveRun(page: import('@playwright/test').Page) {
+  await page.getByRole('button', { name: 'More: cancel run, output folder, shortcuts' }).click();
+  await page.getByRole('menuitem', { name: 'Cancel run' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Cancel run' }).click();
+}
+
 // First in the file: it reads the recorded run, before any test here starts a new one.
 test('agent panel shows decisions with reasons from a recorded run (audit view)', async ({ page }) => {
   await page.goto('#/take/sample-take/talking-head/run');
   const agent = page.getByRole('complementary', { name: 'Agent' });
   await expect(agent).toContainText('Keep the second attempt');
-  await expect(agent).toContainText('not: First attempt (false start)');
+  await expect(agent).toContainText('Instead of: First attempt (false start)');
   // serve's own shapes (events.py): decided with message / chosen / reason / decision_id, and a notice
-  await expect(agent).toContainText('punch-in at 12.40 s');
-  await expect(agent).toContainText('covers the jump cut at 12.40 s');
+  await expect(agent).toContainText('Push in to 112% at 0:12');
+  await expect(agent).toContainText('covers the jump cut at 0:12');
+  await agent.getByText('Details', { exact: true }).first().click(); // the raw record lives behind the card's details
   await expect(agent).toContainText('move:5c1e0a9b2d');
-  await expect(page.getByRole('region', { name: 'Notices' })).toContainText('no face track on piece 4');
+  await expect(page.getByRole('button', { name: /note.*no face track on part 4 of the video/i })).toBeVisible();
+  await agent.getByRole('button', { name: /open question/ }).click(); // a finished run folds its questions away
   await expect(agent.getByRole('button', { name: 'Let the agent decide' })).toBeVisible();
 });
 
@@ -22,51 +36,42 @@ test('after the run the agent waits for the review', async ({ page }) => {
 
 test('run view follows a live run: stages, frame, device, pause and cancel', async ({ page }) => {
   await page.goto('#/take/sample-take/talking-head/run');
+  await page.getByRole('button', { name: 'Details' }).click();
   await expect(page.getByLabel('Pipeline stages')).toBeVisible();
   await waitIdle(page);
   // This mock serves capabilities.signoff: hands-on sends `signoff: true` and the server takes it.
+  await page.locator('summary', { hasText: 'Mode' }).click();
   await page.getByRole('radio', { name: 'Hands-on' }).click();
+  await page.keyboard.press('Escape');
   const req = page.waitForRequest((r) => r.method() === 'POST' && /\/api\/takes\/[^/]+\/run/.test(r.url()));
-  page.once('dialog', (d) => d.accept());
-  await page.getByRole('button', { name: 'Run', exact: true }).click();
+  await startExistingRun(page);
   expect((await req).postDataJSON()).toEqual({ profile: 'talking-head', signoff: true });
-  await expect(page.getByText('Live', { exact: true })).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'Running' })).toBeVisible();
+  // Pause and resume first: the replay is fast, so the run must still be going when the button is pressed.
+  await page.getByRole('button', { name: 'Pause', exact: true }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Paused' })).toBeVisible();
+  await page.getByRole('button', { name: 'Resume' }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Running' })).toBeVisible();
+  await page.keyboard.press('P');
+  await expect(page.getByRole('alertdialog')).toContainText('Pause this run?');
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Keep running' }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Running' })).toBeVisible();
   // The mock replays the recorded run: a picture stage starts and reports its device and frames.
   await expect(page.getByLabel(/^(matte|skin|bokeh|render): running$/)).toBeVisible({ timeout: 30_000 });
   await expect(page.getByLabel('Live frame').locator('img').first()).toBeVisible();
-  await page.getByRole('button', { name: 'Pause' }).click();
-  await expect(page.getByText('Paused', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Resume' }).click();
-  await expect(page.getByText('Live', { exact: true })).toBeVisible();
-  let keyPrompt = '';
-  page.once('dialog', async (d) => {
-    keyPrompt = d.message();
-    await d.dismiss();
-  });
-  await page.keyboard.press('P');
-  expect(keyPrompt).toContain('Pause this run?');
-  await expect(page.getByText('Live', { exact: true })).toBeVisible();
-  let cancelPrompt = '';
-  page.once('dialog', async (d) => {
-    cancelPrompt = d.message();
-    await d.accept();
-  });
-  await page.getByRole('button', { name: 'Cancel' }).click();
-  expect(cancelPrompt).toContain('Cancel the run for sample-take?');
-  await expect(page.getByRole('button', { name: 'Run', exact: true })).toBeVisible({ timeout: 10_000 });
+  await cancelLiveRun(page);
+  await expect(page.getByRole('status').filter({ hasText: 'Stopped' })).toBeVisible({ timeout: 10_000 });
 });
 
 test('agent panel: deciding between, and pick this instead', async ({ page }) => {
   await page.goto('#/take/sample-take/talking-head/run');
   await waitIdle(page);
-  page.once('dialog', (d) => d.accept());
-  await page.getByRole('button', { name: 'Run', exact: true }).click();
+  await startExistingRun(page);
   const deciding = page.getByRole('region', { name: 'Deciding between' });
   await expect(deciding).toBeVisible({ timeout: 20_000 });
   await deciding.getByRole('button', { name: 'Pick this instead' }).first().click();
   await expect(page.getByRole('status').filter({ hasText: 'Asked the agent to use' })).toBeVisible();
-  page.once('dialog', (d) => d.accept());
-  await page.getByRole('button', { name: 'Cancel' }).click();
+  await cancelLiveRun(page);
 });
 
 // Here, not in review.spec: every test that starts a run lives in this file, so they never race for the folder.
@@ -83,8 +88,8 @@ test('look sliders render a draft (polled, no events) and switch the player to i
 test('live scrub: scrub back through rendered frames, then go live; lanes show what runs where and what waits', async ({ page }) => {
   await page.goto('#/take/sample-take/talking-head/run');
   await waitIdle(page);
-  page.once('dialog', (d) => d.accept());
-  await page.getByRole('button', { name: 'Run', exact: true }).click();
+  await startExistingRun(page);
+  await page.getByRole('button', { name: 'Details' }).click();
   const lanes = page.getByRole('region', { name: 'Machine lanes' });
   await expect(lanes).toBeVisible({ timeout: 20_000 });
   await expect(lanes.getByLabel('Lane local CPU')).toBeVisible();
@@ -93,14 +98,16 @@ test('live scrub: scrub back through rendered frames, then go live; lanes show w
   const slider = page.getByRole('slider', { name: /^Scrub rendered (matte|skin|bokeh|render) frames$/ });
   await expect(slider).toBeVisible({ timeout: 30_000 });
   await expect.poll(() => slider.locator('i.tick').count(), { timeout: 20_000 }).toBeGreaterThan(1);
-  await page.getByRole('button', { name: 'Pause' }).click();
+  await page.getByRole('button', { name: 'Pause', exact: true }).click();
   await expect(page.getByText('Paused', { exact: true })).toBeVisible();
   // Lanes hold while paused: a stage runs on one of them.
   await expect(lanes.locator('.run').first()).toBeVisible();
+  // Close Details so the transport is back on screen for the drag below.
+  await page.getByRole('button', { name: 'Details', exact: true }).click();
 
   // Touch first: 44 px targets.
-  const edge = page.getByRole('button', { name: 'Live edge' });
-  await expect(edge).toHaveAttribute('aria-pressed', 'true');
+  const edge = page.getByRole('switch', { name: 'Follow live' });
+  await expect(edge).toHaveAttribute('aria-checked', 'true');
   expect((await edge.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   const box = (await slider.boundingBox())!;
   expect(box.height).toBeGreaterThanOrEqual(44);
@@ -112,24 +119,15 @@ test('live scrub: scrub back through rendered frames, then go live; lanes show w
   await page.mouse.up();
   const frame = page.getByLabel('Live frame');
   await expect(frame).toContainText('rendered frame');
-  const goLive = page.getByRole('button', { name: 'Go live' });
-  await expect(goLive).toHaveAttribute('aria-pressed', 'false');
+  await expect(edge).toHaveAttribute('aria-checked', 'false');
   const t0 = await slider.getAttribute('aria-valuenow');
   await slider.press('ArrowRight');
   await expect(slider).not.toHaveAttribute('aria-valuenow', t0 ?? '');
-  await goLive.click();
-  await expect(page.getByRole('button', { name: 'Live edge' })).toHaveAttribute('aria-pressed', 'true');
+  await edge.click();
+  await expect(edge).toHaveAttribute('aria-checked', 'true');
   await expect(frame).not.toContainText('rendered frame');
 
-  // The scrub and the lanes never sit on the timeline. The lanes live in the side column, which scrolls: once notices
-  // arrive they can sit below its fold, clipped by the column, so what must stay above the timeline is the column.
-  const tl = (await page.locator('.tl.panel').first().boundingBox())!;
-  const side = (await page.locator('.run .side').first().boundingBox())!;
-  for (const b of [await slider.boundingBox(), side]) expect(b!.y + b!.height).toBeLessThanOrEqual(tl.y + 1);
-  const l = (await lanes.boundingBox())!;
-  expect(Math.min(l.y + l.height, side.y + side.height)).toBeLessThanOrEqual(tl.y + 1);
   await page.getByRole('button', { name: 'Resume' }).click();
-  page.once('dialog', (d) => d.accept());
-  await page.getByRole('button', { name: 'Cancel' }).click();
-  await expect(page.getByRole('button', { name: 'Run', exact: true })).toBeVisible({ timeout: 10_000 });
+  await cancelLiveRun(page);
+  await expect(page.getByRole('status').filter({ hasText: 'Stopped' })).toBeVisible({ timeout: 10_000 });
 });

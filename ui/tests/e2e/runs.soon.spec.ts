@@ -5,13 +5,13 @@ import { expect, test } from '@playwright/test';
 
 test('a run stopped by a restart says so plainly and resumes; while it runs, the take leads with it (#16, #18)', async ({ page }) => {
   await page.goto('#/take/sample-take/screen-tutorial/run');
-  const notice = page.getByRole('status').filter({ hasText: 'before it finished' });
-  await expect(notice).toContainText('Stopped at matte');
-  await expect(notice).toContainText('when Rushes is restarted');
-  await expect(notice).toContainText('9 finished stages are kept');
-  await notice.getByRole('button', { name: 'Resume from matte' }).click();
-  await expect(notice).toBeHidden();
-  await expect(page.getByRole('button', { name: 'Cancel' })).toBeVisible();
+  const strip = page.locator('.status-strip');
+  await expect(strip).toContainText('Stopped at matte');
+  await expect(strip).toContainText('Not a failure: 9 finished stages are kept');
+  const resume = page.waitForRequest((r) => r.method() === 'POST' && /\/api\/takes\/[^/]+\/run/.test(r.url()));
+  await strip.getByRole('button', { name: 'Resume from matte' }).click();
+  expect((await resume).postDataJSON()).toMatchObject({ profile: 'screen-tutorial', from: 'matte' });
+  await expect(page.getByRole('status').filter({ hasText: 'Running' })).toBeVisible();
 
   // Another profile's view of the same take points at the live run.
   await page.goto('#/take/sample-take/talking-head/review');
@@ -28,9 +28,10 @@ test('a run stopped by a restart says so plainly and resumes; while it runs, the
   await expect(card).toContainText('Running');
   await card.getByRole('button', { name: 'Open sample-take' }).click();
   await expect(page).toHaveURL(/#\/take\/sample-take\/screen-tutorial\/run/);
-  page.once('dialog', (d) => d.accept());
-  await page.getByRole('button', { name: 'Cancel' }).click();
-  await expect(page.getByRole('button', { name: 'Run', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'More: cancel run, output folder, shortcuts' }).click();
+  await page.getByRole('menuitem', { name: 'Cancel run' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Cancel run' }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Stopped' })).toBeVisible();
 });
 
 test('outputs without the listing: probes media by name and names the text files it cannot send', async ({ page }) => {
