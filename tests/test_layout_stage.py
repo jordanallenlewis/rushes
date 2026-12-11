@@ -134,11 +134,12 @@ def test_face_clip_renderer_uses_each_sources_tail_padding(tmp_path, monkeypatch
     from types import SimpleNamespace
 
     from rushes.stages.layout import render_face
+    from rushes.util import filter_script_flag
 
     seen = {}
 
     def ffmpeg(cmd):
-        script = Path(cmd[cmd.index("-filter_complex_script") + 1])
+        script = Path(cmd[cmd.index(filter_script_flag()) + 1])  # -/filter_complex on FFmpeg 7+
         seen["graph"] = script.read_text()
         Path(cmd[-1]).touch()
         return SimpleNamespace(returncode=0, stderr="")
