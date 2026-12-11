@@ -36,8 +36,17 @@ from ..models import degraded
 from ..pipeline import TAKE_EDITS, Ctx, stage
 from ..templates import BUILTIN_DIR, FONTS_DIR, load_spec, resolve
 from ..templates.lint import lint_template
-from ..thumbs.beats import HOOK_WORDS, edit_beats, never_words, raw_transcript, tokens
-from ..thumbs.context import broll_backdrop, broll_frames, camera_backdrop, salient_crop, screen_backdrop, tesseract_available
+from ..thumbs.beats import HOOK_WORDS, contradicts, edit_beats, never_words, raw_transcript, tokens
+from ..thumbs.context import (
+    broll_at,
+    broll_backdrop,
+    broll_frames,
+    broll_words,
+    camera_backdrop,
+    salient_crop,
+    screen_backdrop,
+    tesseract_available,
+)
 from ..thumbs.cutout import cutout
 from ..thumbs.layout import build, decode_words, occlusion, public_words
 from ..thumbs.pick import LIMITS, frame_flattering, pick_frame_scores, pick_frames
@@ -499,6 +508,26 @@ def assign_frames(specs: list[dict], picks: list[float], track: list[dict], off:
     return out
 
 
+BROLL_STRONG = 0.6  # a non-matching line keeps the B-roll only with a frame at least this good, relative to the best
+
+
+def _broll_for_line(
+    record: dict, broll: dict, ingest: dict, rows: list[dict], k: int, *, strong_only: bool = False
+) -> dict | None:
+    """The B-roll frame behind a line: the frame the edit shows at (or near) that line's beat when it does not
+    contradict the line, else the ``k``-th best frame among those that do not; None when every frame contradicts it.
+    ``strong_only`` (a later slot could take the B-roll instead): None also when the best fitting frame is much
+    weaker than the edit's best B-roll frame, so the strongest picture goes behind a line it suits."""
+    text = str(record.get("text") or "")
+    at = broll_at(broll, ingest, record.get("t")) if str(record.get("source") or "").startswith("beat:") else None
+    if at is not None and not contradicts(text, broll_words(broll, at["insert"])):
+        return at
+    fits = [r for r in rows if not contradicts(text, broll_words(broll, r["insert"]))]
+    if strong_only and fits and rows and float(fits[0]["score"]) < BROLL_STRONG * float(rows[0]["score"]):
+        return None
+    return fits[k % len(fits)] if fits else None
+
+
 def _grab(src: str, t: float, dst: Path) -> Path:
     run(["ffmpeg", "-v", "error", "-nostdin", "-y", "-ss", f"{max(0.0, t):.3f}", "-i", src, "-frames:v", "1", str(dst)])
     return dst
@@ -564,7 +593,17 @@ def thumbnails(ctx: Ctx) -> None:
     transcript = read_artifact(ctx.w("words.json"), "words") if ctx.w("words.json").exists() else []
     pool_n = max(n, n * attempts)
     limits = {k: float(T.get(k, v)) for k, v in LIMITS.items()}
-    pick_rows = pick_frame_scores(ana, rush, pool_n, words=transcript, limits=limits)
+    pick_rows = pick_frame_scores(ana, rush, pool_n, words=transcript, limits=limits, need=n)
+    relaxed = max((int(r.get("relax_step") or 0) for r in pick_rows), default=0)
+    if relaxed:
+        used = (pick_rows[0].get("limits") or {}) if pick_rows else {}
+        msg = f"thumbnails: the take has too few frames at the face limits; relaxed {relaxed} step(s) to {used}"
+        log(f"WARNING: {msg}")
+        ctx.events.notice(
+            "notice",
+            msg,
+            fix="record a take with more relaxed, eyes-open pauses, or set edits.json thumbnail.frame by hand",
+        )
     picks = [float(row["t"]) for row in pick_rows]
     pick_scores = {round(float(row["t"]), 3): row for row in pick_rows}
     backgrounds = context_frames(context_ana, context_rush, pool_n, words=transcript)
@@ -645,6 +684,12 @@ def thumbnails(ctx: Ctx) -> None:
     broll_slots: dict[int, int] = {}
     if broll_rows and not sources["screen"]:
         order = sorted(range(n), key=lambda i: (BROLL_PREFERENCE.index(slot_concepts[i]), i))
+        if stat_beat is not None and len(order) > 1:  # the number slot's line is known now: if no strong B-roll frame
+            num = [i for i in order if slot_concepts[i] in ("face-number", "reaction-stat")]  # suits it, the B-roll
+            unsuited = [i for i in num if _broll_for_line(stat_beat, broll_rec, ing, broll_rows, 0, strong_only=True) is None]
+            if unsuited:  # goes behind another slot's line first
+                order = [i for i in order if i not in unsuited] + unsuited
+                log(f"thumbnails: no strong B-roll frame suits {stat_beat['text']!r}; another slot shows it")
         for k, i in enumerate(order[: int(T.get("broll_backgrounds", 1) or 0)]):
             broll_slots[i] = k
     beat_texts = {x["text"].lower() for x in texts if x["source"].startswith("beat:")}
@@ -741,7 +786,16 @@ def thumbnails(ctx: Ctx) -> None:
             backdrop_info = None
             if not on_screen:  # camera-only: the edit's B-roll, else the presenter's room, else a clean brand surface
                 context_t = None
-                broll_row = broll_rows[(broll_slots[i] + attempt) % len(broll_rows)] if i in broll_slots else None
+                broll_row = None
+                if i in broll_slots:
+                    later = [j for j in range(i + 1, n) if j not in broll_slots]
+                    broll_row = _broll_for_line(
+                        text_record, broll_rec, ing, broll_rows, broll_slots[i] + attempt, strong_only=bool(later)
+                    )
+                    if broll_row is None:  # no B-roll suits this line (all contradict it, or only weak ones fit)
+                        if later:
+                            broll_slots[later[0]] = broll_slots.pop(i)
+                            log(f"thumbnails: slot {i + 1}: no B-roll fits {text!r}; slot {later[0] + 1} shows it")
                 if broll_row is not None:
                     try:
                         side = "right" if concept == "face-headline" else "left"
@@ -894,6 +948,11 @@ def thumbnails(ctx: Ctx) -> None:
                 and bg_stats["detail"] >= float(T.get("min_background_detail", 0.3))
             )
             gates["broll_background"] = i not in broll_slots or kind == "broll"
+            # warn-level: a B-roll frame never says the opposite of the line in front of it
+            broll_match = kind != "broll" or not contradicts(
+                text, broll_words(broll_rec, (backdrop_info or {}).get("insert") or "")
+            )
+            card["warn_gates"] = {"broll_background_matches_text": broll_match}
             gates["text_not_raw_transcript"] = (
                 text_source in EXEMPT_BEATS or text_source == "configured" or not raw_transcript(text, transcript, hooks)
             )
@@ -963,6 +1022,10 @@ def thumbnails(ctx: Ctx) -> None:
         chosen = best[1]
         chosen["attempts"] = history
         chosen["regenerated"] = len(history) - 1
+        if not all((chosen.get("warn_gates") or {}).values()):
+            warned = [k for k, ok in chosen["warn_gates"].items() if not ok]
+            log(f"WARNING: thumbnails: slot {i + 1}: {', '.join(warned)} (warn-level)")
+            ctx.events.notice("warning", f"thumbnails: slot {i + 1}: {', '.join(warned)}", fix="set thumbnails.broll_backgrounds")
         if not chosen["pass"]:
             failed = ", ".join(chosen["fails"])
             chosen["warning"] = f"all {len(history)} hands-off attempts failed; shipping the best-scoring option ({failed})"

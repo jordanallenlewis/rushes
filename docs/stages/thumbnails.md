@@ -36,14 +36,17 @@ A lower third (the speaker's name and role) and an end card's credit line are ne
 word or a `thumbnails.banned_words` word: a thumbnail never names the speaker or an organisation, so it implies no
 endorsement. A line that repeats a title word is left out (the thumbnail complements the title). `text_source` says
 which (`configured`, `beat:stat-card`, `beat:callout`, `beat:title-card`, `beat:end-card`, `beat:accent`, `local`,
-`hosted`, `transcript`, `rules`).
+`hosted`, `transcript`, `rules`). A slot left without any copy fails the stage with the reason and the fix; an empty headline
+is never shipped.
 
 **Backgrounds use the edit's own visuals.** When the edit has B-roll (`work/broll.json`), the most colourful, detailed
 frame of each insert the edit actually shows (sampled across `clip_f0..clip_f1`) is found, and
 `thumbnails.broll_backgrounds` camera-only concepts (default 1: `face-number` first, then `face-close`, then
-`face-headline`) put it behind the subject, cover-fitted, lightly softened and darkened toward the text side. The
-others use the presenter's room (blurred and dimmed); the flat brand surface is only for a slot without any frame. A slot left without any copy fails the stage with the reason and the fix; an empty
-headline is never shipped.
+`face-headline`) put B-roll behind the subject. A stat or callout line takes the frame the edit shows at (or within
+3 s of) its beat; a frame never says the opposite of the line ("colder" on a warming map). When nothing suitable
+fits a slot's line (every frame contradicts it, or only one much weaker than the edit's best does), the B-roll moves
+to the next slot. The frame is cover-fitted, lightly softened and darkened toward the text side. The
+others use the presenter's room (blurred and dimmed); the flat brand surface is only for a slot without any frame.
 
 1. **Pick frames** (`rushes.thumbs.pick`). Presenter frames come from the kept pieces only. With
    `thumbnails.presenter_source = "auto"`, a camera rush with an analyzed face is preferred when the main rush is a
@@ -142,11 +145,12 @@ Every card records these gates and their measurements under `quality`:
 
 | Gate | Checks | Pass |
 |---|---|---|
-| `frame_flattering` | The picked frame (`frame_scores`): eyes measured by face landmarks and open (EAR over the take's 75th-percentile open-eye level), mouth closed or smiling (not open; `mouthPucker`/`mouthFunnel` not over the limit), and the face crop's focus (variance of the Laplacian on the face) against the take's 90th-percentile sharp face. The picker already rejects squints and pursed lips, ranks soft faces (and smeared, motion-blurred ones) below sharp ones and unmeasured eyes below measured ones; the gate catches a fallback. A frame set by hand passes. | `eye_open >= thumbnails.min_eye_open`, `pucker <= thumbnails.max_pucker`, `face_sharpness_rel >= thumbnails.min_face_sharpness` |
+| `frame_flattering` | The picked frame (`frame_scores`): eyes measured by face landmarks and open, heavy lids included (EAR over the take's 75th-percentile open-eye level), mouth closed or a real smile (MAR not over `thumbnails.max_mouth_open` unless `mouthSmile` >= 0.5 with a wide mouth (MAR <= 0.18) and a nearly closed jaw (`jawOpen` <= 0.12): no teeth mid-word; `mouthPucker`/`mouthFunnel` not over the limit), and the face crop's focus (variance of the Laplacian on the face) against the take's 90th-percentile sharp face. The picker already rejects squints and pursed lips, ranks soft faces (and smeared, motion-blurred ones) below sharp ones and unmeasured eyes below measured ones; the gate catches a fallback. A frame set by hand passes. | `eye_open >= thumbnails.min_eye_open`, `pucker <= thumbnails.max_pucker`, `face_sharpness_rel >= thumbnails.min_face_sharpness` |
 | `edge_halo` | A thin ring just inside the cut-out's edge on the finished thumbnail against the subject further in and the background just outside (90th percentile, luma levels). The cut-out pulls a light rim (wall spill, a soft light matte ramp, a rim light) to the subject's colour inside `thumbnails.defringe_px` (at 2160p) and tightens its translucent ramp. | `<= thumbnails.max_edge_halo` |
 | `face_detail` | The thumbnail face's focus against the full-resolution source face resampled to the same size; the face is never enlarged (`scale <= 1`) and the frame is the source at its native size (never the master). | `ratio >= thumbnails.min_face_detail` |
 | `background_filled` | Camera-only concepts: mean luma and detail (mean gradient at 320 px) of the background around the subject; a brand surface always fails. | `>= thumbnails.min_background_luma`, `>= thumbnails.min_background_detail` |
 | `broll_background` | A slot chosen for B-roll shows it. | backdrop kind `broll` |
+| `broll_background_matches_text` (warn-level, under `warn_gates`) | The B-roll frame does not say the opposite of the line ("colder" on a warming map): the insert's name and trigger phrases against the line's direction words. | true |
 | `text_not_raw_transcript` | The copy is not a verbatim transcript run without a number or hook word (the edit's own card lines are exempt). | true |
 | `text_from_beats` | While an edit beat is unused, the copy is one. | true |
 | `text_no_names` | No lower-third word (the speaker's name or role) and no `thumbnails.banned_words` word. | true |
@@ -189,7 +193,7 @@ Every candidate is scored at full size and at 320 px wide (the feed tile, saved 
 | `thumbnails.min_contrast` | `4.5` | Minimum contrast behind the glyphs. |
 | `thumbnails.hook_words` | a short list | Words that let a transcript phrase be copy (with a number, the other way). |
 | `thumbnails.banned_words` | `[]` | Never on a thumbnail; lower-third words are always added. |
-| `thumbnails.min_eye_open`, `max_pucker`, `min_face_sharpness` | `0.88`, `0.35`, `0.75` | Flattering-frame limits (`frame_flattering`). |
+| `thumbnails.min_eye_open`, `max_pucker`, `max_mouth_open`, `min_face_sharpness` | `0.92`, `0.15`, `0.08`, `0.85` | Flattering-frame limits (`frame_flattering`); relaxed step by step, with a notice, when the take has too few frames at them. |
 | `thumbnails.defringe_px`, `max_edge_halo` | `40`, `15` | Cut-out edge defringe band at 2160p and the `edge_halo` limit. |
 | `thumbnails.min_face_detail` | `0.8` | `face_detail` limit. |
 | `thumbnails.broll_backgrounds` | `1` | Camera-only concepts with a B-roll frame behind the subject (0 = never). |

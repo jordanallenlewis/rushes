@@ -90,7 +90,7 @@ def test_expression_rejects_pursed_lips_and_narrowed_eyes():
 
     ear, mar = (0.25, 0.02), (0.08, 0.02)
     ok = expression_score({"ear": 0.27, "mar": 0.06, "pucker": 0.03}, ear, mar, open_level=0.27)
-    pursed = expression_score({"ear": 0.27, "mar": 0.097, "pucker": 0.83}, ear, mar, open_level=0.27)
+    pursed = expression_score({"ear": 0.27, "mar": 0.06, "pucker": 0.83}, ear, mar, open_level=0.27)
     squint = expression_score({"ear": 0.229, "mar": 0.11, "smile": 0.5, "pucker": 0.02}, ear, mar, open_level=0.272)
     assert ok["pass"] and ok["eye_open"] == pytest.approx(1.0)
     assert not pursed["pass"] and pursed["reason"] == "pursed_lips"
@@ -320,3 +320,138 @@ def test_transcript_fragments_are_skipped_or_fail_the_copy_gate(ctx_factory, tmp
         assert {"Look closer", "The key detail"} <= used, used
     else:
         assert used & {"Planet has seen", "Climate change", "Planet change"}, used
+
+
+# ------------------------------------------------------------------------------------------------- round 2: limits
+def test_lips_apart_mid_word_fail_but_a_real_smile_passes():
+    from rushes.thumbs.pick import expression_score, frame_flattering
+
+    ear, mar = (0.25, 0.02), (0.08, 0.02)
+    speech = expression_score({"ear": 0.27, "mar": 0.104, "smile": 0.37, "pucker": 0.04}, ear, mar, open_level=0.27)
+    smile = expression_score({"ear": 0.27, "mar": 0.15, "smile": 0.7, "pucker": 0.01}, ear, mar, open_level=0.27)
+    closed = expression_score({"ear": 0.27, "mar": 0.035, "smile": 0.0, "pucker": 0.22}, ear, mar, open_level=0.27)
+    heavy = expression_score({"ear": 0.245, "mar": 0.035, "smile": 0.0, "pucker": 0.0}, ear, mar, open_level=0.27)
+    assert not speech["pass"] and speech["reason"] == "open_mouth"  # teeth showing mid-word (MAR 0.104 > 0.08)
+    assert smile["pass"]  # lips apart in a wide smile
+    talk_smile = expression_score({"ear": 0.27, "mar": 0.249, "smile": 0.6, "jaw_open": 0.19}, ear, mar, open_level=0.27)
+    assert not talk_smile["pass"] and talk_smile["reason"] == "open_mouth"  # corners up, but the jaw dropped mid-word
+    assert not closed["pass"] and closed["reason"] == "pursed_lips"  # pucker 0.22 > 0.15
+    assert not heavy["pass"] and heavy["reason"] == "squint"  # heavy lids: 0.92 of the open level
+    rec = {"eye_open": 1.0, "pucker": 0.0, "face_sharpness_rel": 0.9, "expression": {"mouth_open": False, "mar": 0.104}}
+    assert not frame_flattering(rec)[0] and frame_flattering(rec | {"limits": {"max_mouth_open": 0.12}})[0]
+    assert not frame_flattering(rec | {"face_sharpness_rel": 0.8, "expression": {"mouth_open": False, "mar": 0.03}})[0]
+
+
+def test_relax_steps_go_from_the_limits_toward_the_loosest():
+    from rushes.thumbs.pick import LIMITS, LOOSEST, relax_steps
+
+    steps = relax_steps()
+    assert steps[0] == LIMITS and steps[-1] == LOOSEST and len(steps) >= 3
+    for a, b in zip(steps, steps[1:]):
+        assert b["max_pucker"] >= a["max_pucker"] and b["min_eye_open"] <= a["min_eye_open"]
+        assert b["max_mouth_open"] >= a["max_mouth_open"] and b["min_face_sharpness"] <= a["min_face_sharpness"]
+    loose = relax_steps({"max_pucker": 0.5})  # a limit already looser than the loosest step stays
+    assert all(s["max_pucker"] == 0.5 for s in loose)
+
+
+@ffmpeg_only
+@pytest.mark.parametrize(("pucker", "relaxed"), [(0.05, False), (0.25, True)])
+def test_picker_relaxes_the_limits_step_by_step_only_when_the_take_needs_it(tmp_path, pucker, relaxed):
+    from rushes.thumbs.pick import pick_frame_scores
+
+    rush = tmp_path / "take.mp4"
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=10:duration=1"]
+        + ["-vf", "loop=loop=-1:size=10,setpts=N/10/TB", "-t", "20", "-pix_fmt", "yuv420p", rush],
+        check=True,
+    )
+    rows = [_row(i / 2, 0.1, 0.02, box=(0.2, 0.1, 0.6, 0.8)) for i in range(40)]
+
+    def measure(t, rgb):  # noqa: ANN001, ANN202 - lips a little pursed all through the take
+        return {"ear": 0.3, "mar": 0.04, "smile": 0.0, "pucker": pucker}
+
+    picks = pick_frame_scores(_analysis(rows), rush, 3, measure=measure, need=3)
+    assert len(picks) == 3
+    for p in picks:
+        assert (p["relax_step"] > 0) is relaxed
+        assert p["limits"]["max_pucker"] >= pucker
+        assert p["expression"]["pucker"] == pytest.approx(pucker)
+
+
+# ------------------------------------------------------------------------------------------------- round 2: B-roll
+WARM_MAP = {"inserts": {"warmmap": {"phrases": ["warming", "rise of temperature"]}, "rain": {"phrases": ["rainfall"]}}}
+
+
+def test_a_line_never_sits_on_a_picture_that_says_the_opposite():
+    from rushes.stages.thumbnails import _broll_for_line
+    from rushes.thumbs.beats import contradicts, polarity
+    from rushes.thumbs.context import broll_words
+
+    warm = broll_words(WARM_MAP, "warmmap")
+    assert polarity(warm) == 1 and polarity("~10°F colder") == -1 and polarity("2023 was the year") == 0
+    assert contradicts("~10°F colder", warm) and not contradicts("2023 was the year", warm)
+    assert not contradicts("~10°F colder", broll_words(WARM_MAP, "rain"))
+    rows = [{"insert": "warmmap", "score": 240.0}, {"insert": "rain", "score": 112.0}]
+    colder = {"text": "~10°F colder", "source": "beat:stat-card", "t": None}
+    assert _broll_for_line(colder, WARM_MAP, {}, rows, 0)["insert"] == "rain"  # the only frame that fits
+    assert _broll_for_line(colder, WARM_MAP, {}, rows, 0, strong_only=True) is None  # a later slot gets the map
+    year = {"text": "2023 was the year", "source": "beat:accent", "t": None}
+    assert _broll_for_line(year, WARM_MAP, {}, rows, 0, strong_only=True)["insert"] == "warmmap"
+    only_warm = [rows[0]]
+    assert _broll_for_line(colder, WARM_MAP, {}, only_warm, 0) is None
+
+
+@ffmpeg_only
+def test_broll_at_takes_the_frame_the_edit_shows_at_the_beat(tmp_path):
+    from rushes.thumbs.context import broll_at
+
+    clip = tmp_path / "map.mp4"
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=10:duration=10"]
+        + ["-pix_fmt", "yuv420p", clip],
+        check=True,
+    )
+    broll = {"fps": 10.0, "inserts": {"map": {"file": str(clip)}}}
+    broll["spans"] = [{"insert": "map", "out0": 10.0, "out1": 14.0, "clip_f0": 20, "clip_f1": 60}]
+    mid = broll_at(broll, {"broll": {"map": {"fps": 10.0}}}, 12.0)
+    assert mid["insert"] == "map" and mid["t"] == pytest.approx((20 + 0.5 * 39) / 10, abs=0.01)
+    near = broll_at(broll, {}, 16.5)  # within 3 s after the span: its last frame
+    assert near is not None and near["t"] == pytest.approx(5.9, abs=0.01)
+    assert broll_at(broll, {}, 30.0) is None and broll_at(broll, {}, None) is None
+
+
+@ffmpeg_only
+def test_colder_stat_never_lands_on_the_warming_map(ctx_factory, tmp_path):
+    from rushes.engines.matte import MATTE
+    from rushes.engines.matte import fake_engine as fake_matte
+    from rushes.pipeline import load_stages, run_stage
+
+    ctx = _stage_ctx(ctx_factory, tmp_path, face=True, **{"thumbnails.text": "auto", "matte.engine": "matte/fake-w"})
+    write_artifact(ctx.w("thumb_text.json"), "thumb_text", [])
+    write_artifact(ctx.w("copy.json"), "copy", {"thumb_scores": [], "thumb_source": {"tier": "rules", "why": "test"}})
+    write_artifact(ctx.w("graphics.json"), "graphics", GRAPHICS)
+    clip = tmp_path / "warming.mp4"
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=10:duration=4"]
+        + ["-pix_fmt", "yuv420p", clip],
+        check=True,
+    )
+    broll = {"reason": None, "fps": 10.0, "transition_s": 0.4, "dropped": []}
+    broll["inserts"] = {"warmmap": {"file": str(clip), "phrases": ["warming", "rise of temperature"]}}
+    span = {"id": "broll:a1400c8f7c", "key": ["warmmap", 2000], "insert": "warmmap", "phrase": "warming", "src": 2.0}
+    span |= {"f0": 20, "f1": 60, "out0": 2.0, "out1": 6.0, "layout": "screen", "playback": "restart", "overrun": "hold"}
+    broll["spans"] = [span | {"reason": "test", "clip_f0": 0, "clip_f1": 40}]
+    write_artifact(ctx.w("broll.json"), "broll", broll)
+    eng = fake_matte("disc", id="matte/fake-w")
+    MATTE.register(eng)
+    try:
+        assert run_stage(ctx, load_stages()["thumbnails"])
+    finally:
+        MATTE._engines.pop(eng.manifest.id, None)  # noqa: SLF001
+    cards = read_artifact(ctx.o("thumbnails.json"), "thumbnails")
+    colder = next(c for c in cards if "colder" in c["text"])
+    assert (colder["backdrop"] or {}).get("kind") != "broll"
+    on_map = [c for c in cards if (c["backdrop"] or {}).get("kind") == "broll"]
+    assert len(on_map) == 1 and "colder" not in on_map[0]["text"]  # the map moved to a line it suits
+    assert all(c["warn_gates"]["broll_background_matches_text"] for c in cards)
+    assert all(c["gates"]["broll_background"] for c in cards)

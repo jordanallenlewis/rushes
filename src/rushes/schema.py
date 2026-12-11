@@ -1521,8 +1521,9 @@ SPEC: dict[str, dict[str, tuple]] = {
         ),
         "min_eye_open": (
             F,
-            "Picked frames: eye aspect ratio over the take's open-eye level (75th percentile); below it the eyes are "
-            "narrowed or squinting and the frame is not used (gate frame_flattering).",
+            "Picked frames: eye aspect ratio over the take's open-eye level (75th percentile); below it the lids are "
+            "heavy or the eyes squint and the frame is not used (gate frame_flattering). A take with too few frames "
+            "at the face limits relaxes them step by step, with a notice.",
             {"minimum": 0, "maximum": 1.5},
         ),
         "max_pucker": (
@@ -1530,6 +1531,12 @@ SPEC: dict[str, dict[str, tuple]] = {
             "Picked frames: the most pursed or funnelled lips (Face Landmarker mouthPucker/mouthFunnel, 0-1) a "
             "frame may show (gate frame_flattering).",
             {"minimum": 0, "maximum": 1},
+        ),
+        "max_mouth_open": (
+            F,
+            "Picked frames: the widest inner-lip gap over mouth width (MAR) a frame may show; above it the lips are "
+            "apart mid-word, unless it is a real smile (mouthSmile >= 0.5, MAR <= 0.18, jawOpen <= 0.12) (gate frame_flattering).",
+            {"minimum": 0, "maximum": 0.5},
         ),
         "min_face_sharpness": (
             F,

@@ -178,3 +178,28 @@ def edit_beats(
 
     out.sort(key=rank)
     return out
+
+
+# ------------------------------------------------------------------------------------------------- line vs. picture
+COLD = {
+    "colder", "cooler", "cold", "cool", "cooling", "ice", "icy", "freezing", "frozen", "chill", "lower", "less",
+    "drop", "dropped", "fell", "falling", "shrink", "shrinking", "smaller", "decline", "down",
+}  # fmt: skip
+WARM = {
+    "warmer", "warming", "warm", "warmed", "hot", "hotter", "heat", "heating", "rise", "rising", "rose", "higher",
+    "more", "grow", "growing", "bigger", "increase", "up", "anomaly", "anomal",
+}  # fmt: skip
+
+
+def polarity(text: str) -> int:
+    """+1 when ``text`` speaks of more/warmer/rising, -1 of less/colder/falling, 0 when neither or both."""
+    words = set(tokens(text))
+    up, down = bool(words & WARM), bool(words & COLD)
+    return 0 if up == down else (1 if up else -1)
+
+
+def contradicts(line: str, picture: str) -> bool:
+    """The thumbnail line says the opposite of what the picture behind it shows ("colder" on a warming map):
+    ``picture`` is the B-roll insert's own words (its name, trigger phrases)."""
+    a, b = polarity(line), polarity(picture)
+    return a != 0 and b != 0 and a != b
