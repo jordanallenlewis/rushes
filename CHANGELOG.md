@@ -4,6 +4,7 @@ All notable changes are listed here. The format follows Keep a Changelog; versio
 
 ## [Unreleased]
 
+- Fixed: `bokeh_band_range` no longer counts the camera's own footroom (luma stored below code 16, clamped to black) as composite clipping, which failed every piece of real talking-head footage; only a sample the composite pushes further out of range than the source counts. The planar bokeh path now keeps the premultiplied foreground within `[0, a]` on luma, so a dark chair arm or a lit sleeve edge the matte left mostly background no longer stays a sharp rim or notch in the soft band (cache version bokeh/5).
 - Changed: the remote matte inference batch is a performance setting, no longer part of the range-cache fingerprint (alpha may differ at the ULP level between batch sizes; precision, model and stride stay in the key); the widths a worker used are recorded in `state.json` as `engines[].worker_inference_batches`.
 - Fixed: remote job leases are 90 s (were 20 s); a job whose lease expired while the client still wanted it is leased again up to twice with a warning instead of failing the stage, late heartbeats are logged, and remote cancel errors say which side ended the job and why.
 - Fixed: a remote worker sizes the matte inference batch to the GPU memory free when a job starts and halves it when inference slows below 5 s a frame for 30 s (both reported to the client as matte warning events), and a cancelled or failed job releases its GPU sessions when no other job shares them.

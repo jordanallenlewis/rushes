@@ -863,3 +863,86 @@ def test_clean_plate_raises_no_warning_and_touches_no_warning_filters(monkeypatc
         plate = clean_plate(frames, alphas)
     assert not got and plate.shape == (8, 8, 3) and np.isfinite(plate).all()
     assert list(warnings.filters) == before
+
+
+def test_planar_composite_does_not_count_the_sources_own_footroom_as_clipped():
+    """Camera footage often stores luma below code 16 (footroom). Clamping those codes to black is not something the
+    composite did: only a sample the composite pushes further out of range than the source sample itself, by more
+    than the half code that rounding absorbs, counts as clipped."""
+    from rushes.picture.bokeh import composite_yuv
+    from rushes.picture.yuv import layout
+
+    lay = layout("yuv444p")
+    assert lay is not None
+    shape = (8, 8)
+    alpha = np.full(shape, 0.999, np.float32)  # just inside the subject: still part of the soft band
+    base = (np.full(shape, 10, np.uint8), np.full(shape, 128, np.uint8), np.full(shape, 128, np.uint8))
+    grey = tuple(np.full(shape, value, np.uint8) for value in (60, 128, 128))
+    zeros = np.zeros((*shape, 3))
+    planes, clipped = composite_yuv(
+        base, alpha, zeros, zeros, (8, 8), "bt709", "tv", lay, backgrounds=(grey, grey), return_clipped=True
+    )
+    assert not clipped.any()
+    assert int(planes[0].min()) >= 16  # the output is still legal limited range
+
+    pushed = (np.full(shape, 30, np.uint8), np.full(shape, 16, np.uint8), np.full(shape, 128, np.uint8))
+    new = tuple(np.full(shape, value, np.uint8) for value in (60, 16, 128))
+    old = tuple(np.full(shape, value, np.uint8) for value in (60, 240, 128))
+    half = np.full(shape, 0.5, np.float32)
+    _, clipped = composite_yuv(
+        pushed, half, zeros, zeros, (8, 8), "bt709", "tv", lay, backgrounds=(new, old), return_clipped=True
+    )
+    assert clipped.all()  # chroma 16 + 0.5 * (16 - 240) leaves the range: a real clip
+
+
+def test_grain_clip_is_measured_against_the_source():
+    from rushes.picture.yuv import layout
+    from rushes.stages.bokeh import _grain_luma
+
+    lay = layout("yuv420p")
+    assert lay is not None
+    y = np.array([[16, 16, 100]], np.uint8)
+    source = np.array([[8, 40, 100]], np.uint8)
+    grain = np.array([[-3.0, -3.0, -0.2]], np.float32)
+    got, clipped = _grain_luma(y, grain, "tv", lay, return_clipped=True, source=source)
+    assert got.tolist() == [[16, 16, 100]]
+    assert clipped.tolist() == [[False, True, False]]
+
+
+def _band_scene(source_luma: float):
+    """Synthetic soft band, all in normalised luma: a mid-grey subject (alpha 1) on the right, a uniform grey
+    background (0.3, plate and blur alike) on the left and a 4 px band at alpha 0.1 between them whose source pixels
+    are ``source_luma``, inconsistent with the matte when far from 0.1 * F + 0.9 * 0.3 (a dark chair arm or a
+    bright shirt edge the matte left mostly background)."""
+    from rushes.picture.yuv import layout, rgb_to_yuv
+
+    H, W = 32, 64
+    lay = layout("yuv420p")
+    assert lay is not None
+    a = np.zeros((H, W), np.float32)
+    a[:, 32:36] = 0.1
+    a[:, 36:] = 1.0
+    frame = np.full((H, W, 3), 0.3, np.float32)
+    frame[:, 32:36] = source_luma
+    frame[:, 36:] = 0.5
+    plate = np.full((H, W, 3), 0.3, np.float32)
+    return lay, a, rgb_to_yuv(frame, "bt709", "tv", lay), plate
+
+
+@pytest.mark.parametrize("source_luma", [0.0, 0.95])
+def test_planar_composite_bounds_the_premultiplied_foreground(source_luma):
+    """bokeh/2 keeps aF = I - (1 - a) B_old within [0, a]; the planar path must too (on luma), or a black chair arm
+    behind a band at alpha 0.1 stays sharp and black (a dark rim) and a shirt edge the matte gave 0.1 stays a bright
+    notch, both outside the band's local range (``bokeh_band_range``)."""
+    from rushes.picture.bokeh import band_range_luma, composite_yuv
+    from rushes.stages.bokeh import _qa_luma_planes
+
+    lay, a, base, plate = _band_scene(source_luma)
+    H, W = a.shape
+    planes, background, clipped = composite_yuv(
+        base, a, plate, plate, (W, H), "bt709", "tv", lay, keep=a >= 1.0, return_background=True, return_clipped=True
+    )
+    qa_out, qa_src, qa_blur, qa_a, qa_clipped = _qa_luma_planes(planes[0], base[0], background[0], a, clipped, (W, H), "tv", lay)
+    bad, total, n_clipped = band_range_luma(qa_out, qa_a, qa_blur, qa_src, quantum=1 / 219, clipped=qa_clipped)
+    assert total == H * 4 and n_clipped == 0
+    assert bad == 0
