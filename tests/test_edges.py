@@ -1354,3 +1354,72 @@ def test_package_takes_master_time_from_the_plan_not_a_previous_master():
     }
     assert master_chapters(edl)[0]["t"] == pytest.approx(4.0 + 0.7667, abs=1 / 30)
     assert master_runtime(edl) == pytest.approx(20.0 + 0.7667 + 0.5, abs=1 / 30)
+
+
+# ------------------------------------------------------------------ speech running on to the source's very end
+
+
+def _qa_edges_hands_off(ctx, edl):
+    """qa's ``edges_clean`` family on a synthetic render of ``edl``: the edit's voice joined as the audio stage joins it
+    (``work/voice_bus.wav``), the words on the output timeline, and a lavfi picture as long as the master."""
+    import subprocess
+
+    import soundfile as sf
+
+    from rushes.artifacts import write_artifact
+    from rushes.media import probe
+    from rushes.stages.audio import splice_pcm
+    from rushes.stages.qa import QARun, edges_gates
+    from rushes.timeline import from_dicts, words_in_pieces
+
+    fps = float(edl["out_fps"])
+    x, sr = sf.read(ctx.w("voice.wav"), dtype="float32")
+    sf.write(ctx.w("voice_bus.wav"), splice_pcm(x, sr, edl["pieces"]), sr)
+    words = json.loads(ctx.w("words.json").read_text())["words"]
+    ow = words_in_pieces([w for w in words if w["t1"] <= edl["edges"]["last_word_t1"] + 1e-6], from_dicts(edl["pieces"], fps))
+    write_artifact(ctx.w("words_out.json"), "words_out", ow)
+    lead_n, tail_n = round(edl["lead_pad_s"] * fps), round(edl["tail_pad_s"] * fps)
+    frames = round(edl["runtime"] * fps) + lead_n + tail_n
+    master = ctx.o("master.mp4")
+    mj = {"schema": "rushes.master/1", "file": str(master), "runtime": frames / fps, "frames": frames, "intro_frames": lead_n, "tail_pad_frames": tail_n,
+          "bumper_frames": lead_n + tail_n, "timeline_intro_frames": 0}  # fmt: skip
+    ctx.o("master.json").write_text(json.dumps(mj))
+    r = subprocess.run(
+        ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"testsrc2=s=64x36:r={fps:g}", "-frames:v", str(frames),
+         "-pix_fmt", "yuv420p", str(master)],
+        capture_output=True,
+    )  # fmt: skip
+    if r.returncode != 0:
+        pytest.skip("needs ffmpeg")
+    run = QARun(ctx=ctx, Q=ctx.profile.section("qa"), master=master, probe=probe(master))
+    edges_gates(run)
+    return run.gates["edges_clean"], run.info["edges"]
+
+
+def test_speech_running_on_to_the_source_end_gets_a_quiet_end_hands_off(tmp_path):
+    from rushes.stages.cut import build_edl
+
+    # the take is a clip of a longer talk: after "everyone." the speaker starts a new word that the clip cuts off, 0.15 s
+    # before the source's last frame. The recogniser has no word for it; the tail beat must not run into it.
+    spec = [("Hello", 2.0, 2.4), ("there", 2.5, 2.9), ("everyone.", 3.0, 3.6)]
+    ctx = _cut_ctx(tmp_path, spec, [(2.0, 3.6), (4.1, 4.25)], 4.25)
+    ctx.profile.values["review.signoff"] = False
+    edl = build_edl(ctx)
+    assert edl["kept_sentences"] == [0]
+    assert edl["pieces"][-1]["src1"] <= 4.1 - 0.02  # the edit ends before the new word's voice
+    assert edl["tail_pad_s"] > 0 and edl["fade_out_s"] == 0.0  # a held, silent last picture gives the rest of the beat
+    ok, info = _qa_edges_hands_off(ctx, edl)
+    assert ok, info
+    assert info["end"]["bus_ok"] and info["end"]["tail_ok"]
+
+
+def test_a_tail_that_ends_in_quiet_room_tone_needs_no_pad(tmp_path):
+    from rushes.stages.cut import build_edl
+
+    spec = [("Hello", 2.0, 2.4), ("there", 2.5, 2.9), ("everyone.", 3.0, 3.6)]
+    ctx = _cut_ctx(tmp_path, spec, [(2.0, 3.6)], 4.25)  # the same clip, quiet to its end
+    ctx.profile.values["review.signoff"] = False
+    edl = build_edl(ctx)
+    assert edl["pieces"][-1]["src1"] == pytest.approx(4.25, abs=0.04) and edl["tail_pad_s"] == 0.0
+    ok, info = _qa_edges_hands_off(ctx, edl)
+    assert ok, info

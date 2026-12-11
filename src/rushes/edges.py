@@ -39,6 +39,7 @@ MIN_START_LEAD = 0.1  # gate: the first piece starts at least this long before t
 MIN_SOURCE_END = 0.15  # gate: the last kept word ends at least this long before the source end
 BUS_HEAD_S = 0.15
 BUS_TAIL_S = 0.1
+FOLLOW_GAP = 0.07  # the tail stops this long before voice that follows the last word (a 24 fps frame snap stays clear)
 
 
 def _eye_open(sample: dict) -> bool | None:
@@ -468,7 +469,8 @@ def fit_edges(
     * start: ``max(room, onset - lead_in)`` where ``onset`` walks back from the first kept word along the envelope and
       ``room`` is the latest of the scene start, the end of speech the cut removes and t = 0. A piece whose first word
       lies in a later scene never starts before that scene (a black card ends there).
-    * end: the last piece runs to ``voice_end + max(post_roll, tail)``, held back by the source end and cut speech.
+    * end: the last piece runs to ``voice_end + max(post_roll, tail)``, held back by the source end, cut speech and
+      voice the transcript has no words for (``voice_follows``: the cut holds the last picture for the rest of the beat).
 
     Returns the facts the EDL records under ``edges`` (``onset``, ``lead_s``, ``tail_s``, ``scene_start``,
     ``last_word_t1``, ``sentence_end``, ...)."""
@@ -501,16 +503,27 @@ def fit_edges(
     # cut speech after the last word starts where the voice does (its word time can run late): walk back to it, but
     # never into the voice that ends the last word
     nxt_cut = [onset_back(env, a, floor, lo=ve, hop=hop) for a, _b in forbidden if a >= wl["t1"] - 1e-6]
-    hi = min([duration] + [max(ve, a - 0.03) for a in nxt_cut])
-    pn["src1"] = min(hi, max(pn["src1"], ve + max(post_roll, tail)))
-    nxt = words[wl["i"] + 1] if wl["i"] + 1 < len(words) else None
-    text = next((s["text"] for s in sents if s["id"] == sent_of[wl["i"]]), "")
     # voice after the edit that no speech the cut removes accounts for: the recogniser missed it (the edit may end
     # mid-sentence). Cut words are accounted for from where their voice really starts to a little after their end.
     covered = [(onset_back(env, a, floor, lo=ve, hop=hop) - 0.05, b + 0.3) for a, b in forbidden if a >= wl["t1"] - 1e-6]
     after = np.arange(_i(ve + 0.05, len(env), hop), len(env))
     live = [k for k in after if env[k] > floor + VOICED_DB and not any(c0 <= k * hop <= c1 for c0, c1 in covered)]
     unaccounted = round(len(live) * hop, 3)
+    # the edit never ends on that voice either (a clip of a longer talk ends on the next word's first sound, the gate
+    # hears it in the last 0.1 s): while the last BUS_TAIL_S before the end holds 30 ms or more of it, the end moves
+    # back before that run of voice, far enough that the frame snap (the end rounds up) stays out of it, never into
+    # the last word. The render holds the last picture, silent, for the rest of the beat (``voice_follows``).
+    hi = min([duration] + [max(ve, a - 0.03) for a in nxt_cut])
+    end = min(hi, max(pn["src1"], ve + max(post_roll, tail)))
+    lv, voice_follows = set(live), False
+    while end > ve:
+        heard = [k for k in range(_i(end - BUS_TAIL_S, len(env), hop), _i(end, len(env), hop) + 1) if k in lv]
+        if len(heard) < 3:
+            break
+        end, voice_follows = max(ve, onset_back(env, heard[0] * hop, floor, lo=ve, hop=hop) - FOLLOW_GAP), True
+    pn["src1"] = float(end)
+    nxt = words[wl["i"] + 1] if wl["i"] + 1 < len(words) else None
+    text = next((s["text"] for s in sents if s["id"] == sent_of[wl["i"]]), "")
     info = {
         "onset": round(onset, 4),
         "scene_start": round(scene, 4),
@@ -518,6 +531,7 @@ def fit_edges(
         "voice_end": round(ve, 4),
         "last_word_t1": wl["t1"],
         "unaccounted_s": unaccounted,
+        "voice_follows": voice_follows,
         "inpoint_clean": not needs_fade,
         "inpoint_reason": clean_reason,
         "needs_fade_in": needs_fade,
