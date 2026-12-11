@@ -29,12 +29,14 @@ import gc
 import hashlib
 import importlib.metadata
 import importlib.util
+import os
 import re
 import threading
 from pathlib import Path
 
 import numpy as np
 
+from ..picture.alpha_health import DIP_FRACTION_LIMIT, interior_dips
 from .face import display_size
 from .matte import (
     MATTE,
@@ -82,6 +84,7 @@ FP16_RECIPE = 3  # bump when the conversion recipe (converter, block list, outpu
 MEAN_FP16_ALPHA_DIFF = 0.5 / 255
 P999_FP16_ALPHA_DIFF = 4 / 255
 MAX_FP16_ALPHA_DIFF = 64 / 255
+ALPHA_HEALTH_VERSION = 1
 _FP16_LOCK = threading.Lock()
 _NUMERIC_LOCK = threading.Lock()
 _NUMERIC_CHECKS: dict[tuple[str, str, str, bool], bool] = {}
@@ -380,7 +383,7 @@ def _new_session(model: Path, source: Path, backend: str, threads: int, cuda_alg
     cuda = {
         "cudnn_conv_algo_search": cuda_algo.upper(),
         "cudnn_conv_use_max_workspace": "0",
-        "use_tf32": "1",
+        "use_tf32": "0" if os.environ.get("RUSHES_CUDA_TF32") == "0" else "1",
         "arena_extend_strategy": "kSameAsRequested",
     }
     if (limit := cuda_arena_limit_mib(gpu_memory_mib(backend))) is not None:
@@ -417,10 +420,10 @@ def _ort_run(sess, inp: str, out: str, x: np.ndarray, *, io_binding: bool) -> np
 
 
 class _GuardedFp16Session:
-    """An fp16 CUDA session with a one-frame fp32 alpha check on first remote-worker use."""
+    """An fp16 CUDA session with one-time numerics and per-batch interior-alpha guards."""
 
-    def __init__(self, fp16, reference, fallback, key: tuple[str, str, str, bool]):  # noqa: ANN001
-        self._fp16, self._reference, self._fallback, self._key = fp16, reference, fallback, key
+    def __init__(self, fp16, reference, fallback, key: tuple[str, str, str, bool] | None, source: str = ""):  # noqa: ANN001
+        self._fp16, self._reference, self._fallback, self._key, self._source = fp16, reference, fallback, key, source
         self._fp32 = None
 
     def __getattr__(self, name: str):  # noqa: ANN204
@@ -436,13 +439,44 @@ class _GuardedFp16Session:
             self._fallback = None
         return self._fp32
 
-    def run_array(self, inp: str, out: str, x: np.ndarray, log) -> np.ndarray:  # noqa: ANN001
+    def _fallback_batch(self, inp: str, out: str, x: np.ndarray) -> np.ndarray:
+        session = self._fp32_fallback()
+        return np.concatenate([_ort_run(session, inp, out, frame, io_binding=True) for frame in np.split(x, len(x))])
+
+    def _health_fallback(self, inp: str, out: str, x: np.ndarray, raw: np.ndarray, log, warn) -> np.ndarray:  # noqa: ANN001
+        bad = []
+        for i in range(len(raw)):
+            alpha = 1.0 / (1.0 + np.exp(-raw[i, 0].astype(np.float32)))
+            health = interior_dips(alpha)
+            if health["dip_fraction"] > DIP_FRACTION_LIMIT:
+                bad.append((i, health))
+        if not bad:
+            return raw
+        worst = max((health for _, health in bad), key=lambda item: float(item["dip_fraction"]))
+        why = "matte: fp16 output had interior dips, using fp32"
+        if self._source:
+            _FP16_FALLBACKS[self._source] = why
+        log(
+            f"{why} (frame {bad[0][0]}, dip_fraction {worst['dip_fraction']:.7f}, "
+            f"dip_pixels {worst['dip_pixels']}, largest {worst['largest_dip_component']})"
+        )
+        if warn is not None:
+            warn(why)
+        return self._fallback_batch(inp, out, x)
+
+    def run_array(self, inp: str, out: str, x: np.ndarray, log, warn=None) -> np.ndarray:  # noqa: ANN001
+        if self._fp16 is None:
+            return _ort_run(self._fp32_fallback(), inp, out, x, io_binding=True)
+        if self._key is None:
+            raw = _ort_run(self._fp16, inp, out, x, io_binding=True)
+            return self._health_fallback(inp, out, x, raw, log, warn)
         with _NUMERIC_LOCK:
             safe = _NUMERIC_CHECKS.get(self._key)
         if safe is not None:
             if safe:
                 self._reference = None
-                return _ort_run(self._fp16, inp, out, x, io_binding=True)
+                raw = _ort_run(self._fp16, inp, out, x, io_binding=True)
+                return self._health_fallback(inp, out, x, raw, log, warn)
             return _ort_run(self._fp32_fallback(), inp, out, x, io_binding=True)
 
         fp16_raw = _ort_run(self._fp16, inp, out, x[:1], io_binding=True)
@@ -459,17 +493,29 @@ class _GuardedFp16Session:
         finite = bool(np.isfinite(a16).all())
         maximum, mean = float(diff.max(initial=0)), float(diff.mean())
         p999 = float(np.quantile(diff, 0.999)) if diff.size else 0.0
-        safe = finite and maximum <= MAX_FP16_ALPHA_DIFF and p999 <= P999_FP16_ALPHA_DIFF and mean <= MEAN_FP16_ALPHA_DIFF
+        ref_interior = a32 > 0.99
+        dip_fraction = (
+            float(np.count_nonzero((a16 < 0.9) & ref_interior) / np.count_nonzero(ref_interior)) if np.any(ref_interior) else 0.0
+        )
+        safe = (
+            finite
+            and maximum <= MAX_FP16_ALPHA_DIFF
+            and p999 <= P999_FP16_ALPHA_DIFF
+            and mean <= MEAN_FP16_ALPHA_DIFF
+            and dip_fraction <= DIP_FRACTION_LIMIT
+        )
         with _NUMERIC_LOCK:
             _NUMERIC_CHECKS[self._key] = safe
         if safe:
             log(
-                f"fp16 numerics check passed (max {maximum * 255:.3f}, p99.9 {p999 * 255:.3f}, mean {mean * 255:.3f} alpha codes)"
+                f"fp16 numerics check passed (max {maximum * 255:.3f}, p99.9 {p999 * 255:.3f}, mean {mean * 255:.3f} "
+                f"alpha codes, interior dip fraction {dip_fraction:.7f})"
             )
-            return fp16_raw if len(x) == 1 else _ort_run(self._fp16, inp, out, x, io_binding=True)
+            raw = fp16_raw if len(x) == 1 else _ort_run(self._fp16, inp, out, x, io_binding=True)
+            return self._health_fallback(inp, out, x, raw, log, warn)
         log(
             f"fp16 numerics check failed (max {maximum * 255:.3f}, p99.9 {p999 * 255:.3f}, mean {mean * 255:.3f} alpha codes"
-            f"{'' if finite else ', non-finite'}); "
+            f", interior dip fraction {dip_fraction:.7f}{'' if finite else ', non-finite'}); "
             "falling back to fp32 for this model and device"
         )
         return _ort_run(self._fp32_fallback(), inp, out, x, io_binding=True)
@@ -505,18 +551,18 @@ def _session(
         )
         return _new_session(source, source, backend, threads, cuda_algo, trt)
     primary = _new_session(fp16, source, backend, threads, cuda_algo, trt)
-    if not guard or model_backend(backend) != "cuda":
+    if model_backend(backend) != "cuda":
         return primary
     key = (_source_sha(source), ort_device(backend), fp16_sha, bool(trt))
-    reference = functools.partial(_new_session, source, source, "cpu", threads, cuda_algo, False)
+    reference = functools.partial(_new_session, source, source, "cpu", threads, cuda_algo, False) if guard else None
     fallback = functools.partial(_new_session, source, source, backend, threads, cuda_algo, False)
-    return _GuardedFp16Session(primary, reference, fallback, key)
+    return _GuardedFp16Session(primary, reference, fallback, key if guard else None, str(source))
 
 
 on_release(_session.cache_clear)
 
 
-def birefnet_model(sess, default_size: int = 1024, log=lambda s: None) -> tuple[Model, int]:  # noqa: ANN001, B008
+def birefnet_model(sess, default_size: int = 1024, log=lambda s: None, warn=None) -> tuple[Model, int]:  # noqa: ANN001, B008
     """(`Model`, S) for a BiRefNet session with a square input S (the one the model declares, else ``default_size``,
     the model's `INPUT_SIZE`). The model is given the frame already squashed to S x S (``in_size``); ``pre`` normalises
     it (ImageNet), ``run`` is one inference, ``post`` the sigmoid: the CPU steps run on the matte pool, so the session
@@ -535,7 +581,7 @@ def birefnet_model(sess, default_size: int = 1024, log=lambda s: None) -> tuple[
 
     def run(x: np.ndarray) -> np.ndarray:
         if isinstance(sess, _GuardedFp16Session):
-            result = sess.run_array(inp.name, output.name, x, log)
+            result = sess.run_array(inp.name, output.name, x, log, warn)
         else:
             result = _ort_run(sess, inp.name, output.name, x, io_binding=use_io_binding)
         return result[0, 0]
@@ -551,7 +597,7 @@ def birefnet_model(sess, default_size: int = 1024, log=lambda s: None) -> tuple[
         try:
             joined = np.concatenate(arrays, axis=0)
             if isinstance(sess, _GuardedFp16Session):
-                result = sess.run_array(inp.name, output.name, joined, log)
+                result = sess.run_array(inp.name, output.name, joined, log, warn)
             else:
                 result = _ort_run(sess, inp.name, output.name, joined, io_binding=use_io_binding)
         except Exception as e:  # fixed-batch ONNX exports reject N > 1; do not pay that exception again
@@ -624,7 +670,7 @@ def birefnet(req: MatteReq | MatteLowReq | MatteLowBatchReq, ctx: EngineCtx) -> 
         ctx.log(f"warning: {why}")
         if ctx.warn is not None:
             ctx.warn(why)  # reaches the run's events as a notice, not only the worker log
-    model, size = birefnet_model(sess, INPUT_SIZE[name], ctx.log)
+    model, size = birefnet_model(sess, INPUT_SIZE[name], ctx.log, ctx.warn)
     from .. import hardware  # noqa: PLC0415
 
     arena_limit = (
@@ -682,7 +728,10 @@ def _precision_material(
 
 def _cache_material(backend: str) -> dict[str, object]:
     """Backend choices that affect local range output even when the profile says ``auto``."""
-    return _precision_material("auto", backend) | {"tensorrt_available": _trt_available(backend)}
+    return _precision_material("auto", backend) | {
+        "tensorrt_available": _trt_available(backend),
+        "alpha_health": ALPHA_HEALTH_VERSION,
+    }
 
 
 def _request_cache_material(req: object, backend: str, params: dict, advertised: dict[str, object]) -> dict[str, object]:
@@ -690,6 +739,7 @@ def _request_cache_material(req: object, backend: str, params: dict, advertised:
     del req
     precision = str(params.get("precision") or "auto")
     out = _precision_material(precision, backend)
+    out["alpha_health"] = ALPHA_HEALTH_VERSION
     out["tensorrt"] = bool(params.get("trt", False) and _trt_available(backend))
     return out
 
@@ -708,6 +758,7 @@ def _remote_request_cache_material(req: object, backend: str, params: dict, adve
     precision = str(params.get("precision") or advertised.get("precision") or "fp32")
     version = str(advertised.get("fp16_converter") or "")
     out = _precision_material(precision, backend, auto=str(advertised.get("precision") or ""), version=version)
+    out["alpha_health"] = ALPHA_HEALTH_VERSION
     out["tensorrt"] = bool(params.get("trt", False) and advertised.get("tensorrt_available", False))
     if not isinstance(req, MatteReq):
         return out

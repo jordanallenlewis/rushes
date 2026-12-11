@@ -18,6 +18,22 @@ from .conftest import SAMPLE_ARGS, has_ffmpeg
 QA_KEYS = {"qa.matte_stability": 0.01, "qa.matte_min_area": 0.02, "qa.overlay_margin": 0.02, "qa.min_vmaf": 90.0}
 
 
+def test_interior_alpha_gate_rejects_dips_and_accepts_clean_synthetic_alpha():
+    from rushes.stages.qa import _alpha_health_result, _alpha_health_rows
+
+    clean = np.zeros((180, 240), np.float32)
+    clean[15:170, 30:210] = 1.0
+    damaged = clean.copy()
+    damaged[70:74, 55:185] = 0.45
+    good_rows = _alpha_health_rows("clean.mkv", iter([clean] * 4), 4)
+    bad_rows = _alpha_health_rows("damaged.mkv", iter([damaged] * 4), 4)
+    assert _alpha_health_result(good_rows, "matte_interior_dips")[0] is True
+    ok, info = _alpha_health_result(bad_rows, "matte_interior_dips")
+    assert ok is False
+    assert info["worst"]["dip_pixels"] == 520
+    assert "dip_fraction" in info["message"] and "520 pixels" in info["message"]
+
+
 def test_blank_frame_and_soft_insert_edge_detectors_use_pixels_not_render_metadata():
     from rushes.stages.qa import flat_frame_indices, soft_edge_metric
 

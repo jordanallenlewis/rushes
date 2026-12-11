@@ -335,6 +335,14 @@ GATE_HELP: dict[str, GateHelp] = {
         "Check work/matte.json for the foreground hold; re-run from matte, or use the box card "
         "(camoverlay.style = rounded) for this take.",
     ),
+    "matte_interior_dips": GateHelp(
+        "A stored subject matte has low-alpha contours well inside the person; qa.json records the affected frame and pixels.",
+        "Re-run from matte. On CUDA, set matte.params.precision = fp32 if the BiRefNet health guard cannot recover it.",
+    ),
+    "camoverlay_interior_alpha": GateHelp(
+        "A final cut-out camera clip still has low-alpha contours inside the person.",
+        "Re-run from matte and camoverlay; use camoverlay.style = rounded if the source matte cannot be made clean.",
+    ),
     "overlay_text_size": GateHelp(
         "Text on an overlay (a card, the chapter strip) is smaller than the floor ({min_px} px at this height) and hard "
         "to read on a phone; qa.json info.overlay_text lists each one (small) and any text overlay whose size was not "

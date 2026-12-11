@@ -451,6 +451,26 @@ def test_shapes_ring_and_shadow():
     assert 0 < half[86, 130, 3] < 255
 
 
+def test_cutout_shadow_uses_only_the_filled_outer_silhouette():
+    alpha = np.zeros((160, 140), np.float32)
+    alpha[20:150, 25:115] = 1.0
+    damaged = alpha.copy()
+    damaged[55:58, 40:100] = 0.4
+    damaged[75:95, 60:80] = 0.2
+    assert np.allclose(C._shadow(alpha, 1920), C._shadow(damaged, 1920))
+
+
+def test_shadow_rgba_is_straight_alpha_with_premultiplied_picture_preserved():
+    cam = np.full((80, 80, 3), (180, 90, 45), np.uint8)
+    matte = np.zeros((80, 80), np.float32)
+    matte[10:75, 15:65] = 1.0
+    frame = C.render_frame(cam, "cutout", (120, 120), (20, 20), 1920, matte=matte)
+    a = frame[..., 3].astype(np.float32) / 255
+    premult = frame[..., :3].astype(np.float32) * a[..., None]
+    assert np.allclose(premult[30:95, 35:85], cam[10:75, 15:65], atol=2.0)
+    assert frame[105, 60, :3].max() == 0 and frame[105, 60, 3] > 0  # black shadow in straight-alpha storage
+
+
 def test_deliberate_corner_transition_changes_only_position_not_card_size():
     cam = np.full((40, 60, 3), 120, np.uint8)
     styler = C.Styler("rounded", (60, 40), (180, 80), (110, 20), 640, shadow=False)
@@ -504,6 +524,8 @@ def _alpha_of(path: Path, w: int, h: int, frame: int) -> np.ndarray:
 
 @ffmpeg_only
 def test_render_run_writes_exact_alpha_frames(tmp_path):
+    from rushes.stages.qa import _overlay_alphas
+
     cam = tmp_path / "cam.mp4"
     _ff("-f", "lavfi", "-i", "testsrc2=s=320x180:r=30", "-t", 2, "-pix_fmt", "yuv420p", cam)
     run = {
@@ -524,6 +546,8 @@ def test_render_run_writes_exact_alpha_frames(tmp_path):
     assert vs["codec_name"] == "prores" and "a" in vs["pix_fmt"].removeprefix("yuv")  # an alpha plane
     a = _alpha_of(dst, 220, 120, 16)
     assert a[60, 90] > 250 and a[2, 2] < 3  # mid-span: opaque picture, clear outside the shadow
+    decoded = list(_overlay_alphas(dst))
+    assert len(decoded) == 33 and np.allclose(decoded[16], a / 255.0, atol=2 / 255)
     assert _alpha_of(dst, 220, 120, 0).max() < 3  # pops in from nothing
 
 

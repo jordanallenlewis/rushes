@@ -1222,6 +1222,105 @@ def picture_layer_family(r: QARun) -> None:
     r.info.update(info)
 
 
+# ------------------------------------------------------------------------------------------------ interior alpha health
+
+ALPHA_HEALTH_SAMPLES = 12
+
+
+def _sample_indices(frames: int, limit: int = ALPHA_HEALTH_SAMPLES) -> set[int]:
+    if frames <= 0:
+        return set()
+    return {int(v) for v in np.linspace(0, frames - 1, min(limit, frames)).round()}
+
+
+def _overlay_alphas(path: Path):  # noqa: ANN202 - iterator of HxW float arrays
+    """Decode the alpha plane of one RGBA overlay clip."""
+    from ..engines.matte import _frames_from  # noqa: PLC0415
+
+    vs = video_stream(probe(path)) or {}
+    w, h = int(vs.get("width") or 0), int(vs.get("height") or 0)
+    if not w or not h:
+        return
+    cmd = [
+        "ffmpeg",
+        "-v",
+        "error",
+        "-nostdin",
+        "-i",
+        str(path),
+        "-map",
+        "0:v:0",
+        "-vf",
+        "alphaextract",
+        "-f",
+        "rawvideo",
+        "-pix_fmt",
+        "gray16le",
+        "-",
+    ]
+    for buf in _frames_from(cmd, w * h * 2, f"ffmpeg could not read the alpha of {path.name}"):
+        yield np.frombuffer(buf, "<u2").reshape(h, w).astype(np.float32) / np.float32(65535)
+
+
+def _alpha_health_rows(name: str, frames, total: int) -> list[dict]:  # noqa: ANN001
+    """Health records for at most 12 evenly spaced frames from one alpha stream."""
+    from ..picture.alpha_health import interior_dips  # noqa: PLC0415
+
+    wanted = _sample_indices(total)
+    rows = []
+    for i, alpha in enumerate(frames):
+        if i in wanted:
+            rows.append({"file": name, "frame": i, **interior_dips(alpha)})
+    return rows
+
+
+def _alpha_health_result(rows: list[dict], gate: str) -> tuple[bool, dict]:
+    from ..picture.alpha_health import DIP_FRACTION_LIMIT  # noqa: PLC0415
+
+    bad = [row for row in rows if float(row["dip_fraction"]) > DIP_FRACTION_LIMIT]
+    worst = max(rows, key=lambda row: float(row["dip_fraction"])) if rows else None
+    info = {"samples": len(rows), "limit": DIP_FRACTION_LIMIT, "worst": worst, "failures": bad[:30]}
+    if bad:
+        info["message"] = (
+            f"{gate}: {bad[0]['file']} frame {bad[0]['frame']} has dip_fraction {bad[0]['dip_fraction']:.7f} "
+            f"({bad[0]['dip_pixels']} pixels; largest component {bad[0]['largest_dip_component']})"
+        )
+    return not bad, info
+
+
+def interior_alpha_family(r: QARun) -> None:
+    """Sample stored mattes and final cut-out clips for low-alpha contours inside the subject."""
+    from ..engines.matte import read_alpha  # noqa: PLC0415
+
+    matte = r.art("work/matte.json", "matte", {}) or {}
+    matte_rows = []
+    for key, rec in (matte.get("pieces") or {}).items():
+        path = r.ctx.w("matte") / f"{key}.mkv"
+        if not rec.get("skipped") and path.exists():
+            matte_rows += _alpha_health_rows(path.name, read_alpha(path), int(rec.get("frames") or 0))
+    if matte_rows:
+        ok, info = _alpha_health_result(matte_rows, "matte_interior_dips")
+        r.gates["matte_interior_dips"] = ok
+        r.info["matte_interior_dips"] = info
+
+    cam = r.art("work/camoverlay.json", "camoverlay", {}) or {}
+    overlay_rows = []
+    for item in cam.get("overlays") or []:
+        if str(item.get("style") or cam.get("style")) != "cutout":
+            continue
+        path = Path(str(item.get("clip") or ""))
+        if not path.is_absolute():
+            path = r.ctx.outdir / path
+        if not path.exists():
+            path = r.ctx.w("camoverlay") / f"{item.get('id')}.mov"
+        if path.exists():
+            overlay_rows += _alpha_health_rows(path.name, _overlay_alphas(path), int(item.get("frames") or 0))
+    if overlay_rows:
+        ok, info = _alpha_health_result(overlay_rows, "camoverlay_interior_alpha")
+        r.gates["camoverlay_interior_alpha"] = ok
+        r.info["camoverlay_interior_alpha"] = info
+
+
 # ------------------------------------------------------------------------------------------------ notices
 
 # Stages that report notices (never failures) from their artifact: ``<module>.<fn>(doc) -> list[str]``.
@@ -2002,6 +2101,7 @@ GATE_FAMILIES: list[Callable[[QARun], None]] = [
     align_family,
     edges_gates,
     picture_layer_family,
+    interior_alpha_family,
     notice_family,
     engine_notice_family,
     features_family,
@@ -2190,7 +2290,15 @@ def _needs(profile: object) -> list[str]:
     if profile.get("qa.expect_features"):  # type: ignore[attr-defined]
         fixed += [f for f in FEATURE_INPUTS if f not in fixed]
     fixed += ["work/words.json", "work/trims.json"]  # disfluency_family: veto positions
-    return [*fixed, "work/words_out.json", "work/voice_edit.wav", "work/overlays/*.json", "work/mezz/**"]
+    return [
+        *fixed,
+        "work/words_out.json",
+        "work/voice_edit.wav",
+        "work/overlays/*.json",
+        "work/mezz/**",
+        "work/matte/**",
+        "work/camoverlay/**",
+    ]
 
 
 def _tone_facts(t: object) -> dict:
@@ -2272,7 +2380,8 @@ def _inputs(ctx: Ctx) -> list[Path]:
         fixed += [f for f in FEATURE_INPUTS if f not in fixed]
     optional = ("work/words_out.json", "work/voice_edit.wav", "work/voice_bus.wav", "work/words.json", "work/trims.json")
     present = [p for f in optional if (p := ctx.outdir / f).exists()]
-    inputs = [ctx.outdir / f for f in fixed] + present + overlays_mod.files(ctx)
+    alpha_files = [*ctx.w("matte").glob("*.mkv"), *ctx.w("camoverlay").glob("*.mov")]
+    inputs = [ctx.outdir / f for f in fixed] + present + overlays_mod.files(ctx) + alpha_files
     try:
         from ..models import model_path  # noqa: PLC0415
         from ..sync_probe import LANDMARKER_MODEL  # noqa: PLC0415
