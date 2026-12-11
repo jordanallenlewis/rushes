@@ -170,6 +170,46 @@ def _ocr_engine() -> Any:
     return _Tesseract() if _tesseract_ok() else None
 
 
+def text_boxes(img: Image.Image) -> list[dict] | None:
+    """Burned-in text in a picture (a timestamp, a legend, a title): ``[{text, box: [x0, y0, x1, y1], score}]`` in
+    pixels, or None without an OCR engine. RapidOCR boxes are used as read; Tesseract's sparse-text mode guesses words
+    in any texture, so only its confident reads of 2+ letters or digits count."""
+    eng = _ocr_engine()
+    if eng is None:
+        return None
+    rgb = np.ascontiguousarray(np.asarray(img.convert("RGB")))
+    out = []
+    if isinstance(eng, _Rapid):
+        res = eng.eng(rgb[..., ::-1])
+        boxes = getattr(res, "boxes", None)
+        for txt, sc, box in zip(
+            getattr(res, "txts", None) or [], getattr(res, "scores", None) or [], [] if boxes is None else boxes
+        ):
+            b = np.asarray(box, np.float32).reshape(-1, 2)
+            if float(sc) >= 0.6 and len(re.sub(r"\W", "", str(txt))) >= 2:
+                out.append(
+                    {
+                        "text": str(txt),
+                        "box": [float(b[:, 0].min()), float(b[:, 1].min()), float(b[:, 0].max()), float(b[:, 1].max())],
+                        "score": round(float(sc), 3),
+                    }
+                )
+        return out
+    import pytesseract  # noqa: PLC0415
+
+    d = pytesseract.image_to_data(Image.fromarray(rgb), output_type=pytesseract.Output.DICT, config="--psm 11")
+    for i, raw in enumerate(d.get("text") or []):
+        txt = str(raw).strip()
+        try:
+            conf = float(d["conf"][i])
+        except (KeyError, IndexError, TypeError, ValueError):
+            conf = -1.0
+        if conf >= 80 and len(re.sub(r"\W", "", txt)) >= 2:
+            x, y, w, h = (float(d[k][i]) for k in ("left", "top", "width", "height"))
+            out.append({"text": txt, "box": [x, y, x + w, y + h], "score": round(conf / 100, 3)})
+    return out
+
+
 def _read(eng: Any, img: Image.Image) -> set[str]:
     return eng(img)
 

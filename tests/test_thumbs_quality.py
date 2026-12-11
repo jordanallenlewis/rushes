@@ -58,12 +58,13 @@ def test_edit_beats_come_first_and_never_name_the_speaker_or_credit():
 
     beats = edit_beats(GRAPHICS, None, max_words=4, title="Why warming matters")
     texts = [b["text"] for b in beats]
-    assert texts[0] == "~10°F colder" and beats[0]["number"] and beats[0]["source"] == "beat:stat-card"
+    assert texts[0] == "Ice age: ~10°F colder" and beats[0]["number"] and beats[0]["source"] == "beat:stat-card"
+    assert texts.index("~10°F colder") > texts.index("Year of finding out")  # colder than what? only after full lines
     assert "Year of finding out" in texts  # the title card, article dropped to fit four words
     assert "1/5" in texts and texts.index("1/5") > texts.index("Year of finding out")  # a lone number reads later
     assert not any("dana" in t.lower() or "glacier" in t.lower() or "footage" in t.lower() for t in texts)
     # a line repeating a title word is left out (the thumbnail complements the title)
-    assert "~10°F colder" not in [b["text"] for b in edit_beats(GRAPHICS, None, title="Colder than ever")]
+    assert not [b for b in edit_beats(GRAPHICS, None, title="Colder than ever") if "colder" in b["text"].lower()]
 
 
 def test_raw_transcript_fragments_fail_and_numbers_or_hooks_pass():
@@ -252,7 +253,7 @@ def test_camera_only_stage_uses_beats_broll_and_records_the_quality_gates(ctx_fa
     write_artifact(ctx.w("graphics.json"), "graphics", GRAPHICS)
     clip = tmp_path / "broll.mp4"
     subprocess.run(
-        ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=10:duration=4"]
+        ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "mandelbrot=size=640x360:rate=10", "-t", "4"]
         + ["-pix_fmt", "yuv420p", clip],
         check=True,
     )
@@ -277,11 +278,12 @@ def test_camera_only_stage_uses_beats_broll_and_records_the_quality_gates(ctx_fa
         assert c["gates"]["text_not_raw_transcript"] and c["gates"]["text_from_beats"]
         assert {"frame", "edge_halo", "face_detail", "background"} <= set(c["quality"])
     texts = {c["text"] for c in cards}
-    assert "~10°F colder" in texts and not texts & {"Planet has seen", "Climate change"}
+    assert "Ice age: ~10°F colder" in texts and not texts & {"Planet has seen", "Climate change"}
     number = next(c for c in cards if c["concept"] == "face-number")
-    assert number["text"] == "~10°F colder" and number["gates"]["stat_grounded"]
+    assert number["text"] == "Ice age: ~10°F colder" and number["gates"]["stat_grounded"]
+    assert number["gates"]["text_stands_alone"] and number["gates"]["background_no_text"]
     with_broll = [c for c in cards if (c["backdrop"] or {}).get("kind") == "broll"]
-    assert len(with_broll) == 1 and with_broll[0]["concept"] == "face-number"
+    assert 1 <= len(with_broll) <= 2 and any(c["concept"] == "face-number" for c in with_broll)
     assert with_broll[0]["gates"]["broll_background"] and with_broll[0]["quality"]["background"]["colourfulness"] > 10
     assert Path(cards[0]["file"]).is_file()
 
@@ -432,7 +434,7 @@ def test_colder_stat_never_lands_on_the_warming_map(ctx_factory, tmp_path):
     write_artifact(ctx.w("graphics.json"), "graphics", GRAPHICS)
     clip = tmp_path / "warming.mp4"
     subprocess.run(
-        ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=10:duration=4"]
+        ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "mandelbrot=size=640x360:rate=10", "-t", "4"]
         + ["-pix_fmt", "yuv420p", clip],
         check=True,
     )
@@ -449,9 +451,105 @@ def test_colder_stat_never_lands_on_the_warming_map(ctx_factory, tmp_path):
     finally:
         MATTE._engines.pop(eng.manifest.id, None)  # noqa: SLF001
     cards = read_artifact(ctx.o("thumbnails.json"), "thumbnails")
-    colder = next(c for c in cards if "colder" in c["text"])
-    assert (colder["backdrop"] or {}).get("kind") != "broll"
+    from rushes.thumbs.beats import polarity
+
+    colder = [c for c in cards if polarity(c["text"]) < 0]
+    assert colder and all((c["backdrop"] or {}).get("kind") != "broll" for c in colder)
     on_map = [c for c in cards if (c["backdrop"] or {}).get("kind") == "broll"]
-    assert len(on_map) == 1 and "colder" not in on_map[0]["text"]  # the map moved to a line it suits
+    assert len(on_map) >= 1 and all(polarity(c["text"]) >= 0 for c in on_map)  # the map moved to a line it suits
     assert all(c["warn_gates"]["broll_background_matches_text"] for c in cards)
     assert all(c["gates"]["broll_background"] for c in cards)
+
+
+# ------------------------------------------------------------------------------------------------- round 3
+@pytest.mark.parametrize(
+    ("line", "alone"),
+    [
+        ("~10°F colder", False),  # colder than what?
+        ("19th century", False),  # a bare era
+        ("2023 was the year", False),  # a bare date, no claim
+        ("1/5", False),
+        ("More rain", False),
+        ("+2°F since the 1800s", True),
+        ("Ice age: ~10°F colder", True),
+        ("Year of finding out", True),
+        ("Already warmer", True),
+        ("Warmer than ever", True),
+    ],
+)
+def test_a_line_must_stand_alone(line, alone):
+    from rushes.thumbs.beats import stands_alone
+
+    ok, why = stands_alone(line)
+    assert ok is alone and (why is None) is alone
+
+
+def test_callouts_combine_into_a_complete_line_and_numbers_may_repeat_the_title():
+    from rushes.thumbs.beats import edit_beats, polarity
+
+    g = {"cues": [_cue(0, "stat-card", "+2°F", "since the 1800s"), _cue(1, "stat-card", "~10°F", "colder: the last ice age")]}
+    texts = [b["text"] for b in edit_beats(g, None, max_words=4, title="Why 2 degrees matters")]
+    assert texts[:2] == ["+2°F since the 1800s", "Ice age: ~10°F colder"]  # "2" in the title does not drop the stat
+    assert texts[-1] == "~10°F colder"  # the bare comparison is kept, last
+    assert polarity("+2°F since the 1800s") == 1 and polarity("-3% a year") == -1  # a signed number has a direction
+
+
+def test_broll_is_paired_by_meaning_first():
+    from rushes.stages.thumbnails import _broll_for_line
+
+    broll = {"inserts": {"warmmap": {"phrases": ["warming"]}, "rain": {"phrases": ["rainfall"]}, "sea": {}}}
+    rows = [{"insert": "rain", "score": 240.0}, {"insert": "warmmap", "score": 200.0}, {"insert": "sea", "score": 20.0}]
+    warm = {"text": "+2°F since the 1800s", "source": "beat:stat-card", "t": None}
+    assert _broll_for_line(warm, broll, {}, rows, 0)["insert"] == "warmmap"  # agrees, though not the strongest
+    neutral = {"text": "Year of finding out", "source": "beat:title-card", "t": None}
+    assert _broll_for_line(neutral, broll, {}, rows, 0)["insert"] == "rain"  # no meaning to match: the strongest
+    assert _broll_for_line(warm, broll, {}, rows, 0, exclude={"warmmap"})["insert"] == "rain"  # already used
+    assert _broll_for_line(warm, broll, {}, rows, 0, exclude={"warmmap", "rain"}, strong_only=True) is None
+
+
+def test_text_free_crop_leaves_burned_in_text_out():
+    from rushes.thumbs.context import BROLL_MAX_ZOOM, text_free_crop
+
+    stamp = [45, 916, 367, 959]  # a timestamp in the bottom-left corner of a 1920x1080 frame
+    x0, y0, x1, y1 = text_free_crop((1920, 1080), [stamp], 16 / 9)
+    assert y1 <= stamp[1] - 8 or x0 >= stamp[2] + 8  # clear of the stamp (and its padding)
+    assert (x1 - x0) / (y1 - y0) == pytest.approx(16 / 9, abs=0.01) and 1080 / (y1 - y0) <= BROLL_MAX_ZOOM + 1e-6
+    assert text_free_crop((1920, 1080), [], 16 / 9) == (0, 0, 1920, 1080)
+    assert text_free_crop((1920, 1080), [[700, 300, 1220, 780]], 16 / 9) is None  # text in the middle: no crop
+
+
+@ffmpeg_only
+def test_broll_backdrop_crops_past_a_burned_in_timestamp(tmp_path):
+    from PIL import ImageDraw, ImageFont
+
+    from rushes.thumbs.context import broll_backdrop
+    from rushes.thumbs.score import text_boxes
+
+    rng = np.random.default_rng(3)
+    yy, xx = np.mgrid[0:1080, 0:1920]
+    rgb = np.stack([xx * 255 // 1920, yy * 255 // 1080, 255 - xx * 255 // 1920], -1).astype(np.uint8)
+    rgb = np.clip(rgb.astype(int) + rng.integers(-20, 20, rgb.shape), 0, 255).astype(np.uint8)
+    im = Image.fromarray(rgb)
+    ImageDraw.Draw(im).rectangle((30, 900, 760, 990), fill=(0, 0, 0))
+    ImageDraw.Draw(im).text((45, 905), "2026/12/03 17:30", fill=(255, 255, 255), font=ImageFont.load_default(size=72))
+    if not text_boxes(im):
+        pytest.skip("no OCR engine reads text here")
+    png, clip = tmp_path / "f.png", tmp_path / "stamp.mp4"
+    im.save(png)
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-y", "-loop", "1", "-i", png, "-t", "1", "-r", "10", "-pix_fmt", "yuv420p", clip],
+        check=True,
+    )
+    _img, info = broll_backdrop({"insert": "stamp", "file": str(clip), "t": 0.5}, (960, 540), "left")
+    assert info["text_found"] and info["crop"] is not None and info["text_left"] == []
+    assert info["crop"][3] <= 900  # cropped above the stamp
+
+
+def test_a_dim_flat_room_ranks_below_a_fitting_broll_frame():
+    from rushes.stages.thumbnails import _beats_room, _dim_room
+
+    dim = Image.new("RGB", (640, 360), (40, 40, 44))
+    lit = Image.fromarray(np.random.default_rng(1).integers(40, 220, (360, 640, 3), dtype=np.uint8))
+    T = {"dim_room_luma": 50.0, "dim_room_detail": 1.0}
+    assert _dim_room(dim, T) and not _dim_room(lit, T)
+    assert _beats_room({"luma": 57.0, "detail": 16.0}, dim) and not _beats_room({"luma": 10.0, "detail": 16.0}, dim)

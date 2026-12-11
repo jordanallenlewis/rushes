@@ -1613,6 +1613,15 @@ SPEC: dict[str, dict[str, tuple]] = {
             "apart mid-word, unless it is a real smile (mouthSmile >= 0.5, MAR <= 0.18, jawOpen <= 0.12) (gate frame_flattering).",
             {"minimum": 0, "maximum": 0.5},
         ),
+        "broll_backgrounds_max": (
+            I,
+            "Camera-only takes with B-roll: at most this many thumbnails show B-roll; beyond the broll_backgrounds "
+            "ones, a slot whose room is dim or flat (dim_room_luma / dim_room_detail) takes an unused B-roll frame "
+            "that fits its line and beats the room.",
+            {"minimum": 0},
+        ),
+        "dim_room_luma": (F, "Below this mean luma (0..255) the presenter's room counts as dim.", {"minimum": 0}),
+        "dim_room_detail": (F, "Below this detail (mean luma gradient) the presenter's room counts as flat.", {"minimum": 0}),
         "min_face_sharpness": (
             F,
             "Picked frames: face-crop focus (variance of the Laplacian) over the take's sharp-face level (90th "
