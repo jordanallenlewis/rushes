@@ -1,0 +1,69 @@
+{
+  "name": "stat-card/clean",
+  "kind": "stat-card",
+  "licence": "Apache-2.0",
+  "description": "A spoken number as a big figure with a short label (graphics.callouts).",
+  "params": {
+    "title": {
+      "type": "string",
+      "default": "+2°F",
+      "maxLength": 12,
+      "description": "The figure, e.g. +2°F."
+    },
+    "subtitle": {
+      "type": "string",
+      "default": "Stat card label",
+      "maxLength": 32,
+      "description": "What the figure means; empty hides it."
+    }
+  },
+  "box": {
+    "w": 0.3,
+    "h": 0.24
+  },
+  "anchors": [
+    "top-right",
+    "top-left",
+    "bottom-right",
+    "bottom-left"
+  ],
+  "hold": {
+    "min": 2.0,
+    "max": 8.0
+  },
+  "colors": {
+    "text": "#ffffff",
+    "surface": "#15181de6",
+    "accent": "#d9dde3"
+  },
+  "motion": {
+    "arrive": {
+      "ease": "power4.out",
+      "from": "below",
+      "overlap_frames": 1,
+      "delay": 0.0
+    },
+    "exit": {
+      "ease": "power4.in",
+      "duration": 0.3
+    },
+    "weights": {
+      "heavy": {
+        "travel": 0.065,
+        "duration": 0.18
+      },
+      "normal": {
+        "travel": 0.042,
+        "duration": 0.145
+      },
+      "light": {
+        "travel": 0.035,
+        "duration": 0.115
+      }
+    },
+    "blur": {
+      "text": 10,
+      "surface": 18
+    }
+  }
+}

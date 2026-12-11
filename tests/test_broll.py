@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
@@ -578,3 +580,59 @@ def test_a_year_said_twice_is_one_year_not_a_range():
     n = sp["f1"] - sp["f0"]
     assert sp["clip_f1"] == stop and sp["clip_f0"] == max(0, stop - n)
     assert sp["clip_f1"] - sp["clip_f0"] > 1
+
+
+# ------------------------------------------------------------------------------------------------- broll.library
+def _vid(p: Path, size: int = 10) -> Path:
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_bytes(b"\0" * size)
+    return p
+
+
+def test_broll_library_supplies_inserts_the_take_lacks(ctx_factory, tmp_path):
+    from rushes.stages.ingest import broll_files, library_videos
+
+    lib = tmp_path / "lib"
+    heat = _vid(lib / "heat-jellyfish.mp4")
+    _vid(lib / "notes.txt")
+    inserts = {"heat": {"file": "heat-*", "phrases": ["heat waves"]}, "map": {"file": "screen-*", "phrases": ["map"]}}
+    ctx = ctx_factory(**{"broll.enabled": True, "broll.library": str(lib), "broll.inserts": inserts})
+    screen = _vid(ctx.take / "screen-map.mp4")
+    cam = _vid(ctx.take / "cam.mp4", 100)
+    got = broll_files(ctx, [cam, screen])
+    assert got == {"heat": heat, "map": screen}
+    assert library_videos(ctx) == [heat]  # videos only: the notes are never media
+
+
+def test_broll_take_file_wins_over_the_library(ctx_factory, tmp_path):
+    from rushes.stages.ingest import broll_files
+
+    lib = tmp_path / "lib"
+    _vid(lib / "screen-old.mp4", 1000)
+    inserts = {"map": {"file": "screen-*", "phrases": ["map"]}}
+    ctx = ctx_factory(**{"broll.enabled": True, "broll.library": str(lib), "broll.inserts": inserts})
+    screen = _vid(ctx.take / "screen-map.mp4")
+    assert broll_files(ctx, [screen]) == {"map": screen}
+
+
+def test_broll_library_relative_to_the_take_and_missing_is_empty(ctx_factory):
+    from rushes.stages.ingest import library_videos
+
+    ctx = ctx_factory(**{"broll.enabled": True, "broll.library": "../shared", "broll.inserts": {}})
+    assert library_videos(ctx) == []  # no such folder: nothing, never an error
+    clip = _vid(ctx.take.parent / "shared" / "sea-level.mp4")
+    assert library_videos(ctx) == [clip.resolve()]
+    assert library_videos(ctx_factory(**{"broll.enabled": True, "broll.library": ""})) == []
+
+
+def test_ingest_inputs_hash_the_library_clips_an_insert_uses(ctx_factory, tmp_path):
+    from rushes.stages.ingest import _inputs
+
+    lib = tmp_path / "lib"
+    used = _vid(lib / "rain.mp4")
+    unused = _vid(lib / "other.mp4")
+    inserts = {"rain": {"file": "rain*", "phrases": ["rainfall"]}}
+    ctx = ctx_factory(**{"broll.enabled": True, "broll.library": str(lib), "broll.inserts": inserts})
+    _vid(ctx.take / "cam.mp4", 100)
+    got = _inputs(ctx)
+    assert used in got and unused not in got

@@ -23,7 +23,9 @@ Layer: picture. Runs after `picture`, before `audio`, `matte`, `skin`, `bokeh`, 
 
 Profile keys: `broll.*` (see the profile reference), plus `render.width`, `render.height` and `picture.fit`.
 
-The take folder holds the A-roll and the B-roll files. Ingest keeps every file that matches a `broll.inserts` glob out
+The take folder holds the A-roll and the B-roll files. Clips shared by many takes can live in one folder instead,
+`broll.library` (not searched recursively; a relative path is relative to the take folder): an insert whose glob
+matches nothing in the take is looked up there, and the take's own file always wins. Ingest keeps every file that matches a `broll.inserts` glob out
 of the main and camera picks, so the A-roll is `main`. `ingest.main = "cam*"` names it explicitly. Each insert's file
 goes into `ingest.json` with its duration, rate, frames, size and `has_audio`. A B-roll without audio is fine; one
 with audio is muted (`muted = true`).

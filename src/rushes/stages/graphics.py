@@ -3,8 +3,12 @@
 
 Cues (`cues`), all in output time and snapped to the output frame grid:
 
+- **title card** (``graphics.title_card``: ``template``, ``title``, ``subtitle``, ``hold``): from the first frame;
 - **lower third** (``graphics.lower_third``: ``template``, ``at = "first_sentence"``, ``title``, ``subtitle``; the
-  title falls back to ``brand_values.name``): at the start of the first kept sentence;
+  title falls back to ``brand_values.name``): at the start of the first kept sentence (``at = "after_title"``: the
+  first one that starts after the title card);
+- **callouts** (``graphics.callouts``: phrase -> ``{title, subtitle, template, hold}``): a card, by default
+  ``stat-card/<style>``, at the first mention of the phrase that can be shown;
 - **link cards** (``graphics.link_cards``, phrases in ``graphics.links``: phrase -> ``{label, url}``): when a
   registered phrase is spoken, at most once per link and at least ``graphics.min_gap`` seconds after the previous
   link card (a mention too soon waits for the link's next mention); the address is shown without its scheme;
@@ -248,6 +252,7 @@ def _cues(ctx: Ctx) -> tuple[list[dict], list[dict]]:
         why: str,
         anchor: dict | None,
         end_at: float | None = None,
+        cue_hold: float | None = None,
     ) -> bool:
         """Append the cue; False (with the reason in ``skipped``) when it cannot be shown. ``anchor`` is what the cue
         is tied to in take time (``{"sid"}`` with ``k``, the card's ordinal at that sentence in edits.json, ``{"t"}``
@@ -266,7 +271,7 @@ def _cues(ctx: Ctx) -> tuple[list[dict], list[dict]]:
         spec = load_spec(tdir)
         h = spec.get("hold") or {}
         lo, hi = float(h.get("min", 1.0)), float(h.get("max", 30.0))
-        dur = min(max(float(ov.get("hold", hold)), lo), hi)
+        dur = min(max(float(ov.get("hold", hold if cue_hold is None else cue_hold)), lo), hi)
         if kind == "subscribe":
             if t0 < SUBSCRIBE_EDGE_GUARD or t0 + dur > runtime - SUBSCRIBE_EDGE_GUARD:
                 skipped.append(
@@ -313,10 +318,31 @@ def _cues(ctx: Ctx) -> tuple[list[dict], list[dict]]:
         return True
 
     sents = _read(ctx, "sentences", [])
+    title_end = 0.0  # where the title card ends (0 without one): lower_third.at = "after_title" waits for it
+    tc = ctx.p("graphics.title_card") or {}
+    if tc.get("template") and tc.get("title"):
+        src = to_take(pieces, 0.0)
+        th = tc.get("hold")
+        if (
+            add(
+                "title-card",
+                tc["template"],
+                {"title": tc["title"], "subtitle": tc.get("subtitle", "")},
+                0.0,
+                "start",
+                {"t": round(src, 6)} if src is not None else None,
+                cue_hold=float(th) if th else None,
+            )
+            and out
+            and out[-1]["kind"] == "title-card"
+        ):
+            title_end = float(out[-1]["out1"])
+
     lt = ctx.p("graphics.lower_third") or {}
-    if lt.get("template") and lt.get("at", "first_sentence") == "first_sentence":
+    if lt.get("template") and lt.get("at", "first_sentence") in ("first_sentence", "after_title"):
         title = lt.get("title") or ctx.p("brand_values.name") or ""
-        starts = [(t, int(s["id"])) for s in sents if (t := to_output(pieces, float(s["t0"]))) is not None]
+        after = title_end if lt.get("at") == "after_title" else 0.0
+        starts = [(t, int(s["id"])) for s in sents if (t := to_output(pieces, float(s["t0"]))) is not None and t >= after - 1e-6]
         first = min(starts, default=None)
         if not title:
             skipped.append({"kind": "lower-third", "reason": "no title (graphics.lower_third.title or brand name)"})
@@ -366,6 +392,24 @@ def _cues(ctx: Ctx) -> tuple[list[dict], list[dict]]:
                 said = any(p == phrase for _, p in mentions)
                 why = "no mention could be shown (min_gap, end of the video)" if said else "never said in the edit"
                 skipped.append({"kind": "link-card", "reason": f"link {phrase!r}: {why}"})
+
+    callouts = ctx.p("graphics.callouts") or {}
+    if callouts:  # a stat card (or any template) at the first mention of each phrase that can be shown
+        ow = words_in_pieces(_read(ctx, "words", []), pieces)
+        for phrase, co in callouts.items():
+            co = co or {}
+            template = str(co.get("template") or f"stat-card/{style}")
+            kind = template.split("/", 1)[0]
+            times = _phrase_times(ow, phrase)
+            params = {"title": co.get("title", ""), "subtitle": co.get("subtitle", "")}
+            ch = co.get("hold")
+            for t in times:
+                src = to_take(pieces, t)
+                anchor = {"t": round(src, 6)} if src is not None else None
+                if add(kind, template, params, t, f"callout {phrase!r}", anchor, cue_hold=float(ch) if ch else None):
+                    break
+            if not times:
+                skipped.append({"kind": kind, "reason": f"callout {phrase!r}: never said in the edit"})
 
     ec = ctx.p("graphics.end_card") or {}
     if ec.get("template") and ec.get("title"):

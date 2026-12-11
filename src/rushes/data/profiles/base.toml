@@ -232,6 +232,7 @@ engine = "depth/flat"
 
 [broll]
 enabled = true
+library = ""
 max_per_min = 2.0
 min_gap_s = 15.0
 lead_s = 0.2
@@ -297,10 +298,13 @@ link_cards = true
 chapter_cards = true
 subscribe = false
 end_card = { template = "", title = "", subtitle = "" }
+title_card = { template = "", title = "", subtitle = "", hold = 0.0 }
 min_gap = 20.0
 hold = 5.0
 
 [graphics.links]
+
+[graphics.callouts]
 
 [captions]
 mode = "running"
@@ -327,6 +331,8 @@ place = "auto"
 candidates = [0.82, 0.7, 0.16]
 busy = 0.06
 halo_above = 150
+accent_numbers = false
+accent_words = []
 emphasis_build = false
 emphasis_overlays = false
 emphasis_max_per_min = 2.0

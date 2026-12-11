@@ -52,6 +52,14 @@ end_card = { template = "end-card/clean", title = "Thanks for watching", subtitl
   and moves later to avoid B-roll and other graphics. It is skipped with a recorded reason if it cannot stay outside
   the first and last 15 seconds. It never triggers a sound effect.
 - **End card**: over the last seconds while its template and title are set.
+- **Title card**: `title_card = { template = "title-card/clean", title = "...", subtitle = "...", hold = 3.5 }` opens
+  the video. With `lower_third.at = "after_title"` the lower third waits for the first sentence after it.
+- **Stat callouts**: a big figure and a label when a number is spoken, at its first mention that can be shown:
+
+  ```toml
+  [graphics.callouts]
+  "two degrees fahrenheit" = { title = "+2°F", subtitle = "since the 1800s", hold = 4.5 }
+  ```
 
 Add a card at a specific sentence without touching the profile with `edits.json`:
 

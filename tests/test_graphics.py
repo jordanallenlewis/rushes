@@ -24,7 +24,7 @@ from .conftest import has_ffmpeg
 ffmpeg_only = pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
 GOLDEN = Path(__file__).parent / "golden"
 FPS = 30.0
-KINDS = ("lower-third", "link-card", "chapter-card", "end-card", "source-card", "subscribe")
+KINDS = ("lower-third", "link-card", "chapter-card", "end-card", "source-card", "subscribe", "title-card", "stat-card")
 
 
 @pytest.fixture
@@ -669,3 +669,77 @@ def test_graphics_other_engine_unavailable_is_not_blamed_on_hyperframes(ctx_fact
         assert "graphics/nope" in str(e.value) and "Node" not in str(e.value)
     finally:
         GRAPHICS._engines.pop("graphics/nope", None)  # noqa: SLF001
+
+
+# ------------------------------------------------------------------------------------------------- title card, callouts
+def test_title_card_opens_the_video_for_its_own_hold(ctx_factory):
+    from rushes.stages.graphics import cues
+
+    tc = {"template": "title-card/clean", "title": "The year of finding out", "subtitle": "Climate, 2023", "hold": 3.5}
+    ctx = _ctx(ctx_factory, runtime=60.0, **{"graphics.title_card": tc})
+    got = [c for c in cues(ctx) if c["kind"] == "title-card"]
+    assert len(got) == 1
+    assert got[0]["out0"] == 0.0 and got[0]["out1"] == pytest.approx(3.5)
+    assert got[0]["params"] == {"title": "The year of finding out", "subtitle": "Climate, 2023"}
+    assert got[0]["anchor"] == {"t": 0.0}  # the take time the edit opens on: a review veto finds it
+
+
+def test_no_title_card_without_template_or_title(ctx_factory):
+    from rushes.stages.graphics import cues
+
+    for tc in ({"template": "", "title": "T"}, {"template": "title-card/clean", "title": ""}):
+        assert not [c for c in cues(_ctx(ctx_factory, **{"graphics.title_card": tc})) if c["kind"] == "title-card"]
+
+
+def test_lower_third_after_title_waits_for_the_title_card(ctx_factory):
+    from rushes.stages.graphics import cues
+
+    sents = [
+        {"id": 0, "t0": 0.8, "t1": 4.0, "text": "First."},
+        {"id": 1, "t0": 5.0, "t1": 9.0, "text": "Second."},
+    ]
+    tc = {"template": "title-card/clean", "title": "Title", "subtitle": "", "hold": 3.5}
+    lt = {"template": "lower-third/clean", "at": "after_title", "title": "Climate scientist", "subtitle": ""}
+    ctx = _ctx(ctx_factory, sentences=sents, **{"graphics.title_card": tc, "graphics.lower_third": lt})
+    got = {c["kind"]: c for c in cues(ctx)}
+    assert got["lower-third"]["out0"] == pytest.approx(5.0) and got["lower-third"]["anchor"] == {"sid": 1}
+    # without a title card it is the first sentence, as before
+    ctx2 = _ctx(ctx_factory, sentences=sents, **{"graphics.lower_third": lt})
+    assert [c["out0"] for c in cues(ctx2) if c["kind"] == "lower-third"] == [pytest.approx(0.8)]
+
+
+def test_callout_shows_a_stat_card_at_the_first_mention(ctx_factory):
+    from rushes.stages.graphics import cues
+
+    words = (
+        _said("over two degrees fahrenheit since the 19th century", 10.0)
+        + _said("about 10 degrees fahrenheit colder", 20.0)
+        + _said("again two degrees fahrenheit since then", 40.0)
+    )
+    callouts = {
+        "two degrees fahrenheit since": {"title": "+2°F", "subtitle": "since the 1800s"},
+        "10 degrees fahrenheit colder": {"title": "~10°F", "subtitle": "colder: the last ice age", "hold": 3.0},
+        "never said at all": {"title": "x", "subtitle": ""},
+    }
+    ctx = _ctx(ctx_factory, words=words, runtime=60.0, **{"graphics.callouts": callouts})
+    got = [
+        (c["kind"], c["template"], c["params"]["title"], round(c["out0"], 2), round(c["out1"] - c["out0"], 2)) for c in cues(ctx)
+    ]
+    assert got == [
+        ("stat-card", "stat-card/clean", "+2°F", 10.3, 5.0),  # graphics.hold
+        ("stat-card", "stat-card/clean", "~10°F", 20.3, 3.0),  # its own hold
+    ]
+    from rushes.stages.graphics import _cues
+
+    skipped = _cues(ctx)[1]
+    assert any(s["kind"] == "stat-card" and "never said" in s["reason"] for s in skipped)
+
+
+def test_callout_template_names_its_kind(ctx_factory):
+    from rushes.stages.graphics import cues
+
+    words = _said("see the example docs page", 5.0)
+    callouts = {"example docs": {"title": "Docs", "subtitle": "read them", "template": "title-card/clean"}}
+    ctx = _ctx(ctx_factory, words=words, **{"graphics.callouts": callouts})
+    got = [c for c in cues(ctx)]
+    assert [(c["kind"], c["anchor"]) for c in got] == [("title-card", {"t": pytest.approx(5.6)})]

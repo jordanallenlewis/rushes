@@ -28,7 +28,7 @@ browser never touches camera or screen footage (ADR 0008).
 ## Templates
 
 `<kind>/<style>` folders with `index.html` and `params.json` (`rushes/data/templates`): `lower-third/clean`,
-`link-card/clean`, `chapter-card/clean`, `end-card/clean`, `subscribe/clean`. Text comes from parameters with neutral defaults; fonts from
+`link-card/clean`, `chapter-card/clean`, `end-card/clean`, `title-card/clean`, `stat-card/clean`, `subscribe/clean`. Text comes from parameters with neutral defaults; fonts from
 the brand (`brand_values.font` + `font_dir`) or the bundled Inter (OFL-1.1, `rushes/data/fonts/OFL-inter.txt`); the
 accent colour from `brand_values.accent_color` (kept out of a template that paints text in the accent when it would
 read under 4.5:1 on the template's surface). A brand's own template folder (DESIGN `templates_dir`, shadowing built-ins
@@ -78,12 +78,14 @@ Alternatives: Remotion 4.x (plugin only, source-available), Playwright stills (t
 | `graphics.enabled` | `false` | Turn the stage on. |
 | `graphics.engine` | `"graphics/hyperframes"` | Graphics engine. |
 | `graphics.style` | `"clean"` | Style for rule cues (`<kind>/<style>`). |
-| `graphics.lower_third` | `{ template = "lower-third/clean", at = "first_sentence", title = "", subtitle = "" }` | Empty title: the brand name; empty template or `at = "off"`: none. |
+| `graphics.lower_third` | `{ template = "lower-third/clean", at = "first_sentence", title = "", subtitle = "" }` | Empty title: the brand name; empty template or `at = "off"`: none; `at = "after_title"`: the first sentence that starts after the title card. |
 | `graphics.link_cards` | `true` | Link cards for phrases in `graphics.links`. |
 | `graphics.links` | `{}` | Spoken phrase -> `{ label, url }`. |
 | `graphics.chapter_cards` | `true` | A card at each chapter after the first. |
 | `graphics.subscribe` | `false` | One silent three-second subscribe-and-bell click after value has landed. |
 | `graphics.end_card` | `{ template = "", title = "", subtitle = "" }` | End card (off while template or title is empty). |
+| `graphics.title_card` | `{ template = "", title = "", subtitle = "", hold = 0.0 }` | Title card from the first frame for `hold` seconds (0 = `graphics.hold`); off while template or title is empty. Built-in: `title-card/clean`. |
+| `graphics.callouts` | `{}` | Spoken phrase -> `{ title, subtitle, template, hold }`: a card (default `stat-card/<style>`, a big figure and a label) at the first mention that can be shown. |
 | `graphics.min_gap` | `20.0` | Seconds between link cards. |
 | `graphics.hold` | `5.0` | Seconds a card stays. |
 
