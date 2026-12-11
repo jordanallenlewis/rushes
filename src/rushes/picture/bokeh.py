@@ -176,8 +176,16 @@ def composite_yuv(
     edge-decontamination equation is linear and commutes with RGB -> YUV too: ``base + (1-a) * (new-old)``.  The same
     smoothstep as `composite` fades it over the new background.  The caller splices hard subject samples afterwards.
 
-    The bokeh/2 per-channel RGB foreground clamp and full-resolution alpha refinement do not commute with YUV.  They
-    are deliberately omitted here; this is bounded against `edge_composite_reference` by the bokeh equivalence test.
+    On luma the premultiplied foreground ``aF = I - (1-a) B_old`` is kept within ``[0, a]`` (normalised luma), the
+    luma form of bokeh/2's clamp: where the matte is inconsistent with the frame (a black chair arm seen through a
+    band at alpha 0.1, a lit shirt edge the matte left mostly background) the unclamped equation keeps the source's
+    sharp sample, a dark rim or bright notch outside the band's local range.  The per-channel RGB clamp and the
+    full-resolution alpha refinement do not commute with YUV and stay omitted; this is bounded against
+    `edge_composite_reference` by the bokeh equivalence test.
+
+    ``return_clipped`` marks band samples the composite pushed out of the legal range: further out than the source
+    sample itself, by more than the half code rounding absorbs.  Camera footroom (luma stored below code 16) that is
+    clamped to black is the source's own excursion, not a clip.
     """
     from .yuv import _resize, plane_bounds  # noqa: PLC0415
 
@@ -193,10 +201,15 @@ def composite_yuv(
         dst = np.clip(bn, lo, hi).astype(lay.dtype, copy=True)
         if band.any():
             av = ap[band]
-            physical = src[band].astype(np.float32) + (1.0 - av) * (bn[band].astype(np.float32) - bo[band].astype(np.float32))
+            sv, nv, ov = (x[band].astype(np.float32) for x in (src, bn, bo))
+            if i == 0:  # aF within [0, a] in normalised luma: codes relative to black, a * span at most
+                fg = np.clip((sv - lo) - (1.0 - av) * (ov - lo), 0.0, av * float(hi - lo))
+                physical = lo + fg + (1.0 - av) * (nv - lo)
+            else:
+                physical = sv + (1.0 - av) * (nv - ov)
             s = _smoothstep(EDGE_LO, EDGE_HI, av)
-            values = s * physical + (1.0 - s) * bn[band]
-            clipped = (values < lo) | (values > hi)
+            values = s * physical + (1.0 - s) * nv
+            clipped = (values < np.minimum(lo, sv) - 0.5) | (values > np.maximum(hi, sv) + 0.5)
             dst[band] = np.clip(np.rint(values), lo, hi).astype(lay.dtype)
             plane_clipped = np.zeros(src.shape, bool)
             plane_clipped[band] = clipped

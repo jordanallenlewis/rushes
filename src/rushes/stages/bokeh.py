@@ -93,7 +93,7 @@ from .broll import broll_input, load_spans
 from .matte import _coverage, _frame_flags, _has_face, matte_asset, rush_frames
 
 DIR = "bokeh"
-ALGO = "bokeh/4"  # bokeh/3 + TV-range clamp and band-gate metadata; bump when its pixels change (range cache key)
+ALGO = "bokeh/5"  # bokeh/4 + the planar luma foreground clamp; bump when its pixels change (range cache key)
 WORK_WIDTH = 960  # plate, depth, blur and the flicker measurements at most this wide (the blur hides the resolution)
 PLATE_SAMPLES = 48  # frames spread over a piece that build its clean plate
 MAX_COC_SHARE = 0.025  # the largest blur disc's diameter at strength 1, as a share of the frame width
@@ -302,11 +302,17 @@ PASS1_SHARE = 0.25  # in-piece progress: the analysis pass's share of a piece's 
 POOL_MAX_BYTES = 1 << 30  # completed frames can be large; never retain more than 1 GiB or 1/4 of current headroom
 
 
-def _grain_luma(y: np.ndarray, delta: np.ndarray, rng: str, lay: Layout, *, return_clipped: bool = False):  # noqa: ANN202
-    """Add a stored-code luma delta, clamped to the declared full/limited range."""
+def _grain_luma(  # noqa: ANN202
+    y: np.ndarray, delta: np.ndarray, rng: str, lay: Layout, *, return_clipped: bool = False, source: np.ndarray | None = None
+):
+    """Add a stored-code luma delta, clamped to the declared full/limited range.
+
+    ``clipped`` marks samples whose stored code the clamp changed (beyond the half code rounding absorbs) and that
+    left the range further than ``source`` (the frame before the composite) already did: footroom is not a clip."""
     lo, hi = plane_bounds(lay, rng, 0)
     raw = y.astype(np.float32) + np.asarray(delta, np.float32)
-    clipped = (raw < lo) | (raw > hi)
+    lo_ok, hi_ok = (lo, hi) if source is None else (np.minimum(lo, source), np.maximum(hi, source))
+    clipped = (raw < lo_ok - 0.5) | (raw > hi_ok + 0.5)
     out = np.clip(np.rint(raw), lo, hi).astype(lay.dtype)
     return (out, clipped) if return_clipped else out
 
@@ -450,7 +456,9 @@ def _bokeh_piece(
                     rng = np.random.default_rng([s0 + i, 7])
                     g = rng.normal(0.0, sigma, (H, W)).astype(np.float32) * (1.0 - a)
                     original_y = planes[0]
-                    Y, grain_clipped = _grain_luma(original_y, g * span / 255.0, colour.src_range, lay, return_clipped=True)
+                    Y, grain_clipped = _grain_luma(
+                        original_y, g * span / 255.0, colour.src_range, lay, return_clipped=True, source=pl[0]
+                    )
                     kept = a >= 1.0
                     Y[kept] = original_y[kept]
                     grain_clipped[kept] = False
@@ -558,7 +566,9 @@ def _bokeh_piece(
                 if sw is not None:
                     g *= 1.0 - _resize(sw[..., 0], size)
                 original_y = planes[0]
-                Y, grain_clipped = _grain_luma(original_y, g * span / 255.0, colour.src_range, lay, return_clipped=True)
+                Y, grain_clipped = _grain_luma(
+                    original_y, g * span / 255.0, colour.src_range, lay, return_clipped=True, source=pl[0]
+                )
                 if spliced:
                     Y[keep] = original_y[keep]
                     grain_clipped[keep] = False
