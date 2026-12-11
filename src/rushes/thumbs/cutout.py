@@ -57,6 +57,24 @@ def _still_clip(frame: Path, dst: Path) -> Path:
     return clip
 
 
+def _still_batch_clip(frames: list[Path], dst: Path) -> Path:
+    """One lossless clip containing one frame for each still, in caller order."""
+    clip = dst / "stills.mkv"
+    for i, frame in enumerate(frames):
+        shutil.copyfile(frame, dst / f"still-{i:06d}{frame.suffix.lower()}")
+    suffixes = {p.suffix.lower() for p in frames}
+    if len(suffixes) != 1:
+        for i, frame in enumerate(frames):
+            Image.open(frame).convert("RGB").save(dst / f"batch-{i:06d}.png")
+        pattern = dst / "batch-%06d.png"
+    else:
+        pattern = dst / f"still-%06d{next(iter(suffixes))}"
+    cmd = ["ffmpeg", "-v", "error", "-nostdin", "-y", "-framerate", f"{STILL_FPS:g}", "-i", str(pattern)]
+    cmd += ["-frames:v", str(len(frames)), "-c:v", "ffv1", "-pix_fmt", "bgr0", str(clip)]
+    subprocess.run(cmd, check=True, capture_output=True)
+    return clip
+
+
 def choke(a: np.ndarray, px: float) -> np.ndarray:
     """Pull the matte edge in by ``px`` pixels (grey erosion), then soften the fringe."""
     r = max(0, int(round(px)))
@@ -304,6 +322,7 @@ def _run_matte(
     scratch: Path,
     engine_params: dict[str, dict[str, Any]] | None = None,
     threads: int = 1,
+    frames: int = 1,
 ) -> tuple[Any, str]:
     last: EngineError | None = None
     for b in matte.backends[matte.backends.index(matte.backend) :]:
@@ -316,7 +335,7 @@ def _run_matte(
             backend=b, scratch=d, params=params, log=lambda s, _id=matte.manifest.id: log(f"{_id}: {s}"), threads=threads
         )
         try:
-            return matte.engine.run(MatteReq(rush=clip, f0=0, f1=1, fps=STILL_FPS), ectx), b
+            return matte.engine.run(MatteReq(rush=clip, f0=0, f1=frames, fps=STILL_FPS), ectx), b
         except EngineError as e:
             if e.kind not in ("unavailable", "oom"):
                 raise
@@ -324,43 +343,22 @@ def _run_matte(
     raise last or EngineError("unavailable", f"{matte.manifest.id}: no backend left")
 
 
-def cutout(
+def _finish_cutout(
     frame: Path,
-    matte: BoundEngine,
-    *,
-    face_box: list[float] | None = None,
-    skin_strength: float = 0.0,
-    accent: str | None = None,
-    engine_params: dict[str, dict[str, Any]] | None = None,
-    defringe_px: float = RIM_BAND_AT_2160P,
-    threads: int = 1,
+    a: np.ndarray,
+    engine: str,
+    backend: str,
+    face_box: list[float] | None,
+    skin_strength: float,
+    accent: str | None,
+    engine_params: dict[str, dict[str, Any]] | None,
+    defringe_px: float,
 ) -> tuple[Path, dict]:
-    """The subject of ``frame`` as an RGBA PNG at the frame's size (next to it, ``<stem>.cutout.png``) and its info.
-    ``defringe_px``: the `suppress_rim` band at 2160p (scaled with the frame; 0 = off). ``threads``: the CPU threads a
-    local matte engine may use (one thread made a 4K BiRefNet still take over a minute)."""
-    frame = Path(frame)
     img = Image.open(frame).convert("RGB")
     rgb = np.asarray(img)
     H, W = rgb.shape[:2]
-    scratch = frame.with_name(frame.stem + ".cutout.d")
-    shutil.rmtree(scratch, ignore_errors=True)
-    scratch.mkdir(parents=True)
-    used = matte
-    try:
-        clip = _still_clip(frame, scratch)
-        try:
-            res, backend = _run_matte(matte, clip, scratch, engine_params, threads)
-        except EngineError as e:  # a worker-only engine refused (busy, gone): the local choice, when there is one
-            if matte.local is None or e.kind not in ("unavailable", "oom") or not e.fallback:
-                raise
-            used = matte.local
-            log(f"{matte.manifest.id}: {e.message}; cutting out with {used.manifest.id} on {used.backend} instead")
-            res, backend = _run_matte(used, clip, scratch, engine_params, threads)
-        a = next(iter(read_alpha(Path(res.alpha))), None)
-    finally:
-        shutil.rmtree(scratch, ignore_errors=True)
-    if a is None or a.shape != (H, W):
-        raise EngineError("failed", f"{used.manifest.id}: the still matte has no frame of {W}x{H}")
+    if a.shape != (H, W):
+        raise EngineError("failed", f"{engine}: the still matte has no frame of {W}x{H}")
     k = H / 2160.0
     clean = decontaminate(rgb, a, CORE_BAND_AT_1080P * (H / 1080.0))
     clean, a = suppress_rim(clean, a, float(defringe_px) * k)
@@ -381,7 +379,7 @@ def cutout(
         face = face or [round(x * W, 1), round(y * H, 1), round(w * W, 1), round(h * H, 1)]
     info: dict[str, Any] = {
         "file": str(out),
-        "engine": used.manifest.id,
+        "engine": engine,
         "backend": backend,
         "coverage": round(coverage, 4),
         "bbox": bbox,
@@ -395,3 +393,83 @@ def cutout(
     if coverage < MIN_COVERAGE:
         info["reason"] = "the matte found no subject on this frame"
     return out, info
+
+
+def cutouts(
+    frames: list[Path],
+    matte: BoundEngine,
+    *,
+    face_boxes: list[list[float] | None] | None = None,
+    skin_strength: float = 0.0,
+    accent: str | None = None,
+    engine_params: dict[str, dict[str, Any]] | None = None,
+    defringe_px: float = RIM_BAND_AT_2160P,
+    threads: int = 1,
+) -> list[tuple[Path, dict]]:
+    """Cut out ordered stills with one matte engine call (and therefore one remote worker job)."""
+    frames = [Path(p) for p in frames]
+    if not frames:
+        return []
+    boxes = list(face_boxes or [None] * len(frames))
+    if len(boxes) != len(frames):
+        raise ValueError("face_boxes must match frames")
+    sizes = [Image.open(frame).size for frame in frames]
+    if len(set(sizes)) != 1:
+        raise EngineError("bad_input", "thumbnail cut-out batch frames have different sizes")
+    scratch = frames[0].with_name(frames[0].stem + ".cutout-batch.d")
+    shutil.rmtree(scratch, ignore_errors=True)
+    scratch.mkdir(parents=True)
+    used = matte
+    try:
+        clip = _still_batch_clip(frames, scratch)
+        try:
+            res, backend = _run_matte(matte, clip, scratch, engine_params, threads, len(frames))
+        except EngineError as e:
+            if matte.local is None or e.kind not in ("unavailable", "oom") or not e.fallback:
+                raise
+            used = matte.local
+            log(f"{matte.manifest.id}: {e.message}; cutting out with {used.manifest.id} on {used.backend} instead")
+            res, backend = _run_matte(used, clip, scratch, engine_params, threads, len(frames))
+        alphas = list(read_alpha(Path(res.alpha)))
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+    if len(alphas) != len(frames):
+        raise EngineError("failed", f"{used.manifest.id}: batch returned {len(alphas)} of {len(frames)} mattes")
+    return [
+        _finish_cutout(
+            frame,
+            alpha,
+            used.manifest.id,
+            backend,
+            box,
+            skin_strength,
+            accent,
+            engine_params,
+            defringe_px,
+        )
+        for frame, alpha, box in zip(frames, alphas, boxes, strict=True)
+    ]
+
+
+def cutout(
+    frame: Path,
+    matte: BoundEngine,
+    *,
+    face_box: list[float] | None = None,
+    skin_strength: float = 0.0,
+    accent: str | None = None,
+    engine_params: dict[str, dict[str, Any]] | None = None,
+    defringe_px: float = RIM_BAND_AT_2160P,
+    threads: int = 1,
+) -> tuple[Path, dict]:
+    """The subject of one frame; retries use this single-frame form after the first choices were batched."""
+    return cutouts(
+        [frame],
+        matte,
+        face_boxes=[face_box],
+        skin_strength=skin_strength,
+        accent=accent,
+        engine_params=engine_params,
+        defringe_px=defringe_px,
+        threads=threads,
+    )[0]

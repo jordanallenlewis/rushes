@@ -1555,6 +1555,13 @@ SPEC: dict[str, dict[str, tuple]] = {
             "best failed option is kept with a warning in thumbnails.json and the run log.",
             {"minimum": 1, "maximum": 24},
         ),
+        "max_candidates": (
+            I,
+            "Maximum low-resolution candidates sent to face, expression and pose scoring on the first pass. Cheap "
+            "sharpness, neighbour motion and luma metrics keep at most three per shot and sentence; later relax "
+            "steps may score more when the reduced set cannot satisfy the unchanged quality gates.",
+            {"minimum": 3, "maximum": 240},
+        ),
         "context_zoom": (
             L,
             "Minimum and maximum screen-context zoom. Chrome is removed before a salient crop in this 2-3x range is chosen.",

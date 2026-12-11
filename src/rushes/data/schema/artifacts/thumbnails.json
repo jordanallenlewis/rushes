@@ -145,6 +145,22 @@
         ],
         "additionalProperties": true
       }
+    },
+    "lane": {
+      "type": "string",
+      "description": "Actual stage compute mix: cpu, or cpu + remote GPU (cut-out)."
+    },
+    "timings": {
+      "type": "object",
+      "description": "Benchmark phase wall seconds.",
+      "properties": {
+        "pick": {"type": "number", "minimum": 0},
+        "score": {"type": "number", "minimum": 0},
+        "cutout": {"type": "number", "minimum": 0},
+        "render": {"type": "number", "minimum": 0}
+      },
+      "required": ["pick", "score", "cutout", "render"],
+      "additionalProperties": false
     }
   },
   "additionalProperties": true

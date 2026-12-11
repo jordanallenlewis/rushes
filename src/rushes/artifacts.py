@@ -119,7 +119,12 @@ def write_artifact(path: Path, name: str, data: Any) -> None:
     sid = schema_id(name)
     data = jsonable(data)  # numpy values from analysis code: plain JSON before the schema check and the write
     if name in WRAP:
-        doc: dict = {"schema": sid, WRAP[name]: data}
+        key = WRAP[name]
+        doc = (
+            {"schema": sid, **data}
+            if name == "thumbnails" and isinstance(data, dict) and key in data
+            else {"schema": sid, key: data}
+        )
     else:
         if not isinstance(data, dict):
             raise RushesError(

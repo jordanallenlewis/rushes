@@ -176,6 +176,26 @@ def detect(probe_encoders: bool = True) -> dict:
     }
 
 
+def decoder_args(accel: str, caps: dict) -> list[str]:
+    """FFmpeg input arguments for a best-effort hardware decode, or ``[]`` for software.
+
+    Thumbnail pre-selection is deliberately the only decision path that uses this helper: its low-resolution
+    measurements are broad ranking signals, while the quality gates keep their existing software decode.  Callers
+    must retry without these arguments when FFmpeg rejects the device or codec.
+    """
+    available = set((caps.get("ffmpeg") or {}).get("hwaccels") or [])
+    requested = str(accel or "auto").lower()
+    if requested in ("cpu", "none", "off"):
+        return []
+    if requested in ("auto", "cuda", "nvenc") and "cuda" in available and (caps.get("gpus") or {}).get("nvidia"):
+        return ["-hwaccel", "cuda"]
+    if requested in ("auto", "vaapi", "qsv") and "vaapi" in available:
+        device = caps.get("vaapi_device")
+        if device:
+            return ["-hwaccel", "vaapi", "-hwaccel_device", str(device)]
+    return []
+
+
 # GPU device nodes the hardware encoders open: VAAPI / QSV through a DRM render node, NVENC through the NVIDIA nodes.
 GPU_DEVICE_GLOBS: tuple[str, ...] = ("/dev/dri/renderD*", "/dev/nvidia*")
 PROBE_TTL_S = 7 * 86400.0  # the encoder probe is redone at least weekly (drivers and groups change under it)
