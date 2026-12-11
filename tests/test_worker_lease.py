@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from rushes.engines import EngineCtx, EngineError
+from rushes.engines import EngineCtx, EngineError, Port
 from rushes.engines import remote as rm
 from rushes.engines.ports import PORTS
 from rushes.engines.testing import FakeReq, FakeRes
@@ -20,10 +20,13 @@ TOKEN = "test-token-0123456789"
 RUNS: list[str] = []
 RUN_FOR_S = [1.0]
 STARTED = threading.Event()
+# GPU-only test engines live in a port of their own: registered in the shared "fake" port they broke
+# test_engines.py's contract check (every engine there must end its backends with cpu) when xdist put both in a worker
+PORT = PORTS.get("leasetest") or Port("leasetest", core=False)
 
-if "fake/lease-slow" not in PORTS["fake"].engines():
+if "leasetest/slow" not in PORT.engines():
 
-    @PORTS["fake"].engine("fake/lease-slow", licence="MIT", backends=("cuda",), params={}, version="1")
+    @PORT.engine("leasetest/slow", licence="MIT", backends=("cuda",), params={}, version="1")
     def _slow(req: FakeReq, ctx: EngineCtx) -> FakeRes:
         RUNS.append(ctx.backend)
         STARTED.set()
@@ -40,7 +43,7 @@ def served(tmp_path):
     RUNS.clear()
     STARTED.clear()
     RUN_FOR_S[0] = 1.0
-    worker = Worker(token=TOKEN, root=tmp_path / "worker", engines=["fake/lease-slow"], type_prefixes=("rushes.",))
+    worker = Worker(token=TOKEN, root=tmp_path / "worker", engines=["leasetest/slow"], type_prefixes=("rushes.",))
     server = make_server(worker, "127.0.0.1", 0)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     yield worker, f"http://127.0.0.1:{server.server_address[1]}"
@@ -49,7 +52,7 @@ def served(tmp_path):
 
 
 def _remote(url: str, warnings: list[str], **cfg) -> rm.RemoteEngine:
-    eng = PORTS["fake"].engines()["fake/lease-slow"]
+    eng = PORT.engines()["leasetest/slow"]
     client = rm.Client(rm.RemoteConfig(url=url, token=TOKEN, **cfg))
     return rm.RemoteEngine(eng, client, warn=warnings.append)
 
@@ -135,7 +138,7 @@ def test_the_worker_names_its_side_and_reason(served):
         "rushes_worker_minor": rm.PROTOCOL_MINOR,
         "job": "e" * 32,
         "lease_s": 20.0,
-        "engine": "fake/lease-slow",
+        "engine": "leasetest/slow",
         "version": "1",
         "backend": "cuda",
         "params": {},
@@ -162,9 +165,9 @@ class FileReq:
 
 
 EVICT: list[Worker] = []
-if "fake/lease-file" not in PORTS["fake"].engines():
+if "leasetest/file" not in PORT.engines():
 
-    @PORTS["fake"].engine("fake/lease-file", licence="MIT", backends=("cuda",), params={}, version="1")
+    @PORT.engine("leasetest/file", licence="MIT", backends=("cuda",), params={}, version="1")
     def _file(req: FileReq, ctx: EngineCtx) -> FakeRes:
         RUNS.append(ctx.backend)
         data = Path(req.src).read_bytes()
@@ -186,7 +189,7 @@ def test_a_re_lease_uploads_again_a_blob_the_worker_evicted(tmp_path, monkeypatc
     worker = Worker(
         token=TOKEN,
         root=tmp_path / "worker",
-        engines=["fake/lease-file"],
+        engines=["leasetest/file"],
         type_prefixes=("rushes.", "tests.", "test_worker_lease"),
     )
     EVICT[:] = [worker]
@@ -195,7 +198,7 @@ def test_a_re_lease_uploads_again_a_blob_the_worker_evicted(tmp_path, monkeypatc
     try:
         src = tmp_path / "in.bin"
         src.write_bytes(b"x" * 1000)
-        eng = PORTS["fake"].engines()["fake/lease-file"]
+        eng = PORT.engines()["leasetest/file"]
         client = rm.Client(
             rm.RemoteConfig(url=f"http://127.0.0.1:{server.server_address[1]}", token=TOKEN, lease_s=2.0, heartbeat_s=0.2)
         )

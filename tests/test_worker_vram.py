@@ -12,7 +12,7 @@ import pytest
 
 from rushes import hardware
 from rushes import worker as W
-from rushes.engines import EngineCtx, EngineError
+from rushes.engines import EngineCtx, EngineError, Port
 from rushes.engines import matte as mt
 from rushes.engines import remote as rm
 from rushes.engines.ports import PORTS
@@ -79,9 +79,11 @@ def test_a_failed_job_keeps_the_sessions_while_another_job_shares_them(released)
 
 
 STARTED = threading.Event()
-if "fake/vram-wait-cancel" not in PORTS["fake"].engines():
+# GPU-only: its own port, never the shared "fake" one whose engines test_engines.py holds to the cpu-last contract
+VPORT = PORTS.get("vramtest") or Port("vramtest", core=False)
+if "vramtest/wait-cancel" not in VPORT.engines():
 
-    @PORTS["fake"].engine("fake/vram-wait-cancel", licence="MIT", backends=("cuda",), params={}, version="1")
+    @VPORT.engine("vramtest/wait-cancel", licence="MIT", backends=("cuda",), params={}, version="1")
     def _wait_cancel(req: FakeReq, ctx: EngineCtx):  # noqa: ANN202
         STARTED.set()
         while not ctx.cancelled():
@@ -104,13 +106,13 @@ def _msg(jid: str, engine: str, backend: str, version: str) -> dict:
 
 
 def test_worker_cancel_releases_sessions_and_a_normal_job_does_not(tmp_path, released):
-    w = Worker(token=TOKEN, root=tmp_path / "worker", engines=["fake/vram-wait-cancel", "fake/ok"], type_prefixes=("rushes.",))
+    w = Worker(token=TOKEN, root=tmp_path / "worker", engines=["vramtest/wait-cancel", "fake/ok"], type_prefixes=("rushes.",))
     STARTED.clear()
     errors: list[BaseException] = []
 
     def run() -> None:
         try:
-            w.run(_msg("b" * 32, "fake/vram-wait-cancel", "cuda", "1"), lambda item: None)
+            w.run(_msg("b" * 32, "vramtest/wait-cancel", "cuda", "1"), lambda item: None)
         except BaseException as e:  # noqa: BLE001
             errors.append(e)
 
