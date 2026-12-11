@@ -48,6 +48,8 @@ from .util import fhash, jload, jsave, log, now, stderr_of
 if TYPE_CHECKING:
     from .engines import Engines
 
+HEARTBEAT_S = float(os.environ.get("RUSHES_HEARTBEAT_S") or "30.0")
+
 STAGE_NAMES = [
     "ingest",
     "analyze",
@@ -714,6 +716,28 @@ def run_stage(ctx: Ctx, st: Stage, force: bool = False, lane: str | None = None)
         _RUNNING.stage = prev_running
 
 
+def _heartbeat(ctx: Ctx, stage: str, stop: threading.Event, interval: float) -> None:
+    """Keep an otherwise silent running stage visible on its event stream."""
+    while not stop.is_set():
+        activity = ctx.events.stage_activity(stage)
+        if activity is None:
+            return
+        last_event, fraction, message = activity
+        remaining = interval - (time.monotonic() - last_event)
+        if remaining > 0:
+            stop.wait(remaining)
+            continue
+        if stop.is_set():
+            return
+        ctx.events.progress(
+            fraction=fraction,
+            message=message or "working",
+            force=True,
+            stage=stage,
+            heartbeat=True,
+        )
+
+
 def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
     # every return below emits the terminal event (or run aborts it)
     ctx.events.stage_start(st.name, LAYERS.get(st.name), lane=lane)
@@ -762,6 +786,14 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
     log(f"{st.name}: start")
     ctx.stage = st.name
     ctx.state.setdefault("stages", {}).pop(st.name, None)
+    heartbeat_stop = threading.Event()
+    heartbeat = threading.Thread(
+        target=_heartbeat,
+        args=(ctx, st.name, heartbeat_stop, HEARTBEAT_S),
+        name=f"rushes-heartbeat-{st.name}",
+        daemon=True,
+    )
+    heartbeat.start()
     try:
         st.fn(ctx)
         ok, err, info = True, None, {}
@@ -778,6 +810,8 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
             {"kind": "internal", "fix": "read the traceback in state.json, then report a bug"},
         )
     finally:
+        heartbeat_stop.set()
+        heartbeat.join()
         ctx.stage = None
         if recorder is not None:
             _utilization_call(ctx, recorder, "stage_end", st.name)

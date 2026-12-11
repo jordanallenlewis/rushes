@@ -163,6 +163,10 @@
       "minimum": 0,
       "description": "progress: estimated seconds until the stage is done."
     },
+    "heartbeat": {
+      "type": "boolean",
+      "description": "progress: true when the runner emitted this event to keep an otherwise silent stage alive."
+    },
     "message": {
       "type": "string",
       "description": "progress: short human text; notice: what degraded and why; considering / decided: what is being decided; error / run_end (could not start): what went wrong."
