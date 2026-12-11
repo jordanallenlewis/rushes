@@ -256,6 +256,9 @@ def test_owner_name_and_tracked_site_links_pass_but_untracked_fail():
         "+[space](" + site + utm % ("hf", "space") + ")",
     ]
     bad = ["+[site](" + site + ")", "+[site](" + site + "?ut" + "m_source=x)"]
+    pages = "jor" + "danallenlewis.github.io/"
+    ok += ["+[web](https://" + pages + "rushes/docs/)", "+[web](https://" + pages + "rushes)"]
+    bad += ["+[x](https://" + pages + "other/)", "+[x](https://" + pages + "rushes-evil/)"]
     for line in ok:
         r = run(files=GOOD_FILES + [f("docs/x.md", patch="@@ -0,0 +1 @@\n" + line + "\n")])
         assert "**Private data:**" not in joined(r.must), line
