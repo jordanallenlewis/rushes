@@ -68,7 +68,7 @@ music_where = "bookends"      # light music under the intro and outro only, none
 
 [graphics]
 enabled = true
-lower_third = { template = "lower-third/clean", at = "first_sentence", title = "Gavin Schmidt", subtitle = "Director, NASA Goddard Institute for Space Studies" }  # the speaker on first appearance
+lower_third = { template = "lower-third/clean", at = "first_sentence", title = "Climate scientist" }  # generic label only: no name, title or NASA (SOURCE.md conditions)
 link_cards = true
 chapter_cards = false
 end_card = { template = "", title = "", subtitle = "" }
