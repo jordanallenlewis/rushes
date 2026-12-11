@@ -214,7 +214,8 @@ def test_bokeh_skips_only_pieces_hidden_by_the_opaque_part_of_a_span():
 
 
 def _mv_plan(covered=None):  # noqa: ANN001, ANN202
-    """Three back-to-back pieces of 360 frames in one sentence: push-in, punch-in (cut 360), push-in (cut 720)."""
+    """Three back-to-back pieces of 360 frames: wide, punch-in (cut 360), push-in (cut 720). The first piece says
+    nothing salient: a push-in no longer leads into a punch-in (hard punches are at most 1.06x, pushes start there)."""
     from rushes.picture import moves as M
 
     pieces = [
@@ -227,7 +228,8 @@ def _mv_plan(covered=None):  # noqa: ANN001, ANN202
     cfg = {"style": "subtle", "max_per_min": 0.0, "max_upscale": 0.0, "over_headroom": "cap", "headroom": 2.0, "vetoes": []}
     cfg |= {"min_gap_s": 0}
     sents = [{"id": k, "t0": k * 13.0 + 0.1, "t1": k * 13.0 + 11.9, "text": "so we can see"} for k in range(3)]
-    sal = [{"id": k, "score": 0.9, "reason": "key_point", "cues": [], "source": "rules"} for k in range(3)]
+    sal = [{"id": k, "score": 0.9 if k else 0.0, "reason": "key_point" if k else "none", "cues": [], "source": "rules"}
+           for k in range(3)]  # fmt: skip
     p = M.plan(pieces, words, faces, 30.0, cfg | ({"covered": covered} if covered is not None else {}),
                sentences=sents, salience=sal)  # fmt: skip
     return p, M.gates(p.doc())[0]
@@ -239,7 +241,7 @@ def _sig(p):  # noqa: ANN001, ANN202
 
 def test_moves_fixture_places_a_punch_in_on_the_first_cut():
     base, gates = _mv_plan()
-    assert [m["kind"] for m in base.moves] == ["push-in", "punch-in", "push-in"]
+    assert [m["kind"] for m in base.moves] == ["punch-in", "push-in"]
     assert all(c["exempt"] is None for c in base.cuts) and gates["moves_jump_cuts"]
 
 
