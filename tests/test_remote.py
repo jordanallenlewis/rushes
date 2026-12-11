@@ -861,10 +861,16 @@ def test_worker_refuses_an_oversized_run_body(worker_factory):
     conn.putheader("Authorization", f"Bearer {TOKEN}")
     conn.putheader("Content-Length", str(wk.MAX_RUN_BODY + 1))
     conn.endheaders()
-    conn.send(b"{}")  # the worker must answer from the header alone, never read (or wait for) the body
-    r = conn.getresponse()
-    assert r.status == 413 and json.loads(r.read())["error"]["kind"] == "bad_input"
-    conn.close()
+    # The worker answers from the header alone and closes: it never reads (or waits for) the body. A client that is
+    # still sending can then see the 413, or a reset / broken pipe (which one depends on timing): both mean refused.
+    try:
+        conn.send(b"{}")
+        r = conn.getresponse()
+        assert r.status == 413 and json.loads(r.read())["error"]["kind"] == "bad_input"
+    except (ConnectionError, http.client.RemoteDisconnected, BrokenPipeError):
+        pass
+    finally:
+        conn.close()
 
 
 # ---------------------------------------------------------------------------------------------- accel = auto, CPU-only box
