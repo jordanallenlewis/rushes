@@ -52,6 +52,10 @@ def worker_isolation(req: WorkerIsolationReq, ctx: EngineCtx) -> WorkerIsolation
     started = time.monotonic()
     if req.action == "crash":
         os._exit(23)
+    if req.action == "atexit_crash":  # a runtime that dies in interpreter teardown (CTranslate2 + CUDA on Windows)
+        import atexit
+
+        atexit.register(os._exit, 23)
     if req.action == "stuck":
         time.sleep(max(30.0, req.seconds))
     ctx.log("child log")

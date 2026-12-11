@@ -121,3 +121,24 @@ def test_gpu_engine_protocol_dataclasses_are_pickle_safe():
         DepthRes(None, 1),
     ]
     assert [pickle.loads(pickle.dumps(value)) for value in values] == values
+
+
+def test_a_crash_in_interpreter_teardown_does_not_lose_the_result(tmp_path):
+    _, res = _run(_worker(tmp_path), "e", WorkerIsolationReq("atexit_crash"))
+    assert res.pid != os.getpid()
+
+
+class _ClosedPipe:
+    """A Windows pipe whose writer is gone: polling raises instead of reporting EOF."""
+
+    def poll(self, timeout: float = 0.0) -> bool:
+        raise BrokenPipeError(109, "The pipe has been ended")
+
+
+def test_a_closed_pipe_reads_as_nothing_pending():
+    assert worker_module._pending(_ClosedPipe()) is False
+
+
+def test_a_child_that_dies_without_a_result_reports_its_exit_code(tmp_path):
+    with pytest.raises(EngineError, match=r"exited with code 23 without a result"):
+        _run(_worker(tmp_path), "f", WorkerIsolationReq("crash"))

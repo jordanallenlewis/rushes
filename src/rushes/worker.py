@@ -418,7 +418,12 @@ def _run_engine_child(  # noqa: PLR0913
     scratch: Path,
     threads: int,
 ) -> None:
-    """Spawn target: construct and run one engine, sending only pickle-safe events and its typed result home."""
+    """Spawn target: construct and run one engine, sending only pickle-safe events and its typed result home.
+
+    The result is sent and the pipe closed before any teardown, then the process leaves with ``os._exit`` so a crash in
+    CUDA runtime teardown at interpreter exit (seen with CTranslate2 on Windows) cannot lose it."""
+    _child_stderr_to_file(scratch)
+    status = 0
     try:
         eng = worker_engines(engine_ids).get(eid)
         if eng is None:
@@ -467,10 +472,42 @@ def _run_engine_child(  # noqa: PLR0913
                 result = eng.run(req, ctx)
         conn.send(("result", result))
     except BaseException as e:  # child must turn every ordinary failure into a stable wire error
+        status = 1
         with contextlib.suppress(Exception):
             conn.send(("error", _child_error(eid, backend, e)))
     finally:
-        conn.close()
+        with contextlib.suppress(Exception):
+            conn.close()
+        with contextlib.suppress(Exception):
+            sys.stdout.flush()
+            sys.stderr.flush()
+        if CHILD_HARD_EXIT:
+            os._exit(status)
+
+
+CHILD_HARD_EXIT = True  # tests that run the child target in-process turn this off
+
+
+def _child_stderr_file(scratch: Path) -> Path:
+    return scratch.parent / "child-stderr.txt"
+
+
+def _child_stderr_to_file(scratch: Path) -> None:
+    """Send the child's stderr (native crash messages included) to a file the parent can quote."""
+    if not CHILD_HARD_EXIT:
+        return
+    with contextlib.suppress(Exception):
+        f = open(_child_stderr_file(scratch), "ab", buffering=0)  # noqa: SIM115, PTH123 - lives as long as the process
+        os.dup2(f.fileno(), 2)
+        sys.stderr = open(2, "w", buffering=1, closefd=False)  # noqa: SIM115, PTH123
+
+
+def _pending(conn: Any) -> bool:
+    """Whether the child's pipe still holds data; a closed pipe (Windows raises BrokenPipeError) holds none."""
+    try:
+        return bool(conn.poll())
+    except (BrokenPipeError, EOFError, OSError):
+        return False
 
 
 def busy_from_cmd(cmd: str) -> Callable[[], str]:
@@ -815,24 +852,36 @@ class Worker:
         result: Any = None
         error: dict[str, str] | None = None
         cancel_at: float | None = None
+        done_at: float | None = None
         process.start()
         child.close()
         try:
-            while process.is_alive() or parent.poll():
+            while process.is_alive() or _pending(parent):
                 if control.event.is_set():
                     cancelled.set()
                     cancel_at = cancel_at or time.monotonic()
                     if time.monotonic() - cancel_at >= CANCEL_GRACE_S and process.is_alive():
                         process.terminate()
+                if (result is not None or error is not None) and process.is_alive():
+                    done_at = done_at or time.monotonic()
+                    if time.monotonic() - done_at >= 10:  # sent its answer but hangs in teardown: the driver frees it
+                        process.terminate()
                 sample = self.sessions.probe(backend)
                 peak = vram.get("child_peak")
                 if sample and (not peak or sample.get("used_mib", -1) > peak.get("used_mib", -1)):
                     vram["child_peak"] = sample
-                if not parent.poll(0.05):
+                try:
+                    ready = parent.poll(0.05)
+                except (BrokenPipeError, EOFError, OSError):  # Windows: the child closed its end; drain what is buffered
+                    ready = False
+                    if not process.is_alive():
+                        break
+                    time.sleep(0.05)
+                if not ready:
                     continue
                 try:
                     kind, value = parent.recv()
-                except EOFError:
+                except (EOFError, BrokenPipeError, OSError):
                     break
                 if kind == "log":
                     job_log(value)
@@ -860,10 +909,16 @@ class Worker:
             raise EngineError("failed", f"remote job cancelled ({control.reason or 'client request'})")
         if error is not None:
             raise EngineError(error.get("kind", "failed"), error.get("message", f"{eid} child failed"))
-        if process.exitcode != 0 or result is None:
+        if result is None:
             code = process.exitcode
             kind = "oom" if code in (-9, 9, 137, -1073741801, -1073741676, -1073740791) else "failed"
-            raise EngineError(kind, f"{eid} worker child exited with code {code}")
+            tail = ""
+            with contextlib.suppress(Exception):
+                tail = _child_stderr_file(out).read_text(errors="replace").strip()[-600:]
+            raise EngineError(
+                kind,
+                f"{eid} worker child exited with code {code} without a result" + (f"; stderr: {tail}" if tail else ""),
+            )
         return result
 
     def _sweep_jobs(self) -> None:
