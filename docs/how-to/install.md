@@ -73,11 +73,13 @@ To transcribe your own footage (the `asr` warning) and cut filler words, add tho
 
 ```bash
 brew install python@3.13
-pipx install --force --python "$(brew --prefix python@3.13)/bin/python3.13" "rushes[asr,align]"
+pipx uninstall rushes
+pipx install --python "$(brew --prefix python@3.13)/bin/python3.13" "rushes[asr,align]"
 rushes models fetch --core
 ```
 
-Python 3.13 is named because some extras have no packages for newer Python versions yet.
+Python 3.13 is named because some extras have no packages for newer Python versions yet. Reinstall from scratch:
+`pipx install --force` keeps the old Python.
 
 For GPU and other extras, see [Hardware](../hardware.md).
 
