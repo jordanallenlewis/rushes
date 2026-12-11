@@ -12,7 +12,7 @@ possible. We will credit you in the advisory if you want that.
 
 ## Supported versions
 
-Rushes is alpha software. Security fixes go to the latest release (and the `main` branch); older releases are not
+Rushes is pre-alpha software. Security fixes go to the latest release (and the `main` branch); older releases are not
 patched.
 
 ## Scope
