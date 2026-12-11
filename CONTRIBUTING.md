@@ -56,6 +56,8 @@ uvx prek install                         # optional: the fast checks on every co
 
 While you work, run only what you touched, for example `uv run pytest -q tests/test_profiles.py` or
 `uv run pytest -q -k captions`. The full suite takes several minutes on a laptop.
+Tests that assert a time or CPU budget carry `@pytest.mark.budget`; CI runs them alone after the parallel suite
+(`pytest -m "not budget" -n auto`, then `pytest -m budget`), so a test that only measures speed never shares the CPU.
 
 To see the tool work end to end, run the 51-second CC0 sample take (renders a video, about a minute on a laptop CPU;
 use `rushes run ... --profile talking-head`, the result lands in `examples/sample-take/_rushes/talking-head/`, see
@@ -107,7 +109,7 @@ All of these must be green before a PR can merge into `main` (the branch ruleset
 | Check | What it runs | Locally |
 |---|---|---|
 | `lint` | `ruff check` and `ruff format --check` on `src` and `tests` | `uv run ruff check src tests && uv run ruff format --check src tests` |
-| `test (3.11)`, `test (3.13)` | the full test suite incl. the end-to-end sample take (CPU), on Python 3.11 (with the model extras) and 3.13 | `uv run pytest -q -n auto` |
+| `test (3.11)`, `test (3.13)` | the full test suite incl. the end-to-end sample take (CPU), on Python 3.11 (with the model extras) and 3.13 | `uv run pytest -q -n auto -m "not budget" && uv run pytest -q -m budget` |
 | `coverage` | changed lines under `src/` at least 80% covered (diff-cover against the PR base) | `uv run --with pytest-cov pytest -q -n auto --cov=rushes --cov-report=xml && uvx diff-cover coverage.xml --compare-branch origin/main --include 'src/*'` |
 | `ui` | the web UI: licence check, `svelte-check`, Vitest, build, Playwright smoke tests | see `ui/README.md` |
 | `secrets` | `scripts/scrub_check.sh` and gitleaks | `scripts/scrub_check.sh` |
