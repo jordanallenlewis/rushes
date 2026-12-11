@@ -3,8 +3,8 @@ name: Nightly
 #   - every day at 09:17 UTC (and on demand), when main has changed since the commit the `nightly` tag points at and
 #     main's required CI is green at that commit;
 #   - the full test suite on Linux, macOS and Windows x Python 3.11 and 3.13 first (GitHub-hosted runners, free for a
-#     public repository); publishing needs the Linux legs to pass; the macOS and Windows legs report but do not block
-#     until the suite passes there (matrix `blocking`, see the test job);
+#     public repository); publishing needs the Linux legs (job `test`) to pass; the macOS and Windows legs (job `test-other`) report but do not block
+#     until the suite passes there (issue #101);
 #   - the sdist and wheel carry the NEXT version as a PEP 440 development release, rushes-0.3.0rc2.dev20261211: the
 #     version is patched in the build job's checkout only (scripts/nightly.py), never committed. Each file has build
 #     provenance (actions/attest-build-provenance), plus SHA256SUMS and a CycloneDX SBOM of the locked dependencies;
@@ -81,21 +81,53 @@ jobs:
     if: needs.check.outputs.build == 'true'
     runs-on: ${{ matrix.os }}
     permissions: {contents: read}
-    timeout-minutes: ${{ matrix.blocking && 45 || 30 }}
-    # The Linux legs gate publishing. The macOS and Windows legs run the same suite and report, but do not block yet:
-    # the suite does not pass there today (FFmpeg 9.1 hangs in the AAC encode, issue #11, tracked with the real fix in issue #101, plus platform-specific
-    # failures). Set `blocking: true` on a leg once it is green to make it gate publishing too.
-    continue-on-error: ${{ !matrix.blocking }}
+    timeout-minutes: 45
     defaults: {run: {shell: bash}}
     strategy:
       fail-fast: false
       matrix:
+        os: [ubuntu-latest]
         python: ["3.11", "3.13"]
-        os: [ubuntu-latest, macos-latest, windows-latest]
-        include:
-          - {os: ubuntu-latest, blocking: true}
-          - {os: macos-latest, blocking: false}
-          - {os: windows-latest, blocking: false}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false, fetch-depth: 0, ref: "${{ needs.check.outputs.sha }}"}
+      # No dependency caches: this workflow publishes, so nothing is restored from a cache another run could have written.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with: {python-version: "${{ matrix.python }}", enable-cache: false}
+      - name: ffmpeg and fonts from the OS package manager
+        run: |
+          case "$RUNNER_OS" in
+            Linux) sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core fontconfig ;;
+            macOS) brew install ffmpeg-full && echo "$(brew --prefix ffmpeg-full)/bin" >> "$GITHUB_PATH" ;;  # plain ffmpeg has no libass
+            Windows) choco install ffmpeg -y --no-progress && echo "C:/ProgramData/chocolatey/bin" >> "$GITHUB_PATH" ;;
+          esac
+      - name: ffmpeg version
+        run: ffmpeg -hide_banner -version | head -1
+      - name: Install
+        run: uv sync --group dev --extra serve
+      - name: Licence check (the serve extra's Python dependencies)
+        run: uv run python scripts/licence_check.py serve
+      - name: Tests (unit + end-to-end on the CC0 sample take, CPU)
+        run: uv run pytest -q -n auto -m "not budget" -rfE --tb=line
+
+  # The macOS and Windows legs run the same suite and report, but publishing does not wait for them and they cannot fail
+  # the run: the suite does not pass there today (FFmpeg 9.1 hangs in the AAC encode, issue #11, plus platform-specific
+  # failures). Tracked in issue #101, whose acceptance is to move these legs into the matrix of the `test` job above
+  # (add the two OSes to `os`) so they gate publishing too. Nothing needs this job, so a timeout cancelling it is harmless.
+  test-other:
+    name: test-other (${{ matrix.os }}, ${{ matrix.python }})
+    needs: check
+    if: needs.check.outputs.build == 'true'
+    runs-on: ${{ matrix.os }}
+    permissions: {contents: read}
+    timeout-minutes: 30
+    continue-on-error: true
+    defaults: {run: {shell: bash}}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+        python: ["3.11", "3.13"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {persist-credentials: false, fetch-depth: 0, ref: "${{ needs.check.outputs.sha }}"}
@@ -118,7 +150,7 @@ jobs:
       - name: Tests (unit + end-to-end on the CC0 sample take, CPU)
         run: uv run pytest -q -n auto -m "not budget" -rfE --tb=line
       - name: Flag a failing non-blocking leg
-        if: ${{ failure() && !matrix.blocking }}
+        if: ${{ failure() }}
         run: echo "::warning title=Non-blocking leg failed::${{ matrix.os }} / Python ${{ matrix.python }} failed (does not block publishing; tracked in issue #101; see the log)"
 
   build:
