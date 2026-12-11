@@ -31,7 +31,7 @@ from rushes.media import count_frames
 from rushes.pipeline import STAGE_NAMES, Ctx, load_state, run
 from rushes.profiles import load
 
-from .conftest import has_ffmpeg
+from .conftest import SAMPLE_SET, has_ffmpeg
 
 e2e = pytest.mark.e2e if has_ffmpeg() else pytest.mark.skip(reason="needs ffmpeg")
 
@@ -85,7 +85,6 @@ def fake_graphics():
     GRAPHICS._engines.pop(eng.manifest.id, None)
 
 
-SAMPLE_SET = ["render.width=640", "render.height=360"]  # the session sample run's overrides (conftest SAMPLE_ARGS)
 LOWER_THIRD = 'graphics.lower_third={template="lower-third/clean", at="first_sentence", title="Draft title", subtitle="sub"}'
 
 

@@ -13,7 +13,7 @@ from rushes.media import count_frames
 from rushes.pipeline import Ctx, load_state, run
 from rushes.profiles import load
 
-from .conftest import has_ffmpeg
+from .conftest import SAMPLE_SET, has_ffmpeg
 
 pytestmark = [pytest.mark.e2e, pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")]
 
@@ -53,7 +53,7 @@ def test_sample_take_end_to_end(sample_run):
         assert (out / "out" / f).exists(), f
 
     # second run: everything cached
-    prof = load("talking-head", hardware="cpu", overrides=["render.width=640", "render.height=360"])
+    prof = load("talking-head", hardware="cpu", overrides=SAMPLE_SET)
     ctx = Ctx(take=sample_run.take, outdir=out, profile=prof)
     before = load_state(ctx)["stages"]
     assert run(ctx)
@@ -61,7 +61,7 @@ def test_sample_take_end_to_end(sample_run):
     assert all(after[k]["at"] == before[k]["at"] for k in before)
 
     # change one captions key: words/cut/audio stay cached, captions and the master after it re-run
-    prof2 = load("talking-head", hardware="cpu", overrides=["render.width=640", "render.height=360", "captions.max_chars=20"])
+    prof2 = load("talking-head", hardware="cpu", overrides=[*SAMPLE_SET, "captions.max_chars=20"])
     ctx2 = Ctx(take=sample_run.take, outdir=out, profile=prof2)
     assert run(ctx2, stop="render")
     st = load_state(ctx2)["stages"]

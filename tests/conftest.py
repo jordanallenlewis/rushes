@@ -111,6 +111,9 @@ SAMPLE_ARGS = [
     "--set",
     "bokeh.enabled=false",
 ]
+# SAMPLE_ARGS' --set values, for `load(..., overrides=SAMPLE_SET)`: tests that rebuild the sample run's profile in process
+# (a second, cached run; a draft beside it) must use these, or their stage keys differ from the session run's.
+SAMPLE_SET = [v for k, v in zip(SAMPLE_ARGS, SAMPLE_ARGS[1:]) if k == "--set"]
 
 
 @dataclass
