@@ -214,3 +214,22 @@ def test_wip_commits_are_only_a_note():
 def test_comment_footer_names_the_commit(title):
     text = pr_review.render(run(p=pr(title=title)), "abcdef1234" + "0" * 30, "someone")
     assert "Checked at abcdef1" in text and "What the PR bot checks" in text
+
+
+class _FakeGitHub:
+    def __init__(self, pulls):
+        self.pulls = pulls
+
+    def pages(self, path, limit=10):
+        assert path.startswith("/pulls?state=open")
+        return self.pulls
+
+
+def test_pr_for_head_finds_the_one_open_pr_with_that_head_fork_or_not():
+    a, b = "a" * 40, "b" * 40
+    gh = _FakeGitHub([{"number": 7, "head": {"sha": a}}, {"number": 9, "head": {"sha": b}}])
+    assert pr_review.pr_for_head(gh, b) == 9
+    assert pr_review.pr_for_head(gh, "c" * 40) is None
+    assert pr_review.pr_for_head(_FakeGitHub([{"number": 1, "head": {"sha": a}}, {"number": 2, "head": {"sha": a}}]), a) is None
+    with pytest.raises(SystemExit):
+        pr_review.pr_for_head(gh, "main; rm -rf /")

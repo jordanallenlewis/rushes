@@ -1,0 +1,18 @@
+name: PR review trigger
+# Half of the PR bot (see pr-review.yml). A pull request event, from a fork or not, starts this workflow with no
+# token permissions and no checkout; when it finishes, GitHub starts pr-review.yml from the default branch via
+# workflow_run. Nothing here is passed on: pr-review.yml finds the pull request from the head commit itself.
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened, labeled, unlabeled, ready_for_review]
+permissions: {}
+concurrency:
+  group: pr-review-trigger-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  pr-event:
+    runs-on: ${{ (github.repository_id != '1489458432' || vars.CI_HOSTED == 'true') && 'ubuntu-latest' || fromJSON('["self-hosted","linux","x64","box-public"]') }}
+    timeout-minutes: 5
+    steps:
+      - name: Hand over to the PR bot
+        run: echo "pr-review.yml reviews this pull request when this run completes."
