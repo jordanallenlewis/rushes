@@ -23,8 +23,8 @@
   const next = $derived(
     live && lead ? r.order.slice(r.order.indexOf(lead.name) + 1).filter((n) => r.stages[n]?.status === 'waiting').slice(0, 3).map((n) => ({ text: headline(n) })) : [],
   );
-  // The agent asks for a person only while the run is waiting on one. A failed run says so in the banner above.
-  const waitingNow = $derived(summary.kind === 'needs-you' || summary.kind === 'done' ? (a.waiting ?? (summary.kind === 'done' ? { on: 'user', text: 'Waiting for your review' } : null)) : live ? a.waiting : null);
+  // A failed or sign-off-held run already says so in the banner above, so the rail adds no second card.
+  const waitingNow = $derived(summary.kind === 'done' ? (a.waiting ?? { on: 'user', text: 'Waiting for your review' }) : live ? a.waiting : null);
   const quietQuestions = $derived(summary.kind === 'failed' || summary.kind === 'stopped' || summary.kind === 'done');
   let questionsOpen = $state(false);
   const stages = $derived([...new Set(a.decisions.map((d) => d.stage).filter(Boolean))] as string[]);

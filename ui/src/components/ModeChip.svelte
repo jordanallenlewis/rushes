@@ -20,14 +20,14 @@
 
 <details class="mode" bind:this={root} bind:open>
   <summary aria-label="Mode: {names[shown]}">Mode <b>{names[shown]}</b><Icon name="chevron-down" size={12} /></summary>
-  <div class="pop panel">
+  {#if open}<div class="pop panel">
     {#if liveMode}
       <p><b>{names[liveMode]}</b> was chosen when this run started. Change it for the next run.</p>
     {:else}
       <AutonomyDial />
     {/if}
     <p class="help">Hands-off never stops. Guided stops where your profile asks for a sign-off. Hands-on stops at every sign-off.</p>
-  </div>
+  </div>{/if}
 </details>
 
 <style>
