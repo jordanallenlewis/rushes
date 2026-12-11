@@ -212,6 +212,59 @@ def test_runtime_numerics_guard_rejects_non_finite_fp16():
     assert mb._NUMERIC_CHECKS[key] is False and "non-finite" in logs[0]
 
 
+def test_runtime_health_guard_reruns_damaged_batch_framewise_and_stays_fp32():
+    from rushes.engines import matte_birefnet as mb
+
+    class DippedSession(_ArraySession):
+        def run(self, outputs, feeds):  # noqa: ANN001
+            self.calls += 1
+            x = next(iter(feeds.values()))
+            y = np.full((len(x), 1, 128, 128), 8.0, np.float32)
+            y[:, :, 48:51, 24:104] = 0.4
+            return [y]
+
+    class SolidSession(_ArraySession):
+        def run(self, outputs, feeds):  # noqa: ANN001
+            self.calls += 1
+            x = next(iter(feeds.values()))
+            return [np.full((len(x), 1, *x.shape[-2:]), self.value, np.float32)]
+
+    mb._FP16_FALLBACKS.clear()
+    fp16, fallback = DippedSession(0.0), SolidSession(8.0)
+    guarded = mb._GuardedFp16Session(fp16, None, lambda: fallback, None, "portrait.onnx")
+    logs, warnings = [], []
+    x = np.zeros((4, 3, 128, 128), np.float32)
+    got = guarded.run_array("x", "y", x, logs.append, warnings.append)
+    again = guarded.run_array("x", "y", x[:1], logs.append, warnings.append)
+
+    assert got.shape == (4, 1, 128, 128) and again.shape == (1, 1, 128, 128)
+    assert fp16.calls == 1 and fallback.calls == 5  # offending batch was rerun one frame at a time
+    assert warnings == ["matte: fp16 output had interior dips, using fp32"]
+    assert mb._FP16_FALLBACKS["portrait.onnx"] == warnings[0]
+
+
+def test_first_frame_numerics_guard_counts_dips_inside_fp32_subject():
+    from rushes.engines import matte_birefnet as mb
+
+    class InteriorSession(_EdgeSession):
+        def run(self, outputs, feeds):  # noqa: ANN001
+            self.calls += 1
+            x = next(iter(feeds.values()))
+            y = np.full((len(x), 1, 64, 64), 8.0, np.float32)
+            y[:, 0, 30, 30:33] = self.edge
+            return [y]
+
+    mb._NUMERIC_CHECKS.clear()
+    fp16, reference, fallback = InteriorSession(2.0), InteriorSession(8.0), InteriorSession(8.0)
+    key = ("source", "device", "converted-interior", False)
+    guarded = mb._GuardedFp16Session(fp16, lambda: reference, lambda: fallback, key)
+    logs = []
+    guarded.run_array("x", "y", np.zeros((1, 3, 64, 64), np.float32), logs.append)
+
+    assert mb._NUMERIC_CHECKS[key] is False and fallback.calls == 1
+    assert "interior dip fraction" in logs[0]
+
+
 def _tiny_onnx(path):
     onnx = pytest.importorskip("onnx")
     from onnx import TensorProto, helper, numpy_helper

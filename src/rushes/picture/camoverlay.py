@@ -525,13 +525,14 @@ def _resize(a: np.ndarray, size: tuple[int, int]) -> np.ndarray:
 
 
 def _shadow(A: np.ndarray, W: int) -> np.ndarray:
-    """Two-layer soft shadow from a coverage map: a wide soft lift and a tight contact shadow, both offset downwards.
-    Blurred at half resolution (the blur dominates the cost; a soft shadow loses nothing)."""
-    from scipy.ndimage import gaussian_filter, shift  # noqa: PLC0415
+    """Two-layer soft shadow from the filled outer silhouette, never from variations inside the subject."""
+    from scipy.ndimage import binary_dilation, binary_fill_holes, gaussian_filter, shift  # noqa: PLC0415
 
     S = W / 1920
     h, w = A.shape
-    small = _resize(A, (max(1, w // 2), max(1, h // 2)))
+    silhouette = binary_fill_holes(np.asarray(A) > 0.5)
+    silhouette = binary_dilation(silhouette, iterations=max(1, round(S)))
+    small = _resize(silhouette.astype(np.float32), (max(1, w // 2), max(1, h // 2)))
     wide = gaussian_filter(shift(small, (3 * S, 0), order=1), 11 * S, truncate=3.0) * SHADOW
     tight = gaussian_filter(shift(small, (1 * S, 0), order=1), 2 * S, truncate=3.0) * SHADOW * 0.5
     sh = 1 - (1 - np.clip(wide, 0, 1)) * (1 - np.clip(tight, 0, 1))
@@ -608,7 +609,9 @@ class Styler:
             Ao = A + sh * (1 - A)
         else:
             Ao = A
-        col = col * (A / np.maximum(Ao, 1e-4))[..., None]  # straight alpha: the picture over a black shadow
+        # ``col * A`` is premultiplied picture colour. The shadow contributes black with coverage ``Ao - A``;
+        # divide by the combined coverage exactly once to hand ffmpeg straight-alpha RGBA.
+        col = col * (A / np.maximum(Ao, 1e-4))[..., None]
         out[..., :3] = np.clip(col + 0.5, 0, 255).astype(np.uint8)
         out[..., 3] = np.clip(Ao * 255 + 0.5, 0, 255).astype(np.uint8)
         return out
