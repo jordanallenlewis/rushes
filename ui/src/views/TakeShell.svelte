@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { app } from '../lib/app.svelte';
   import { Session } from '../lib/session.svelte';
   import { bindKeys } from '../lib/keys';
@@ -61,11 +61,11 @@
     return () => { clearInterval(timer); unbind(); s.close(); runs.close(); };
   });
 
-  async function startRun() {
+  async function startRun(from?: string) {
     busy = true;
     try {
       runMode = autonomy.level;
-      await app.client.run(take, runRequestFor(profile, autonomy.level, app.caps.signoff));
+      await app.client.run(take, { ...runRequestFor(profile, autonomy.level, app.caps.signoff), ...(typeof from === 'string' ? { from } : {}) });
       await s.refreshRun(); void runs.refresh(); app.go({ view: 'run' });
     } catch (error) { app.error(error, 'Could not start the run'); }
     finally { busy = false; }
@@ -120,7 +120,11 @@
     else if (e.key === 'End') { e.preventDefault(); items.at(-1)?.focus(); }
   }
   function openMore() { moreOpen = !moreOpen; if (moreOpen) requestAnimationFrame(() => menu?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus()); }
-  function phoneAction() { (document.querySelector('.status-strip .btn.primary') as HTMLButtonElement | null)?.click(); }
+  // The strip's own primary button holds the handler; make sure the Run view (and so the strip) is showing first.
+  async function phoneAction() {
+    if (app.route.view !== 'run') { app.go({ view: 'run' }); await tick(); await new Promise((resolve) => requestAnimationFrame(resolve)); }
+    (document.querySelector('.status-strip .btn.primary') as HTMLButtonElement | null)?.click();
+  }
   function chooseProfile() { closeMore(false); (document.querySelector('.crumb .cur') as HTMLButtonElement | null)?.click(); }
   const statusIcon = $derived(summary.kind === 'failed' ? 'octagon' : summary.kind === 'needs-you' ? 'person' : summary.kind === 'done' ? 'check' : summary.kind === 'running' || summary.kind === 'starting' ? 'dot-lg' : 'pause');
 </script>
@@ -151,7 +155,7 @@
         {#if app.caps.open_folder}<button role="menuitem" onclick={() => { closeMore(); void openOut(); }}>Open output folder</button>{/if}
         <button class="phone-profile" role="menuitem" onclick={chooseProfile}>Change profile ({profile})</button>
         <button role="menuitem" onclick={() => { closeMore(); app.sheet = true; }}>Keyboard shortcuts</button>
-        <button role="menuitem" onclick={() => { closeMore(); app.agentOpen = !app.agentOpen; }}>{app.agentOpen ? 'Hide' : 'Show'} agent panel</button>
+        <button class="agent-toggle" role="menuitem" onclick={() => { closeMore(); app.agentOpen = !app.agentOpen; }}>{app.agentOpen ? 'Hide' : 'Show'} agent panel</button>
       </div>
     {/if}
   </div>
@@ -244,6 +248,7 @@
   @media (max-width: 600px) {
     .bar { min-height: 68px; flex-wrap: nowrap; padding: var(--s-8) var(--s-16); }
     .menu .phone-profile { display: block; }
+    .menu .agent-toggle { display: none; }
     .brand, .crumb :global(.cur), .tabs, .mode, .bar > :global(.dial), .bar > .btn, .conn { display: none; }
     .crumb { display: block; }
     .take { display: block; max-width: 150px; }

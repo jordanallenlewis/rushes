@@ -1,21 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import safeSetKeys from '../../mock/safe-set-keys.json';
-import type { Decided, Uncertain } from '../../src/lib/agentModel';
+import type { Uncertain } from '../../src/lib/agentModel';
 import { emptyRun, reduceAll } from '../../src/lib/runModel';
 import type { RunView } from '../../src/lib/runModel';
 import {
   PHASES,
   computeLine,
-  confidenceWord,
   costLine,
   currentPhase,
   failureMeta,
-  groupDecisions,
   phaseOf,
   phases,
   remedyFor,
   summarize,
-  worthALook,
 } from '../../src/lib/runState';
 import type { SignoffStatus } from '../../src/lib/types';
 
@@ -73,7 +70,7 @@ describe('run summaries', () => {
     const running = fold([start(['skin']), begin('skin'), event('progress', 'skin', { piece: 3, pieces: 13, eta_s: 90 })]);
     const finished = fold([start(['qa']), begin('qa'), event('gate', 'qa', { gate: 'all_good', ok: true, warn_only: false }), done('qa'), end(true, null, { secs: 954 })]);
     const errored = fold([start(['matte']), begin('matte'), event('error', 'matte', { kind: 'tool', message: 'Worker stopped', fix: 'retry' }), end(false, 'matte', { secs: 20 })]);
-    const stopped = summarize({ ...baseInput(errored), stopped: { stage: 'matte', done: 12 } });
+    const stopped = summarize({ ...baseInput(running), stopped: { stage: 'matte', done: 12 } });
     const question = { id: 'q', question: 'Which title should I use?', default: null, options: [], assumption: false, stage: 'plan', t: 1 };
     const rows = [
       summarize(baseInput(idle)),
@@ -119,6 +116,31 @@ describe('run summaries', () => {
     expect(needed.needsYou?.steps.map((step) => step.state)).toEqual(['signed', 'current', 'next']);
     const stale = summarize({ ...baseInput(held), signoff: signoff(['stale', 'unsigned', 'unsigned']) });
     expect(stale.needsYou?.steps[0].state).toBe('stale');
+  });
+
+  it('a failure in this run outranks an older interruption, and a sign-off failure without status is still a failure', () => {
+    seq = 0;
+    const failed = fold([start(['qa']), begin('qa'), event('gate', 'qa', { gate: 'bokeh_halo_p90', ok: false, warn_only: false }), event('error', 'qa', { kind: 'quality', message: 'QA: The halo is too strong.', fix: 'lower' }), end(false, 'qa')]);
+    const s1 = summarize({ ...baseInput(failed), stopped: { stage: 'matte', done: 9 } });
+    expect(s1.kind).toBe('failed');
+    expect(s1.failure?.remedy?.primary.label).toBe('Re-run with softer blur');
+    seq = 0;
+    const held = fold([start(['render']), begin('render'), event('error', 'render', { kind: 'signoff', message: 'Sign-off required', fix: 'sign' }), end(false, 'render')]);
+    expect(summarize({ ...baseInput(held), signoff: null }).kind).toBe('failed');
+  });
+
+  it('a cancelled run is stopped, not failed', () => {
+    seq = 0;
+    const r = fold([start(['matte']), begin('matte'), event('error', 'matte', { kind: 'interrupted', message: 'cancelled', fix: 'run again' }), end(false, 'matte')]);
+    expect(summarize({ ...baseInput(r), stopped: { stage: 'matte', done: 3 } }).kind).toBe('stopped');
+  });
+
+  it('says the cost is unknown when the remedy starts outside a partial run', () => {
+    seq = 0;
+    const r = fold([start(['qa']), begin('qa'), event('gate', 'qa', { gate: 'bokeh_band_range', ok: false, warn_only: false }), event('error', 'qa', { kind: 'quality', message: 'QA: x.', fix: 'y' }), end(false, 'qa')]);
+    const remedy = summarize({ ...baseInput(r) }).failure?.remedy;
+    expect(remedy?.primary.costSecs).toBeNull();
+    expect(costLine(remedy!.primary, r)).toContain('time unknown');
   });
 
   it('formats known, short, and unknown ETAs', () => {
@@ -171,38 +193,3 @@ describe('compute line', () => {
   });
 });
 
-const decision = (id: string, choice: string, confidence: number | null, t: number, stage: string | null = null): Decided => ({
-  id: `${id}-${t}`, decision: id, choice, confidence, t, stage, why: 'because', rejected: [],
-});
-
-describe('decision rail model', () => {
-  it('groups decisions and counts unsure items', () => {
-    const groups = groupDecisions([
-      decision('move:a', 'punch-in', 0.6, 2, 'moves'), decision('cover:b', 'dissolve', 0.8, 1, 'moves'),
-      decision('broll:c', 'insert launch', 0.9, 3, 'broll'), decision('sfx:d', 'click', 0.5, 4, 'sfx'),
-      decision('title:e', 'none of them', null, 5, 'package'),
-    ]);
-    expect(groups.map((group) => [group.id, group.count, group.unsure])).toEqual([
-      ['camera', 1, 1], ['softcuts', 1, 0], ['broll', 1, 0], ['sound', 1, 1], ['skipped', 1, 0],
-    ]);
-  });
-
-  it('ranks by impact and uncertainty, breaks ties by time, and caps at three', () => {
-    const ds = [
-      decision('broll:a', 'insert footage', 0.8, 4, 'broll'),
-      decision('music:b', 'use music', 0.6, 3, 'audio'),
-      decision('move:c', 'push-in', 0.5, 2, 'moves'),
-      decision('sfx:d', 'add sound effect', 0.2, 1, 'sfx'),
-      decision('layout:e', 'top right', null, 0, 'camoverlay'),
-    ];
-    expect(worthALook(ds).map((item) => item.decision)).toEqual(['music:b', 'broll:a', 'move:c']);
-  });
-
-  it('turns confidence thresholds into words and badges', () => {
-    expect(confidenceWord(0.69)).toEqual({ word: 'Unsure', pct: 69, badge: 'amber' });
-    expect(confidenceWord(0.7)).toEqual({ word: 'Fairly sure', pct: 70, badge: 'hollow' });
-    expect(confidenceWord(0.89).word).toBe('Fairly sure');
-    expect(confidenceWord(0.9)).toEqual({ word: 'Sure', pct: 90, badge: null });
-    expect(confidenceWord(null)).toEqual({ word: null, pct: null, badge: null });
-  });
-});

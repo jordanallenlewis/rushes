@@ -1,4 +1,4 @@
-import type { Decided, Uncertain } from './agentModel';
+import type { Uncertain } from './agentModel';
 import { deviceLabel, fmtSecs, headline, leadStage, runEta } from './runModel';
 import type { RunView, StageStatus, StageView } from './runModel';
 import type { SignoffGroupName, SignoffStatus } from './types';
@@ -189,6 +189,9 @@ function makeFailure(r: RunView, lastSecs: Record<string, number>): Failure | nu
   const bad = r.gates.filter((gate) => !gate.ok && !gate.warn_only);
   const warns = r.gates.filter((gate) => !gate.ok && gate.warn_only);
   const errored = r.order.map((name) => r.stages[name]).find((stage) => stage?.status === 'failed' && stage.error);
+  // A cancelled or killed run ends with an `interrupted` error: that is a stop, not a failure.
+  const interruptedEnd = r.endError?.kind === 'interrupted' || errored?.error?.kind === 'interrupted';
+  if (!bad.length && interruptedEnd) return null;
   if (!bad.length && !errored && !(r.ended && r.ok === false && (r.failed || r.endError))) return null;
 
   const stageName = bad.length ? bad[0].stage : (errored?.name ?? r.failed);
@@ -270,7 +273,8 @@ export function summarize(i: {
 }): RunSummary {
   const { r } = i;
   const detectedFailure = makeFailure(r, i.lastSecs);
-  const failure = i.stopped ? null : detectedFailure;
+  // A failure seen in this run's own events outranks an older interruption read from persisted status.
+  const failure = detectedFailure;
   const hold = signoffHold(r, i.signoff);
   const question = i.active ? questionNeed(i.questions) : null;
   let kind: RunKind;
@@ -278,10 +282,10 @@ export function summarize(i: {
   if (hold) {
     kind = 'needs-you';
     needsYou = hold;
+  } else if (failure) {
+    kind = 'failed';
   } else if (i.stopped) {
     kind = 'stopped';
-  } else if (failure && !(r.ended && mentionsSignoff(r))) {
-    kind = 'failed';
   } else if (i.active && i.paused) kind = 'paused';
   else if (question) {
     kind = 'needs-you';
@@ -349,69 +353,4 @@ export function computeLine(r: RunView, lastSecs: Record<string, number>): strin
     where = /^(pc)$/i.test(name) ? `your PC's GPU` : `${name} GPU`;
   }
   return `${COMPUTE_NAMES[lead.name] ?? capitalize(plainStage(lead.name).replace(/^the /, ''))} runs on ${where}${pieceText(lead)}.`;
-}
-
-export type DecisionGroupId = 'camera' | 'softcuts' | 'broll' | 'sound' | 'layout' | 'titles' | 'skipped' | 'other';
-
-const DECISION_GROUPS: { id: DecisionGroupId; name: string; summary: string }[] = [
-  { id: 'camera', name: 'Camera moves', summary: 'Pushes, pulls and punch-ins' },
-  { id: 'softcuts', name: 'Soft cuts', summary: 'Transitions that soften a cut' },
-  { id: 'broll', name: 'B-roll', summary: 'Supporting footage placed over the edit' },
-  { id: 'sound', name: 'Sound', summary: 'Music, room tone and sound effects' },
-  { id: 'layout', name: 'Layout', summary: 'Camera cards and graphic placement' },
-  { id: 'titles', name: 'Titles and text', summary: 'Chapters, titles and thumbnail text' },
-  { id: 'skipped', name: 'Skipped', summary: 'Options the agent passed on' },
-  { id: 'other', name: 'Other', summary: 'Other editing decisions' },
-];
-
-function decisionGroup(d: Decided): DecisionGroupId {
-  if (/\b(none of them|skipped)\b/i.test(d.choice) || /^none\b/i.test(d.choice.trim())) return 'skipped';
-  const id = d.decision?.toLowerCase() ?? '';
-  const stage = d.stage?.toLowerCase() ?? '';
-  const choice = d.choice.toLowerCase();
-  if (id.startsWith('cover:') || /\b(dissolve|soft cut|crossfade)\b/.test(choice)) return 'softcuts';
-  if (id.startsWith('broll:') || stage === 'broll') return 'broll';
-  if (id.startsWith('sfx:') || id.startsWith('music:') || id.startsWith('audio') || stage === 'sfx' || stage === 'audio' || /\b(music|ambience|room tone|sound effect)\b/.test(choice)) return 'sound';
-  if (id.startsWith('move:') || stage === 'moves' || /\b(punch-in|push-in|pull-out|push|pull)\b/.test(choice)) return 'camera';
-  if (stage === 'camoverlay' || stage === 'graphics' || /\b(camera card|graphic placement|overlay|corner)\b/.test(choice)) return 'layout';
-  if (/^(title|chapter|thumbnail):/.test(id) || stage === 'plan' || stage === 'package' || stage === 'thumbnails' || /\b(title|chapter|thumbnail text)\b/.test(choice)) return 'titles';
-  return 'other';
-}
-
-export function groupDecisions(ds: Decided[]): { id: DecisionGroupId; name: string; summary: string; count: number; unsure: number; items: Decided[] }[] {
-  return DECISION_GROUPS.flatMap((group) => {
-    const items = ds.filter((decision) => decisionGroup(decision) === group.id).sort((a, b) => a.t - b.t);
-    return items.length ? [{ ...group, count: items.length, unsure: items.filter((item) => item.confidence != null && item.confidence < 0.7).length, items }] : [];
-  });
-}
-
-export function confidenceWord(c: number | null): { word: 'Unsure' | 'Fairly sure' | 'Sure' | null; pct: number | null; badge: 'amber' | 'hollow' | null } {
-  if (c == null || !Number.isFinite(c)) return { word: null, pct: null, badge: null };
-  const pct = Math.round(Math.max(0, Math.min(1, c)) * 100);
-  if (c < 0.7) return { word: 'Unsure', pct, badge: 'amber' };
-  if (c < 0.9) return { word: 'Fairly sure', pct, badge: 'hollow' };
-  return { word: 'Sure', pct, badge: null };
-}
-
-function impact(d: Decided, group: DecisionGroupId): number {
-  const text = `${d.decision ?? ''} ${d.choice}`.toLowerCase();
-  if (group === 'broll' || group === 'titles' || /\bmusic\b/.test(text) || (/^cut:/.test(text) && /remove|cut out|speech/.test(text))) return 1;
-  if (group === 'layout' || /punch-in/.test(text)) return 0.6;
-  if (group === 'softcuts' || /push-in|pull-out|\bpush\b|\bpull\b/.test(text)) return 0.3;
-  if (/^sfx:/.test(text) || /sound effect/.test(text)) return 0.1;
-  return 0.3;
-}
-
-export function worthALook(ds: Decided[]): Decided[] {
-  return ds
-    .flatMap((decision) => {
-      const group = decisionGroup(decision);
-      if (group === 'skipped' || decision.confidence == null) return []; // rule-based choices carry no confidence: not ranked
-      const confidence = decision.confidence;
-      const score = impact(decision, group) * (1 - confidence);
-      return confidence < 0.7 || score > 0.05 ? [{ decision, score }] : [];
-    })
-    .sort((a, b) => b.score - a.score || a.decision.t - b.decision.t)
-    .slice(0, 3)
-    .map(({ decision }) => decision);
 }

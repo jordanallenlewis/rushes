@@ -63,6 +63,7 @@ function stagesFrom(from: string, r: RunView): string[] {
 }
 
 function cost(from: string, r: RunView, lastSecs: Record<string, number>): number | null {
+  if (!r.order.includes(from)) return null; // a partial run does not know what follows this stage
   let total = 0;
   for (const name of stagesFrom(from, r)) {
     const recent = lastSecs[name];
@@ -78,7 +79,7 @@ function action(label: string, from: string, set: string[], r: RunView, lastSecs
 }
 
 export function remedyFor(failedGates: string[], failedStage: string | null, r: RunView, lastSecs: Record<string, number>): Remedy {
-  if (failedGates.some((gate) => /^bokeh_(band_range|halo|plate_flicker|subject)$/.test(gate))) {
+  if (failedGates.some((gate) => /^bokeh_(band_range|halo|halo_p90|plate_flicker|subject)$/.test(gate))) {
     return {
       primary: action('Re-run with softer blur', 'bokeh', ['bokeh.strength=0.3'], r, lastSecs),
       fallback: action('Turn blur off and re-run', 'bokeh', ['bokeh.enabled=false'], r, lastSecs),
@@ -109,6 +110,7 @@ export function costText(secs: number | null): string {
 }
 
 export function costLine(a: RemedyAction, r: RunView): string {
+  if (!r.order.includes(a.from)) return `time unknown: re-runs ${plainStage(a.from).replace(/^the /, '')} and what follows it.`;
   const names = stagesFrom(a.from, r).map((name) => name === 'qa' ? 'check' : plainStage(name).replace(/^the /, ''));
   return `${costText(a.costSecs)}: ${names.join(', ')}. Everything else is reused.`;
 }

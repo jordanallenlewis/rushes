@@ -8,7 +8,15 @@
   let dialog: HTMLDivElement;
   let cancel: HTMLButtonElement;
 
-  onMount(() => cancel.focus());
+  // Focus returns to whatever opened the dialog (or the document's More button when that has gone).
+  onMount(() => {
+    const opener = document.activeElement as HTMLElement | null;
+    cancel.focus();
+    return () => {
+      const back = opener && opener.isConnected ? opener : document.querySelector<HTMLElement>('button[aria-haspopup="menu"]');
+      requestAnimationFrame(() => back?.focus());
+    };
+  });
   function key(e: KeyboardEvent) {
     if (e.key === 'Escape') { e.preventDefault(); oncancel(); return; }
     if (e.key !== 'Tab') return;

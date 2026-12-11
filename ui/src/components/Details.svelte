@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
   import type { Session } from '../lib/session.svelte';
   import { deviceLabel, fmtSecs, lanes, type RunView } from '../lib/runModel';
   import BeforeAfter from './BeforeAfter.svelte';
@@ -8,6 +9,14 @@
   import Stepper from './Stepper.svelte';
 
   let { s, run, selected = $bindable(null), onclose, onrerun }: { s: Session; run: RunView; selected?: string | null; onclose: () => void; onrerun: () => void } = $props();
+  // On a phone the panel is a full-screen sheet: it takes focus while open and gives it back to its toggle.
+  const phone = typeof matchMedia === 'function' && matchMedia('(max-width: 600px)').matches;
+  let closeButton: HTMLButtonElement;
+  onMount(() => {
+    if (!phone) return;
+    closeButton?.focus();
+    return () => document.querySelector<HTMLElement>('.status-strip button[aria-expanded]')?.focus();
+  });
   const focus = $derived(selected ? run.stages[selected] : null);
   const laneRows = $derived(run.run && !run.ended ? lanes(run) : []);
   const failed = $derived(run.gates.filter((g) => !g.ok && !g.warn_only));
@@ -16,8 +25,8 @@
   const picture = new Set(['skin', 'bokeh', 'render']);
 </script>
 
-<div class="details-panel panel" role="dialog" tabindex="-1" aria-label="Run details">
-  <header><h2>Run details</h2><button class="btn icon ghost" aria-label="Close run details" onclick={onclose}><Icon name="x" /></button></header>
+<div class="details-panel panel" role="dialog" tabindex="-1" aria-label="Run details" aria-modal={phone ? true : undefined}>
+  <header><h2>Run details</h2><button class="btn icon ghost" bind:this={closeButton} aria-label="Close run details" onclick={onclose}><Icon name="x" /></button></header>
   <div class="graph"><Stepper {run} {selected} onselect={(stage) => (selected = selected === stage ? null : stage)} /></div>
   <ul class="phone-stages" aria-label="Stage list">
     {#each run.order as name (name)}

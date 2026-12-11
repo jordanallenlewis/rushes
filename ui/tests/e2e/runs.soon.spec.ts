@@ -8,7 +8,9 @@ test('a run stopped by a restart says so plainly and resumes; while it runs, the
   const strip = page.locator('.status-strip');
   await expect(strip).toContainText('Stopped at matte');
   await expect(strip).toContainText('Not a failure: 9 finished stages are kept');
+  const resume = page.waitForRequest((r) => r.method() === 'POST' && /\/api\/takes\/[^/]+\/run/.test(r.url()));
   await strip.getByRole('button', { name: 'Resume from matte' }).click();
+  expect((await resume).postDataJSON()).toMatchObject({ profile: 'screen-tutorial', from: 'matte' });
   await expect(page.getByRole('status').filter({ hasText: 'Running' })).toBeVisible();
 
   // Another profile's view of the same take points at the live run.

@@ -15,6 +15,8 @@ test('running and paused states keep one clear action', async ({ page }) => {
   const pill = page.getByRole('status').filter({ hasText: 'Running' });
   await expect(pill).toBeVisible();
   await expect(page.locator('.status-strip h1')).not.toHaveText('Starting the run', { timeout: 20_000 });
+  // Evidence from the new run's own stream, not the earlier recorded one.
+  await expect(page.locator('.phases li.running')).toBeVisible({ timeout: 20_000 });
   const phases = page.getByRole('list', { name: 'Phases' }).getByRole('listitem');
   await expect.poll(() => phases.count()).toBeGreaterThan(0);
   expect(await phases.count()).toBeLessThanOrEqual(4);

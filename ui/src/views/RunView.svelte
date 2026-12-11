@@ -13,7 +13,7 @@
   import SourceList from '../components/SourceList.svelte';
   import StatusStrip from '../components/StatusStrip.svelte';
 
-  let { s, summary, startRun }: { s: Session; summary: RunSummary; startRun: () => Promise<void> } = $props();
+  let { s, summary, startRun }: { s: Session; summary: RunSummary; startRun: (from?: string) => Promise<void> } = $props();
   const r = $derived(withSchedStatus(s.run, s.status?.stages, s.status?.schedule?.deps, s.status?.schedule?.mode));
   let selected = $state<string | null>(null);
   let detailsOpen = $state(false);
@@ -84,7 +84,7 @@
       {summary} run={r} lastSecs={s.lastSecs} {detailsOpen} {busy}
       allSigned={!!s.signoff?.groups.length && s.signoff.groups.every((group) => group.state === 'signed')}
       ontoggle={() => (detailsOpen = !detailsOpen)} onremedy={remedy} onsign={signOff}
-      onreview={() => app.go({ view: 'review' })} onoutputs={() => app.go({ view: 'outputs' })} onresume={startRun}
+      onreview={() => app.go({ view: 'review' })} onoutputs={() => app.go({ view: 'outputs' })} onresume={() => startRun(summary.stoppedStage ?? undefined)}
     />
     {#if detailsOpen}<Details {s} run={r} bind:selected onclose={() => (detailsOpen = false)} onrerun={rerun} />{/if}
     </div>
