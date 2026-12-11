@@ -215,7 +215,7 @@ def place_placeholders(dctx: Ctx, full_size: tuple[int, int]) -> list[dict]:
                 overlays.boxes_between(dctx, c["out0"], c["out1"]),
                 W,
                 H,
-                reserved(dctx),  # as the stage: clear of the caption band
+                reserved(dctx, "graphics"),  # as the stage: clear of the caption band
             )  # noqa: SLF001
             if box is None:
                 continue

@@ -54,7 +54,9 @@ title-safe; in emphasis mode it is the emphasis card's box at `captions.emphasis
 no other element may enter it. Lower thirds, link, chapter and end cards, stat callouts (graphics), the chapter
 strip, the camera card and source cards move instead: beside the band if they fit there, else lifted to sit just
 above it, else (source cards) shrunk into the room above it, else left out with the reason. Each move is a `decided`
-event of the stage that made it. Only the style still follows the picture (the halo below). A cue that an overlay
+event of the stage that made it. In emphasis mode the band only has to be clear while a card shows: with
+`captions.emphasis_overlays = false` the cards are timed around graphics and source cards, so those keep their own
+anchors and only the chapter strip and the camera card keep out of the band. Only the style still follows the picture (the halo below). A cue that an overlay
 enters anyway (one forced by an edit) keeps its place with a warning, and qa gate `caption_band` fails the run:
 every cue's baseline must be the band's within 2 px at 1080p (scaled with the height) and no overlay box may enter
 the band while a caption shows. `work/captions.json` records the band (`placement.band`: `x`, `y`, `w`, `h`,

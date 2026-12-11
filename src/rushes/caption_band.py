@@ -33,9 +33,12 @@ if TYPE_CHECKING:
 
 GAP = 0.012  # clearance kept between the band and an element placed beside or above it, a share of the frame
 EPS = 1e-9
+TIMED_APART = frozenset({"graphics", "cards"})  # owners an emphasis card is timed around (``emphasis_overlays``)
 EMPHASIS_CHARS = 28  # the widest emphasis card the band holds (two or three words)
 # Profile keys the band depends on: a stage that keeps clear of it lists these in ``@stage(reads=...)``.
-_CAPTION_KEYS = "mode burn place position size lines max_chars bold outline shadow box emphasis_position emphasis_size"
+_CAPTION_KEYS = (
+    "mode burn place position size lines max_chars bold outline shadow box emphasis_position emphasis_size emphasis_overlays"
+)
 KEYS = (*(f"captions.{k}" for k in _CAPTION_KEYS.split()), "platforms", "stages.skip")
 
 Box = tuple[float, float, float, float]
@@ -113,11 +116,17 @@ def resolve(C: dict, platforms: list[dict], W: int, H: int) -> dict:
     return emphasis_cfg(C, H) | {"lines": 1, "max_chars": min(int(C.get("max_chars", 32)), EMPHASIS_CHARS)}
 
 
-def reserved(ctx: Ctx) -> Band | None:
-    """The band this run reserves, or None: captions not burned, off, skipped, ``place`` other than ``band``, or no
-    caption layout in the profile at all (``captions.position`` / ``captions.size`` unset)."""
+def reserved(ctx: Ctx, owner: str | None = None) -> Band | None:
+    """The band this run reserves for ``owner`` (a stage name), or None: captions not burned, off, skipped, ``place``
+    other than ``band``, or no caption layout in the profile at all (``captions.position`` / ``captions.size`` unset).
+    In emphasis mode with ``captions.emphasis_overlays = false`` an emphasis card never shows while a graphics or
+    source card does (the captions stage picks its moments around them), so those two owners reserve nothing: the band
+    only has to be clear while a caption is on screen."""
     C = ctx.profile.section("captions")
     if C.get("position") is None or C.get("size") is None:
+        return None
+    emphasis = str(C.get("mode", "running")) == "emphasis"
+    if emphasis and owner in TIMED_APART and not C.get("emphasis_overlays", False):
         return None
     if str(C.get("place", "band")) != "band" or str(C.get("mode", "running")) == "off" or C.get("burn", True) is False:
         return None

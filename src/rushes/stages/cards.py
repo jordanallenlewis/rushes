@@ -274,7 +274,7 @@ def cards(ctx: Ctx) -> None:
         )
     spec = load_spec(template)
     W, H = int(ctx.p("render.width")), int(ctx.p("render.height"))
-    band = reserved(ctx)  # the captions' fixed strip: the card moves up (or shrinks) out of it, never the captions
+    band = reserved(ctx, "cards")  # the captions' fixed strip: the card moves up (or shrinks) out of it, never the captions
     box, how = card_box(band)
     if how:
         moved(ctx, "source cards", how, C.CARD_BOX, box, band)

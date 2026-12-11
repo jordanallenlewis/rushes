@@ -417,6 +417,23 @@ def test_no_anchor_places_a_card_in_the_caption_band(size, anchor):
     assert box is None or not band.hits(box)
 
 
+@pytest.mark.parametrize("template", ["lower-third/clean", "stat-card/clean", "title-card/clean"])
+def test_every_builtin_card_template_stays_out_of_the_default_caption_band(template):
+    from rushes.caption_band import band_for
+    from rushes.stages.graphics import place
+    from rushes.templates import load_spec
+
+    spec = load_spec(resolve(template))
+    C = {"position": 0.915, "size": 0.05, "lines": 2, "max_chars": 32, "bold": True, "outline": 0.05, "shadow": 0.06}
+    for W, H in ((1920, 1080), (3840, 2160), (1080, 1920)):
+        band = band_for(C, W, H)
+        size = (float(spec["box"]["w"]), float(spec["box"]["h"]))
+        # every anchor on its own, so no fallback hides a box that would enter the band
+        for a in spec["anchors"]:
+            box = place({"kind": "x", "size": size, "anchors": [a]}, [], [], W, H, band)
+            assert box is None or not band.hits(box), (template, a, W, H)
+
+
 def test_graphics_stage_keeps_the_band_and_records_the_move(ctx_factory, fake_graphics):
     from rushes.caption_band import reserved
 

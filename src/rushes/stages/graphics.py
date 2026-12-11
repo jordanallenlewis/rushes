@@ -672,7 +672,7 @@ def graphics(ctx: Ctx) -> None:
     gdir.mkdir(parents=True, exist_ok=True)
     segs = load_segments(ctx)  # cards keep clear of the face where the camera moves put it
     heal = json.loads(ctx.w("qa-heal.json").read_text()).get("overlays", {}) if ctx.w("qa-heal.json").exists() else {}
-    band = reserved(ctx)  # the captions' fixed strip: cards keep out of it, the captions never move
+    band = reserved(ctx, "graphics")  # the captions' fixed strip: cards keep out of it, the captions never move
     done = []
     for c in todo:
         fix = heal.get(c["id"]) or {}

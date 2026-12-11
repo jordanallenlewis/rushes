@@ -79,6 +79,21 @@ def test_reserved_follows_the_caption_keys(tmp_path):
     assert band("captions.place=off") is None
 
 
+def test_emphasis_cards_timed_around_graphics_free_only_those_owners(tmp_path):
+    from rushes.caption_band import reserved
+    from rushes.pipeline import Ctx
+    from rushes.profiles import load
+
+    def ctx(*ov):
+        prof = load("talking-head", hardware="cpu", overrides=['captions.mode="emphasis"', *ov])
+        return Ctx(take=tmp_path, outdir=tmp_path / "o", profile=prof)
+
+    c = ctx()
+    assert reserved(c, "graphics") is None and reserved(c, "cards") is None  # never on screen with an emphasis card
+    assert reserved(c, "camoverlay") is not None and reserved(c, "chapterstrip") is not None
+    assert reserved(ctx("captions.emphasis_overlays=true"), "graphics") is not None
+
+
 # ------------------------------------------------------------------------------------------------ clear_of
 BAND = Band(0.18, 0.79, 0.64, 0.15, 0.915)
 
