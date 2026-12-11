@@ -1,0 +1,47 @@
+name: PR review
+# The `pr-review` check (required on main) and its one sticky comment: deterministic rules from scripts/pr_review.py,
+# listed in CONTRIBUTING.md ("What the PR bot checks"). Same rules for every author, maintainers included.
+#
+# Why two workflows: commenting on a pull request from a fork needs a write token, which `pull_request` never gets,
+# and GitHub blocks `pull_request_target` on public repositories by default. So pr-review-trigger.yml runs on the
+# `pull_request` event with no permissions, and this workflow runs when it completes (`workflow_run`). It is safe
+# with a write token because
+#   - GitHub always takes this file from the default branch, and the job checks out only the default branch
+#     (scripts/), never the pull request's code: nothing from the PR is checked out, built, installed or run;
+#   - it trusts nothing from the triggering run but its head commit sha (checked to be 40 hex digits), and finds the
+#     pull request whose head is that commit through the API; no artifact is downloaded;
+#   - the script reads the PR (title, body, files, patches, commits) through the API as data, in Python; nothing from
+#     the PR is put into a shell command or an expression;
+#   - the token can only comment and write check runs (pull-requests: write, checks: write), and the job runs on the
+#     maintainer's trusted runner pool, never on the pool that runs pull-request code.
+# The verdict is the check run named `pr-review` that the script writes on the PR's head commit (this job's own status
+# lands on main's commit and only says whether the script ran).
+on:
+  workflow_run:  # zizmor: ignore[dangerous-triggers] reviewed: no checkout, artifact or execution of PR code, see above
+    workflows: [PR review trigger]
+    types: [completed]
+  workflow_dispatch:  # a maintainer re-checks a PR by number (Actions tab, "Run workflow")
+    inputs:
+      pr: {description: "Pull request number", required: true, type: number}
+permissions: {}
+concurrency:
+  group: pr-review-${{ github.event.workflow_run.head_sha || inputs.pr }}
+  cancel-in-progress: true
+jobs:
+  pr-review-bot:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.event == 'pull_request'
+    runs-on: ${{ (github.repository_id != '1489458432' || vars.CI_HOSTED == 'true') && 'ubuntu-latest' || fromJSON('["self-hosted","linux","x64","box-release"]') }}
+    permissions: {contents: read, pull-requests: write, checks: write}
+    timeout-minutes: 10
+    steps:
+      - name: Check out the default branch's scripts (never the pull request)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - name: Review the pull request and update the comment and the pr-review check
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ inputs.pr }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          if [ -n "$PR_NUMBER" ]; then which=(--pr "$PR_NUMBER"); else which=(--head-sha "$HEAD_SHA"); fi
+          python3 scripts/pr_review.py --repo "$GITHUB_REPOSITORY" "${which[@]}" --post

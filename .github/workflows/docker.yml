@@ -2,12 +2,16 @@ name: Container image
 # Tags vX.Y.Z[-rc.N]: build the CPU image for linux/amd64 and linux/arm64 and push it to ghcr.io/<owner>/rushes with
 # OCI labels, an SBOM and build provenance. `latest` moves only on a final release (metadata-action's latest=auto).
 # Before pushing, a tag build checks the tagged commit is on main, builds amd64, and runs --version (must match the tag),
-# doctor and the CC0 sample take in it. Pull requests that touch the image run the same test without pushing.
+# doctor and the CC0 sample take in it. A push to main that touches the image runs the same test without pushing.
+# Where: the maintainer's trusted self-hosted pool with Docker (box-release-docker: only main / tag runs of this
+# workflow, checked again by a hook before any step; rootless Docker, arm64 through the host's QEMU binfmt).
+# Pull requests do not build the image: building needs a Docker daemon, which the pool that runs pull-request code
+# never gets. The image is tested on main before any tag can publish it (publish needs test, on the tag's commit).
 on:
   push:
     tags: ["v*"]
-  pull_request:
-    paths:
+    branches: [main]
+    paths:  # tag pushes ignore path filters
       - Dockerfile
       - .dockerignore
       - .github/workflows/docker.yml
@@ -22,16 +26,16 @@ on:
 permissions: {}
 concurrency:
   group: docker-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: false
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.repository_id != '1489458432' || vars.CI_HOSTED == 'true') && 'ubuntu-latest' || fromJSON('["self-hosted","linux","x64","box-release-docker"]') }}
     permissions: {contents: read}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {persist-credentials: false, fetch-depth: 0}
       - name: The tagged commit is on main (a tag on an unreviewed commit never publishes)
-        if: github.event_name == 'push'
+        if: startsWith(github.ref, 'refs/tags/v')
         run: |
           git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main
@@ -42,7 +46,7 @@ jobs:
       - name: rushes --version, doctor and the sample take in the image
         run: |
           docker run --rm rushes:test --version
-          if [ "$GITHUB_EVENT_NAME" = push ]; then
+          if [ "${GITHUB_REF#refs/tags/}" != "$GITHUB_REF" ]; then
             want="rushes $(python3 scripts/release_notes.py version "$GITHUB_REF_NAME")"
             [ "$(docker run --rm rushes:test --version)" = "$want" ] || { echo "image is not $want"; exit 1; }
           fi
@@ -55,12 +59,14 @@ jobs:
   publish:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     needs: test
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.repository_id != '1489458432' || vars.CI_HOSTED == 'true') && 'ubuntu-latest' || fromJSON('["self-hosted","linux","x64","box-release-docker"]') }}
     permissions: {contents: read, packages: write}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {persist-credentials: false}
-      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      # The self-hosted pool has QEMU binfmt (fix-binary) on the host; registering it needs a privileged container.
+      - if: runner.environment == 'github-hosted'
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:

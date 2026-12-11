@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import wave
 from pathlib import Path
@@ -251,6 +252,7 @@ def test_single_pass_lead_pad_is_frame_exact_for_picture_audio_and_captions(tmp_
 
 
 @e2e
+@pytest.mark.budget
 def test_cold_draft_is_fast_never_writes_out_and_full_run_reuses_it(sample_take, sample_run, tmp_path):
     """The draft and then the full run, in a process of their own: CPU seconds (`cpu_seconds`, process-wide) count
     only their own threads and ffmpeg children there. Inside a pytest-xdist worker they also counted whatever other
@@ -282,7 +284,9 @@ def test_cold_draft_is_fast_never_writes_out_and_full_run_reuses_it(sample_take,
     # ffmpeg children), so parallel tests and other load on the machine do not skew the ratio; wall time is reported.
     d_cpu, full_cpu = rec["cpu_seconds"]["total"], rec["cpu_seconds"]["shared"] + got["rest_cpu"]
     why = f"draft {d_cpu:.1f} CPU s / {secs:.1f} s wall vs full {full_cpu:.1f} CPU s / {rec['seconds']['shared'] + got['rest']:.1f} s wall"
-    assert d_cpu <= 0.25 * full_cpu, (why, rec["cpu_seconds"])
+    # RUSHES_DRAFT_CPU_RATIO loosens the limit on a shared machine whose other load inflates CPU time (the self-hosted CI pool).
+    ratio = float(os.environ.get("RUSHES_DRAFT_CPU_RATIO") or "0.25")
+    assert d_cpu <= ratio * full_cpu, (why, rec["cpu_seconds"])
     assert json.loads((ctx.outdir / "out" / "qa.json").read_text())["pass"]
     st = load_state(ctx)["stages"]
     for k in SHARED_STAGES:

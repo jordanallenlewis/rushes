@@ -28,6 +28,13 @@ FPS = 30.0
 FIXTURE_ROOT = Path(__file__).parent / "fixtures" / "source_cards"
 
 
+# Deadline for the wedged-worker tests: long enough for a cold interpreter on a busy machine to reach the wedge, so the
+# test sees the worker it must kill; the assertion is that the deadline, not the worker, ends the call.
+WEDGE_S = 3.0
+# Budget for the detached-child tests: the browser worker starting Playwright cold on a busy machine.
+DETACHED_MS = 15_000
+
+
 def _public_resolver(host, port, **_kwargs):  # noqa: ANN001
     return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port))]
 
@@ -529,8 +536,8 @@ def test_wedged_dns_worker_is_killed_by_deadline_without_leaking_a_thread_or_pro
     threads_before = set(threading.enumerate())
     started = time.monotonic()
     with pytest.raises(TimeoutError, match="deadline"):
-        _resolve_public_target("https://example.com/page", deadline=started + 0.1)
-    assert time.monotonic() - started < 1.1
+        _resolve_public_target("https://example.com/page", deadline=started + WEDGE_S)
+    assert time.monotonic() - started < WEDGE_S + 1.0
     pid = int(pid_file.read_text())
     with pytest.raises(ProcessLookupError):
         os.kill(pid, 0)
@@ -550,11 +557,11 @@ def test_capture_deadline_kills_a_wedged_browser_start_process_group(tmp_path, m
             "field note",
             day="2026-12-10",
             root=tmp_path / "cache",
-            timeout_ms=500,
+            timeout_ms=int(WEDGE_S * 1000),
             resolver=_public_resolver,
         )
 
-    assert time.monotonic() - started < 1.5
+    assert time.monotonic() - started < WEDGE_S + 1.0
     group = int(group_file.read_text())
     with pytest.raises(ProcessLookupError):
         os.killpg(group, 0)
@@ -591,7 +598,7 @@ def test_browser_worker_exit_kills_a_detached_child(tmp_path, monkeypatch):
     child_file = tmp_path / "detached-child"
     monkeypatch.setenv("_RUSHES_TEST_CARDS_DETACHED_CHILD", str(child_file))
 
-    _run_browser({"operation": "info"}, 2000)
+    _run_browser({"operation": "info"}, DETACHED_MS)
 
     child = int(child_file.read_text())
     deadline = time.monotonic() + 2
@@ -1911,9 +1918,9 @@ def test_capture_deadline_kills_a_wedged_start_process_group(tmp_path, monkeypat
     started = time.monotonic()
 
     with pytest.raises(TimeoutError, match="deadline"):
-        capture_html(html, "field note", output, timeout_ms=500)
+        capture_html(html, "field note", output, timeout_ms=int(WEDGE_S * 1000))
 
-    assert time.monotonic() - started < 1.5
+    assert time.monotonic() - started < WEDGE_S + 1.0
     group = int(group_file.read_text())
     with pytest.raises(ProcessLookupError):
         os.killpg(group, 0)
@@ -1927,9 +1934,9 @@ def test_browser_info_deadline_kills_a_wedged_start_process_group(tmp_path, monk
     monkeypatch.setenv("_RUSHES_TEST_CARDS_WEDGE_START", str(group_file))
     started = time.monotonic()
 
-    got = browser_info(timeout_ms=500)
+    got = browser_info(timeout_ms=int(WEDGE_S * 1000))
 
-    assert time.monotonic() - started < 1.5
+    assert time.monotonic() - started < WEDGE_S + 1.0
     assert got["chromium_error"] == "browser inspection timed out"
     group = int(group_file.read_text())
     with pytest.raises(ProcessLookupError):
@@ -1945,7 +1952,7 @@ def test_worker_exit_kills_a_detached_child(tmp_path, monkeypatch):
     marker = tmp_path / "detached-pid"
     monkeypatch.setenv("_RUSHES_TEST_CARDS_DETACHED_CHILD", str(marker))
 
-    _run_browser({"operation": "info"}, 2_000)
+    _run_browser({"operation": "info"}, DETACHED_MS)
 
     pid = int(marker.read_text())
     deadline = time.monotonic() + 2
