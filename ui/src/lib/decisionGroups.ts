@@ -33,7 +33,7 @@ function kind(d: Decided): DecisionGroupId {
   if (id.startsWith('sfx:') || id.startsWith('music:') || id.startsWith('audio') || stage === 'sfx' || stage === 'audio' || /\b(music|ambience|room tone|sound effect)\b/.test(text)) return 'sound';
   if (id.startsWith('move:') || stage === 'moves' || /\b(punch-in|push-in|pull-out|push|pull)\b/.test(text)) return 'camera';
   if (stage === 'camoverlay' || stage === 'graphics' || /\b(camera card|graphic placement|overlay|corner)\b/.test(text)) return 'layout';
-  if (/^(title|chapter|thumbnail):/.test(id) || stage === 'plan' || stage === 'package' || stage === 'thumbnails' || /\b(title|chapter|thumbnail text)\b/.test(text)) return 'titles';
+  if (/^(title|chapter|thumbnail):/.test(id) || stage === 'package' || stage === 'thumbnails' || /\b(title|chapter|thumbnail text)\b/.test(text)) return 'titles';
   return 'other';
 }
 

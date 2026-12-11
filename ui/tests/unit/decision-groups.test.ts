@@ -20,7 +20,8 @@ describe('decision groups', () => {
     }
     const groups = groupDecisions(view.decisions);
     expect(groups.find((group) => group.id === 'camera')?.items[0]).toMatchObject({ choice: 'Push in to 112% at 0:12' });
-    expect(groups.find((group) => group.id === 'titles')?.count).toBe(1);
+    expect(groups.find((group) => group.id === 'camera')?.count).toBe(2);
+    expect(groups.find((group) => group.id === 'other:plan')?.name).toBe('Edit plan');
     expect(groups.some((group) => group.name === 'Other')).toBe(false);
     expect(groups.filter((group) => group.id.startsWith('other:')).every((group) => group.name.length > 0)).toBe(true);
   });

@@ -248,6 +248,7 @@
   .confidence i.amber { background: var(--c-warning); }
   .confidence i.hollow { border: 1px solid var(--c-muted); }
   .decision-group.single { display: flex; flex-direction: column; gap: var(--s-4); }
+  .decision-group.single .rej { color: var(--c-faint); font-size: var(--fs-sm); margin: 0; }
   .single-why, .where-from { color: var(--c-muted); font-size: var(--fs-sm); margin: 0; }
   .where-from { color: var(--c-faint); font-size: var(--fs-xs); }
   .groups { display: flex; flex-direction: column; gap: var(--s-8); }
