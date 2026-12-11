@@ -18,6 +18,8 @@ export default defineConfig({
     environment: 'jsdom',
     include: ['tests/unit/**/*.test.ts'],
     setupFiles: ['tests/unit/setup.ts'],
+    // CI runners yield the CPU to heavier work on a busy machine; a timing-based test must not fail for that.
+    testTimeout: process.env.CI ? 30_000 : 5_000,
   },
   resolve: process.env.VITEST ? { conditions: ['browser'] } : undefined,
 });

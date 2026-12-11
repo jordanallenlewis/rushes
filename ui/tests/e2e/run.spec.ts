@@ -121,9 +121,13 @@ test('live scrub: scrub back through rendered frames, then go live; lanes show w
   await expect(page.getByRole('button', { name: 'Live edge' })).toHaveAttribute('aria-pressed', 'true');
   await expect(frame).not.toContainText('rendered frame');
 
-  // The scrub and the lanes never sit on the timeline.
+  // The scrub and the lanes never sit on the timeline. The lanes live in the side column, which scrolls: once notices
+  // arrive they can sit below its fold, clipped by the column, so what must stay above the timeline is the column.
   const tl = (await page.locator('.tl.panel').first().boundingBox())!;
-  for (const b of [await slider.boundingBox(), await lanes.boundingBox()]) expect(b!.y + b!.height).toBeLessThanOrEqual(tl.y + 1);
+  const side = (await page.locator('.run .side').first().boundingBox())!;
+  for (const b of [await slider.boundingBox(), side]) expect(b!.y + b!.height).toBeLessThanOrEqual(tl.y + 1);
+  const l = (await lanes.boundingBox())!;
+  expect(Math.min(l.y + l.height, side.y + side.height)).toBeLessThanOrEqual(tl.y + 1);
   await page.getByRole('button', { name: 'Resume' }).click();
   page.once('dialog', (d) => d.accept());
   await page.getByRole('button', { name: 'Cancel' }).click();

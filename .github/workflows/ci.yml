@@ -1,53 +1,115 @@
 name: CI
+# Required checks on main (the branch ruleset lists these job names): lint, test (3.11), test (3.13), ui, secrets,
+# coverage, workflow-lint, plus pr-title and changelog from pr-checks.yml. CONTRIBUTING.md, "How a PR gets merged".
+#
+# Where jobs run: on this repository, the maintainer's self-hosted runners (label box-public: one throwaway sandboxed
+# container per job, no secrets, internet-only network). On a fork, and when the repository variable CI_HOSTED is
+# "true" (break-glass), GitHub-hosted ubuntu-latest. The steps work on both.
 on:
   push: {branches: [main]}
   pull_request:
 permissions: {}
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
-  test:
-    runs-on: ubuntu-latest
+  lint:
+    runs-on: ${{ (github.repository_id != '1489458432' || vars.CI_HOSTED == 'true') && 'ubuntu-latest' || fromJSON('["self-hosted","linux","x64","box-public"]') }}
     permissions: {contents: read}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with: {python-version: "3.13"}
+      - name: Lint (ruff check)
+        run: uv run --only-group dev ruff check src tests
+      - name: Format (ruff format --check; `uv run ruff format src tests` fixes it)
+        run: uv run --only-group dev ruff format --check src tests
+
+  test:
+    runs-on: ${{ (github.repository_id != '1489458432' || vars.CI_HOSTED == 'true') && 'ubuntu-latest' || fromJSON('["self-hosted","linux","x64","box-public"]') }}
+    permissions: {contents: read}
+    timeout-minutes: 60
     strategy:
+      fail-fast: false
       matrix:
         python: ["3.11", "3.13"]
         include:
-          - {python: "3.11", extras: "--extra matte --extra face --extra audio"}  # the cheap model/extra tests run here
+          - {python: "3.11", extras: "--extra matte --extra face --extra audio", coverage: true}  # the cheap model/extra tests run here
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with: {fetch-depth: 0}
-      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false, fetch-depth: 0}
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with: {python-version: "${{ matrix.python }}"}
-      - name: System tools
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core fontconfig
+      - name: System tools (ffmpeg, fonts; preinstalled on the self-hosted image)
+        run: |
+          if command -v ffmpeg > /dev/null && fc-list | grep -qi dejavu; then ffmpeg -hide_banner -version | head -1
+          else sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core fontconfig; fi
       - name: Install
-        run: uv sync --group dev --extra serve ${{ matrix.extras }}
-      - name: Lint
-        run: uv run ruff check src tests
-      - name: Format check
-        run: uv run ruff format --check src tests
+        env: {EXTRAS: "${{ matrix.extras }}"}
+        run: uv sync --group dev --extra serve $EXTRAS
       - name: Type check (non-blocking)
         run: uv run ty check src
         continue-on-error: true
-      - name: Scrub check
-        run: scripts/scrub_check.sh
       - name: Licence check (the serve extra's Python dependencies)
         run: uv run python scripts/licence_check.py serve
       - name: Tests (unit + end-to-end on the CC0 sample take, CPU)
-        run: uv run pytest -q -n auto
+        if: ${{ !matrix.coverage }}
+        run: uv run pytest -q -n auto -m "not budget"
+      - name: Tests with coverage (unit + end-to-end on the CC0 sample take, CPU)
+        if: ${{ matrix.coverage }}
+        run: uv run --with 'pytest-cov==7.1.0' pytest -q -n auto -m "not budget" --cov=rushes --cov-report=xml:coverage.xml
+      - name: Time and CPU budgets (alone, after the parallel suite)
+        # The self-hosted pool shares its CPUs with heavier work at a lower priority, by design: there the budgets are looser.
+        env:
+          RUSHES_E2E_BUDGET_S: ${{ runner.environment == 'self-hosted' && '300' || '' }}
+          RUSHES_SMOKE_BUDGET_S: ${{ runner.environment == 'self-hosted' && '300' || '' }}
+          RUSHES_DRAFT_CPU_RATIO: ${{ runner.environment == 'self-hosted' && '0.4' || '' }}
+        run: uv run pytest -q -m budget
+      - name: Keep the coverage report for the coverage job
+        if: ${{ matrix.coverage && github.event_name == 'pull_request' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: {name: coverage-xml, path: coverage.xml, if-no-files-found: error, retention-days: 7}
       - name: Upload e2e artifacts on failure
         if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: e2e-${{ matrix.python }}
           path: /tmp/pytest-of-*/**/out/out/*.json
           if-no-files-found: ignore
-  ui:
-    runs-on: ubuntu-latest
+
+  coverage:
+    # Lines a pull request adds or changes under src/ must be at least 80% covered by the tests (diff-cover against
+    # the PR's base). Lines outside src/ and unchanged lines do not count.
+    if: github.event_name == 'pull_request'
+    needs: test
+    runs-on: ${{ (github.repository_id != '1489458432' || vars.CI_HOSTED == 'true') && 'ubuntu-latest' || fromJSON('["self-hosted","linux","x64","box-public"]') }}
     permissions: {contents: read}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false, fetch-depth: 0}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: {name: coverage-xml}
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with: {python-version: "3.13", enable-cache: false}
+      - name: Changed lines are covered (80%)
+        env: {BASE_SHA: "${{ github.event.pull_request.base.sha }}"}
+        run: |
+          uvx --from 'diff-cover==12.0.0' diff-cover coverage.xml --compare-branch "$BASE_SHA" --include 'src/*' \
+            --fail-under 80 --markdown-report diff-cover.md
+          cat diff-cover.md >> "$GITHUB_STEP_SUMMARY"
+
+  ui:
+    runs-on: ${{ (github.repository_id != '1489458432' || vars.CI_HOSTED == 'true') && 'ubuntu-latest' || fromJSON('["self-hosted","linux","x64","box-public"]') }}
+    permissions: {contents: read}
+    timeout-minutes: 30
     defaults: {run: {working-directory: ui}}
     env: {DO_NOT_TRACK: "1", npm_config_fund: "false", npm_config_audit: "false", npm_config_update_notifier: "false"}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with: {node-version: "22.24.0", cache: npm, cache-dependency-path: ui/package-lock.json}
       - name: Install (lockfile, no install scripts)
@@ -61,12 +123,43 @@ jobs:
       - name: Build
         run: npx vite build
       - name: Browser smoke tests against the mock server
-        run: npx playwright install --with-deps chromium && npx playwright test
+        # The self-hosted image has Chromium's system libraries; GitHub-hosted runners install them.
+        run: |
+          if [ "$RUNNER_ENVIRONMENT" = github-hosted ]; then npx playwright install --with-deps chromium
+          else npx playwright install chromium; fi
+          npx playwright test
+
   secrets:
-    runs-on: ubuntu-latest
+    name: secrets
+    # The scrub check (personal data, private hostnames/paths, tracking links, key patterns) and gitleaks over the
+    # pull request's commits.
+    runs-on: ${{ (github.repository_id != '1489458432' || vars.CI_HOSTED == 'true') && 'ubuntu-latest' || fromJSON('["self-hosted","linux","x64","box-public"]') }}
     permissions: {contents: read, pull-requests: read}  # gitleaks-action lists a PR's commits
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with: {fetch-depth: 0}
-      - uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2.3.9
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false, fetch-depth: 0}
+      - name: Scrub check
+        run: scripts/scrub_check.sh
+      - uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
         env: {GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}"}
+
+  workflow-lint:
+    # actionlint (syntax, expressions, shellcheck of run steps) and zizmor (workflow security: injection, credential
+    # persistence, dangerous triggers, unpinned actions). Every third-party action is pinned by full commit SHA.
+    runs-on: ${{ (github.repository_id != '1489458432' || vars.CI_HOSTED == 'true') && 'ubuntu-latest' || fromJSON('["self-hosted","linux","x64","box-public"]') }}
+    permissions: {contents: read}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with: {enable-cache: false}
+      - name: actionlint
+        run: uvx --from 'actionlint-py==1.7.12.25' actionlint -color
+      - name: zizmor
+        run: uvx 'zizmor==1.33.1' --offline --min-severity low .github/workflows
+      - name: Every action is pinned by commit SHA
+        run: |
+          bad=$(grep -nE '^\s*(-\s*)?uses:\s*[^.][^@]*@' .github/workflows/*.yml | grep -vE '@[0-9a-f]{40}( |$)' || true)
+          if [ -n "$bad" ]; then echo "$bad"; echo "pin these by full commit SHA with a '# vX.Y.Z' comment"; exit 1; fi

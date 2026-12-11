@@ -1,0 +1,216 @@
+"""scripts/pr_review.py: the deterministic PR checks, on fixture pull requests (no network)."""
+
+import importlib.util
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+_spec = importlib.util.spec_from_file_location("pr_review", ROOT / "scripts" / "pr_review.py")
+pr_review = importlib.util.module_from_spec(_spec)
+sys.modules["pr_review"] = pr_review  # dataclasses look the module up while the class is built
+_spec.loader.exec_module(pr_review)
+
+SCRUB = (ROOT / "scripts" / "scrub_check.sh").read_text()
+BODY = """## What and why
+
+Status now fails with a clear message when the take folder does not exist, instead of a traceback. Closes #15.
+
+## How I verified it
+
+uv run pytest -q tests/test_cli.py
+
+## Checklist
+
+- [x] The PR title is a Conventional Commit subject
+- [x] Tests
+- [ ] Docs updated
+"""
+CL_BASE = "# Changelog\n\n## [Unreleased]\n\n- older entry\n\n## [0.3.0rc1] - 2026-12-01\n\n- first\n"
+CL_HEAD = CL_BASE.replace("- older entry\n", "- older entry\n- Fixed: `rushes status` on a missing folder.\n")
+
+
+def pr(title="fix(cli): fail clearly when the take folder is missing", body=BODY, labels=(), user="contributor", **kw):
+    return {
+        "title": title,
+        "body": body,
+        "labels": [{"name": n} for n in labels],
+        "mergeable": True,
+        "mergeable_state": "clean",
+        "user": {"login": user, "type": "User"},
+        "head": {"sha": "a" * 40},
+        **kw,
+    }
+
+
+def f(name, add=5, dele=1, patch=None, status="modified"):
+    return {
+        "filename": name,
+        "status": status,
+        "additions": add,
+        "deletions": dele,
+        "changes": add + dele,
+        "patch": patch if patch is not None else "@@ -1 +1 @@\n-old\n+new line\n",
+    }
+
+
+def commit(msg, email="dev@users.noreply.github.com", sha="c" * 40):
+    return {"sha": sha, "commit": {"message": msg, "author": {"email": email}}}
+
+
+GOOD_FILES = [f("src/rushes/cli.py"), f("tests/test_cli.py"), f("CHANGELOG.md")]
+
+
+def run(p=None, files=GOOD_FILES, commits=None, **kw):
+    kw.setdefault("changelog_base", CL_BASE)
+    kw.setdefault("changelog_head", CL_HEAD)
+    kw.setdefault("scrub_text", SCRUB)
+    return pr_review.review(p or pr(), files, commits or [commit("fix(cli): fail clearly")], **kw)
+
+
+def joined(items):
+    return "\n".join(items)
+
+
+def test_good_pr_passes_with_no_notes():
+    r = run()
+    assert r.ok and r.must == [] and r.suggest == []
+    text = pr_review.render(r, "a" * 40, "contributor")
+    assert text.startswith(pr_review.MARKER)
+    assert "Nothing blocking" in text and "Must fix" not in text and "@contributor" in text
+
+
+def test_missing_tests_is_a_suggestion():
+    r = run(files=[f("src/rushes/cli.py"), f("CHANGELOG.md")])
+    assert r.ok
+    assert "**Tests:**" in joined(r.suggest)
+
+
+def test_missing_changelog_fails_unless_labelled():
+    r = run(changelog_head=CL_BASE)
+    assert not r.ok and "**Changelog:**" in joined(r.must)
+    text = pr_review.render(r, "a" * 40, "contributor")
+    assert "Must fix" in text and "`pr-review` check passes once" in text
+    assert run(p=pr(labels=["no-changelog"]), changelog_head=CL_BASE).ok
+
+
+def test_changelog_line_in_a_released_section_does_not_count():
+    head = CL_BASE.replace("- first\n", "- first\n- sneaked in\n")
+    assert not run(changelog_head=head).ok
+
+
+def test_ai_trailer_fails_in_commits_and_description():
+    trailer = "Co-authored-by: " + "Cl" + "aude <noreply@anthr" + "opic.com>"
+    r = run(commits=[commit("fix(cli): x\n\n" + trailer)])
+    assert not r.ok and "**Attribution:**" in joined(r.must)
+    r = run(p=pr(body=BODY + "\n\U0001f916 Generated with " + "Cl" + "aude Code\n"))
+    assert not r.ok and "the PR description" in joined(r.must)
+    r = run(p=pr(body=BODY + "\nhttps://" + "cl" + "aude.ai/code/" + "session_x\n"))
+    assert not r.ok
+
+
+def test_human_co_author_is_welcome():
+    r = run(commits=[commit("fix(cli): x\n\nCo-authored-by: Ada Lovelace <ada@users.noreply.github.com>")])
+    assert r.ok
+
+
+def test_huge_diff_and_many_areas_are_suggestions():
+    files = [f(f"src/rushes/m{i}.py", add=40) for i in range(12)] + [
+        f("tests/test_m.py", add=50),
+        f("CHANGELOG.md"),
+        f("ui/src/App.svelte"),
+        f(".github/workflows/ci.yml"),
+    ]
+    r = run(files=files)
+    assert r.ok
+    s = joined(r.suggest)
+    assert "**Size:**" in s and "16 files" in s and "**Focus:**" in s
+
+
+def test_lockfiles_do_not_count_towards_size():
+    r = run(files=GOOD_FILES + [f("uv.lock", add=5000)])
+    assert "**Size:**" not in joined(r.suggest)
+
+
+def test_bad_title_and_empty_body_fail():
+    r = run(p=pr(title="Update cli.py", body=""))
+    m = joined(r.must)
+    assert "**PR title**" in m and "**Description:**" in m
+
+
+def test_unticked_checklist_and_missing_issue_link_for_features():
+    body = BODY.replace("[x]", "[ ]").replace(" Closes #15.", "")
+    r = run(p=pr(title="feat(cli): add a status flag", body=body))
+    s = joined(r.suggest)
+    assert r.ok and "**Checklist:**" in s and "**Issue link:**" in s
+
+
+def test_bots_skip_the_description_rules():
+    r = run(
+        p=pr(title="build(deps): bump x from 1 to 2", body="", user="dependabot[bot]")
+        | {"user": {"login": "dependabot[bot]", "type": "Bot"}},
+        files=[f("uv.lock")],
+    )
+    assert r.ok
+
+
+def test_private_data_in_added_lines_fails():
+    for line in [
+        "+path = '/ho" + "me/alice/takes/a.mp4'",
+        "+HOST = '192.168.1.20'",
+        "+mail = 'alice@gmail.com'",
+        "+token = 'ghp_" + "a" * 36 + "'",
+    ]:
+        r = run(files=GOOD_FILES + [f("docs/how-to/x.md", patch="@@ -0,0 +1 @@\n" + line + "\n")])
+        assert not r.ok and "**Private data:**" in joined(r.must), line
+    r = run(files=GOOD_FILES + [f("docs/x.md", patch="@@ -0,0 +1 @@\n+mail user@example.com, path /path/to/take\n")])
+    assert r.ok
+
+
+def test_binary_and_media_files_fail_unless_allowed():
+    files = GOOD_FILES + [
+        {"filename": "examples/clip.mp4", "status": "added", "additions": 0, "deletions": 0, "changes": 0, "patch": None}
+    ]
+    assert "examples/clip.mp4" in joined(run(files=files).must)
+    assert run(p=pr(labels=["binary-ok"]), files=files).ok
+    big = GOOD_FILES + [f("docs/data.json", patch=None) | {"patch": None}]
+    assert "1.5 MB" in joined(run(files=big, sizes={"docs/data.json": 1_500_000}).must)
+
+
+def test_new_dependencies_are_flagged_with_their_licence():
+    patch = '@@ -10,3 +10,4 @@\n dependencies = [\n+  "somelib>=1.2",\n+  "gpllib>=2",\n ]\n'
+    files = GOOD_FILES + [f("pyproject.toml", patch=patch)]
+    r = run(files=files, licences={("pypi", "somelib"): "MIT", ("pypi", "gpllib"): "GPL-3.0-only"})
+    assert "`somelib` (pypi, MIT)" in joined(r.suggest)
+    assert "`gpllib`" in joined(r.must) and "GPL-3.0-only" in joined(r.must)
+
+
+def test_docs_reminders_for_cli_and_schema():
+    files = [
+        f("src/rushes/cli.py", patch="@@ -1 +1,2 @@\n+    p.add_argument('--fast')\n"),
+        f("tests/test_cli.py"),
+        f("CHANGELOG.md"),
+        f("src/rushes/schema.py"),
+    ]
+    s = joined(run(files=files).suggest)
+    assert "docs/reference/cli.md" in s and "docs/profile-reference.md" in s
+
+
+def test_conflicts_fail_and_behind_is_a_note():
+    p = pr()
+    p["mergeable"], p["mergeable_state"] = False, "dirty"
+    assert "**Conflicts**" in joined(run(p=p).must)
+    assert "**Behind main** by 3" in joined(run(behind_by=3).suggest)
+
+
+def test_wip_commits_are_only_a_note():
+    r = run(commits=[commit("fix(cli): a"), commit("WIP stuff", sha="d" * 40)])
+    assert r.ok and "dddddd" in joined(r.suggest)
+
+
+@pytest.mark.parametrize("title", ["fix(cli): x", "docs: y"])
+def test_comment_footer_names_the_commit(title):
+    text = pr_review.render(run(p=pr(title=title)), "abcdef1234" + "0" * 30, "someone")
+    assert "Checked at abcdef1" in text and "What the PR bot checks" in text
