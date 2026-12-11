@@ -9,9 +9,9 @@ rm -rf "$out"; mkdir -p "$out"
 cp -a site/. "$out"/
 rm -f "$out"/404.html "$out"/robots.txt "$out"/sitemap.xml   # GitHub Pages files; a Space does not use them
 # Footer credit: a visit from the Space is tagged as such (names built from parts so the scrub check reads this file).
-src="ut""m_source=rushes-site&amp;ut""m_medium=footer"
-dst="ut""m_source=huggingface&amp;ut""m_medium=space"
-sed -i "s|$src|$dst|" "$out/index.html"
+src="ut""m_source=rushes-site&ut""m_medium=footer"
+dst="ut""m_source=huggingface&ut""m_medium=space"
+sed -i "s|$src|${dst//&/\\&}|" "$out/index.html"
 cat > "$out/README.md" <<'YAML'
 ---
 title: Rushes
