@@ -27,7 +27,7 @@
     "@sveltejs/vite-plugin-svelte": "7.3.3",
     "@testing-library/jest-dom": "8.0.0",
     "@testing-library/svelte": "5.4.2",
-    "@types/node": "22.20.7",
+    "@types/node": "26.6.11",
     "fast-check": "4.11.0",
     "jsdom": "31.0.1",
     "svelte-check": "4.7.9",
