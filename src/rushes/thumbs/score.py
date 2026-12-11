@@ -2,9 +2,10 @@
 
 ``scorecard(png, words, spec) -> dict``:
 
-- ``ocr_320`` / ``ocr_168``: share of the headline's words an OCR engine (RapidOCR, the ``ocr`` extra) reads back from
-  the candidate at both browse-tile and phone-suggestion sizes, enlarged only after shrinking. Without OCR, conservative
-  glyph-height gates stand in (``ocr_engine`` says which was used).
+- ``ocr_320`` / ``ocr_168``: share of the headline's words an OCR engine (RapidOCR, the ``ocr`` extra; else pytesseract
+  with the tesseract binary) reads back from the candidate at both browse-tile and phone-suggestion sizes, enlarged only
+  after shrinking (``ocr_engine`` says which read it). An empty headline scores 0 and fails ``text_missing``; without any
+  OCR engine both score 0 and fail ``ocr_unavailable`` with the install hint in ``ocr_fix``. Neither ever passes.
 - ``contrast_min``: the worst WCAG contrast of a word's colour against the pixels **behind its glyphs**: the word box
   minus the glyphs and their anti-aliasing band, taken at the ``BEHIND_PCT`` percentile nearest the text's luminance
   (a light patch behind white letters fails even on a dark frame). A word's glyphs come from its ``mask`` (a boolean
@@ -36,8 +37,6 @@ from PIL import Image
 FEED_W = 320  # feed tile width (320x180): every word must read at this size
 PHONE_W = 168  # the craft guide's literal one-second test (168x94)
 OCR_ZOOM = 4  # the feed tile is enlarged this much (bicubic) before OCR: the detail a viewer has, at a size OCR reads
-MIN_GLYPH_320 = 9.0  # px: the no-OCR fallback's legible glyph height at feed size
-MIN_GLYPH_168 = 7.0
 CORNER = (0.78, 0.80)  # bottom-right duration stamp: x >= 78 % of the width and y >= 80 % of the height
 BEHIND_PCT = 80  # percentile of the behind-glyph luminances nearest the text that counts (ignores 20 % outliers)
 GREY_MIN = 3.0  # WCAG large-text minimum, checked on the greyscale picture
@@ -128,20 +127,51 @@ def norm_words(text: str) -> list[str]:
     return [w for w in (re.sub(r"[^\w]", "", t).lower() for t in text.split()) if w]
 
 
+OCR_FIX = "install the ocr extra (uv sync --extra ocr, or pip install 'rushes[ocr]'): RapidOCR, or pytesseract plus the tesseract binary"
+
+
+class _Rapid:
+    name = "rapidocr"
+
+    def __init__(self) -> None:
+        from rapidocr import RapidOCR  # noqa: PLC0415
+
+        self.eng = RapidOCR()
+        logging.getLogger("RapidOCR").setLevel(logging.ERROR)  # it logs every model load and every empty detection
+
+    def __call__(self, img: Image.Image) -> set[str]:
+        res = self.eng(np.ascontiguousarray(np.asarray(img.convert("RGB"))[..., ::-1]))  # RapidOCR takes BGR arrays
+        return {t for line in (getattr(res, "txts", None) or []) for t in norm_words(line)}
+
+
+class _Tesseract:
+    name = "tesseract"
+
+    def __call__(self, img: Image.Image) -> set[str]:
+        import pytesseract  # noqa: PLC0415
+
+        return set(norm_words(pytesseract.image_to_string(img.convert("RGB"), config="--psm 11")))
+
+
+def _tesseract_ok() -> bool:
+    from ..screen import tesseract_available  # noqa: PLC0415
+
+    return tesseract_available()
+
+
 @functools.cache
 def _ocr_engine() -> Any:
+    """RapidOCR (the ``ocr`` extra), else pytesseract with the tesseract binary, else None (the gates then fail with
+    ``OCR_FIX``; they never pass on a guess)."""
     try:
-        from rapidocr import RapidOCR  # noqa: PLC0415
+        return _Rapid()
     except ImportError:
-        return None
-    eng = RapidOCR()
-    logging.getLogger("RapidOCR").setLevel(logging.ERROR)  # it logs every model load and every empty detection
-    return eng
+        pass
+    return _Tesseract() if _tesseract_ok() else None
 
 
 def _read(eng: Any, img: Image.Image) -> set[str]:
-    res = eng(np.ascontiguousarray(np.asarray(img.convert("RGB"))[..., ::-1]))  # RapidOCR takes BGR arrays
-    return {t for line in (getattr(res, "txts", None) or []) for t in norm_words(line)}
+    return eng(img)
 
 
 def ocr_feed(im: Image.Image, words: list[dict], want: list[str], width: int = FEED_W) -> tuple[set[str] | None, str]:
@@ -152,7 +182,7 @@ def ocr_feed(im: Image.Image, words: list[dict], want: list[str], width: int = F
     once every wanted word is found."""
     eng = _ocr_engine()
     if eng is None:
-        return None, "none"
+        return None, "unavailable"
     W, H = im.size
     k = width / W
     tile = im.convert("RGB").resize((width, max(1, round(H * k))), Image.LANCZOS)
@@ -172,7 +202,7 @@ def ocr_feed(im: Image.Image, words: list[dict], want: list[str], width: int = F
         got |= _read(eng, img)
         if all(_found(w, got) for w in want):
             break
-    return got, "rapidocr"
+    return got, str(getattr(eng, "name", "rapidocr"))
 
 
 def _found(word: str, got: set[str]) -> bool:
@@ -279,17 +309,16 @@ def scorecard(png: Path, words: list[dict], spec: dict) -> dict:
     lo, hi = (float(v) for v in spec.get("face_range", (0.40, 0.68)))
     max_words = int(spec.get("max_words", 4))
 
-    def readability(width: int, min_glyph: float) -> tuple[float, str]:
-        got, engine = ocr_feed(im, words, want, width) if want else (set(), "none")
-        if not want:
-            return 1.0, engine
-        if got is not None:
-            return sum(_found(w, got) for w in want) / len(want), engine
-        tall = [(w["box"][3] - w["box"][1]) * width / W >= min_glyph for w in words]
-        return (sum(tall) / len(want) if tall else 0.0), "none (glyph height)"
+    def readability(width: int) -> tuple[float, str]:
+        if not want:  # no headline: nothing can be read, so nothing passes (never a vacuous 1.0)
+            return 0.0, "none (no text)"
+        got, engine = ocr_feed(im, words, want, width)
+        if got is None:  # no OCR engine: fail with the fix, never guess from glyph heights
+            return 0.0, engine
+        return sum(_found(w, got) for w in want) / len(want), engine
 
-    ocr, engine = readability(FEED_W, MIN_GLYPH_320)
-    ocr_168, engine_168 = readability(PHONE_W, MIN_GLYPH_168)
+    ocr, engine = readability(FEED_W)
+    ocr_168, engine_168 = readability(PHONE_W)
     cons = [c for c in (word_contrast(arr, w) for w in words) if c is not None]
     greys = [c for c in (word_contrast(arr, w, grey=True) for w in words) if c is not None]
     cx, cy = CORNER[0] * W, CORNER[1] * H
@@ -312,6 +341,11 @@ def scorecard(png: Path, words: list[dict], spec: dict) -> dict:
         "clutter": round(clut, 4),
     }
     fails = []
+    if not want:
+        fails.append("text_missing")
+    if engine == "unavailable":
+        fails.append("ocr_unavailable")
+        card["ocr_fix"] = OCR_FIX
     if card["ocr_320"] < 1:
         fails.append("ocr_320")
     if card["ocr_168"] < 1:

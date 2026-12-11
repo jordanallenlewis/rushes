@@ -9,6 +9,27 @@ that checks it at feed size, and the candidates are ranked: `out/thumbnail_1.jpg
 take with a camera rush, the presenter comes from the camera and the screen remains as dimmed context. No face is
 ever generated, restored, relit or upscaled (ADR 0010).
 
+**Concepts follow the take's sources** (`take_sources`, recorded as `sources` on every card). A separate camera rush
+means `main` is a screen recording, and a lone `main` without a face track is treated as one: those takes get the
+screen concepts (`screen-grid`, `screen-callout`, `reaction-stat`). A lone `main` with a face track is a camera-only
+take: there is no screen to show, so it gets face-plus-text concepts only, one per template:
+
+| Template | Screen take | Camera-only take |
+|---|---|---|
+| `thumbnail/split` | `screen-grid` | `face-headline`: big face on the left, the headline on the right, over the presenter's own room blurred and dimmed |
+| `thumbnail/text-behind` | `reaction-stat` | `face-number`: a quantity spoken in the transcript, huge, beside the face on a clean brand surface (`face-keyword` when no quantity is spoken, or the model copy has none) |
+| `thumbnail/screen-callout` | `screen-callout` | `face-close`: a closer face on the right, the copy in the top-left band, over the blurred room |
+
+Camera-only cards carry no screen context (`context` and `context_t` are `null`, `backdrop` says what is behind the
+subject) and skip the screen gates (`screen_context`, `screen_grade`, `callout_clear`). Every card has the
+`concept_matches_sources` gate.
+
+**Copy is required.** Every candidate gets 2--4 words: the configured text, else the model tier's lines from
+`package`, else (no tier, a configured tier that produced no usable set, or every model line repeats the title)
+short transcript phrases, then the deterministic angle lines. `text_source` says which (`configured`, `local`,
+`hosted`, `transcript`, `rules`). A slot left without any copy fails the stage with the reason and the fix; an empty
+headline is never shipped.
+
 1. **Pick frames** (`rushes.thumbs.pick`). Presenter frames come from the kept pieces only. With
    `thumbnails.presenter_source = "auto"`, a camera rush with an analyzed face is preferred when the main rush is a
    screen recording; `main` and `cam` select a role explicitly, with a safe fallback to main. With a face track from `analyze`,
@@ -102,11 +123,11 @@ is registered, and a test checks this.
 
 ## Scorecard
 
-Every candidate is scored at full size and at 320 px wide (the feed tile, saved as `work/thumbs/thumbnail_N_320.jpg`).
+Every candidate is scored at full size and at 320 px wide (the feed tile, saved as `out/thumbnail_N_320.jpg`).
 
 | Field | Meaning | Pass |
 |---|---|---|
-| `ocr_320` | Share of the headline's words that RapidOCR (the `ocr` extra; models ship in the wheel, no download) reads from the 320 px tile, enlarged 4x so OCR sees the detail a viewer sees. Without RapidOCR it falls back to glyph height at feed size (`ocr_engine` says which). | 1 |
+| `ocr_320`, `ocr_168` | Share of the headline's words that RapidOCR (the `ocr` extra; models ship in the wheel, no download) reads from the 320 px tile (and the 168 px phone tile), enlarged 4x so OCR sees the detail a viewer sees. Without RapidOCR, pytesseract with the `tesseract` binary reads instead (`ocr_engine` says which). With no OCR engine both are 0 and the card fails `ocr_unavailable`, with the install hint in `ocr_fix`; an empty headline scores 0 and fails `text_missing`. Neither ever passes on a guess. | 1 |
 | `contrast_min` | The worst WCAG contrast of a word's colour against the pixels **behind its glyphs**: the word box minus the glyphs and their anti-aliasing band, at the 80th percentile nearest the text. A light patch behind white letters fails even on a dark frame. | >= `thumbnails.min_contrast` |
 | `words` | Words of the headline. | <= `thumbnails.max_words` |
 | `face_h` | Face height / thumbnail height; `null` for a text layout. | inside `thumbnails.face_range` |
@@ -127,7 +148,7 @@ Every candidate is scored at full size and at 320 px wide (the feed tile, saved 
 |---|---|---|
 | `thumbnails.count` | `3` | Number of candidates. 0 writes an empty list. |
 | `thumbnails.width`, `height` | `1280`, `720` | Candidate size. |
-| `thumbnails.text` | `"auto"` | A fixed string, `auto` (distinct 2--4 word curiosity-gap copy from the best configured text tier, scored against the title for complement, length, concreteness and uniqueness; deterministic rules only when no tier is configured), or `""`. The tier is asked for at least eight options and repaired once with rejects listed. Transcript fallback is never shipped while an LLM tier is configured. `edits.json` `thumbnail.text` wins. |
+| `thumbnails.text` | `"auto"` | A fixed string, or `auto` (distinct 2--4 word curiosity-gap copy from the best configured text tier, scored against the title for complement, length, concreteness and uniqueness). The tier is asked for at least eight options and repaired once with rejects listed. When no tier is configured, or a configured tier produces no usable set, short transcript phrases are used (recorded as `transcript`, with the model failure in `copy.json` `thumb_source.why`); model copy always wins when there is any. `edits.json` `thumbnail.text` wins. |
 | `thumbnails.max_words` | `4` | Maximum words (extra words are dropped; the scorecard checks it). |
 | `thumbnails.engine` | `"auto"` | `thumbnails/hyperframes-still`, `thumbnails/pillow`, or `auto`. |
 | `thumbnails.templates` | the three built-ins | One template per candidate in turn. |
@@ -147,13 +168,17 @@ Every candidate is scored at full size and at 320 px wide (the feed tile, saved 
   font files (`brand_values.font_dir`), and `work/thumbs_matte.fp`: the fingerprint of the matte engine the cut-out
   uses (id, version, weights, backend class) and the concrete model behind `model = "auto"`, so a new matte engine or
   model re-runs the stage. With no face in the take no cut-out can run, and no matte engine is selected for the key.
-- `out/thumbnail_1.jpg`, `out/thumbnail_2.jpg`, ...: the candidates, best first.
+- `out/thumbnail_1.jpg`, `out/thumbnail_2.jpg`, ...: the candidates at `thumbnails.width` x `height`, best first,
+  with `out/thumbnail_N_320.jpg` (feed) and `out/thumbnail_N_168.jpg` (phone) beside each. A re-run deletes the old
+  images and `out/thumbnails.json` together first, so an interrupted run never leaves an index pointing at missing
+  files.
 - `out/thumbnails.json` (`rushes.thumbnails/2`): one card per candidate, best first. Each card holds the scorecard,
   plus `template`, `layout` (`subject` or `text`), `depth` and `depth_reason`, `engine`, `source_t` (presenter-rush time, `null` without a frame),
   `context_t` (main-rush screen time), `subject_role` (`main` or `cam` for a subject layout),
-  `cutout` (engine, coverage, boxes), `face_reason`, `callout`, `word_boxes`, `feed`, every hands-off `attempt`, and a
+  `cutout` (engine, coverage, boxes), `face_reason`, `callout`, `word_boxes`, `file`, `feed`, `phone`, `concept`,
+  `sources`, `backdrop`, every hands-off `attempt`, and a
   `warning` when all attempts failed.
-- `work/thumbs/`: each candidate's canvas files, frames, cut-outs and feed tiles.
+- `work/thumbs/`: each candidate's canvas files, frames and cut-outs.
 
 `package` points `meta.json` at `out/thumbnail_1.jpg`, and `rushes publish` uploads it. Choosing and A/B testing on
 the platform stay with you: look at the candidates and copy your pick over `thumbnail_1.jpg` if you prefer another.
@@ -174,4 +199,4 @@ rushes run <take> --profile talking-head --set thumbnails.engine=thumbnails/pill
 rushes tools install hyperframes   # once, for the HTML engine
 ```
 
-The feed tiles in `work/thumbs/` serve as the contact sheet.
+The feed tiles in `out/` serve as the contact sheet.

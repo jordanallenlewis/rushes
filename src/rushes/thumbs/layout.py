@@ -53,6 +53,7 @@ TUCK_ZOOMS = (1.0, 1.12, 1.25, 1.4, 1.6)  # extra zoom towards the face the tuck
 FACE_PAD = 0.15  # text keeps this share of the face box clear on every side
 PANEL_FADE = 0.14  # a moved scrim fades out over this share of the canvas past its text band
 TEXT_MARGIN = 0.04  # canvas margin of a band chosen to keep text off the face
+SHOULDER_CROP_CONCEPTS = ("reaction-stat", "face-number", "face-keyword")  # big copy beside a chest-up crop
 CALLOUT_MIN_DETAIL = 5.0  # mean luma step per pixel a callout region needs (blurred backgrounds sit around 1-3)
 
 
@@ -605,7 +606,7 @@ def build(
     else:
         s, ox, oy = transform(frame.size, W, H, face, L.get("face") or {}, free_subject=use_subject)
         if use_subject and face is not None:
-            ox, oy = keep_head_inside(face, s, ox, oy, W, H, shoulder_crop=spec.get("concept") == "reaction-stat")
+            ox, oy = keep_head_inside(face, s, ox, oy, W, H, shoulder_crop=spec.get("concept") in SHOULDER_CROP_CONCEPTS)
     bg_s, bg_ox, bg_oy = transform(frame.size, W, H, None, {})
     bg = place(frame.convert("RGB"), W, H, bg_s, bg_ox, bg_oy)
     face_out = (

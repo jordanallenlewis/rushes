@@ -169,3 +169,13 @@ def screen_backdrop(img: Image.Image, *, stat: bool = False) -> tuple[Image.Imag
     softened = img.convert("RGB").filter(ImageFilter.GaussianBlur(radius=radius))
     softened = ImageEnhance.Brightness(softened).enhance(dim)
     return softened, {"blur_px": round(radius, 2), "brightness": dim, "kind": "stat" if stat else "screen-grid"}
+
+
+def camera_backdrop(img: Image.Image, *, variant: int = 0) -> tuple[Image.Image, dict[str, Any]]:
+    """The presenter's own room behind the cut-out on a camera-only take (no screen to show): blurred hard and dimmed,
+    so the face and the words carry the frame and the headline's contrast stays predictable."""
+    radius = max(2.0, img.width / (40 if variant % 2 else 56))
+    dim = 0.5 if variant % 2 else 0.42
+    softened = img.convert("RGB").filter(ImageFilter.GaussianBlur(radius=radius))
+    softened = ImageEnhance.Brightness(softened).enhance(dim)
+    return softened, {"blur_px": round(radius, 2), "brightness": dim, "kind": "camera-room"}
