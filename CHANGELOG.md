@@ -4,6 +4,8 @@ All notable changes are listed here. The format follows Keep a Changelog; versio
 
 ## [Unreleased]
 
+- Changed: the interview example names its speaker in a lower third on the first sentence, grades gently and allows two or three punch-ins in a short answer.
+
 - Changed: the remote matte inference batch is a performance setting, no longer part of the range-cache fingerprint (alpha may differ at the ULP level between batch sizes; precision, model and stride stay in the key); the widths a worker used are recorded in `state.json` as `engines[].worker_inference_batches`.
 - Fixed: remote job leases are 90 s (were 20 s); a job whose lease expired while the client still wanted it is leased again up to twice with a warning instead of failing the stage, late heartbeats are logged, and remote cancel errors say which side ended the job and why.
 - Fixed: a remote worker sizes the matte inference batch to the GPU memory free when a job starts and halves it when inference slows below 5 s a frame for 30 s (both reported to the client as matte warning events), and a cancelled or failed job releases its GPU sessions when no other job shares them.

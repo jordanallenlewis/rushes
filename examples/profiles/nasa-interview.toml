@@ -19,6 +19,11 @@ false_starts = "remove"
 
 [moves]
 style = "subtle"              # slow push-ins and punch-ins on the A-roll only (never under a B-roll span)
+max_per_min = 8.0             # an interview: two or three gentle punch-ins on the stressed beats of a short answer
+min_gap_s = 4.0
+
+[picture]
+eq = "contrast=1.05:saturation=1.08:gamma=0.98"  # a subtle, consistent grade: a touch more contrast and colour
 
 [captions]
 burn = true
@@ -63,7 +68,7 @@ music_where = "bookends"      # light music under the intro and outro only, none
 
 [graphics]
 enabled = true
-lower_third = { template = "", at = "off", title = "", subtitle = "" }  # no names, no titles, no brand
+lower_third = { template = "lower-third/clean", at = "first_sentence", title = "Gavin Schmidt", subtitle = "Director, NASA Goddard Institute for Space Studies" }  # the speaker on first appearance
 link_cards = true
 chapter_cards = false
 end_card = { template = "", title = "", subtitle = "" }

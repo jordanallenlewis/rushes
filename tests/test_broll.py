@@ -312,7 +312,9 @@ def test_example_nasa_interview_profile_loads_and_validates():
     ins = p.values["broll.inserts"]["gistemp"]
     assert ins["layout"] == "screen+cam" and "temperature anomal" in ins["phrases"]
     assert p.values["graphics.links"]["temperature anomalies"]["label"] == "GISTEMP data"
-    assert p.values["graphics.lower_third"]["template"] == ""
+    lt = p.values["graphics.lower_third"]
+    assert lt["at"] == "first_sentence" and lt["title"] and lt["subtitle"]  # the speaker is named on first appearance
+    assert p.values["moves.max_per_min"] >= 6 and p.values["picture.eq"]  # interview polish: punch-ins and a grade
     assert "NASA does not endorse Rushes" in p.values["package.description"]
 
 
