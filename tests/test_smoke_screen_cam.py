@@ -361,7 +361,9 @@ def _block_network(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return calls
 
 
-SMOKE_CPU_BUDGET_S = 350.0  # measured 193-210 CPU s (1.7 x: a real 2x slowdown fails); wall time varies with box load, CPU time does not much
+SMOKE_CPU_BUDGET_S = (
+    350.0  # measured 193-210 CPU s (1.7 x: a real 2x slowdown fails); wall time varies with box load, CPU time does not much
+)
 
 
 def _cpu_s() -> float:

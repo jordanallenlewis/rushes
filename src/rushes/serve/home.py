@@ -12,6 +12,7 @@ import errno
 import os
 import secrets
 import stat
+import threading
 from pathlib import Path
 
 from ..contract import RushesError
@@ -54,6 +55,9 @@ def rename_noreplace(dfd: int, old: str, new: str) -> bool:
     if err in _UNSUPPORTED:
         return False
     raise OSError(err, os.strerror(err), new)
+
+
+_PUBLISH_LOCK = threading.Lock()  # the check-then-rename publish where the file system has no atomic no-replace
 
 
 class Exists(Exception):
@@ -163,8 +167,8 @@ class Folder:
         """Give the finished ``temp`` its final ``name`` without ever replacing a file: a hard link (fails when the name
         is taken), then the temp name is removed. Where hard links are not available (some network or FAT file
         systems) the temp is renamed with renameat2 RENAME_NOREPLACE (Linux), which is atomic and refuses a taken name.
-        Elsewhere on POSIX there is no such rename, so the upload is refused (``RushesError``) rather than risk
-        replacing a file made in between. Windows: ``os.rename`` there refuses an existing name. ``Exists`` when the
+        Where neither exists the name is checked and the temp renamed under one lock (no clobber by another upload of
+        this server). Windows: ``os.rename`` there refuses an existing name. ``Exists`` when the
         name is taken; the temp is removed in every case."""
         try:
             if self.fd is not None:
@@ -181,11 +185,14 @@ class Folder:
                         return
                 except FileExistsError:
                     raise Exists(name) from None
-                raise RushesError(
-                    "stage_failed",
-                    "this file system cannot publish a file safely (no hard links and no atomic no-replace rename)",
-                    fix="use a take folder on a local file system (ext4, xfs, btrfs, APFS, NTFS), or copy the file into the folder yourself",
-                )
+                # Neither a hard link nor RENAME_NOREPLACE (a sandboxed kernel such as gVisor, some network file
+                # systems): refuse a taken name, then rename, both under one process-wide lock so two uploads of this
+                # server cannot both pass the check. Only a writer outside this server can still race the two steps.
+                with _PUBLISH_LOCK:
+                    if self.lexists(name):
+                        raise Exists(name)
+                    os.rename(temp, name, src_dir_fd=self.fd, dst_dir_fd=self.fd)
+                return
             if os.name != "nt":
                 raise RushesError(
                     "stage_failed",

@@ -724,12 +724,16 @@ def test_publish_without_hard_links_race_keeps_existing(root, monkeypatch):
     no_temps(root)
 
 
-def test_publish_without_any_safe_primitive_fails_safely(root, monkeypatch):
-    _link_fails(monkeypatch, then=lambda: (root / "take1" / "x.mp4").write_bytes(b"first"))
+def test_publish_without_link_or_noreplace_rename_checks_then_renames(root, monkeypatch):
+    """Sandboxed kernels (gVisor) have neither: a free name is published, a taken one is refused, never replaced."""
     monkeypatch.setattr(home, "_renameat2", lambda: None)
+    _link_fails(monkeypatch)
+    r = put(make_client(root), "take1", "y.mp4", b"hello")
+    assert r.status_code == 201, r.text
+    assert (root / "take1" / "y.mp4").read_bytes() == b"hello"
+    _link_fails(monkeypatch, then=lambda: (root / "take1" / "x.mp4").write_bytes(b"first"))
     r = put(make_client(root), "take1", "x.mp4", b"second")
-    assert r.status_code == 500 and "cannot publish a file safely" in r.json()["error"]["message"], r.text
-    assert r.json()["error"]["fix"]
+    assert r.status_code == 409 and r.json()["error"]["kind"] == "locked", r.text
     assert (root / "take1" / "x.mp4").read_bytes() == b"first"
     no_temps(root)
 

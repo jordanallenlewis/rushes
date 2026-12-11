@@ -18,6 +18,12 @@ TOKEN = "test-token-0123456789"
 WORDS = [{"w": "hello", "t0": 0.1, "t1": 0.4}, {"w": "there.", "t0": 0.5, "t1": 0.9}]
 
 
+@pytest.fixture(autouse=True)
+def _in_process_engines(monkeypatch):
+    """The fake engine below lives in this process; child-process isolation has its own tests (test_worker_isolation)."""
+    monkeypatch.setenv("RUSHES_WORKER_ISOLATE", "0")
+
+
 @pytest.fixture
 def fake_whisper(monkeypatch):
     """faster-whisper replaced by a recorder: any backend 'works' (the worker and the client share this process)."""

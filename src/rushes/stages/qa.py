@@ -2365,7 +2365,7 @@ def _needs(profile: object) -> list[str]:
     fixed += ["work/sfx.json", "work/mix_sfx.wav", "work/voice_bus.wav", "work/voice.wav"]
     if profile.get("qa.expect_features"):  # type: ignore[attr-defined]
         fixed += [f for f in FEATURE_INPUTS if f not in fixed]
-    fixed += ["work/words.json", "work/trims.json"]  # disfluency_family: veto positions
+    fixed += ["work/words.json", "work/trims.json", "work/sentences.json"]  # disfluency veto positions; caption cue sentences
     return [
         *fixed,
         "work/words_out.json",
@@ -2458,7 +2458,14 @@ def _inputs(ctx: Ctx) -> list[Path]:
     fixed += list(dict.fromkeys(f"work/{e.artifact}.json" for e in (*PICTURE_LAYER_GATES, *NOTICE_SOURCES)))
     if ctx.p("qa.expect_features"):  # what features_family reads beyond the gates' own inputs
         fixed += [f for f in FEATURE_INPUTS if f not in fixed]
-    optional = ("work/words_out.json", "work/voice_edit.wav", "work/voice_bus.wav", "work/words.json", "work/trims.json")
+    optional = (
+        "work/words_out.json",
+        "work/voice_edit.wav",
+        "work/voice_bus.wav",
+        "work/words.json",
+        "work/sentences.json",
+        "work/trims.json",
+    )
     present = [p for f in optional if (p := ctx.outdir / f).exists()]
     alpha_files = [*ctx.w("matte").glob("*.mkv"), *ctx.w("camoverlay").glob("*.mov")]
     inputs = [ctx.outdir / f for f in fixed] + present + overlays_mod.files(ctx) + alpha_files

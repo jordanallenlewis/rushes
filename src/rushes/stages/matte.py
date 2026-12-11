@@ -86,7 +86,9 @@ AUTO_LOW_FACE_SPEED = 0.015  # normalized frame diagonals per second
 AUTO_HIGH_FACE_SPEED = 0.08
 CHECK_EVERY = 5  # the refinement's blockiness is measured on every 5th frame (its area loss on every frame)
 REFINE_ALGO = "matte-refine/2"  # bump when picture.refine changes its pixels (range cache key of refined pieces)
-FOREGROUND_ALGO = "matte-static-foreground/2"  # /2: the clamp never lowers alpha (a soft mask value over a solid subject drew contour lines)
+FOREGROUND_ALGO = (
+    "matte-static-foreground/2"  # /2: the clamp never lowers alpha (a soft mask value over a solid subject drew contour lines)
+)
 FOREGROUND_SAMPLES = 12
 FOREGROUND_WIDTH = 640
 PIPELINE_AHEAD = 2  # the piece being posted plus at most two upload/infer pieces

@@ -860,7 +860,7 @@ class Client:
                         self.clear_busy()
                         return obj
                     e = obj.get("error") if isinstance(obj.get("error"), dict) else {}
-                    kind = e.get("kind") if e.get("kind") in ENGINE_ERROR_KINDS else "protocol"
+                    kind = str(e["kind"]) if e.get("kind") in ENGINE_ERROR_KINDS else "protocol"
                     text = str(e.get("message") or "")
                     if kind == "unavailable" and (e.get("busy") or text.startswith("worker busy: ")):
                         ra = e.get("retry_after")

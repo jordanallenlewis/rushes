@@ -1046,7 +1046,9 @@ def pick_frame_scores(
     if not times:
         return []
     step = max(1, len(times) // CANDIDATES)
-    cand = sorted({snap_to_pause(t, words) for t in times[::step]})
+    # every real pause is a candidate: a strided sample can step over a short pause, so which frame won then depended
+    # on where the stride happened to land
+    cand = sorted({snap_to_pause(t, words) for t in times[::step]} | set(pause_candidates(words, times[0], times[-1])[:24]))
     scores = frame_scores(rush, [round(t + off, 3) for t in cand])
     bonus = {round(t + off, 3): (PAUSE_BONUS if pause_at(t, words) else 1.0) for t in cand}
     ranked = sorted(scores, key=lambda t: -scores[t]["q"] * bonus.get(t, 1.0))
