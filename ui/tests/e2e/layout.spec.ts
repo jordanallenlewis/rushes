@@ -70,6 +70,7 @@ async function problems(page: Page): Promise<string[]> {
 
 test('run view: no clipped or overlapping controls at 1080p', async ({ page }) => {
   await page.goto('#/take/sample-take/talking-head/run');
+  await page.getByRole('button', { name: 'Details' }).click();
   await expect(page.getByLabel('Pipeline stages')).toBeVisible();
   await page.waitForTimeout(800);
   expect(await problems(page)).toEqual([]);
@@ -122,7 +123,7 @@ test.describe('390 px layout', () => {
       await page.goto(path);
       await page.waitForTimeout(800);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
-      await expect(page.getByRole('tab', { name: 'Progress' })).toBeVisible();
+      await expect(page.getByRole('tab', { name: 'Run' })).toBeVisible();
     });
   }
 });

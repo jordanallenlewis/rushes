@@ -1,0 +1,1 @@
+The roadmap is rewritten as a path to 1.0 by feature set and polish: milestones 0.3 to 0.7 each list what they add, the checks that say they are done and the polish bar, and the 1.0 section defines the release contract. No dates.

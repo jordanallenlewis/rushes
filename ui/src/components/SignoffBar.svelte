@@ -68,12 +68,12 @@
   .pill:hover { background: var(--c-raised); }
   .pill.skeleton { height: 36px; border: none; }
   .pill i { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-style: normal; font-weight: 700; font-size: 12px; color: var(--c-bg); }
-  .signed i { background: var(--c-ok); }
-  .stale i { background: var(--c-warn); }
+  .signed i { background: var(--c-success); }
+  .stale i { background: var(--c-warning); }
   .missing i { box-shadow: inset 0 0 0 1.5px var(--c-faint); }
   .pill b { font-weight: 600; }
   .pill small { color: var(--c-muted); font-size: var(--fs-sm); max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .stale small { color: var(--c-warn); }
+  .stale small { color: var(--c-warning); }
   .arrow { color: var(--c-faint); display: grid; }
   .pop { position: absolute; top: 46px; left: 0; z-index: 20; width: 340px; padding: 14px; box-shadow: var(--e-3); display: flex; flex-direction: column; gap: 8px; }
   .pop h3 { font-size: var(--fs-lg); }

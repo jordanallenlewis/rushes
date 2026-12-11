@@ -106,17 +106,17 @@
   .text { color: var(--c-muted); font-size: var(--fs-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .current .text { color: var(--c-text); white-space: normal; text-wrap: pretty; }
   .badge { font-size: var(--fs-xs); font-weight: 600; padding: 1px 7px; border-radius: var(--r-pill); }
-  .stale { color: var(--c-warn); background: color-mix(in srgb, var(--c-warn) 14%, transparent); }
-  .old { color: var(--c-accent); background: var(--c-accent-soft); }
+  .stale { color: var(--c-warning); background: var(--c-warning-tint); }
+  .old { color: var(--c-muted); background: var(--c-raised); }
   .acts { display: flex; gap: 6px; }
   @media (pointer: coarse) {
     .acts { gap: 8px; }
     .yn { width: 44px; height: 44px; }
   }
   .yn { width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center; border: 1px solid var(--c-line); background: var(--c-surface); color: var(--c-muted); cursor: pointer; transition-property: background-color, color, transform; transition-duration: var(--m-fast); }
-  .ro { font-size: var(--fs-xs, 11px); color: var(--c-faint, var(--c-muted)); padding: 0 6px; }
+  .ro { font-size: var(--fs-xs); color: var(--c-faint); padding: 0 6px; }
   .yn:active { transform: scale(0.94); }
-  .yn.yes { background: color-mix(in srgb, var(--c-ok) 18%, transparent); border-color: transparent; color: var(--c-ok); }
-  .yn.no { background: color-mix(in srgb, var(--c-bad) 18%, transparent); border-color: transparent; color: var(--c-bad); }
+  .yn.yes { background: var(--c-success-tint); border-color: transparent; color: var(--c-success); }
+  .yn.no { background: var(--c-danger-tint); border-color: transparent; color: var(--c-danger); }
   .empty { padding: 16px; color: var(--c-muted); }
 </style>

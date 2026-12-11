@@ -14,7 +14,8 @@ test('take list and contract load from the real server', async ({ page }) => {
 test('run view connects to the event stream', async ({ page }) => {
   test.skip(!take, 'RUSHES_E2E_TAKE not set');
   await page.goto(`#/take/${take}/${profile}/run`);
-  await expect(page.getByText(/^(Idle|Live|Paused)$/)).toBeVisible();
+  await expect(page.getByRole('status')).toContainText(/Idle|Running|Paused|Done|Stopped|Failed|Needs you/);
+  await page.getByRole('button', { name: 'Details' }).click();
   await expect(page.getByLabel('Pipeline stages').getByRole('button').first()).toBeVisible();
 });
 

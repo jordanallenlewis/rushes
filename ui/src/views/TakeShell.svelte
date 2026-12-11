@@ -1,247 +1,264 @@
 <script lang="ts">
-  import * as Tabs from '$lib/components/ui/tabs';
-  import { Button } from '$lib/components/ui/button';
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { app } from '../lib/app.svelte';
   import { Session } from '../lib/session.svelte';
   import { bindKeys } from '../lib/keys';
   import { autonomy, runRequestFor } from '../lib/autonomy.svelte';
+  import { interrupted } from '../lib/runs';
+  import { summarize } from '../lib/runState';
+  import { withSchedStatus } from '../lib/runModel';
+  import AgentPanel from '../components/AgentPanel.svelte';
+  import ModeChip from '../components/ModeChip.svelte';
+  import ConfirmDialog from '../components/ConfirmDialog.svelte';
+  import EmptyState from '../components/EmptyState.svelte';
+  import FinalCheck from '../components/FinalCheck.svelte';
+  import HealthLine from '../components/HealthLine.svelte';
   import Icon from '../components/Icon.svelte';
   import Logo from '../components/Logo.svelte';
-  import AgentPanel from '../components/AgentPanel.svelte';
-  import AutonomyDial from '../components/AutonomyDial.svelte';
-  import RunView from './RunView.svelte';
-  import ReviewView from './ReviewView.svelte';
-  import OutputsView from './OutputsView.svelte';
-  import RunSwitcher from '../components/RunSwitcher.svelte';
   import RunNotice from '../components/RunNotice.svelte';
-  import EmptyState from '../components/EmptyState.svelte';
+  import RunSwitcher from '../components/RunSwitcher.svelte';
   import { TakeRuns } from '../lib/takeRuns.svelte';
-  import { MediaQuery } from 'svelte/reactivity';
-  import MobileSheet from '../components/MobileSheet.svelte';
+  import OutputsView from './OutputsView.svelte';
+  import ReviewView from './ReviewView.svelte';
+  import RunView from './RunView.svelte';
 
   let { take, profile }: { take: string; profile: string } = $props();
-  // The shell is keyed on take/profile by App, so the initial values are the only ones.
   // svelte-ignore state_referenced_locally
   const s = new Session(take, profile);
   // svelte-ignore state_referenced_locally
   const runs = new TakeRuns(take);
   let busy = $state(false);
+  let startedMode = $state(autonomy.level);
+  let now = $state(Date.now() / 1000);
+  let moreOpen = $state(false);
+  let moreButton: HTMLButtonElement;
+  let menu = $state<HTMLDivElement>();
+  let confirmState = $state<null | { title: string; message: string; confirmLabel: string; cancelLabel?: string; destructive?: boolean; action: () => void }>(null);
+
+  const run = $derived(withSchedStatus(s.run, s.status?.stages, s.status?.schedule?.deps, s.status?.schedule?.mode));
+  const interruptedEvent = $derived.by(() => {
+    const stage = run.order.find((name) => run.stages[name]?.error?.kind === 'interrupted');
+    return stage ? { stage, at: run.lastT, done: run.doneCount } : null;
+  });
+  const stopped = $derived(!s.active && !(run.ended && run.ok) ? (interrupted(s.status) ?? interruptedEvent) : null);
+  const live = $derived(!!s.active);
+  // The mode the live run really has: read from how it was started (any browser, the CLI), else what this page asked for.
+  const runMode = $derived.by(() => {
+    const argv = s.active?.argv;
+    if (argv?.some((a) => a.includes('review.signoff=true'))) return 'hands-on';
+    if (argv?.includes('--no-signoff')) return 'hands-off';
+    return argv?.length ? 'guided' : startedMode;
+  });
+  const paused = $derived(s.active?.state === 'paused');
+  const summary = $derived(summarize({ r: run, active: !!s.active, paused: !!paused, lastSecs: s.lastSecs, now, signoff: s.signoff, questions: s.agent.uncertain, stopped, videoSecs: s.duration }));
+  const hasRun = $derived(!!run.run || !!s.status || run.ended);
+  const modeLive = $derived(!!s.active || summary.kind === 'needs-you');
 
   onMount(() => {
-    s.open();
-    runs.open();
+    s.open(); runs.open();
+    const timer = setInterval(() => (now = Date.now() / 1000), 30_000);
     const unbind = bindKeys([
-      { keys: '1', what: 'Progress view', group: 'General', run: () => app.go({ view: 'run' }) },
+      { keys: '1', what: 'Run view', group: 'General', run: () => app.go({ view: 'run' }) },
       { keys: '2', what: 'Review view', group: 'General', run: () => app.go({ view: 'review' }) },
       { keys: '3', what: 'Outputs: everything the run made', group: 'General', run: () => app.go({ view: 'outputs' }) },
       { keys: 'I', what: 'Show or hide the agent panel', group: 'General', run: () => (app.agentOpen = !app.agentOpen) },
-      { keys: 'P', what: 'Pause or resume the run (with confirmation)', group: 'Run', run: () => void confirmKeyControl() },
+      { keys: 'P', what: 'Pause or resume this run', group: 'Run', run: () => void confirmKeyControl() },
       { keys: 'O', what: 'Open the output folder', group: 'Run', run: () => (app.caps.open_folder ? void openOut() : undefined) },
     ]);
-    return () => {
-      unbind();
-      s.close();
-      runs.close();
-    };
+    return () => { clearInterval(timer); unbind(); s.close(); runs.close(); };
   });
 
-  async function startRun() {
+  async function startRun(opts?: { from?: string; set?: string[] }) {
     busy = true;
     try {
-      await app.client.run(take, runRequestFor(profile, autonomy.level, app.caps.signoff));
-      await s.refreshRun();
-      void runs.refresh();
-      app.go({ view: 'run' });
-    } catch (e) {
-      app.error(e, 'Could not start the run');
-    } finally {
-      busy = false;
-    }
+      startedMode = autonomy.level;
+      await app.client.run(take, { ...runRequestFor(profile, autonomy.level, app.caps.signoff), ...(opts && typeof opts.from === 'string' ? { from: opts.from } : {}), ...(opts?.set?.length ? { set: opts.set } : {}) });
+      await s.refreshRun(); void runs.refresh(); app.go({ view: 'run' });
+    } catch (error) { app.error(error, 'Could not start the run'); }
+    finally { busy = false; }
   }
   async function startFromHeader() {
-    if (!runs.loaded) await runs.refresh();
-    const completed = runs.row(profile)?.status === 'done' || (s.run.ended && s.run.ok === true);
-    if (completed && !confirm(`Run ${take} again? A new full run may replace outputs for ${profile}.`)) return;
+    if (hasRun) {
+      confirmState = { title: 'Run from the start?', message: `Run ${take} again? A new full run may replace outputs for ${profile}.`, confirmLabel: 'Run again', cancelLabel: 'Cancel', action: () => void startRun() };
+      return;
+    }
     await startRun();
   }
   async function control(action: 'pause' | 'resume' | 'cancel') {
     if (!s.active) return;
     busy = true;
     try {
-      s.active = await app.client.control(s.active.run_id, action);
+      const next = await app.client.control(s.active.run_id, action);
+      s.active = next.state === 'running' || next.state === 'paused' ? next : null;
       if (action === 'cancel') app.toast('info', 'Run cancelled');
-    } catch (e) {
-      app.error(e, `Could not ${action} the run`);
-    } finally {
-      busy = false;
     }
+    catch (error) { app.error(error, `Could not ${action} the run`); }
+    finally { busy = false; }
   }
   function confirmKeyControl() {
     if (!s.active) return;
-    const action = s.active.state === 'paused' ? 'resume' : 'pause';
-    if (confirm(`${action === 'pause' ? 'Pause' : 'Resume'} this run?`)) void control(action);
+    const action = paused ? 'resume' : 'pause';
+    confirmState = { title: `${paused ? 'Resume' : 'Pause'} this run?`, message: `${paused ? 'Resume' : 'Pause'} this run? Finished stages and their cached work are kept.`, confirmLabel: paused ? 'Resume' : 'Pause', cancelLabel: paused ? 'Cancel' : 'Keep running', action: () => void control(action) };
   }
   function cancelRun() {
     if (!s.active) return;
-    const current = s.run.current ? s.run.stages[s.run.current] : null;
-    const lost = current?.fraction != null ? ` ${Math.round(current.fraction * 100)}% of ${current.name} has run and will be lost.` : ' Work already completed in the current stage may be lost.';
-    if (confirm(`Cancel the run for ${take}?${lost}`)) void control('cancel');
+    const current = run.current ? run.stages[run.current] : null;
+    const lost = current?.fraction != null ? `${Math.round(current.fraction * 100)}% of ${current.name} has run and will be lost.` : 'Work already completed in the current stage may be lost.';
+    confirmState = { title: 'Cancel this run?', message: `Cancel the run for ${take}? ${lost}`, confirmLabel: 'Cancel run', cancelLabel: 'Keep running', destructive: true, action: () => void control('cancel') };
+  }
+  function closeConfirm(runAction = false) {
+    const action = confirmState?.action; confirmState = null; if (runAction) action?.();
   }
   async function openOut() {
-    try {
-      const r = await app.client.openFolder(take, profile, 'out');
-      app.toast('ok', `Opened ${r.path}`);
-    } catch (e) {
-      const path = (e as { envelope?: { error?: { file?: string } } }).envelope?.error?.file;
-      if (path) {
-        await navigator.clipboard?.writeText(path).catch(() => undefined);
-        app.toast('info', `The output folder is on the machine running Rushes; path copied: ${path}`);
-      } else app.error(e, 'Could not open the output folder');
+    try { const result = await app.client.openFolder(take, profile, 'out'); app.toast('ok', `Opened ${result.path}`); }
+    catch (error) {
+      const path = (error as { envelope?: { error?: { file?: string } } }).envelope?.error?.file;
+      if (path) { await navigator.clipboard?.writeText(path).catch(() => undefined); app.toast('info', `Output path copied: ${path}`); }
+      else app.error(error, 'Could not open the output folder');
     }
   }
-
-  const live = $derived(!!s.active);
-  const paused = $derived(s.active?.state === 'paused');
-  const mobile = new MediaQuery('(max-width: 1099px)');
+  function closeMore(returnFocus = true) { moreOpen = false; if (returnFocus) requestAnimationFrame(() => moreButton?.focus()); }
+  function menuKey(e: KeyboardEvent) {
+    const items = [...(menu?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not([disabled])') ?? [])];
+    const at = items.indexOf(document.activeElement as HTMLButtonElement);
+    if (e.key === 'Escape') { e.preventDefault(); closeMore(); }
+    else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); items[(at + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus(); }
+    else if (e.key === 'Home') { e.preventDefault(); items[0]?.focus(); }
+    else if (e.key === 'End') { e.preventDefault(); items.at(-1)?.focus(); }
+  }
+  function openMore() { moreOpen = !moreOpen; if (moreOpen) requestAnimationFrame(() => menu?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus()); }
+  // The strip's own primary button holds the handler; make sure the Run view (and so the strip) is showing first.
+  async function phoneAction() {
+    if (app.route.view !== 'run') { app.go({ view: 'run' }); await tick(); await new Promise((resolve) => requestAnimationFrame(resolve)); }
+    if (summary.kind === 'done') { app.go({ view: 'review' }); return; }
+    (document.querySelector('.status-strip .btn.primary') as HTMLButtonElement | null)?.click();
+  }
+  function chooseProfile() { closeMore(false); (document.querySelector('.crumb .cur') as HTMLButtonElement | null)?.click(); }
+  const statusIcon = $derived(summary.kind === 'failed' ? 'octagon' : summary.kind === 'needs-you' ? 'person' : summary.kind === 'done' ? 'check' : summary.kind === 'running' || summary.kind === 'starting' ? 'dot-lg' : 'pause');
 </script>
 
 <header class="bar">
-  <div class="identity">
-    <button class="brand" onclick={() => app.go({ view: 'takes', take: null })} aria-label="All takes"><Logo /><span>Rushes</span></button>
-    <nav class="crumb" aria-label="Take">
-      <h1 class="take" title={take}>{take}</h1>
-      <RunSwitcher {profile} {runs} />
-    </nav>
-    <span class="conn {s.conn === 'norun' ? 'live' : s.conn}" title={s.conn === 'live' || s.conn === 'norun' ? 'Connected to Rushes' : s.conn === 'busy' ? 'Too many open windows on this take; retrying' : 'Reconnecting to Rushes'}>
-      <i></i><span class="word">{s.conn === 'live' ? (live ? (paused ? 'Paused' : 'Live') : 'Idle') : s.conn === 'norun' ? 'No run yet' : s.conn === 'busy' ? 'Busy' : s.conn === 'retrying' ? 'Reconnecting' : 'Connecting'}</span>
-    </span>
+  <button class="brand" onclick={() => app.go({ view: 'takes', take: null })} aria-label="All takes"><Logo /><span>Rushes</span></button>
+  <nav class="crumb" aria-label="Take"><span class="take" title={take}>{take}</span><RunSwitcher {profile} {runs} /></nav>
+  <div class="tabs" role="tablist">
+    <button role="tab" title="Run (1)" aria-selected={app.route.view === 'run'} class:on={app.route.view === 'run'} onclick={() => app.go({ view: 'run' })}>Run</button>
+    <button role="tab" title="Review (2)" aria-selected={app.route.view === 'review'} class:on={app.route.view === 'review'} onclick={() => app.go({ view: 'review' })}>Review</button>
+    <button role="tab" title="Outputs (3)" aria-selected={app.route.view === 'outputs'} class:on={app.route.view === 'outputs'} onclick={() => app.go({ view: 'outputs' })}>Outputs</button>
   </div>
-  <Tabs.Root value={app.route.view} onValueChange={(v) => app.go({ view: v as 'run' | 'review' | 'outputs' })} class="tabs">
-    <Tabs.List aria-label="View" class="h-9">
-      <Tabs.Trigger value="run" class="px-3">Progress <span class="kbd">1</span></Tabs.Trigger>
-      <Tabs.Trigger value="review" class="px-3">Review <span class="kbd">2</span></Tabs.Trigger>
-      <Tabs.Trigger value="outputs" class="px-3">Outputs <span class="kbd">3</span></Tabs.Trigger>
-    </Tabs.List>
-  </Tabs.Root>
   <div class="sp"></div>
-  {#if !mobile.current}<AutonomyDial {take} {profile} />{/if}
-  <div class="actions">
-    {#if live && !s.loadError}
-      <Button variant="outline" size="sm" disabled={busy} onclick={() => control(paused ? 'resume' : 'pause')}><Icon name={paused ? 'play' : 'pause'} size={14} />{paused ? 'Resume' : 'Pause'}</Button>
-      <Button variant="destructive" size="sm" disabled={busy} onclick={cancelRun}><Icon name="stop" size={14} />Cancel</Button>
-    {:else if !s.loadError}
-      <Button variant="default" size="sm" disabled={busy} onclick={startFromHeader}><Icon name="play" size={14} />Run</Button>
+  {#if s.conn !== 'live' && s.conn !== 'norun' && !s.loadError}<span class="conn">Reconnecting</span>{/if}
+  <span class="status-pill {summary.pill.tone}" role="status"><Icon name={statusIcon} size={13} />{summary.pill.label}</span>
+  <ModeChip liveMode={modeLive ? runMode : null} />
+  {#if live && !paused && !s.loadError}<button class="btn" disabled={busy} onclick={() => control('pause')}><Icon name="pause" />Pause</button>
+  {:else if live && paused}<button class="btn primary" disabled={busy} onclick={() => control('resume')}><Icon name="play" />Resume</button>
+  {:else if summary.kind === 'idle' && !s.loadError}<button class="btn primary" disabled={busy} onclick={startFromHeader}><Icon name="play" />Run</button>{/if}
+  <div class="more-wrap">
+    <button class="btn icon ghost" bind:this={moreButton} aria-label="More: cancel run, output folder, shortcuts" aria-haspopup="menu" aria-expanded={moreOpen} onclick={openMore}><Icon name="more" /></button>
+    {#if moreOpen}
+      <div class="menu panel" bind:this={menu} role="menu" tabindex="-1" onkeydown={menuKey}>
+        {#if s.active}<button role="menuitem" onclick={() => { closeMore(false); cancelRun(); }}>Cancel run</button>{/if}
+        {#if hasRun}<button role="menuitem" onclick={() => { closeMore(false); void startFromHeader(); }}>{run.ended ? 'Run again' : 'Run from the start'}</button>{/if}
+        {#if app.caps.open_folder}<button role="menuitem" onclick={() => { closeMore(); void openOut(); }}>Open output folder</button>{/if}
+        <button class="phone-profile" role="menuitem" onclick={chooseProfile}>Change profile ({profile})</button>
+        <button role="menuitem" onclick={() => { closeMore(); app.sheet = true; }}>Keyboard shortcuts</button>
+        <button class="agent-toggle" role="menuitem" onclick={() => { closeMore(); app.agentOpen = !app.agentOpen; }}>{app.agentOpen ? 'Hide' : 'Show'} agent panel</button>
+      </div>
     {/if}
-  </div>
-  <div class="tools">
-    {#if app.caps.open_folder}<Button variant="ghost" size="sm" onclick={openOut} title="Open the output folder (O)"><Icon name="folder" /><span class="outlabel">Output</span></Button>{/if}
-    <Button class="shortcuts" variant="ghost" size="icon-sm" aria-label="Keyboard shortcuts" onclick={() => (app.sheet = true)}><Icon name="keyboard" /></Button>
-    <Button variant={app.agentOpen ? 'secondary' : 'ghost'} size="icon-sm" aria-label="Agent panel" aria-pressed={app.agentOpen} onclick={() => (app.agentOpen = !app.agentOpen)}><Icon name="bot" /></Button>
   </div>
 </header>
 
-{#if mobile.current}<div class="mobile-autonomy"><AutonomyDial {take} {profile} /></div>{/if}
+{#if !s.loadError}<RunNotice {s} {runs} {profile} />{/if}
 
-{#if !s.loadError}<RunNotice {s} {runs} {profile} {busy} onresume={startRun} />{/if}
-
-<div class="body" class:agent={app.agentOpen && !mobile.current}>
+<div class="body" class:agent={app.agentOpen}>
   <div class="view">
     {#if s.loadError}
-      <div class="panel missing">
-        <EmptyState icon="warn" title={s.loadError.status === 404 ? `No take called ${take}` : `No profile called ${profile}`}>
-          <p>{s.loadError.message}</p>
-          {#if s.loadError.fix}<p class="fix">{s.loadError.fix}</p>{/if}
-          <Button variant="outline" onclick={() => app.go({ view: 'takes', take: null })}>Back to all takes</Button>
-        </EmptyState>
-      </div>
-    {:else if app.route.view === 'review'}
-      <ReviewView {s} />
-    {:else if app.route.view === 'outputs'}
-      <OutputsView {s} {runs} />
-    {:else}
-      <RunView {s} onstart={startRun} />
-    {/if}
+      <div class="panel missing"><EmptyState icon="warn" title={s.loadError.status === 404 ? `No take called ${take}` : `No profile called ${profile}`}><p>{s.loadError.message}</p>{#if s.loadError.fix}<p class="fix">{s.loadError.fix}</p>{/if}<button class="btn" onclick={() => app.go({ view: 'takes', take: null })}>Back to all takes</button></EmptyState></div>
+    {:else if app.route.view === 'review'}<ReviewView {s} />
+    {:else if app.route.view === 'outputs'}<OutputsView {s} {runs} />
+    {:else}<RunView {s} {summary} {startRun} />{/if}
   </div>
-  {#if app.agentOpen && !mobile.current}
-    <div class="side desktop-agent"><AgentPanel {s} /></div>
-  {/if}
+  <aside class="side" class:open={app.agentOpen} aria-label="Run assistant">
+    {#if summary.failure}<FinalCheck failure={summary.failure} />{/if}
+    <div class="agent-panel"><AgentPanel {s} {summary} /></div>
+    <HealthLine notices={run.notices} />
+  </aside>
 </div>
 
-{#if mobile.current}
-  <MobileSheet bind:open={app.agentOpen} title="Agent" description="What Rushes is doing and why">
-    <AgentPanel {s} />
-  </MobileSheet>
-{/if}
+<nav class="phone-bar" aria-label="Take controls">
+  <div class="phone-tabs" role="tablist" aria-label="Take views">
+    <button role="tab" aria-selected={app.route.view === 'run'} aria-current={app.route.view === 'run' ? 'page' : undefined} onclick={() => app.go({ view: 'run' })}><Icon name="gauge" />Run</button>
+    <button role="tab" aria-selected={app.route.view === 'review'} aria-current={app.route.view === 'review' ? 'page' : undefined} onclick={() => app.go({ view: 'review' })}><Icon name="eye" />Review</button>
+    <button role="tab" aria-selected={app.route.view === 'outputs'} aria-current={app.route.view === 'outputs' ? 'page' : undefined} onclick={() => app.go({ view: 'outputs' })}><Icon name="film" />Outputs</button>
+  </div>
+  {#if live && !paused && !s.loadError}<button class="btn" disabled={busy} onclick={() => control('pause')}><Icon name="pause" />Pause</button>
+  {:else if summary.kind === 'paused'}<button class="btn primary primary-control" disabled={busy} onclick={() => control('resume')}><Icon name="play" />Resume</button>
+  {:else if summary.kind === 'needs-you'}<button class="btn primary primary-control" disabled={busy} onclick={phoneAction}><Icon name={summary.needsYou?.group ? 'check' : 'person'} />{summary.needsYou?.group ? 'Sign off' : 'Answer'}</button>
+  {:else if summary.kind === 'failed'}<button class="btn primary primary-control" disabled={busy || summary.finishing} onclick={phoneAction}><Icon name="rerun" />Fix</button>
+  {:else if summary.kind === 'stopped'}<button class="btn primary primary-control" disabled={busy} onclick={phoneAction}><Icon name="play" />Resume</button>
+  {:else if summary.kind === 'done'}<button class="btn primary primary-control" onclick={phoneAction}><Icon name="eye" />Review</button>
+  {:else if summary.kind === 'idle'}<button class="btn primary primary-control" disabled={busy} onclick={startFromHeader}><Icon name="play" />Run</button>{/if}
+</nav>
+
+{#if confirmState}<ConfirmDialog title={confirmState.title} message={confirmState.message} confirmLabel={confirmState.confirmLabel} cancelLabel={confirmState.cancelLabel} destructive={confirmState.destructive} oncancel={() => closeConfirm()} onconfirm={() => closeConfirm(true)} />{/if}
 
 <style>
-  .bar { position: relative; display: flex; align-items: center; gap: 10px; padding: 10px 24px 8px; min-height: 64px; background: var(--c-bg); }
-  .identity { min-width: 0; display: flex; align-items: center; gap: 10px; }
-  .brand { display: flex; align-items: center; gap: 10px; font-weight: 650; font-size: var(--fs-lg); background: none; border: none; cursor: pointer; padding: 4px; border-radius: var(--r-md); }
-  .crumb { min-width: 0; display: flex; align-items: center; gap: 8px; color: var(--c-muted); }
-  .crumb > :global(*:not(.take)) { flex-shrink: 0; }
-  .brand { flex-shrink: 0; }
-  .conn { white-space: nowrap; flex-shrink: 0; }
-  .take { margin: 0; font-size: inherit; line-height: inherit; color: var(--c-text); font-weight: 600; max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .bar :global(.tabs) { margin-left: 4px; }
-  .conn { display: inline-flex; align-items: center; gap: 7px; font-size: var(--fs-sm); color: var(--c-muted); }
-  .conn i { width: 8px; height: 8px; border-radius: 50%; background: var(--c-faint); }
-  .conn.live i { background: var(--c-ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--c-ok) 22%, transparent); }
-  .conn.retrying i { background: var(--c-warn); animation: pulse 1.2s ease-in-out infinite; }
+  .bar { display: flex; align-items: center; gap: var(--s-8); min-height: 64px; padding: var(--s-8) var(--s-24); border-bottom: 1px solid var(--c-line); }
+  .brand { display: flex; align-items: center; gap: var(--s-8); padding: var(--s-4); border: 0; background: none; font-size: var(--fs-lg); font-weight: 650; cursor: pointer; }
+  .crumb { display: flex; align-items: center; gap: var(--s-8); min-width: 0; color: var(--c-muted); }
+  .take { max-width: 260px; overflow: hidden; color: var(--c-text); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+  .tabs { display: flex; align-self: stretch; margin-left: var(--s-16); }
+  .tabs button { position: relative; min-width: 72px; border: 0; background: transparent; color: var(--c-muted); cursor: pointer; }
+  .tabs button.on { color: var(--c-text); }
+  .tabs button.on::after { content: ''; position: absolute; right: var(--s-8); bottom: -1px; left: var(--s-8); height: 2px; background: var(--c-accent); }
   .sp { flex: 1; }
-  .actions, .tools { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
-  .mobile-autonomy { padding: 8px 16px; border-bottom: 1px solid var(--c-line); background: var(--c-bg); }
-  .body { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr; gap: 16px; padding: 0 24px 20px; }
-  .body.agent { grid-template-columns: minmax(0, 1fr) 360px; }
-  .side { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
-  .side > :global(*) { flex: 1; min-height: 0; }
-  .view :global(.run > .grid > .side > *) { flex-shrink: 0; }
-  .view :global(.run > .grid > .side > .lanes) { flex: 1 1 180px; min-height: 0; overflow-y: auto; }
+  .conn { color: var(--c-muted); font-size: var(--fs-xs); }
+  .status-pill { display: inline-flex; align-items: center; gap: var(--s-4); min-height: 28px; padding: 0 var(--s-8); border-radius: var(--r-pill); background: var(--c-raised); color: var(--c-muted); font-size: var(--fs-xs); font-weight: 600; white-space: nowrap; }
+  .status-pill.running { background: var(--c-running-tint); color: var(--c-running); }
+  .status-pill.success { background: var(--c-success-tint); color: var(--c-success); }
+  .status-pill.danger { background: var(--c-danger-tint); color: var(--c-danger); }
+  .status-pill.info { background: var(--c-info-tint); color: var(--c-info); }
+  .more-wrap { position: relative; }
+  .menu { position: absolute; z-index: 50; top: calc(100% + var(--s-8)); right: 0; width: 230px; padding: var(--s-8); box-shadow: var(--e-2); }
+  .menu button { display: block; width: 100%; min-height: 40px; padding: 0 var(--s-8); border: 0; border-radius: var(--r-sm); background: transparent; text-align: left; cursor: pointer; }
+  .menu button:hover, .menu button:focus { background: var(--c-hover); }
+  .menu .phone-profile { display: none; }
+  .body { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr; gap: var(--s-24); padding: var(--s-16) var(--s-24) var(--s-24); }
+  .body.agent { grid-template-columns: minmax(0, 1fr) 400px; }
+  .view { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+  .side { display: none; min-width: 0; min-height: 0; overflow: hidden; border: 1px solid var(--c-line); border-radius: var(--r-lg); background: var(--c-surface); }
+  .side.open { display: flex; flex-direction: column; }
+  .agent-panel { flex: 1; min-height: 0; }
+  .agent-panel :global(aside) { height: 100%; border: 0; border-radius: 0; }
+  .missing { flex: 1; display: grid; place-items: center; padding: var(--s-24); }
+  .fix { color: var(--c-muted); }
+  .phone-bar { display: none; }
+  .phone-tabs { display: contents; }
   @media (max-width: 1399px) {
     .body.agent { grid-template-columns: minmax(0, 1fr); }
-    .side { position: fixed; z-index: 30; right: 16px; top: 72px; bottom: 16px; width: min(380px, calc(100vw - 32px)); border-radius: var(--r-xl); box-shadow: var(--e-3); }
-  }
-  .view { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
-  .missing { flex: 1; display: grid; place-items: center; padding: 24px; }
-  .missing :global(.fix) { color: var(--c-muted); }
-  @media (max-width: 1399px) {
-    .bar { flex-wrap: wrap; padding: 10px 16px 8px; gap: 8px; }
-    .identity { flex: 1 1 310px; }
-    .brand span, .conn .word, .outlabel { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-    .take { max-width: 160px; min-width: 48px; }
-    .bar > .sp { display: none; }
-    .bar :global(.autonomy) { flex: 1 1 360px; }
-    .bar :global(.tabs) { order: 5; width: 100%; margin: 0; }
-    .bar :global(.tabs [role='tablist']) { width: 100%; }
+    .side.open { position: fixed; z-index: 30; top: 80px; right: var(--s-16); bottom: var(--s-16); width: min(400px, calc(100vw - 32px)); box-shadow: var(--e-3); }
   }
   @media (max-width: 1099px) {
-    .bar { position: sticky; top: 0; z-index: 25; background: var(--c-bg); border-bottom: 1px solid var(--c-line); box-shadow: var(--e-1); }
-    .body { overflow-y: auto; overflow-x: hidden; padding: 0 16px 16px; }
+    .bar { flex-wrap: wrap; padding: var(--s-8) var(--s-16); }
+    .crumb { flex: 1; }
+    .tabs { order: 5; width: 100%; height: 44px; margin: 0; }
+    .tabs button { flex: 1; }
+    .body { overflow: auto; padding: var(--s-16); }
     .view { flex: none; min-height: 100%; }
-    .view :global(.run > .grid > .side > .lanes) { flex: none; overflow-y: visible; }
+    .side.open { position: static; width: auto; max-height: 720px; margin-top: var(--s-16); box-shadow: none; }
   }
-  @media (max-width: 767px) {
-    .bar { position: sticky; top: 0; z-index: 25; padding: max(8px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) 8px max(10px, env(safe-area-inset-left)); border-bottom: 1px solid var(--c-line); box-shadow: var(--e-1); gap: 8px; }
-    .identity { order: 1; flex: 1 1 100%; width: 100%; gap: 7px; }
-    .brand { min-width: 44px; min-height: 44px; justify-content: center; padding: 0; }
-    .crumb { flex: 1; gap: 6px; }
-    .take { flex: 1; max-width: none; min-width: 50px; }
-    .conn { font-size: var(--fs-xs); }
-    .actions { order: 2; }
-    .tools { order: 2; margin-left: 0; }
-    .tools > :global([data-slot='button']:first-child) { display: none; }
-    .tools :global(.shortcuts) { display: none; }
-    .bar :global(.tabs) { order: 3; width: 100%; flex: 1 1 100%; min-width: 0; }
-    .bar :global(.tabs [role='tablist']) { width: 100%; }
-    .bar :global(.tabs [role='tab']) { flex: 1; min-width: 44px; padding-inline: 5px; }
-    .bar :global(.tabs .kbd) { display: none; }
-    .mobile-autonomy { padding: 8px max(10px, env(safe-area-inset-right)) 8px max(10px, env(safe-area-inset-left)); }
-    .body { padding: 10px max(10px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left)); }
-    .missing { min-height: 360px; padding: 16px; }
-  }
-  @media (pointer: coarse) and (min-width: 1100px) {
-    .body { overflow-y: auto; overflow-x: hidden; }
-    .view { flex: none; min-height: 100%; }
-    .view :global(.run > .grid > .side > .lanes) { flex: none; overflow-y: visible; }
+  @media (max-width: 600px) {
+    .bar { min-height: 68px; flex-wrap: nowrap; padding: var(--s-8) var(--s-16); }
+    .menu .phone-profile { display: block; }
+    .menu .agent-toggle { display: none; }
+    .brand, .crumb :global(.cur), .tabs, .bar > :global(.mode), .bar > .btn, .conn { display: none; }
+    .crumb { display: block; }
+    .take { display: block; max-width: 150px; }
+    .body { display: block; padding: var(--s-16) var(--s-16) calc(88px + env(safe-area-inset-bottom)); overflow-x: hidden; }
+    .view :global(.status-strip .actions) { display: none; }
+    .side, .side.open { display: flex; position: static; width: auto; margin-top: var(--s-16); border-radius: var(--r-lg); box-shadow: none; }
+    .phone-bar { position: fixed; z-index: 60; right: 0; bottom: 0; left: 0; display: grid; grid-template-columns: repeat(4, 1fr); min-height: calc(72px + env(safe-area-inset-bottom)); padding: var(--s-8) var(--s-8) env(safe-area-inset-bottom); border-top: 1px solid var(--c-line); background: var(--c-surface); }
+    .phone-bar button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s-4); min-height: 56px; border: 0; border-radius: var(--r-md); background: transparent; color: var(--c-muted); font-size: var(--fs-xs); }
+    .phone-bar button[aria-current='page'] { color: var(--c-text); }
+    .phone-bar .primary-control { background: var(--c-accent); color: var(--c-accent-text); font-weight: 600; }
   }
 </style>

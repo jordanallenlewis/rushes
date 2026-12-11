@@ -16,7 +16,6 @@
     duration,
     time = $bindable(0),
     peaks = null,
-    waveState = 'ready',
     words = null,
     pieces = [],
     markers = [],
@@ -30,8 +29,6 @@
     duration: number;
     time?: number;
     peaks?: Peaks | null;
-    /** While there is no waveform: computing it, the take has no audio, or the server cannot provide peaks. */
-    waveState?: 'loading' | 'ready' | 'none' | 'unavailable';
     words?: WordsOut | null;
     pieces?: EdlPiece[];
     markers?: Marker[];
@@ -47,11 +44,7 @@
   // Touch screens: the thin decision marks are not tap targets (see the style); the list is.
   const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
   let track = $state<HTMLDivElement | null>(null);
-  let viewport = $state<HTMLDivElement | null>(null);
   let dragging = $state<null | { kind: 'head' } | { kind: 'cut'; i: number; edge: 'in' | 'out'; t: number }>(null);
-  let zoom = $state(1);
-  const fingers = new Map<number, number>();
-  let pinch: { d: number; zoom: number; contentX: number } | null = null;
 
   const dur = $derived(Math.max(duration, 0.001));
   const pct = (t: number) => `${Math.min(100, Math.max(0, (t / dur) * 100))}%`;
@@ -89,41 +82,16 @@
   function down(e: PointerEvent) {
     if ((e.target as HTMLElement).closest('[data-cut]')) return;
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-    if (e.pointerType === 'touch') {
-      fingers.set(e.pointerId, e.clientX);
-      if (fingers.size >= 2 && viewport) {
-        const xs = [...fingers.values()];
-        const box = viewport.getBoundingClientRect();
-        const centre = (xs[0] + xs[1]) / 2 - box.left;
-        pinch = { d: Math.max(1, Math.abs(xs[0] - xs[1])), zoom, contentX: (viewport.scrollLeft + centre) / zoom };
-        dragging = null;
-        return;
-      }
-    }
     dragging = { kind: 'head' };
     time = tAt(e.clientX);
   }
   function move(e: PointerEvent) {
-    if (fingers.has(e.pointerId)) {
-      fingers.set(e.pointerId, e.clientX);
-      if (fingers.size >= 2 && pinch && viewport) {
-        const xs = [...fingers.values()];
-        const box = viewport.getBoundingClientRect();
-        const centre = (xs[0] + xs[1]) / 2 - box.left;
-        zoom = Math.max(1, Math.min(8, pinch.zoom * Math.abs(xs[0] - xs[1]) / pinch.d));
-        const left = Math.max(0, pinch.contentX * zoom - centre);
-        requestAnimationFrame(() => { if (viewport) viewport.scrollLeft = left; });
-        return;
-      }
-    }
     if (!dragging) return;
     if (dragging.kind === 'head') time = tAt(e.clientX);
     else dragging = { ...dragging, t: tAt(e.clientX) };
   }
-  function up(e?: PointerEvent) {
+  function up() {
     if (dragging?.kind === 'cut') oncutdrag?.(dragging.i, dragging.edge, dragging.t);
-    if (e) fingers.delete(e.pointerId);
-    if (fingers.size < 2) pinch = null;
     dragging = null;
   }
   function cutDown(e: PointerEvent, i: number, edge: 'in' | 'out', t: number) {
@@ -141,8 +109,7 @@
   }
 </script>
 
-<div class="tl panel" bind:this={viewport} class:zoomed={zoom > 1} aria-label="Timeline; drag the waveform to seek, pinch to zoom, swipe to move">
-  <div class="canvas" style="--timeline-zoom:{zoom}">
+<div class="tl panel">
   <div class="rows">
     <span class="lab"></span>
     <div class="ruler num">
@@ -161,8 +128,8 @@
       bind:this={track}
       onpointerdown={down}
       onpointermove={move}
-      onpointerup={(e) => up(e)}
-      onpointercancel={(e) => up(e)}
+      onpointerup={up}
+      onpointercancel={up}
       role="slider"
       tabindex="0"
       aria-label="Playhead"
@@ -174,13 +141,8 @@
     >
       {#if wavePath}
         <svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true"><path d={wavePath} /></svg>
-        <span class="wavefrom" data-testid="wave-from">{peaks?.from === 'source' ? 'source audio' : 'mixed audio'}</span>
-      {:else if waveState === 'none'}
-        <div class="nowave">no audio track</div>
-      {:else if waveState === 'unavailable'}
-        <div class="nowave">audio waveform unavailable</div>
       {:else}
-        <div class="wavewait skeleton" aria-label="Drawing the waveform" role="img"></div>
+        <div class="nowave">waveform appears once the audio is mixed</div>
       {/if}
       {#each cutPoints as t, i (i)}
         <i class="cut" style="left:{pct(t)}" title="cut at {fmtTime(t, true)}"></i>
@@ -234,32 +196,28 @@
     {/if}
   </div>
   <div class="headwrap" aria-hidden="true"><div class="playhead" style="left:{pct(time)}"><span class="mono num">{fmtTime(time, true)}</span></div></div>
-  </div>
 </div>
 
 <style>
-  .tl { padding: 12px 18px 14px; --lab: 76px; overflow-x: auto; overflow-y: hidden; overscroll-behavior-inline: contain; touch-action: pan-x; scrollbar-width: thin; }
-  .canvas { position: relative; width: calc(100% * var(--timeline-zoom)); min-width: 100%; transition: width var(--m-fast) var(--m-ease); }
+  .tl { position: relative; padding: 12px 18px 14px; --lab: 76px; }
   .rows { display: grid; grid-template-columns: var(--lab) 1fr; row-gap: 8px; align-items: center; }
   .lab { font-size: var(--fs-xs); font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--c-faint); }
-  .ruler { position: relative; height: 14px; font: 500 11px 'JetBrains Mono Variable', monospace; color: var(--c-faint); }
+  .ruler { position: relative; height: 14px; font: 500 var(--fs-xs) 'JetBrains Mono Variable', monospace; color: var(--c-faint); }
   .ruler span { position: absolute; transform: translateX(-50%); }
   .ruler span:first-child { transform: none; }
   .lane { position: relative; border-radius: 8px; background: var(--c-raised); overflow: hidden; }
   .stages { height: 18px; display: flex; gap: 2px; background: transparent; }
   .wave { height: 64px; cursor: ew-resize; touch-action: none; }
   .wave svg { position: absolute; inset: 0; width: 100%; height: 100%; }
-  .wave path { stroke: var(--c-source); stroke-width: 1.4; vector-effect: non-scaling-stroke; opacity: 0.85; }
+  .wave path { stroke: var(--c-muted); stroke-width: 1.4; vector-effect: non-scaling-stroke; opacity: 0.85; }
   .nowave { position: absolute; inset: 0; display: grid; place-items: center; color: var(--c-faint); font-size: var(--fs-sm); }
-  .wavefrom { position: absolute; right: 6px; top: 4px; font-size: var(--fs-xs); color: var(--c-faint); pointer-events: none; letter-spacing: 0.02em; }
-  .wavewait { position: absolute; inset: 22% 0; border-radius: 4px; opacity: 0.6; }
-  .cut { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--c-safety); opacity: 0.9; }
-  .handle { position: absolute; top: 4px; bottom: 4px; width: 12px; margin-left: -6px; border-radius: 4px; border: none; padding: 0; cursor: ew-resize; background: color-mix(in srgb, var(--c-safety) 75%, white); box-shadow: var(--e-2); touch-action: none; }
+  .cut { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--c-line-strong); opacity: 0.9; }
+  .handle { position: absolute; top: 4px; bottom: 4px; width: 12px; margin-left: -6px; border-radius: 4px; border: none; padding: 0; cursor: ew-resize; background: var(--c-line-strong); box-shadow: var(--e-2); touch-action: none; }
   .handle::after { content: ''; position: absolute; inset: -8px -10px; }
-  .pin { position: absolute; top: 2px; width: 10px; height: 10px; margin-left: -5px; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); background: var(--c-warn); box-shadow: var(--e-1); }
+  .pin { position: absolute; top: 2px; width: 10px; height: 10px; margin-left: -5px; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); background: var(--c-warning); box-shadow: var(--e-1); }
   .words { height: 18px; }
   .words i { position: absolute; top: 4px; bottom: 4px; border-radius: 3px; background: var(--c-hover); transition: background-color var(--m-base) var(--m-ease); }
-  .words i.lit { background: color-mix(in srgb, var(--c-words) 80%, transparent); }
+  .words i.lit { background: var(--c-muted); }
   .marks { height: 24px; overflow: visible; background: var(--c-raised); }
   .mark { position: absolute; top: 5px; height: 14px; min-width: 6px; border-radius: 4px; border: none; padding: 0; cursor: pointer; background: color-mix(in srgb, var(--mc) 55%, transparent); transition-property: transform, background-color; transition-duration: var(--m-fast); }
   .mark:not(.span) { width: 6px; margin-left: -3px; background: var(--mc); }
@@ -267,15 +225,13 @@
   .mark:hover { transform: scaleY(1.25); }
   .headwrap { position: absolute; top: 8px; bottom: 8px; left: calc(18px + var(--lab)); right: 18px; pointer-events: none; }
   .playhead { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--c-text); border-radius: 1px; box-shadow: 0 0 10px rgba(255, 255, 255, 0.35); }
-  .playhead span { position: absolute; top: -2px; left: 6px; font-size: 11px; padding: 1px 5px; border-radius: 4px; background: var(--c-text); color: var(--c-bg); white-space: nowrap; }
+  .playhead span { position: absolute; top: -2px; left: 6px; font-size: var(--fs-xs); padding: 1px 5px; border-radius: 4px; background: var(--c-text); color: var(--c-bg); white-space: nowrap; }
   /* Touch: the decision marks are too thin to tap; a tap on the timeline seeks there, and the decision list
      (44 px rows and buttons) is the way to pick one. Cut handles grow to a 44 px grip. */
   @media (pointer: coarse) {
     .mark { pointer-events: none; min-height: 0; min-width: 0; }
     .handle { min-width: 44px; min-height: 44px; margin-left: -22px; background: transparent; box-shadow: none; }
-    .handle::before { content: ""; position: absolute; left: 16px; right: 16px; top: 0; bottom: 0; border-radius: 4px; background: color-mix(in srgb, var(--c-safety) 75%, white); box-shadow: var(--e-2); }
-    .tl { scroll-snap-type: x proximity; }
-    .canvas { scroll-snap-align: start; }
+    .handle::before { content: ""; position: absolute; left: 16px; right: 16px; top: 0; bottom: 0; border-radius: 4px; background: var(--c-line-strong); box-shadow: var(--e-2); }
   }
   @media (max-width: 600px) {
     .tl { padding: 10px; --lab: 48px; }

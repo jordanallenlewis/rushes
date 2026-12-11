@@ -1,10 +1,11 @@
 import { expect, test } from '@playwright/test';
+import { waitIdle } from './util';
 
 test('take list shows single and multi-file takes', async ({ page }) => {
   await page.goto('');
-  await expect(page.getByRole('heading', { name: /^Projects/ })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Takes' })).toBeVisible();
   const sample = page.locator('[data-take="sample-take"]');
-  await expect(sample).toContainText(/Done|Running/); // run.spec may be running it in the other worker
+  await expect(sample).toContainText(/Finished|Running/); // run.spec may be running it in the other worker
   const obs = page.locator('[data-take="obs-take"]');
   await expect(obs).toContainText('3 files');
   await expect(obs.getByLabel('Sources')).toContainText('Camera');
@@ -36,7 +37,7 @@ test('the tokenised URL redirects to drop ?t= and the page runs on the per-port 
 
 test('a take that never ran: the event stream is refused (4404) and the run view says so calmly', async ({ page }) => {
   await page.goto('#/take/obs-take/screen-tutorial/run');
-  await expect(page.getByText('No run yet', { exact: true })).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'Idle' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'This take has not run yet' })).toBeVisible();
   const src = page.getByLabel('Sources of this take');
   await expect(src).toContainText('Camera');
@@ -69,19 +70,17 @@ test('Run again asks before starting a replacement run', async ({ page }) => {
     prompt = d.message();
     await d.dismiss();
   });
-  await page.getByRole('button', { name: 'More for finished-take' }).click();
-  await page.getByRole('menuitem', { name: 'Run again' }).click();
+  await page.getByRole('button', { name: 'Run again' }).click();
   expect(prompt).toContain('Run finished-take again?');
 });
 
 test('completed take detail asks before starting another run', async ({ page }) => {
+  await waitIdle(page);
   await page.goto('#/take/sample-take/talking-head/run');
-  await expect(page.getByTitle('Connected to Rushes')).toHaveText('Idle');
-  let prompt = '';
-  page.once('dialog', async (d) => {
-    prompt = d.message();
-    await d.dismiss();
-  });
-  await page.getByRole('button', { name: 'Run', exact: true }).click();
-  expect(prompt).toBe('Run sample-take again? A new full run may replace outputs for talking-head.');
+  await expect(page.getByRole('status').filter({ hasText: /Done|Stopped/ })).toBeVisible();
+  await page.getByRole('button', { name: 'More: cancel run, output folder, shortcuts' }).click();
+  await page.getByRole('menuitem', { name: /Run again|Run from the start/ }).click();
+  const dialog = page.getByRole('alertdialog');
+  await expect(dialog).toContainText('Run sample-take again? A new full run may replace outputs for talking-head.');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
 });

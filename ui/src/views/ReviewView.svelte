@@ -1,6 +1,4 @@
 <script lang="ts">
-  import * as Tabs from '$lib/components/ui/tabs';
-  import { Button } from '$lib/components/ui/button';
   import { onMount } from 'svelte';
   import { app } from '../lib/app.svelte';
   import type { Session } from '../lib/session.svelte';
@@ -22,8 +20,6 @@
     gripX,
   } from '../lib/arrange';
   import type { MoveEntry } from '../lib/types';
-  import { MediaQuery } from 'svelte/reactivity';
-  import MobileSheet from '../components/MobileSheet.svelte';
 
   let { s }: { s: Session } = $props();
 
@@ -43,8 +39,6 @@
   let arrange = $state(false);
   let editCuts = $state(false);
   let saving = $state(false);
-  let decisionsOpen = $state(false);
-  const mobile = new MediaQuery('(max-width: 1099px)');
 
   const list = $derived(pack ? decisions(pack) : []);
   const cur = $derived(currentIndex(list, t, kinds ?? undefined));
@@ -481,11 +475,11 @@
   <div class="toolbar">
     <SignoffBar take={s.take} profile={s.profile} status={signoff} onchange={(v) => (signoff = v)} />
     <div class="sp"></div>
-    <Button variant="ghost" size="icon-sm" disabled={!s.canUndo} onclick={() => s.undo()} aria-label="Undo (Ctrl+Z)" title="Undo (Ctrl+Z)"><Icon name="undo" /></Button>
-    <Button variant="ghost" size="icon-sm" disabled={!s.canRedo} onclick={() => s.redo()} aria-label="Redo (Ctrl+Y)" title="Redo (Ctrl+Y)"><Icon name="redo" /></Button>
+    <button class="btn sm ghost icon" disabled={!s.canUndo} onclick={() => s.undo()} aria-label="Undo (Ctrl+Z)" title="Undo (Ctrl+Z)"><Icon name="undo" /></button>
+    <button class="btn sm ghost icon" disabled={!s.canRedo} onclick={() => s.redo()} aria-label="Redo (Ctrl+Y)" title="Redo (Ctrl+Y)"><Icon name="redo" /></button>
     {#if app.caps.feedback && s.fbAvailable !== false}
-      <Button variant="outline" size="sm" disabled={saving || !s.fb.dirty} onclick={save}>Save feedback {#if s.fb.dirty}<i class="dirty" aria-label="unsaved"></i>{/if}</Button>
-      <Button variant="default" size="sm" disabled={saving} onclick={apply} title={rerunFrom ? `Apply the feedback to edits.json, then run the take again from ${rerunFrom}` : 'Apply the feedback to edits.json'}><Icon name="rerun" size={14} />{rerunFrom ? `Apply and re-run from ${rerunFrom}` : 'Apply'}</Button>
+      <button class="btn sm" disabled={saving || !s.fb.dirty} onclick={save}>Save feedback {#if s.fb.dirty}<i class="dirty" aria-label="unsaved"></i>{/if}</button>
+      <button class="btn sm primary" disabled={saving} onclick={apply} title={rerunFrom ? `Apply the feedback to edits.json, then run the take again from ${rerunFrom}` : 'Apply the feedback to edits.json'}><Icon name="rerun" size={14} />{rerunFrom ? `Apply and re-run from ${rerunFrom}` : 'Apply'}</button>
     {:else}
       <span class="soon" title="Saving and applying feedback come with the R3 feedback step">Feedback: coming soon</span>
     {/if}
@@ -537,8 +531,8 @@
                     onwheel={(e) => cropWheel(e, m)}
                   ></button>
                   <div class="zoomer">
-                    <Button variant="outline" size="icon-sm" aria-label="Zoom the {m.kind} out" onclick={() => cropZoom(m, 1 / 1.1)} onpointerdown={(e) => e.stopPropagation()}>−</Button>
-                    <Button variant="outline" size="icon-sm" aria-label="Zoom the {m.kind} in" onclick={() => cropZoom(m, 1.1)} onpointerdown={(e) => e.stopPropagation()}>+</Button>
+                    <button class="btn sm icon" aria-label="Zoom the {m.kind} out" onclick={() => cropZoom(m, 1 / 1.1)} onpointerdown={(e) => e.stopPropagation()}>−</button>
+                    <button class="btn sm icon" aria-label="Zoom the {m.kind} in" onclick={() => cropZoom(m, 1.1)} onpointerdown={(e) => e.stopPropagation()}>+</button>
                   </div>
                 </div>
               {/if}
@@ -568,7 +562,7 @@
               {/if}
               {#each activeBoxes as b (b.id)}
                 {@const bx = live[b.id] ?? b.box}
-                <div class="box" class:edit={arrange} class:graphic={b.ar?.kind === 'graphic'} class:held={drag?.id === b.id} class:moved={s.changes.some((c) => c.id === b.id)} style="left:{bx.x * 100}%;top:{bx.y * 100}%;width:{bx.w * 100}%;height:{bx.h * 100}%">
+                <div class="box" class:edit={arrange} class:held={drag?.id === b.id} class:moved={s.changes.some((c) => c.id === b.id)} style="left:{bx.x * 100}%;top:{bx.y * 100}%;width:{bx.w * 100}%;height:{bx.h * 100}%">
                   <span>{b.label}{#if arrange && b.ar}{' · '}{placeLabel(placeOf(b) ?? '')}{/if}</span>
                   {#if arrange && b.ar}
                     <button class="move" aria-label="Place {b.label}: {placeLabel(placeOf(b) ?? '')}; drag, or arrow keys" onpointerdown={(e) => boxDown(e, b, 'move')} onkeydown={(e) => boxKey(e, b)}></button>
@@ -584,28 +578,26 @@
             {#if source !== 'ba'}<span class="srcchip chip" class:right={chipMoved}>{source === 'draft' && draftOk ? 'draft' : 'master'}</span>{/if}
           </div>
           <div class="ctrl">
-            <Button variant="default" size="icon" class="play rounded-xl" onclick={toggle} aria-label={playing ? 'Pause' : 'Play'} disabled={source === 'ba'}><Icon name={playing ? 'pause' : 'play'} /></Button>
+            <button class="btn icon play" onclick={toggle} aria-label={playing ? 'Pause' : 'Play'} disabled={source === 'ba'}><Icon name={playing ? 'pause' : 'play'} /></button>
             <span class="tc mono num">{fmtTime(t + off, true)} <span>/ {fmtTime(duration + off, true)}</span></span>
-            <Button size="sm" variant={arrange ? 'secondary' : 'ghost'} aria-pressed={arrange} onclick={() => (arrange = !arrange)} disabled={!(boxes.some((b) => b.ar) || pack?.captions.length || pack?.moves?.length) || source === 'ba'} title="Drag graphics, the camera, the captions band and a camera move's crop">Arrange</Button>
-            <Button size="sm" variant={editCuts ? 'secondary' : 'ghost'} aria-pressed={editCuts} onclick={() => (editCuts = !editCuts)}>Edit cuts</Button>
+            <button class="btn sm ghost" class:on={arrange} aria-pressed={arrange} onclick={() => (arrange = !arrange)} disabled={!(boxes.some((b) => b.ar) || pack?.captions.length || pack?.moves?.length) || source === 'ba'} title="Drag graphics, the camera, the captions band and a camera move's crop">Arrange</button>
+            <button class="btn sm ghost" class:on={editCuts} aria-pressed={editCuts} onclick={() => (editCuts = !editCuts)}>Edit cuts</button>
             <div class="sp"></div>
             <div class="zoom" role="group" aria-label="Picture zoom">
-              <Button variant="ghost" size="icon-sm" onclick={() => zoomBy(0.8)} disabled={view.z <= 1 || source === 'ba'} aria-label="Zoom out (-)" title="Zoom out (-)">−</Button>
-              <Button variant="ghost" size="sm" class="zlabel mono num" onclick={() => (view = FIT)} disabled={source === 'ba'} aria-label="Fit the picture (0); zoom {Math.round(view.z * 100)}%" title="Fit (0); pinch or Ctrl + wheel to zoom">{Math.round(view.z * 100)}%</Button>
-              <Button variant="ghost" size="icon-sm" onclick={() => zoomBy(1.25)} disabled={view.z >= 4 || source === 'ba'} aria-label="Zoom in (+)" title="Zoom in (+)">+</Button>
+              <button class="btn sm ghost icon" onclick={() => zoomBy(0.8)} disabled={view.z <= 1 || source === 'ba'} aria-label="Zoom out (-)" title="Zoom out (-)">−</button>
+              <button class="btn sm ghost zlabel mono num" onclick={() => (view = FIT)} disabled={source === 'ba'} aria-label="Fit the picture (0); zoom {Math.round(view.z * 100)}%" title="Fit (0); pinch or Ctrl + wheel to zoom">{Math.round(view.z * 100)}%</button>
+              <button class="btn sm ghost icon" onclick={() => zoomBy(1.25)} disabled={view.z >= 4 || source === 'ba'} aria-label="Zoom in (+)" title="Zoom in (+)">+</button>
             </div>
             {#if source === 'ba'}
               <select bind:value={baStage} aria-label="Stage to compare">
                 <option value="skin">skin</option><option value="bokeh">bokeh</option><option value="render">render</option>
               </select>
             {/if}
-            <Tabs.Root value={source} onValueChange={(v) => (source = v as typeof source)}>
-              <Tabs.List aria-label="Picture" class="h-8">
-                <Tabs.Trigger value="draft" disabled={!draftOk} title={app.caps.draft ? (draftOk ? 'The draft render' : 'No draft yet') : 'Draft renders: coming soon (R1)'}>Draft{#if !app.caps.draft}<small class="soon">soon</small>{/if}</Tabs.Trigger>
-                <Tabs.Trigger value="master">Master</Tabs.Trigger>
-                <Tabs.Trigger value="ba">Before / after</Tabs.Trigger>
-              </Tabs.List>
-            </Tabs.Root>
+            <div class="seg" role="tablist" aria-label="Picture">
+              <button role="tab" aria-selected={source === 'draft'} class:on={source === 'draft'} disabled={!draftOk} title={app.caps.draft ? (draftOk ? 'The draft render' : 'No draft yet') : 'Draft renders: coming soon (R1)'} onclick={() => (source = 'draft')}>Draft{#if !app.caps.draft}<small>soon</small>{/if}</button>
+              <button role="tab" aria-selected={source === 'master'} class:on={source === 'master'} onclick={() => (source = 'master')}>Master</button>
+              <button role="tab" aria-selected={source === 'ba'} class:on={source === 'ba'} onclick={() => (source = 'ba')}>Before / after</button>
+            </div>
           </div>
         </div>
 
@@ -614,22 +606,19 @@
           <span class="at mono num">{fmtTime(t, true)}</span>
           <input bind:this={noteBox} bind:value={noteText} placeholder="Note at the playhead…" aria-label="Note at the playhead" />
           <span class="kbd">N</span>
-          <Button type="submit" variant="outline" size="sm" disabled={!noteText.trim()}>Add</Button>
+          <button class="btn sm" disabled={!noteText.trim()}>Add</button>
         </form>
         {#if s.fb.notes.length}
           <ul class="notes">
             {#each s.fb.notes as n, i (i)}
-              <li><button class="at mono num" onclick={() => seek(n.t)}>{fmtTime(n.t, true)}</button><span>{n.text}</span><Button variant="ghost" size="icon-sm" aria-label="Remove note" onclick={() => s.edit((fb, ch) => ({ fb: removeNote(fb, i), changes: ch }))}><Icon name="x" size={12} /></Button></li>
+              <li><button class="at mono num" onclick={() => seek(n.t)}>{fmtTime(n.t, true)}</button><span>{n.text}</span><button class="btn ghost icon sm" aria-label="Remove note" onclick={() => s.edit((fb, ch) => ({ fb: removeNote(fb, i), changes: ch }))}><Icon name="x" size={12} /></button></li>
             {/each}
           </ul>
         {/if}
         <ShapePanel {s} current={curD} {fps} ondraft={() => { draftOk = true; draftN++; source = 'draft'; }} />
-        {#if mobile.current}
-          <Button class="decision-trigger" variant="outline" onclick={() => (decisionsOpen = true)}><Icon name="sliders" />Decisions <span class="num">{list.length}</span></Button>
-        {/if}
       </div>
 
-      {#if !mobile.current}<DecisionList {list} current={cur} fb={s.fb} bind:kinds onseek={(d) => seek(d.t0 + 0.001)} {onvote} />{/if}
+      <DecisionList {list} current={cur} fb={s.fb} bind:kinds onseek={(d) => seek(d.t0 + 0.001)} {onvote} />
     </div>
   {/if}
 
@@ -637,7 +626,6 @@
     {duration}
     bind:time={t}
     peaks={s.peaks}
-    waveState={s.peaksState}
     words={s.words}
     pieces={s.edl?.pieces ?? []}
     notes={s.fb.notes}
@@ -651,18 +639,12 @@
   />
 </div>
 
-{#if mobile.current}
-  <MobileSheet bind:open={decisionsOpen} title="Decisions" description="Review, approve or reject each editing choice">
-    <DecisionList {list} current={cur} fb={s.fb} bind:kinds onseek={(d) => { seek(d.t0 + 0.001); decisionsOpen = false; }} {onvote} />
-  </MobileSheet>
-{/if}
-
 <style>
   .review { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: 12px; height: 100%; min-height: 0; }
   .toolbar { display: flex; align-items: center; gap: 8px; }
   .sp { flex: 1; }
   .soon { font-size: var(--fs-sm); color: var(--c-muted); padding: 0 6px; }
-  .dirty { width: 7px; height: 7px; border-radius: 50%; background: var(--c-accent); }
+  .dirty { width: 7px; height: 7px; border-radius: 50%; background: var(--c-muted); }
   .fill { flex: 1; }
   .muted { color: var(--c-muted); }
   .grid { display: grid; grid-template-columns: minmax(0, 1fr) 420px; gap: 12px; min-height: 0; }
@@ -670,21 +652,21 @@
   .left > :global(*) { flex: none; }
   .left > .player { flex: 1 1 0; min-height: 220px; display: flex; flex-direction: column; }
   .player { padding: 10px; }
-  .stage { position: relative; flex: 1 1 0; min-height: 0; aspect-ratio: 16 / 9; max-width: 100%; margin: 0 auto; border-radius: var(--r-lg); overflow: hidden; background: #000000; }
+  .stage { position: relative; flex: 1 1 0; min-height: 0; aspect-ratio: 16 / 9; max-width: 100%; margin: 0 auto; border-radius: var(--r-lg); overflow: hidden; background: var(--c-bg); }
   .stage :global(.ba) { margin: 0; height: 100%; }
   .stage :global(.ba .stack) { height: 100%; }
   video { width: 100%; height: 100%; display: block; object-fit: contain; outline: none; cursor: pointer; }
   .srcchip.right { left: auto; right: 10px; }
-  .srcchip { position: absolute; left: 10px; top: 10px; background: rgba(0, 0, 0, 0.72); color: var(--c-text); border-color: rgba(255, 255, 255, 0.1); pointer-events: none; }
-  .box { position: absolute; border: 1.5px dashed color-mix(in srgb, var(--c-derived) 85%, white); border-radius: 6px; pointer-events: none; }
-  .box span { position: absolute; top: 4px; left: 4px; max-width: calc(100% - 8px); overflow: hidden; text-overflow: ellipsis; font-size: var(--fs-xs); background: var(--c-derived); color: var(--c-bg); padding: 1px 6px; border-radius: 4px; font-weight: 600; pointer-events: none; white-space: nowrap; }
-  .box.edit { pointer-events: auto; background: color-mix(in srgb, var(--c-derived) 12%, transparent); }
+  .srcchip { position: absolute; left: 10px; top: 10px; background: rgba(0, 0, 0, 0.72); color: var(--c-text); border-color: var(--c-line-strong); pointer-events: none; }
+  .box { position: absolute; border: 1.5px dashed var(--c-line-strong); border-radius: 6px; pointer-events: none; }
+  .box span { position: absolute; top: 4px; left: 4px; max-width: calc(100% - 8px); overflow: hidden; text-overflow: ellipsis; font-size: var(--fs-xs); background: var(--c-muted); color: var(--c-bg); padding: 1px 6px; border-radius: 4px; font-weight: 600; pointer-events: none; white-space: nowrap; }
+  .box.edit { pointer-events: auto; background: color-mix(in srgb, var(--c-muted) 12%, transparent); }
   .box .move { position: absolute; left: 0; top: 50%; transform: translateY(-50%); width: 100%; height: max(100%, 44px); min-width: 44px; min-height: 44px; background: none; border: none; cursor: grab; touch-action: none; }
   .box.held .move { cursor: grabbing; }
   .box.held { border-style: solid; transition: none; }
   .box.edit:not(.held) { transition-property: left, top, width, height; transition-duration: var(--m-fast); transition-timing-function: var(--ease-out, ease-out); }
-  .box.moved { border-color: var(--c-accent); }
-  .box.moved span { background: var(--c-accent); }
+  .box.moved { border-color: var(--c-line-strong); }
+  .box.moved span { background: var(--c-muted); }
   /* a 44 px grip with a small visible handle, at the corner that grows */
   .box .size { position: absolute; right: -52px; top: -52px; width: 44px; height: 44px; min-width: 44px; min-height: 44px; display: grid; place-items: center; background: none; border: none; padding: 0; cursor: nesw-resize; touch-action: none; }
   .box .size.l { right: auto; left: -52px; cursor: nwse-resize; }
@@ -693,52 +675,57 @@
   .box .size { align-items: end; justify-items: start; }
   .box .size.l { justify-items: end; }
   .box .size.b { align-items: start; }
-  .box .size i { width: 18px; height: 18px; border: 0 solid var(--c-derived); border-top-width: 4px; border-right-width: 4px; border-radius: 0 6px 0 0; filter: drop-shadow(0 0 1px var(--c-bg)); }
+  .box .size i { width: 18px; height: 18px; border: 0 solid var(--c-line-strong); border-top-width: 4px; border-right-width: 4px; border-radius: 0 6px 0 0; filter: drop-shadow(0 0 1px var(--c-bg)); }
   .box .size.l i { border-right-width: 0; border-left-width: 4px; border-radius: 6px 0 0 0; }
   .box .size.b i { border-top-width: 0; border-bottom-width: 4px; border-radius: 0 0 6px 0; }
   .box .size.l.b i { border-radius: 0 0 0 6px; }
   .stage { touch-action: none; }
   .content { position: absolute; inset: 0; transform-origin: 0 0; }
   .stage.zoomed video { cursor: grab; }
-  .band { position: absolute; left: 4%; right: 4%; border: 1.5px dashed color-mix(in srgb, var(--c-words) 80%, white); border-radius: 6px; background: color-mix(in srgb, var(--c-words) 10%, transparent); pointer-events: none; }
-  .band .pill { position: absolute; top: 50%; min-width: 96px; justify-content: center; transform: translate(-50%, -50%); pointer-events: auto; display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 14px; border-radius: var(--r-pill); border: none; background: var(--c-words); color: var(--c-bg); font: 600 var(--fs-xs) / 1 inherit; white-space: nowrap; cursor: ns-resize; touch-action: none; box-shadow: var(--e-2); }
+  .band { position: absolute; left: 4%; right: 4%; border: 1.5px dashed var(--c-line-strong); border-radius: 6px; background: color-mix(in srgb, var(--c-muted) 10%, transparent); pointer-events: none; }
+  .band .pill { position: absolute; top: 50%; min-width: 96px; justify-content: center; transform: translate(-50%, -50%); pointer-events: auto; display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 14px; border-radius: var(--r-pill); border: none; background: var(--c-muted); color: var(--c-bg); font: 600 var(--fs-xs) / 1 inherit; white-space: nowrap; cursor: ns-resize; touch-action: none; box-shadow: var(--e-2); }
   .crop span { position: absolute; top: 4px; left: 4px; font-size: var(--fs-xs); padding: 1px 6px; border-radius: 4px; font-weight: 600; color: var(--c-bg); pointer-events: none; white-space: nowrap; }
   .crop .grab { position: absolute; inset: 0; width: 100%; height: 100%; background: none; border: none; touch-action: none; }
-  .band.moved, .band.held { border-style: solid; border-color: var(--c-accent); }
-  .band.clash { border-color: var(--c-warn); background: color-mix(in srgb, var(--c-warn) 14%, transparent); }
-  .band.clash .pill { background: var(--c-warn); }
-  .band .crossing { position: absolute; right: 0; bottom: calc(100% + 4px); font: 600 var(--fs-xs) / 1.2 inherit; color: var(--c-bg); background: var(--c-warn); padding: 2px 8px; border-radius: 4px; white-space: nowrap; pointer-events: none; }
-  .band.moved .pill, .crop.moved span { background: var(--c-accent); }
-  .crop { position: absolute; border: 2px solid color-mix(in srgb, var(--c-picture) 85%, white); border-radius: 4px; box-shadow: 0 0 0 200vmax rgba(0, 0, 0, 0.5); }
-  .crop span { background: var(--c-picture); }
+  .band.moved { border-style: solid; border-color: var(--c-line-strong); }
+  .band.held { border-style: solid; border-color: var(--c-accent); }
+  .band.clash { border-color: var(--c-warning); background: var(--c-warning-tint); }
+  .band.clash .pill { background: var(--c-warning); }
+  .band .crossing { position: absolute; right: 0; bottom: calc(100% + 4px); font: 600 var(--fs-xs) / 1.2 inherit; color: var(--c-bg); background: var(--c-warning); padding: 2px 8px; border-radius: 4px; white-space: nowrap; pointer-events: none; }
+  .band.moved .pill, .crop.moved span { background: var(--c-muted); }
+  .crop { position: absolute; border: 2px solid var(--c-line-strong); border-radius: 4px; box-shadow: 0 0 0 200vmax rgba(0, 0, 0, 0.5); }
+  .crop span { background: var(--c-muted); }
   .crop .grab { cursor: move; }
   .crop.held .grab { cursor: grabbing; }
-  .crop.moved { border-color: var(--c-accent); }
+  .crop.moved { border-color: var(--c-line-strong); }
   .zoomer { position: absolute; right: 6px; top: 6px; display: flex; gap: 8px; }
-  .zoomer :global([data-slot='button']) { min-width: 32px; min-height: 32px; font-size: 18px; line-height: 1; background: rgba(0, 0, 0, 0.72); color: #fafafa; }
+  .zoomer .btn { min-width: 32px; min-height: 32px; font-size: 18px; line-height: 1; background: rgba(0, 0, 0, 0.72); }
   .zoom { display: flex; align-items: center; gap: 8px; }
-  :global(.zlabel) { min-width: 56px; justify-content: center; }
-  .slot { position: absolute; border: 1.5px dashed rgba(255, 255, 255, 0.28); border-radius: 6px; pointer-events: none; }
+  .zlabel { min-width: 56px; justify-content: center; }
+  .slot { position: absolute; border: 1.5px dashed var(--c-line-strong); border-radius: 6px; pointer-events: none; }
   .slot.hit { border: 2px solid var(--c-accent); background: color-mix(in srgb, var(--c-accent) 22%, transparent); }
   .ctrl { display: flex; align-items: center; gap: 10px; padding: 10px 4px 0; }
+  .play { border-radius: 12px; background: var(--c-text); color: var(--c-bg); border: none; }
+  .play:hover { background: var(--c-text); filter: brightness(0.92); }
   .tc { font-size: var(--fs-md); }
   .tc span { color: var(--c-faint); }
-  .soon { font-size: 10px; color: var(--c-faint); }
+  .btn.on { color: var(--c-accent); background: var(--c-accent-soft); }
+  .seg { display: flex; padding: 3px; gap: 2px; background: var(--c-raised); border: 1px solid var(--c-line); border-radius: var(--r-md); }
+  .seg button { display: inline-flex; gap: 4px; align-items: baseline; border: none; background: none; color: var(--c-muted); padding: 5px 11px; border-radius: 7px; cursor: pointer; font-size: var(--fs-sm); }
+  .seg button.on { background: var(--c-hover); color: var(--c-text); }
+  .seg button:disabled { opacity: 0.6; cursor: not-allowed; }
+  .seg small { font-size: var(--fs-xs); color: var(--c-warning); }
   select { background: var(--c-raised); color: var(--c-text); border: 1px solid var(--c-line); border-radius: var(--r-sm); padding: 5px 8px; font: inherit; }
   .note { display: flex; align-items: center; gap: 10px; padding: 8px 10px 8px 14px; color: var(--c-muted); }
   .note input { flex: 1; min-height: 34px; background: transparent; border: none; color: var(--c-text); font: inherit; }
   .note input:focus { outline: none; }
   .note:focus-within { border-color: color-mix(in srgb, var(--c-accent) 50%, var(--c-line)); }
-  .at { color: var(--c-words); background: color-mix(in srgb, var(--c-words) 14%, transparent); padding: 2px 7px; border-radius: 6px; font-size: var(--fs-sm); border: none; cursor: pointer; }
+  .at { color: var(--c-muted); background: var(--c-raised); padding: 2px 7px; border-radius: 6px; font-size: var(--fs-sm); border: none; cursor: pointer; }
   .notes { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
   .notes li { display: flex; align-items: center; gap: 10px; padding: 4px 8px; border-radius: var(--r-md); background: var(--c-surface); border: 1px solid var(--c-line); font-size: var(--fs-sm); }
   .notes li span { flex: 1; }
-  :global(.decision-trigger) { width: 100%; min-height: 48px; }
   @media (pointer: coarse) {
     .note input { min-height: 44px; }
-    .zoomer :global([data-slot='button']) { min-width: 44px; min-height: 44px; }
-    /* A short lower-third box cannot hold its 44 px target clear of the captions grip. */
-    .box.graphic .move { top: auto; bottom: calc(100% + 8px); width: 44px; height: 44px; transform: none; }
+    .zoomer .btn { min-width: 44px; min-height: 44px; }
   }
   @media (max-width: 1099px) {
     .review { height: auto; grid-template-rows: auto auto auto; }
@@ -749,16 +736,11 @@
     .stage { width: 100%; flex: none; }
   }
   @media (max-width: 600px) {
-    .review { gap: 10px; }
-    .toolbar { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-    .toolbar > :global(:first-child) { grid-column: 1 / -1; }
     .toolbar > .sp { display: none; }
-    .toolbar > :global([data-slot='button']) { width: 100%; }
     .ctrl { flex-wrap: wrap; gap: 6px; }
     .ctrl > .sp { display: none; }
     .zoom { margin-left: auto; }
     .note { flex-wrap: wrap; padding: 8px; }
     .note input { min-width: 160px; }
-    .player { padding: 6px; }
   }
 </style>

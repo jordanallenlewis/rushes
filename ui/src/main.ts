@@ -1,8 +1,9 @@
 import './app.css';
 import { mount } from 'svelte';
 import App from './App.svelte';
-import { applyTheme, savedTheme } from './lib/tokens';
+import { applyTheme, THEMES, type ThemeName } from './lib/tokens';
 
-applyTheme(savedTheme());
+const saved = localStorage.getItem('rushes.theme') as ThemeName | null;
+applyTheme(saved && saved in THEMES ? saved : 'studio');
 
 mount(App, { target: document.getElementById('app')! });

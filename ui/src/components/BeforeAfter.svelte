@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { Button } from '$lib/components/ui/button';
   import { app } from '../lib/app.svelte';
   import { fmtTime } from '../lib/runModel';
 
@@ -79,7 +78,7 @@
         <p class="m">{failed.message}</p>
         {#if failed.fix}<p class="fix">Fix: <code class="mono">{failed.fix}</code></p>{/if}
         {#if onstage && stage !== 'render'}
-          <Button variant="outline" size="sm" onclick={() => onstage('render')}>Compare with the master instead</Button>
+          <button class="btn sm" onclick={() => onstage('render')}>Compare with the master instead</button>
         {/if}
       </div>
     </div>
@@ -97,16 +96,16 @@
 
 <style>
   .ba { margin-bottom: 12px; }
-  .stack { position: relative; aspect-ratio: 16 / 9; border-radius: var(--r-md); overflow: hidden; background: #000000; cursor: ew-resize; touch-action: none; user-select: none; }
+  .stack { position: relative; aspect-ratio: 16 / 9; border-radius: var(--r-md); overflow: hidden; background: var(--c-bg); cursor: ew-resize; touch-action: none; user-select: none; }
   img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; outline: none; opacity: 0; transition: opacity var(--m-base) var(--m-ease); }
   .ready img { opacity: 1; }
-  .bar { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: #fff; box-shadow: 0 0 8px rgba(0, 0, 0, 0.6); }
-  .bar span { position: absolute; top: 50%; left: 50%; width: 26px; height: 26px; margin: -13px 0 0 -13px; border-radius: 50%; background: #fff; box-shadow: var(--e-2); }
+  .bar { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--c-accent); box-shadow: 0 0 8px rgba(0, 0, 0, 0.6); }
+  .bar span { position: absolute; top: 50%; left: 50%; width: 26px; height: 26px; margin: -13px 0 0 -13px; border-radius: 50%; background: var(--c-accent); box-shadow: var(--e-2); }
   .bar::after { content: ''; position: absolute; inset: 0 -14px; }
   /* Touch: a 44 px grip around the line and a 44 px knob. */
   @media (pointer: coarse) {
     .bar { width: 44px; margin-left: -22px; background: transparent; box-shadow: none; }
-    .bar::before { content: ''; position: absolute; top: 0; bottom: 0; left: 21px; width: 2px; background: #fff; box-shadow: 0 0 8px rgba(0, 0, 0, 0.6); }
+    .bar::before { content: ''; position: absolute; top: 0; bottom: 0; left: 21px; width: 2px; background: var(--c-accent); box-shadow: 0 0 8px rgba(0, 0, 0, 0.6); }
     .bar span { width: 44px; height: 44px; margin: -22px 0 0 -22px; }
   }
   .tag { position: absolute; top: 8px; font-size: var(--fs-xs); font-weight: 600; padding: 2px 8px; border-radius: var(--r-pill); background: rgba(0, 0, 0, 0.72); color: #fff; }

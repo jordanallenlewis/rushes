@@ -13,6 +13,7 @@ test('the built UI runs under the serve CSP without a violation', async ({ page 
   expect(res?.headers()['content-security-policy']).toContain("script-src 'self'");
   await expect(page.getByRole('heading', { name: /^Projects/ })).toBeVisible();
   await page.goto('#/take/sample-take/talking-head/run');
+  await page.getByRole('button', { name: 'Details' }).click();
   await expect(page.getByLabel('Pipeline stages')).toBeVisible();
   await page.goto('#/take/sample-take/talking-head/review');
   await page.getByRole('tab', { name: 'Before / after' }).click();
