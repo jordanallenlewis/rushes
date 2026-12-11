@@ -615,6 +615,9 @@ class Worker:
         self.device_memory = device_memory  # backend -> total GB (None: unknown); default `hardware.gpu_vram_gb`
         self.mp = multiprocessing.get_context("spawn")
         self.gpu = SharedLock(self.mp.Lock())  # shared by spawned jobs: model calls serialize across child processes
+        # Each child holds its own full model session, so two at once could exceed the card: one GPU child at a time
+        # unless the operator raises it (a card with room for two sessions).
+        self.children = threading.BoundedSemaphore(max(1, int(os.environ.get("RUSHES_WORKER_GPU_CHILDREN", "1") or 1)))
         self.sessions = DeviceSessions(vram_policy, vram_probe)  # one model configuration resident at a time
         self.inflight = threading.BoundedSemaphore(max(2, int(max_inflight)))
         self.active: dict[str, JobControl] = {}
@@ -840,7 +843,17 @@ class Worker:
             "off",
         }
 
-    def _isolated_run(  # noqa: PLR0913
+    def _isolated_run(self, *args: Any) -> Any:
+        """`_isolated_run_child` once a GPU-child slot is free (waiting jobs stay cancellable)."""
+        control: JobControl = args[6]
+        while not self.children.acquire(timeout=0.25):
+            control.check()
+        try:
+            return self._isolated_run_child(*args)
+        finally:
+            self.children.release()
+
+    def _isolated_run_child(  # noqa: PLR0913
         self,
         eid: str,
         req: Any,

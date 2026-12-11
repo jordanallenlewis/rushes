@@ -156,3 +156,19 @@ def test_a_closed_pipe_reads_as_nothing_pending():
 def test_a_child_that_dies_without_a_result_reports_its_exit_code(tmp_path):
     with pytest.raises(EngineError, match=r"exited with code 23 without a result"):
         _run(_worker(tmp_path), "f", WorkerIsolationReq("crash"))
+
+
+def test_only_one_gpu_child_runs_at_a_time_by_default(tmp_path):
+    worker = _worker(tmp_path)
+    runs: list[WorkerIsolationRes] = []
+
+    def go(jid: str) -> None:
+        runs.append(_run(worker, jid, WorkerIsolationReq("normal", 1.0))[1])
+
+    threads = [threading.Thread(target=go, args=(j,)) for j in ("a", "b")]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    a, b = sorted(runs, key=lambda r: r.started)
+    assert b.started >= a.ended - 0.05

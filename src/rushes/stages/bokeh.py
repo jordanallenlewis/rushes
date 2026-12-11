@@ -541,7 +541,7 @@ def _bokeh_piece(
                 qa_out = _resize(out @ rec709, work, area=True)
                 qa_blur = _resize(out_bg @ rec709, work, area=True)
                 qa_src = _resize(rgb @ rec709, work, area=True)
-                qa_a = resize(a_used, work)
+                qa_a = resize(a, work)  # the original matte: the correction must not define its own range
                 spliced = False
                 preview = out
             else:

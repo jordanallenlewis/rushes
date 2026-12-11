@@ -632,8 +632,9 @@ def birefnet(req: MatteReq | MatteLowReq | MatteLowBatchReq, ctx: EngineCtx) -> 
         if hardware.model_backend(ctx.backend) == "cuda"
         else None
     )
+    planned = "fp32" if precision == "fp16" and str(_model(name)) in _FP16_FALLBACKS else precision
     model = replace(
-        model, frame_mib=batch_frame_mib(size, precision), vram_limit_mib=arena_limit
+        model, frame_mib=batch_frame_mib(size, planned), vram_limit_mib=arena_limit
     )  # a worker sizes its CUDA batch with it
     if isinstance(req, MatteLowBatchReq):
         return run_matte_low_batch(req, pipeline_ctx, model, in_size=(size, size))
