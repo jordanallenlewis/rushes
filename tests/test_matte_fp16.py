@@ -198,3 +198,77 @@ def test_runtime_numerics_guard_rejects_non_finite_fp16():
     guarded.run_array("x", "y", np.zeros((1, 3, 64, 64), np.float32), logs.append)
 
     assert mb._NUMERIC_CHECKS[key] is False and "non-finite" in logs[0]
+
+
+def _tiny_onnx(path):
+    onnx = pytest.importorskip("onnx")
+    from onnx import TensorProto, helper, numpy_helper
+
+    x = helper.make_tensor_value_info("x", TensorProto.FLOAT, ["n", 2])
+    y = helper.make_tensor_value_info("y", TensorProto.FLOAT, ["n", 2])
+    weight = numpy_helper.from_array(np.eye(2, dtype=np.float32), "weight")
+    graph = helper.make_graph([helper.make_node("MatMul", ["x", "weight"], ["y"])], "tiny", [x], [y], [weight])
+    onnx.save_model(helper.make_model(graph), path)
+    return onnx
+
+
+def _broken_converter(model):
+    """What onnxconverter-common did to HR-matting: a Cast whose declared output type is not its target type."""
+    from onnx import TensorProto, helper
+
+    model.graph.node.insert(0, helper.make_node("Cast", ["x"], ["xh"], to=TensorProto.FLOAT))
+    model.graph.value_info.append(helper.make_tensor_value_info("xh", TensorProto.FLOAT16, ["n", 2]))
+    for node in model.graph.node:
+        if node.op_type == "MatMul":
+            node.input[0] = "xh"
+    return model
+
+
+def test_a_converter_whose_graph_does_not_load_is_never_cached_and_the_next_one_is_tried(tmp_path, monkeypatch):
+    pytest.importorskip("onnxruntime")
+    from rushes.engines import matte_birefnet as mb
+
+    source = tmp_path / "tiny.onnx"
+    onnx = _tiny_onnx(source)
+    monkeypatch.setattr(mb, "_converter_version", lambda: "test.1")
+    calls: list[str] = []
+
+    def converters(_onnx, _float16):
+        def broken(m):
+            calls.append("broken")
+            return _broken_converter(m)
+
+        def fine(m):
+            calls.append("fine")
+            return m
+
+        yield "broken", broken
+        yield "fine", fine
+
+    monkeypatch.setattr(mb, "_fp16_converters", converters)
+    # onnxconverter_common may be absent; the build only needs the module handle
+    monkeypatch.setitem(__import__("sys").modules, "onnxconverter_common", SimpleNamespace(float16=SimpleNamespace()))
+    converted, _ = mb._fp16_model(source)
+    assert calls == ["broken", "fine"] and mb._fp16_loads(converted) == ""
+    assert onnx.load_model(str(converted))
+
+
+def test_when_no_converter_loads_nothing_is_cached_and_the_session_falls_back_to_fp32(tmp_path, monkeypatch):
+    pytest.importorskip("onnxruntime")
+    from rushes.engines import matte_birefnet as mb
+
+    source = tmp_path / "tiny.onnx"
+    _tiny_onnx(source)
+    monkeypatch.setattr(mb, "_converter_version", lambda: "test.1")
+    monkeypatch.setattr(mb, "_fp16_converters", lambda _o, _f: iter([("broken", _broken_converter)]))
+    monkeypatch.setitem(__import__("sys").modules, "onnxconverter_common", SimpleNamespace(float16=SimpleNamespace()))
+    with pytest.raises(mb.Fp16Invalid):
+        mb._fp16_model(source)
+    assert not list(tmp_path.glob("*rushes-fp16*.onnx*")) or all(p.suffix == ".lock" for p in tmp_path.glob("*rushes-fp16*"))
+    built: list[object] = []
+    monkeypatch.setattr(mb, "_effective_precision", lambda *_a, **_k: "fp16")
+    monkeypatch.setattr(mb, "_new_session", lambda m, *_a, **_k: built.append(m) or "fp32-session")
+    mb._session.cache_clear()
+    assert mb._session(str(source), "cuda", 1, "fp16") == "fp32-session"
+    assert built == [source]
+    assert "fp16 conversion invalid, using fp32" in mb._FP16_FALLBACKS[str(source)]

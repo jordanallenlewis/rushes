@@ -74,7 +74,7 @@ MEM_GB = 9.0
 _MEAN = np.array([0.485, 0.456, 0.406], np.float32)
 _STD = np.array([0.229, 0.224, 0.225], np.float32)
 FP32_OPS = ("Resize", "ReduceMean", "Softmax", "Sigmoid")
-FP16_RECIPE = 2  # bump when the conversion recipe (block list, output casts) changes: a new cached copy
+FP16_RECIPE = 3  # bump when the conversion recipe (converter, block list, output casts) changes: a new cached copy
 # fp16 vs fp32 self-check on one frame. A handful of edge pixels always move a few percent in half precision (the
 # sigmoid is steepest exactly at the matte edge), so the gate is on the bulk of the frame, not its single worst pixel:
 # the mean and the 99.9th percentile must be tiny, and the worst pixel only has to rule out garbage (NaN, inverted or
@@ -256,6 +256,72 @@ def _float32_outputs(model):  # noqa: ANN001, ANN202 - onnx.ModelProto
     return model
 
 
+# model path -> why it runs in fp32; every job that uses the cached fallback session repeats it as a run warning
+_FP16_FALLBACKS: dict[str, str] = {}
+
+
+class Fp16Invalid(Exception):  # noqa: N818 - internal: no converter produced a loadable graph
+    """No fp16 conversion of this model loaded; the caller falls back to fp32."""
+
+
+def _fp16_loads(path: Path) -> str:
+    """ "" when onnxruntime can load the converted graph (type-checks every node), else the reason. A converter can write a
+    graph whose Cast or Div nodes disagree on float16/float32; it only shows when a session is built."""
+    import onnxruntime as ort  # noqa: PLC0415
+
+    opts = ort.SessionOptions()
+    opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_DISABLE_ALL
+    opts.log_severity_level = 4
+    try:
+        ort.InferenceSession(str(path), sess_options=opts, providers=["CPUExecutionProvider"])
+    except Exception as e:  # noqa: BLE001 - any load failure means do not use this file
+        return f"{type(e).__name__}: {str(e)[:300]}"
+    return ""
+
+
+def _fp16_converters(onnx, float16):  # noqa: ANN001, ANN202
+    """``(name, convert(model_proto))`` in the order tried: onnxconverter-common first (proven on the smaller BiRefNets),
+    then onnxruntime's own converter, which handles the Cast placement the first one gets wrong on some Swin graphs."""
+
+    def occ(m):  # noqa: ANN001, ANN202
+        return float16.convert_float_to_float16(m, keep_io_types=True, op_block_list=list(FP32_OPS))
+
+    yield "onnxconverter-common", occ
+    try:
+        from onnxruntime.transformers.float16 import convert_float_to_float16 as ort_convert  # noqa: PLC0415
+    except ImportError:
+        return
+    yield (
+        "onnxruntime.transformers",
+        lambda m: ort_convert(m, keep_io_types=True, op_block_list=list(FP32_OPS), disable_shape_infer=False),
+    )
+
+
+def _build_valid_fp16(model: Path, dest: Path, onnx, float16) -> None:  # noqa: ANN001
+    """Convert ``model`` to ``dest`` with the first converter whose result loads; never leave an unloadable file at
+    ``dest`` (it would be cached and reused). Raises `Fp16Invalid` when none loads."""
+    from ..cache import atomic_write  # noqa: PLC0415
+    from ..util import log  # noqa: PLC0415
+
+    problems = []
+    for name, convert in _fp16_converters(onnx, float16):
+        converted = _float32_outputs(convert(onnx.load_model(str(model))))
+        why = ""
+        try:
+            with atomic_write(dest) as tmp:  # renamed into place only when the block finishes
+                onnx.save_model(converted, str(tmp))
+                why = _fp16_loads(tmp)
+                if why:
+                    raise Fp16Invalid(why)
+        except Fp16Invalid:
+            problems.append(f"{name}: {why}")
+            continue
+        if problems:
+            log(f"matte/birefnet: fp16 of {model.name} built with {name} after: {'; '.join(problems)}")
+        return
+    raise Fp16Invalid(f"no fp16 conversion of {model.name} loads ({'; '.join(problems)})")
+
+
 def _fp16_model(model: Path) -> tuple[Path, str]:
     """Build or verify the atomic fp16 model cache next to ``model``; return its path and content hash."""
     source_sha, version = _source_sha(model), _converter_version()
@@ -292,11 +358,7 @@ def _fp16_model(model: Path) -> tuple[Path, str]:
         with file_lock(dest.with_name(dest.name + ".lock")):
             if digest := intact():
                 return dest, digest
-            converted = _float32_outputs(
-                float16.convert_float_to_float16(onnx.load_model(str(model)), keep_io_types=True, op_block_list=list(FP32_OPS))
-            )
-            with atomic_write(dest) as tmp:
-                onnx.save_model(converted, str(tmp))
+            _build_valid_fp16(model, dest, onnx, float16)
             digest = _sha256(dest)
             with atomic_write(stamp) as tmp:
                 tmp.write_text(digest + "\n")
@@ -433,7 +495,16 @@ def _session(
     effective = _effective_precision(precision, backend)
     if effective == "fp32":
         return _new_session(source, source, backend, threads, cuda_algo, trt)
-    fp16, fp16_sha = _fp16_model(source)
+    try:
+        fp16, fp16_sha = _fp16_model(source)
+    except Fp16Invalid as e:
+        from ..util import log  # noqa: PLC0415
+
+        log(f"matte/birefnet: WARNING {e}; using fp32 for {source.name} (slower, more GPU memory)")
+        _FP16_FALLBACKS[str(source)] = (
+            f"matte {source.stem}: fp16 conversion invalid, using fp32 (slower, more GPU memory); {str(e)[:240]}"
+        )
+        return _new_session(source, source, backend, threads, cuda_algo, trt)
     primary = _new_session(fp16, source, backend, threads, cuda_algo, trt)
     if not guard or model_backend(backend) != "cuda":
         return primary
@@ -550,6 +621,10 @@ def birefnet(req: MatteReq | MatteLowReq | MatteLowBatchReq, ctx: EngineCtx) -> 
     get = getattr(sess, "get_providers", None)
     ctx.log(f"onnxruntime providers on {ctx.backend}: {', '.join(get()) if callable(get) else 'unknown'}")
     ctx.log(f"effective precision on {ctx.backend}: {precision}")
+    if precision == "fp16" and (why := _FP16_FALLBACKS.get(str(_model(name)))):
+        ctx.log(f"warning: {why}")
+        if ctx.warn is not None:
+            ctx.warn(why)  # reaches the run's events as a notice, not only the worker log
     model, size = birefnet_model(sess, INPUT_SIZE[name], ctx.log)
     from .. import hardware  # noqa: PLC0415
 
