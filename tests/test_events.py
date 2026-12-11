@@ -690,3 +690,30 @@ def test_bokeh_reports_progress_inside_a_piece(ctx_factory, tmp_path, every_tick
     main = test_bokeh._clip(tmp_path / "take.mkv", 30)
     ctx, _ = test_bokeh._ctx(ctx_factory, main, 1.0, [(0.1, 0.5), (0.6, 0.9)], face=lambda t: t < 0.55)
     _assert_in_piece(_stage_events(ctx, "bokeh"))
+
+
+def test_internal_error_keeps_the_innermost_traceback_frames(tmp_path, monkeypatch):
+    """A crash deep inside an engine or library records where it was raised, not only how the pipeline got there."""
+    from rushes import pipeline
+    from rushes.pipeline import Stage
+    from rushes.profiles import Profile
+
+    def deep(n):
+        if n == 0:
+            raise IndexError("raised_in_the_innermost_frame")
+        return deep(n - 1)
+
+    def fn(ctx):
+        deep(10)
+
+    monkeypatch.setattr(pipeline, "load_stages", lambda: {"s0": Stage("s0", fn, [], [], [], "fake s0")})
+    take = tmp_path / "take"
+    take.mkdir()
+    prof = Profile(name="t", path=tmp_path / "t.toml", values={"hardware.accel": "cpu", "hardware.schedule": "serial"})
+    ctx = pipeline.Ctx(take=take, outdir=tmp_path / "out", profile=prof)
+    assert pipeline.run(ctx, only=["s0"]) is False
+    (err,) = [e for e in _read_events(ctx.outdir) if e["type"] == "error"]
+    assert err["kind"] == "internal"
+    tb = err["message"]
+    assert "Traceback" in tb and "line" in tb and "in deep" in tb
+    assert tb.index("raise IndexError") > tb.index("in deep")  # the raising line is there, after its frames

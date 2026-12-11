@@ -16,6 +16,7 @@ whisper.cpp and sidecar transcripts are not engines: they stay local programs of
 
 from __future__ import annotations
 
+import functools
 import importlib.util
 import os
 from dataclasses import dataclass
@@ -63,7 +64,9 @@ def faster_whisper(req: AsrReq, ctx: EngineCtx) -> AsrRes:
     from ..stages.transcribe import _quiet_hub  # noqa: PLC0415  (no HF_TOKEN nag while the model loads)
 
     with _quiet_hub():
-        model = WhisperModel(req.model, device=device, compute_type=ctype, download_root=os.environ.get("RUSHES_MODELS"))
+        model = _aligned_model_class(WhisperModel)(
+            req.model, device=device, compute_type=ctype, download_root=os.environ.get("RUSHES_MODELS")
+        )
     # Decode here and hand over samples: given a path, faster-whisper decodes through PyAV, whose keyword API changed
     # under it (av 19 dropped metadata_errors) and broke clean installs.
     audio, _sr = sf.read(str(req.audio), dtype="float32", always_2d=True)
@@ -82,6 +85,28 @@ def faster_whisper(req: AsrReq, ctx: EngineCtx) -> AsrRes:
                 words.append({"w": w.word.strip(), "t0": round(float(w.start), 3), "t1": round(float(w.end), 3)})
     language = str(getattr(info, "language", "") or "").split("-")[0].lower()
     return AsrRes(words, language)
+
+
+# Whisper's encoder halves the mel frames, so a window under 2 frames has no encoder frame to align a token to.
+MIN_ALIGN_FRAMES = 2
+
+
+@functools.cache
+def _aligned_model_class(base: type) -> type:
+    """``base`` (faster-whisper's ``WhisperModel``) with word alignment guarded against a window too short to align.
+
+    When a segment ends a frame or two before the end of the audio, faster-whisper decodes the remainder as one more
+    window (``num_frames`` 1). The model can still emit a token there, CTranslate2's ``align`` returns no alignment
+    pairs for it, and faster-whisper 1.2 indexes that empty array (``IndexError: boolean index did not match``),
+    failing the whole transcript. Such a window holds no word that could be timed, so it gets no words."""
+
+    class AlignedWhisperModel(base):
+        def find_alignment(self, tokenizer, text_tokens, encoder_output, num_frames, *args, **kwargs):
+            if num_frames < MIN_ALIGN_FRAMES:
+                return [[] for _ in text_tokens]
+            return super().find_alignment(tokenizer, text_tokens, encoder_output, num_frames, *args, **kwargs)
+
+    return AlignedWhisperModel
 
 
 @faster_whisper.prober

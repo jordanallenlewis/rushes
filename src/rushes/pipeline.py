@@ -172,6 +172,9 @@ MEZZANINE_KEYS = ["stages.skip", "matte.enabled", *(f"{n}.enabled" for n in MEZZ
 
 # One lock for every read-modify-write of state.json: stages run at once (ADR 0020).
 STATE_LOCK = threading.RLock()
+# An internal stage error keeps the innermost frames of its traceback (where it was raised, inside an engine or a
+# library), not the outermost ones, which only show how the pipeline reached the stage.
+_TRACEBACK_FRAMES = 16
 _RUNNING = threading.local()  # .stage: the stage the calling thread runs (the access recorder in the tests reads it)
 SCHEDULE_FILE = "schedule.json"  # work/schedule.json: the live lanes of a run (rushes.schedule/1)
 
@@ -771,7 +774,7 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
     except Exception as e:  # noqa: BLE001
         ok, err, info = (
             False,
-            f"{type(e).__name__}: {e}\n{traceback.format_exc(limit=6)}",
+            f"{type(e).__name__}: {e}\n{traceback.format_exc(limit=-_TRACEBACK_FRAMES)}",
             {"kind": "internal", "fix": "read the traceback in state.json, then report a bug"},
         )
     finally:

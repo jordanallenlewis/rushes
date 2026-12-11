@@ -13,7 +13,7 @@ Produces a word-timed transcript in master-audio time, then groups the words int
 ## Why this tool
 
 - **whisper.cpp** (MIT, Whisper weights MIT) runs on every hardware profile and is the default when a model is configured. `large-v3-turbo` is the recommended model.
-- **faster-whisper** (MIT) is the Python fallback: CPU int8, or CUDA float16.
+- **faster-whisper** (MIT) is the Python fallback: CPU int8, or CUDA float16. A remainder window under 2 mel frames at the end of the audio (left when a segment ends just before the end) is too short to align and gets no words.
 - **Sidecar** lets you reuse a transcript you already trust.
 
 Alternatives:
