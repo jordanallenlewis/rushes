@@ -150,10 +150,10 @@ rushes doctor                 <span class="c"># shows the GPU and the encoders t
 rushes run ./my-take --profile talking-head --hardware nvidia</div>
     <p>AMD (ROCm, Vulkan), Intel (QSV, OpenVINO) and Apple (Metal, CoreML) presets work the same way. See the hardware guide.</p></div>
   <div class="pane" id="p-rem" role="tabpanel" aria-labelledby="t-rem" hidden><div class="code"><button type="button" class="copy">Copy</button><span class="c"># on the GPU machine (same Rushes version)</span>
-python -m rushes.worker serve --host 192.168.1.20 --port 8792 --token-file worker-token \
-    --allow-ip 192.168.1.10 --engines matte/birefnet,asr/faster-whisper
+python -m rushes.worker serve --host GPU_HOST_IP --port 8792 --token-file worker-token \
+    --allow-ip THIS_MACHINE_IP --engines matte/birefnet,asr/faster-whisper
 <span class="c"># on the machine that runs Rushes</span>
-export RUSHES_REMOTE_URL=http://192.168.1.20:8792
+export RUSHES_REMOTE_URL=http://GPU_HOST_IP:8792
 export RUSHES_REMOTE_TOKEN_FILE=~/.config/rushes/worker-token
 rushes run ./my-take</div>
     <p>Heavy stages (matte, depth, speech-to-text) go to the worker on your own trusted network and fall back to local if it is unreachable. Full setup is in the remote worker guide.</p></div>
