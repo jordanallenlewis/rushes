@@ -3,7 +3,7 @@ name: To-do list
 # labelled or closed. The list also goes to the issue "Priority queue (generated)" (always current) and to a workflow
 # artifact. A changed docs/TODO.md is proposed as a pull request on the branch `docs/todo-refresh`, because the ruleset
 # on main requires a PR and CI for every change.
-# Runs main's code only (schedule, issue events and manual runs use the default branch), on the trusted pool: it holds
+# Runs main's code only (schedule, issue events and manual runs use the default branch), on the sandboxed public pool; it holds
 # a write token. Nothing from an issue is put in a shell command or an expression; the script reads issues as data.
 on:
   schedule: [{cron: "23 6 * * *"}]
@@ -18,9 +18,9 @@ jobs:
   todo:
     # the tracking issue itself is a view of the list; its own edits must not start another run
     if: github.event_name != 'issues' || github.event.issue.title != 'Priority queue (generated)'
-    # GitHub-hosted: issue events can be started by anyone, and the box's release runners only serve trusted runs
-    # (owner pushes, schedules and dispatches of the release workflows), so this job would wait there forever.
-    runs-on: ubuntu-latest
+    # The box's sandboxed public pool (one-job gVisor containers): issue events can be started by anyone, so not the
+    # release pool, which only serves trusted runs. The job runs main's code and reads issues as data.
+    runs-on: [self-hosted, linux, x64, box-public]
     permissions: {contents: write, pull-requests: write, issues: write}
     timeout-minutes: 10
     steps:
