@@ -21,7 +21,7 @@ export interface StageView {
   backend: string | null;
   engine: string | null;
   started: number | null;
-  frame: { path: string; kind: string; t_out: number | null; seq: number } | null;
+  frame: { path: string; kind: string; t_out: number | null; seq: number; captioned: boolean } | null;
   previews: { path: string; kind: string; seq: number }[];
   error: { kind: string; message: string; fix: string } | null;
   /** SCHED: the machine lane the stage runs on (`local-cpu`, `local-vaapi`, `worker-5080`), when the API says. */
@@ -172,7 +172,7 @@ export function reduce(s: RunView, ev: RushesEvent): RunView {
       next.log = log(s, ev, `on ${ev.backend}${ev.engine ? ` (${ev.engine})` : ''}`);
       break;
     case 'frame':
-      st.frame = { path: ev.path, kind: ev.kind, t_out: ev.t_out ?? null, seq: ev.seq };
+      st.frame = { path: ev.path, kind: ev.kind, t_out: ev.t_out ?? null, seq: ev.seq, captioned: ev.captioned === true };
       break;
     case 'preview': {
       const p = { path: ev.path, kind: ev.kind, seq: ev.seq };

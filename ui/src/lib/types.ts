@@ -200,6 +200,8 @@ export interface FrameEvent extends EventBase {
   kind: 'frame' | 'matte' | 'overlay';
   t_out?: number;
   piece?: number;
+  /** True when the picture already has the captions burned in, so the caption layer must not be drawn over it. */
+  captioned?: boolean;
 }
 export interface DeviceEvent extends EventBase {
   type: 'device';

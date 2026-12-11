@@ -198,6 +198,7 @@ function keep(s, e, take, profile, engine) {
     s.keptStill = {};
   }
   if (e.type !== 'frame') return;
+  e.captioned = true; // the recorded stills come from a finished render: captions are already burned in
   s.liveCount[e.stage] = (s.liveCount[e.stage] ?? -1) + 1;
   if (engine && e.kept === undefined && (s.kept[e.stage] ?? 0) < KEEP_MAX) e.kept = s.kept[e.stage] ?? 0;
   if (!Number.isInteger(e.kept)) return;

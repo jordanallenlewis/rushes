@@ -134,14 +134,15 @@
   {#if reducedMotion}
     <button class="follow jump" onclick={goLive} disabled={following} title="Jump to the newest rendered frame">Jump to live</button>
   {:else}
-    <button class="follow" role="switch" aria-checked={following} onclick={() => following ? (following = false) : goLive()} title="Follow the newest rendered frame"><span aria-hidden="true"></span>Follow live</button>
+    <button class="follow" role="switch" aria-checked={following} onclick={() => following ? (following = false) : goLive()} title="Follow the newest rendered frame"><span aria-hidden="true"></span><em class="lbl"><b class="pre">Follow&nbsp;</b>live</em></button>
   {/if}
 </div>
 
 <style>
   .scrub { display: flex; align-items: center; gap: 12px; flex: none; padding: 0 4px; }
   .play { flex: none; }
-  .track { position: relative; flex: 1; height: 44px; cursor: pointer; touch-action: none; user-select: none; }
+  .tc { flex: none; min-width: 7ch; text-align: right; font-variant-numeric: tabular-nums; }
+  .track { position: relative; flex: 1; margin-left: var(--s-8); height: 44px; cursor: pointer; touch-action: none; user-select: none; }
   .rail, .rendered { position: absolute; top: 38%; height: 6px; margin-top: -3px; border-radius: 4px; }
   .rail { left: 0; right: 0; background: var(--c-raised); }
   .rendered { background: var(--c-running-tint); }
@@ -155,6 +156,8 @@
   .track:active .head { transition: none; }
   .tc { flex: none; font-size: var(--fs-sm); color: var(--c-text); }
   .follow { display: flex; align-items: center; gap: var(--s-8); border: 0; min-height: 44px; padding: 0 var(--s-8); background: transparent; color: var(--c-muted); white-space: nowrap; cursor: pointer; }
+  .follow .lbl { font-style: normal; }
+  .follow .pre { font-weight: inherit; }
   .follow span { width: 30px; height: 18px; padding: 2px; border-radius: var(--r-pill); background: var(--c-hover); }
   .follow span::after { content: ''; display: block; width: 14px; height: 14px; border-radius: 50%; background: var(--c-muted); transition: transform var(--m-fast); }
   .follow[aria-checked='true'] span::after { transform: translateX(12px); background: var(--c-running); }
@@ -165,6 +168,7 @@
   }
   @media (max-width: 600px) {
     .scrub { gap: 8px; }
-    .follow { font-size: 0; gap: 0; }
+    .follow { gap: var(--s-4); font-size: var(--fs-sm); }
+    .follow .pre { display: none; }
   }
 </style>

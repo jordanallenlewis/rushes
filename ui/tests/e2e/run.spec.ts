@@ -20,18 +20,19 @@ test('agent panel shows decisions with reasons from a recorded run (audit view)'
   await expect(agent).toContainText('Keep the second attempt');
   await expect(agent).toContainText('Instead of: First attempt (false start)');
   // serve's own shapes (events.py): decided with message / chosen / reason / decision_id, and a notice
+  await agent.getByRole('button', { name: /Camera moves/ }).click(); // two camera moves group; the single decisions show inline
   await expect(agent).toContainText('Push in to 112% at 0:12');
   await expect(agent).toContainText('covers the jump cut at 0:12');
   await agent.getByText('Details', { exact: true }).first().click(); // the raw record lives behind the card's details
-  await expect(agent).toContainText('move:5c1e0a9b2d');
+  await expect(agent).toContainText('punch-in at 12.40 s: kind punch-in');
   await expect(page.getByRole('button', { name: /note.*no face track on part 4 of the video/i })).toBeVisible();
-  await agent.getByRole('button', { name: /open question/ }).click(); // a finished run folds its questions away
+  await agent.getByRole('button', { name: /^Questions for you/ }).click(); // a finished run folds its questions away
   await expect(agent.getByRole('button', { name: 'Let the agent decide' })).toBeVisible();
 });
 
 test('after the run the agent waits for the review', async ({ page }) => {
   await page.goto('#/take/sample-take/talking-head/review');
-  await expect(page.getByTestId('agent-now')).toContainText('Waiting for your review');
+  await expect(page.getByTestId('agent-now')).toHaveCount(0); // the Review button already says it
 });
 
 test('run view follows a live run: stages, frame, device, pause and cancel', async ({ page }) => {

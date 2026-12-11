@@ -4,6 +4,7 @@
   import { leadStage, type RunView } from '../lib/runModel';
   import Icon from './Icon.svelte';
   import PhaseBar from './PhaseBar.svelte';
+  import WhereStepsRun from './WhereStepsRun.svelte';
 
   let {
     summary, run, lastSecs, detailsOpen = false, allSigned = false, busy = false,
@@ -18,6 +19,8 @@
   const compute = $derived(computeLine(run, lastSecs));
   const started = $derived(run.started == null ? null : new Date(run.started * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }));
   const icon = $derived(summary.kind === 'failed' ? 'octagon' : summary.kind === 'needs-you' ? 'person' : summary.kind === 'done' ? 'check' : summary.kind === 'running' || summary.kind === 'starting' ? 'dot-lg' : 'pause');
+  let whereOpen = $state(false);
+  let whereButton = $state<HTMLButtonElement>();
 </script>
 
 <section class="status-strip panel {summary.kind}">
@@ -32,8 +35,8 @@
       </div>
     </div>
     <div class="timing">
-      {#if summary.eta.text}<b class="num">{summary.eta.text}</b>{/if}
-      {#if started}<small>Started {started}{summary.eta.finish ? ` · ${summary.eta.finish}` : ''}</small>{/if}
+      {#if summary.eta.text}{#if /^estimating/i.test(summary.eta.text)}<small class="unknown">estimating time</small>{:else}<b class="num">{summary.eta.text}</b>{/if}{/if}
+      {#if started && summary.kind !== 'needs-you'}<small>Started {started}{summary.eta.finish ? ` · ${summary.eta.finish}` : ''}</small>{/if}
     </div>
     <button class="details btn ghost" aria-expanded={detailsOpen} onclick={ontoggle} title="Details (G)">Details <Icon name="chevron-down" size={14} /></button>
   </div>
@@ -80,8 +83,9 @@
   {/if}
 
   {#if ps.length}<PhaseBar phases={ps} waitingForSignoff={summary.kind === 'needs-you'} />{/if}
-  {#if compute}<p class="compute"><Icon name="chip" />{compute}</p>{/if}
+  {#if compute}<p class="compute"><Icon name="chip" />{compute} <button bind:this={whereButton} class="where" aria-label="Where steps run" onclick={() => (whereOpen = true)}>Devices</button></p>{/if}
 </section>
+{#if whereOpen}<WhereStepsRun {run} {lastSecs} returnTo={whereButton} onclose={() => (whereOpen = false)} />{/if}
 
 <style>
   .status-strip { position: relative; padding: var(--s-16) var(--s-24); border-radius: var(--r-lg); overflow: hidden; }
@@ -100,6 +104,8 @@
   .sub { margin-top: var(--s-4); }
   .timing { text-align: right; }
   .timing b { display: block; font-size: var(--fs-xl); line-height: var(--lh-xl); font-weight: 600; }
+  .timing small { display: block; }
+  .timing .unknown { color: var(--c-muted); font-size: var(--fs-sm); }
   .timing small, .meta, .cost, .finishing { color: var(--c-faint); font-size: var(--fs-xs); line-height: var(--lh-xs); }
   .why, .meta { margin-top: var(--s-8); }
   .actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-8); margin-top: var(--s-16); }
@@ -114,6 +120,8 @@
   .sign-steps .current { color: var(--c-info); }
   .sign-steps .stale { color: var(--c-warning); }
   .compute { display: flex; align-items: center; gap: var(--s-8); margin-top: var(--s-16); color: var(--c-muted); font-size: var(--fs-md); }
+  .where { min-height: 28px; padding: 0 var(--s-8); border: 1px solid var(--c-line); border-radius: var(--r-pill); background: var(--c-raised); color: var(--c-muted); font: inherit; font-size: var(--fs-sm); cursor: pointer; }
+  @media (pointer: coarse) { .where { min-height: 44px; } }
   @media (max-width: 600px) {
     .status-strip { padding: var(--s-16); }
     .top { grid-template-columns: minmax(0, 1fr) auto; }

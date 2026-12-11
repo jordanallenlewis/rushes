@@ -241,6 +241,7 @@ export class Session {
   }
 
   async loadFeedback(): Promise<void> {
+    if (this.fb.dirty) return; // unsaved edits (also those made from the Run page rail) must survive switching views
     try {
       const f = await app.client.feedback(this.take, this.profile);
       this.fb = fromFeedback(f);

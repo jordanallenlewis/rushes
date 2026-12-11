@@ -252,7 +252,7 @@ function etaView(r: RunView, lastSecs: Record<string, number>, now: number, enab
   if (!enabled) return { text: '', finish: null };
   const secs = runEta({ ...r, lastT: now }, lastSecs);
   if (secs == null) return { text: 'Estimating...', finish: null };
-  if (secs < 120) return { text: 'Less than 2 min', finish: `done around ${timeOf(now + secs)}` };
+  if (secs < 120) return { text: 'Less than 2 min', finish: null }; // a clock time this close to the start only repeats it
   return { text: `About ${Math.max(1, Math.round(secs / 60))} min left`, finish: `done around ${timeOf(now + secs)}` };
 }
 
@@ -345,6 +345,49 @@ const COMPUTE_NAMES: Record<string, string> = {
   transcribe: 'Speech-to-text', matte: 'Matting', skin: 'Skin', bokeh: 'Blur', render: 'Render', thumbnails: 'Thumbnails',
 };
 
+export interface ComputeRow {
+  stage: string;
+  name: string;
+  device: string;
+  timing: string;
+}
+
+function computeDevice(raw: string | null): string {
+  if (!raw) return 'Not run yet';
+  const device = deviceLabel(raw);
+  if (device.kind === 'cpu') return /local/i.test(device.name) ? 'This computer · CPU' : device.name;
+  if (device.kind === 'gpu') return `This computer · ${device.name === 'GPU' ? 'GPU' : device.name}`;
+  if (/^(pc|worker pc)$/i.test(device.name)) return 'PC GPU';
+  const where = remoteWhere(raw);
+  return where.charAt(0).toUpperCase() + where.slice(1);
+}
+
+export function computeRows(r: RunView, lastSecs: Record<string, number>): ComputeRow[] {
+  return r.order.flatMap((name) => {
+    if (!HEAVY.has(name)) return [];
+    const stage = r.stages[name];
+    const secs = stage?.secs ?? lastSecs[name];
+    const state = stage?.status === 'done' ? 'done' : stage?.status === 'running' ? 'running' : stage?.status === 'failed' ? 'failed' : 'not started';
+    return [{
+      stage: name,
+      name: COMPUTE_NAMES[name] ?? capitalize(plainStage(name).replace(/^the /, '')),
+      device: computeDevice(stage?.backend ?? stage?.lane ?? null),
+      timing: secs == null ? state : `${state} ${fmtSecs(secs)}`,
+    }];
+  });
+}
+
+/** A remote worker in words: a named worker ("remote:pc"), or a lane id like "worker-gpu" that names no machine. */
+function remoteWhere(raw: string): string {
+  const named = raw.match(/^remote:(.+)$/i)?.[1];
+  const source = (named ?? raw).replace(/[-_]+/g, ' ').trim();
+  if (/^(pc|worker pc)$/i.test(source)) return `your PC's GPU`;
+  const rest = source.replace(/^worker\s*/i, '').replace(/\bgpu\b/i, '').trim();
+  if (!named && !rest) return 'a remote GPU worker';
+  if (!named) return `the ${rest} worker`;
+  return `${source} GPU`;
+}
+
 export function computeLine(r: RunView, lastSecs: Record<string, number>): string | null {
   const running = r.order.map((name) => r.stages[name]).filter((stage) => stage?.status === 'running' && HEAVY.has(stage.name));
   if (!running.length) return null;
@@ -354,10 +397,6 @@ export function computeLine(r: RunView, lastSecs: Record<string, number>): strin
   let where: string;
   if (device.kind === 'cpu') where = `this computer's CPU`;
   else if (device.kind === 'gpu') where = `this computer's GPU`;
-  else {
-    const source = raw?.replace(/^remote:/i, '') ?? device.name;
-    const name = source.replace(/[-_]+/g, ' ').replace(/^worker\s+/i, 'worker ');
-    where = /^(pc)$/i.test(name) ? `your PC's GPU` : `${name} GPU`;
-  }
+  else where = remoteWhere(raw ?? device.name);
   return `${COMPUTE_NAMES[lead.name] ?? capitalize(plainStage(lead.name).replace(/^the /, ''))} runs on ${where}${pieceText(lead)}.`;
 }
