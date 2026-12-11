@@ -31,6 +31,12 @@ pat=$(IFS='|'; echo "${P[*]}")
 OWN='(github\.com|raw\.githubusercontent\.com|ghcr\.io)/''jor''danallenlewis/rushes(\.git)?([/#:@"'"'"'`)>[:space:]]|$)|Jor''dan Allen( Lewis)?|jor''danallenlewis\.com/\?ut''m_source=[a-z0-9-]+&ut''m_medium=[a-z0-9-]+&ut''m_campaign=rushes|jor''danallenlewis\.github\.io/rushes(/[^[:space:]"'"'"'<>)]*)?([[:space:]"'"'"'<>)]|$)'
 HANDLE='jor''danallenlewis'
 own() { sed -E "s,${OWN},<repo>\\3,Ig"; }
+# The project website (site/) carries the maintainer credit the maintainer asked for: his name as the footer link text, the
+# link itself with its campaign tags, and the Pages address. Exact strings only; any other use of the name still fails.
+SITE_URL='https://jor''danallenlewis\.github\.io/rushes/?'
+SITE_CREDIT='https://jor''danallenlewis\.com/\?ut''m_source=(rushes-site|huggingface)&(amp;)?ut''m_medium=(footer|space)&(amp;)?ut''m_campaign=rushes'
+SITE_NAME='Jor''dan Allen Lewis'
+site_ok() { sed -E "s,${SITE_CREDIT},<credit-url>,Ig; s,${SITE_URL},<site-url>,Ig; s,${SITE_NAME},<maintainer>,g"; }
 
 # Test fixtures that exist to exercise the secret scanner are allowed their fake keys only.
 mapfile -t files < <(git ls-files --cached --others --exclude-standard 2>/dev/null || find . -type f -not -path './.git/*')
@@ -39,6 +45,9 @@ for f in "${files[@]}"; do
   [[ -f "$f" ]] || continue
   case "$f" in *.mp4|*.wav|*.jpg|*.png|*.webp|*.gif|*.onnx|*.bin) continue;; esac
   hits=$(grep -nIiE "$pat" "$f" | own | grep -iE "$pat" || true)
+  if [[ "$f" == site/* ]]; then
+    hits=$(grep -nIiE "$pat" "$f" | own | site_ok | grep -iE "$pat" || true)
+  fi
   if [[ "$f" == .github/CODEOWNERS ]]; then  # owners are GitHub handles: the account's handle is allowed there
     hits=$(grep -nIiE "$pat" "$f" | own | sed -E "s,@${HANDLE}([[:space:]]|$),@<owner>\\1,Ig" | grep -iE "$pat" || true)
   fi
@@ -61,7 +70,7 @@ if [[ "${1:-}" == "--history" ]]; then
   revs=$(git rev-list --all)
   hist=$(git grep -nIiE "$pat" $revs -- . ':!*.mp4' ':!*.wav' ':!*.jpg' ':!*.png' ':!*.webp' ':!*.gif' 2>/dev/null \
     | grep -vE '^[0-9a-f]{40}:(tests/test_lint_scan\.py|src/rushes/stages/scan\.py):.*(AKIA|BEGIN|gh\[|sk-ant|github_pat)' \
-    | cut -d: -f2- | own | grep -iE "$pat" | sort -u || true)
+    | cut -d: -f2- | own | site_ok | grep -iE "$pat" | sort -u || true)
   if [[ -n "$hist" ]]; then echo "history:"; sed 's/^/  /' <<<"$hist"; fail=1; fi
   msgs=$(git log --all --format='%H %B' | grep -nIiE "$pat|co-authored-by|generated with|claude-session" || true)
   if [[ -n "$msgs" ]]; then echo "commit messages:"; sed 's/^/  /' <<<"$msgs"; fail=1; fi

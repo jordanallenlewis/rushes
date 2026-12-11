@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rushes: raw footage in, finished video out</title>
+<meta name="description" content="Rushes is an open-source, local-first video editor. One profile file per video type turns raw takes into a finished, captioned, levelled video. Driven from the command line or by your AI agent.">
+<link rel="canonical" href="https://jordanallenlewis.github.io/rushes/">
+<meta name="theme-color" content="#0a0a0b">
+<link rel="icon" href="assets/brand/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="assets/brand/favicon.ico" sizes="48x48">
+<link rel="apple-touch-icon" href="assets/brand/apple-touch-icon-180.png">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Rushes">
+<meta property="og:title" content="Rushes: raw footage in, finished video out">
+<meta property="og:description" content="Open-source, local-first AI video editor. One profile file per video type; you steer, or hand it the whole run.">
+<meta property="og:url" content="https://jordanallenlewis.github.io/rushes/">
+<meta property="og:image" content="https://jordanallenlewis.github.io/rushes/assets/brand/og-image-1200x630.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="The Rushes mark and wordmark on a dark background">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Rushes: raw footage in, finished video out">
+<meta name="twitter:description" content="Open-source, local-first AI video editor. One profile file per video type.">
+<meta name="twitter:image" content="https://jordanallenlewis.github.io/rushes/assets/brand/og-image-1200x630.png">
+<link rel="preload" href="assets/fonts/Inter-400.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="wrap">
+<header class="top">
+  <a href="./" aria-label="Rushes, home"><img src="assets/brand/rushes-lockup-horizontal-white.svg" alt="Rushes" width="140" height="30"></a>
+  <nav aria-label="Main">
+    <a href="#see">See it</a><a href="#replay">A real run</a><a href="#features">Features</a><a href="#install">Install</a>
+    <a href="https://github.com/jordanallenlewis/rushes">GitHub</a>
+  </nav>
+</header>
+</div>
+
+<main id="main">
+<div class="wrap hero">
+  <span class="pill">Open source · Apache-2.0 · pre-alpha</span>
+  <h1>Raw footage in,<br>finished video out.</h1>
+  <p class="sub">Rushes cuts the retakes, fillers and dead air, captions it, levels the sound and checks the result.
+  One profile file per video type. You steer every decision alongside the agent, or hand it the whole run.</p>
+  <div class="cta">
+    <a class="btn primary" href="https://github.com/jordanallenlewis/rushes">View on GitHub</a>
+    <a class="btn" href="#install">Install</a>
+    <a class="btn" href="https://github.com/jordanallenlewis/rushes/tree/main/docs">Docs</a>
+  </div>
+  <div><span class="install-line"><code>pipx install rushes</code><button type="button" class="copy-inline" data-copy="pipx install rushes">Copy</button></span></div>
+</div>
+
+<section id="see"><div class="wrap">
+  <div class="kicker">See it</div>
+  <h2>One take, one profile.</h2>
+  <p class="lead">The raw take on the left, the same take after <code>rushes run</code> on the right. Retakes, a filler and the
+  talk aimed at the editor are gone, captions are burned in, and the loudness lands on the platform target.</p>
+  <!-- Swap the clips by replacing assets/see/before.mp4, after.mp4 and their .jpg posters; keep the names. -->
+  <div class="ba">
+    <figure>
+      <video id="vb" controls preload="none" playsinline poster="assets/see/before.jpg" src="assets/see/before.mp4" width="640" height="360" aria-label="The raw take"></video>
+      <figcaption><b>Raw take</b><span>51 s</span></figcaption>
+    </figure>
+    <figure>
+      <video id="va" controls preload="none" playsinline poster="assets/see/after.jpg" src="assets/see/after.mp4" width="1280" height="720" aria-label="The same take after Rushes"></video>
+      <figcaption><b>After Rushes</b><span>33 s · captions · -14 LUFS</span></figcaption>
+    </figure>
+  </div>
+  <div class="ba-actions"><button type="button" class="btn" id="both">Play both</button>
+    <span class="credit">Placeholder clip: a synthetic, CC0 sample take, run on a CPU with the stock talking-head profile.</span></div>
+</div></section>
+
+<section id="replay"><div class="wrap">
+  <div class="kicker">A real run</div>
+  <h2>Watch the four phases.</h2>
+  <p class="lead">Recorded from <code>rushes run</code> on the sample take, then replayed here. Every stage reports as it goes; every
+  decision is kept with the reason for it.</p>
+  <div class="run" id="run">
+    <div class="run-head">
+      <div><span class="status" id="st"><i></i><span id="stt">Ready</span></span>
+        <p class="headline" id="hl">Ready to replay</p></div>
+      <div class="clock" id="clock" aria-hidden="true">0:00</div>
+    </div>
+    <div class="phases" id="phases"></div>
+    <p class="compute" id="compute"></p>
+    <div class="controls">
+      <button type="button" class="btn primary" id="play">Replay</button>
+      <div class="seg" role="group" aria-label="Replay speed"><button type="button" data-s="1">1x</button><button type="button" data-s="2" class="on">2x</button><button type="button" data-s="4">4x</button></div>
+    </div>
+    <details class="stages"><summary>Details: every stage</summary><div class="stage-list" id="stagelist"></div></details>
+    <div class="sr" role="status" id="live"></div>
+  </div>
+  <div class="decisions" id="decisions"></div>
+  <p class="note"><b>Stages left off by this profile</b> (hatched above) need a GPU for speed: subject matte, background blur, skin evening, B-roll and cards. Turn them on in your own profile.</p>
+</div></section>
+
+<section id="features"><div class="wrap">
+  <div class="kicker">What it does</div>
+  <h2>Every stage is a mature open-source tool.</h2>
+  <p class="lead">Fixed order, cached, deterministic first. A language model is optional and only proposes; code validates.</p>
+  <div class="cards">
+    <div class="card"><h3>Cut</h3><p>Word-level cuts on aligned word times: retakes (the last take wins), false starts, fillers, long pauses and talk aimed at the editor.</p></div>
+    <div class="card"><h3>Sound</h3><p>De-plosive, expander, de-esser, compression and loudness to the platform target, with quiet beds and at most one SFX per minute.</p></div>
+    <div class="card"><h3>Captions</h3><p>Readable chunks from the same word times, placed clear of faces and overlays, plus SRT and VTT.</p></div>
+    <div class="card"><h3>Picture</h3><p>Grade, subject matte, background blur, camera picture-in-picture, push-ins and B-roll inserts where the phrases are spoken.</p></div>
+    <div class="card"><h3>Gates</h3><p>Loudness, true peak, A/V sync, black frames, leftover pauses, caption reading speed, platform limits, secrets on screen. Nothing ships from a failed master.</p></div>
+    <div class="card"><h3>Package</h3><p>Scored title variants, a description with chapters, thumbnails ranked at feed size, vertical shorts. Uploads are private by default.</p></div>
+  </div>
+  <div class="two">
+    <div class="card"><h3>Your hardware, your call</h3>
+      <p><span class="tag">local GPU</span><span class="tag">remote GPU worker</span><span class="tag">CPU</span></p>
+      <ul><li>Runs on CPU, faster on any GPU: NVIDIA, AMD, Intel and Apple are picked per stage.</li>
+      <li>Heavy engines (matte, depth, speech-to-text) can run on another machine's GPU over your network.</li>
+      <li>Footage stays on your machines.</li></ul></div>
+    <div class="card"><h3>Hands-on or hands-off</h3>
+      <p><span class="tag">guided</span><span class="tag">hands-on</span><span class="tag">hands-off</span></p>
+      <ul><li>Hands-off: the agent does the whole run from your profile.</li>
+      <li>Guided: it stops only where your profile asks for a sign-off.</li>
+      <li>Hands-on: you review each decision. Every cut, caption and graphic carries an id you can keep, change or reject.</li></ul></div>
+  </div>
+  <div class="two">
+    <div class="card"><h3>One profile per video type</h3><p>Talking head, screen tutorial, podcast, vlog, gameplay, vertical short. One TOML file holds the pacing, captions, sound, look and outputs. Change a key; only what depends on it re-runs.</p></div>
+    <div class="card"><h3>Agent-drivable</h3><p>Every command is non-interactive, every result is a file, every model output is checked by code. Ships a skill so your agent can run it end to end, and a web studio to follow along.</p></div>
+  </div>
+</div></section>
+
+<section id="install"><div class="wrap">
+  <div class="kicker">Install</div>
+  <h2>Local first.</h2>
+  <p class="lead">Needs Python 3.11+ and FFmpeg on your PATH. Footage never leaves your machine unless you point it at your own GPU worker.</p>
+  <div class="tabs" role="tablist" aria-label="Install options">
+    <button type="button" role="tab" id="t-cpu" aria-controls="p-cpu" aria-selected="true" class="on">CPU</button>
+    <button type="button" role="tab" id="t-gpu" aria-controls="p-gpu" aria-selected="false">Local GPU</button>
+    <button type="button" role="tab" id="t-rem" aria-controls="p-rem" aria-selected="false">Remote GPU worker</button>
+  </div>
+  <div class="pane on" id="p-cpu" role="tabpanel" aria-labelledby="t-cpu"><div class="code"><button type="button" class="copy">Copy</button><span class="c"># Debian / Ubuntu; macOS and Windows steps are in the install docs</span>
+sudo apt install ffmpeg pipx &amp;&amp; pipx ensurepath
+pipx install "rushes[asr,align]"
+rushes models fetch --core
+rushes doctor
+rushes run ./my-take --profile talking-head</div>
+    <p>The sample take in the repository turns into a captioned master, a vertical short and thumbnails in about a minute on a laptop CPU.</p></div>
+  <div class="pane" id="p-gpu" role="tabpanel" aria-labelledby="t-gpu" hidden><div class="code"><button type="button" class="copy">Copy</button>pipx install "rushes[asr,align,matte,face,cuda]"
+rushes doctor                 <span class="c"># shows the GPU and the encoders that work</span>
+rushes run ./my-take --profile talking-head --hardware nvidia</div>
+    <p>AMD (ROCm, Vulkan), Intel (QSV, OpenVINO) and Apple (Metal, CoreML) presets work the same way. See the hardware guide.</p></div>
+  <div class="pane" id="p-rem" role="tabpanel" aria-labelledby="t-rem" hidden><div class="code"><button type="button" class="copy">Copy</button><span class="c"># on the GPU machine (same Rushes version)</span>
+python -m rushes.worker serve --host 192.168.1.20 --port 8792 --token-file worker-token \
+    --allow-ip 192.168.1.10 --engines matte/birefnet,asr/faster-whisper
+<span class="c"># on the machine that runs Rushes</span>
+export RUSHES_REMOTE_URL=http://192.168.1.20:8792
+export RUSHES_REMOTE_TOKEN_FILE=~/.config/rushes/worker-token
+rushes run ./my-take</div>
+    <p>Heavy stages (matte, depth, speech-to-text) go to the worker on your own trusted network and fall back to local if it is unreachable. Full setup is in the remote worker guide.</p></div>
+  <div class="links">
+    <a href="https://github.com/jordanallenlewis/rushes#install">Install docs</a>
+    <a href="https://github.com/jordanallenlewis/rushes/blob/main/docs/hardware.md">Hardware guide</a>
+    <a href="https://github.com/jordanallenlewis/rushes/blob/main/docs/remote-workers.md">Remote workers</a>
+    <a href="https://github.com/jordanallenlewis/rushes/blob/main/docs/profiles.md">Profiles</a>
+    <a href="https://github.com/jordanallenlewis/rushes/blob/main/ROADMAP.md">Roadmap</a>
+    <a href="https://github.com/jordanallenlewis/rushes/blob/main/CONTRIBUTING.md">Contributing</a>
+    <a href="https://github.com/jordanallenlewis/rushes">GitHub</a>
+  </div>
+</div></section>
+</main>
+
+<footer><div class="wrap">
+  <p>Rushes is created and maintained by <a class="credit-link" href="https://jordanallenlewis.com/?utm_source=rushes-site&amp;utm_medium=footer&amp;utm_campaign=rushes">Jordan Allen Lewis</a>.<br>
+  Apache-2.0 · <a href="https://github.com/jordanallenlewis/rushes">Source on GitHub</a> · <a href="https://github.com/jordanallenlewis/rushes/blob/main/LICENSE">Licence</a></p>
+  <p>Pre-alpha: expect rough edges. No analytics, no cookies, no third-party requests.</p>
+</div></footer>
+<script src="app.js" defer></script>
+</body>
+</html>

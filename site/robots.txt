@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://jordanallenlewis.github.io/rushes/sitemap.xml
