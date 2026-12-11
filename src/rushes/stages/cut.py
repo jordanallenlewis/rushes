@@ -641,7 +641,7 @@ def build_edl(ctx: Ctx, extra_cut: set[int] | None = None, _degraded: tuple[str,
     env, floor, frag, key_sids = None, edgelib.FLOOR_MIN, {"start": None, "end": None}, set()
     if eng == "words" and ctx.w("voice.wav").exists():
         env = trimlib.envelope_file(ctx.w("voice.wav"), edgelib.HOP)
-        floor = edgelib.floor_db(env)
+        floor = edgelib.speech_relative_floor(env)
         frag = edgelib.edge_fragments(words, sents, env, ing["duration"], floor)
         key_sids = edgelib.key_points(plan).key_sentences(sents, words, env, floor)
     E["key_sids"], E["key_pause"], E["key_post"] = (

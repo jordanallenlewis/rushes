@@ -1527,3 +1527,23 @@ def test_fit_edges_inner_piece_ends_before_a_scene_cut_in_its_pause():
         forbidden=[],
     )
     assert pieces[0]["src1"] == pytest.approx(2.3, abs=0.005) and pieces[0]["src1"] <= 2.3
+
+
+def test_room_tone_above_a_gated_floor_is_not_voice():
+    """A voice track gated to near silence in places has a 10th percentile far under its room tone; the room tone must
+    not read as sound (it made a clean lead-in 'voiced at the first frame' and left 'unaccounted' voice at the end)."""
+    import numpy as np
+
+    from rushes import edges
+
+    rng = np.random.default_rng(1)
+    gated = np.full(300, -78.0) + rng.normal(0, 1.0, 300)  # 3 s of a closed gate
+    room = np.full(200, -60.0) + rng.normal(0, 1.0, 200)  # 2 s of room tone
+    speech = np.full(500, -25.0) + rng.normal(0, 3.0, 500)  # 5 s of speech
+    env = np.concatenate([gated, room, speech])
+    floor = edges.speech_relative_floor(env)
+    assert floor > -60.0 + 1.0 and floor + edges.VOICED_DB > room.max()
+    assert not np.any(room > floor + edges.VOICED_DB)
+    assert np.all(speech > floor + edges.VOICED_DB)
+    # the plain floor is below the room tone, which is the defect
+    assert edges.floor_db(env) + edges.VOICED_DB < room.mean()

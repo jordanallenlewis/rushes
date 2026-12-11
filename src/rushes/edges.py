@@ -104,6 +104,19 @@ def floor_db(env: np.ndarray) -> float:
     return max(FLOOR_MIN, p10 if med - p10 >= 10.0 or med <= -45.0 else med - 25.0)
 
 
+SPEECH_BELOW_DB = 30.0  # room tone this far under the speech's own level (90th percentile) is never voice
+
+
+def speech_relative_floor(env: np.ndarray) -> float:
+    """`floor_db`, raised when it sits so far under the speech that ordinary room tone would read as voice: a voice track
+    that is gated to near silence in places has a 10th percentile 10 dB below its room tone, which then counted as sound
+    and made a clean lead-in 'voiced at the first frame'. The voiced threshold is then at least 24 dB under the speech."""
+    floor = floor_db(env)
+    if len(env) == 0:
+        return floor
+    return max(floor, float(np.percentile(env, 90)) - SPEECH_BELOW_DB)
+
+
 def _i(t: float, n: int, hop: float = HOP) -> int:
     return max(0, min(n - 1, int(round(t / hop))))
 
@@ -596,11 +609,11 @@ def edge_report(pieces: list[dict], info: dict, duration: float) -> dict:
 
 
 def bus_threshold(bus: np.ndarray) -> float:
-    """Voice activity on the finished voice (``voice_bus.wav``): over the floor + 6 dB and within 20 dB of the speech's own
+    """Voice activity on the finished voice (``voice_bus.wav``): over the floor + 6 dB and within 16 dB of the speech's own
     median level (the chain lifts the room noise a long way, so the floor alone would call a decaying room tone voice)."""
     floor = floor_db(bus)
     voiced = bus[bus > floor + VOICED_DB]
-    return max(floor + VOICED_DB, float(np.median(voiced)) - 20.0 if len(voiced) else floor + VOICED_DB)
+    return max(floor + VOICED_DB, float(np.median(voiced)) - 16.0 if len(voiced) else floor + VOICED_DB)
 
 
 def edges_gate(
@@ -630,7 +643,7 @@ def edges_gate(
     beat is a held last picture over silence; ``master_s`` already includes it)."""
     e = edl.get("edges") or {}
     pieces = edl["pieces"]
-    floor = floor_db(env)
+    floor = speech_relative_floor(env)
     thr = floor + VOICED_DB
     override = bool(e.get("override"))
     src0, src1 = float(pieces[0]["src0"]), float(pieces[-1]["src1"])
