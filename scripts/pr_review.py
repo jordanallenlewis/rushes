@@ -35,6 +35,9 @@ CHECK_NAME = "pr-review"
 BIG_LINES, BIG_FILES = 400, 15
 MAX_FILE_BYTES = 1_000_000
 LOCKFILES = {"uv.lock", "ui/package-lock.json"}
+TEXT_EXT = frozenset(
+    ".py .md .rst .txt .json .yml .yaml .toml .cfg .ini .sh .js .ts .tsx .jsx .css .html .ass .srt .vtt .ndjson".split()
+)
 MEDIA_EXT = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".wav", ".mp3", ".m4a", ".flac", ".aac", ".ogg", ".jpg",
              ".jpeg", ".png", ".gif", ".webp", ".psd", ".zip", ".tar", ".gz", ".7z", ".bin", ".onnx", ".pt", ".pth",
              ".safetensors", ".ckpt", ".exe", ".dll", ".so", ".dylib", ".whl"}
@@ -254,7 +257,10 @@ def review(pr: dict, files: list[dict], commits: list[dict], *, behind_by: int =
             continue
         n = f["filename"]
         size = (sizes or {}).get(n)
-        if Path(n).suffix.lower() in MEDIA_EXT or (f.get("patch") is None and f.get("changes", 0) == 0) or (size or 0) > MAX_FILE_BYTES:
+        # GitHub sends no patch (and counts 0 changes) for a text file whose diff is past its size limit, as in a very large
+        # PR; that is a truncated diff, not a binary, so only a file of a non-text type with no patch counts as binary
+        no_patch = f.get("patch") is None and f.get("changes", 0) == 0 and Path(n).suffix.lower() not in TEXT_EXT
+        if Path(n).suffix.lower() in MEDIA_EXT or no_patch or (size or 0) > MAX_FILE_BYTES:
             if BINARY_OK in labels:
                 continue
             why = f"{size / 1e6:.1f} MB" if size and size > MAX_FILE_BYTES else "binary or media"

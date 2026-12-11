@@ -191,6 +191,14 @@ def test_binary_and_media_files_fail_unless_allowed():
     assert "1.5 MB" in joined(run(files=big, sizes={"docs/data.json": 1_500_000}).must)
 
 
+def test_a_text_file_with_no_patch_is_a_truncated_diff_not_a_binary():
+    """GitHub sends no patch and 0 changes for a text file past its diff limit (a very large PR)."""
+    cut = {"filename": "tests/test_big.py", "status": "modified", "additions": 0, "deletions": 0, "changes": 0, "patch": None}
+    assert run(files=GOOD_FILES + [cut]).ok
+    blob = cut | {"filename": "assets/blob.bin"}
+    assert "assets/blob.bin" in joined(run(files=GOOD_FILES + [blob]).must)
+
+
 def test_new_dependencies_are_flagged_with_their_licence():
     patch = '@@ -10,3 +10,4 @@\n dependencies = [\n+  "somelib>=1.2",\n+  "gpllib>=2",\n ]\n'
     files = GOOD_FILES + [f("pyproject.toml", patch=patch)]
