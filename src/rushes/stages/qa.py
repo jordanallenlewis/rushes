@@ -17,7 +17,8 @@ family function there, or, for a picture-layer stage with its own ``<stage>_gate
 - ``picture_detector_gates``: no black runs, optional frozen-picture check.
 - ``edit_gates``: no long pauses, platform duration limits, EDL valid, scan clean (blurred on-screen hits listed under
   ``info.redactions``, masked), caption lint, caption reading timing (``caption_timing``: cue duration, gaps, reading
-  speed), content lint on the captions.
+  speed), sentence-bounded cues (``caption_sentences``: no cue runs from one sentence into the next), content lint on
+  the captions.
 - ``picture_layer_gates``: each picture stage's own gate function on its artifact when that stage ran (matte, skin,
   bokeh, moves: ``moves_smooth``, ``moves_softness``, ``moves_jump_cuts``, ``moves_cut_step``); never re-implemented here.
 - ``notice_family``: notices a stage reports (camoverlay; layout: the face share, stretch and close beat; skin and bokeh when on but nothing was processed), listed
@@ -30,6 +31,8 @@ family function there, or, for a picture-layer stage with its own ``<stage>_gate
 - ``caption_band_family``: ``caption_band``, the burned captions keep one baseline for the whole video (within 2 px
   at 1080p, scaled with the height) and no overlay enters the reserved caption band while a caption shows
   (``rushes.caption_band``).
+- ``caption_legibility_family``: ``caption_legibility``, no burned running caption sits on busy detail (B-roll
+  graphics in the band) too close to the text's brightness after the scrim it was given (``rushes.caption_scrim``).
 - ``vmaf_family``: VMAF of the master against the mezzanine, only when ffmpeg has libvmaf and both have the same
   shape; informational (``info.vmaf``), never a gate: the mezzanine is the picture before grade, overlays and captions.
 
@@ -47,7 +50,7 @@ import math
 import re
 import shutil
 import subprocess
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -752,6 +755,58 @@ def caption_timing_gate(ctx: Ctx, fps: float, runtime: float | None = None) -> t
     return not errs, info
 
 
+def caption_sentences_check(
+    cues: list[dict], words_out: list[list], starts: Collection[tuple] = (), fps: float = 30.0, gap_frames: int = 2
+) -> tuple[bool | None, dict]:
+    """``caption_sentences``: no burned cue holds the end of one sentence and words of the next, and none has a sentence
+    start inside it: after a full stop, a capitalised opener the recogniser left without one ("effects And people";
+    names and "I" are not openers) or a transcript sentence start (``starts``: ``captions._wk`` keys of the output
+    words). A cue's words are the output words from its first word to the next cue's; a cue whose text an override
+    changed is skipped. A sentence start too close to the cue's first word to show the two apart (a forced merge,
+    within ``gap_frames`` + a flash) is allowed. ``(None, {})`` without cues or words."""
+    from .captions import _wk, cased_transcript, cue_sentence_breaks, flash_frames  # noqa: PLC0415
+
+    if not cues or not words_out:
+        return None, {}
+    cased = cased_transcript(words_out)
+    room = (gap_frames + flash_frames(fps) + 1) / fps
+    firsts = [float(c.get("word_t0", c["t0"])) for c in cues]
+    bad, checked = [], 0
+    for i, c in enumerate(cues):
+        hi = firsts[i + 1] if i + 1 < len(cues) else math.inf
+        ws = [w for w in words_out if firsts[i] - 1e-4 <= float(w[0]) < hi - 1e-4]
+        if [str(w[2]) for w in ws] != str(c.get("text", "")).split():
+            continue  # an override's own text: the editor's choice
+        checked += 1
+        for _, j in cue_sentence_breaks([ws], {k for k in starts if k in {_wk(w) for w in ws}}, cased):
+            if float(ws[j][0]) - float(ws[0][0]) < room - 1e-6:
+                continue
+            bad.append({"t0": round(float(c["t0"]), 3), "text": c["text"].replace("\n", " "), "at": ws[j][2]})
+            break
+    return not bad, {"cues": checked, "crossing": bad[:20]}
+
+
+def caption_sentences_gate(r: QARun) -> None:
+    """``caption_sentences`` on the captions stage's cues (`caption_sentences_check`)."""
+    from .captions import _wk, output_words, sentence_starts, source_indices  # noqa: PLC0415
+
+    cj = r.art("work/captions.json", "captions", {}) or {}
+    if cj.get("mode") in ("emphasis", "off"):
+        return
+    words = r.art("work/words.json", "words", []) or []
+    sents = r.art("work/sentences.json", "sentences", []) or []
+    trimmed = set(r.edl.get("trimmed_words") or [])
+    ow = output_words(words, r.edl.get("pieces") or [], trimmed) if words else []
+    idx = source_indices(words, r.edl.get("pieces") or [], trimmed) if words else []
+    starts = {_wk(ow[k]) for k in sentence_starts(idx, sents) if k < len(ow)}
+    gap = int(r.ctx.p("captions.min_gap_frames", 2))
+    ok, info = caption_sentences_check(cj.get("cues") or [], r.words_out, starts, r.fps, gap)
+    if ok is None:
+        return
+    r.gates["caption_sentences"] = ok
+    r.info["caption_sentences"] = info
+
+
 def caption_fast_notice(info: dict, max_cps: float) -> str | None:
     """The plain-language warning for cues flagged ``fast`` (``caption_timing_gate`` info), or None."""
     n = int(info.get("caption_fast_count") or 0)
@@ -808,6 +863,7 @@ def edit_gates(r: QARun) -> None:
     ok, tinfo = caption_timing_gate(ctx, r.fps, float(r.edl.get("runtime") or 0.0) or None)
     r.info.update(tinfo)
     r.gates["caption_timing"] = ok
+    caption_sentences_gate(r)
     if note := caption_fast_notice(tinfo, float(ctx.p("captions.max_cps", 17.0))):
         r.notices.append(note)  # a warning, never a failure: the speech itself outruns the reading speed
     if note := caption_rows_notice(tinfo, int(ctx.p("captions.lines", 1))):
@@ -1474,6 +1530,87 @@ def caption_band_family(r: QARun) -> None:
     r.info["caption_band"] = info
 
 
+def caption_legibility_check(
+    cues: list[dict],
+    frame_at: Callable[[float], np.ndarray | None],
+    windows: list[tuple[float, float]],
+    busy_max: float,
+    min_contrast: float,
+    text: float = 255.0,
+    scrim: float = 16.0,
+) -> tuple[bool | None, dict]:
+    """``caption_legibility``: at each cue's sample times (``caption_scrim.sample_times``; over a B-roll span, its start,
+    middle and end) the picture under the cue's box (``frame_at``: the composited picture without the captions) is
+    darkened by the scrim the cue was given (``scrim`` opacity in the placement record, none without) and measured: a
+    cue fails when that background is busy (strong-edge share above ``busy_max``) and its brightest detail comes within
+    ``min_contrast`` of the text (``caption_scrim.illegible``). ``(None, info)`` when no picture could be read."""
+    from .. import caption_scrim as cs  # noqa: PLC0415
+
+    bad, looked = [], 0
+    for c in cues:
+        if not c.get("box"):
+            continue
+        op = float(c.get("scrim") or 0.0)
+        for t in cs.sample_times(float(c["t0"]), float(c["t1"]), windows):
+            g = frame_at(t)
+            if g is None:
+                continue
+            looked += 1
+            leg = cs.legibility(cs.crop(g, tuple(c["box"])), op, text, scrim)
+            if cs.illegible(leg, busy_max, min_contrast):
+                bad.append({"t0": round(float(c["t0"]), 3), "at": t, "scrim": op, **leg})
+                break
+    if not looked:
+        return None, {"note": "no picture under the captions could be read"}
+    info = {"samples": looked, "busy_max": busy_max, "min_contrast": min_contrast, "illegible": bad[:30]}
+    return not bad, info
+
+
+def _gray_of(hexs: str | None, default: float) -> float:
+    """Gray level (0..255, Rec. 709 luma) of a ``#RRGGBB`` colour."""
+    try:
+        h = str(hexs).lstrip("#")
+        r_, g, b = (int(h[i : i + 2], 16) for i in (0, 2, 4))
+    except (TypeError, ValueError):
+        return default
+    return 0.2126 * r_ + 0.7152 * g + 0.0722 * b
+
+
+def caption_legibility_family(r: QARun) -> None:
+    """``caption_legibility`` on the burned running captions (`caption_legibility_check`)."""
+    from .. import caption_scrim as cs  # noqa: PLC0415
+    from .broll import load_spans  # noqa: PLC0415
+    from .captions import picture_frames  # noqa: PLC0415
+
+    if not r.master_json.get("captions_burned", False):
+        return
+    cj = r.art("work/captions.json", "captions", {}) or {}
+    if cj.get("mode") in ("emphasis", "off"):
+        return  # an emphasis card carries its own plate (captions_render)
+    cues = [c for c in (cj.get("placement") or {}).get("cues") or [] if c.get("box")]
+    if not cues:
+        return
+    spans = load_spans(r.ctx)
+    frame_at = picture_frames(r.ctx, cues, from_dicts(r.edl["pieces"], r.fps), spans)
+    if frame_at is None:
+        r.info["caption_legibility"] = {"note": "no picture under the captions could be read"}
+        return
+    brand = r.ctx.profile.section("brand_values")
+    C = r.ctx.profile.section("captions")
+    ok, info = caption_legibility_check(
+        cues,
+        frame_at,
+        [(float(b["out0"]), float(b["out1"])) for b in spans],
+        float(C.get("scrim_busy", cs.SCRIM_BUSY)),
+        float(r.Q.get("caption_legible_contrast", cs.LEGIBLE_CONTRAST)),
+        _gray_of(brand.get("text_color"), 255.0),
+        _gray_of(brand.get("outline_color"), 16.0),
+    )
+    r.info["caption_legibility"] = info
+    if ok is not None:
+        r.gates["caption_legibility"] = ok
+
+
 # ------------------------------------------------------------------------------------------------ VMAF
 
 
@@ -1643,6 +1780,7 @@ GATE_FAMILIES: list[Callable[[QARun], None]] = [
     overlay_text_family,
     broll_overlay_fade_family,
     caption_band_family,
+    caption_legibility_family,
     vmaf_family,
 ]
 

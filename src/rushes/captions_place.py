@@ -163,6 +163,7 @@ def _banded(c: dict, overlays: list[dict], activity: Callable | None, cfg: dict,
         "cx": 0.5,
         "box": box,
         "luma": luma,
+        "busy": info.get("busy"),
         "style": "halo" if luma is not None and luma > float(cfg.get("halo_above", 150)) else "plain",
     }
     if any(intersection(box, b) > EPS for b in _overlay_boxes(overlays, t0, t1)):
@@ -204,7 +205,8 @@ def place_cues(
             info = activity(t0, t1, p["box"]) if activity is not None else {}
             luma = info.get("luma")
             d = dict(c) | p
-            d |= {"luma": luma, "style": "halo" if luma is not None and luma > halo_above else "plain", "pinned": True}
+            style = "halo" if luma is not None and luma > halo_above else "plain"
+            d |= {"luma": luma, "busy": info.get("busy"), "style": style, "pinned": True}
             out.append(d)
             continue
         has_face = bool(face_boxes)
@@ -243,6 +245,7 @@ def place_cues(
                 "cx": 0.5,
                 "box": box,
                 "luma": luma,
+                "busy": busy if activity is not None else None,
                 "style": "halo" if luma is not None and luma > halo_above else "plain",
             }
         )

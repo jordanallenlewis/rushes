@@ -1261,6 +1261,20 @@ SPEC: dict[str, dict[str, tuple]] = {
             "Mean background luma (0-255) behind the caption above which it gets a soft dark halo instead of the plain outline.",
             {"minimum": 0, "maximum": 255},
         ),
+        "scrim": (
+            S,
+            "A soft, rounded, low-alpha dark box behind a cue so it stays legible over detail: auto = only where the "
+            "picture under the cue's box is busy (scrim_busy; B-roll graphics such as a year counter or a chart axis in "
+            "the band), always = behind every cue, off = never (qa gate caption_legibility). The baseline never moves.",
+            {"enum": ["auto", "always", "off"]},
+        ),
+        "scrim_busy": (
+            F,
+            "Share of strong-edge pixels in a cue's box (the composited picture: the B-roll clip while one shows) above "
+            "which scrim = auto draws the scrim, and above which qa gate caption_legibility checks the cue's contrast.",
+            {"minimum": 0, "maximum": 1},
+        ),
+        "scrim_opacity": (F, "The scrim's opacity (0..1).", {"minimum": 0, "maximum": 1}),
         "accent_numbers": (
             B,
             "Running captions, clean style: paint every number (a word with a digit, or a number word such as two or "
@@ -1348,6 +1362,12 @@ SPEC: dict[str, dict[str, tuple]] = {
         "caption_min_contrast": (
             F,
             "captions_render gate: minimum measured contrast of an emphasis card's glyphs against its backing plate.",
+            {"minimum": 1, "maximum": 21},
+        ),
+        "caption_legible_contrast": (
+            F,
+            "caption_legibility gate: minimum contrast of the caption text against the brightest detail under a busy "
+            "cue's box, after its scrim (captions.scrim).",
             {"minimum": 1, "maximum": 21},
         ),
         "contact_sheet": (B, "Write out/contact.jpg (one frame every few seconds) for a quick human or model glance.", {}),
