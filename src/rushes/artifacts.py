@@ -19,7 +19,7 @@ from typing import Any
 import jsonschema
 
 from .contract import RushesError
-from .util import jsave, log
+from .util import jsave, jsonable, log
 
 SCHEMA_DIR = Path(__file__).parent / "data" / "schema" / "artifacts"
 
@@ -117,6 +117,7 @@ def _edits_ranges(doc: dict, where: str) -> None:
 def write_artifact(path: Path, name: str, data: Any) -> None:
     """Stamp ``schema``, validate when RUSHES_VALIDATE_ARTIFACTS=1, write atomically."""
     sid = schema_id(name)
+    data = jsonable(data)  # numpy values from analysis code: plain JSON before the schema check and the write
     if name in WRAP:
         doc: dict = {"schema": sid, WRAP[name]: data}
     else:

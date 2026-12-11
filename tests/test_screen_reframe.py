@@ -137,6 +137,66 @@ def test_screen_plan_transform_is_applied_by_the_render_filter(tmp_path, monkeyp
     assert rendered[-12:].mean() > 150  # the dark OS taskbar is cropped
 
 
+@ffmpeg_only
+def test_screen_plan_with_ocr_words_writes_plain_json(tmp_path, monkeypatch):
+    """A 1080p+ screen rush with OCR words goes through region picking, chrome bounds and smoothing, which answer in
+    numpy scalars: screen.json and the moves hold plain Python values (a run once failed writing screen.json)."""
+    import json
+
+    from rushes.artifacts import write_artifact
+
+    frame = fake_desktop((1920, 1080), cursor=(1300, 600))
+    png, clip = tmp_path / "desktop.png", tmp_path / "desktop.mkv"
+    frame.save(png)
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-y", "-loop", "1", "-framerate", "10", "-i", png, "-t", "2", "-c:v", "ffv1", clip],
+        check=True,
+    )
+    words = [
+        {"text": t, "box": [300 + 160 * i, 380 + 62 * (i % 4), 140, 22], "conf": 90.0}
+        for i, t in enumerate(["open", "the", "settings", "panel", "then", "save"])
+    ]
+    monkeypatch.setattr(moves_stage, "ocr_boxes", lambda _im: (words, "tesseract"))
+    ctx = Ctx(take=tmp_path, outdir=tmp_path / "run", profile=load("screen-tutorial"))
+    edl = {"pieces": [{"src0": 0.0, "src1": 2.0, "out0": 0.0, "out1": 2.0, "f0": 0, "f1": 20, "rush": "main"}]}
+    spoken = [{"w": "settings", "s": 0.4, "e": 0.8}, {"w": "save", "s": 1.2, "e": 1.5}]
+    doc, moves, screen = moves_stage.screen_plan(
+        ctx,
+        {"main": str(clip), "cam": "present", "offsets": {"main": 0.0}},
+        edl,
+        {"rushes": {"main": {"faces": [], "face_engine": None}}},
+        spoken,
+        1.0,
+        (1920, 1080),
+        10.0,
+    )
+    assert moves and doc["samples"]
+    json.dumps(doc)  # no default hook: every value is a Python type
+    json.dumps(moves)
+    assert all(type(k) is int for k in screen)
+    ctx.work.mkdir(parents=True, exist_ok=True)
+    write_artifact(ctx.w("screen.json"), "screen", doc)
+
+
+def test_jsave_writes_numpy_scalars_and_arrays(tmp_path, monkeypatch):
+    """The class fix: a numpy value anywhere in an artifact is written as its Python value, never a TypeError."""
+    import json
+
+    from rushes.artifacts import write_artifact
+    from rushes.util import jsave, jsonable
+
+    d = {"i": np.int64(3), "f": np.float32(0.5), "b": np.bool_(True), "a": np.arange(3), "n": [np.int32(1), (2, np.uint8(4))]}
+    jsave(tmp_path / "x.json", d)
+    assert json.loads((tmp_path / "x.json").read_text()) == {"i": 3, "f": 0.5, "b": True, "a": [0, 1, 2], "n": [1, [2, 4]]}
+    assert jsonable(d) == {"i": 3, "f": 0.5, "b": True, "a": [0, 1, 2], "n": [1, [2, 4]]}
+    assert type(jsonable(d)["i"]) is int
+    with pytest.raises(TypeError):
+        jsave(tmp_path / "y.json", {"o": object()})
+    monkeypatch.delenv("RUSHES_VALIDATE_ARTIFACTS", raising=False)  # a partial doc: the write path, not the schema
+    write_artifact(tmp_path / "screen.json", "screen", {"max_zoom": np.float64(2.5), "source_size": np.array([1920, 1080])})
+    assert json.loads((tmp_path / "screen.json").read_text())["source_size"] == [1920, 1080]
+
+
 def test_screen_qa_gates_readability_and_os_chrome():
     clean = Image.new("RGB", (1280, 720), (245, 245, 245))
     small = [{"text": "body", "box": [300, 300, 100, 7], "confidence": 99}]

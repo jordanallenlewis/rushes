@@ -27,7 +27,7 @@ from ..render.camera import clamp_centre
 from ..render.moves_io import load_segments, moves_input  # noqa: F401 (re-exported)
 from ..screen import median_chrome_bounds, ocr_boxes, select_salient_region, smooth_reframes
 from ..timeline import output_fps, video_offset_s
-from ..util import log, run
+from ..util import jsonable, log, run
 
 HEADROOM_SIZE = "moves.headroom_size"  # set by the draft tier only: the master's frame, so the draft plans its moves
 LEGIBLE_PX = 18.0  # on-screen text lines shorter than this (output pixels) keep Ken Burns inside the headroom
@@ -492,7 +492,8 @@ def screen_plan(
         }
         for m in moves
     ]
-    return base, moves, screen_pieces
+    # region picking, chrome bounds and OCR answer in numpy scalars: plain Python values in the artifact and the moves
+    return jsonable(base), jsonable(moves), {int(k) for k in screen_pieces}
 
 
 @stage(
