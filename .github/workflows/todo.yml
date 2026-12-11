@@ -18,7 +18,9 @@ jobs:
   todo:
     # the tracking issue itself is a view of the list; its own edits must not start another run
     if: github.event_name != 'issues' || github.event.issue.title != 'Priority queue (generated)'
-    runs-on: ${{ (github.repository_id != '1489458432' || vars.CI_HOSTED == 'true') && 'ubuntu-latest' || fromJSON('["self-hosted","linux","x64","box-release"]') }}
+    # GitHub-hosted: issue events can be started by anyone, and the box's release runners only serve trusted runs
+    # (owner pushes, schedules and dispatches of the release workflows), so this job would wait there forever.
+    runs-on: ubuntu-latest
     permissions: {contents: write, pull-requests: write, issues: write}
     timeout-minutes: 10
     steps:
