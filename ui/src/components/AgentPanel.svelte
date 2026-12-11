@@ -24,7 +24,7 @@
     live && lead ? r.order.slice(r.order.indexOf(lead.name) + 1).filter((n) => r.stages[n]?.status === 'waiting').slice(0, 3).map((n) => ({ text: headline(n) })) : [],
   );
   // A failed or sign-off-held run already says so in the banner above, so the rail adds no second card.
-  const waitingNow = $derived(summary.kind === 'done' ? (a.waiting ?? { on: 'user', text: 'Waiting for your review' }) : live ? a.waiting : null);
+  const waitingNow = $derived(live ? a.waiting : null);
   const quietQuestions = $derived(summary.kind === 'failed' || summary.kind === 'stopped' || summary.kind === 'done');
   let questionsOpen = $state(false);
   const stages = $derived([...new Set(a.decisions.map((d) => d.stage).filter(Boolean))] as string[]);
@@ -51,7 +51,7 @@
   </header>
 
   <div class="scroll">
-    {#if waitingNow || now || summary.kind === 'done' || summary.kind === 'idle'}
+    {#if waitingNow || now || summary.kind === 'idle'}
     <section>
       <h3 class="label">Now</h3>
       {#if waitingNow}
@@ -59,7 +59,7 @@
       {:else if now}
         <div class="now enter" data-testid="agent-now"><i class="pulse" aria-hidden="true"></i><div><b>{now.text}</b>{#if now.stage}<span class="st">{now.stage}</span>{/if}</div></div>
       {:else}
-        <p class="quiet">{summary.kind === 'done' ? 'Finished. Nothing running.' : 'Waiting for a run.'}</p>
+        <p class="quiet">Waiting for a run.</p>
       {/if}
     </section>
     {/if}
@@ -94,7 +94,7 @@
     {/if}
 
     {#if a.uncertain.length && quietQuestions && !questionsOpen}
-      <button class="linkish" onclick={() => (questionsOpen = true)}>{a.uncertain.length} open question{a.uncertain.length === 1 ? '' : 's'}</button>
+      <button class="qrow" onclick={() => (questionsOpen = true)}><span>Questions for you</span><b class="badge num">{a.uncertain.length}</b><Icon name="chevron-down" size={14} /></button>
     {:else if a.uncertain.length}
       <section>
         <h3 class="label">Questions for you</h3>
@@ -125,7 +125,7 @@
         <ol class="decs">
           {#each shown as d (d.id)}
             <li class="enter">
-              <div class="top"><b>{d.choice}</b>{#if d.confidence != null}<span class="conf num" title="confidence">{Math.round(d.confidence * 100)}%</span>{/if}</div>
+              <div class="top"><b>{d.choice}</b>{#if d.confidence != null}<span class="conf num" title="How sure the agent is that this was the right call: higher means it had stronger evidence.">{Math.round(d.confidence * 100)}% sure</span>{/if}</div>
               <p>{d.why}</p>
               {#if d.rejected.length}<p class="rej">Instead of: {d.rejected.map((x) => x.label + (x.why ? ` (${x.why})` : '')).join('; ')}</p>{/if}
               <small>{d.stage ? plainStage(d.stage).replace(/^the /, '') : ''}{ago(d.t) ? ` · ${ago(d.t)}` : ''}</small>
@@ -182,7 +182,9 @@
   .decs p { color: var(--c-muted); font-size: var(--fs-sm); margin-top: 2px; }
   .decs .rej { color: var(--c-faint); }
   .decs small { color: var(--c-faint); font-size: var(--fs-xs); }
-  .linkish { align-self: flex-start; background: none; border: 0; padding: 4px 0; color: var(--c-muted); font: inherit; font-size: var(--fs-sm); text-decoration: underline; cursor: pointer; min-height: 32px; }
+  .qrow { display: flex; align-items: center; gap: var(--s-8); width: 100%; min-height: 44px; padding: 0 var(--s-12, 12px); border: 1px solid var(--c-line); border-radius: var(--r-md); background: var(--c-raised); color: var(--c-text); font: inherit; cursor: pointer; text-align: left; }
+  .qrow span { flex: 1; }
+  .badge { min-width: 22px; padding: 0 6px; border-radius: var(--r-pill); background: var(--c-info-tint); color: var(--c-info); text-align: center; font-size: var(--fs-xs); }
   .raw summary { cursor: pointer; color: var(--c-faint); font-size: var(--fs-xs); margin-top: 4px; }
   .raw p { color: var(--c-faint); font-size: var(--fs-xs); word-break: break-all; }
   .conf { font-size: var(--fs-xs); color: var(--c-muted); }

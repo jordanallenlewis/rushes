@@ -141,6 +141,7 @@
 <style>
   .scrub { display: flex; align-items: center; gap: 12px; flex: none; padding: 0 4px; }
   .play { flex: none; }
+  .tc { flex: none; min-width: 7ch; text-align: right; font-variant-numeric: tabular-nums; }
   .track { position: relative; flex: 1; height: 44px; cursor: pointer; touch-action: none; user-select: none; }
   .rail, .rendered { position: absolute; top: 38%; height: 6px; margin-top: -3px; border-radius: 4px; }
   .rail { left: 0; right: 0; background: var(--c-raised); }

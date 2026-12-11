@@ -98,6 +98,6 @@
   .top { display: grid; gap: var(--s-16); }
   .preview { min-height: 320px; display: grid; place-items: center; }
   .preview :global(.frame) { max-width: 100%; max-height: 100%; }
-  @media (max-width: 1099px) { .run-view { height: auto; grid-template-rows: auto auto auto; overflow: visible; } }
+  @media (max-width: 1099px) { .run-view { height: auto; grid-template-rows: auto auto auto; overflow: visible; } .preview { min-height: 0; } }
   @media (max-width: 600px) { .run-view { gap: var(--s-16); } }
 </style>

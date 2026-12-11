@@ -32,8 +32,8 @@
       </div>
     </div>
     <div class="timing">
-      {#if summary.eta.text}<b class="num">{summary.eta.text}</b>{/if}
-      {#if started}<small>Started {started}{summary.eta.finish ? ` · ${summary.eta.finish}` : ''}</small>{/if}
+      {#if summary.eta.text}{#if /^estimating/i.test(summary.eta.text)}<small class="unknown">estimating time</small>{:else}<b class="num">{summary.eta.text}</b>{/if}{/if}
+      {#if started && summary.kind !== 'needs-you'}<small>Started {started}{summary.eta.finish ? ` · ${summary.eta.finish}` : ''}</small>{/if}
     </div>
     <button class="details btn ghost" aria-expanded={detailsOpen} onclick={ontoggle} title="Details (G)">Details <Icon name="chevron-down" size={14} /></button>
   </div>
@@ -100,6 +100,7 @@
   .sub { margin-top: var(--s-4); }
   .timing { text-align: right; }
   .timing b { display: block; font-size: var(--fs-xl); line-height: var(--lh-xl); font-weight: 600; }
+  .timing .unknown { color: var(--c-muted); font-size: var(--fs-sm); }
   .timing small, .meta, .cost, .finishing { color: var(--c-faint); font-size: var(--fs-xs); line-height: var(--lh-xs); }
   .why, .meta { margin-top: var(--s-8); }
   .actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-8); margin-top: var(--s-16); }

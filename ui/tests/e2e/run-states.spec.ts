@@ -20,7 +20,7 @@ test('running and paused states keep one clear action', async ({ page }) => {
   const phases = page.getByRole('list', { name: 'Phases' }).getByRole('listitem');
   await expect.poll(() => phases.count()).toBeGreaterThan(0);
   expect(await phases.count()).toBeLessThanOrEqual(4);
-  await expect(page.locator('.status-strip')).toContainText(/left|Estimating|Less than 2 min/);
+  await expect(page.locator('.status-strip')).toContainText(/left|estimating time|Less than 2 min/);
   await expect(page.locator('header').getByRole('button', { name: 'Cancel', exact: true })).toHaveCount(0);
   expect(await page.locator('.btn.primary:visible').count()).toBeLessThanOrEqual(1);
   // The rail says what the header says.

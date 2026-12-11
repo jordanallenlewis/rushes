@@ -25,13 +25,13 @@ test('agent panel shows decisions with reasons from a recorded run (audit view)'
   await agent.getByText('Details', { exact: true }).first().click(); // the raw record lives behind the card's details
   await expect(agent).toContainText('move:5c1e0a9b2d');
   await expect(page.getByRole('button', { name: /note.*no face track on part 4 of the video/i })).toBeVisible();
-  await agent.getByRole('button', { name: /open question/ }).click(); // a finished run folds its questions away
+  await agent.getByRole('button', { name: /^Questions for you/ }).click(); // a finished run folds its questions away
   await expect(agent.getByRole('button', { name: 'Let the agent decide' })).toBeVisible();
 });
 
 test('after the run the agent waits for the review', async ({ page }) => {
   await page.goto('#/take/sample-take/talking-head/review');
-  await expect(page.getByTestId('agent-now')).toContainText('Waiting for your review');
+  await expect(page.getByTestId('agent-now')).toHaveCount(0); // the Review button already says it
 });
 
 test('run view follows a live run: stages, frame, device, pause and cancel', async ({ page }) => {

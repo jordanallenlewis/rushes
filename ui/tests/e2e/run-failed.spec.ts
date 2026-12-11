@@ -15,7 +15,8 @@ test('a failed check explains the problem and sends the named repair', async ({ 
   expect(await page.locator('.status-strip .why').innerText()).not.toContain(headline.slice(0, 30));
   // One call to action: no stopped-run card, questions folded away, no Live badge, jargon only in details.
   await expect(page.getByTestId('agent-now')).toHaveCount(0);
-  await expect(page.getByRole('button', { name: /^\d+ open question/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Questions for you/ })).toBeVisible();
+  await expect(page.locator('figcaption.cap')).toHaveCount(0); // the rendered frame has its captions burned in
   await expect(page.getByRole('button', { name: 'Let the agent decide' })).toHaveCount(0);
   await expect(page.getByText(/^Live ·/)).toHaveCount(0);
   const cards = await page.locator('.decs').evaluate((el) => { const c = el.cloneNode(true) as HTMLElement; c.querySelectorAll('.raw').forEach((n) => n.remove()); return c.textContent ?? ''; });
