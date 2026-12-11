@@ -718,6 +718,7 @@ def test_static_flags_use_activity_without_a_face_track():
 
 
 def test_auto_stride_uses_analyze_motion_and_face_speed_thresholds():
+    pytest.importorskip("cv2", reason="auto stride needs OpenCV optical flow; without it every frame is matted")
     from rushes.stages.matte import resolve_stride
 
     base = {"activity": [{"t": 0.0, "value": 0.02}], "faces": [{"t": 0.0, "box": BOX}, {"t": 1.0, "box": BOX}]}
