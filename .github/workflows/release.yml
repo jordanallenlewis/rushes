@@ -54,7 +54,7 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with: {version: "0.13.7", enable-cache: false}
       # setup-node v4 caches only when `cache:` is set; it is not.
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0  # zizmor: ignore[cache-poisoning]
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v4.4.0  # zizmor: ignore[cache-poisoning]
         with: {node-version: "22.24.0"}
       # The build backend (hatchling + the readme plugin and their dependencies) is hash-pinned.
       - name: Build the sdist, then the wheel from it (the wheel's build hook builds and ships the web UI)
