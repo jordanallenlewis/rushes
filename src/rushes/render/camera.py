@@ -18,17 +18,20 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
-EASES = ("linear", "ease-in-out", "ease-out", "hold")
+EASES = ("linear", "ease-in-out", "ease-in", "ease-out", "hold")
 IDENTITY = (1.0, 0.5, 0.5)
 
 
 def ease(name: str, u: float) -> float:
-    """Eased progress 0..1 at ``u`` (0..1). ``hold`` stays at the start (a punch-in holds its scale)."""
+    """Eased progress 0..1 at ``u`` (0..1). ``hold`` stays at the start (a punch-in holds its scale). ``ease-in`` and
+    ``ease-out`` are the two halves of one move that runs across a cut (the flow): their speeds meet the linear middle."""
     u = min(1.0, max(0.0, float(u)))
     if name == "linear":
         return u
     if name == "ease-in-out":
         return 0.5 - 0.5 * math.cos(math.pi * u)
+    if name == "ease-in":
+        return u * u
     if name == "ease-out":
         return 1.0 - (1.0 - u) ** 2
     if name == "hold":
@@ -41,6 +44,8 @@ def _ease_expr(name: str, u: str) -> str:
         return f"({u})"
     if name == "ease-in-out":
         return f"(0.5-0.5*cos(PI*{u}))"
+    if name == "ease-in":
+        return f"pow({u},2)"
     if name == "ease-out":
         return f"(1-pow(1-{u},2))"
     if name == "hold":

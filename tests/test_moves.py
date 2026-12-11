@@ -206,7 +206,7 @@ def test_softness_info_below_max_fails_above():
     assert 1.0 < info["moves"]["max_upscale"] <= 1.10 and gates["moves_softness"]
     doc = run(pieces, style="energetic", headroom=1.0, max_upscale=1.05, over_headroom="warn").doc()
     gates, info = M.gates(doc)
-    assert not gates["moves_softness"] and info["moves"]["max_upscale"] == pytest.approx(1.15)
+    assert not gates["moves_softness"] and info["moves"]["max_upscale"] == pytest.approx(1.06)  # hard punches <= 1.06
 
 
 def test_cap_too_small_for_punch_ins_still_dissolves_the_visible_jumps():
@@ -257,7 +257,7 @@ def test_ids_are_r2_decision_ids_and_stable():
 def test_considerations_name_candidates_and_the_decision():
     pieces = make_pieces([12.0, 3.0, 3.0])
     plan = run(pieces)
-    ids = {m["id"] for m in plan.moves}
+    ids = {m["id"] for m in plan.moves} | {d["id"] for d in plan.dissolves}  # soft cuts are decisions too
     decided = [c for c in plan.considered if c.get("decision_id")]
     assert {c["decision_id"] for c in decided} == ids
     for c in decided:

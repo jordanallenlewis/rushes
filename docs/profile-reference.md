@@ -358,10 +358,12 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 
 | Key | Type | Allowed | What it does |
 |---|---|---|---|
-| `style` | string | `subtle`, `energetic`, `off` | moves: camera moves on the base picture (never on overlays or captions), placed only on what the speaker stresses (key points, numbers, turns, punchlines): subtle (slow push-ins, gentle punch-ins), energetic (bigger, more often) or off. Each style is a preset of scale ranges, durations, max_per_min, min_gap_s, min_salience and max_upscale. |
+| `style` | string | `subtle`, `energetic`, `off` | moves: camera moves on the base picture (never on overlays or captions), placed only on what the speaker stresses (key points, numbers, turns, punchlines), plus the flow (moves.flow): subtle (slow push-ins, punch-ins of at most 1.06x softened by a short dissolve), energetic (bigger pushes, more often) or off. Each style is a preset of scale ranges, durations, max_per_min, min_gap_s, min_salience, idle_s and max_upscale. |
 | `cover_screen_cuts` | boolean |  | moves: cover every edit cut between screen shots, outside max_per_min and min_gap_s: alternate a small screen reframe (plus a camera-card pop when the card is present), or crossfade when no safe reframe fits. |
-| `max_per_min` | number | 0..30 | moves: at most this many moves (punch-ins, push-ins, Ken Burns) in any 60 s. 0 = the style's preset (subtle 3, energetic 6). |
-| `min_gap_s` | number | 0..120 | moves: least seconds between the starts of two moves. 0 = the style's preset (subtle 12, energetic 6). |
+| `flow` | boolean |  | moves: keep the camera alive on face pieces: slow continuous push-ins (1.00 -> 1.06-1.10x over a sentence or two, eased), occasional slow pull-outs and gentle sideways drifts, so the frame is never still for longer than idle_s. Counted in max_per_min and min_gap_s; never carries an SFX. |
+| `idle_s` | number | 0..60 | moves: with flow, the longest a face piece stays still, and the planned length of one flow move. 0 = the style's preset (subtle 8, energetic 6). |
+| `max_per_min` | number | 0..30 | moves: at most this many moves (punch-ins, push-ins, Ken Burns, flow moves) in any 60 s. 0 = the style's preset (subtle 8, energetic 10). |
+| `min_gap_s` | number | 0..120 | moves: least seconds between the starts of two moves. 0 = the style's preset (subtle 6, energetic 4). |
 | `min_salience` | number | 0..1 | moves: the least salience (work/salience.json score, plus up to 0.15 for a pause, loudness or pitch peak) a sentence needs to get a move. Higher = fewer, stronger moments. 0 = the style's preset (subtle 0.5, energetic 0.4). |
 | `max_upscale` | number | 0..2 | moves: the largest effective upscale (scale / source pixels per output pixel) a move may add past the source resolution; qa fails above it. 0 = the style's preset (subtle 1.10, energetic 1.15). A 4K source on a 1080p master has 2x headroom, so its moves stay lossless. |
 | `over_headroom` | string | `cap`, `warn` | moves: cap (scale at most headroom x max_upscale) or warn (keep the planned scale; qa reports the upscale and fails above max_upscale). |

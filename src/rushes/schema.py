@@ -1047,9 +1047,10 @@ SPEC: dict[str, dict[str, tuple]] = {
         "style": (
             S,
             "moves: camera moves on the base picture (never on overlays or captions), placed only on what the speaker "
-            "stresses (key points, numbers, turns, punchlines): subtle (slow push-ins, gentle punch-ins), energetic "
-            "(bigger, more often) or off. Each style is a preset of scale ranges, durations, max_per_min, min_gap_s, "
-            "min_salience and max_upscale.",
+            "stresses (key points, numbers, turns, punchlines), plus the flow (moves.flow): subtle (slow push-ins, "
+            "punch-ins of at most 1.06x softened by a short dissolve), energetic (bigger pushes, more often) or off. "
+            "Each style is a preset of scale ranges, durations, max_per_min, min_gap_s, min_salience, idle_s and "
+            "max_upscale.",
             {"enum": ["subtle", "energetic", "off"]},
         ),
         "cover_screen_cuts": (
@@ -1058,15 +1059,28 @@ SPEC: dict[str, dict[str, tuple]] = {
             "screen reframe (plus a camera-card pop when the card is present), or crossfade when no safe reframe fits.",
             {},
         ),
+        "flow": (
+            B,
+            "moves: keep the camera alive on face pieces: slow continuous push-ins (1.00 -> 1.06-1.10x over a sentence "
+            "or two, eased), occasional slow pull-outs and gentle sideways drifts, so the frame is never still for "
+            "longer than idle_s. Counted in max_per_min and min_gap_s; never carries an SFX.",
+            {},
+        ),
+        "idle_s": (
+            F,
+            "moves: with flow, the longest a face piece stays still, and the planned length of one flow move. 0 = the "
+            "style's preset (subtle 8, energetic 6).",
+            {"minimum": 0, "maximum": 60},
+        ),
         "max_per_min": (
             F,
-            "moves: at most this many moves (punch-ins, push-ins, Ken Burns) in any 60 s. 0 = the style's preset "
-            "(subtle 3, energetic 6).",
+            "moves: at most this many moves (punch-ins, push-ins, Ken Burns, flow moves) in any 60 s. 0 = the style's "
+            "preset (subtle 8, energetic 10).",
             {"minimum": 0, "maximum": 30},
         ),
         "min_gap_s": (
             F,
-            "moves: least seconds between the starts of two moves. 0 = the style's preset (subtle 12, energetic 6).",
+            "moves: least seconds between the starts of two moves. 0 = the style's preset (subtle 6, energetic 4).",
             {"minimum": 0, "maximum": 120},
         ),
         "min_salience": (

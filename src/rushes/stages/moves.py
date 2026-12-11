@@ -2,14 +2,15 @@
 
 Reads the EDL, the transcript, the analyze face track of the main rush, the picture plan (fit) and the source size;
 plans slow push-ins, punch-ins at jump cuts and Ken Burns on screen pieces (``rushes.picture.moves``), only where
-what is said (``work/salience.json``) and how (pause, loudness, pitch: ``rushes.picture.prosody``) call for one, under
+what is said (``work/salience.json``) and how (pause, loudness, pitch: ``rushes.picture.prosody``) call for one, plus
+the flow on the other face pieces (``moves.flow``, ``moves.idle_s``: slow eased push-ins, drifts, pull-outs), under
 ``moves.style`` (``subtle`` / ``energetic`` / ``off``), ``moves.max_per_min``, ``moves.min_gap_s``,
 ``moves.min_salience``, ``moves.max_upscale`` and ``moves.over_headroom``; writes ``work/moves.json`` (``rushes.moves/1``). The render stage applies the moves to the
 base layer only, before the overlays (``rushes.render.camera``); camoverlay, graphics and captions never zoom.
 
 Every move is an R2 decision (``move:<hash>``) with a reason, listed in the review pack, and reported as a
 ``considering`` / ``decided`` event pair (the agent mind). qa runs ``moves_gates`` (jitter, softness, jump-cut
-framing) and ``notices`` (effective upscale, planning warnings) on the artifact.
+framing, the scale step per cut) and ``notices`` (effective upscale, planning warnings) on the artifact.
 """
 
 from __future__ import annotations
@@ -528,6 +529,8 @@ def moves(ctx: Ctx) -> None:
     cfg = {
         "style": style,
         "max_per_min": float(ctx.p("moves.max_per_min", 0) or 0),
+        "flow": bool(ctx.p("moves.flow", True)),
+        "idle_s": float(ctx.p("moves.idle_s", 0) or 0),
         "max_upscale": float(ctx.p("moves.max_upscale", 0) or 0),
         "min_gap_s": float(ctx.p("moves.min_gap_s", 0) or 0) or None,  # 0 = the style's
         "min_salience": float(ctx.p("moves.min_salience", 0) or 0) or None,
@@ -574,7 +577,7 @@ def moves(ctx: Ctx) -> None:
         # exemption; a dissolve planned by the existing cut-cover path remains authoritative.
         segs = M.segments(plan.moves)
         sc, _cx, _cy = M.sample(segs, int(plan.frames)) if plan.frames else ([], [], [])
-        dissolved = {int(d["f"]) for d in plan.dissolves}
+        dissolved = {int(d["f"]) for d in plan.dissolves if not d.get("soften")}  # a soft cut covers nothing itself
         for cut in plan.cuts:
             f = int(cut["f"])
             if not cut.get("screen") or f in dissolved:

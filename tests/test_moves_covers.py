@@ -33,7 +33,7 @@ def test_a_big_face_jump_gets_a_static_reframe_with_the_pixels_in_the_reason():
     (m,) = p.moves
     assert m["kind"] == "cut-cover" and m["cover"] == "static" and m["piece"] == 1 and m["ease"] == "hold"
     assert m["id"].startswith("cover:") and m["scale0"] == m["scale1"] == M.STYLES["subtle"].cover
-    assert m["reason"].startswith("static reframe 1.07x: the face jumps 58 px")
+    assert m["reason"].startswith("static reframe 1.06x: the face jumps 58 px")
     cut = {c["f"]: c for c in p.cuts}
     assert cut[pieces[1]["f0"]]["exempt"] is None and cut[pieces[2]["f0"]]["exempt"] is None  # in, and back to wide
     assert all(M.gates(p.doc())[0].values())
@@ -233,9 +233,14 @@ def test_rejecting_a_cover_vetoes_exactly_it(tmp_path):
     (ctx.take / "edits.json").write_text(json.dumps({"schema": "rushes.edits/2", "moves": r["edits"]["moves"]}))
     _events(ctx)
     after = read_artifact(ctx.w("moves.json"), "moves")
-    a_ids = {m["id"] for m in after["moves"]} | {d["id"] for d in after["dissolves"]}
-    b_ids = {m["id"] for m in before["moves"]} | {d["id"] for d in before["dissolves"]}
+    # the cover's own soft cuts (the dissolves that soften its scale step) go with it
+    a_ids = {m["id"] for m in after["moves"]} | {d["id"] for d in after["dissolves"] if not d.get("soften")}
+    b_ids = {m["id"] for m in before["moves"]} | {d["id"] for d in before["dissolves"] if not d.get("soften")}
     assert a_ids == b_ids - {c["id"]}
+    gone = {d["f"] for d in before["dissolves"] if d.get("soften")} - {d["f"] for d in after["dissolves"] if d.get("soften")}
+    assert gone == {m["f0"] for m in before["moves"] if m["id"] == c["id"]} | {
+        m["f1"] for m in before["moves"] if m["id"] == c["id"]
+    }
 
 
 # ------------------------------------------------------------------ review findings

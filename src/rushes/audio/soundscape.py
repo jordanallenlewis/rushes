@@ -636,7 +636,7 @@ def sfx_candidates(
     if "moves" in on:
         for m in moves:
             k = str(m.get("kind", ""))
-            if k in PRIORITY:
+            if k in PRIORITY and not m.get("flow"):  # the flow's slow continuous motion never carries a sound
                 ev.append({"kind": k, "t": float(m["out0"]), "ref": str(m.get("id", ""))})
     return sorted((e for e in ev if e["kind"] in kinds), key=lambda e: (e["t"], PRIORITY[e["kind"]], e["ref"]))
 
