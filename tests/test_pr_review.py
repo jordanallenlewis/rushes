@@ -28,8 +28,6 @@ uv run pytest -q tests/test_cli.py
 - [x] Tests
 - [ ] Docs updated
 """
-CL_BASE = "# Changelog\n\n## [Unreleased]\n\n- older entry\n\n## [0.3.0rc1] - 2026-12-01\n\n- first\n"
-CL_HEAD = CL_BASE.replace("- older entry\n", "- older entry\n- Fixed: `rushes status` on a missing folder.\n")
 
 
 def pr(title="fix(cli): fail clearly when the take folder is missing", body=BODY, labels=(), user="contributor", **kw):
@@ -60,12 +58,10 @@ def commit(msg, email="dev@users.noreply.github.com", sha="c" * 40):
     return {"sha": sha, "commit": {"message": msg, "author": {"email": email}}}
 
 
-GOOD_FILES = [f("src/rushes/cli.py"), f("tests/test_cli.py"), f("CHANGELOG.md")]
+GOOD_FILES = [f("src/rushes/cli.py"), f("tests/test_cli.py"), f("changelog.d/31.fixed.md", status="added")]
 
 
 def run(p=None, files=GOOD_FILES, commits=None, **kw):
-    kw.setdefault("changelog_base", CL_BASE)
-    kw.setdefault("changelog_head", CL_HEAD)
     kw.setdefault("scrub_text", SCRUB)
     return pr_review.review(p or pr(), files, commits or [commit("fix(cli): fail clearly")], **kw)
 
@@ -83,22 +79,38 @@ def test_good_pr_passes_with_no_notes():
 
 
 def test_missing_tests_is_a_suggestion():
-    r = run(files=[f("src/rushes/cli.py"), f("CHANGELOG.md")])
+    r = run(files=[f("src/rushes/cli.py"), f("changelog.d/31.fixed.md", status="added")])
     assert r.ok
     assert "**Tests:**" in joined(r.suggest)
 
 
-def test_missing_changelog_fails_unless_labelled():
-    r = run(changelog_head=CL_BASE)
-    assert not r.ok and "**Changelog:**" in joined(r.must)
+def test_missing_changelog_fragment_fails_unless_labelled():
+    files = [f("src/rushes/cli.py"), f("tests/test_cli.py")]
+    r = run(files=files)
+    assert not r.ok and "**Changelog:**" in joined(r.must) and "changelog.d/" in joined(r.must)
     text = pr_review.render(r, "a" * 40, "contributor")
     assert "Must fix" in text and "`pr-review` check passes once" in text
-    assert run(p=pr(labels=["no-changelog"]), changelog_head=CL_BASE).ok
+    assert run(p=pr(labels=["no-changelog"]), files=files).ok
 
 
-def test_changelog_line_in_a_released_section_does_not_count():
-    head = CL_BASE.replace("- first\n", "- first\n- sneaked in\n")
-    assert not run(changelog_head=head).ok
+def test_editing_changelog_md_asks_to_move_the_line_into_a_fragment():
+    files = [f("src/rushes/cli.py"), f("tests/test_cli.py"), f("CHANGELOG.md")]
+    r = run(p=pr(number=27, maintainer_can_modify=True), files=files)
+    assert not r.ok
+    must = joined(r.must)
+    assert "changelog.d/27.fixed.md" in must and "Allow edits by maintainers" in must
+    assert must.count("**Changelog:**") == 1  # one note, not a second "no fragment" one
+    assert run(p=pr(labels=["release"]), files=[f("CHANGELOG.md"), f("pyproject.toml")]).ok  # the release PR writes it
+
+
+def test_fragment_names_are_checked():
+    good = ["changelog.d/27.added.md", "changelog.d/+linkedin-preset.changed.md", "changelog.d/5.security.md"]
+    for name in good:
+        assert run(files=[f("src/rushes/cli.py"), f("tests/test_cli.py"), f(name, status="added")]).ok, name
+    for name in ["changelog.d/27.feature.md", "changelog.d/linkedin.added.md", "changelog.d/27.added.txt"]:
+        r = run(files=[f("src/rushes/cli.py"), f("tests/test_cli.py"), f(name, status="added")])
+        assert not r.ok and "fragment name" in joined(r.must), name
+    assert run(files=[f("docs/how-to/x.md"), f("changelog.d/README.md")]).ok
 
 
 def test_ai_trailer_fails_in_commits_and_description():
@@ -119,7 +131,7 @@ def test_human_co_author_is_welcome():
 def test_huge_diff_and_many_areas_are_suggestions():
     files = [f(f"src/rushes/m{i}.py", add=40) for i in range(12)] + [
         f("tests/test_m.py", add=50),
-        f("CHANGELOG.md"),
+        f("changelog.d/31.added.md", status="added"),
         f("ui/src/App.svelte"),
         f(".github/workflows/ci.yml"),
     ]
@@ -191,7 +203,7 @@ def test_docs_reminders_for_cli_and_schema():
     files = [
         f("src/rushes/cli.py", patch="@@ -1 +1,2 @@\n+    p.add_argument('--fast')\n"),
         f("tests/test_cli.py"),
-        f("CHANGELOG.md"),
+        f("changelog.d/31.added.md", status="added"),
         f("src/rushes/schema.py"),
     ]
     s = joined(run(files=files).suggest)

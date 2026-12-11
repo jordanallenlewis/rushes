@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Deterministic pull-request review: the `pr-review` check and its one sticky comment.
 
-Reads a pull request through the GitHub API only (metadata, file list with patches, commits, the head's CHANGELOG.md):
+Reads a pull request through the GitHub API only (metadata, file list with patches, commits):
 it never checks out or runs the pull request's code. Findings are "must fix" (the check fails) or "suggestion" (the
 check passes with a note). The same rules apply to every author, maintainers included. CONTRIBUTING.md, "What the PR
 bot checks", lists them.
@@ -39,7 +39,11 @@ MEDIA_EXT = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".wav", ".mp3", ".m4a", ".
              ".jpeg", ".png", ".gif", ".webp", ".psd", ".zip", ".tar", ".gz", ".7z", ".bin", ".onnx", ".pt", ".pth",
              ".safetensors", ".ckpt", ".exe", ".dll", ".so", ".dylib", ".whl"}
 # Labels only a maintainer can add (contributors cannot label pull requests in this repository).
-SKIP_CHANGELOG, BINARY_OK = "no-changelog", "binary-ok"
+SKIP_CHANGELOG, BINARY_OK, RELEASE_LABEL = "no-changelog", "binary-ok", "release"
+FRAGMENT_DIR = "changelog.d/"
+FRAGMENT_DIR_OK = {"changelog.d/README.md", "changelog.d/.gitignore", "changelog.d/template.md.jinja"}
+FRAGMENT_TYPES = ("added", "changed", "deprecated", "removed", "fixed", "security")  # pyproject [tool.towncrier]
+FRAGMENT_RE = re.compile(r"changelog\.d/(?:\d+|\+[A-Za-z0-9][\w.-]*)\.(?:" + "|".join(FRAGMENT_TYPES) + r")\.md")
 COPYLEFT = re.compile(r"\b(A?GPL|LGPL|SSPL|EUPL|MPL|CC-BY-NC|Commons Clause|BUSL|non-commercial)", re.I)
 
 # AI attribution: tool trailers, generator lines and session links fail; human co-authors are welcome. Built from
@@ -93,17 +97,6 @@ def added_lines(patch: str | None) -> list[str]:
     return [l[1:] for l in (patch or "").splitlines() if l.startswith("+") and not l.startswith("+++")]
 
 
-def unreleased(text: str | None) -> list[str]:
-    lines, on = [], False
-    for line in (text or "").splitlines():
-        if line.startswith("## "):
-            on = "[unreleased]" in line.lower()
-            continue
-        if on and line.strip():
-            lines.append(line.strip())
-    return lines
-
-
 def body_sections(body: str) -> dict[str, str]:
     body = re.sub(r"<!--.*?-->", "", body or "", flags=re.S)
     out, cur = {}, ""
@@ -147,8 +140,7 @@ def area(path: str) -> str | None:
     return None
 
 
-def review(pr: dict, files: list[dict], commits: list[dict], *, changelog_base: str | None = None,
-           changelog_head: str | None = None, behind_by: int = 0, licences: dict | None = None,
+def review(pr: dict, files: list[dict], commits: list[dict], *, behind_by: int = 0, licences: dict | None = None,
            scrub_text: str | None = None, sizes: dict | None = None) -> Report:
     r = Report()
     labels = {l["name"] for l in pr.get("labels") or []}
@@ -206,15 +198,30 @@ def review(pr: dict, files: list[dict], commits: list[dict], *, changelog_base: 
                          "without it (CI also checks that changed lines are covered).")
     elif src_py:
         r.good.append("tests updated with the code")
+    frag_files = [f for f in files if f["filename"].startswith(FRAGMENT_DIR) and f["status"] != "removed"
+                  and f["filename"] not in FRAGMENT_DIR_OK]
+    fragments = [f["filename"] for f in frag_files if FRAGMENT_RE.fullmatch(f["filename"])]
+    bad = [f["filename"] for f in frag_files if not FRAGMENT_RE.fullmatch(f["filename"])]
+    if bad:
+        r.must.append("**Changelog fragment name:** " + ", ".join(f"`{n}`" for n in bad) + " should be "
+                      f"`{FRAGMENT_DIR}<PR number>.<type>.md` (or `{FRAGMENT_DIR}+<short-slug>.<type>.md`), type one of "
+                      + ", ".join(FRAGMENT_TYPES) + ".")
+    if "CHANGELOG.md" in names and RELEASE_LABEL not in labels:
+        offer = (" A maintainer can do this for you: \"Allow edits by maintainers\" is on." if pr.get("maintainer_can_modify")
+                 else "")
+        r.must.append(f"**Changelog:** CHANGELOG.md is now written at release time from `{FRAGMENT_DIR}`, so PRs no longer "
+                      "edit it (that is what made every open PR conflict). Move your line into its own file, "
+                      f"`{FRAGMENT_DIR}<PR number>.<type>.md` (for example `{FRAGMENT_DIR}{pr.get('number') or 123}.fixed.md`, "
+                      "one line saying what a user notices), and drop the CHANGELOG.md change." + offer)
     if src and not is_bot:
-        added = [l for l in unreleased(changelog_head) if l not in set(unreleased(changelog_base))]
-        if added:
-            r.good.append("CHANGELOG.md has a line under [Unreleased]")
+        if fragments:
+            r.good.append("changelog fragment " + ", ".join(f"`{n}`" for n in fragments))
         elif SKIP_CHANGELOG in labels:
-            r.good.append(f"no changelog line needed (label `{SKIP_CHANGELOG}`)")
-        else:
-            r.must.append("**Changelog:** src/ changed but CHANGELOG.md has no new line under `## [Unreleased]`. Add one line "
-                          "saying what a user notices. If nothing user-visible changed, a maintainer adds the "
+            r.good.append(f"no changelog entry needed (label `{SKIP_CHANGELOG}`)")
+        elif "CHANGELOG.md" not in names:
+            r.must.append(f"**Changelog:** src/ changed but there is no changelog fragment. Add "
+                          f"`{FRAGMENT_DIR}<PR number>.<type>.md` (type: " + ", ".join(FRAGMENT_TYPES) + ") with one "
+                          "line saying what a user notices. If nothing user-visible changed, a maintainer adds the "
                           f"`{SKIP_CHANGELOG}` label instead.")
     docs_changed = any(n.startswith("docs/") or n == "README.md" for n in names)
     cli_flag = any(f["filename"] in ("src/rushes/cli.py", "src/rushes/worker.py")
@@ -391,15 +398,13 @@ def gather(gh: GitHub, number: int) -> tuple[dict, dict]:
     pr = gh.call("GET", f"/pulls/{number}")
     files = gh.pages(f"/pulls/{number}/files", limit=30)
     commits = gh.pages(f"/pulls/{number}/commits", limit=3)
-    head, base = pr["head"]["sha"], pr["base"]["sha"]
+    head = pr["head"]["sha"]
     try:
         cmp = gh.call("GET", f"/compare/{pr['base']['ref']}...{head}")
         behind = cmp.get("behind_by", 0)
     except urllib.error.HTTPError:
         behind = 0
     kw = {
-        "changelog_base": gh.raw_file("CHANGELOG.md", base),
-        "changelog_head": gh.raw_file("CHANGELOG.md", head),
         "behind_by": behind,
         "licences": {d: licence(*d) for d in new_dependencies(files)},
         "scrub_text": (HERE / "scrub_check.sh").read_text() if (HERE / "scrub_check.sh").exists() else None,

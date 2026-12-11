@@ -96,8 +96,10 @@ you verified yourself, and keep tool-generated trailers and session links out of
    files where you can.
 3. **Tests for behaviour changes**, a test that fails without the change. CI checks that the lines you add or change
    under `src/` are at least 80% covered.
-4. **A `CHANGELOG.md` line** under `## [Unreleased]` for any change under `src/` (what a user notices). A maintainer
-   adds the label `no-changelog` when nothing user-visible changed.
+4. **A changelog fragment** for any change under `src/`: one file `changelog.d/<PR number>.<type>.md` (or
+   `changelog.d/+<short-slug>.<type>.md`) with one line saying what a user notices; see
+   [changelog.d/README.md](changelog.d/README.md). Do not edit `CHANGELOG.md`: the release writes it from the fragments,
+   so pull requests never conflict over it. A maintainer adds the label `no-changelog` when nothing user-visible changed.
 5. **Fill in the template**: what and why, how you verified it, the checklist.
 6. **CI must pass** (below). Pull requests from forks wait for a maintainer to approve the CI run; that is normal.
 7. **A maintainer reviews it** (a code owner's approval is required). Answer or resolve every conversation; a new push
@@ -133,7 +135,8 @@ Must fix (the check fails):
 
 - the title is not a Conventional Commit subject (rules above);
 - the description does not say what the change does and why;
-- `src/` changed without a new line under `## [Unreleased]` in `CHANGELOG.md` (unless labelled `no-changelog`);
+- `src/` changed without a changelog fragment in `changelog.d/` (unless labelled `no-changelog`), a fragment with the
+  wrong name, or an edit to `CHANGELOG.md` (only a release PR, labelled `release`, writes it);
 - a new Python or npm dependency whose licence is copyleft or unknown (core dependencies must be permissive);
 - a binary, media file or file over 1 MB is added (a maintainer can allow a reviewed CC0 asset with the label
   `binary-ok`);
