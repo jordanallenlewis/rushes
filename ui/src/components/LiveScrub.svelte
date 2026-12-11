@@ -134,7 +134,7 @@
   {#if reducedMotion}
     <button class="follow jump" onclick={goLive} disabled={following} title="Jump to the newest rendered frame">Jump to live</button>
   {:else}
-    <button class="follow" role="switch" aria-checked={following} onclick={() => following ? (following = false) : goLive()} title="Follow the newest rendered frame"><span aria-hidden="true"></span>Follow live</button>
+    <button class="follow" role="switch" aria-checked={following} onclick={() => following ? (following = false) : goLive()} title="Follow the newest rendered frame"><span aria-hidden="true"></span><b class="pre">Follow </b>live</button>
   {/if}
 </div>
 
@@ -166,6 +166,7 @@
   }
   @media (max-width: 600px) {
     .scrub { gap: 8px; }
-    .follow { font-size: 0; gap: 0; }
+    .follow { gap: var(--s-4); font-size: var(--fs-sm); }
+    .follow .pre { display: none; }
   }
 </style>

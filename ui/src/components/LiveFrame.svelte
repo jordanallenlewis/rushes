@@ -116,6 +116,11 @@
   .frame { position: relative; margin: 0; border-radius: var(--r-xl); overflow: hidden; background: var(--c-bg); border: 1px solid var(--c-line); box-shadow: var(--e-3); aspect-ratio: 16 / 9; width: 100%; max-height: 100%; }
   img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; outline: none; }
   .chips { position: absolute; left: 0; right: 0; bottom: 0; padding: 28px 14px 12px; display: flex; gap: 8px; background: linear-gradient(to top, color-mix(in srgb, var(--c-bg) 78%, transparent), transparent); pointer-events: none; }
+  /* Small frames: the chips go top-right, clear of the burned timecode (top-left) and every caption line (bottom). */
+  @media (max-width: 600px) {
+    .chips { inset: 8px 8px auto auto; left: auto; padding: 0; background: none; }
+    .cap { bottom: 6%; }
+  }
   .chips .chip { background: color-mix(in srgb, var(--c-bg) 84%, transparent); backdrop-filter: blur(8px); border-color: var(--c-line-strong); color: var(--c-text); }
   .live i { width: 7px; height: 7px; border-radius: 50%; background: var(--c-faint); }
   .pin i { width: 7px; height: 7px; border-radius: 2px; background: var(--c-text); }
