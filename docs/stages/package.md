@@ -66,7 +66,7 @@ Alternatives:
 - `out/meta.json`: the upload body (snippet, status, paid placement declaration, playlist, chapters, file paths).
 - `out/description.txt`: title and description as plain text for review.
 - `work/titles.json` (`{schema, items: [...]}`): every title candidate with its score, reasons and `tier` (`local`, `hosted`, `rules`, `folder`, `profile` or `neutral`).
-- `work/thumb_text.json` (`{schema, items: [...]}`): thumbnail text options: the model's (filtered for phrase, length and overlap with the title), else the title when it fits in `thumbnails.max_words`, else a short transcript phrase, else none.
+- `work/thumb_text.json` (`{schema, items: [...]}`): thumbnail text options: the model's (filtered for phrase, length and overlap with the title); when no tier is configured or a configured tier produces no usable set, short transcript phrases (`copy.json` `thumb_scores[].source = transcript`, the model failure in `thumb_source.why`), then deterministic angle lines (`rules`).
 - `work/copy.json`: always written. The validated model answer when one was used, plus `text_tier` (`{tier, why, attempts}`), `title_source` and `thumb_source` (`{tier, why}`): which tier produced the text and why.
 - Events: a `decided` event for the title (with every candidate and score) and one for the thumbnail text.
 - Log: which server and model wrote the copy, or why the rules title was used.

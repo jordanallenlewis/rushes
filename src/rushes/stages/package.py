@@ -95,6 +95,16 @@ def fallback_title(ctx: Ctx, topic: str, sentences: list[str] | None = None, top
     return title, "neutral", why
 
 
+# These describe the thumbnail's viewing angle, not an invented fact (source ``rules``; transcript phrases are
+# ``transcript``). They are used only when the transcript has too few independent short phrases.
+ANGLE_LINES = ("Look closer", "The key detail", "What changed", "The real result", "Before you start")
+
+
+def thumb_line_source(text: str) -> str:
+    """``rules`` for a deterministic angle line, ``transcript`` for a phrase taken from the transcript."""
+    return "rules" if text in ANGLE_LINES else "transcript"
+
+
 def rules_thumb_text(sentences: list[str], max_words: int, title: str = "") -> list[str]:
     """Up to four distinct complementary transcript phrases, then conservative deterministic angle fallbacks."""
     if max_words < 2:
@@ -107,9 +117,8 @@ def rules_thumb_text(sentences: list[str], max_words: int, title: str = "") -> l
             break
         out.append(sentence_case(p.text))
         avoid |= {w.lower() for w in tokens(p.text)}
-    # These describe the thumbnail's viewing angle, not an invented fact. They are used only when the transcript has
-    # too few independent short phrases, and title overlap is still forbidden.
-    for text in ("Look closer", "The key detail", "What changed", "The real result", "Before you start"):
+    # Angle lines only when the transcript has too few independent short phrases; title overlap is still forbidden.
+    for text in ANGLE_LINES:
         if len(out) >= 4:
             break
         words = {w.lower() for w in tokens(text)}
@@ -323,19 +332,24 @@ def package(ctx: Ctx) -> None:
         if score and metrics["uniqueness"]:
             scored_thumb.append({"text": clean, "score": score, "problems": problems, "source": source, **metrics})
             seen_thumb.add(clean.casefold())
-    if not llm_configured:
+    model_thumb = bool(scored_thumb)
+    if not model_thumb:  # no model tier, or a configured one that produced no usable set: the transcript, never empty
         for text in rules_thumb_text(sents, max_words, title):
             score, problems = score_thumb_text(text, title, max_words)
             metrics = thumb_text_metrics(text, title, max_words, seen_thumb)
             if score and metrics["uniqueness"]:
-                scored_thumb.append({"text": text, "score": score, "problems": problems, "source": "rules", **metrics})
+                src = thumb_line_source(text)
+                scored_thumb.append({"text": text, "score": score, "problems": problems, "source": src, **metrics})
                 seen_thumb.add(text.casefold())
     scored_thumb.sort(key=lambda x: -x["score"])
     thumb = [x["text"] for x in scored_thumb]
-    if llm_configured and thumb:
+    if model_thumb:
         thumb_tier, thumb_why = source, f"{len(thumb)} model curiosity-gap candidates passed craft scoring"
-    elif llm_configured:
-        thumb_tier, thumb_why = "none", "configured model tiers produced no eight-candidate set; transcript fallback disabled"
+    elif llm_configured and thumb:
+        failed = str(thumb_tier_record.get("why") or "no usable answer")
+        thumb_tier = "transcript"
+        thumb_why = f"configured model tiers produced no eight-candidate set ({failed}); deterministic transcript fallback"
+        log(f"WARNING: package: thumbnail text: {thumb_why}")
     elif thumb:
         thumb_tier, thumb_why = "rules", "no model tier configured; complementary deterministic options"
     else:

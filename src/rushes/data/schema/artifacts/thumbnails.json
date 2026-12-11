@@ -80,10 +80,15 @@
             "maximum": 1
           },
           "concept": {
+            "description": "screen-grid, screen-callout and reaction-stat need a screen rush; a camera-only take gets face-headline, face-number (or face-keyword) and face-close.",
             "enum": [
               "screen-grid",
               "screen-callout",
-              "reaction-stat"
+              "reaction-stat",
+              "face-headline",
+              "face-number",
+              "face-keyword",
+              "face-close"
             ]
           },
           "gates": {

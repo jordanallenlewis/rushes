@@ -6,9 +6,12 @@
 2. **Cut out** (`rushes.thumbs.cutout`): the subject of each picked frame through the ``matte`` port on one still,
    when the frame has a face and a matte engine can run; otherwise the candidate is a text layout (the reason is
    recorded).
-3. **Compose** (`rushes.thumbs.layout`) three different concepts, all with real screen context: a dimmed card/grid,
-   a 2--3x chrome-free detail with a marker, and a transcript-backed reaction/stat. Text is depth-layered with the
-   real cut-out, whose full face stays inside the canvas with margin.
+3. **Compose** (`rushes.thumbs.layout`) three different concepts that match the take's sources (`take_sources`).
+   With a screen rush: real screen context (a dimmed card/grid, a 2--3x chrome-free detail with a marker, and a
+   transcript-backed reaction/stat). A camera-only take has no screen to show, so it gets face-plus-text concepts only:
+   a big face beside the headline, a number (or keyword) beside the face, and a close face under the copy. Text is
+   depth-layered with the real cut-out, whose full face stays inside the canvas with margin. Every candidate has copy
+   (model tier, else the transcript); a slot without any copy fails the stage with the reason.
 4. **Gate** (`rushes.thumbs.score`) face size, chrome, unique copy, OCR at 320/168 px, local contrast and pHash
    distance; a failing concept retries the next frame/crop/copy and records every attempt in ``thumbnails.json``.
    Faces are never generated or restored.
@@ -33,18 +36,38 @@ from ..models import degraded
 from ..pipeline import TAKE_EDITS, Ctx, stage
 from ..templates import BUILTIN_DIR, FONTS_DIR, load_spec, resolve
 from ..templates.lint import lint_template
-from ..thumbs.context import salient_crop, screen_backdrop, tesseract_available
+from ..thumbs.context import camera_backdrop, salient_crop, screen_backdrop, tesseract_available
 from ..thumbs.cutout import cutout
 from ..thumbs.layout import build, decode_words, occlusion, public_words
 from ..thumbs.pick import pick_frame_scores, pick_frames
 from ..thumbs.score import FEED_W, hash_distance, layout_distance, layout_signature, perceptual_hash, plain, scorecard
 from ..timeline import video_offset_s
 from ..util import log, run
+from .package import rules_thumb_text, thumb_line_source
 
 DIR = "thumbs"
 FACE_NEAR_S = 0.6  # a pick uses the face track sample at most this far away
 NUMBER = re.compile(r"^(?:[$€£]?\d[\d,.]*(?:%|x)?|zero|one|two|three|four|five|six|seven|eight|nine|ten|hundred|thousand)$", re.I)
 
+
+SCREEN_CONCEPTS = ("screen-grid", "screen-callout", "reaction-stat")
+CAMERA_CONCEPTS = ("face-headline", "face-number", "face-keyword", "face-close")
+STAT_CONCEPTS = ("reaction-stat", "face-number")  # the headline starts with a quantity spoken in the transcript
+# A camera-only take turns each template's screen concept into a face-plus-text one; its layout changes on top of the
+# template's own (``None`` removes a key). face-number becomes face-keyword when the transcript has no quantity.
+CAMERA_FOR = {"screen-grid": "face-headline", "reaction-stat": "face-number", "screen-callout": "face-close"}
+CAMERA_LAYOUT: dict[str, dict] = {
+    "face-headline": {},
+    "face-number": {},
+    "face-keyword": {},
+    "face-close": {
+        "face": {"cx": 0.64, "cy": 0.58, "h": 0.64},
+        "text": {"x": 0.04, "y": 0.06, "w": 0.42, "h": 0.44, "max_size": 0.17, "lines": 2, "align": "left", "valign": "top"},
+        "panel": {"side": "left", "from": 0.3, "to": 0.56},
+        "marker": None,
+        "callout": None,
+    },
+}
 
 MATTE_FP = "thumbs_matte.fp"  # the cut-out's matte engine fingerprint, as a key input (see `_matte_fp_file`)
 
@@ -244,6 +267,47 @@ def presenter_role(ctx: Ctx, ing: dict, ana: dict) -> str:
     return "cam" if cam_ok and source in ("auto", "cam") else "main"
 
 
+def take_sources(ing: dict, ana: dict) -> dict:
+    """What the take was filmed with, which decides the concepts: ``{"screen": bool, "reason": str}``. A separate
+    camera rush means ``main`` is a screen recording; a lone ``main`` with a face track is a camera (no screen to show);
+    a lone ``main`` without one is treated as a screen recording."""
+    if ing.get("cam"):
+        return {"screen": True, "reason": "a screen rush (main) beside the camera rush"}
+    main = (ana.get("rushes") or {}).get("main") or {}
+    if any(isinstance(s, dict) and s.get("box") for s in main.get("faces") or []):
+        return {"screen": False, "reason": "one camera rush with a face track and no screen rush: face-plus-text concepts"}
+    return {"screen": True, "reason": "one rush without a face track: treated as a screen recording"}
+
+
+def slot_concept(spec: dict, i: int, screen: bool, has_stat: bool) -> tuple[str, dict]:
+    """The concept of slot ``i`` and the template spec it renders with (camera-only takes get the face layouts)."""
+    base = str(spec.get("concept") or SCREEN_CONCEPTS[i % 3])
+    if screen:
+        return base, spec
+    concept = CAMERA_FOR.get(base) or ("face-headline", "face-number", "face-close")[i % 3]
+    if concept == "face-number" and not has_stat:
+        concept = "face-keyword"
+    layout = dict(spec.get("layout") or {})
+    for k, v in CAMERA_LAYOUT[concept].items():
+        if v is None:
+            layout.pop(k, None)
+        else:
+            layout[k] = v
+    return concept, {**spec, "concept": concept, "layout": layout}
+
+
+def concept_layout_ok(concept: str, fb: list[float] | None, tb: list[float]) -> bool:
+    """The rendered composition reads as its concept (face/text signature: centre x, centre y, w, h as shares)."""
+    if not fb:
+        return False
+    return bool(
+        (concept in ("screen-grid", "face-headline") and fb[0] < 0.50 and tb[0] > 0.60)
+        or (concept == "screen-callout" and fb[0] > 0.62 and tb[0] < 0.62)
+        or (concept in ("reaction-stat", "face-number", "face-keyword") and fb[0] > 0.58 and tb[0] < 0.52)
+        or (concept == "face-close" and fb[0] > 0.52 and tb[0] < 0.50 and tb[1] < 0.45)
+    )
+
+
 def context_frames(analysis: dict, rush: Path, n: int, words: list[dict] | None = None) -> list[float]:
     """Salient screen times: highest analyzed activity first, spaced out; quality picker as the static-screen fallback."""
     main = (analysis.get("rushes") or {}).get("main") or {}
@@ -300,26 +364,32 @@ def _text_options(ctx: Ctx, T: dict, title: str) -> tuple[list[dict], str | None
         for text in proposed
     ]
     title_words = {w.lower() for w in re.findall(r"[\w'-]+", title)} - {"a", "the", "i", "my", "to", "of"}
-    out = []
-    for row in raw:
-        clean = " ".join(str(row["text"]).split()[: int(T["max_words"])])
+    out: list[dict] = []
+
+    def add(text: str, source: str) -> None:
+        clean = " ".join(str(text).split()[: int(T["max_words"])])
         words = re.findall(r"[\w$€£%.'-]+", clean)
         if not 2 <= len(words) <= int(T["max_words"]):
-            continue
+            return
         if {w.lower() for w in words} & title_words and clean != configured:
-            continue
+            return
         if clean.lower() not in {x["text"].lower() for x in out}:
-            out.append({"text": clean, "source": row["source"]})
-    # Package normally supplies four; this keeps direct stage tests and old cached artifacts deterministic.
-    for text in (
-        () if llm_configured else ("Look closer", "The key detail", "What changed", "The real result", "Before you start")
-    ):
-        if len(out) >= 6:
-            break
-        words = set(re.findall(r"[\w'-]+", text.lower()))
-        if words & title_words or text.lower() in {x["text"].lower() for x in out}:
-            continue
-        out.append({"text": text, "source": "rules"})
+            out.append({"text": clean, "source": source})
+
+    for row in raw:
+        add(row["text"], row["source"])
+    # No model copy survived (no tier, a configured tier that failed, or every line repeats the title): short phrases
+    # from the transcript, then the deterministic angle lines. Copy is required; an empty headline is never an option.
+    if not any(x["source"] in ("local", "hosted") for x in out):
+        if llm_configured:
+            log("WARNING: thumbnails: the configured model tier left no usable thumbnail copy; using transcript phrases")
+        words = read_artifact(ctx.w("words.json"), "words") if ctx.w("words.json").exists() else []
+        spoken = " ".join(str(w.get("w") or "").strip() for w in words)
+        sentences = [x for x in re.split(r"(?<=[.!?])\s+", spoken) if x.strip()]
+        for text in rules_thumb_text(sentences, int(T["max_words"]), title):
+            if len(out) >= 6:
+                break
+            add(text, thumb_line_source(text))
     return out, (" ".join(configured.split()[: int(T["max_words"])]) if configured else None)
 
 
@@ -432,6 +502,9 @@ def thumbnails(ctx: Ctx) -> None:
     n, attempts = int(T["count"]), int(T.get("attempts", 6))
     work = ctx.w(DIR)
     shutil.rmtree(work, ignore_errors=True)
+    # the index goes with its images: an interrupted or failed re-run never leaves a thumbnails.json pointing at
+    # images it already deleted
+    ctx.o("thumbnails.json").unlink(missing_ok=True)
     for old in ctx.o("thumbnails.json").parent.glob("thumbnail_*.jpg"):
         old.unlink()
     if n <= 0:
@@ -443,6 +516,8 @@ def thumbnails(ctx: Ctx) -> None:
     redacted = redaction_windows(ctx, edl["pieces"])
     raw_ana = read_artifact(ctx.w("analysis.json"), "analysis") if ctx.w("analysis.json").exists() else {}
     role = presenter_role(ctx, ing, raw_ana)
+    sources = take_sources(ing, raw_ana)
+    log(f"thumbnails: {sources['reason']}")
     ana = candidate_analysis(ctx, edl, ing, redacted, role, whole_take=role == "cam")
     presenter = ana["rushes"][role]
     off = float(presenter.get("offset") or 0.0)
@@ -467,7 +542,6 @@ def thumbnails(ctx: Ctx) -> None:
     title = _title(ctx)
     texts, configured = _text_options(ctx, T, title)
     copy_record = read_artifact(ctx.w("copy.json"), "copy") if ctx.w("copy.json").exists() else {}
-    llm_configured = bool((copy_record.get("thumb_source") or {}).get("llm_configured"))
     stat_text, stat_source = quantity_text(transcript, title, int(T["max_words"]))
     B = ctx.profile.section("brand_values")
     family, fdir = str(B.get("font") or ""), str(B.get("font_dir") or "")
@@ -508,16 +582,29 @@ def thumbnails(ctx: Ctx) -> None:
     cards = []
     zooms = [float(v) for v in T.get("context_zoom", [2.0, 3.0])]
     min_hash = int(T.get("min_phash_distance", 10))
+    llm_active = any(x["source"] in ("local", "hosted") for x in texts)  # model copy exists: it must be used
+    lead = str(stat_text or "").split()[:1]
+    stat_usable = bool(lead) and (
+        not llm_active or any(x["text"].split()[:1] == lead and x["source"] in ("local", "hosted") for x in texts)
+    )
     for i in range(n):
         name, tdir, spec = tdirs[i % len(tdirs)]
-        concept = str(spec.get("concept") or ("screen-grid", "screen-callout", "reaction-stat")[i % 3])
-        llm_active = llm_configured or any(x["source"] in ("local", "hosted") for x in texts)
-        pool = [x for x in texts if x["source"] != "configured" or (i == 0 and configured_used == 0)]
-        if concept != "reaction-stat" and stat_text:
+        concept, spec = slot_concept(spec, i, sources["screen"], stat_usable)
+        on_screen = concept in SCREEN_CONCEPTS
+
+        def unused(rows: list[dict]) -> list[dict]:
+            return [x for x in rows if " ".join(re.findall(r"[\w$€£%'-]+", x["text"].lower())) not in chosen_texts]
+
+        eligible = [x for x in texts if x["source"] != "configured" or (i == 0 and configured_used == 0)]
+        pool = list(eligible)
+        number = stat_text.split()[0].lower() if stat_text else None
+        if concept not in STAT_CONCEPTS and stat_text:
             pool = [x for x in pool if x["text"].lower() != stat_text.lower()]
-        if concept == "reaction-stat" and stat_text:
-            number = stat_text.split()[0].lower()
-            model_stats = [x for x in pool if x["text"].split() and x["text"].split()[0].lower() == number]
+            if stat_usable:  # keep the lines that start with the spoken quantity for the stat slot, while others remain
+                rest = [x for x in pool if x["text"].lower().split()[:1] != [number]]
+                pool = rest if unused(rest) else pool
+        if concept in STAT_CONCEPTS and stat_text:
+            model_stats = unused([x for x in pool if x["text"].split() and x["text"].split()[0].lower() == number])
             if llm_active:
                 stat_record = None
                 pool = model_stats or pool
@@ -527,15 +614,23 @@ def thumbnails(ctx: Ctx) -> None:
                 pool = [stat_record, *[x for x in pool if x["text"].lower() != stat_text.lower()]]
         else:
             stat_record = None
-        pool = [x for x in pool if " ".join(re.findall(r"[\w$€£%'-]+", x["text"].lower())) not in chosen_texts]
-        if not pool:
-            pool = [{"text": "", "source": "none"}]
+        pool = unused(pool) or unused(eligible)  # never empty while any unused copy remains
+        if not pool and stat_record is None:
+            why = str((copy_record.get("thumb_source") or {}).get("why") or "no copy.json")
+            raise RushesError(
+                "stage_failed",
+                f"no thumbnail copy for slot {i + 1} ({concept}): every option is empty, repeats the title or is already "
+                f"used (package: {why}); a thumbnail without text is never shipped",
+                fix="set thumbnails.text (or edits.json thumbnail.text), or re-run package with a working llm tier",
+            )
         history, best = [], None
         for attempt in range(max(1, attempts)):
             t = picks[(i + attempt * max(1, n)) % len(picks)] if picks else None
             frame_score = pick_scores.get(round(t, 3)) if t is not None else None
             context_t = backgrounds[(i + attempt) % len(backgrounds)] if backgrounds else None
             text_record = stat_record if stat_record is not None else pool[(i + attempt) % len(pool)]
+            if not str(text_record["text"]).strip():
+                raise RushesError("stage_failed", f"thumbnails: slot {i + 1} got empty copy from {text_record['source']}")
             text, text_source = text_record["text"], text_record["source"]
             cdir = work / f"cand_{i + 1}" / f"attempt_{attempt + 1}"
             frame_img = subject = face_px = cut_info = context_info = focus = None
@@ -578,7 +673,15 @@ def thumbnails(ctx: Ctx) -> None:
                 elif not reason:
                     reason = "no face at this frame"
             backdrop_info = None
-            if context_t is not None:
+            if not on_screen:  # camera-only: no screen context; the presenter's room, or a clean brand surface
+                context_t = None
+                if subject_frame is not None and concept in ("face-headline", "face-close"):
+                    frame_img, backdrop_info = camera_backdrop(subject_frame, variant=int(concept == "face-close"))
+                    frame_img = frame_img.resize(main_size, Image.LANCZOS)
+                else:
+                    frame_img = brand_background(main_size, brand_accent, i + attempt)
+                    backdrop_info = {"kind": "brand", "variant": i + attempt}
+            elif context_t is not None:
                 bg_path = _grab(str(context_rush), context_t, work / f"main_{context_t:.3f}.png")
                 source = Image.open(bg_path).convert("RGB")
                 lo, hi = min(zooms), max(zooms)
@@ -627,7 +730,7 @@ def thumbnails(ctx: Ctx) -> None:
                 "face_range": T["face_range"],
                 "face_box": scene["face_box"],
                 "require_face": True,
-                "shoulder_crop": concept == "reaction-stat",
+                "shoulder_crop": concept in ("reaction-stat", "face-number", "face-keyword"),
             }
             card = scorecard(png, rendered_words, spec_s)
             sub_a = np.asarray(Image.open(assets["subject.png"]))[..., 3] / 255.0 if scene.get("subject") else None
@@ -643,14 +746,7 @@ def thumbnails(ctx: Ctx) -> None:
             text_words = set(normalized.split())
             fb = signature["face"]
             tb = signature["text"]
-            concept_layout = bool(
-                fb
-                and (
-                    (concept == "screen-grid" and fb[0] < 0.50 and tb[0] > 0.60)
-                    or (concept == "screen-callout" and fb[0] > 0.62 and tb[0] < 0.62)
-                    or (concept == "reaction-stat" and fb[0] > 0.58 and tb[0] < 0.52)
-                )
-            )
+            concept_layout = concept_layout_ok(concept, fb, tb)
             configured_ok = text_source != "configured" or configured_used == 0
             tier_ok = not llm_active or text_source in ("local", "hosted", "configured")
             grade = (context_info or {}).get("grade") or {}
@@ -666,9 +762,16 @@ def thumbnails(ctx: Ctx) -> None:
                     and occ["first_letter_hidden"] == 0.0
                 ),
                 "no_os_chrome": context_info is None or not context_info["chrome_present"],
-                "screen_context": context_info is not None and 2.0 <= context_info["zoom"] <= 3.0,
-                "screen_grade": bool(grade.get("bright") and grade.get("high_contrast")),
-                "callout_clear": concept != "screen-callout" or scene.get("marker") is not None,
+                **(
+                    {
+                        "screen_context": context_info is not None and 2.0 <= context_info["zoom"] <= 3.0,
+                        "screen_grade": bool(grade.get("bright") and grade.get("high_contrast")),
+                        "callout_clear": concept != "screen-callout" or scene.get("marker") is not None,
+                    }
+                    if on_screen
+                    else {}
+                ),
+                "concept_matches_sources": on_screen == sources["screen"],
                 "text_2_to_4_words": 2 <= len(normalized.split()) <= int(T["max_words"]),
                 "text_unique": bool(normalized) and normalized not in chosen_texts,
                 "configured_text_once": configured_ok,
@@ -680,7 +783,7 @@ def thumbnails(ctx: Ctx) -> None:
                 "distinct_pattern": (not distances or min(distances) >= min_hash)
                 and (not signature_distances or min(signature_distances) >= 0.18),
                 "concept_layout": concept_layout,
-                "stat_grounded": concept != "reaction-stat"
+                "stat_grounded": concept not in STAT_CONCEPTS
                 or (
                     stat_source is not None
                     and bool(text.split())
@@ -706,9 +809,11 @@ def thumbnails(ctx: Ctx) -> None:
                 cutout=cut_info,
                 face_reason=reason if scene["layout"] == "text" else None,
                 context=context_info,
+                backdrop=backdrop_info if not on_screen else (context_info or {}).get("backdrop"),
+                sources=sources,
                 frame_scores=frame_score,
                 marker=scene.get("marker"),
-                stat_source=stat_source if concept == "reaction-stat" else None,
+                stat_source=stat_source if concept in STAT_CONCEPTS else None,
                 gates=gates,
                 perceptual_hash=phash,
                 perceptual_hash_engine=phash_engine,
@@ -756,8 +861,8 @@ def thumbnails(ctx: Ctx) -> None:
         dst = ctx.o(f"thumbnail_{k}.jpg")
         im = Image.open(c.pop("_png")).convert("RGB")
         im.save(dst, quality=92)
-        feed = ctx.w(DIR) / f"thumbnail_{k}_320.jpg"
-        phone = ctx.w(DIR) / f"thumbnail_{k}_168.jpg"
+        feed = ctx.o(f"thumbnail_{k}_320.jpg")
+        phone = ctx.o(f"thumbnail_{k}_168.jpg")
         im.resize((FEED_W, round(H * FEED_W / W)), Image.LANCZOS).save(feed, quality=92)
         im.resize((168, round(H * 168 / W)), Image.LANCZOS).save(phone, quality=92)
         c["file"], c["feed"], c["phone"] = str(dst), str(feed), str(phone)

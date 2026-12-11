@@ -211,8 +211,11 @@ def test_package_local_proposal_accepted_and_bad_titles_dropped(sample_run, tmp_
     assert meta["snippet"]["title"] == "A short sample take about this pipeline and its parts"
     assert copy["title_source"]["tier"] == "local"
     tt = read_artifact(ctx.w("thumb_text.json"), "thumb_text")  # "of the" dangles; "Sample take" repeats the title
-    assert tt == [] and copy["thumb_source"]["tier"] == "none"
-    assert copy["thumb_source"]["llm_configured"] is True  # no transcript/rules fallback after a configured tier fails
+    # the configured tier produced no usable set: deterministic transcript copy, recorded as such, never empty
+    assert tt and "Sample take" not in tt and "of the" not in tt
+    assert copy["thumb_source"]["tier"] == "transcript" and copy["thumb_source"]["llm_configured"] is True
+    assert "transcript fallback" in copy["thumb_source"]["why"]
+    assert {row["source"] for row in copy["thumb_scores"]} <= {"transcript", "rules"}
 
 
 def test_package_reasks_short_model_copy_once_and_keeps_eight_scored_candidates(sample_run, tmp_path, fake):
