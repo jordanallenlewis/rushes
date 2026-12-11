@@ -5,6 +5,8 @@ from __future__ import annotations
 import dataclasses
 import json
 import math
+import os
+import shutil
 import threading
 import time
 from dataclasses import dataclass
@@ -249,6 +251,49 @@ def test_remote_run_returns_downloaded_files(worker_factory, src, tmp_path):
     assert isinstance(res, CopyRes) and res.backend == "cuda"  # ran on the worker's CUDA backend
     assert res.out.parent.is_relative_to(ctx.scratch) and res.out.read_bytes() == b"abc" * 2000 + b"!"
     assert not any((w.worker.root / "jobs").iterdir())  # the worker deleted the job after the download
+
+
+def test_worker_run_releases_job_files_before_returning(src, tmp_path):
+    worker = Worker(
+        token=TOKEN,
+        root=tmp_path / "worker",
+        engines=["remotetest/copy"],
+        type_prefixes=("rushes.", "tests.", "test_remote"),
+    )
+    blobs: dict[str, Path] = {}
+    wire = rm.encode_value(CopyReq(src=src, times=1), blobs)
+    for sha, path in blobs.items():
+        shutil.copy2(path, worker.blob(sha))
+    jid = "f" * 32
+    worker.run(
+        {
+            "rushes_worker": rm.PROTOCOL,
+            "rushes_worker_minor": rm.PROTOCOL_MINOR,
+            "job": jid,
+            "lease_s": 20.0,
+            "engine": "remotetest/copy",
+            "version": ENGINE.manifest.version,
+            "backend": "cpu",
+            "params": {"suffix": ""},
+            "req": wire,
+        },
+        lambda line: None,
+    )
+    job = worker.jobs / jid
+    assert not (job / "in").exists()
+    if (fds := Path("/proc/self/fd")).is_dir():
+        opened = []
+        for fd in fds.iterdir():
+            try:
+                opened.append(os.readlink(fd))
+            except OSError:
+                pass
+    else:
+        psutil = pytest.importorskip("psutil")
+        opened = [item.path for item in psutil.Process().open_files()]
+    assert not [path for path in opened if str(job) in path]
+    shutil.rmtree(job)
+    assert not job.exists()
 
 
 def test_remote_run_relays_frame_counts(worker_factory, src, tmp_path, monkeypatch):

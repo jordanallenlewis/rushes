@@ -19,6 +19,7 @@ from pathlib import Path
 
 from rushes.engines.asr import AsrReq
 from rushes.engines.matte import MatteLowReq
+from rushes.engines.matte_birefnet import INPUT_SIZE, MODELS, batch_frame_mib
 from rushes.engines.ports import EngineError
 from rushes.engines.remote import PROTOCOL, PROTOCOL_MINOR, Client, RemoteConfig, encode_value
 from rushes.worker import Worker
@@ -58,7 +59,7 @@ def video_size(path: Path) -> tuple[int, int]:
     return int(stream["width"]), int(stream["height"])
 
 
-def matte_proxy(source: Path | None, path: Path) -> tuple[int, int]:
+def matte_proxy(source: Path | None, path: Path, model_size: int) -> tuple[int, int]:
     if source is None:
         inp = ["-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=30", "-t", "3"]
         size = (1920, 1080)
@@ -72,7 +73,7 @@ def matte_proxy(source: Path | None, path: Path) -> tuple[int, int]:
             "-y",
             *inp,
             "-vf",
-            "scale=1024:1024",
+            f"scale={model_size}:{model_size}",
             "-r",
             "30",
             "-c:v",
@@ -83,7 +84,7 @@ def matte_proxy(source: Path | None, path: Path) -> tuple[int, int]:
         ],
         check=True,
     )
-    return 1024, max(2, round(1024 * size[1] / size[0]))
+    return model_size, max(2, round(model_size * size[1] / size[0]))
 
 
 class Runner:
@@ -138,22 +139,30 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--worker", help="worker base URL; token comes from RUSHES_REMOTE_TOKEN")
     parser.add_argument("--matte-video", type=Path, help="local video used to build the lossless matte proxy")
+    parser.add_argument("--model", choices=tuple(MODELS), default="general-lite", help="BiRefNet model to exercise")
     parser.add_argument("--models", type=Path, help="model folder (RUSHES_MODELS) for an in-process run")
     args = parser.parse_args()
     if args.models:
         os.environ["RUSHES_MODELS"] = str(args.models)
     if not args.worker and not os.environ.get("RUSHES_MODELS"):
-        print("note: RUSHES_MODELS is not set; an in-process run uses the default cache. Pass --models DIR if a model is 'not downloaded'.")
+        print(
+            "note: RUSHES_MODELS is not set; an in-process run uses the default cache. Pass --models DIR if a model is 'not downloaded'."
+        )
     failures: list[str] = []
     with tempfile.TemporaryDirectory(prefix="rushes-worker-vram-") as raw:
         root = Path(raw)
         wav, proxy = root / "silence.wav", root / "proxy.mkv"
         sine_wav(wav)
-        low = matte_proxy(args.matte_video, proxy)
+        model_size = INPUT_SIZE[args.model]
+        low = matte_proxy(args.matte_video, proxy, model_size)
+        print(
+            f"matte: {args.model} fp16 input {model_size}x{model_size}, "
+            f"effective frame estimate {batch_frame_mib(model_size, 'fp16'):.0f} MiB"
+        )
         runner = Runner(args.worker, root)
         jobs = [
             ("asr", "asr/faster-whisper", AsrReq(wav, model="tiny", language="en"), {}),
-            ("matte", "matte/birefnet", MatteLowReq(proxy, *low, 30.0, 0), {"model": "general-lite"}),
+            ("matte", "matte/birefnet", MatteLowReq(proxy, *low, 30.0, 0), {"model": args.model}),
         ]
         matte_samples: list[tuple[int, int, float]] = []
         for label, eid, req, params in jobs:
@@ -165,7 +174,9 @@ def main() -> int:
                 failures.append(f"{label}: {e}{hint}")
                 continue
             startup = result.get("vram") or {}
-            print(f"{label}: child startup first message {startup.get('first_message_s')} s, first batch {startup.get('first_batch_s')} s")
+            print(
+                f"{label}: child startup first message {startup.get('first_message_s')} s, first batch {startup.get('first_batch_s')} s"
+            )
             after = gpu_used()
             print(f"{label}: {before} MiB before, {after} MiB after exit; vram={result.get('vram')}")
             if after > before + 600:

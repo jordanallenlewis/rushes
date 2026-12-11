@@ -71,10 +71,22 @@ def test_cuda_session_options_and_tensorrt_cache_are_forwarded(tmp_path, monkeyp
     cuda = seen["provider_options"]["CUDAExecutionProvider"]
     trt = seen["provider_options"]["TensorrtExecutionProvider"]
     assert seen["providers"] == ["cuda"] and seen["graph_optimization"] == "all"
-    assert cuda == {"cudnn_conv_algo_search": "HEURISTIC", "use_tf32": "1", "arena_extend_strategy": "kSameAsRequested"}
+    assert cuda == {
+        "cudnn_conv_algo_search": "HEURISTIC",
+        "cudnn_conv_use_max_workspace": "0",
+        "use_tf32": "1",
+        "arena_extend_strategy": "kSameAsRequested",
+    }
     assert seen["prepend_providers"] == ["TensorrtExecutionProvider"]
     assert trt["trt_engine_cache_enable"] == "1" and trt["trt_fp16_enable"] == "0"
     assert str(trt["trt_engine_cache_path"]).startswith(str(models))
+
+
+def test_measured_batch_frame_estimate_scales_with_model_input():
+    from rushes.engines.matte_birefnet import batch_frame_mib
+
+    assert batch_frame_mib(2048, "fp16") == pytest.approx(14000)
+    assert batch_frame_mib(2048, "fp32") / batch_frame_mib(2048, "fp16") == pytest.approx(5900 / 2900)
 
 
 class _ArraySession:

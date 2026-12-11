@@ -105,6 +105,20 @@ def test_isolation_can_be_disabled(tmp_path, monkeypatch):
     assert result.pid == os.getpid()
 
 
+def test_job_tree_removal_retries_transient_permission_errors(tmp_path, monkeypatch):
+    calls = []
+
+    def flaky(path):  # noqa: ANN001, ANN202
+        calls.append(path)
+        if len(calls) < 3:
+            raise PermissionError(32, "file is in use")
+
+    monkeypatch.setattr(worker_module.shutil, "rmtree", flaky)
+    monkeypatch.setattr(worker_module.time, "sleep", lambda seconds: None)
+    worker_module._rmtree(tmp_path / "job")
+    assert len(calls) == 3
+
+
 def test_gpu_engine_protocol_dataclasses_are_pickle_safe():
     from rushes.engines.asr import AsrReq, AsrRes
     from rushes.engines.depth import DepthReq, DepthRes

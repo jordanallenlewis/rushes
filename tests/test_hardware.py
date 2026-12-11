@@ -147,7 +147,7 @@ def test_ort_session_disables_cpu_arena(monkeypatch, tmp_path):
             pass
 
     class Sess:
-        def __init__(self, path, sess_options=None, providers=None):
+        def __init__(self, path, sess_options=None, providers=None, provider_options=None):
             seen.update(path=path, arena=sess_options.enable_cpu_mem_arena, providers=providers)
 
         def get_providers(self):
@@ -186,11 +186,12 @@ def _fake_ort(monkeypatch, available: list[str], active: list[str] | None, raise
             self.config[k] = v
 
     class Sess:
-        def __init__(self, path, sess_options=None, providers=None):
+        def __init__(self, path, sess_options=None, providers=None, provider_options=None):
             if raises and sess_options.config.get("session.disable_cpu_ep_fallback") == "1":
                 raise RuntimeError(raises)
             self.providers = list(providers or [])
             self.opts = sess_options
+            self.provider_options = provider_options
             self.runs = 0
             last["sess"] = self
 
@@ -228,6 +229,13 @@ def test_ort_session_silent_cpu_fallback_is_unavailable(monkeypatch, tmp_path):
         hardware.ort_session(tmp_path / "m.onnx", ["cuda"])
     assert e.value.kind == "unavailable"
     assert "CUDAExecutionProvider" in str(e.value)
+
+
+def test_ort_session_disables_max_cudnn_workspace_by_default(monkeypatch, tmp_path):
+    last = _fake_ort(monkeypatch, ["CUDAExecutionProvider", "CPUExecutionProvider"], None)
+    hardware.ort_session(tmp_path / "m.onnx", ["cuda"])
+    cuda = last["sess"].provider_options[0]
+    assert cuda["cudnn_conv_use_max_workspace"] == "0"
 
 
 def test_ort_session_gpu_provider_missing_is_unavailable(monkeypatch, tmp_path):

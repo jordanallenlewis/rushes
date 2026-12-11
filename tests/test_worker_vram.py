@@ -254,13 +254,34 @@ def test_plan_batch_fits_free_memory_minus_the_margin():
     assert mt.plan_batch(4, free_mib=margin, frame_mib=FRAME_MIB, held_mib=2 * FRAME_MIB)[0] == 2
 
 
-def test_arena_limit_and_resolution_bound_the_batch():
+def test_large_model_batch_one_is_neutral_until_free_memory_is_too_low(tmp_path, monkeypatch):
+    model = mt.Model(run=lambda x: x, batch=lambda xs: xs, frame_mib=14000)
+
+    def planned(free):  # noqa: ANN001, ANN202
+        logs, warnings = [], []
+        monkeypatch.setattr(hardware, "gpu_memory_mib", lambda backend: (free, 16303))
+        ctx = EngineCtx("cuda", tmp_path, {}, logs.append, warn=warnings.append)
+        chosen = mt._vram_batch(ctx, model, 4)
+        mt.release_models()
+        return chosen, logs, warnings
+
+    chosen, logs, warnings = planned(15400)
+    assert chosen == 1 and warnings == []
+    assert any("batch 1: this model needs" in line and "crawl" not in line for line in logs)
+    chosen, _logs, warnings = planned(12000)
+    assert chosen == 1 and any("less than one frame fits" in line and "expect a crawl" in line for line in warnings)
+
+
+def test_arena_limit_bounds_the_batch_but_source_resolution_does_not():
     assert hardware.cuda_arena_limit_mib({"free_mib": 900, "total_mib": 16303}) == 1024
     assert hardware.cuda_arena_limit_mib({"free_mib": 12000, "total_mib": 16303}) == 12000 - 1536
-    small = mt.plan_batch(8, free_mib=14000, frame_mib=1000, limit_mib=9000, frame_width=1920, frame_height=1080)[0]
-    large = mt.plan_batch(8, free_mib=14000, frame_mib=1000, limit_mib=9000, frame_width=3840, frame_height=2160)[0]
-    assert small == 7  # the 9 GiB arena ceiling still retains the 1 GiB working margin
-    assert large == 1 and large < small
+
+    def planned_for_source(_width, _height):  # source dimensions intentionally do not enter the device estimate
+        return mt.plan_batch(8, free_mib=14000, frame_mib=1000, limit_mib=9000)[0]
+
+    hd = planned_for_source(1920, 1080)
+    four_k = planned_for_source(3840, 2160)
+    assert hd == four_k == 7  # source-sized decode queues are host memory, not part of the device estimate
 
 
 def test_batch_is_sized_to_free_vram_and_the_client_gets_a_warning(served, clip, tmp_path, monkeypatch):
@@ -277,6 +298,14 @@ def test_enough_free_vram_keeps_the_requested_batch_without_a_warning(served, cl
     warnings, logs = _remote_and_local(served, clip, tmp_path)
     assert BATCHES[0] == 4 and warnings == []
     assert any("inference batch 4" in s and "14000 MiB free" in s for s in logs), logs
+
+
+def test_batch_one_model_run_logs_vram_telemetry(served, clip, tmp_path, monkeypatch):
+    monkeypatch.setenv("RUSHES_MATTE_BATCH", "1")
+    monkeypatch.setattr(hardware, "gpu_memory_mib", lambda backend: (14000, 16303))
+    _warnings, logs = _remote_and_local(served, clip, tmp_path)
+    assert BATCHES and set(BATCHES) == {1}
+    assert any("matte batch 1 frames" in line and "vram " in line and "s/frame" in line for line in logs), logs
 
 
 def test_a_slow_matte_halves_its_batch_and_keeps_the_alpha(served, clip, tmp_path, monkeypatch):

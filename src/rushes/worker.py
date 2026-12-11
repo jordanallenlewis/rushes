@@ -57,6 +57,22 @@ MAX_RUN_BODY = 8 << 20  # a run request is JSON with blob references, never file
 JOB_RE = re.compile(r"^[0-9a-f]{32}$")
 
 
+def _rmtree(path: Path, *, attempts: int = 6) -> None:
+    """Remove a tree, retrying transient Windows sharing violations with a short bounded backoff."""
+    delay = 0.01
+    for i in range(attempts):
+        try:
+            shutil.rmtree(path)
+            return
+        except FileNotFoundError:
+            return
+        except PermissionError:
+            if i == attempts - 1:
+                raise
+            time.sleep(delay)
+            delay = min(delay * 2, 0.2)
+
+
 class SharedLock:
     """A cross-process lock (a spawn-context ``multiprocessing.Lock``) with the ``locked()`` probe ``threading.Lock`` has."""
 
@@ -584,7 +600,8 @@ class Worker:
         for d in (self.blobs, self.jobs):
             d.mkdir(parents=True, exist_ok=True)
         for old in self.jobs.iterdir():  # jobs of an earlier run are never collected now
-            shutil.rmtree(old, ignore_errors=True)
+            with contextlib.suppress(OSError):
+                _rmtree(old)
         for part in self.blobs.glob("*.part"):
             part.unlink(missing_ok=True)
         self.engine_ids = list(engines) if engines is not None else None
@@ -909,6 +926,8 @@ class Worker:
                     process.kill()
                     process.join(5)
             parent.close()
+        exitcode = process.exitcode
+        process.close()  # releases the parent-side Windows process handle as soon as the child has exited
         vram["after_exit"] = self.sessions.probe(backend)
         vram["child_total_s"] = round(time.monotonic() - t_spawn, 2)
         job_log(
@@ -920,7 +939,7 @@ class Worker:
         if error is not None:
             raise EngineError(error.get("kind", "failed"), error.get("message", f"{eid} child failed"))
         if result is None:
-            code = process.exitcode
+            code = exitcode
             kind = "oom" if code in (-9, 9, 137, -1073741801, -1073741676, -1073740791) else "failed"
             tail = ""
             with contextlib.suppress(Exception):
@@ -936,7 +955,7 @@ class Worker:
         for d in self.jobs.iterdir():
             try:
                 if d.stat().st_mtime < cutoff:
-                    shutil.rmtree(d, ignore_errors=True)
+                    _rmtree(d)
             except OSError:
                 pass
 
@@ -1100,10 +1119,11 @@ class Worker:
                     job_log(vram_line(vram))
                     emit({"diagnostics": {"vram": vram}})
             wire = encode_value(res, {}, files_root=out)
-            shutil.rmtree(inputs, ignore_errors=True)
+            _rmtree(inputs)
             return {"ok": True, "job": control.jid, "res": wire, "vram": vram}
         except BaseException as e:
-            shutil.rmtree(job, ignore_errors=True)
+            with contextlib.suppress(OSError):
+                _rmtree(job)
             if control.event.is_set() and isinstance(e, EngineError):  # the engine only saw a flag: say who and why
                 raise EngineError("failed", f"worker ended the job: {control.reason or 'client request'}") from e
             raise
@@ -1133,7 +1153,8 @@ class Worker:
 
     def delete_job(self, jid: str) -> None:
         if JOB_RE.match(jid):
-            shutil.rmtree(self.jobs / jid, ignore_errors=True)
+            with contextlib.suppress(OSError):
+                _rmtree(self.jobs / jid)
 
     # ---- lifecycle
     def serve(self, server: ThreadingHTTPServer) -> None:

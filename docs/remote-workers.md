@@ -290,15 +290,22 @@ GPU per backend it offers (`null` when unknown), which the client uses to resolv
   batch 4 ran at about 26 s a frame instead of 1.5 s with 15.8 of 16 GB in use). When a matte job starts on CUDA the
   worker reads the free device memory (`nvidia-smi --query-gpu=memory.free,memory.total`) and uses the largest batch,
   up to the client's, whose frames fit it plus what its own session already holds, less a 1024 MiB margin
-  (`rushes.engines.matte.VRAM_MARGIN_MIB`). BiRefNet's estimate is about 2900 MiB a frame in fp16 and 5900 MiB in
-  fp32 at 1024 px, four times that at 2048 px (`matte_birefnet.BATCH_FRAME_MIB`). Every job logs
-  `inference batch N (requested M): F MiB free, ...`; a smaller batch, or not even one frame fitting, is also sent to
-  the client as a warning event of the matte stage (once per change, not per piece). The model is never switched on
+  (`rushes.engines.matte.VRAM_MARGIN_MIB`). BiRefNet's estimate is about 3500 MiB a frame in fp16 and 7121 MiB in
+  fp32 at 1024 px, four times that at 2048 px (`matte_birefnet.BATCH_FRAME_MIB`); it follows the model input size,
+  not the source-video resolution. Every job logs
+  `inference batch N (requested M): F MiB free, ...`; a smaller multi-frame batch or genuinely insufficient free VRAM
+  is also sent to the client as a warning event of the matte stage (once per change, not per piece). A large model
+  that fits only batch 1 on an otherwise idle card is reported neutrally. The model is never switched on
   the worker: that would change the result under the same cache key; choose `matte.params.model = "general-lite"` on
   the client when the GPU is that short.
   ONNX Runtime's CUDA arena is also capped at the free memory at session creation minus 1.5 GiB (at least 1 GiB),
   grows with `kSameAsRequested`, and is asked to shrink after every run. Each inference batch logs its width, frame
   dimensions, used/total VRAM, arena limit and seconds per frame.
+
+  For a real-card check, run `nice -n 10 python scripts/worker_vram_smoke.py --model hr-matting --models DIR`
+  locally, or add `--worker URL` with `RUSHES_REMOTE_TOKEN` set. `--model` defaults to `general-lite`; the script makes
+  an exact model-sized square proxy, prints the effective fp16 per-frame estimate, and relays every per-batch VRAM and
+  seconds/frame line. Fetch the selected model into `DIR` first.
 - **A crawl halves the batch.** If inference stays slower than 5 s a frame for 30 s (`RUSHES_MATTE_SLOW_S_PER_FRAME`,
   `RUSHES_MATTE_SLOW_SUSTAIN_S` on the worker; the first call at each batch width is warm-up and not counted), the
   worker halves the batch for the rest of the job, down to 1, and sends the warning `matte on the remote GPU slowed

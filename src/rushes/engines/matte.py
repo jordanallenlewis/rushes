@@ -942,6 +942,20 @@ def run_matte(req: MatteReq, ctx: EngineCtx, infer: Infer | Model, work_width: i
                 f"using {plan.budget / 2**20:.0f} MiB (the smallest pipeline) for this run")  # fmt: skip
 
     stride = max(1, min(3, int(req.stride)))
+    telemetry_lock = threading.Lock()
+    last_telemetry: float | None = None
+
+    def model_run(x: object) -> object:
+        """The plain one-frame call also emits batch telemetry; long local jobs limit it to once per 20 seconds."""
+        nonlocal last_telemetry
+        c0 = _clock()
+        out = model.run(x)
+        c1 = _clock()
+        with telemetry_lock:
+            if last_telemetry is None or c1 - last_telemetry >= 20.0:
+                _log_batch_call(ctx, model, 1, lo, c1 - c0)
+                last_telemetry = c1
+        return out
 
     def lows(pool, t: Timings) -> Iterator[tuple]:  # noqa: ANN001
         task = _luma_task(lo, size, t, None if stride > 1 else model.pre)
@@ -954,7 +968,7 @@ def run_matte(req: MatteReq, ctx: EngineCtx, infer: Infer | Model, work_width: i
         def one(item: tuple) -> tuple:
             y, g, x = item
             with t.span("infer"):
-                out = model.run(x)
+                out = model_run(x)
             return out, y, g
 
         if stride > 1:
@@ -972,7 +986,7 @@ def run_matte(req: MatteReq, ctx: EngineCtx, infer: Infer | Model, work_width: i
                 i, (y, g, x) = item
                 x = model_input(y, x)
                 with t.span("infer"):
-                    out = model.run(x)
+                    out = model_run(x)
                 with t.span("lift"):
                     alpha = _lift(model, lo)(out)
                 inferred += 1
@@ -994,7 +1008,7 @@ def run_matte(req: MatteReq, ctx: EngineCtx, infer: Infer | Model, work_width: i
                     if disagreement > 1.0:
                         x = model_input(y, x)
                         with t.span("infer"):
-                            out = model.run(x)
+                            out = model_run(x)
                         with t.span("lift"):
                             alpha = _lift(model, lo)(out)
                         inferred += 1
@@ -1272,27 +1286,28 @@ def plan_batch(
     frame_mib: float,
     held_mib: float = 0.0,
     limit_mib: int | None = None,
-    frame_width: int = 0,
-    frame_height: int = 0,
 ) -> tuple[int, str]:
     """``(batch, reason)``: the largest inference batch up to ``requested`` whose frames fit the device memory free now
-    plus what this session's arena already holds (``held_mib``), less `VRAM_MARGIN_MIB`. At least 1; when not even one
-    frame fits, 1 with a reason that says so (it will spill and crawl; nothing smaller exists for this model)."""
-    # Source-sized decode/preprocess queues grow with pixels even though BiRefNet itself receives a square resize.
-    # Scale the measured 1080p per-frame cost for larger inputs, so 4K capture cannot inherit a 1080p batch width.
-    pixels = max(0, int(frame_width)) * max(0, int(frame_height))
-    effective_frame_mib = frame_mib * max(1.0, pixels / float(1920 * 1080))
-    available = free_mib + held_mib
+    plus what this session's arena already holds (``held_mib``), less `VRAM_MARGIN_MIB`. At least 1; when free device
+    memory cannot fit one frame and the margin, 1 with a warning that it may spill and crawl."""
+    # Host decode/preprocess queues are bounded separately. Device cost follows the model input size, already reflected
+    # in frame_mib, rather than the source/proxy aspect ratio or resolution.
+    free_available = free_mib + held_mib
+    available = free_available
     if limit_mib is not None:
         available = min(available, max(0, int(limit_mib)))
     room = available - VRAM_MARGIN_MIB
-    fits = int(room // effective_frame_mib) if effective_frame_mib > 0 else requested
+    fits = int(room // frame_mib) if frame_mib > 0 else requested
     held = f" + {held_mib:.0f} MiB this session holds" if held_mib else ""
     ceiling = f", {limit_mib} MiB arena limit" if limit_mib is not None else ""
-    facts = f"{free_mib} MiB free{held}, about {effective_frame_mib:.0f} MiB a frame, {VRAM_MARGIN_MIB} MiB margin{ceiling}"
+    facts = f"{free_mib} MiB free{held}, about {frame_mib:.0f} MiB a frame, {VRAM_MARGIN_MIB} MiB margin{ceiling}"
     if fits < 1:
-        return 1, f"{facts}: less than one frame fits, so batch 1 (expect a crawl: close apps using the GPU)"
+        if free_available < frame_mib + VRAM_MARGIN_MIB:
+            return 1, f"{facts}: less than one frame fits, so batch 1 (expect a crawl: close apps using the GPU)"
+        return 1, f"batch 1: this model needs about {frame_mib:.0f} MiB a frame, {free_available:.0f} MiB free"
     batch = max(1, min(requested, fits))
+    if batch == 1 and requested > 1:
+        return 1, f"batch 1: this model needs about {frame_mib:.0f} MiB a frame, {free_available:.0f} MiB free"
     return batch, facts + ("" if batch == requested else f": batch {requested} -> {batch} so it fits")
 
 
@@ -1302,7 +1317,22 @@ def _warn(ctx: EngineCtx, msg: str) -> None:
         ctx.warn(msg)
 
 
-def _vram_batch(ctx: EngineCtx, model: Model, batch: int, frame_size: tuple[int, int] = (0, 0)) -> int:
+def _log_batch_call(ctx: EngineCtx, model: Model, count: int, frame_size: tuple[int, int], per_frame: float) -> None:
+    """Log device memory and throughput for one model call group, including the non-batched batch-1 path."""
+    from .. import hardware  # noqa: PLC0415
+
+    mem = hardware.gpu_memory_mib(ctx.backend)
+    if mem is None:
+        return
+    used = max(0, mem[1] - mem[0])
+    limit = model.vram_limit_mib if model.vram_limit_mib is not None else mem[1]
+    ctx.log(
+        f"matte batch {count} frames {frame_size[0]}x{frame_size[1]}: "
+        f"vram {used}/{mem[1]} MiB (limit {limit}), {per_frame:.3f} s/frame"
+    )
+
+
+def _vram_batch(ctx: EngineCtx, model: Model, batch: int) -> int:
     """The worker's batch for this job on CUDA: the request's, capped by free device memory and a recent slow job."""
     global _HELD_MIB, _WARNED_PLAN
     from .. import hardware  # noqa: PLC0415
@@ -1323,8 +1353,6 @@ def _vram_batch(ctx: EngineCtx, model: Model, batch: int, frame_size: tuple[int,
             frame_mib=model.frame_mib,
             held_mib=held,
             limit_mib=model.vram_limit_mib,
-            frame_width=frame_size[0],
-            frame_height=frame_size[1],
         )
         ctx.log(f"inference batch {chosen} (requested {batch}): {reason}")
     if cap is not None and cap[0] < chosen:
@@ -1332,7 +1360,9 @@ def _vram_batch(ctx: EngineCtx, model: Model, batch: int, frame_size: tuple[int,
         return cap[0]
     with _PLAN_LOCK:
         _HELD_MIB = max(_HELD_MIB, chosen * model.frame_mib)
-        warn = mem is not None and (chosen < batch or chosen * model.frame_mib > mem[0] + held) and _WARNED_PLAN != chosen
+        low_free = mem is not None and mem[0] + held < model.frame_mib + VRAM_MARGIN_MIB
+        reduced_warning = chosen < batch and (chosen > 1 or low_free)
+        warn = mem is not None and (reduced_warning or chosen * model.frame_mib > mem[0] + held) and _WARNED_PLAN != chosen
         if warn:
             _WARNED_PLAN = chosen
     if warn:
@@ -1401,7 +1431,7 @@ def _run_matte_low_many(
     if batch > capacity:
         raise EngineError("bad_input", f"inference batch {batch} does not fit this worker's frame budget")
     if model.batch is not None:
-        batch = _vram_batch(ctx, model, batch, lo)
+        batch = _vram_batch(ctx, model, batch)
     floor = _env_float("RUSHES_MATTE_SLOW_S_PER_FRAME", SLOW_S_PER_FRAME)
     sustain = _env_float("RUSHES_MATTE_SLOW_SUSTAIN_S", SLOW_SUSTAIN_S)
     lift = _lift(model, lo)
@@ -1453,16 +1483,7 @@ def _run_matte_low_many(
                     c1 = _clock()
                 t.add("infer", time.perf_counter() - s)
                 per_frame = (c1 - c0) / len(xs)
-                if model.vram_limit_mib is not None:
-                    from .. import hardware  # noqa: PLC0415
-
-                    mem = hardware.gpu_memory_mib(ctx.backend)
-                    if mem is not None:
-                        used = max(0, mem[1] - mem[0])
-                        ctx.log(
-                            f"matte batch {len(xs)} frames {lo[0]}x{lo[1]}: "
-                            f"vram {used}/{mem[1]} MiB (limit {model.vram_limit_mib}), {per_frame:.3f} s/frame"
-                        )
+                _log_batch_call(ctx, model, len(xs), lo, per_frame)
                 if len(ys) != len(xs):
                     raise EngineError("failed", f"model returned {len(ys)} frames for an inference batch of {len(xs)}")
                 if not warm:

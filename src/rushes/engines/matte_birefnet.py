@@ -87,12 +87,10 @@ _NUMERIC_LOCK = threading.Lock()
 _NUMERIC_CHECKS: dict[tuple[str, str, str, bool], bool] = {}
 
 # Device memory one more frame in a CUDA inference batch costs, in MiB at a 1024 px input (a worker sizes its batch to
-# the GPU memory free when a job starts: `rushes.engines.matte.plan_batch`). Estimated from the measured CPU peak above
-# (about 5.8 GB of activations per 1024 px frame in fp32, half that in fp16), and consistent with the 16 GB worker
-# log: portrait fp16 at batch 4 (about 11.6 GB plus weights) fits an idle card but spills once desktop apps hold
-# 3-4 GB. general-lite (swin-tiny) is smaller; the same figure keeps it safe. 2048 px (hr-matting) costs four times as
-# much. Refine with measured CUDA peaks per model when a worker reports them.
-BATCH_FRAME_MIB = {"fp16": 2900.0, "fp32": 5900.0}
+# the GPU memory free when a job starts: `rushes.engines.matte.plan_batch`). hr-matting fp16 at 2048 px measured
+# 15116 MiB used from a 903 MiB baseline on a 16 GB RTX 5080: about 14.2 GB for the frame including cuDNN workspace
+# outside the ORT arena. Use 3500 MiB per 1024-square fp16 frame, and preserve the prior fp32/fp16 ratio.
+BATCH_FRAME_MIB = {"fp16": 3500.0, "fp32": 3500.0 * (5900.0 / 2900.0)}
 
 
 def batch_frame_mib(size: int, precision: str) -> float:
@@ -381,6 +379,7 @@ def _new_session(model: Path, source: Path, backend: str, threads: int, cuda_alg
         return ort_session(model, [backend], low_memory=low, threads=threads)
     cuda = {
         "cudnn_conv_algo_search": cuda_algo.upper(),
+        "cudnn_conv_use_max_workspace": "0",
         "use_tf32": "1",
         "arena_extend_strategy": "kSameAsRequested",
     }

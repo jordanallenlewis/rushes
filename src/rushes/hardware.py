@@ -831,6 +831,7 @@ def ort_session(
     if "CUDAExecutionProvider" in names:
         cuda = effective_options.setdefault("CUDAExecutionProvider", {})
         cuda.setdefault("arena_extend_strategy", "kSameAsRequested")
+        cuda.setdefault("cudnn_conv_use_max_workspace", "0")
         limit = cuda_arena_limit_mib(gpu_memory_mib("cuda"))
         if limit is not None:
             cuda.setdefault("gpu_mem_limit", str(limit * (1 << 20)))
