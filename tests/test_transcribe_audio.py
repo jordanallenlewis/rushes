@@ -210,3 +210,48 @@ def test_quiet_hub_never_removes_a_filter_the_embedding_app_installed():
         with transcribe._quiet_hub():
             assert list(warnings.filters) == before  # nothing scoped: one permanent filter, set at import
         assert list(warnings.filters) == before
+
+
+def test_a_last_window_too_short_to_align_gets_no_words_instead_of_failing(tmp_path, monkeypatch):
+    """A segment that ends a frame before the end of the audio leaves a 1-frame window. faster-whisper 1.2 still
+    decodes it, CTranslate2 returns no alignment pairs, and its find_alignment indexed that empty array (IndexError:
+    boolean index did not match), failing the whole transcript. The guarded model gives that window no words."""
+    sr = 16000
+    wav = tmp_path / "voice16.wav"
+    sf.write(wav, np.zeros(sr, np.float32), sr, subtype="PCM_16")
+    aligned_frames = []
+
+    class WhisperModel:
+        def __init__(self, *a, **k):
+            pass
+
+        def find_alignment(self, tokenizer, text_tokens, encoder_output, num_frames, median_filter_width=7):
+            # what faster-whisper 1.2 does with the zero alignment pairs CTranslate2 returns for a 1-frame window
+            alignments = [] if num_frames < 2 else [(0, 0), (1, num_frames // 2)]
+            text_indices = np.array([p[0] for p in alignments])
+            time_indices = np.array([p[1] for p in alignments])
+            jumps = np.pad(np.diff(text_indices), (1, 0), constant_values=1).astype(bool)
+            times = time_indices[jumps] / 50
+            aligned_frames.append(num_frames)
+            return [[{"word": " hello", "start": float(times[0]), "end": float(times[-1])}] for _ in text_tokens]
+
+        def transcribe(self, audio, **kw):
+            def segments():
+                for frames in (3000, 1):  # a full window, then the 1-frame remainder
+                    (found,) = self.find_alignment(None, [[1]], None, frames)
+                    yield types.SimpleNamespace(
+                        words=[types.SimpleNamespace(word=w["word"], start=w["start"], end=w["end"]) for w in found]
+                    )
+
+            return segments(), types.SimpleNamespace(language="en")
+
+    monkeypatch.setitem(sys.modules, "faster_whisper", types.SimpleNamespace(WhisperModel=WhisperModel))
+    from rushes.engines.asr import ASR, AsrReq
+    from rushes.engines.ports import EngineCtx
+
+    with pytest.raises(IndexError):  # the unguarded library path this reproduces
+        WhisperModel().find_alignment(None, [[1]], None, 1)
+    aligned_frames.clear()
+    result = ASR.engines()["asr/faster-whisper"].fn(AsrReq(wav, "tiny", "en"), EngineCtx("cpu", tmp_path, {}, lambda m: None))
+    assert result.words == [{"w": "hello", "t0": 0.0, "t1": 30.0}]
+    assert aligned_frames == [3000]  # the 1-frame window never reached the library's alignment
