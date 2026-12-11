@@ -59,11 +59,17 @@ The picture probe samples the main rush at 2 frames a second at 320 px wide, onl
 
 - **pysubs2** (MIT) writes ASS. **libass** (ISC) burns it through the ffmpeg `ass` filter, so there is no browser or extra renderer.
 - The chunking rules are deterministic and tuned for speech:
-  - phrases split at sentence punctuation and at natural pauses longer than `captions.pause_split` (0.5 s); a gap
-    across a cut is the editor's, not a pause, and splits a phrase only when it is longer than 1.2 s (a silence left
-    in the edit);
+  - a cue ends at a sentence end or at a natural pause longer than `captions.pause_split` (0.5 s); a gap across a
+    cut is the editor's, not a pause, and splits a phrase only when it is longer than 1.2 s (a silence left in the
+    edit). A sentence that fits the cue (`lines` rows of `max_chars`, the reading speed and `max_duration`) stays one
+    cue, so a short "..., right?" is never cut off from its sentence;
+  - a sentence that does not fit splits at punctuation first (a semicolon or colon, then a comma), then at the widest
+    pause, then near the middle, preferring balanced halves over tiny fragments. Both rows of a two-row cue break the
+    same way (comma first, never after a function word);
   - a line never exceeds `max_chars`;
-  - a chunk never ends on a function word ("and", "the", "of"); the word moves to the next chunk;
+  - a cue never ends on a dangling function word (a preposition, article, conjunction, auxiliary or pronoun: "of",
+    "the", "to", "and", "was", ...) unless it ends the sentence, and never starts on a verb particle after an
+    unpunctuated break ("finding | out"); the word moves to the next cue (`DANGLING` and `PARTICLES` in the stage);
   - tiny or function-word-only chunks join a neighbour;
   - a cue holds for a beat after its last word and never overlaps the next cue.
 - Then the reading rules (Netflix / BBC subtitle practice) time every cue:

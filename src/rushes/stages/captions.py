@@ -21,7 +21,7 @@ import json
 import math
 import re
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
 from fractions import Fraction
 from pathlib import Path
@@ -47,6 +47,20 @@ from .layout import load as load_layout
 STOP = set(
     "and the of to my i a an in on at for with but or so that this is was it as from by be are like your our their his her".split()
 )
+# Words a cue must not end on (prepositions, articles, conjunctions, auxiliaries, pronoun subjects, "to"): the viewer
+# reads on to the next cue for the sense. ``STOP`` stays the shorter emphasis list.
+DANGLING = frozenset(
+    STOP
+    | set(
+        "about above across after against along among around because before behind below between beyond during except "
+        "into near onto over per since than through toward towards under until upon via within without "
+        "if when while where which who whom whose what how though although unless whether nor yet "
+        "am were been being do does did have has had having can could will would shall should may might must "
+        "not he she we you they".split()
+    )
+)
+# Verb particles: a cue never starts on one after an unpunctuated break ("finding | out").
+PARTICLES = frozenset("out up off down over away along apart aside around through".split())
 EMPHASIS_ACCENT = "#FFD34D"
 
 EMPHASIS_UNITS = {
@@ -434,6 +448,7 @@ _SENTENCE_END = re.compile(r"""[.?!]["'\N{RIGHT SINGLE QUOTATION MARK}\N{RIGHT D
 # 2 us. Every grouping decision in seconds compares with this tolerance, always in the same direction, so a time that
 # sits exactly on a threshold (a 0.5 s pause, a 1.2 s gap) is decided the same way before and after the shift.
 EPS_T = 1e-5
+SOFT_PAUSE_S = 0.15  # a breath this long is a weak phrase boundary (below a hard pause, above jitter)
 
 
 def flash_frames(fps: float) -> int:
@@ -504,10 +519,48 @@ def _too_long(c: list[list], r: Reading) -> bool:
 def _split_point(c: list[list]) -> int:
     """Where to split an over-long chunk: after punctuation first, then at the widest pause; never after a function
     word unless nothing else is possible."""
-    ok = [j for j in range(1, len(c)) if bare(c[j - 1][2]) not in STOP]
+    ok = [j for j in range(1, len(c)) if _clean_break(c, j)]
     if not ok:
         return len(c) // 2
     return max(ok, key=lambda j: (bool(re.search(r"[.?!,;:]$", c[j - 1][2])), round(c[j][0] - c[j - 1][1], 3), -j))
+
+
+def _clean_break(c: list[list], j: int) -> bool:
+    """Splitting ``c`` before word ``j`` leaves no dangling function word at the end of the first part and no verb
+    particle at the start of the second (unless the first part ends on punctuation, where the speaker paused)."""
+    last = c[j - 1][2]
+    if re.search(r"[.?!]$", last):
+        return True
+    if bare(last) in DANGLING:
+        return False
+    return bare(c[j][2]) not in PARTICLES or bool(re.search(r"[,;:]$", last))
+
+
+def _tier(w: list) -> int:
+    """How strong a boundary after word ``w`` is: 3 sentence end, 2 semicolon or colon, 1 comma, 0 none."""
+    return 3 if re.search(r"[.?!]$", w[2]) else 2 if re.search(r"[;:]$", w[2]) else 1 if w[2].endswith(",") else 0
+
+
+def _phrase_split(c: list[list], fits_one: Callable[[list[list]], bool]) -> list[list[list]]:
+    """Split a run of words (no sentence end inside it, no long pause) into cues that each ``fits_one``: at the
+    strongest punctuation first (semicolon or colon, then comma), then at the widest pause, then near the middle;
+    never leaving a dangling function word before the break or a particle after it when another break exists, and
+    never a tiny leading or trailing fragment while a balanced one does."""
+    if fits_one(c) or len(c) < 2:
+        return [c]
+    n = len(" ".join(x[2] for x in c))
+    cands = [j for j in range(1, len(c)) if _clean_break(c, j)] or list(range(1, len(c)))
+
+    def size(j: int) -> int:
+        return min(len(_txt(c[:j])), len(_txt(c[j:])))
+
+    sized = [j for j in cands if size(j) >= 10] or cands
+
+    def key(j: int) -> tuple:
+        return (_tier(c[j - 1]), c[j][0] - c[j - 1][1] > SOFT_PAUSE_S + EPS_T, -abs(len(_txt(c[:j])) - n / 2))
+
+    j = max(sized, key=key)
+    return _phrase_split(c[:j], fits_one) + _phrase_split(c[j:], fits_one)
 
 
 def fits(c: list[list], max_chars: int, lines: int) -> bool:
@@ -873,7 +926,6 @@ def chunk_words(
     """Readable chunks of output words: phrase rules (no row longer than ``max_chars`` unless it is one word), then the
     reading rules (``fit_reading``; ``cuts`` are the output times of the joins between pieces, ``runtime`` the edit's
     output length)."""
-    lim = max_chars * lines
     txt = lambda c: " ".join(x[2] for x in c)
     # a pause across a cut is the editor's, not the speaker's: it ends a phrase only past MERGE_GAP (a silence left in
     # the edit), so trimming a tight cut by a frame cannot regroup the rest of the sentence (review-pack caption ids)
@@ -881,24 +933,30 @@ def chunk_words(
     ok = lambda c: fits(c, max_chars, lines)  # noqa: E731
     chunks: list[list[list]] = []
     cur: list[list] = []
+    fits_one = lambda c: ok(c) and not _too_long(c, rules)  # noqa: E731
+
+    def flush(nxt: list | None) -> None:
+        nonlocal cur
+        parts = _phrase_split(cur, fits_one)
+        carry: list[list] = []
+        last = parts[-1]
+        # a dangling function word at the end of a hard break (sentence end, pause) belongs to the next cue
+        while len(last) > 1 and nxt is not None and bare(last[-1][2]) in DANGLING and not re.search(r"[.?!]$", last[-1][2]):
+            carry.insert(0, last.pop())
+        chunks.extend(parts)
+        cur = carry
+
     for i, w in enumerate(words):
         nxt = words[i + 1] if i + 1 < len(words) else None
         cur.append(w)
-        t = txt(cur)
-        brk = (
+        # hard breaks: a sentence end or a pause. Commas, semicolons and colons are only the preferred places to split
+        # a run that does not fit, so a short sentence stays one cue.
+        if (
             nxt is None
-            or re.search(r"[.?!;:]$", w[2])
+            or re.search(r"[.?!]$", w[2])
             or (nxt[0] - w[1] > (MERGE_GAP if cut_between(w, nxt) else rules.pause_s) + EPS_T)
-            or (w[2].endswith(",") and len(t) >= 12)
-        )
-        if not brk and nxt and (len(t + " " + nxt[2]) > lim or not ok(cur + [nxt])):
-            brk = True
-        if brk:
-            carry = []
-            while len(cur) > 1 and bare(cur[-1][2]) in STOP and not re.search(r"[.?!;:]$", cur[-1][2]) and nxt is not None:
-                carry.insert(0, cur.pop())
-            chunks.append(cur)
-            cur = carry
+        ):
+            flush(nxt)
     if cur:
         chunks.append(cur)
     k = 0
@@ -922,14 +980,14 @@ def chunk_words(
             continue
         k += 1
     for k in range(len(chunks) - 1):  # hard rule: never end on a function word
-        while len(chunks[k]) > 1 and bare(chunks[k][-1][2]) in STOP and not re.search(r"[.?!]$", chunks[k][-1][2]):
+        while len(chunks[k]) > 1 and bare(chunks[k][-1][2]) in DANGLING and not re.search(r"[.?!]$", chunks[k][-1][2]):
             chunks[k + 1].insert(0, chunks[k].pop())
     chunks = [c for c in chunks if c]
     out = []
     for c in chunks:  # re-split anything that grew past the lines, at the best non-function-word point
         while not ok(c):
             fit = [j for j in range(1, len(c)) if ok(c[:j])]
-            good = [j for j in fit if bare(c[j - 1][2]) not in STOP] or fit or [1]
+            good = [j for j in fit if _clean_break(c, j)] or [j for j in fit if bare(c[j - 1][2]) not in DANGLING] or fit or [1]
             j = max(good, key=lambda j: (bool(re.search(r"[,;:]$", c[j - 1][2])), j))
             out.append(c[:j])
             c = c[j:]
@@ -978,7 +1036,12 @@ def _split_rows(c: list[list], max_chars: int, lines: int) -> list[list[list]]:
     best = None
     for k in range(1, len(c)):
         a, b = len(" ".join(x[2] for x in c[:k])), len(" ".join(x[2] for x in c[k:]))
-        key = (max(a, b) > max_chars, bare(c[k - 1][2]) in STOP, max(a, b))
+        key = (
+            max(a, b) > max_chars,
+            not _clean_break(c, k),
+            _tier(c[k - 1]) == 0,
+            max(a, b),
+        )
         if best is None or key < best[0]:
             best = (key, k)
     k = best[1] if best else len(c) // 2
@@ -1708,7 +1771,7 @@ def captions(ctx: Ctx) -> None:
             check_cps=False,
         )
     ]
-    ends = sum(bare(c[-1][2]) in STOP for c in chunks[:-1])
+    ends = sum(bare(c[-1][2]) in DANGLING and not _ends_sentence(c[-1][2]) for c in chunks[:-1])
     write_artifact(
         ctx.w("captions.json"),
         "captions",
