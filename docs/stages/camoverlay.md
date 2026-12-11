@@ -33,6 +33,10 @@ the camera instead.
   same rounded fallback rather than changing shape or size between groups. `keep_foreground = "auto"` unions the
   matte stage's cached stationary attached-object mask (for example a desk microphone) into the cut-out alpha. The
   camera picture is only cropped and scaled; a face is never generated or altered (ADR 0010).
+- **Over B-roll** (`screen+cam` spans): the card belongs to its B-roll shot. Where the shot fades in or out, the card
+  fades with it (the span's `fade_in` / `fade_out` and curve as the overlay's alpha fade), so it never hangs over the
+  dissolve at full opacity; it pops on its own only where the shot cuts to another shot. The overlay names its
+  B-roll (`broll`) and qa's `broll_overlays_fade` gate checks the two opacities match on every frame of the fade.
 - **Animation**: every appearance pops in and out over `morph_s` (box styles grow from 92 % and fade; the cut-out rises from
   and sinks below the bottom edge). A deliberate consistent-placement change travels between corners with cubic
   easing and no scale pulse. Screen cuts change only the screen reframe in `moves.json`; they never resize the camera.

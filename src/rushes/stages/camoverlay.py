@@ -863,13 +863,24 @@ def _card_cuts(ctx: Ctx) -> dict[str, set[int]]:
     return out
 
 
+def _broll_fade(b: dict) -> tuple[float, float, str]:
+    """``(in, out, ease)`` of a B-roll span's alpha fades (work/broll.json ``fade_in`` / ``fade_out``, its ``ease``)."""
+    fade = float(b.get("fade") or 0.0)
+    fin = float(b.get("fade_in", fade) or 0.0)
+    fout = float(b.get("fade_out", fade) or 0.0)
+    return fin, fout, str(b.get("ease") or "linear")
+
+
 def _broll_cards(ctx: Ctx, cfg: dict, style: str, ing: dict, bspans: list[dict]) -> None:
     """The A-roll speaker in the card over each ``screen+cam`` B-roll span (a take without a camera rush).
 
     The overlay source for a span is the main rush itself: the span's frames of every piece it crosses (the cut-out
     reads the matte of those pieces from the right frame). Each span is one group; its corner is scored on the span's
     B-roll clip (already the master frame, so no fit mapping), chosen with the same rules as the camera's
-    (``choose_corners``), and drawn by the same renderer. A span without a face in the A-roll gets no card."""
+    (``choose_corners``), and drawn by the same renderer. A span without a face in the A-roll gets no card. The card
+    fades with its B-roll (the span's ``fade_in`` / ``fade_out`` and ``ease`` as the overlay's alpha fade, `_broll_fade`)
+    and pops on its own (``morph_s``) only on a side where the B-roll cuts; it records the B-roll overlay it belongs to
+    (``broll``) for qa's ``broll_overlays_fade`` gate."""
     edl = read_artifact(ctx.w("edl.json"), "edl")
     role = "main"
     placed = load_pieces(ctx, role)
@@ -931,6 +942,7 @@ def _broll_cards(ctx: Ctx, cfg: dict, style: str, ing: dict, bspans: list[dict])
         rec["style"] = style
         recs[b["id"]] = rec
         groups.append({"t0": float(b["out0"]), "t1": float(b["out1"]), "f0": f0, "f1": f1, "pieces": ks, "broll": b["id"]})
+        groups[-1] |= {"fade": _broll_fade(b), "broll_overlay": b.get("overlay")}
         sources.append(srcs)
         source_ranges.append(src_ranges)
         source_spans.append(src_t)
@@ -994,7 +1006,11 @@ def _broll_cards(ctx: Ctx, cfg: dict, style: str, ing: dict, bspans: list[dict])
         x, y = geo[s][c]
         bx, by, bw, bh = C.overlay_box(x, y, w, h, W, H)
         run = {"style": s, "size": [W, H], "fps": fps, "box": [bx, by, bw, bh], "overlay": [x - bx, y - by, w, h]}
-        run |= {"crop": list(geo[s]["crop"]), "sources": srcs, "enter": True, "exit": True}
+        # The card belongs to the B-roll: where the B-roll fades it fades on the same curve (an alpha fade in the
+        # render), where the B-roll cuts (a butt join with another shot) it pops in or out on its own.
+        fin, fout, ease = g["fade"]
+        pop_s = float(cfg.get("morph_s", 0.35) or 0.0)
+        run |= {"crop": list(geo[s]["crop"]), "sources": srcs, "enter": fin <= 0, "exit": fout <= 0}
         oid = f"cam-b{n:04d}"
         dst = out_dir / f"{oid}.mov"
         try:
@@ -1019,6 +1035,10 @@ def _broll_cards(ctx: Ctx, cfg: dict, style: str, ing: dict, bspans: list[dict])
             corner=shown_corner,
             reason=why,
             params={"corner": shown_corner},
+            fade=(fin, fout) if fin > 0 or fout > 0 else None,
+            ease=ease,
+            broll=g.get("broll_overlay"),
+            pop=(pop_s if run["enter"] else 0.0, pop_s if run["exit"] else 0.0),
         )
         ovs.append(
             {

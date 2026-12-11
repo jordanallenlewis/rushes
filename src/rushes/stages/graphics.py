@@ -13,7 +13,10 @@ Cues (`cues`), all in output time and snapped to the output frame grid:
   registered phrase is spoken, at most once per link and at least ``graphics.min_gap`` seconds after the previous
   link card (a mention too soon waits for the link's next mention); the address is shown without its scheme;
 - **chapter cards** (``graphics.chapter_cards``): at each chapter after the first, "Chapter N" and its title;
-- **end card** (``graphics.end_card``: ``template``, ``title``, ``subtitle``): over the last ``graphics.hold`` seconds;
+- **end card** (``graphics.end_card``: ``template``, ``title``, ``subtitle``): over the last ``graphics.hold`` seconds,
+  starting no earlier than the end of the last spoken word while the template's ``hold.min`` still fits before the
+  end; ``end-card/clean`` is a full-frame card (title and credit line) that fades in over the last shot
+  (``END_FADE_S``);
 - **subscribe** (``graphics.subscribe``): one silent three-second subscribe-and-bell click after the first salient
   sentence, or near 30%, clear of B-roll and other graphics and outside the first/last 15 seconds;
 - the edits file's ``overlays`` (``{sid, kind, params}``): a card of that kind at sentence ``sid``.
@@ -25,14 +28,16 @@ the reason.
 
 A cue lasts ``graphics.hold`` seconds, clamped to its template's ``hold`` window and to the end of the video.
 
-Placement (`place`) tries the template's anchors in order and takes the first box that overlaps neither a face (the
+A template whose box is the whole frame (``end-card/clean``) is not placed: it covers the frame and fades in over the
+picture (``END_FADE_S``, smoothstep). Placement (`place`) tries the template's anchors in order and takes the first box that overlaps neither a face (the
 analyze face track of the main rush over the cue's window, padded) nor any overlay registered by other stages or by an
 earlier cue (``rushes.overlays``: a camera picture-in-picture, another card), and that stays out of the caption band
 (``rushes.caption_band``: an anchor whose box would reach into it is slid beside it or lifted just above it, a
 ``decided`` event; the captions never move for a card). A cue with no clear box is skipped with the reason. Each clip is
 rendered by the ``graphics`` port at the box's pixel size (ProRes 4444 with alpha, exactly the cue's frames at the
 output rate), copied to ``work/graphics/<id>.mov`` and registered in ``work/overlays/graphics.json`` (z 20) so the
-render composites it. Every template used passes the template lint first. Off by default (``graphics.enabled = false``):
+render composites it, with the card's smallest text size (``text_px``, `rushes.templates.text_px` at the output height)
+for qa's ``overlay_text_size`` gate. Every template used passes the template lint first. Off by default (``graphics.enabled = false``):
 then only an empty record is written. On, with cues, but HyperFrames not ready (no Node 22.19+, not installed): a
 ``notice`` event (kind warning, fix ``rushes tools install hyperframes``), a WARNING, and every cue skipped with the
 reason; never silently empty.
@@ -57,7 +62,7 @@ from ..media import count_frames
 from ..pipeline import TAKE_EDITS, Ctx, StageFailed, stage
 from ..render.camera import moved_box
 from ..render.moves_io import load_segments, moves_input
-from ..templates import BUILTIN_DIR, FONTS_DIR, fill_params, load_spec, resolve
+from ..templates import BUILTIN_DIR, FONTS_DIR, fill_params, load_spec, resolve, text_px
 from ..templates.lint import MIN_CONTRAST, accent_is_text, lint_template, surface_contrast
 from ..timeline import Piece, from_dicts, output_fps, to_output, to_take, words_in_pieces
 from ..util import log, run
@@ -71,6 +76,7 @@ _NDIGITS = 6
 SUBSCRIBE_DUR = 3.0
 SUBSCRIBE_EDGE_GUARD = 15.0
 SUBSCRIBE_SALIENCE_MIN = 0.7
+END_FADE_S = 0.5  # a full-frame end card fades in over the last shot for this long (smoothstep)
 
 
 # ------------------------------------------------------------------------------------------------- cues
@@ -315,6 +321,7 @@ def _cues(ctx: Ctx) -> tuple[list[dict], list[dict]]:
                 "out0": round(f0 / fps, _NDIGITS),
                 "out1": round(f1 / fps, _NDIGITS),
                 "size": (float(spec["box"]["w"]), float(spec["box"]["h"])),
+                "text_px": text_px(tdir, 1.0),
                 "anchors": anchors,
                 "why": why,
                 **({"anchor": anchor} if anchor else {}),
@@ -418,15 +425,23 @@ def _cues(ctx: Ctx) -> tuple[list[dict], list[dict]]:
 
     ec = ctx.p("graphics.end_card") or {}
     if ec.get("template") and ec.get("title"):
-        add(
-            "end-card",
-            ec["template"],
-            {"title": ec["title"], "subtitle": ec.get("subtitle", "")},
-            runtime,
-            "end",
-            {"end": True},
-            end_at=runtime,
-        )
+        ow = words_in_pieces(_read(ctx, "words", []), pieces)
+        last = max((float(w[1]) for w in ow), default=0.0)  # the card waits for the last word when it can
+        if (
+            add(
+                "end-card",
+                ec["template"],
+                {"title": ec["title"], "subtitle": ec.get("subtitle", "")},
+                runtime,
+                "end",
+                {"end": True},
+                end_at=runtime,
+                cue_hold=min(hold, max(0.0, runtime - last)),
+            )
+            and out
+            and out[-1]["kind"] == "end-card"
+        ):
+            out[-1]["want"] = {"title": str(ec["title"]), "subtitle": str(ec.get("subtitle") or "")}
 
     at_sid: dict[int, int] = {}  # cards per sentence so far, in edits.json order: two cards at one sentence differ
     for o in edits.get("overlays") or []:
@@ -475,6 +490,11 @@ def _anchor_box(anchor: str, w: float, h: float) -> tuple[float, float, float, f
     return (x, y, w, h)
 
 
+def full_frame(cue: dict) -> bool:
+    """The cue's template box is the whole frame (a full-frame end card)."""
+    return float(cue["size"][0]) >= 1.0 - 1e-9 and float(cue["size"][1]) >= 1.0 - 1e-9
+
+
 def place(
     cue: dict,
     faces: list,
@@ -485,13 +505,16 @@ def place(
     notes: list[dict] | None = None,
 ) -> tuple[float, float, float, float] | None:
     """The first of the cue's anchors whose box (its template size, even pixels, inside title-safe margins) overlaps
-    no face (padded by ``FACE_PAD``), no overlay box and not the caption ``band``; None when every anchor is taken.
+    no face (padded by ``FACE_PAD``), no overlay box and not the caption ``band``; None when every anchor is taken. A
+    full-frame template (`full_frame`) is the whole frame, whatever lies under it.
     An anchor whose box would enter the band is moved clear of it first (`caption_band.clear_of`: slid beside it, or
     lifted to sit just above it; never shrunk, the card is drawn at its template size); each move that wins is
     appended to ``notes`` (``anchor``, ``how``, ``from``, ``to``). Boxes are ``(x, y, w, h)`` normalised to the frame."""
     w_px = max(2, round(float(cue["size"][0]) * W / 2) * 2)
     h_px = max(2, round(float(cue["size"][1]) * H / 2) * 2)
     w, h = min(1.0, w_px / W), min(1.0, h_px / H)
+    if full_frame(cue):  # a full-frame card replaces the picture: nothing to keep clear of
+        return (0.0, 0.0, 1.0, 1.0)
     blocked = [(f[0] - FACE_PAD, f[1] - FACE_PAD, f[2] + 2 * FACE_PAD, f[3] + 2 * FACE_PAD) for f in faces]
     blocked += [tuple(o) for o in overlays]
     for a in cue.get("anchors") or ["bottom-left"]:
@@ -717,9 +740,11 @@ def graphics(ctx: Ctx) -> None:
             c["f0"], c["f1"] = c["f0"] + head, c["f1"] - tail
             c["out0"], c["out1"] = round(c["f0"] / fps, _NDIGITS), round(c["f1"] / fps, _NDIGITS)
             n = trimmed
-        overlays.register(ctx, c["id"], "graphic", c["out0"], c["out1"], box, clip, Z)
+        tpx = None if c.get("text_px") is None else round(float(c["text_px"]) * float(extra["scale"]), 3)
+        fade = (min(END_FADE_S, (c["out1"] - c["out0"]) / 3), 0.0) if full_frame(c) else None
+        overlays.register(ctx, c["id"], "graphic", c["out0"], c["out1"], box, clip, Z, fade=fade, ease="smooth", text_px=tpx)
         bx = {"x": box[0], "y": box[1], "w": box[2], "h": box[3]}
-        keep = ("id", "kind", "template", "params", "f0", "f1", "out0", "out1", "anchor")
+        keep = ("id", "kind", "template", "params", "f0", "f1", "out0", "out1", "anchor", "want")
         done.append(
             {
                 **{k: c[k] for k in keep if k in c},
@@ -728,8 +753,36 @@ def graphics(ctx: Ctx) -> None:
                 "box": bx,
                 "clip": str(clip),
                 **({"auto_trim": {"head_frames": head, "tail_frames": tail}} if head or tail else {}),
+                **({"text_px": tpx} if tpx is not None else {}),
             }
         )
         log(f"graphics: {c['id']} {c['out0']:.2f}-{c['out1']:.2f}s at ({box[0]:.2f}, {box[1]:.2f})")
     _record(ctx, {"engine": eng.manifest.id, "reason": None, "cues": done, "skipped": skipped})
     log(f"graphics: {len(done)} placed, {len(skipped)} skipped")
+
+
+def graphics_gates(doc: dict) -> tuple[dict, dict]:
+    """qa's gate on work/graphics.json: ``end_card_full_frame``, a configured end card is drawn (not skipped, unless a
+    review hid it), covers the whole frame for its duration (not a corner card over the speaker) and shows its
+    configured title and credit line in full (``want``: not shortened, not lost). No end card configured: no gate."""
+    ends = [c for c in doc.get("cues") or [] if c.get("kind") == "end-card"]
+    lost = [
+        s for s in doc.get("skipped") or [] if s.get("kind") == "end-card" and "hidden by edits.json" not in str(s.get("reason"))
+    ]
+    if not ends and not lost:
+        return {}, {}
+    bad = [{"id": None, "why": f"skipped: {s.get('reason')}"} for s in lost]
+    for c in ends:
+        b = c.get("box") or {}
+        if not (
+            float(b.get("x", 1)) <= 1e-6
+            and float(b.get("y", 1)) <= 1e-6
+            and float(b.get("w", 0)) >= 1 - 1e-6
+            and float(b.get("h", 0)) >= 1 - 1e-6
+        ):
+            bad.append({"id": c.get("id"), "why": f"box {b} is not the full frame"})
+        params = c.get("params") or {}
+        for k, v in (c.get("want") or {}).items():
+            if v and str(params.get(k, "")) != str(v):
+                bad.append({"id": c.get("id"), "why": f"{k} {params.get(k)!r} is not the configured {v!r}"})
+    return {"end_card_full_frame": not bad}, ({"end_card": {"bad": bad}} if bad else {})

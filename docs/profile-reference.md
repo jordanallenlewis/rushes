@@ -469,6 +469,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `matte_min_area` | number | 0..1 | matte_empty gate: the least share of the frame the subject must cover (alpha >= 0.5) on frames where the face track has a face. |
 | `overlay_margin` | number | 0..0.25 | overlay_safe gate: every overlay (camera picture-in-picture, graphics) keeps at least this share of the frame clear on each side, measured on its visible part (a camera card's shadow room may reach the edge); vertical masters also keep clear of each vertical platform's UI bands. |
 | `overlay_min_variance` | number | 0.. | overlays_not_blank gate: minimum greyscale variance inside a visible graphics box at its sampled frames. |
+| `min_text_px` | number | 0.. | overlay_text_size gate: the smallest text any overlay may draw (cards, chapter strip), as a font size in px at 1080 lines, scaled with the master height (30 = the lower third's second line). |
 | `overlay_min_edge_density` | number | 0..1 | overlays_not_blank gate: minimum share of strong horizontal or vertical detail edges inside a visible graphics box. |
 | `min_vmaf` | number | 0..100 | VMAF (only when ffmpeg has libvmaf; informational, never a gate): qa.json info.vmaf flags below_threshold when the lowest VMAF of any mezzanine piece against the same master frames is under this. Not measured when the fit gives the master another shape than the mezzanine. |
 

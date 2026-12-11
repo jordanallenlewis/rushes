@@ -37,6 +37,13 @@
           },
           "clip": {"type": "string"},
           "reason": {"type": "string", "description": "Why this graphic was placed at this time."},
+          "text_px": {"type": "number", "exclusiveMinimum": 0, "description": "The card's smallest text (font size in output pixels, from its template at the output height)."},
+          "want": {
+            "type": "object",
+            "description": "An end card's configured text (graphics.end_card title and subtitle): qa's end_card_full_frame gate checks it is shown in full.",
+            "properties": {"title": {"type": "string"}, "subtitle": {"type": "string"}},
+            "additionalProperties": false
+          },
           "auto_trim": {
             "type": "object",
             "required": ["head_frames", "tail_frames"],

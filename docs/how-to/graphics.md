@@ -51,7 +51,11 @@ end_card = { template = "end-card/clean", title = "Thanks for watching", subtitl
   the first salient sentence after 20% when `work/salience.json` is available, or a sentence end or pause near 30%,
   and moves later to avoid B-roll and other graphics. It is skipped with a recorded reason if it cannot stay outside
   the first and last 15 seconds. It never triggers a sound effect.
-- **End card**: over the last seconds while its template and title are set.
+- **End card**: a full-frame closing card (`end-card/clean`: the title and, below it, a credit or next-step line on
+  a dark card) over the last `graphics.hold` seconds, starting after the last spoken word when at least 3 s remain.
+  It fades in over the last shot in 0.5 s and covers the whole frame; captions of any last words stay on top. Use the
+  subtitle for a footage credit (`subtitle = "Footage: ..."`): qa's `end_card_full_frame` gate fails an end card that
+  was skipped, drawn smaller than the frame, or had its title or credit cut short.
 - **Title card**: `title_card = { template = "title-card/clean", title = "...", subtitle = "...", hold = 3.5 }` opens
   the video. With `lower_third.at = "after_title"` the lower third waits for the first sentence after it.
 - **Stat callouts**: a big figure and a label when a number is spoken, at its first mention that can be shown:

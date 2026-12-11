@@ -29,5 +29,7 @@ strip_screen_corner = "bottom-left" # bottom-left, bottom-right
 strip_style = "pill"       # pill, plain
 ```
 
-`pill` uses a translucent dark surface. `plain` uses light text with a soft shadow. Both are deliberately small and
-use title-safe margins.
+`pill` uses a translucent dark surface. `plain` uses light text with a soft shadow. Both are understated and use
+title-safe margins, but the text is on the cards' type scale: 34 px at 1080 lines (scaled with the height), above
+the lower third's second line and qa's `overlay_text_size` floor (`qa.min_text_px`, 30). Each overlay records its
+size (`text_px`).
