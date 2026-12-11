@@ -1263,6 +1263,23 @@ def _edits_lock(ctx: Ctx) -> contextlib.AbstractContextManager:
     return EditsLock(ctx.take, shared=True) if Path(ctx.take).is_dir() else contextlib.nullcontext()
 
 
+def write_features(ctx: Ctx) -> None:
+    """out/features.json (``rushes.features``) at the end of a completed run through qa, cached runs included:
+    what the video used, with ``qa.expect_features`` checked over every section (the ones made after qa too). A
+    summary, never a reason to fail the run."""
+    if (load_state(ctx).get("stages", {}).get("qa") or {}).get("status") != "done":
+        return
+    from . import features  # noqa: PLC0415
+
+    try:
+        doc = features.write(ctx.outdir, features.expected(ctx.p("qa.expect_features")))
+    except Exception as e:  # noqa: BLE001 - a summary must never fail finished work
+        log(f"WARNING: out/features.json not written ({type(e).__name__}: {e})")
+        return
+    for name in (doc.get("expect") or {}).get("missing", []):
+        log(f"features: WARNING: {features.message(name)}")
+
+
 def _run(ctx: Ctx, start: str | None, stop: str | None, force: bool, only: list[str] | None) -> bool:
     from .hardware import max_memory_gb  # noqa: PLC0415
     from .sched import Executor, lane_kind  # noqa: PLC0415
@@ -1362,6 +1379,8 @@ def _run(ctx: Ctx, start: str | None, stop: str | None, force: bool, only: list[
         out = ex.run()
         ctx.failed = out.failed
         ok = out.ok
+        if ok and "qa" in names:
+            write_features(ctx)
         return ok
     except BaseException as e:  # the open stages get their error events; the exception goes on to the CLI
         if mode == "dag":

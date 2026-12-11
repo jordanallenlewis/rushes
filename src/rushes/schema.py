@@ -1336,6 +1336,14 @@ SPEC: dict[str, dict[str, tuple]] = {
         ),
         "contact_sheet": (B, "Write out/contact.jpg (one frame every few seconds) for a quick human or model glance.", {}),
         "warn_only": (L, "Gate names that warn instead of failing.", {"items": {"type": S}}),
+        "expect_features": (
+            L,
+            "Features this video type should use, checked against out/features.json: a section (broll, music, sfx, "
+            "cards, intro, thumbnails, ...) or a dotted path into one (moves.push-in, graphics.lower-third, "
+            "picture.bokeh, captions.emphasis). A missing one is a warning (warn-only gate expect_features, a notice "
+            "event, qa.json notices), never a failure. Empty = no check.",
+            {"items": {"type": S, "minLength": 1}},
+        ),
         "min_crest": (
             F,
             "Voice chain crest gate: the voice's crest (sample peak and 400 ms window median over speech RMS) must be at "

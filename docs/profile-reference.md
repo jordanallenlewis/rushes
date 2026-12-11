@@ -456,6 +456,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `caption_min_contrast` | number | 1..21 | captions_render gate: minimum measured contrast of an emphasis card's glyphs against its backing plate. |
 | `contact_sheet` | boolean |  | Write out/contact.jpg (one frame every few seconds) for a quick human or model glance. |
 | `warn_only` | array |  | Gate names that warn instead of failing. |
+| `expect_features` | array |  | Features this video type should use, checked against out/features.json: a section (broll, music, sfx, cards, intro, thumbnails, ...) or a dotted path into one (moves.push-in, graphics.lower-third, picture.bokeh, captions.emphasis). A missing one is a warning (warn-only gate expect_features, a notice event, qa.json notices), never a failure. Empty = no check. |
 | `min_crest` | number | 0.. | Voice chain crest gate: the voice's crest (sample peak and 400 ms window median over speech RMS) must be at least this (dB). Natural speech is 13-16; limiter-flattened speech 8-10. |
 | `max_limiter_share` | number | 0..1 | Voice chain limiter gate: the master limiter may be in gain reduction (> 0.5 dB) at most this share of the time (0.05 = 5 %). |
 | `max_harshness` | number | 0.. | Harshness gate: the finished voice (work/voice_bus.wav) may be at most this many dB brighter than its source voice (speech energy above 5 kHz relative to the whole band). |

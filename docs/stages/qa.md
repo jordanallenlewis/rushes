@@ -90,6 +90,7 @@ Alternatives:
 | `qa.caption_min_contrast` | `4.5` | Minimum measured emphasis-card text/plate contrast. |
 | `qa.contact_sheet` | `true` | Write `out/contact.jpg`. |
 | `qa.warn_only` | `["pause_floor"]` | Gate names that warn instead of failing. |
+| `qa.expect_features` | `[]` | Features this video type should use (see "Features used" below); a missing one is a warning, never a failure. |
 | `qa.matte_stability` | `0.010` | matte_stability limit. |
 | `qa.matte_min_area` | `0.02` | matte_empty limit. |
 | `qa.overlay_margin` | `0.02` | overlay_safe: share of the frame each overlay keeps clear on every side. |
@@ -107,6 +108,27 @@ Alternatives:
 - `out/contact.jpg`: contact sheet, one frame every few seconds.
 
 `rushes publish` refuses to run unless `out/qa.json` says `pass`.
+
+## Features used (`out/features.json`)
+
+Every completed run that goes through qa writes `out/features.json` (`rushes.features/1`, module `rushes/features.py`) at its end, a cached re-run included: which tools fired and how often, read from the run's own artifacts, so it says what the video really got rather than what the profile asked for. The same artifacts always give the same file.
+
+```json
+{"schema": "rushes.features/1",
+ "moves": {"push-in": 3, "punch-in": 2, "cut-cover": 1}, "dissolves": 1,
+ "broll": {"inserts": 2, "footage": 1, "data": 1}, "cards": 1,
+ "graphics": {"lower-third": 1, "chapter-card": 3, "end-card": 1}, "chapter_strip": 4,
+ "layout": {"screen": 2, "appearances": 3}, "camoverlay": 2,
+ "music": {"bed": "calm-pad", "where": ["body"]}, "ambience": "roomtone", "sfx": 4,
+ "captions": {"mode": "running", "cues": 48, "emphasis": 0, "burned": true},
+ "picture": {"matte": true, "skin": true, "bokeh": true, "grade": false, "denoise": false, "pip": false},
+ "intro": true, "outro": false, "chapters": 4, "thumbnails": 3, "shorts": 1, "titles": 5,
+ "expect": {"key": "qa.expect_features", "expected": ["broll", "moves.push-in"], "missing": []}}
+```
+
+Sources: `moves` and `dissolves` from `work/moves.json` (plus camera-card dissolves in `work/camoverlay.json`); `broll` from `work/broll.json` spans; `cards`, `graphics` (by cue kind), `layout` (screen spans and presenter appearances), `camoverlay` (clips) from their stage artifacts; `chapter_strip` from `work/overlays/chapterstrip.json`; `music` (the chosen track and the sections it plays under, or the `audio.music` file), `ambience` from `work/audio.json`; `sfx` from `work/sfx.json` events; `captions` from `work/captions.json` (emphasis = cues with an accent); `picture`: matte, skin and bokeh when the stage processed a piece, grade when `picture.lut` or `picture.eq` is set, denoise, pip; `intro` / `outro` from `out/master.json` (the held lead-in and tail pads do not count); `chapters` from `work/edl.json`; `thumbnails`, `shorts` and `titles` from their stages' records. A missing or unreadable artifact counts as unused.
+
+`qa.expect_features` lists what a video type should use: a section (`"broll"`, `"music"`, `"sfx"`, `"intro"`) or a dotted path into one (`"moves.push-in"`, `"graphics.lower-third"`, `"picture.bokeh"`, `"captions.emphasis"`). A name counts as used when its value is a positive count, true, a name, or a section with anything used. For the features made before qa, qa adds the warn-only gate `expect_features` (always under `warned`, never `failed`), a `notices` line and a `notice` event (kind `warning`) per missing name, naming the feature and the key, and `info.features` (`expected`, `missing`, `after_qa`). Thumbnails, shorts and titles are made after qa, so the run's end checks them; every missing name, of either kind, is listed in `out/features.json` `expect.missing`. A cached re-run keeps qa's earlier result and rewrites `out/features.json`.
 
 ## GPU and hardware
 
