@@ -472,6 +472,8 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `overlay_min_variance` | number | 0.. | overlays_not_blank gate: minimum greyscale variance inside a visible graphics box at its sampled frames. |
 | `overlay_min_edge_density` | number | 0..1 | overlays_not_blank gate: minimum share of strong horizontal or vertical detail edges inside a visible graphics box. |
 | `min_vmaf` | number | 0..100 | VMAF (only when ffmpeg has libvmaf; informational, never a gate): qa.json info.vmaf flags below_threshold when the lowest VMAF of any mezzanine piece against the same master frames is under this. Not measured when the fit gives the master another shape than the mezzanine. |
+| `min_align_coverage` | number | 0..1 | align_coverage gate: a warning when less than this share of the words aligned on the audio (the rest keep the recogniser's times, so word-level trims there stay in). |
+| `max_align_spread` | number | 0.. | align_coverage gate: fails when more than this many seconds of words were placed in equal parts with no timing (a stretch the aligner lost). |
 
 ## [package]
 

@@ -20,6 +20,8 @@ family function there, or, for a picture-layer stage with its own ``<stage>_gate
   speed), content lint on the captions.
 - ``disfluency_family``: ``captions_no_fillers``, ``edit_no_repeats``, ``edit_no_doubles``: no filler, repeated phrase,
   false start or doubled word that the profile's word-level trims remove is left in the final captions.
+- ``align_family``: ``align_coverage``: the words aligned on the audio (no stretch spread evenly; a warning under
+  ``qa.min_align_coverage``).
 - ``picture_layer_gates``: each picture stage's own gate function on its artifact when that stage ran (matte, skin,
   bokeh, moves: ``moves_smooth``, ``moves_softness``, ``moves_jump_cuts``, ``moves_cut_step``); never re-implemented here.
 - ``notice_family``: notices a stage reports (camoverlay; layout: the face share, stretch and close beat; skin and bokeh when on but nothing was processed), listed
@@ -855,6 +857,30 @@ def disfluency_family(r: QARun) -> None:
     r.info["disfluency"] = {"kinds": sorted(kinds), **{k: v[:20] for k, v in left.items()}, "allowed": len(allowed)}
 
 
+def align_family(r: QARun) -> None:
+    """``align_coverage``: only when transcribe aligned the words (``work/transcribe.json`` ``timing: aligned``). Fails
+    when more than ``qa.max_align_spread`` seconds of words were placed in equal parts with no timing at all (a lost
+    stretch: cuts and captions there land anywhere; ``rushes.align.quality``); a warning only when the share of words
+    that aligned is under ``qa.min_align_coverage`` (the rest keep the recogniser's times, so word-level trims there
+    stay in: ``why: unaligned``). ``info.alignment`` holds the numbers."""
+    from .. import align  # noqa: PLC0415
+
+    tj = r.art("work/transcribe.json", "transcribe", {}) or {}
+    words = r.art("work/words.json", "words", []) if tj.get("timing") == "aligned" else []
+    words = words.get("words", []) if isinstance(words, dict) else words
+    if not words:
+        return
+    q = align.quality(words)
+    cov, spread = float(r.Q.get("min_align_coverage", 0.9)), float(r.Q.get("max_align_spread", 1.0))
+    r.info["alignment"] = {**q, "min_coverage": cov, "max_spread_s": spread}
+    if q["spread_s"] > spread:
+        r.gates["align_coverage"] = False
+    else:
+        r.gates["align_coverage"] = q["coverage"] >= cov
+        if not r.gates["align_coverage"]:
+            r.warn_only.add("align_coverage")
+
+
 def _vetoed_positions(r: QARun, n: int) -> set[int]:
     """Positions in the caption words of words an edits.json ``keep_trims`` veto kept (``work/trims.json`` items with
     ``why: veto``), when the caption words line up with the transcript (``captions.source_indices``)."""
@@ -1546,6 +1572,7 @@ GATE_FAMILIES: list[Callable[[QARun], None]] = [
     screen_master_gates,
     edit_gates,
     disfluency_family,
+    align_family,
     edges_gates,
     picture_layer_family,
     notice_family,

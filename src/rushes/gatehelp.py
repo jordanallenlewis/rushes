@@ -160,6 +160,12 @@ GATE_HELP: dict[str, GateHelp] = {
         'A word is doubled in the edit ("so so these are"); a warning while cut.repeats keeps them.',
         'Set cut.repeats = "remove" to cut the stutter, or keep it on purpose with edits.json keep_trims.',
     ),
+    "align_coverage": GateHelp(
+        "Part of the transcript did not line up with the audio, so cuts and captions there use rough times.",
+        "Read out/qa.json info.alignment; re-run transcribe (a larger transcribe.model hears better), give exact word "
+        "times in a transcript.json sidecar, or accept it by lowering qa.min_align_coverage / raising "
+        "qa.max_align_spread.",
+    ),
     "captions": GateHelp(
         "Too many captions break the caption rules (too long, too fast or badly split).",
         "Read work/captions.json lint; raise captions.max_chars or captions.max_cps, or edit the transcript.",

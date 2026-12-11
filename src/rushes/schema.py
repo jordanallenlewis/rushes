@@ -1439,6 +1439,18 @@ SPEC: dict[str, dict[str, tuple]] = {
             "when the fit gives the master another shape than the mezzanine.",
             {"minimum": 0, "maximum": 100},
         ),
+        "min_align_coverage": (
+            F,
+            "align_coverage gate: a warning when less than this share of the words aligned on the audio (the rest keep "
+            "the recogniser's times, so word-level trims there stay in).",
+            {"minimum": 0, "maximum": 1},
+        ),
+        "max_align_spread": (
+            F,
+            "align_coverage gate: fails when more than this many seconds of words were placed in equal parts with no "
+            "timing (a stretch the aligner lost).",
+            {"minimum": 0},
+        ),
     },
     "package": {
         "llm": (

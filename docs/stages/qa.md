@@ -52,6 +52,7 @@ Every gate is a measurement against a number, so the same master always gets the
 | `captions_no_fillers` | Only when `cut.fillers = "remove"`: no filler sound (uh, um, er, per language, plus `cut.filler_words`; case and punctuation ignored) in the final caption words (`work/words_out.json`). A filler the cut had to keep is left out of the captions (`caption_dropped_words`), so one here is a miss. Words an `edits.json` `keep_trims` veto kept are allowed. `info.disfluency` lists what was found. |
 | `edit_no_repeats` | Only when a word-level trim key is `remove`: no phrase of three or more words said twice in a row ("we need to, we need to"), and, with `cut.false_starts` / `cut.repeats` on, no false start or repeated phrase the cut's own rules find (`rushes.trims.leftovers`). |
 | `edit_no_doubles` | Only when a word-level trim key is `remove`: no doubled word ("so so these are"). A warning while `cut.repeats` keeps them, a failure once it removes them. |
+| `align_coverage` | Only when transcribe aligned the words (`work/transcribe.json` `timing: aligned`): at most `qa.max_align_spread` seconds of words placed in equal parts with no timing (`work/words.json` `placed: spread`; in a words.json from before `placed`, a run of three or more unaligned words of one length, end to end). A warning only when under `qa.min_align_coverage` of the words aligned (the rest keep the recogniser's times; word-level trims there stay in, `why: unaligned`). `info.alignment` holds `coverage`, `unaligned_s` and `spread_s`. |
 | `lint` | No hard match from `lint.banned` in the caption text. Soft matches (`lint.soft`) are reported only. |
 | `matte_stability` | Only when the matte stage matted pieces: each piece's matte flickers at most `qa.matte_stability` (share of pixels crossing alpha 0.5 per frame, static-camera frames). |
 | `matte_empty` | Only when the matte stage matted pieces: the subject covers at least `qa.matte_min_area` of the frame where the face track has a face. |
@@ -103,6 +104,8 @@ Alternatives:
 | `qa.matte_min_area` | `0.02` | matte_empty limit. |
 | `qa.overlay_margin` | `0.02` | overlay_safe: share of the frame each overlay keeps clear on every side. |
 | `qa.min_vmaf` | `90.0` | VMAF level under which `info.vmaf.below_threshold` is set (only with libvmaf; informational). |
+| `qa.min_align_coverage` | `0.9` | Share of words that must align on the audio, else `align_coverage` warns. |
+| `qa.max_align_spread` | `1.0` | Seconds of words spread evenly (no timing) above which `align_coverage` fails. |
 | `lint.banned` | `[]` | Regexes that must never appear in public text. |
 | `lint.soft` | marketing-words regex | Regexes reported but not failed. |
 
