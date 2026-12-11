@@ -466,3 +466,47 @@ def test_plan_accepts_fewer_chapters_when_the_take_cannot_hold_more(tmp_path, fa
     plan(ctx)
     p = read_artifact(ctx.w("plan.json"), "plan")
     assert len(fake.completions) == 1 and p["source"] == "llm" and len(p["chapters"]) == 2
+
+
+def test_plan_checks_chapter_gaps_on_the_compressed_output_timeline(tmp_path, monkeypatch):
+    """Source starts 20 s apart become 5 s apart after cuts; that three-chapter proposal must be repaired."""
+    from rushes.stages import plan as plan_mod
+
+    three = {
+        "chapters": [
+            {"id": 0, "title": "Intro"},
+            {"id": 1, "title": "Second point"},
+            {"id": 2, "title": "Final point"},
+        ]
+    }
+    one = {"chapters": [{"id": 0, "title": "Intro"}]}
+    checked = []
+
+    class Answer:
+        data = one
+        tier = "test"
+        why = "repaired"
+
+        def record(self):
+            return {"tier": self.tier, "why": self.why, "attempts": []}
+
+        def where(self):
+            return "test repair"
+
+    def ask(_profile, _system, _prompt, _schema, check, **_kwargs):
+        checked.extend(check(three))
+        assert check(one) == []
+        return Answer()
+
+    monkeypatch.setattr(plan_mod, "ask_tiers", ask)
+    ctx = _ctx(tmp_path, **{"plan.min_chapters": 3})
+    sents = _sentences(ctx, SENTS[:3], step=20.0)
+    for sent in sents:
+        sent["t1"] = sent["t0"] + 5.0
+    write_artifact(ctx.w("sentences.json"), "sentences", sents)
+
+    plan(ctx)
+
+    p = read_artifact(ctx.w("plan.json"), "plan")
+    assert any("at least 10 s apart" in error for error in checked)
+    assert p["source"] == "llm" and p["chapters"] == one["chapters"]

@@ -191,9 +191,10 @@ class DeviceSessions:
     """One model configuration resident per worker at a time. Jobs whose engine, backend and params match share it
     (a run's pipelined pieces keep overlapping); a job with a different configuration waits until the others finish,
     is told it is queued, and on its turn the previous sessions are released (their CUDA arenas freed) before its own
-    are built. So two configurations never hold device memory at once. When a job ends by cancellation or an error
-    and no other job shares its configuration, the sessions are released too (the GPU goes back to its owner). When a
-    job ends normally and is the last user, ``policy`` decides: kept warm for the next job, or released.
+    are built. So two configurations never hold device memory at once. A job that ends by cancellation or an error
+    causes its configuration to be released when the last overlapping user exits (the GPU goes back to its owner).
+    When every overlapping job ends normally and the last user exits, ``policy`` decides: kept warm for the next job,
+    or released.
 
     ``hold`` fills ``report`` (when given) with the job's VRAM samples: ``before_load``, ``after_evict`` (when it
     evicted), ``after_load`` (after the job ran, its sessions still resident), ``after_release``, and ``evicted``,
@@ -204,6 +205,7 @@ class DeviceSessions:
         self.key: tuple | None = None
         self.users = 0
         self.switching = False  # the previous configuration's sessions are being released: nobody enters meanwhile
+        self.pending_failure = False
         self.policy = policy or VramPolicy()
         self._probe = probe
 
@@ -245,6 +247,8 @@ class DeviceSessions:
             # A different configuration evicts the resident one; nothing tracked but less free memory than the engine
             # declares also releases (caches an earlier job left, the allocator's spare blocks) before it loads.
             switch = old != key and (old is not None or short)
+            if old != key:
+                self.pending_failure = False
             self.switching = switch  # the new key is published, but no job enters until the old sessions are gone
             self.key = key
             self.users += 1
@@ -275,9 +279,10 @@ class DeviceSessions:
             report["released"] = report["kept_warm"] = False
             with self.cv:
                 self.users -= 1
+                self.pending_failure |= failed
                 release, why = False, ""
                 if self.users == 0 and self.key is not None:
-                    if failed:
+                    if self.pending_failure:
                         # Cancellation (client request, lease expired, client gone) or an error gives the device back:
                         # the owner's apps get the memory, and a retry builds fresh.
                         release = True
@@ -295,6 +300,7 @@ class DeviceSessions:
                             why = f"the job: {left} MiB free, under the {self.policy.headroom_mib} MiB keep-warm headroom"
                 if release:
                     self.key = None
+                    self.pending_failure = False
                     release_sessions()
                     report["released"] = True
                     report["after_release"] = self.probe(backend)

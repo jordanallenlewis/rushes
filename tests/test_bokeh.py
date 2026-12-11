@@ -1025,7 +1025,7 @@ def test_planar_composite_makes_an_inconsistent_alpha_consistent_instead_of_a_gh
     """bokeh/2 raised a band alpha that cannot explain the frame (`refine_alpha`); the planar path dropped that step
     and clamped the foreground instead, so an under-matted dark hand came out a translucent grey ghost far outside the
     band's local range (``bokeh_band_range`` 0.000135 on the nasa-60 benchmark). The alpha is now raised to the least
-    value that explains the pixel, the hand keeps its own luma, and the gate measures against the alpha used."""
+    value that explains the pixel and the hand keeps its own luma."""
     from rushes.picture.bokeh import band_range_luma, composite_yuv
     from rushes.stages.bokeh import _qa_luma_planes
 
@@ -1041,11 +1041,43 @@ def test_planar_composite_makes_an_inconsistent_alpha_consistent_instead_of_a_gh
     src_y = (base[0][hand].astype(np.float32) - 16) / 219
     out_y = (planes[0][hand].astype(np.float32) - 16) / 219
     assert float(np.abs(out_y - src_y).max()) <= 0.02  # not lightened towards the wall: no ghost
-    qa_out, qa_src, qa_blur, qa_a, qa_clipped = _qa_luma_planes(
-        planes[0], base[0], background[0], used, clipped, (W, H), "tv", lay
-    )
+    qa_out, qa_src, qa_blur, qa_a, qa_clipped = _qa_luma_planes(planes[0], base[0], background[0], a, clipped, (W, H), "tv", lay)
     bad, total, _ = band_range_luma(qa_out, qa_a, qa_blur, qa_src, quantum=1 / 219, clipped=qa_clipped)
     assert total > 0 and bad == 0
+
+
+def test_band_range_uses_original_matte_for_subject_samples_after_alpha_correction():
+    """A corrected alpha-0.1 background feature cannot admit its own 0.2 luma into the range over a 0.6 plate."""
+    from rushes.picture.bokeh import band_range_luma, composite_yuv
+    from rushes.picture.yuv import layout, rgb_to_yuv
+    from rushes.stages.bokeh import _qa_luma_planes
+
+    H, W = 24, 64
+    lay = layout("yuv420p")
+    assert lay is not None
+    alpha = np.full((H, W), 0.1, np.float32)
+    frame = np.full((H, W, 3), 0.2, np.float32)
+    plate = np.full((H, W, 3), 0.6, np.float32)
+    base = rgb_to_yuv(frame, "bt709", "tv", lay)
+    planes, background, clipped, corrected = composite_yuv(
+        base,
+        alpha,
+        plate,
+        plate,
+        (W, H),
+        "bt709",
+        "tv",
+        lay,
+        return_background=True,
+        return_clipped=True,
+        return_alpha=True,
+    )
+    assert float(corrected.min()) > 0.5
+    qa_out, qa_src, qa_blur, qa_alpha, qa_clipped = _qa_luma_planes(
+        planes[0], base[0], background[0], alpha, clipped, (W, H), "tv", lay
+    )
+    bad, total, _ = band_range_luma(qa_out, qa_alpha, qa_blur, qa_src, quantum=1 / 219, clipped=qa_clipped)
+    assert total == H * W and bad == total
 
 
 def test_planar_composite_leaves_a_band_alpha_the_visible_background_explains():

@@ -467,7 +467,7 @@ def _bokeh_piece(
                     planes = (Y, planes[1], planes[2])
                     clipped |= grain_clipped
                 qa_out, qa_src, qa_blur, a_s, qa_clipped = _qa_luma_planes(
-                    planes[0], pl[0], background_y, a_used, clipped, work, colour.src_range, lay
+                    planes[0], pl[0], background_y, a, clipped, work, colour.src_range, lay
                 )
                 bad = band_range_luma(qa_out, a_s, qa_blur, qa_src, quantum=1.0 / span, clipped=qa_clipped)
                 halo = None
@@ -582,7 +582,7 @@ def _bokeh_piece(
                 quantum = 0.0
             else:
                 qa_out, qa_src, qa_blur, qa_a, qa_clipped = _qa_luma_planes(
-                    planes[0], pl[0], background_planes[0], a_used, clipped_full, work, colour.src_range, lay
+                    planes[0], pl[0], background_planes[0], a, clipped_full, work, colour.src_range, lay
                 )
                 quantum = 1.0 / span
             bad, nb, clipped = band_range_luma(qa_out, qa_a, qa_blur, qa_src, quantum=quantum, clipped=qa_clipped)

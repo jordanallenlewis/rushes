@@ -75,7 +75,8 @@ def test_a_failed_job_keeps_the_sessions_while_another_job_shares_them(released)
     assert released == [] and sessions.users == 1
     let_go.set()
     t.join(5)
-    assert released == []  # the other job finished normally: its session stays cached
+    assert len(released) == 1  # the last holder remembers the overlapping failure and rebuilds fresh next time
+    assert sessions.key is None and sessions.pending_failure is False
 
 
 STARTED = threading.Event()

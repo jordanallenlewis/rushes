@@ -203,7 +203,8 @@ def composite_yuv(
     be mostly background, so its alpha is raised to the least value that explains it.  Without it a dark,
     motion-blurred hand the matte gave 0.5 over a bright wall had its foreground clamped to black and came out a
     translucent ghost hand, far outside the band's local range; clamps alone cannot fix an alpha that is too low.
-    ``return_alpha`` appends the alpha actually used (the qa gates measure against it).
+    ``return_alpha`` appends the alpha actually used for compositing. QA keeps the original matte so alpha correction
+    cannot turn a background sample into a subject sample that defines its own permitted luma range.
     """
     from .yuv import _resize, plane_bounds  # noqa: PLC0415
 
