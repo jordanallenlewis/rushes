@@ -18,6 +18,8 @@ family function there, or, for a picture-layer stage with its own ``<stage>_gate
 - ``edit_gates``: no long pauses, platform duration limits, EDL valid, scan clean (blurred on-screen hits listed under
   ``info.redactions``, masked), caption lint, caption reading timing (``caption_timing``: cue duration, gaps, reading
   speed), content lint on the captions.
+- ``disfluency_family``: ``captions_no_fillers``, ``edit_no_repeats``, ``edit_no_doubles``: no filler, repeated phrase,
+  false start or doubled word that the profile's word-level trims remove is left in the final captions.
 - ``picture_layer_gates``: each picture stage's own gate function on its artifact when that stage ran (matte, skin,
   bokeh, moves: ``moves_smooth``, ``moves_softness``, ``moves_jump_cuts``, ``moves_cut_step``); never re-implemented here.
 - ``notice_family``: notices a stage reports (camoverlay; layout: the face share, stretch and close beat; skin and bokeh when on but nothing was processed), listed
@@ -83,6 +85,7 @@ class QARun:
     gates: Gates = field(default_factory=dict)
     info: dict = field(default_factory=dict)
     notices: list[str] = field(default_factory=list)  # reported in qa.json ``notices``, never a failure
+    warn_only: set[str] = field(default_factory=set)  # gates a family reports as a warning only on this run
     _arts: dict = field(default_factory=dict)
 
     def art(self, rel: str, name: str, default: Any = None) -> Any:
@@ -815,6 +818,58 @@ def edit_gates(r: QARun) -> None:
     r.gates["lint"] = not hard
 
 
+DISFLUENCY_GATES = ("captions_no_fillers", "edit_no_repeats", "edit_no_doubles")
+
+
+def disfluency_family(r: QARun) -> None:
+    """``captions_no_fillers``, ``edit_no_repeats``, ``edit_no_doubles``: what the profile's word-level trims remove
+    (``cut.fillers``, ``cut.repeats``, ``cut.false_starts``) is gone from the final captions (``work/words_out.json``),
+    by the same rules as the cut (``rushes.trims.leftovers``). A filler the cut had to keep is still never written
+    (``caption_dropped_words``), so a filler in the captions is a miss. ``edit_no_repeats``: no phrase of 3+ words twice
+    in a row and, with the matching key on, no false start or repeated phrase. ``edit_no_doubles``: no doubled word
+    ("so so these"); a warning only while ``cut.repeats`` keeps them. Words an edits.json ``keep_trims`` veto keeps
+    are allowed. A take with no trim key on has none of these gates."""
+    ctx, ow = r.ctx, r.words_out
+    kinds = {k for k, key in (("filler", "fillers"), ("repeat", "repeats"), ("false_start", "false_starts"))
+             if ctx.p(f"cut.{key}", "keep") == "remove"}  # fmt: skip
+    if not kinds or not ow:
+        return
+    words = [{"w": str(w[2]), "t0": float(w[0]), "t1": float(w[1])} for w in ow]
+    allowed = _vetoed_positions(r, len(words))
+    left = trimlib.leftovers(
+        words,
+        str(ctx.p("transcribe.language", "en")),
+        extra_fillers=list(ctx.p("cut.filler_words") or []),
+        max_fs_words=int(ctx.p("cut.max_false_start_words", 5)),
+        max_restart_words=int(ctx.p("cut.max_restart_words", 8)),
+        allowed=allowed,
+    )
+    if "filler" in kinds:
+        r.gates["captions_no_fillers"] = not left["fillers"]
+    rep_ = left["repeated"] + (left["repeats"] if "repeat" in kinds else [])
+    rep_ += left["false_starts"] if "false_start" in kinds else []
+    r.gates["edit_no_repeats"] = not rep_
+    r.gates["edit_no_doubles"] = not left["doubles"]
+    if "repeat" not in kinds:
+        r.warn_only.add("edit_no_doubles")
+    r.info["disfluency"] = {"kinds": sorted(kinds), **{k: v[:20] for k, v in left.items()}, "allowed": len(allowed)}
+
+
+def _vetoed_positions(r: QARun, n: int) -> set[int]:
+    """Positions in the caption words of words an edits.json ``keep_trims`` veto kept (``work/trims.json`` items with
+    ``why: veto``), when the caption words line up with the transcript (``captions.source_indices``)."""
+    trims = r.art("work/trims.json", "trims", {}) or {}
+    vetoed = {k for t in trims.get("items") or [] if t.get("why") == "veto" for k in range(t["w0"], t["w1"] + 1)}
+    if not vetoed or not (r.ctx.outdir / "work/words.json").exists():
+        return set()
+    from .captions import caption_skip, source_indices  # noqa: PLC0415
+
+    words = r.art("work/words.json", "words", [])
+    words = words.get("words", []) if isinstance(words, dict) else words
+    idx = source_indices(words, r.edl["pieces"], caption_skip(r.edl))
+    return {p for p, i in enumerate(idx) if i in vetoed} if len(idx) == n else set()
+
+
 def edges_gates(r: QARun) -> None:
     """``edges_clean`` (PACE, findings 52 and 53): the video neither starts inside the first word nor ends on the last
     (``rushes.edges.edges_gate``). Only for a words-engine edit that recorded its edges (``work/edl.json`` ``edges``)."""
@@ -1490,6 +1545,7 @@ GATE_FAMILIES: list[Callable[[QARun], None]] = [
     lip_sync_gate,
     screen_master_gates,
     edit_gates,
+    disfluency_family,
     edges_gates,
     picture_layer_family,
     notice_family,
@@ -1676,6 +1732,7 @@ def _needs(profile: object) -> list[str]:
     fixed += ["work/sfx.json", "work/mix_sfx.wav", "work/voice_bus.wav", "work/voice.wav"]
     if profile.get("qa.expect_features"):  # type: ignore[attr-defined]
         fixed += [f for f in FEATURE_INPUTS if f not in fixed]
+    fixed += ["work/words.json", "work/trims.json"]  # disfluency_family: veto positions
     return [*fixed, "work/graphics.json", "work/words_out.json", "work/voice_edit.wav", "work/overlays/*.json", "work/mezz/**"]
 
 
@@ -1756,7 +1813,8 @@ def _inputs(ctx: Ctx) -> list[Path]:
     fixed += list(dict.fromkeys(f"work/{e.artifact}.json" for e in (*PICTURE_LAYER_GATES, *NOTICE_SOURCES)))
     if ctx.p("qa.expect_features"):  # what features_family reads beyond the gates' own inputs
         fixed += [f for f in FEATURE_INPUTS if f not in fixed]
-    present = [p for f in ("work/words_out.json", "work/voice_edit.wav", "work/voice_bus.wav") if (p := ctx.outdir / f).exists()]
+    optional = ("work/words_out.json", "work/voice_edit.wav", "work/voice_bus.wav", "work/words.json", "work/trims.json")
+    present = [p for f in optional if (p := ctx.outdir / f).exists()]
     inputs = [ctx.outdir / f for f in fixed] + present + overlays_mod.files(ctx)
     try:
         from ..models import model_path  # noqa: PLC0415
@@ -1796,6 +1854,8 @@ def cleanup_after_pass(ctx: Ctx) -> None:
         *("shorts.enabled", "shorts.count", "shorts.fit", "stages.skip"),
         "audio.chain",
         "picture.layout",
+        *("cut.fillers", "cut.repeats", "cut.false_starts", "cut.filler_words", "cut.max_false_start_words"),
+        *("cut.max_restart_words", "transcribe.language"),
     ],
     inputs=_inputs,
     outputs=["out/qa.json"],
@@ -1813,7 +1873,7 @@ def qa(ctx: Ctx) -> None:
     for family in GATE_FAMILIES:
         family(r)
     g, info = r.gates, r.info
-    warn_only = set(Q.get("warn_only") or []) | {"expect_features"}  # an expected feature unused never fails a run
+    warn_only = set(Q.get("warn_only") or []) | {"expect_features"} | r.warn_only  # an unused feature never fails
     failed = [k for k, ok in g.items() if not ok and k not in warn_only]
     warned = [k for k, ok in g.items() if not ok and k in warn_only]
     for k, ok in g.items():

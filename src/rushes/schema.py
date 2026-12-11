@@ -353,6 +353,12 @@ SPEC: dict[str, dict[str, tuple]] = {
             "Longest abandoned run (words) that counts as a false start.",
             {"minimum": 1, "maximum": 12},
         ),
+        "max_restart_words": (
+            I,
+            "Longest abandoned run (words) that counts as a false start without a break, when the restart repeats its "
+            'first words and its content ("we are seeing the impacts of those we\'re seeing those impacts").',
+            {"minimum": 2, "maximum": 16},
+        ),
         "min_trim": (F, "Word-level removals shorter than this (s) are not worth a cut and stay.", {"minimum": 0}),
         "min_gap": (
             F,

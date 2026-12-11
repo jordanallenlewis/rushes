@@ -165,6 +165,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `false_starts` | string | `keep`, `remove` | False starts (an abandoned phrase restarted: "if you are, if you have"): keep or remove. |
 | `filler_words` | array |  | Extra words that count as fillers for this speaker (e.g. "basically"); the built-in lists hold sounds only. |
 | `max_false_start_words` | integer | 1..12 | Longest abandoned run (words) that counts as a false start. |
+| `max_restart_words` | integer | 2..16 | Longest abandoned run (words) that counts as a false start without a break, when the restart repeats its first words and its content ("we are seeing the impacts of those we're seeing those impacts"). |
 | `min_trim` | number | 0.. | Word-level removals shorter than this (s) are not worth a cut and stay. |
 | `min_gap` | number | 0..1 | Quiet (s) left at a word-level join, half on each side, so the words do not run together. |
 

@@ -28,6 +28,7 @@ main = "cam*"                 # the interview is the A-roll; B-roll files (broll
 max_pause = 0.9               # the silent black question cards between answers go with the pauses
 fillers = "remove"
 false_starts = "remove"
+repeats = "remove"           # "and so so these are": the doubled word goes too
 
 [moves]
 style = "subtle"              # slow push-ins and punch-ins on the A-roll only (never under a B-roll span)

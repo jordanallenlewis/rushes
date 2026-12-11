@@ -49,6 +49,9 @@ Every gate is a measurement against a number, so the same master always gets the
 | `captions` | Caption lint notes stay at or below max(2, one per 20 cues). |
 | `caption_timing` | Every cue in `captions.json` lasts `captions.min_duration`..`max_duration` (shorter only when the captions stage flagged it `short`, and never under 0.25 s except the one cue of an edit shorter than that), starts at least `captions.min_gap_frames` frames after the previous one, at most `captions.max_late` after its first word and before the edit's runtime, and reads at most `captions.max_cps` unless flagged `fast` (the speech outruns the limit). Flagged cues are listed under `info.caption_fast`, `caption_late` and `caption_short`; `info.caption_fast_share` is the share of fast cues and `caption_fast_count` their number (informational); fast cues also get a plain-language warning in `notices`, never a failure. `info.caption_rows` lists cues wrapped past `captions.lines` + 1 rows (`t0`, row count), with a `caption_rows` notice. |
 | `captions_render` | Every emphasis cue's hold frame meets `qa.caption_min_contrast`; when RapidOCR or pytesseract is installed, OCR of the recorded card region must equal the normalized intended text. OCR alone is skipped with an info reason when the extra is absent. |
+| `captions_no_fillers` | Only when `cut.fillers = "remove"`: no filler sound (uh, um, er, per language, plus `cut.filler_words`; case and punctuation ignored) in the final caption words (`work/words_out.json`). A filler the cut had to keep is left out of the captions (`caption_dropped_words`), so one here is a miss. Words an `edits.json` `keep_trims` veto kept are allowed. `info.disfluency` lists what was found. |
+| `edit_no_repeats` | Only when a word-level trim key is `remove`: no phrase of three or more words said twice in a row ("we need to, we need to"), and, with `cut.false_starts` / `cut.repeats` on, no false start or repeated phrase the cut's own rules find (`rushes.trims.leftovers`). |
+| `edit_no_doubles` | Only when a word-level trim key is `remove`: no doubled word ("so so these are"). A warning while `cut.repeats` keeps them, a failure once it removes them. |
 | `lint` | No hard match from `lint.banned` in the caption text. Soft matches (`lint.soft`) are reported only. |
 | `matte_stability` | Only when the matte stage matted pieces: each piece's matte flickers at most `qa.matte_stability` (share of pixels crossing alpha 0.5 per frame, static-camera frames). |
 | `matte_empty` | Only when the matte stage matted pieces: the subject covers at least `qa.matte_min_area` of the frame where the face track has a face. |
@@ -82,7 +85,7 @@ Alternatives:
 
 ## Profile keys it reads
 
-`[qa]`, `audio.target_lufs`, `render.width`, `render.height`, `captions.max_chars`, `captions.min_duration`, `captions.max_duration`, `captions.max_cps`, `captions.min_gap_frames`, `captions.max_late`, `lint`, `platforms`.
+`[qa]`, `audio.target_lufs`, `render.width`, `render.height`, `captions.max_chars`, `captions.min_duration`, `captions.max_duration`, `captions.max_cps`, `captions.min_gap_frames`, `captions.max_late`, `lint`, `platforms`, `cut.fillers`, `cut.repeats`, `cut.false_starts`, `cut.filler_words`, `cut.max_false_start_words`, `cut.max_restart_words`, `transcribe.language`.
 
 | Key | Default | Meaning |
 |---|---|---|
