@@ -50,7 +50,8 @@
     const from = o.indexOf('render');
     const name = pinned ? pinnedStage ?? latest?.name : latest?.name;
     const at = name ? o.indexOf(name) : -1;
-    return from >= 0 && at >= from;
+    const shownStage = pinned ? s.run.stages[pinnedStage ?? latest?.name ?? ''] : latest;
+    return (from >= 0 && at >= from) || shownStage?.frame?.captioned === true;
   });
   const tOut = $derived(pinned ? pinned.t_out : (latest?.frame?.t_out ?? null));
   // Caption words around the frame's output time: the ones already spoken are lit, the current one highlighted.

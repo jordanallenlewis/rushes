@@ -182,7 +182,8 @@ describe('compute line', () => {
     ['cpu', "Blur runs on this computer's CPU, piece 4 of 13."],
     ['gpu:RTX 5080', "Blur runs on this computer's GPU, piece 4 of 13."],
     ['remote:pc', "Blur runs on your PC's GPU, piece 4 of 13."],
-    ['worker-5080', 'Blur runs on worker 5080 GPU, piece 4 of 13.'],
+    ['worker-5080', 'Blur runs on the 5080 worker, piece 4 of 13.'],
+    ['worker-gpu', 'Blur runs on a remote GPU worker, piece 4 of 13.'],
   ])('names %s in human terms', (backend, expected) => {
     seq = 0;
     const r = fold([start(['bokeh']), begin('bokeh'), event('device', 'bokeh', { backend }), event('progress', 'bokeh', { piece: 3, pieces: 13 })]);

@@ -36,6 +36,7 @@
   const skipped = $derived(groups.find((group) => group.id === 'skipped')?.count ?? 0);
   const shownGroups = $derived(groups.filter((group) => group.id !== 'skipped'));
   const worth = $derived(worthALook(a.decisions).filter((decision) => !dismissed.includes(decision.id)));
+  const worthIds = $derived(new Set(worth.map((d) => d.id)));
   const canWrite = $derived(app.caps.feedback);
   $effect(() => { const run = a.run; if (run) { dismissed = []; accepted = []; openGroups = []; } });
 
@@ -60,6 +61,10 @@
   const preview = (p?: string) => (p ? app.client.preview(s.take, s.profile, p) : null);
   const ago = (t: number) => (r.started ? fmtTime(Math.max(0, t - r.started)) : '');
 </script>
+
+{#snippet conf(c: ReturnType<typeof confidenceWord>)}
+  {#if c.word}<span class="confidence"><span class="conf-icon" aria-hidden="true">{#if c.badge === 'amber'}<Icon name="warn" size={12} />{:else}<i class:hollow={c.badge === 'hollow'}></i>{/if}</span>{c.word} {c.pct}%</span>{/if}
+{/snippet}
 
 <aside class="agent panel" aria-label="Agent">
   <header>
@@ -89,7 +94,7 @@
             {@const confidence = confidenceWord(d.confidence)}
             <li>
               <b>{d.choice}</b>
-              {#if confidence.word}<span class="confidence"><i class:amber={confidence.badge === 'amber'} class:hollow={confidence.badge === 'hollow'}></i>{confidence.word} {confidence.pct}%</span>{/if}
+              {@render conf(confidence)}
               <p>{d.why}</p>
               <div class="item-actions"><button class="btn sm" disabled={d.video_t == null} title={d.video_t == null ? 'This decision has no video time.' : 'Pin the nearest rendered frame'} onclick={() => show(d.video_t)}>Show me</button><button class="btn sm" onclick={() => (dismissed = [...dismissed, d.id])}>Keep</button></div>
             </li>
@@ -157,7 +162,7 @@
               {@const confidence = confidenceWord(d.confidence)}
               <div class="decision-group single" class:accepted={accepted.includes(group.id)}>
                 <button class="decision-title" disabled={d.video_t == null} title={d.video_t == null ? 'This decision has no video time.' : 'Pin the nearest rendered frame'} onclick={() => show(d.video_t)}>{d.choice}</button>
-                {#if confidence.word}<span class="confidence"><i class:amber={confidence.badge === 'amber'} class:hollow={confidence.badge === 'hollow'}></i>{confidence.word} {confidence.pct}%</span>{/if}
+                {@render conf(confidence)}{#if worthIds.has(d.id)}<span class="wl">Also in Worth a look</span>{/if}
                 <p class="single-why">{d.why}</p>
                 {#if d.rejected.length}<p class="rej">Instead of: {d.rejected.map((x) => x.label + (x.why ? ` (${x.why})` : '')).join('; ')}</p>{/if}
                 <small class="where-from">{group.name}{ago(d.t) ? ` · ${ago(d.t)}` : ''}</small>
@@ -180,7 +185,7 @@
                     {@const confidence = confidenceWord(d.confidence)}
                     <li class="enter">
                       <button class="decision-title" disabled={d.video_t == null} title={d.video_t == null ? 'This decision has no video time.' : 'Pin the nearest rendered frame'} onclick={() => show(d.video_t)}>{d.choice}</button>
-                      {#if confidence.word}<span class="confidence"><i class:amber={confidence.badge === 'amber'} class:hollow={confidence.badge === 'hollow'}></i>{confidence.word} {confidence.pct}%</span>{/if}
+                      {@render conf(confidence)}{#if worthIds.has(d.id)}<span class="wl">Also in Worth a look</span>{/if}
                       <p>{d.why}</p>
                       {#if d.rejected.length}<p class="rej">Instead of: {d.rejected.map((x) => x.label + (x.why ? ` (${x.why})` : '')).join('; ')}</p>{/if}
                       <small>{d.stage ? plainStage(d.stage).replace(/^the /, '') : ''}{ago(d.t) ? ` · ${ago(d.t)}` : ''}</small>
@@ -244,9 +249,10 @@
   .worth p { margin-top: var(--s-4); color: var(--c-muted); font-size: var(--fs-sm); }
   .item-actions, .group-actions { display: flex; gap: var(--s-8); margin-top: var(--s-8); }
   .confidence { display: inline-flex; align-items: center; gap: var(--s-4); color: var(--c-muted); font-size: var(--fs-xs); }
-  .confidence i { width: 7px; height: 7px; border-radius: 50%; }
-  .confidence i.amber { background: var(--c-warning); }
-  .confidence i.hollow { border: 1px solid var(--c-muted); }
+  .wl { margin-left: var(--s-8); color: var(--c-faint); font-size: var(--fs-xs); }
+  .conf-icon { display: inline-grid; place-items: center; width: 14px; height: 14px; color: var(--c-warning); }
+  .conf-icon i { width: 8px; height: 8px; box-sizing: border-box; border-radius: 50%; background: var(--c-muted); }
+  .conf-icon i.hollow { background: transparent; border: 1.5px solid var(--c-muted); }
   .decision-group.single { display: flex; flex-direction: column; gap: var(--s-4); }
   .decision-group.single .rej { color: var(--c-faint); font-size: var(--fs-sm); margin: 0; }
   .single-why, .where-from { color: var(--c-muted); font-size: var(--fs-sm); margin: 0; }
