@@ -14,7 +14,8 @@ export default defineConfig({
   fullyParallel: false,
   retries: process.env.CI ? 1 : 0,
   reporter: [['list']],
-  timeout: 45_000,
+  timeout: process.env.CI ? 120_000 : 45_000,
+  expect: { timeout: process.env.CI ? 20_000 : 5_000 },  // CI runners can be CPU-starved by heavier work
   use: { colorScheme: 'dark', viewport: { width: 1600, height: 1000 }, trace: 'retain-on-failure' },
   projects: real
     ? [{ name: 'real', testMatch: /real\.spec\.ts/, use: { baseURL: real } }]

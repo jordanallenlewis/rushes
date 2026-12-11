@@ -156,12 +156,17 @@ def test_cancel_route_accepts_a_bodyless_post(root, monkeypatch):
 
 def test_cancel_kills_a_group_that_ignores_sigterm(root, tmp_path):
     script = tmp_path / "stubborn.py"
-    script.write_text("import signal, time\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\ntime.sleep(60)\n")
+    ready = tmp_path / "ready"
+    script.write_text(
+        f"import pathlib, signal, time\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\npathlib.Path({str(ready)!r}).touch()\ntime.sleep(60)\n"
+    )
     c = make_client(root)
     runs = c.app.state.runs
     runs.prefix = [sys.executable, str(script)]
     run = runs.start("take1", "talking-head", root / "take1" / "_rushes" / "talking-head", ["run"])
-    time.sleep(0.3)
+    deadline = time.monotonic() + 30
+    while not ready.exists() and time.monotonic() < deadline:  # SIGTERM must reach it after it chose to ignore it
+        time.sleep(0.05)
     runs.cancel(run, grace_s=0.5)
     assert run.done.wait(10) and run.state == "cancelled" and run.exit_code == -9
 

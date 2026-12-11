@@ -1,0 +1,49 @@
+# Fast local copies of the CI checks. Works with prek (https://github.com/j178/prek) or pre-commit:
+#   uvx prek install --hook-type pre-commit --hook-type commit-msg     (once per clone)
+#   uvx prek run --all-files                                           (everything, any time)
+# CI runs the same commands (.github/workflows/ci.yml); the PR bot's rules are in scripts/pr_review.py.
+default_install_hook_types: [pre-commit, commit-msg]
+repos:
+  - repo: local
+    hooks:
+      - id: ruff-check
+        name: ruff check
+        language: system
+        entry: uv run --only-group dev ruff check src tests
+        pass_filenames: false
+        types: [python]
+      - id: ruff-format
+        name: ruff format --check
+        language: system
+        entry: uv run --only-group dev ruff format --check src tests
+        pass_filenames: false
+        types: [python]
+      - id: scrub-check
+        name: scrub check (personal data, private hosts/paths, secrets)
+        language: system
+        entry: scripts/scrub_check.sh
+        pass_filenames: false
+        always_run: true
+      - id: profile-schema-sync
+        name: profile schema and reference in sync
+        language: system
+        entry: uv run pytest -q tests/test_profiles.py
+        pass_filenames: false
+        files: ^(src/rushes/(schema\.py|data/)|docs/profile-reference\.md)
+      - id: ci-policy-tests
+        name: PR title, changelog and PR bot rules
+        language: system
+        entry: uv run pytest -q tests/test_ci_scripts.py tests/test_pr_review.py
+        pass_filenames: false
+        files: ^(scripts/(ci/|pr_review\.py|scrub_check\.sh)|tests/test_(ci_scripts|pr_review)\.py)
+      - id: workflow-lint
+        name: actionlint + zizmor
+        language: system
+        entry: bash -c "uvx --from 'actionlint-py==1.7.12.25' actionlint && uvx 'zizmor==1.33.1' --offline --min-severity low .github/workflows"
+        pass_filenames: false
+        files: ^\.github/
+      - id: conventional-commit
+        name: commit subject is a Conventional Commit
+        language: system
+        entry: python3 scripts/ci/check_pr_title.py --file
+        stages: [commit-msg]
