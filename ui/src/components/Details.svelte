@@ -1,0 +1,70 @@
+<script lang="ts">
+  import type { Session } from '../lib/session.svelte';
+  import { deviceLabel, fmtSecs, lanes, type RunView } from '../lib/runModel';
+  import BeforeAfter from './BeforeAfter.svelte';
+  import Icon from './Icon.svelte';
+  import LanePanel from './LanePanel.svelte';
+  import SourceList from './SourceList.svelte';
+  import Stepper from './Stepper.svelte';
+
+  let { s, run, selected = $bindable(null), onclose, onrerun }: { s: Session; run: RunView; selected?: string | null; onclose: () => void; onrerun: () => void } = $props();
+  const focus = $derived(selected ? run.stages[selected] : null);
+  const laneRows = $derived(run.run && !run.ended ? lanes(run) : []);
+  const failed = $derived(run.gates.filter((g) => !g.ok && !g.warn_only));
+  const warnings = $derived(run.gates.filter((g) => !g.ok && g.warn_only));
+  const passed = $derived(run.gates.filter((g) => g.ok));
+  const picture = new Set(['skin', 'bokeh', 'render']);
+</script>
+
+<div class="details-panel panel" role="dialog" tabindex="-1" aria-label="Run details">
+  <header><h2>Run details</h2><button class="btn icon ghost" aria-label="Close run details" onclick={onclose}><Icon name="x" /></button></header>
+  <div class="graph"><Stepper {run} {selected} onselect={(stage) => (selected = selected === stage ? null : stage)} /></div>
+  <ul class="phone-stages" aria-label="Stage list">
+    {#each run.order as name (name)}
+      {@const stage = run.stages[name]}
+      <li><span class="status {stage.status}"><Icon name={stage.status === 'done' ? 'check' : stage.status === 'failed' ? 'x' : stage.status === 'running' ? 'dot' : 'pause'} />{stage.status}</span><b>{name}</b><span>{stage.secs != null ? fmtSecs(stage.secs) : ''}</span><span>{deviceLabel(stage.backend ?? stage.lane).name}</span></li>
+    {/each}
+  </ul>
+  {#if focus}
+    <section class="stage-card" aria-label="Stage {focus.name}">
+      <h3>{focus.name}</h3>
+      <dl><dt>Status</dt><dd>{focus.status}</dd>{#if focus.secs != null}<dt>Took</dt><dd>{fmtSecs(focus.secs)}</dd>{/if}{#if focus.backend || focus.lane}<dt>Device</dt><dd>{deviceLabel(focus.backend ?? focus.lane).name}</dd>{/if}{#if focus.fps}<dt>Speed</dt><dd>{focus.fps.toFixed(1)} fps</dd>{/if}{#if focus.message}<dt>Note</dt><dd>{focus.message}</dd>{/if}</dl>
+      {#if focus.error}<p class="error">{focus.error.message}</p>{/if}
+      {#if picture.has(focus.name) && focus.status === 'done'}<BeforeAfter take={s.take} profile={s.profile} stage={focus.name} at={0} compact />{/if}
+      <button class="btn" disabled={!!s.active} onclick={onrerun}><Icon name="rerun" />Re-run {focus.name}</button>
+    </section>
+  {/if}
+  {#if laneRows.length}<LanePanel rows={laneRows} {run} />{/if}
+  {#if s.sources.length}<section class="block" aria-label="Sources"><h3>Sources</h3><SourceList sources={s.sources} /></section>{/if}
+  <section class="block gates" aria-label="Gates">
+    <h3>Gates</h3>
+    <ul>{#each [...failed, ...warnings] as gate (gate.gate)}<li class:bad={!gate.warn_only} class:warn={gate.warn_only}><Icon name={gate.warn_only ? 'warn' : 'octagon'} />{gate.gate.replace(/_/g, ' ')} <span>{gate.warn_only ? 'warning' : 'failed'}</span></li>{/each}</ul>
+    {#if passed.length}<details><summary>{passed.length} others passed</summary></details>{/if}
+  </section>
+</div>
+
+<style>
+  .details-panel { padding: var(--s-16); display: grid; gap: var(--s-16); }
+  header { display: flex; align-items: center; justify-content: space-between; }
+  h2 { font-size: var(--fs-xl); }
+  h3 { font-size: var(--fs-lg); }
+  .phone-stages { display: none; }
+  .stage-card, .block { padding: var(--s-16); border: 1px solid var(--c-line); border-radius: var(--r-md); background: var(--c-raised); }
+  dl { display: grid; grid-template-columns: 80px 1fr; gap: var(--s-4) var(--s-8); }
+  dt { color: var(--c-faint); } dd { margin: 0; }
+  .error, .bad { color: var(--c-danger); }
+  .stage-card .btn { margin-top: var(--s-8); }
+  .gates ul { list-style: none; margin: var(--s-8) 0; padding: 0; }
+  .gates li { display: flex; align-items: center; gap: var(--s-8); min-height: 36px; }
+  .gates .warn { color: var(--c-warning); }
+  .gates li span { margin-left: auto; }
+  @media (max-width: 600px) {
+    .details-panel { position: fixed; inset: 0; z-index: 80; overflow: auto; border-radius: 0; }
+    .graph { display: none; }
+    .phone-stages { display: block; list-style: none; margin: 0; padding: 0; }
+    .phone-stages li { display: grid; grid-template-columns: 88px 1fr auto; gap: var(--s-8); min-height: 56px; align-items: center; border-bottom: 1px solid var(--c-line); }
+    .phone-stages li > :last-child { grid-column: 2 / -1; color: var(--c-faint); margin-top: -20px; }
+    .status { display: flex; align-items: center; gap: var(--s-4); color: var(--c-muted); }
+    .status.done { color: var(--c-success); } .status.failed { color: var(--c-danger); } .status.running { color: var(--c-running); }
+  }
+</style>

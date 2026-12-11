@@ -96,6 +96,8 @@ export interface RunSummary {
   failure: Failure | null;
   finishing: boolean;
   needsYou: NeedsYou | null;
+  /** The stage a stopped (not failed) run can resume from. */
+  stoppedStage: string | null;
 }
 
 const GROUP_LABELS: Record<SignoffGroupName, string> = { cut: 'Cut', look: 'Look', package: 'Package' };
@@ -280,10 +282,11 @@ export function summarize(i: {
     kind = 'stopped';
   } else if (failure && !(r.ended && mentionsSignoff(r))) {
     kind = 'failed';
-  } else if (question) {
+  } else if (i.active && i.paused) kind = 'paused';
+  else if (question) {
     kind = 'needs-you';
     needsYou = question;
-  } else if (i.active && i.paused) kind = 'paused';
+  }
   else if (i.active) kind = r.order.length ? 'running' : 'starting';
   else if (r.ended && r.ok === true) kind = 'done';
   else kind = 'idle';
@@ -314,6 +317,7 @@ export function summarize(i: {
     failure: hold ? null : failure,
     finishing: kind === 'failed' && !!failure && !r.ended,
     needsYou,
+    stoppedStage: kind === 'stopped' && i.stopped ? i.stopped.stage : null,
   };
 }
 

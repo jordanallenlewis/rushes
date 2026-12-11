@@ -37,7 +37,7 @@ test('outputs: master, Shorts, thumbnails, title and captions, each with downloa
   await expect(page.getByRole('region', { name: 'Checks' })).toContainText(/\d+ of \d+ gates passed/);
   await expect(page.getByRole('region', { name: 'Edit' })).toContainText('timeline.edl');
   await page.keyboard.press('1');
-  await expect(page.getByRole('tab', { name: /Progress/ })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('tab', { name: /Run/ })).toHaveAttribute('aria-selected', 'true');
   await page.keyboard.press('3');
   await expect(page.getByRole('tab', { name: /Outputs/ })).toHaveAttribute('aria-selected', 'true');
 });

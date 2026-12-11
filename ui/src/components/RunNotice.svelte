@@ -1,17 +1,12 @@
 <script lang="ts">
-  // One line under the header when the shown run is not the whole story (#16, #18):
-  // another profile's run is live on this take, or this run stopped part-way and can resume from its cache.
+  // One line under the header when another profile's run is live on this take.
   import { app } from '../lib/app.svelte';
-  import { ago, interrupted } from '../lib/runs';
   import type { Session } from '../lib/session.svelte';
   import type { TakeRuns } from '../lib/takeRuns.svelte';
-  import Icon from './Icon.svelte';
 
-  let { s, runs, profile, onresume, busy = false }: { s: Session; runs: TakeRuns; profile: string; onresume: () => void; busy?: boolean } = $props();
+  let { s, runs, profile }: { s: Session; runs: TakeRuns; profile: string } = $props();
 
   const other = $derived(runs.rows.find((r) => r.running && r.profile !== profile));
-  // The stopped stage, unless a run of this profile is going or has since finished in this window.
-  const stopped = $derived(!s.active && !(s.run.ended && s.run.ok) ? interrupted(s.status) : null);
 </script>
 
 {#if other && !s.active}
@@ -19,15 +14,6 @@
     <i class="dot"></i>
     <p>A run is going on this take with <b>{other.profile}</b>. This page shows <b>{profile}</b>.</p>
     <button class="btn" onclick={() => app.go({ profile: other.profile, view: 'run' })}>Show the live run</button>
-  </div>
-{:else if stopped}
-  <div class="notice stop" role="status">
-    <Icon name="pause" size={16} />
-    <p>
-      <b>Stopped at {stopped.stage}{#if stopped.at}{`, ${ago(stopped.at)}`}{/if}</b>, before it finished. It was not a failure: a run stops
-      like this when it is cancelled or when Rushes is restarted. The {stopped.done} finished stage{stopped.done === 1 ? ' is' : 's are'} kept.
-    </p>
-    <button class="btn primary" disabled={busy} onclick={onresume}><Icon name="play" size={14} />Resume from {stopped.stage}</button>
   </div>
 {/if}
 
@@ -38,5 +24,4 @@
   .notice .btn { min-height: 44px; }
   .live { border-color: var(--c-running); }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--c-running); box-shadow: 0 0 0 3px var(--c-running-tint); flex: none; }
-  .stop { border-color: var(--c-line-strong); color: var(--c-muted); }
 </style>

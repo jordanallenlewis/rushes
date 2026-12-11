@@ -54,7 +54,6 @@
     const a = Math.max(0, i - 4);
     return w.slice(a, a + 9).map((x, k) => ({ text: x[2], state: x[0] > tOut ? 'later' : a + k === i ? 'now' : 'said' }));
   });
-  const kindLabel = $derived(latest?.frame?.kind === 'matte' ? 'matte' : latest?.frame?.kind === 'overlay' ? 'overlay' : 'frame');
 </script>
 
 <figure class="frame" aria-label="Live frame">
@@ -67,7 +66,7 @@
         <span class="chip pin"><i></i>{pinnedStage ?? latest?.name ?? 'rendered'} · rendered frame</span>
         <span class="chip num">{fmtTime(pinned.t_out, true)}</span>
       {:else if latest}
-        <span class="chip live" class:on={s.run.current === latest.name}><i></i>{latest.name} {kindLabel}</span>
+        <span class="chip live" class:on={s.run.current === latest.name}><i></i>Live · {latest.name}</span>
         {#if tOut !== null}<span class="chip num">{fmtTime(tOut, true)}</span>{/if}
       {:else if lastImage}
         <span class="chip">{lastImage.stage} preview</span>
@@ -108,15 +107,14 @@
   .frame { position: relative; margin: 0; border-radius: var(--r-xl); overflow: hidden; background: var(--c-bg); border: 1px solid var(--c-line); box-shadow: var(--e-3); aspect-ratio: 16 / 9; width: 100%; max-height: 100%; }
   img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; outline: none; }
   .chips { position: absolute; left: 14px; top: 14px; display: flex; gap: 8px; }
-  .chips .chip { background: rgba(0, 0, 0, 0.72); backdrop-filter: blur(8px); border-color: var(--c-line-strong); color: var(--c-text); }
+  .chips .chip { background: color-mix(in srgb, var(--c-bg) 84%, transparent); backdrop-filter: blur(8px); border-color: var(--c-line-strong); color: var(--c-text); }
   .live i { width: 7px; height: 7px; border-radius: 50%; background: var(--c-faint); }
   .pin i { width: 7px; height: 7px; border-radius: 2px; background: var(--c-text); }
   .live.on i { background: var(--c-running); box-shadow: 0 0 8px var(--c-running); animation: pulse 1.6s ease-in-out infinite; }
-  .cap { position: absolute; left: 50%; bottom: 6%; transform: translateX(-50%); width: max-content; max-width: 90%; text-align: center; font-weight: 650; font-size: clamp(16px, 2.1vw, 30px); line-height: 1.25; text-shadow: 0 2px 10px rgba(0, 0, 0, 0.8); }
+  .cap { position: absolute; left: 50%; bottom: 6%; transform: translateX(-50%); width: max-content; max-width: 90%; text-align: center; font-weight: 650; font-size: clamp(16px, 2.1vw, 30px); line-height: 1.25; text-shadow: var(--e-2); }
   .cap span { transition: color var(--m-base) var(--m-ease); }
-  .cap .later { color: rgba(255, 255, 255, 0.38); }
-  .cap .said { color: #fff; }
-  .cap .now { color: #fff; }
+  .cap .later { color: var(--c-faint); }
+  .cap .said, .cap .now { color: var(--c-text); }
   .wait { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; text-align: center; padding: 24px; }
   .h { font-size: var(--fs-xl); font-weight: 600; }
   .sub { color: var(--c-muted); }

@@ -1,0 +1,52 @@
+import { expect, test } from '@playwright/test';
+import type { Page } from '@playwright/test';
+
+async function startRun(page: Page) {
+  await page.goto('#/take/sample-take/talking-head/run');
+  await page.getByRole('button', { name: 'More: cancel run, output folder, shortcuts' }).click();
+  await page.getByRole('menuitem', { name: /Run again|Run from the start/ }).click();
+  const dialog = page.getByRole('alertdialog');
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button', { name: 'Run again' }).click();
+}
+
+test('running and paused states keep one clear action', async ({ page }) => {
+  await startRun(page);
+  const pill = page.getByRole('status').filter({ hasText: 'Running' });
+  await expect(pill).toBeVisible();
+  await expect(page.locator('.status-strip h1')).not.toHaveText('Starting the run', { timeout: 20_000 });
+  const phases = page.getByRole('list', { name: 'Phases' }).getByRole('listitem');
+  await expect.poll(() => phases.count()).toBeGreaterThan(0);
+  expect(await phases.count()).toBeLessThanOrEqual(4);
+  await expect(page.locator('.status-strip')).toContainText(/left|Estimating|Less than 2 min/);
+  await expect(page.locator('header').getByRole('button', { name: 'Cancel', exact: true })).toHaveCount(0);
+  expect(await page.locator('.btn.primary:visible').count()).toBeLessThanOrEqual(1);
+
+  await page.getByRole('button', { name: 'More: cancel run, output folder, shortcuts' }).click();
+  await page.getByRole('menuitem', { name: 'Cancel run' }).click();
+  const cancel = page.getByRole('alertdialog');
+  await expect(cancel).toContainText('Cancel the run for sample-take?');
+  await cancel.getByRole('button', { name: 'Keep running' }).click();
+  await expect(cancel).toBeHidden();
+
+  await page.getByRole('button', { name: 'Details' }).click();
+  await expect(page.getByLabel('Pipeline stages')).toBeVisible();
+  expect(await page.locator('.btn.primary:visible').count()).toBeLessThanOrEqual(1);
+  await page.getByRole('button', { name: 'Pause' }).first().click();
+  await expect(page.getByRole('status').filter({ hasText: 'Paused' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Resume' }).first()).toHaveClass(/primary/);
+  expect(await page.locator('.btn.primary:visible').count()).toBe(1);
+});
+
+test.describe('phone', () => {
+  test.use({ viewport: { width: 393, height: 852 }, hasTouch: true });
+  test('uses the bottom view bar without horizontal overflow', async ({ page }) => {
+    await page.goto('#/take/sample-take/talking-head/run');
+    const bottom = page.getByRole('tablist', { name: 'Take views' });
+    await expect(bottom).toBeVisible();
+    await expect(page.locator('header .brand span')).toBeHidden();
+    await expect(page.locator('header [role="tablist"]')).toBeHidden();
+    for (const button of await bottom.locator('button').all()) expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+  });
+});
