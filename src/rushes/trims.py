@@ -38,6 +38,22 @@ _LEX = {
 }
 # Grammatical doubles that are not stutters ("what it is is", "I had had enough").
 _DOUBLES = {"en": {"had", "that", "is", "very", "really", "so", "no", "yes", "bye", "ha", "now", "many", "far", "long", "well"}}
+# English function words: shared ones are no evidence of a restart, and one after "so so" makes the double a stutter.
+# (Kept here, not imported from rushes.phrases, so the cut stage's code fingerprint stays its own.)
+FUNCTION_WORDS = frozenset(
+    """a an the this that these those some any each every no all both other such
+    i me my we us our you your he him his she her it its they them their one who what which when where how
+    and or but nor so yet if then than because as of to in on at by for with from into about over after before
+    is am are was were be been being have has had do does did will would shall should can could may might must not
+    there here just very really also too""".split()
+)
+# Discourse markers whose double is a stutter when the sentence goes on with a function word ("and so so these are"),
+# but a real word otherwise ("it was so-so", "so so good" is left alone).
+_MARKER_DOUBLES = {"en": {"so", "well", "now"}}
+# English contractions, expanded so a restart matches its abandoned run ("we are seeing ... we're seeing").
+_CONTRACT = {"can't": ["can", "not"], "won't": ["will", "not"], "shan't": ["shall", "not"], "let's": ["let", "us"]}
+_SUFFIX = (("n't", ["not"]), ("'re", ["are"]), ("'ve", ["have"]), ("'ll", ["will"]), ("'m", ["am"]), ("'d", ["would"]))
+_S_IS = {"it", "that", "there", "what", "here", "he", "she", "who", "where", "how", "this", "everything", "nothing"}
 _BREAK = re.compile(r"[,;:\-–—…]$|\.\.\.$")
 BREAK_PAUSE = 0.15  # s: a pause this long before a restart counts as a break
 TAIL = 0.08  # s kept after a kept word's last letter onset (CTC spike), at least
@@ -51,6 +67,21 @@ def norm(w: str) -> str:
 
 def _collapse(s: str) -> str:
     return re.sub(r"(.)\1+", r"\1", s)
+
+
+def tokens(w: str, lang: str = "en") -> list[str]:
+    """A word's normalized tokens, English contractions expanded ("we're" -> ["we", "are"]); other languages: one token."""
+    n = norm(w)
+    if not n or (lang or "en").split("-")[0].lower() != "en" or "'" not in n:
+        return [n] if n else []
+    if n in _CONTRACT:
+        return list(_CONTRACT[n])
+    for suf, rest in _SUFFIX:
+        if n.endswith(suf) and len(n) > len(suf):
+            return [n[: -len(suf)], *rest]
+    if n.endswith("'s") and n[:-2] in _S_IS:
+        return [n[:-2], "is"]
+    return [n]
 
 
 def is_filler(word: str, lang: str = "en", extra: tuple[str, ...] | list[str] = ()) -> bool:
@@ -70,6 +101,7 @@ def detect(
     false_starts: bool = True,
     extra_fillers: tuple[str, ...] | list[str] = (),
     max_fs_words: int = 5,
+    max_restart_words: int = 8,
     sent_of: dict[int, int] | None = None,
 ) -> list[dict]:
     """Candidates in word order: ``{reason, w0, w1, t0, t1, words}`` (word indices are positions in ``words``).
@@ -78,6 +110,12 @@ def detect(
     on a break (comma or dash, a pause of ``BREAK_PAUSE``, or a filler). With one restarted word the run is at most two
     words ("it's the, it's basically"). A repeat is the same word (or phrase) twice in a row ("the the"). A run of
     filler words is one candidate. Nothing crosses a sentence boundary when ``sent_of`` (word index -> sentence) is given.
+
+    A restart needs no break when the evidence is in the words: an abandoned run of at most ``max_restart_words`` words,
+    restarted with the same first 2 or more words (contractions expanded: "we are seeing" = "we're seeing"), whose content words
+    come back just after the restart ("we are seeing the impacts of those, we're seeing those impacts"). Parallel
+    phrases with new content ("we're seeing heat waves, we're seeing floods") are not restarts. A discourse marker
+    doubled before a function word ("and so so these are") is a repeat; "so-so" elsewhere is a word.
     """
     lng = (lang or "en").split("-")[0].lower()
     fil = [is_filler(w["w"], lang, extra_fillers) for w in words]
@@ -111,7 +149,7 @@ def detect(
                 if not all(nw[content[a + m]] for m in range(k)):
                     continue
                 if L == k:  # the same word(s) twice in a row
-                    if k == 1 and nw[ia] in doubles:
+                    if k == 1 and nw[ia] in doubles and not _marker_stutter(nw, content, j, lng, same_sent):
                         continue
                     kind = "repeat"
                 else:
@@ -132,6 +170,10 @@ def detect(
             a = j  # go on from the restart
             continue
         a += 1
+    if false_starts:
+        for w0, w1 in _restarts(words, nw, content, covered, lang, max_restart_words, same_sent):
+            found.append(_cand(words, "false_start", w0, w1))
+            covered.update(range(w0, w1 + 1))
     if fillers:
         k = 0
         while k < len(words):
@@ -147,6 +189,62 @@ def detect(
     return found
 
 
+def _marker_stutter(nw: list[str], content: list[int], j: int, lng: str, same_sent) -> bool:  # noqa: ANN001
+    """The double at ``content[j-1], content[j]`` is a marker ("so", "well", "now") followed, in the same sentence, by a
+    function word: a stutter ("and so so these are"), not the word "so-so"."""
+    if nw[content[j]] not in _MARKER_DOUBLES.get(lng, set()) or j + 1 >= len(content):
+        return False
+    nxt = content[j + 1]
+    return same_sent(content[j], nxt) and nw[nxt] in FUNCTION_WORDS
+
+
+def _restarts(
+    words: list[dict],
+    nw: list[str],
+    content: list[int],
+    covered: set[int],
+    lang: str,
+    max_words: int,
+    same_sent,  # noqa: ANN001
+) -> list[tuple[int, int]]:
+    """Abandoned runs (word ranges) that a restart repeats with the same first 2+ tokens and whose content words come back
+    right after the restart (``detect``). No break needed: the shared content is the evidence."""
+    toks: list[str] = []
+    owner: list[int] = []
+    start: list[bool] = []
+    for k in content:
+        for m, t in enumerate(tokens(words[k]["w"], lang)):
+            toks.append(t)
+            owner.append(k)
+            start.append(m == 0)
+    out: list[tuple[int, int]] = []
+    p = 0
+    while p < len(toks):
+        hit = None
+        if start[p] and owner[p] not in covered and nw[owner[p]]:
+            for q in range(p + 3, len(toks) - 1):
+                if owner[q] - owner[p] > max_words or not same_sent(owner[p], owner[q + 1]):
+                    break
+                if not start[q] or toks[p : p + 2] != toks[q : q + 2]:
+                    continue
+                m = 2  # the whole shared prefix: what follows it on each side is what differs
+                while m < q - p and q + m < len(toks) and toks[p + m] == toks[q + m] and same_sent(owner[p], owner[q + m]):
+                    m += 1
+                if m >= q - p or any(owner[x] in covered for x in range(p, q)):
+                    break
+                tail = set(toks[p + m : q]) - FUNCTION_WORDS
+                after = toks[q + m : q + m + (q - p) + 2]
+                if tail & set(after):
+                    hit = (owner[p], owner[q] - 1, q)
+                break  # the nearest restart of this prefix decides
+        if hit:
+            out.append(hit[:2])
+            p = hit[2]
+            continue
+        p += 1
+    return out
+
+
 def _cand(words: list[dict], reason: str, w0: int, w1: int) -> dict:
     return {
         "reason": reason,
@@ -156,6 +254,76 @@ def _cand(words: list[dict], reason: str, w0: int, w1: int) -> dict:
         "t1": float(words[w1]["t1"]),
         "words": [words[k]["w"] for k in range(w0, w1 + 1)],
     }
+
+
+# Why an active trim stayed in the edit although the profile removes its kind: no room, too short, no aligned times.
+NO_ROOM = ("tight", "unaligned", "min_trim", "min_piece")
+
+
+def caption_only(found: list[dict]) -> set[int]:
+    """Word indices of fillers and single-word repeats the profile removes but the cut kept (``NO_ROOM``): the
+    captions leave them out even though the picture and sound keep them. A longer kept run (a false start) stays in
+    the captions: text that left out seconds of speech would leave a gap the viewer hears filled."""
+    return {
+        k
+        for t in found
+        if t.get("action") == "keep" and t.get("why") in NO_ROOM
+        and (t["reason"] == "filler" or (t["reason"] == "repeat" and t["w0"] == t["w1"]))
+        for k in range(t["w0"], t["w1"] + 1)
+    }  # fmt: skip
+
+
+def repeated_ngrams(texts: list[str], lang: str = "en", n_min: int = 3) -> list[dict]:
+    """Phrases of at least ``n_min`` tokens said twice in a row in ``texts`` (contractions expanded, case and
+    punctuation ignored: "we need to, we need to") -> ``{w0, w1, words}`` of the first copy (positions in ``texts``)."""
+    toks: list[str] = []
+    owner: list[int] = []
+    for k, w in enumerate(texts):
+        for t in tokens(w, lang):
+            toks.append(t)
+            owner.append(k)
+    out: list[dict] = []
+    i = 0
+    while i < len(toks):
+        hit = 0
+        for n in range(max(n_min, 1), (len(toks) - i) // 2 + 1):
+            if toks[i : i + n] == toks[i + n : i + 2 * n]:
+                hit = n
+                break
+        if hit:
+            w0, w1 = owner[i], owner[i + hit - 1]
+            out.append({"w0": w0, "w1": w1, "words": texts[w0 : w1 + 1]})
+            i += hit
+            continue
+        i += 1
+    return out
+
+
+def leftovers(
+    words: list[dict],
+    lang: str = "en",
+    *,
+    extra_fillers: tuple[str, ...] | list[str] = (),
+    max_fs_words: int = 5,
+    max_restart_words: int = 8,
+    allowed: set[int] | frozenset[int] = frozenset(),
+) -> dict[str, list[dict]]:
+    """Disfluencies still in the final caption words (``{w, t0, t1}`` in output order), for the QA gates: ``fillers``,
+    ``repeated`` (a phrase of 3+ words twice in a row), ``false_starts`` and ``repeats`` as ``detect`` finds them
+    (single-word doubles under ``doubles``). Anything whose words are all in ``allowed`` (positions: an edits.json
+    ``keep_trims`` veto) is left out."""
+    found = detect(words, lang, extra_fillers=extra_fillers, max_fs_words=max_fs_words, max_restart_words=max_restart_words)
+    found += [dict(t, reason="repeated") for t in repeated_ngrams([w["w"] for w in words], lang)]
+    out: dict[str, list[dict]] = {"fillers": [], "repeated": [], "false_starts": [], "repeats": [], "doubles": []}
+    for t in found:
+        if all(k in allowed for k in range(t["w0"], t["w1"] + 1)):
+            continue
+        item = {"t": round(float(words[t["w0"]]["t0"]), 3), "words": " ".join(w["w"] for w in words[t["w0"] : t["w1"] + 1])}
+        if t["reason"] == "repeat":
+            out["doubles" if t["w0"] == t["w1"] else "repeats"].append(item)
+        else:
+            out[{"filler": "fillers", "false_start": "false_starts", "repeated": "repeated"}[t["reason"]]].append(item)
+    return out
 
 
 # --- anchors and ids ------------------------------------------------------------------------------------------------

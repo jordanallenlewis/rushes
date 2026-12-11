@@ -145,6 +145,27 @@ GATE_HELP: dict[str, GateHelp] = {
         "Something on screen needs a review (a possible secret or private detail was found).",
         "Read work/scan.json, then blur it or mark it safe in edits.json (scan.enabled stays on).",
     ),
+    "captions_no_fillers": GateHelp(
+        "A filler sound (uh, um, er) is still in the captions although cut.fillers removes them.",
+        "Read out/qa.json info.disfluency; add the word to cut.filler_words if the speaker uses another one, check that "
+        "transcribe.align ran (work/trims.json why: unaligned), or keep it on purpose with edits.json keep_trims.",
+    ),
+    "edit_no_repeats": GateHelp(
+        "A phrase is said twice in a row, or a false start is still in the edit (work/trims.json says why it was kept).",
+        'Read out/qa.json info.disfluency; set cut.false_starts and cut.repeats = "remove", raise cut.max_restart_words '
+        "for a long abandoned phrase, re-run transcribe if the words are unaligned (transcribe.align), or keep it on "
+        "purpose with edits.json keep_trims.",
+    ),
+    "edit_no_doubles": GateHelp(
+        'A word is doubled in the edit ("so so these are"); a warning while cut.repeats keeps them.',
+        'Set cut.repeats = "remove" to cut the stutter, or keep it on purpose with edits.json keep_trims.',
+    ),
+    "align_coverage": GateHelp(
+        "Part of the transcript did not line up with the audio, so cuts and captions there use rough times.",
+        "Read out/qa.json info.alignment; re-run transcribe (a larger transcribe.model hears better), give exact word "
+        "times in a transcript.json sidecar, or accept it by lowering qa.min_align_coverage / raising "
+        "qa.max_align_spread.",
+    ),
     "captions": GateHelp(
         "Too many captions break the caption rules (too long, too fast or badly split).",
         "Read work/captions.json lint; raise captions.max_chars or captions.max_cps, or edit the transcript.",

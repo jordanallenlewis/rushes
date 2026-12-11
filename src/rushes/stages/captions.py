@@ -414,6 +414,12 @@ def output_words(words: list[dict], pieces: list[dict], trimmed: set[int] | froz
     return ow
 
 
+def caption_skip(edl: dict) -> set[int]:
+    """Word indices the captions leave out: the words a trim removed (``trimmed_words``) and the fillers the cut had to
+    keep (``caption_dropped_words``: still heard, never written)."""
+    return set(edl.get("trimmed_words") or []) | set(edl.get("caption_dropped_words") or [])
+
+
 def source_indices(words: list[dict], pieces: list[dict], trimmed: set[int] | frozenset[int] = frozenset()) -> list[int]:
     """The source word index (``i``) behind each entry of ``output_words`` (the same ``trimmed``): a word's fate does
     not depend on its neighbours, so the kept words in take order line up one to one with the output words."""
@@ -1846,7 +1852,7 @@ def captions(ctx: Ctx) -> None:
     with ``place = "auto"`` placed clear of faces and overlays), SRT/VTT tracks and a lint report."""
     edl = read_artifact(ctx.w("edl.json"), "edl")
     words = read_artifact(ctx.w("words.json"), "words") if ctx.w("words.json").exists() else []
-    trimmed = set(edl.get("trimmed_words") or [])  # one word source for the text and its source indices
+    trimmed = caption_skip(edl)  # one word source for the text and its source indices
     ow = output_words(words, edl["pieces"], trimmed)
     W, H = int(ctx.p("render.width")), int(ctx.p("render.height"))
     cfg = caption_cfg(ctx, W, H)

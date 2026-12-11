@@ -59,6 +59,10 @@ Every gate is a measurement against a number, so the same master always gets the
 | `caption_timing` | Every cue in `captions.json` lasts `captions.min_duration`..`max_duration` (shorter only when the captions stage flagged it `short`, and never under 0.25 s except the one cue of an edit shorter than that), starts at least `captions.min_gap_frames` frames after the previous one, at most `captions.max_late` after its first word and before the edit's runtime, and reads at most `captions.max_cps` unless flagged `fast` (the speech outruns the limit). Flagged cues are listed under `info.caption_fast`, `caption_late` and `caption_short`; `info.caption_fast_share` is the share of fast cues and `caption_fast_count` their number (informational); fast cues also get a plain-language warning in `notices`, never a failure. `info.caption_rows` lists cues wrapped past `captions.lines` + 1 rows (`t0`, row count), with a `caption_rows` notice. |
 | `caption_sentences` | No running caption cue runs from one sentence into the next: no full stop followed by more words in the same cue, and no sentence start mid-cue (a capitalised opener such as "And" or "The" the recogniser left without a full stop, never a name or "I"; or a sentence start of `work/sentences.json`). A repeat before the opener ("and And") and a start within a flash of the cue's first word (a forced merge) are allowed; a cue whose text an override changed is skipped. `info.caption_sentences` lists the crossing cues. |
 | `captions_render` | Every emphasis cue's hold frame meets `qa.caption_min_contrast`; when RapidOCR or pytesseract is installed, OCR of the recorded card region must equal the normalized intended text. OCR alone is skipped with an info reason when the extra is absent. |
+| `captions_no_fillers` | Only when `cut.fillers = "remove"`: no filler sound (uh, um, er, per language, plus `cut.filler_words`; case and punctuation ignored) in the final caption words (`work/words_out.json`). A filler the cut had to keep is left out of the captions (`caption_dropped_words`), so one here is a miss. Words an `edits.json` `keep_trims` veto kept are allowed. `info.disfluency` lists what was found. |
+| `edit_no_repeats` | Only when a word-level trim key is `remove`: no phrase of three or more words said twice in a row ("we need to, we need to"), and, with `cut.false_starts` / `cut.repeats` on, no false start or repeated phrase the cut's own rules find (`rushes.trims.leftovers`). |
+| `edit_no_doubles` | Only when a word-level trim key is `remove`: no doubled word ("so so these are"). A warning while `cut.repeats` keeps them, a failure once it removes them. |
+| `align_coverage` | Only when transcribe aligned the words (`work/transcribe.json` `timing: aligned`): at most `qa.max_align_spread` seconds of words placed in equal parts with no timing (`work/words.json` `placed: spread`; in a words.json from before `placed`, a run of three or more unaligned words of one length, end to end). A warning only when under `qa.min_align_coverage` of the words aligned (the rest keep the recogniser's times; word-level trims there stay in, `why: unaligned`). `info.alignment` holds `coverage`, `unaligned_s` and `spread_s`. |
 | `lint` | No hard match from `lint.banned` in the caption text. Soft matches (`lint.soft`) are reported only. |
 | `matte_stability` | Only when the matte stage matted pieces: each piece's matte flickers at most `qa.matte_stability` (share of pixels crossing alpha 0.5 per frame, static-camera frames). |
 | `matte_empty` | Only when the matte stage matted pieces: the subject covers at least `qa.matte_min_area` of the frame where the face track has a face. |
@@ -96,7 +100,7 @@ Alternatives:
 
 ## Profile keys it reads
 
-`[qa]`, `audio.target_lufs`, `render.width`, `render.height`, `captions.max_chars`, `captions.min_duration`, `captions.max_duration`, `captions.max_cps`, `captions.min_gap_frames`, `captions.max_late`, `lint`, `platforms`.
+`[qa]`, `audio.target_lufs`, `render.width`, `render.height`, `captions.max_chars`, `captions.min_duration`, `captions.max_duration`, `captions.max_cps`, `captions.min_gap_frames`, `captions.max_late`, `lint`, `platforms`, `cut.fillers`, `cut.repeats`, `cut.false_starts`, `cut.filler_words`, `cut.max_false_start_words`, `cut.max_restart_words`, `transcribe.language`.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -117,6 +121,8 @@ Alternatives:
 | `qa.matte_min_area` | `0.02` | matte_empty limit. |
 | `qa.overlay_margin` | `0.02` | overlay_safe: share of the frame each overlay keeps clear on every side. |
 | `qa.min_vmaf` | `90.0` | VMAF level under which `info.vmaf.below_threshold` is set (only with libvmaf; informational). |
+| `qa.min_align_coverage` | `0.9` | Share of words that must align on the audio, else `align_coverage` warns. |
+| `qa.max_align_spread` | `1.0` | Seconds of words spread evenly (no timing) above which `align_coverage` fails. |
 | `lint.banned` | `[]` | Regexes that must never appear in public text. |
 | `lint.soft` | marketing-words regex | Regexes reported but not failed. |
 

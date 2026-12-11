@@ -353,6 +353,12 @@ SPEC: dict[str, dict[str, tuple]] = {
             "Longest abandoned run (words) that counts as a false start.",
             {"minimum": 1, "maximum": 12},
         ),
+        "max_restart_words": (
+            I,
+            "Longest abandoned run (words) that counts as a false start without a break, when the restart repeats its "
+            'first words and its content ("we are seeing the impacts of those we\'re seeing those impacts").',
+            {"minimum": 2, "maximum": 16},
+        ),
         "min_trim": (F, "Word-level removals shorter than this (s) are not worth a cut and stay.", {"minimum": 0}),
         "min_gap": (
             F,
@@ -1488,6 +1494,18 @@ SPEC: dict[str, dict[str, tuple]] = {
             "when the lowest VMAF of any mezzanine piece against the same master frames is under this. Not measured "
             "when the fit gives the master another shape than the mezzanine.",
             {"minimum": 0, "maximum": 100},
+        ),
+        "min_align_coverage": (
+            F,
+            "align_coverage gate: a warning when less than this share of the words aligned on the audio (the rest keep "
+            "the recogniser's times, so word-level trims there stay in).",
+            {"minimum": 0, "maximum": 1},
+        ),
+        "max_align_spread": (
+            F,
+            "align_coverage gate: fails when more than this many seconds of words were placed in equal parts with no "
+            "timing (a stretch the aligner lost).",
+            {"minimum": 0},
         ),
     },
     "package": {

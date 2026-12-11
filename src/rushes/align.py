@@ -8,7 +8,9 @@ a word's tail and a filler's vowel lie a little outside them (``rushes.trims`` c
 at these times). The recogniser's own times stay in ``asr_t0``/``asr_t1``.
 
 Long takes are aligned in chunks of up to ``CHUNK_S`` seconds of words, each searched in a window ``MARGIN_S`` wider
-than the recogniser's times on both sides and never before the previous chunk's last aligned frame.
+than the recogniser's times on both sides and never before the previous chunk's last committed frame. A chunk's tail
+(``TAIL_S``) is aligned again with the next chunk (``_commit_end``); a chunk that fails is split and retried
+(``_split``); words that never align keep the recogniser's timing (``_fit``), and ``quality`` measures the result.
 
 The Viterbi always finds *a* path, even for words the audio does not hold. Each chunk is scored (``chunk_ok``): the
 mean log-probability of its letters at their spikes, and the share of spikes the model gives at least 0.5. Below
@@ -55,6 +57,8 @@ MIN_SURE = 0.75  # share of a chunk's spikes with probability >= 0.5
 WORD_WINDOW = 2  # a word's local score: the non-filler words within this many on each side (and itself)
 MIN_WORD_LOGP = -1.7  # a word's local window mean letter log-probability (demo: right >= -1.51, swapped <= -1.85)
 MIN_OWN_LOGP = -6.0  # a non-filler word's own mean letter log-probability (demo: right >= -5.3, 97 % of swapped below)
+TAIL_S = MARGIN_S  # a chunk's words starting this close to its end are aligned again with the next chunk's words
+MIN_SPLIT_WORDS = 4  # a failed chunk is split in two and retried while each half keeps at least this many words
 FLOOR_BACK_S = 1.4  # after a failed chunk the next one searches from its last recogniser end, less this (the most
 # whisper drifted on the demo take)
 MAX_UNHEARD = 3  # at most this many consecutive words of a failing run may be found unheard at once
@@ -67,6 +71,7 @@ MIN_ANCHOR_S = 0.001  # a contained unheard anchor still has a positive interval
 VOCAB = ["<pad>", "<s>", "</s>", "<unk>", "|", *"ETAONIHSRDLUMWCFGYPBVK", "'", *"XJQZ"]
 _IDX = {c: i for i, c in enumerate(VOCAB)}
 BLANK = 0
+SEP = _IDX["|"]  # the word separator: like a blank, no letter (a path that cannot stay on it puts letters there)
 
 
 def have_onnxruntime() -> bool:
@@ -199,8 +204,11 @@ def log_softmax(x: np.ndarray) -> np.ndarray:
 
 
 def ctc_align(logp: np.ndarray, tokens: list[int], blank: int = BLANK) -> list[int] | None:
-    """The most likely frame (spike) of each token when every other frame is a blank (the trellis WhisperX and the
-    torchaudio tutorial use), or None when the frames cannot hold the tokens."""
+    """The most likely frame (spike) of each token when every other frame is a blank or the word separator ``|``
+    (the trellis WhisperX and the torchaudio tutorial use, with the separator as a second way to say "no letter"), or
+    None when the frames cannot hold the tokens. Tokens never include ``|``: on a frame the model is sure is a word
+    boundary the blank can be far below every letter (-15 on the NASA take), so a trellis that may only stay on a
+    blank parks letters there (a filler's, then the next word's first: "uh" got 40 ms, "that" 680 ms)."""
     T, n = logp.shape[0], len(tokens)
     if n == 0:
         return []
@@ -210,8 +218,9 @@ def ctc_align(logp: np.ndarray, tokens: list[int], blank: int = BLANK) -> list[i
     tr = np.full((T + 1, n + 1), -np.inf)
     tr[0, 0] = 0.0
     adv = np.zeros((T + 1, n + 1), dtype=bool)
+    rest = np.maximum(logp[:, blank], logp[:, SEP]) if blank == BLANK else logp[:, blank]
     for t in range(T):
-        stay = tr[t] + logp[t, blank]
+        stay = tr[t] + rest[t]
         move = np.full(n + 1, -np.inf)
         move[1:] = tr[t, :-1] + logp[t, tk]
         better = move > stay
@@ -411,9 +420,9 @@ def _normalize_unheard_anchors(out: list[dict], done: list[bool], fixed: list[bo
 def _place_unaligned(out: list[dict], done: list[bool]) -> None:
     """Every run of words that did not align (failed chunk, low local score, no letters) sits between the aligned
     words around it, so the words keep the recogniser's order, never overlap an aligned word and never end before
-    they start. Each keeps its recogniser times clamped into that room; with less than ``MIN_ROOM_S`` a word, the
-    aligned words around the run give up their places (they join the run) until there is room; a run whose clamped
-    times collapse is spread evenly over its room. Unheard words are normalized first as ordered fixed anchors, with
+    they start. Each keeps its recogniser timing in that room (``_fit``: ``placed`` says how); with less than
+    ``MIN_ROOM_S`` a word, the aligned words around the run give up their places (they join the run) until there is
+    room. Unheard words are normalized first as ordered fixed anchors, with
     room for every ordinary word between them and without shortening their protected union. Aligned words that
     conflict with those intervals give up their places."""
     n = len(out)
@@ -476,24 +485,74 @@ def _place_unaligned(out: list[dict], done: list[bool]) -> None:
             if not grew:
                 break  # fixed recogniser intervals are never moved, even when they leave no room between them
         run = range(a, b + 1)
-        t = lo
-        placed = []
-        for j in run:
-            t0 = min(max(out[j]["asr_t0"], t), hi)
-            t1 = min(max(out[j]["asr_t1"], t0), hi)
-            placed.append((t0, t1))
-            t = t1
-        if any(t1 - t0 < MIN_ROOM_S / 2 for (t0, t1), j in zip(placed, run) if letters[j]):
-            step = (hi - lo) / len(run)
-            # Pin the run's outer boundaries: recomputing ``lo + step * len(run)`` can exceed ``hi`` by one ULP,
-            # making the last ordinary word overlap the fixed anchor that supplied ``hi``.
-            edges = [lo, *(lo + step * i for i in range(1, len(run))), hi]
-            placed = list(zip(edges, edges[1:]))
+        placed, how = _fit(out, run, lo, hi, letters)
         for (t0, t1), j in zip(placed, run):
             out[j]["t0"], out[j]["t1"] = t0, t1
             if not letters[j]:  # a number between two words that aligned counts as aligned
                 out[j]["aligned"] = 0 < j < n - 1 and had[j - 1] and had[j + 1] and done[j - 1] and done[j + 1]
+            if not out[j]["aligned"]:
+                out[j]["placed"] = (
+                    how if how == "spread" or abs(t0 - out[j]["asr_t0"]) > 1e-6 or abs(t1 - out[j]["asr_t1"]) > 1e-6 else "asr"
+                )
         k = b + 1
+
+
+def _fit(out: list[dict], run: range, lo: float, hi: float, letters: list[bool]) -> tuple[list[tuple[float, float]], str]:
+    """Times for an unaligned run between ``lo`` and ``hi``, from the recogniser's own: each word starts at its
+    recogniser time or right after the word before it, whichever is later, and keeps its recogniser duration (at least
+    ``MIN_ROOM_S`` for a word with letters); a run that then ends after ``hi`` is scaled into the room from its first
+    start (from ``lo`` when even that does not fit). ``(times, how)``: how is ``shifted`` (some word moved) or
+    ``spread``, the last resort when a word with letters would still get under ``MIN_ROOM_S / 2``: the room in equal
+    parts, nothing of the recogniser's timing left (``quality`` counts it, qa gate ``align_coverage``)."""
+    t, placed = lo, []
+    for j in run:
+        a0, a1 = float(out[j]["asr_t0"]), float(out[j]["asr_t1"])
+        t0 = max(a0, t)
+        t1 = t0 + max(a1 - a0, MIN_ROOM_S if letters[j] else 0.0)
+        placed.append((t0, t1))
+        t = t1
+    if t > hi + 1e-9:
+        start = placed[0][0] if hi - placed[0][0] >= MIN_ROOM_S * len(run) else lo
+        f = (hi - start) / (t - start) if t > start else 0.0
+        placed = [(start + (t0 - start) * f, start + (t1 - start) * f) for t0, t1 in placed]
+        placed[-1] = (min(placed[-1][0], hi), hi)
+    if any(t1 - t0 < MIN_ROOM_S / 2 for (t0, t1), j in zip(placed, run) if letters[j]):
+        step = (hi - lo) / len(run)
+        # Pin the run's outer boundaries: recomputing ``lo + step * len(run)`` can exceed ``hi`` by one ULP, making the
+        # last ordinary word overlap the fixed anchor that supplied ``hi``.
+        edges = [lo, *(lo + step * i for i in range(1, len(run))), hi]
+        return list(zip(edges, edges[1:])), "spread"
+    return placed, "shifted"
+
+
+def quality(words: list[dict]) -> dict:
+    """How well a transcript's words were aligned (``work/words.json``; qa gate ``align_coverage``): ``coverage``,
+    the share of words with letters (unheard candidates aside) that aligned; ``unaligned_s``, the seconds those that
+    did not cover (they keep recogniser times); ``spread_s``, the seconds of runs placed in equal parts with no timing
+    at all (``placed: spread``). Words written before ``placed`` existed: a run of three or more unaligned words of one
+    length, end to end, is such a spread."""
+    spoken = [w for w in words if tokens_of(str(w["w"])) and not w.get("unheard")]
+    aligned = sum(bool(w.get("aligned")) for w in spoken)
+    unaligned_s = sum(max(0.0, float(w["t1"]) - float(w["t0"])) for w in spoken if not w.get("aligned"))
+    if any("placed" in w for w in words):
+        spread_s = sum(float(w["t1"]) - float(w["t0"]) for w in words if w.get("placed") == "spread")
+    else:
+        spread_s, run = 0.0, []
+        for w in [*words, None]:
+            d = None if w is None or w.get("aligned") or w.get("unheard") else float(w["t1"]) - float(w["t0"])
+            if run and (d is None or abs(d - run[0][1]) > 1e-3 or abs(float(w["t0"]) - run[-1][0]) > 1e-3):
+                if len(run) >= 3:
+                    spread_s += sum(x[1] for x in run)
+                run = []
+            if d is not None:
+                run.append((float(w["t1"]), d))
+    return {
+        "words": len(spoken),
+        "aligned": aligned,
+        "coverage": round(aligned / len(spoken), 4) if spoken else 1.0,
+        "unaligned_s": round(float(unaligned_s), 3),
+        "spread_s": round(float(spread_s), 3),
+    }
 
 
 def _spread_fillers(out: list[dict], done: list[bool]) -> None:
@@ -588,11 +647,28 @@ def _chunks(words: list[dict]) -> list[tuple[int, int]]:
     return out
 
 
+def _commit_end(words: list[dict], a: int, b: int) -> int:
+    """Where a chunk ``[a, b)`` that is not the last stops committing: its tail (the words starting within ``TAIL_S``
+    of its last recogniser end, always its last word, never its first) is aligned again as the head of the next
+    chunk. Placed at a chunk's end a word has nothing to its right to hold it: on the NASA take "we are seeing the
+    impacts" went onto the restart after it ("we're seeing those impacts"), the next chunk could not start before
+    that, failed, and the take's last 16 s were placed by the recogniser."""
+    end = words[b - 1]["t1"] - TAIL_S
+    return next((k for k in range(a + 1, b) if words[k]["t0"] >= end), b - 1 if b - a > 1 else b)
+
+
+def _split(words: list[dict], a: int, b: int) -> int:
+    """Where a failed chunk ``[a, b)`` is cut in two to be tried again: the longest pause in its middle third, each
+    half keeping at least ``MIN_SPLIT_WORDS``."""
+    lo, hi = a + max(MIN_SPLIT_WORDS, (b - a) // 3), b - max(MIN_SPLIT_WORDS, (b - a) // 3)
+    return max((words[k]["t0"] - words[k - 1]["t1"], -abs(k - (a + b) / 2), k) for k in range(lo, hi + 1))[2]
+
+
 def align_words(samples: np.ndarray, words: list[dict], emit: Emitter, rate: int = RATE) -> tuple[list[dict], int]:
     """Words ``{w, t0, t1, ...}`` (recogniser times, in the recogniser's order) -> (aligned copies in the same order,
     number of words aligned). Every copy carries ``aligned`` (bool) and the recogniser's ``asr_t0``/``asr_t1``.
     Chunks that cannot be aligned or score too low (``chunk_ok``), and words whose local window scores too low
-    (``word_scores``), keep the recogniser's times, clamped between the aligned words around them; words without
+    (``word_scores``), keep the recogniser's timing between the aligned words around them (``_fit``); words without
     letters (numbers) sit between their neighbours (aligned when both are). The order is never changed."""
     if rate != RATE:
         raise ValueError(f"alignment needs {RATE} Hz audio, got {rate}")
@@ -610,32 +686,44 @@ def align_words(samples: np.ndarray, words: list[dict], emit: Emitter, rate: int
     noise_floor = float(np.percentile(energy[:n_energy], 10)) if n_energy else 0.0
     out = [dict(w, asr_t0=w["t0"], asr_t1=w["t1"], aligned=False) for w in words]
     done = [False] * len(out)
-    end_f: dict[int, int] = {}  # aligned word -> the frame after its last letter
-    floor_f = 0
-    for a, b in _chunks(words):
-        # the previous chunk's last word is aligned again here, with this chunk's words after it: placed at a chunk's
-        # end it has nothing to its right to hold it, and running late it would push this chunk's first words late
-        s = a - 1 if a > 0 and done[a - 1] else a
-        if s < a:
-            floor_f = end_f.get(a - 2, math.floor(out[a - 1]["t0"] / fs))
-        f0 = max(floor_f, math.floor((words[s]["t0"] - MARGIN_S) / fs))
+    floor_f = 0  # no chunk searches before the last committed word it follows
+    todo = list(_chunks(words))
+    start = 0  # the first word not committed yet: a chunk aligns from here (the previous chunk's tail) to its end
+    pending: dict[int, tuple[int, int]] = {}  # a chunk's tail as it aligned there: kept if the next chunk fails
+    while todo:
+        b = todo.pop(0)[1]
+        a = start
+        if a >= b:
+            continue
+        commit = b if not todo else _commit_end(words, a, b)
+        f0 = max(floor_f, math.floor((words[a]["t0"] - MARGIN_S) / fs))
         f1 = min(T, math.ceil((words[b - 1]["t1"] + MARGIN_S) / fs))
-        idx = [k for k in range(s, b) if not out[k].get("unheard")]
+        idx = [k for k in range(a, b) if not out[k].get("unheard")]
         path = _force(logp[f0:f1], words, idx) if f1 > f0 else None
         ok = _path_ok(logp[f0:f1], words, path) if path else None
         if ok is None:
+            if b - a >= 2 * MIN_SPLIT_WORDS:  # a lost stretch: try each half on its own, so it loses only itself
+                m = _split(words, a, b)
+                todo[0:0] = [(a, m), (m, b)]
+                continue
+            for k in range(a, b):  # the previous chunk's tail keeps its places there
+                if k in pending:
+                    p0, p1 = pending.pop(k)
+                    out[k]["t0"], out[k]["t1"] = round(p0 * fs, 3), round(p1 * fs, 3)
+                    done[k] = out[k]["aligned"] = True
+                    floor_f = max(floor_f, p1)
             # a failed chunk: the next one never searches before this one's recogniser end (less a little)
-            floor_f = max(end_f.get(a - 1, floor_f), min(T, math.floor((words[b - 1]["t1"] - FLOOR_BACK_S) / fs)))
+            floor_f = max(floor_f, min(T, math.floor((words[b - 1]["t1"] - FLOOR_BACK_S) / fs)))
+            start = b
             continue
         while not all(ok.values()):  # words the recogniser added (the audio holds none of their letters): drop, again
             gone = _unheard(logp[f0:f1], words, idx, ok, f0, energy[f0:f1], noise_floor)
-            if not gone:
+            if not gone or max(gone) >= commit:  # the tail is judged again with the next chunk's words after it
                 break
             for k in gone:
                 out[k]["unheard"] = True
                 done[k] = out[k]["aligned"] = False
                 out[k]["t0"], out[k]["t1"] = out[k]["asr_t0"], out[k]["asr_t1"]
-                end_f.pop(k, None)
             idx = [k for k in idx if k not in gone]
             path = _force(logp[f0:f1], words, idx)
             ok = _path_ok(logp[f0:f1], words, path)  # _unheard checked this path passes
@@ -644,18 +732,16 @@ def align_words(samples: np.ndarray, words: list[dict], emit: Emitter, rate: int
         for k, fr in zip(owner, frames):
             spans.setdefault(k, []).append(f0 + fr)
         for k, fr in spans.items():
-            if not ok[k]:
-                # this word's neighbourhood does not hold its letters: recogniser times, placed below. The previous
-                # chunk's last word too: its new neighbours may sit where its old placement ended
-                done[k] = out[k]["aligned"] = False
-                out[k]["t0"], out[k]["t1"] = out[k]["asr_t0"], out[k]["asr_t1"]
-                end_f.pop(k, None)
+            pending.pop(k, None)
+            if not ok[k]:  # this word's neighbourhood does not hold its letters: recogniser times, placed below
+                continue
+            if k >= commit:
+                pending[k] = (fr[0], fr[-1] + 1)
                 continue
             out[k]["t0"], out[k]["t1"] = round(fr[0] * fs, 3), round((fr[-1] + 1) * fs, 3)
             done[k] = out[k]["aligned"] = True
-            end_f[k] = fr[-1] + 1
-        if spans:
-            floor_f = max(floor_f, max(fr[-1] for fr in spans.values()) + 1)
+            floor_f = max(floor_f, fr[-1] + 1)
+        start = commit
     _place_unaligned(out, done)
     _spread_fillers(out, done)
     return out, sum(done)

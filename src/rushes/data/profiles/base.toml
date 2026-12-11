@@ -113,6 +113,7 @@ repeats = "keep"
 false_starts = "keep"
 filler_words = []
 max_false_start_words = 5
+max_restart_words = 8
 min_trim = 0.12
 min_gap = 0.2
 
@@ -390,6 +391,8 @@ overlay_min_variance = 20.0
 overlay_min_edge_density = 0.004
 min_text_px = 30.0              # overlay_text_size: smallest overlay text, px at 1080 lines (scaled)
 min_vmaf = 90.0
+min_align_coverage = 0.9
+max_align_spread = 1.0
 
 [package]
 llm = true

@@ -520,6 +520,7 @@ def word_trims(
         str(ctx.p("transcribe.language", "en")),
         extra_fillers=list(ctx.p("cut.filler_words") or []),
         max_fs_words=int(ctx.p("cut.max_false_start_words", 5)),
+        max_restart_words=int(ctx.p("cut.max_restart_words", 8)),
         sent_of=sent_of,
     )
     found = [t for t in found if all(sent_of.get(k) in kept for k in range(t["w0"], t["w1"] + 1))]
@@ -851,6 +852,8 @@ def build_edl(ctx: Ctx, extra_cut: set[int] | None = None, _degraded: tuple[str,
         edl["intro"] = intro
     if removed:
         edl["trimmed_words"] = sorted(removed)  # word-level trims (work/trims.json): captions leave these words out
+    if dropped := trimlib.caption_only(found) - set(removed):
+        edl["caption_dropped_words"] = sorted(dropped)  # fillers the cut could not take out: the captions still do
     write_artifact(ctx.w("edl.json"), "edl", edl)
     joins = trim_joins(pieces, [(t["cut0"], t["cut1"]) for t in found if t["action"] == "cut"])
     share = aligned_share(words)

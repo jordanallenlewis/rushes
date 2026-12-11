@@ -23,7 +23,7 @@ from ..phrases import NEUTRAL_TITLE, human_title, pick_phrase, proposal_problems
 from ..pipeline import Ctx, StageFailed, stage
 from ..timeline import master_chapters, master_runtime
 from ..util import log, mmss, norm_words
-from .captions import output_words
+from .captions import caption_skip, output_words
 
 DOCTRINE = (
     "Write packaging for a video from its transcript. Titles: 5 variants (curiosity, result, search with the keyword "
@@ -195,7 +195,7 @@ def package(ctx: Ctx) -> None:
     """Title variants (scored), description with chapters and links, tags, upload metadata with explicit privacy."""
     edl = read_artifact(ctx.w("edl.json"), "edl")
     words = read_artifact(ctx.w("words.json"), "words") if ctx.w("words.json").exists() else []
-    ow = output_words(words, edl["pieces"], set(edl.get("trimmed_words") or []))  # captions' words_out, made here
+    ow = output_words(words, edl["pieces"], caption_skip(edl))  # captions' words_out, made here
     plan = read_artifact(ctx.w("plan.json"), "plan") if ctx.w("plan.json").exists() else {}
     P = ctx.profile.section("package")
     keywords = plan.get("keywords", [])

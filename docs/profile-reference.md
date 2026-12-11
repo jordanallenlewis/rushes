@@ -165,6 +165,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `false_starts` | string | `keep`, `remove` | False starts (an abandoned phrase restarted: "if you are, if you have"): keep or remove. |
 | `filler_words` | array |  | Extra words that count as fillers for this speaker (e.g. "basically"); the built-in lists hold sounds only. |
 | `max_false_start_words` | integer | 1..12 | Longest abandoned run (words) that counts as a false start. |
+| `max_restart_words` | integer | 2..16 | Longest abandoned run (words) that counts as a false start without a break, when the restart repeats its first words and its content ("we are seeing the impacts of those we're seeing those impacts"). |
 | `min_trim` | number | 0.. | Word-level removals shorter than this (s) are not worth a cut and stay. |
 | `min_gap` | number | 0..1 | Quiet (s) left at a word-level join, half on each side, so the words do not run together. |
 
@@ -481,6 +482,8 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `min_text_px` | number | 0.. | overlay_text_size gate: the smallest text any overlay may draw (cards, chapter strip), as a font size in px at 1080 lines, scaled with the master height (30 = the lower third's second line). |
 | `overlay_min_edge_density` | number | 0..1 | overlays_not_blank gate: minimum share of strong horizontal or vertical detail edges inside a visible graphics box. |
 | `min_vmaf` | number | 0..100 | VMAF (only when ffmpeg has libvmaf; informational, never a gate): qa.json info.vmaf flags below_threshold when the lowest VMAF of any mezzanine piece against the same master frames is under this. Not measured when the fit gives the master another shape than the mezzanine. |
+| `min_align_coverage` | number | 0..1 | align_coverage gate: a warning when less than this share of the words aligned on the audio (the rest keep the recogniser's times, so word-level trims there stay in). |
+| `max_align_spread` | number | 0.. | align_coverage gate: fails when more than this many seconds of words were placed in equal parts with no timing (a stretch the aligner lost). |
 
 ## [package]
 

@@ -59,6 +59,7 @@ Alternatives:
 | `cut.false_starts` | `"keep"` | An abandoned phrase restarted ("if you are, if you have"): `keep` or `remove`. |
 | `cut.filler_words` | `[]` | Extra words that count as fillers for this speaker (the built-in lists hold sounds only). |
 | `cut.max_false_start_words` | `5` | Longest abandoned run (words) that counts as a false start. |
+| `cut.max_restart_words` | `8` | Longest abandoned run (words) that counts as a false start without a break, when the restart repeats its first words and its content. |
 | `cut.min_trim` | `0.12` | A word-level removal shorter than this (s) stays. |
 | `cut.min_gap` | `0.2` | Quiet (s) left at a word-level join when there is room, half on each side. |
 | `plan.chapter_min_gap` | `10.0` | Chapters closer than this are dropped. |
@@ -94,9 +95,16 @@ Rules first and deterministic (`src/rushes/trims.py`):
 
 - **Fillers:** filler sounds per language (en, de, fr, es, it, pt, nl), plus `cut.filler_words`. A run of fillers is one trim.
 - **Repeats:** the same word or phrase twice in a row ("the the"), except grammatical doubles ("had had", "is is").
+  A doubled discourse marker ("so", "well", "now") is a repeat when a function word follows it ("and so so these
+  are"); elsewhere it stays a word ("it was so-so").
 - **False starts:** a run of at most `cut.max_false_start_words` words that the speaker restarts with the same 1-3
   words, ending on a break (a comma or dash, a 0.15 s pause or a filler). With one restarted word the run is at most
   two words ("it's the, it's basically"), so "it's cold and it's wet" is never touched.
+- **Restarts without a break:** a run of at most `cut.max_restart_words` words restarted with the same first two or
+  more words (English contractions expanded, so "we're seeing" restarts "we are seeing") counts as a false start with
+  no comma or pause when a content word of the abandoned run comes back just after the restart: "we are seeing the
+  impacts of those we're seeing those impacts" drops "we are seeing the impacts of those". Parallel phrases with new
+  content ("we're seeing heat waves, we're seeing floods") are left alone.
 
 Trims are found only inside sentences the cut keeps. They are cut only on aligned (or JSON sidecar) word times
 (`transcribe.align`): whisper's own times can be a second off, and `.srt`/`.vtt` sidecar words are only spread over
@@ -118,7 +126,10 @@ leaves them be), and no removed word may stay half or more outside it, beyond a 
 more than a quarter of the word: else `why: tight`. A kept stretch between removals shorter than `min_piece` keeps the later removal
 (`why: min_piece`), so the edit never stutters. The audio stage fades every join (`fade_ms`, 30 ms) and the render
 extracts each piece and concatenates them losslessly, as for any cut. Captions leave the removed words out
-(`trimmed_words` in the EDL). The validator rejects an EDL in which a removed word lies half or more inside the
+(`trimmed_words` in the EDL). A filler or doubled word the profile removes but the cut had to keep (`why: tight`,
+`unaligned`, `min_trim` or `min_piece`) is still heard but never written: the EDL lists it in
+`caption_dropped_words` and the captions leave it out. A kept false start stays in the captions (leaving out seconds
+of speech would show a gap where the voice goes on), and qa's `edit_no_repeats` fails on it. The validator rejects an EDL in which a removed word lies half or more inside the
 pieces, beyond the same slack (two frames, at most a quarter of the word): what passes refine passes here.
 
 **Every trim is a review decision.** `work/trims.json` (`rushes.trims/1`) lists every candidate, cut or not:
