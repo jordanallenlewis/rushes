@@ -315,9 +315,16 @@ def test_example_nasa_interview_profile_loads_and_validates():
     assert ins["layout"] == "screen+cam" and "temperature anomal" in ins["phrases"]
     assert p.values["graphics.links"]["temperature anomalies"]["label"] == "GISTEMP data"
     lt = p.values["graphics.lower_third"]
-    assert lt["at"] == "first_sentence" and lt["title"] and lt["subtitle"]  # the speaker is named on first appearance
+    # a generic label after the title card: no speaker name or title (the footage's conditions)
+    assert lt["at"] == "after_title" and lt["title"] == "Climate scientist" and not lt.get("subtitle")
     assert p.values["moves.max_per_min"] >= 6 and p.values["picture.eq"]  # interview polish: punch-ins and a grade
     assert "NASA does not endorse Rushes" in p.values["package.description"]
+    # the toolbox: a B-roll library and montage, stat callouts, title and end cards, captions accents, music and SFX
+    assert p.values["broll.library"] and {"heat", "rain", "sealevel"} <= set(p.values["broll.inserts"])
+    assert {c["title"] for c in p.values["graphics.callouts"].values()} == {"+2°F", "~10°F", "1/5"}
+    assert p.values["graphics.title_card"]["title"] and "NASA" in p.values["graphics.end_card"]["subtitle"]
+    assert p.values["captions.accent_numbers"] and p.values["sound.sfx"] == "subtle" and p.values["sound.music"] == "auto"
+    assert p.values["chapters.strip"] is True
 
 
 def test_captions_see_no_aroll_face_under_a_broll_span():
