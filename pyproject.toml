@@ -134,6 +134,7 @@ testpaths = ["tests"]
 markers = [
   "e2e: end-to-end pipeline run on the sample take (needs ffmpeg)",
   "smoke: synthetic end-to-end smoke test (needs ffmpeg)",
+  "budget: asserts a time or CPU budget; CI runs these alone, after the parallel suite, so other tests do not skew them",
   "slow: real models or long media; skipped when the model or extra is missing",
   "node: needs Node >= 22.19 and the pinned HyperFrames (rushes tools install hyperframes); skipped when missing",
 ]

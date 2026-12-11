@@ -361,6 +361,7 @@ def _block_network(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return calls
 
 
+@pytest.mark.budget
 def test_smoke_screen_camera_whole_pipeline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     started = time.perf_counter()
     take, intro = _make_take(tmp_path)

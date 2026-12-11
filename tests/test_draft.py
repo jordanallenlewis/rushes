@@ -252,6 +252,7 @@ def test_single_pass_lead_pad_is_frame_exact_for_picture_audio_and_captions(tmp_
 
 
 @e2e
+@pytest.mark.budget
 def test_cold_draft_is_fast_never_writes_out_and_full_run_reuses_it(sample_take, sample_run, tmp_path):
     """The draft and then the full run, in a process of their own: CPU seconds (`cpu_seconds`, process-wide) count
     only their own threads and ffmpeg children there. Inside a pytest-xdist worker they also counted whatever other

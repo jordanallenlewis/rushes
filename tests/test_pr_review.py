@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 _spec = importlib.util.spec_from_file_location("pr_review", ROOT / "scripts" / "pr_review.py")
 pr_review = importlib.util.module_from_spec(_spec)
+sys.modules["pr_review"] = pr_review  # dataclasses look the module up while the class is built
 _spec.loader.exec_module(pr_review)
 
 SCRUB = (ROOT / "scripts" / "scrub_check.sh").read_text()

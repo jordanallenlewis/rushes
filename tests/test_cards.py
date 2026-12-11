@@ -529,8 +529,8 @@ def test_wedged_dns_worker_is_killed_by_deadline_without_leaking_a_thread_or_pro
     threads_before = set(threading.enumerate())
     started = time.monotonic()
     with pytest.raises(TimeoutError, match="deadline"):
-        _resolve_public_target("https://example.com/page", deadline=started + 0.1)
-    assert time.monotonic() - started < 1.1
+        _resolve_public_target("https://example.com/page", deadline=started + 0.5)  # a cold interpreter can need >0.1 s
+    assert time.monotonic() - started < 1.5
     pid = int(pid_file.read_text())
     with pytest.raises(ProcessLookupError):
         os.kill(pid, 0)
