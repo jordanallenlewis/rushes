@@ -3,6 +3,26 @@
 Instructions for AI coding agents working on this repository. (Agents that *use* Rushes to edit video: read
 `skills/rushes/SKILL.md` and `docs/agents.md` instead.)
 
+## Pick work
+
+1. Read [docs/TODO.md](docs/TODO.md), or run `python3 scripts/gen_todo.py --stdout` for the live list. It is ordered by
+   priority (`priority: P0` first), then milestone ([ROADMAP.md](ROADMAP.md)), then issue number.
+2. Take the first item that is not labelled `status: in progress`. Prefer `good first issue` and `help wanted` when
+   you are new here. A P0 (broken or blocking) always jumps the queue; only a maintainer labels P0.
+3. Comment on the issue to claim it before you start, and open the PR within a few days or release the claim.
+4. Check open pull requests first so you do not duplicate one. If the work needs a design decision, ask on the issue.
+5. Design docs: [ROADMAP.md](ROADMAP.md) (milestones and their "done when"), [docs/design/DESIGN.md](docs/design/DESIGN.md),
+   [docs/design/PLAN.md](docs/design/PLAN.md), [docs/architecture.md](docs/architecture.md), [docs/stages/](docs/stages/).
+
+## Do not
+
+- Add secrets, tokens, personal data, home paths, hostnames or private IP addresses.
+- Add AI trailers, "Generated with" lines or session links to commits, PR text or files.
+- Add binaries or media (only reviewed CC0 / public-domain assets with a MANIFEST.md entry).
+- Mix changes: one change per PR. Do not reformat or refactor files you are not fixing.
+- Edit `CHANGELOG.md`, `docs/TODO.md` or other generated files by hand.
+- Start an issue labelled `status: in progress`, or a big change (new stage, dependency, schema change) without an issue.
+
 ## Layout
 
 - `src/rushes/cli.py` CLI; `pipeline.py` stage registry, layers, cache; `profiles.py` loading/validation;
@@ -36,6 +56,6 @@ scripts/scrub_check.sh        # must pass before every commit
 5. Uploaders always send privacy explicitly, default private, read it back; public needs an explicit flag; tests cover it.
 6. No personal data, hostnames, absolute home paths, secrets or tracking links anywhere in the repository.
 7. Only CC0 / public-domain media (US government works such as NASA footage count), with a MANIFEST.md.
-8. Pull requests: Conventional Commit title, one change per PR, tests and a `changelog.d/` fragment (never a `CHANGELOG.md` edit) for `src/` changes, the
+8. Pull requests: Conventional Commit title, one change per PR, tests and a `changelog.d/<PR number>.<type>.md` (or `+slug.<type>.md`) fragment (never a `CHANGELOG.md` edit) for `src/` changes, `scripts/scrub_check.sh` clean, the
    template filled in. CONTRIBUTING.md "How a PR gets merged" and "What the PR bot checks" are the merge rules; run
    `python3 scripts/pr_review.py --pr N --dry-run` to see what the PR bot will say. No tool trailers in commits or PRs.

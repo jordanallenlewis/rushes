@@ -326,7 +326,7 @@ with the stronger tool on the roadmap (marked above and in each stage page). Wha
 ## Contributing
 
 Good first contributions: a profile for a video type you make, a tool adapter behind an existing stage, a QA gate.
-Read [CONTRIBUTING.md](CONTRIBUTING.md). Please report security issues privately, see [SECURITY.md](SECURITY.md).
+Read [CONTRIBUTING.md](CONTRIBUTING.md); the ordered to-do list is [docs/TODO.md](docs/TODO.md), and coding agents start at [AGENTS.md](AGENTS.md). Please report security issues privately, see [SECURITY.md](SECURITY.md).
 
 ## Acknowledgements
 

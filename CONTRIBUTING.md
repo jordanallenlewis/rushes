@@ -5,8 +5,14 @@ contributions are usually small and concrete.
 
 ## Where to start
 
-- Browse issues labelled **good first issue**; each
-  one names the files and says how to test it. Comment on the issue to claim it.
+- **Pick from the queue.** Work is ordered by priority, then milestone ([ROADMAP.md](ROADMAP.md)): see
+  [docs/TODO.md](docs/TODO.md) (regenerated daily; `python3 scripts/gen_todo.py --stdout` prints the live list), or
+  filter issues by `priority: P0`, `P1`, `P2`, `P3`. Take the first item not labelled `status: in progress`, and
+  comment on the issue to claim it.
+- **Priorities.** P0 broken or blocking, fix now; P1 current milestone, next up; P2 planned; P3 later or nice to have.
+  A P0 found mid-milestone jumps the queue; maintainers set priorities and mark P0.
+- Browse issues labelled **good first issue**; each one names the files and says how to test it.
+- Using an AI coding agent? Point it at [AGENTS.md](AGENTS.md): it says how to pick work and what the PR rules are.
 - Questions, ideas and "is this a bug?" go to the repository's **Discussions** tab
   first. Open an issue with a template once it is a concrete bug or request.
 - Other welcome contributions: **a profile** for a video type you make (`src/rushes/data/profiles/`, with a line in its

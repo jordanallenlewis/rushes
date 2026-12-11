@@ -1,0 +1,52 @@
+"""scripts/gen_todo.py: ordering, markers and summaries of the generated to-do list (no network)."""
+
+import importlib.util
+from pathlib import Path
+
+_spec = importlib.util.spec_from_file_location("gen_todo", Path(__file__).resolve().parent.parent / "scripts" / "gen_todo.py")
+gen_todo = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(gen_todo)
+
+
+def item(n, title, pri=None, ms=None, labels=(), body="", pr=False):
+    names = list(labels) + ([f"priority: {pri}"] if pri else [])
+    d = {"number": n, "title": title, "labels": [{"name": x} for x in names], "body": body}
+    d["milestone"] = {"title": ms} if ms else None
+    if pr:
+        d["pull_request"] = {}
+    return d
+
+
+def test_order_is_priority_then_milestone_then_number():
+    items = [
+        item(5, "late", "P1", "0.4: Steer"),
+        item(9, "first", "P1", "0.3: Finish"),
+        item(2, "p0", "P0", "1.0: Launch"),
+        item(7, "same", "P1", "0.3: Finish"),
+        item(1, "none", "P1"),
+        item(3, "unlabelled"),
+    ]
+    assert [i["number"] for i in sorted(items, key=gen_todo.sort_key)] == [2, 7, 9, 5, 1, 3]
+
+
+def test_render_marks_in_progress_and_summarises():
+    body = "**What users see.** Renders hang on macOS. More detail follows.\n\n- [ ] later"
+    text = gen_todo.render(
+        [
+            item(11, "Hang", "P1", "0.3: Finish", ["bug", "status: in progress", "size: S"], body),
+            item(12, "Docs", "P3", None),
+            item(40, "A PR", pr=True),
+        ],
+        "o/r",
+    )
+    assert text.index("## P1") < text.index("#11") < text.index("## P3")
+    assert "in progress, do not start" in text
+    assert "size S" in text and "bug" in text
+    assert "Renders hang on macOS." in text and "More detail" not in text
+    assert "## Open pull requests" in text and "pull/40" in text
+    assert "_Nothing open._" in text  # P0 and P2 are empty
+
+
+def test_summary_is_truncated():
+    s = gen_todo.summary(item(1, "t", body="word " * 100))
+    assert len(s) <= gen_todo.SUMMARY_MAX and s.endswith("…")
