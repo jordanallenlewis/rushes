@@ -415,6 +415,9 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `candidates` | array |  | Alternative baselines (shares of the frame height) tried after position, in order (place = auto only). |
 | `busy` | number | 0..1 | Share of strong-edge pixels behind the caption above which the spot counts as busy UI (screen content only). |
 | `halo_above` | number | 0..255 | Mean background luma (0-255) behind the caption above which it gets a soft dark halo instead of the plain outline. |
+| `scrim` | string | `auto`, `always`, `off` | A soft, rounded, low-alpha dark box behind a cue so it stays legible over detail: auto = only where the picture under the cue's box is busy (scrim_busy; B-roll graphics such as a year counter or a chart axis in the band), always = behind every cue, off = never (qa gate caption_legibility). The baseline never moves. |
+| `scrim_busy` | number | 0..1 | Share of strong-edge pixels in a cue's box (the composited picture: the B-roll clip while one shows) above which scrim = auto draws the scrim, and above which qa gate caption_legibility checks the cue's contrast. |
+| `scrim_opacity` | number | 0..1 | The scrim's opacity (0..1). |
 | `accent_numbers` | boolean |  | Running captions, clean style: paint every number (a word with a digit, or a number word such as two or ten) in the brand accent colour (#FFD34D without one). The weight never changes, so the line never reflows. |
 | `accent_words` | array |  | Running captions, clean style: phrases painted in the accent colour wherever a cue holds them whole, e.g. ["a fifth", "sea level rise"]. |
 | `emphasis_build` | boolean |  | Emphasis mode: reveal the exact phrase one spoken word at a time. |
@@ -456,6 +459,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `min_tail_s` | number | 0.. | edges_clean gate: the master runs at least this long (s) after its last word, so it never ends on the word. |
 | `min_lead_s` | number | 0..5 | edges_clean gate and cut planner: minimum seconds before the first word; the planner pads when the source has less room. |
 | `caption_min_contrast` | number | 1..21 | captions_render gate: minimum measured contrast of an emphasis card's glyphs against its backing plate. |
+| `caption_legible_contrast` | number | 1..21 | caption_legibility gate: minimum contrast of the caption text against the brightest detail under a busy cue's box, after its scrim (captions.scrim). |
 | `contact_sheet` | boolean |  | Write out/contact.jpg (one frame every few seconds) for a quick human or model glance. |
 | `warn_only` | array |  | Gate names that warn instead of failing. |
 | `expect_features` | array |  | Features this video type should use, checked against out/features.json: a section (broll, music, sfx, cards, intro, thumbnails, ...) or a dotted path into one (moves.push-in, graphics.lower-third, picture.bokeh, captions.emphasis). A missing one is a warning (warn-only gate expect_features, a notice event, qa.json notices), never a failure. Empty = no check. |

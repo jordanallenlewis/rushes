@@ -5,7 +5,7 @@ import re
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
-from rushes.stages.captions import DANGLING, Reading, bare, chunk_words, split_lines
+from rushes.stages.captions import DANGLING, Reading, bare, chunk_words, cue_sentence_breaks, split_lines
 
 RULES = Reading()
 
@@ -108,3 +108,84 @@ def test_property_no_dangling_end_full_cover_two_lines(items, lines):
     for c in chunks:
         rows = split_lines(c, 32, lines)
         assert len(rows) <= lines + 1  # the documented forced-merge wrap, never more
+
+
+# ------------------------------------------------------------------------------------------------ sentence boundaries
+def timed(pairs):
+    """Words from (t0, t1, text) triples."""
+    return [[t0, t1, w] for t0, t1, w in pairs]
+
+
+def test_a_short_cue_never_merges_with_the_next_sentence():
+    """A cue a little short of its reading time ("... has seen.") stays apart from the next sentence: the merge that
+    rescues it may join the cue before it, or none (the cue reads slightly fast), never across the full stop."""
+    times = [
+        (19.2231, 19.3431), (19.4031, 19.4831), (19.5431, 19.9031), (19.9831, 20.0231), (20.1031, 20.2031),
+        (20.4231, 20.6031), (20.6831, 21.1231), (21.1831, 21.6031), (21.6431, 21.6831), (21.6831, 22.3631),
+        (22.4231, 22.4831), (22.5431, 22.8031), (22.8831, 22.9631), (23.0431, 23.2231), (23.3431, 23.4231),
+        (23.5031, 23.7031), (23.8831, 24.0031), (24.1031, 24.3631), (24.3631, 24.9631), (25.1231, 25.3431),
+        (25.5031, 25.7431), (25.8831, 26.0231), (26.1231, 26.4031), (26.4631, 26.9031), (27.0231, 27.3831), (27.4631, 27.5231),
+    ]  # fmt: skip
+    text = (
+        "when you compare it to other groundwater records, oh, that the valley has seen. The past dry eras were only "
+        "about 10 degrees Fahrenheit colder and"
+    )
+    ws = timed([(a, b, w) for (a, b), w in zip(times, text.split(), strict=True)])
+    out = texts(chunk_words(ws, 32, 2, Reading(fps=30000 / 1001)))
+    assert not [t for t in out if re.search(r"[.?!] \S", t)], out
+
+
+def test_a_capitalised_opener_starts_a_cue_without_a_full_stop():
+    """The recogniser dropped the full stop ("clear results And people"): the capitalised opener starts a cue."""
+    ws = mk("the towns are seeing clear results And people are being moved very directly by the new rules.", step=0.3)
+    out = texts(chunk_words(ws, 32, 2))
+    assert any(t.startswith("And people") for t in out), out
+    assert not any(re.search(r"\S And\b", t) for t in out), out
+
+
+def test_a_name_or_I_mid_sentence_is_not_a_sentence_start():
+    ws = mk("so then I told Maria the garden was ready for the long summer.", step=0.3)
+    assert texts(chunk_words(ws, 32, 2)) == ["so then I told Maria the garden was ready for the long summer."]
+
+
+def test_a_transcript_sentence_start_starts_a_cue():
+    """A sentence the transcript ends on a long pause (no punctuation; the cut shortened the pause) still ends a cue."""
+    ws = mk("these are really large changes for the planet and we are seeing the effects of those", step=0.3)
+    k = [w[2] for w in ws].index("planet") + 1
+    out = texts(chunk_words(ws, 32, 2, starts=[k]))
+    assert out[0].endswith("planet"), out
+    assert out[1].startswith("and we are"), out
+
+
+def test_a_run_splits_at_a_clause_boundary_before_a_breath():
+    """No punctuation: the split goes before the conjunction ("thicker | and so we have"), not at the breath after
+    "so we've", which would leave the clause's opening words at the end of a cue."""
+    ws = mk("about ten metres thicker and so we've already lost two metres of it in the last century", step=0.25)
+    i = [w[2] for w in ws].index("already")
+    ws = [w if k < i else [round(w[0] + 0.38, 3), round(w[1] + 0.38, 3), w[2]] for k, w in enumerate(ws)]
+    out = texts(chunk_words(ws, 32, 2))
+    assert out[0] == "about ten metres thicker", out
+
+
+SENT = st.lists(
+    st.sampled_from("the river was quiet and we walked home slowly but the road ran on".split()), min_size=2, max_size=12
+)
+OPENER = st.sampled_from(["And", "The", "We", "But", "So", "This"])
+
+
+@settings(max_examples=100, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+@given(st.lists(st.tuples(OPENER, SENT, st.booleans()), min_size=1, max_size=6), st.sampled_from([1, 2]))
+def test_property_no_cue_crosses_a_sentence(sents, lines):
+    """Sentences (some without their full stop, the opener capitalised) never share a cue when words are spaced
+    enough to show each cue apart."""
+    toks = []
+    for opener, body, stop in sents:
+        body = list(body)
+        if stop:
+            body[-1] += "."
+        toks += [opener, *body]
+    toks[-1] = toks[-1].rstrip(".") + "."
+    ws = mk(" ".join(toks), step=0.45)  # past the forced-merge room (gap + flash frames), so every split can show
+    chunks = chunk_words(ws, 32, lines)
+    assert [w for c in chunks for w in c] == ws
+    assert cue_sentence_breaks(chunks) == [], texts(chunks)

@@ -211,6 +211,20 @@ GATE_HELP: dict[str, GateHelp] = {
         "Re-run from the captions stage; if it persists, check captions.max_cps and the caption timing keys in "
         "docs/profile-reference.md, or re-run transcribe so the word times are right.",
     ),
+    "caption_sentences": GateHelp(
+        "A caption runs from one sentence into the next: it holds a full stop followed by words of the next sentence, or "
+        'a sentence start (a capitalised opener such as "And" or "The", or a sentence the transcript ends on a long '
+        "pause) sits mid-cue. info.caption_sentences lists the cues.",
+        "Re-run from the captions stage (it splits at sentence starts and never merges two sentences unless a cue could "
+        "not be shown otherwise); if a merge is forced, a larger captions.max_late or a smaller captions.min_duration "
+        "leaves room to show the sentences apart.",
+    ),
+    "caption_legibility": GateHelp(
+        "A burned caption sits on busy detail it collides with (a B-roll clip's year counter, chart axis or labels in "
+        "the caption band) with too little contrast to read. info.caption_legibility lists the cues and what was measured.",
+        'Set captions.scrim = "auto" (or "always") so a soft dark box goes behind those cues, raise '
+        "captions.scrim_opacity, or lower captions.scrim_busy; then re-run from the captions stage.",
+    ),
     "sound_licence": GateHelp(
         "A music, ambience or SFX asset in the master has no licence that allows publishing.",
         "Replace it with a licensed asset (see info.sound_licence in out/qa.json for which and why), or drop it from "

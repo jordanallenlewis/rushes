@@ -71,18 +71,26 @@ Over a B-roll span (`work/broll.json`) the B-roll is the content, so a cue that 
 
 If no candidate is clear, the least-overlapping one is used and a warning is written to `work/captions.json` (`placement.warnings`) and shown by `qa`. When the mean luma behind the chosen box is above `captions.halo_above`, the cue gets the halo style: a wide, soft, dark glow instead of the plain outline (never a box). Captions stay the last burned layer. The default style (v0.3) is bold white text with a soft dark outline and a soft drop shadow, so it reads over bright windows without a box; `captions.box` adds a translucent box for busier footage. `captions.place = "off"` keeps every cue at `captions.position`.
 
-The picture probe samples the main rush at 2 frames a second at 320 px wide, only at the cues' middle instants. Without a video main rush it is skipped (faces and overlays still apply).
+The picture probe samples the picture under the captions at 320 px wide: the main rush (2 frames a second, at each cue's middle) and, while a B-roll span shows, its rendered clip (`work/broll/span-*.mkv`, near the cue's start, middle and end, since a clip's graphics change while the cue shows). Without any picture it is skipped (faces and overlays still apply).
+
+**Scrim over busy detail (`captions.scrim`).** A B-roll clip can carry its own graphics in the caption band (a year counter, a timeline axis, a chart's labels); the caption's glyphs would sit on them. With `captions.scrim = "auto"` (the default) a cue whose box holds detail (strong-edge share above `captions.scrim_busy`, 0.12; a speaker's band measures about 0.05) gets a scrim: a soft, rounded, dark box (`captions.scrim_opacity`, 0.55, in `brand.outline_color`) drawn behind the text on its own layer. Back-to-back cues with a scrim share one, so it never blinks between them. The baseline never moves. `"always"` puts it behind every cue, `"off"` never. `placement.cues` records each cue's measured `busy` and its `scrim` opacity, `placement.scrim` the count. Code: `rushes.caption_scrim`.
 
 ## Why this tool
 
 - **pysubs2** (MIT) writes ASS. **libass** (ISC) burns it through the ffmpeg `ass` filter, so there is no browser or extra renderer.
 - The chunking rules are deterministic and tuned for speech:
-  - a cue ends at a sentence end or at a natural pause longer than `captions.pause_split` (0.5 s); a gap across a
+  - a cue ends at a sentence end or at a natural pause longer than `captions.pause_split` (0.5 s). A sentence start
+    is a hard break too where the recogniser left out the full stop: a capitalised opener ("clear effects | And
+    people"; function words only, never a name or "I") or a sentence the transcript (`work/sentences.json`) ended on a
+    long pause the cut has since shortened. Two sentences never share a cue unless the cue could not be shown
+    otherwise (the second starts within a flash of the first); a repeated word before the opener ("and And") moves
+    with the sentence it restarts. A gap across a
     cut is the editor's, not a pause, and splits a phrase only when it is longer than 1.2 s (a silence left in the
     edit). A sentence that fits the cue (`lines` rows of `max_chars`, the reading speed and `max_duration`) stays one
     cue, so a short "..., right?" is never cut off from its sentence;
-  - a sentence that does not fit splits at punctuation first (a semicolon or colon, then a comma), then at the widest
-    pause (a breath over 0.15 s, or an edit cut whatever its gap, so trimming the cut never moves the split), then
+  - a sentence that does not fit splits at punctuation first (a semicolon or colon, then a comma), then before a
+    clause opener ("colder | and so we've", "but", "because", "which", ...), then before a phrase opener (a
+    preposition, a subject or a relative "that": "those impacts | in heat waves"), then at the widest pause (a breath over 0.15 s, or an edit cut whatever its gap, so trimming the cut never moves the split), then
     near the middle, preferring balanced halves over tiny fragments. Both rows of a two-row cue break the
     same way (comma first, never after a function word);
   - a line never exceeds `max_chars`;
@@ -100,7 +108,8 @@ The picture probe samples the main rush at 2 frames a second at 320 px wide, onl
     up to 60 fps (tested by rendering at 24, 29.97 and 60 fps);
   - reading speed is at most `captions.max_cps` (17 characters per second, spaces counted). A cue extends into the gap
     after it to meet its minimum and its reading speed; when the gap is too short it merges with the neighbour across
-    the smaller pause, if the merged text still fits the line limit, the pause is under 1.2 s and no cut lies between
+    the smaller pause, if the merged text still fits the line limit, the pause is under 1.2 s, the two are not two
+    sentences (the cue reads slightly fast instead) and no cut lies between
     them (a join between pieces is a hard edge, and a cue whose words straddle a cut never asks for a merge, so
     trimming a cut regroups only the cues at that cut; output word times are kept to the microsecond so a piece shifted
     by a frame decides every threshold the same way);
@@ -152,6 +161,9 @@ Alternatives:
 | `captions.candidates` | `[0.82, 0.7, 0.16]` | Alternative baselines tried after `position`, in order (`place = "auto"` only). |
 | `captions.busy` | `0.06` | Share of strong-edge pixels behind the caption above which a spot is busy UI. |
 | `captions.halo_above` | `150` | Mean background luma (0-255) above which the halo style is used. |
+| `captions.scrim` | `"auto"` | `auto`: a soft dark box behind a cue over busy detail; `always`: behind every cue; `off`: never. |
+| `captions.scrim_busy` | `0.12` | Strong-edge share in a cue's box above which `auto` draws the scrim (and qa checks its contrast). |
+| `captions.scrim_opacity` | `0.55` | The scrim's opacity. |
 | `captions.outline` | `0.05` | Outline width as a share of the font size (softened by a small blur). |
 | `captions.bold` | `true` | Bold captions (the whole line; the highlight style still changes colour only). |
 | `captions.shadow` | `0.06` | Soft drop shadow depth as a share of the font size (0 = none). |

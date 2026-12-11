@@ -2035,6 +2035,27 @@
      "minimum": 0,
      "maximum": 255
     },
+    "scrim": {
+     "type": "string",
+     "description": "A soft, rounded, low-alpha dark box behind a cue so it stays legible over detail: auto = only where the picture under the cue's box is busy (scrim_busy; B-roll graphics such as a year counter or a chart axis in the band), always = behind every cue, off = never (qa gate caption_legibility). The baseline never moves.",
+     "enum": [
+      "auto",
+      "always",
+      "off"
+     ]
+    },
+    "scrim_busy": {
+     "type": "number",
+     "description": "Share of strong-edge pixels in a cue's box (the composited picture: the B-roll clip while one shows) above which scrim = auto draws the scrim, and above which qa gate caption_legibility checks the cue's contrast.",
+     "minimum": 0,
+     "maximum": 1
+    },
+    "scrim_opacity": {
+     "type": "number",
+     "description": "The scrim's opacity (0..1).",
+     "minimum": 0,
+     "maximum": 1
+    },
     "accent_numbers": {
      "type": "boolean",
      "description": "Running captions, clean style: paint every number (a word with a digit, or a number word such as two or ten) in the brand accent colour (#FFD34D without one). The weight never changes, so the line never reflows."
@@ -2192,6 +2213,12 @@
     "caption_min_contrast": {
      "type": "number",
      "description": "captions_render gate: minimum measured contrast of an emphasis card's glyphs against its backing plate.",
+     "minimum": 1,
+     "maximum": 21
+    },
+    "caption_legible_contrast": {
+     "type": "number",
+     "description": "caption_legibility gate: minimum contrast of the caption text against the brightest detail under a busy cue's box, after its scrim (captions.scrim).",
      "minimum": 1,
      "maximum": 21
     },

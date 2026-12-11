@@ -21,18 +21,19 @@ import json
 import math
 import re
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import asdict, dataclass
 from fractions import Fraction
 from pathlib import Path
 
 import pysubs2
 
+from .. import caption_scrim as scrim_mod
 from .. import overlays as overlays_mod
 from .. import trims as trims_mod
 from ..artifacts import read_artifact, schema_id, write_artifact
 from ..caption_band import band_for, emphasis_cfg, resolve, vertical_limit
-from ..captions_place import BOX_PAD, HALO_BLUR, HALO_OUTLINE, SOFT_BLUR, cue_box, frame_activity, intersection, place_cues
+from ..captions_place import BOX_PAD, HALO_BLUR, HALO_OUTLINE, SOFT_BLUR, cue_box, intersection, place_cues
 from ..contract import RushesError
 from ..lint import MIN_FLASH_S
 from ..lint import captions as lint_captions
@@ -424,6 +425,19 @@ def source_indices(words: list[dict], pieces: list[dict], trimmed: set[int] | fr
     ]
 
 
+def sentence_starts(src_idx: Sequence[int], sentences: Sequence[dict]) -> list[int]:
+    """Positions in the output words (``src_idx``: their source indices, ``source_indices``) where a transcript sentence
+    starts: the first kept word of every sentence after the first kept one."""
+    firsts = sorted({int(s["w0"]) for s in sentences if "w0" in s})
+    out, j = [], 0
+    for k in range(1, len(src_idx)):
+        while j < len(firsts) and firsts[j] <= src_idx[k - 1]:
+            j += 1
+        if j < len(firsts) and src_idx[k - 1] < firsts[j] <= src_idx[k]:
+            out.append(k)
+    return out
+
+
 @dataclass(frozen=True)
 class Reading:
     """Caption reading rules (Netflix / BBC subtitle practice). Times in seconds; gaps in frames of ``fps``."""
@@ -542,15 +556,82 @@ def _tier(w: list) -> int:
     return 3 if re.search(r"[.?!]$", w[2]) else 2 if re.search(r"[;:]$", w[2]) else 1 if w[2].endswith(",") else 0
 
 
+# Capitalised, these open a sentence even without a full stop before them: the recogniser sometimes drops it ("clear
+# effects And people"). Function words only, since a name can be capitalised anywhere; never "I".
+OPENERS = frozenset(
+    (STOP | DANGLING | set("there then now well yes no okay this these those it's that's there's we're they're".split())) - {"i"}
+)
+# A clause starts at these: an unpunctuated run splits before one ("colder | and so we've") rather than at a breath
+# inside the clause ("colder and so we've | already").
+CLAUSE_OPENERS = frozenset("and but or so because which while although though whereas yet when where unless until".split())
+# A phrase starts at these (a preposition, a subject, a relative "that"): the next best place to split a run without a
+# clause opener ("those impacts | in heat waves").
+PHRASE_OPENERS = frozenset(
+    "about across after against around at before behind between by during for from in into on onto over since through "
+    "to toward towards under upon with within without that i we they he she you we're we've they're it's".split()
+)
+
+
+def _opener_rank(w: Sequence) -> int:
+    """How good a split before word ``w`` is: 2 a clause opener, 1 a phrase opener, 0 anything else."""
+    b = bare(str(w[2]))
+    return 2 if b in CLAUSE_OPENERS else 1 if b in PHRASE_OPENERS else 0
+
+
+def cased_transcript(words: Sequence[Sequence]) -> bool:
+    """Whether capitals carry meaning in the words (sentence case): fewer than half of them start upper-case. An
+    all-caps or title-case transcript says nothing about sentence starts."""
+    alpha = [str(w[2]) for w in words if str(w[2])[:1].isalpha()]
+    return bool(alpha) and sum(t[:1].isupper() for t in alpha) < len(alpha) / 2
+
+
+def opens_sentence(prev: Sequence | None, w: Sequence, cased: bool = True) -> bool:
+    """Whether word ``w`` starts a sentence after ``prev``: ``prev`` ends one (. ? !), or (``cased``) ``w`` is a
+    capitalised opener (``OPENERS``) the recogniser left without a full stop before it."""
+    if prev is None:
+        return False
+    if _ends_sentence(str(prev[2])):
+        return True
+    t = str(w[2]).lstrip("\"'([\N{LEFT DOUBLE QUOTATION MARK}\N{LEFT SINGLE QUOTATION MARK}")
+    return cased and t[:1].isupper() and not t[1:2].isupper() and bare(t) in OPENERS
+
+
+def _restart(a: Sequence, b: Sequence) -> bool:
+    """``a`` then ``b`` is a restart ("and And people"): the same word again, the second opening the sentence."""
+    return bool(bare(str(a[2]))) and bare(str(a[2])) == bare(str(b[2]))
+
+
+def _wk(w: Sequence) -> tuple:
+    """A word's identity inside one chunking pass (output start and text)."""
+    return (round(float(w[0]), 6), str(w[2]))
+
+
+def cue_sentence_breaks(
+    chunks: Sequence[Sequence[Sequence]], starts: Collection[tuple] = (), cased: bool | None = None
+) -> list[tuple[int, int]]:
+    """``(cue, word)`` for every word inside a cue (not its first) that starts a sentence: after a full stop, a
+    capitalised opener (``opens_sentence``) or a transcript sentence start (``starts``: ``_wk`` keys). A restart ("and
+    And") is not one: the repeat belongs with the sentence it restarts."""
+    if cased is None:
+        cased = cased_transcript([w for c in chunks for w in c])
+    out = []
+    for ci, c in enumerate(chunks):
+        for j in range(1, len(c)):
+            if (opens_sentence(c[j - 1], c[j], cased) or _wk(c[j]) in starts) and not _restart(c[j - 1], c[j]):
+                out.append((ci, j))
+    return out
+
+
 def _phrase_split(
     c: list[list],
     fits_one: Callable[[list[list]], bool],
     cut_between: Callable[[list, list], bool] = lambda a, b: False,
 ) -> list[list[list]]:
     """Split a run of words (no sentence end inside it, no long pause) into cues that each ``fits_one``: at the
-    strongest punctuation first (semicolon or colon, then comma), then at a breath or an edit cut, then near the
-    middle; never leaving a dangling function word before the break or a particle after it when another break exists,
-    and never a tiny leading or trailing fragment while a balanced one does.
+    strongest punctuation first (semicolon or colon, then comma), then before a clause opener (``CLAUSE_OPENERS``),
+    then a phrase opener (``PHRASE_OPENERS``), then at a breath or an edit cut, then near the middle; never leaving a
+    dangling function word before the break or a particle after it when another break exists, and never a tiny leading
+    or trailing fragment while a balanced one does.
 
     A break across a cut (``cut_between``) counts as a breath whatever its length: the pause there is the editor's,
     and trimming the cut by a frame must not move the split elsewhere in the run (review-pack caption ids)."""
@@ -568,7 +649,7 @@ def _phrase_split(
         return cut_between(c[j - 1], c[j]) or c[j][0] - c[j - 1][1] > SOFT_PAUSE_S + EPS_T
 
     def key(j: int) -> tuple:
-        return (_tier(c[j - 1]), breath(j), -abs(len(_txt(c[:j])) - n / 2))
+        return (_tier(c[j - 1]), _opener_rank(c[j]), breath(j), -abs(len(_txt(c[:j])) - n / 2))
 
     j = max(sized, key=key)
     return _phrase_split(c[:j], fits_one, cut_between) + _phrase_split(c[j:], fits_one, cut_between)
@@ -589,10 +670,13 @@ def fit_reading(
     r: Reading,
     cuts: Sequence[float] = (),
     runtime: float | None = None,
+    opens: Collection[tuple] = (),
 ) -> list[list[list]]:
     """Split chunks longer than ``max_s`` (or needing more than ``max_s`` at ``max_cps``); merge a chunk whose window
     up to the next cue cannot hold ``max(min_s, chars / max_cps)`` with the neighbour across the smaller pause, when the
-    merged text still fits the lines, the merged cue fits ``max_s`` and the pause is under ``MERGE_GAP``.
+    merged text still fits the lines, the merged cue fits ``max_s``, the pause is under ``MERGE_GAP`` and the pair is
+    not two sentences (a full stop ends the first, or the second starts on a word in ``opens``, ``_wk`` keys): a cue a
+    little short of its reading time then reads slightly fast instead of carrying the start of the next sentence.
 
     ``cuts`` (output times of the joins between pieces) are hard edges: no merge across one, and a window that ends at
     one never asks for a merge (the cue gives way to the next instead, ``cue_times``). Trimming a cut by a frame then
@@ -646,7 +730,8 @@ def fit_reading(
     def can_merge(a: int) -> bool:
         m = out[a] + out[a + 1]
         gap_ok = out[a + 1][0][0] - out[a][-1][1] <= MERGE_GAP + EPS_T and not across(a)
-        return gap_ok and fits(m, max_chars, lines) and not _too_long(m, r)
+        sentence = _ends_sentence(out[a][-1][2]) or _wk(out[a + 1][0]) in opens
+        return gap_ok and not sentence and fits(m, max_chars, lines) and not _too_long(m, r)
 
     i = 0
     while i < len(out):
@@ -938,10 +1023,16 @@ def chunk_words(
     rules: Reading = Reading(),  # noqa: B008
     cuts: Sequence[float] = (),
     runtime: float | None = None,
+    starts: Collection[int] = (),
 ) -> list[list[list]]:
     """Readable chunks of output words: phrase rules (no row longer than ``max_chars`` unless it is one word), then the
     reading rules (``fit_reading``; ``cuts`` are the output times of the joins between pieces, ``runtime`` the edit's
-    output length)."""
+    output length).
+
+    A sentence start is a hard break: after a full stop, at a capitalised opener the recogniser left without one
+    (``opens_sentence``) and at ``starts`` (indices into ``words`` where the transcript starts a sentence, such as one
+    it ended on a long pause the cut has since shortened). No later step joins two sentences into one cue unless the
+    cue could not be shown otherwise (``fit_reading``)."""
     txt = lambda c: " ".join(x[2] for x in c)
     # a pause across a cut is the editor's, not the speaker's: it ends a phrase only past MERGE_GAP (a silence left in
     # the edit), so trimming a tight cut by a frame cannot regroup the rest of the sentence (review-pack caption ids)
@@ -950,6 +1041,12 @@ def chunk_words(
     chunks: list[list[list]] = []
     cur: list[list] = []
     fits_one = lambda c: ok(c) and not _too_long(c, rules)  # noqa: E731
+    cased = cased_transcript(words)
+    opens = {_wk(words[k]) for k in range(1, len(words)) if k in starts or opens_sentence(words[k - 1], words[k], cased)}
+    opener = lambda w: w is not None and _wk(w) in opens  # noqa: E731
+    # a dangling word before a sentence start stays put ("effects but | And people"), unless it is a restart ("and
+    # And"), which goes with the sentence it restarts
+    keep = lambda w, nxt: opener(nxt) and not _restart(w, nxt)  # noqa: E731
 
     def flush(nxt: list | None) -> None:
         nonlocal cur
@@ -957,7 +1054,13 @@ def chunk_words(
         carry: list[list] = []
         last = parts[-1]
         # a dangling function word at the end of a hard break (sentence end, pause) belongs to the next cue
-        while len(last) > 1 and nxt is not None and bare(last[-1][2]) in DANGLING and not re.search(r"[.?!]$", last[-1][2]):
+        while (
+            len(last) > 1
+            and nxt is not None
+            and bare(last[-1][2]) in DANGLING
+            and not re.search(r"[.?!]$", last[-1][2])
+            and not keep(last[-1], carry[0] if carry else nxt)
+        ):
             carry.insert(0, last.pop())
         chunks.extend(parts)
         cur = carry
@@ -970,6 +1073,7 @@ def chunk_words(
         if (
             nxt is None
             or re.search(r"[.?!]$", w[2])
+            or opener(nxt)
             or (nxt[0] - w[1] > (MERGE_GAP if cut_between(w, nxt) else rules.pause_s) + EPS_T)
         ):
             flush(nxt)
@@ -984,19 +1088,25 @@ def chunk_words(
             weak
             and not re.search(r"[.?!]$", c[-1][2])
             and k + 1 < len(chunks)
+            and not opener(chunks[k + 1][0])
             and ok(c + chunks[k + 1])
             and chunks[k + 1][0][0] - c[-1][1] < 1.2
         ):
             chunks[k + 1] = c + chunks[k + 1]
             chunks.pop(k)
             continue
-        if weak and k > 0 and not re.search(r"[.?!]$", chunks[k - 1][-1][2]) and ok(chunks[k - 1] + c):
+        if weak and k > 0 and not re.search(r"[.?!]$", chunks[k - 1][-1][2]) and not opener(c[0]) and ok(chunks[k - 1] + c):
             chunks[k - 1] += c
             chunks.pop(k)
             continue
         k += 1
     for k in range(len(chunks) - 1):  # hard rule: never end on a function word
-        while len(chunks[k]) > 1 and bare(chunks[k][-1][2]) in DANGLING and not re.search(r"[.?!]$", chunks[k][-1][2]):
+        while (
+            len(chunks[k]) > 1
+            and bare(chunks[k][-1][2]) in DANGLING
+            and not re.search(r"[.?!]$", chunks[k][-1][2])
+            and not keep(chunks[k][-1], chunks[k + 1][0])
+        ):
             chunks[k + 1].insert(0, chunks[k].pop())
     chunks = [c for c in chunks if c]
     out = []
@@ -1008,7 +1118,7 @@ def chunk_words(
             out.append(c[:j])
             c = c[j:]
         out.append(c)
-    return fit_reading(out, max_chars, lines, rules, cuts, runtime)
+    return fit_reading(out, max_chars, lines, rules, cuts, runtime, opens)
 
 
 def split_lines(c: list[list], max_chars: int, lines: int) -> list[list[list]]:
@@ -1253,11 +1363,30 @@ def build_subs(
     mark_ass = ass_c((B.get("accent_color") or EMPHASIS_ACCENT).lstrip("#"))  # accent words: never white on white
     txt_ass = ass_c((B.get("text_color") or "#FFFFFF").lstrip("#"))
     esc = lambda s: s.replace("{", "(").replace("}", ")").replace("\\", "/")
+    scrim = lambda k: float((placed[k].get("scrim") or 0.0) if placed and k < len(placed) else 0.0)  # noqa: E731
+    scrim_ass = (B.get("outline_color") or "#101010").lstrip("#")
     for ci, c in enumerate(chunks):
         wrap = (placed[ci].get("wrap") if placed else None) or C["max_chars"]  # a cue narrowed beside a B-roll card
         lines = split_lines(c, wrap, C["lines"])
         f0, f1 = frs[ci][0], frs[ci][1]
         pos, sty = at(ci)
+        if scrim(ci) > 0:  # behind the text (layer 0): runs on across a back-to-back cue that has one too, never blinks
+            on = ci > 0 and touch[ci - 1] and scrim(ci - 1) > 0
+            run_on = ci < len(touch) and touch[ci] and scrim(ci + 1) > 0
+            x, y, w, h = placed[ci]["box"]
+            shape = scrim_mod.rounded_rect(W * x, H * y, W * (x + w), H * (y + h), fs * SCRIM_RADIUS)
+            fad = f"\\fad({0 if on else 80},{0 if run_on else 80})" if C["style"] == "clean" else ""
+            alpha = f"&H{round(255 * (1 - scrim(ci))):02X}&"
+            subs.append(
+                pysubs2.SSAEvent(
+                    start=ms(f0),
+                    end=ms(frs[ci + 1][0] if run_on else f1),
+                    style=sty,
+                    layer=0,
+                    text=f"{{\\an7\\pos(0,0)\\bord0\\shad0\\blur{round(fs * SCRIM_BLUR, 1)}"
+                    f"\\1c{ass_c(scrim_ass)}\\1a{alpha}{fad}\\p1}}{shape}",
+                )
+            )
         if C["style"] == "clean":
             marks = accent_marks([x for ln in lines for x in ln], C)
             if marks:
@@ -1274,7 +1403,7 @@ def build_subs(
             fin = 0 if ci > 0 and touch[ci - 1] else 80
             fout = 0 if ci < len(touch) and touch[ci] else 80
             fad = f"{{\\fad({fin},{fout})}}" if fin or fout else ""
-            subs.append(pysubs2.SSAEvent(start=ms(f0), end=ms(f1), style=sty, text=pos + fad + text))
+            subs.append(pysubs2.SSAEvent(start=ms(f0), end=ms(f1), style=sty, layer=1, text=pos + fad + text))
             continue
         flat = [w for ln in lines for w in ln]
         at_f = lambda t: min(max(round(t * rules.fps), f0), f1)  # noqa: E731,B023  (word edges inside the cue's frames)
@@ -1291,7 +1420,7 @@ def build_subs(
                     seg.append(f"{{\\1c{acc_ass}}}{esc(x[2])}{{\\1c{txt_ass}}}" if k == i else esc(x[2]))
                     k += 1
                 parts.append(" ".join(seg))
-            subs.append(pysubs2.SSAEvent(start=ms(s0), end=ms(s1), style=sty, text=pos + "\\N".join(parts)))
+            subs.append(pysubs2.SSAEvent(start=ms(s0), end=ms(s1), style=sty, layer=1, text=pos + "\\N".join(parts)))
     return subs
 
 
@@ -1304,6 +1433,8 @@ def caption_cfg(ctx: Ctx, W: int, H: int, overrides: dict | None = None) -> dict
     return {"captions": C, "brand": ctx.profile.section("brand_values")}
 
 
+SCRIM_RADIUS = 0.35  # the scrim's corner radius, as a share of the font size
+SCRIM_BLUR = 0.3  # the scrim's soft edge, as a share of the font size
 PROBE_FPS = 2.0  # the busy-UI / brightness probe samples the base picture at this rate
 PROBE_WIDTH = 320
 
@@ -1313,6 +1444,7 @@ def _inputs(ctx: Ctx) -> list[Path]:
     paths = [
         ctx.w("edl.json"),
         ctx.w("words.json"),
+        ctx.w("sentences.json"),  # a sentence the transcript ends on a pause starts a cue (``chunk_words``)
         ctx.w("transcribe.json"),
         ctx.w("ingest.json"),
         ctx.w("analysis.json"),
@@ -1433,29 +1565,38 @@ def faces_in_output(
     return {"samples": sorted(out, key=lambda x: x["t"])}
 
 
-def _probe(ctx: Ctx, cues: list[dict], pieces: list):  # noqa: ANN202
-    """``activity`` over the base picture (busy UI and brightness behind each cue) or None without a picture."""
-    from ..engines.face import decode  # noqa: PLC0415
+def picture_frames(ctx: Ctx, cues: list[dict], pieces: list, bspans: list[dict]):  # noqa: ANN202
+    """``frame_at(t)`` over the picture under the captions at every ``caption_scrim.sample_times`` of ``cues`` (a
+    B-roll span's rendered clip while one shows, else the main rush), or None without any picture."""
     from ..media import probe, video_stream  # noqa: PLC0415
 
+    rush, to_rush = None, lambda t: None  # noqa: E731
     try:
-        ing = read_artifact(ctx.w("ingest.json"), "ingest")
-        rush = Path(ing["main"])
-        offset = video_offset_s(ing, "main")
-        if video_stream(probe(rush)) is None:
-            return None
-        to_rush = lambda t: None if (tk := to_take(pieces, t)) is None else tk + offset  # noqa: E731
-        want = {int(round(r * PROBE_FPS)) for c in cues if (r := to_rush((c["t0"] + c["t1"]) / 2)) is not None}
-        frames = {}
-        for i, g in enumerate(decode(rush, PROBE_FPS, PROBE_WIDTH, "gray")):
-            if i in want:
-                frames[i] = g
-            if i >= max(want, default=-1):
-                break
-        return frame_activity(frames, PROBE_FPS, to_rush) if frames else None
+        ing = read_artifact(ctx.w("ingest.json"), "ingest") if ctx.w("ingest.json").exists() else {}
+        if ing.get("main") and video_stream(probe(Path(ing["main"]))) is not None:
+            rush, offset = Path(ing["main"]), video_offset_s(ing, "main")
+            to_rush = lambda t: None if (tk := to_take(pieces, t)) is None else tk + offset  # noqa: E731
+    except (RushesError, OSError, ValueError, KeyError) as e:
+        log(f"captions: no base picture probe ({e})")
+    windows = [(float(b["out0"]), float(b["out1"])) for b in bspans]
+    times = [t for c in cues for t in scrim_mod.sample_times(float(c["t0"]), float(c["t1"]), windows)]
+    if rush is None and not any(b.get("clip") for b in bspans):
+        return None
+    try:
+        return scrim_mod.picture_sampler(times, bspans, rush, to_rush, PROBE_FPS, PROBE_WIDTH)
     except (RushesError, OSError, ValueError, KeyError) as e:
         log(f"captions: no picture probe ({e}); placement uses faces and overlays only")
         return None
+
+
+def _probe(ctx: Ctx, cues: list[dict], pieces: list, bspans: list[dict] | None = None):  # noqa: ANN202
+    """``activity`` over the picture under the captions (busy detail and brightness behind each cue: the B-roll clip
+    while one shows, else the base picture) or None without a picture."""
+    bspans = bspans or []
+    frame_at = picture_frames(ctx, cues, pieces, bspans)
+    if frame_at is None:
+        return None
+    return scrim_mod.composite_activity(frame_at, [(float(b["out0"]), float(b["out1"])) for b in bspans])
 
 
 def _plain_tracks(ctx: Ctx, cues: list[dict], C: dict) -> None:
@@ -1692,7 +1833,8 @@ def _emphasis_captions(
     inputs=_inputs,
     outputs=["work/words_out.json", "work/captions.ass"],
     needs=[
-        *("work/edl.json", "work/words.json", "work/transcribe.json", "work/ingest.json", "work/analysis.json"),
+        *("work/edl.json", "work/words.json", "work/sentences.json", "work/transcribe.json", "work/ingest.json"),
+        "work/analysis.json",
         *("work/plan.json", "work/salience.json", "work/moves.json", "work/broll.json"),
         *("work/layout.json", "work/overlays/*.json"),
     ],
@@ -1736,8 +1878,10 @@ def captions(ctx: Ctx) -> None:
             ing_ok,
         )
         return
-    chunks = chunk_words(ow, int(C["max_chars"]), int(C["lines"]), rules, [p.out1 for p in pieces[:-1]], runtime)
     src_idx = source_indices(words, edl["pieces"], trimmed)
+    sents = read_artifact(ctx.w("sentences.json"), "sentences") if ctx.w("sentences.json").exists() else []
+    cut_at = [p.out1 for p in pieces[:-1]]
+    chunks = chunk_words(ow, int(C["max_chars"]), int(C["lines"]), rules, cut_at, runtime, sentence_starts(src_idx, sents))
     legacy_src_idx = source_indices(words, edl["pieces"])
     ov = ctx.edits().get("captions") or []  # edits.json caption overrides (rushes feedback apply writes them)
     spans = chunk_spans(chunks, src_idx)
@@ -1776,14 +1920,16 @@ def captions(ctx: Ctx) -> None:
     ovs = overlays_mod.floating(overlays_mod.load(ctx))  # a B-roll (base layer) is picture, not a box to avoid
     place = str(C.get("place", "band"))
     auto = place in ("auto", "band")  # band: one fixed baseline, only the style follows the picture
-    activity = _probe(ctx, cue_list, pieces) if auto and ing_ok and cue_list else None
-    lay = load_layout(ctx)
     bspans = load_spans(ctx)
+    activity = _probe(ctx, cue_list, pieces, bspans) if auto and cue_list else None
+    lay = load_layout(ctx)
     pinned = [(float(b["out0"]), float(b["out1"])) for b in bspans]  # the B-roll is the content: captions stay low
     segs = load_segments(ctx)  # the base picture's camera moves: faces sit where the moved frame shows them
     rewrap = lambda ci, m: [" ".join(x[2] for x in ln) for ln in split_lines(chunks[ci], m, C["lines"])]  # noqa: E731
     faces = layout_faces(analysis, pieces, lay, segs=segs, hidden=broll_hidden(bspans, fps))
     placed = place_cues(cue_list, faces, ovs, activity, C, W, H, pinned=pinned, rewrap=rewrap) if auto else None
+    for p in placed or []:  # a soft dark box behind a cue over busy detail (B-roll graphics in the band)
+        p["scrim"] = scrim_mod.scrim_for(p.get("busy"), C)
     subs = build_subs(chunks, cfg, W, H, placed, rules, runtime)
     subs.save(str(ctx.w("captions.ass")))
     plain = pysubs2.SSAFile()
@@ -1852,6 +1998,7 @@ def captions(ctx: Ctx) -> None:
                 ),
                 "lifted": sum(1 for p in placed or [] if p["baseline"] != float(C["position"])),
                 "halo": sum(1 for p in placed or [] if p["style"] == "halo"),
+                "scrim": sum(1 for p in placed or [] if p.get("scrim")),
                 "no_luma_probe": sum(1 for p in placed or [] if p.get("luma") is None),  # halo could not be decided
                 "warnings": [p["warning"] for p in placed or [] if p.get("warning")],
                 "cues": [
@@ -1859,6 +2006,8 @@ def captions(ctx: Ctx) -> None:
                     | ({"cx": p["cx"]} if p.get("cx", 0.5) != 0.5 else {})
                     | ({"wrap": p["wrap"]} if p.get("wrap") else {})
                     | ({"over_broll": True} if p.get("pinned") else {})
+                    | ({"busy": round(float(p["busy"]), 4)} if p.get("busy") is not None else {})
+                    | ({"scrim": p["scrim"]} if p.get("scrim") else {})
                     for p in placed or []
                 ],
             },
