@@ -20,7 +20,9 @@ serves the same schema under `data.events.json_schema`.
 `"schema": "rushes.event/1"`, and the envelope is the line with `rushes_json`. Logs and the human `OK` / `FAILED`
 lines go to stderr.
 
-`work/events.ndjson` holds the **current or latest run**. It is truncated when a run starts, under the run lock. A
+`work/events.ndjson` holds the **current or latest run**. It starts empty when a run starts, under the run lock; the
+previous run's stream first moves to `work/events/<run id>.ndjson` (the newest 20 are kept), so an earlier pass, such
+as the one before a qa auto-fix re-run, can still be reviewed. A
 reader that attaches late, such as a UI opened in the middle of a run or an agent resuming a session, reads the file
 from the top and then follows it. Each line is flushed as it is written. The run is over when a `run_end` line
 appears. Earlier runs are summarised in `state.json`, and their events are not kept.

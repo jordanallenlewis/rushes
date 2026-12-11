@@ -141,6 +141,41 @@ def test_work_file_written_and_truncated_per_run(tmp_path):
     assert [e["type"] for e in got] == ["run_start", "start", "done", "run_end"]  # only the latest run
 
 
+def test_every_earlier_run_is_kept_beside_the_current_one(tmp_path):
+    """A second pass in the same folder (qa's auto-fix re-run) never loses the first pass's events: the previous
+    stream moves to work/events/<its run id>.ndjson; work/events.ndjson is the current run's only."""
+    runs = []
+    for _ in range(3):
+        ev = Events()
+        ev.start_run(tmp_path, ["ingest"], take="t", profile="t")
+        ev.stage_start("ingest", "source")
+        ev.done("miss")
+        ev.end_run(True, None)
+        ev.close()
+        runs.append(json.loads((tmp_path / "work" / "events.ndjson").read_text().splitlines()[0])["run"])
+    hist = tmp_path / "work" / "events"
+    assert sorted(p.name for p in hist.glob("*.ndjson")) == sorted(f"{r}.ndjson" for r in runs[:2])
+    for r in runs[:2]:
+        kept = [json.loads(x) for x in (hist / f"{r}.ndjson").read_text().splitlines()]
+        assert [e["type"] for e in kept] == ["run_start", "start", "done", "run_end"] and kept[0]["run"] == r
+
+
+def test_history_keeps_only_the_newest_runs(tmp_path, monkeypatch):
+    from rushes import events as E
+
+    monkeypatch.setattr(E, "HISTORY_KEEP", 2)
+    work = tmp_path / "work"
+    work.mkdir()
+    for k in range(4):
+        (work / "events.ndjson").write_text(json.dumps({"type": "run_start", "run": f"r{k}"}) + "\n")
+        os.utime(work / "events.ndjson", (1000 + k, 1000 + k))
+        E.keep_previous(work)
+    assert sorted(p.name for p in (work / "events").glob("*.ndjson")) == ["r2.ndjson", "r3.ndjson"]
+    (work / "events.ndjson").write_text("not json\n")
+    assert E.keep_previous(work).name.endswith("-unknown.ndjson")
+    assert E.keep_previous(work) is None  # nothing left to keep
+
+
 def test_events_without_a_run_are_dropped(tmp_path):
     ev = Events()  # a Ctx outside `run` (tests, review): stage calls must be harmless no-ops
     ev.progress(piece=0, pieces=2)

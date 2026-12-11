@@ -12,7 +12,8 @@ calling thread started; a piece (``Events.piece``) and a call with ``stage=`` ca
 
 Stages never see the transport: they call ``ctx.events.progress(...)``, ``ctx.events.preview(path)`` and
 ``ctx.events.gate(name, ok)``; the runner (``rushes.pipeline``) emits the stage and run events. An ``Events`` writes to
-``work/events.ndjson`` of the run (truncated when a run starts, so a late reader gets the whole current run) and to any
+``work/events.ndjson`` of the run (a new file when a run starts, so a late reader gets the whole current run; the
+previous run's stream moves to ``work/events/<run>.ndjson``, so no pass is lost) and to any
 extra sinks (``rushes run --events -|fd:N|PATH``). A sink that fails (a reader that went away) is dropped with a log
 line; it never fails the run. Outside a run every call is a no-op, so stages can report unconditionally.
 """
@@ -25,6 +26,7 @@ import functools
 import io
 import json
 import os
+import re
 import stat
 import sys
 import threading
@@ -41,6 +43,40 @@ from .util import log
 SCHEMA_ID = "rushes.event/1"
 SCHEMA_FILE = Path(__file__).parent / "data" / "schema" / "event.schema.json"
 WORK_FILE = "events.ndjson"  # work/events.ndjson
+HISTORY_DIR = "events"  # work/events/<run>.ndjson: the event streams of earlier runs (passes) in this folder
+HISTORY_KEEP = 20
+
+
+def keep_previous(work: Path) -> Path | None:
+    """Move the previous run's work/events.ndjson to work/events/<its run id>.ndjson before a new run truncates it, so
+    every pass (a qa auto-fix re-run included) stays reviewable; only the newest ``HISTORY_KEEP`` are kept. The run id
+    is read from the file's first line (``run_start``); a file without one keeps its modification time as the name.
+    Never raises: the stream is a convenience."""
+    cur = work / WORK_FILE
+    try:
+        if not cur.is_file() or cur.stat().st_size == 0:
+            return None
+        with open(cur, encoding="utf-8") as f:
+            first = f.readline()
+        try:
+            run = str(json.loads(first).get("run") or "")
+        except (ValueError, AttributeError):
+            run = ""
+        if not re.fullmatch(r"[0-9A-Za-z_-]{1,64}", run):
+            run = time.strftime("%Y%m%dT%H%M%S", time.localtime(cur.stat().st_mtime)) + "-unknown"
+        hist = work / HISTORY_DIR
+        hist.mkdir(exist_ok=True)
+        dst = hist / f"{run}.ndjson"
+        os.replace(cur, dst)
+        old = sorted(hist.glob("*.ndjson"), key=lambda p: p.stat().st_mtime)
+        for p in old[: max(0, len(old) - HISTORY_KEEP)]:
+            p.unlink(missing_ok=True)
+        return dst
+    except OSError as e:
+        log(f"events: could not keep the previous work/{WORK_FILE} ({e})")
+        return None
+
+
 TERMINAL = ("done", "error")
 IN_STAGE = ("progress", "preview", "gate", "frame", "device", "notice", "considering", "decided")
 NOTICE_KINDS = ("warning", "notice")
@@ -311,6 +347,7 @@ class Events:
                 try:
                     w = self._outdir / "work"
                     w.mkdir(parents=True, exist_ok=True)
+                    keep_previous(w)
                     self._work = open(w / WORK_FILE, "w", buffering=1, encoding="utf-8")  # noqa: SIM115
                 except OSError as e:  # the stream is a convenience: never fail the run over it
                     log(f"events: cannot write work/{WORK_FILE} ({e}); continuing without it")
