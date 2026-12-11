@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import math
 import threading
 import time
 from dataclasses import dataclass
@@ -1653,3 +1654,63 @@ except KeyboardInterrupt:
     child.send_signal(signal.SIGTERM)
     assert child.wait(timeout=10) == 0
     assert marker.read_text() == "/v1/jobs/" + "a" * 32
+
+
+# ----------------------------------------------------------------------------- a configured worker is never passed over quietly
+def test_version_mismatch_warns_and_records_a_fallback(worker_factory, ctx_factory, monkeypatch):
+    """A reachable worker running other engine code (an old wheel) is not used: the run says so in a warning event,
+    the stage record's notices and its fallbacks, instead of quietly running the engine on this machine."""
+    w = worker_factory(busy_check=lambda: "")
+    monkeypatch.setenv("RUSHES_REMOTE_URL", w.url)
+    monkeypatch.setenv("RUSHES_REMOTE_TOKEN", TOKEN)
+    rm.reset_clients()
+    real = rm.Client.health
+
+    def old_worker(self, max_age=math.inf, *, wait_s=0):  # noqa: ANN001, ANN202
+        h = json.loads(json.dumps(real(self, max_age, wait_s=wait_s)))
+        for info in (h.get("engines") or {}).values():
+            info["version"] = "old-wheel"
+        return h
+
+    monkeypatch.setattr(rm.Client, "health", old_worker)
+    ctx = ctx_factory(**{"fake.engine": "fake/flaky-gpu"})
+    ctx.stage = "fake"
+    warns: list[tuple[str, str]] = []
+    monkeypatch.setattr(ctx.events, "notice", lambda kind, msg, **kw: warns.append((kind, msg)))
+    bound = select("fake", ctx)
+    assert "remote:cuda" not in bound.backends
+    bound.run(FakeReq(value=2), ctx)
+    rec = ctx.state["stages"]["fake"]
+    fb = [f for f in rec["fallbacks"] if f["from"] == "remote:cuda"]
+    assert fb and fb[0]["kind"] == "version_mismatch" and "update the worker" in fb[0]["error"]
+    assert any(n["kind"] == "remote_unused" for n in rec["notices"])
+    assert any(k == "warning" and "remote worker not used for fake/flaky-gpu" in m for k, m in warns)
+
+
+def test_worker_without_the_engine_warns_every_run(worker_factory, ctx_factory, monkeypatch):
+    """Said in each run, not once per process: a long-running `rushes serve` warns in its second run too."""
+    w = worker_factory(engines=["fake/ok"], busy_check=lambda: "")
+    monkeypatch.setenv("RUSHES_REMOTE_URL", w.url)
+    monkeypatch.setenv("RUSHES_REMOTE_TOKEN", TOKEN)
+    rm.reset_clients()
+    for _ in range(2):
+        notes: list[str] = []
+        ctx = ctx_factory(**{"fake.engine": "fake/flaky-gpu"})
+        ctx.stage = "fake"
+        monkeypatch.setattr(ctx.events, "notice", lambda kind, msg, _n=notes, **kw: _n.append(msg))
+        bound = select("fake", ctx)
+        assert [n["reason_kind"] for n in bound.notices] == ["not_offered"]
+        assert any("does not offer fake/flaky-gpu" in m for m in notes)
+
+
+def test_probe_selection_stays_silent(worker_factory, ctx_factory, monkeypatch):
+    """Cache keys and lane placement (probe) never warn: only the run's own selection does."""
+    w = worker_factory(engines=["fake/ok"], busy_check=lambda: "")
+    monkeypatch.setenv("RUSHES_REMOTE_URL", w.url)
+    monkeypatch.setenv("RUSHES_REMOTE_TOKEN", TOKEN)
+    rm.reset_clients()
+    notes: list[str] = []
+    ctx = ctx_factory(**{"fake.engine": "fake/flaky-gpu"})
+    monkeypatch.setattr(ctx.events, "notice", lambda kind, msg, **kw: notes.append(msg))
+    assert select("fake", ctx, probe=True).notices == []
+    assert notes == []

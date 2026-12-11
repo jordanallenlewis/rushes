@@ -1552,8 +1552,76 @@ def wrap(
         return engine, backends
     except EngineError as e:
         _say_local(rem.client, m.id, e, backends)  # unreachable or refused: local backends, said once
+        _unused(m.id, acc, backends, e.kind, e.message, notices, warn)
         return engine, backends
-    return _front(engine, rem, remote_backends(engine, rem.client), backends, acc)
+    rb = remote_backends(engine, rem.client)
+    if not rb:
+        kind, why = why_not_offered(engine, rem.client)
+        _unused(m.id, _worker_gpu(engine, rem.client, acc), backends, kind, why, notices, warn)
+    return _front(engine, rem, rb, backends, acc)
+
+
+def why_not_offered(engine: Engine, client: Client) -> tuple[str, str]:
+    """``(kind, reason)`` a reachable worker offers no GPU backend for ``engine``: ``version_mismatch`` (the worker
+    runs other engine code: update it), ``blocked`` (preflight: it lacks the model this run selected) or
+    ``not_offered`` (it does not advertise the engine, or only on its CPU)."""
+    m = engine.manifest
+    if m.id in client.blocked_engines:
+        return "blocked", printable(redact_url(client.blocked_engines[m.id]), 300)
+    try:
+        info = (client.health_or_known().get("engines") or {}).get(m.id) or {}
+    except EngineError as e:
+        return e.kind, e.message
+    if not info:
+        return "not_offered", f"the worker does not offer {m.id}"
+    if info.get("version") != m.version:
+        return "version_mismatch", _version_mismatch(m, info)
+    return "not_offered", f"the worker offers {m.id} on no GPU backend"
+
+
+def _worker_gpu(engine: Engine, client: Client, acc: str) -> str:
+    """The worker's GPU backend for ``engine`` as its health names it (whatever the version), else ``acc``."""
+    try:
+        info = (client.health_or_known().get("engines") or {}).get(engine.manifest.id) or {}
+    except EngineError:
+        return acc
+    gpus = [b for b in info.get("backends") or () if b != "cpu" and b in ENGINE_BACKENDS]
+    return acc if acc in ENGINE_BACKENDS or not gpus else gpus[0]
+
+
+def unused_notice(engine_id: str, from_b: str, to_b: str, kind: str, reason: str) -> dict:
+    """The ``remote_unused`` notice for a stage record: a configured worker was not used, why, and where the engine
+    runs instead. `BoundEngine.attempt` also records it as a fallback, so a run never moves off the worker quietly."""
+    msg = f"remote worker not used for {engine_id} ({reason}); running it on {to_b} instead, which can be far slower"
+    return {
+        "kind": "remote_unused",
+        "engine": engine_id,
+        "from": from_b,
+        "to": to_b,
+        "reason_kind": kind,
+        "reason": reason,
+        "message": printable(redact_url(msg), 600),
+    }
+
+
+def _unused(
+    engine_id: str,
+    acc: str,
+    backends: tuple[str, ...],
+    kind: str,
+    reason: str,
+    notices: list[dict] | None,
+    warn: Callable[[str], None] | None,
+) -> None:
+    """A configured worker is not used for ``engine_id`` (``kind``/``reason``): a warning event for the run and a
+    ``remote_unused`` notice (and so a fallback) in the stage record. Said every time, not once per process: a long
+    running ``rushes serve`` must warn in each run, not only the first."""
+    to = backends[0] if backends else "a local engine"
+    n = unused_notice(engine_id, PREFIX + (acc if acc in ENGINE_BACKENDS else "gpu"), to, kind, reason)
+    if notices is not None:
+        notices.append(n)
+    if warn is not None:
+        warn(n["message"])
 
 
 def _say_local(client: Client, engine_id: str, e: EngineError, backends: tuple[str, ...]) -> None:

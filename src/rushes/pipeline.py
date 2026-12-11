@@ -1131,10 +1131,13 @@ def preflight_plan(ctx: Ctx, stages: dict[str, Stage], names: list[str]) -> dict
             candidates += [_plan_candidate(sctx, bound.local, backend) for backend in bound.local.backends]
         primary = candidates[0][0]
         decision = "remote" if primary["backend"].startswith("remote:") else "local"
+        unused = next((n for n in getattr(bound, "notices", None) or () if n.get("kind") == "remote_unused"), None)
         if rejected:
             decision = "local_remote_model_missing"
         elif cold.get("decision") == "local":
             decision = "local_after_cold_start"
+        elif unused is not None and decision == "local":  # a configured worker passed over (an old wheel): say why
+            decision = f"local_remote_{unused.get('reason_kind') or 'unused'}"
         plan = {
             **primary,
             "family": st.engine,
@@ -1145,6 +1148,8 @@ def preflight_plan(ctx: Ctx, stages: dict[str, Stage], names: list[str]) -> dict
         }
         if cold.get("reason"):
             plan["remote_reason"] = cold["reason"]
+        elif unused is not None:
+            plan["remote_reason"] = unused.get("reason")
         out[name] = plan
         _ensure_preflight_models(ctx, name, candidates)
     return out
