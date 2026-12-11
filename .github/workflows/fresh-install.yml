@@ -83,6 +83,7 @@ jobs:
   wheel:
     needs: build
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
     permissions: {contents: read}
     strategy:
       fail-fast: false
@@ -140,6 +141,9 @@ jobs:
       - name: rushes doctor
         run: '"$VENV_BIN/rushes" doctor'
       - name: First run on the CC0 sample take (README), CPU only
+        # FFmpeg 9.1 (Homebrew, Windows builds) hangs in the AAC encode: issue #11. Non-blocking there until fixed.
+        continue-on-error: ${{ matrix.os != 'ubuntu-latest' }}
+        timeout-minutes: 10
         run: |
           cp -R examples/sample-take "$RUNNER_TEMP/sample-take"
           "$VENV_BIN/rushes" run "$RUNNER_TEMP/sample-take" --profile talking-head --hardware cpu
