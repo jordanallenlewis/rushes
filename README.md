@@ -14,6 +14,8 @@ You steer every decision alongside the agent, or hand it the whole run.</p>
 > releases, including to the CLI, profiles and output layout; it is not yet ready for production work. Bug reports and
 > feedback are very welcome in [Issues](https://github.com/jordanallenlewis/rushes/issues) and
 > [Discussions](https://github.com/jordanallenlewis/rushes/discussions).
+>
+> What 1.0 means and what comes before it: [ROADMAP.md](ROADMAP.md).
 
 <p align="center">
   <a href="#example"><img src="docs/assets/demo/before-after.webp" width="800"
