@@ -17,6 +17,14 @@ from rushes.engines.testing import FakeReq, FakeRes
 from rushes.worker import Worker, make_server
 
 TOKEN = "test-token-0123456789"
+
+
+@pytest.fixture(autouse=True)
+def in_process_test_engines(monkeypatch):
+    """This module tests lease bookkeeping with module-local thread events, not process isolation."""
+    monkeypatch.setenv("RUSHES_WORKER_ISOLATE", "0")
+
+
 RUNS: list[str] = []
 RUN_FOR_S = [1.0]
 STARTED = threading.Event()

@@ -34,6 +34,7 @@ class _Control:
 
 @pytest.fixture
 def released(monkeypatch):
+    monkeypatch.setenv("RUSHES_WORKER_ISOLATE", "0")
     calls: list[float] = []
     monkeypatch.setattr(W, "release_sessions", lambda: calls.append(time.monotonic()))
     monkeypatch.setattr(W, "_gpu_memory", lambda: "1234/16303 MiB")
@@ -205,6 +206,7 @@ def clip(tmp_path) -> Path:
 
 @pytest.fixture
 def served(tmp_path, monkeypatch):
+    monkeypatch.setenv("RUSHES_WORKER_ISOLATE", "0")
     monkeypatch.setenv("RUSHES_MATTE_BATCH", "4")
     monkeypatch.setattr(mt, "_clock", CLOCK)
     # the worker's per-job VRAM telemetry also reads free memory: keep these probes for the matte batch plan alone
@@ -250,6 +252,15 @@ def test_plan_batch_fits_free_memory_minus_the_margin():
     assert "less than one frame" in mt.plan_batch(4, free_mib=FRAME_MIB // 2, frame_mib=FRAME_MIB)[1]
     # memory this session already holds (its arena from an earlier batch) counts as available to it
     assert mt.plan_batch(4, free_mib=margin, frame_mib=FRAME_MIB, held_mib=2 * FRAME_MIB)[0] == 2
+
+
+def test_arena_limit_and_resolution_bound_the_batch():
+    assert hardware.cuda_arena_limit_mib({"free_mib": 900, "total_mib": 16303}) == 1024
+    assert hardware.cuda_arena_limit_mib({"free_mib": 12000, "total_mib": 16303}) == 12000 - 1536
+    small = mt.plan_batch(8, free_mib=14000, frame_mib=1000, limit_mib=9000, frame_width=1920, frame_height=1080)[0]
+    large = mt.plan_batch(8, free_mib=14000, frame_mib=1000, limit_mib=9000, frame_width=3840, frame_height=2160)[0]
+    assert small == 7  # the 9 GiB arena ceiling still retains the 1 GiB working margin
+    assert large == 1 and large < small
 
 
 def test_batch_is_sized_to_free_vram_and_the_client_gets_a_warning(served, clip, tmp_path, monkeypatch):

@@ -700,6 +700,85 @@ class _CpuShareGuard:
             )
 
 
+CUDA_ARENA_RESERVE_MIB = 1536
+CUDA_ARENA_MIN_MIB = 1024
+
+
+def cuda_arena_limit_mib(memory: tuple[int, int] | dict | None) -> int | None:
+    """Bound an ORT CUDA arena below currently free VRAM, retaining 1.5 GiB for the desktop and driver.
+
+    A caller with only total memory gets the conservative 80% fallback. The minimum is one GiB because ORT cannot
+    usefully load these vision models below that; process isolation remains the hard cleanup boundary.
+    """
+    if memory is None:
+        return None
+    if isinstance(memory, dict):
+        free, total = memory.get("free_mib"), memory.get("total_mib")
+    else:
+        free, total = memory
+    if isinstance(free, (int, float)) and free > 0:
+        return max(CUDA_ARENA_MIN_MIB, int(free) - CUDA_ARENA_RESERVE_MIB)
+    if isinstance(total, (int, float)) and total > 0:
+        return max(CUDA_ARENA_MIN_MIB, int(float(total) * 0.8))
+    return None
+
+
+class _ArenaShrinkSession:
+    """Add ORT's CUDA arena-shrink request to every run, falling back once if this ORT build lacks it."""
+
+    _warned = False
+
+    def __init__(self, sess) -> None:  # noqa: ANN001
+        self._sess = sess
+        self._enabled = True
+
+    def __getattr__(self, name: str):  # noqa: ANN204
+        return getattr(self._sess, name)
+
+    def _options(self):  # noqa: ANN202
+        import onnxruntime as ort  # noqa: PLC0415
+
+        opts = ort.RunOptions()
+        opts.add_run_config_entry("memory.enable_memory_arena_shrinkage", "gpu:0")
+        return opts
+
+    def _unsupported(self, e: Exception) -> None:
+        self._enabled = False
+        if not type(self)._warned:
+            type(self)._warned = True
+            log(f"hardware: onnxruntime arena shrinkage is unavailable; continuing without it ({type(e).__name__}: {e})")
+
+    def run(self, outputs, inputs, run_options=None):  # noqa: ANN001, ANN201
+        if run_options is not None:
+            return self._sess.run(outputs, inputs, run_options)
+        if not self._enabled:
+            return self._sess.run(outputs, inputs)
+        try:
+            return self._sess.run(outputs, inputs, self._options())
+        except Exception as e:  # noqa: BLE001 - older ORT builds reject this optional run entry
+            if not isinstance(e, (AttributeError, TypeError)) and not any(
+                text in str(e).lower() for text in ("arena_shrink", "arena shrink", "run config", "run option")
+            ):
+                raise
+            self._unsupported(e)
+            return self._sess.run(outputs, inputs)
+
+    def run_with_iobinding(self, binding, run_options=None):  # noqa: ANN001, ANN201
+        if run_options is not None:
+            return self._sess.run_with_iobinding(binding, run_options)
+        if not self._enabled:
+            return self._sess.run_with_iobinding(binding)
+        try:
+            return self._sess.run_with_iobinding(binding, self._options())
+        except Exception as e:  # noqa: BLE001
+            if not isinstance(e, (AttributeError, TypeError)) and not any(
+                text in str(e).lower() for text in ("arena_shrink", "arena shrink", "run config", "run option")
+            ):
+                raise
+            self._unsupported(e)
+            return self._sess.run_with_iobinding(binding)
+
+
 def ort_session(
     model: Path,
     providers: list[str],
@@ -748,9 +827,26 @@ def ort_session(
         opts.enable_profiling = True
         opts.profile_file_prefix = str(Path(tempfile.gettempdir()) / f"rushes-ort-{os.getpid()}-{Path(model).stem}")
     kwargs: dict[str, object] = {"sess_options": opts, "providers": names}
-    if provider_options:
-        kwargs["provider_options"] = [provider_options.get(name, {}) for name in names]
-    sess = ort.InferenceSession(str(model), **kwargs)
+    effective_options = {name: dict(opts) for name, opts in (provider_options or {}).items()}
+    if "CUDAExecutionProvider" in names:
+        cuda = effective_options.setdefault("CUDAExecutionProvider", {})
+        cuda.setdefault("arena_extend_strategy", "kSameAsRequested")
+        limit = cuda_arena_limit_mib(gpu_memory_mib("cuda"))
+        if limit is not None:
+            cuda.setdefault("gpu_mem_limit", str(limit * (1 << 20)))
+    if effective_options:
+        kwargs["provider_options"] = [effective_options.get(name, {}) for name in names]
+    try:
+        sess = ort.InferenceSession(str(model), **kwargs)
+    except TypeError as e:
+        if "provider_options" not in str(e) or "provider_options" not in kwargs:
+            raise
+        # Compatibility with old/minimal ORT bindings; the disposable worker child remains the hard memory boundary.
+        log("hardware: this onnxruntime build does not accept CUDA provider memory options")
+        kwargs.pop("provider_options")
+        sess = ort.InferenceSession(str(model), **kwargs)
+    if "CUDAExecutionProvider" in names:
+        sess = _ArenaShrinkSession(sess)
     if wanted:
         active = list(sess.get_providers() or [])
         if not active or active[0] not in gpu:

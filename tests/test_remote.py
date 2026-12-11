@@ -148,6 +148,12 @@ class Running:
         self.server.server_close()
 
 
+@pytest.fixture(autouse=True)
+def _in_process_engines(monkeypatch):
+    """These tests register fake engines in this process; child-process isolation has its own tests."""
+    monkeypatch.setenv("RUSHES_WORKER_ISOLATE", "0")
+
+
 @pytest.fixture
 def worker_factory(tmp_path):
     running: list[Running] = []

@@ -72,6 +72,7 @@ def probe(backend: str) -> dict | None:
 
 @pytest.fixture(autouse=True)
 def fakes(monkeypatch):
+    monkeypatch.setenv("RUSHES_WORKER_ISOLATE", "0")
     monkeypatch.setattr(W, "RELEASE_HOOKS", [_release_fakes])
     monkeypatch.setattr(W, "_gpu_memory", lambda: "")
     CACHE.clear()

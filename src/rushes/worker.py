@@ -26,6 +26,7 @@ import contextlib
 import hashlib
 import hmac
 import json
+import multiprocessing
 import os
 import queue
 import re
@@ -48,11 +49,38 @@ from .engines.remote import PROTOCOL, PROTOCOL_MINOR, SHA_RE, decode_value, enco
 from .events import relay
 
 STREAM_HEARTBEAT_S = 5.0  # detects a disconnected streaming client promptly even when an engine is quiet
+CANCEL_GRACE_S = 10.0  # cooperative child cancellation before a stuck runtime is terminated
 MIN_LEASE_S = 2.0
 MAX_LEASE_S = 300.0
 MAX_CHUNK = 256 << 20
 MAX_RUN_BODY = 8 << 20  # a run request is JSON with blob references, never file data: a few KB in practice
 JOB_RE = re.compile(r"^[0-9a-f]{32}$")
+
+
+class SharedLock:
+    """A cross-process lock (a spawn-context ``multiprocessing.Lock``) with the ``locked()`` probe ``threading.Lock`` has."""
+
+    def __init__(self, lock: Any) -> None:
+        self._lock = lock
+
+    def acquire(self, block: bool = True, timeout: float | None = None) -> bool:
+        return self._lock.acquire(block, timeout)
+
+    def release(self) -> None:
+        self._lock.release()
+
+    def locked(self) -> bool:
+        if self._lock.acquire(False):
+            self._lock.release()
+            return False
+        return True
+
+    def __enter__(self) -> SharedLock:
+        self._lock.acquire()
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self._lock.release()
 
 
 class JobControl:
@@ -176,6 +204,11 @@ def vram_line(report: dict) -> str:
     def fmt(sample: dict | None) -> str:
         return f"{sample['used_mib']}/{sample['total_mib']} MiB used" if sample else "unknown"
 
+    if "before" in report:
+        return (
+            f"vram: before {fmt(report.get('before'))}; child peak {fmt(report.get('child_peak'))}; "
+            f"after exit {fmt(report.get('after_exit'))}"
+        )
     parts = [f"before load {fmt(report.get('before_load'))}"]
     if report.get("evicted"):
         parts.append(f"evicted {', '.join(report['evicted'])} -> {fmt(report.get('after_evict'))}")
@@ -225,6 +258,7 @@ class DeviceSessions:
         backend: str = "",
         need_mib: float = 0.0,
         report: dict | None = None,
+        isolated: bool = False,
     ):
         report = {} if report is None else report
         report.update(backend=backend, need_mib=int(need_mib), policy=self.policy.keep_warm, evicted=[])
@@ -246,7 +280,7 @@ class DeviceSessions:
             old = self.key
             # A different configuration evicts the resident one; nothing tracked but less free memory than the engine
             # declares also releases (caches an earlier job left, the allocator's spare blocks) before it loads.
-            switch = old != key and (old is not None or short)
+            switch = not isolated and old != key and (old is not None or short)
             if old != key:
                 self.pending_failure = False
             self.switching = switch  # the new key is published, but no job enters until the old sessions are gone
@@ -275,13 +309,17 @@ class DeviceSessions:
             failed = True
             raise
         finally:
-            report["after_load"] = self.probe(backend)  # the job has run; its sessions are still resident
+            report["after_load"] = self.probe(backend)  # in isolation this is sampled after the child has exited
             report["released"] = report["kept_warm"] = False
             with self.cv:
                 self.users -= 1
                 self.pending_failure |= failed
                 release, why = False, ""
-                if self.users == 0 and self.key is not None:
+                if isolated and self.users == 0:
+                    # The child owned every runtime/session and has exited. Nothing can be warm in this process.
+                    self.key = None
+                    self.pending_failure = False
+                elif self.users == 0 and self.key is not None:
                     if self.pending_failure:
                         # Cancellation (client request, lease expired, client gone) or an error gives the device back:
                         # the owner's apps get the memory, and a retry builds fresh.
@@ -338,6 +376,101 @@ def release_sessions() -> None:
 
 # More callables that drop cached models when the worker releases its sessions (engines outside matte and depth).
 RELEASE_HOOKS: list[Callable[[], None]] = []
+
+
+def worker_engines(engine_ids: Sequence[str] | None = None) -> dict[str, Any]:
+    """Build the worker engine registry in this process.
+
+    Spawned GPU workers deliberately do not inherit an engine object: importing the request's module and the core
+    ports rebuilds the same registry, without carrying a CUDA runtime or model session across the process boundary.
+    """
+    from .engines import builtin_ports  # noqa: PLC0415
+
+    builtin_ports()
+    if engine_ids is None:
+        return {eid: eng for port in PORTS.values() for eid, eng in port.engines().items() if eng.manifest.isolation == "inproc"}
+    out: dict[str, Any] = {}
+    for eid in engine_ids:
+        family = eid.split("/", 1)[0]
+        eng = PORTS[family].engines().get(eid) if family in PORTS else None
+        if eng is not None and eng.manifest.isolation == "inproc":
+            out[eid] = eng
+    return out
+
+
+def _child_error(eid: str, backend: str, error: BaseException) -> dict[str, str]:
+    if isinstance(error, EngineError):
+        return {"kind": error.kind, "message": error.message}
+    if isinstance(error, MemoryError) or "outofmemory" in type(error).__name__.lower():
+        return {"kind": "oom", "message": f"{eid} ran out of memory on the worker"}
+    return {"kind": "failed", "message": f"{eid} on the worker's {backend}: {type(error).__name__}: {error}"}
+
+
+def _run_engine_child(  # noqa: PLR0913
+    conn: Any,
+    cancel: Any,
+    infer_lock: Any,
+    engine_ids: Sequence[str] | None,
+    eid: str,
+    req: Any,
+    backend: str,
+    params: dict[str, Any],
+    scratch: Path,
+    threads: int,
+) -> None:
+    """Spawn target: construct and run one engine, sending only pickle-safe events and its typed result home."""
+    try:
+        eng = worker_engines(engine_ids).get(eid)
+        if eng is None:
+            raise EngineError("unavailable", f"this worker child could not load {eid}")
+        from .engines.matte import MatteLowBatchReq, MatteLowBatchRes, MatteLowReq  # noqa: PLC0415
+
+        split = isinstance(req, (MatteLowReq, MatteLowBatchReq))
+
+        def send(kind: str, value: Any) -> None:
+            conn.send((kind, value))
+
+        ctx = EngineCtx(
+            backend=backend,
+            scratch=scratch,
+            params=params,
+            log=lambda line: send("log", str(line)[:500]),
+            threads=threads,
+            infer_lock=infer_lock if split else None,
+            cancelled=cancel.is_set,
+            warn=lambda line: send("warning", str(line)[:500]),
+            diagnostics=lambda found: send("diagnostics", found),
+        )
+        gate = contextlib.nullcontext() if split else infer_lock
+        with gate, relay(lambda item: send("event", item)):
+            if isinstance(req, MatteLowBatchReq) and not getattr(eng, "remote_batch", False):
+                results = []
+                for i, item in enumerate(req.requests):
+                    if cancel.is_set():
+                        raise EngineError("failed", "remote job cancelled")
+                    sub = scratch / f"batch-{i}"
+                    sub.mkdir()
+                    subctx = EngineCtx(
+                        backend,
+                        sub,
+                        params,
+                        ctx.log,
+                        threads=threads,
+                        infer_lock=infer_lock,
+                        cancelled=cancel.is_set,
+                        warn=ctx.warn,
+                        diagnostics=ctx.diagnostics,
+                    )
+                    results.append(eng.run(item, subctx))
+                result = MatteLowBatchRes(results)
+            else:
+                result = eng.run(req, ctx)
+        conn.send(("result", result))
+    except BaseException as e:  # child must turn every ordinary failure into a stable wire error
+        with contextlib.suppress(Exception):
+            conn.send(("error", _child_error(eid, backend, e)))
+    finally:
+        conn.close()
 
 
 def busy_from_cmd(cmd: str) -> Callable[[], str]:
@@ -426,7 +559,8 @@ class Worker:
         self.job_ttl_s = job_ttl_s
         self.keep_awake = keep_awake
         self.device_memory = device_memory  # backend -> total GB (None: unknown); default `hardware.gpu_vram_gb`
-        self.gpu = threading.Lock()  # model calls are serialized; request decode/encode/network work overlaps them
+        self.mp = multiprocessing.get_context("spawn")
+        self.gpu = SharedLock(self.mp.Lock())  # shared by spawned jobs: model calls serialize across child processes
         self.sessions = DeviceSessions(vram_policy, vram_probe)  # one model configuration resident at a time
         self.inflight = threading.BoundedSemaphore(max(2, int(max_inflight)))
         self.active: dict[str, JobControl] = {}
@@ -442,27 +576,11 @@ class Worker:
 
     # ---- engines
     def engines(self) -> dict[str, Any]:
-        if self.engine_ids is None:
-            from .engines import builtin_ports  # noqa: PLC0415
-
-            out = {}
-            for p in builtin_ports():
-                out.update({k: e for k, e in p.engines().items() if e.manifest.isolation == "inproc"})
-            return out
-        out = {}
-        for eid in self.engine_ids:
-            fam = eid.split("/")[0]
-            if fam not in PORTS:
-                try:
-                    from .engines import builtin_ports  # noqa: PLC0415
-
-                    builtin_ports()
-                except Exception as e:  # noqa: BLE001
-                    _log(f"loading engines: {type(e).__name__}: {e}")
-            eng = PORTS[fam].engines().get(eid) if fam in PORTS else None
-            if eng is not None and eng.manifest.isolation == "inproc":
-                out[eid] = eng
-        return out
+        try:
+            return worker_engines(self.engine_ids)
+        except Exception as e:  # noqa: BLE001
+            _log(f"loading engines: {type(e).__name__}: {e}")
+            return {}
 
     def health(self) -> dict:
         now = time.monotonic()
@@ -659,6 +777,95 @@ class Worker:
         control.cancel(reason)
         return True
 
+    @staticmethod
+    def _isolation_enabled(backend: str) -> bool:
+        return backend != "cpu" and os.environ.get("RUSHES_WORKER_ISOLATE", "1").strip().lower() not in {
+            "0",
+            "false",
+            "no",
+            "off",
+        }
+
+    def _isolated_run(  # noqa: PLR0913
+        self,
+        eid: str,
+        req: Any,
+        backend: str,
+        params: dict[str, Any],
+        out: Path,
+        threads: int,
+        control: JobControl,
+        emit: Callable[[dict], None],
+        job_log: Callable[[object], None],
+        job_warn: Callable[[object], None],
+        job_diagnostics: Callable[[dict], None],
+        vram: dict,
+    ) -> Any:
+        """Run one GPU engine in a fresh spawn child and drain its events while watching cancellation and VRAM."""
+        parent, child = self.mp.Pipe(duplex=False)
+        cancelled = self.mp.Event()
+        process = self.mp.Process(
+            target=_run_engine_child,
+            args=(child, cancelled, self.gpu, self.engine_ids, eid, req, backend, params, out, threads),
+            name=f"rushes-{eid.replace('/', '-')}",
+        )
+        before = self.sessions.probe(backend)
+        vram["before"] = before
+        vram["child_peak"] = before
+        result: Any = None
+        error: dict[str, str] | None = None
+        cancel_at: float | None = None
+        process.start()
+        child.close()
+        try:
+            while process.is_alive() or parent.poll():
+                if control.event.is_set():
+                    cancelled.set()
+                    cancel_at = cancel_at or time.monotonic()
+                    if time.monotonic() - cancel_at >= CANCEL_GRACE_S and process.is_alive():
+                        process.terminate()
+                sample = self.sessions.probe(backend)
+                peak = vram.get("child_peak")
+                if sample and (not peak or sample.get("used_mib", -1) > peak.get("used_mib", -1)):
+                    vram["child_peak"] = sample
+                if not parent.poll(0.05):
+                    continue
+                try:
+                    kind, value = parent.recv()
+                except EOFError:
+                    break
+                if kind == "log":
+                    job_log(value)
+                elif kind == "warning":
+                    job_warn(value)
+                elif kind == "diagnostics":
+                    job_diagnostics(value)
+                elif kind == "event":
+                    emit(value)
+                elif kind == "result":
+                    result = value
+                elif kind == "error":
+                    error = value
+            process.join()
+        finally:
+            if process.is_alive():
+                process.terminate()
+                process.join(5)
+                if process.is_alive():
+                    process.kill()
+                    process.join(5)
+            parent.close()
+        vram["after_exit"] = self.sessions.probe(backend)
+        if control.event.is_set():
+            raise EngineError("failed", f"remote job cancelled ({control.reason or 'client request'})")
+        if error is not None:
+            raise EngineError(error.get("kind", "failed"), error.get("message", f"{eid} child failed"))
+        if process.exitcode != 0 or result is None:
+            code = process.exitcode
+            kind = "oom" if code in (-9, 9, 137, -1073741801, -1073741676, -1073740791) else "failed"
+            raise EngineError(kind, f"{eid} worker child exited with code {code}")
+        return result
+
     def _sweep_jobs(self) -> None:
         cutoff = time.time() - self.job_ttl_s
         for d in self.jobs.iterdir():
@@ -731,6 +938,7 @@ class Worker:
             from .engines.matte import MatteLowBatchReq, MatteLowBatchRes, MatteLowReq  # noqa: PLC0415
 
             split = isinstance(req, (MatteLowReq, MatteLowBatchReq))
+            isolated = self._isolation_enabled(backend)
 
             def job_log(line: object) -> None:
                 text = str(line)[:500]
@@ -761,11 +969,13 @@ class Worker:
             session_key = (eid, backend, json.dumps(params, sort_keys=True, default=str))
             need_mib = 0.0 if backend == "cpu" else float(getattr(eng.manifest, "mem_gb", 0.0) or 0.0) * 1024
             vram: dict = {}
-            hold = self.sessions.hold(session_key, control, job_log, backend=backend, need_mib=need_mib, report=vram)
+            hold = self.sessions.hold(
+                session_key, control, job_log, backend=backend, need_mib=need_mib, report=vram, isolated=isolated
+            )
             try:
                 with self.inflight, self.keep_awake(), hold:
                     control.check()
-                    gate = contextlib.nullcontext() if split else self.gpu
+                    gate = contextlib.nullcontext() if split or isolated else self.gpu
                     _log(f"job {control.jid[:8]} {eid} on {backend} starts; GPU {_gpu_memory() or 'unknown'}")
                     with gate:
                         reason = self.busy_check()  # again after this request has reached its bounded execution slot
@@ -774,28 +984,44 @@ class Worker:
                         self.stats["runs"] += 1
                         t0 = time.monotonic()
                         try:
-                            with relay(emit):
-                                if isinstance(req, MatteLowBatchReq) and not getattr(eng, "remote_batch", False):
-                                    results = []
-                                    for i, item in enumerate(req.requests):
-                                        control.check()
-                                        sub = out / f"batch-{i}"
-                                        sub.mkdir()
-                                        subctx = EngineCtx(
-                                            backend,
-                                            sub,
-                                            params,
-                                            ctx.log,
-                                            threads=ctx.threads,
-                                            infer_lock=self.gpu,
-                                            cancelled=control.event.is_set,
-                                            warn=job_warn,
-                                            diagnostics=job_diagnostics,
-                                        )
-                                        results.append(eng.run(item, subctx))
-                                    res = MatteLowBatchRes(results)
-                                else:
-                                    res = eng.run(req, ctx)
+                            if isolated:
+                                res = self._isolated_run(
+                                    eid,
+                                    req,
+                                    backend,
+                                    params,
+                                    out,
+                                    ctx.threads,
+                                    control,
+                                    emit,
+                                    job_log,
+                                    job_warn,
+                                    job_diagnostics,
+                                    vram,
+                                )
+                            else:
+                                with relay(emit):
+                                    if isinstance(req, MatteLowBatchReq) and not getattr(eng, "remote_batch", False):
+                                        results = []
+                                        for i, item in enumerate(req.requests):
+                                            control.check()
+                                            sub = out / f"batch-{i}"
+                                            sub.mkdir()
+                                            subctx = EngineCtx(
+                                                backend,
+                                                sub,
+                                                params,
+                                                ctx.log,
+                                                threads=ctx.threads,
+                                                infer_lock=self.gpu,
+                                                cancelled=control.event.is_set,
+                                                warn=job_warn,
+                                                diagnostics=job_diagnostics,
+                                            )
+                                            results.append(eng.run(item, subctx))
+                                        res = MatteLowBatchRes(results)
+                                    else:
+                                        res = eng.run(req, ctx)
                         except EngineError:
                             raise
                         except MemoryError as e:

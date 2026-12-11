@@ -312,7 +312,7 @@ def _trt_cache_dir(model: Path, source_sha: str) -> Path:
 
 
 def _new_session(model: Path, source: Path, backend: str, threads: int, cuda_algo: str, trt: bool):  # noqa: ANN202
-    from ..hardware import model_backend, ort_session  # noqa: PLC0415
+    from ..hardware import cuda_arena_limit_mib, gpu_memory_mib, model_backend, ort_session  # noqa: PLC0415
 
     low = model_backend(backend) == "cpu"
     if model_backend(backend) != "cuda":
@@ -322,6 +322,8 @@ def _new_session(model: Path, source: Path, backend: str, threads: int, cuda_alg
         "use_tf32": "1",
         "arena_extend_strategy": "kSameAsRequested",
     }
+    if (limit := cuda_arena_limit_mib(gpu_memory_mib(backend))) is not None:
+        cuda["gpu_mem_limit"] = str(limit * (1 << 20))
     prepend: list[str] = []
     options: dict[str, dict[str, object]] = {"CUDAExecutionProvider": cuda}
     if trt:
@@ -549,7 +551,16 @@ def birefnet(req: MatteReq | MatteLowReq | MatteLowBatchReq, ctx: EngineCtx) -> 
     ctx.log(f"onnxruntime providers on {ctx.backend}: {', '.join(get()) if callable(get) else 'unknown'}")
     ctx.log(f"effective precision on {ctx.backend}: {precision}")
     model, size = birefnet_model(sess, INPUT_SIZE[name], ctx.log)
-    model = replace(model, frame_mib=batch_frame_mib(size, precision))  # a worker sizes its CUDA batch with it
+    from .. import hardware  # noqa: PLC0415
+
+    arena_limit = (
+        hardware.cuda_arena_limit_mib(hardware.gpu_memory_mib(ctx.backend))
+        if hardware.model_backend(ctx.backend) == "cuda"
+        else None
+    )
+    model = replace(
+        model, frame_mib=batch_frame_mib(size, precision), vram_limit_mib=arena_limit
+    )  # a worker sizes its CUDA batch with it
     if isinstance(req, MatteLowBatchReq):
         return run_matte_low_batch(req, pipeline_ctx, model, in_size=(size, size))
     if isinstance(req, MatteLowReq):  # a remote worker's half (protocol 3): the client sent the S x S proxy
