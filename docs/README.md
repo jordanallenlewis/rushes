@@ -64,3 +64,10 @@ to look things up, explanations for the reasons.
 | [design/PLAN.md](design/PLAN.md) | The phased implementation plan with tasks and acceptance tests |
 | [design/GLOSSARY.md](design/GLOSSARY.md) | The project's vocabulary |
 | [design/adr/](design/adr/README.md) | Architecture decision records |
+
+## Project
+
+| Page | What |
+|---|---|
+| [../GOVERNANCE.md](../GOVERNANCE.md) | Who leads Rushes, how decisions are made, how to become a maintainer |
+| [../TRADEMARKS.md](../TRADEMARKS.md) | How the Rushes name and logo may be used |

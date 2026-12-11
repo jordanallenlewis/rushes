@@ -328,6 +328,10 @@ thumbnail cut-outs, on-screen redaction) each have their own QA gates. Some stag
 with the stronger tool on the roadmap (marked above and in each stage page). What each release added is in
 [CHANGELOG.md](CHANGELOG.md); what comes next is in [ROADMAP.md](ROADMAP.md).
 
+## About
+
+Rushes is created and maintained by [Jordan Allen Lewis](https://jordanallenlewis.com/?utm_source=github&utm_medium=readme&utm_campaign=rushes). How the project is run is in [GOVERNANCE.md](GOVERNANCE.md); the rules for the name and logo are in [TRADEMARKS.md](TRADEMARKS.md).
+
 ## Contributing
 
 Good first contributions: a profile for a video type you make, a tool adapter behind an existing stage, a QA gate.
@@ -341,6 +345,6 @@ video-use and many more listed in the registry.
 
 ## License
 
-Apache-2.0 ([LICENSE](LICENSE), [NOTICE](NOTICE)). Third-party tools keep their own licences; GPL, AGPL,
+Copyright 2026 Jordan Allen Lewis and the Rushes contributors. Licensed under Apache-2.0 ([LICENSE](LICENSE), [NOTICE](NOTICE)). Third-party tools keep their own licences; GPL, AGPL,
 source-available and non-commercial components are only ever opt-in plugins, run as separate programs, and are
 flagged in [components/registry.yaml](components/registry.yaml).
