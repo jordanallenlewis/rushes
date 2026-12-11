@@ -263,7 +263,8 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 |---|---|---|---|
 | `enabled` | boolean |  | Very faint deterministic skin evening on the camera's face (frequency separation, guided filter, redness pull; never generative). Writes the mezzanine unless bokeh is also on. Needs the face extra and rushes models fetch mediapipe-face-landmarker (mediapipe-selfie-multiclass sharpens the mask). |
 | `rushes` | string | `auto`, `main`, `cam` | Which ingest role carries the presenter face: auto = the separate cam rush when present, otherwise the main talking-head rush; main or cam pins that role. Layout and camera overlays consume the matching retouched pieces. |
-| `strength` | number | 0..0.8 | skin: blend of the retouch (0 = untouched; 0.5 faint, 0.8 the most). Pores and the high-frequency band are never changed at any strength. Capped at 0.8: above it the evening's frame-to-frame shimmer on talking footage exceeds the 0.25/255 qa limit. |
+| `strength` | number | 0..0.8 | skin: blend of the retouch (0 = untouched; 0.3 very faint, 0.8 the most). Pores and the high-frequency band are never changed at any strength. Capped at 0.8: above it the evening's frame-to-frame shimmer on talking footage exceeds the 0.25/255 qa limit. |
+| `feather` | number | 0.015..0.05 | skin: Gaussian mask-edge feather as a share of face width. At least 0.015 prevents visible patch borders. |
 | `redness` | number | 0..1 | skin: share of a red spot's excess a* (over the surrounding skin) removed at full strength. |
 | `protect_beard` | boolean |  | skin: keep the jaw, chin and moustache region out of tone evening (a generic full-beard prior); the hair guard already keeps stubble untouched. |
 

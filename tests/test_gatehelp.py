@@ -36,7 +36,16 @@ def _gate_names_from_functions() -> set[str]:
 
     names = set(dynamics_gates({"crest": 12.0}, 0.0))
     names |= set(matte_gates({"pieces": {"0": {"stability": 0.0, "area": 0.5, "refine": True}}}, 0.01, 0.02)[0])
-    piece = {"change_mean": 0.0, "texture": 1.0, "shimmer": 0.0, "shimmer_static": 0.0, "outside_changed": 0}
+    piece = {
+        "change_mean": 0.0,
+        "texture": 1.0,
+        "texture_kept": 1.0,
+        "mask_softness": 0.03,
+        "patch_gradient": 0.0,
+        "shimmer": 0.0,
+        "shimmer_static": 0.0,
+        "outside_changed": 0,
+    }
     names |= set(skin_gates({"pieces": {"0": piece}})[0])
     bp = {"halo": 0.0, "halo_source": 0.0, "plate_flicker": 0.0, "source_flicker": 0.0, "subject_changed": 0}
     names |= set(bokeh_gates({"pieces": {"0": {**bp, "halo_p90": 0.0, "halo_p90_source": 0.0}}})[0])

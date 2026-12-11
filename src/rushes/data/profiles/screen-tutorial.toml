@@ -23,7 +23,7 @@ enabled = true             # the camera in the calmer bottom corner (replaces th
 
 [skin]
 enabled = true             # the presenter camera, both full frame and in the camera overlay
-strength = 0.35
+strength = 0.21
 protect_beard = true
 
 [bokeh]

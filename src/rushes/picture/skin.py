@@ -3,10 +3,10 @@
 Never generative (ADR 0010): models only *place* the mask (MediaPipe face landmarks, optionally the selfie multiclass
 segmenter's face-skin and hair classes); every changed pixel comes from classical filters on the frame itself, blended
 at a low strength. The high-frequency band (pores, stubble, lashes) is never modified, and the eyes, brows, lips and
-nostrils are hard zeros of the mask.
+nostrils are softly excluded from the mask.
 
 ``skin_mask(frame, landmarks, seg, prev)`` -> (H, W, 2) float32: channel 0 limits tone evening, channel 1 the redness
-pull (which may also reach skin between stubble). ``retouch(frame, mask, face_w, strength, redness)`` -> a frame of the
+pull. ``retouch(frame, mask, face_w, strength, redness)`` -> a frame of the
 same dtype: ``out = I + strength x (tone_mask x d_tone + red_mask x d_red)``, exactly ``I`` wherever the mask is 0.
 
 All radii are shares of the measured face width, so a 720p proxy, a 4K camera and a still behave alike. Frames are RGB
@@ -30,6 +30,7 @@ __all__ = [
     "face_box",
     "face_width",
     "luma",
+    "mask_edge_width",
     "retouch",
     "retouch_layer",
     "retouch_layer_finish",
@@ -59,7 +60,7 @@ IRIS = (468, 473)  # iris centres (image left, image right on a frontal face)
 # Shares of the face width (the oval's horizontal extent).
 OVAL_GROW = 0.03  # the mesh oval stops short of the hairline: grown by this radius, then bounded by segmenter + guard
 FEATURE_GROW = 0.0175  # eyes, brows, lips and nostrils are cut out with this margin around their hulls
-FEATHER = 0.012  # mask feather (Gaussian sigma): no visible edge
+FEATHER = 0.015  # mask feather (Gaussian sigma): at least 1.5 % of face width, so no visible edge
 TEXTURE_SPLIT = 0.0045  # frequency split (Gaussian sigma): pores and stubble stay in I - low, never modified
 SPLIT_MIN = 1.5  # px: below this a split leaves pixel-scale grain in the low band, where the filter would flatten it
 GUARD_WINDOW = 0.011  # window over which fine-texture energy is measured for the hair guard
@@ -68,8 +69,7 @@ GUIDED_EPS = 0.016**2  # its edge threshold (variance, signal 0..1)
 RED_SIGMA = 0.14  # neighbourhood of the local skin mean the redness is pulled toward
 ROI_PAD = 0.12  # face box padding (2.5x above, for the hairline)
 # Hair guard, in 8-bit luma levels of fine-texture energy: at least GUARD_FLOOR, else GUARD_RATIO x the face's median
-# (a noisy or sharp camera raises its own floor). Tone evening fades out between lo and 2 lo, the redness pull between
-# 1.8 lo and 3 lo (it may reach skin between stubble: beard hair is never redder than the skin beside it).
+# (a noisy or sharp camera raises its own floor). Both correction bands fade out between lo and 2 lo.
 GUARD_FLOOR = 5.0
 GUARD_RATIO = 1.5
 MASK_FLOOR = 1.0 / 512  # mask values below this are 0 (also after the temporal blend): untouched is exactly untouched
@@ -99,11 +99,11 @@ def face_width(landmarks: np.ndarray) -> float:
     return float(np.ptp(np.asarray(landmarks, np.float32)[OVAL, 0]))
 
 
-def face_box(landmarks: np.ndarray, shape: tuple[int, ...]) -> tuple[int, int, int, int]:
+def face_box(landmarks: np.ndarray, shape: tuple[int, ...], feather: float = FEATHER) -> tuple[int, int, int, int]:
     """(x0, y0, x1, y1) of the face region the mask can reach, clipped to the frame (room for the hairline above)."""
     pts = np.asarray(landmarks, np.float32)[OVAL]
     fw = face_width(landmarks)
-    pad = ROI_PAD * fw + 2 * (OVAL_GROW + 3 * FEATHER) * fw + 2
+    pad = ROI_PAD * fw + 2 * (OVAL_GROW + 3 * feather) * fw + 2
     (ax, ay), (bx, by) = pts.min(0), pts.max(0)
     H, W = shape[:2]
     x0, y0 = int(max(0, np.floor(ax - pad))), int(max(0, np.floor(ay - 2.5 * pad)))
@@ -201,8 +201,9 @@ def skin_mask(
     seg: np.ndarray | None,
     prev: np.ndarray | None,
     protect_beard: bool = False,
+    feather: float = FEATHER,
 ) -> np.ndarray:
-    """(H, W, 2) float32 mask: [tone evening, redness pull], 0 outside the grown face oval and on the features.
+    """(H, W, 2) float32 mask: [tone evening, redness pull], softly excluding facial features and the face boundary.
 
     ``landmarks``: (N >= 468, 2) pixel coordinates in the MediaPipe mesh order. ``seg``: optional (h, w, 2) map over
     the whole frame at any resolution, [face-skin, hair] probabilities 0..1 (without it the oval and the hair guard
@@ -212,7 +213,8 @@ def skin_mask(
     out = np.zeros((H, W, 2), np.float32)
     lm = np.asarray(landmarks, np.float32)[:, :2]
     fw = face_width(lm)
-    x0, y0, x1, y1 = face_box(lm, frame.shape)
+    feather = max(FEATHER, float(feather))
+    x0, y0, x1, y1 = face_box(lm, frame.shape, feather)
     if fw < 4 or x1 - x0 < 4 or y1 - y0 < 4:
         return out if prev is None else _floor(np.multiply(prev, np.float32(0.5), dtype=np.float32))
     h, w = y1 - y0, x1 - x0
@@ -237,13 +239,17 @@ def skin_mask(
     cand = (oval > 0) & (cut == 0)
     lo = max(GUARD_FLOOR, GUARD_RATIO * float(np.median(en[cand]))) if cand.any() else GUARD_FLOOR
     tex = np.clip(1 - (en - lo) / lo, 0, 1)
-    tex_red = np.clip(1 - (en - 1.8 * lo) / (1.2 * lo), 0, 1)
+    # Both correction bands stop on hair-like texture.  Letting redness reach between stubble still produced a
+    # visibly smoother cheek beside facial hair, even though the tone band was protected.
+    tex_red = tex
     base = oval * (1 - cut) * skin
     tone = base * tex
     if protect_beard:
         tone = tone * (1 - _beard((h, w), P))
-    m = _blur(np.dstack([tone, base * tex_red]), max(1.0, FEATHER * fw))
-    m *= (1 - (hulls > 0))[..., None] * _grow(oval, 3 * FEATHER * fw)[..., None]  # hard zeros: features, far outside
+    # Union every allowed region first, then feather once.  In particular, do not reapply binary feature hulls after
+    # this blur: that used to stamp hard internal borders into an otherwise soft mask.
+    m = _blur(np.dstack([tone, base * tex_red]), max(1.0, feather * fw))
+    m *= _grow(oval, 4 * feather * fw)[..., None]  # only trims the numerically tiny far tail
     m[m < MASK_FLOOR] = 0
     m = np.clip(m, 0, 1)
     if prev is None or prev.shape != out.shape:
@@ -251,7 +257,6 @@ def skin_mask(
         return out
     out = np.multiply(prev, np.float32(0.5), dtype=np.float32)  # 50/50 with the previous frame's mask
     out[y0:y1, x0:x1] += 0.5 * m
-    out[y0:y1, x0:x1] *= (1 - (hulls > 0))[..., None]
     return _floor(out)
 
 
@@ -259,6 +264,24 @@ def _floor(m: np.ndarray) -> np.ndarray:
     """Values below ``MASK_FLOOR`` set to 0 (after the temporal blend too: a fading previous mask ends exactly)."""
     m[m < MASK_FLOOR] = 0
     return m
+
+
+def mask_edge_width(mask: np.ndarray) -> float:
+    """Conservative 10--90 % mask-edge width in pixels.
+
+    The steepest sampled transition is used, so one hard section of an otherwise soft boundary fails.  A binary
+    edge has no 10--90 samples and reports zero.
+    """
+    m = np.asarray(mask, np.float32)
+    if m.ndim == 3:
+        widths = [mask_edge_width(m[..., c]) for c in range(m.shape[-1]) if float(m[..., c].max(initial=0.0)) >= 0.1]
+        return min(widths, default=0.0)
+    transition = (m >= 0.1) & (m <= 0.9)
+    if not transition.any():
+        return 0.0
+    gy, gx = np.gradient(m)
+    steepest = float(np.hypot(gx, gy)[transition].max(initial=0.0))
+    return 0.8 / steepest if steepest > 0 else 0.0
 
 
 def _beard(shape: tuple[int, int], P: np.ndarray) -> np.ndarray:

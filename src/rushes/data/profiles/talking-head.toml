@@ -28,7 +28,7 @@ enabled = false            # subject matte (BiRefNet; needs the model and is slo
 
 [skin]
 enabled = true             # gentle skin evening, never generative (strength is capped at 0.8)
-strength = 0.35
+strength = 0.21
 protect_beard = true
 
 [bokeh]

@@ -199,6 +199,14 @@ GATE_HELP: dict[str, GateHelp] = {
         "The skin retouch smoothed away too much texture (plastic look).",
         "Lower skin.strength, or turn it off with skin.enabled = false.",
     ),
+    "skin_mask_softness": GateHelp(
+        "The skin mask has an edge that is too abrupt and may look like a patch.",
+        "Raise skin.feather, or turn it off with skin.enabled = false.",
+    ),
+    "skin_texture_kept": GateHelp(
+        "The skin retouch removed fine texture or left a locally abrupt patch.",
+        "Lower skin.strength, raise skin.feather, or turn it off with skin.enabled = false.",
+    ),
     "skin_shimmer": GateHelp(
         "The skin retouch shimmers from frame to frame.",
         "Lower skin.strength, or turn it off with skin.enabled = false.",

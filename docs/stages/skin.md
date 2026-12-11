@@ -19,9 +19,10 @@ Per kept piece of the presenter rush selected by `skin.rushes`, at the **output 
    landmarker: its tracking never carries over from the piece before, so a piece's pixels depend only on its own
    frames (what the range cache key assumes).
 3. **Mask**: the face oval grown by 3 % of the face width, minus the eyes, brows, lips and nostrils (their hulls plus
-   1.75 %, hard zeros); with the selfie multiclass segmenter (every 5th frame, blended) times face-skin and minus hair;
+   1.75 %, softly excluded); with the selfie multiclass segmenter (every 5th frame, blended) times face-skin and minus hair;
    minus anything with strong fine texture (the hair guard: stubble, brow hair, the hairline), with a threshold set
-   relative to the face's own median texture so a noisy or sharp camera keeps its skin covered; feathered (1.2 %) and
+   relative to the face's own median texture so a noisy or sharp camera keeps its skin covered; all allowed regions
+   are unioned and feathered once (Gaussian sigma `skin.feather`, 1.5 % by default), with no hard per-region borders, and
    blended 50/50 with the previous frame's mask; values under 1/512 are 0 after the blend too. `skin.protect_beard` also keeps the jaw, chin and moustache region out
    of tone evening (a generic full-beard prior). When that rush has a subject matte, the face mask is multiplied by
    it, so even the feathered face region cannot leave the tracked presenter.
@@ -78,7 +79,8 @@ Every open retouch model found is generative (GFPGAN, CodeFormer), so none is us
 |---|---|---|
 | `skin.enabled` | `false` | Run the stage. |
 | `skin.rushes` | `"auto"` | Presenter role: the separate `cam` rush when present, otherwise `main`; `main` or `cam` pins it. |
-| `skin.strength` | `0.5` | Blend of the retouch: 0 untouched, 0.5 faint, at most 0.8 (see Gates). |
+| `skin.strength` | `0.3` | Blend of the retouch: 0 untouched, 0.3 very faint, at most 0.8 (see Gates). |
+| `skin.feather` | `0.015` | Gaussian mask feather as a share of face width; cannot be less than 1.5 %. |
 | `skin.redness` | `0.7` | Share of a red spot's excess a* removed at full strength. |
 | `skin.protect_beard` | `false` | Keep the jaw, chin and moustache region out of tone evening. |
 | `stages.skip`, `bokeh.enabled` | | Whether skin writes the mezzanine. |
@@ -89,28 +91,33 @@ Every open retouch model found is generative (GFPGAN, CodeFormer), so none is us
 
 - `work/skin/<piece>.mkv`: exactly the piece's frames at the output rate, the rush's size, pixel format family and colour
   tags (`work/skin/cam/<piece>.mkv` for a separate presenter camera).
-- `work/skin.json` (`rushes.skin/1`): per piece the frames, rush range, frames with a face and four measurements in
+- `work/skin.json` (`rushes.skin/1`): per piece the frames, rush range, frames with a face and quality measurements in
   full-scale units (1/255 = one 8-bit level): `change_mean` (mean absolute change over skin, mask >= 0.5), `texture`
-  (Laplacian variance of the luma in skin, retouched over source), `shimmer` (mean frame-to-frame change of the
-  unrounded change layer over skin, motion-compensated: the previous frame's layer is warped onto this frame by the
-  same landmark affine fit, so a retouch that simply moves with the face does not count), `shimmer_static` (the same
-  difference at fixed image positions; informational, not gated) and `outside_changed` (samples of the written piece, decoded, that differ from
-  the source decode outside the grown mask; `null` with a lossy mezzanine codec such as ProRes, which cannot be
-  compared byte for byte); or `skipped` with the reason.
+  (legacy Laplacian variance), `texture_kept` (high-frequency luma energy, retouched over source), `mask_softness`
+  (the narrowest 10--90 % edge width divided by face width), and `patch_gradient` (maximum spatial gradient of the
+  luma difference map). These four quality fields are measured on at most 12 face frames. `shimmer` is the
+  frame-to-frame change of the unrounded change layer over skin, motion-compensated: the previous frame's layer is
+  warped onto this frame by the same landmark affine fit, so a retouch that simply moves with the face does not count.
+  `shimmer_static` is the same difference at fixed image positions (informational, not gated), and `outside_changed`
+  counts samples of the written piece, decoded, that differ from the source decode outside the grown mask. It is
+  `null` with a lossy mezzanine codec such as ProRes, which cannot be compared byte for byte. A skipped piece records
+  `skipped` with the reason.
 - With skin as the writer: `work/mezz/<piece>.mkv` and `work/mezz.json`.
 
 ## Gates (in qa)
 
-`skin_change_mean` (<= 1.0/255), `skin_texture` (>= 0.98), `skin_shimmer` (<= 0.25/255), `skin_outside` (0 samples).
+`skin_change_mean` (<= 1.0/255), `skin_mask_softness` (10--90 % edge width >= 1 % of face width everywhere),
+`skin_texture_kept` (high-frequency luma energy >= 85 % and difference-map gradient <= 0.6/255 per pixel),
+`skin_texture` (the compatible texture check), `skin_shimmer` (<= 0.25/255), and `skin_outside` (0 samples).
 DESIGN 10.7 states the change limit at the default strength; the change grows linearly with the strength, so above
-0.5 that limit scales by strength / 0.5. Texture, shimmer and outside are absolute at every strength.
+0.3 that limit scales by strength / 0.3. Texture, softness, patch smoothness, shimmer and outside are absolute.
 
 `skin.strength` is capped at 0.8 because of the shimmer limit. On the NASA GISS interview (30 frames of speech with
 head motion, face about 200 px wide), compensated shimmer is 0.138/255 at 0.5, 0.221/255 at 0.8, 0.249/255 at 0.9
 (no margin) and 0.276/255 at 1.0. The fixed-position numbers are 0.198, 0.317, 0.357 and 0.396.
 
-The `talking-head` and `screen-tutorial` built-ins use the subtler `0.35` strength and turn
-`skin.protect_beard = true` on. `base` remains disabled and retains the neutral `0.5` value for derived profiles.
+The `talking-head` and `screen-tutorial` built-ins use the subtler `0.21` strength and turn
+`skin.protect_beard = true` on. `base` remains disabled and retains the neutral `0.3` value for derived profiles.
 
 ## Speed
 
