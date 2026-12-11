@@ -162,6 +162,8 @@ Alternatives:
 | `captions.min_gap_frames` | `2` | Smallest gap between consecutive cues, in output frames. |
 | `captions.pause_split` | `0.5` | A pause longer than this (s) ends a caption phrase. |
 | `captions.max_late` | `0.25` | Longest a cue may start after its first word (s). |
+| `captions.accent_numbers` | `false` | Running captions, clean style: numbers (a digit or a number word) in the accent colour. |
+| `captions.accent_words` | `[]` | Running captions, clean style: phrases in the accent colour wherever a cue holds them whole. |
 | `captions.emphasis_build` | `false` | Reveal an emphasis phrase one spoken word at a time. |
 | `captions.emphasis_overlays` | `false` | Allow emphasis cards during graphics cards or B-roll. |
 | `captions.emphasis_max_per_min` | `2.0` | Maximum emphasis cards per edited minute. |

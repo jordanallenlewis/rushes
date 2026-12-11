@@ -195,6 +195,7 @@ my-take/_rushes/talking-head/
   out/thumbnail_*.jpg   thumbnail candidates + thumbnails.json scorecard
   out/short_*.mp4       vertical clips
   out/qa.json           every gate, pass/fail, measured values
+  out/features.json     which tools fired and how often (moves, B-roll, graphics, music, ...)
   work/                 transcript, flags, EDL, audio report (what each stage decided)
 ```
 

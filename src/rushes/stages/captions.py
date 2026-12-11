@@ -779,12 +779,14 @@ def cue_records(
     rules: Reading = Reading(),  # noqa: B008
     runtime: float | None = None,
     spans: list[tuple] | None = None,
+    accent: dict | None = None,
 ) -> list[dict]:
     """One record per cue for ``captions.json``: output ``t0``/``t1``, the shown ``text`` (rows joined by a newline),
     ``word_t0`` (the first word's output start, for qa's lateness check) and ``w0``/``w1``, the first and last source
     word (``words.json`` ``i``), which the review pack anchors on; ``flags`` (``fast``, ``late``, ``short``) when a
     reading rule could not be met. ``spans`` (from ``apply_overrides``) gives each chunk its source words when
-    overrides changed the chunks."""
+    overrides changed the chunks. ``accent`` (the ``[captions]`` keys) adds ``accents``, the cue's words that
+    ``captions.accent_numbers`` / ``accent_words`` paint, when there are any."""
     spans = spans if spans is not None else chunk_spans(chunks, src_idx)
     out = []
     for c, (t0, t1, flags), (w0, w1) in zip(chunks, cue_times(chunks, rules, runtime), spans):
@@ -799,6 +801,9 @@ def cue_records(
         }
         if flags:
             rec["flags"] = flags
+        marks = accent_marks([x for ln in rows for x in ln], accent) if accent else set()
+        if marks:
+            rec["accents"] = sorted(marks)
         out.append(rec)
     return out
 
@@ -1155,6 +1160,33 @@ def build_emphasis_subs(
     return subs
 
 
+NUMBER_WORDS = frozenset(
+    "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen "
+    "eighteen nineteen twenty thirty forty fifty sixty seventy eighty ninety hundred thousand million billion "
+    "trillion half".split()
+)
+
+
+def _bare(word: str) -> str:
+    return re.sub(r"[^\w%°.]+", "", str(word).casefold()).strip(".")
+
+
+def accent_marks(words: Sequence[Sequence], C: dict) -> set[int]:
+    """Indices of the cue's words that ``captions.accent_numbers`` (a word with a digit, or a number word) and
+    ``captions.accent_words`` (whole phrases, case-insensitive, matched inside the cue) paint in the accent colour."""
+    toks = [_bare(w[2]) for w in words]
+    marks: set[int] = set()
+    if C.get("accent_numbers", False):
+        marks |= {i for i, t in enumerate(toks) if any(ch.isdigit() for ch in t) or t in NUMBER_WORDS}
+    for phrase in C.get("accent_words") or []:
+        want = [_bare(x) for x in str(phrase).split() if _bare(x)]
+        n = len(want)
+        for i in range(len(toks) - n + 1):
+            if n and toks[i : i + n] == want:
+                marks |= set(range(i, i + n))
+    return marks
+
+
 def build_subs(
     chunks: list[list[list]],
     ctx_cfg: dict,
@@ -1218,6 +1250,7 @@ def build_subs(
 
     ass_c = lambda h: f"&H00{h[4:6]}{h[2:4]}{h[0:2]}&"  # noqa: E731  (ASS colours are BGR)
     acc_ass = ass_c((B.get("accent_color") or "#FFFFFF").lstrip("#"))
+    mark_ass = ass_c((B.get("accent_color") or EMPHASIS_ACCENT).lstrip("#"))  # accent words: never white on white
     txt_ass = ass_c((B.get("text_color") or "#FFFFFF").lstrip("#"))
     esc = lambda s: s.replace("{", "(").replace("}", ")").replace("\\", "/")
     for ci, c in enumerate(chunks):
@@ -1226,7 +1259,18 @@ def build_subs(
         f0, f1 = frs[ci][0], frs[ci][1]
         pos, sty = at(ci)
         if C["style"] == "clean":
-            text = "\\N".join(esc(" ".join(x[2] for x in ln)) for ln in lines)
+            marks = accent_marks([x for ln in lines for x in ln], C)
+            if marks:
+                rows, k = [], 0
+                for ln in lines:
+                    seg = []
+                    for x in ln:
+                        seg.append(f"{{\\1c{mark_ass}}}{esc(x[2])}{{\\1c{txt_ass}}}" if k in marks else esc(x[2]))
+                        k += 1
+                    rows.append(" ".join(seg))
+                text = "\\N".join(rows)
+            else:
+                text = "\\N".join(esc(" ".join(x[2] for x in ln)) for ln in lines)
             fin = 0 if ci > 0 and touch[ci - 1] else 80
             fout = 0 if ci < len(touch) and touch[ci] else 80
             fad = f"{{\\fad({fin},{fout})}}" if fin or fout else ""
@@ -1785,7 +1829,16 @@ def captions(ctx: Ctx) -> None:
             "lint": probs,
             "ends_on_function_word": ends,
             "max_line": max((len(ln) for _, _, t in cues for ln in t.split("\n")), default=0),
-            "cues": cue_records(chunks, [], int(C["max_chars"]), int(C["lines"]), rules, runtime, spans=spans),
+            "cues": cue_records(
+                chunks,
+                [],
+                int(C["max_chars"]),
+                int(C["lines"]),
+                rules,
+                runtime,
+                spans=spans,
+                accent=C if C.get("style") == "clean" else None,
+            ),
             "reading": asdict(rules),
             "fast": sum("fast" in f for *_, f in times),
             "late": sum("late" in f for *_, f in times),

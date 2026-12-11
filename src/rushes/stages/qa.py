@@ -1460,6 +1460,27 @@ def sound_licence_gates(r: QARun) -> None:
         }
 
 
+def features_family(r: QARun) -> None:
+    """``expect_features`` (warn-only, always): every ``qa.expect_features`` name made before qa (``rushes.features``)
+    was used. Each missing one is a notice in qa.json and a notice event; the names made after qa (thumbnails,
+    shorts, titles) are checked at the run's end into out/features.json. ``info.features``: expected and missing."""
+    from .. import features as featlib  # noqa: PLC0415
+
+    names = featlib.expected(r.Q.get("expect_features"))
+    if not names:
+        return
+    checked = [n for n in names if n.split(".")[0] not in featlib.AFTER_QA]
+    gone = featlib.missing(featlib.collect(r.ctx.outdir, after_qa=False), checked)  # an unknown name is missing too
+    r.gates["expect_features"] = not gone
+    r.info["features"] = {"key": featlib.KEY, "expected": names, "missing": gone,
+                          "after_qa": [n for n in names if n not in checked]}  # fmt: skip
+    for n in gone:
+        msg = featlib.message(n)
+        r.notices.append(f"features: {msg}")
+        r.ctx.events.notice("warning", msg, fix=featlib.fix(n))
+        log(f"qa: notice: features: {msg}")
+
+
 GATE_FAMILIES: list[Callable[[QARun], None]] = [
     master_gates,
     sound_gates,
@@ -1472,6 +1493,7 @@ GATE_FAMILIES: list[Callable[[QARun], None]] = [
     picture_layer_family,
     notice_family,
     engine_notice_family,
+    features_family,
     overlay_family,
     caption_band_family,
     vmaf_family,
@@ -1651,6 +1673,8 @@ def _needs(profile: object) -> list[str]:
     fixed += ["work/audio.json", "work/transcribe.json", "work/mezz.json", "work/picture.json", "work/analysis.json"]
     fixed += list(dict.fromkeys(f"work/{e.artifact}.json" for e in (*PICTURE_LAYER_GATES, *NOTICE_SOURCES)))
     fixed += ["work/sfx.json", "work/mix_sfx.wav", "work/voice_bus.wav", "work/voice.wav"]
+    if profile.get("qa.expect_features"):  # type: ignore[attr-defined]
+        fixed += [f for f in FEATURE_INPUTS if f not in fixed]
     return [*fixed, "work/graphics.json", "work/words_out.json", "work/voice_edit.wav", "work/overlays/*.json", "work/mezz/**"]
 
 
@@ -1710,6 +1734,10 @@ def _facts(r: QARun) -> dict:
     }
 
 
+FEATURE_INPUTS = ("work/moves.json", "work/broll.json", "work/cards.json", "work/layout.json", "work/camoverlay.json",
+                  "work/graphics.json", "work/skin.json", "work/bokeh.json", "work/matte.json")  # fmt: skip
+
+
 def _inputs(ctx: Ctx) -> list[Path]:
     from .. import overlays as overlays_mod  # noqa: PLC0415
 
@@ -1725,6 +1753,8 @@ def _inputs(ctx: Ctx) -> list[Path]:
         "work/ingest.json",
     ]
     fixed += list(dict.fromkeys(f"work/{e.artifact}.json" for e in (*PICTURE_LAYER_GATES, *NOTICE_SOURCES)))
+    if ctx.p("qa.expect_features"):  # what features_family reads beyond the gates' own inputs
+        fixed += [f for f in FEATURE_INPUTS if f not in fixed]
     present = [p for f in ("work/words_out.json", "work/voice_edit.wav", "work/voice_bus.wav") if (p := ctx.outdir / f).exists()]
     inputs = [ctx.outdir / f for f in fixed] + present + overlays_mod.files(ctx)
     try:
@@ -1782,7 +1812,7 @@ def qa(ctx: Ctx) -> None:
     for family in GATE_FAMILIES:
         family(r)
     g, info = r.gates, r.info
-    warn_only = set(Q.get("warn_only") or [])
+    warn_only = set(Q.get("warn_only") or []) | {"expect_features"}  # an expected feature unused never fails a run
     failed = [k for k, ok in g.items() if not ok and k not in warn_only]
     warned = [k for k, ok in g.items() if not ok and k in warn_only]
     for k, ok in g.items():

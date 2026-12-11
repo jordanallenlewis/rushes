@@ -144,7 +144,16 @@ def flatten(d: dict[str, Any], prefix: str = "") -> dict[str, Any]:
     return out
 
 
-_DICT_KEYS = {"lint.proper", "brand_values.links", "graphics.links", "broll.inserts", "graphics.lower_third", "graphics.end_card"}
+_DICT_KEYS = {
+    "lint.proper",
+    "brand_values.links",
+    "graphics.links",
+    "broll.inserts",
+    "graphics.lower_third",
+    "graphics.end_card",
+    "graphics.title_card",
+    "graphics.callouts",
+}
 
 # Resource and cache-capacity settings alter how work runs, never the bytes a stage produces. Keep this one central
 # list so a stage that reads a whole section cannot accidentally put a worker count into its cache key.

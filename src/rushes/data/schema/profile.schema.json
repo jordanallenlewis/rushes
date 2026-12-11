@@ -1285,7 +1285,7 @@
     },
     "lower_third": {
      "type": "object",
-     "description": "Lower third: template (\"\" = none), at = \"first_sentence\" or \"off\", title (empty = the brand name), subtitle.",
+     "description": "Lower third: template (\"\" = none), at = \"first_sentence\", \"after_title\" (the first sentence that starts after the title card) or \"off\", title (empty = the brand name), subtitle.",
      "additionalProperties": false,
      "properties": {
       "template": {
@@ -1295,6 +1295,7 @@
        "type": "string",
        "enum": [
         "first_sentence",
+        "after_title",
         "off"
        ]
       },
@@ -1303,6 +1304,54 @@
       },
       "subtitle": {
        "type": "string"
+      }
+     }
+    },
+    "title_card": {
+     "type": "object",
+     "description": "Title card as the video opens: template (\"\" = none, built-in: title-card/clean), title (empty = none), subtitle, hold (seconds; 0 = graphics.hold).",
+     "additionalProperties": false,
+     "properties": {
+      "template": {
+       "type": "string"
+      },
+      "title": {
+       "type": "string"
+      },
+      "subtitle": {
+       "type": "string"
+      },
+      "hold": {
+       "type": "number",
+       "minimum": 0,
+       "maximum": 60
+      }
+     }
+    },
+    "callouts": {
+     "type": "object",
+     "description": "Spoken phrase -> { title, subtitle, template, hold }: a card at the first mention of the phrase that can be shown, e.g. \"two degrees fahrenheit\" = { title = \"+2\u00b0F\", subtitle = \"since the 1800s\" }. template: default stat-card/<graphics.style> (a big figure and a label); hold: seconds (0 = graphics.hold). Not spaced by graphics.min_gap: placement keeps cards that overlap in time apart.",
+     "additionalProperties": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "title"
+      ],
+      "properties": {
+       "title": {
+        "type": "string"
+       },
+       "subtitle": {
+        "type": "string"
+       },
+       "template": {
+        "type": "string"
+       },
+       "hold": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 60
+       }
       }
      }
     },
@@ -1377,6 +1426,10 @@
     "enabled": {
      "type": "boolean",
      "description": "broll: lay the inserts of broll.inserts over the A-roll where their phrases are spoken (the voice goes on). Nothing happens without inserts."
+    },
+    "library": {
+     "type": "string",
+     "description": "broll: a folder of B-roll clips shared by many takes (not searched recursively; a relative path is relative to the take folder). An insert whose file glob matches nothing in the take is looked up here; the take's own file always wins. Empty = the take folder only."
     },
     "inserts": {
      "type": "object",
@@ -1972,6 +2025,17 @@
      "minimum": 0,
      "maximum": 255
     },
+    "accent_numbers": {
+     "type": "boolean",
+     "description": "Running captions, clean style: paint every number (a word with a digit, or a number word such as two or ten) in the brand accent colour (#FFD34D without one). The weight never changes, so the line never reflows."
+    },
+    "accent_words": {
+     "type": "array",
+     "description": "Running captions, clean style: phrases painted in the accent colour wherever a cue holds them whole, e.g. [\"a fifth\", \"sea level rise\"].",
+     "items": {
+      "type": "string"
+     }
+    },
     "emphasis_build": {
      "type": "boolean",
      "description": "Emphasis mode: reveal the exact phrase one spoken word at a time."
@@ -2130,6 +2194,14 @@
      "description": "Gate names that warn instead of failing.",
      "items": {
       "type": "string"
+     }
+    },
+    "expect_features": {
+     "type": "array",
+     "description": "Features this video type should use, checked against out/features.json: a section (broll, music, sfx, cards, intro, thumbnails, ...) or a dotted path into one (moves.push-in, graphics.lower-third, picture.bokeh, captions.emphasis). A missing one is a warning (warn-only gate expect_features, a notice event, qa.json notices), never a failure. Empty = no check.",
+     "items": {
+      "type": "string",
+      "minLength": 1
      }
     },
     "min_crest": {

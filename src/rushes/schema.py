@@ -783,15 +783,50 @@ SPEC: dict[str, dict[str, tuple]] = {
         "style": (S, "Template style used for rule cues: <kind>/<style> (built-in: clean).", {}),
         "lower_third": (
             D,
-            'Lower third: template ("" = none), at = "first_sentence" or "off", title (empty = the brand name), subtitle.',
+            'Lower third: template ("" = none), at = "first_sentence", "after_title" (the first sentence that starts '
+            'after the title card) or "off", title (empty = the brand name), subtitle.',
             {
                 "additionalProperties": False,
                 "properties": {
                     "template": {"type": S},
-                    "at": {"type": S, "enum": ["first_sentence", "off"]},
+                    "at": {"type": S, "enum": ["first_sentence", "after_title", "off"]},
                     "title": {"type": S},
                     "subtitle": {"type": S},
                 },
+            },
+        ),
+        "title_card": (
+            D,
+            'Title card as the video opens: template ("" = none, built-in: title-card/clean), title (empty = none), '
+            "subtitle, hold (seconds; 0 = graphics.hold).",
+            {
+                "additionalProperties": False,
+                "properties": {
+                    "template": {"type": S},
+                    "title": {"type": S},
+                    "subtitle": {"type": S},
+                    "hold": {"type": F, "minimum": 0, "maximum": 60},
+                },
+            },
+        ),
+        "callouts": (
+            D,
+            "Spoken phrase -> { title, subtitle, template, hold }: a card at the first mention of the phrase that can "
+            'be shown, e.g. "two degrees fahrenheit" = { title = "+2°F", subtitle = "since the 1800s" }. template: '
+            "default stat-card/<graphics.style> (a big figure and a label); hold: seconds (0 = graphics.hold). "
+            "Not spaced by graphics.min_gap: placement keeps cards that overlap in time apart.",
+            {
+                "additionalProperties": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["title"],
+                    "properties": {
+                        "title": {"type": S},
+                        "subtitle": {"type": S},
+                        "template": {"type": S},
+                        "hold": {"type": F, "minimum": 0, "maximum": 60},
+                    },
+                }
             },
         ),
         "link_cards": (B, "Show a link card when a phrase in graphics.links is spoken (once per link).", {}),
@@ -830,6 +865,13 @@ SPEC: dict[str, dict[str, tuple]] = {
             B,
             "broll: lay the inserts of broll.inserts over the A-roll where their phrases are spoken (the voice goes "
             "on). Nothing happens without inserts.",
+            {},
+        ),
+        "library": (
+            S,
+            "broll: a folder of B-roll clips shared by many takes (not searched recursively; a relative path is relative "
+            "to the take folder). An insert whose file glob matches nothing in the take is looked up here; the take's "
+            "own file always wins. Empty = the take folder only.",
             {},
         ),
         "inserts": (
@@ -1205,6 +1247,17 @@ SPEC: dict[str, dict[str, tuple]] = {
             "Mean background luma (0-255) behind the caption above which it gets a soft dark halo instead of the plain outline.",
             {"minimum": 0, "maximum": 255},
         ),
+        "accent_numbers": (
+            B,
+            "Running captions, clean style: paint every number (a word with a digit, or a number word such as two or "
+            "ten) in the brand accent colour (#FFD34D without one). The weight never changes, so the line never reflows.",
+            {},
+        ),
+        "accent_words": (
+            L,
+            'Running captions, clean style: phrases painted in the accent colour wherever a cue holds them whole, e.g. ["a fifth", "sea level rise"].',
+            {"items": {"type": S}},
+        ),
         "emphasis_build": (B, "Emphasis mode: reveal the exact phrase one spoken word at a time.", {}),
         "emphasis_overlays": (
             B,
@@ -1285,6 +1338,14 @@ SPEC: dict[str, dict[str, tuple]] = {
         ),
         "contact_sheet": (B, "Write out/contact.jpg (one frame every few seconds) for a quick human or model glance.", {}),
         "warn_only": (L, "Gate names that warn instead of failing.", {"items": {"type": S}}),
+        "expect_features": (
+            L,
+            "Features this video type should use, checked against out/features.json: a section (broll, music, sfx, "
+            "cards, intro, thumbnails, ...) or a dotted path into one (moves.push-in, graphics.lower-third, "
+            "picture.bokeh, captions.emphasis). A missing one is a warning (warn-only gate expect_features, a notice "
+            "event, qa.json notices), never a failure. Empty = no check.",
+            {"items": {"type": S, "minLength": 1}},
+        ),
         "min_crest": (
             F,
             "Voice chain crest gate: the voice's crest (sample peak and 400 ms window median over speech RMS) must be at "

@@ -85,11 +85,11 @@ def test_legacy_profile_with_only_subtle_sfx_uses_safe_defaults(tmp_path):
     assert prof.get("sound.sfx_max_per_min") == 1
 
 
-@pytest.mark.parametrize("name", ["example-tutorials", "nasa-interview"])
-def test_shipped_example_profiles_inherit_silent_camera_moves(name):
+@pytest.mark.parametrize(("name", "cap"), [("example-tutorials", 1), ("nasa-interview", 6)])
+def test_shipped_example_profiles_inherit_silent_camera_moves(name, cap):
     prof = P.load(name, [str(ROOT / "examples" / "profiles")])
-    assert prof.get("sound.sfx_on") == ["graphics"]
-    assert prof.get("sound.sfx_max_per_min") == 1
+    assert prof.get("sound.sfx_on") == ["graphics"]  # moves stay silent; nasa-interview sounds each of its six cards
+    assert prof.get("sound.sfx_max_per_min") == cap
 
 
 def test_intro_defaults_after_the_hook_but_remains_disabled_without_a_clip():

@@ -293,7 +293,9 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 |---|---|---|---|
 | `enabled` | boolean |  | Designed cards (lower third, link cards, chapter cards, subscribe, end card) rendered as alpha clips by the graphics engine (HyperFrames: Node >= 22.19 and `rushes tools install hyperframes`) and placed clear of the face. |
 | `style` | string |  | Template style used for rule cues: <kind>/<style> (built-in: clean). |
-| `lower_third` | object |  | Lower third: template ("" = none), at = "first_sentence" or "off", title (empty = the brand name), subtitle. |
+| `lower_third` | object |  | Lower third: template ("" = none), at = "first_sentence", "after_title" (the first sentence that starts after the title card) or "off", title (empty = the brand name), subtitle. |
+| `title_card` | object |  | Title card as the video opens: template ("" = none, built-in: title-card/clean), title (empty = none), subtitle, hold (seconds; 0 = graphics.hold). |
+| `callouts` | object |  | Spoken phrase -> { title, subtitle, template, hold }: a card at the first mention of the phrase that can be shown, e.g. "two degrees fahrenheit" = { title = "+2°F", subtitle = "since the 1800s" }. template: default stat-card/<graphics.style> (a big figure and a label); hold: seconds (0 = graphics.hold). Not spaced by graphics.min_gap: placement keeps cards that overlap in time apart. |
 | `link_cards` | boolean |  | Show a link card when a phrase in graphics.links is spoken (once per link). |
 | `links` | object |  | Spoken phrase -> {label, url}, e.g. "the docs" = { label = "Docs", url = "https://example.org/docs" }; the card shows the label and the address without its scheme. |
 | `chapter_cards` | boolean |  | Show a chapter card at each chapter after the first. |
@@ -307,6 +309,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | Key | Type | Allowed | What it does |
 |---|---|---|---|
 | `enabled` | boolean |  | broll: lay the inserts of broll.inserts over the A-roll where their phrases are spoken (the voice goes on). Nothing happens without inserts. |
+| `library` | string |  | broll: a folder of B-roll clips shared by many takes (not searched recursively; a relative path is relative to the take folder). An insert whose file glob matches nothing in the take is looked up here; the take's own file always wins. Empty = the take folder only. |
 | `inserts` | object |  | Insert name -> { file, phrases, kind, min_s, max_s, min_read_s, window, at_s, years, cumulative, playback, overrun, layout, transition_s }, e.g. "map" = { file = "screen-*", phrases = ["the map"] }. file: glob in the take folder (kept out of ingest.main and ingest.cam); phrases: spoken words that place it (case-insensitive, the last word a prefix); kind: data (a chart or map to read: stays up min_read_s, eased in and out) or footage; min_s / max_s: span length (default 4 / 14); min_read_s: a data span runs on through the next sentences to at least this, or is left out (default 8 for data, -1 = default); window: which part of the clip shows: auto (a time hint, a spoken year, the end of a cumulative animation, else the start), start or end; at_s: clip second the window starts at (-1 = none); years: [first, last] year the clip runs through, so a spoken year or decade picks the window; cumulative: the animation builds up to its end (auto shows the end); playback: restart (from the clip start each time) or continue; overrun: hold (freeze the last frame), slow (stretch the window down to half speed, then hold) or loop (crossfaded); layout: screen+cam (the speaker in the camoverlay card over it) or screen (B-roll only); transition_s: this insert's crossfade (data: 1 s eased; -1 = default). |
 | `max_per_min` | number | 0..30 | broll: at most this many spans start in any 60 s (0 = no cap). |
 | `min_gap_s` | number | 0.. | broll: seconds at least between the end of one span and the start of the next. |
@@ -410,6 +413,8 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `candidates` | array |  | Alternative baselines (shares of the frame height) tried after position, in order (place = auto only). |
 | `busy` | number | 0..1 | Share of strong-edge pixels behind the caption above which the spot counts as busy UI (screen content only). |
 | `halo_above` | number | 0..255 | Mean background luma (0-255) behind the caption above which it gets a soft dark halo instead of the plain outline. |
+| `accent_numbers` | boolean |  | Running captions, clean style: paint every number (a word with a digit, or a number word such as two or ten) in the brand accent colour (#FFD34D without one). The weight never changes, so the line never reflows. |
+| `accent_words` | array |  | Running captions, clean style: phrases painted in the accent colour wherever a cue holds them whole, e.g. ["a fifth", "sea level rise"]. |
 | `emphasis_build` | boolean |  | Emphasis mode: reveal the exact phrase one spoken word at a time. |
 | `emphasis_overlays` | boolean |  | Emphasis mode: allow a card during graphics cards or B-roll; false keeps those picture moments clear. |
 | `emphasis_max_per_min` | number | 0..12 | Emphasis mode: maximum cards per minute of edited runtime (the total is rounded down, with one allowed in a short edit). |
@@ -451,6 +456,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `caption_min_contrast` | number | 1..21 | captions_render gate: minimum measured contrast of an emphasis card's glyphs against its backing plate. |
 | `contact_sheet` | boolean |  | Write out/contact.jpg (one frame every few seconds) for a quick human or model glance. |
 | `warn_only` | array |  | Gate names that warn instead of failing. |
+| `expect_features` | array |  | Features this video type should use, checked against out/features.json: a section (broll, music, sfx, cards, intro, thumbnails, ...) or a dotted path into one (moves.push-in, graphics.lower-third, picture.bokeh, captions.emphasis). A missing one is a warning (warn-only gate expect_features, a notice event, qa.json notices), never a failure. Empty = no check. |
 | `min_crest` | number | 0.. | Voice chain crest gate: the voice's crest (sample peak and 400 ms window median over speech RMS) must be at least this (dB). Natural speech is 13-16; limiter-flattened speech 8-10. |
 | `max_limiter_share` | number | 0..1 | Voice chain limiter gate: the master limiter may be in gain reduction (> 0.5 dB) at most this share of the time (0.05 = 5 %). |
 | `max_harshness` | number | 0.. | Harshness gate: the finished voice (work/voice_bus.wav) may be at most this many dB brighter than its source voice (speech energy above 5 kHz relative to the whole band). |

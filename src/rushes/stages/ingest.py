@@ -141,6 +141,8 @@ def _inputs(ctx: Ctx) -> list[Path]:
     files = media_files(ctx.take)
     bad = set(_outside(files, ctx.take))
     inputs = [f for f in files if f not in bad]  # never hash a file the stage will refuse
+    videos = [f for f in inputs if f.suffix.lower() in VIDEO_EXT]
+    inputs += sorted({f for f in broll_files(ctx, videos).values() if f is not None and f not in inputs})  # library clips
     # A model fetched after an earlier no-model ingest must change the stage key and trigger measurement.
     try:
         from ..models import model_path  # noqa: PLC0415
@@ -172,14 +174,32 @@ def _load8k(p: Path, seconds: int = 180) -> np.ndarray:
     return x[::step]
 
 
+def library_videos(ctx: Ctx) -> list[Path]:
+    """The videos of ``broll.library`` (one folder, not searched recursively; relative to the take folder), or none
+    when it is unset or missing. The folder holds B-roll shared by many takes, so a take need not carry a copy."""
+    lib = str(ctx.p("broll.library", "") or "").strip()
+    if not lib:
+        return []
+    root = (ctx.take / Path(lib).expanduser()).resolve()
+    if not root.is_dir():
+        return []
+    return sorted(p for p in root.iterdir() if p.is_file() and p.suffix.lower() in VIDEO_EXT)
+
+
 def broll_files(ctx: Ctx, videos: list[Path]) -> dict[str, Path | None]:
-    """Insert name -> its B-roll file (the largest video matching the insert's ``file`` glob), when broll is on."""
+    """Insert name -> its B-roll file (the largest video matching the insert's ``file`` glob), when broll is on.
+    The take's own videos come first; an insert with no match in the take is looked up in ``broll.library``."""
     if not ctx.p("broll.enabled", True):
         return {}
     out: dict[str, Path | None] = {}
+    lib: list[Path] | None = None
     for name, ins in sorted((ctx.p("broll.inserts") or {}).items()):
         pat = str((ins or {}).get("file") or "")
-        out[name] = pick(videos, pat, set()) if pat else None
+        hit = pick(videos, pat, set()) if pat else None
+        if hit is None and pat:
+            lib = library_videos(ctx) if lib is None else lib
+            hit = pick(lib, pat, set())
+        out[name] = hit
     return out
 
 
@@ -187,6 +207,8 @@ def _key_values(ctx: Ctx, values: dict) -> dict:
     """broll keys enter ingest's key only when broll places something: off, or no inserts, keeps the old key."""
     if not values.get("broll.enabled", True) or not values.get("broll.inserts"):
         return {k: v for k, v in values.items() if not k.startswith("broll.")}
+    if not values.get("broll.library"):  # no library: the key a take had before broll.library existed
+        return {k: v for k, v in values.items() if k != "broll.library"}
     return values
 
 
@@ -299,7 +321,7 @@ def video_delays(ctx: Ctx, main: Path, cam: Path | None, main_fps: float) -> dic
 
 @stage(
     "ingest",
-    reads=["ingest", "rushes", "broll.enabled", "broll.inserts"],
+    reads=["ingest", "rushes", "broll.enabled", "broll.inserts", "broll.library"],
     inputs=_inputs,
     outputs=["work/ingest.json", "work/voice.wav"],
     tool="ffmpeg",
