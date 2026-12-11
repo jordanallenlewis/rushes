@@ -587,6 +587,10 @@ class BoundEngine:
         fallbacks = rec.setdefault("fallbacks", [])
         for n in self.notices:
             self._notice(rec, n)
+            if n.get("kind") == "remote_unused":  # a configured worker was passed over: a fallback, never quiet
+                fb = {"from": n.get("from"), "to": self.backend, "kind": n.get("reason_kind"), "error": n.get("reason")}
+                if fb not in fallbacks:
+                    fallbacks.append(fb)
         root = ctx.work / "scratch"
         root.mkdir(parents=True, exist_ok=True)
         i = self.backends.index(self.backend)
@@ -611,6 +615,10 @@ class BoundEngine:
             hook = getattr(ctx, "on_backend", None)
             if hook is not None:  # the runner re-admits the stage on this backend's lane (ADR 0020)
                 hook(self, b)
+            ev = getattr(ctx, "events", None)
+            if ev is not None and not b.startswith("remote:"):  # a local engine: said when it starts, not after its
+                # first piece (a worker's label needs its health answer: note_engine says it once the job ran)
+                ev.device(device_label(self.engine, b), engine=m.id)
             try:
                 res = self.engine.run(req, ectx)
             except EngineError as e:
