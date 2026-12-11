@@ -73,6 +73,11 @@ Footage: [NASA SVS 14553](https://svs.gsfc.nasa.gov/14553/) (the interview, 129.
 Visualization Studio, public domain (US government work); map data: NASA GISS GISTEMP. No NASA logo is shown or
 added, and NASA does not endorse Rushes. Full provenance, hashes and credits: [docs/assets/demo/MANIFEST.md](docs/assets/demo/MANIFEST.md).
 
+The same run makes the whole package, not just the video: thumbnails ranked at feed size, scored title variants, a
+description with chapters, SRT and VTT captions, a vertical short and a quality-gate report. The
+[website](https://jordanallenlewis.github.io/rushes/) shows all of it from one real run, refreshed with
+`scripts/make_site_example.py`.
+
 Re-make it from a checkout of this repository. `ffmpeg` range-seeks into NASA's file, so you download about the 52
 seconds you need rather than the whole 5.9 GB interview. The profile uses word-level cuts, the filler aligner, the subject
 matte and a link card, so install those extras, their models and the card renderer (Node 22.19+) first:

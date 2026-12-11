@@ -26,6 +26,45 @@
   // Play both
   $("both").addEventListener("click", () => { $("vb").play(); $("va").play(); });
 
+  // The example (section #see): everything comes from assets/example/example.json, written by scripts/make_site_example.py.
+  const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
+  fetch("assets/example/example.json").then((r) => r.json()).then((x) => {
+    const P = "assets/example/";
+    const vid = (id, v) => { if (!v) return; const e = $(id); e.src = P + v.video; e.poster = P + v.poster; };
+    vid("vb", x.before); vid("va", x.after);
+    if (!x.before) { $("vb").closest("figure").hidden = true; $("both").hidden = true; }
+    $("ex-bsec").textContent = x.before ? Math.round(x.before.seconds) + " s" : "";
+    $("ex-asec").textContent = x.after.seconds ? Math.round(x.after.seconds) + " s" : "";
+    if (x.youtube) { const y = $("ex-yt"); y.href = x.youtube; y.hidden = false; y.rel = "noopener"; }
+    if (x.gates && x.gates.total) {
+      const g = $("ex-gates"); g.hidden = false;
+      g.firstElementChild.nextSibling.textContent = `${x.gates.passed}/${x.gates.total} checks passed`;
+      if (x.gates.passed !== x.gates.total) g.className = "status";
+    }
+    $("ex-credit").textContent = [x.clip, x.credit].filter(Boolean).join(" · ");
+    const tg = $("ex-thumbs");
+    x.thumbnails.forEach((t, i) => {
+      const f = el("figure"), im = el("img"); im.src = P + t.large; im.alt = `Thumbnail ${t.rank}: ${t.text}`; im.loading = "lazy";
+      im.width = 1280; im.height = 720; f.append(im);
+      const c = el("figcaption"); c.append(el("span", `#${t.rank} · ${t.text}`), el("span", `score ${t.score}`)); f.append(c);
+      const fd = el("div", null, "feed"), fi = el("img"); fi.src = P + t.feed; fi.alt = ""; fi.width = 160; fi.height = 90; fi.loading = "lazy";
+      fd.append(fi, el("span", "at feed size, 320 px")); f.append(fd);
+      tg.append(f);
+    });
+    x.titles.forEach((t) => { const li = el("li", t.title); li.append(el("small", `score ${t.score}`)); $("ex-titles").append(li); });
+    $("ex-cap").textContent = (x.captions.excerpt || []).join("\n\n");
+    ["srt", "vtt"].forEach((k) => { const a = $("ex-" + k); if (x.captions[k]) a.href = P + x.captions[k]; else a.hidden = true; });
+    $("ex-desc").textContent = x.description;
+    if (x.shorts.length) {
+      $("ex-shorts-wrap").hidden = false;
+      x.shorts.forEach((s) => {
+        const f = el("figure"), v = el("video"); v.controls = true; v.preload = "none"; v.playsInline = true; v.src = P + s.video; v.poster = P + s.poster;
+        v.setAttribute("aria-label", s.title); v.width = 540; v.height = 960; f.append(v, el("figcaption", `${s.title} · ${Math.round(s.seconds)} s`));
+        $("ex-shorts").append(f);
+      });
+    }
+  }).catch(() => {});
+
   // Replay of a recorded run
   const LABEL = {
     ingest: "Reading the take", analyze: "Looking at the picture", transcribe: "Transcribing the speech",
