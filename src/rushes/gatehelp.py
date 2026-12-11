@@ -231,6 +231,12 @@ GATE_HELP: dict[str, GateHelp] = {
         "A jump cut keeps the same framing on both sides, so the cut shows as a jump.",
         "Keep moves.style on (subtle or energetic) so punch-ins alternate; check moves.max_upscale leaves room to zoom.",
     ),
+    "moves_cut_step": GateHelp(
+        "A cut changes the framing by more than 7% from one frame to the next (a hard punch-in): it reads as a jolt.",
+        'Re-run from the moves stage: its presets (moves.style = "subtle" or "energetic") keep hard punches at '
+        "1.06x or less, softened by a short dissolve. A reviewer framing (edits.json moves) that sets a larger scale on "
+        "a punch-in or cut cover makes the jolt again: lower or remove it.",
+    ),
     "screen_readable": GateHelp(
         "Text in screen-layout segments renders below about 1.2% of the frame height, so normal UI copy is hard to read.",
         'Keep screen.reframe = "auto", raise screen.max_zoom, or use a higher-resolution screen capture; this gate is '

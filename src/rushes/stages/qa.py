@@ -19,7 +19,7 @@ family function there, or, for a picture-layer stage with its own ``<stage>_gate
   ``info.redactions``, masked), caption lint, caption reading timing (``caption_timing``: cue duration, gaps, reading
   speed), content lint on the captions.
 - ``picture_layer_gates``: each picture stage's own gate function on its artifact when that stage ran (matte, skin,
-  bokeh, moves: ``moves_smooth``, ``moves_softness``, ``moves_jump_cuts``); never re-implemented here.
+  bokeh, moves: ``moves_smooth``, ``moves_softness``, ``moves_jump_cuts``, ``moves_cut_step``); never re-implemented here.
 - ``notice_family``: notices a stage reports (camoverlay; layout: the face share, stretch and close beat; skin and bokeh when on but nothing was processed), listed
   under ``notices``, never a failure.
 - ``overlay_gates``: no overlay over a burned caption, no two overlays over each other at the same time, every overlay
@@ -898,7 +898,7 @@ PICTURE_LAYER_GATES: list[StageGates] = [
     StageGates("skin", "rushes.stages.skin", "skin_gates"),
     StageGates("bokeh", "rushes.stages.bokeh", "bokeh_gates"),
     StageGates("camoverlay", "rushes.stages.camoverlay", "camoverlay_gates"),
-    StageGates("moves", "rushes.stages.moves", "moves_gates"),  # jitter, softness, jump-cut framing (PF1)
+    StageGates("moves", "rushes.stages.moves", "moves_gates"),  # jitter, softness, jump-cut framing (PF1), cut step
 ]
 
 

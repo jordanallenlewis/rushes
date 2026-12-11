@@ -65,6 +65,10 @@ Every gate is a measurement against a number, so the same master always gets the
 | `overlay_captions` | Only when overlays are registered and captions are burned: no caption cue box (`captions.json` placement) overlaps an overlay box while both are on screen. |
 | `overlay_overlap` | Only with overlays: no two overlay boxes (camera picture-in-picture, graphics) overlap while both are on screen. A full-frame overlay is exempt from the overlay gates. |
 | `overlay_safe` | Only with overlays: every overlay's visible part (its registered `content`, else its whole box; a camera card's shadow room may reach the frame edge) keeps `qa.overlay_margin` of the frame clear on each side and, on a vertical master, clear of each vertical platform's `safe_bottom_px` / `safe_right_px` band (stated at 1080x1920). A `cutout` camera stands on the bottom edge by design: its bottom keeps no margin (the platform band still applies). |
+| `moves_smooth` | Only when the moves stage placed moves: per move the sampled scale and crop centre are monotonic and the largest second difference is at most half the largest first difference (no stepped, zoompan-like path). |
+| `moves_softness` | Only with moves: the effective upscale (scale / source headroom) at most `moves.max_upscale`. |
+| `moves_jump_cuts` | Only with moves: every jump cut without an exemption changes the framing by at least 4% or has its dissolve record. |
+| `moves_cut_step` | Only with moves: the instant scale step at every cut (frame before against first frame after) at most 0.07, so no hard punch jolts. The planner's hard punches step at most 0.06 (1.06x) and get a short soft dissolve; the old instant 1.10x punch fails. Screen cuts, screen-reframe frames and cuts hidden under B-roll are not measured; `info.moves.max_cut_step` and `jarring_cuts` say where. |
 | `bokeh_subject` | Only when bokeh ran: no stored sample of an alpha-1 pixel differs from the base in the delivered piece (outside the face-sharpen ellipse when that is on); skipped for a ProRes mezzanine. |
 
 Alternatives:

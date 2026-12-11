@@ -44,8 +44,12 @@ def test_eases_stay_in_unit_range(u, e):
 
 
 def test_ease_ends():
-    for e in ("linear", "ease-in-out", "ease-out"):
+    for e in ("linear", "ease-in-out", "ease-in", "ease-out"):
         assert ease(e, 0) == 0 and ease(e, 1) == pytest.approx(1)
+    # the flow splits one move at a cut into ease-in, linear, ease-out: the speeds meet (2x the mean, half the length)
+    d = 1e-6
+    assert (ease("ease-in", 1) - ease("ease-in", 1 - d)) / d == pytest.approx(2, rel=1e-3)
+    assert (ease("ease-out", d) - ease("ease-out", 0)) / d == pytest.approx(2, rel=1e-3)
     assert ease("hold", 0.7) == 0
 
 
@@ -73,6 +77,7 @@ def test_move_filter_is_perspective_per_frame_never_zoompan():
         # two segments with skipped frames between them: the filter's frame counter runs through disabled frames
         [Seg(1, 5, 1.0, 1.4, (0.5, 0.5), clamp_centre((0.6, 0.35), 1.4), "linear"),
          Seg(8, 12, 1.2, 1.6, clamp_centre((0.55, 0.4), 1.2), clamp_centre((0.6, 0.35), 1.2), "ease-out")],
+        [Seg(0, 12, 1.0, 1.5, (0.5, 0.5), clamp_centre((0.4, 0.4), 1.5), "ease-in")],  # the flow's first part at a cut
     ],
 )  # fmt: skip
 def test_move_filter_matches_reference_path(tmp_path, segs):
