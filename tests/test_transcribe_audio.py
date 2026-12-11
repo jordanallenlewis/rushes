@@ -17,6 +17,8 @@ from rushes.stages import transcribe
 
 
 class _Ctx:
+    """The parts of a stage context the faster-whisper engine reads."""
+
     caps: dict = {}
     profile = types.SimpleNamespace(section=lambda _name: {})  # engine params read <family>.params from the profile
 
