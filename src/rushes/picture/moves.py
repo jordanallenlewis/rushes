@@ -80,6 +80,7 @@ FLOW_ROOM = 0.02  # a flow needs a scale cap at least this far above 1.0
 SNAP_S = 2.0  # a flow move ends on a cut with a big face jump this close to its planned end
 EASE_FRAMES = 8  # a part shorter than this moves linearly (an eased curve over fewer frames reads as stepped)
 DRIFT = 0.25  # a drift pans this share of the crop's free room (1 - 1/scale), horizontally
+EDGE = 2e-6  # flow centres keep this far inside the crop bounds (moves.json rounds to 6 decimals)
 DRIFT_MIN = 0.004  # a drift the face leaves less room for than this (8 px at 1080p) is a pull-out instead
 FLOW_KINDS = ("push-in", "pull-out", "drift")
 
@@ -659,11 +660,14 @@ def _flow_centre(box: list[float] | None, s: float, off: float) -> tuple[float, 
     whole face box stays inside the crop and the crop inside the picture."""
     cx, cy = _centre(box, s)
     h = 0.5 / max(1.0, s)
-    lo, hi = h, 1.0 - h
+    # EDGE inside the bounds: rounded to moves.json's 6 decimals a centre still lies inside them, so the renderer's
+    # clamp never bends a pull-out's path (whose bounds narrow) back the other way on its last frames
+    lo, hi = h + EDGE, 1.0 - h - EDGE
+    y = min(hi, max(lo, cy)) if lo <= hi else cy
     if box:
         lo, hi = max(lo, box[0] + box[2] - h), min(hi, box[0] + h)
     x = cx + off
-    return (min(hi, max(lo, x)) if lo <= hi else cx), cy
+    return (min(hi, max(lo, x)) if lo <= hi else cx), y
 
 
 def _plan_flow(out, pieces, info, moves, chosen, fps, S, cap, head, taken, per_min, gap_s, vetoed, S_of):  # noqa: ANN001, ANN202, PLR0913, C901, PLR0912, PLR0915
@@ -774,7 +778,7 @@ def _plan_flow(out, pieces, info, moves, chosen, fps, S, cap, head, taken, per_m
                 kind = "push-in" if s1 > s0 else "pull-out"
             st = {"a": t, "b": b, "s0": s0, "s1": s1, "kind": kind, "off0": off0, "off1": off1, "hard": hard, "prev": s}
             parts = _stroke_parts(st, pieces, R, fps)
-            out_t = float(pieces[parts[0]["k"]]["out0"]) + (t - int(pieces[parts[0]["k"]]["f0"])) / fps
+            out_t = _out_at(pieces[parts[0]["k"]], t)  # the move's out0 exactly, as the budget and the record see it
             trial = sorted([*taken, out_t])
             why = None
             if any(vetoed(kind, q["src0"]) for q in parts):
@@ -1266,15 +1270,19 @@ def _record_uncovered(out: Plan, piece: dict, why: str, lo_p: float) -> None:
     )
 
 
-def _move(kind, k, p, f0, f1, s0, s1, c0, c1, ease_, reason, score, head) -> dict:  # noqa: ANN001, PLR0913
+def _out_at(p: dict, f: int) -> float:
+    """Output time of frame ``f`` inside piece ``p``, on the piece's own frame grid (as a move record states it)."""
     fps = (int(p["f1"]) - int(p["f0"])) / max(1e-9, float(p["out1"]) - float(p["out0"]))
-    out0 = float(p["out0"]) + (f0 - int(p["f0"])) / fps if fps else float(p["out0"])
-    out1 = float(p["out0"]) + (f1 - int(p["f0"])) / fps if fps else float(p["out1"])
+    return _round(float(p["out0"]) + (f - int(p["f0"])) / fps) if fps else _round(float(p["out0"]))
+
+
+def _move(kind, k, p, f0, f1, s0, s1, c0, c1, ease_, reason, score, head) -> dict:  # noqa: ANN001, PLR0913
+    out1 = _out_at(p, f1) if int(p["f1"]) > int(p["f0"]) else _round(float(p["out1"]))
     return {
         "kind": kind,
         "piece": k,
-        "out0": _round(out0),
-        "out1": _round(out1),
+        "out0": _out_at(p, f0),
+        "out1": out1,
         "f0": int(f0),
         "f1": int(f1),
         "scale0": _round(s0),

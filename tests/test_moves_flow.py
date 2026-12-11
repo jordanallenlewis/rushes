@@ -2,7 +2,7 @@
 (at most 1.06x, softened by a short dissolve) and qa's per-cut scale-step gate (``moves_cut_step``)."""
 
 import pytest
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from rushes.picture import moves as M
@@ -216,6 +216,19 @@ def test_flow_moves_are_decisions_with_reasons_and_carry_no_sfx():
 
 @given(e=edits(), style=st.sampled_from(["subtle", "energetic"]), head=st.floats(0.5, 2.5), per_min=st.integers(0, 10),
        max_up=st.sampled_from([0, 1.0, 1.05, 1.2]), jumps=st.booleans())  # fmt: skip
+@example(
+    e=(
+        [1.0, 1.0, 6.0, 16.0, 1.0, 1.0, 1.0, 14.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
+        [False, False, True, True, False, False, False, True, False, False, False, False, False, False],
+        [0.41015625, 0.0, 0.125, 0.25],
+    ),
+    style="subtle",
+    head=1.0,
+    per_min=0,
+    max_up=0,
+    jumps=False,
+)
+# a pull-out to the picture edge: its rounded end centre fell just outside the narrowing bounds, so the clamp bent it
 @settings(max_examples=80, deadline=None)
 def test_flow_properties_on_random_edits(e, style, head, per_min, max_up, jumps):
     d, has_face, bx = e
@@ -223,7 +236,7 @@ def test_flow_properties_on_random_edits(e, style, head, per_min, max_up, jumps)
     fz = mixed_track(pieces, has_face, bx)
     if jumps:  # the face shifts at every other cut
         for s in fz:
-            k = next(i for i, p in enumerate(pieces) if s["t"] < p["src1"] + 1e-9)
+            k = next((i for i, p in enumerate(pieces) if s["t"] < p["src1"] + 1e-9), len(pieces) - 1)
             if s["box"] and k % 2:
                 s["box"] = [min(1 - s["box"][2], s["box"][0] + 0.03), *s["box"][1:]]
     c = cfg(style=style, headroom=head, max_per_min=per_min, max_upscale=max_up, flow=True)
