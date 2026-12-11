@@ -8,6 +8,7 @@
   import { confidenceWord, groupDecisions, groupSummary, worthALook } from '../lib/decisionGroups';
   import { seek } from '../lib/seek.svelte';
   import Icon from './Icon.svelte';
+  import ConfirmDialog from './ConfirmDialog.svelte';
 
   // Always visible: what the agent is doing, what is next, what it is preparing, what it is deciding between and
   // why it decided. Fed only by structured events; before the agent emits its own (A6/A7), the pipeline's own
@@ -54,6 +55,7 @@
     app.toast('ok', `Marked ${name} for a change; save feedback to send it.`);
   }
   function show(t: number | undefined) { if (t != null) seek.request(t); }
+  let confirmReject = $state<{ id: string; name: string; count: number } | null>(null);
   function toggleGroup(id: string) { openGroups = openGroups.includes(id) ? openGroups.filter((item) => item !== id) : [...openGroups, id]; }
   const preview = (p?: string) => (p ? app.client.preview(s.take, s.profile, p) : null);
   const ago = (t: number) => (r.started ? fmtTime(Math.max(0, t - r.started)) : '');
@@ -150,6 +152,19 @@
       {#if shownGroups.length}
         <div class="groups">
           {#each shownGroups as group (group.id)}
+            {#if group.count === 1}
+              {@const d = group.items[0]}
+              {@const confidence = confidenceWord(d.confidence)}
+              <div class="decision-group single" class:accepted={accepted.includes(group.id)}>
+                <button class="decision-title" disabled={d.video_t == null} title={d.video_t == null ? 'This decision has no video time.' : 'Pin the nearest rendered frame'} onclick={() => show(d.video_t)}>{d.choice}</button>
+                {#if confidence.word}<span class="confidence"><i class:amber={confidence.badge === 'amber'} class:hollow={confidence.badge === 'hollow'}></i>{confidence.word} {confidence.pct}%</span>{/if}
+                <p class="single-why">{d.why}</p>
+                {#if d.rejected.length}<p class="rej">Instead of: {d.rejected.map((x) => x.label + (x.why ? ` (${x.why})` : '')).join('; ')}</p>{/if}
+                <small class="where-from">{group.name}{ago(d.t) ? ` · ${ago(d.t)}` : ''}</small>
+                {#if d.raw}<details class="raw"><summary>Details</summary><p class="mono">{d.raw}</p></details>{/if}
+                <div class="group-actions"><button class="btn sm" onclick={() => (accepted = [...new Set([...accepted, group.id])])}>{accepted.includes(group.id) ? 'Kept' : 'Keep'}</button><button class="btn sm" onclick={() => rejectGroup(group.id, group.name)}>Reject</button></div>
+              </div>
+            {:else}
             <div class="decision-group" class:accepted={accepted.includes(group.id)}>
               <button class="group-row" aria-expanded={openGroups.includes(group.id)} onclick={() => toggleGroup(group.id)}>
                 <span class="group-icon" aria-hidden="true"><Icon name={group.id === 'sound' ? 'note' : group.id === 'titles' ? 'note' : group.id === 'broll' ? 'film' : group.id === 'camera' ? 'eye' : group.id === 'layout' ? 'split' : 'spark'} /></span>
@@ -158,8 +173,8 @@
                 {#if group.unsure}<span class="unsure num"><Icon name="warn" size={13} />{group.unsure} unsure</span>{/if}
                 <Icon name="chevron-down" size={14} />
               </button>
-              <div class="group-actions"><button class="btn sm" onclick={() => (accepted = [...new Set([...accepted, group.id])])}>{accepted.includes(group.id) ? 'Kept' : 'Keep'}</button><button class="btn sm" onclick={() => rejectGroup(group.id, group.name)}>Reject</button></div>
               {#if openGroups.includes(group.id)}
+                <div class="group-actions"><button class="btn sm" onclick={() => (accepted = [...new Set([...accepted, group.id])])}>{accepted.includes(group.id) ? 'Kept' : 'Keep all'}</button><button class="btn sm" onclick={() => (confirmReject = { id: group.id, name: group.name, count: group.count })}>Reject all</button></div>
                 <ol class="decs">
                   {#each group.items as d (d.id)}
                     {@const confidence = confidenceWord(d.confidence)}
@@ -175,6 +190,7 @@
                 </ol>
               {/if}
             </div>
+            {/if}
           {/each}
         </div>
       {:else}
@@ -183,6 +199,9 @@
     </section>
   </div>
 </aside>
+{#if confirmReject}
+  <ConfirmDialog title="Reject {confirmReject.count} {confirmReject.name.toLowerCase()} decisions?" message="This asks the agent to redo all {confirmReject.count} in the next run. You can undo it in Review before saving." confirmLabel="Reject all" cancelLabel="Keep them" destructive onconfirm={() => { const g = confirmReject!; confirmReject = null; rejectGroup(g.id, g.name); }} oncancel={() => (confirmReject = null)} />
+{/if}
 
 <style>
   .agent { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
@@ -228,6 +247,9 @@
   .confidence i { width: 7px; height: 7px; border-radius: 50%; }
   .confidence i.amber { background: var(--c-warning); }
   .confidence i.hollow { border: 1px solid var(--c-muted); }
+  .decision-group.single { display: flex; flex-direction: column; gap: var(--s-4); }
+  .single-why, .where-from { color: var(--c-muted); font-size: var(--fs-sm); margin: 0; }
+  .where-from { color: var(--c-faint); font-size: var(--fs-xs); }
   .groups { display: flex; flex-direction: column; gap: var(--s-8); }
   .decision-group { padding: var(--s-8); border: 1px solid var(--c-line); border-radius: var(--r-md); background: var(--c-raised); }
   .decision-group.accepted { border-color: var(--c-success); }

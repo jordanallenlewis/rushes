@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { RunSummary, RemedyAction } from '../lib/runState';
-  import { computeLine, computeRows, failureMeta, phases as phaseViews, remedyCostLine } from '../lib/runState';
+  import { computeLine, failureMeta, phases as phaseViews, remedyCostLine } from '../lib/runState';
   import { leadStage, type RunView } from '../lib/runModel';
   import Icon from './Icon.svelte';
   import PhaseBar from './PhaseBar.svelte';
@@ -17,7 +17,6 @@
   const ps = $derived(phaseViews(run));
   const cur = $derived(leadStage(run, lastSecs));
   const compute = $derived(computeLine(run, lastSecs));
-  const hasComputeRows = $derived(computeRows(run, lastSecs).length > 0);
   const started = $derived(run.started == null ? null : new Date(run.started * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }));
   const icon = $derived(summary.kind === 'failed' ? 'octagon' : summary.kind === 'needs-you' ? 'person' : summary.kind === 'done' ? 'check' : summary.kind === 'running' || summary.kind === 'starting' ? 'dot-lg' : 'pause');
   let whereOpen = $state(false);
@@ -84,7 +83,7 @@
   {/if}
 
   {#if ps.length}<PhaseBar phases={ps} waitingForSignoff={summary.kind === 'needs-you'} />{/if}
-  {#if compute || hasComputeRows}<p class="compute">{#if compute}<Icon name="chip" />{compute}{/if} <button bind:this={whereButton} class="where" onclick={() => (whereOpen = true)}>Where steps run</button></p>{/if}
+  {#if compute}<p class="compute"><Icon name="chip" />{compute} <button bind:this={whereButton} class="where" aria-label="Where steps run" onclick={() => (whereOpen = true)}>Devices</button></p>{/if}
 </section>
 {#if whereOpen}<WhereStepsRun {run} {lastSecs} returnTo={whereButton} onclose={() => (whereOpen = false)} />{/if}
 
@@ -121,7 +120,7 @@
   .sign-steps .current { color: var(--c-info); }
   .sign-steps .stale { color: var(--c-warning); }
   .compute { display: flex; align-items: center; gap: var(--s-8); margin-top: var(--s-16); color: var(--c-muted); font-size: var(--fs-md); }
-  .where { min-height: 36px; padding: 0; border: 0; background: transparent; color: var(--c-text); font: inherit; text-decoration: underline; cursor: pointer; }
+  .where { min-height: 28px; padding: 0 var(--s-8); border: 1px solid var(--c-line); border-radius: var(--r-pill); background: var(--c-raised); color: var(--c-muted); font: inherit; font-size: var(--fs-sm); cursor: pointer; }
   @media (pointer: coarse) { .where { min-height: 44px; } }
   @media (max-width: 600px) {
     .status-strip { padding: var(--s-16); }

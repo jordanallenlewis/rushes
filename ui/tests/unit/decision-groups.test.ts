@@ -21,7 +21,15 @@ describe('decision groups', () => {
     const groups = groupDecisions(view.decisions);
     expect(groups.find((group) => group.id === 'camera')?.items[0]).toMatchObject({ choice: 'Push in to 112% at 0:12' });
     expect(groups.find((group) => group.id === 'titles')?.count).toBe(1);
-    expect(groups.find((group) => group.id === 'other')?.count).toBe(1);
+    expect(groups.some((group) => group.name === 'Other')).toBe(false);
+    expect(groups.filter((group) => group.id.startsWith('other:')).every((group) => group.name.length > 0)).toBe(true);
+  });
+
+  it('names a leftover group after the step that made it', () => {
+    const groups = groupDecisions([decision('removed:7.1', 'Keep the second attempt', 0.9, 1, 'retakes')]);
+    expect(groups).toHaveLength(1);
+    expect(groups[0].name).toBe('Retake check');
+    expect(groupSummary(groups[0])).toBe('1 decision');
   });
 
   it('counts unsure items, sorts by time and summarizes a group', () => {

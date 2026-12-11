@@ -17,11 +17,10 @@ async function cancelLiveRun(page: import('@playwright/test').Page) {
 test('agent panel shows decisions with reasons from a recorded run (audit view)', async ({ page }) => {
   await page.goto('#/take/sample-take/talking-head/run');
   const agent = page.getByRole('complementary', { name: 'Agent' });
-  await agent.getByRole('button', { name: /Other/ }).click();
   await expect(agent).toContainText('Keep the second attempt');
   await expect(agent).toContainText('Instead of: First attempt (false start)');
   // serve's own shapes (events.py): decided with message / chosen / reason / decision_id, and a notice
-  await agent.getByRole('button', { name: /Camera moves/ }).click();
+  await agent.getByRole('button', { name: /Camera moves/ }).click(); // two camera moves group; the single decisions show inline
   await expect(agent).toContainText('Push in to 112% at 0:12');
   await expect(agent).toContainText('covers the jump cut at 0:12');
   await agent.getByText('Details', { exact: true }).first().click(); // the raw record lives behind the card's details

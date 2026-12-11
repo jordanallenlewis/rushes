@@ -1,6 +1,7 @@
+import { plainStage } from './remedies';
 import type { Decided } from './agentModel';
 
-export type DecisionGroupId = 'camera' | 'softcuts' | 'broll' | 'sound' | 'layout' | 'titles' | 'skipped' | 'other';
+export type DecisionGroupId = `other:${string}` | 'camera' | 'softcuts' | 'broll' | 'sound' | 'layout' | 'titles' | 'skipped' | 'other';
 
 export interface DecisionGroup {
   id: DecisionGroupId;
@@ -36,8 +37,30 @@ function kind(d: Decided): DecisionGroupId {
   return 'other';
 }
 
+// An item that fits no kind is named after the step that made it, never a bare "Other".
+function stageGroups(decisions: Decided[]): DecisionGroup[] {
+  const byStage = new Map<string, Decided[]>();
+  for (const decision of decisions) byStage.set(decision.stage ?? '', [...(byStage.get(decision.stage ?? '') ?? []), decision]);
+  return [...byStage.entries()].map(([stage, list]) => {
+    const items = [...list].sort((a, b) => a.t - b.t);
+    const plain = stage ? plainStage(stage).replace(/^the /, '') : 'Other decisions';
+    return {
+      id: `other:${stage || 'misc'}` as DecisionGroupId,
+      name: plain.charAt(0).toUpperCase() + plain.slice(1),
+      summary: 'Decisions from this step',
+      count: items.length,
+      unsure: items.filter((item) => item.confidence != null && item.confidence < 0.7).length,
+      items,
+    };
+  });
+}
+
 export function groupDecisions(decisions: Decided[]): DecisionGroup[] {
-  return DEFINITIONS.flatMap((definition) => {
+  return [...kindGroups(decisions), ...stageGroups(decisions.filter((decision) => kind(decision) === 'other'))];
+}
+
+function kindGroups(decisions: Decided[]): DecisionGroup[] {
+  return DEFINITIONS.filter((definition) => definition.id !== 'other').flatMap((definition) => {
     const items = decisions.filter((decision) => kind(decision) === definition.id).sort((a, b) => a.t - b.t);
     return items.length
       ? [{ ...definition, count: items.length, unsure: items.filter((item) => item.confidence != null && item.confidence < 0.7).length, items }]
@@ -77,7 +100,7 @@ export function worthALook(decisions: Decided[]): Decided[] {
 
 export function groupSummary(group: DecisionGroup): string {
   const name = group.name.toLowerCase();
-  const singular = group.id === 'titles' ? 'title or text choice' : group.id === 'other' ? 'other decision' : name.replace(/s$/, '');
-  const subject = group.count === 1 ? singular : name;
+  const singular = group.id === 'titles' ? 'title or text choice' : group.id.startsWith('other:') ? 'decision' : name.replace(/s$/, '');
+  const subject = group.id.startsWith('other:') ? (group.count === 1 ? 'decision' : 'decisions') : group.count === 1 ? singular : name;
   return `${group.count} ${subject}${group.unsure ? `, ${group.unsure} unsure` : ''}`;
 }

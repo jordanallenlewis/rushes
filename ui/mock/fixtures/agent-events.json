@@ -27,7 +27,7 @@
     {
       "type": "considering",
       "id": "c-retake-3",
-      "question": "Which take of “The first thing you need to know”?",
+      "question": "Which take of \u201cThe first thing you need to know\u201d?",
       "criteria": [
         "fluency",
         "no false start",
@@ -38,7 +38,7 @@
           "id": "take-1",
           "label": "First attempt",
           "score": 0.41,
-          "evidence": "stops after “is that.”"
+          "evidence": "stops after \u201cis that.\u201d"
         },
         {
           "id": "take-2",
@@ -167,6 +167,28 @@
       "confidence": 0.865,
       "video_t": 12.4,
       "decision_id": "move:5c1e0a9b2d",
+      "candidates": null,
+      "criteria": null,
+      "scores": null
+    },
+    {
+      "type": "decided",
+      "message": "punch-in at 21.00 s",
+      "reason": "tightens a long pause at 21.00 s",
+      "chosen": {
+        "kind": "punch-in",
+        "scale0": 1.0,
+        "scale1": 1.08
+      },
+      "rejected": [
+        {
+          "scale": 1.0,
+          "score": 0.27
+        }
+      ],
+      "confidence": 0.62,
+      "video_t": 21.0,
+      "decision_id": "move:7a2f10c3d4",
       "candidates": null,
       "criteria": null,
       "scores": null
