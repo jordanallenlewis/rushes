@@ -2,7 +2,9 @@
 
 Consecutive duplicate chapter titles merge. Designed cards and base-layer overlays suppress the label; screen layouts
 prefer the lower third above the caption band instead of browser/application chrome, and no label enters the band
-(``rushes.caption_band``). Vertical masters never draw it.
+(``rushes.caption_band``). Vertical masters never draw it. The label's text is ``TEXT_PX`` at 1080 lines (scaled with the
+height), on the cards' type scale: above the lower third's second line, the floor of qa's ``overlay_text_size`` gate
+(``qa.min_text_px``); each overlay records its size (``text_px``).
 """
 
 from __future__ import annotations
@@ -22,6 +24,7 @@ from ..util import log
 DIR = "chapterstrip"
 FADE_S = 0.2
 MARGIN = 0.035  # from the frame edges, a share of the frame
+TEXT_PX = 34  # the label's font size at 1080 lines (the lower third's second line is 30): readable at a glance
 Z = 25
 FONTS = Path(__file__).resolve().parents[1] / "data" / "fonts"
 FONT = FONTS / "Inter-400.woff2"
@@ -91,8 +94,13 @@ def _font(size: int) -> ImageFont.FreeTypeFont:
     return ImageFont.truetype(str(FONT), size)
 
 
+def text_size(height: int) -> int:
+    """The label's font size in output pixels for a master ``height`` lines tall."""
+    return max(16, round(height * TEXT_PX / 1080))
+
+
 def _draw(title: str, style: str, width: int, height: int, dst: Path) -> tuple[int, int]:
-    size = max(16, round(height * 0.026))
+    size = text_size(height)
     font = _font(size)
     probe = Image.new("L", (1, 1))
     measure = ImageDraw.Draw(probe)
@@ -262,6 +270,7 @@ def chapterstrip(ctx: Ctx) -> None:
             fade=(fade, fade),
             corner=used_corner,
             ease="smooth",
+            text_px=text_size(H),
         )
     stage_state["made"] = made
     log(f"chapterstrip: {len(planned)} visible span(s)")

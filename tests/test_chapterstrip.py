@@ -270,3 +270,31 @@ def test_a_label_that_would_enter_the_caption_band_moves_and_says_why(ctx_factor
     assert corner == "bottom-left" and not band.hits(box)
     assert box[1] + box[3] <= band.y + 1e-9
     assert notes and notes[0]["how"] == "lift" and notes[0]["corner"] == "bottom-left"
+
+
+def test_label_text_is_on_the_card_type_scale_and_recorded(ctx_factory):
+    """The label's text is no smaller than the lower third's second line at the output height (it read as a tiny tag
+    at 30 px on a 1080p master), and its size is on the overlay for qa's text-size gate."""
+    from PIL import Image
+
+    from rushes.stages.chapterstrip import TEXT_PX
+    from rushes.stages.qa import MIN_TEXT_PX
+
+    assert TEXT_PX >= MIN_TEXT_PX + 2
+    for H in (1080, 720, 2160):
+        ctx = _ctx(
+            ctx_factory,
+            chapters=[{"t": 0.0, "title": "Observed climate impacts", "id": 0}],
+            **{
+                "render.width": H * 16 // 9,
+                "render.height": H,
+            },
+        )
+        ctx.stage = "chapterstrip"
+        from rushes.pipeline import load_stages
+
+        load_stages()["chapterstrip"].fn(ctx)
+        (o,) = overlays.load(ctx)
+        assert o["text_px"] == round(H * TEXT_PX / 1080)
+        assert o["text_px"] >= MIN_TEXT_PX * H / 1080
+        assert Image.open(o["clip"]).height >= o["text_px"]  # the pill holds the text

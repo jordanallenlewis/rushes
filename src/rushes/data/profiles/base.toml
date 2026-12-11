@@ -379,6 +379,7 @@ matte_min_area = 0.02
 overlay_margin = 0.02
 overlay_min_variance = 20.0
 overlay_min_edge_density = 0.004
+min_text_px = 30.0              # overlay_text_size: smallest overlay text, px at 1080 lines (scaled)
 min_vmaf = 90.0
 
 [package]

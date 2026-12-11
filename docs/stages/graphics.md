@@ -26,7 +26,10 @@ browser never touches camera or screen footage (ADR 0008).
    the reason.
 3. **Render**: the `graphics` port renders the template at the box's pixel size: ProRes 4444 with alpha holding exactly
    the cue's frames at the output rate. The clip goes to `work/graphics/<id>.mov` and the box to
-   `work/overlays/graphics.json` (z 20), which the render composites (PTS-shifted, output time).
+   `work/overlays/graphics.json` (z 20), which the render composites (PTS-shifted, output time), with the card's
+   smallest text size in output pixels (`text_px`, from the template's `font-size` at the output height) for qa's
+   `overlay_text_size` gate. A template whose box is the whole frame (`end-card/clean`) is not placed: it covers the
+   frame and fades in over the picture (0.5 s, smoothstep).
 
 ## Templates
 
@@ -39,7 +42,8 @@ by name) is supported by `rushes.templates.resolve(name, extra)` but not wired y
 `templates_dir` key in this release, so the stage uses the built-ins. Motion follows cut-the-curve: the surface and
 text reveal as one grouped arrival (all text/detail begins within two frames of the surface, so no empty card is
 shown), using `power4.out`, travel 3.5-6.5 % of the frame height by weight, and blur falling from 10 px on text and
-18 px on surfaces. Exits are the mirror (`power4.in`, the same
+18 px on surfaces. Every built-in card's smallest text is at least 30 px at 1080 lines (the lower third's second line,
+`qa.min_text_px`). Exits are the mirror (`power4.in`, the same
 distance onward, cut at peak velocity). On exit the whole card moves as one group: the `data-exit` wrapper travels the
 heavy weight's distance with `power4.in` and blurs to the text peak; the clip's last frame is mid-exit.
 
@@ -86,7 +90,7 @@ Alternatives: Remotion 4.x (plugin only, source-available), Playwright stills (t
 | `graphics.links` | `{}` | Spoken phrase -> `{ label, url }`. |
 | `graphics.chapter_cards` | `true` | A card at each chapter after the first. |
 | `graphics.subscribe` | `false` | One silent three-second subscribe-and-bell click after value has landed. |
-| `graphics.end_card` | `{ template = "", title = "", subtitle = "" }` | End card (off while template or title is empty). |
+| `graphics.end_card` | `{ template = "", title = "", subtitle = "" }` | End card (off while template or title is empty): `end-card/clean` covers the whole frame for the last `graphics.hold` seconds (after the last word when at least its 3 s minimum fits), fading in over 0.5 s; the subtitle carries a credit line. |
 | `graphics.title_card` | `{ template = "", title = "", subtitle = "", hold = 0.0 }` | Title card from the first frame for `hold` seconds (0 = `graphics.hold`); off while template or title is empty. Built-in: `title-card/clean`. |
 | `graphics.callouts` | `{}` | Spoken phrase -> `{ title, subtitle, template, hold }`: a card (default `stat-card/<style>`, a big figure and a label) at the first mention that can be shown. |
 | `graphics.min_gap` | `20.0` | Seconds between link cards. |

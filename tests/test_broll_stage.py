@@ -290,6 +290,12 @@ def test_camoverlay_draws_the_aroll_in_its_card_over_a_screen_cam_span(tmp_path,
     assert ov["broll"] == sp["id"] and ov["frames"] == sp["f1"] - sp["f0"]
     ovs = read_artifact(out / "work" / "overlays" / "camoverlay.json", "overlays")["overlays"]
     assert ovs[0]["z"] > read_artifact(out / "work" / "overlays" / "broll.json", "overlays")["overlays"][0]["z"]
+    bov = read_artifact(out / "work" / "overlays" / "broll.json", "overlays")["overlays"][0]
+    # the card fades with its B-roll (same window and curve), never popping on its own over the dissolve
+    assert ovs[0]["broll"] == bov["id"] and ovs[0]["fade"] == bov["fade"] and "pop" not in ovs[0]
+    from rushes.stages.qa import broll_overlay_fade_gate
+
+    assert broll_overlay_fade_gate([bov, ovs[0]], 30.0)[0] == {"broll_overlays_fade": True}
     fr = _frames(out / "out" / "master.mp4")
     mid = (sp["f0"] + sp["f1"]) // 2
     x, y, w, h = ov["box_px"][0] + ov["overlay_px"][0], ov["box_px"][1] + ov["overlay_px"][1], *ov["overlay_px"][2:]

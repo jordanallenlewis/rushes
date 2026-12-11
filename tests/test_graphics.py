@@ -815,3 +815,102 @@ def test_callout_template_names_its_kind(ctx_factory):
     ctx = _ctx(ctx_factory, words=words, **{"graphics.callouts": callouts})
     got = [c for c in cues(ctx)]
     assert [(c["kind"], c["anchor"]) for c in got] == [("title-card", {"t": pytest.approx(5.6)})]
+
+
+# ------------------------------------------------------------------------------------------------- end card, text size
+END = {"template": "end-card/clean", "title": "Warming is already here", "subtitle": "Footage: public domain archive"}
+
+
+def test_end_card_is_a_full_frame_card_over_the_face():
+    """A full-frame template takes the whole frame: the face, the other overlays and the caption band do not move it."""
+    from rushes.caption_band import Band
+    from rushes.stages.graphics import place
+    from rushes.templates import load_spec
+
+    spec = load_spec(resolve("end-card/clean"))
+    assert (spec["box"]["w"], spec["box"]["h"]) == (1.0, 1.0)
+    cue = {"kind": "end-card", "size": (1.0, 1.0), "anchors": spec["anchors"]}
+    band = Band(x=0.1, y=0.82, w=0.8, h=0.15, baseline=0.95)
+    assert place(cue, [(0.3, 0.1, 0.4, 0.6)], [(0.7, 0.7, 0.25, 0.25)], 1920, 1080, band) == (0.0, 0.0, 1.0, 1.0)
+
+
+def test_end_card_starts_after_the_last_word_when_it_can(ctx_factory):
+    from rushes.stages.graphics import cues
+
+    words = _said("and that is the end", 40.0)  # the last word ends at 41.45 s
+    ctx = _ctx(ctx_factory, words=words, runtime=50.0, **{"graphics.end_card": END})
+    (ec,) = [c for c in cues(ctx) if c["kind"] == "end-card"]
+    assert ec["out1"] == pytest.approx(50.0) and ec["out0"] == pytest.approx(45.0)  # graphics.hold before the end
+    late = _said("and that is the end", 46.0)  # ends at 47.45: the card waits for it (3 s template minimum)
+    ctx2 = _ctx(ctx_factory, words=late, runtime=50.0, **{"graphics.end_card": END})
+    (ec2,) = [c for c in cues(ctx2) if c["kind"] == "end-card"]
+    assert ec2["out0"] == pytest.approx(47.0) and ec2["out1"] == pytest.approx(50.0)
+
+
+@ffmpeg_only
+def test_end_card_stage_registers_a_full_frame_card_that_fades_in(ctx_factory, fake_graphics):
+    from rushes.stages.graphics import END_FADE_S, graphics_gates
+
+    sents = [{"id": 0, "t0": 1.0, "t1": 4.0, "text": "Hello there."}]
+    ctx = _ctx(ctx_factory, sentences=sents, runtime=12.0, face=[0.35, 0.1, 0.3, 0.5], **{"graphics.end_card": END})
+    assert run_stage(ctx, load_stages()["graphics"])
+    doc = read_artifact(ctx.w("graphics.json"), "graphics")
+    (cue,) = [c for c in doc["cues"] if c["kind"] == "end-card"]
+    assert cue["box"] == {"x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0}
+    assert cue["params"]["subtitle"] == END["subtitle"] and cue["want"] == {k: END[k] for k in ("title", "subtitle")}
+    (ov,) = [o for o in overlays.load(ctx) if o["id"] == cue["id"]]
+    assert ov["box"] == cue["box"] and ov["fade"] == {"in": END_FADE_S, "out": 0.0, "ease": "smooth"}
+    g, _ = graphics_gates(doc)
+    assert g["end_card_full_frame"] is True
+
+
+def test_end_card_gate_fails_a_lower_third_sized_end_card_or_a_lost_credit():
+    from rushes.stages.graphics import graphics_gates
+
+    want = {"title": "Warming is already here", "subtitle": "Footage: public domain archive"}
+    cue = {"id": "gfx-004-end-card", "kind": "end-card", "params": dict(want), "want": want, "out0": 55.0, "out1": 60.0}
+    full = {"x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0}
+    small = {"x": 0.04, "y": 0.06, "w": 0.46, "h": 0.28}  # the reviewed render: a lower third over the speaker
+    assert graphics_gates({"cues": [cue | {"box": full}], "skipped": []})[0] == {"end_card_full_frame": True}
+    g, info = graphics_gates({"cues": [cue | {"box": small}], "skipped": []})
+    assert g == {"end_card_full_frame": False} and info["end_card"]["bad"][0]["id"] == "gfx-004-end-card"
+    cut = cue | {"box": full, "params": {**want, "subtitle": "Footage: public…"}}
+    assert graphics_gates({"cues": [cut], "skipped": []})[0] == {"end_card_full_frame": False}
+    lost = {"cues": [], "skipped": [{"kind": "end-card", "reason": "end: no anchor clear of the face and overlays"}]}
+    assert graphics_gates(lost)[0] == {"end_card_full_frame": False}
+    hidden = {"cues": [], "skipped": [{"kind": "end-card", "reason": "end: hidden by edits.json"}]}
+    assert graphics_gates(hidden)[0] == {}  # a review veto is not a failure
+    assert graphics_gates({"cues": [], "skipped": []})[0] == {}  # no end card configured: no gate
+
+
+@pytest.mark.parametrize("kind", [k for k in KINDS if k != "source-card"])
+def test_every_card_template_meets_the_minimum_text_size(kind):
+    """Every graphics card's smallest text is at least the lower third's second line (30 px at 1080 lines)."""
+    from rushes.stages.qa import MIN_TEXT_PX
+    from rushes.templates import text_px
+
+    lt = text_px(resolve("lower-third/clean"), 1.0)
+    assert lt == 30.0 and MIN_TEXT_PX == lt
+    assert text_px(resolve(f"{kind}/clean"), 1.0) >= MIN_TEXT_PX
+    assert text_px(resolve(f"{kind}/clean"), 2.0) == 2 * text_px(resolve(f"{kind}/clean"), 1.0)  # scales with height
+
+
+def test_text_px_reads_scaled_and_plain_font_sizes(tmp_path):
+    from rushes.templates import text_px
+
+    d = _copy("lower-third/clean", tmp_path)
+    html = d / "index.html"
+    html.write_text(html.read_text().replace("</style>", ".tiny { font-size: 14px; }</style>"))
+    assert text_px(d, 2.0) == 14.0  # a plain px size is drawn as is at any scale
+    (d / "index.html").write_text("<html><body>no css</body></html>")
+    assert text_px(d, 1.0) is None
+
+
+@ffmpeg_only
+def test_graphics_stage_records_each_cards_text_size(ctx_factory, fake_graphics):
+    sents = [{"id": 0, "t0": 1.0, "t1": 4.0, "text": "Hello there."}]
+    lt = {"template": "lower-third/clean", "at": "first_sentence", "title": "Lower third title", "subtitle": "Subtitle"}
+    ctx = _ctx(ctx_factory, sentences=sents, runtime=12.0, **{"graphics.lower_third": lt})
+    assert run_stage(ctx, load_stages()["graphics"])
+    (ov,) = [o for o in overlays.load(ctx) if o["owner"] == "graphics"]
+    assert ov["text_px"] == pytest.approx(30.0 * 720 / 1080)  # the lower third's second line at 720 lines

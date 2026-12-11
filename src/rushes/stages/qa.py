@@ -22,6 +22,9 @@ family function there, or, for a picture-layer stage with its own ``<stage>_gate
   bokeh, moves: ``moves_smooth``, ``moves_softness``, ``moves_jump_cuts``, ``moves_cut_step``); never re-implemented here.
 - ``notice_family``: notices a stage reports (camoverlay; layout: the face share, stretch and close beat; skin and bokeh when on but nothing was processed), listed
   under ``notices``, never a failure.
+- ``overlay_text_family``: ``overlay_text_size``, every card and chapter label at least ``qa.min_text_px`` (px at 1080
+  lines, scaled). ``broll_overlay_fade_family``: ``broll_overlays_fade``, an overlay tied to a fading B-roll shot is at
+  its opacity on every frame of the fade. The graphics stage adds ``end_card_full_frame`` (``PICTURE_LAYER_GATES``).
 - ``overlay_gates``: no overlay over a burned caption, no two overlays over each other at the same time, every overlay
   inside the frame's safe zone (``qa.overlay_margin``, plus the UI bands of vertical platforms).
 - ``caption_band_family``: ``caption_band``, the burned captions keep one baseline for the whole video (within 2 px
@@ -903,6 +906,7 @@ PICTURE_LAYER_GATES: list[StageGates] = [
     StageGates("bokeh", "rushes.stages.bokeh", "bokeh_gates"),
     StageGates("camoverlay", "rushes.stages.camoverlay", "camoverlay_gates"),
     StageGates("broll", "rushes.stages.broll", "broll_gates"),  # no flash of A-roll between two B-roll shots
+    StageGates("graphics", "rushes.stages.graphics", "graphics_gates"),  # a configured end card covers the frame
     StageGates("moves", "rushes.stages.moves", "moves_gates"),  # jitter, softness, jump-cut framing (PF1), cut step
 ]
 
@@ -1276,6 +1280,146 @@ def overlay_family(r: QARun) -> None:
         r.info["overlay_heal"] = heal
 
 
+MIN_TEXT_PX = 30.0  # qa.min_text_px: the smallest text on an overlay, px at 1080 lines (the lower third's second line)
+TEXT_KINDS = ("chapter-strip",)  # overlays that always carry text, besides the graphics cards
+FADE_TOLERANCE = 0.02  # opacity difference allowed between a B-roll and an overlay tied to it during its fade
+
+
+def overlay_text_gate(
+    ovs: list[dict], H: int, min_px: float = MIN_TEXT_PX, templates: dict[str, str] | None = None
+) -> tuple[Gates, dict]:
+    """``overlay_text_size``: every text overlay's smallest text (``text_px``, font size in output pixels, recorded by
+    the stage that drew it) is at least ``min_px`` x ``H / 1080``. A graphics card without the record is measured from
+    its template (``templates``: overlay id -> template name, `rushes.templates.text_px`); a text overlay that cannot be
+    measured fails (``unmeasured``). Overlays without text (camera cards, pictures): no gate. ``({}, {})`` when no
+    overlay carries text."""
+    from ..templates import resolve  # noqa: PLC0415
+    from ..templates import text_px as template_text_px  # noqa: PLC0415
+
+    floor = float(min_px) * H / 1080
+    checked, small, unmeasured = [], [], []
+    for o in ovs:
+        px = o.get("text_px")
+        tname = (templates or {}).get(str(o["id"]))
+        if px is None and tname:
+            try:
+                px = template_text_px(resolve(tname), H / 1080)
+            except RushesError:
+                px = None
+        if px is None:
+            if o.get("owner") == "graphics" or o.get("kind") in TEXT_KINDS:
+                unmeasured.append(str(o["id"]))
+            continue
+        rec = {"id": str(o["id"]), "kind": o.get("kind"), "text_px": round(float(px), 2)}
+        checked.append(rec)
+        if float(px) < floor - 1e-6:
+            small.append(rec)
+    if not checked and not unmeasured:
+        return {}, {}
+    info = {"min_px": round(floor, 2), "checked": len(checked), "small": small[:50], "unmeasured": unmeasured[:50]}
+    return {"overlay_text_size": not small and not unmeasured}, {"overlay_text": info}
+
+
+def overlay_text_family(r: QARun) -> None:
+    """``overlay_text_size`` on every floating overlay (`overlay_text_gate`); graphics cards fall back to their
+    template from work/graphics.json."""
+    from .. import overlays as overlays_mod  # noqa: PLC0415
+
+    ovs = overlays_mod.floating(overlays_mod.load(r.ctx))
+    if not ovs:
+        return
+    gfx = r.art("work/graphics.json", "graphics", {}) or {}
+    templates = {str(c["id"]): str(c["template"]) for c in gfx.get("cues") or [] if c.get("template")}
+    g, info = overlay_text_gate(ovs, r.size[1], float(r.Q.get("min_text_px", MIN_TEXT_PX)), templates)
+    r.gates.update(g)
+    r.info.update(info)
+
+
+def _ramp(x: float, ease: str | None) -> float:
+    x = min(1.0, max(0.0, x))
+    return 3 * x * x - 2 * x**3 if ease == "smooth" else x
+
+
+def overlay_alpha(o: dict, t: float) -> float:
+    """An overlay's opacity at output time ``t`` from the plan: 0 outside ``[out0, out1)``, its alpha ``fade`` (linear or
+    smoothstep, as the render applies it) and its clip's own eased ``pop`` (``{in, out}`` seconds, each at most a third
+    of the overlay, `rushes.picture.camoverlay.visibility`)."""
+    a, b = float(o["out0"]), float(o["out1"])
+    if not a <= t < b:
+        return 0.0
+    v = 1.0
+    fd = o.get("fade") or {}
+    fin, fout = float(fd.get("in") or 0), float(fd.get("out") or 0)
+    if fin > 0:
+        v = min(v, _ramp((t - a) / fin, fd.get("ease")))
+    if fout > 0:
+        v = min(v, _ramp((b - t) / fout, fd.get("ease")))
+    pop = o.get("pop") or {}
+    if pop:
+        from ..picture.camoverlay import visibility  # noqa: PLC0415
+
+        pin, pout = float(pop.get("in") or 0), float(pop.get("out") or 0)
+        if pin > 0:
+            v = min(v, visibility(t - a, b - a, True, False, pin))
+        if pout > 0:
+            v = min(v, visibility(t - a, b - a, False, True, pout))
+    return v
+
+
+def _tied(o: dict, b: dict, fps: float) -> bool:
+    """``o`` belongs to B-roll ``b``: it names it (``broll``), or, without that record, it shows for exactly the B-roll's
+    span (within a frame), as the camera card over a ``screen+cam`` span does."""
+    if o.get("broll") is not None:
+        return str(o["broll"]) == str(b["id"])
+    tol = 1.0 / max(1.0, fps) + 1e-6
+    return abs(float(o["out0"]) - float(b["out0"])) <= tol and abs(float(o["out1"]) - float(b["out1"])) <= tol
+
+
+def broll_overlay_fade_gate(ovs: list[dict], fps: float) -> tuple[Gates, dict]:
+    """``broll_overlays_fade``: while a B-roll (base layer) fades in or out, every floating overlay tied to it (`_tied`)
+    is either not shown or shown at the B-roll's own opacity (within ``FADE_TOLERANCE``), checked on every output frame of
+    each fade (`overlay_alpha`). A card that keeps full opacity, or pops on its own curve, while its B-roll dissolves to
+    the speaker is a ghost of the shot that is leaving. ``({}, {})`` when no B-roll fade has an overlay tied to it."""
+    base = [o for o in ovs if o.get("layer") == "base" and o.get("fade")]
+    floating = [o for o in ovs if o.get("layer") not in {"base", "caption"}]
+    tied_any, bad = False, []
+    for b in base:
+        fd = b["fade"]
+        b0, b1 = float(b["out0"]), float(b["out1"])
+        windows = [(b0, b0 + float(fd.get("in") or 0)), (b1 - float(fd.get("out") or 0), b1)]
+        windows = [(x, y) for x, y in windows if y - x > 1e-9]
+        if not windows:
+            continue
+        for o in floating:
+            if not _tied(o, b, fps):
+                continue
+            tied_any = True
+            worst, at = 0.0, None
+            for x, y in windows:
+                for f in range(math.ceil(x * fps - 1e-6), math.ceil(y * fps - 1e-6)):
+                    t = f / fps
+                    va = overlay_alpha(o, t)
+                    if va <= 0.0:
+                        continue
+                    d = abs(va - overlay_alpha(b, t))
+                    if d > worst:
+                        worst, at = d, t
+            if worst > FADE_TOLERANCE:
+                bad.append({"overlay": str(o["id"]), "broll": str(b["id"]), "worst": round(worst, 3), "t": round(float(at), 3)})
+    if not tied_any:
+        return {}, {}
+    return {"broll_overlays_fade": not bad}, ({"broll_overlay_fades": bad[:50]} if bad else {})
+
+
+def broll_overlay_fade_family(r: QARun) -> None:
+    """``broll_overlays_fade`` on the merged overlay plan (`broll_overlay_fade_gate`)."""
+    from .. import overlays as overlays_mod  # noqa: PLC0415
+
+    g, info = broll_overlay_fade_gate(overlays_mod.load(r.ctx), r.fps)
+    r.gates.update(g)
+    r.info.update(info)
+
+
 BAND_TOLERANCE_PX = 2.0  # caption baseline drift allowed at 1080 lines, scaled with the master height
 
 
@@ -1496,6 +1640,8 @@ GATE_FAMILIES: list[Callable[[QARun], None]] = [
     engine_notice_family,
     features_family,
     overlay_family,
+    overlay_text_family,
+    broll_overlay_fade_family,
     caption_band_family,
     vmaf_family,
 ]
@@ -1676,7 +1822,7 @@ def _needs(profile: object) -> list[str]:
     fixed += ["work/sfx.json", "work/mix_sfx.wav", "work/voice_bus.wav", "work/voice.wav"]
     if profile.get("qa.expect_features"):  # type: ignore[attr-defined]
         fixed += [f for f in FEATURE_INPUTS if f not in fixed]
-    return [*fixed, "work/graphics.json", "work/words_out.json", "work/voice_edit.wav", "work/overlays/*.json", "work/mezz/**"]
+    return [*fixed, "work/words_out.json", "work/voice_edit.wav", "work/overlays/*.json", "work/mezz/**"]
 
 
 def _tone_facts(t: object) -> dict:

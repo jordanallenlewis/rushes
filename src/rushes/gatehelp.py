@@ -282,6 +282,25 @@ GATE_HELP: dict[str, GateHelp] = {
         "Check work/matte.json for the foreground hold; re-run from matte, or use the box card "
         "(camoverlay.style = rounded) for this take.",
     ),
+    "overlay_text_size": GateHelp(
+        "Text on an overlay (a card, the chapter strip) is smaller than the floor ({min_px} px at this height) and hard "
+        "to read on a phone; qa.json info.overlay_text lists each one (small) and any text overlay whose size was not "
+        "recorded (unmeasured).",
+        "Use a template whose smallest font is at least qa.min_text_px at 1080 lines (calc(Npx * var(--s)) in its "
+        "index.html), or lower qa.min_text_px only for a design meant to be small; re-run from graphics / chapterstrip.",
+    ),
+    "end_card_full_frame": GateHelp(
+        "The end card is not a full-frame closing card: it was skipped, drawn as a small card over the speaker, or its "
+        "title or credit line was cut short; qa.json info.end_card says which.",
+        'Use a full-frame end card template (graphics.end_card.template = "end-card/clean") and keep its title and '
+        "subtitle within the template's lengths; re-run from graphics.",
+    ),
+    "broll_overlays_fade": GateHelp(
+        "An overlay tied to a B-roll shot (the speaker card over it) stays at another opacity while that shot fades, so "
+        "it hangs over the dissolve as a ghost; qa.json info.broll_overlay_fades lists the overlay, the shot and when.",
+        "Re-run from camoverlay: its card over a B-roll fades with the shot (broll.transition_s, the insert's "
+        "transition_s); a card drawn by hand should end before the fade or use the shot's fade.",
+    ),
     "overlays_not_blank": GateHelp(
         "A graphic shows an empty box (flat, edgeless) at its intro, middle or outro: the card appears before its content.",
         "Hands-off trims the blank head or tail once and re-renders; if it stays blank, check the graphic's source in "
