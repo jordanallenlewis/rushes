@@ -23,11 +23,8 @@
   .src { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
   li { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: var(--fs-sm); }
   .compact li { font-size: var(--fs-xs); gap: 6px; }
-  .role { flex: none; font-size: var(--fs-xs); font-weight: 600; padding: 1px 7px; border-radius: var(--r-pill); color: var(--c-picture); background: color-mix(in srgb, var(--c-picture) 14%, transparent); }
-  .role.cam { color: var(--c-words); background: color-mix(in srgb, var(--c-words) 14%, transparent); }
-  .role.screen { color: var(--c-source); background: color-mix(in srgb, var(--c-source) 14%, transparent); }
-  .role.program { color: var(--c-derived); background: color-mix(in srgb, var(--c-derived) 14%, transparent); }
-  .role.audio { color: var(--c-ok); background: color-mix(in srgb, var(--c-ok) 14%, transparent); }
+  .role { flex: none; font-size: var(--fs-xs); font-weight: 600; padding: 1px 7px; border-radius: var(--r-pill); color: var(--c-muted); background: var(--c-raised); }
+  .role.cam, .role.screen, .role.program, .role.audio { color: var(--c-muted); background: var(--c-raised); }
   .file { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--c-text); }
   .meta { flex: none; color: var(--c-faint); }
 </style>

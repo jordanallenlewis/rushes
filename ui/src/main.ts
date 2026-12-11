@@ -4,6 +4,6 @@ import App from './App.svelte';
 import { applyTheme, THEMES, type ThemeName } from './lib/tokens';
 
 const saved = localStorage.getItem('rushes.theme') as ThemeName | null;
-applyTheme(saved && saved in THEMES ? saved : 'signal');
+applyTheme(saved && saved in THEMES ? saved : 'studio');
 
 mount(App, { target: document.getElementById('app')! });

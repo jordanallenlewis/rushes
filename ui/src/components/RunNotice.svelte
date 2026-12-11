@@ -36,7 +36,7 @@
   .notice p { margin: 0; flex: 1; color: var(--c-muted); }
   .notice b { color: var(--c-text); font-weight: 600; }
   .notice .btn { min-height: 44px; }
-  .live { border-color: color-mix(in srgb, var(--c-ok) 45%, var(--c-line)); }
-  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--c-ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--c-ok) 22%, transparent); flex: none; }
-  .stop { border-color: color-mix(in srgb, var(--c-warn) 45%, var(--c-line)); color: var(--c-warn); }
+  .live { border-color: var(--c-running); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--c-running); box-shadow: 0 0 0 3px var(--c-running-tint); flex: none; }
+  .stop { border-color: var(--c-line-strong); color: var(--c-muted); }
 </style>

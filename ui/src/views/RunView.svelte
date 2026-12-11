@@ -168,7 +168,7 @@
             {#each tiles as name (name)}
               {@const st = r.stages[name]}
               {@const th = thumbFor(name)}
-              <button class="sc {st.status}" class:sel={selected === name} style="--c:var(--c-{st.layer})" onclick={() => (selected = selected === name ? null : name)}>
+              <button class="sc {st.status}" class:sel={selected === name} onclick={() => (selected = selected === name ? null : name)}>
                 <span class="th">{#if th}<img src={th} alt="" loading="lazy" />{/if}</span>
                 <span class="nm"><b>{name}</b><span class="num">{st.status === 'done' ? (st.cache === 'hit' ? 'cached' : st.cache === 'skip' ? 'skip' : fmtSecs(st.secs)) : st.status === 'running' ? `${Math.round((st.fraction ?? 0) * 100)}%` : ''}</span></span>
               </button>
@@ -180,7 +180,7 @@
       <div class="side">
         {#if focus && selected}
           <section class="panel card enter stagecard" aria-label="Stage {focus.name}">
-            <header><h3>{focus.name}</h3><span class="chip" style="color:var(--c-{focus.layer})">{focus.layer}</span><div class="sp"></div><button class="btn ghost icon sm" aria-label="Close" onclick={() => (selected = null)}><Icon name="x" /></button></header>
+            <header><h3>{focus.name}</h3><span class="chip">{focus.layer}</span><div class="sp"></div><button class="btn ghost icon sm" aria-label="Close" onclick={() => (selected = null)}><Icon name="x" /></button></header>
             <dl>
               <dt>Status</dt><dd>{focus.status}{focus.cache ? ` (${focus.cache === 'hit' ? 'cached' : focus.cache === 'skip' ? 'skipped' : 'ran'})` : ''}</dd>
               {#if focus.secs != null}<dt>Took</dt><dd class="num">{fmtSecs(focus.secs)}</dd>{/if}
@@ -267,7 +267,7 @@
       {#snippet stagesLane()}
         {#each r.order as name (name)}
           {@const st = r.stages[name]}
-          <i class="seg {st.status}" style="--c:var(--c-{st.layer});--f:{st.fraction ?? 0}" title="{name}: {st.status}"></i>
+          <i class="seg {st.status}" style="--f:{st.fraction ?? 0}" title="{name}: {st.status}"></i>
         {/each}
       {/snippet}
     </Timeline>
@@ -289,7 +289,7 @@
   .notices ul { list-style: none; display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; }
   .notices li { display: grid; grid-template-columns: 8px minmax(0, 1fr); gap: 10px; font-size: var(--fs-sm); overflow-wrap: anywhere; }
   .notices li i { width: 8px; height: 8px; border-radius: 50%; margin-top: 6px; background: var(--c-muted); }
-  .notices li.warning i { background: var(--c-warn, var(--c-safety)); }
+  .notices li.warning i { background: var(--c-warning); }
   .notices .mono { display: block; color: var(--c-muted); margin-top: 2px; }
   .now { display: grid; grid-template-columns: auto 1fr; gap: 14px 16px; align-items: center; }
   .now h2 { font-size: var(--fs-xl); }
@@ -303,38 +303,38 @@
   .devrow { display: flex; gap: 12px; align-items: center; }
   .devrow p { color: var(--c-muted); font-size: var(--fs-sm); }
   .devic { width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; background: var(--c-raised); color: var(--c-muted); }
-  .devic.remote, .devic.gpu { color: var(--c-picture); background: color-mix(in srgb, var(--c-picture) 14%, transparent); }
-  .chip.dev.remote, .chip.dev.gpu { color: var(--c-picture); }
+  .devic.remote, .devic.gpu { color: var(--c-muted); background: var(--c-raised); }
+  .chip.dev.remote, .chip.dev.gpu { color: var(--c-muted); }
   .devs { list-style: none; margin: 10px 0 0; padding: 0; font-size: var(--fs-sm); }
   .devs li { display: flex; justify-content: space-between; padding: 4px 0; color: var(--c-muted); border-top: 1px solid var(--c-line); }
   .gates ul { list-style: none; margin: 0; padding: 0; }
   .gates li { display: flex; align-items: center; gap: 10px; padding: 5px 0; text-transform: capitalize; }
-  .gates li i { width: 8px; height: 8px; border-radius: 50%; background: var(--c-ok); }
-  .gates li.warn i { background: var(--c-warn); }
-  .gates li.bad i { background: var(--c-bad); }
+  .gates li i { width: 8px; height: 8px; border-radius: 50%; background: var(--c-success); }
+  .gates li.warn i { background: var(--c-warning); }
+  .gates li.bad i { background: var(--c-danger); }
   .gates li span { margin-left: auto; color: var(--c-muted); font-size: var(--fs-sm); text-transform: none; }
   .stagecard dl { display: grid; grid-template-columns: 80px 1fr; gap: 4px 10px; margin: 0 0 12px; font-size: var(--fs-sm); }
   .stagecard dt { color: var(--c-faint); }
   .stagecard dd { margin: 0; }
   .stagecard h3 { font-size: var(--fs-lg); }
-  .err { color: var(--c-bad); font-size: var(--fs-sm); margin-bottom: 10px; }
+  .err { color: var(--c-danger); font-size: var(--fs-sm); margin-bottom: 10px; }
   .strip { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 2px; flex: none; }
   .sc { flex: 1 1 0; min-width: 112px; max-width: 200px; border-radius: var(--r-md); background: var(--c-surface); border: 1px solid var(--c-line); padding: 0; overflow: hidden; cursor: pointer; text-align: left; transition-property: border-color, opacity; transition-duration: var(--m-fast); }
   .sc .th { display: block; height: 64px; background: linear-gradient(160deg, var(--c-raised), var(--c-surface)); }
   .sc .th img { width: 100%; height: 100%; object-fit: cover; display: block; }
   .sc.waiting { opacity: 0.55; }
   .sc.waiting .th { background: repeating-linear-gradient(135deg, var(--c-raised) 0 8px, var(--c-surface) 8px 16px); }
-  .sc.running { border-color: var(--c); }
-  .sc.failed { border-color: var(--c-bad); }
+  .sc.running { border-color: var(--c-running); }
+  .sc.failed { border-color: var(--c-danger); }
   .sc.sel { box-shadow: 0 0 0 2px var(--c-accent); }
   .sc .nm { display: flex; justify-content: space-between; gap: 6px; padding: 6px 8px; font-size: var(--fs-sm); }
   .sc .nm b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
   .sc .nm span { color: var(--c-faint); font-size: var(--fs-xs); }
   .seg { flex: 1; height: 100%; border-radius: 4px; background: var(--c-raised); position: relative; overflow: hidden; }
-  .seg.done { background: color-mix(in srgb, var(--c) 80%, transparent); }
-  .seg.failed { background: var(--c-bad); }
-  .seg.running::after { content: ''; position: absolute; inset: 0 auto 0 0; width: calc(var(--f) * 100%); background: var(--c); transition: width var(--m-slow) var(--m-ease); }
-  .seg.running { box-shadow: inset 0 0 0 1px var(--c); }
+  .seg.done { background: var(--c-success); }
+  .seg.failed { background: var(--c-danger); }
+  .seg.running::after { content: ''; position: absolute; inset: 0 auto 0 0; width: calc(var(--f) * 100%); background: var(--c-running); transition: width var(--m-slow) var(--m-ease); }
+  .seg.running { box-shadow: inset 0 0 0 1px var(--c-running); }
   .norun { min-height: 76px; display: flex; align-items: center; padding: 0 20px; color: var(--c-muted); font-size: var(--fs-sm); }
   .srcs { margin: 16px auto 0; width: min(440px, 100%); text-align: left; }
   @media (max-width: 1099px) {

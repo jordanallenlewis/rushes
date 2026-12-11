@@ -163,8 +163,8 @@
   .tabs button.on { background: var(--c-raised); color: var(--c-text); box-shadow: var(--e-1); }
   .conn { display: inline-flex; align-items: center; gap: 7px; font-size: var(--fs-sm); color: var(--c-muted); }
   .conn i { width: 8px; height: 8px; border-radius: 50%; background: var(--c-faint); }
-  .conn.live i { background: var(--c-ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--c-ok) 22%, transparent); }
-  .conn.retrying i { background: var(--c-warn); animation: pulse 1.2s ease-in-out infinite; }
+  .conn.live i { background: var(--c-faint); box-shadow: 0 0 0 3px var(--c-raised); }
+  .conn.retrying i { background: var(--c-running); animation: pulse 1.2s ease-in-out infinite; }
   .sp { flex: 1; }
   .btn.on { color: var(--c-accent); }
   .body { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr; gap: 16px; padding: 0 24px 20px; }

@@ -100,7 +100,7 @@
   >
     <span class="rail" aria-hidden="true"></span>
     {#each spans as [a, b], i (i)}
-      <span class="done" style="left:{pct(a)};width:max(4px, calc({pct(b)} - {pct(a)}))" aria-hidden="true"></span>
+      <span class="rendered" style="left:{pct(a)};width:max(4px, calc({pct(b)} - {pct(a)}))" aria-hidden="true"></span>
     {/each}
     {#each frames as f (f.seq)}<i class="tick" style="left:{pct(f.t_out)}" aria-hidden="true"></i>{/each}
     <span class="head" class:following={following && dragT === null} style="left:{pct(headT)}" aria-hidden="true"></span>
@@ -112,15 +112,15 @@
   .scrub { display: flex; align-items: center; gap: 12px; flex: none; padding: 0 4px; }
   .live { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; min-width: 108px; padding: 0 14px; border-radius: var(--r-pill); border: 1px solid var(--c-line); background: var(--c-raised); color: var(--c-muted); font-weight: 600; cursor: pointer; }
   .live i { width: 8px; height: 8px; border-radius: 50%; background: var(--c-faint); }
-  .live.on { color: var(--c-text); border-color: color-mix(in srgb, var(--c-accent) 60%, transparent); }
-  .live.on i { background: var(--c-accent); box-shadow: 0 0 8px var(--c-accent); animation: pulse 1.6s ease-in-out infinite; }
+  .live.on { color: var(--c-text); border-color: var(--c-running); }
+  .live.on i { background: var(--c-running); box-shadow: 0 0 8px var(--c-running); animation: pulse 1.6s ease-in-out infinite; }
   .track { position: relative; flex: 1; height: 44px; cursor: pointer; touch-action: none; user-select: none; }
-  .rail, .done { position: absolute; top: 50%; height: 8px; margin-top: -4px; border-radius: 4px; }
+  .rail, .rendered { position: absolute; top: 50%; height: 8px; margin-top: -4px; border-radius: 4px; }
   .rail { left: 0; right: 0; background: var(--c-raised); }
-  .done { background: color-mix(in srgb, var(--c-picture) 55%, transparent); }
-  .tick { position: absolute; top: 50%; width: 2px; height: 14px; margin: -7px 0 0 -1px; border-radius: 1px; background: var(--c-picture); opacity: 0.8; }
-  .head { position: absolute; top: 50%; width: 22px; height: 22px; margin: -11px 0 0 -11px; border-radius: 50%; background: #fff; box-shadow: 0 1px 6px rgba(0, 0, 0, 0.5); transition: left var(--m-fast) var(--m-ease); }
-  .head.following { box-shadow: 0 0 0 4px color-mix(in srgb, var(--c-accent) 45%, transparent), 0 1px 6px rgba(0, 0, 0, 0.5); }
+  .rendered { background: var(--c-running-tint); }
+  .tick { position: absolute; top: 50%; width: 2px; height: 14px; margin: -7px 0 0 -1px; border-radius: 1px; background: var(--c-running); opacity: 0.8; }
+  .head { position: absolute; top: 50%; width: 22px; height: 22px; margin: -11px 0 0 -11px; border-radius: 50%; background: var(--c-running); box-shadow: 0 1px 6px rgba(0, 0, 0, 0.5); transition: left var(--m-fast) var(--m-ease); }
+  .head.following { box-shadow: 0 0 0 4px var(--c-running-tint), 0 1px 6px rgba(0, 0, 0, 0.5); }
   .track:active .head { transition: none; }
   .tc { flex: none; min-width: 150px; text-align: right; font-size: var(--fs-sm); color: var(--c-text); }
   .tc small { color: var(--c-muted); font-size: var(--fs-xs); }

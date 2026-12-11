@@ -17,7 +17,7 @@
 <style>
   .toasts { position: fixed; right: 20px; bottom: 20px; display: flex; flex-direction: column; gap: 10px; z-index: 60; max-width: 440px; }
   .toast { display: flex; gap: 10px; align-items: flex-start; padding: 12px 12px 12px 16px; border-radius: var(--r-lg); background: var(--c-raised); border: 1px solid var(--c-line); box-shadow: var(--e-3); }
-  .toast.ok { border-color: color-mix(in srgb, var(--c-ok) 50%, var(--c-line)); }
-  .toast.error { border-color: color-mix(in srgb, var(--c-bad) 55%, var(--c-line)); }
+  .toast.ok { border-color: var(--c-success); }
+  .toast.error { border-color: var(--c-danger); }
   .fix { color: var(--c-muted); font-size: var(--fs-sm); margin-top: 4px; }
 </style>

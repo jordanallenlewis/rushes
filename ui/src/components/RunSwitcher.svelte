@@ -58,16 +58,16 @@
   .cur { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 12px; border-radius: var(--r-pill); border: 1px solid var(--c-line); background: var(--c-surface); color: var(--c-text); cursor: pointer; font-size: var(--fs-sm); }
   .cur .n { color: var(--c-muted); }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--c-faint); flex: none; }
-  .dot.live { background: var(--c-ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--c-ok) 22%, transparent); }
-  .dot.done { background: var(--c-ok); }
-  .dot.failed { background: var(--c-warn); }
-  .dot.partial { background: var(--c-accent); }
+  .dot.live { background: var(--c-running); box-shadow: 0 0 0 3px var(--c-running-tint); }
+  .dot.done { background: var(--c-success); }
+  .dot.failed { background: var(--c-danger); }
+  .dot.partial { background: var(--c-warning); }
   .pop { position: absolute; top: calc(100% + 6px); left: 0; z-index: 30; min-width: 320px; padding: 6px; display: grid; gap: 2px; box-shadow: var(--e-2, var(--e-1)); }
   .pop button { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 6px 12px; border: none; border-radius: var(--r-md); background: transparent; color: var(--c-text); text-align: left; cursor: pointer; }
   .pop button:hover, .pop button.on { background: var(--c-raised); }
   .txt { display: grid; gap: 2px; flex: 1; min-width: 0; }
   .txt small { color: var(--c-muted); font-size: var(--fs-xs); }
-  .live-tag { font-size: var(--fs-xs); font-weight: 600; color: var(--c-ok); }
+  .live-tag { font-size: var(--fs-xs); font-weight: 600; color: var(--c-running); }
   @media (pointer: coarse) {
     .cur { min-height: 44px; }
     .pop { gap: 8px; }

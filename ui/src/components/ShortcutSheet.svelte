@@ -30,7 +30,7 @@
 </div>
 
 <style>
-  .scrim { position: fixed; inset: 0; background: rgba(4, 5, 12, 0.6); backdrop-filter: blur(3px); z-index: 50; }
+  .scrim { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.6); backdrop-filter: blur(3px); z-index: 50; }
   .sheet { position: fixed; z-index: 51; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(860px, 92vw); max-height: 80vh; overflow: auto; padding: 22px 26px; box-shadow: var(--e-3); }
   header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
   h2 { font-size: var(--fs-xl); }
