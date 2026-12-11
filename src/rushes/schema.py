@@ -657,7 +657,8 @@ SPEC: dict[str, dict[str, tuple]] = {
             [S, I],
             "Matte inference spacing: 1 = every frame; 2 or 3 = infer keyframes and reconstruct intervening low-resolution "
             "alpha with OpenCV DIS optical flow before the existing temporal filter. A reconstructed frame where more than "
-            "10 % of the subject disagrees by more than 0.12 between its two warped neighbours is inferred exactly. "
+            "10 % of the subject, or one solid region over 0.4 % of the frame, disagrees by more than 0.12 between its "
+            "two warped neighbours is inferred exactly. "
             "auto uses 1 when analyze "
             "activity is at least 0.08 or normalized face-track speed is at least 0.08/s; 3 when available measures are "
             "at most 0.012 and 0.015/s respectively; otherwise 2.",

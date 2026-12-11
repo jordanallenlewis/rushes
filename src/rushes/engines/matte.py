@@ -55,9 +55,11 @@ OVERLAP_S = 0.5  # temporal context on each side of a piece (warms the temporal 
 # the subject, so exact constancy alone computes about 3/4 of every 4K frame. Invisible: a 10-bit picture step is 64.
 FILL_NEAR = 4 / 65535
 PREROLL_S = 1.0  # decode starts this long before a range, so the conform grid is settled at its first frame
-RECONSTRUCT_VERSION = 2  # 2: disagreement is a share of the subject, not of the frame
+RECONSTRUCT_VERSION = 3  # 2: disagreement is a share of the subject; 3: one coherent disagreeing region is enough
 WARP_DISAGREEMENT = 0.12  # refine when the 90th percentile (over the subject) of the two warped key alphas differs by more
 WARP_DISAGREEMENT_SHARE = 0.10  # equivalent guard: more than this share of the subject differs by WARP_DISAGREEMENT
+WARP_BLOB_SHARE = 0.004  # ... or one connected disagreeing region, thin edges opened away, covers this share of the frame
+WARP_OPEN_PX = 2  # the opening's iterations at 1024 px wide (scaled): moving edges disagree in bands thinner than this
 
 TEMPORAL = {
     "temporal": {
@@ -754,10 +756,13 @@ def _flow_reconstruct(
     """Warp neighbouring low-resolution alphas into one frame and blend them by temporal distance.
 
     DIS is asked for target-to-neighbour flow, which is directly usable as a remap from each neighbour into target
-    coordinates. Disagreement is the share of the subject's pixels (either warped alpha >= 0.5) whose two warped
-    alphas lie farther apart than `WARP_DISAGREEMENT`; testing it against 10% is the guard that their 90th percentile
-    exceeds that threshold, without computing a quantile. Counted against the whole frame, a hand that appears between
-    two keyframes (4.96 % of a 4K frame, 16 % of the subject) passed, and the blend drew it at half opacity.
+    coordinates. Returns the blend and a disagreement score in units of the refine limit (above 1: infer the frame):
+    the larger of (a) the share of the subject's pixels (either warped alpha >= 0.5) whose two warped alphas lie
+    farther apart than `WARP_DISAGREEMENT`, over `WARP_DISAGREEMENT_SHARE`, and (b) the largest connected region of
+    such pixels after an opening of `WARP_OPEN_PX` (a moving edge disagrees in a thin band, an object present in one
+    key only in a solid blob), as a share of the frame over `WARP_BLOB_SHARE`. Counted against the whole frame, a hand
+    that appears between two keyframes (4.96 % of a 4K frame, 16 % of the subject) passed; counted against the
+    subject, a hand a few % of a large subject still passed (nasa-60 0007), and the blend drew it at half opacity.
     """
     try:
         import cv2  # type: ignore[import-not-found]  # noqa: PLC0415
@@ -783,10 +788,20 @@ def _flow_reconstruct(
         )
 
     a, b = warped(previous, previous_luma), warped(following, following_luma)
-    differ = np.count_nonzero(np.abs(a - b) > WARP_DISAGREEMENT)
-    subject = np.count_nonzero((a >= 0.5) | (b >= 0.5))
-    disagreement = float(differ) / max(subject, 1) if differ else 0.0
-    return _quant_lo((1.0 - weight) * a + weight * b), disagreement
+    mask = np.abs(a - b) > WARP_DISAGREEMENT
+    differ = np.count_nonzero(mask)
+    score = 0.0
+    if differ:
+        from scipy import ndimage as ndi  # noqa: PLC0415
+
+        subject = np.count_nonzero((a >= 0.5) | (b >= 0.5))
+        score = float(differ) / max(subject, 1) / WARP_DISAGREEMENT_SHARE
+        solid = ndi.binary_opening(mask, iterations=max(1, round(WARP_OPEN_PX * w / 1024)))
+        if solid.any():
+            labels, n = ndi.label(solid)
+            largest = int(np.bincount(labels.ravel())[1:].max()) if n else 0
+            score = max(score, largest / mask.size / WARP_BLOB_SHARE)
+    return _quant_lo((1.0 - weight) * a + weight * b), score
 
 
 def _dis_flow() -> object:
@@ -975,7 +990,7 @@ def run_matte(req: MatteReq, ctx: EngineCtx, infer: Infer | Model, work_width: i
                         alpha, disagreement = _flow_reconstruct(
                             left[4], right[4], left[2], g, right[2], (i - left[0]) / width, dis
                         )
-                    if disagreement > WARP_DISAGREEMENT_SHARE:
+                    if disagreement > 1.0:
                         x = model_input(y, x)
                         with t.span("infer"):
                             out = model.run(x)
@@ -1635,7 +1650,7 @@ def run_matte_remote(req: MatteReq, ctx: EngineCtx, send: Send, work_width: int,
                             alpha, disagreement = _flow_reconstruct(
                                 left[2], right[2], left[1], target_luma, right[1], (j - left[0]) / width, dis
                             )
-                        if disagreement > WARP_DISAGREEMENT_SHARE:
+                        if disagreement > 1.0:
                             refine_indices.append(j)
                         yield alpha
                     left, middle = right, []

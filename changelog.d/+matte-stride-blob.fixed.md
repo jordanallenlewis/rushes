@@ -1,0 +1,1 @@
+Matte stride 2/3 now infers an in-between frame whenever one solid region disagrees between its two keyframes (more than 0.4 % of the frame), so a hand that appears between keyframes is no longer drawn at half opacity on a large subject; cached stride mattes are rebuilt.

@@ -42,7 +42,9 @@ alphas into it with OpenCV DIS flow on low-resolution luma, then blending by tem
 the subject (either warped alpha at least 0.5) disagrees by more than 0.12, that frame is inferred too. The share is
 of the subject, not of the frame: a hand that appears between two keyframes is a few percent of a 4K frame but a large
 part of the subject, and the blend would draw it at half opacity (a ghost hand that bokeh then cuts out of the sharp
-picture). `auto` resolves per range:
+picture). A frame is inferred too when one connected region of disagreement, after an opening that removes the thin
+bands a moving edge leaves, covers more than 0.4 % of the frame: on a large subject a hand present in only one keyframe
+is a few percent of the subject and passed the share test (the nasa-60 benchmark's ghost hand). `auto` resolves per range:
 stride 1 when analyze activity reaches 0.08 or normalized face-centre speed reaches 0.08 frame diagonals/s; stride 3
 when the available measures stay at or below 0.012 and 0.015/s respectively; otherwise stride 2 (including missing
 analysis). The resolved stride and adaptive inference count are recorded. On a remote run the client sends only the

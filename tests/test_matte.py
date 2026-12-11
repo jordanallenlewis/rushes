@@ -1686,6 +1686,29 @@ def test_flow_reconstruct_disagreement_is_a_share_of_the_subject_not_the_frame()
     q = lambda x: mt._quant_lo(x)  # noqa: E731
     alpha, disagreement = mt._flow_reconstruct(q(left), q(right), luma_, luma_, luma_, 0.5)
     assert float(np.count_nonzero(np.abs(left - right) > 0) / left.size) < mt.WARP_DISAGREEMENT_SHARE
-    assert disagreement > mt.WARP_DISAGREEMENT_SHARE
+    assert disagreement > 1.0  # the score is in units of the refine limit
     same, still = mt._flow_reconstruct(q(left), q(left), luma_, luma_, luma_, 0.5)
     assert still == 0.0
+
+
+def test_flow_reconstruct_infers_a_frame_where_one_region_disagrees_even_on_a_large_subject():
+    """The nasa-60 0007 ghost: a hand present in only one of two keyframes was a few % of a large subject, under the
+    10 %-of-subject guard, and the 50/50 blend drew it at alpha 0.5 with the keyframe's sharp outline (the bokeh
+    composite then cut a hand-shaped window out of the motion-blurred source). Any one coherent region of
+    disagreement bigger than `WARP_BLOB_SHARE` of the frame now forces inference too; a thin moving edge does not."""
+    pytest.importorskip("cv2")
+    from rushes.engines import matte as mt
+
+    h, w = 144, 256
+    left = np.zeros((h, w), np.float32)
+    left[10:, 30:200] = 1.0  # a large subject: 73 % of the frame
+    right = left.copy()
+    right[30:52, 210:232] = 1.0  # a hand: 22 x 22 px, 1.3 % of the frame, 1.8 % of the subject
+    luma_ = np.full((h, w), 0.5, np.float32)
+    q = lambda x: mt._quant_lo(x)  # noqa: E731
+    _, score = mt._flow_reconstruct(q(left), q(right), luma_, luma_, luma_, 0.5)
+    assert score > 1.0
+    edge = left.copy()
+    edge[10:, 200:202] = 1.0  # the body's edge moved 2 px: thin disagreement only
+    _, thin = mt._flow_reconstruct(q(left), q(edge), luma_, luma_, luma_, 0.5)
+    assert thin <= 1.0
