@@ -112,3 +112,4 @@ footer p{margin:0}
 .toolrow{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
 .toolrow span{font-size:13px;color:var(--muted);border:1px solid var(--line);border-radius:99px;padding:2px 12px;background:var(--panel)}
 @media(max-width:820px){.cards,.two{grid-template-columns:1fr}.phases{gap:14px}}
+section[hidden]{display:none}

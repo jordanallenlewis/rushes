@@ -48,6 +48,9 @@ for f in "${files[@]}"; do
   if [[ "$f" == site/* ]]; then
     hits=$(grep -nIiE "$pat" "$f" | own | site_ok | grep -iE "$pat" || true)
   fi
+  if [[ "$f" == README.md ]]; then  # the README's Website link is the Pages address, nothing else
+    hits=$(grep -nIiE "$pat" "$f" | own | sed -E "s,${SITE_URL},<site-url>,Ig" | grep -iE "$pat" || true)
+  fi
   if [[ "$f" == .github/CODEOWNERS ]]; then  # owners are GitHub handles: the account's handle is allowed there
     hits=$(grep -nIiE "$pat" "$f" | own | sed -E "s,@${HANDLE}([[:space:]]|$),@<owner>\\1,Ig" | grep -iE "$pat" || true)
   fi

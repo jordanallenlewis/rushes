@@ -32,7 +32,7 @@
 <header class="top">
   <a href="./" aria-label="Rushes, home"><img src="assets/brand/rushes-lockup-horizontal-white.svg" alt="Rushes" width="140" height="30"></a>
   <nav aria-label="Main">
-    <a href="#see">See it</a><a href="#replay">A real run</a><a href="#features">Features</a><a href="#install">Install</a>
+    <!-- "See it" nav link: add <a href="#see">See it</a> back here when the section is turned on. --><a href="#replay">A real run</a><a href="#features">Features</a><a href="#install">Install</a>
     <a href="https://github.com/jordanallenlewis/rushes">GitHub</a>
   </nav>
 </header>
@@ -52,7 +52,10 @@
   <div><span class="install-line"><code>pipx install rushes</code><button type="button" class="copy-inline" data-copy="pipx install rushes">Copy</button></span></div>
 </div>
 
-<section id="see"><div class="wrap">
+<!-- "See it" is switched off until the full-quality before/after exists. To turn it on: put the real clips in
+     assets/see/ (before.mp4, after.mp4, before.jpg, after.jpg), update the captions below, delete the `hidden`
+     attribute on this section and restore the nav link above. -->
+<section id="see" hidden><div class="wrap">
   <div class="kicker">See it</div>
   <h2>One take, one profile.</h2>
   <p class="lead">The raw take on the left, the same take after <code>rushes run</code> on the right. Retakes, a filler and the
