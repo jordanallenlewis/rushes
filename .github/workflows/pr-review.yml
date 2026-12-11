@@ -15,9 +15,12 @@ name: PR review
 on:
   pull_request_target:  # zizmor: ignore[dangerous-triggers] reviewed: no checkout or execution of PR code, see above
     types: [opened, edited, synchronize, reopened, labeled, unlabeled, ready_for_review]
+  workflow_dispatch:  # a maintainer re-checks a PR by number (Actions tab, "Run workflow")
+    inputs:
+      pr: {description: "Pull request number", required: true, type: number}
 permissions: {}
 concurrency:
-  group: pr-review-${{ github.event.pull_request.number }}
+  group: pr-review-${{ github.event.pull_request.number || inputs.pr }}
   cancel-in-progress: true
 jobs:
   pr-review-bot:
@@ -31,5 +34,5 @@ jobs:
       - name: Review the pull request and update the comment and the pr-review check
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr }}
         run: python3 scripts/pr_review.py --repo "$GITHUB_REPOSITORY" --pr "$PR_NUMBER" --post
