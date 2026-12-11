@@ -1,7 +1,8 @@
 """A brief chapter-start label, registered as an output-time picture overlay.
 
 Consecutive duplicate chapter titles merge. Designed cards and base-layer overlays suppress the label; screen layouts
-prefer the lower third above captions instead of browser/application chrome. Vertical masters never draw it.
+prefer the lower third above the caption band instead of browser/application chrome, and no label enters the band
+(``rushes.caption_band``). Vertical masters never draw it.
 """
 
 from __future__ import annotations
@@ -13,11 +14,14 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 from .. import overlays
 from ..artifacts import read_artifact, write_artifact
+from ..caption_band import KEYS as BAND_KEYS
+from ..caption_band import Band, clear_of, moved, reserved
 from ..pipeline import Ctx, StageFailed, stage
 from ..util import log
 
 DIR = "chapterstrip"
 FADE_S = 0.2
+MARGIN = 0.035  # from the frame edges, a share of the frame
 Z = 25
 FONTS = Path(__file__).resolve().parents[1] / "data" / "fonts"
 FONT = FONTS / "Inter-400.woff2"
@@ -127,7 +131,7 @@ def _draw(title: str, style: str, width: int, height: int, dst: Path) -> tuple[i
 
 
 def _position(corner: str, w: int, h: int, W: int, H: int) -> tuple[float, float, float, float]:
-    mx, my = 0.035, 0.035
+    mx, my = MARGIN, MARGIN
     x = mx if corner.endswith("left") else 1.0 - mx - w / W
     y = my if corner.startswith("top") else 1.0 - my - h / H
     return x, y, w / W, h / H
@@ -146,10 +150,12 @@ def label_position(
     H: int,
     item: dict,
     blockers: list[dict],
-    caption_position: float,
-    caption_size: float,
+    band: Band | None,
+    notes: list[dict] | None = None,
 ) -> tuple[tuple[float, float, float, float], str]:
-    """Pick a lower safe area on screen layouts and keep it clear of active picture overlays."""
+    """Pick a lower safe area on screen layouts and keep it clear of active picture overlays and of the caption
+    ``band`` (a bottom corner whose label would enter it is slid beside it or lifted just above it,
+    `caption_band.clear_of`; the move that wins is appended to ``notes``)."""
     if screen:
         order = [preferred, "bottom-right" if preferred == "bottom-left" else "bottom-left"]
     else:
@@ -162,15 +168,21 @@ def label_position(
     ]
     fallback = None
     for corner in order:
-        box = _position(corner, w, h, W, H)
-        if corner.startswith("bottom"):
-            y = min(box[1], caption_position - 2.2 * caption_size - box[3])
-            box = (box[0], max(0.035, y), box[2], box[3])
-        fallback = fallback or (box, corner)
+        box0 = _position(corner, w, h, W, H)
+        box, how = clear_of(box0, band, top=MARGIN, left=MARGIN, right=1 - MARGIN)
+        if box is None:
+            continue
+        fallback = fallback or (box, corner, how, box0)
         if not any(_overlaps(box, other) for other in active):
+            if how and notes is not None:
+                notes.append({"corner": corner, "how": how, "from": box0, "to": box})
             return box, corner
-    assert fallback is not None
-    return fallback
+    if fallback is None:  # every corner is in the band: cannot happen with a band inside the frame's lower part
+        return _position(preferred, w, h, W, H), preferred
+    box, corner, how, box0 = fallback
+    if how and notes is not None:
+        notes.append({"corner": corner, "how": how, "from": box0, "to": box})
+    return box, corner
 
 
 def _inputs(ctx: Ctx) -> list[Path]:
@@ -184,8 +196,7 @@ def _inputs(ctx: Ctx) -> list[Path]:
         "chapters",
         "picture.layout",
         "layout.enabled",
-        "captions.position",
-        "captions.size",
+        *BAND_KEYS,
         "render.width",
         "render.height",
     ],
@@ -228,23 +239,16 @@ def chapterstrip(ctx: Ctx) -> None:
     write_artifact(ctx.w("overlays") / "chapterstrip.json", "overlays", {"owner": "chapterstrip", "overlays": []})
     out.mkdir(parents=True, exist_ok=True)
     made = []
+    band = reserved(ctx)  # the captions' fixed strip: the label keeps out of it
     for i, item in enumerate(planned):
         clip = out / f"strip-{i:04d}.png"
         w, h = _draw(item["title"], style, W, H, clip)
         made.append(clip.relative_to(ctx.outdir).as_posix())
         fade = min(FADE_S, (item["out1"] - item["out0"]) / 3)
-        box, used_corner = label_position(
-            corner,
-            screen,
-            w,
-            h,
-            W,
-            H,
-            item,
-            blockers,
-            float(ctx.p("captions.position", 0.915)),
-            float(ctx.p("captions.size", 0.05)),
-        )
+        notes: list[dict] = []
+        box, used_corner = label_position(corner, screen, w, h, W, H, item, blockers, band, notes)
+        for n in notes:
+            moved(ctx, f"chapter strip {i} ({n['corner']})", n["how"], n["from"], n["to"], band)
         overlays.register(
             ctx,
             f"chapter-strip-{i:04d}",

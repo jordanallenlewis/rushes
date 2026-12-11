@@ -31,6 +31,7 @@ import pysubs2
 from .. import overlays as overlays_mod
 from .. import trims as trims_mod
 from ..artifacts import read_artifact, schema_id, write_artifact
+from ..caption_band import band_for, emphasis_cfg, resolve, vertical_limit
 from ..captions_place import BOX_PAD, HALO_BLUR, HALO_OUTLINE, SOFT_BLUR, cue_box, frame_activity, intersection, place_cues
 from ..contract import RushesError
 from ..lint import MIN_FLASH_S
@@ -1252,12 +1253,10 @@ def build_subs(
 
 def caption_cfg(ctx: Ctx, W: int, H: int, overrides: dict | None = None) -> dict:
     C = ctx.profile.section("captions") | (overrides or {})
-    for plat in ctx.profile.platforms.values():  # vertical platforms: keep captions above the UI safe zone
-        sb = plat.get("safe_bottom_px")
-        if sb and H > W:
-            limit = 1 - sb / 1920
-            C["position"] = min(C["position"], limit)
-            C["candidates"] = [min(c, limit) for c in C.get("candidates") or []]  # alternatives stay in the safe zone too
+    limit = vertical_limit(list(ctx.profile.platforms.values()), W, H)  # vertical: captions above the platform UI
+    if limit is not None:
+        C["position"] = min(C["position"], limit)
+        C["candidates"] = [min(c, limit) for c in C.get("candidates") or []]  # alternatives stay in the safe zone too
     return {"captions": C, "brand": ctx.profile.section("brand_values")}
 
 
@@ -1510,18 +1509,11 @@ def _emphasis_captions(
     )
     cards = apply_emphasis_vetoes(cards, words, ctx.edits().get("captions") or [])
 
-    baseline = float(C.get("emphasis_position", min(float(C.get("position", 0.915)), 0.86)))
-    box_cfg = C | {
-        "size": max(22 / H, 0.065, float(C.get("emphasis_size", max(0.065, float(C.get("size", 0.05)) * 1.35)))),
-        "bold": True,
-        "box": 1.0,
-        "outline": 0.20,
-        "shadow": 0.0,
-        "position": baseline,
-        "candidates": [x for x in (baseline, 0.78, 0.70) if 0.66 <= x <= 0.88],
-    }
+    box_cfg = emphasis_cfg(C, H)
+    baseline = float(box_cfg["position"])
     analysis = read_artifact(ctx.w("analysis.json"), "analysis") if ctx.w("analysis.json").exists() else None
-    auto = C.get("place", "auto") == "auto"
+    banded = C.get("place", "band") == "band"  # the card keeps one baseline; the others keep out of its band
+    auto = C.get("place", "band") in ("auto", "band")
     activity = _probe(ctx, cards, pieces) if auto and ingest_exists and cards else None
     hidden = broll_hidden(load_spans(ctx))
     segs = load_segments(ctx)
@@ -1541,7 +1533,7 @@ def _emphasis_captions(
         ]
     )
     # Emphasis is a lower-third card, not a mid-screen annotation over the demonstrated UI.
-    for k, p in enumerate(placed):
+    for k, p in enumerate(placed if not banded else []):
         p["baseline"] = min(0.86, max(0.68, float(p["baseline"])))
         p["box"] = cue_box(cards[k], p["baseline"], box_cfg, W, H, float(p.get("cx", 0.5)))
         active = [
@@ -1619,6 +1611,7 @@ def _emphasis_captions(
             "short": 0,
             "placement": {
                 "mode": "emphasis",
+                **({"band": band_for(resolve(C, list(ctx.profile.platforms.values()), W, H), W, H).as_dict()} if banded else {}),
                 "lifted": sum(1 for p in placed if p["baseline"] != baseline),
                 "halo": 0,
                 "no_luma_probe": sum(1 for p in placed if p.get("luma") is None),
@@ -1663,7 +1656,8 @@ def _emphasis_captions(
     mem_gb=0.5,
 )
 def captions(ctx: Ctx) -> None:
-    """Output-time words, readable chunks, styled ASS for burn-in (placed clear of faces and overlays), SRT/VTT tracks and a lint report."""
+    """Output-time words, readable chunks, styled ASS for burn-in (one fixed baseline in the reserved caption band, or
+    with ``place = "auto"`` placed clear of faces and overlays), SRT/VTT tracks and a lint report."""
     edl = read_artifact(ctx.w("edl.json"), "edl")
     words = read_artifact(ctx.w("words.json"), "words") if ctx.w("words.json").exists() else []
     trimmed = set(edl.get("trimmed_words") or [])  # one word source for the text and its source indices
@@ -1736,7 +1730,8 @@ def captions(ctx: Ctx) -> None:
     ]
     analysis = read_artifact(ctx.w("analysis.json"), "analysis") if ctx.w("analysis.json").exists() else None
     ovs = overlays_mod.floating(overlays_mod.load(ctx))  # a B-roll (base layer) is picture, not a box to avoid
-    auto = C.get("place", "auto") == "auto"
+    place = str(C.get("place", "band"))
+    auto = place in ("auto", "band")  # band: one fixed baseline, only the style follows the picture
     activity = _probe(ctx, cue_list, pieces) if auto and ing_ok and cue_list else None
     lay = load_layout(ctx)
     bspans = load_spans(ctx)
@@ -1796,7 +1791,12 @@ def captions(ctx: Ctx) -> None:
             "late": sum("late" in f for *_, f in times),
             "short": sum("short" in f for *_, f in times),
             "placement": {
-                "mode": "auto" if auto else "off",
+                "mode": place if auto else "off",
+                **(
+                    {"band": band_for(resolve(C, list(ctx.profile.platforms.values()), W, H), W, H).as_dict()}
+                    if place == "band"
+                    else {}
+                ),
                 "lifted": sum(1 for p in placed or [] if p["baseline"] != float(C["position"])),
                 "halo": sum(1 for p in placed or [] if p["style"] == "halo"),
                 "no_luma_probe": sum(1 for p in placed or [] if p.get("luma") is None),  # halo could not be decided

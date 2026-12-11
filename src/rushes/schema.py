@@ -1184,13 +1184,15 @@ SPEC: dict[str, dict[str, tuple]] = {
         ),
         "place": (
             S,
-            "auto = each cue takes the first baseline clear of faces, registered overlays and busy UI (position, then "
-            "candidates); off = every cue at position.",
-            {"enum": ["auto", "off"]},
+            "band = every cue at position for the whole video and the caption band is reserved: lower thirds, "
+            "callouts, the chapter strip, the camera card and cards keep out of it (they move, captions never do; qa "
+            "gate caption_band); auto = each cue takes the first baseline clear of faces, registered overlays and busy "
+            "UI (position, then candidates), nothing reserved; off = every cue at position, nothing reserved.",
+            {"enum": ["band", "auto", "off"]},
         ),
         "candidates": (
             L,
-            "Alternative baselines (shares of the frame height) tried after position, in order.",
+            "Alternative baselines (shares of the frame height) tried after position, in order (place = auto only).",
             {"items": {"type": F, "minimum": 0.1, "maximum": 0.98}},
         ),
         "busy": (

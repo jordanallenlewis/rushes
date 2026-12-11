@@ -2062,3 +2062,18 @@ def test_default_resolver_is_looked_up_at_call_time(monkeypatch):
 
     for fn in (cards._resolve_public_target, cards.validate_public_url, cards._run_browser):
         assert inspect.signature(fn).parameters["resolver"].default is None
+
+
+def test_the_source_card_keeps_out_of_the_caption_band():
+    from rushes.caption_band import Band
+    from rushes.cards import CARD_BOX
+    from rushes.stages.cards import card_box
+
+    band = Band(0.18, 0.7875, 0.64, 0.156, 0.915)
+    box, how = card_box(band)
+    assert how == "lift" and not band.hits(box) and box[2:] == CARD_BOX[2:]
+    assert box[1] >= 0.05
+    low = Band(0.18, 0.6, 0.64, 0.3, 0.85)  # too little room above for the full card: it shrinks
+    box, how = card_box(low)
+    assert how == "shrink" and not low.hits(box) and box[3] < CARD_BOX[3]
+    assert card_box(None) == (CARD_BOX, None)

@@ -76,8 +76,11 @@ The same font is used by the thumbnails, so cards and thumbnails match.
 
 Each card tries its template's anchors, best corner first, and takes the first title-safe box that overlaps neither
 a face (from the analyze face track during the card's window) nor any box another stage registered (the camera
-overlay, earlier cards). A card with no clear box is skipped with the reason in `work/graphics.json`. Captions then
-choose a baseline clear of the cards, and qa's `overlay_captions` and `overlay_overlap` gates check the master.
+overlay, earlier cards). A bottom anchor whose box would reach into the caption band (the fixed strip the
+captions keep for the whole video, `captions.place = "band"`) is lifted to sit just above it, or slid beside it when
+it fits there; the move is a `decided` event. A card with no clear box is skipped with the reason in
+`work/graphics.json`. Captions never move for a card; qa's `caption_band`, `overlay_captions` and `overlay_overlap`
+gates check the master.
 Every placed card, including the subscribe cue, is a vetoable review-pack decision with its placement reason. Graphic
 feedback can change `time` (output seconds) to move it while retaining the original decision anchor.
 

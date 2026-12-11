@@ -21,20 +21,23 @@ the reason.
 
 A cue lasts ``graphics.hold`` seconds, clamped to its template's ``hold`` window and to the end of the video.
 
-Placement (`place`) tries the template's anchors in order and takes the first box that overlaps neither a face
-(the analyze face track of the main rush over the cue's window, padded) nor any overlay registered by other stages or
-by an earlier cue (``rushes.overlays``: a camera picture-in-picture, another card). A cue with no clear box is
-skipped with the reason. Each clip is rendered by the ``graphics`` port at the box's pixel size (ProRes 4444 with
-alpha, exactly the cue's frames at the output rate), copied to ``work/graphics/<id>.mov`` and registered in
-``work/overlays/graphics.json`` (z 20) so the render composites it and captions keep clear of it. Every template used
-passes the template lint first. Off by default (``graphics.enabled = false``): then only an empty record is written.
-On, with cues, but HyperFrames not ready (no Node 22.19+, not installed): a ``notice`` event (kind warning, fix
-``rushes tools install hyperframes``), a WARNING, and every cue skipped with the reason; never silently empty.
+Placement (`place`) tries the template's anchors in order and takes the first box that overlaps neither a face (the
+analyze face track of the main rush over the cue's window, padded) nor any overlay registered by other stages or by an
+earlier cue (``rushes.overlays``: a camera picture-in-picture, another card), and that stays out of the caption band
+(``rushes.caption_band``: an anchor whose box would reach into it is slid beside it or lifted just above it, a
+``decided`` event; the captions never move for a card). A cue with no clear box is skipped with the reason. Each clip is
+rendered by the ``graphics`` port at the box's pixel size (ProRes 4444 with alpha, exactly the cue's frames at the
+output rate), copied to ``work/graphics/<id>.mov`` and registered in ``work/overlays/graphics.json`` (z 20) so the
+render composites it. Every template used passes the template lint first. Off by default (``graphics.enabled = false``):
+then only an empty record is written. On, with cues, but HyperFrames not ready (no Node 22.19+, not installed): a
+``notice`` event (kind warning, fix ``rushes tools install hyperframes``), a WARNING, and every cue skipped with the
+reason; never silently empty.
 """
 
 from __future__ import annotations
 
 import json
+import math
 import re
 import shutil
 from pathlib import Path
@@ -42,6 +45,8 @@ from typing import Any
 
 from .. import overlays, tools
 from ..artifacts import read_artifact, write_artifact
+from ..caption_band import KEYS as BAND_KEYS
+from ..caption_band import Band, clear_of, moved, reserved
 from ..engines.graphics import GraphicsReq
 from ..engines.ports import EngineError
 from ..media import count_frames
@@ -426,10 +431,20 @@ def _anchor_box(anchor: str, w: float, h: float) -> tuple[float, float, float, f
     return (x, y, w, h)
 
 
-def place(cue: dict, faces: list, overlays: list, W: int, H: int) -> tuple[float, float, float, float] | None:
+def place(
+    cue: dict,
+    faces: list,
+    overlays: list,
+    W: int,
+    H: int,
+    band: Band | None = None,
+    notes: list[dict] | None = None,
+) -> tuple[float, float, float, float] | None:
     """The first of the cue's anchors whose box (its template size, even pixels, inside title-safe margins) overlaps
-    no face (padded by ``FACE_PAD``) and no overlay box; None when every anchor is taken. Boxes are ``(x, y, w, h)``
-    normalised to the frame."""
+    no face (padded by ``FACE_PAD``), no overlay box and not the caption ``band``; None when every anchor is taken.
+    An anchor whose box would enter the band is moved clear of it first (`caption_band.clear_of`: slid beside it, or
+    lifted to sit just above it; never shrunk, the card is drawn at its template size); each move that wins is
+    appended to ``notes`` (``anchor``, ``how``, ``from``, ``to``). Boxes are ``(x, y, w, h)`` normalised to the frame."""
     w_px = max(2, round(float(cue["size"][0]) * W / 2) * 2)
     h_px = max(2, round(float(cue["size"][1]) * H / 2) * 2)
     w, h = min(1.0, w_px / W), min(1.0, h_px / H)
@@ -438,8 +453,14 @@ def place(cue: dict, faces: list, overlays: list, W: int, H: int) -> tuple[float
     for a in cue.get("anchors") or ["bottom-left"]:
         x, y, _, _ = _anchor_box(a, w, h)
         x_px, y_px = round(x * W), round(y * H)
-        box = (x_px / W, y_px / H, w, h)
+        box0 = (x_px / W, y_px / H, w, h)
+        cleared, how = clear_of(box0, band, top=MARGIN_Y, left=MARGIN_X, right=1 - MARGIN_X)
+        if cleared is None:
+            continue
+        box = (round(cleared[0] * W) / W, math.floor(cleared[1] * H) / H, w, h) if how else box0
         if not any(_overlaps(box, b) for b in blocked):
+            if how and notes is not None:
+                notes.append({"anchor": a, "how": how, "from": box0, "to": box})
             return box
     return None
 
@@ -547,7 +568,7 @@ def _record(ctx: Ctx, doc: dict) -> None:
 
 @stage(
     "graphics",
-    reads=["graphics", "brand_values", "render.width", "render.height"],
+    reads=["graphics", "brand_values", "render.width", "render.height", *BAND_KEYS],
     inputs=_inputs,
     outputs=["work/graphics.json"],
     engine="graphics",
@@ -607,6 +628,7 @@ def graphics(ctx: Ctx) -> None:
     gdir.mkdir(parents=True, exist_ok=True)
     segs = load_segments(ctx)  # cards keep clear of the face where the camera moves put it
     heal = json.loads(ctx.w("qa-heal.json").read_text()).get("overlays", {}) if ctx.w("qa-heal.json").exists() else {}
+    band = reserved(ctx)  # the captions' fixed strip: cards keep out of it, the captions never move
     done = []
     for c in todo:
         fix = heal.get(c["id"]) or {}
@@ -614,10 +636,14 @@ def graphics(ctx: Ctx) -> None:
             skipped.append({"kind": c["kind"], "reason": f"{c['why']}: QA removed a blank cue", "t": c["out0"]})
             continue
         others = _overlay_boxes(ctx, c["out0"], c["out1"])
-        box = place(c, _faces(ctx, pieces, c["out0"], c["out1"], segs), others, W, H)
+        notes: list[dict] = []
+        box = place(c, _faces(ctx, pieces, c["out0"], c["out1"], segs), others, W, H, band, notes)
         if box is None:
-            skipped.append({"kind": c["kind"], "reason": f"{c['why']}: no anchor clear of the face and overlays", "t": c["out0"]})
+            why = "no anchor clear of the face, overlays and caption band" if band else "no anchor clear of the face and overlays"
+            skipped.append({"kind": c["kind"], "reason": f"{c['why']}: {why}", "t": c["out0"]})
             continue
+        for n in notes:
+            moved(ctx, f"{c['kind']} {c['id']} ({n['anchor']})", n["how"], n["from"], n["to"], band)
         n = c["f1"] - c["f0"]
         req = GraphicsReq(
             Path(c["template_dir"]), {**c["params"], **_extra_for(c, extra)}, n / fps, fps, round(box[2] * W), round(box[3] * H)

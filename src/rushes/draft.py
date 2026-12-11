@@ -28,6 +28,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from . import overlays
 from .artifacts import read_artifact, write_artifact
+from .caption_band import reserved
 from .contract import ERROR_KINDS, RushesError
 from .draft_held import DIR, HELD, draft_dir
 from .hardware import EncoderChoice
@@ -214,6 +215,7 @@ def place_placeholders(dctx: Ctx, full_size: tuple[int, int]) -> list[dict]:
                 overlays.boxes_between(dctx, c["out0"], c["out1"]),
                 W,
                 H,
+                reserved(dctx),  # as the stage: clear of the caption band
             )  # noqa: SLF001
             if box is None:
                 continue

@@ -928,7 +928,9 @@ def test_camera_overlay_replaces_the_pip_layout(ctx_factory, on, layout):
 def test_render_composites_the_camera_overlay_frame_exact(tmp_path):
     """camoverlay then render (window path) on the screen-tutorial profile: the master keeps every frame and shows the
     camera (solid red here) in the bottom-right corner over the screen, the screen everywhere else."""
+    from rushes import overlays as O
     from rushes.artifacts import write_artifact
+    from rushes.caption_band import reserved
     from rushes.pipeline import Ctx
     from rushes.profiles import load
     from rushes.stages.camoverlay import camoverlay
@@ -995,7 +997,12 @@ def test_render_composites_the_camera_overlay_frame_exact(tmp_path):
     ).stdout
     fr = np.frombuffer(raw, np.uint8).reshape(180, 320, 3).astype(int)
     w, h = C.corner_size("rounded", (0, 0, 320, 180), 0.22, 320, 180)
-    x, y = C.corner_xy("rounded", "right", w, h, 0.025, 320, 180)
+    x, _ = C.corner_xy("rounded", "right", w, h, 0.025, 320, 180)
+    [cam] = [o for o in O.load(ctx) if o["owner"] == "camoverlay"]
+    band = reserved(ctx)
+    assert band is not None and not band.hits(_box(cam["box"]))  # lifted clear of the caption band
+    y = round(cam["content"]["y"] * 180)
+    assert round(cam["content"]["x"] * 320) == x
     r, g, b = fr[y + h // 2, x + w // 2]
     assert r > 200 and g < 60 and b < 60  # the camera
     assert abs(fr[40, 40] - fr[40, 40].mean()).max() < 8 and 100 < fr[40, 40].mean() < 160  # the grey screen
@@ -1171,3 +1178,41 @@ def test_a_cutout_card_dissolves_its_silhouette_across_a_covered_cut(tmp_path):
     left_px = [int(_alpha_of(dst, 160, 90, f)[45, 40]) for f in (8, 9, 10, 11)]  # inside the left half of the card
     assert left_px[0] > 250 and left_px[3] < 5  # silhouette: there, then gone
     assert 150 < left_px[1] < 190 and 75 < left_px[2] < 95  # 2/3 and 1/3, not a hard switch
+
+
+def _box(b: dict) -> tuple[float, float, float, float]:
+    return b["x"], b["y"], b["w"], b["h"]
+
+
+def test_bottom_corner_cards_are_lifted_clear_of_the_caption_band(ctx_factory):
+    from rushes.caption_band import reserved
+    from rushes.stages.camoverlay import _keep_band
+
+    keys = {"captions.position": 0.915, "captions.size": 0.05, "captions.lines": 2, "captions.max_chars": 32}
+    ctx = ctx_factory(**keys, **{"render.width": 1920, "render.height": 1080})
+
+    class Recorder:
+        calls: list = []
+
+        def __getattr__(self, name: str):  # noqa: ANN204
+            return lambda *a, **k: self.calls.append((name, a, k))
+
+    ctx.events = Recorder()  # type: ignore[assignment]
+    cfg = {"margin": 0.025}
+    w, h = C.corner_size("rounded", (0, 0, 1920, 1080), 0.22, 1920, 1080)
+    g = {"size": (w, h), **{c: C.corner_xy("rounded", c, w, h, 0.025, 1920, 1080) for c in C.CORNERS}}
+    before = dict(g)
+    geo = {"rounded": g}
+    _keep_band(ctx, geo, cfg, 1920, 1080)
+    band = reserved(ctx)
+    pad = C.shadow_pad(1920)
+    for corner in C.CORNERS:
+        x, y = g[corner]
+        bx, by, bw, bh = C.overlay_box(x, y, w, h, 1920, 1080)
+        assert not band.hits((bx / 1920, by / 1080, bw / 1920, bh / 1080)), corner
+        assert x == before[corner][0] and y % 2 == 0
+    assert g["top-left"] == before["top-left"] and g["bottom-right"][1] < before["bottom-right"][1]
+    assert g["right"] == g["bottom-right"] and g["left"] == g["bottom-left"]
+    assert (g["bottom-right"][1] + h + pad) / 1080 <= band.y
+    lifted = [c for c in Recorder.calls if c[0] == "decided"]
+    assert len(lifted) == 2 and all("lifted above the caption band" in c[1][0] for c in lifted)

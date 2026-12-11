@@ -388,6 +388,61 @@ def test_graphic_avoids_face_and_camoverlay(ctx_factory, fake_graphics):
     assert any(o["owner"] == "camoverlay" for o in overlays.load(ctx))  # the other stage's file is untouched
 
 
+CAPTION_KEYS = {"captions.position": 0.915, "captions.size": 0.05, "captions.lines": 2, "captions.max_chars": 32}
+CAPTION_KEYS |= {"captions.bold": True, "captions.outline": 0.05, "captions.shadow": 0.06, "captions.box": 0.0}
+
+
+def test_a_lower_third_goes_above_the_caption_band_never_into_it():
+    from rushes.caption_band import GAP, Band
+    from rushes.stages.graphics import place
+
+    band = Band(0.18, 0.79, 0.64, 0.155, 0.915)
+    cue = {"kind": "lower-third", "size": (0.4, 0.2), "anchors": ["bottom-left", "top-left"]}
+    notes = []
+    box = place(cue, [], [], 1920, 1080, band, notes)
+    assert box is not None and not band.hits(box)
+    assert box[0] == pytest.approx(0.04, abs=1e-3) and box[1] + box[3] <= band.y - GAP + 1e-9  # same side, just above
+    assert notes == [{"anchor": "bottom-left", "how": "lift", "from": notes[0]["from"], "to": box}]
+    assert place(cue, [], [], 1920, 1080, None) != box  # without a band it sits at the bottom
+
+
+@pytest.mark.parametrize("size", [(0.3, 0.12), (0.5, 0.3), (0.9, 0.5), (0.12, 0.08)])
+@pytest.mark.parametrize("anchor", ["bottom-left", "bottom-right", "bottom-center", "center", "top-right"])
+def test_no_anchor_places_a_card_in_the_caption_band(size, anchor):
+    from rushes.caption_band import Band
+    from rushes.stages.graphics import place
+
+    band = Band(0.18, 0.79, 0.64, 0.155, 0.915)
+    box = place({"kind": "x", "size": size, "anchors": [anchor]}, [], [], 1920, 1080, band)
+    assert box is None or not band.hits(box)
+
+
+def test_graphics_stage_keeps_the_band_and_records_the_move(ctx_factory, fake_graphics):
+    from rushes.caption_band import reserved
+
+    if not has_ffmpeg():
+        pytest.skip("needs ffmpeg")
+
+    class Recorder:
+        def __init__(self) -> None:
+            self.calls: list = []
+
+        def __getattr__(self, name: str):  # noqa: ANN204
+            return lambda *a, **k: self.calls.append((name, a, k))
+
+    sents = [{"id": 0, "t0": 1.0, "t1": 4.0, "text": "Hello there."}]
+    lt = {"template": "lower-third/clean", "at": "first_sentence", "title": "Lower third title", "subtitle": "Subtitle"}
+    ctx = _ctx(ctx_factory, sentences=sents, runtime=12.0, **{"graphics.lower_third": lt}, **CAPTION_KEYS)
+    ctx.events = Recorder()  # type: ignore[assignment]
+    ctx.stage = "graphics"
+    load_stages()["graphics"].fn(ctx)
+    band = reserved(ctx)
+    [mine] = [o for o in overlays.load(ctx) if o["owner"] == "graphics"]
+    assert band is not None and not band.hits(tuple(mine["box"][k] for k in ("x", "y", "w", "h")))
+    [dec] = [c for c in ctx.events.calls if c[0] == "decided"]
+    assert "lifted above the caption band" in dec[1][0] and "captions" in dec[1][1]
+
+
 def _overlap(a, b) -> bool:  # noqa: ANN001
     return a[0] < b[0] + b[2] and b[0] < a[0] + a[2] and a[1] < b[1] + b[3] and b[1] < a[1] + a[3]
 

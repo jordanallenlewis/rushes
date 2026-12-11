@@ -576,6 +576,16 @@ def render_reframe(ctx: Ctx, k: int, win: dict, S0: int, S1: int, spans: list[di
             continue
         x, y, w, h = o.pop("px")
         ovs[str(o["id"])] = {**o, "box": {"x": x / W, "y": y / H, "w": w / W, "h": h / H}, "px": [x, y, w, h]}
+    band_clear = all(o["px"][1] + o["px"][3] <= band["top"] for o in ovs.values())  # nothing enters the caption band
+    if shown:
+        ctx.events.decided(
+            f"short {k}: {len(ovs)} overlay(s) re-placed clear of the caption band, {len(skipped)} left out",
+            "a Short keeps its captions in one fixed band above the platform UI; overlays move or shrink above it "
+            "(or under the top safe zone), never the captions",
+            chosen=[{"id": i, "px": o["px"]} for i, o in ovs.items()],
+            rejected=[s_["id"] for s_ in skipped],
+            criteria=["caption band reserved", "captions never move", "clear of the face"],
+        )
     # captions: the vertical style, in Short time, in the caption band
     cfg = caption_cfg(
         ctx,
@@ -675,7 +685,7 @@ def render_reframe(ctx: Ctx, k: int, win: dict, S0: int, S1: int, spans: list[di
         "mezzanine_writer": writer,
         **({"mezzanine_fallback": fallback} if fallback else {}),
         "safe": list(safe),
-        "captions": {"baseline": band["baseline"], "cx": band["cx"], "top": band["top"]},
+        "captions": {"baseline": band["baseline"], "cx": band["cx"], "top": band["top"], "band_clear": band_clear},
         "overlays": [{"id": i, "kind": o.get("kind"), "owner": o.get("owner"), "px": o["px"]} for i, o in ovs.items()],
         "overlays_skipped": skipped,
         **({"pip": PIP_DROPPED} if plan.get("pip") else {}),

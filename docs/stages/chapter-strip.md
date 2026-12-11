@@ -9,11 +9,12 @@ Shows each output chapter as a small label for `chapters.strip_duration` seconds
 specific plan title and output time in `work/edl.json`.
 
 The strip is rendered as a transparent still with the bundled font, then registered in
-`work/overlays/chapterstrip.json` at z 25. The normal overlay compositor draws it, and caption placement avoids its
-box. It needs no graphics engine and makes no network call.
+`work/overlays/chapterstrip.json` at z 25. The normal overlay compositor draws it. It never enters the caption band (the fixed strip the captions keep for
+the whole video, `captions.place = "band"`): a label that would is slid beside the band or lifted just above it, with
+a `decided` event. It needs no graphics engine and makes no network call.
 
 The strip is absent while a base-layer B-roll insert, a designed card, or another full-frame overlay is active. On a
-screen layout it prefers `strip_screen_corner` in the lower third, moves above captions, and tries the other lower
+screen layout it prefers `strip_screen_corner` in the lower third, keeps clear of the caption band, and tries the other lower
 corner when a camera overlay occupies that space, keeping clear of browser/application chrome. Profiles targeting
 Shorts do not create it, and the derived `shorts` stage does not carry a long-form strip into a vertical clip.
 

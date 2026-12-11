@@ -24,6 +24,9 @@ family function there, or, for a picture-layer stage with its own ``<stage>_gate
   under ``notices``, never a failure.
 - ``overlay_gates``: no overlay over a burned caption, no two overlays over each other at the same time, every overlay
   inside the frame's safe zone (``qa.overlay_margin``, plus the UI bands of vertical platforms).
+- ``caption_band_family``: ``caption_band``, the burned captions keep one baseline for the whole video (within 2 px
+  at 1080p, scaled with the height) and no overlay enters the reserved caption band while a caption shows
+  (``rushes.caption_band``).
 - ``vmaf_family``: VMAF of the master against the mezzanine, only when ffmpeg has libvmaf and both have the same
   shape; informational (``info.vmaf``), never a gate: the mezzanine is the picture before grade, overlays and captions.
 
@@ -53,6 +56,7 @@ from .. import edges as edgelib
 from .. import trims as trimlib
 from ..artifacts import artifact_names, read_artifact, write_artifact
 from ..audiolab import BOOM_SOURCE_RISE, dynamics_gates, lag_samples, measure, speech_dynamics, tone_ratios
+from ..caption_band import Band
 from ..contract import RushesError
 from ..gatehelp import failure, track_hint
 from ..lint import MIN_FLASH_S, caption_timing, lint_text
@@ -1258,7 +1262,7 @@ def overlay_family(r: QARun) -> None:
     if r.master_json.get("captions_burned", False):
         pl = (r.art("work/captions.json", "captions", {}) or {}).get("placement") or {}
         cues = list(pl.get("cues") or [])
-        if not cues and pl.get("mode") != "auto":
+        if not cues and pl.get("mode") not in ("auto", "band"):
             r.info["overlay_captions_note"] = "caption boxes not recorded (captions.place = off): overlay_captions checks none"
     W, H = r.size
     g, info = overlay_gates(ovs, cues, W, H, float(r.Q.get("overlay_margin", 0.02)), list(r.ctx.profile.platforms.values()))
@@ -1269,6 +1273,60 @@ def overlay_family(r: QARun) -> None:
     r.info.setdefault("overlays", {})["not_blank"] = blank_info
     if heal:
         r.info["overlay_heal"] = heal
+
+
+BAND_TOLERANCE_PX = 2.0  # caption baseline drift allowed at 1080 lines, scaled with the master height
+
+
+def caption_band_gate(placement: dict, overlays: list[dict], H: int) -> tuple[bool | None, dict]:
+    """``caption_band``: with a reserved caption band (``placement["band"]``, ``captions.place = "band"``) every cue's
+    baseline is the band's, within ``BAND_TOLERANCE_PX`` x ``H / 1080`` px, and no floating overlay box (full-frame
+    pictures and caption-layer entries aside) enters the band while a caption is on screen. ``(None, {})`` when no band
+    was reserved (no gate)."""
+    if not placement.get("band"):
+        return None, {}
+    band = Band.from_dict(placement["band"])
+    tol = BAND_TOLERANCE_PX * H / 1080
+    cues = [c for c in placement.get("cues") or [] if "baseline" in c]
+    drift = [
+        {"t0": round(float(c["t0"]), 3), "baseline_px": round(float(c["baseline"]) * H, 1)}
+        for c in cues
+        if abs(float(c["baseline"]) - band.baseline) * H > tol + 1e-6
+    ]
+    intrusions = []
+    for o in overlays:
+        if not o.get("box") or o.get("layer") in {"base", "caption"} or _full_frame(_box(o["box"])):
+            continue
+        if not band.hits(_box(o["box"])):
+            continue
+        for c in cues:
+            t0, t1 = max(float(c["t0"]), float(o["out0"])), min(float(c["t1"]), float(o["out1"]))
+            if t1 > t0:
+                intrusions.append({"overlay": o["id"], "owner": o.get("owner"), "t0": round(t0, 3), "t1": round(t1, 3)})
+                break
+    info = {
+        "band": band.as_dict(),
+        "baseline_px": round(band.baseline * H, 1),
+        "tolerance_px": round(tol, 3),
+        "cues": len(cues),
+        "drift": drift[:50],
+        "intrusions": intrusions[:50],
+    }
+    return not drift and not intrusions, info
+
+
+def caption_band_family(r: QARun) -> None:
+    """``caption_band`` on the burned captions of the master (`caption_band_gate`)."""
+    from .. import overlays as overlays_mod  # noqa: PLC0415
+
+    if not r.master_json.get("captions_burned", False):
+        return
+    pl = (r.art("work/captions.json", "captions", {}) or {}).get("placement") or {}
+    ok, info = caption_band_gate(pl, overlays_mod.floating(overlays_mod.load(r.ctx)), r.size[1])
+    if ok is None:
+        return
+    r.gates["caption_band"] = ok
+    r.info["caption_band"] = info
 
 
 # ------------------------------------------------------------------------------------------------ VMAF
@@ -1415,6 +1473,7 @@ GATE_FAMILIES: list[Callable[[QARun], None]] = [
     notice_family,
     engine_notice_family,
     overlay_family,
+    caption_band_family,
     vmaf_family,
 ]
 

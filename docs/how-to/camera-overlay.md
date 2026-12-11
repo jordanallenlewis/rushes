@@ -52,8 +52,10 @@ face fills), `shadow` and `morph_s` (the pop in and out) are in the [stage page]
 ## How it stays out of the way
 
 Every stage that draws over the picture registers its boxes in output time (`work/overlays/*.json`). Graphics place
-their cards clear of the camera box and of faces; captions pick a baseline clear of every registered box while it is
-on screen. Then qa checks the master: `overlay_captions` (no burned caption over an overlay while both show),
+their cards clear of the camera box and of faces. Captions keep one fixed position for the whole video (the caption
+band, `captions.place = "band"`): a bottom-corner camera card that would reach into it is drawn lifted to sit just
+above it (a `cutout` camera then no longer stands on the bottom edge), and the captions never move for it. Then qa
+checks the master: `caption_band` (one caption baseline, nothing in the band while a caption shows), `overlay_captions` (no burned caption over an overlay while both show),
 `overlay_overlap` (no two overlays over each other) and `overlay_safe` (the visible card inside the title-safe margin
 and the platform's UI bands; its soft shadow may run to the edge). A failure there fails the run. The `cutout` style
 stands the person on the bottom edge on purpose, so `overlay_safe` lets a cut-out camera's bottom reach the frame edge;

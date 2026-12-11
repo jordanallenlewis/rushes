@@ -240,7 +240,8 @@ def test_consecutive_duplicate_titles_merge_into_one_label():
     assert [(x["out0"], x["title"]) for x in got] == [(0.0, "Setup"), (16.0, "Demo")]
 
 
-def test_screen_layout_uses_a_lower_safe_area_above_captions(ctx_factory):
+def test_screen_layout_uses_a_lower_safe_area_clear_of_the_caption_band(ctx_factory):
+    from rushes.caption_band import reserved
     from rushes.stages.chapterstrip import chapterstrip
 
     ctx = _ctx(
@@ -254,4 +255,18 @@ def test_screen_layout_uses_a_lower_safe_area_above_captions(ctx_factory):
     chapterstrip(ctx)
     [label] = [o for o in overlays.load(ctx) if o["owner"] == "chapterstrip"]
     assert label["corner"] == "bottom-right"
-    assert label["box"]["y"] + label["box"]["h"] <= 0.915 - 2.2 * 0.05 + 1e-6
+    band = reserved(ctx)
+    assert band is not None and not band.hits(tuple(label["box"][k] for k in ("x", "y", "w", "h")))
+
+
+def test_a_label_that_would_enter_the_caption_band_moves_and_says_why(ctx_factory):
+    from rushes.caption_band import Band
+    from rushes.stages.chapterstrip import label_position
+
+    band = Band(0.1, 0.8, 0.8, 0.15, 0.9)  # wide: a bottom label cannot sit beside it
+    notes = []
+    item = {"out0": 0.0, "out1": 3.0}
+    box, corner = label_position("bottom-left", True, 300, 50, 1920, 1080, item, [], band, notes)
+    assert corner == "bottom-left" and not band.hits(box)
+    assert box[1] + box[3] <= band.y + 1e-9
+    assert notes and notes[0]["how"] == "lift" and notes[0]["corner"] == "bottom-left"
