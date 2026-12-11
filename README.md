@@ -91,7 +91,14 @@ FFmpeg and pipx first, then open a new terminal:
 
 ```bash
 sudo apt install ffmpeg pipx && pipx ensurepath   # Debian, Ubuntu
-brew install ffmpeg pipx && pipx ensurepath       # macOS
+```
+
+On macOS, Homebrew's plain `ffmpeg` has no subtitle renderer (libass) for burned-in captions; `ffmpeg-full` has it
+but is not on your `PATH` by itself:
+
+```bash
+brew install ffmpeg-full pipx && pipx ensurepath
+echo 'export PATH="$(brew --prefix ffmpeg-full)/bin:$PATH"' >> ~/.zprofile
 ```
 
 ```powershell
