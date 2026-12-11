@@ -359,6 +359,7 @@ min_tail_s = 0.3
 caption_min_contrast = 4.5
 contact_sheet = true
 warn_only = ["pause_floor", "screen_readable"]  # readability warns; visible OS/browser chrome still fails
+expect_features = []  # e.g. ["broll", "music", "moves.push-in"]: a missing one is a qa warning
 min_crest = 9.0
 max_limiter_share = 0.05
 max_pause_floor = -55.0

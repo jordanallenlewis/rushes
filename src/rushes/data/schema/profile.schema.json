@@ -2131,6 +2131,14 @@
       "type": "string"
      }
     },
+    "expect_features": {
+     "type": "array",
+     "description": "Features this video type should use, checked against out/features.json: a section (broll, music, sfx, cards, intro, thumbnails, ...) or a dotted path into one (moves.push-in, graphics.lower-third, picture.bokeh, captions.emphasis). A missing one is a warning (warn-only gate expect_features, a notice event, qa.json notices), never a failure. Empty = no check.",
+     "items": {
+      "type": "string",
+      "minLength": 1
+     }
+    },
     "min_crest": {
      "type": "number",
      "description": "Voice chain crest gate: the voice's crest (sample peak and 400 ms window median over speech RMS) must be at least this (dB). Natural speech is 13-16; limiter-flattened speech 8-10.",

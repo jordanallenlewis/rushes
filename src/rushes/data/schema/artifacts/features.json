@@ -1,0 +1,80 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "rushes.features/1",
+  "title": "Features used (out/features.json)",
+  "description": "Which tools fired in this run and how often, read from the run's own artifacts (rushes.features): camera moves by kind, dissolves, B-roll, source cards, graphics by kind, chapter strip, layout, camera overlay, music bed, ambience, SFX, captions, picture layers, intro/outro, chapters, thumbnails, shorts and titles. Written at the end of every completed run, cached runs included. expect lists the profile's qa.expect_features and the ones this run did not use.",
+  "type": "object",
+  "required": ["schema", "moves", "dissolves", "broll", "cards", "graphics", "music", "sfx", "captions", "picture"],
+  "properties": {
+    "schema": {"const": "rushes.features/1"},
+    "moves": {"$ref": "#/$defs/counts", "description": "Camera moves by kind (push-in, punch-in, ken-burns, screen-reframe, cut-cover), from work/moves.json."},
+    "dissolves": {"$ref": "#/$defs/n", "description": "Cuts covered by a short dissolve (work/moves.json and work/camoverlay.json)."},
+    "broll": {
+      "type": "object",
+      "required": ["inserts"],
+      "properties": {
+        "inserts": {"$ref": "#/$defs/n"},
+        "footage": {"$ref": "#/$defs/n"},
+        "data": {"$ref": "#/$defs/n"}
+      },
+      "additionalProperties": false
+    },
+    "cards": {"$ref": "#/$defs/n", "description": "Source cards (work/cards.json)."},
+    "graphics": {"$ref": "#/$defs/counts", "description": "Graphics by kind (lower-third, chapter-card, link-card, end-card, subscribe, ...), from work/graphics.json."},
+    "chapter_strip": {"$ref": "#/$defs/n", "description": "Chapter strip overlays."},
+    "layout": {
+      "type": "object",
+      "properties": {"screen": {"$ref": "#/$defs/n"}, "appearances": {"$ref": "#/$defs/n"}},
+      "additionalProperties": false
+    },
+    "camoverlay": {"$ref": "#/$defs/n", "description": "Camera overlay clips."},
+    "music": {
+      "type": "object",
+      "required": ["bed", "where"],
+      "properties": {
+        "bed": {"type": ["string", "null"], "description": "The music track (the body's when sections differ), null when no music."},
+        "where": {"type": "array", "items": {"type": "string"}, "description": "Sections with music (body, intro, outro; all for audio.music)."}
+      },
+      "additionalProperties": false
+    },
+    "ambience": {"type": ["string", "null"]},
+    "sfx": {"$ref": "#/$defs/n"},
+    "captions": {
+      "type": "object",
+      "required": ["mode", "cues", "emphasis"],
+      "properties": {
+        "mode": {"type": "string"},
+        "cues": {"$ref": "#/$defs/n"},
+        "emphasis": {"$ref": "#/$defs/n"},
+        "burned": {"type": "boolean"}
+      },
+      "additionalProperties": false
+    },
+    "picture": {
+      "type": "object",
+      "additionalProperties": {"type": "boolean"},
+      "description": "Picture layers that processed something: matte, skin, bokeh, grade (LUT or eq), denoise, pip."
+    },
+    "intro": {"type": "boolean"},
+    "outro": {"type": "boolean"},
+    "chapters": {"$ref": "#/$defs/n"},
+    "thumbnails": {"$ref": "#/$defs/n"},
+    "shorts": {"$ref": "#/$defs/n"},
+    "titles": {"$ref": "#/$defs/n"},
+    "expect": {
+      "type": "object",
+      "required": ["key", "expected", "missing"],
+      "properties": {
+        "key": {"const": "qa.expect_features"},
+        "expected": {"type": "array", "items": {"type": "string"}},
+        "missing": {"type": "array", "items": {"type": "string"}}
+      },
+      "additionalProperties": false
+    }
+  },
+  "$defs": {
+    "n": {"type": "integer", "minimum": 0},
+    "counts": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 1}}
+  },
+  "additionalProperties": false
+}
