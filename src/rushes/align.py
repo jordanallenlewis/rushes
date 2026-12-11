@@ -511,7 +511,7 @@ def _fit(out: list[dict], run: range, lo: float, hi: float, letters: list[bool])
         t1 = t0 + max(a1 - a0, MIN_ROOM_S if letters[j] else 0.0)
         placed.append((t0, t1))
         t = t1
-    if t > hi + 1e-9:
+    if t > hi:  # even by one ULP: the last word would overlap the word that supplied hi
         start = placed[0][0] if hi - placed[0][0] >= MIN_ROOM_S * len(run) else lo
         f = (hi - start) / (t - start) if t > start else 0.0
         placed = [(start + (t0 - start) * f, start + (t1 - start) * f) for t0, t1 in placed]

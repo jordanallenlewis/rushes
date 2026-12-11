@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from rushes import align
@@ -535,6 +535,7 @@ def test_overlapping_unheard_anchors_leave_room_for_an_intervening_word():
         max_size=20,
     )
 )
+@example([(2.220446049250313e-16, 1.0, False), (1.0, 1.0, True)])  # one ULP past the anchor
 def test_property_unheard_anchor_normalization_keeps_every_word(spec):
     """Arbitrary ordered words may have out-of-order, overlapping or contained recogniser intervals and random
     unheard flags; normalization and placement preserve their order, positive durations and protected union."""
