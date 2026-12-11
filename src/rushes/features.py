@@ -131,7 +131,7 @@ def collect(outdir: Path, *, after_qa: bool = True) -> dict:
         "captions": {
             "mode": cap_mode,
             "cues": len(cues),
-            "emphasis": sum(1 for c in cues if "accent_i" in _d(c)),
+            "emphasis": sum(1 for c in cues if "accent_i" in _d(c) or _d(c).get("accents")),
             "burned": bool(master.get("captions_burned")),
         },
         "picture": {

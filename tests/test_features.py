@@ -269,3 +269,9 @@ def test_sample_run_qa_warns_never_fails_on_a_missing_expected_feature(sample_ru
     assert any("'broll'" in e["message"] and e["kind"] == "warning" for e in notes), notes
     doc = read_artifact(out / "out" / "features.json", "features")
     assert doc["expect"]["missing"] == ["broll"]
+
+
+def test_running_captions_with_accented_words_count_as_emphasis(tmp_path):
+    cues = [{"t0": 0, "t1": 1, "text": "about 10 degrees", "accents": [1]}, {"t0": 1, "t1": 2, "text": "b"}]
+    _write(tmp_path, "work/captions.json", "captions", {"mode": "running", "cues": cues})
+    assert F.collect(tmp_path)["captions"]["emphasis"] == 1

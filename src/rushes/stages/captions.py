@@ -778,12 +778,14 @@ def cue_records(
     rules: Reading = Reading(),  # noqa: B008
     runtime: float | None = None,
     spans: list[tuple] | None = None,
+    accent: dict | None = None,
 ) -> list[dict]:
     """One record per cue for ``captions.json``: output ``t0``/``t1``, the shown ``text`` (rows joined by a newline),
     ``word_t0`` (the first word's output start, for qa's lateness check) and ``w0``/``w1``, the first and last source
     word (``words.json`` ``i``), which the review pack anchors on; ``flags`` (``fast``, ``late``, ``short``) when a
     reading rule could not be met. ``spans`` (from ``apply_overrides``) gives each chunk its source words when
-    overrides changed the chunks."""
+    overrides changed the chunks. ``accent`` (the ``[captions]`` keys) adds ``accents``, the cue's words that
+    ``captions.accent_numbers`` / ``accent_words`` paint, when there are any."""
     spans = spans if spans is not None else chunk_spans(chunks, src_idx)
     out = []
     for c, (t0, t1, flags), (w0, w1) in zip(chunks, cue_times(chunks, rules, runtime), spans):
@@ -798,6 +800,9 @@ def cue_records(
         }
         if flags:
             rec["flags"] = flags
+        marks = accent_marks([x for ln in rows for x in ln], accent) if accent else set()
+        if marks:
+            rec["accents"] = sorted(marks)
         out.append(rec)
     return out
 
@@ -1829,7 +1834,16 @@ def captions(ctx: Ctx) -> None:
             "lint": probs,
             "ends_on_function_word": ends,
             "max_line": max((len(ln) for _, _, t in cues for ln in t.split("\n")), default=0),
-            "cues": cue_records(chunks, [], int(C["max_chars"]), int(C["lines"]), rules, runtime, spans=spans),
+            "cues": cue_records(
+                chunks,
+                [],
+                int(C["max_chars"]),
+                int(C["lines"]),
+                rules,
+                runtime,
+                spans=spans,
+                accent=C if C.get("style") == "clean" else None,
+            ),
             "reading": asdict(rules),
             "fast": sum("fast" in f for *_, f in times),
             "late": sum("late" in f for *_, f in times),

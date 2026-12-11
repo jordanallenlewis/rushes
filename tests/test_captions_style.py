@@ -129,3 +129,13 @@ def test_accent_uses_the_brand_accent_and_one_event_per_cue():
     cap = _base_captions() | {"place": "off", "accent_numbers": True}
     subs = build_subs([_said("about 10 degrees")], {"captions": cap, "brand": {"accent_color": "#00FF00"}}, 1920, 1080)
     assert len(subs.events) == 1 and "{\\1c&H0000FF00&}10" in subs.events[0].text
+
+
+def test_cue_records_name_the_accented_words():
+    from rushes.stages.captions import cue_records
+
+    chunks = [_said("about 10 degrees"), _said("in reverse")]
+    cap = {"accent_numbers": True, "accent_words": []}
+    recs = cue_records(chunks, [], 60, 2, accent=cap)
+    assert recs[0]["accents"] == [1] and "accents" not in recs[1]
+    assert all("accents" not in r for r in cue_records(chunks, [], 60, 2))  # off: the records are as before
