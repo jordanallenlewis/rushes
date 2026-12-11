@@ -462,7 +462,12 @@ def cheap_preselect(
                 "motion": motion_v,
                 "luma": mean,
                 "clipped": clipped,
-                "cheap_score": np.log1p(sharpness) * exposure / (1.0 + motion_v / 32.0),
+                # a frame in a pause ranks ahead of an equally sharp one mid-word, as in the final score; without it
+                # equal rows (a still picture) were ordered by encoder noise and the pause could miss the pool
+                "cheap_score": np.log1p(sharpness)
+                * exposure
+                / (1.0 + motion_v / 32.0)
+                * (PAUSE_BONUS if pause_at(t, words) else 1.0),
             }
         )
     initial_rows = select_cheap_candidates(rows, max_candidates)
@@ -1046,9 +1051,7 @@ def pick_frame_scores(
     if not times:
         return []
     step = max(1, len(times) // CANDIDATES)
-    # every real pause is a candidate: a strided sample can step over a short pause, so which frame won then depended
-    # on where the stride happened to land
-    cand = sorted({snap_to_pause(t, words) for t in times[::step]} | set(pause_candidates(words, times[0], times[-1])[:24]))
+    cand = sorted({snap_to_pause(t, words) for t in times[::step]})
     scores = frame_scores(rush, [round(t + off, 3) for t in cand])
     bonus = {round(t + off, 3): (PAUSE_BONUS if pause_at(t, words) else 1.0) for t in cand}
     ranked = sorted(scores, key=lambda t: -scores[t]["q"] * bonus.get(t, 1.0))
