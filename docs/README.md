@@ -70,3 +70,4 @@ to look things up, explanations for the reasons.
 | Page | What |
 |---|---|
 | [../GOVERNANCE.md](../GOVERNANCE.md) | Who leads Rushes, how decisions are made, how to become a maintainer |
+| [../TRADEMARKS.md](../TRADEMARKS.md) | How the Rushes name and logo may be used |

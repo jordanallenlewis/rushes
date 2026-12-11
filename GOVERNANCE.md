@@ -24,6 +24,10 @@ Maintainers are people who have made sustained, good contributions (code, review
 the lead maintainer. Maintainers can review and merge pull requests. A maintainer who is no longer active may step down
 at any time.
 
+## Name and logo
+
+See [TRADEMARKS.md](TRADEMARKS.md).
+
 ## Conduct and security
 
 Everyone taking part follows the [Code of Conduct](CODE_OF_CONDUCT.md). Report security problems privately, see

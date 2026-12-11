@@ -329,7 +329,7 @@ with the stronger tool on the roadmap (marked above and in each stage page). Wha
 
 ## About
 
-Rushes is created and maintained by [Jordan Allen Lewis](https://jordanallenlewis.com/?utm_source=github&utm_medium=readme&utm_campaign=rushes). How the project is run is in [GOVERNANCE.md](GOVERNANCE.md).
+Rushes is created and maintained by [Jordan Allen Lewis](https://jordanallenlewis.com/?utm_source=github&utm_medium=readme&utm_campaign=rushes). How the project is run is in [GOVERNANCE.md](GOVERNANCE.md); the rules for the name and logo are in [TRADEMARKS.md](TRADEMARKS.md).
 
 ## Contributing
 

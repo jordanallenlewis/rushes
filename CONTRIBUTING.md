@@ -19,7 +19,7 @@ contributions are usually small and concrete.
   `changelog`), **a tool adapter** behind an existing stage (a new `engine` value, with a registry entry and a test),
   **a QA gate** that turns a review comment into code, and **docs** for a stage you know well.
 - Please read the [Code of Conduct](CODE_OF_CONDUCT.md). Report security problems privately, see
-  [SECURITY.md](SECURITY.md). How the project is run is in [GOVERNANCE.md](GOVERNANCE.md).
+  [SECURITY.md](SECURITY.md). How the project is run is in [GOVERNANCE.md](GOVERNANCE.md), and the rules for the name and logo are in [TRADEMARKS.md](TRADEMARKS.md).
 
 ## Ground rules
 
