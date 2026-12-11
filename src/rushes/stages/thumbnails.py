@@ -33,6 +33,7 @@ from ..artifacts import read_artifact, write_artifact
 from ..contract import RushesError
 from ..engines.ports import BoundEngine
 from ..engines.thumbnail_render import ThumbReq, font_file
+from ..hardware import decoder_args
 from ..models import degraded
 from ..pipeline import TAKE_EDITS, Ctx, stage
 from ..templates import BUILTIN_DIR, FONTS_DIR, load_spec, resolve
@@ -48,7 +49,7 @@ from ..thumbs.context import (
     screen_backdrop,
     tesseract_available,
 )
-from ..thumbs.cutout import cutout
+from ..thumbs.cutout import cutout, cutouts
 from ..thumbs.layout import build, decode_words, occlusion, public_words
 from ..thumbs.pick import LIMITS, frame_flattering, pick_frame_scores, pick_frames
 from ..thumbs.score import (
@@ -609,7 +610,11 @@ def thumbnails(ctx: Ctx) -> None:
     for old in ctx.o("thumbnails.json").parent.glob("thumbnail_*.jpg"):
         old.unlink()
     if n <= 0:
-        write_artifact(ctx.o("thumbnails.json"), "thumbnails", [])
+        write_artifact(
+            ctx.o("thumbnails.json"),
+            "thumbnails",
+            {"items": [], "lane": "cpu", "timings": {k: 0.0 for k in ("pick", "score", "cutout", "render")}},
+        )
         return
     work.mkdir(parents=True)
     W, H = int(T["width"]), int(T["height"])
@@ -630,6 +635,7 @@ def thumbnails(ctx: Ctx) -> None:
     limits = {k: float(T.get(k, v)) for k, v in LIMITS.items()}
     threads = ctx.compute_threads()  # its share of the run: render and qa may be running beside it
     t_start = time.monotonic()
+    pick_phase_s: float | None = None
 
     def report(fraction: float, what: str) -> None:
         """Stage progress (picking is the first ``PICK_SHARE``, then each slot's attempts), with an estimate."""
@@ -639,6 +645,13 @@ def thumbnails(ctx: Ctx) -> None:
         ctx.events.progress(fraction=fraction, eta_s=None if eta is None else round(eta, 1), message=what)
 
     report(0.0, "picking frames")
+
+    def pick_progress(fraction: float, what: str) -> None:
+        nonlocal pick_phase_s
+        if what.startswith("preselected ") and pick_phase_s is None:
+            pick_phase_s = time.monotonic() - t_start
+        report(PICK_SHARE * fraction, what)
+
     pick_rows = pick_frame_scores(
         ana,
         rush,
@@ -647,9 +660,14 @@ def thumbnails(ctx: Ctx) -> None:
         limits=limits,
         need=n,
         threads=threads,
-        on_progress=lambda f, what: report(PICK_SHARE * f, what),
+        on_progress=pick_progress,
+        max_candidates=int(T.get("max_candidates", 48)),
+        decode_args=decoder_args(str(ctx.p("hardware.accel", "auto")), ctx.caps),
     )
-    report(PICK_SHARE, "frames picked")
+    picked_at = time.monotonic()
+    pick_phase_s = pick_phase_s if pick_phase_s is not None else picked_at - t_start
+    score_s = max(0.0, picked_at - t_start - pick_phase_s)
+    report(PICK_SHARE, f"score {score_s:.2f}s; frames picked")
     relaxed = max((int(r.get("relax_step") or 0) for r in pick_rows), default=0)
     if relaxed:
         used = (pick_rows[0].get("limits") or {}) if pick_rows else {}
@@ -721,6 +739,7 @@ def thumbnails(ctx: Ctx) -> None:
             "WARNING: thumbnails: transcript has no usable quantity; the reaction-stat concept uses a non-numeric fallback and fails stat_grounded"
         )
     cuts: dict[float, tuple[Path, dict] | None] = {}
+    cutout_s = 0.0
     chosen_hashes: list[str] = []
     chosen_signatures: list[dict] = []
     chosen_texts: set[str] = set()
@@ -748,6 +767,47 @@ def thumbnails(ctx: Ctx) -> None:
                 log(f"thumbnails: no strong B-roll frame suits {stat_beat['text']!r}; another slot shows it")
         for k, i in enumerate(order[: int(T.get("broll_backgrounds", 1) or 0)]):
             broll_slots[i] = k
+    # The first frame for every slot is independent of rendering. Matte them as one ordered clip so a remote worker
+    # starts one job and loads the model once; attempts after the first retain the single-still retry path.
+    if matte is not None and picks and face_track:
+        first_times = list(dict.fromkeys(picks[i % len(picks)] for i in range(n)))
+        first_paths: list[Path] = []
+        first_boxes: list[list[float] | None] = []
+        batch_times: list[float] = []
+        for t in first_times:
+            fpath = _grab(str(rush), t, work / f"{role}_{t:.3f}.png")
+            fw, fh = Image.open(fpath).size
+            box = _face_at(face_track, t - off)
+            if box is not None:
+                first_paths.append(fpath)
+                first_boxes.append([box[0] * fw, box[1] * fh, box[2] * fw, box[3] * fh])
+                batch_times.append(t)
+        if first_paths:
+            cut_t0 = time.monotonic()
+            try:
+                got_batch = cutouts(
+                    first_paths,
+                    matte,
+                    face_boxes=first_boxes,
+                    skin_strength=float(T.get("skin_finish", 0.18)),
+                    accent=brand_accent,
+                    engine_params=matte_params,
+                    defringe_px=float(T.get("defringe_px", 40.0)),
+                    threads=threads,
+                )
+                cuts.update(zip(batch_times, got_batch, strict=True))
+            except RushesError as e:
+                log(f"thumbnails: first-choice cut-out batch failed: {e.message}; retries use one still")
+                mid = _cutout_missing(ctx, matte, _quality_matte_model(matte, matte.backend))
+                if mid:
+                    degraded(ctx, [mid], "thumbnails: no professional subject cut-out")
+            cutout_s += time.monotonic() - cut_t0
+        remote_cutout = any(got and str(got[1].get("backend") or "").startswith("remote:") for got in cuts.values())
+        if remote_cutout:
+            ctx.events.set_lane("cpu + remote GPU (cut-out)")
+        report(PICK_SHARE, f"cutout {cutout_s:.2f}s ({len(cuts)} first choices)")
+    render_started = time.monotonic()
+    cutout_before_render = cutout_s
     beat_texts = {x["text"].lower() for x in texts if x["source"].startswith("beat:")}
     for i in range(n):
         name, tdir, spec = tdirs[i % len(tdirs)]
@@ -824,6 +884,7 @@ def thumbnails(ctx: Ctx) -> None:
                         reason = matte_reason or "no matte engine"
                     else:
                         if t not in cuts:
+                            retry_t0 = time.monotonic()
                             try:
                                 cuts[t] = cutout(
                                     fpath,
@@ -841,6 +902,8 @@ def thumbnails(ctx: Ctx) -> None:
                                 mid = _cutout_missing(ctx, matte, _quality_matte_model(matte, matte.backend))
                                 if mid:
                                     degraded(ctx, [mid], "thumbnails: no professional subject cut-out")
+                            finally:
+                                cutout_s += time.monotonic() - retry_t0
                         got = cuts[t]
                         if got is None or got[1].get("reason"):
                             reason = (got[1].get("reason") if got else None) or "the cut-out failed"
@@ -1123,7 +1186,9 @@ def thumbnails(ctx: Ctx) -> None:
                     "score": card["score"],
                 }
             )
-            quality = (sum(gates.values()), card["score"])
+            # The edit's authored/grounded beats stay ahead when two attempts pass the same number of gates; tiny OCR
+            # score noise from a different but equally valid frame must not replace them with generic rules copy.
+            quality = (sum(gates.values()), text_source.startswith("beat:"), card["score"])
             if best is None or quality > best[0]:
                 best = (quality, card)
             if card["pass"]:
@@ -1158,7 +1223,21 @@ def thumbnails(ctx: Ctx) -> None:
         im.resize((168, round(H * 168 / W)), Image.LANCZOS).save(phone, quality=92)
         c["file"], c["feed"], c["phone"] = str(dst), str(feed), str(phone)
         ctx.events.preview(dst)
-    write_artifact(ctx.o("thumbnails.json"), "thumbnails", plain(cards))
+    render_s = max(0.0, time.monotonic() - render_started - max(0.0, cutout_s - cutout_before_render))
+    timings = {
+        "pick": round(pick_phase_s, 3),
+        "score": round(score_s, 3),
+        "cutout": round(cutout_s, 3),
+        "render": round(render_s, 3),
+    }
+    lane = (
+        "cpu + remote GPU (cut-out)"
+        if any((c.get("cutout") or {}).get("backend", "").startswith("remote:") for c in cards)
+        else "cpu"
+    )
+    ctx.events.set_lane(lane)
+    report(1.0, "timings " + ", ".join(f"{k} {v:.2f}s" for k, v in timings.items()))
+    write_artifact(ctx.o("thumbnails.json"), "thumbnails", {"items": plain(cards), "lane": lane, "timings": timings})
     passed = sum(c["pass"] for c in cards)
     log(
         f"thumbnails: {len(cards)} distinct concepts ({passed} pass), engine {engine.manifest.id}, {sum(c['regenerated'] for c in cards)} regeneration(s)"

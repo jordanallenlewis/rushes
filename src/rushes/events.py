@@ -576,6 +576,13 @@ class Events:
             self._devices.add((stage, engine, backend))
             self.emit("device", stage, backend=backend, engine=engine)
 
+    def set_lane(self, lane: str) -> None:
+        """Update the running stage's reported lane when it uses a mixed in-stage compute path."""
+        with self._lock:
+            stage = self._current()
+            if stage is not None:
+                self._lane[stage] = lane
+
     @contextlib.contextmanager
     def piece(
         self,

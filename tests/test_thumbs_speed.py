@@ -11,6 +11,30 @@ import pytest
 from .test_thumbs import _analysis, _row, ffmpeg_only
 
 
+def test_cheap_preselection_is_deterministic_and_bounded_per_group():
+    from collections import Counter
+
+    from rushes.thumbs.pick import select_cheap_candidates
+
+    rows = [
+        {
+            "t": i / 10,
+            "shot": i // 8,
+            "sentence": i // 5,
+            "sharpness": 100 - i,
+            "motion": i % 4,
+            "cheap_score": 100 - i,
+        }
+        for i in range(80)
+    ]
+    one = select_cheap_candidates(rows, 17)
+    two = select_cheap_candidates(list(reversed(rows)), 17)
+    assert [r["t"] for r in one] == [r["t"] for r in two]
+    assert len(one) <= 17
+    assert max(Counter(r["shot"] for r in one).values()) <= 3
+    assert max(Counter(r["sentence"] for r in one).values()) <= 3
+
+
 def _ntsc_clip(tmp_path, seconds: int = 6, gop: int = 59):  # noqa: ANN001, ANN202
     """A 29.97 fps H.264 clip with B-frames and a long GOP (like a camera file): every frame looks different."""
     rush = tmp_path / "ntsc.mp4"
@@ -136,6 +160,56 @@ def test_cutout_gives_the_matte_engine_the_stage_threads(tmp_path):
 
 
 @ffmpeg_only
+def test_cutouts_batch_n_slots_into_one_matte_call(tmp_path):
+    from PIL import Image
+
+    from rushes.engines.matte import MATTE
+    from rushes.engines.matte import fake_engine as fake_matte
+    from rushes.engines.ports import BoundEngine
+    from rushes.thumbs.cutout import cutouts
+
+    frames = []
+    for i in range(4):
+        frame = tmp_path / f"frame-{i}.png"
+        Image.new("RGB", (320, 180), (60 + i * 10, 100, 140)).save(frame)
+        frames.append(frame)
+    eng = fake_matte("disc", id="matte/fake-thumbs-batch")
+    called = []
+    run = eng.run
+
+    def spy(req, ectx):  # noqa: ANN001, ANN202
+        called.append((req.f0, req.f1))
+        return run(req, ectx)
+
+    eng.run = spy
+    MATTE.register(eng)
+    try:
+        got = cutouts(frames, BoundEngine(eng, ("cpu",)))
+    finally:
+        MATTE._engines.pop(eng.manifest.id, None)  # noqa: SLF001
+    assert called == [(0, 4)]
+    assert len(got) == 4 and all(path.is_file() for path, _info in got)
+
+
+@ffmpeg_only
+def test_picker_expands_the_reduced_pool_on_the_relax_path(tmp_path, monkeypatch):
+    from rushes.thumbs import pick as P
+
+    rush = _ntsc_clip(tmp_path, seconds=18)
+    rows = [_row(i / 2, 0.1, 0.02, box=(0.2, 0.1, 0.6, 0.8)) for i in range(36)]
+    initial = [(1.0, t) for t in (0.5, 3.0, 5.5)]
+    later = [(1.0, t) for t in (9.0, 11.5, 14.0)]
+    monkeypatch.setattr(P, "cheap_preselect", lambda *a, **k: (initial, later))
+
+    def measure(t, rgb):  # noqa: ANN001, ANN202
+        return {"ear": 0.3, "mar": 0.04, "smile": 0.0, "pucker": 0.5 if t < 8 else 0.0}
+
+    picks = P.pick_frame_scores(_analysis(rows), rush, 3, measure=measure, need=3, max_candidates=3)
+    assert len(picks) == 3
+    assert all(p["t"] >= 8 and p["relax_step"] > 0 for p in picks)
+
+
+@ffmpeg_only
 def test_thumbnails_stage_reports_progress_through_its_phases(ctx_factory, tmp_path):
     """The stage was silent for 20+ minutes (a stall alarm): it now reports progress while picking frames and for
     every slot attempt, the fraction never running backwards, with an estimate of the time left."""
@@ -168,3 +242,9 @@ def test_thumbnails_stage_reports_progress_through_its_phases(ctx_factory, tmp_p
     msgs = [e.get("message") or "" for e in prog]
     assert any("candidate frames" in m for m in msgs) and any(m.startswith("thumbnail 3") for m in msgs), msgs
     assert any(e.get("eta_s") is not None for e in prog)
+    raw = json.loads(ctx.o("thumbnails.json").read_text())
+    assert raw["lane"] == "cpu"
+    assert set(raw["timings"]) == {"pick", "score", "cutout", "render"}
+    assert all(v >= 0 for v in raw["timings"].values())
+    done = [e for e in evs if e["type"] == "done" and e.get("stage") == "thumbnails"]
+    assert done and done[-1]["lane"] == "cpu"

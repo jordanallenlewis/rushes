@@ -71,18 +71,26 @@ others use the presenter's room (blurred and dimmed); the flat brand surface is 
    contact. If every normal gate leaves nothing, the last resort may relax brow, blink and eye-contact gates across
    the take's bins and pauses, but it still takes the best closed mouth and never returns a mid-syllable frame. The
    recorded audit for every decoded candidate includes MAR, jaw, smile and brow
-   measurements. The candidates (often well over a thousand frames of a one-minute take, with the pause search,
-   nudges and refinement) are read in a few sequential decodes at 960 px, not one seek each: a seek decodes a whole
-   group of pictures of a 4K rush, which took 20+ minutes. Each frame is reduced on arrival to its measurements, so
-   memory stays flat; the decoder uses the stage's CPU share, since render and qa can run beside it. Without MediaPipe, YuNet eye openness still applies and unmeasured expression fields are recorded.
+   measurements. Before any face or expression measurement, every tracked/pause candidate is decoded at no more
+   than 320 px wide and ranked by Laplacian sharpness, motion against its neighbours, mean luma and clipped
+   highlights/shadows. At most three candidates per analyzed shot and transcript sentence, and
+   `thumbnails.max_candidates` overall (default 48), enter the expensive pass. This low-resolution decode uses CUDA
+   or VAAPI when the detected hardware and `hardware.accel` allow it, and silently repeats in software when hardware
+   decode is unavailable. The reduced frames are then read at 960 px in a sequential decode. If they cannot satisfy
+   the unchanged eyes-open, mouth-closed, sharp-face and pose gates, each existing relax step admits another
+   cheap-ranked tranche before loosening its recorded limits. Each frame is reduced on arrival to its measurements,
+   so memory stays flat; the decoder uses the stage's CPU share, since render and qa can run beside it. Without MediaPipe, YuNet eye openness still applies and unmeasured expression fields are recorded.
    A take with no face gets sharp, well-exposed frames, preferring pauses. When the presenter comes from the camera,
    a sharp, active main-rush frame supplies the screen context independently.
 2. **Skip redacted moments.** A frame whose time falls inside a window of `work/redact.json` (on-screen secrets the
    scan stage found) is never a candidate. The windows are mapped from output time back through the cut, and they
    apply to every rush at that moment (deliberately over-excluding). If every frame is excluded, the candidates are text layouts on a plain
    surface, with the reason recorded.
-3. **Cut out the subject** (`rushes.thumbs.cutout`). This runs the `matte` port on one still, preferring the worker's
-   high-resolution matte model for these three stills and otherwise using its portrait model. With
+3. **Cut out the subject** (`rushes.thumbs.cutout`). The first-choice still for every slot is carried in one lossless
+   multi-frame clip and sent through one matte engine call, so a remote worker starts one job and loads its model
+   once. Only later frame retries use single-still calls. The batch prefers the worker's high-resolution matte model
+   and otherwise uses its portrait model. Per-thumbnail failures still fall back to text layouts and retain the
+   existing degraded-model notice. With
    `matte.enabled = false` the cut-out stays on this
    machine (a remote worker is never asked); with matte on, `hardware.remote*` apply as for the matte stage. The edge
    is decontaminated from an inner-neighbour foreground estimate, pulled in by roughly 1--2 pixels at 4K, and lightly
@@ -121,6 +129,10 @@ others use the presenter's room (blurred and dimmed); the flat brand surface is 
    all attempts fail is the best-scoring failure written, with a clear `warning` in `thumbnails.json` and the run log.
    A retry only moves to frames that pass `frame_flattering` and that no other thumbnail shows, so trying another
    line never trades a good face for an unflattering or repeated one.
+
+`out/thumbnails.json` records `timings.pick`, `timings.score`, `timings.cutout` and `timings.render` in seconds, plus
+the actual `lane`: `cpu`, or `cpu + remote GPU (cut-out)`. Progress events report the same phase timings; the normal
+stage heartbeat continues during a long worker job.
 
 A frame without a face, a missing face or matte engine, or a failed cut-out all give a **text layout** (`layout:
 "text"`, `face_reason` says why), never a failure.

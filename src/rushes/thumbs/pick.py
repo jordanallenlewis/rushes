@@ -64,6 +64,7 @@ MIN_LOOK = 0.3
 CANDIDATES = 24
 SAMPLE = 16  # face frames sampled across the take for the EAR / MAR medians
 SCORE_W = 320  # sharpness is measured at this width
+PRESELECT_W = 320  # cheap candidate metrics never decode wider than this
 MEASURE_W = 960  # frames are decoded this wide for the landmarker
 EAR_REJECT = 0.75
 MOUTH_SPREAD_FLOOR = 0.005  # landmark noise must not make a nearly constant mouth's MAD hypersensitive
@@ -259,7 +260,11 @@ def _read_ahead(frames: Iterator[np.ndarray], n: int) -> Iterator[np.ndarray]:
 
 
 def grab_many(
-    src: Path | str, times: list[float], w: int = MEASURE_W, threads: int = 0
+    src: Path | str,
+    times: list[float],
+    w: int = MEASURE_W,
+    threads: int = 0,
+    decode_args: list[str] | None = None,
 ) -> Iterator[tuple[list[float], np.ndarray | None]]:
     """``(times, rgb)`` for every distinct frame behind ``times`` (rush seconds), in frame order: the same pixels as
     ``grab_rgb(src, t, w)`` for each of those times, from **one** sequential decode that keeps only the frames asked
@@ -277,7 +282,16 @@ def grab_many(
     for t in want:
         by_index.setdefault(frame_index(t, fps), []).append(t)
     order = sorted(by_index)
-    cmd = ["ffmpeg", "-v", "error", "-nostdin", *(["-threads", str(threads)] if threads else []), "-i", str(src)]
+    cmd = [
+        "ffmpeg",
+        "-v",
+        "error",
+        "-nostdin",
+        *(["-threads", str(threads)] if threads else []),
+        *(decode_args or []),
+        "-i",
+        str(src),
+    ]
     cmd += ["-map", "0:v:0", "-an", "-vf", f"select='{_select(order)}',scale='min({w},iw)':-2", "-fps_mode", "passthrough"]
     cmd += ["-frames:v", str(len(order)), "-f", "image2pipe", "-c:v", "ppm", "-"]
     done = 0
@@ -297,6 +311,10 @@ def grab_many(
             err.seek(0)
             why = err.read().decode(errors="replace").strip()[-300:]
             log(f"thumbnails: one decode read {done} of {len(order)} frames ({why or 'the rush ended'}); seeking the rest")
+    if done == 0 and decode_args:
+        log("thumbnails: hardware candidate decode unavailable; retrying in software")
+        yield from grab_many(src, times, w, threads, [])
+        return
     for k in order[done:]:  # past the decodable end (or the decode failed): what one seek per time gives
         for t in by_index[k]:
             yield [t], grab_rgb(src, t, w)
@@ -321,6 +339,140 @@ def quality(rgb: np.ndarray) -> dict:
         "motion_clarity": motion_clarity,
         "q": float(np.log1p(sharp) * expo * motion_clarity),
     }
+
+
+def _sentence_spans(words: list[dict] | None) -> list[tuple[float, float]]:
+    """Transcript sentence spans from punctuation or a 0.6 s inter-word pause."""
+    rows = list(words or [])
+    if not rows:
+        return []
+    out: list[tuple[float, float]] = []
+    start = float(rows[0].get("t0", 0.0))
+    for i, row in enumerate(rows):
+        end = float(row.get("t1", row.get("t0", start)))
+        token = str(row.get("w") or "")
+        gap = float(rows[i + 1].get("t0", end)) - end if i + 1 < len(rows) else float("inf")
+        if i + 1 == len(rows) or token.rstrip().endswith((".", "?", "!")) or gap >= 0.6:
+            out.append((start, end))
+            if i + 1 < len(rows):
+                start = float(rows[i + 1].get("t0", end))
+    return out
+
+
+def _group_at(t: float, boundaries: list[float]) -> int:
+    return int(np.searchsorted(np.asarray(boundaries, dtype=float), t, side="right"))
+
+
+def select_cheap_candidates(rows: list[dict], max_candidates: int, per_group: int = 3) -> list[dict]:
+    """Deterministically keep the strongest cheap rows, capped per shot and sentence and in total."""
+    if max_candidates <= 0:
+        return []
+    ranked = sorted(
+        rows,
+        key=lambda r: (
+            -float(r.get("cheap_score", 0.0)),
+            -float(r.get("sharpness", 0.0)),
+            float(r.get("motion", 0.0)),
+            float(r["t"]),
+        ),
+    )
+    out: list[dict] = []
+    shot_counts: dict[int, int] = {}
+    sentence_counts: dict[int, int] = {}
+    for spaced in (True, False):
+        for row in ranked:
+            if row in out:
+                continue
+            shot, sentence = int(row.get("shot", 0)), int(row.get("sentence", 0))
+            if shot_counts.get(shot, 0) >= per_group or sentence_counts.get(sentence, 0) >= per_group:
+                continue
+            if spaced and any(abs(float(row["t"]) - float(old["t"])) < MIN_GAP_S for old in out):
+                continue
+            out.append(row)
+            shot_counts[shot] = shot_counts.get(shot, 0) + 1
+            sentence_counts[sentence] = sentence_counts.get(sentence, 0) + 1
+            if len(out) >= max_candidates:
+                return out
+    return out
+
+
+def cheap_preselect(
+    rush: Path,
+    candidates: list[tuple[float, float]],
+    words: list[dict] | None,
+    scenes: list[dict],
+    max_candidates: int,
+    *,
+    offset: float = 0.0,
+    threads: int = 0,
+    decode_args: list[str] | None = None,
+    on_progress: Callable[[float, str], None] | None = None,
+) -> tuple[list[tuple[float, float]], list[tuple[float, float]]]:
+    """Low-resolution sharpness, neighbour motion and exposure pre-selection.
+
+    Returns the capped initial pool and the remaining rows in the same deterministic cheap-quality order.  The latter
+    is used only when the strict pool cannot satisfy the unchanged face gates.
+    """
+    by_time: dict[float, float] = {}
+    for look, t in candidates:
+        key = round(float(t), 3)
+        by_time[key] = max(by_time.get(key, 0.0), float(look))
+    times = sorted(by_time)
+    decoded: dict[float, np.ndarray] = {}
+    decode = (
+        grab_many(rush, [round(t + offset, 3) for t in times], PRESELECT_W, threads, decode_args)
+        if decode_args
+        else grab_many(rush, [round(t + offset, 3) for t in times], PRESELECT_W, threads)
+    )
+    for keys, rgb in decode:
+        if rgb is None:
+            continue
+        for key in keys:
+            decoded[round(key - offset, 3)] = rgb
+        if on_progress is not None:
+            on_progress(0.35 * len(decoded) / max(1, len(times)), f"cheap metrics {len(decoded)} of {len(times)} frames")
+    sentence_spans = _sentence_spans(words)
+    sentence_bounds = [b for _a, b in sentence_spans[:-1]]
+    shot_bounds = sorted(float(x.get("t", 0.0)) for x in scenes or [])
+    rows = []
+    for i, t in enumerate(times):
+        rgb = decoded.get(t)
+        if rgb is None:
+            continue
+        g = rgb.astype(np.float32) @ np.array([0.299, 0.587, 0.114], np.float32)
+        lap = g[1:-1, 1:-1] * 4 - g[:-2, 1:-1] - g[2:, 1:-1] - g[1:-1, :-2] - g[1:-1, 2:]
+        neighbours = [decoded.get(times[j]) for j in (i - 1, i + 1) if 0 <= j < len(times)]
+        motion = [
+            float(np.mean(np.abs(g - (n.astype(np.float32) @ np.array([0.299, 0.587, 0.114], np.float32)))))
+            for n in neighbours
+            if n is not None and n.shape == rgb.shape
+        ]
+        motion_v = float(np.mean(motion)) if motion else 0.0
+        mean = float(g.mean())
+        clipped = float(np.mean((g <= 8) | (g >= 247)))
+        exposure = max(0.05, 1.0 - abs(mean - 120.0) / 120.0) * max(0.05, 1.0 - clipped)
+        sharpness = float(lap.var())
+        rows.append(
+            {
+                "t": t,
+                "look": by_time[t],
+                "shot": _group_at(t, shot_bounds),
+                "sentence": _group_at(t, sentence_bounds) if sentence_spans else i,
+                "sharpness": sharpness,
+                "motion": motion_v,
+                "luma": mean,
+                "clipped": clipped,
+                "cheap_score": np.log1p(sharpness) * exposure / (1.0 + motion_v / 32.0),
+            }
+        )
+    initial_rows = select_cheap_candidates(rows, max_candidates)
+    chosen = {float(r["t"]) for r in initial_rows}
+    ranked = sorted(rows, key=lambda r: (-float(r["cheap_score"]), -float(r["sharpness"]), float(r["motion"]), float(r["t"])))
+    initial = [(float(r["look"]), float(r["t"])) for r in initial_rows]
+    remaining = [(float(r["look"]), float(r["t"])) for r in ranked if float(r["t"]) not in chosen]
+    if on_progress is not None:
+        on_progress(0.4, f"preselected {len(initial)} of {len(rows)} candidate frames")
+    return initial, remaining
 
 
 def face_sharpness(rgb: np.ndarray, box: list[float] | None) -> dict | None:
@@ -830,11 +982,18 @@ def pick_frames(
     words: list[dict] | None = None,
     measure: Measure | None | bool = True,
     limits: dict | None = None,
+    max_candidates: int = 48,
+    decode_args: list[str] | None = None,
 ) -> list[float]:
     """Up to ``n`` rush times of eyes-to-camera, eyes-open, energetic sharp real frames (see the module doc).
     ``words``: the take's words (take time) for pause preference; ``measure``: an expression measure, ``True`` for
     `default_measure`, ``None``/``False`` for none."""
-    return [float(row["t"]) for row in pick_frame_scores(analysis, rush, n, words, measure, limits)]
+    return [
+        float(row["t"])
+        for row in pick_frame_scores(
+            analysis, rush, n, words, measure, limits, max_candidates=max_candidates, decode_args=decode_args
+        )
+    ]
 
 
 def pick_frame_scores(
@@ -847,6 +1006,8 @@ def pick_frame_scores(
     need: int | None = None,
     threads: int = 0,
     on_progress: Callable[[float, str], None] | None = None,
+    max_candidates: int = 48,
+    decode_args: list[str] | None = None,
 ) -> list[dict]:
     """The same picks as :func:`pick_frames`, with the auditable components used to rank every returned frame.
     ``limits``: ``min_eye_open``, ``max_pucker``, ``min_face_sharpness``, ``max_mouth_open`` (``LIMITS`` by default).
@@ -862,7 +1023,21 @@ def pick_frame_scores(
     if faces:
         meas = default_measure() if measure is True else (measure or None)
         try:
-            return _pick_faces(faces, rush, n, off, words, meas, {**LIMITS, **(limits or {})}, need, threads, on_progress)
+            return _pick_faces(
+                faces,
+                rush,
+                n,
+                off,
+                words,
+                meas,
+                {**LIMITS, **(limits or {})},
+                need,
+                threads,
+                on_progress,
+                max_candidates,
+                list(r.get("scenes") or []),
+                decode_args,
+            )
         finally:
             close = getattr(meas, "close", None)
             if close:
@@ -900,41 +1075,31 @@ def _pick_faces(
     need: int | None = None,
     threads: int = 0,
     on_progress: Callable[[float, str], None] | None = None,
+    max_candidates: int = 48,
+    scenes: list[dict] | None = None,
+    decode_args: list[str] | None = None,
 ) -> list[dict]:
     steps = relax_steps(limits)
     lim = steps[0]
     looks = look_scores(faces)
     t0, t1 = float(faces[0]["t"]), float(faces[-1]["t"])
-    span = max(1e-6, t1 - t0)
-    bins: dict[int, tuple[float, float, dict]] = {}
-    fallback_bins: dict[int, tuple[float, float, dict]] = {}
-    for lk, s in zip(looks, faces):
-        b = min(CANDIDATES - 1, int((float(s["t"]) - t0) / span * CANDIDATES))
-        pre = (lk + min(float(s["box"][3]), 0.6)) * (PAUSE_BONUS if pause_at(float(s["t"]), words) else 1.0)
-        if b not in fallback_bins or pre > fallback_bins[b][0]:
-            fallback_bins[b] = (pre, lk, s)
-        if lk < MIN_LOOK:
-            continue
-        if b not in bins or pre > bins[b][0]:
-            bins[b] = (pre, lk, s)
-    cand = [(lk, snap_to_pause(float(s["t"]), words)) for _, lk, s in bins.values()]
-    fallback_cand = [(lk, snap_to_pause(float(s["t"]), words)) for _, lk, s in fallback_bins.values()]
+    all_cand = [(lk, float(s["t"])) for lk, s in zip(looks, faces)]
     for t in pause_candidates(words, t0, t1):
         j = min(range(len(faces)), key=lambda i: abs(float(faces[i]["t"]) - t))
-        fallback_cand.append((looks[j], t))
-        if looks[j] >= MIN_LOOK:
-            cand.append((looks[j], t))
-    # The same pause can be reached from a bin snap and from the dense search. Keep the strongest pose for that time.
-    by_time: dict[float, float] = {}
-    for lk, t in cand:
-        key = round(t, 3)
-        by_time[key] = max(by_time.get(key, 0.0), lk)
-    cand = [(lk, t) for t, lk in sorted(by_time.items())]
-    fallback_by_time: dict[float, float] = {}
-    for lk, t in fallback_cand:
-        key = round(t, 3)
-        fallback_by_time[key] = max(fallback_by_time.get(key, 0.0), lk)
-    fallback_cand = [(lk, t) for t, lk in sorted(fallback_by_time.items())]
+        all_cand.append((looks[j], t))
+    initial, remaining = cheap_preselect(
+        rush,
+        all_cand,
+        words,
+        list(scenes or []),
+        max(1, int(max_candidates)),
+        offset=off,
+        threads=threads,
+        decode_args=decode_args,
+        on_progress=on_progress,
+    )
+    cand = [(lk, t) for lk, t in initial if lk >= MIN_LOOK]
+    fallback_cand = list(initial)
     # Every frame the picker looks at is reduced on arrival to what it needs: the measure, the face-crop focus and
     # the frame quality (keyed by take time). Frames come in batches from one sequential decode (`grab_many`); a time
     # no batch covered is grabbed on its own. Nothing keeps the frames themselves (a minute of 960 px frames is GBs).
@@ -1002,11 +1167,9 @@ def _pick_faces(
     ear = mar = None
     open_level = None
     brow: dict[str, tuple[float, float] | None] | None = None
-    idx = np.linspace(0, len(faces) - 1, min(SAMPLE, len(faces))).round().astype(int)
-    sample = [float(faces[i]["t"]) for i in sorted(set(idx))] + [t for _, t in cand]
-    # one decode for everything the first pass can look at: the sample, the candidates, their nudges, the fallbacks
-    nudges = [t + d for _, t in cand for d in NUDGE_S if t + d >= 0] if meas else []
-    prefetch(sample + nudges + [t for _, t in fallback_cand])
+    sample = [t for _, t in initial[:SAMPLE]]
+    # Only the cheap reduced pool reaches the expensive decoder and face/expression measure on the first pass.
+    prefetch(sample + [t for _, t in fallback_cand])
     # the take's sharp-face level: the 90th percentile of face-crop focus over the sample and the candidates
     focus = [q["sharpness"] for q in (face_q(t) for t in sample) if q]
     sharp_level = float(np.percentile(focus, 90)) if focus else None
@@ -1068,16 +1231,15 @@ def _pick_faces(
         return float(total), record, m
 
     cand0 = list(cand)
+    fallback0 = list(fallback_cand)
     want = min(n, need or n)
     for step_i, lim in enumerate(steps):  # noqa: B007 - ``scored`` reads ``lim`` from this scope
-        cand = list(cand0)
+        extra = remaining[: step_i * max(1, int(max_candidates))]
+        cand = [*cand0, *((lk, t) for lk, t in extra if lk >= MIN_LOOK)]
+        fallback_cand = [*fallback0, *extra]
+        prefetch([t for _, t in extra])
         if meas and ear:
-            nudged = []
-            for lk, t in cand:
-                opts = [round(t + d, 3) for d in NUDGE_S if t + d >= 0]
-                best = max(opts, key=lambda u: (scored(u, lk)[0], -abs(u - t)))
-                nudged.append((lk, best))
-            cand = nudged
+            cand = list(cand)
         ranked = []
         for lk, t in cand:
             total, record, measured_at = scored(t, lk)
@@ -1133,7 +1295,7 @@ def _pick_faces(
             record["limits"] = dict(lim)
             record["relax_step"] = step_i
         good = sum(frame_flattering(record, lim)[0] for _t, record, _lk in picks)
-        if good >= want or not meas or step_i == len(steps) - 1:
+        if good >= want or (not meas and len(picks) >= want) or step_i == len(steps) - 1:
             break
         log(f"thumbnails: {good} of {want} frames meet the face limits {lim}; relaxing them one step")
     return [record for _t, record, _lk in picks]
