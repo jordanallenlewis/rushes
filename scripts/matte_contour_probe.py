@@ -40,6 +40,12 @@ def _session(source: Path, precision: str, backend: str, tf32: bool):  # noqa: A
 
 
 def main() -> int:
+    try:  # the CUDA provider needs the CUDA/cuDNN DLLs loaded first on Windows
+        import onnxruntime as ort
+
+        getattr(ort, "preload_dlls", lambda: None)()
+    except ImportError:
+        pass
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--image", type=Path, required=True)
     ap.add_argument("--model", choices=tuple(mb.MODELS), required=True)

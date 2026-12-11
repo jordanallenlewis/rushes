@@ -1712,3 +1712,28 @@ def test_flow_reconstruct_infers_a_frame_where_one_region_disagrees_even_on_a_la
     edge[10:, 200:202] = 1.0  # the body's edge moved 2 px: thin disagreement only
     _, thin = mt._flow_reconstruct(q(left), q(edge), luma_, luma_, luma_, 0.5)
     assert thin <= 1.0
+
+
+@ffmpeg_only
+def test_static_foreground_clamp_never_lowers_a_solid_subject(tmp_path):
+    """A hole in the recurring set inside a solid subject (a moving mouth or eye) is smeared soft by the mask's feather;
+    the clamp must not print that soft value over the subject as a constant dip in every frame (#88)."""
+    from rushes.picture.alpha_health import interior_dips
+    from rushes.stages.matte import _stabilize_foreground, static_foreground_mask
+
+    frames = []
+    for _ in range(10):
+        alpha = np.zeros((180, 320), np.float32)
+        alpha[20:175, 90:230] = 1.0
+        frames.append(alpha)
+    samples = [f.copy() for f in frames]
+    for i, s in enumerate(samples):
+        s[80:95, 140:170] = 0.0 if i % 2 else 0.05  # not recurring at 0.08: a hole in the candidate set
+    mask = static_foreground_mask(samples)
+    assert mask.min() < 1.0 and mask[87, 155] < 0.99  # the mask itself is soft there
+    src, dst = tmp_path / "raw.mkv", tmp_path / "stable.mkv"
+    write_alpha(src, frames, (320, 180), FPS)
+    _stabilize_foreground(src, dst, mask, (320, 180), FPS, [True] * 10, [True] * 10)
+    for a in read_alpha(dst):
+        assert interior_dips(a)["dip_pixels"] == 0
+        assert float(a[87, 155]) > 0.999
