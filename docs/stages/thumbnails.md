@@ -17,17 +17,32 @@ take: there is no screen to show, so it gets face-plus-text concepts only, one p
 | Template | Screen take | Camera-only take |
 |---|---|---|
 | `thumbnail/split` | `screen-grid` | `face-headline`: big face on the left, the headline on the right, over the presenter's own room blurred and dimmed |
-| `thumbnail/text-behind` | `reaction-stat` | `face-number`: a quantity spoken in the transcript, huge, beside the face on a clean brand surface (`face-keyword` when no quantity is spoken, or the model copy has none) |
+| `thumbnail/text-behind` | `reaction-stat` | `face-number`: the edit's stat card (else a quantity spoken in the transcript), huge, beside the face over a frame of the edit's B-roll (else the blurred room; `face-keyword` when there is no quantity) |
 | `thumbnail/screen-callout` | `screen-callout` | `face-close`: a closer face on the right, the copy in the top-left band, over the blurred room |
 
 Camera-only cards carry no screen context (`context` and `context_t` are `null`, `backdrop` says what is behind the
 subject) and skip the screen gates (`screen_context`, `screen_grade`, `callout_clear`). Every card has the
 `concept_matches_sources` gate.
 
-**Copy is required.** Every candidate gets 2--4 words: the configured text, else the model tier's lines from
-`package`, else (no tier, a configured tier that produced no usable set, or every model line repeats the title)
-short transcript phrases, then the deterministic angle lines. `text_source` says which (`configured`, `local`,
-`hosted`, `transcript`, `rules`). A slot left without any copy fails the stage with the reason and the fix; an empty
+**Copy is required, and it comes from the edit first.** Every candidate gets 2--4 words, in this order: the
+configured text; the edit's own beats (`rushes.thumbs.beats`): the stat cards and callouts of `graphics` (title plus
+the first clause of the subtitle, `~10°F colder`; a lone number such as `1/5` when the combination is too long), the
+title card and end card titles (a leading article dropped to fit), then phrases the captions accent
+(`captions.accent_numbers` / `accent_words`), the ones with a number first; then the model tier's lines from
+`package`; then transcript phrases and the deterministic angle lines, but only those with a number or a hook word
+(`thumbnails.hook_words`). A bare transcript fragment ("Planet has seen") is the very last resort and fails the
+`text_not_raw_transcript` gate. The number slot (`face-number`, `reaction-stat`) takes the first stat-card line.
+A lower third (the speaker's name and role) and an end card's credit line are never used, nor any line with a lower-third
+word or a `thumbnails.banned_words` word: a thumbnail never names the speaker or an organisation, so it implies no
+endorsement. A line that repeats a title word is left out (the thumbnail complements the title). `text_source` says
+which (`configured`, `beat:stat-card`, `beat:callout`, `beat:title-card`, `beat:end-card`, `beat:accent`, `local`,
+`hosted`, `transcript`, `rules`).
+
+**Backgrounds use the edit's own visuals.** When the edit has B-roll (`work/broll.json`), the most colourful, detailed
+frame of each insert the edit actually shows (sampled across `clip_f0..clip_f1`) is found, and
+`thumbnails.broll_backgrounds` camera-only concepts (default 1: `face-number` first, then `face-close`, then
+`face-headline`) put it behind the subject, cover-fitted, lightly softened and darkened toward the text side. The
+others use the presenter's room (blurred and dimmed); the flat brand surface is only for a slot without any frame. A slot left without any copy fails the stage with the reason and the fix; an empty
 headline is never shipped.
 
 1. **Pick frames** (`rushes.thumbs.pick`). Presenter frames come from the kept pieces only. With
@@ -121,6 +136,21 @@ pinned headless Chrome already renders the same HTML offline with page network b
 would add nothing for stills. No generative, restoration, relighting or upscaling model
 is registered, and a test checks this.
 
+## Quality gates
+
+Every card records these gates and their measurements under `quality`:
+
+| Gate | Checks | Pass |
+|---|---|---|
+| `frame_flattering` | The picked frame (`frame_scores`): eyes measured by face landmarks and open (EAR over the take's 75th-percentile open-eye level), mouth closed or smiling (not open; `mouthPucker`/`mouthFunnel` not over the limit), and the face crop's focus (variance of the Laplacian on the face) against the take's 90th-percentile sharp face. The picker already rejects squints and pursed lips, ranks soft faces (and smeared, motion-blurred ones) below sharp ones and unmeasured eyes below measured ones; the gate catches a fallback. A frame set by hand passes. | `eye_open >= thumbnails.min_eye_open`, `pucker <= thumbnails.max_pucker`, `face_sharpness_rel >= thumbnails.min_face_sharpness` |
+| `edge_halo` | A thin ring just inside the cut-out's edge on the finished thumbnail against the subject further in and the background just outside (90th percentile, luma levels). The cut-out pulls a light rim (wall spill, a soft light matte ramp, a rim light) to the subject's colour inside `thumbnails.defringe_px` (at 2160p) and tightens its translucent ramp. | `<= thumbnails.max_edge_halo` |
+| `face_detail` | The thumbnail face's focus against the full-resolution source face resampled to the same size; the face is never enlarged (`scale <= 1`) and the frame is the source at its native size (never the master). | `ratio >= thumbnails.min_face_detail` |
+| `background_filled` | Camera-only concepts: mean luma and detail (mean gradient at 320 px) of the background around the subject; a brand surface always fails. | `>= thumbnails.min_background_luma`, `>= thumbnails.min_background_detail` |
+| `broll_background` | A slot chosen for B-roll shows it. | backdrop kind `broll` |
+| `text_not_raw_transcript` | The copy is not a verbatim transcript run without a number or hook word (the edit's own card lines are exempt). | true |
+| `text_from_beats` | While an edit beat is unused, the copy is one. | true |
+| `text_no_names` | No lower-third word (the speaker's name or role) and no `thumbnails.banned_words` word. | true |
+
 ## Scorecard
 
 Every candidate is scored at full size and at 320 px wide (the feed tile, saved as `out/thumbnail_N_320.jpg`).
@@ -157,13 +187,21 @@ Every candidate is scored at full size and at 320 px wide (the feed tile, saved 
 | `thumbnails.skin_finish` | `0.18` | Strength of the subtle texture-preserving, protected-region local skin finish. |
 | `thumbnails.face_range` | `[0.40, 0.68]` | Face height share that passes; the full face also needs canvas margin. |
 | `thumbnails.min_contrast` | `4.5` | Minimum contrast behind the glyphs. |
+| `thumbnails.hook_words` | a short list | Words that let a transcript phrase be copy (with a number, the other way). |
+| `thumbnails.banned_words` | `[]` | Never on a thumbnail; lower-third words are always added. |
+| `thumbnails.min_eye_open`, `max_pucker`, `min_face_sharpness` | `0.88`, `0.35`, `0.75` | Flattering-frame limits (`frame_flattering`). |
+| `thumbnails.defringe_px`, `max_edge_halo` | `40`, `15` | Cut-out edge defringe band at 2160p and the `edge_halo` limit. |
+| `thumbnails.min_face_detail` | `0.8` | `face_detail` limit. |
+| `thumbnails.broll_backgrounds` | `1` | Camera-only concepts with a B-roll frame behind the subject (0 = never). |
+| `thumbnails.min_background_luma`, `min_background_detail` | `30`, `0.3` | `background_filled` limits. |
 | `brand_values.font`, `font_dir`, `accent_color` | from the brand file | Font (both engines use the same file) and the accent of the last word. |
 
 `edits.json` `thumbnail.frame` (take seconds) puts that frame first, unless it is redacted.
 
 ## Inputs and outputs
 
-- Inputs: `work/edl.json`, `work/ingest.json`, `work/analysis.json`, `work/thumb_text.json`, `work/redact.json`, `work/words.json` (all
+- Inputs: `work/edl.json`, `work/ingest.json`, `work/analysis.json`, `work/thumb_text.json`, `work/redact.json`,
+  `work/words.json`, `work/graphics.json`, `work/broll.json` (and the insert files it names), `work/captions.json` (all
   optional except the first two), `out/meta.json`, `edits.json`, the templates, runtime and bundled fonts, the brand
   font files (`brand_values.font_dir`), and `work/thumbs_matte.fp`: the fingerprint of the matte engine the cut-out
   uses (id, version, weights, backend class) and the concrete model behind `model = "auto"`, so a new matte engine or

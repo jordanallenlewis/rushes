@@ -1506,6 +1506,73 @@ SPEC: dict[str, dict[str, tuple]] = {
             "Scorecard: minimum WCAG contrast of the text against the pixels behind its glyphs.",
             {"minimum": 1, "maximum": 21},
         ),
+        "hook_words": (
+            L,
+            "Words that make a transcript phrase a headline rather than a fragment. Copy comes from the edit's stat "
+            "cards, callouts, title and end card first; a transcript phrase is used only with a number or one of "
+            "these words (gate text_not_raw_transcript).",
+            {"items": {"type": S}},
+        ),
+        "banned_words": (
+            L,
+            "Words never shown on a thumbnail (names, organisations, anything that would imply an endorsement). The "
+            "words of every lower third (the speaker's name and role) are always added (gate text_no_names).",
+            {"items": {"type": S}},
+        ),
+        "min_eye_open": (
+            F,
+            "Picked frames: eye aspect ratio over the take's open-eye level (75th percentile); below it the eyes are "
+            "narrowed or squinting and the frame is not used (gate frame_flattering).",
+            {"minimum": 0, "maximum": 1.5},
+        ),
+        "max_pucker": (
+            F,
+            "Picked frames: the most pursed or funnelled lips (Face Landmarker mouthPucker/mouthFunnel, 0-1) a "
+            "frame may show (gate frame_flattering).",
+            {"minimum": 0, "maximum": 1},
+        ),
+        "min_face_sharpness": (
+            F,
+            "Picked frames: face-crop focus (variance of the Laplacian) over the take's sharp-face level (90th "
+            "percentile); softer faces rank below every sharp one and fail gate frame_flattering.",
+            {"minimum": 0, "maximum": 1.5},
+        ),
+        "defringe_px": (
+            F,
+            "Cut-out edge defringe band at 2160p (scaled with the frame): a light rim or wall spill inside the matte "
+            "edge is pulled to the subject's colour and its soft ramp tightened (0 = off; gate edge_halo).",
+            {"minimum": 0, "maximum": 160},
+        ),
+        "max_edge_halo": (
+            F,
+            "Gate edge_halo: the most a thin ring inside the cut-out's edge may stand above both the subject further "
+            "in and the background just outside (90th percentile, luma levels 0-255).",
+            {"minimum": 0, "maximum": 255},
+        ),
+        "min_face_detail": (
+            F,
+            "Gate face_detail: the thumbnail face's focus over the full-resolution source face resampled to the same "
+            "size (a face upscaled or softened by processing falls well under 1).",
+            {"minimum": 0, "maximum": 2},
+        ),
+        "broll_backgrounds": (
+            I,
+            "How many camera-only concepts put a frame of the edit's own B-roll (the most colourful, detailed frame "
+            "shown) behind the subject when the edit has B-roll (gate broll_background; 0 = never).",
+            {"minimum": 0, "maximum": 12},
+        ),
+        "min_background_luma": (
+            F,
+            "Gate background_filled: mean luma (0-255) of a camera-only concept's background around the subject; "
+            "a brand surface always fails.",
+            {"minimum": 0, "maximum": 255},
+        ),
+        "min_background_detail": (
+            F,
+            "Gate background_filled: mean luma gradient of the background at 320 px wide (a near-empty blur or "
+            "flat surface is under 0.3).",
+            {"minimum": 0, "maximum": 50},
+        ),
     },
     "shorts": {
         "enabled": (B, "Cut vertical Shorts from the master (false: none, and qa drops the mezzanine at once).", {}),

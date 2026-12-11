@@ -3,8 +3,9 @@
 ``cutout(frame, matte) -> (rgba_png, info)``: the frame is wrapped as a one-frame lossless clip and matted by the
 selected matte engine (any registered one: BiRefNet, MediaPipe, a plugin), with backend fallback on
 ``unavailable``/``oom``. The light fringe is decontaminated **only where the matte is translucent** by estimating the
-foreground colour from the inner subject, then alpha is choked by 1--2 px at 4K and lightly feathered: opaque edges remain
-the filmed pixels. ``info``: ``engine``, ``backend``,
+foreground colour from the inner subject; then `suppress_rim` pulls a light rim inside the edge (wall spill or a
+backlight, a glowing halo on any new background) to the subject colour just inside it and tightens its translucent
+ramp (``thumbnails.defringe_px`` at 2160p); then alpha is choked by 1--2 px at 4K and lightly feathered. ``info``: ``engine``, ``backend``,
 ``coverage`` (subject share of the frame), ``bbox`` (``[x0, y0, x1, y1]`` px of alpha > 0.5, None when empty),
 ``face`` (``[x, y, w, h]`` px of the largest face found on the still by the first available ``face`` engine, else
 None) and ``reason`` when there is no usable subject. Thumbnail callers may request ``skin_strength``: the skin
@@ -44,6 +45,8 @@ OPAQUE = 0.97  # alpha at or above this is solid subject: never recoloured
 CORE_BAND_AT_1080P = 24  # px inside the solid core used as the fringe's replacement colour
 MIN_COVERAGE = 0.01  # a matte with less subject than this is "no subject"
 THUMB_SKIN_MAX = 0.20  # thumbnails stay far below the skin stage's already-conservative 0.8 maximum
+RIM_BAND_AT_2160P = 40.0  # px inside the matte edge where a light rim (backlight, wall spill) is pulled to the subject
+_LUMA = np.array([0.2126, 0.7152, 0.0722], np.float32)
 
 
 def _still_clip(frame: Path, dst: Path) -> Path:
@@ -92,6 +95,44 @@ def decontaminate(rgb: np.ndarray, a: np.ndarray, band: float) -> np.ndarray:
     # A tiny inner-neighbourhood blur avoids turning a soft hair edge into repeated nearest-neighbour blocks.
     estimate = ndi.gaussian_filter(estimate, (max(0.35, band / 16), max(0.35, band / 16), 0))
     return np.clip(f * (1 - weight[..., None]) + estimate * weight[..., None], 0, 255).astype(np.uint8)
+
+
+def suppress_rim(rgb: np.ndarray, a: np.ndarray, band: float) -> tuple[np.ndarray, np.ndarray]:
+    """Defringe the matte edge: inside a ``band``-pixel ring along the subject's edge, pixels brighter than the subject
+    just inside it (the bright wall or window behind, or a rim light, which reads as a glowing halo on any new
+    background) are pulled to the local inner subject colour, and the translucent part of that ring is tightened so
+    the light ramp does not show. Interior pixels further than ``band`` from the edge are byte-for-byte unchanged."""
+    if band <= 0:
+        return rgb, a
+    sub = a > 0.5
+    if not sub.any():
+        return rgb, a
+    f = rgb.astype(np.float32)
+    din = ndi.distance_transform_edt(sub)
+    core = sub & (din >= band) & (din <= 3 * band)
+    if not core.any():
+        return rgb, a
+    # The local inner colour is smooth at the band's scale: estimate it on a coarse grid, then interpolate back.
+    r = max(1, int(band // 8))
+    H, W = a.shape
+    cs, fs = core[::r, ::r].astype(np.float32), f[::r, ::r]
+    w = ndi.gaussian_filter(cs, band / r)
+    inner = np.stack([ndi.gaussian_filter(fs[..., c] * cs, band / r) for c in range(3)], -1) / np.maximum(w, 1e-6)[..., None]
+    _d, idx = ndi.distance_transform_edt(cs < 0.5, return_indices=True)
+    inner = np.where((w > 0.02)[..., None], inner, fs[idx[0], idx[1]])
+    zoom = (H / inner.shape[0], W / inner.shape[1])
+    inner = np.stack([ndi.zoom(inner[..., c], zoom, order=1)[:H, :W] for c in range(3)], -1)
+    if inner.shape[:2] != (H, W):  # zoom rounding: pad by the edge
+        inner = np.pad(inner, ((0, H - inner.shape[0]), (0, W - inner.shape[1]), (0, 0)), mode="edge")
+    zone = (a > 0.0) & (din < band)
+    excess = np.clip((f @ _LUMA - inner @ _LUMA - 6.0) / 30.0, 0.0, 1.0)
+    edge = np.sqrt(np.clip(1.0 - din / band, 0.0, 1.0))
+    k = excess * np.maximum(edge, (a < 0.5).astype(np.float32)) * zone
+    out = f * (1.0 - k[..., None]) + inner * k[..., None]
+    tight = np.clip((a - 0.25) / 0.6, 0.0, 1.0)
+    tight = tight * tight * (3.0 - 2.0 * tight)
+    a2 = np.where(zone, np.minimum(a, np.maximum(tight, a * (1.0 - excess))), a)
+    return np.clip(np.rint(out), 0, 255).astype(np.uint8), a2.astype(np.float32)
 
 
 def _face_skin_mask(shape: tuple[int, int], face: list[float], alpha: np.ndarray, rgb: np.ndarray) -> np.ndarray:
@@ -288,8 +329,10 @@ def cutout(
     skin_strength: float = 0.0,
     accent: str | None = None,
     engine_params: dict[str, dict[str, Any]] | None = None,
+    defringe_px: float = RIM_BAND_AT_2160P,
 ) -> tuple[Path, dict]:
-    """The subject of ``frame`` as an RGBA PNG at the frame's size (next to it, ``<stem>.cutout.png``) and its info."""
+    """The subject of ``frame`` as an RGBA PNG at the frame's size (next to it, ``<stem>.cutout.png``) and its info.
+    ``defringe_px``: the `suppress_rim` band at 2160p (scaled with the frame; 0 = off)."""
     frame = Path(frame)
     img = Image.open(frame).convert("RGB")
     rgb = np.asarray(img)
@@ -315,6 +358,7 @@ def cutout(
         raise EngineError("failed", f"{used.manifest.id}: the still matte has no frame of {W}x{H}")
     k = H / 2160.0
     clean = decontaminate(rgb, a, CORE_BAND_AT_1080P * (H / 1080.0))
+    clean, a = suppress_rim(clean, a, float(defringe_px) * k)
     a = choke(a, CHOKE_PX_AT_2160P * k)
     clean, a, finish = finish_subject(clean, a, face_box, skin_strength, accent)
     out = frame.with_name(frame.stem + ".cutout.png")
@@ -340,6 +384,8 @@ def cutout(
         "face_engine": None if faces is None else "face",
         "finish": finish,
         "model": (engine_params or {}).get(backend, {}).get("model"),
+        "defringe_px": round(float(defringe_px) * k, 2),
+        "source_size": [W, H],
     }
     if coverage < MIN_COVERAGE:
         info["reason"] = "the matte found no subject on this frame"

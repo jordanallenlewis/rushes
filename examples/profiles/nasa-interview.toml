@@ -142,6 +142,11 @@ expect_features = [
   "music", "sfx", "captions.emphasis", "picture.grade", "picture.skin", "picture.bokeh", "moves",
 ]
 
+[thumbnails]
+# No agency name on a thumbnail (it would read as an endorsement); the lower third's words are always excluded too.
+banned_words = ["NASA", "Goddard", "GISS", "SVS"]
+broll_backgrounds = 1  # the data map behind the number concept
+
 [package]
 description = """{lead}
 

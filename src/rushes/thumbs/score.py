@@ -205,8 +205,16 @@ def ocr_feed(im: Image.Image, words: list[dict], want: list[str], width: int = F
     return got, str(getattr(eng, "name", "rapidocr"))
 
 
+UNIT = re.compile(r"(\d[\d.,]*)(f|c|k|x|pc|km|kg|mi)")  # a number with a short unit suffix (10°F -> "10f")
+
+
 def _found(word: str, got: set[str]) -> bool:
-    return word in got or (len(word) >= 3 and any(word in g for g in got))
+    """``word`` was read. A number with a short unit (``10°F``) counts when its number is read: the degree sign and
+    a small unit letter are the first glyphs OCR drops at feed size, while the number is what the viewer reads."""
+    if word in got or (len(word) >= 3 and any(word in g for g in got)):
+        return True
+    unit = UNIT.fullmatch(word)
+    return bool(unit) and unit.group(1) in got
 
 
 def perceptual_hash(im: Image.Image | Path) -> tuple[str, str]:
@@ -282,6 +290,111 @@ def clutter(im: Image.Image) -> float:
     gx = np.abs(np.diff(g, axis=1))[:-1, :]
     gy = np.abs(np.diff(g, axis=0))[:, :-1]
     return float((np.hypot(gx, gy) >= CLUTTER_GRAD).mean())
+
+
+# ------------------------------------------------------------------------------------------------- picture quality
+_LUMA = np.array([0.2126, 0.7152, 0.0722], np.float32)
+
+
+def _luma(rgb: np.ndarray) -> np.ndarray:
+    return np.asarray(rgb, np.float32)[..., :3] @ _LUMA
+
+
+def lap_var(rgb: np.ndarray) -> float:
+    """Variance of the 4-neighbour Laplacian of the luma (focus; a soft or upscaled picture scores low)."""
+    g = _luma(rgb)
+    if g.shape[0] < 3 or g.shape[1] < 3:
+        return 0.0
+    lap = g[1:-1, 1:-1] * 4 - g[:-2, 1:-1] - g[2:, 1:-1] - g[1:-1, :-2] - g[1:-1, 2:]
+    return float(lap.var())
+
+
+def edge_halo(rgb: np.ndarray, alpha: np.ndarray) -> dict | None:
+    """The light ring along a cut-out's edge on the finished thumbnail: for each pixel in a thin ring just inside the
+    matte boundary (``0.8 %`` of the height), its luma minus the brighter of the subject further inside (2--4 %) and the
+    background just outside (0.4--2 %), both local averages. A clean edge sits at or under both; a halo (wall spill, a
+    soft light matte ramp, a rim light) stands above both. ``p90`` (luma levels) is the gate value, ``share`` the share
+    of ring pixels more than 10 levels above. None when there is no edge to measure."""
+    from scipy import ndimage as ndi  # noqa: PLC0415
+
+    H = rgb.shape[0]
+    ring, i0, i1, o0, o1 = 0.008 * H, 0.02 * H, 0.04 * H, 0.004 * H, 0.02 * H
+    sub = np.asarray(alpha, np.float32) > 0.5
+    if not sub.any() or sub.all():
+        return None
+    L = _luma(rgb)
+    din = ndi.distance_transform_edt(sub)
+    dout = ndi.distance_transform_edt(~sub)
+    inside = np.zeros_like(sub)
+    b = int(i1) + 2
+    inside[b:-b, b:-b] = True  # the canvas border is not an edge of the subject
+
+    def local(m: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        w = ndi.gaussian_filter(m.astype(np.float32), i1)
+        return ndi.gaussian_filter(L * m, i1) / np.maximum(w, 1e-6), w > 1e-3
+
+    li, ok_i = local(sub & (din >= i0) & (din <= i1))
+    lo, ok_o = local(~sub & (dout >= o0) & (dout <= o1))
+    sel = sub & (din <= ring) & inside & ok_i & ok_o
+    if not sel.any():
+        return None
+    ex = (L - np.maximum(li, lo))[sel]
+    return {"p90": round(float(np.percentile(ex, 90)), 2), "share": round(float((ex > 10).mean()), 4), "ring_px": int(sel.sum())}
+
+
+def face_detail(thumb: np.ndarray, face_box: list[float], source: np.ndarray, source_face: list[float]) -> dict | None:
+    """How much of the source face's detail the thumbnail keeps. ``face_box`` / ``source_face``: ``[x, y, w, h]`` px on
+    the thumbnail and on the full-resolution source frame. The source face crop is resampled (Lanczos) to the
+    thumbnail's face size; ``ratio`` = thumbnail face focus / that reference (a face upscaled, smoothed or softened by
+    processing falls well under 1). ``scale`` = thumbnail face height / source face height (over 1 is an enlargement)."""
+    x, y, w, h = (float(v) for v in face_box)
+    sx, sy, sw, sh = (float(v) for v in source_face)
+    th, tw = thumb.shape[:2]
+    x0, y0, x1, y1 = max(0, round(x)), max(0, round(y)), min(tw, round(x + w)), min(th, round(y + h))
+    if x1 - x0 < 16 or y1 - y0 < 16 or sw < 8 or sh < 8:
+        return None
+    crop = np.asarray(thumb)[y0:y1, x0:x1, :3]
+    # the same face region on the source, clipped exactly like the thumbnail crop
+    fx0 = sx + (x0 - x) / w * sw
+    fy0 = sy + (y0 - y) / h * sh
+    fx1 = sx + (x1 - x) / w * sw
+    fy1 = sy + (y1 - y) / h * sh
+    ref = Image.fromarray(np.asarray(source)[..., :3].astype(np.uint8)).crop((round(fx0), round(fy0), round(fx1), round(fy1)))
+    ref = np.asarray(ref.resize((x1 - x0, y1 - y0), Image.LANCZOS))
+    want = lap_var(ref)
+    got = lap_var(crop)
+    return {
+        "sharpness": round(got, 3),
+        "source_sharpness": round(want, 3),
+        "ratio": round(got / want, 4) if want > 1e-6 else None,
+        "scale": round(h / sh, 4),
+    }
+
+
+def background_stats(bg: np.ndarray, alpha: np.ndarray | None = None) -> dict:
+    """Is the picture behind the subject filled: mean luma (0..255), detail (mean luma gradient at 320 px wide) and
+    colourfulness (Hasler--Suesstrunk) of the background, outside the subject where ``alpha`` is given."""
+    im = Image.fromarray(np.asarray(bg)[..., :3].astype(np.uint8))
+    W, H = im.size
+    size = (FEED_W, max(2, round(H * FEED_W / W)))
+    small = np.asarray(im.resize(size, Image.BOX), np.float32)
+    keep = np.ones(small.shape[:2], bool)
+    if alpha is not None:
+        a = Image.fromarray(np.clip(np.asarray(alpha, np.float32) * 255, 0, 255).astype(np.uint8)).resize(size, Image.BOX)
+        keep = np.asarray(a) < 13
+    if not keep.any():
+        keep[:] = True
+    g = small @ _LUMA
+    gy, gx = np.gradient(g)
+    rg = small[..., 0] - small[..., 1]
+    yb = 0.5 * (small[..., 0] + small[..., 1]) - small[..., 2]
+    rg, yb = rg[keep], yb[keep]
+    colour = float(np.hypot(rg.std(), yb.std()) + 0.3 * np.hypot(rg.mean(), yb.mean()))
+    return {
+        "luma": round(float(g[keep].mean()), 2),
+        "detail": round(float(np.hypot(gx, gy)[keep].mean()), 3),
+        "colourfulness": round(colour, 2),
+    }
 
 
 def plain(v: Any) -> Any:

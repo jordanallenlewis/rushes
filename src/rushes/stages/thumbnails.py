@@ -36,11 +36,23 @@ from ..models import degraded
 from ..pipeline import TAKE_EDITS, Ctx, stage
 from ..templates import BUILTIN_DIR, FONTS_DIR, load_spec, resolve
 from ..templates.lint import lint_template
-from ..thumbs.context import camera_backdrop, salient_crop, screen_backdrop, tesseract_available
+from ..thumbs.beats import HOOK_WORDS, edit_beats, never_words, raw_transcript, tokens
+from ..thumbs.context import broll_backdrop, broll_frames, camera_backdrop, salient_crop, screen_backdrop, tesseract_available
 from ..thumbs.cutout import cutout
 from ..thumbs.layout import build, decode_words, occlusion, public_words
-from ..thumbs.pick import pick_frame_scores, pick_frames
-from ..thumbs.score import FEED_W, hash_distance, layout_distance, layout_signature, perceptual_hash, plain, scorecard
+from ..thumbs.pick import LIMITS, frame_flattering, pick_frame_scores, pick_frames
+from ..thumbs.score import (
+    FEED_W,
+    background_stats,
+    edge_halo,
+    face_detail,
+    hash_distance,
+    layout_distance,
+    layout_signature,
+    perceptual_hash,
+    plain,
+    scorecard,
+)
 from ..timeline import video_offset_s
 from ..util import log, run
 from .package import rules_thumb_text, thumb_line_source
@@ -55,6 +67,8 @@ CAMERA_CONCEPTS = ("face-headline", "face-number", "face-keyword", "face-close")
 STAT_CONCEPTS = ("reaction-stat", "face-number")  # the headline starts with a quantity spoken in the transcript
 # A camera-only take turns each template's screen concept into a face-plus-text one; its layout changes on top of the
 # template's own (``None`` removes a key). face-number becomes face-keyword when the transcript has no quantity.
+BROLL_PREFERENCE = ("face-number", "face-keyword", "face-close", "face-headline")  # which slots take a B-roll frame first
+EXEMPT_BEATS = ("beat:stat-card", "beat:callout", "beat:title-card", "beat:end-card")  # the edit's own written lines
 CAMERA_FOR = {"screen-grid": "face-headline", "reaction-stat": "face-number", "screen-callout": "face-close"}
 CAMERA_LAYOUT: dict[str, dict] = {
     "face-headline": {},
@@ -190,7 +204,7 @@ def _inputs(ctx: Ctx) -> list[Path]:
     fd = ctx.p("brand_values.font_dir")
     tpl += sorted(p for p in Path(fd).iterdir() if p.is_file()) if fd and Path(fd).is_dir() else []
     extra = [_matte_fp_file(ctx)] if int(ctx.p("thumbnails.count", 0) or 0) > 0 else []
-    optional = [ctx.w("copy.json")] if ctx.w("copy.json").is_file() else []
+    optional = [ctx.w(n) for n in ("copy.json", "graphics.json", "broll.json", "captions.json") if ctx.w(n).is_file()]
     return (
         [ctx.w(f"{n}.json") for n in names]
         + optional
@@ -347,8 +361,13 @@ def _title(ctx: Ctx) -> str:
     return str((meta.get("snippet") or {}).get("title") or "")
 
 
-def _text_options(ctx: Ctx, T: dict, title: str) -> tuple[list[dict], str | None]:
-    """Distinct 2--4 word proposals with their package/model tier; configured copy is a separate one-use source."""
+def _text_options(
+    ctx: Ctx, T: dict, title: str, beats: list[dict] | None = None, never: set[str] | None = None
+) -> tuple[list[dict], str | None]:
+    """Distinct 2--4 word proposals, best first: configured copy (one use), the edit's beats (`rushes.thumbs.beats`:
+    stat cards, callouts, title and end card, accented phrases), the model tier's lines, then transcript phrases, and
+    of those only ones with a number or a hook word (``thumbnails.hook_words``). Raw transcript fragments are kept only
+    as the very last resort (the ``text_not_raw_transcript`` gate then fails, with the reason)."""
     configured = None
     ed = (ctx.edits().get("thumbnail") or {}) if (ctx.take / "edits.json").exists() else {}
     if ed.get("text"):
@@ -359,7 +378,7 @@ def _text_options(ctx: Ctx, T: dict, title: str) -> tuple[list[dict], str | None
     copy = read_artifact(ctx.w("copy.json"), "copy") if ctx.w("copy.json").exists() else {}
     llm_configured = bool((copy.get("thumb_source") or {}).get("llm_configured"))
     sources = {str(row.get("text") or "").lower(): str(row.get("source") or "rules") for row in copy.get("thumb_scores") or []}
-    raw = ([{"text": configured, "source": "configured"}] if configured else []) + [
+    raw = [
         {"text": text, "source": sources.get(str(text).lower(), str((copy.get("thumb_source") or {}).get("tier") or "rules"))}
         for text in proposed
     ]
@@ -376,20 +395,35 @@ def _text_options(ctx: Ctx, T: dict, title: str) -> tuple[list[dict], str | None
         if clean.lower() not in {x["text"].lower() for x in out}:
             out.append({"text": clean, "source": source})
 
-    for row in raw:
+    never = set(never or ())
+    hooks = list(T.get("hook_words") or HOOK_WORDS)
+    words = read_artifact(ctx.w("words.json"), "words") if ctx.w("words.json").exists() else []
+    if configured:
+        add(configured, "configured")
+    for row in beats or []:
         add(row["text"], row["source"])
-    # No model copy survived (no tier, a configured tier that failed, or every line repeats the title): short phrases
-    # from the transcript, then the deterministic angle lines. Copy is required; an empty headline is never an option.
+    model = [r for r in raw if r["source"] not in ("configured",) and r["source"] in ("local", "hosted")]
+    for row in model:
+        add(row["text"], row["source"])
+    spoken_rows = [r for r in raw if r["source"] not in ("configured", "local", "hosted")]
+    # No model copy and no beat survived: short phrases from the transcript, then the deterministic angle lines.
     if not any(x["source"] in ("local", "hosted") for x in out):
-        if llm_configured:
+        if llm_configured and not beats:
             log("WARNING: thumbnails: the configured model tier left no usable thumbnail copy; using transcript phrases")
-        words = read_artifact(ctx.w("words.json"), "words") if ctx.w("words.json").exists() else []
         spoken = " ".join(str(w.get("w") or "").strip() for w in words)
         sentences = [x for x in re.split(r"(?<=[.!?])\s+", spoken) if x.strip()]
-        for text in rules_thumb_text(sentences, int(T["max_words"]), title):
-            if len(out) >= 6:
-                break
-            add(text, thumb_line_source(text))
+        spoken_rows += [
+            {"text": t, "source": thumb_line_source(t)} for t in rules_thumb_text(sentences, int(T["max_words"]), title)
+        ]
+    fragments = []
+    for row in spoken_rows:  # a transcript line only with a number or a hook word; a bare fragment is the last resort
+        if raw_transcript(row["text"], words, hooks):
+            fragments.append(row)
+        elif len(out) < 8:
+            add(row["text"], row["source"])
+    for row in fragments[:6]:  # last in line: only a slot that has nothing else uses one (and fails the copy gate)
+        add(row["text"], row["source"])
+    out = [x for x in out if x["source"] == "configured" or not set(tokens(x["text"])) & never] or out
     return out, (" ".join(configured.split()[: int(T["max_words"])]) if configured else None)
 
 
@@ -492,6 +526,9 @@ def _grab(src: str, t: float, dst: Path) -> Path:
     needs=[
         *(f"work/{n}.json" for n in ("edl", "ingest", "analysis", "thumb_text", "redact", "words")),
         "work/copy.json",  # package's scores and tier for each line (same producer as thumb_text)
+        "work/graphics.json",  # the edit's stat cards, callouts, title and end card: the first source of copy
+        "work/broll.json",  # the edit's B-roll: a frame of it goes behind the subject
+        "work/captions.json",  # the captions' accented numbers and words
         "out/meta.json",
     ],
     writes=["work/thumbs/**", f"work/{MATTE_FP}", "out/thumbnail_*.jpg"],
@@ -526,7 +563,8 @@ def thumbnails(ctx: Ctx) -> None:
     context_rush = Path(ing["main"])
     transcript = read_artifact(ctx.w("words.json"), "words") if ctx.w("words.json").exists() else []
     pool_n = max(n, n * attempts)
-    pick_rows = pick_frame_scores(ana, rush, pool_n, words=transcript)
+    limits = {k: float(T.get(k, v)) for k, v in LIMITS.items()}
+    pick_rows = pick_frame_scores(ana, rush, pool_n, words=transcript, limits=limits)
     picks = [float(row["t"]) for row in pick_rows]
     pick_scores = {round(float(row["t"]), 3): row for row in pick_rows}
     backgrounds = context_frames(context_ana, context_rush, pool_n, words=transcript)
@@ -540,9 +578,22 @@ def thumbnails(ctx: Ctx) -> None:
         no_frame_reason = "every presenter frame is inside a redaction window" if redacted else "no usable presenter frame"
         log(f"WARNING: thumbnails: {no_frame_reason}; face gates will fail")
     title = _title(ctx)
-    texts, configured = _text_options(ctx, T, title)
+    graphics = read_artifact(ctx.w("graphics.json"), "graphics") if ctx.w("graphics.json").exists() else {}
+    captions_rec = read_artifact(ctx.w("captions.json"), "captions") if ctx.w("captions.json").exists() else {}
+    never = never_words(graphics, list(T.get("banned_words") or []))
+    hooks = list(T.get("hook_words") or HOOK_WORDS)
+    beats = edit_beats(graphics, captions_rec, max_words=int(T["max_words"]), title=title, banned=sorted(never))
+    texts, configured = _text_options(ctx, T, title, beats, never)
     copy_record = read_artifact(ctx.w("copy.json"), "copy") if ctx.w("copy.json").exists() else {}
-    stat_text, stat_source = quantity_text(transcript, title, int(T["max_words"]))
+    stat_beat = next((b for b in beats if b["number"] and b["source"] in EXEMPT_BEATS), None)
+    if stat_beat is not None:  # the edit's own stat card is the number slot's line
+        stat_text, stat_source = stat_beat["text"], {"beat": stat_beat["cue"], "t": stat_beat["t"], "source": stat_beat["source"]}
+    else:
+        stat_text, stat_source = quantity_text(transcript, title, int(T["max_words"]))
+    broll_rec = read_artifact(ctx.w("broll.json"), "broll") if ctx.w("broll.json").exists() else {}
+    broll_rows = broll_frames(broll_rec, ing) if int(T.get("broll_backgrounds", 1) or 0) > 0 else []
+    if (broll_rec.get("spans") or []) and not broll_rows:
+        log("WARNING: thumbnails: the edit has B-roll but no insert file could be read; no B-roll background")
     B = ctx.profile.section("brand_values")
     family, fdir = str(B.get("font") or ""), str(B.get("font_dir") or "")
     font = font_file(family, fdir)
@@ -585,8 +636,18 @@ def thumbnails(ctx: Ctx) -> None:
     llm_active = any(x["source"] in ("local", "hosted") for x in texts)  # model copy exists: it must be used
     lead = str(stat_text or "").split()[:1]
     stat_usable = bool(lead) and (
-        not llm_active or any(x["text"].split()[:1] == lead and x["source"] in ("local", "hosted") for x in texts)
+        stat_beat is not None
+        or not llm_active
+        or any(x["text"].split()[:1] == lead and x["source"] in ("local", "hosted") for x in texts)
     )
+    # which camera-only slots get a frame of the edit's B-roll behind the subject (``thumbnails.broll_backgrounds``)
+    slot_concepts = [slot_concept(tdirs[i % len(tdirs)][2], i, sources["screen"], stat_usable)[0] for i in range(n)]
+    broll_slots: dict[int, int] = {}
+    if broll_rows and not sources["screen"]:
+        order = sorted(range(n), key=lambda i: (BROLL_PREFERENCE.index(slot_concepts[i]), i))
+        for k, i in enumerate(order[: int(T.get("broll_backgrounds", 1) or 0)]):
+            broll_slots[i] = k
+    beat_texts = {x["text"].lower() for x in texts if x["source"].startswith("beat:")}
     for i in range(n):
         name, tdir, spec = tdirs[i % len(tdirs)]
         concept, spec = slot_concept(spec, i, sources["screen"], stat_usable)
@@ -605,7 +666,10 @@ def thumbnails(ctx: Ctx) -> None:
                 pool = rest if unused(rest) else pool
         if concept in STAT_CONCEPTS and stat_text:
             model_stats = unused([x for x in pool if x["text"].split() and x["text"].split()[0].lower() == number])
-            if llm_active:
+            if stat_beat is not None:
+                stat_record = next((x for x in texts if x["text"].lower() == stat_text.lower()), None) or stat_beat
+                pool = [stat_record, *[x for x in pool if x["text"].lower() != stat_text.lower()]]
+            elif llm_active:
                 stat_record = None
                 pool = model_stats or pool
             else:
@@ -615,6 +679,7 @@ def thumbnails(ctx: Ctx) -> None:
         else:
             stat_record = None
         pool = unused(pool) or unused(eligible)  # never empty while any unused copy remains
+        beats_left = [x for x in pool if x["source"].startswith("beat:")]
         if not pool and stat_record is None:
             why = str((copy_record.get("thumb_source") or {}).get("why") or "no copy.json")
             raise RushesError(
@@ -628,7 +693,7 @@ def thumbnails(ctx: Ctx) -> None:
             t = picks[(i + attempt * max(1, n)) % len(picks)] if picks else None
             frame_score = pick_scores.get(round(t, 3)) if t is not None else None
             context_t = backgrounds[(i + attempt) % len(backgrounds)] if backgrounds else None
-            text_record = stat_record if stat_record is not None else pool[(i + attempt) % len(pool)]
+            text_record = stat_record if stat_record is not None else pool[attempt % len(pool)]
             if not str(text_record["text"]).strip():
                 raise RushesError("stage_failed", f"thumbnails: slot {i + 1} got empty copy from {text_record['source']}")
             text, text_source = text_record["text"], text_record["source"]
@@ -655,6 +720,7 @@ def thumbnails(ctx: Ctx) -> None:
                                     skin_strength=float(T.get("skin_finish", 0.18)),
                                     accent=brand_accent,
                                     engine_params=matte_params,
+                                    defringe_px=float(T.get("defringe_px", 40.0)),
                                 )
                             except RushesError as e:
                                 cuts[t] = None
@@ -673,12 +739,20 @@ def thumbnails(ctx: Ctx) -> None:
                 elif not reason:
                     reason = "no face at this frame"
             backdrop_info = None
-            if not on_screen:  # camera-only: no screen context; the presenter's room, or a clean brand surface
+            if not on_screen:  # camera-only: the edit's B-roll, else the presenter's room, else a clean brand surface
                 context_t = None
-                if subject_frame is not None and concept in ("face-headline", "face-close"):
-                    frame_img, backdrop_info = camera_backdrop(subject_frame, variant=int(concept == "face-close"))
+                broll_row = broll_rows[(broll_slots[i] + attempt) % len(broll_rows)] if i in broll_slots else None
+                if broll_row is not None:
+                    try:
+                        side = "right" if concept == "face-headline" else "left"
+                        frame_img, backdrop_info = broll_backdrop(broll_row, main_size, side)
+                    except (OSError, ValueError) as e:
+                        log(f"thumbnails: B-roll frame {broll_row['insert']} at {broll_row['t']} s unreadable: {e}")
+                if backdrop_info is None and subject_frame is not None:
+                    variant = {"face-headline": 0, "face-close": 1}.get(concept, 2)
+                    frame_img, backdrop_info = camera_backdrop(subject_frame, variant=variant)
                     frame_img = frame_img.resize(main_size, Image.LANCZOS)
-                else:
+                elif backdrop_info is None:
                     frame_img = brand_background(main_size, brand_accent, i + attempt)
                     backdrop_info = {"kind": "brand", "variant": i + attempt}
             elif context_t is not None:
@@ -748,7 +822,7 @@ def thumbnails(ctx: Ctx) -> None:
             tb = signature["text"]
             concept_layout = concept_layout_ok(concept, fb, tb)
             configured_ok = text_source != "configured" or configured_used == 0
-            tier_ok = not llm_active or text_source in ("local", "hosted", "configured")
+            tier_ok = not llm_active or text_source in ("local", "hosted", "configured") or text_source.startswith("beat:")
             grade = (context_info or {}).get("grade") or {}
             gates = {
                 "face_present": scene["layout"] == "subject" and scene["face_box"] is not None,
@@ -789,6 +863,49 @@ def thumbnails(ctx: Ctx) -> None:
                     and bool(text.split())
                     and text.split()[0].lower() == str(stat_text or "").split()[0].lower()
                 ),
+            }
+            # picture and copy quality (each gate records its measurement in ``quality`` on the card)
+            has_subject = scene["layout"] == "subject" and sub_a is not None
+            rendered = np.asarray(Image.open(png).convert("RGB"))
+            flattering, flattering_why = frame_flattering(frame_score, limits) if has_subject else (True, None)
+            gates["frame_flattering"] = flattering
+            halo = edge_halo(rendered, sub_a) if has_subject else None
+            gates["edge_halo"] = halo is None or halo["p90"] <= float(T.get("max_edge_halo", 15.0))
+            detail = None
+            if has_subject and cut_info and cut_info.get("face") and scene["face_box"] and subject_frame is not None:
+                detail = face_detail(rendered, scene["face_box"], np.asarray(subject_frame), cut_info["face"])
+                if detail is not None:
+                    native = list(subject_frame.size) == list(cut_info.get("source_size") or subject_frame.size)
+                    if role == "main" and ing.get("width") and ing.get("height"):
+                        native = native and list(subject_frame.size) == [int(ing["width"]), int(ing["height"])]
+                    detail["native_source"] = native
+            gates["face_detail"] = detail is None or (
+                (detail["ratio"] or 0.0) >= float(T.get("min_face_detail", 0.8))
+                and detail["scale"] <= 1.0 + 1e-3
+                and detail["native_source"]
+            )
+            bg_stats = None
+            if not on_screen and assets.get("bg.png"):
+                bg_stats = background_stats(np.asarray(Image.open(assets["bg.png"]).convert("RGB")), sub_a)
+            kind = (backdrop_info or {}).get("kind")
+            gates["background_filled"] = bg_stats is None or (
+                kind != "brand"
+                and bg_stats["luma"] >= float(T.get("min_background_luma", 30.0))
+                and bg_stats["detail"] >= float(T.get("min_background_detail", 0.3))
+            )
+            gates["broll_background"] = i not in broll_slots or kind == "broll"
+            gates["text_not_raw_transcript"] = (
+                text_source in EXEMPT_BEATS or text_source == "configured" or not raw_transcript(text, transcript, hooks)
+            )
+            gates["text_from_beats"] = (
+                not beats_left or text_source.startswith("beat:") or text_source == "configured" or text.lower() in beat_texts
+            )
+            gates["text_no_names"] = text_source == "configured" or not (set(tokens(text)) & never)
+            card["quality"] = {
+                "frame": flattering_why,
+                "edge_halo": halo,
+                "face_detail": detail,
+                "background": bg_stats,
             }
             extra_fails = [k for k, ok in gates.items() if not ok]
             card["fails"] = list(dict.fromkeys([*card["fails"], *extra_fails]))
