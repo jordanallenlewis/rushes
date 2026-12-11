@@ -325,6 +325,15 @@ GATE_HELP: dict[str, GateHelp] = {
         "An intro, sting or outro joins with a hard picture jump where a dissolve was asked for.",
         "Keep render.bumper_transition_s above 0 (0.3 s by default) and re-run from render.",
     ),
+    "insert_start_jump": GateHelp(
+        "Warn-level: the start of an intro or sting changes more than twice as much as its nearby frames.",
+        "Raise render.bumper_transition_s or adjust render.intro so its opening picture matches the preceding shot.",
+    ),
+    "sting_clear_of_speech": GateHelp(
+        "The sting starts only {sting_gap_ms} ms after the aligned word end while the preceding audio is "
+        "{sting_level_dbfs} dBFS (speech floor {sting_floor_dbfs} dBFS).",
+        'Re-run from cut so intro.place uses the measured speech tail, or set intro.place = "start".',
+    ),
     "overlay_geometry_stable": GateHelp(
         "The camera card changes size or corner too often, or moves without an eased transition.",
         "Check work/camoverlay.json for the card's moves; keep camoverlay.corner fixed or raise camoverlay.morph_s, "

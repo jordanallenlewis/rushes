@@ -783,7 +783,9 @@ def build_edl(ctx: Ctx, extra_cut: set[int] | None = None, _degraded: tuple[str,
         if intro_frames <= 0:
             raise StageFailed(f"intro clip has no video frames after conforming to {out_fps:g} fps: {ip}")
         salience = jload(ctx.w("salience.json")) if ctx.w("salience.json").exists() else None
-        pieces, intro = place_intro(words, sents, pieces, out_fps, intro_frames, requested="after_hook", salience=salience)
+        pieces, intro = place_intro(
+            words, sents, pieces, out_fps, intro_frames, requested="after_hook", salience=salience, energy=env
+        )
         total = max(p["out1"] for p in pieces)
         ctx.events.decided(
             "intro placement",

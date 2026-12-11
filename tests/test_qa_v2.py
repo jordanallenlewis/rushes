@@ -603,3 +603,93 @@ def test_no_blank_frames_allows_the_edits_own_fade_up():
     r.edl["fade_in_s"] = 0.0
     insert_picture_gates(r, frames)
     assert r.gates["no_blank_frames"] is False and r.info["blank_frames"]["first"][0]["frame"] == 0
+
+
+def test_sting_clear_of_speech_uses_master_energy_and_aligned_word_end():
+    from types import SimpleNamespace
+
+    from rushes.stages.qa import sting_clear_of_speech_gate
+
+    energy = np.full(800, -60.0)
+    energy[100:200] = -12.0
+    energy[448:460] = -12.0
+    base = {
+        "edl": {"out_fps": 100.0, "intro": {"place": "after_hook", "at_frame": 460, "frames": 50}},
+        "master_json": {"insert_edges": [{"frame": 460}], "timeline_intro_frames": 50},
+        "fps": 100.0,
+        "words_out": [[4.0, 4.5, "word"]],
+        "gates": {},
+        "info": {},
+    }
+    r = SimpleNamespace(**base)
+    sting_clear_of_speech_gate(r, energy)
+    assert r.gates["sting_clear_of_speech"] is False
+    assert r.info["sting_clear_of_speech"] == {
+        "boundary_s": 4.6,
+        "word_end_s": 4.5,
+        "gap_ms": 100.0,
+        "window_level_dbfs": -12.0,
+        "floor_dbfs": -47.0,
+    }
+    r = SimpleNamespace(**{**base, "gates": {}, "info": {}, "words_out": [[4.0, 4.4, "word"]]})
+    sting_clear_of_speech_gate(r, energy)
+    assert r.gates["sting_clear_of_speech"] is True
+
+
+def test_insert_flat_asset_frames_are_exempt_but_other_flat_frames_fail(monkeypatch):
+    from types import SimpleNamespace
+
+    from rushes.stages import qa as qa_mod
+
+    frames = np.full((30, 18, 32), 120, np.uint8)
+    frames[:, :, ::2] = 40
+    frames[17:19] = 10
+    r = SimpleNamespace(
+        master_json={"insert_edges": [{"frame": 15}, {"frame": 20}], "timeline_intro_frames": 5, "bumper_transition_s": 0.3},
+        fps=10.0,
+        edl={"runtime": 3.0, "out_fps": 10.0, "intro": {"place": "after_hook", "at_frame": 15, "frames": 5}},
+        gates={},
+        info={},
+        warn_only=set(),
+    )
+    monkeypatch.setattr(qa_mod, "_authored_flat_master_frames", lambda _r: {17, 18})
+    qa_mod.insert_picture_gates(r, frames)
+    assert r.gates["no_blank_frames"] is True
+    frames[5] = 10
+    qa_mod.insert_picture_gates(r, frames)
+    assert r.gates["no_blank_frames"] is False
+    frames[5] = frames[4]
+    frames[16] = 10
+    monkeypatch.setattr(qa_mod, "_authored_flat_master_frames", lambda _r: {17, 18})
+    qa_mod.insert_picture_gates(r, frames)
+    assert r.gates["no_blank_frames"] is False and r.info["blank_frames"]["first"][0]["frame"] == 16
+
+
+def test_insert_start_jump_is_reported_as_a_warning(monkeypatch):
+    from types import SimpleNamespace
+
+    from rushes.stages import qa as qa_mod
+
+    checker = (np.indices((8, 8)).sum(axis=0) % 2) * 30
+    levels = [50]
+    for i in range(1, 20):
+        levels.append(levels[-1] + (8 if i == 10 else 3))
+    frames = np.asarray([checker + x for x in levels], dtype=np.uint8)
+    r = SimpleNamespace(
+        master_json={
+            "insert_edges": [{"frame": 10, "transition_frames": 4}],
+            "timeline_intro_frames": 5,
+            "bumper_transition_s": 0.3,
+        },
+        fps=10.0,
+        edl={"runtime": 2.0, "out_fps": 10.0, "intro": {"place": "after_hook", "at_frame": 10, "frames": 5}},
+        gates={},
+        info={},
+        warn_only=set(),
+    )
+    monkeypatch.setattr(qa_mod, "_authored_flat_master_frames", lambda _r: set())
+    qa_mod.insert_picture_gates(r, frames)
+    assert r.gates["soft_insert_edges"] is True
+    assert r.gates["insert_start_jump"] is False
+    assert "insert_start_jump" in r.warn_only
+    assert r.info["insert_edges"]["insert_start"]["ratio"] > 2.0
