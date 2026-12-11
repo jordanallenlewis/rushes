@@ -407,6 +407,11 @@ GATE_HELP: dict[str, GateHelp] = {
         "The edit has B-roll but this concept, chosen to show it, has none behind the subject (its frame could not be read).",
         "Check the B-roll insert files exist (broll.inserts), or set thumbnails.broll_backgrounds = 0.",
     ),
+    "broll_background_matches_text": GateHelp(
+        'Warn-level: the B-roll frame behind the subject says the opposite of the headline ("colder" on a warming map).',
+        "Re-run thumbnails (a contradicting frame is skipped when another fits), change the line with thumbnails.text, "
+        "or set thumbnails.broll_backgrounds = 0.",
+    ),
     "text_not_raw_transcript": GateHelp(
         "The headline is a raw transcript fragment: words copied from the speech with no number and no hook word.",
         "Give the edit stat cards or callouts (graphics.callouts), set the copy with thumbnails.text, or add hook words "

@@ -229,6 +229,48 @@ def broll_frames(broll: dict | None, ingest: dict | None = None, samples: int = 
     return sorted(best.values(), key=lambda r: -r["score"])
 
 
+def broll_words(broll: dict | None, insert: str) -> str:
+    """What a B-roll insert shows, in words: its name, its trigger phrases and the phrases its spans matched."""
+    broll = broll or {}
+    ins = (broll.get("inserts") or {}).get(insert) or {}
+    said = [str(s.get("phrase") or "") for s in broll.get("spans") or [] if s.get("insert") == insert]
+    return " ".join([insert.replace("-", " ").replace("_", " "), *[str(p) for p in ins.get("phrases") or []], *said])
+
+
+def broll_at(broll: dict | None, ingest: dict | None, out_t: float | None, slack: float = 3.0) -> dict | None:
+    """The B-roll frame the edit shows at (or within ``slack`` s of) output time ``out_t``: the span nearest that time,
+    at the matching clip frame (clamped into the span). None when no span is that close or its file is missing."""
+    from pathlib import Path  # noqa: PLC0415
+
+    from .score import background_stats  # noqa: PLC0415
+
+    if out_t is None:
+        return None
+    broll = broll or {}
+    best = None
+    for span in broll.get("spans") or []:
+        o0, o1 = float(span.get("out0") or 0.0), float(span.get("out1") or 0.0)
+        gap = max(0.0, o0 - out_t, out_t - o1)
+        if gap <= slack and (best is None or gap < best[0]):
+            best = (gap, span)
+    if best is None:
+        return None
+    span = best[1]
+    name = str(span.get("insert") or "")
+    meta = ((ingest or {}).get("broll") or {}).get(name) or {}
+    f = str(((broll.get("inserts") or {}).get(name) or {}).get("file") or meta.get("file") or "")
+    if not f or not Path(f).is_file():
+        return None
+    o0, o1 = float(span.get("out0") or 0.0), float(span.get("out1") or 0.0)
+    frac = min(1.0, max(0.0, (out_t - o0) / max(1e-6, o1 - o0)))
+    c0 = float(span.get("clip_f0") or 0)
+    c1 = float(span.get("clip_f1") or c0 + 1)
+    t = (c0 + frac * max(0.0, c1 - 1 - c0)) / float(meta.get("fps") or broll.get("fps") or 30.0)
+    rgb = _grab_rgb(f, t, BROLL_SCORE_W)
+    st = background_stats(rgb) if rgb is not None else {}
+    return {"insert": name, "file": f, "t": round(t, 3), **st, "score": None, "at_beat": round(out_t, 3)}
+
+
 def broll_backdrop(row: dict, size: tuple[int, int], text_side: str) -> tuple[Image.Image, dict[str, Any]]:
     """The chosen B-roll frame at full resolution, cover-fitted to ``size``, lightly softened (the subject and words
     stay the sharpest thing) and darkened toward ``text_side`` ("left"/"right") so the headline keeps its contrast."""
@@ -247,5 +289,5 @@ def broll_backdrop(row: dict, size: tuple[int, int], text_side: str) -> tuple[Im
     arr = np.asarray(img, np.float32) * gain[None, :, None]
     out = Image.fromarray(np.clip(np.rint(arr), 0, 255).astype(np.uint8))
     info = {"kind": "broll", "insert": row["insert"], "t": row["t"], "text_side": text_side}
-    info |= {k: row.get(k) for k in ("colourfulness", "detail", "luma", "score")}
+    info |= {k: row.get(k) for k in ("colourfulness", "detail", "luma", "score", "at_beat")}
     return out, info

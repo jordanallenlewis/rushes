@@ -80,12 +80,54 @@ YAW_FRONTAL = 0.35
 PITCH_FRONTAL = 0.5
 IRIS_GAZE_MAX = 0.42  # iris-centre displacement in eye-half-widths; beyond this is a definite side-look
 EYE_SYMMETRY_MIN = 0.55
-# Flattering-frame limits (``thumbnails.min_eye_open`` / ``max_pucker`` / ``min_face_sharpness`` override them).
-MIN_EYE_OPEN = 0.88  # EAR over the take's open-eye level (75th percentile): below this the eyes are narrowed (a squint)
-MAX_PUCKER = 0.35  # mouthPucker / mouthFunnel blendshape: above this the lips are pursed mid-word
-MIN_FACE_SHARPNESS = 0.75  # face-crop Laplacian variance over the take's sharp-face level (90th percentile)
+# Flattering-frame limits (``thumbnails.min_eye_open`` / ``max_pucker`` / ``min_face_sharpness`` / ``max_mouth_open``
+# override them).
+MIN_EYE_OPEN = 0.92  # EAR over the take's open-eye level (75th percentile): below this, heavy lids or a squint
+MAX_PUCKER = 0.15  # mouthPucker / mouthFunnel blendshape: above this the lips are pursed mid-word
+MIN_FACE_SHARPNESS = 0.85  # face-crop Laplacian variance over the take's sharp-face level (90th percentile)
+MAX_MOUTH_OPEN = 0.08  # MAR (inner-lip gap / mouth width): above this, lips apart and teeth showing, unless a real smile
+SMILE_TEETH = 0.5  # mouthSmile at or above this, with a wide mouth (MAR <= SMILE_MAR_MAX), is a smile, not speech
+SMILE_MAR_MAX = 0.18  # a smile spreads the lips: wider than ~5.5x the gap; a taller gap is speech
+SMILE_JAW_MAX = 0.12  # and the jaw stays nearly closed (jawOpen); a dropped jaw is mid-word
 UNMEASURED = 0.1  # a frame whose eyes were not measured ranks below every measured one
-LIMITS = {"min_eye_open": MIN_EYE_OPEN, "max_pucker": MAX_PUCKER, "min_face_sharpness": MIN_FACE_SHARPNESS}
+LIMITS = {
+    "min_eye_open": MIN_EYE_OPEN,
+    "max_pucker": MAX_PUCKER,
+    "min_face_sharpness": MIN_FACE_SHARPNESS,
+    "max_mouth_open": MAX_MOUTH_OPEN,
+}
+# When a take cannot give enough frames at the limits, they relax toward these in RELAX_STEPS steps (recorded).
+LOOSEST = {"min_eye_open": 0.85, "max_pucker": 0.35, "min_face_sharpness": 0.7, "max_mouth_open": MAR_OPEN}
+RELAX_STEPS = 3
+
+
+def relax_steps(limits: dict | None = None) -> list[dict]:
+    """The limits to try in order: the configured ones, then evenly toward ``LOOSEST`` (a limit already looser stays)."""
+    lim = {**LIMITS, **(limits or {})}
+    out = []
+    for k in range(RELAX_STEPS + 1):
+        f = k / RELAX_STEPS
+        step = {}
+        for key, v in lim.items():
+            loose = LOOSEST.get(key, v)
+            target = v + (loose - v) * f
+            step[key] = round(max(v, target) if key.startswith("max") else min(v, target), 4)
+        if not out or step != out[-1]:
+            out.append(step)
+    return out
+
+
+def real_smile(smile: float | None, mar: float | None, jaw: float | None = None) -> bool:
+    """Lips apart in a smile (wide mouth, corners up), not mid-word: mouthSmile high, the mouth much wider than its
+    gap is tall, and the jaw nearly closed (when measured)."""
+    return (
+        smile is not None
+        and mar is not None
+        and float(smile) >= SMILE_TEETH
+        and float(mar) <= SMILE_MAR_MAX
+        and (jaw is None or float(jaw) <= SMILE_JAW_MAX)
+    )
+
 
 LEFT_EYE = (33, 160, 158, 133, 153, 144)
 RIGHT_EYE = (362, 385, 387, 263, 373, 380)
@@ -149,8 +191,9 @@ def face_sharpness(rgb: np.ndarray, box: list[float] | None) -> dict | None:
 def frame_flattering(record: dict | None, limits: dict | None = None) -> tuple[bool, str | None]:
     """The thumbnail gate on a picked frame's record (`pick_frame_scores`): eyes measured and open against the take,
     mouth closed or smiling (not open, not pursed) and the face at least ``min_face_sharpness`` of the take's
-    sharp-face level. A manually chosen frame (``edits.json`` thumbnail.frame) is the user's call and passes."""
-    lim = {**LIMITS, **(limits or {})}
+    sharp-face level. A manually chosen frame (``edits.json`` thumbnail.frame) is the user's call and passes. When
+    the picker had to relax its limits for this take, the record's own ``limits`` apply (the stage records a notice)."""
+    lim = {**LIMITS, **(limits or {}), **((record or {}).get("limits") or {})}
     if not record:
         return False, "no frame"
     if record.get("manual"):
@@ -163,8 +206,13 @@ def frame_flattering(record: dict | None, limits: dict | None = None) -> tuple[b
         return False, f"eyes narrowed: {eye_open:.2f} of the take's open-eye level (min {float(lim['min_eye_open']):.2f})"
     if expr.get("mouth_open") is None:
         return False, "mouth not measured"
-    if expr.get("mouth_open"):
-        return False, "mouth open mid-word"
+    mar_v = expr.get("mar")
+    if expr.get("mouth_open") or (
+        mar_v is not None
+        and mar_v > float(lim["max_mouth_open"])
+        and not real_smile(expr.get("smile"), mar_v, expr.get("jaw_open"))
+    ):
+        return False, f"mouth open mid-word (MAR {mar_v if mar_v is not None else 'n/a'}, max {float(lim['max_mouth_open']):.2f})"
     pucker = record.get("pucker")
     if pucker is not None and pucker > float(lim["max_pucker"]):
         return False, f"lips pursed (pucker {pucker:.2f} > {float(lim['max_pucker']):.2f})"
@@ -553,7 +601,11 @@ def expression_score(
         mouth_rel = float(rel)
     mar_value = m.get("mar")
     jaw = m.get("jaw_open")
-    mouth_open = bool((mar_value is not None and float(mar_value) > MAR_OPEN) or (jaw is not None and float(jaw) > JAW_OPEN_MAX))
+    smiling = real_smile(m.get("smile"), mar_value, m.get("jaw_open"))
+    mouth_open = bool(
+        (mar_value is not None and float(mar_value) > float(lim["max_mouth_open"]) and not smiling)
+        or (jaw is not None and float(jaw) > JAW_OPEN_MAX)
+    )
     pucker = m.get("pucker")
     pursed = pucker is not None and float(pucker) > float(lim["max_pucker"])
     eye_open = None
@@ -633,9 +685,12 @@ def pick_frame_scores(
     words: list[dict] | None = None,
     measure: Measure | None | bool = True,
     limits: dict | None = None,
+    need: int | None = None,
 ) -> list[dict]:
     """The same picks as :func:`pick_frames`, with the auditable components used to rank every returned frame.
-    ``limits``: ``min_eye_open``, ``max_pucker``, ``min_face_sharpness`` (``LIMITS`` by default)."""
+    ``limits``: ``min_eye_open``, ``max_pucker``, ``min_face_sharpness``, ``max_mouth_open`` (``LIMITS`` by default).
+    ``need``: how many picks must meet the limits (default ``n``); when fewer do, the limits relax step by step
+    (`relax_steps`) and every record carries the ``limits`` and ``relax_step`` it was chosen under."""
     if n <= 0:
         return []
     r = _rush_entry(analysis, rush)
@@ -645,7 +700,7 @@ def pick_frame_scores(
     if faces:
         meas = default_measure() if measure is True else (measure or None)
         try:
-            return _pick_faces(faces, rush, n, off, words, meas, {**LIMITS, **(limits or {})})
+            return _pick_faces(faces, rush, n, off, words, meas, {**LIMITS, **(limits or {})}, need)
         finally:
             close = getattr(meas, "close", None)
             if close:
@@ -680,8 +735,10 @@ def _pick_faces(
     words: list[dict] | None,
     meas: Measure | None,
     limits: dict | None = None,
+    need: int | None = None,
 ) -> list[dict]:
-    lim = {**LIMITS, **(limits or {})}
+    steps = relax_steps(limits)
+    lim = steps[0]
     looks = look_scores(faces)
     t0, t1 = float(faces[0]["t"]), float(faces[-1]["t"])
     span = max(1e-6, t1 - t0)
@@ -817,59 +874,72 @@ def _pick_faces(
             record["expression"]["fallback_closed_mouth"] = True
         return float(total), record, m
 
-    if meas and ear:
-        nudged = []
+    cand0 = list(cand)
+    want = min(n, need or n)
+    for step_i, lim in enumerate(steps):  # noqa: B007 - ``scored`` reads ``lim`` from this scope
+        cand = list(cand0)
+        if meas and ear:
+            nudged = []
+            for lk, t in cand:
+                opts = [round(t + d, 3) for d in NUDGE_S if t + d >= 0]
+                best = max(opts, key=lambda u: (scored(u, lk)[0], -abs(u - t)))
+                nudged.append((lk, best))
+            cand = nudged
+        ranked = []
         for lk, t in cand:
-            opts = [round(t + d, 3) for d in NUDGE_S if t + d >= 0]
-            best = max(opts, key=lambda u: (scored(u, lk)[0], -abs(u - t)))
-            nudged.append((lk, best))
-        cand = nudged
-    ranked = []
-    for lk, t in cand:
-        total, record, measured_at = scored(t, lk)
-        if total <= 0:
-            continue
-        ranked.append((total, t, measured_at, record, lk))
-    ranked.sort(key=lambda x: -x[0])
-    if meas and len(ranked) < n:
-        already = {round(t, 3) for _, t, _, _, _ in ranked}
-        fallback = []
-        for lk, t in fallback_cand:
-            if round(t, 3) in already:
+            total, record, measured_at = scored(t, lk)
+            if total <= 0:
                 continue
-            total, record, measured_at = scored(t, lk, closed_mouth_fallback=True)
-            if total > 0:
-                fallback.append((total, t, measured_at, record, lk))
-        ranked += sorted(fallback, key=lambda x: -x[0])
-    # First keep both time and expression apart. A second pass fills from the remaining flattering frames when the
-    # speaker simply did not make enough different expressions. With a measure, a frame whose face was not measured
-    # waits for the second pass (it cannot prove a distinct expression, and ranks below every measured frame).
-    picks: list[tuple[float, dict, float]] = []
-    picked_m: list[dict | None] = []
-    for _score, t, m, record, lk in ranked:
-        if meas and not m:
-            continue
-        distances = [expression_distance(m, old) for old in picked_m]
-        if all(abs(t - old[0]) >= MIN_GAP_S for old in picks) and all(d is None or d >= EXPRESSION_DISTANCE for d in distances):
-            picks.append((t, record, lk))
-            picked_m.append(m)
-        if len(picks) == n:
-            break
-    if len(picks) < n:
+            ranked.append((total, t, measured_at, record, lk))
+        ranked.sort(key=lambda x: -x[0])
+        if meas and len(ranked) < n:
+            already = {round(t, 3) for _, t, _, _, _ in ranked}
+            fallback = []
+            for lk, t in fallback_cand:
+                if round(t, 3) in already:
+                    continue
+                total, record, measured_at = scored(t, lk, closed_mouth_fallback=True)
+                if total > 0:
+                    fallback.append((total, t, measured_at, record, lk))
+            ranked += sorted(fallback, key=lambda x: -x[0])
+        # First keep both time and expression apart. A second pass fills from the remaining flattering frames when the
+        # speaker simply did not make enough different expressions. With a measure, a frame whose face was not measured
+        # waits for the second pass (it cannot prove a distinct expression, and ranks below every measured frame).
+        picks: list[tuple[float, dict, float]] = []
+        picked_m: list[dict | None] = []
         for _score, t, m, record, lk in ranked:
-            if all(t != old[0] for old in picks) and all(abs(t - old[0]) >= MIN_GAP_S for old in picks):
+            if meas and not m:
+                continue
+            distances = [expression_distance(m, old) for old in picked_m]
+            if all(abs(t - old[0]) >= MIN_GAP_S for old in picks) and all(
+                d is None or d >= EXPRESSION_DISTANCE for d in distances
+            ):
                 picks.append((t, record, lk))
                 picked_m.append(m)
             if len(picks) == n:
                 break
-    if meas and ear:
-        dt = 1.0 / _src_fps(str(rush))
-        refined = []
-        for t, record, lk in picks:
-            opts = [t + k * dt for k in range(-REFINE, REFINE + 1)]
-            closed_fallback = bool(record.get("expression", {}).get("fallback_closed_mouth"))
-            best = max(opts, key=lambda u: (scored(u, lk, closed_mouth_fallback=closed_fallback)[0], -abs(u - t)))
-            total, better, _m = scored(best, lk, closed_mouth_fallback=closed_fallback)
-            refined.append((best, better, lk) if total > 0 else (t, record, lk))
-        picks = refined
+        if len(picks) < n:
+            for _score, t, m, record, lk in ranked:
+                if all(t != old[0] for old in picks) and all(abs(t - old[0]) >= MIN_GAP_S for old in picks):
+                    picks.append((t, record, lk))
+                    picked_m.append(m)
+                if len(picks) == n:
+                    break
+        if meas and ear:
+            dt = 1.0 / _src_fps(str(rush))
+            refined = []
+            for t, record, lk in picks:
+                opts = [t + k * dt for k in range(-REFINE, REFINE + 1)]
+                closed_fallback = bool(record.get("expression", {}).get("fallback_closed_mouth"))
+                best = max(opts, key=lambda u: (scored(u, lk, closed_mouth_fallback=closed_fallback)[0], -abs(u - t)))
+                total, better, _m = scored(best, lk, closed_mouth_fallback=closed_fallback)
+                refined.append((best, better, lk) if total > 0 else (t, record, lk))
+            picks = refined
+        for _t, record, _lk in picks:
+            record["limits"] = dict(lim)
+            record["relax_step"] = step_i
+        good = sum(frame_flattering(record, lim)[0] for _t, record, _lk in picks)
+        if good >= want or not meas or step_i == len(steps) - 1:
+            break
+        log(f"thumbnails: {good} of {want} frames meet the face limits {lim}; relaxing them one step")
     return [record for _t, record, _lk in picks]
