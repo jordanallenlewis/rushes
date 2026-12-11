@@ -946,3 +946,54 @@ def test_planar_composite_bounds_the_premultiplied_foreground(source_luma):
     bad, total, n_clipped = band_range_luma(qa_out, qa_a, qa_blur, qa_src, quantum=1 / 219, clipped=qa_clipped)
     assert total == H * 4 and n_clipped == 0
     assert bad == 0
+
+
+@pytest.mark.parametrize(("subject_luma", "source_luma"), [(0.3, 0.6), (0.5, 0.05)])
+def test_planar_composite_keeps_the_foreground_within_the_local_subject_range(subject_luma, source_luma):
+    """A bright gap of wall between a chair arm and a shirt (or a dark one) at alpha 0.3, where the low-resolution
+    plate misses the gap's brightness: ``aF = I - (1 - a) B_old`` stays inside ``[0, a]`` and so the gap stays sharp,
+    brighter (or darker) than the subject and the blurred background around it. The foreground colour of an edge
+    pixel is the subject's own nearby colour, so ``aF`` is kept within ``a`` times the local subject luma range."""
+    from rushes.picture.bokeh import band_range_luma, composite_yuv
+    from rushes.picture.yuv import layout, rgb_to_yuv
+    from rushes.stages.bokeh import _qa_luma_planes
+
+    H, W = 32, 64
+    lay = layout("yuv420p")
+    assert lay is not None
+    a = np.zeros((H, W), np.float32)
+    a[:, 32:36] = 0.3
+    a[:, 36:] = 1.0
+    frame = np.full((H, W, 3), 0.3, np.float32)
+    frame[:, 32:36] = source_luma
+    frame[:, 36:] = subject_luma
+    plate = np.full((H, W, 3), 0.3, np.float32)
+    base = rgb_to_yuv(frame, "bt709", "tv", lay)
+    planes, background, clipped = composite_yuv(
+        base, a, plate, plate, (W, H), "bt709", "tv", lay, keep=a >= 1.0, return_background=True, return_clipped=True
+    )
+    qa_out, qa_src, qa_blur, qa_a, qa_clipped = _qa_luma_planes(planes[0], base[0], background[0], a, clipped, (W, H), "tv", lay)
+    bad, total, _ = band_range_luma(qa_out, qa_a, qa_blur, qa_src, quantum=1 / 219, clipped=qa_clipped)
+    assert total == H * 4
+    assert bad == 0
+    assert np.array_equal(planes[0][:, 36:], base[0][:, 36:])  # the subject itself is untouched
+
+
+def test_planar_composite_without_subject_in_reach_keeps_the_physical_clamp():
+    """Far from any alpha >= 0.5 sample there is no local subject colour: the clamp stays ``[0, a]``."""
+    from rushes.picture.bokeh import composite_yuv
+    from rushes.picture.yuv import layout, rgb_to_yuv
+
+    H, W = 16, 160
+    lay = layout("yuv420p")
+    assert lay is not None
+    a = np.zeros((H, W), np.float32)
+    a[:, 8:12] = 0.3
+    a[:, 150:] = 1.0  # out of the window's reach
+    frame = np.full((H, W, 3), 0.3, np.float32)
+    frame[:, 8:12] = 0.6
+    plate = np.full((H, W, 3), 0.3, np.float32)
+    base = rgb_to_yuv(frame, "bt709", "tv", lay)
+    planes = composite_yuv(base, a, plate, plate, (W, H), "bt709", "tv", lay, keep=a >= 1.0)
+    # aF = min(0.6 - 0.7 * 0.3, 0.3) = 0.3: out = 0.3 + 0.7 * 0.3 = 0.51
+    assert abs(float(planes[0][:, 8:12].mean()) - (16 + 0.51 * 219)) <= 1.0
