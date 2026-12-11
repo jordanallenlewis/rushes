@@ -39,11 +39,17 @@ export interface PhaseView {
   segments: { stage: string; status: StageStatus; fraction: number | null }[];
 }
 
+// A stage cut short by a cancel or a restart is stopped, not failed: it shows as unfinished.
+function stageStatus(stage: StageView | undefined): StageStatus {
+  if (!stage) return 'waiting';
+  return stage.status === 'failed' && stage.error?.kind === 'interrupted' ? 'waiting' : stage.status;
+}
+
 export function phases(r: RunView): PhaseView[] {
   return PHASES.flatMap((phase) => {
     const segments = r.order
       .filter((stage) => phaseOf(stage, r.order) === phase.id)
-      .map((stage) => ({ stage, status: r.stages[stage]?.status ?? 'waiting' as StageStatus, fraction: r.stages[stage]?.fraction ?? null }));
+      .map((stage) => ({ stage, status: stageStatus(r.stages[stage]), fraction: r.stages[stage]?.fraction ?? null }));
     if (!segments.length) return [];
     const done = segments.filter((segment) => segment.status === 'done').length;
     const state = segments.some((segment) => segment.status === 'failed')

@@ -13,7 +13,7 @@
   import SourceList from '../components/SourceList.svelte';
   import StatusStrip from '../components/StatusStrip.svelte';
 
-  let { s, summary, startRun }: { s: Session; summary: RunSummary; startRun: (from?: string) => Promise<void> } = $props();
+  let { s, summary, startRun }: { s: Session; summary: RunSummary; startRun: (opts?: { from?: string; set?: string[] }) => Promise<void> } = $props();
   const r = $derived(withSchedStatus(s.run, s.status?.stages, s.status?.schedule?.deps, s.status?.schedule?.mode));
   let selected = $state<string | null>(null);
   let detailsOpen = $state(false);
@@ -50,9 +50,7 @@
   async function remedy(action: RemedyAction) {
     busy = true;
     try {
-      const request = { profile: s.profile, from: action.from, ...(action.set.length ? { set: action.set } : {}) };
-      await app.client.run(s.take, request);
-      await s.refreshRun();
+      await startRun({ from: action.from, set: action.set });
       app.toast('ok', action.label);
     } catch (error) { app.error(error, 'Could not start the fix'); }
     finally { busy = false; }
@@ -84,7 +82,7 @@
       {summary} run={r} lastSecs={s.lastSecs} {detailsOpen} {busy}
       allSigned={!!s.signoff?.groups.length && s.signoff.groups.every((group) => group.state === 'signed')}
       ontoggle={() => (detailsOpen = !detailsOpen)} onremedy={remedy} onsign={signOff}
-      onreview={() => app.go({ view: 'review' })} onoutputs={() => app.go({ view: 'outputs' })} onresume={() => startRun(summary.stoppedStage ?? undefined)}
+      onreview={() => app.go({ view: 'review' })} onoutputs={() => app.go({ view: 'outputs' })} onresume={() => startRun({ from: summary.stoppedStage ?? undefined })}
     />
     {#if detailsOpen}<Details {s} run={r} bind:selected onclose={() => (detailsOpen = false)} onrerun={rerun} />{/if}
     </div>

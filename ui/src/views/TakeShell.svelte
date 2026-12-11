@@ -28,7 +28,7 @@
   // svelte-ignore state_referenced_locally
   const runs = new TakeRuns(take);
   let busy = $state(false);
-  let runMode = $state(autonomy.level);
+  let startedMode = $state(autonomy.level);
   let now = $state(Date.now() / 1000);
   let moreOpen = $state(false);
   let moreButton: HTMLButtonElement;
@@ -42,6 +42,13 @@
   });
   const stopped = $derived(!s.active && !(run.ended && run.ok) ? (interrupted(s.status) ?? interruptedEvent) : null);
   const live = $derived(!!s.active);
+  // The mode the live run really has: read from how it was started (any browser, the CLI), else what this page asked for.
+  const runMode = $derived.by(() => {
+    const argv = s.active?.argv;
+    if (argv?.some((a) => a.includes('review.signoff=true'))) return 'hands-on';
+    if (argv?.includes('--no-signoff')) return 'hands-off';
+    return argv?.length ? 'guided' : startedMode;
+  });
   const paused = $derived(s.active?.state === 'paused');
   const summary = $derived(summarize({ r: run, active: !!s.active, paused: !!paused, lastSecs: s.lastSecs, now, signoff: s.signoff, questions: s.agent.uncertain, stopped, videoSecs: s.duration }));
   const hasRun = $derived(!!run.run || !!s.status || run.ended);
@@ -61,11 +68,11 @@
     return () => { clearInterval(timer); unbind(); s.close(); runs.close(); };
   });
 
-  async function startRun(from?: string) {
+  async function startRun(opts?: { from?: string; set?: string[] }) {
     busy = true;
     try {
-      runMode = autonomy.level;
-      await app.client.run(take, { ...runRequestFor(profile, autonomy.level, app.caps.signoff), ...(typeof from === 'string' ? { from } : {}) });
+      startedMode = autonomy.level;
+      await app.client.run(take, { ...runRequestFor(profile, autonomy.level, app.caps.signoff), ...(opts && typeof opts.from === 'string' ? { from: opts.from } : {}), ...(opts?.set?.length ? { set: opts.set } : {}) });
       await s.refreshRun(); void runs.refresh(); app.go({ view: 'run' });
     } catch (error) { app.error(error, 'Could not start the run'); }
     finally { busy = false; }
@@ -123,6 +130,7 @@
   // The strip's own primary button holds the handler; make sure the Run view (and so the strip) is showing first.
   async function phoneAction() {
     if (app.route.view !== 'run') { app.go({ view: 'run' }); await tick(); await new Promise((resolve) => requestAnimationFrame(resolve)); }
+    if (summary.kind === 'done') { app.go({ view: 'review' }); return; }
     (document.querySelector('.status-strip .btn.primary') as HTMLButtonElement | null)?.click();
   }
   function chooseProfile() { closeMore(false); (document.querySelector('.crumb .cur') as HTMLButtonElement | null)?.click(); }

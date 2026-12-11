@@ -17,6 +17,18 @@
     closeButton?.focus();
     return () => document.querySelector<HTMLElement>('.status-strip button[aria-expanded]')?.focus();
   });
+  let panel: HTMLDivElement;
+  function trap(e: KeyboardEvent) {
+    if (!phone) return;
+    if (e.key === 'Escape') { e.preventDefault(); onclose(); return; }
+    if (e.key !== 'Tab') return;
+    const items = [...panel.querySelectorAll<HTMLElement>('button:not([disabled]), [href], select, input, [tabindex]:not([tabindex="-1"])')].filter((el) => el.offsetParent !== null);
+    if (!items.length) return;
+    const i = items.indexOf(document.activeElement as HTMLElement);
+    const next = e.shiftKey ? (i <= 0 ? items.length - 1 : i - 1) : (i === items.length - 1 ? 0 : i + 1);
+    items[next]?.focus();
+    e.preventDefault();
+  }
   const focus = $derived(selected ? run.stages[selected] : null);
   const laneRows = $derived(run.run && !run.ended ? lanes(run) : []);
   const failed = $derived(run.gates.filter((g) => !g.ok && !g.warn_only));
@@ -25,13 +37,14 @@
   const picture = new Set(['skin', 'bokeh', 'render']);
 </script>
 
-<div class="details-panel panel" role="dialog" tabindex="-1" aria-label="Run details" aria-modal={phone ? true : undefined}>
+<div class="details-panel panel" bind:this={panel} role="dialog" tabindex="-1" aria-label="Run details" aria-modal={phone ? true : undefined} onkeydown={trap}>
   <header><h2>Run details</h2><button class="btn icon ghost" bind:this={closeButton} aria-label="Close run details" onclick={onclose}><Icon name="x" /></button></header>
   <div class="graph"><Stepper {run} {selected} onselect={(stage) => (selected = selected === stage ? null : stage)} /></div>
   <ul class="phone-stages" aria-label="Stage list">
     {#each run.order as name (name)}
       {@const stage = run.stages[name]}
-      <li><span class="status {stage.status}"><Icon name={stage.status === 'done' ? 'check' : stage.status === 'failed' ? 'x' : stage.status === 'running' ? 'dot' : 'pause'} />{stage.status}</span><b>{name}</b><span>{stage.secs != null ? fmtSecs(stage.secs) : ''}</span><span>{deviceLabel(stage.backend ?? stage.lane).name}</span></li>
+      {@const word = stage.status === 'failed' && stage.error?.kind === 'interrupted' ? 'stopped' : stage.status}
+      <li><span class="status {word}"><Icon name={word === 'done' ? 'check' : word === 'failed' ? 'x' : word === 'running' ? 'dot' : 'pause'} />{word}</span><b>{name}</b><span>{stage.secs != null ? fmtSecs(stage.secs) : ''}</span><span>{deviceLabel(stage.backend ?? stage.lane).name}</span></li>
     {/each}
   </ul>
   {#if focus}
