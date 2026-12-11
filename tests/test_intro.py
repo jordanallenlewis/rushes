@@ -42,10 +42,12 @@ def test_after_hook_uses_first_sentence_end_from_four_to_twenty_seconds():
     got, decision = place_intro(words, sentences, pieces, FPS, 15, requested="after_hook")
     assert decision["place"] == "after_hook"
     assert decision["hook_sid"] == 11
-    assert decision["at_frame"] == 44
+    assert decision["at_frame"] == 46
+    assert decision["tail_s"] == 0.2
+    assert decision["speech_end"] is None
     assert decision["frames"] == 15
     assert "first sentence end after 4" in decision["reason"]
-    assert [(p["f0"], p["f1"]) for p in got] == [(0, 44), (59, 85)]
+    assert [(p["f0"], p["f1"]) for p in got] == [(0, 46), (61, 85)]
 
 
 def test_salience_hook_is_used_when_present():
@@ -80,10 +82,48 @@ def test_words_after_hook_shift_and_boundary_never_splits_a_word():
     assert not any(w["t0"] < cut < w["t1"] for w in words)
 
 
+def test_after_hook_waits_for_energy_tail_after_the_aligned_word_end():
+    import numpy as np
+
+    words, sentences, pieces = _fixture()
+    energy = np.full(700, -60.0)
+    energy[435:463] = -10.0
+    got, decision = place_intro(words, sentences, pieces, FPS, 15, requested="after_hook", energy=energy)
+    assert decision["speech_end"] == 4.63
+    assert decision["at_take"] == 4.7
+    assert decision["tail_s"] == 0.3
+    assert decision["tight"] is False
+    assert got[0]["f1"] == 47
+
+
+def test_after_hook_records_tight_when_the_next_word_leaves_no_energy_tail():
+    import numpy as np
+
+    words, sentences, pieces = _fixture()
+    energy = np.full(700, -60.0)
+    energy[435:478] = -10.0
+    _got, decision = place_intro(words, sentences, pieces, FPS, 15, requested="after_hook", energy=energy)
+    assert decision["tight"] is True
+    assert decision["at_take"] < words[5]["t0"]
+
+
+def test_after_hook_uses_an_existing_cut_edge_in_the_tail_gap_and_records_tight():
+    words, sentences, _pieces = _fixture()
+    pieces = [
+        {"rush": "main", "src0": 0.0, "src1": 4.5, "out0": 0.0, "out1": 4.5, "f0": 0, "f1": 45, "sids": [10, 11]},
+        {"rush": "main", "src0": 4.8, "src1": 7.0, "out0": 4.5, "out1": 6.7, "f0": 45, "f1": 67, "sids": [12]},
+    ]
+    got, decision = place_intro(words, sentences, pieces, FPS, 10, requested="after_hook")
+    assert decision["at_take"] == 4.5
+    assert decision["tail_s"] == 0.1
+    assert decision["tight"] is True
+    assert [(p["f0"], p["f1"]) for p in got] == [(0, 45), (55, 77)]
+
+
 def test_chapter_offsets_are_shifted_with_the_sting():
     words, sentences, pieces = _fixture()
     got, decision = place_intro(words, sentences, pieces, FPS, 15, requested="after_hook")
-    assert got[1]["out0"] == 5.9
+    assert got[1]["out0"] == 6.1
     assert out_time(got, 5.0) == 6.5
     assert decision["duration"] == 1.5
 

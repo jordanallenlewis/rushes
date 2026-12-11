@@ -69,13 +69,14 @@ from ..audiolab import BOOM_SOURCE_RISE, dynamics_gates, lag_samples, measure, s
 from ..caption_band import Band
 from ..contract import RushesError
 from ..gatehelp import failure, track_hint
+from ..intro import speech_floor_db
 from ..lint import MIN_FLASH_S, caption_timing, lint_text
 from ..media import count_frames, detect_runs, probe, video_stream
 from ..pipeline import MEZZ_DIR, STAGE_NAMES, Ctx, StageFailed, load_stages, load_state, stage, tool_fingerprint
 from ..render.moves_io import load_dissolves
 from ..screen import frame_gates, ocr_boxes
 from ..timeline import from_dicts, master_offset_s, output_fps, video_delay_ms
-from ..util import log, out, run, stderr_of
+from ..util import fhash, log, out, run, stderr_of
 
 Gates = dict[str, bool]
 
@@ -289,6 +290,7 @@ def sound_gates(r: QARun) -> None:
     audio_offset_check(r, wav)
     harshness_check(r, wav)
     voice_dynamics_info(r)
+    sting_clear_of_speech_gate(r, trimlib.envelope_file(wav, 0.01))
     wav.unlink()
     target = float(ctx.p("audio.target_lufs"))
     r.info["loudness"] = {k: m.get(k) for k in ("I", "TP", "LRA", "crest", "crest_med", "floor_pause", "clipped")} | {
@@ -319,6 +321,44 @@ def sound_gates(r: QARun) -> None:
 # ------------------------------------------------------------------------------------------------ picture detectors
 
 
+def _intro_master_range(r: QARun) -> tuple[int, int] | None:
+    """Master-frame range of an after-hook intro, anchored to the render's recorded insert edge."""
+    intro = r.edl.get("intro") or {}
+    n = int(r.master_json.get("timeline_intro_frames") or intro.get("frames") or 0)
+    edges = [int(e["frame"]) for e in (r.master_json.get("insert_edges") or [])]
+    if intro.get("place") != "after_hook" or n <= 0 or not edges:
+        return None
+    expected = round(master_offset_s(r.edl, r.master_json) * r.fps) + int(intro.get("at_frame") or 0)
+    start = min(edges, key=lambda f: abs(f - expected))
+    return start, start + n
+
+
+def sting_clear_of_speech_gate(r: QARun, envelope: np.ndarray) -> None:
+    """Fail when a sting begins within 120 ms of a word end and the preceding master audio is still live."""
+    span = _intro_master_range(r)
+    if span is None or not r.words_out or not len(envelope):
+        return
+    boundary = span[0] / r.fps
+    before = [float(w[1]) for w in r.words_out if float(w[1]) <= boundary + 1e-6]
+    if not before:
+        return
+    word_end = max(before)
+    gap = boundary - word_end
+    floor = speech_floor_db(envelope)
+    a = max(0, math.floor((boundary - 0.12) / 0.01))
+    b = min(len(envelope), math.ceil(boundary / 0.01))
+    level = float(np.max(envelope[a:b])) if b > a else -math.inf
+    clear = gap > 0.12 + 1e-9 or level <= floor
+    r.gates["sting_clear_of_speech"] = clear
+    r.info["sting_clear_of_speech"] = {
+        "boundary_s": round(boundary, 3),
+        "word_end_s": round(word_end, 3),
+        "gap_ms": round(gap * 1000, 1),
+        "window_level_dbfs": round(level, 1),
+        "floor_dbfs": round(floor, 1),
+    }
+
+
 def flat_frame_indices(frames: np.ndarray, max_std: float = 1.5, max_range: float = 5.0) -> list[int]:
     """Indices of blank/near-uniform RGB or gray frames at a small QA proxy size."""
     if frames.size == 0:
@@ -339,10 +379,16 @@ def soft_edge_metric(frames: np.ndarray, boundary: int, radius: int) -> dict:
     baseline = float(np.median(nearby)) if nearby.size else 0.0
     spread = int(np.count_nonzero(diffs >= max(6.0, at * 0.45))) if math.isfinite(at) else 0
     hard = not math.isfinite(at) or (at > max(12.0, baseline * 2.5 + 2.0) and spread < 2)
-    return {"frame": boundary, "difference": round(at, 3), "nearby_median": round(baseline, 3), "hard": hard}
+    return {
+        "frame": boundary,
+        "difference": round(at, 3),
+        "nearby_median": round(baseline, 3),
+        "spread": spread,
+        "hard": hard,
+    }
 
 
-def _qa_gray_frames(path: Path, width: int = 96) -> np.ndarray:
+def _qa_gray_frames(path: Path, width: int = 96, fps: float | None = None) -> np.ndarray:
     """Decode one small gray frame per master frame for blank and insert-edge gates."""
     v = video_stream(probe(path)) or {}
     sw, sh = int(v.get("width") or 0), int(v.get("height") or 0)
@@ -360,7 +406,7 @@ def _qa_gray_frames(path: Path, width: int = 96) -> np.ndarray:
             "0:v:0",
             "-an",
             "-vf",
-            f"scale={width}:{height}:flags=area,format=gray",
+            (f"fps={fps:g}," if fps else "") + f"scale={width}:{height}:flags=area,format=gray",
             "-f",
             "rawvideo",
             "-",
@@ -371,6 +417,26 @@ def _qa_gray_frames(path: Path, width: int = 96) -> np.ndarray:
     return np.frombuffer(raw[: n * width * height], np.uint8).reshape(n, height, width)
 
 
+@functools.lru_cache(maxsize=16)
+def _flat_asset_indices(path: str, size: int, digest: str, fps: float) -> frozenset[int]:
+    """Flat conformed frames in one authored insert; size and content digest make the cache safe across replacements."""
+    del size, digest
+    return frozenset(flat_frame_indices(_qa_gray_frames(Path(path), fps=fps)))
+
+
+def _authored_flat_master_frames(r: QARun) -> set[int]:
+    span = _intro_master_range(r)
+    intro_file = str(r.ctx.p("render.intro") or "")
+    if span is None or not intro_file:
+        return set()
+    path = Path(intro_file).expanduser()
+    if not path.is_file():
+        return set()
+    flat = _flat_asset_indices(str(path), path.stat().st_size, fhash([path]), r.fps)
+    a, b = span
+    return {a + i for i in flat if a + i < b}
+
+
 def insert_picture_gates(r: QARun, frames: np.ndarray) -> None:
     edges = list(r.master_json.get("insert_edges") or [])
     # the edit's own fade-up from / fade-down to black (edl fade_in_s / fade_out_s) is asked for: not a blank frame
@@ -379,7 +445,8 @@ def insert_picture_gates(r: QARun, frames: np.ndarray) -> None:
     fade_in = math.ceil(float(r.edl.get("fade_in_s") or 0.0) * r.fps)
     fade_out = math.ceil(float(r.edl.get("fade_out_s") or 0.0) * r.fps)
     faded = set(range(off, off + fade_in)) | set(range(off + runtime_frames - fade_out, off + runtime_frames))
-    blank = [i for i in flat_frame_indices(frames) if i not in faded]
+    authored = _authored_flat_master_frames(r) if edges else set()
+    blank = [i for i in flat_frame_indices(frames) if i not in faded and i not in authored]
     boundaries = [int(e["frame"]) for e in edges]
     near = [i for i in blank if any(abs(i - b) <= round(0.5 * r.fps) for b in boundaries)]
     r.gates["no_blank_frames"] = not blank
@@ -387,13 +454,22 @@ def insert_picture_gates(r: QARun, frames: np.ndarray) -> None:
         "count": len(blank),
         "first": [{"frame": i, "time": round(i / r.fps, 3)} for i in blank[:20]],
         "near_insert": near[:20],
+        "authored_insert_flat": sorted(authored)[:20],
     }
     if not edges:
         return
     requested_hard = float(r.master_json.get("bumper_transition_s") or 0.0) <= 0
     measured = [soft_edge_metric(frames, int(e["frame"]), max(3, int(e.get("transition_frames") or 2))) for e in edges]
     r.gates["soft_insert_edges"] = requested_hard or all(not m["hard"] and not e.get("hard") for m, e in zip(measured, edges))
-    r.info["insert_edges"] = {"requested_hard": requested_hard, "measured": measured}
+    intro_span = _intro_master_range(r)
+    start = next((m for m in measured if intro_span and m["frame"] == intro_span[0]), None)
+    if start is not None:
+        baseline = float(start["nearby_median"])
+        ratio = math.inf if baseline <= 0 and float(start["difference"]) > 0 else float(start["difference"]) / max(baseline, 1e-9)
+        start["ratio"] = round(ratio, 3)
+        r.gates["insert_start_jump"] = not (ratio > 2.0 and int(start["spread"]) < 2)
+        r.warn_only.add("insert_start_jump")
+    r.info["insert_edges"] = {"requested_hard": requested_hard, "measured": measured, "insert_start": start}
 
 
 def picture_detector_gates(r: QARun) -> None:
@@ -2342,6 +2418,7 @@ def _facts(r: QARun) -> dict:
     h = r.info.get("harshness") if isinstance(r.info.get("harshness"), dict) else {}
     off = r.info.get("audio_offset_ms")
     lip = r.info.get("lip_sync") if isinstance(r.info.get("lip_sync"), dict) else {}
+    sting = r.info.get("sting_clear_of_speech") if isinstance(r.info.get("sting_clear_of_speech"), dict) else {}
     ing = r.ctx.w("ingest.json")
     return {
         **{k: v for k, v in lo.items() if not isinstance(v, (dict, list))},
@@ -2353,6 +2430,9 @@ def _facts(r: QARun) -> dict:
         "lip_sync_ms": lip.get("value_ms"),
         "lip_sync_target_ms": lip.get("target_ms"),
         "lip_sync_fix": lip.get("suggested_override"),
+        "sting_gap_ms": sting.get("gap_ms"),
+        "sting_level_dbfs": sting.get("window_level_dbfs"),
+        "sting_floor_dbfs": sting.get("floor_dbfs"),
         "track_hint": track_hint(read_artifact(ing, "ingest") if ing.exists() else None),
     }
 
@@ -2382,6 +2462,8 @@ def _inputs(ctx: Ctx) -> list[Path]:
     present = [p for f in optional if (p := ctx.outdir / f).exists()]
     alpha_files = [*ctx.w("matte").glob("*.mkv"), *ctx.w("camoverlay").glob("*.mov")]
     inputs = [ctx.outdir / f for f in fixed] + present + overlays_mod.files(ctx) + alpha_files
+    if intro := ctx.p("render.intro"):
+        inputs.append(Path(intro).expanduser())
     try:
         from ..models import model_path  # noqa: PLC0415
         from ..sync_probe import LANDMARKER_MODEL  # noqa: PLC0415
@@ -2417,6 +2499,7 @@ def cleanup_after_pass(ctx: Ctx) -> None:
         *("captions.min_duration", "captions.max_duration", "captions.max_cps", "captions.min_gap_frames"),
         "captions.max_late",
         "render.keep_mezzanine",
+        "render.intro",
         *("shorts.enabled", "shorts.count", "shorts.fit", "stages.skip"),
         "audio.chain",
         "picture.layout",
