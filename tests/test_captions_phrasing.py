@@ -69,6 +69,23 @@ def test_timing_is_untouched_words_keep_their_times():
     assert flat == ws
 
 
+def test_a_split_at_an_edit_cut_survives_trimming_the_cut():
+    """The pause at a cut is the editor's: trimming it by a frame (below the breath length) must not move the split
+    of a run that spans the cut elsewhere in the run (review-pack caption ids stay put)."""
+    fps = 24000 / 1001
+    rules = Reading(fps=fps)
+    ws = [[0.0, 0.5, "so."]] + [
+        [0.5 + i * 0.5, 1.0 + i * 0.5, w] for i, w in enumerate("works works works this really works".split())
+    ]
+    ws += [[3.688, 4.188, "so"], [4.188, 4.688, "absolutely."]]
+    cut = round((ws[6][1] + ws[7][0]) / 2, 3)
+    d = 1 / fps
+    moved = [w if i < 7 else [round(w[0] - d, 3), round(w[1] - d, 3), w[2]] for i, w in enumerate(ws)]
+    a = chunk_words(ws, 32, 1, rules=rules, cuts=[cut], runtime=5.038)
+    b = chunk_words(moved, 32, 1, rules=rules, cuts=[cut - d], runtime=5.038 - d)
+    assert texts(a) == texts(b)
+
+
 WORDS = st.sampled_from(
     "the a of to and was were is in on at with but or so that out up off finding walked river harbour lamp window road "
     "quiet slowly bright morning garden story engine paper window mountain".split()
