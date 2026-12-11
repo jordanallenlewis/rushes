@@ -37,14 +37,32 @@ Cards are caption review decisions with their deterministic reason. Rejecting a 
 caption `hide` edit and vetoes that card on the next run. Their time and box are also registered in
 `work/overlays/captions.json` with `layer = "caption"`; this is metadata for review/coordination, not a second clip for
 the renderer to composite. Emphasis cards use the normal placement candidates to stay clear of faces, floating
-camera overlays and graphics; the chosen baseline drives both the ASS event and registered box.
+camera overlays and graphics with `captions.place = "auto"`; with the default band every card keeps the emphasis
+baseline and the others keep out of its band. The baseline drives both the ASS event and registered box.
 
 `captions.mode = "off"` writes the empty burn-in ASS file but removes SRT/VTT tracks, including stale tracks from an
 earlier mode, so publishing cannot mistake an empty caption track for an upload.
 
 ## Placement
 
-With `captions.place = "auto"` each cue is placed on its own, in output time. Candidates are the default baseline (`captions.position`), then `captions.candidates` in order. The first candidate whose box is clear wins:
+**The caption band (default, `captions.place = "band"`).** Captions keep one fixed position for the whole video.
+Every cue sits on `captions.position` (clamped above a vertical platform's bottom UI), centred, whatever is behind it,
+so captions never jump when a lower third or a camera card appears. The band is the box the widest possible cue can
+draw there: `captions.lines` rows of `captions.max_chars` characters at `captions.size`, plus the largest outline,
+shadow, halo or box padding. With the shipped keys that is about 0.79-0.94 of the frame height (16 %), inside
+title-safe; in emphasis mode it is the emphasis card's box at `captions.emphasis_position`. The band is reserved:
+no other element may enter it. Lower thirds, link, chapter and end cards, stat callouts (graphics), the chapter
+strip, the camera card and source cards move instead: beside the band if they fit there, else lifted to sit just
+above it, else (source cards) shrunk into the room above it, else left out with the reason. Each move is a `decided`
+event of the stage that made it. In emphasis mode the band only has to be clear while a card shows: with
+`captions.emphasis_overlays = false` the cards are timed around graphics and source cards, so those keep their own
+anchors and only the chapter strip and the camera card keep out of the band. Only the style still follows the picture (the halo below). A cue that an overlay
+enters anyway (one forced by an edit) keeps its place with a warning, and qa gate `caption_band` fails the run:
+every cue's baseline must be the band's within 2 px at 1080p (scaled with the height) and no overlay box may enter
+the band while a caption shows. `work/captions.json` records the band (`placement.band`: `x`, `y`, `w`, `h`,
+`baseline`). Code: `rushes.caption_band`.
+
+**Captions that move (`captions.place = "auto"`, the older rule).** Nothing is reserved; each cue is placed on its own, in output time. Candidates are the default baseline (`captions.position`), then `captions.candidates` in order. The first candidate whose box is clear wins:
 
 1. clear of every face box (the `analyze` face track, mapped to output time) and of every overlay box registered by other stages (`work/overlays/<stage>.json`: camera picture-in-picture, graphics) that is active during the cue;
 2. not on busy UI: the share of strong-edge pixels of the base picture behind the box is at most `captions.busy`. The rule is for screen content, so it is skipped while a face is on screen. If every clear candidate is busy, the first clear one is used (faces and overlays matter more than a busy backdrop).
@@ -130,8 +148,8 @@ Alternatives:
 | `captions.lines` | `1` | Lines per caption (1 or 2). |
 | `captions.size` | `0.05` | Font size as a share of the frame height. |
 | `captions.position` | `0.915` | Baseline of the last line as a share of the frame height from the top. |
-| `captions.place` | `"auto"` | `auto`: faces, overlays and busy UI steer each cue; `off`: fixed at `position`. |
-| `captions.candidates` | `[0.82, 0.7, 0.16]` | Alternative baselines tried after `position`, in order. |
+| `captions.place` | `"band"` | `band`: every cue at `position` and the caption band reserved (other elements move); `auto`: faces, overlays and busy UI steer each cue; `off`: fixed at `position`, nothing reserved. |
+| `captions.candidates` | `[0.82, 0.7, 0.16]` | Alternative baselines tried after `position`, in order (`place = "auto"` only). |
 | `captions.busy` | `0.06` | Share of strong-edge pixels behind the caption above which a spot is busy UI. |
 | `captions.halo_above` | `150` | Mean background luma (0-255) above which the halo style is used. |
 | `captions.outline` | `0.05` | Outline width as a share of the font size (softened by a small blur). |
@@ -162,7 +180,7 @@ For vertical frames, a platform profile's `safe_bottom_px` moves the caption pos
 - `work/words_out.json`: `{schema, words: [[start, end, text]]}` in output time.
 - `work/captions.ass`: styled captions for burn-in.
 - `out/captions.srt`, `out/captions.vtt`: caption tracks when the selected mode produces cues and the corresponding output is enabled; absent in `off` mode.
-- `work/captions.json`: chunk count, lint notes, count of chunks ending on a function word, longest line, `cues` (output `t0`/`t1`, `text`, the first word's output start `word_t0`, source words `w0`/`w1`, `flags`; emphasis cues also carry exact `words` and `accent_i` for Shorts), `reading` (the rules used), `fast`, `late` and `short` counts, `placement` (mode, lifted and halo counts, warnings, each cue's baseline, style and box).
+- `work/captions.json`: chunk count, lint notes, count of chunks ending on a function word, longest line, `cues` (output `t0`/`t1`, `text`, the first word's output start `word_t0`, source words `w0`/`w1`, `flags`; emphasis cues also carry exact `words` and `accent_i` for Shorts), `reading` (the rules used), `fast`, `late` and `short` counts, `placement` (mode, the reserved `band` with `place = "band"`, lifted and halo counts, warnings, each cue's baseline, style and box).
 - `work/overlays/captions.json`: emphasis-card timing and boxes (`layer = "caption"`); absent in running/off mode.
 
 ## GPU and hardware

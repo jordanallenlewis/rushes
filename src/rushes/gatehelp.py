@@ -283,7 +283,15 @@ GATE_HELP: dict[str, GateHelp] = {
     ),
     "overlay_captions": GateHelp(
         "An overlay covers a burned caption.",
-        "Move the captions (captions.position) or the overlay (picture.pip_corner, camoverlay.style).",
+        "Move the overlay (camoverlay.corner, graphics anchors), or the caption band itself (captions.position).",
+    ),
+    "caption_band": GateHelp(
+        "The burned captions did not keep one fixed position: a cue left the caption baseline, or an overlay (lower "
+        "third, callout, camera card, chapter strip, card) entered the reserved caption band while a caption showed. "
+        "info.caption_band lists the drifting cues and the intruding overlays.",
+        "Re-run from the stage that placed the intruder (graphics, camoverlay, chapterstrip, cards) so it keeps clear of "
+        "the band; an overlay forced into place by an edit (graphics place) needs another anchor. To give the band "
+        'room, lower captions.lines or captions.size; captions.place = "auto" returns to captions that move.',
     ),
     "overlay_overlap": GateHelp(
         "Two overlays cover each other at the same time.",

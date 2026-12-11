@@ -20,10 +20,13 @@ browser never touches camera or screen footage (ADR 0008).
    short to do that records a skip reason. The on-screen clicks are always silent and never become SFX events.
 2. **Placement**: the template's anchors (corners, best first) are tried in order; the first box (title-safe margins)
    that overlaps neither a face from the analyze face track during the card's window nor any overlay registered by
-   another stage or an earlier card wins. A card with no clear box is skipped with the reason.
+   another stage or an earlier card wins. No card enters the caption band (`captions.place = "band"`, the default:
+   the captions keep one position for the whole video): an anchor whose box would reach into it is slid beside the
+   band or lifted to sit just above it, and the move is a `decided` event. A card with no clear box is skipped with
+   the reason.
 3. **Render**: the `graphics` port renders the template at the box's pixel size: ProRes 4444 with alpha holding exactly
    the cue's frames at the output rate. The clip goes to `work/graphics/<id>.mov` and the box to
-   `work/overlays/graphics.json` (z 20), which the render composites (PTS-shifted, output time) and captions avoid.
+   `work/overlays/graphics.json` (z 20), which the render composites (PTS-shifted, output time).
 
 ## Templates
 

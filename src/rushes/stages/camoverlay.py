@@ -12,7 +12,9 @@ scored on the primary rush in one decode (edge density + 4 x frame difference at
 the last group; the corner region mapped through ``picture.fit``; a screen that cannot be read is recorded in
 ``score_error`` and scores calm), the corner is chosen once over all groups (`choose_corners`: ``busy``,
 ``calm_ratio``, ``min_dwell``, ``hide_busy``; side and placement time carry through skipped pieces), and consecutive
-groups on one corner in one style, back to back, become one span.
+groups on one corner in one style, back to back, become one span. A bottom corner whose card would enter the reserved
+caption band (``rushes.caption_band``) is drawn lifted to sit just above it (the corner is still scored where it is);
+the captions never move for the camera.
 
 Styles: ``rounded``, ``circle`` and ``cutout``. The cut-out uses the matte stage's alpha (``work/matte/<range>.mkv``,
 made on the same rush); a sentence group with any required range lacking a matte falls back to ``rounded`` with the
@@ -36,6 +38,8 @@ import numpy as np
 
 from .. import overlays
 from ..artifacts import read_artifact, write_artifact
+from ..caption_band import KEYS as BAND_KEYS
+from ..caption_band import lift_px, moved, reserved
 from ..engines.face import display_size, proxy_size
 from ..ffpipe import Pipe
 from ..media import fps_rational, output_colour, probe, video_stream
@@ -415,7 +419,7 @@ def planned_matte_ranges(ctx: Ctx, role: str, placed: list, fps: float) -> list[
 
 @stage(
     "camoverlay",
-    reads=["camoverlay", "skin.enabled", "render.width", "render.height", "picture.fit"],
+    reads=["camoverlay", "skin.enabled", "render.width", "render.height", "picture.fit", *BAND_KEYS],
     inputs=_inputs,
     outputs=["work/camoverlay.json"],
     tool="ffmpeg",
@@ -537,6 +541,7 @@ def camoverlay(ctx: Ctx) -> None:
     scores, score_error = group_scores(main_path, main_off, spans, regions) if groups else ({s: [] for s in C.SIDES}, None)
     decisions = C.corner_decisions(groups, scores, cfg, track, spans)
     corners = [d["corner"] for d in decisions]
+    _keep_band(ctx, geo, cfg, W, H)  # scored where the corner is; drawn clear of the caption band
     lay = load_layout(ctx) or {}
     beats = list(lay.get("appearances") or [])
     faces = [(int(x["f0"]), int(x["f1"])) for x in beats]
@@ -823,6 +828,28 @@ def _geometry(
     return geo
 
 
+def _keep_band(ctx: Ctx, geo: dict, cfg: dict, W: int, H: int) -> None:
+    """Lift every corner spot of ``geo`` whose card (with its shadow room, the registered box) would enter the caption
+    band so it sits just above it (`caption_band.lift_px`): the captions keep one position, the camera card moves.
+    A ``decided`` event per lifted spot. Applied after the corners are scored, so the scores (and the matte stage's
+    plan of cut-out ranges, `planned_matte_ranges`) stay those of the corner itself."""
+    band = reserved(ctx)
+    if band is None:
+        return
+    pad, top = C.shadow_pad(W), int(round(float(cfg["margin"]) * W))
+    for s, g in geo.items():
+        w, h = g["size"]
+        for corner in C.CORNERS:
+            x, y = g[corner]
+            ny, how = lift_px(x, y, w, h, W, H, band, pad=pad, top=top)
+            if how is None:
+                continue
+            if how == "lift":
+                g[corner] = (x, ny)
+            moved(ctx, f"camera card ({s}, {corner})", how, (x / W, y / H, w / W, h / H), (x / W, ny / H, w / W, h / H), band)
+        g["left"], g["right"] = g["bottom-left"], g["bottom-right"]
+
+
 def _card_cuts(ctx: Ctx) -> dict[str, set[int]]:
     """``{B-roll span id: {output frame of each covered cut inside its presenter card}}`` from work/moves.json (the
     moves stage tags them ``cuts[].card``): the card shows the A-roll without the camera moves, so these cuts are
@@ -919,6 +946,7 @@ def _broll_cards(ctx: Ctx, cfg: dict, style: str, ing: dict, bspans: list[dict])
     decision_cfg = {**cfg, "busy": math.inf} if bool(cfg["consistent"]) else cfg
     decisions = C.corner_decisions(groups, scores, decision_cfg, track, source_spans)
     corners = [d["corner"] for d in decisions]
+    _keep_band(ctx, geo, cfg, W, H)  # scored where the corner is; drawn clear of the caption band
     if bool(cfg["consistent"]) and style == "cutout":
         fallback = None
         for ranges in source_ranges:

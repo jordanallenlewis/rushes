@@ -1,6 +1,11 @@
-"""Caption placement (DESIGN 10.14): per cue, the first baseline whose box is clear of faces, overlays and busy UI.
+"""Caption placement (DESIGN 10.14).
 
-All times are output time and all boxes are normalised ``(x, y, w, h)`` of the frame. Candidates are the default
+``captions.place = "band"`` (the default): every cue on the one fixed baseline (``captions.position``) for the whole
+video; the caption band is reserved and every other element keeps out of it (``rushes.caption_band``), so captions
+never jump. Only the style follows the picture (the halo below).
+
+``captions.place = "auto"`` (the older rule): per cue, the first baseline whose box is clear of faces, overlays and
+busy UI. All times are output time and all boxes are normalised ``(x, y, w, h)`` of the frame. Candidates are the default
 baseline (``captions.position``) then ``captions.candidates``. A candidate is *clear* when its box misses every face
 sample and every registered overlay (``rushes.overlays``) active during the cue. Among clear candidates the first one
 not sitting on busy UI wins (the busy rule is for screen content: it is skipped while a face is on screen); if every
@@ -144,6 +149,27 @@ def _pinned(c: dict, ci: int, base: float, ov_boxes: list[Box], face_boxes: list
     }
 
 
+def _banded(c: dict, overlays: list[dict], activity: Callable | None, cfg: dict, W: int, H: int) -> dict:
+    """``place = "band"``: the cue on the fixed baseline, centred, whatever is behind it. Only its style follows the
+    picture (the halo on a bright background). An overlay inside its box is reported (``warning``; qa gate
+    ``caption_band`` fails it), never avoided: the overlay's owner keeps clear of the band (``rushes.caption_band``)."""
+    t0, t1 = float(c["t0"]), float(c["t1"])
+    base = float(cfg["position"])
+    box = cue_box(c, base, cfg, W, H)
+    info = activity(t0, t1, box) if activity is not None else {}
+    luma = info.get("luma")
+    d = dict(c) | {
+        "baseline": base,
+        "cx": 0.5,
+        "box": box,
+        "luma": luma,
+        "style": "halo" if luma is not None and luma > float(cfg.get("halo_above", 150)) else "plain",
+    }
+    if any(intersection(box, b) > EPS for b in _overlay_boxes(overlays, t0, t1)):
+        d["warning"] = f"an overlay enters the caption band at {t0:.2f}-{t1:.2f} s: the caption stays, the overlay must move"
+    return d
+
+
 def place_cues(
     cues: list[dict],
     faces: dict | None,
@@ -156,15 +182,18 @@ def place_cues(
     rewrap: Callable[[int, int], list[str]] | None = None,
 ) -> list[dict]:
     """Copies of ``cues`` (``t0``, ``t1``, ``text`` or ``lines``) with ``baseline`` (share of H), ``cx`` (centre, share
-    of W), ``style`` (``plain`` or ``halo``), ``box`` and, when nothing was clear, ``warning``. ``place = "off"`` keeps
-    the fixed position.
+    of W), ``style`` (``plain`` or ``halo``), ``box`` and, when nothing was clear, ``warning``. ``place = "band"`` (the
+    default) keeps every cue on ``position`` and only picks its style (`_banded`); ``place = "off"`` keeps the fixed
+    position too; ``place = "auto"`` moves each cue as described in the module docstring.
 
     ``pinned``: output intervals (B-roll spans) where the picture is the content: a cue touching one keeps the
     default (bottom) baseline and steps sideways around overlays, or rewraps narrower via ``rewrap(cue index,
     max_chars) -> lines`` (then ``wrap`` and ``lines`` are set), never moving up over the visual."""
     default = float(cfg["position"])
     cands = [default] + [float(c) for c in cfg.get("candidates") or [] if float(c) != default]
-    auto = str(cfg.get("place", "auto")) == "auto"
+    if str(cfg.get("place", "band")) == "band":
+        return [_banded(c, overlays, activity, cfg, W, H) for c in cues]
+    auto = str(cfg.get("place", "band")) == "auto"
     busy_max, halo_above = float(cfg.get("busy", 0.06)), float(cfg.get("halo_above", 150))
     out = []
     for ci, c in enumerate(cues):
