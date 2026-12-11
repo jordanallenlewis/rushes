@@ -691,10 +691,15 @@ SPEC: dict[str, dict[str, tuple]] = {
         ),
         "strength": (
             F,
-            "skin: blend of the retouch (0 = untouched; 0.5 faint, 0.8 the most). Pores and the high-frequency band are "
+            "skin: blend of the retouch (0 = untouched; 0.3 very faint, 0.8 the most). Pores and the high-frequency band are "
             "never changed at any strength. Capped at 0.8: above it the evening's frame-to-frame shimmer on talking "
             "footage exceeds the 0.25/255 qa limit.",
             {"minimum": 0, "maximum": 0.8},
+        ),
+        "feather": (
+            F,
+            "skin: Gaussian mask-edge feather as a share of face width. At least 0.015 prevents visible patch borders.",
+            {"minimum": 0.015, "maximum": 0.05},
         ),
         "redness": (
             F,

@@ -11,10 +11,21 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 from hypothesis.extra import numpy as hnp
+from scipy import ndimage as ndi
 
 from rushes.artifacts import read_artifact, write_artifact
 from rushes.media import count_frames
-from rushes.picture.skin import FEATURES, IRIS, OVAL, SWS_FLAGS, retouch, rgb_in_filter, rgb_out_filter, skin_mask
+from rushes.picture.skin import (
+    FEATURES,
+    IRIS,
+    OVAL,
+    SWS_FLAGS,
+    mask_edge_width,
+    retouch,
+    rgb_in_filter,
+    rgb_out_filter,
+    skin_mask,
+)
 from rushes.pipeline import LAYERS, MEZZANINE_STAGES, STAGE_NAMES, load_stages, run_stage
 from rushes.timeline import from_dicts
 
@@ -140,7 +151,7 @@ def test_no_change_outside_mask():
     tone, red = mk[..., 0], mk[..., 1]
     for name, idx in FEATURES.items():
         x, y = lm[idx].mean(0)
-        assert tone[round(y), round(x)] == 0 and red[round(y), round(x)] == 0, name
+        assert tone[round(y), round(x)] < 0.01 and red[round(y), round(x)] < 0.01, name
     bx, by = _cheek()
     assert tone[round(by), round(bx)] > 0.5 and red[round(by), round(bx)] > 0.5
     assert tone[5, 5] == 0 and red[5, 5] == 0 and tone[SIZE - 3, SIZE // 2] == 0
@@ -184,6 +195,25 @@ def test_protect_beard_keeps_the_lower_face_out_of_tone_evening():
     assert free[chin][0] > 0.3 and kept[chin][0] < 0.05
     bx, by = _cheek()
     assert kept[round(by - 0.15 * FW), round(bx)][0] > 0.5  # upper cheek unaffected
+
+
+def test_beard_like_texture_is_softly_excluded_from_both_mask_bands():
+    img = _face(texture=0)
+    rng = np.random.default_rng(12)
+    beard = _disc_mask(SIZE / 2 + 0.23 * FW, SIZE / 2 + 10 + 0.12 * FW, 0.12 * FW) > 0
+    noise = rng.choice(np.array([-35, 35]), beard.sum())
+    img[beard] = np.clip(img[beard].astype(np.int16) + noise[:, None], 0, 255).astype(np.uint8)
+    m = skin_mask(img, _landmarks(), None, None)
+    quiet = _disc_mask(SIZE / 2 - 0.23 * FW, SIZE / 2 + 10 + 0.12 * FW, 0.08 * FW) > 0
+    assert m[beard, 0].mean() < 0.2 * m[quiet, 0].mean()
+    assert m[beard, 1].mean() < 0.2 * m[quiet, 1].mean()
+
+
+def test_mask_edge_width_accepts_soft_edge_and_rejects_hard_patch():
+    hard = _disc_mask(SIZE / 2, SIZE / 2, FW / 2)
+    soft = ndi.gaussian_filter(hard, 0.015 * FW)
+    assert mask_edge_width(soft) / FW >= 0.01
+    assert mask_edge_width(hard) / FW < 0.01
 
 
 def test_mask_follows_the_previous_frame_half_way():
@@ -403,7 +433,14 @@ def test_skin_stage_writes_exact_frames_and_gates(ctx_factory, tmp_path, fake_mo
         assert 0 < rec["change_mean"] <= 1.0 / 255 and rec["texture"] >= 0.98
         assert rec["shimmer"] <= 0.25 / 255 and rec["outside_changed"] == 0
     g, info = skin_gates(doc)
-    assert g == {"skin_change_mean": True, "skin_texture": True, "skin_shimmer": True, "skin_outside": True}
+    assert g == {
+        "skin_change_mean": True,
+        "skin_texture": True,
+        "skin_mask_softness": True,
+        "skin_texture_kept": True,
+        "skin_shimmer": True,
+        "skin_outside": True,
+    }
     assert info["skin"]["pieces"] == 2
 
     # the corner of the picture (never skin) is the source's, within the colour round trip
@@ -474,7 +511,7 @@ def test_screen_camera_skin_retouches_cam_and_leaves_main_mezzanine_alone(ctx_fa
     assert run_stage(ctx, load_stages()["skin"])
     doc = read_artifact(ctx.w("skin.json"), "skin")
     assert doc["role"] == "cam" and doc["rush"] == cam.name
-    assert doc["params"] == {"strength": 0.35, "redness": 0.7, "protect_beard": True}
+    assert doc["params"] == {"strength": 0.35, "redness": 0.7, "protect_beard": True, "feather": 0.015}
     assert doc["pieces"]["0000"]["matte"] is True
     assert count_frames(ctx.w("skin") / "cam" / "0000.mkv") == p.frames
     assert not (ctx.w("skin") / "0000.mkv").exists()
@@ -486,12 +523,13 @@ def test_skin_gates_fail_on_a_bad_piece():
     from rushes.stages.skin import skin_gates
 
     ok = {"frames": 10, "face_frames": 10, "change_mean": 0.002, "texture": 1.0, "shimmer": 0.0004, "outside_changed": 0}
-    doc = {"pieces": {"0000": ok, "0001": ok | {"texture": 0.9, "shimmer": 0.01}, "0002": {"frames": 5, "skipped": "x"}}}
+    doc = {"pieces": {"0000": ok, "0001": ok | {"texture": 0.8, "shimmer": 0.01}, "0002": {"frames": 5, "skipped": "x"}}}
     g, info = skin_gates(doc)
-    assert g == {"skin_change_mean": True, "skin_texture": False, "skin_shimmer": False, "skin_outside": True}
+    assert not g["skin_texture"] and not g["skin_texture_kept"] and not g["skin_shimmer"]
+    assert g["skin_change_mean"] and g["skin_mask_softness"] and g["skin_outside"]
     assert info["skin"]["failing"] == ["0001"]
     assert skin_gates({"pieces": {"0000": {"frames": 5, "skipped": "x"}}}) == ({}, {})
-    # the change limit is stated at the default strength (0.5) and scales above it; the shimmer limit is absolute
+    # the change limit is stated at the default strength (0.3) and scales above it; the shimmer limit is absolute
     loud = {"pieces": {"0000": ok | {"change_mean": 1.6 / 255, "shimmer": 0.4 / 255}}}
     assert not skin_gates(loud)[0]["skin_shimmer"] and not skin_gates(loud)[0]["skin_change_mean"]
     at_full = skin_gates(loud | {"params": {"strength": 1.0, "redness": 0.7, "protect_beard": False}})
@@ -500,6 +538,30 @@ def test_skin_gates_fail_on_a_bad_piece():
     # a lossy mezzanine (ProRes) cannot be compared byte for byte: recorded as None, not a failure
     assert skin_gates({"pieces": {"0000": ok | {"outside_changed": None}}})[0]["skin_outside"]
     assert not skin_gates({"pieces": {"0000": ok | {"outside_changed": 3}}})[0]["skin_outside"]
+
+
+def test_skin_quality_gates_reject_hard_patch_and_texture_killing():
+    from rushes.stages.skin import _Meter, skin_gates
+
+    img = _face(texture=8)
+    hard_mask = _disc_mask(SIZE / 2, SIZE / 2 + 10, 0.45 * FW)
+    soft_mask = ndi.gaussian_filter(hard_mask, 0.015 * FW)
+
+    def measured(out: np.ndarray, mask: np.ndarray) -> dict:
+        meter = _Meter(255.0)
+        both = np.dstack([mask, mask])
+        meter.add(img, out, both, np.zeros((*img.shape[:2], 3), np.float32), (0, 0, SIZE, SIZE), _landmarks())
+        return {"change_mean": 0.0, "outside_changed": 0, **meter.result()}
+
+    hard = {"pieces": {"0": measured(img, hard_mask)}}
+    smoothed = np.clip(np.rint(ndi.gaussian_filter(img.astype(np.float32), (3, 3, 0))), 0, 255).astype(np.uint8)
+    killed = {"pieces": {"0": measured(smoothed, soft_mask)}}
+    patched = img.copy()
+    patched[:, SIZE // 2 :] = np.clip(patched[:, SIZE // 2 :].astype(np.int16) + 8, 0, 255).astype(np.uint8)
+    patch = {"pieces": {"0": measured(patched, soft_mask)}}
+    assert not skin_gates(hard)[0]["skin_mask_softness"]
+    assert not skin_gates(killed)[0]["skin_texture_kept"]
+    assert not skin_gates(patch)[0]["skin_texture_kept"]
 
 
 def _yuv(f: Path, first: int, n: int) -> np.ndarray:

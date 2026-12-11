@@ -13,8 +13,8 @@ the source's samples are kept exactly outside the mask grown by 1 px (and in chr
 format and colour tags; lossless FFV1 or ``render.mezzanine``) for downstream stages. A separate camera uses
 ``work/skin/cam/<piece>.mkv``; layout and camoverlay consume it while the main screen stays unchanged. A single-camera
 take writes the mezzanine through `rushes.mezzanine.write_piece` when skin is the writer (skin enabled, bokeh not), and ``work/skin.json``
-(``rushes.skin/1``) with four measurements per piece that the qa gates read (`skin_gates`): mean change inside skin,
-texture kept (Laplacian variance), shimmer of the change layer between frames, and samples of the written file,
+(``rushes.skin/1``) with measurements per piece that the qa gates read (`skin_gates`): mean change inside skin,
+mask softness, high-frequency texture kept, smoothness of the difference map, shimmer, and samples of the written file,
 decoded, that differ from the source decode outside the grown mask.
 
 Pass-through with a recorded reason, never a failure: pieces outside the rush's coverage, pieces where the analyze
@@ -51,6 +51,7 @@ from ..picture.skin import (
     face_box,
     face_width,
     luma,
+    mask_edge_width,
     retouch_layer_prepare,
     retouch_layer_render,
     retouch_layer_resolve,
@@ -64,7 +65,7 @@ from ..util import fhash, log
 from .matte import _coverage, _has_face, rush_frames
 
 DIR = "skin"
-ALGO = "skin/6"  # skin/5 + optional subject-matte bound; bump when retouch/mask pixels change
+ALGO = "skin/7"  # wide soft mask, texture exclusion on both bands, lower default and added quality measures
 LANDMARKER_MODEL = "mediapipe-face-landmarker"
 SEGMENTER_MODEL = "mediapipe-selfie-multiclass"
 _SHA = {LANDMARKER_MODEL: "64184e229b26", SEGMENTER_MODEL: "c6748b1253a9"}
@@ -78,12 +79,14 @@ SEG_SCALE = 4  # the frame-wide segment map is kept at 1/4 of the frame size
 # qa gates (DESIGN 10.7), in full-scale units (1/255 = one 8-bit level). DESIGN states the change limit at the default
 # strength: the change grows linearly with the strength, so above the default that limit scales by
 # strength / DEFAULT_STRENGTH. Texture, shimmer and outside are absolute at every strength.
-DEFAULT_STRENGTH = 0.5
+DEFAULT_STRENGTH = 0.3
 # skin.strength's schema maximum: with the motion-compensated shimmer measure, the NASA interview (30 frames of
 # speech with head motion) gives 0.221/255 at 0.8, 0.249/255 at 0.9 and 0.276/255 at 1.0; 0.8 keeps a margin.
 STRENGTH_MAX = 0.8
 CHANGE_MAX = 1.0 / 255  # mean change inside skin
-TEXTURE_MIN = 0.98  # Laplacian variance in skin kept, against the source
+TEXTURE_MIN = 0.85  # high-frequency luma energy in skin kept, against the source
+MASK_SOFTNESS_MIN = 0.01  # minimum 10--90 % mask transition, as a share of face width
+PATCH_GRAD_MAX = 0.6 / 255  # maximum spatial gradient of the before/after difference map
 SHIMMER_MAX = 0.25 / 255  # mean frame-to-frame change of the retouch layer inside skin
 
 
@@ -539,6 +542,11 @@ class _Meter:
         self.shim = 0.0
         self.shim_static = 0.0
         self.n_shim = 0
+        self.quality_samples = 0
+        self.softness = float("inf")
+        self.hf_in = 0.0
+        self.hf_out = 0.0
+        self.patch_gradient = 0.0
         self.prev: tuple[np.ndarray, tuple[int, int, int, int], np.ndarray] | None = None
 
     def add(self, src: np.ndarray, out: np.ndarray, mask: np.ndarray, layer: np.ndarray | None, box, pts=None) -> None:  # noqa: ANN001
@@ -558,6 +566,19 @@ class _Meter:
         la, lb = ndi.laplace(luma(a)), ndi.laplace(luma(b))
         self.var_in += float(la[skin].var()) * ns
         self.var_out += float(lb[skin].var()) * ns
+        if self.quality_samples < 12:
+            fw = face_width(pts) if pts is not None else max(x1 - x0, 1)
+            self.softness = min(self.softness, mask_edge_width(m) / max(fw, 1.0))
+            sigma = max(1.5, 0.0045 * fw)
+            ya, yb = luma(a), luma(b)
+            ha = ya - ndi.gaussian_filter(ya, sigma, mode="reflect")
+            hb = yb - ndi.gaussian_filter(yb, sigma, mode="reflect")
+            self.hf_in += float(np.square(ha[skin]).sum())
+            self.hf_out += float(np.square(hb[skin]).sum())
+            diff = (yb - ya) / 255.0
+            dy, dx = np.gradient(diff)
+            self.patch_gradient = max(self.patch_gradient, float(np.hypot(dx, dy)[skin].max(initial=0.0)))
+            self.quality_samples += 1
         if self.prev is not None:
             pl, pbox, ppts = self.prev
             px0, py0, px1, py1 = pbox
@@ -577,6 +598,10 @@ class _Meter:
         return {
             "change_mean": r(self.change / self.n_skin) if self.n_skin else 0.0,
             "texture": round(self.var_out / self.var_in, 5) if self.var_in > 0 else 1.0,
+            "texture_kept": round(self.hf_out / self.hf_in, 5) if self.hf_in > 0 else 1.0,
+            "mask_softness": round(self.softness if np.isfinite(self.softness) else 1.0, 5),
+            "patch_gradient": r(self.patch_gradient),
+            "quality_samples": self.quality_samples,
             "shimmer": r(self.shim / self.n_shim) if self.n_shim else 0.0,
             "shimmer_static": r(self.shim_static / self.n_shim) if self.n_shim else 0.0,
         }
@@ -664,7 +689,9 @@ def _retouch_piece(
                                 reset = True
                         if segmenter is not None and (seg is None or i % SEG_EVERY == 0):
                             seg = _segment(segmenter, frame, pts, seg)
-                        mask = skin_mask(frame, pts, seg, mask_prev, protect_beard=params["protect_beard"])
+                        mask = skin_mask(
+                            frame, pts, seg, mask_prev, protect_beard=params["protect_beard"], feather=params["feather"]
+                        )
                         if subject is not None:
                             mask *= np.asarray(subject, np.float32)[..., None]
                         mask_prev = mask
@@ -772,16 +799,21 @@ def notices(doc: dict) -> list[str]:
 
 def skin_gates(doc: dict) -> tuple[dict[str, bool], dict]:
     """qa gates on ``skin.json``: every retouched piece within ``CHANGE_MAX`` (stated at the default strength, scaled
-    by strength / DEFAULT_STRENGTH above it), ``TEXTURE_MIN`` and ``SHIMMER_MAX`` (absolute), and its written file
-    identical to the source outside the grown mask (``outside_changed`` 0; None when the mezzanine codec is lossy and
-    cannot be compared byte for byte). No gates when no piece was retouched."""
+    by strength / DEFAULT_STRENGTH above it), ``TEXTURE_MIN``, ``MASK_SOFTNESS_MIN``, ``PATCH_GRAD_MAX`` and
+    ``SHIMMER_MAX`` (absolute), and its written file identical to the source outside the grown mask
+    (``outside_changed`` 0; None when the mezzanine codec is lossy and cannot be compared byte for byte). No gates when
+    no piece was retouched."""
     done = {k: p for k, p in (doc.get("pieces") or {}).items() if not p.get("skipped")}
     if not done:
         return {}, {}
     scale = max(1.0, float((doc.get("params") or {}).get("strength", DEFAULT_STRENGTH)) / DEFAULT_STRENGTH)
     checks = {
         "skin_change_mean": lambda p: p["change_mean"] <= CHANGE_MAX * scale,
-        "skin_texture": lambda p: p["texture"] >= TEXTURE_MIN,
+        "skin_texture": lambda p: p.get("texture_kept", p["texture"]) >= TEXTURE_MIN,
+        "skin_mask_softness": lambda p: p.get("mask_softness", MASK_SOFTNESS_MIN) >= MASK_SOFTNESS_MIN,
+        "skin_texture_kept": lambda p: (
+            p.get("texture_kept", p["texture"]) >= TEXTURE_MIN and p.get("patch_gradient", 0.0) <= PATCH_GRAD_MAX
+        ),
         "skin_shimmer": lambda p: p["shimmer"] <= SHIMMER_MAX,
         "skin_outside": lambda p: p.get("outside_changed") in (0, None),
     }
@@ -792,9 +824,18 @@ def skin_gates(doc: dict) -> tuple[dict[str, bool], dict]:
             "pieces": len(done),
             "worst_change_mean": max(p["change_mean"] for p in done.values()),
             "worst_texture": min(p["texture"] for p in done.values()),
+            "worst_texture_kept": min(p.get("texture_kept", p["texture"]) for p in done.values()),
+            "worst_mask_softness": min(p.get("mask_softness", MASK_SOFTNESS_MIN) for p in done.values()),
+            "worst_patch_gradient": max(p.get("patch_gradient", 0.0) for p in done.values()),
             "worst_shimmer": max(p["shimmer"] for p in done.values()),
             "worst_shimmer_static": max(p.get("shimmer_static", 0.0) for p in done.values()),  # informational
-            "limits": {"change_mean": CHANGE_MAX * scale, "texture": TEXTURE_MIN, "shimmer": SHIMMER_MAX},
+            "limits": {
+                "change_mean": CHANGE_MAX * scale,
+                "texture_kept": TEXTURE_MIN,
+                "mask_softness": MASK_SOFTNESS_MIN,
+                "patch_gradient": PATCH_GRAD_MAX,
+                "shimmer": SHIMMER_MAX,
+            },
             "failing": failing,
         }
     }
@@ -873,6 +914,7 @@ def skin(ctx: Ctx) -> None:
         "strength": min(STRENGTH_MAX, max(0.0, float(ctx.p("skin.strength", DEFAULT_STRENGTH)))),
         "redness": float(ctx.p("skin.redness", 0.7)),
         "protect_beard": bool(ctx.p("skin.protect_beard", False)),
+        "feather": max(0.015, float(ctx.p("skin.feather", 0.015))),
     }
     writer = writes_mezzanine(ctx, "skin")
     shutil.rmtree(out_dir, ignore_errors=True)
