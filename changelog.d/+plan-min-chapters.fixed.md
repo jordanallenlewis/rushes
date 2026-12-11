@@ -1,0 +1,1 @@
+A model chapter proposal with fewer chapters than `plan.min_chapters` is re-asked when the take can hold that many, so a short video no longer loses every chapter (and its chapter strip) because the model suggested two.

@@ -401,7 +401,8 @@ def test_profile_llm_reaches_the_planner_and_package(tmp_path, sample_run, monke
     f = FakeLLM(
         [
             json.dumps({"topic": "How stations track temperature anomalies", "chapters": [
-                {"id": 0, "title": "Intro"}, {"id": 2, "title": "Why stations disagree"}]}),
+                {"id": 0, "title": "Intro"}, {"id": 2, "title": "Why stations disagree"},
+                {"id": 4, "title": "Averaging the anomalies"}]}),
             json.dumps({"titles": ["How weather stations agree on global warming"], "lead": "A short sample take here.",
                         "tags": ["climate"]}),
         ],
@@ -435,3 +436,33 @@ def test_fallback_to_rules_says_why(tmp_path, monkeypatch):
     _sentences(ctx)
     plan(ctx)
     assert any("rules" in x and "endpoint down" in x for x in lines), lines
+
+
+# ------------------------------------------- a model proposal with too few chapters (every chapter would be dropped)
+def test_plan_reasks_a_proposal_with_fewer_chapters_than_published(tmp_path, fake):
+    """cut drops every chapter when fewer than ``plan.min_chapters`` remain (YouTube needs 3), which also removes the
+    chapter strip. A model that proposed two chapters for a take that holds three passed validation and the run lost
+    both; the proposal is now re-asked, and the repaired one with three chapters is used."""
+    two = {"topic": "How stations track temperature anomalies",
+           "chapters": [{"id": 0, "title": "Intro"}, {"id": 3, "title": "Why stations disagree"}]}  # fmt: skip
+    three = {**two, "chapters": [*two["chapters"], {"id": 5, "title": "Filling the record gaps"}]}
+    fake.replies = [json.dumps(two), json.dumps(three)]
+    ctx = _ctx(tmp_path, **{"llm.base_url": fake.url, "llm.local_urls": [], "plan.min_chapters": 3})
+    _sentences(ctx)
+    plan(ctx)
+    p = read_artifact(ctx.w("plan.json"), "plan")
+    assert len(fake.completions) == 2
+    assert "need at least 3" in fake.completions[1]["body"]["messages"][-1]["content"]
+    assert p["source"] == "llm" and [c["id"] for c in p["chapters"]] == [0, 3, 5]
+
+
+def test_plan_accepts_fewer_chapters_when_the_take_cannot_hold_more(tmp_path, fake):
+    """Only as many chapters as fit ``plan.chapter_min_gap`` apart are asked for: a short take is not re-asked."""
+    two = {"topic": "How stations track temperature anomalies",
+           "chapters": [{"id": 0, "title": "Intro"}, {"id": 2, "title": "Why stations disagree"}]}  # fmt: skip
+    fake.replies = [json.dumps(two)]
+    ctx = _ctx(tmp_path, **{"llm.base_url": fake.url, "llm.local_urls": [], "plan.min_chapters": 3})
+    _sentences(ctx, SENTS[:3], step=8.0)  # 24 s: two chapters 10 s apart fit, three do not
+    plan(ctx)
+    p = read_artifact(ctx.w("plan.json"), "plan")
+    assert len(fake.completions) == 1 and p["source"] == "llm" and len(p["chapters"]) == 2

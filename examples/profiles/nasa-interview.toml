@@ -116,6 +116,9 @@ sfx = "subtle"
 sfx_on = ["graphics"]         # a soft sound on each card's entrance (title, lower third, stats, end), never on moves
 sfx_max_per_min = 6
 
+[plan]
+chapter_every = 20            # a 60 s take still gets the 3 chapters YouTube needs when no model is available (fewer: none at all)
+
 [chapters]
 strip = true                  # a small topic label as each chapter starts (never over B-roll or a card)
 
