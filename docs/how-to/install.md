@@ -42,15 +42,16 @@ Goal: install Rushes with [Homebrew](https://brew.sh).
 
 ### Healthy output
 
-These lines matter. Versions, chip and counts differ per machine.
+Trimmed output from an Apple Silicon Mac. Versions, chip and counts differ per machine.
 
 ```text
-rushes <version> on Darwin arm64, <n> CPUs
-ffmpeg: ffmpeg version <version> ...
-  filters: ass, loudnorm, ebur128, ...
-tools: ffmpeg, ffprobe, ...
-suggested hardware profile: ...
-per-stage plan:
+rushes 0.3.0rc1 on Darwin arm64, 14 CPUs
+GPUs: apple: Apple arm64
+ffmpeg: ffmpeg version 9.1 Copyright (c) 2000-2026 the FFmpeg developers
+  hwaccels: videotoolbox, vulkan
+  encoders: h264_videotoolbox, hevc_videotoolbox, libsvtav1, libx264, libx265
+  filters: ass, loudnorm, ebur128, libvmaf, lut3d
+suggested hardware profile: apple  (rushes run ... --hardware apple)
 ```
 
 The setup is healthy when `ffmpeg` is found, and `ass`, `ffmpeg` and `ffprobe` are not marked `(missing)`.
@@ -61,6 +62,7 @@ A plain `pipx install rushes` has no optional engines, so these are expected:
 
 - `(missing)` after `whisper-cli`, `auto-editor`, `deep-filter`, `gitleaks`, `ffmpeg-normalize`, `node`, `npx` or
   `libvmaf`.
+- `onnxruntime has no provider for backend ...; dropped`.
 - `(-)` after a name in `python extras`.
 - `hyperframes ...: not ready` and `graphics: off` (motion graphics).
 - `core models missing`, `filler cuts (word alignment): not ready`.
@@ -70,9 +72,12 @@ A plain `pipx install rushes` has no optional engines, so these are expected:
 To transcribe your own footage (the `asr` warning) and cut filler words, add those extras:
 
 ```bash
-pipx install --force "rushes[asr,align]"
+brew install python@3.13
+pipx install --force --python "$(brew --prefix python@3.13)/bin/python3.13" "rushes[asr,align]"
 rushes models fetch --core
 ```
+
+Python 3.13 is named because some extras have no packages for newer Python versions yet.
 
 For GPU and other extras, see [Hardware](../hardware.md).
 
@@ -93,4 +98,4 @@ terminal.
 echo 'export PATH="$(brew --prefix ffmpeg-full)/bin:$PATH"' >> ~/.zprofile
 ```
 
-Tested on: TODO (macOS version, chip)
+Tested on: macOS 26.7.3, Apple M3 Max (base steps, on a Mac already in use; extras not tested).
