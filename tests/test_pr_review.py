@@ -250,8 +250,11 @@ def test_pr_for_head_finds_the_one_open_pr_with_that_head_fork_or_not():
 def test_owner_name_and_tracked_site_links_pass_but_untracked_fail():
     site = "https://jor" + "danallenlewis.com/"
     utm = "?ut" + "m_source=%s&ut" + "m_medium=%s&ut" + "m_campaign=rushes"
-    ok = ["+By Jor" + "dan Allen Lewis.", "+[site](" + site + utm % ("github", "readme") + ")",
-          "+[space](" + site + utm % ("hf", "space") + ")"]
+    ok = [
+        "+By Jor" + "dan Allen Lewis.",
+        "+[site](" + site + utm % ("github", "readme") + ")",
+        "+[space](" + site + utm % ("hf", "space") + ")",
+    ]
     bad = ["+[site](" + site + ")", "+[site](" + site + "?ut" + "m_source=x)"]
     for line in ok:
         r = run(files=GOOD_FILES + [f("docs/x.md", patch="@@ -0,0 +1 @@\n" + line + "\n")])
