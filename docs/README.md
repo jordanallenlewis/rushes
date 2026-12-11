@@ -13,6 +13,7 @@ to look things up, explanations for the reasons.
 
 | Page | What |
 |---|---|
+| [how-to/install.md](how-to/install.md) | Install Rushes and check it with `rushes doctor` |
 | [how-to/gui.md](how-to/gui.md) | Open the studio in your browser (`rushes serve`), also from another computer on your LAN |
 | [how-to/first-run-profile.md](how-to/first-run-profile.md) | Build a first profile by answering questions or inspecting a local reference video |
 | [how-to/background-blur.md](how-to/background-blur.md) | Blur the room behind a speaker and even out skin (matte, skin, bokeh) |
