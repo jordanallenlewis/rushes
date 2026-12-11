@@ -49,6 +49,7 @@ DEFAULTS = {
     "merge_gap_s": 2.0,
     "join_guard_s": 0.3,
 }
+FLASH_S = 0.5  # A-roll between two B-roll spans shorter than this flashes the speaker: the spans butt-join instead
 MIN_SPEED = 0.5  # ``slow`` overrun: the slowest a window plays before it holds
 DATA_READ_S = 8.0  # a data visual's default min_read_s
 DATA_TRANSITION_S = 1.0  # and its eased crossfade
@@ -343,6 +344,18 @@ def plan(
             out.dropped.append(x | {"reason": f"vetoed in review ({x['id']})"})
             continue
         spans.append(x)
+    # 5b: butt joins. A sliver of A-roll (under FLASH_S) between two spans flashes the speaker for a frame or a few:
+    # the earlier span runs on to the next one's first frame, unless an output gap (a section break) lies between.
+    for a, b in zip(spans, spans[1:]):
+        gap = b["f0"] - a["f1"]
+        if 0 < gap < round(FLASH_S * fps) and not any(a["f1"] <= g0 and g1 <= b["f0"] for g0, g1 in gaps):
+            a["f1"] = b["f0"]
+            a["out1"] = round(a["f1"] / fps, 6)
+            a["reason"] += f"; runs on {gap} frame(s) to butt-join {b['id']} (no flash of the speaker between)"
+    for a, b in zip(spans, spans[1:]):
+        if a["f1"] == b["f0"]:
+            a["join_out"] = b["id"]  # a cut between two B-roll shots: no fade to the A-roll on either side
+            b["join_in"] = a["id"]
     # the clip window: a time hint, a spoken year, the end of a cumulative animation, else the playback position
     pos: dict[str, int] = {}
     for x in spans:
@@ -437,6 +450,22 @@ def opaque_frames(span: dict, fps: float) -> tuple[int, int] | None:
     a = max(f0, math.ceil((out0 + fade) * fps - 1e-4) + 2)
     b = min(f1, math.floor((out1 - fade) * fps + 1e-4) + 1)
     return (a, b) if b > a else None
+
+
+def flashes(spans: list[dict], fps: float, gaps: list[tuple[int, int]] | None = None) -> list[dict]:
+    """A-roll runs shorter than ``FLASH_S`` between two B-roll spans (``{after, before, frames}``), and butt joins
+    that still fade to the A-roll (``frames`` 0): either shows the speaker for a moment between two shots."""
+    out = []
+    ss = sorted(spans, key=lambda x: int(x["f0"]))
+    for a, b in zip(ss, ss[1:]):
+        gap = int(b["f0"]) - int(a["f1"])
+        if any(int(a["f1"]) <= g0 and g1 <= int(b["f0"]) for g0, g1 in gaps or []):
+            continue
+        if 0 < gap < round(FLASH_S * fps):
+            out.append({"after": a.get("id"), "before": b.get("id"), "frames": gap})
+        elif gap == 0 and (float(a.get("fade_out", a.get("fade") or 0)) > 0 or float(b.get("fade_in", b.get("fade") or 0)) > 0):
+            out.append({"after": a.get("id"), "before": b.get("id"), "frames": 0})
+    return out
 
 
 def covered(spans: list[dict], f0: int, f1: int) -> dict | None:

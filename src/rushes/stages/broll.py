@@ -223,12 +223,14 @@ def broll(ctx: Ctx) -> None:
         dur = (int(sp["f1"]) - int(sp["f0"])) / fps
         want = xfade if sp.get("transition_s") is None else float(sp["transition_s"])
         fade = min(want, dur / 3)
+        fin = 0.0 if sp.get("join_in") else fade  # a butt join with another span cuts shot to shot: no fade to A-roll
+        fout = 0.0 if sp.get("join_out") else fade
         ease = sp.get("ease") or "linear"
         oid = f"broll-{n:04d}"
         overlays.register(
-            ctx, oid, "broll", sp["out0"], sp["out1"], (0.0, 0.0, 1.0, 1.0), dst, Z, layer="base", fade=(fade, fade), ease=ease
+            ctx, oid, "broll", sp["out0"], sp["out1"], (0.0, 0.0, 1.0, 1.0), dst, Z, layer="base", fade=(fin, fout), ease=ease
         )
-        sp |= {"clip": str(dst), "overlay": oid, "fade": round(fade, 6)}
+        sp |= {"clip": str(dst), "overlay": oid, "fade": round(fade, 6), "fade_in": round(fin, 6), "fade_out": round(fout, 6)}
         end = min(clip_frames[sp["insert"]], int(sp.get("clip_f1") or clip_frames[sp["insert"]]))
         shown = round((end - int(sp["clip_f0"])) / float(sp.get("speed") or 1.0))
         sp["overrun_frames"] = max(0, int(sp["f1"]) - int(sp["f0"]) - shown)
@@ -246,3 +248,13 @@ def broll(ctx: Ctx) -> None:
     }
     write_artifact(ctx.w("broll.json"), "broll", doc)
     log(f"broll: {len(p.spans)} span(s), {len(p.dropped)} candidate(s) dropped")
+
+
+def broll_gates(doc: dict) -> tuple[dict, dict]:
+    """qa's gate on work/broll.json: ``broll_no_flash``, no A-roll run under 0.5 s between two B-roll spans (nor a
+    butt join that fades to the A-roll), which flashes the speaker between two shots."""
+    spans = doc.get("spans") or []
+    if len(spans) < 2:
+        return {}, {}
+    bad = B.flashes(spans, float(doc.get("fps") or 30.0))
+    return {"broll_no_flash": not bad}, ({"broll_flashes": bad} if bad else {})

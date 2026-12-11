@@ -645,3 +645,46 @@ def test_ingest_inputs_hash_the_library_clips_an_insert_uses(ctx_factory, tmp_pa
     _vid(ctx.take / "cam.mp4", 100)
     got = _inputs(ctx)
     assert used in got and unused not in got
+
+
+MONTAGE = {
+    "heat": {"kind": "footage", "phrases": ["heat"], "min_s": 1.0, "max_s": 1.0},
+    "rain": {"kind": "footage", "phrases": ["rain"], "min_s": 1.0, "max_s": 1.0},
+}
+
+
+def _montage(gap_words: int):  # noqa: ANN202
+    """'heat' spans 1.0 s from its word; 'rain' starts ``gap_words`` words (0.4 s each) after the first span would
+    have reached it: a 1.2 s start for one filler word, so the A-roll between them is a few frames."""
+    w = _words("heat " + " ".join(["so"] * (2 + gap_words)) + " rain and more words to end the thought here now .")
+    return _plan(w, _sents(w, [len(w) - 1]), [(0.0, 12.0)], MONTAGE, min_gap_s=0.0, lead_s=0.0, join_guard_s=0.0)
+
+
+def test_montage_spans_butt_join_with_no_frame_of_the_speaker_between():
+    p = _montage(0)
+    a, b = p.spans
+    assert 0 < b["f0"] - round(1.0 * FPS) < round(B.FLASH_S * FPS)  # the planned gap was a flash of the A-roll
+    assert a["f1"] == b["f0"] and a["out1"] == b["out0"]
+    assert a["join_out"] == b["id"] and b["join_in"] == a["id"]
+    assert "butt-join" in a["reason"]
+    assert B.flashes(p.spans, FPS) == []
+
+
+def test_a_real_pause_of_the_speaker_between_shots_is_kept():
+    p = _montage(3)  # 1.2 s more: well over FLASH_S
+    a, b = p.spans
+    assert b["f0"] - a["f1"] >= round(B.FLASH_S * FPS)
+    assert "join_out" not in a and "join_in" not in b and B.flashes(p.spans, FPS) == []
+
+
+def test_broll_gate_flags_a_sliver_of_a_roll_or_a_faded_butt_join():
+    from rushes.stages.broll import broll_gates
+
+    sp = lambda i, f0, f1, **k: {"id": f"broll:{i:010x}", "f0": f0, "f1": f1, **k}  # noqa: E731
+    ok, _ = broll_gates({"fps": 30.0, "spans": [sp(1, 0, 30, fade_out=0.0), sp(2, 30, 60, fade_in=0.0), sp(3, 120, 150)]})
+    assert ok == {"broll_no_flash": True}
+    bad, info = broll_gates({"fps": 30.0, "spans": [sp(1, 0, 30), sp(2, 32, 60)]})
+    assert bad == {"broll_no_flash": False} and info["broll_flashes"][0]["frames"] == 2
+    faded, info = broll_gates({"fps": 30.0, "spans": [sp(1, 0, 30, fade=0.2), sp(2, 30, 60, fade=0.2)]})
+    assert faded == {"broll_no_flash": False} and info["broll_flashes"][0]["frames"] == 0
+    assert broll_gates({"fps": 30.0, "spans": [sp(1, 0, 30)]}) == ({}, {})

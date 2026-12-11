@@ -236,6 +236,12 @@ GATE_HELP: dict[str, GateHelp] = {
         "and out/features.json lists what was used. Always a warning, never a failure.",
         "Turn on the stage that makes the feature in the profile, or remove the name from qa.expect_features.",
     ),
+    "broll_no_flash": GateHelp(
+        "Two B-roll shots have a sliver of the speaker (under half a second) between them, or fade to the speaker at "
+        "their join: the face flashes on screen for a moment; qa.json info.broll_flashes lists them.",
+        "Re-run from the broll stage: it butt-joins spans closer than 0.5 s. To keep the speaker on screen between "
+        "shots instead, raise broll.min_gap_s; a span set by hand should touch the next or leave a real pause.",
+    ),
     "moves_cut_step": GateHelp(
         "A cut changes the framing by more than 7% from one frame to the next (a hard punch-in): it reads as a jolt.",
         'Re-run from the moves stage: its presets (moves.style = "subtle" or "energetic") keep hard punches at '
