@@ -3,6 +3,7 @@
     python -m rushes.worker serve --token-file TOKEN [--host 127.0.0.1] [--port 8792] [--root DIR]
                                   [--engines matte/birefnet,...] [--allow-ip 192.168.1.10] [--busy-cmd CMD]
                                   [--idle-exit 600] [--max-blob-gb 20] [--max-inflight 2]
+                                  [--keep-warm last|none] [--warm-headroom-gb 0.5]
 
 The client side and the wire protocol are in `rushes.engines.remote`. The worker runs Rushes' own in-process engines
 (the same code and version as the client, checked per request), with two bounded requests in flight, each in a folder under
@@ -36,6 +37,7 @@ import threading
 import time
 import urllib.parse
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -108,21 +110,123 @@ def _gpu_memory() -> str:
     return f"{used}/{total} MiB"
 
 
+KEEP_WARM = ("last", "none")
+WARM_HEADROOM_GB = 0.5  # keep-warm needs this much free GPU memory after a job (RUSHES_WORKER_WARM_HEADROOM_GB)
+
+
+@dataclass(frozen=True)
+class VramPolicy:
+    """What the worker keeps on the GPU between jobs (docs/remote-workers.md, "GPU memory between jobs").
+
+    ``keep_warm``: ``"last"`` keeps the last engine's sessions for the next job of the same configuration (a run's next
+    piece) while at least ``headroom_mib`` of GPU memory stays free after the job; ``"none"`` releases them after every
+    job. Either way at most one configuration is resident: a job for a different one evicts it first, and a job whose
+    engine declares more memory (``mem_gb``) than is free releases whatever is cached before it loads."""
+
+    keep_warm: str = "last"
+    headroom_mib: int = int(WARM_HEADROOM_GB * 1024)
+
+    def __post_init__(self) -> None:
+        if self.keep_warm not in KEEP_WARM:
+            raise ValueError(f"keep_warm must be one of {', '.join(KEEP_WARM)}, not {self.keep_warm!r}")
+        if self.headroom_mib < 0:
+            raise ValueError("the keep-warm headroom cannot be negative")
+
+    @classmethod
+    def from_env(cls, keep_warm: str | None = None, headroom_gb: float | None = None) -> VramPolicy:
+        """CLI values first, then ``RUSHES_WORKER_KEEP_WARM`` / ``RUSHES_WORKER_WARM_HEADROOM_GB``, then the defaults."""
+        mode = (keep_warm or os.environ.get("RUSHES_WORKER_KEEP_WARM") or "last").strip().lower()
+        if headroom_gb is None:
+            raw = os.environ.get("RUSHES_WORKER_WARM_HEADROOM_GB") or ""
+            try:
+                headroom_gb = float(raw) if raw.strip() else WARM_HEADROOM_GB
+            except ValueError:
+                raise ValueError(f"RUSHES_WORKER_WARM_HEADROOM_GB must be a number of GB, not {raw!r}") from None
+        return cls(keep_warm=mode, headroom_mib=int(round(headroom_gb * 1024)))
+
+
+def vram_probe(backend: str) -> dict | None:
+    """``{"free_mib", "used_mib", "total_mib", "source"}`` of the GPU ``backend`` runs on, or None (CPU, or no way to
+    read it). nvidia-smi first; torch's ``mem_get_info`` when torch is already loaded in this process. Never raises."""
+    from . import hardware  # noqa: PLC0415
+
+    try:
+        if hardware.model_backend(backend) != "cuda":
+            return None
+        got, source = hardware.gpu_memory_mib(backend), "nvidia-smi"
+        torch = sys.modules.get("torch")
+        if got is None and torch is not None and torch.cuda.is_available():
+            free, total = torch.cuda.mem_get_info()
+            got, source = (int(free) >> 20, int(total) >> 20), "torch"
+    except Exception:  # noqa: BLE001 - telemetry never fails a job
+        return None
+    if got is None:
+        return None
+    free, total = got
+    return {"free_mib": int(free), "used_mib": max(0, int(total) - int(free)), "total_mib": int(total), "source": source}
+
+
+def _free(sample: dict | None) -> int | None:
+    return sample.get("free_mib") if isinstance(sample, dict) else None
+
+
+def vram_line(report: dict) -> str:
+    """One worker-log / client-log line for a job's VRAM report."""
+
+    def fmt(sample: dict | None) -> str:
+        return f"{sample['used_mib']}/{sample['total_mib']} MiB used" if sample else "unknown"
+
+    parts = [f"before load {fmt(report.get('before_load'))}"]
+    if report.get("evicted"):
+        parts.append(f"evicted {', '.join(report['evicted'])} -> {fmt(report.get('after_evict'))}")
+    parts.append(f"after load {fmt(report.get('after_load'))}")
+    if report.get("released"):
+        parts.append(f"after release {fmt(report.get('after_release'))}")
+    elif report.get("kept_warm"):
+        parts.append("kept warm")
+    return "vram: " + "; ".join(parts)
+
+
 class DeviceSessions:
     """One model configuration resident per worker at a time. Jobs whose engine, backend and params match share it
     (a run's pipelined pieces keep overlapping); a job with a different configuration waits until the others finish,
     is told it is queued, and on its turn the previous sessions are released (their CUDA arenas freed) before its own
     are built. So two configurations never hold device memory at once. When a job ends by cancellation or an error
-    and no other job shares its configuration, the sessions are released too (the GPU goes back to its owner)."""
+    and no other job shares its configuration, the sessions are released too (the GPU goes back to its owner). When a
+    job ends normally and is the last user, ``policy`` decides: kept warm for the next job, or released.
 
-    def __init__(self) -> None:
+    ``hold`` fills ``report`` (when given) with the job's VRAM samples: ``before_load``, ``after_evict`` (when it
+    evicted), ``after_load`` (after the job ran, its sessions still resident), ``after_release``, and ``evicted``,
+    ``released``, ``kept_warm``."""
+
+    def __init__(self, policy: VramPolicy | None = None, probe: Callable[[str], dict | None] | None = None) -> None:
         self.cv = threading.Condition()
         self.key: tuple | None = None
         self.users = 0
         self.switching = False  # the previous configuration's sessions are being released: nobody enters meanwhile
+        self.policy = policy or VramPolicy()
+        self._probe = probe
+
+    def probe(self, backend: str) -> dict | None:
+        try:
+            return (self._probe or vram_probe)(backend)
+        except Exception:  # noqa: BLE001 - telemetry never fails a job
+            return None
 
     @contextlib.contextmanager
-    def hold(self, key: tuple, control: "JobControl", log: Callable[[str], None]):  # noqa: ANN206
+    def hold(  # noqa: ANN206, C901, PLR0912, PLR0915
+        self,
+        key: tuple,
+        control: "JobControl",
+        log: Callable[[str], None],
+        *,
+        backend: str = "",
+        need_mib: float = 0.0,
+        report: dict | None = None,
+    ):
+        report = {} if report is None else report
+        report.update(backend=backend, need_mib=int(need_mib), policy=self.policy.keep_warm, evicted=[])
+        before = self.probe(backend)
         with self.cv:
             if self.users and self.key != key:
                 log("queued: the worker's GPU is busy with another model configuration")
@@ -131,19 +235,33 @@ class DeviceSessions:
                     self.cv.wait(1.0)
                     control.check()
                 log(f"dequeued after {time.monotonic() - t0:.1f} s")
+                before = self.probe(backend)  # the other configuration has finished meanwhile
             while self.switching:  # same configuration as the one being switched to: wait for the release to end
                 self.cv.wait(1.0)
                 control.check()
-            switch = self.key is not None and self.key != key
+            free = _free(before)
+            short = bool(need_mib) and free is not None and free < need_mib
+            old = self.key
+            # A different configuration evicts the resident one; nothing tracked but less free memory than the engine
+            # declares also releases (caches an earlier job left, the allocator's spare blocks) before it loads.
+            switch = old != key and (old is not None or short)
             self.switching = switch  # the new key is published, but no job enters until the old sessions are gone
             self.key = key
             self.users += 1
+        report["before_load"] = before
         failed = False
         try:
             if switch:
                 try:
                     release_sessions()
-                    _log(f"released model sessions for a new configuration; GPU {_gpu_memory() or 'unknown'}")
+                    report["evicted"] = [str(old[0])] if old else []
+                    report["after_evict"] = self.probe(backend)
+                    why = (
+                        "for a new configuration"
+                        if old is not None
+                        else f"before load: {free} MiB free, the engine declares {int(need_mib)} MiB"
+                    )
+                    _log(f"released model sessions {why}; GPU {_gpu_memory() or 'unknown'}")
                 finally:
                     with self.cv:
                         self.switching = False
@@ -153,33 +271,67 @@ class DeviceSessions:
             failed = True
             raise
         finally:
+            report["after_load"] = self.probe(backend)  # the job has run; its sessions are still resident
+            report["released"] = report["kept_warm"] = False
             with self.cv:
                 self.users -= 1
-                # A job that ended by cancellation (client request, lease expired, client gone) or an error gives the
-                # device back when it was the last user: the owner's apps get the memory, and a retry builds fresh. A
-                # normal finish keeps the sessions for the run's next piece.
-                release = failed and self.users == 0 and self.key is not None
+                release, why = False, ""
+                if self.users == 0 and self.key is not None:
+                    if failed:
+                        # Cancellation (client request, lease expired, client gone) or an error gives the device back:
+                        # the owner's apps get the memory, and a retry builds fresh.
+                        release = True
+                        why = (
+                            f"a cancelled ({getattr(control, 'reason', '') or 'client request'}) job"
+                            if control.event.is_set()
+                            else "a failed job"
+                        )
+                    elif self.policy.keep_warm == "none":
+                        release, why = True, "the job (keep-warm none)"
+                    else:
+                        left = _free(report["after_load"])
+                        if left is not None and left < self.policy.headroom_mib:
+                            release = True
+                            why = f"the job: {left} MiB free, under the {self.policy.headroom_mib} MiB keep-warm headroom"
                 if release:
                     self.key = None
-                    why = (
-                        f"cancelled ({getattr(control, 'reason', '') or 'client request'})"
-                        if control.event.is_set()
-                        else "failed"
-                    )
                     release_sessions()
-                    _log(f"released model sessions after a {why} job; GPU {_gpu_memory() or 'unknown'}")
+                    report["released"] = True
+                    report["after_release"] = self.probe(backend)
+                    _log(f"released model sessions after {why}; GPU {_gpu_memory() or 'unknown'}")
+                else:
+                    report["kept_warm"] = self.key is not None and self.users == 0
                 self.cv.notify_all()
 
 
+def _empty_torch_cache() -> None:
+    """``torch.cuda.empty_cache()`` when torch is already loaded (a plugin engine); never imports it."""
+    torch = sys.modules.get("torch")
+    try:
+        if torch is not None and torch.cuda.is_available():
+            torch.cuda.empty_cache()
+    except Exception:  # noqa: BLE001 - best effort
+        pass
+
+
 def release_sessions() -> None:
-    """Drop every cached ONNX session (matte, depth) and collect, so their device arenas are returned."""
+    """Drop every cached model session (matte, depth ONNX sessions) and collect, so their device arenas are returned;
+    then hand torch's cached blocks back when torch is loaded. The ASR engine builds its model per job and deletes it
+    when the job ends (CTranslate2 frees device memory on deletion), so it keeps nothing here."""
     import gc  # noqa: PLC0415
 
     from .engines import depth, matte  # noqa: PLC0415
 
     matte.release_models()
     depth.release_models()
+    for fn in RELEASE_HOOKS:
+        fn()
     gc.collect()
+    _empty_torch_cache()
+
+
+# More callables that drop cached models when the worker releases its sessions (engines outside matte and depth).
+RELEASE_HOOKS: list[Callable[[], None]] = []
 
 
 def busy_from_cmd(cmd: str) -> Callable[[], str]:
@@ -244,6 +396,8 @@ class Worker:
         keep_awake: Callable[[], Any] = keep_awake,
         device_memory: Callable[[str], float | None] | None = None,
         max_inflight: int = 2,
+        vram_policy: VramPolicy | None = None,
+        vram_probe: Callable[[str], dict | None] | None = None,
     ):
         if len(token) < 16:
             raise ValueError("the worker token must be at least 16 characters")
@@ -267,7 +421,7 @@ class Worker:
         self.keep_awake = keep_awake
         self.device_memory = device_memory  # backend -> total GB (None: unknown); default `hardware.gpu_vram_gb`
         self.gpu = threading.Lock()  # model calls are serialized; request decode/encode/network work overlaps them
-        self.sessions = DeviceSessions()  # one model configuration resident at a time
+        self.sessions = DeviceSessions(vram_policy, vram_probe)  # one model configuration resident at a time
         self.inflight = threading.BoundedSemaphore(max(2, int(max_inflight)))
         self.active: dict[str, JobControl] = {}
         self.active_lock = threading.Lock()
@@ -599,50 +753,58 @@ class Worker:
                 diagnostics=job_diagnostics,
             )
             session_key = (eid, backend, json.dumps(params, sort_keys=True, default=str))
-            with self.inflight, self.keep_awake(), self.sessions.hold(session_key, control, job_log):
-                control.check()
-                gate = contextlib.nullcontext() if split else self.gpu
-                _log(f"job {control.jid[:8]} {eid} on {backend} starts; GPU {_gpu_memory() or 'unknown'}")
-                with gate:
-                    reason = self.busy_check()  # again after this request has reached its bounded execution slot
-                    if reason:
-                        raise EngineError("unavailable", f"worker busy: {reason}")
-                    self.stats["runs"] += 1
-                    t0 = time.monotonic()
-                    try:
-                        with relay(emit):
-                            if isinstance(req, MatteLowBatchReq) and not getattr(eng, "remote_batch", False):
-                                results = []
-                                for i, item in enumerate(req.requests):
-                                    control.check()
-                                    sub = out / f"batch-{i}"
-                                    sub.mkdir()
-                                    subctx = EngineCtx(
-                                        backend,
-                                        sub,
-                                        params,
-                                        ctx.log,
-                                        threads=ctx.threads,
-                                        infer_lock=self.gpu,
-                                        cancelled=control.event.is_set,
-                                        warn=job_warn,
-                                        diagnostics=job_diagnostics,
-                                    )
-                                    results.append(eng.run(item, subctx))
-                                res = MatteLowBatchRes(results)
-                            else:
-                                res = eng.run(req, ctx)
-                    except EngineError:
-                        raise
-                    except MemoryError as e:
-                        raise EngineError("oom", f"{eid} ran out of memory on the worker") from e
-                    except Exception as e:  # noqa: BLE001 - reported to the client, which decides
-                        raise EngineError("failed", f"{eid} on the worker's {backend}: {type(e).__name__}: {e}") from e
+            need_mib = 0.0 if backend == "cpu" else float(getattr(eng.manifest, "mem_gb", 0.0) or 0.0) * 1024
+            vram: dict = {}
+            hold = self.sessions.hold(session_key, control, job_log, backend=backend, need_mib=need_mib, report=vram)
+            try:
+                with self.inflight, self.keep_awake(), hold:
                     control.check()
-                    job_log(f"{eid} on {backend}: {time.monotonic() - t0:.2f} s; GPU {_gpu_memory() or 'unknown'}")
+                    gate = contextlib.nullcontext() if split else self.gpu
+                    _log(f"job {control.jid[:8]} {eid} on {backend} starts; GPU {_gpu_memory() or 'unknown'}")
+                    with gate:
+                        reason = self.busy_check()  # again after this request has reached its bounded execution slot
+                        if reason:
+                            raise EngineError("unavailable", f"worker busy: {reason}")
+                        self.stats["runs"] += 1
+                        t0 = time.monotonic()
+                        try:
+                            with relay(emit):
+                                if isinstance(req, MatteLowBatchReq) and not getattr(eng, "remote_batch", False):
+                                    results = []
+                                    for i, item in enumerate(req.requests):
+                                        control.check()
+                                        sub = out / f"batch-{i}"
+                                        sub.mkdir()
+                                        subctx = EngineCtx(
+                                            backend,
+                                            sub,
+                                            params,
+                                            ctx.log,
+                                            threads=ctx.threads,
+                                            infer_lock=self.gpu,
+                                            cancelled=control.event.is_set,
+                                            warn=job_warn,
+                                            diagnostics=job_diagnostics,
+                                        )
+                                        results.append(eng.run(item, subctx))
+                                    res = MatteLowBatchRes(results)
+                                else:
+                                    res = eng.run(req, ctx)
+                        except EngineError:
+                            raise
+                        except MemoryError as e:
+                            raise EngineError("oom", f"{eid} ran out of memory on the worker") from e
+                        except Exception as e:  # noqa: BLE001 - reported to the client, which decides
+                            raise EngineError("failed", f"{eid} on the worker's {backend}: {type(e).__name__}: {e}") from e
+                        control.check()
+                        job_log(f"{eid} on {backend}: {time.monotonic() - t0:.2f} s; GPU {_gpu_memory() or 'unknown'}")
+            finally:
+                if "after_load" in vram:  # the job reached the device: say what it held and what is left
+                    job_log(vram_line(vram))
+                    emit({"diagnostics": {"vram": vram}})
             wire = encode_value(res, {}, files_root=out)
             shutil.rmtree(inputs, ignore_errors=True)
-            return {"ok": True, "job": control.jid, "res": wire}
+            return {"ok": True, "job": control.jid, "res": wire, "vram": vram}
         except BaseException as e:
             shutil.rmtree(job, ignore_errors=True)
             if control.event.is_set() and isinstance(e, EngineError):  # the engine only saw a flag: say who and why
@@ -927,7 +1089,25 @@ def main(argv: Sequence[str] | None = None) -> int:
     s.add_argument("--idle-exit", type=float, default=0.0, help="exit after this many idle seconds (0 = never)")
     s.add_argument("--max-blob-gb", type=float, default=20.0, help="input files kept for reuse, oldest evicted first")
     s.add_argument("--max-inflight", type=int, default=2, help="bounded concurrent requests (minimum and default 2)")
+    s.add_argument(
+        "--keep-warm",
+        choices=KEEP_WARM,
+        default=None,
+        help="after a job: 'last' keeps that engine's model for the next job when headroom allows, 'none' releases it "
+        "(default: RUSHES_WORKER_KEEP_WARM or last)",
+    )
+    s.add_argument(
+        "--warm-headroom-gb",
+        type=float,
+        default=None,
+        help="free GPU memory a kept-warm model must leave after a job, or it is released "
+        f"(default: RUSHES_WORKER_WARM_HEADROOM_GB or {WARM_HEADROOM_GB:g})",
+    )
     a = ap.parse_args(argv)
+    try:
+        policy = VramPolicy.from_env(a.keep_warm, a.warm_headroom_gb)
+    except ValueError as e:
+        ap.error(str(e))
     from .range_cache import user_cache_dir  # noqa: PLC0415
 
     root = Path(a.root) if a.root else user_cache_dir() / "worker"
@@ -940,10 +1120,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         max_blob_gb=a.max_blob_gb,
         allow_ips=a.allow_ip,
         max_inflight=a.max_inflight,
+        vram_policy=policy,
     )
     preload_gpu_runtime()
     srv = make_server(worker, a.host, a.port)
     _log(f"rushes worker {__version__} on {a.host}:{a.port}, root {root}, engines {', '.join(worker.engines()) or 'none'}")
+    _log(f"keep-warm {policy.keep_warm}, headroom {policy.headroom_mib} MiB")
     worker.serve(srv)
     return 0
 

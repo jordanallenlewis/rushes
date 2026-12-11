@@ -19,6 +19,7 @@ whisper.cpp and sidecar transcripts are not engines: they stay local programs of
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import functools
 import importlib.util
@@ -149,24 +150,41 @@ def faster_whisper(req: AsrReq, ctx: EngineCtx) -> AsrRes:
         model = _aligned_model_class(WhisperModel)(
             req.model, device=device, compute_type=ctype, download_root=os.environ.get("RUSHES_MODELS")
         )
-    # Decode here and hand over samples: given a path, faster-whisper decodes through PyAV, whose keyword API changed
-    # under it (av 19 dropped metadata_errors) and broke clean installs.
-    audio, _sr = sf.read(str(req.audio), dtype="float32", always_2d=True)
-    segs, info = model.transcribe(
-        audio.mean(axis=1),
-        language=None if req.language == "auto" else req.language,
-        word_timestamps=True,
-        vad_filter=False,
-        condition_on_previous_text=False,
-        initial_prompt=req.prompt,
-    )
-    words = []
-    for s in segs:
-        for w in s.words or []:
-            if w.word.strip():
-                words.append({"w": w.word.strip(), "t0": round(float(w.start), 3), "t1": round(float(w.end), 3)})
-    language = str(getattr(info, "language", "") or "").split("-")[0].lower()
-    return AsrRes(words, language)
+    try:
+        # Decode here and hand over samples: given a path, faster-whisper decodes through PyAV, whose keyword API
+        # changed under it (av 19 dropped metadata_errors) and broke clean installs.
+        audio, _sr = sf.read(str(req.audio), dtype="float32", always_2d=True)
+        segs, info = model.transcribe(
+            audio.mean(axis=1),
+            language=None if req.language == "auto" else req.language,
+            word_timestamps=True,
+            vad_filter=False,
+            condition_on_previous_text=False,
+            initial_prompt=req.prompt,
+        )
+        words = []
+        for s in segs:
+            for w in s.words or []:
+                if w.word.strip():
+                    words.append({"w": w.word.strip(), "t0": round(float(w.start), 3), "t1": round(float(w.end), 3)})
+        language = str(getattr(info, "language", "") or "").split("-")[0].lower()
+        return AsrRes(words, language)
+    finally:
+        release_model(model)
+
+
+def release_model(model: object) -> None:
+    """Free a WhisperModel's device memory now, not whenever the collector gets to it: drop its CTranslate2 model (which
+    frees on deletion; a remote worker must hand the GPU straight back to the next engine) and collect."""
+    import gc  # noqa: PLC0415
+
+    with contextlib.suppress(Exception):
+        inner = getattr(model, "model", None)
+        if inner is not None and hasattr(inner, "unload_model"):
+            inner.unload_model()  # CTranslate2: frees the weights even if a stray reference keeps the wrapper alive
+        model.model = None  # type: ignore[attr-defined]
+    del model
+    gc.collect()
 
 
 # Whisper's encoder halves the mel frames, so a window under 2 frames has no encoder frame to align a token to.

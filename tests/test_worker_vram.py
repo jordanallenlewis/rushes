@@ -206,6 +206,8 @@ def clip(tmp_path) -> Path:
 def served(tmp_path, monkeypatch):
     monkeypatch.setenv("RUSHES_MATTE_BATCH", "4")
     monkeypatch.setattr(mt, "_clock", CLOCK)
+    # the worker's per-job VRAM telemetry also reads free memory: keep these probes for the matte batch plan alone
+    monkeypatch.setattr(W, "vram_probe", lambda backend: None)
     BATCHES.clear()
     SECONDS_PER_FRAME[0] = 0.0
     mt.release_models()  # no batch plan or slow cap left over from another test

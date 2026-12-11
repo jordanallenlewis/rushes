@@ -204,6 +204,8 @@ is in the key already). Changing it never re-runs a finished stage. A busy worke
 | `--idle-exit` | `0` (never) | Exit after this many seconds without a request, so a supervisor can start the worker on demand. |
 | `--max-blob-gb` | `20` | Uploaded input files kept for reuse, completed and in-progress uploads together; the oldest are evicted first, and a file larger than the store is refused. |
 | `--max-inflight` | `2` | Requests allowed to decode/encode or transfer concurrently. GPU model calls stay bounded and ordered by the inference gate; values below 2 are raised to 2. |
+| `--keep-warm` | `last` (`RUSHES_WORKER_KEEP_WARM`) | After a job: `last` keeps that engine's model loaded for the next job of the same configuration while the GPU keeps the headroom below free; `none` releases it after every job. See GPU memory between jobs. |
+| `--warm-headroom-gb` | `0.5` (`RUSHES_WORKER_WARM_HEADROOM_GB`) | Free GPU memory a kept-warm model must leave after its job; with less, the model is released at once. |
 | `--root` | `<user cache>/rushes/worker` | Work folder: `blobs/` (inputs by sha256) and `jobs/` (one folder per job, deleted after the client fetches the result, or after an hour). |
 
 `GET /v1/health` includes `machine`, the GPU's name when `nvidia-smi` can read it; `rushes bench` uses it to label
@@ -279,6 +281,16 @@ GPU per backend it offers (`null` when unknown), which the client uses to resolv
   engine log line (per-piece timings, the fp16 self-check) prefixed with the job id. A job that ends by cancellation
   (client request, lease expired, client disconnected) or an error releases the sessions when no other job shares its
   configuration, and logs the GPU memory after the release; a normal finish keeps them for the run's next piece.
+- **GPU memory between jobs.** After every job the worker decides what stays on the GPU (`--keep-warm`). By default
+  only the last engine's model stays (`last`), and only while at least `--warm-headroom-gb` (0.5 GB) of GPU memory is
+  still free after the job; otherwise it is released (ONNX sessions dropped, the CTranslate2 Whisper model unloaded,
+  the collector run, torch's cache emptied when torch is loaded). A job for a different engine or configuration
+  evicts the resident one before its own model loads, so two engines' models never share the GPU, and a job whose
+  engine declares more memory (`mem_gb`) than is free drops any leftover cache first. The ASR engine
+  (`asr/faster-whisper`) builds its model per job and unloads it when the job ends. Every job logs a `vram:` line
+  (worker log and the client's engine log): GPU memory used before load, after any eviction, after the job (its
+  model still loaded), and after the release; the same samples are in the job result and its `diagnostics` line as
+  `vram` (`nvidia-smi`, or torch when loaded; `unknown` on CPU).
 - **The batch follows free GPU memory.** A desktop GPU's memory is shared with its owner's apps, and on Windows a
   batch that no longer fits does not fail: it spills into shared system memory and crawls (BiRefNet portrait fp16 at
   batch 4 ran at about 26 s a frame instead of 1.5 s with 15.8 of 16 GB in use). When a matte job starts on CUDA the

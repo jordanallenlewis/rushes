@@ -1,0 +1,1 @@
+A remote GPU worker no longer keeps one engine's model in GPU memory when the next job needs another (a transcription followed by matting could fill the card and slow matting to a crawl); it keeps at most the last model warm (`--keep-warm`, `--warm-headroom-gb`) and logs GPU memory before load, after the job and after release.
