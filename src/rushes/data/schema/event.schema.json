@@ -264,6 +264,10 @@
       "minimum": 0,
       "description": "frame: the output time (seconds) the live frame shows, when known."
     },
+    "captioned": {
+      "type": "boolean",
+      "description": "frame: true when the captions are already burned into the picture (the studio then hides its own caption layer); absent when not known."
+    },
     "kept": {
       "type": "integer",
       "minimum": 0,

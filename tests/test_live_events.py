@@ -299,3 +299,20 @@ def test_frame_from_a_video_never_blocks_the_caller(run, tmp_path, monkeypatch):
     gate.set()
     ev.wait_live()
     assert (out / "work" / "live" / "matte.jpg").exists()
+
+
+def test_frame_event_says_whether_captions_are_burned_in(run):
+    ev, sink, out, clock = run
+    ev.stage_start("matte", "picture")
+    ev.frame(np.zeros((36, 64, 3), np.uint8))
+    clock[0] += FRAME_EVERY_S
+    ev.frame(np.zeros((36, 64, 3), np.uint8), captioned=True)
+    clock[0] += FRAME_EVERY_S
+    ev.frame(np.zeros((36, 64, 3), np.uint8), captioned=False)
+    ev.done("miss")
+    ev.end_run(True, None)
+    frames = [e for e in _events(sink) if e["type"] == "frame"]
+    assert ["captioned" in f for f in frames] == [False, True, True]
+    assert [f.get("captioned") for f in frames] == [None, True, False]
+    for f in frames:
+        validate(f)

@@ -622,12 +622,14 @@ class Events:
         alpha: Path | None = None,
         alpha_t: float | None = None,
         stage: str | None = None,
+        captioned: bool | None = None,
     ) -> None:
         """A live frame of the running stage: written as work/live/<stage>.jpg (about 480 px wide, atomically) and
         announced with a ``frame`` event. At most one per ``FRAME_EVERY_S`` per stage: when throttled nothing is
         decoded, so stages call it after every piece. ``source`` is a video or image path (read at ``t`` seconds), a
         PIL image or an RGB array; ``alpha`` (a matte video, at ``alpha_t``) is laid over it (kind ``matte``). A
-        frame that cannot be made is logged and skipped: it never fails the run."""
+        frame that cannot be made is logged and skipped: it never fails the run. ``captioned`` says whether the captions are
+        already burned into the picture (the studio then hides its own caption layer); omitted when not known."""
         with self._lock:
             stage, outdir = self._current(stage), self._outdir
             if stage is None or outdir is None:
@@ -639,7 +641,7 @@ class Events:
         dst = outdir / "work" / LIVE_DIR / f"{stage}.jpg"
         if not LIVE_SAFE:
             return
-        args = (source, t, kind, t_out, piece, alpha, alpha_t, stage, outdir, dst)
+        args = (source, t, kind, t_out, piece, alpha, alpha_t, stage, outdir, dst, captioned)
         if isinstance(source, (str, Path)) or isinstance(alpha, (str, Path)):
             # Reading a frame back from a video seeks and decodes it (seconds on a long 4K recording): never in the
             # caller's thread, which is often a stage's data path (a remote worker's stream). One grab at a time;
@@ -679,6 +681,7 @@ class Events:
         stage: str,
         outdir: Path,
         dst: Path,
+        captioned: bool | None = None,
     ) -> None:
         try:
             img = _live_image(source, t, alpha, t if alpha_t is None else alpha_t)
@@ -701,6 +704,8 @@ class Events:
         with self._lock:
             if stage in self._open:
                 extra = {"kept": kept} if kept is not None else {}
+                if captioned is not None:
+                    extra["captioned"] = bool(captioned)
                 self.emit("frame", stage, path=dst.relative_to(outdir).as_posix(), kind=kind, t_out=t_out, piece=piece, **extra)
 
     def _keep(self, live: int, stage: str, data: bytes) -> int | None:
