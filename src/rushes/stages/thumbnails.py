@@ -36,7 +36,7 @@ from ..models import degraded
 from ..pipeline import TAKE_EDITS, Ctx, stage
 from ..templates import BUILTIN_DIR, FONTS_DIR, load_spec, resolve
 from ..templates.lint import lint_template
-from ..thumbs.beats import HOOK_WORDS, contradicts, edit_beats, never_words, raw_transcript, tokens
+from ..thumbs.beats import HOOK_WORDS, contradicts, edit_beats, never_words, polarity, raw_transcript, stands_alone, tokens
 from ..thumbs.context import (
     broll_at,
     broll_backdrop,
@@ -396,11 +396,11 @@ def _text_options(
 
     def add(text: str, source: str) -> None:
         clean = " ".join(str(text).split()[: int(T["max_words"])])
+        if not 2 <= len(clean.split()) <= int(T["max_words"]):
+            return
         words = re.findall(r"[\w$€£%.'-]+", clean)
-        if not 2 <= len(words) <= int(T["max_words"]):
-            return
-        if {w.lower() for w in words} & title_words and clean != configured:
-            return
+        if {w.lower() for w in words if not re.search(r"\d", w)} & title_words and clean != configured:
+            return  # a word of the title repeated (a number may repeat: "+2°F since the 1800s" under "2 Degrees")
         if clean.lower() not in {x["text"].lower() for x in out}:
             out.append({"text": clean, "source": source})
 
@@ -433,6 +433,8 @@ def _text_options(
     for row in fragments[:6]:  # last in line: only a slot that has nothing else uses one (and fails the copy gate)
         add(row["text"], row["source"])
     out = [x for x in out if x["source"] == "configured" or not set(tokens(x["text"])) & never] or out
+    # a complete idea first: a bare number/era or a comparison with no reference only when nothing else is left
+    out.sort(key=lambda x: x["source"] != "configured" and not stands_alone(x["text"])[0])
     return out, (" ".join(configured.split()[: int(T["max_words"])]) if configured else None)
 
 
@@ -508,24 +510,55 @@ def assign_frames(specs: list[dict], picks: list[float], track: list[dict], off:
     return out
 
 
+def _dim_room(img: Image.Image, T: dict) -> bool:
+    """The presenter's room behind the subject is dim or flat (``thumbnails.dim_room_luma`` / ``dim_room_detail``)."""
+    st = background_stats(np.asarray(img.convert("RGB")))
+    return st["luma"] < float(T.get("dim_room_luma", 50.0)) or st["detail"] < float(T.get("dim_room_detail", 1.0))
+
+
+def _beats_room(row: dict, room: Image.Image) -> bool:
+    """A B-roll frame is a better background than the room: brighter or as bright, and more detailed."""
+    st = background_stats(np.asarray(room.convert("RGB")))
+    return float(row.get("luma") or 0.0) >= 0.8 * st["luma"] and float(row.get("detail") or 0.0) > st["detail"]
+
+
 BROLL_STRONG = 0.6  # a non-matching line keeps the B-roll only with a frame at least this good, relative to the best
 
 
 def _broll_for_line(
-    record: dict, broll: dict, ingest: dict, rows: list[dict], k: int, *, strong_only: bool = False
+    record: dict,
+    broll: dict,
+    ingest: dict,
+    rows: list[dict],
+    k: int,
+    *,
+    strong_only: bool = False,
+    exclude: set[str] | frozenset[str] = frozenset(),
 ) -> dict | None:
-    """The B-roll frame behind a line: the frame the edit shows at (or near) that line's beat when it does not
-    contradict the line, else the ``k``-th best frame among those that do not; None when every frame contradicts it.
-    ``strong_only`` (a later slot could take the B-roll instead): None also when the best fitting frame is much
-    weaker than the edit's best B-roll frame, so the strongest picture goes behind a line it suits."""
+    """The B-roll frame behind a line, by meaning first: among the strong frames (at least ``BROLL_STRONG`` of the
+    edit's best) that do not contradict the line, one that agrees with it ("+2°F since the 1800s" on a warming map)
+    wins, then the one the edit shows at the line's beat, then the stronger; ``k`` rotates through that order (a
+    retry). Without a strong fit, the best fitting frame, or None with ``strong_only`` (a later slot could take the
+    B-roll instead) or when every frame contradicts the line. ``exclude``: inserts already behind another thumbnail."""
     text = str(record.get("text") or "")
-    at = broll_at(broll, ingest, record.get("t")) if str(record.get("source") or "").startswith("beat:") else None
-    if at is not None and not contradicts(text, broll_words(broll, at["insert"])):
-        return at
+    top = max((float(r["score"]) for r in rows), default=0.0)  # strong is relative to the edit's best frame
+    rows = [r for r in rows if r["insert"] not in exclude]
     fits = [r for r in rows if not contradicts(text, broll_words(broll, r["insert"]))]
-    if strong_only and fits and rows and float(fits[0]["score"]) < BROLL_STRONG * float(rows[0]["score"]):
+    if not fits:
         return None
-    return fits[k % len(fits)] if fits else None
+    at = broll_at(broll, ingest, record.get("t")) if str(record.get("source") or "").startswith("beat:") else None
+    strong = [r for r in fits if float(r["score"]) >= BROLL_STRONG * top]
+    if not strong:
+        return None if strong_only else fits[k % len(fits)]
+    line = polarity(text)
+    strong.sort(
+        key=lambda r: (
+            not (line != 0 and polarity(broll_words(broll, r["insert"])) == line),
+            not (at is not None and at["insert"] == r["insert"]),
+            -float(r["score"]),
+        )
+    )
+    return strong[k % len(strong)]
 
 
 def _grab(src: str, t: float, dst: Path) -> Path:
@@ -724,6 +757,10 @@ def thumbnails(ctx: Ctx) -> None:
         else:
             stat_record = None
         pool = unused(pool) or unused(eligible)  # never empty while any unused copy remains
+        if i in broll_slots and stat_record is None and broll_rows:  # the B-roll slot: a line that agrees with the
+            target = polarity(broll_words(broll_rec, broll_rows[0]["insert"]))  # strongest frame, then one that
+            if target:  # does not contradict it, then the rest (each kept in its own order)
+                pool.sort(key=lambda x: 0 if polarity(x["text"]) == target else (2 if polarity(x["text"]) == -target else 1))
         beats_left = [x for x in pool if x["source"].startswith("beat:")]
         if not pool and stat_record is None:
             why = str((copy_record.get("thumb_source") or {}).get("why") or "no copy.json")
@@ -733,9 +770,15 @@ def thumbnails(ctx: Ctx) -> None:
                 f"used (package: {why}); a thumbnail without text is never shipped",
                 fix="set thumbnails.text (or edits.json thumbnail.text), or re-run package with a working llm tier",
             )
+        # frames for this slot's attempts: its own pick first, then flattering frames no other thumbnail shows, so a
+        # retry for the copy never trades a good face for an unflattering or repeated one
+        taken = {round(float(c["source_t"]), 3) for c in cards if c.get("source_t") is not None}
+        own = [picks[(i + k * max(1, n)) % len(picks)] for k in range(len(picks))] if picks else []
+        good = [u for u in dict.fromkeys(own) if frame_flattering(pick_scores.get(round(u, 3)), limits)[0]]
+        frame_order = [u for u in good if round(u, 3) not in taken] or good or own
         history, best = [], None
         for attempt in range(max(1, attempts)):
-            t = picks[(i + attempt * max(1, n)) % len(picks)] if picks else None
+            t = frame_order[attempt % len(frame_order)] if frame_order else None
             frame_score = pick_scores.get(round(t, 3)) if t is not None else None
             context_t = backgrounds[(i + attempt) % len(backgrounds)] if backgrounds else None
             text_record = stat_record if stat_record is not None else pool[attempt % len(pool)]
@@ -787,24 +830,61 @@ def thumbnails(ctx: Ctx) -> None:
             if not on_screen:  # camera-only: the edit's B-roll, else the presenter's room, else a clean brand surface
                 context_t = None
                 broll_row = None
+                side = "right" if concept == "face-headline" else "left"
+                used = {
+                    str((c.get("backdrop") or {}).get("insert"))
+                    for c in cards
+                    if (c.get("backdrop") or {}).get("kind") == "broll"
+                }
                 if i in broll_slots:
                     later = [j for j in range(i + 1, n) if j not in broll_slots]
                     broll_row = _broll_for_line(
-                        text_record, broll_rec, ing, broll_rows, broll_slots[i] + attempt, strong_only=bool(later)
+                        text_record,
+                        broll_rec,
+                        ing,
+                        broll_rows,
+                        broll_slots[i] + attempt,
+                        strong_only=bool(later),
+                        exclude=used,
                     )
                     if broll_row is None:  # no B-roll suits this line (all contradict it, or only weak ones fit)
                         if later:
                             broll_slots[later[0]] = broll_slots.pop(i)
                             log(f"thumbnails: slot {i + 1}: no B-roll fits {text!r}; slot {later[0] + 1} shows it")
-                if broll_row is not None:
+                room = None
+                if broll_row is None and subject_frame is not None:
+                    variant = {"face-headline": 0, "face-close": 1}.get(concept, 2)
+                    room = camera_backdrop(subject_frame, variant=variant)
+                    reserved = len([j for j in broll_slots if j > i])  # B-roll slots still to come
+                    extra = len(used) + reserved < int(T.get("broll_backgrounds_max", 2) or 0) and broll_rows
+                    if extra and _dim_room(room[0], T):  # a dim, flat room ranks below a B-roll frame that fits the line
+                        keep = {r["insert"] for r in [r for r in broll_rows if r["insert"] not in used][:reserved]}
+                        broll_row = _broll_for_line(  # the strongest unused frames stay for the B-roll slots to come
+                            text_record, broll_rec, ing, broll_rows, attempt, exclude=used | keep
+                        )
+                        if broll_row is not None and not _beats_room(broll_row, room[0]):
+                            broll_row = None
+                        if broll_row is not None:
+                            log(f"thumbnails: slot {i + 1}: the room is dim; B-roll {broll_row['insert']} instead")
+                tried: set[str] = set(used)
+                while broll_row is not None:  # a frame with burned-in text that no crop leaves out: the next one
                     try:
-                        side = "right" if concept == "face-headline" else "left"
                         frame_img, backdrop_info = broll_backdrop(broll_row, main_size, side)
                     except (OSError, ValueError) as e:
                         log(f"thumbnails: B-roll frame {broll_row['insert']} at {broll_row['t']} s unreadable: {e}")
-                if backdrop_info is None and subject_frame is not None:
+                        backdrop_info = None
+                    if backdrop_info is not None and not backdrop_info.get("text_left"):
+                        break
+                    if backdrop_info is not None:
+                        log(f"thumbnails: B-roll {broll_row['insert']} keeps burned-in text {backdrop_info['text_left']}")
+                    tried.add(broll_row["insert"])
+                    backdrop_info = None
+                    broll_row = _broll_for_line(text_record, broll_rec, ing, broll_rows, 0, exclude=tried)
+                if backdrop_info is None and room is None and subject_frame is not None:
                     variant = {"face-headline": 0, "face-close": 1}.get(concept, 2)
-                    frame_img, backdrop_info = camera_backdrop(subject_frame, variant=variant)
+                    room = camera_backdrop(subject_frame, variant=variant)
+                if backdrop_info is None and room is not None:
+                    frame_img, backdrop_info = room
                     frame_img = frame_img.resize(main_size, Image.LANCZOS)
                 elif backdrop_info is None:
                     frame_img = brand_background(main_size, brand_accent, i + attempt)
@@ -871,7 +951,7 @@ def thumbnails(ctx: Ctx) -> None:
             signature_distances = [layout_distance(signature, old) for old in chosen_signatures]
             normalized = " ".join(re.findall(r"[\w$€£%'-]+", text.lower()))
             title_words = set(re.findall(r"[\w$€£%'-]+", title.lower())) - {"a", "the", "i", "my", "to", "of"}
-            text_words = set(normalized.split())
+            text_words = {w for w in normalized.split() if not re.search(r"\d", w)}  # a number may repeat the title's
             fb = signature["face"]
             tb = signature["text"]
             concept_layout = concept_layout_ok(concept, fb, tb)
@@ -900,7 +980,7 @@ def thumbnails(ctx: Ctx) -> None:
                     else {}
                 ),
                 "concept_matches_sources": on_screen == sources["screen"],
-                "text_2_to_4_words": 2 <= len(normalized.split()) <= int(T["max_words"]),
+                "text_2_to_4_words": 2 <= len(text.split()) <= int(T["max_words"]),  # "~10°F" is one word
                 "text_unique": bool(normalized) and normalized not in chosen_texts,
                 "configured_text_once": configured_ok,
                 "text_from_llm_tier": tier_ok,
@@ -948,6 +1028,8 @@ def thumbnails(ctx: Ctx) -> None:
                 and bg_stats["detail"] >= float(T.get("min_background_detail", 0.3))
             )
             gates["broll_background"] = i not in broll_slots or kind == "broll"
+            # no burned-in text (a timestamp, a legend) left in a B-roll background after the crop
+            gates["background_no_text"] = kind != "broll" or not (backdrop_info or {}).get("text_left")
             # warn-level: a B-roll frame never says the opposite of the line in front of it
             broll_match = kind != "broll" or not contradicts(
                 text, broll_words(broll_rec, (backdrop_info or {}).get("insert") or "")
@@ -960,11 +1042,14 @@ def thumbnails(ctx: Ctx) -> None:
                 not beats_left or text_source.startswith("beat:") or text_source == "configured" or text.lower() in beat_texts
             )
             gates["text_no_names"] = text_source == "configured" or not (set(tokens(text)) & never)
+            alone, alone_why = stands_alone(text)
+            gates["text_stands_alone"] = text_source == "configured" or alone
             card["quality"] = {
                 "frame": flattering_why,
                 "edge_halo": halo,
                 "face_detail": detail,
                 "background": bg_stats,
+                "text": alone_why,
             }
             extra_fails = [k for k, ok in gates.items() if not ok]
             card["fails"] = list(dict.fromkeys([*card["fails"], *extra_fails]))

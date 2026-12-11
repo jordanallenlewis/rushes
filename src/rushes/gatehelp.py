@@ -340,6 +340,15 @@ GATE_HELP: dict[str, GateHelp] = {
         "Re-run thumbnails (a contradicting frame is skipped when another fits), change the line with thumbnails.text, "
         "or set thumbnails.broll_backgrounds = 0.",
     ),
+    "text_stands_alone": GateHelp(
+        'The headline is not a complete idea on its own: a bare number, date or era ("19th century") or a comparison '
+        'with no reference ("~10°F colder": colder than what?).',
+        "Re-run thumbnails (a line that carries its own claim or comparison is used first), or set thumbnails.text.",
+    ),
+    "background_no_text": GateHelp(
+        "The B-roll background still shows burned-in text (a timestamp, a legend) after the crop.",
+        "Re-run thumbnails (another frame is tried), or set thumbnails.broll_backgrounds = 0 for this take.",
+    ),
     "text_not_raw_transcript": GateHelp(
         "The headline is a raw transcript fragment: words copied from the speech with no number and no hook word.",
         "Give the edit stat cards or callouts (graphics.callouts), set the copy with thumbnails.text, or add hook words "

@@ -271,14 +271,57 @@ def broll_at(broll: dict | None, ingest: dict | None, out_t: float | None, slack
     return {"insert": name, "file": f, "t": round(t, 3), **st, "score": None, "at_beat": round(out_t, 3)}
 
 
+BROLL_MAX_ZOOM = 1.6  # crop at most this far into a B-roll frame to leave its burned-in text out
+
+
+def text_free_crop(
+    size: tuple[int, int], boxes: list[list[float]], aspect: float, max_zoom: float = BROLL_MAX_ZOOM, pad: float = 8.0
+) -> tuple[int, int, int, int] | None:
+    """The largest ``aspect`` crop of a ``size`` picture that leaves out every text box (padded ``pad`` px), at most
+    ``max_zoom`` in; among equal sizes the one nearest the centre. None when no such crop exists."""
+    sw, sh = size
+    b = np.array([[x0 - pad, y0 - pad, x1 + pad, y1 + pad] for x0, y0, x1, y1 in boxes], np.float32).reshape(-1, 4)
+    full_h = min(float(sh), sw / aspect)
+    for k in range(41):
+        h = full_h / (1.0 + (max_zoom - 1.0) * k / 40)
+        w = h * aspect
+        xs = np.linspace(0, sw - w, max(2, int((sw - w) // 8) + 2))
+        ys = np.linspace(0, sh - h, max(2, int((sh - h) // 8) + 2))
+        X, Y = np.meshgrid(xs, ys)
+        X, Y = X.ravel(), Y.ravel()
+        hit = np.zeros(X.shape, bool)
+        for x0, y0, x1, y1 in b:
+            hit |= (X < x1) & (X + w > x0) & (Y < y1) & (Y + h > y0)
+        ok = ~hit
+        if ok.any():
+            d = (X + w / 2 - sw / 2) ** 2 + (Y + h / 2 - sh / 2) ** 2
+            j = int(np.argmin(np.where(ok, d, np.inf)))
+            return round(X[j]), round(Y[j]), round(X[j] + w), round(Y[j] + h)
+    return None
+
+
 def broll_backdrop(row: dict, size: tuple[int, int], text_side: str) -> tuple[Image.Image, dict[str, Any]]:
     """The chosen B-roll frame at full resolution, cover-fitted to ``size``, lightly softened (the subject and words
-    stay the sharpest thing) and darkened toward ``text_side`` ("left"/"right") so the headline keeps its contrast."""
+    stay the sharpest thing) and darkened toward ``text_side`` ("left"/"right") so the headline keeps its contrast.
+    Burned-in text (a timestamp, a legend) is cropped out when a crop at most ``BROLL_MAX_ZOOM`` in can leave it out;
+    ``info["text_left"]`` lists what OCR still reads in the result (the ``background_no_text`` gate), None without
+    an OCR engine."""
+    from .score import text_boxes  # noqa: PLC0415
+
     rgb = _grab_rgb(str(row["file"]), float(row["t"]), None)
     if rgb is None:
         raise ValueError(f"no frame at {row['t']} s in {row['file']}")
     img = Image.fromarray(rgb)
     W, H = size
+    found = text_boxes(img)
+    crop = None
+    if found:
+        crop = text_free_crop(img.size, [t["box"] for t in found], W / H)
+        if crop is not None:
+            img = img.crop(crop)
+    left = None
+    if found is not None:
+        left = [t["text"] for t in (text_boxes(img) or [])] if found else []
     s = max(W / img.width, H / img.height)
     img = img.resize((max(W, round(img.width * s)), max(H, round(img.height * s))), Image.LANCZOS)
     ox, oy = (img.width - W) // 2, (img.height - H) // 2
@@ -289,5 +332,6 @@ def broll_backdrop(row: dict, size: tuple[int, int], text_side: str) -> tuple[Im
     arr = np.asarray(img, np.float32) * gain[None, :, None]
     out = Image.fromarray(np.clip(np.rint(arr), 0, 255).astype(np.uint8))
     info = {"kind": "broll", "insert": row["insert"], "t": row["t"], "text_side": text_side}
+    info |= {"text_found": None if found is None else [t["text"] for t in found], "text_left": left, "crop": crop}
     info |= {k: row.get(k) for k in ("colourfulness", "detail", "luma", "score", "at_beat")}
     return out, info

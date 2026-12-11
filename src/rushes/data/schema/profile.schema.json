@@ -2452,6 +2452,21 @@
      "minimum": 0,
      "maximum": 0.5
     },
+    "broll_backgrounds_max": {
+     "type": "integer",
+     "description": "Camera-only takes with B-roll: at most this many thumbnails show B-roll; beyond the broll_backgrounds ones, a slot whose room is dim or flat (dim_room_luma / dim_room_detail) takes an unused B-roll frame that fits its line and beats the room.",
+     "minimum": 0
+    },
+    "dim_room_luma": {
+     "type": "number",
+     "description": "Below this mean luma (0..255) the presenter's room counts as dim.",
+     "minimum": 0
+    },
+    "dim_room_detail": {
+     "type": "number",
+     "description": "Below this detail (mean luma gradient) the presenter's room counts as flat.",
+     "minimum": 0
+    },
     "min_face_sharpness": {
      "type": "number",
      "description": "Picked frames: face-crop focus (variance of the Laplacian) over the take's sharp-face level (90th percentile); softer faces rank below every sharp one and fail gate frame_flattering.",
