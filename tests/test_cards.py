@@ -30,7 +30,9 @@ FIXTURE_ROOT = Path(__file__).parent / "fixtures" / "source_cards"
 
 # Deadline for the wedged-worker tests: long enough for a cold interpreter on a busy machine to reach the wedge, so the
 # test sees the worker it must kill; the assertion is that the deadline, not the worker, ends the call.
-WEDGE_S = 2.0
+WEDGE_S = 3.0
+# Budget for the detached-child tests: the browser worker starting Playwright cold on a busy machine.
+DETACHED_MS = 15_000
 
 
 def _public_resolver(host, port, **_kwargs):  # noqa: ANN001
@@ -596,7 +598,7 @@ def test_browser_worker_exit_kills_a_detached_child(tmp_path, monkeypatch):
     child_file = tmp_path / "detached-child"
     monkeypatch.setenv("_RUSHES_TEST_CARDS_DETACHED_CHILD", str(child_file))
 
-    _run_browser({"operation": "info"}, 2000)
+    _run_browser({"operation": "info"}, DETACHED_MS)
 
     child = int(child_file.read_text())
     deadline = time.monotonic() + 2
@@ -1950,7 +1952,7 @@ def test_worker_exit_kills_a_detached_child(tmp_path, monkeypatch):
     marker = tmp_path / "detached-pid"
     monkeypatch.setenv("_RUSHES_TEST_CARDS_DETACHED_CHILD", str(marker))
 
-    _run_browser({"operation": "info"}, 2_000)
+    _run_browser({"operation": "info"}, DETACHED_MS)
 
     pid = int(marker.read_text())
     deadline = time.monotonic() + 2
