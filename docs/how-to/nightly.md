@@ -57,7 +57,11 @@ gh attestation verify rushes-<version>-py3-none-any.whl --repo <owner>/rushes
 ## When the nightly breaks
 
 A failing night opens one issue, "Nightly build failing", with the run link and the failed jobs; the next good night
-closes it. The previous nightly stays in place meanwhile. A night is skipped (not failed) when `main` has not changed
-or its required CI is not green.
+closes it. The previous nightly stays in place meanwhile.
 
-To build one on demand: Actions, Nightly, Run workflow (tick *force* to build an unchanged `main`).
+The build is the newest of the last 20 commits on `main` whose required CI is green, so a `main` that keeps moving does
+not starve it. A night is skipped (not failed) when that commit is the one the `nightly` tag already points at, or when
+none of the 20 is green.
+
+To build one on demand: Actions, Nightly, Run workflow. Tick *force* to rebuild when nothing is newer, or give a full
+commit id in *sha* to build that commit of `main` (its required CI must be green).
