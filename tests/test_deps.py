@@ -48,8 +48,18 @@ def test_bump_preserves_comments(tmp_path):
 
 
 def test_docs_generated():
+    """docs/components/ is generated from the registry: every page matches and nothing extra is committed."""
     pages = deps.docs_markdown(deps.load(REG))
     assert "README.md" in pages and len(pages) > 10
+    docs = ROOT / "docs" / "components"
+    fix = "run: rushes deps docs"
+    committed = {p.name for p in docs.iterdir() if p.is_file()}
+    assert not (missing := sorted(set(pages) - committed)), f"pages not committed: {missing}; {fix}"
+    assert not (extra := sorted(committed - set(pages))), (
+        f"committed pages with no generated counterpart: {extra}; delete them, then {fix}"
+    )
+    stale = sorted(name for name, md in pages.items() if (docs / name).read_text() != md)
+    assert not stale, f"stale pages in docs/components: {stale}; {fix}"
 
 
 def _reg(p, tag: str):
