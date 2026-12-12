@@ -3,7 +3,7 @@
   import { app } from '../lib/app.svelte';
   import type { Status, Take } from '../lib/types';
   import { ago, leadRun, runTime, type RunRow } from '../lib/runs';
-  import { DOCS_URL, FIRST_VIDEO_URL, projectState, type ProjectState } from '../lib/home';
+  import { DOCS_URL, FIRST_VIDEO_URL, profileName, projectState, type ProjectState } from '../lib/home';
   import { takeSources } from '../lib/sources';
   import AppHeader from '../components/AppHeader.svelte';
   import EmptyState from '../components/EmptyState.svelte';
@@ -69,7 +69,7 @@
             <span class="placeholder"><Icon name={t.videos.length ? 'film' : 'folder'} size={22} /></span>
             {#if run && run.status !== 'none'}<img src={thumb(t, run.profile)} alt="" loading="lazy" onerror={(e) => fallback(e, t, run.profile)} />{:else if app.caps.source_media && t.videos[0]}<img src={app.client.poster(t.take, t.videos[0])} alt="" loading="lazy" onerror={(e) => ((e.currentTarget as HTMLImageElement).style.visibility = 'hidden')} />{/if}
           </button>
-          <div class="meta"><div class="head"><h2 id="take-{i}">{t.take}</h2><span class="badge {state.kind}" data-testid="project-status">{state.label}</span></div><p>{t.videos.length} file{t.videos.length === 1 ? '' : 's'}{#if t.profiles.length}{` · ${t.profiles.join(', ')}`}{/if}{#if run && runTime(run)}{` · ${ago(runTime(run))}`}{/if}</p>{#if state.kind === 'running'}<progress max="1" value={state.progress ?? undefined} aria-label="Progress of {t.take}"></progress>{/if}{#if t.videos.length > 1 || t.sources?.length}<div class="sources"><SourceList sources={takeSources(t)} compact /></div>{/if}</div>
+          <div class="meta"><div class="head"><h2 id="take-{i}">{t.take}</h2><span class="badge {state.kind}" data-testid="project-status">{state.label}</span></div><p>{t.videos.length} file{t.videos.length === 1 ? '' : 's'}{#if t.profiles.length}{` · ${t.profiles.map(profileName).join(', ')}`}{/if}{#if run && runTime(run)}{` · ${ago(runTime(run))}`}{/if}</p>{#if state.kind === 'running'}<progress max="1" value={state.progress ?? undefined} aria-label="Progress of {t.take}"></progress>{/if}{#if t.videos.length > 1 || t.sources?.length}<div class="sources"><SourceList sources={takeSources(t)} compact /></div>{/if}</div>
           <div class="actions"><button class="btn" disabled={starting === t.take || ((state.action.id === 'add' || state.action.id === 'start') && !app.caps.new_take)} onclick={() => act(t, run, state)}>{state.action.label}<Icon name="next" /></button>{#if state.kind === 'done'}<button class="btn ghost" onclick={() => app.go({ view: 'review', take: t.take, profile })}>Review</button>{/if}</div>
         </article>
       {/each}

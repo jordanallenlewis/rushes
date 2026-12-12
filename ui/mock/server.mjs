@@ -440,7 +440,15 @@ function filesOf(take) {
 }
 route('GET', '/api/profiles', (req, res) => {
   const base = PROFILE_QUESTIONS.find((q) => q.id === 'base_profile')?.choices ?? ['talking-head'];
-  send(res, 200, env('profile list', [...base.map((name) => ({ name, description: '' })), ...[...mockProfiles.keys()].map((name) => ({ name, description: 'Saved profile' }))]));
+  const descriptions = {
+    'talking-head': 'One person to camera with clean cuts and captions.',
+    'screen-tutorial': 'Screen recording, voice and optional camera.',
+    'podcast-2cam': 'Switches between two camera angles (v0.1 stub).',
+    vlog: 'Tightens a personal, camera-led story.',
+    gameplay: 'Edits gameplay around the action (on the roadmap).',
+    'short-vertical': 'Creates a vertical edit for short-form video.',
+  };
+  send(res, 200, env('profile list', [...base.map((name) => ({ name, description: descriptions[name] ?? '' })), ...[...mockProfiles.keys()].map((name) => ({ name, description: 'Saved profile' }))]));
 });
 route('POST', '/api/takes', async (req, res) => {
   if (NO_NEW) return fail(res, 405, 'serve', 'usage', 'not found', 'update the server to create projects in Studio');

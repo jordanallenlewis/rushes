@@ -43,7 +43,38 @@ export function takeNameProblem(name: string): string {
   return '';
 }
 
-export function suggestTakeName(now = new Date()): string { return `video-${now.toISOString().slice(0, 10)}`; }
+export function suggestTakeName(now = new Date()): string {
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, '0');
+  const day = String(now.getDate()).padStart(2, '0');
+  return `video-${year}-${month}-${day}`;
+}
+
+const PROFILE_NAMES: Record<string, string> = {
+  'talking-head': 'Talking head',
+  'podcast-2cam': 'Two-camera podcast',
+  'screen-tutorial': 'Screen tutorial',
+  shorts: 'Short vertical',
+  'short-vertical': 'Short vertical',
+  'voiceover-essay': 'Voiceover essay',
+  'news-explainer': 'News explainer',
+  gameplay: 'Gameplay',
+  vlog: 'Vlog',
+};
+
+export function profileName(id: string): string {
+  return PROFILE_NAMES[id] ?? id.split(/[-_]+/).filter(Boolean).map((word) => word[0]?.toUpperCase() + word.slice(1)).join(' ');
+}
+
+export function cleanProfileDescription(description: string): string {
+  return description.replace(/\s*\([^)]*(?:v\s*0\.1|stub|on the roadmap)[^)]*\)/gi, '').replace(/\s{2,}/g, ' ').trim();
+}
+
+export function compareProfiles(a: string, b: string): number {
+  if (a === 'talking-head') return b === 'talking-head' ? 0 : -1;
+  if (b === 'talking-head') return 1;
+  return profileName(a).localeCompare(profileName(b));
+}
 export function fmtBytes(n: number): string {
   if (n < 1024) return `${n} B`;
   const u = ['KB', 'MB', 'GB', 'TB']; let v = n / 1024; let i = 0;
