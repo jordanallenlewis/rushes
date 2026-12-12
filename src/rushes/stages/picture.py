@@ -10,6 +10,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from ..artifacts import read_artifact, write_artifact
+from ..exposure import filter_for, measure
 from ..pipeline import Ctx, StageFailed, stage
 from ..timeline import video_offset_s
 from ..util import log
@@ -33,10 +34,18 @@ def fit_chain(fit: str, w: int, h: int) -> str:
     return f"[in]scale={w}:{h}:force_original_aspect_ratio=decrease:flags=lanczos,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1[out]"
 
 
+def exposure_roles(ingest: dict, analysis: dict, configured_cam: bool) -> list[str]:
+    """Semantic camera roles only: never treat a screen-led profile's main rush as its camera."""
+    if ingest.get("cam"):
+        return ["cam"]
+    faces = ((analysis.get("rushes") or {}).get("main") or {}).get("faces") or []
+    return ["main"] if not configured_cam and any(row.get("box") for row in faces) else []
+
+
 @stage(
     "picture",
-    reads=["picture", "render.width", "render.height", "camoverlay.enabled"],
-    inputs=["work/ingest.json"],
+    reads=["picture", "ingest.cam", "render.width", "render.height", "camoverlay.enabled"],
+    inputs=["work/ingest.json", "work/edl.json", "work/analysis.json"],
     outputs=["work/picture.json"],
     tool="ffmpeg",
     mem_gb=0.5,
@@ -44,6 +53,8 @@ def fit_chain(fit: str, w: int, h: int) -> str:
 def picture(ctx: Ctx) -> None:
     """Plan the look: layout, fit, denoise, LUT and grade, applied by render in a single ffmpeg pass."""
     ing = read_artifact(ctx.w("ingest.json"), "ingest")
+    edl = read_artifact(ctx.w("edl.json"), "edl") if ctx.w("edl.json").exists() else {"pieces": []}
+    analysis = read_artifact(ctx.w("analysis.json"), "analysis") if ctx.w("analysis.json").exists() else {}
     P = ctx.profile.section("picture")
     for pl in P.get("plugins") or []:
         if pl in REPLACED_PLUGINS:
@@ -69,11 +80,37 @@ def picture(ctx: Ctx) -> None:
         pre.append(f"lut3d=file='{lut}'")
     if P["eq"]:
         pre.append(f"eq={P['eq']}")
+    exposure: dict[str, dict] = {}
+    mode, strength = str(P.get("exposure", "auto")), float(P.get("exposure_strength", 1.0))
+    rushes = analysis.get("rushes") or {}
+    # A separate cam file is semantically a camera even without landmarks.  A lone
+    # main file needs face evidence and no configured camera sidecar: screen-led
+    # profiles reserve that sidecar for the presenter and never grade the screen.
+    roles = exposure_roles(ing, analysis, bool(ctx.p("ingest.cam", "")))
+    for role in roles:
+        exposure[role] = (
+            {
+                "mode": "off",
+                "strength": strength,
+                "samples": 0,
+                "applied": False,
+                "stops": 0.0,
+                "gain": 1.0,
+                "reason": "picture.exposure = off",
+            }
+            if mode == "off"
+            else measure(Path(ing[role]), edl.get("pieces") or [], rushes.get(role), video_offset_s(ing, role), mode, strength)
+        ) | {"role": role}
+    main_exposure = filter_for(exposure.get("main"))
+    if main_exposure:
+        pre.append(main_exposure)
     W, H = int(ctx.p("render.width")), int(ctx.p("render.height"))
     plan = {
         "layout": layout,
         "fit": P["fit"],
         "pre": pre,
+        "cam_pre": [f for f in [filter_for(exposure.get("cam"))] if f],
+        "exposure": {"mode": mode, "strength": strength, "roles": exposure},
         "width": W,
         "height": H,
         "pip": {
@@ -87,4 +124,5 @@ def picture(ctx: Ctx) -> None:
         "plugins_skipped": P.get("plugins") or [],
     }
     write_artifact(ctx.w("picture.json"), "picture", plan)
-    log(f"picture: {layout}, fit {P['fit']}, filters {pre or 'none'}")
+    decisions = ", ".join(f"{role} {rec['reason']}" for role, rec in exposure.items()) or "no camera role"
+    log(f"picture: {layout}, fit {P['fit']}, filters {pre or 'none'}; exposure: {decisions}")

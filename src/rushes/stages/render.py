@@ -207,6 +207,7 @@ def window_path(
         base=base,
         overlays={str(o["id"]): o for o in overlays},
         pre=list(plan.get("pre") or []),
+        cam_pre=list(plan.get("cam_pre") or []),
         fit=plan.get("fit", "pad"),
         cam=cam,
         pip=plan.get("pip") if cam else None,

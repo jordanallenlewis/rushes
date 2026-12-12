@@ -4,6 +4,8 @@ The thumbnails stage has one path: pick distinct real frames, matte each once, o
 validated creative tier, assemble deterministic geometry, and render it with the built-in compositor. It writes
 `out/thumbnail_1.jpg`, `out/thumbnail_2.jpg`, and so on, plus `out/thumbnails.json`.
 
+Presenter source frames receive the same measured, take-wide camera exposure curve recorded by the picture stage before matting and composition. Screen and context frames do not, so a presenter does not become darker merely because the shot is used in a thumbnail or cut-out.
+
 ## Flow
 
 1. `pick_frame_scores` searches the whole non-redacted presenter take. Before expression ranking, it keeps only frames

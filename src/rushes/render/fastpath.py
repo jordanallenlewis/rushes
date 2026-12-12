@@ -93,7 +93,8 @@ def video_graph(
         x = {"bottom-right": f"W-w-{m}", "bottom-left": f"{m}", "top-right": f"W-w-{m}", "top-left": f"{m}"}[pp["corner"]]
         y = {"bottom-right": f"H-h-{m}", "bottom-left": f"H-h-{m}", "top-right": f"{m}", "top-left": f"{m}"}[pp["corner"]]
         g.append(cut_chain("1:v", piece_starts(pieces, fps, pp["offset"]), fps, "camcut", "c", colour, tail_clone=cam_tail_clone))
-        g.append(f"[camcut]scale={cw}:-2:flags=lanczos[cam]")
+        cam_pre = "".join("," + x for x in plan.get("cam_pre") or [])
+        g.append(f"[camcut]null{cam_pre},scale={cw}:-2:flags=lanczos[cam]")
         g.append(f"[out][cam]overlay={x}:{y}:eof_action=pass[pip]")
         last = "pip"
     tail = []

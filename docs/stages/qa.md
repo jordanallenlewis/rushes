@@ -92,6 +92,7 @@ Every gate is a measurement against a number, so the same master always gets the
 | `moves_jump_cuts` | Only with moves: every jump cut without an exemption changes the framing by at least 4% or has its dissolve record. |
 | `moves_cut_step` | Only with moves: the instant scale step at every cut (frame before against first frame after) at most 0.07, so no hard punch jolts. The planner's hard punches step at most 0.06 (1.06x) and get a short soft dissolve; the old instant 1.10x punch fails. Screen cuts, screen-reframe frames and cuts hidden under B-roll are not measured; `info.moves.max_cut_step` and `jarring_cuts` say where. |
 | `bokeh_subject` | Only when bokeh ran: no stored sample of an alpha-1 pixel differs from the base in the delivered piece (outside the face-sharpen ellipse when that is on); skipped for a ProRes mezzanine. |
+| `subject_exposure` | Warn-only when the delivered master's camera subject remains low while its scene still has unused highlight range. `info.subject_exposure` records subject p75, scene p95/p99, sample count and the reason. A dark subject alone never fails this test. |
 
 Alternatives:
 

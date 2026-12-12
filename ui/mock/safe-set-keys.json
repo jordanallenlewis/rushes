@@ -132,6 +132,8 @@
  "package.tags",
  "package.title",
  "picture.denoise",
+ "picture.exposure",
+ "picture.exposure_strength",
  "picture.fit",
  "picture.layout",
  "picture.pip_corner",

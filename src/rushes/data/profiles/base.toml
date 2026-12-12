@@ -136,6 +136,8 @@ fit = "pad"
 denoise = "off"
 lut = ""
 eq = ""
+exposure = "auto"
+exposure_strength = 1.0
 plugins = []
 
 [camoverlay]

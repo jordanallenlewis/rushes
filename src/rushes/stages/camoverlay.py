@@ -44,6 +44,7 @@ from ..caption_band import lift_px, moved, reserved
 from ..captions_place import GAP as CAPTION_GAP
 from ..captions_place import SIDE as CAPTION_SIDE
 from ..engines.face import display_size, proxy_size
+from ..exposure import filter_for
 from ..ffpipe import Pipe
 from ..media import fps_rational, output_colour, probe, video_stream
 from ..picture import camoverlay as C
@@ -73,7 +74,15 @@ def _cutout(profile: object) -> bool:
 
 
 def _needs(profile: object) -> list[str]:
-    base = ["work/ingest.json", "work/edl.json", "work/analysis.json", "work/moves.json", "work/broll.json", "work/layout.json"]
+    base = [
+        "work/ingest.json",
+        "work/edl.json",
+        "work/analysis.json",
+        "work/picture.json",
+        "work/moves.json",
+        "work/broll.json",
+        "work/layout.json",
+    ]
     on = bool(profile.get("camoverlay.enabled", False))  # type: ignore[attr-defined]
     if on and bool(profile.get("skin.enabled", False)):  # type: ignore[attr-defined]  # the card shows skin's camera
         base += ["work/skin.json", "work/skin/**"]
@@ -83,7 +92,7 @@ def _needs(profile: object) -> list[str]:
 def _inputs(ctx: Ctx) -> list[Path]:
     # matte.json is keyed by the matte stage's own key (its rush, EDL, analysis, code and engine), which changes
     # whenever its alpha files can, so the piece files need no fingerprint of their own. Only the cut-out reads it.
-    paths = [ctx.w(n) for n in ("ingest.json", "edl.json", "analysis.json")]
+    paths = [ctx.w(n) for n in ("ingest.json", "edl.json", "analysis.json", "picture.json")]
     paths += [ctx.w("matte.json")] if _cutout(ctx.profile) else []
     paths += [ctx.w("skin.json")] if ctx.p("camoverlay.enabled", False) and ctx.p("skin.enabled", False) else []
     paths += moves_input(ctx)  # the corner scores follow the camera moves (only when one is placed)
@@ -445,6 +454,8 @@ def camoverlay(ctx: Ctx) -> None:
         _empty(ctx, "camoverlay.enabled = false")
         return
     cfg = _cfg(ctx)
+    plan = read_artifact(ctx.w("picture.json"), "picture") if ctx.w("picture.json").exists() else {}
+    cfg["exposure"] = filter_for(((plan.get("exposure") or {}).get("roles") or {}).get("main"))
     style = str(cfg["style"])
     if style not in C.STYLES:
         raise StageFailed(f"camoverlay.style {style!r} is unknown", fix=f"use one of {', '.join(C.STYLES)}")
@@ -461,6 +472,7 @@ def camoverlay(ctx: Ctx) -> None:
         return
     edl = read_artifact(ctx.w("edl.json"), "edl")
     role = "cam"
+    cfg["exposure"] = filter_for(((plan.get("exposure") or {}).get("roles") or {}).get(role))
     placed = load_pieces(ctx, role)
     if not placed:
         _empty(ctx, "the edit has no pieces")
@@ -805,7 +817,16 @@ def _morphs(
                 sources.append({**previous, "f0": previous["f0"] + previous["frames"] - 1, "frames": z - cursor, "hold": True})
             oid = f"morph-{i:04d}-{direction}"
             dst = out_dir / f"{oid}.mov"
-            run = {"size": list(size), "fps": fps, "frames": z - a, "direction": direction, "sources": sources}
+            plan = read_artifact(ctx.w("picture.json"), "picture") if ctx.w("picture.json").exists() else {}
+            exposure = filter_for(((plan.get("exposure") or {}).get("roles") or {}).get("cam"))
+            run = {
+                "size": list(size),
+                "fps": fps,
+                "frames": z - a,
+                "direction": direction,
+                "sources": sources,
+                "exposure": exposure,
+            }
             run |= {"cam_size": list(lay.get("cam_size") or display_size(cam_path)), "full_crop": list(lay["crop"]), "card": card}
             try:
                 C.render_morph(run, dst)

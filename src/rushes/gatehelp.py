@@ -121,6 +121,12 @@ GATE_HELP: dict[str, GateHelp] = {
         "The picture freezes for longer than qa.max_freeze.",
         "Check the source footage at that time; cut it, or set qa.max_freeze = 0 to stop checking.",
     ),
+    "subject_exposure": GateHelp(
+        "The camera subject is still underexposed in the master (subject p75 {subject_p75}, scene p95 {scene_p95}, "
+        "scene p99 {scene_p99}).",
+        "Inspect work/picture.json, keep picture.exposure = auto, or raise picture.exposure_strength after checking skin "
+        "and highlights.",
+    ),
     # ---- the edit
     "pauses": GateHelp(
         "A pause between words is longer than qa.max_pause.",

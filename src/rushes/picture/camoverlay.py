@@ -661,7 +661,11 @@ def _decode(src: dict, crop: Sequence[int], size: tuple[int, int], fps: float, p
     vf += f"crop={cw}:{chh}:{cx}:{cy},"
     if pix == "rgb24":
         m, r = src.get("matrix") or "bt709", src.get("range") or "tv"
-        vf += f"scale={w}:{h}:in_color_matrix={m}:in_range={r}:flags=area+{SWS_FLAGS},format=rgb24"
+        if src.get("exposure"):
+            vf += f"scale={w}:{h}:in_color_matrix={m}:in_range={r}:out_color_matrix={m}:out_range=tv:flags=area+{SWS_FLAGS},"
+            vf += f"setparams=range=tv,{src['exposure']},format=rgb24"
+        else:
+            vf += f"scale={w}:{h}:in_color_matrix={m}:in_range={r}:flags=area+{SWS_FLAGS},format=rgb24"
         nbytes, dt, shape = w * h * 3, np.uint8, (h, w, 3)
     else:
         vf += f"scale={w}:{h}:flags=area,format=gray16le"
@@ -770,7 +774,8 @@ def render_run(run: dict, cfg: dict, dst: Path) -> None:
             if style == "cutout":
                 alpha = {"path": src["alpha"], "f0": int(src.get("alpha_f0", 0)), "frames": src["frames"]}
                 mattes = _decode(alpha, run["crop"], (ow, oh), fps, "gray16le")
-            for j, cam in enumerate(_decode(src, run["crop"], (ow, oh), fps, "rgb24")):
+            graded = {**src, "exposure": cfg.get("exposure") or src.get("exposure")}
+            for j, cam in enumerate(_decode(graded, run["crop"], (ow, oh), fps, "rgb24")):
                 vis = visibility((base + j) / fps, dur, bool(run.get("enter")), bool(run.get("exit")), morph)
                 at = None
                 if move := run.get("move"):
@@ -885,7 +890,8 @@ def render_morph(run: dict, dst: Path) -> None:
     k = 0
     try:
         for src in run["sources"]:
-            for cam in _decode(src, (0, 0, sw, sh), (sw, sh), fps, "rgb24"):
+            graded = {**src, "exposure": run.get("exposure") or src.get("exposure")}
+            for cam in _decode(graded, (0, 0, sw, sh), (sw, sh), fps, "rgb24"):
                 e = morph_progress(k, n, run["direction"])
                 enc.stdin.write(morph_frame(cam, e, run["full_crop"], (W, H), run.get("card")).tobytes())
                 k += 1

@@ -15,6 +15,7 @@ from .. import redact
 from ..artifacts import read_artifact, write_artifact
 from ..contract import RushesError
 from ..engines.ports import BoundEngine
+from ..exposure import filter_for
 from ..generate import image as generate_image
 from ..hardware import decoder_args
 from ..models import degraded
@@ -128,7 +129,7 @@ def _matte_fp_file(ctx: Ctx) -> Path:
 
 
 def _inputs(ctx: Ctx) -> list[Path]:
-    names = ("edl", "ingest", "analysis", "redact", "words")
+    names = ("edl", "ingest", "analysis", "picture", "redact", "words")
     optional = [ctx.w(name) for name in ("graphics.json", "broll.json") if ctx.w(name).is_file()]
     extra = [_matte_fp_file(ctx)] if int(ctx.p("thumbnails.count", 0) or 0) > 0 else []
     return (
@@ -229,8 +230,11 @@ def _title(ctx: Ctx) -> str:
     return str((meta.get("snippet") or {}).get("title") or "Video")
 
 
-def _grab(src: str, at: float, dst: Path) -> Path:
-    run(["ffmpeg", "-v", "error", "-nostdin", "-y", "-ss", f"{max(0.0, at):.3f}", "-i", src, "-frames:v", "1", str(dst)])
+def _grab(src: str, at: float, dst: Path, exposure: str = "") -> Path:
+    cmd = ["ffmpeg", "-v", "error", "-nostdin", "-y", "-ss", f"{max(0.0, at):.3f}", "-i", src, "-frames:v", "1"]
+    if exposure:
+        cmd += ["-vf", f"scale=out_range=tv,setparams=range=tv,{exposure}"]
+    run([*cmd, str(dst)])
     return dst
 
 
@@ -243,11 +247,11 @@ def _hash_distance(left: int, right: int) -> int:
     return (left ^ right).bit_count()
 
 
-def _distinct_frames(rows: list[dict], rush: Path, work: Path, count: int, minimum: int) -> list[dict]:
+def _distinct_frames(rows: list[dict], rush: Path, work: Path, count: int, minimum: int, exposure: str = "") -> list[dict]:
     selected: list[dict] = []
     for row in rows:
         at = float(row["t"])
-        path = _grab(str(rush), at, work / f"candidate-{len(selected) + 1}-{at:.3f}.png")
+        path = _grab(str(rush), at, work / f"candidate-{len(selected) + 1}-{at:.3f}.png", exposure)
         value = _phash(Image.open(path))
         if selected and (
             any(abs(at - old["t"]) < 0.45 for old in selected)
@@ -492,7 +496,7 @@ def _gate_results(
     outputs=["out/thumbnails.json"],
     tool="ffmpeg",
     needs=[
-        *(f"work/{name}.json" for name in ("edl", "ingest", "analysis", "redact", "words")),
+        *(f"work/{name}.json" for name in ("edl", "ingest", "analysis", "picture", "redact", "words")),
         "work/graphics.json",
         "work/broll.json",
         "out/meta.json",
@@ -532,6 +536,8 @@ def thumbnails(ctx: Ctx) -> None:
     presenter = analysis["rushes"][role]
     offset = float(presenter.get("offset") or 0.0)
     rush = Path(ingest[role])
+    plan = read_artifact(ctx.w("picture.json"), "picture") if ctx.w("picture.json").exists() else {}
+    exposure = filter_for(((plan.get("exposure") or {}).get("roles") or {}).get(role))
     words = read_artifact(ctx.w("words.json"), "words") if ctx.w("words.json").exists() else []
     title = _title(ctx)
     graphics = read_artifact(ctx.w("graphics.json"), "graphics") if ctx.w("graphics.json").exists() else {}
@@ -562,7 +568,7 @@ def thumbnails(ctx: Ctx) -> None:
     manual = (ctx.edits().get("thumbnail") or {}).get("frame") if (ctx.take / "edits.json").exists() else None
     if manual is not None and not any(start <= float(manual) <= end for start, end in redacted):
         rows.insert(0, {"t": float(manual) + offset, "manual": True, "limits": limits})
-    candidates = _distinct_frames(rows, rush, work, count, int(settings.get("min_phash_distance", 10)))
+    candidates = _distinct_frames(rows, rush, work, count, int(settings.get("min_phash_distance", 10)), exposure)
     distinct_count = len(candidates)
     if len(candidates) < count:
         log(f"WARNING: thumbnails: only {len(candidates)} distinct usable frame(s) for {count} requested candidates")
