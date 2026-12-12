@@ -204,9 +204,12 @@ is in the key already). Changing it never re-runs a finished stage. A busy worke
 | `--idle-exit` | `0` (never) | Exit after this many seconds without a request, so a supervisor can start the worker on demand. |
 | `--max-blob-gb` | `20` | Uploaded input files kept for reuse, completed and in-progress uploads together; the oldest are evicted first, and a file larger than the store is refused. |
 | `--max-inflight` | `2` | Requests allowed to decode/encode or transfer concurrently. GPU model calls stay bounded and ordered by the inference gate; values below 2 are raised to 2. |
-| `--keep-warm` | `last` (`RUSHES_WORKER_KEEP_WARM`) | Applies to CPU jobs and GPU jobs with isolation disabled: `last` keeps that engine's model loaded while the configured headroom remains; `none` releases it after every job. |
+| `--keep-warm` | `last` (`RUSHES_WORKER_KEEP_WARM`) | `last` keeps the most recent engine configuration loaded while the configured headroom remains; `none` releases it after every job. Isolated GPU jobs keep the model in their warm child process. |
 | `--warm-headroom-gb` | `0.5` (`RUSHES_WORKER_WARM_HEADROOM_GB`) | Free GPU memory a kept-warm model must leave after its job; with less, the model is released at once. |
 | `--root` | `<user cache>/rushes/worker` | Work folder: `blobs/` (inputs by sha256) and `jobs/` (one folder per job, deleted after the client fetches the result, or after an hour). |
+
+`RUSHES_WORKER_CHILD_IDLE_S` sets how long an idle isolated GPU child remains warm (default 180 seconds). `0` ends it
+after every job and disables reuse.
 
 `GET /v1/health` includes `machine`, the GPU's name when `nvidia-smi` can read it; `rushes bench` uses it to label
 `remote:<backend>` rows (never a host name or address). It also includes `device_memory_gb`, the total memory of the
@@ -278,12 +281,14 @@ GPU per backend it offers (`null` when unknown), which the client uses to resolv
   same-configuration matte pieces may overlap their CPU preparation, while the cross-process inference lock orders
   their GPU model calls. The worker log (stderr) has a line per job start and end with GPU memory use, and prefixes
   every engine line (per-piece timings and the fp16 self-check) with the job id.
-- **GPU memory between jobs.** GPU jobs run in a fresh spawned child process by default. The child builds the engine,
-  runs one job, and exits, which makes the GPU driver reclaim CTranslate2 allocator pools and ONNX Runtime arenas
-  deterministically. This costs a model reload on every GPU job. Set `RUSHES_WORKER_ISOLATE=0` only when warm-model
-  latency matters more than returning all VRAM; in that compatibility mode (and for CPU jobs), `--keep-warm` and
-  `--warm-headroom-gb` retain their previous session-cache policy. Every isolated job logs and diagnoses `vram`
-  samples `before`, `child_peak`, and `after_exit`; the same object remains in the job result for clients that inspect
+- **GPU memory between jobs.** GPU jobs run in a spawned isolated child process. Jobs with the same engine, backend and
+  parameters reuse that child, so its process-local model session remains warm without putting CUDA state in the HTTP
+  worker. A different configuration, cancellation or lease expiry, a child crash, an out-of-memory error,
+  `--keep-warm none`, insufficient `--warm-headroom-gb`, the child idle timeout, or worker shutdown ends the child and
+  waits for its GPU allocations to be reclaimed before another configuration starts. Ordinary typed engine errors do
+  not discard a healthy child. `RUSHES_WORKER_CHILD_IDLE_S` controls the idle timeout (180 seconds by default; `0`
+  restores one child per job). Every isolated job logs and diagnoses `vram` samples `before`, `child_peak`, and
+  `after_exit`, plus whether the child was reused; the same object remains in the job result for clients that inspect
   it. Cancellation is cooperative first, then terminates a child that has not stopped after 10 seconds.
 - **The batch follows free GPU memory.** A desktop GPU's memory is shared with its owner's apps, and on Windows a
   batch that no longer fits does not fail: it spills into shared system memory and crawls (BiRefNet portrait fp16 at

@@ -16,7 +16,7 @@ The wire protocol mirrors the subprocess protocol (JSON lines, files for bulk da
     POST   /v1/run   {"rushes_worker": 3, "rushes_worker_minor": 0, "job", "lease_s", ...}
            -> JSON lines: {"log": "..."}, {"frames": n} (frames done, throttled), {"warning": "..."} (for the
               run's warning events) and {"diagnostics": {...}} (what ran, e.g. inference_batches; for the stage
-              record); older clients skip the last three ...
+              record); older clients skip optional lines ...
               then {"ok": true, "job", "res"} or {"ok": false, "error": {kind, message}}
     GET    /v1/jobs/<job>/files/<relpath>   -> a result file
     POST   /v1/jobs/<job>/heartbeat         -> renew its lease
@@ -91,7 +91,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from ..contract import RushesError
-from ..events import tick
+from ..events import model_ready, tick
 from ..secrets import SECRETS
 from ..util import log, user_cache_dir
 from .ports import ENGINE_BACKENDS, ENGINE_ERROR_KINDS, Engine, EngineCtx, EngineError, Manifest
@@ -838,7 +838,10 @@ class Client:
                 for obj in self._broken_as_unavailable(_lines(r), "the run"):
                     if "ok" not in obj:
                         if isinstance(obj.get("log"), str):
-                            on_log(redact_url(obj["log"]))
+                            text = redact_url(obj["log"])
+                            if text == "model ready":
+                                model_ready()
+                            on_log(text)
                         elif isinstance(obj.get("warning"), str):
                             text = redact_url(obj["warning"])
                             if on_warning is not None:

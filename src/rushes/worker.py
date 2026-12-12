@@ -22,6 +22,7 @@ stops the worker after that many seconds without a request, so a supervisor can 
 from __future__ import annotations
 
 import argparse
+import atexit
 import contextlib
 import hashlib
 import hmac
@@ -325,16 +326,20 @@ class DeviceSessions:
             failed = True
             raise
         finally:
-            report["after_load"] = self.probe(backend)  # in isolation this is sampled after the child has exited
+            report["after_load"] = self.probe(backend)  # in isolation this is sampled after the child job has ended
             report["released"] = report["kept_warm"] = False
             with self.cv:
                 self.users -= 1
                 self.pending_failure |= failed
                 release, why = False, ""
                 if isolated and self.users == 0:
-                    # The child owned every runtime/session and has exited. Nothing can be warm in this process.
-                    self.key = None
+                    # The pool reports this only after applying cancellation, error and VRAM-retention policy.
+                    # Keeping the key mirrors the configuration still resident in its warm isolated child.
+                    kept = bool(report.get("child_reusable"))
+                    self.key = key if kept else None
                     self.pending_failure = False
+                    report["released"] = not kept
+                    report["kept_warm"] = kept
                 elif self.users == 0 and self.key is not None:
                     if self.pending_failure:
                         # Cancellation (client request, lease expired, client gone) or an error gives the device back:
@@ -444,26 +449,66 @@ def _run_engine_child(  # noqa: PLR0913
         eng = worker_engines(engine_ids).get(eid)
         if eng is None:
             raise EngineError("unavailable", f"this worker child could not load {eid}")
+        status = (
+            0 if _run_engine_child_job(conn.send, cancel, infer_lock, eng, eid, req, backend, params, scratch, threads) else 1
+        )
+    except BaseException as e:
+        status = 1
+        with contextlib.suppress(Exception):
+            conn.send(("error", _child_error(eid, backend, e)))
+    finally:
+        with contextlib.suppress(Exception):
+            conn.close()
+        with contextlib.suppress(Exception):
+            sys.stdout.flush()
+            sys.stderr.flush()
+        if CHILD_HARD_EXIT:
+            os._exit(status)
+
+
+def _run_engine_child_job(  # noqa: PLR0913
+    send: Callable[[tuple[str, Any]], None],
+    cancel: Any,
+    infer_lock: Any,
+    eng: Any,
+    eid: str,
+    req: Any,
+    backend: str,
+    params: dict[str, Any],
+    scratch: Path,
+    threads: int,
+) -> bool:
+    """Run one command in a child whose engine registry and model-session caches may outlive the command."""
+    try:
         from .engines.matte import MatteLowBatchReq, MatteLowBatchRes, MatteLowReq  # noqa: PLC0415
 
         split = isinstance(req, (MatteLowReq, MatteLowBatchReq))
 
-        def send(kind: str, value: Any) -> None:
-            conn.send((kind, value))
+        def emit(kind: str, value: Any) -> None:
+            send((kind, value))
 
         ctx = EngineCtx(
             backend=backend,
             scratch=scratch,
             params=params,
-            log=lambda line: send("log", str(line)[:500]),
+            log=lambda line: emit("log", str(line)[:500]),
             threads=threads,
             infer_lock=infer_lock if split else None,
             cancelled=cancel.is_set,
-            warn=lambda line: send("warning", str(line)[:500]),
-            diagnostics=lambda found: send("diagnostics", found),
+            warn=lambda line: emit("warning", str(line)[:500]),
+            diagnostics=lambda found: emit("diagnostics", found),
         )
         gate = contextlib.nullcontext() if split else infer_lock
-        with gate, relay(lambda item: send("event", item)):
+        model_ready = False
+
+        def event(item: dict) -> None:
+            nonlocal model_ready
+            if not model_ready and "frames" in item:
+                emit("log", "model ready")
+                model_ready = True
+            emit("event", item)
+
+        with gate, relay(event):
             if isinstance(req, MatteLowBatchReq) and not getattr(eng, "remote_batch", False):
                 results = []
                 for i, item in enumerate(req.requests):
@@ -486,11 +531,46 @@ def _run_engine_child(  # noqa: PLR0913
                 result = MatteLowBatchRes(results)
             else:
                 result = eng.run(req, ctx)
-        conn.send(("result", result))
-    except BaseException as e:  # child must turn every ordinary failure into a stable wire error
-        status = 1
+        emit("result", result)
+        return True
+    except BaseException as error:  # child must turn every ordinary failure into a stable wire error
         with contextlib.suppress(Exception):
-            conn.send(("error", _child_error(eid, backend, e)))
+            send(("error", _child_error(eid, backend, error)))
+        return False
+
+
+def _run_engine_child_loop(  # noqa: PLR0913
+    conn: Any,
+    cancel: Any,
+    infer_lock: Any,
+    engine_ids: Sequence[str] | None,
+    eid: str,
+    backend: str,
+    params: dict[str, Any],
+    stderr_path: Path,
+) -> None:
+    """Spawn target for a warm isolated child: one engine configuration, any number of sequential jobs."""
+    _child_stderr_to_path(stderr_path)
+    try:
+        eng = None
+        while True:
+            try:
+                command = conn.recv()
+            except (EOFError, BrokenPipeError, OSError):
+                break
+            if not command or command[0] == "stop":
+                break
+            _, req, scratch, threads = command
+            conn.send(("started", None))
+            if eng is None:
+                eng = worker_engines(engine_ids).get(eid)
+            if eng is None:
+                conn.send(("error", {"kind": "unavailable", "message": f"this worker child could not load {eid}"}))
+                continue
+            _run_engine_child_job(conn.send, cancel, infer_lock, eng, eid, req, backend, params, scratch, threads)
+    except BaseException as error:
+        with contextlib.suppress(Exception):
+            conn.send(("error", _child_error(eid, backend, error)))
     finally:
         with contextlib.suppress(Exception):
             conn.close()
@@ -498,7 +578,7 @@ def _run_engine_child(  # noqa: PLR0913
             sys.stdout.flush()
             sys.stderr.flush()
         if CHILD_HARD_EXIT:
-            os._exit(status)
+            os._exit(0)
 
 
 CHILD_HARD_EXIT = True  # tests that run the child target in-process turn this off
@@ -510,10 +590,14 @@ def _child_stderr_file(scratch: Path) -> Path:
 
 def _child_stderr_to_file(scratch: Path) -> None:
     """Send the child's stderr (native crash messages included) to a file the parent can quote."""
+    _child_stderr_to_path(_child_stderr_file(scratch))
+
+
+def _child_stderr_to_path(path: Path) -> None:
     if not CHILD_HARD_EXIT:
         return
     with contextlib.suppress(Exception):
-        f = open(_child_stderr_file(scratch), "ab", buffering=0)  # noqa: SIM115, PTH123 - lives as long as the process
+        f = open(path, "ab", buffering=0)  # noqa: SIM115, PTH123 - lives as long as the process
         os.dup2(f.fileno(), 2)
         sys.stderr = open(2, "w", buffering=1, closefd=False)  # noqa: SIM115, PTH123
 
@@ -524,6 +608,20 @@ def _pending(conn: Any) -> bool:
         return bool(conn.poll())
     except (BrokenPipeError, EOFError, OSError):
         return False
+
+
+@dataclass
+class WarmChild:
+    """One isolated process that owns one engine configuration and its model-session caches."""
+
+    process: Any
+    conn: Any
+    cancel: Any
+    key: tuple
+    backend: str
+    stderr_path: Path
+    last_used: float
+    busy: bool = False
 
 
 def busy_from_cmd(cmd: str) -> Callable[[], str]:
@@ -619,6 +717,13 @@ class Worker:
         # unless the operator raises it (a card with room for two sessions).
         self.children = threading.BoundedSemaphore(max(1, int(os.environ.get("RUSHES_WORKER_GPU_CHILDREN", "1") or 1)))
         self.sessions = DeviceSessions(vram_policy, vram_probe)  # one model configuration resident at a time
+        try:
+            self.child_idle_s = max(0.0, float(os.environ.get("RUSHES_WORKER_CHILD_IDLE_S", "180") or 0))
+        except ValueError:
+            self.child_idle_s = 180.0
+        self._warm_lock = threading.Lock()
+        self._warm_children: list[WarmChild] = []
+        self._closed = False
         self.inflight = threading.BoundedSemaphore(max(2, int(max_inflight)))
         self.active: dict[str, JobControl] = {}
         self.active_lock = threading.Lock()
@@ -630,6 +735,8 @@ class Worker:
         self.stats = {"runs": 0, "chunks": 0}
         self._probed: tuple[float, dict] | None = None
         threading.Thread(target=self._watch_leases, daemon=True, name="rushes-worker-leases").start()
+        threading.Thread(target=self._reap_warm_children, daemon=True, name="rushes-worker-child-reaper").start()
+        atexit.register(self.close)
 
     # ---- engines
     def engines(self) -> dict[str, Any]:
@@ -853,6 +960,111 @@ class Worker:
         finally:
             self.children.release()
 
+    def _warm_key(self, eid: str, backend: str, params: dict[str, Any]) -> tuple:
+        return (tuple(self.engine_ids or ()), eid, backend, json.dumps(params, sort_keys=True, default=str))
+
+    def _new_warm_child(self, key: tuple, eid: str, backend: str, params: dict[str, Any]) -> WarmChild:
+        parent, child_conn = self.mp.Pipe(duplex=True)
+        cancel = self.mp.Event()
+        stderr_path = self.root / f"child-stderr-{time.monotonic_ns()}-{threading.get_ident()}.txt"
+        process = self.mp.Process(
+            target=_run_engine_child_loop,
+            args=(child_conn, cancel, self.gpu, self.engine_ids, eid, backend, params, stderr_path),
+            name=f"rushes-{eid.replace('/', '-')}",
+        )
+        process.start()
+        child_conn.close()
+        return WarmChild(process, parent, cancel, key, backend, stderr_path, time.monotonic(), busy=True)
+
+    def _stop_warm_child(self, child: WarmChild, *, graceful: bool = True) -> None:
+        """Remove and end a child; return only after its process (and therefore its GPU allocations) is gone."""
+        with self._warm_lock:
+            with contextlib.suppress(ValueError):
+                self._warm_children.remove(child)
+        process = child.process
+        if graceful and process.is_alive():
+            with contextlib.suppress(Exception):
+                child.conn.send(("stop",))
+            process.join(2)
+        if process.is_alive():
+            process.terminate()
+            process.join(5)
+        if process.is_alive():
+            process.kill()
+            process.join(5)
+        with contextlib.suppress(Exception):
+            child.conn.close()
+        with contextlib.suppress(Exception):
+            process.close()
+        child.stderr_path.unlink(missing_ok=True)
+        with self._warm_lock:
+            same_key_resident = any(item.key == child.key and item.process.is_alive() for item in self._warm_children)
+        with self.sessions.cv:
+            if not self.sessions.users and self.sessions.key == child.key[1:] and not same_key_resident:
+                self.sessions.key = None
+                self.sessions.cv.notify_all()
+
+    def _take_warm_child(self, key: tuple, eid: str, backend: str, params: dict[str, Any]) -> tuple[WarmChild, bool]:
+        now = time.monotonic()
+        retire: list[WarmChild] = []
+        chosen: WarmChild | None = None
+        with self._warm_lock:
+            for child in list(self._warm_children):
+                expired = self.child_idle_s > 0 and now - child.last_used >= self.child_idle_s
+                if not child.busy and (not child.process.is_alive() or expired):
+                    self._warm_children.remove(child)
+                    retire.append(child)
+            if self.child_idle_s > 0:
+                chosen = next(
+                    (child for child in self._warm_children if not child.busy and child.key == key and child.process.is_alive()),
+                    None,
+                )
+            if chosen is not None:
+                chosen.busy = True
+                chosen.cancel.clear()
+            else:
+                # A new configuration never overlaps an idle old one: end it and free its device allocations first.
+                for child in list(self._warm_children):
+                    if not child.busy and child.key != key:
+                        self._warm_children.remove(child)
+                        retire.append(child)
+        for child in retire:
+            self._stop_warm_child(child)
+        if chosen is not None:
+            return chosen, True
+        child = self._new_warm_child(key, eid, backend, params)
+        with self._warm_lock:
+            self._warm_children.append(child)
+        return child, False
+
+    def _release_warm_child(self, child: WarmChild) -> None:
+        with self._warm_lock:
+            child.last_used = time.monotonic()
+            child.busy = False
+
+    def _repair_infer_lock(self) -> None:
+        """Recover the process-shared inference gate when its owning child died while holding it."""
+        with self._warm_lock:
+            another_running = any(child.busy and child.process.is_alive() for child in self._warm_children)
+        if not another_running and self.gpu.locked():
+            with contextlib.suppress(ValueError):
+                self.gpu.release()
+
+    def _reap_warm_children(self) -> None:
+        while not self._closed:
+            time.sleep(1.0)
+            if self.child_idle_s <= 0:
+                continue
+            now = time.monotonic()
+            with self._warm_lock:
+                expired = [
+                    child for child in self._warm_children if not child.busy and now - child.last_used >= self.child_idle_s
+                ]
+                for child in expired:
+                    self._warm_children.remove(child)
+            for child in expired:
+                self._stop_warm_child(child)
+
     def _isolated_run_child(  # noqa: PLR0913
         self,
         eid: str,
@@ -868,34 +1080,27 @@ class Worker:
         job_diagnostics: Callable[[dict], None],
         vram: dict,
     ) -> Any:
-        """Run one GPU engine in a fresh spawn child and drain its events while watching cancellation and VRAM."""
-        parent, child = self.mp.Pipe(duplex=False)
-        cancelled = self.mp.Event()
-        process = self.mp.Process(
-            target=_run_engine_child,
-            args=(child, cancelled, self.gpu, self.engine_ids, eid, req, backend, params, out, threads),
-            name=f"rushes-{eid.replace('/', '-')}",
-        )
+        """Run one GPU job in a reusable isolated child while watching cancellation and VRAM."""
+        key = self._warm_key(eid, backend, params)
+        child, reused = self._take_warm_child(key, eid, backend, params)
+        parent, cancelled, process = child.conn, child.cancel, child.process
         before = self.sessions.probe(backend)
         vram["before"] = before
         vram["child_peak"] = before
+        vram["reused"] = reused
         result: Any = None
         error: dict[str, str] | None = None
         cancel_at: float | None = None
-        done_at: float | None = None
-        t_spawn = time.monotonic()
-        process.start()
-        child.close()
+        t_job = time.monotonic()
+        stderr_at = child.stderr_path.stat().st_size if child.stderr_path.exists() else 0
         try:
-            while process.is_alive() or _pending(parent):
+            with contextlib.suppress(BrokenPipeError, OSError):  # it died while idle: the loop below reports its exit
+                parent.send(("job", req, out, threads))
+            while result is None and error is None and (process.is_alive() or _pending(parent)):
                 if control.event.is_set():
                     cancelled.set()
                     cancel_at = cancel_at or time.monotonic()
                     if time.monotonic() - cancel_at >= CANCEL_GRACE_S and process.is_alive():
-                        process.terminate()
-                if (result is not None or error is not None) and process.is_alive():
-                    done_at = done_at or time.monotonic()
-                    if time.monotonic() - done_at >= 10:  # sent its answer but hangs in teardown: the driver frees it
                         process.terminate()
                 sample = self.sessions.probe(backend)
                 peak = vram.get("child_peak")
@@ -915,9 +1120,9 @@ class Worker:
                 except (EOFError, BrokenPipeError, OSError):
                     break
                 if "first_message_s" not in vram:
-                    vram["first_message_s"] = round(time.monotonic() - t_spawn, 2)  # spawn + imports + registry
+                    vram["first_message_s"] = round(time.monotonic() - t_job, 2)
                 if kind == "log" and "first_batch_s" not in vram and " batch " in str(value):
-                    vram["first_batch_s"] = round(time.monotonic() - t_spawn, 2)  # + model and session load
+                    vram["first_batch_s"] = round(time.monotonic() - t_job, 2)
                 if kind == "log":
                     job_log(value)
                 elif kind == "warning":
@@ -930,22 +1135,46 @@ class Worker:
                     result = value
                 elif kind == "error":
                     error = value
+        except BaseException:
+            self._stop_warm_child(child, graceful=False)
+            self._repair_infer_lock()
+            vram["child_reusable"] = False
+            raise
+        if result is None and error is None:
+            process.join(1)
+        if not process.is_alive():
             process.join()
-        finally:
-            if process.is_alive():
-                process.terminate()
-                process.join(5)
-                if process.is_alive():
-                    process.kill()
-                    process.join(5)
-            parent.close()
         exitcode = process.exitcode
-        process.close()  # releases the parent-side Windows process handle as soon as the child has exited
+        crash_tail = ""
+        if result is None:
+            with contextlib.suppress(Exception):
+                with open(child.stderr_path, "rb") as stderr:
+                    stderr.seek(stderr_at)
+                    crash_tail = stderr.read().decode(errors="replace").strip()[-600:]
+        after_job = self.sessions.probe(backend)
+        vram["after_job"] = after_job
+        reusable = (
+            process.is_alive()
+            and (result is not None or error is not None)
+            and not control.event.is_set()
+            and (error or {}).get("kind") != "oom"
+            and self.child_idle_s > 0
+            and self.sessions.policy.keep_warm != "none"
+            and (_free(after_job) is None or _free(after_job) >= self.sessions.policy.headroom_mib)
+        )
+        if reusable:
+            self._release_warm_child(child)
+        else:
+            self._stop_warm_child(child, graceful=process.is_alive() and not control.event.is_set())
+            if result is None or control.event.is_set():
+                self._repair_infer_lock()
+        vram["child_reusable"] = reusable
         vram["after_exit"] = self.sessions.probe(backend)
-        vram["child_total_s"] = round(time.monotonic() - t_spawn, 2)
+        vram["child_total_s"] = round(time.monotonic() - t_job, 2)
         job_log(
-            f"child startup: first message {vram.get('first_message_s', '-')} s, first batch "
-            f"{vram.get('first_batch_s', '-')} s, whole child {vram['child_total_s']} s"
+            f"child startup: {'warm child reused' if reused else 'spawned child'}, first message "
+            f"{vram.get('first_message_s', '-')} s, first batch {vram.get('first_batch_s', '-')} s, "
+            f"job {vram['child_total_s']} s"
         )
         if control.event.is_set():
             raise EngineError("failed", f"remote job cancelled ({control.reason or 'client request'})")
@@ -954,12 +1183,10 @@ class Worker:
         if result is None:
             code = exitcode
             kind = "oom" if code in (-9, 9, 137, -1073741801, -1073741676, -1073740791) else "failed"
-            tail = ""
-            with contextlib.suppress(Exception):
-                tail = _child_stderr_file(out).read_text(errors="replace").strip()[-600:]
             raise EngineError(
                 kind,
-                f"{eid} worker child exited with code {code} without a result" + (f"; stderr: {tail}" if tail else ""),
+                f"{eid} worker child exited with code {code} without a result"
+                + (f"; stderr: {crash_tail}" if crash_tail else ""),
             )
         return result
 
@@ -1170,6 +1397,19 @@ class Worker:
                 _rmtree(self.jobs / jid)
 
     # ---- lifecycle
+    def close(self) -> None:
+        """End every isolated child so none can outlive the worker."""
+        with self._warm_lock:
+            if self._closed:
+                return
+            self._closed = True
+            children = list(self._warm_children)
+        for child in children:
+            self._stop_warm_child(child, graceful=not child.busy)
+        with self.sessions.cv:
+            self.sessions.key = None
+            self.sessions.cv.notify_all()
+
     def serve(self, server: ThreadingHTTPServer) -> None:
         """Serve until stopped, or until ``idle_exit_s`` passes without a request (and no job is running)."""
         if self.idle_exit_s > 0:
@@ -1187,6 +1427,7 @@ class Worker:
             server.serve_forever()
         finally:
             server.server_close()
+            self.close()
 
 
 def _stream_run(worker: Worker, msg: dict, write: Callable[[dict], None]) -> None:

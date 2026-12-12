@@ -774,6 +774,12 @@ class _Piece:
         self.stage = ev.open_stage  # the stage that opened the piece: a tick from its worker threads still counts for it
         self.last = float("-inf")
         self.last_n = 0
+        self.ready_at: float | None = None
+        self.ready_n: int | None = None  # frames already done when the rate clock started
+
+    def model_ready(self) -> None:
+        """Start the frame-rate clock after a remote model's one-time startup/load delay."""
+        self.ready_at, self.ready_n = _clock(), None
 
     def tick(self, n: float, image: Any = None, alpha: Any = None, at: int | None = None, *, force: bool = False) -> None:
         n = min(int(n), self.frames)
@@ -783,7 +789,19 @@ class _Piece:
         self.last, self.last_n = now, n
         done = self.before + n
         lo, hi = self.span
-        self.ev.progress(fraction=lo + (hi - lo) * done / max(1, self.total), frames=done, stage=self.stage)
+        rate = None
+        if self.ready_at is not None and self.ready_n is None:  # the first batch lands with the marker: it is the base
+            self.ready_at, self.ready_n = now, n
+        elif self.ready_at is not None and now > self.ready_at:
+            rate = (n - self.ready_n) / (now - self.ready_at)
+        eta = (self.total - done) / rate if rate else None
+        self.ev.progress(
+            fraction=lo + (hi - lo) * done / max(1, self.total),
+            frames=done,
+            fps=rate,
+            eta_s=eta,
+            stage=self.stage,
+        )
         t = (n if at is None else at) / self.fps if self.fps else None
         t_out = None if self.t_out0 is None or t is None else round(self.t_out0 + t, 3)
         if image is not None:
@@ -833,6 +851,13 @@ def tick(n: float, image: Any = None, alpha: Any = None, at: int | None = None, 
     p = _PIECE.get()
     if p is not None:
         p.tick(n, image, alpha, at, force=force)
+
+
+def model_ready() -> None:
+    """A remote model has loaded; exclude the preceding delay from this piece's progress fps and ETA."""
+    p = _PIECE.get()
+    if isinstance(p, _Piece):
+        p.model_ready()
 
 
 @contextlib.contextmanager

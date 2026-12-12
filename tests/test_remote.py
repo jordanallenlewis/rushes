@@ -1082,6 +1082,22 @@ def test_worker_log_and_protocol_error_text_are_redacted():
     assert key not in error.value.message and "[redacted]" in error.value.message
 
 
+def test_worker_model_ready_line_resets_the_progress_clock(monkeypatch):
+    class Reply:
+        def __enter__(self):
+            return iter((b'{"log": "model ready"}', b'{"ok": true, "job": "abcd1234"}'))
+
+        def __exit__(self, *args):
+            return None
+
+    ready = []
+    monkeypatch.setattr(rm, "model_ready", lambda: ready.append(True))
+    client = rm.Client(cfg("https://worker.test"))
+    client._req = lambda *args, **kwargs: Reply()
+    client.run({}, lambda _line: None)
+    assert ready == [True]
+
+
 # ---------------------------------------------------------------------------------------------- matte split (W43)
 def _split_engine():
     """A matte engine with BiRefNet's remote shape (square proxy, `remote_split`) and a cheap deterministic model."""
