@@ -731,6 +731,11 @@ def align_words(samples: np.ndarray, words: list[dict], emit: Emitter, rate: int
         spans: dict[int, list[int]] = {}
         for k, fr in zip(owner, frames):
             spans.setdefault(k, []).append(f0 + fr)
+        # Places kept from an older path are valid only beside the path that made them. A word this path does not
+        # hold (dropped as unheard, or beyond this chunk's end) lost its place to its neighbours: keeping it would
+        # put it on frames another word now owns.
+        for k in [k for k in pending if k not in spans]:
+            del pending[k]
         for k, fr in spans.items():
             pending.pop(k, None)
             if not ok[k]:  # this word's neighbourhood does not hold its letters: recogniser times, placed below

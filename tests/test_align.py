@@ -350,6 +350,41 @@ def test_property_alignment_keeps_order(take):
             assert w["gap_t0"] <= w["t0"] + 1e-9 and w["t1"] <= w["gap_t1"] + 1e-9
 
 
+# Regression for a stale kept place: a split chunk re-aligned word 4 onto the frames an earlier, wider chunk had kept for
+# word 5, and when the next chunk failed both words were placed on the same frames (found by Hypothesis, issue #122).
+_STALE_ASR = (
+    "one:1.0:1.5 one:1.3:1.8 uh:1.6:2.1 2023:1.9:2.4 one:2.4:2.9 one:2.7:3.2 one:3.5:4.0 one:3.8:4.3 "
+    "one:4.1:4.6 one:4.4:4.9 one:4.7:5.2 one:5.0:5.5 one:5.3:5.8 one:5.6:6.1 one:5.9:6.4 one:6.2:6.7 "
+    "one:6.5:7.0 one:6.8:7.3 one:7.1:7.6 one:7.4:7.9 one:7.9:8.4 one:8.2:8.7 one:8.5:9.0 one:8.8:9.3 "
+    "one:9.1:9.6 one:9.4:9.9 one:9.7:10.2 one:10.0:10.5 one:10.3:10.8 one:10.6:11.1 one:10.9:11.4 "
+    "one:11.2:11.7 one:11.5:12.0 one:11.8:12.3 one:12.1:12.6 one:12.4:12.9 one:12.7:13.2 one:13.0:13.5 "
+    "one:13.3:13.8 one:13.6:14.1 one:13.9:14.4 one:14.2:14.7 one:14.5:15.0 one:14.8:15.3 one:15.1:15.6 "
+    "one:15.4:15.9 one:15.7:16.2 one:16.0:16.5 one:16.3:16.8 "
+)
+_STALE_PLANTED = (
+    "zebra:1.0 zebra:1.3 zebra:1.6 2023:1.9 zebra:2.4 zebra:2.7 zebra:3.5 zebra:3.8 zebra:4.1 zebra:4.4 "
+    "zebra:4.7 zebra:5.0 one:5.3 zebra:5.6 zebra:5.9 zebra:6.2 zebra:6.5 zebra:6.8 zebra:7.1 zebra:7.4 "
+    "zebra:7.9 zebra:8.2 zebra:8.5 zebra:8.8 zebra:9.1 zebra:9.4 zebra:9.7 zebra:10.0 zebra:10.3 "
+    "zebra:10.6 zebra:10.9 zebra:11.2 zebra:11.5 zebra:11.8 zebra:12.1 zebra:12.4 zebra:12.7 zebra:13.0 "
+    "zebra:13.3 zebra:13.6 zebra:13.9 zebra:14.2 zebra:14.5 zebra:14.8 zebra:15.1 zebra:15.4 zebra:15.7 "
+    "zebra:16.0 zebra:16.3 "
+)
+
+
+def test_kept_tail_places_never_put_two_words_on_the_same_frames():
+    asr = [{"w": w, "t0": float(a), "t1": float(b)} for w, a, b in (x.split(":") for x in _STALE_ASR.split())]
+    planted = [(w, float(t)) for w, t in (x.split(":") for x in _STALE_PLANTED.split())]
+    T = int(19.6 / 0.02)
+    out, _n = align.align_words(
+        np.zeros(int(16000 * 19.6), dtype=np.float32),
+        asr,
+        noisy_emitter(planted, T, np.random.default_rng(0), 0.0, [1] * len(planted)),
+    )
+    assert [w["w"] for w in out] == [w["w"] for w in asr]
+    placed = [w for w in out if w["aligned"]]
+    assert all(x["t1"] <= y["t0"] + 1e-9 for x, y in zip(placed, placed[1:]))
+
+
 def test_unheard_interval_does_not_reorder_aligned_words():
     """Minimal stored Hypothesis example: restoring an unheard word after placement put it before the preceding
     aligned word. Its recogniser interval stays fixed, while the conflicting word gives up its alignment."""
