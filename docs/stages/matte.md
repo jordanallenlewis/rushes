@@ -36,6 +36,11 @@ full-resolution luma that may only move the edge inside the low-resolution matte
 the motion-adaptive temporal filter (still pixels average over frames, moving pixels follow at once; strength
 `matte.params.temporal`), and a 0.8 px feather at 1920 px wide.
 
+BiRefNet also repairs model uncertainty wholly inside the subject before those shared steps. A connected region below
+alpha 0.99 becomes solid only when every pixel stays at or above 0.6; it may be enclosed by solid subject and the
+frame border. An outer edge or a real gap has a lower core and is unchanged. This component solve is deterministic,
+linear in the low-resolution pixel count, and the temporal filter then gives it the same stability as the raw matte.
+
 `matte.stride` controls low-resolution inference. `1` infers every frame. `2` or `3` infers the first, last and every
 stride-th frame; an in-between alpha is reconstructed before temporal smoothing by warping both neighbouring keyframe
 alphas into it with OpenCV DIS flow on low-resolution luma, then blending by temporal distance. If more than 10 % of

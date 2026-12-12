@@ -557,11 +557,20 @@ def test_skin_quality_gates_reject_hard_patch_and_texture_killing():
     smoothed = np.clip(np.rint(ndi.gaussian_filter(img.astype(np.float32), (3, 3, 0))), 0, 255).astype(np.uint8)
     killed = {"pieces": {"0": measured(smoothed, soft_mask)}}
     patched = img.copy()
-    patched[:, SIZE // 2 :] = np.clip(patched[:, SIZE // 2 :].astype(np.int16) + 8, 0, 255).astype(np.uint8)
+    patched[:, SIZE // 2 :] = np.clip(patched[:, SIZE // 2 :].astype(np.int16) + 4, 0, 255).astype(np.uint8)
     patch = {"pieces": {"0": measured(patched, soft_mask)}}
+    soft = img.copy().astype(np.int16)
+    yy, xx = np.mgrid[:SIZE, :SIZE]
+    low_level = np.rint(3 * np.exp(-((xx - 125) ** 2 + (yy - 125) ** 2) / (2 * 34**2))).astype(np.int16)
+    low_level *= soft_mask >= 0.5
+    soft += low_level[..., None]
+    rounded = {"pieces": {"0": measured(np.clip(soft, 0, 255).astype(np.uint8), soft_mask)}}
     assert not skin_gates(hard)[0]["skin_mask_softness"]
     assert not skin_gates(killed)[0]["skin_texture_kept"]
+    assert patch["pieces"]["0"]["patch_gradient"] > 0.6 / 255
     assert not skin_gates(patch)[0]["skin_texture_kept"]
+    assert rounded["pieces"]["0"]["patch_gradient"] < 0.6 / 255
+    assert skin_gates(rounded)[0]["skin_texture_kept"]
 
 
 def _yuv(f: Path, first: int, n: int) -> np.ndarray:

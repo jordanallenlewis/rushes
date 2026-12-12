@@ -68,7 +68,7 @@ CLAMP_TOL = 0.05  # refine_alpha: how far outside every background estimate a ba
 GUIDE_EPS = 1e-3  # guided filter regulariser (luma variance units)
 RANGE_TOL = 0.05  # band_range: allowed excess over the local [min, max] luma
 SUBJECT_REACH = 24  # composite_yuv: px (at 1920 wide, at least 12) of subject whose luma range bounds an edge's foreground
-SUBJECT_ALPHA = 0.95  # composite_yuv: the subject samples that range is taken from (definite foreground)
+SUBJECT_ALPHA = 0.95  # definite subject samples; lower-alpha targets cannot define their own foreground range
 REC709 = np.array([0.2126, 0.7152, 0.0722], np.float32)
 FOCUS_EMA = 0.8  # weight of the previous frame's focus disparity (no focus breathing)
 MIN_PX = 64  # pixels needed to measure the focus or the far plane
@@ -198,9 +198,9 @@ def composite_yuv(
     sample itself, by more than the half code rounding absorbs.  Camera footroom (luma stored below code 16) that is
     clamped to black is the source's own excursion, not a clip.
 
-    Before any of that the band's alpha is made consistent with the frame (`consistent_alpha_yuv`, bokeh/2's
-    `refine_alpha` consistency step on luma): a band sample outside every estimate of the background under it cannot
-    be mostly background, so its alpha is raised to the least value that explains it.  Without it a dark,
+    Before any of that the subject side of the band (alpha >= 0.5) is made consistent with the frame
+    (`consistent_alpha_yuv`, bokeh/2's `refine_alpha` consistency step on luma): a sample outside every estimate of
+    the background under it cannot be mostly background, so its alpha is raised to the least value that explains it. Without it a dark,
     motion-blurred hand the matte gave 0.5 over a bright wall had its foreground clamped to black and came out a
     translucent ghost hand, far outside the band's local range; clamps alone cannot fix an alpha that is too low.
     ``return_alpha`` appends the alpha actually used for compositing. QA keeps the original matte so alpha correction
@@ -225,7 +225,7 @@ def composite_yuv(
             av = ap[band]
             sv, nv, ov = (x[band].astype(np.float32) for x in (src, bn, bo))
             if i == 0:  # aF within a * the local subject luma range (codes relative to black; [0, a] without one)
-                f_lo, f_hi = subject_luma_range(src, ap, band, float(lo), float(hi))
+                f_lo, f_hi = subject_luma_range(src, ap, band, float(lo), float(hi), fallback=ov, fallback_mask=av < 0.5)
                 fg = np.clip((sv - lo) - (1.0 - av) * (ov - lo), av * (f_lo - lo), av * (f_hi - lo))
                 physical = lo + fg + (1.0 - av) * (nv - lo)
             else:
@@ -266,17 +266,18 @@ A_MAX = 0.999  # consistent_alpha_yuv never makes a band sample hard subject (th
 
 
 def consistent_alpha_yuv(y: np.ndarray, alpha: np.ndarray, old_y: np.ndarray, black: float, white: float) -> np.ndarray:
-    """The matte's soft band (``EDGE_LO <= a < 1``) made consistent with the luma plane ``y`` (stored codes).
+    """The matte's subject-side soft band (``0.5 <= a < 1``) made consistent with luma ``y`` (stored codes).
 
     On the band ``I = a F + (1 - a) B``.  The background under a band sample is somewhere in the envelope of the old
     background estimate ``old_y`` and the visible background (alpha below ``EDGE_LO``) within 12 px at 1920 wide (at
     least 6), as in `refine_alpha`.  A sample darker than that envelope by more than `CLAMP_TOL` (of the code span)
     needs at least ``(B - I) / (B - F_lo)`` of foreground, brighter ``(I - B) / (F_hi - B)``, where ``F_lo`` / ``F_hi``
     is the local subject luma range (`subject_luma_range`, black / white without one); alpha is raised to that, never
-    lowered, at most `A_MAX`.  A dark chair arm the matte left in the band stays background while the same arm is
-    visible beside it (it lies inside the envelope)."""
+    lowered, at most `A_MAX`. Below 0.5 the matte says background: promoting an unobserved plate mismatch there made
+    hard, block-shaped foreground in narrow gaps. The foreground-range clamp still bounds those samples. A dark chair
+    arm the matte left in the band stays background while the same arm is visible beside it."""
     a = np.asarray(alpha, np.float32)
-    band = (a >= EDGE_LO) & (a < 1.0)
+    band = (a >= 0.5) & (a < 1.0)
     if not band.any():
         return a
     H, W = a.shape
@@ -301,11 +302,18 @@ def consistent_alpha_yuv(y: np.ndarray, alpha: np.ndarray, old_y: np.ndarray, bl
 
 
 def subject_luma_range(
-    y: np.ndarray, alpha: np.ndarray, band: np.ndarray, black: float, white: float
+    y: np.ndarray,
+    alpha: np.ndarray,
+    band: np.ndarray,
+    black: float,
+    white: float,
+    fallback: np.ndarray | None = None,
+    fallback_mask: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Per ``band`` sample of the luma plane ``y`` (stored codes): the min and max of the subject's definite samples
+    """Per ``band`` sample of the luma plane ``y`` (stored codes): the min and max of definite subject samples
     (``alpha >= SUBJECT_ALPHA``) within `SUBJECT_REACH` px at 1920 wide (at least 12 px); ``(black, white)`` where no
-    subject sample is in reach.
+    subject sample is in reach. Where ``fallback_mask`` is true, ``fallback`` supplies both bounds when no subject is
+    in reach; the composite uses the old background there to keep a low-alpha gap blurred.
 
     Measured on blocks of ``W // 960`` px (each block's min and max, so no sample is averaged away), the same scale
     as the ``bokeh_band_range`` window."""
@@ -313,7 +321,15 @@ def subject_luma_range(
     reach = max(12, round(SUBJECT_REACH * W / 1920))
     f_lo, f_hi = _masked_range(y, np.asarray(alpha) >= SUBJECT_ALPHA, band, reach)
     found = np.isfinite(f_lo)
-    return np.where(found, f_lo, black).astype(np.float32), np.where(found, f_hi, white).astype(np.float32)
+    use_fallback = np.zeros_like(found) if fallback_mask is None else np.asarray(fallback_mask, bool)
+    use_fallback &= fallback is not None
+    fallback_values = black if fallback is None else np.asarray(fallback, np.float32)
+    low_default = np.where(use_fallback, fallback_values, black)
+    high_default = np.where(use_fallback, fallback_values, white)
+    return (
+        np.where(found, f_lo, low_default).astype(np.float32),
+        np.where(found, f_hi, high_default).astype(np.float32),
+    )
 
 
 def _masked_range(y: np.ndarray, mask: np.ndarray, band: np.ndarray, reach: int) -> tuple[np.ndarray, np.ndarray]:

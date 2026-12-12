@@ -216,6 +216,61 @@ def test_no_subject_colour_in_plate():
     assert abs(float(plate2[still[1] >= 0.5].mean()) - 115.0) < 12.0  # filled with the scene's grey level
 
 
+def test_unseen_plate_fill_does_not_make_a_seam_across_a_bright_background_gap():
+    """A soft matte lobe can mark a real gap as hidden in every plate sample. The push-pull guess must not replace
+    that visible gap with a dark box, while the nearby definite subject must remain isolated from the blur."""
+    from rushes.picture.bokeh import band_range_luma, composite, composite_yuv, layered_blur
+    from rushes.picture.plate import recover_unseen_background
+    from rushes.picture.yuv import layout, rgb_to_yuv
+    from rushes.stages.bokeh import _qa_luma_planes
+
+    H, W = 64, 128
+    frame = np.full((H, W, 3), 0.8, np.float32)  # bright wall
+    frame[:, 24:44] = 0.12  # dark chair arm
+    frame[:, 82:] = 0.42  # subject
+    alpha = np.zeros((H, W), np.float32)
+    alpha[18:54, 66:82] = 0.3  # false soft lobe across part of the real wall gap
+    alpha[:, 82:] = 1.0
+    plate = frame.copy()
+    unseen = np.zeros((H, W), bool)
+    unseen[18:54, 66:] = True
+    plate[unseen] = 0.18  # push-pull chose the dark side of the never-seen region
+
+    repaired, used = recover_unseen_background(frame, alpha, plate, unseen, grow_px=2)
+    old = composite(frame, alpha, layered_blur(plate, None, 4.0), plate)
+    new = composite(frame, alpha, layered_blur(repaired, None, 4.0), repaired)
+    gap = (slice(24, 48), slice(68, 78))
+    assert used and float(new[gap].mean()) > float(old[gap].mean()) + 0.15
+    # The hard horizontal edge of the bad unseen fill is gone, and hard subject pixels are bit-exact.
+    old_step = np.abs(np.diff(old[:, 68, 0]))
+    new_step = np.abs(np.diff(new[:, 68, 0]))
+    assert float(new_step.max()) < 0.5 * float(old_step.max())
+    assert np.array_equal(new[:, 82:], frame[:, 82:])
+
+    lay = layout("yuv420p")
+    assert lay is not None
+    base = rgb_to_yuv(frame, "bt709", "tv", lay)
+    planes, background, clipped = composite_yuv(
+        base,
+        alpha,
+        layered_blur(repaired, None, 4.0),
+        repaired,
+        (W, H),
+        "bt709",
+        "tv",
+        lay,
+        keep=alpha >= 1.0,
+        return_background=True,
+        return_clipped=True,
+    )
+    qa_out, qa_src, qa_blur, qa_alpha, qa_clipped = _qa_luma_planes(
+        planes[0], base[0], background[0], alpha, clipped, (W, H), "tv", lay
+    )
+    bad, total, clipped_count = band_range_luma(qa_out, qa_alpha, qa_blur, qa_src, quantum=1 / 219, clipped=qa_clipped)
+    assert total > 0 and bad == clipped_count == 0
+    assert np.array_equal(planes[0][:, 82:], base[0][:, 82:])
+
+
 def test_background_high_frequency_drops():
     """The 3 px checker loses most of its high-frequency energy at the default strength, flat or with depth; a pixel
     at defocus 0 (in focus) keeps it."""
@@ -298,13 +353,13 @@ def test_planar_composite_matches_bokeh2_with_stated_soft_edge_tolerance():
 
 @settings(max_examples=30, deadline=None)
 @given(
-    alpha=st.floats(min_value=0.1, max_value=0.95, allow_nan=False, allow_infinity=False),
+    alpha=st.floats(min_value=0.5, max_value=0.94, allow_nan=False, allow_infinity=False),
     foreground=st.floats(min_value=0.15, max_value=0.85, allow_nan=False, allow_infinity=False),
     old_bg=st.floats(min_value=0.1, max_value=0.9, allow_nan=False, allow_infinity=False),
     new_bg=st.floats(min_value=0.1, max_value=0.9, allow_nan=False, allow_infinity=False),
 )
 def test_planar_composite_edge_band_recovers_the_premultiplied_foreground(alpha, foreground, old_bg, new_bg):
-    """On every soft-band alpha, the YUV fast path obeys I=aF+(1-a)Bold -> aF+(1-a)Bnew to quantisation."""
+    """On the subject side of the soft band, YUV obeys I=aF+(1-a)Bold -> aF+(1-a)Bnew to quantisation."""
     from rushes.picture.bokeh import composite_yuv
     from rushes.picture.yuv import layout, rgb_to_yuv
 
@@ -943,9 +998,9 @@ def test_planar_composite_bounds_the_premultiplied_foreground(source_luma):
         base, a, plate, plate, (W, H), "bt709", "tv", lay, keep=a >= 1.0,
         return_background=True, return_clipped=True, return_alpha=True,
     )  # fmt: skip
-    # Nothing in the background explains a black or near-white sample: it is foreground (bokeh/2's refine_alpha),
-    # so it keeps its own luma and the gate measures it against the alpha the composite used.
-    assert float(used[:, 32:36].min()) > 0.5
+    # Alpha 0.1 is the background side of the edge and is not promoted from an unreliable plate mismatch. The local
+    # subject-colour clamp, rather than a discontinuous alpha correction, keeps the result in range.
+    assert np.array_equal(used, a)
     qa_out, qa_src, qa_blur, qa_a, qa_clipped = _qa_luma_planes(
         planes[0], base[0], background[0], used, clipped, (W, H), "tv", lay
     )
@@ -985,8 +1040,8 @@ def test_planar_composite_keeps_the_foreground_within_the_local_subject_range(su
     assert np.array_equal(planes[0][:, 36:], base[0][:, 36:])  # the subject itself is untouched
 
 
-def test_planar_composite_without_subject_in_reach_keeps_the_physical_clamp():
-    """Far from any alpha >= 0.5 sample there is no local subject colour: the clamp stays ``[0, a]``."""
+def test_planar_composite_without_subject_in_reach_uses_background_not_a_fake_foreground():
+    """Far from any alpha >= 0.5 sample, a low-alpha feature is background rather than black/white foreground."""
     from rushes.picture.bokeh import composite_yuv
     from rushes.picture.yuv import layout, rgb_to_yuv
 
@@ -1001,8 +1056,7 @@ def test_planar_composite_without_subject_in_reach_keeps_the_physical_clamp():
     plate = np.full((H, W, 3), 0.3, np.float32)  # the low-resolution plate misses that brightness
     base = rgb_to_yuv(frame, "bt709", "tv", lay)
     planes = composite_yuv(base, a, plate, plate, (W, H), "bt709", "tv", lay, keep=a >= 1.0)
-    # aF = min(0.6 - 0.7 * 0.3, 0.3) = 0.3: out = 0.3 + 0.7 * 0.3 = 0.51
-    assert abs(float(planes[0][:, 8:12].mean()) - (16 + 0.51 * 219)) <= 1.0
+    assert abs(float(planes[0][:, 8:12].mean()) - (16 + 0.3 * 219)) <= 1.0
 
 
 def _ghost_hand_scene(width: int = 192):
@@ -1046,8 +1100,8 @@ def test_planar_composite_makes_an_inconsistent_alpha_consistent_instead_of_a_gh
     assert total > 0 and bad == 0
 
 
-def test_band_range_uses_original_matte_for_subject_samples_after_alpha_correction():
-    """A corrected alpha-0.1 background feature cannot admit its own 0.2 luma into the range over a 0.6 plate."""
+def test_band_range_does_not_admit_a_low_alpha_background_sample_as_subject():
+    """An alpha-0.1 background feature cannot admit its own 0.2 luma into the range over a 0.6 plate."""
     from rushes.picture.bokeh import band_range_luma, composite_yuv
     from rushes.picture.yuv import layout, rgb_to_yuv
     from rushes.stages.bokeh import _qa_luma_planes
@@ -1072,12 +1126,12 @@ def test_band_range_uses_original_matte_for_subject_samples_after_alpha_correcti
         return_clipped=True,
         return_alpha=True,
     )
-    assert float(corrected.min()) > 0.5
+    assert np.array_equal(corrected, alpha)
     qa_out, qa_src, qa_blur, qa_alpha, qa_clipped = _qa_luma_planes(
         planes[0], base[0], background[0], alpha, clipped, (W, H), "tv", lay
     )
     bad, total, _ = band_range_luma(qa_out, qa_alpha, qa_blur, qa_src, quantum=1 / 219, clipped=qa_clipped)
-    assert total == H * W and bad == total
+    assert total == H * W and bad == 0
 
 
 def test_planar_composite_leaves_a_band_alpha_the_visible_background_explains():
