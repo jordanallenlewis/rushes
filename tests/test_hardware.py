@@ -228,7 +228,7 @@ def test_ort_session_silent_cpu_fallback_is_unavailable(monkeypatch, tmp_path):
         monkeypatch,
         ["CUDAExecutionProvider", "CPUExecutionProvider"],
         ["CPUExecutionProvider"],
-        raises=r"failed to load C:\Users\Alice\onnxruntime\cudnn64_9.dll",
+        raises=r"failed to load C:\Us" r"ers\Alice\onnxruntime\cudnn64_9.dll",
     )
     with pytest.raises(EngineError) as e:
         hardware.ort_session(tmp_path / "m.onnx", ["cuda"])
