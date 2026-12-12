@@ -669,6 +669,37 @@ def fits(c: list[list], max_chars: int, lines: int) -> bool:
     return len(rows) <= lines and all(len(_txt(row)) <= max_chars for row in rows)
 
 
+def _speech_split(c: list[list], r: Reading, end: float | None) -> int | None:
+    """Prefer a breath or repeated phrase opener when a cue gives away later words."""
+    early = c[-1][0] - c[0][0] > 1.0 + EPS_T
+
+    def pause(j: int) -> float:
+        return c[j][0] - c[j - 1][1]
+
+    def readable(part: list[list], until: float | None) -> bool:
+        frames = _need_f(len(_txt(part)), r) + r.gap_frames
+        return until is None or (until - part[0][0] + EPS_T) * r.fps >= frames
+
+    def list_part(j: int) -> bool:
+        return bool(_opener_rank(c[j])) and any(bare(w[2]) == bare(c[j][2]) for w in c[:j])
+
+    def rank(j: int) -> tuple:
+        lead = max(c[j - 1][0] - c[0][0], c[-1][0] - c[j][0])
+        return (pause(j) > r.pause_s + EPS_T, list_part(j), _tier(c[j - 1]), -round(lead, 4))
+
+    # Keep a trailing word attached unless it follows a pause.
+    choices = (
+        j
+        for j in range(1, len(c))
+        if ((early and list_part(j)) or pause(j) > r.pause_s + EPS_T)  # never inside a phrase said in one go
+        and _clean_break(c, j)
+        and (j < len(c) - 1 or pause(j) > SOFT_PAUSE_S + EPS_T)
+        and readable(c[:j], c[j][0])
+        and readable(c[j:], end)
+    )
+    return max(choices, key=rank, default=None)
+
+
 def fit_reading(
     chunks: list[list[list]],
     max_chars: int,
@@ -749,6 +780,10 @@ def fit_reading(
                 out[a : a + 2] = [out[a] + out[a + 1]]
                 i = max(a - 1, 0)  # the merged cue (and the one before it) are re-checked
                 continue
+        end = out[i + 1][0][0] if i + 1 < len(out) else runtime
+        if j := _speech_split(out[i], r, end):
+            out[i : i + 1] = [out[i][:j], out[i][j:]]
+            continue
         i += 1
     _merge_unshowable(out, r, runtime, max_chars, wrap)  # last: every earlier step can change a cue's length
     return out
@@ -1838,6 +1873,7 @@ def _emphasis_captions(
 
 @stage(
     "captions",
+    version=2,
     reads=["captions", "transcribe.language", "brand_values", "render.width", "render.height", "platforms"],
     inputs=_inputs,
     outputs=["work/words_out.json", "work/captions.ass"],

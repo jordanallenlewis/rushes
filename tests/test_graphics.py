@@ -945,3 +945,24 @@ def test_graphics_stage_records_each_cards_text_size(ctx_factory, fake_graphics)
     assert run_stage(ctx, load_stages()["graphics"])
     (ov,) = [o for o in overlays.load(ctx) if o["owner"] == "graphics"]
     assert ov["text_px"] == pytest.approx(30.0 * 720 / 1080)  # the lower third's second line at 720 lines
+
+
+@pytest.mark.parametrize(
+    ("next_word", "at", "end", "reason"),
+    [
+        ("three", 4.025, 4, "ended before"),
+        ("3", 2.5, 3, "kept minimum 2s despite"),
+        ("a fifth", 4.5, 4.5, "ended before"),
+        ("ten", 4.5, 6, "callout '10 miles'"),
+    ],
+)
+def test_stat_card_ends_at_a_different_number(ctx_factory, next_word, at, end, reason):
+    from rushes.stages.graphics import cues
+
+    words = _said("10 miles", 1) + _said("ten again", 2) + _said(next_word, at)
+    ctx = _ctx(ctx_factory, words=words, **{"graphics.callouts": {"10 miles": {"title": "10"}}})
+    (card,) = cues(ctx)
+    assert card["f1"] == end * FPS
+    assert reason in card["why"]
+    if end < 6:
+        assert f"{at:.3f}s" in card["why"]

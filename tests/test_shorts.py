@@ -614,8 +614,8 @@ def test_reframed_short_from_the_master(tmp_path):
             assert np.abs(zone.astype(int) - BG).max() <= 12, f
         right = fr[f, :, sb[2] :].astype(int)  # the face may pass under the buttons; no overlay colour may
         assert (right.max(2) - right.min(2)).max() <= 40, f
-    # captions were burned: bright text in the caption band on a frame with words
-    assert (gray[round(1.0 * 30), band_top : sb[3]] > 200).sum() > 50
+    # Sample "built" at 0.6 s. The frame at 1 s falls in the gap before "a small robot."
+    assert (gray[round(0.6 * 30), band_top : sb[3]] > 200).sum() > 50
     # and never inside the right-hand zone
     assert (gray[:, band_top : sb[3], sb[2] :] > 200).sum() == 0
 

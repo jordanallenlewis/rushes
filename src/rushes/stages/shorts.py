@@ -213,7 +213,7 @@ def drop_mezzanine(ctx: Ctx) -> None:
 
 @stage(
     "shorts",
-    version=2,
+    version=3,
     reads=[
         *("shorts", "captions", "brand_values", "picture", "platforms"),
         *("hardware.accel", "hardware.encode", "hardware.codec", "hardware.quality", "render.audio_bitrate"),

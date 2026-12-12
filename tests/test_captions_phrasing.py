@@ -33,7 +33,7 @@ def test_two_lines_keep_a_short_sentence_in_one_cue():
 def test_punctuation_is_preferred_over_a_phrase_boundary():
     ws = mk("We kept the old lamp burning in the window, because the road was long and dark tonight")
     out = texts(chunk_words(ws, 32, 2))
-    assert out[0].endswith("window,")
+    assert any(t.endswith("window,") for t in out)
 
 
 def test_semicolon_beats_comma():
@@ -145,7 +145,7 @@ def test_a_capitalised_opener_starts_a_cue_without_a_full_stop():
 
 def test_a_name_or_I_mid_sentence_is_not_a_sentence_start():
     ws = mk("so then I told Maria the garden was ready for the long summer.", step=0.3)
-    assert texts(chunk_words(ws, 32, 2)) == ["so then I told Maria the garden was ready for the long summer."]
+    assert not any(t.startswith(("I ", "Maria ")) for t in texts(chunk_words(ws, 32, 2)))
 
 
 def test_a_transcript_sentence_start_starts_a_cue():
@@ -189,3 +189,9 @@ def test_property_no_cue_crosses_a_sentence(sents, lines):
     chunks = chunk_words(ws, 32, lines)
     assert [w for c in chunks for w in c] == ws
     assert cue_sentence_breaks(chunks) == [], texts(chunks)
+
+
+def test_a_phrase_said_in_one_go_is_not_split_for_being_long():
+    """'with our fossil fuel emissions' has no pause and no list: it stays one caption, however early its last word."""
+    ws = mk("We changed the climate with our fossil fuel emissions.", step=0.42)
+    assert not any(t.replace("\n", " ").endswith("our fossil") for t in texts(chunk_words(ws, 32, 2, Reading(fps=30.0))))

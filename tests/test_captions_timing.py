@@ -30,9 +30,9 @@ def test_defaults_follow_reading_standards():
 
 
 def test_pause_split_is_half_a_second():
-    near = mk("We went out", step=0.3) + mk("and came back.", start=1.2, step=0.3)  # 0.35 s pause: one phrase
+    near = mk("Go", dur=0.55) + mk("home.", start=0.9)  # 0.35 s pause: one phrase
     assert len(chunk_words(near, 40, 1)) == 1
-    far = mk("We went out", step=0.3) + mk("and came back.", start=1.5, step=0.3)  # 0.65 s pause: two
+    far = mk("Go", dur=0.25) + mk("home.", start=0.9)  # 0.65 s pause: two
     assert len(chunk_words(far, 40, 1)) == 2
 
 
@@ -509,3 +509,19 @@ def test_a_word_squeezed_between_cuts_never_flashes():
     chunks = chunk_words(ws, 32, 1, rules=rules, cuts=cuts, runtime=22.0)
     for t0, t1, _ in cue_times(chunks, rules, 22.0):
         assert round((t1 - t0) * 25) >= flash_frames(25.0)
+
+
+def test_spoken_list_breaks_at_each_repeated_opener():
+    ws = mk("in red boots", step=0.4) + mk("in blue hats", 1.4, 0.4) + mk("in green coats", 2.8, 0.4)
+    chunks = chunk_words(ws, 32, 2, R, runtime=4.2)
+    assert [text(c) for c in chunks] == ["in red boots", "in blue hats", "in green coats"]
+    times = cue_times(chunks, R, 4.2)
+    assert all(c[-1][0] - a <= 1 and not flags for c, (a, _, flags) in zip(chunks, times))
+    _check_bounds(ws, chunks, times, R, 4.2)
+
+
+def test_speech_break_needs_reading_time_on_both_sides():
+    ws = mk("Blue sky", step=0.4) + mk("red sun", 1.2, 0.4)
+    assert len(chunk_words(ws, 32, 2, R, runtime=2.4)) == 2
+    assert len(chunk_words(ws, 32, 2, R, runtime=1.9)) == 1
+    assert len(chunk_words(ws, 32, 2, Reading(max_cps=6), runtime=3)) == 1

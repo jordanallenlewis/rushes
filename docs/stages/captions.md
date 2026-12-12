@@ -86,8 +86,11 @@ The picture probe samples the picture under the captions at 320 px wide: the mai
     otherwise (the second starts within a flash of the first); a repeated word before the opener ("and And") moves
     with the sentence it restarts. A gap across a
     cut is the editor's, not a pause, and splits a phrase only when it is longer than 1.2 s (a silence left in the
-    edit). A sentence that fits the cue (`lines` rows of `max_chars`, the reading speed and `max_duration`) stays one
-    cue, so a short "..., right?" is never cut off from its sentence;
+    edit).
+  - even when the text fits, the planner aims to show each word at most a second before it is spoken. It prefers
+    pauses and repeated list openings ("in town | in the fields | in the hills"). Both parts need enough time for
+    the minimum duration, reading speed and gap. If there is no clean break with that much room, the words stay
+    together and some can appear earlier;
   - a sentence that does not fit splits at punctuation first (a semicolon or colon, then a comma), then before a
     clause opener ("colder | and so we've", "but", "because", "which", ...), then before a phrase opener (a
     preposition, a subject or a relative "that": "those impacts | in heat waves"), then at the widest pause (a breath over 0.15 s, or an edit cut whatever its gap, so trimming the cut never moves the split), then

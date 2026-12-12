@@ -13,6 +13,10 @@ browser never touches camera or screen footage (ADR 0008).
    template's hold window and to the end of the video. Link cards appear at most once per link and at least
    `graphics.min_gap` seconds apart; a mention that comes too soon waits for that link's next mention. Addresses are
    shown without their scheme.
+   A stat card ends on the frame boundary at or before the next different spoken number. Repeating the same
+   figure (such as "10" followed by "ten") keeps the card up. If the change comes too soon, the card stays
+   just long enough to meet its template minimum (2 s for `stat-card/clean`), even if that overlaps the new
+   number. The cue's `reason` in `work/graphics.json` records the change time and which rule set the end.
    The subscribe cue appears exactly once when `graphics.subscribe = true`: at the end of the first sentence with
    salience at least 0.7 after 20% of the runtime when `work/salience.json` is present, otherwise at the sentence end
    or speech pause nearest 30%. If its three-second window meets B-roll, a chapter card or another graphic, it advances

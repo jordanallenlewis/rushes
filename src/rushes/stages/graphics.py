@@ -53,6 +53,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import overlays, tools
+from ..align import spell_number
 from ..artifacts import read_artifact, write_artifact
 from ..caption_band import KEYS as BAND_KEYS
 from ..caption_band import Band, clear_of, moved, reserved
@@ -66,6 +67,7 @@ from ..templates import BUILTIN_DIR, FONTS_DIR, fill_params, load_spec, resolve,
 from ..templates.lint import MIN_CONTRAST, accent_is_text, lint_template, surface_contrast
 from ..timeline import Piece, from_dicts, output_fps, to_output, to_take, words_in_pieces
 from ..util import log, run
+from .captions import NUMBER_WORDS
 from .cut import plan_sentence
 
 DIR = "graphics"
@@ -112,6 +114,33 @@ def _phrase_times(words: list[list], phrase: str) -> list[float]:
     if not n:
         return []
     return [float(words[i][0]) for i in range(len(toks) - n + 1) if toks[i : i + n] == want]
+
+
+def _next_number(words: list[list], start: float, end: float) -> tuple[float, str] | None:
+    """First change of spoken quantity in a stat card's window, ignoring repeats like '10 ... ten'."""
+    first = None
+    for i, (t, _, text) in enumerate(words):
+        if t < start:
+            continue
+        if t >= end:
+            break
+        token = text.lower().strip(".,!?;:")
+        if (
+            token == "a"
+            and i + 1 < len(words)
+            and words[i + 1][2].lower().rstrip(".,")
+            in {"half", "third", "quarter", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth"}
+        ):
+            token = words[i + 1][2].lower().rstrip(".,")
+        elif token not in NUMBER_WORDS and not re.fullmatch(r"[$£€+-]?\d[\d,./]*%?", token):
+            continue
+        # The aligner spells cardinals through billions. Compare longer identifiers literally.
+        value = spell_number(token) if sum(ch.isdigit() for ch in token) <= 12 else token
+        if first is None:
+            first = value
+        elif value != first:
+            return t, token
+    return None
 
 
 def _sentence_start(sents: list[dict], pieces: list[Piece], sid: int) -> float | None:
@@ -254,6 +283,7 @@ def _cues(ctx: Ctx) -> tuple[list[dict], list[dict]]:
     skipped: list[dict] = []
     edits = ctx.edits() if (ctx.take / "edits.json").exists() else {}
     overrides = edits.get("graphics") or []
+    ow = words_in_pieces(_read(ctx, "words", []), pieces)
 
     def add(
         kind: str,
@@ -310,6 +340,13 @@ def _cues(ctx: Ctx) -> tuple[list[dict], list[dict]]:
         if (f1 - f0) / fps < lo - 1e-6:
             skipped.append({"kind": kind, "reason": f"{why}: under {lo} s before the end", "t": round(t0, 3)})
             return False
+        if kind == "stat-card" and (change := _next_number(ow, t0, f1 / fps)):
+            at, number = change
+            cutoff = math.floor(at * fps)
+            minimum = f0 + math.ceil(lo * fps - 1e-6)
+            f1 = max(cutoff, minimum)
+            action = f"kept minimum {lo:g}s despite" if cutoff < minimum else "ended before"
+            why += f", {action} next number {number!r} at {at:.3f}s"
         out.append(
             {
                 "kind": kind,
@@ -384,7 +421,6 @@ def _cues(ctx: Ctx) -> tuple[list[dict], list[dict]]:
 
     links = ctx.p("graphics.links") or {}
     if ctx.p("graphics.link_cards", False) and links:
-        ow = words_in_pieces(_read(ctx, "words", []), pieces)
         mentions = sorted((t, phrase) for phrase in links for t in _phrase_times(ow, phrase))
         gap, last, shown = float(ctx.p("graphics.min_gap", 20.0)), None, set()
         for t, phrase in mentions:
@@ -407,7 +443,6 @@ def _cues(ctx: Ctx) -> tuple[list[dict], list[dict]]:
 
     callouts = ctx.p("graphics.callouts") or {}
     if callouts:  # a stat card (or any template) at the first mention of each phrase that can be shown
-        ow = words_in_pieces(_read(ctx, "words", []), pieces)
         for phrase, co in callouts.items():
             co = co or {}
             template = str(co.get("template") or f"stat-card/{style}")
@@ -425,7 +460,6 @@ def _cues(ctx: Ctx) -> tuple[list[dict], list[dict]]:
 
     ec = ctx.p("graphics.end_card") or {}
     if ec.get("template") and ec.get("title"):
-        ow = words_in_pieces(_read(ctx, "words", []), pieces)
         last = max((float(w[1]) for w in ow), default=0.0)  # the card waits for the last word when it can
         if (
             add(
@@ -635,7 +669,7 @@ def _record(ctx: Ctx, doc: dict) -> None:
 
 @stage(
     "graphics",
-    version=2,
+    version=3,
     reads=["graphics", "brand_values", "render.width", "render.height", *BAND_KEYS],
     inputs=_inputs,
     outputs=["work/graphics.json"],
