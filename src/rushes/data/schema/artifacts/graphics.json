@@ -37,6 +37,23 @@
           },
           "clip": {"type": "string"},
           "reason": {"type": "string", "description": "Why this graphic was placed at this time."},
+          "text_px": {"type": "number", "exclusiveMinimum": 0, "description": "The card's smallest text (font size in output pixels, from its template at the output height)."},
+          "want": {
+            "type": "object",
+            "description": "An end card's configured text (graphics.end_card title and subtitle): qa's end_card_full_frame gate checks it is shown in full.",
+            "properties": {"title": {"type": "string"}, "subtitle": {"type": "string"}},
+            "additionalProperties": false
+          },
+          "auto_trim": {
+            "type": "object",
+            "required": ["head_frames", "tail_frames"],
+            "additionalProperties": false,
+            "properties": {
+              "head_frames": {"type": "integer", "minimum": 0},
+              "tail_frames": {"type": "integer", "minimum": 0}
+            },
+            "description": "Blank edge frames removed by the one-pass overlays_not_blank repair."
+          },
           "anchor": {
             "description": "What the cue is tied to in take time: a sentence (sid: lower third, chapter card on the plan's sentence, an edits.json overlay with its ordinal k), the take time of a spoken word (t: link card) or the end of the video (end). Absent when the cue has nothing to tie it to. The review pack anchors the graphic's decision id on it.",
             "oneOf": [

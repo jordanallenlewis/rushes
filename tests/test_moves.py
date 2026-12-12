@@ -107,7 +107,7 @@ def test_properties_on_random_edits(d, style, head):
         assert lo - 1e-9 <= m["scale1"] <= hi + 1e-9 and m["scale1"] <= max(1.0, cap) + 1e-9  # style bounds, cap
         assert m["scale1"] >= m["scale0"]  # eased scale is monotonic per move (pushes go in)
     # the per-minute cap on push-ins and Ken Burns: every 60 s window
-    starts = sorted(m["out0"] for m in plan.moves if m["kind"] != "punch-in")
+    starts = sorted(m["out0"] for m in plan.moves if m["kind"] not in ("punch-in", "cut-cover"))
     for a in starts:
         assert sum(a <= b < a + 60 for b in starts) <= S.max_per_min
     # no two consecutive punch-ins at one scale
@@ -180,7 +180,8 @@ def test_screen_pieces_get_ken_burns_with_text_cap():
     plan = plan_(pieces, words_for(pieces), fz, FPS, cfg(text_cap=1.02), chapters=[])
     kb = [m for m in plan.moves if m["kind"] == "ken-burns"]
     assert kb and all(m["scale1"] <= 1.02 + 1e-9 for m in kb)
-    assert all(c["exempt"] == "no face" for c in plan.cuts)
+    assert all(c["exempt"] is None and c["screen"] and c["coverage"] in {"screen-zoom", "crossfade"} for c in plan.cuts)
+    assert M.gates(plan.doc())[0]["moves_jump_cuts"]
 
 
 def test_4k_to_1080_reports_no_upscale():
@@ -205,7 +206,7 @@ def test_softness_info_below_max_fails_above():
     assert 1.0 < info["moves"]["max_upscale"] <= 1.10 and gates["moves_softness"]
     doc = run(pieces, style="energetic", headroom=1.0, max_upscale=1.05, over_headroom="warn").doc()
     gates, info = M.gates(doc)
-    assert not gates["moves_softness"] and info["moves"]["max_upscale"] == pytest.approx(1.15)
+    assert not gates["moves_softness"] and info["moves"]["max_upscale"] == pytest.approx(1.06)  # hard punches <= 1.06
 
 
 def test_cap_too_small_for_punch_ins_still_dissolves_the_visible_jumps():
@@ -256,7 +257,7 @@ def test_ids_are_r2_decision_ids_and_stable():
 def test_considerations_name_candidates_and_the_decision():
     pieces = make_pieces([12.0, 3.0, 3.0])
     plan = run(pieces)
-    ids = {m["id"] for m in plan.moves}
+    ids = {m["id"] for m in plan.moves} | {d["id"] for d in plan.dissolves}  # soft cuts are decisions too
     decided = [c for c in plan.considered if c.get("decision_id")]
     assert {c["decision_id"] for c in decided} == ids
     for c in decided:
@@ -338,12 +339,14 @@ def test_properties_mixed_face_and_screen_with_overrides(e, style, head, per_min
         if m["kind"] == "ken-burns":
             assert not has_face[m["piece"]] and m["scale1"] <= S.kb + 1e-9
             assert m["scale1"] <= (text_cap if text_cap else max(1.0, head)) + 1e-9  # no OCR evidence: lossless only
+        elif m["kind"] == "cut-cover" and m.get("cover") == "screen-zoom":
+            assert not has_face[m["piece"]]
         else:
             assert has_face[m["piece"]]
             for f in range(m["f0"], m["f1"], 7):  # the face stays inside the crop, edges included
                 zx, zy, zw, zh = zoom_box(box, *transform_at(segs, f))
                 assert zx >= -1e-5 and zy >= -1e-5 and zx + zw <= 1 + 1e-5 and zy + zh <= 1 + 1e-5, (f, m)  # 6-decimal centres
-    starts = sorted(m["out0"] for m in plan.moves if m["kind"] != "punch-in")
+    starts = sorted(m["out0"] for m in plan.moves if m["kind"] not in ("punch-in", "cut-cover"))
     for a in starts:
         assert sum(a <= b < a + 60 for b in starts) <= cap_n
     gates, _ = M.gates(plan.doc())

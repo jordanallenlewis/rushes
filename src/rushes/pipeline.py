@@ -5,7 +5,7 @@ Stages are listed in layers, most fundamental first (the display order, and the 
   1 source   ingest -> analyze (face track, screen activity)
   2 words    transcribe -> retakes -> plan -> cut (EDL, validated)
   3 safety   scan (secrets / personal data on what is kept) before any pixels are finished
-  4 picture  picture -> broll -> cards -> layout -> audio -> matte -> skin -> bokeh -> moves -> camoverlay -> graphics -> chapterstrip -> captions -> sfx -> render (the master)
+  4 picture  picture -> broll -> cards -> layout -> audio -> moves -> matte -> skin -> bokeh -> camoverlay -> graphics -> chapterstrip -> captions -> sfx -> render (the master)
   5 gate     qa (deterministic gates on the master)
   6 derived  package -> thumbnails -> shorts        (publish is a separate, explicit command)
 
@@ -43,10 +43,12 @@ from .cache import RunLock, hashes_memo, rush_hashes, stage_key
 from .contract import RushesError
 from .events import Events
 from .profiles import Profile
-from .util import fhash, jload, log, now, stderr_of
+from .util import fhash, jload, jsave, log, now, stderr_of
 
 if TYPE_CHECKING:
     from .engines import Engines
+
+HEARTBEAT_S = float(os.environ.get("RUSHES_HEARTBEAT_S") or "30.0")
 
 STAGE_NAMES = [
     "ingest",
@@ -61,10 +63,10 @@ STAGE_NAMES = [
     "cards",
     "layout",
     "audio",
+    "moves",
     "matte",
     "skin",
     "bokeh",
-    "moves",
     "camoverlay",
     "graphics",
     "chapterstrip",
@@ -145,9 +147,12 @@ MEZZ_DIR = "mezz"
 def mezzanine_writer(ctx: "Ctx") -> str | None:
     """The stage that writes the mezzanine for this profile: the last enabled one of MEZZANINE_STAGES, else None.
 
-    Enabled means ``<stage>.enabled = true`` and not listed in ``stages.skip``. None means the render fast path."""
+    Enabled means ``<stage>.enabled = true`` and not listed in ``stages.skip`` (bokeh also needs the matte). None means
+    the render fast path."""
     skip = set(ctx.p("stages.skip") or [])
     on = [n for n in MEZZANINE_STAGES if n not in skip and bool(ctx.p(f"{n}.enabled", False))]
+    if "bokeh" in on and ("matte" in skip or not ctx.p("matte.enabled", False)):
+        on.remove("bokeh")  # bokeh without a matte passes everything through: it never owns the mezzanine
     return on[-1] if on else None
 
 
@@ -164,11 +169,14 @@ def mezzanine_path(ctx: "Ctx", k: int) -> Path:
     return piece_path(ctx, k)
 
 
-MEZZANINE_KEYS = ["stages.skip", *(f"{n}.enabled" for n in MEZZANINE_STAGES)]
+MEZZANINE_KEYS = ["stages.skip", "matte.enabled", *(f"{n}.enabled" for n in MEZZANINE_STAGES)]
 
 
 # One lock for every read-modify-write of state.json: stages run at once (ADR 0020).
 STATE_LOCK = threading.RLock()
+# An internal stage error keeps the innermost frames of its traceback (where it was raised, inside an engine or a
+# library), not the outermost ones, which only show how the pipeline reached the stage.
+_TRACEBACK_FRAMES = 16
 _RUNNING = threading.local()  # .stage: the stage the calling thread runs (the access recorder in the tests reads it)
 SCHEDULE_FILE = "schedule.json"  # work/schedule.json: the live lanes of a run (rushes.schedule/1)
 
@@ -484,7 +492,7 @@ def _input_fps(ctx: Ctx, paths: list[Path], consumer: str | None = None) -> list
     cheap size + head/tail content key.
 
     Small JSON artifacts are deliberately not keyed by their content: several are indexes of binary files they do not
-    hash (matte.json lists work/matte/<piece>.mkv; camoverlay and bokeh read the alphas through it), so an index that
+    hash (matte.json lists work/matte/<range>.mkv; camoverlay and bokeh read the alphas through it), so an index that
     came out byte-identical over changed alphas must still re-run its consumers. The producer's key vouches for both."""
     paths = [Path(p) for p in paths]
     edits = Path(ctx.take) / "edits.json"
@@ -708,6 +716,15 @@ def run_stage(ctx: Ctx, st: Stage, force: bool = False, lane: str | None = None)
         _RUNNING.stage = prev_running
 
 
+def _heartbeat(ctx: Ctx, stage: str, stop: threading.Event, interval: float) -> None:
+    """Keep an otherwise silent running stage visible on its event stream."""
+    while not stop.is_set():
+        due = ctx.events.heartbeat(stage, interval)
+        if due is None:
+            return
+        stop.wait(due)
+
+
 def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
     # every return below emits the terminal event (or run aborts it)
     ctx.events.stage_start(st.name, LAYERS.get(st.name), lane=lane)
@@ -756,6 +773,14 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
     log(f"{st.name}: start")
     ctx.stage = st.name
     ctx.state.setdefault("stages", {}).pop(st.name, None)
+    heartbeat_stop = threading.Event()
+    heartbeat = threading.Thread(
+        target=_heartbeat,
+        args=(ctx, st.name, heartbeat_stop, HEARTBEAT_S),
+        name=f"rushes-heartbeat-{st.name}",
+        daemon=True,
+    )
+    heartbeat.start()
     try:
         st.fn(ctx)
         ok, err, info = True, None, {}
@@ -768,10 +793,12 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
     except Exception as e:  # noqa: BLE001
         ok, err, info = (
             False,
-            f"{type(e).__name__}: {e}\n{traceback.format_exc(limit=6)}",
+            f"{type(e).__name__}: {e}\n{traceback.format_exc(limit=-_TRACEBACK_FRAMES)}",
             {"kind": "internal", "fix": "read the traceback in state.json, then report a bug"},
         )
     finally:
+        heartbeat_stop.set()
+        heartbeat.join()
         ctx.stage = None
         if recorder is not None:
             _utilization_call(ctx, recorder, "stage_end", st.name)
@@ -865,7 +892,20 @@ def run(ctx: Ctx, start: str | None = None, stop: str | None = None, force: bool
             from .draft_held import promote_held  # noqa: PLC0415 - out/ files a draft held back (v0.3 R1)
 
             promote_held(ctx)
-            return _run(ctx, start, stop, force, only)
+            ctx._shared.pop("qa_heal", None)
+            ok = _run(ctx, start, stop, force, only)
+            heal = ctx._shared.pop("qa_heal", None)
+            if ok or not heal or ctx.p("review.signoff", False):
+                return ok
+            jsave(ctx.w("qa-heal.json"), heal)
+            restart = "cut" if heal.get("edges") else "graphics"
+            retry_stop = max(only, key=STAGE_NAMES.index) if only else stop
+            log(f"qa: repairing {', '.join(sorted(heal))} once; re-running {restart} onward through {retry_stop or 'the run'}")
+            ctx.events.notice(
+                "notice",
+                f"QA repaired {', '.join(sorted(heal))} automatically and is re-checking once",
+            )
+            return _run(ctx, restart, retry_stop, False, None)
     finally:
         _release_when_done(lock, stragglers(ctx))
 
@@ -1115,10 +1155,13 @@ def preflight_plan(ctx: Ctx, stages: dict[str, Stage], names: list[str]) -> dict
             candidates += [_plan_candidate(sctx, bound.local, backend) for backend in bound.local.backends]
         primary = candidates[0][0]
         decision = "remote" if primary["backend"].startswith("remote:") else "local"
+        unused = next((n for n in getattr(bound, "notices", None) or () if n.get("kind") == "remote_unused"), None)
         if rejected:
             decision = "local_remote_model_missing"
         elif cold.get("decision") == "local":
             decision = "local_after_cold_start"
+        elif unused is not None and decision == "local":  # a configured worker passed over (an old wheel): say why
+            decision = f"local_remote_{unused.get('reason_kind') or 'unused'}"
         plan = {
             **primary,
             "family": st.engine,
@@ -1129,6 +1172,8 @@ def preflight_plan(ctx: Ctx, stages: dict[str, Stage], names: list[str]) -> dict
         }
         if cold.get("reason"):
             plan["remote_reason"] = cold["reason"]
+        elif unused is not None:
+            plan["remote_reason"] = unused.get("reason")
         out[name] = plan
         _ensure_preflight_models(ctx, name, candidates)
     return out
@@ -1242,6 +1287,23 @@ def _edits_lock(ctx: Ctx) -> contextlib.AbstractContextManager:
     return EditsLock(ctx.take, shared=True) if Path(ctx.take).is_dir() else contextlib.nullcontext()
 
 
+def write_features(ctx: Ctx) -> None:
+    """out/features.json (``rushes.features``) at the end of a completed run through qa, cached runs included:
+    what the video used, with ``qa.expect_features`` checked over every section (the ones made after qa too). A
+    summary, never a reason to fail the run."""
+    if (load_state(ctx).get("stages", {}).get("qa") or {}).get("status") != "done":
+        return
+    from . import features  # noqa: PLC0415
+
+    try:
+        doc = features.write(ctx.outdir, features.expected(ctx.p("qa.expect_features")))
+    except Exception as e:  # noqa: BLE001 - a summary must never fail finished work
+        log(f"WARNING: out/features.json not written ({type(e).__name__}: {e})")
+        return
+    for name in (doc.get("expect") or {}).get("missing", []):
+        log(f"features: WARNING: {features.message(name)}")
+
+
 def _run(ctx: Ctx, start: str | None, stop: str | None, force: bool, only: list[str] | None) -> bool:
     from .hardware import max_memory_gb  # noqa: PLC0415
     from .sched import Executor, lane_kind  # noqa: PLC0415
@@ -1341,6 +1403,8 @@ def _run(ctx: Ctx, start: str | None, stop: str | None, force: bool, only: list[
         out = ex.run()
         ctx.failed = out.failed
         ok = out.ok
+        if ok and "qa" in names:
+            write_features(ctx)
         return ok
     except BaseException as e:  # the open stages get their error events; the exception goes on to the CLI
         if mode == "dag":

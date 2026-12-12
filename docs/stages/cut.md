@@ -45,7 +45,7 @@ Alternatives:
 | `cut.pre_roll` | `0.35` | Seconds kept before speech starts (breath) at every cut (before: 0.25). |
 | `cut.post_roll` | `0.45` | Seconds kept after speech ends (beat) at every cut (before: 0.32). A tightened pause keeps `pre_roll + post_roll` (0.8 s). |
 | `cut.lead_in` | `0.8` | Quiet before the first word of the video: the lead-in beat. Measured from the voice's own onset on the envelope, never before the scene start. `0` starts on the first breath. |
-| `cut.tail` | `0.7` | Quiet after the last word: the tail beat. Never into cut speech, never past the source's end. |
+| `cut.tail` | `0.7` | Quiet after the last word: the tail beat. Never into cut speech or voice the transcript has no words for, never past the source's end. |
 | `cut.key_pause` | `1.1` | After a key point a pause up to this long stays whole (keep it at or under `qa.max_pause`). |
 | `cut.key_post` | `0.65` | A longer pause after a key point is tightened to this much quiet after the word. |
 | `cut.end_complete_within_s` | `15` | The edit never ends on an unfinished sentence when a finished one ended within this many seconds before it: it ends there, plus the tail beat, with the review warning "ending trimmed to the last complete sentence: the source ends mid-sentence" (`edits.json` `keep` overrides it; with none in reach nothing changes and `edges_clean` judges the end). A sentence is unfinished when its last word is a function word (in, of, the, and, to, that, is ... even with a full stop), when the recording stops within 0.5 s of it, when the pitch over its last word does not fall (statements; `edges.pitch_falls`, no verdict on unvoiced words), or when it has no terminal punctuation and no 0.4 s pause after it. `0` = off. |
@@ -59,6 +59,7 @@ Alternatives:
 | `cut.false_starts` | `"keep"` | An abandoned phrase restarted ("if you are, if you have"): `keep` or `remove`. |
 | `cut.filler_words` | `[]` | Extra words that count as fillers for this speaker (the built-in lists hold sounds only). |
 | `cut.max_false_start_words` | `5` | Longest abandoned run (words) that counts as a false start. |
+| `cut.max_restart_words` | `8` | Longest abandoned run (words) that counts as a false start without a break, when the restart repeats its first words and its content. |
 | `cut.min_trim` | `0.12` | A word-level removal shorter than this (s) stays. |
 | `cut.min_gap` | `0.2` | Quiet (s) left at a word-level join when there is room, half on each side. |
 | `plan.chapter_min_gap` | `10.0` | Chapters closer than this are dropped. |
@@ -71,7 +72,7 @@ Alternatives:
 Pacing rules (findings 52 and 53): the video never starts the instant the speaker does, never cuts all the dead air, keeps a natural rhythm, and never ends in the middle of a sentence. The words engine does this from the voice's own envelope (`work/voice.wav`, 10 ms frames; "voiced" = the quiet floor + 6 dB), never from the recogniser's word times alone (`src/rushes/edges.py`):
 
 - **Lead-in beat.** The first piece starts `cut.lead_in` before the voice's onset. The onset is found by walking back from the first kept word along the envelope to the start of the voiced run, so a recogniser time that is 0.6 s late (or a number such as "2023", which the aligner now spells out: "twenty twenty three") cannot start the video inside the word. The start is never before the scene start `analyze` found (a black question card ends there) and never inside speech the cut removes. A piece whose first word lies in a later scene never starts before that scene either.
-- **Tail beat.** The last piece ends `cut.tail` after the voice's last sound, held back by the source's end and by cut speech. `edl.json` records `lead_s`, `tail_s` and the facts under `edges` (`onset`, `scene_start`, `voice_end`, `last_word_t1`, `sentence_end`, `source_end_s`). Where the source has less room than the beats, the EDL warns and the render fades the picture up or down (`fade_in_s`, `fade_out_s`, `cut.edge_fade`); the audio stage already fades the voice at both ends over the room tone or the music bookend.
+- **Tail beat.** The last piece ends `cut.tail` after the voice's last sound, held back by the source's end, by cut speech, by the next sentence the recogniser missed (`edges.next_voice`: voice that starts 0.4 s or more after a finished last word; the tail stops 0.07 s before it) and by the next scene start `analyze` found after the last word (`edges.scene_end`): a hard picture cut there is another shot, often another exposure or grade, and must not show for the last frames. When the scene cut shortens the beat (`scene_follows`), the render holds the last frame, silent, for the rest of it (`tail_pad_s`). No piece ends in the scene after the one its last word is in. `edl.json` records `lead_s`, `tail_s` and the facts under `edges` (`onset`, `scene_start`, `voice_end`, `last_word_t1`, `sentence_end`, `source_end_s`, `voice_follows`, `next_voice`). Where the source has less room than the beats, the EDL warns and the render fades the picture up or down (`fade_in_s`, `fade_out_s`, `cut.edge_fade`); the audio stage already fades the voice at both ends over the room tone or the music bookend.
 - **A recording that stops mid-sentence.** A last sentence whose last word ends within 0.15 s of the source's end with the voice still 10 dB over the floor is a fragment. It is dropped with an EDL warning (`dropped sentence N ... keep it with edits.json keep: [N]`); `keep` overrides it (`edges.override`). The mirror case is indeterminate and never dropped: voice already sounding at the source's first frame may be a whole first word or half of one, so the cut warns, records `edges.start_open`, and `edges_clean` fails until `edits.json` `keep` names that sentence (`edges.start_keep`); the held lead-in picture cannot prove a word whole. A sentence with no aligned word and no sound under it (at most 5 % of its frames over -60 dBFS: a recogniser's invention over a black card) is dropped as `no_voice`; one that is only quiet next to the floor is kept and listed as a review warning. A validator "partly kept" rejection drops a sentence only when there is no sound under it (repeated until nothing new fails); otherwise, or when `keep` names it, the run fails with the sentence and word. `transcribe` first splits such a run-on last sentence at its last pause of 0.5 s or more, so the complete thought before it is kept ("... longer time series.") and only the cut-off part goes.
 - **Pauses.** Pauses up to `cut.max_pause` stay as spoken; longer ones keep `pre_roll + post_roll`. After a key point the pause stays up to `cut.key_pause`. Key points come behind a small interface (`edges.KeyPoints`): the plan's per-sentence `salience` when `plan.json` has it, else rules (a sentence that asks or introduces with a colon, and one followed, after a pause of 0.5 s or more, by a stressed word: its first 0.3 s peak 6 dB over the speech's median level).
 
@@ -94,9 +95,16 @@ Rules first and deterministic (`src/rushes/trims.py`):
 
 - **Fillers:** filler sounds per language (en, de, fr, es, it, pt, nl), plus `cut.filler_words`. A run of fillers is one trim.
 - **Repeats:** the same word or phrase twice in a row ("the the"), except grammatical doubles ("had had", "is is").
+  A doubled discourse marker ("so", "well", "now") is a repeat when a function word follows it ("and so so these
+  are"); elsewhere it stays a word ("it was so-so").
 - **False starts:** a run of at most `cut.max_false_start_words` words that the speaker restarts with the same 1-3
   words, ending on a break (a comma or dash, a 0.15 s pause or a filler). With one restarted word the run is at most
   two words ("it's the, it's basically"), so "it's cold and it's wet" is never touched.
+- **Restarts without a break:** a run of at most `cut.max_restart_words` words restarted with the same first two or
+  more words (English contractions expanded, so "we're seeing" restarts "we are seeing") counts as a false start with
+  no comma or pause when a content word of the abandoned run comes back just after the restart: "we are seeing the
+  impacts of those we're seeing those impacts" drops "we are seeing the impacts of those". Parallel phrases with new
+  content ("we're seeing heat waves, we're seeing floods") are left alone.
 
 Trims are found only inside sentences the cut keeps. They are cut only on aligned (or JSON sidecar) word times
 (`transcribe.align`): whisper's own times can be a second off, and `.srt`/`.vtt` sidecar words are only spread over
@@ -118,7 +126,10 @@ leaves them be), and no removed word may stay half or more outside it, beyond a 
 more than a quarter of the word: else `why: tight`. A kept stretch between removals shorter than `min_piece` keeps the later removal
 (`why: min_piece`), so the edit never stutters. The audio stage fades every join (`fade_ms`, 30 ms) and the render
 extracts each piece and concatenates them losslessly, as for any cut. Captions leave the removed words out
-(`trimmed_words` in the EDL). The validator rejects an EDL in which a removed word lies half or more inside the
+(`trimmed_words` in the EDL). A filler or doubled word the profile removes but the cut had to keep (`why: tight`,
+`unaligned`, `min_trim` or `min_piece`) is still heard but never written: the EDL lists it in
+`caption_dropped_words` and the captions leave it out. A kept false start stays in the captions (leaving out seconds
+of speech would show a gap where the voice goes on), and qa's `edit_no_repeats` fails on it. The validator rejects an EDL in which a removed word lies half or more inside the
 pieces, beyond the same slack (two frames, at most a quarter of the word): what passes refine passes here.
 
 **Every trim is a review decision.** `work/trims.json` (`rushes.trims/1`) lists every candidate, cut or not:
@@ -194,6 +205,7 @@ rushes deps bump auto-editor
 ### Held last picture and master time (PACE review round)
 
 - When speech the cut removes runs straight on after the last kept word (no silence to give `cut.tail`), the render holds the last picture over silence for the missing part of the tail beat (`edl.json` `tail_pad_s`, frames in `master.json` `tail_pad_frames`); `cut.lead_pad = false` turns this and the lead hold off.
+- Voice the transcript has no words for after the last kept word (a clip of a longer talk often ends on the first sound of the next word) is treated the same way: when the last 0.1 s of the planned tail holds 30 ms or more of it, the tail stops 0.07 s before that run of voice (again if the new last 0.1 s still holds some, never into the last word) and, when that leaves less than `cut.tail`, the render holds the last picture over silence for the rest of the beat (`edges.voice_follows`). The edit never ends on that voice, so `edges_clean`'s last-instant check on the finished voice passes without a re-run. When the last kept word ends its thought (a full stop, not a dangling word such as "in" or "to") and that voice starts after a sentence pause (0.4 s or more after the last word's voice ends), it is the next sentence the recogniser has no words for, not the rest of this one: it does not count as unaccounted voice (`edges.unaccounted_s`), its onset is recorded as `edges.next_voice`, and the tail stops 0.07 s before it (with the silent hold when that leaves less than `cut.tail`), however much of that sentence the source happens to hold.
 - Voice at the recording's first frame (the first 30 ms over the floor + 10 dB, with no quiet or ramp before it): the start is flagged whatever the recogniser wrote (a capital letter proves nothing, a recording can begin mid-word) as a vetoable review warning plus a QA notice; it never fails `edges_clean` (a whole word looks the same), and `edits.json` `keep` says the first sentence is whole. A start after a beat of quiet or a ramp is never flagged.
 - `no_voice` drops need digital silence (at most 2 % of the span over -80 dBFS and no aligned word); quiet speech is only reviewed.
 - `edl.json` `master_offset_s` / `master_tail_s` are what the master carries before and after the edit (the held picture or `render.intro`; the tail pad plus `render.outro`). SRT/VTT, chapters, CMX/OTIO, runtime and the review pack's `master_offset_s` add them.

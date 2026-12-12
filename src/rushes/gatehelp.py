@@ -91,6 +91,11 @@ GATE_HELP: dict[str, GateHelp] = {
         "The delivered sound runs {audio_offset_ms} ms off the picture.",
         "Re-run the render (rushes run --from render); if it persists, check render.fps and ingest.sync.",
     ),
+    "lip_sync": GateHelp(
+        "The presenter's mouth reads {lip_sync_ms} ms against the voice; an in-sync face reads about "
+        "{lip_sync_target_ms} ms because the mouth naturally leads its sound.",
+        "Set {lip_sync_fix} in the profile, then re-run from ingest; inspect out/qa.json info.lip_sync first.",
+    ),
     "av_sync": GateHelp(
         "The sound and the picture of the master have different lengths (more than qa.av_sync_ms).",
         "Re-run from the cut (rushes run --from cut); if it persists, check render.fps.",
@@ -140,6 +145,27 @@ GATE_HELP: dict[str, GateHelp] = {
         "Something on screen needs a review (a possible secret or private detail was found).",
         "Read work/scan.json, then blur it or mark it safe in edits.json (scan.enabled stays on).",
     ),
+    "captions_no_fillers": GateHelp(
+        "A filler sound (uh, um, er) is still in the captions although cut.fillers removes them.",
+        "Read out/qa.json info.disfluency; add the word to cut.filler_words if the speaker uses another one, check that "
+        "transcribe.align ran (work/trims.json why: unaligned), or keep it on purpose with edits.json keep_trims.",
+    ),
+    "edit_no_repeats": GateHelp(
+        "A phrase is said twice in a row, or a false start is still in the edit (work/trims.json says why it was kept).",
+        'Read out/qa.json info.disfluency; set cut.false_starts and cut.repeats = "remove", raise cut.max_restart_words '
+        "for a long abandoned phrase, re-run transcribe if the words are unaligned (transcribe.align), or keep it on "
+        "purpose with edits.json keep_trims.",
+    ),
+    "edit_no_doubles": GateHelp(
+        'A word is doubled in the edit ("so so these are"); a warning while cut.repeats keeps them.',
+        'Set cut.repeats = "remove" to cut the stutter, or keep it on purpose with edits.json keep_trims.',
+    ),
+    "align_coverage": GateHelp(
+        "Part of the transcript did not line up with the audio, so cuts and captions there use rough times.",
+        "Read out/qa.json info.alignment; re-run transcribe (a larger transcribe.model hears better), give exact word "
+        "times in a transcript.json sidecar, or accept it by lowering qa.min_align_coverage / raising "
+        "qa.max_align_spread.",
+    ),
     "captions": GateHelp(
         "Too many captions break the caption rules (too long, too fast or badly split).",
         "Read work/captions.json lint; raise captions.max_chars or captions.max_cps, or edit the transcript.",
@@ -172,6 +198,14 @@ GATE_HELP: dict[str, GateHelp] = {
     "skin_texture": GateHelp(
         "The skin retouch smoothed away too much texture (plastic look).",
         "Lower skin.strength, or turn it off with skin.enabled = false.",
+    ),
+    "skin_mask_softness": GateHelp(
+        "The skin mask has an edge that is too abrupt and may look like a patch.",
+        "Raise skin.feather, or turn it off with skin.enabled = false.",
+    ),
+    "skin_texture_kept": GateHelp(
+        "The skin retouch removed fine texture or left a locally abrupt patch.",
+        "Lower skin.strength, raise skin.feather, or turn it off with skin.enabled = false.",
     ),
     "skin_shimmer": GateHelp(
         "The skin retouch shimmers from frame to frame.",
@@ -206,6 +240,20 @@ GATE_HELP: dict[str, GateHelp] = {
         "Re-run from the captions stage; if it persists, check captions.max_cps and the caption timing keys in "
         "docs/profile-reference.md, or re-run transcribe so the word times are right.",
     ),
+    "caption_sentences": GateHelp(
+        "A caption runs from one sentence into the next: it holds a full stop followed by words of the next sentence, or "
+        'a sentence start (a capitalised opener such as "And" or "The", or a sentence the transcript ends on a long '
+        "pause) sits mid-cue. info.caption_sentences lists the cues.",
+        "Re-run from the captions stage (it splits at sentence starts and never merges two sentences unless a cue could "
+        "not be shown otherwise); if a merge is forced, a larger captions.max_late or a smaller captions.min_duration "
+        "leaves room to show the sentences apart.",
+    ),
+    "caption_legibility": GateHelp(
+        "A burned caption sits on busy detail it collides with (a B-roll clip's year counter, chart axis or labels in "
+        "the caption band) with too little contrast to read. info.caption_legibility lists the cues and what was measured.",
+        'Set captions.scrim = "auto" (or "always") so a soft dark box goes behind those cues, raise '
+        "captions.scrim_opacity, or lower captions.scrim_busy; then re-run from the captions stage.",
+    ),
     "sound_licence": GateHelp(
         "A music, ambience or SFX asset in the master has no licence that allows publishing.",
         "Replace it with a licensed asset (see info.sound_licence in out/qa.json for which and why), or drop it from "
@@ -226,10 +274,127 @@ GATE_HELP: dict[str, GateHelp] = {
         "A jump cut keeps the same framing on both sides, so the cut shows as a jump.",
         "Keep moves.style on (subtle or energetic) so punch-ins alternate; check moves.max_upscale leaves room to zoom.",
     ),
+    "expect_features": GateHelp(
+        "A feature the profile expects (qa.expect_features) was not used in this video; out/qa.json notices name it "
+        "and out/features.json lists what was used. Always a warning, never a failure.",
+        "Turn on the stage that makes the feature in the profile, or remove the name from qa.expect_features.",
+    ),
+    "broll_no_flash": GateHelp(
+        "Two B-roll shots have a sliver of the speaker (under half a second) between them, or fade to the speaker at "
+        "their join: the face flashes on screen for a moment; qa.json info.broll_flashes lists them.",
+        "Re-run from the broll stage: it butt-joins spans closer than 0.5 s. To keep the speaker on screen between "
+        "shots instead, raise broll.min_gap_s; a span set by hand should touch the next or leave a real pause.",
+    ),
+    "broll_no_bars": GateHelp(
+        "A B-roll shot shows black bars (a pillarbox or letterbox) around its picture; qa.json info.broll_picture "
+        "lists the spans and the bars measured on the master.",
+        'Re-run from the broll stage with broll.fit = "auto" (the default: cropped to fill, or over a blurred fill of '
+        'itself), "cover" or "blur"; set broll.fit = "contain" only to keep the bars on purpose.',
+    ),
+    "broll_not_static": GateHelp(
+        "A B-roll shot holds a still picture (no camera movement, little motion) on screen too long; qa.json "
+        "info.broll_picture lists the spans.",
+        "Re-run from the broll stage: a still insert gets a slow push-in (broll.push_in, default 1.06; keep it above "
+        "1). Lower that insert's max_s, or raise broll.max_static_s to accept a longer still shot.",
+    ),
+    "tail_continuity": GateHelp(
+        "The picture jumps in brightness or colour on the master's last frames with no cut or fade there (the look "
+        "drops out, or the source's next shot shows); qa.json info.tail_continuity lists the frames.",
+        "Re-run from the cut stage: the tail now stops at the source's next scene start and holds the last frame "
+        "(cut.tail, cut.lead_pad). If the jump is intended, raise qa.tail_max_jump.",
+    ),
+    "moves_cut_step": GateHelp(
+        "A cut changes the framing by more than 7% from one frame to the next (a hard punch-in): it reads as a jolt.",
+        'Re-run from the moves stage: its presets (moves.style = "subtle" or "energetic") keep hard punches at '
+        "1.06x or less, softened by a short dissolve. A reviewer framing (edits.json moves) that sets a larger scale on "
+        "a punch-in or cut cover makes the jolt again: lower or remove it.",
+    ),
+    "screen_readable": GateHelp(
+        "Text in screen-layout segments renders below about 1.2% of the frame height, so normal UI copy is hard to read.",
+        'Keep screen.reframe = "auto", raise screen.max_zoom, or use a higher-resolution screen capture; this gate is '
+        "a warning by default.",
+    ),
+    "no_os_chrome": GateHelp(
+        "A browser tab/address band, window title bar or OS taskbar is still visible in sampled screen-layout frames.",
+        'Keep screen.crop_chrome = true and screen.reframe = "auto", then re-run from moves; inspect work/screen.json '
+        "if the detected content rectangle is wrong.",
+    ),
     # ---- overlays
+    "captions_render": GateHelp(
+        "An emphasis card's text is too faint against its plate, or OCR of the rendered card reads different words.",
+        "Re-run from captions; raise contrast (qa.caption_min_contrast is the floor) or shorten the phrase; check the "
+        "card's text in work/captions.json.",
+    ),
+    "no_blank_frames": GateHelp(
+        "The master has a flat, empty frame (a blank or black picture) outside the edit's own fade-up and fade-down.",
+        "Check render.intro / render.outro and the sting slot (render.bumper_transition_s); re-run from render.",
+    ),
+    "soft_insert_edges": GateHelp(
+        "An intro, sting or outro joins with a hard picture jump where a dissolve was asked for.",
+        "Keep render.bumper_transition_s above 0 (0.3 s by default) and re-run from render.",
+    ),
+    "insert_start_jump": GateHelp(
+        "Warn-level: the start of an intro or sting changes more than twice as much as its nearby frames.",
+        "Raise render.bumper_transition_s or adjust render.intro so its opening picture matches the preceding shot.",
+    ),
+    "sting_clear_of_speech": GateHelp(
+        "The sting starts only {sting_gap_ms} ms after the aligned word end while the preceding audio is "
+        "{sting_level_dbfs} dBFS (speech floor {sting_floor_dbfs} dBFS).",
+        'Re-run from cut so intro.place uses the measured speech tail, or set intro.place = "start".',
+    ),
+    "overlay_geometry_stable": GateHelp(
+        "The camera card changes size or corner too often, or moves without an eased transition.",
+        "Check work/camoverlay.json for the card's moves; keep camoverlay.corner fixed or raise camoverlay.morph_s, "
+        "then re-run from camoverlay.",
+    ),
+    "overlay_alpha_stable": GateHelp(
+        "The cut-out flickers or opens holes in the presenter's foreground (a microphone or arms drop out of the matte).",
+        "Check work/matte.json for the foreground hold; re-run from matte, or use the box card "
+        "(camoverlay.style = rounded) for this take.",
+    ),
+    "matte_interior_dips": GateHelp(
+        "A stored subject matte has low-alpha contours well inside the person; qa.json records the affected frame and pixels.",
+        "Re-run from matte. On CUDA, set matte.params.precision = fp32 if the BiRefNet health guard cannot recover it.",
+    ),
+    "camoverlay_interior_alpha": GateHelp(
+        "A final cut-out camera clip still has low-alpha contours inside the person.",
+        "Re-run from matte and camoverlay; use camoverlay.style = rounded if the source matte cannot be made clean.",
+    ),
+    "overlay_text_size": GateHelp(
+        "Text on an overlay (a card, the chapter strip) is smaller than the floor ({min_px} px at this height) and hard "
+        "to read on a phone; qa.json info.overlay_text lists each one (small) and any text overlay whose size was not "
+        "recorded (unmeasured).",
+        "Use a template whose smallest font is at least qa.min_text_px at 1080 lines (calc(Npx * var(--s)) in its "
+        "index.html), or lower qa.min_text_px only for a design meant to be small; re-run from graphics / chapterstrip.",
+    ),
+    "end_card_full_frame": GateHelp(
+        "The end card is not a full-frame closing card: it was skipped, drawn as a small card over the speaker, or its "
+        "title or credit line was cut short; qa.json info.end_card says which.",
+        'Use a full-frame end card template (graphics.end_card.template = "end-card/clean") and keep its title and '
+        "subtitle within the template's lengths; re-run from graphics.",
+    ),
+    "broll_overlays_fade": GateHelp(
+        "An overlay tied to a B-roll shot (the speaker card over it) stays at another opacity while that shot fades, so "
+        "it hangs over the dissolve as a ghost; qa.json info.broll_overlay_fades lists the overlay, the shot and when.",
+        "Re-run from camoverlay: its card over a B-roll fades with the shot (broll.transition_s, the insert's "
+        "transition_s); a card drawn by hand should end before the fade or use the shot's fade.",
+    ),
+    "overlays_not_blank": GateHelp(
+        "A graphic shows an empty box (flat, edgeless) at its intro, middle or outro: the card appears before its content.",
+        "Hands-off trims the blank head or tail once and re-renders; if it stays blank, check the graphic's source in "
+        "work/overlays and raise qa.overlay_min_variance only if the design is intentionally flat.",
+    ),
     "overlay_captions": GateHelp(
         "An overlay covers a burned caption.",
-        "Move the captions (captions.position) or the overlay (picture.pip_corner, camoverlay.style).",
+        "Move the overlay (camoverlay.corner, graphics anchors), or the caption band itself (captions.position).",
+    ),
+    "caption_band": GateHelp(
+        "The burned captions did not keep one fixed position: a cue left the caption baseline, or an overlay (lower "
+        "third, callout, camera card, chapter strip, card) entered the reserved caption band while a caption showed. "
+        "info.caption_band lists the drifting cues and the intruding overlays.",
+        "Re-run from the stage that placed the intruder (graphics, camoverlay, chapterstrip, cards) so it keeps clear of "
+        "the band; an overlay forced into place by an edit (graphics place) needs another anchor. To give the band "
+        'room, lower captions.lines or captions.size; captions.place = "auto" returns to captions that move.',
     ),
     "overlay_overlap": GateHelp(
         "Two overlays cover each other at the same time.",
@@ -238,6 +403,62 @@ GATE_HELP: dict[str, GateHelp] = {
     "overlay_safe": GateHelp(
         "An overlay sits outside the safe zone, where a player or platform UI can hide it.",
         "Raise its margin (picture.pip_margin, camoverlay.margin) or lower qa.overlay_margin.",
+    ),
+    # ---- thumbnails (out/thumbnails.json, per candidate)
+    "frame_flattering": GateHelp(
+        "The thumbnail's frame is unflattering or unmeasured: eyes narrowed, a mouth open mid-word or pursed lips, or "
+        "a face softer than the take's sharp frames (thumbnails.json quality.frame says which).",
+        "Fetch the landmark model (rushes models fetch mediapipe-face-landmarker); pick a frame by hand with edits.json "
+        "thumbnail.frame; or relax thumbnails.min_eye_open, thumbnails.max_pucker or thumbnails.min_face_sharpness.",
+    ),
+    "edge_halo": GateHelp(
+        "A light ring shows along the cut-out's edge (wall spill, a soft light matte ramp or a rim light): it reads as "
+        "a glow around the head on the new background.",
+        "Widen the defringe band with thumbnails.defringe_px, use a sharper matte model (matte.params), or allow more "
+        "with thumbnails.max_edge_halo.",
+    ),
+    "face_detail": GateHelp(
+        "The thumbnail face is softer than the source face at the same size, enlarged, or cut from a frame that is not "
+        "the full-resolution source.",
+        "Keep the thumbnail face no larger than the source face (thumbnails.face_range), lower thumbnails.skin_finish, "
+        "or lower thumbnails.min_face_detail.",
+    ),
+    "background_filled": GateHelp(
+        "The background behind the subject is near-black or empty (a flat brand surface or a dark, heavily blurred room).",
+        "Give the edit B-roll (broll.inserts) so thumbnails.broll_backgrounds can use it, or lower "
+        "thumbnails.min_background_luma / thumbnails.min_background_detail.",
+    ),
+    "broll_background": GateHelp(
+        "The edit has B-roll but this concept, chosen to show it, has none behind the subject (its frame could not be read).",
+        "Check the B-roll insert files exist (broll.inserts), or set thumbnails.broll_backgrounds = 0.",
+    ),
+    "broll_background_matches_text": GateHelp(
+        'Warn-level: the B-roll frame behind the subject says the opposite of the headline ("colder" on a warming map).',
+        "Re-run thumbnails (a contradicting frame is skipped when another fits), change the line with thumbnails.text, "
+        "or set thumbnails.broll_backgrounds = 0.",
+    ),
+    "text_stands_alone": GateHelp(
+        'The headline is not a complete idea on its own: a bare number, date or era ("19th century") or a comparison '
+        'with no reference ("~10°F colder": colder than what?).',
+        "Re-run thumbnails (a line that carries its own claim or comparison is used first), or set thumbnails.text.",
+    ),
+    "background_no_text": GateHelp(
+        "The B-roll background still shows burned-in text (a timestamp, a legend) after the crop.",
+        "Re-run thumbnails (another frame is tried), or set thumbnails.broll_backgrounds = 0 for this take.",
+    ),
+    "text_not_raw_transcript": GateHelp(
+        "The headline is a raw transcript fragment: words copied from the speech with no number and no hook word.",
+        "Give the edit stat cards or callouts (graphics.callouts), set the copy with thumbnails.text, or add hook words "
+        "to thumbnails.hook_words.",
+    ),
+    "text_from_beats": GateHelp(
+        "The headline ignores the edit's own beats (stat cards, callouts, title or end card) while one is still unused.",
+        "Re-run thumbnails; if a beat line is unwanted, change graphics.callouts or set thumbnails.text.",
+    ),
+    "text_no_names": GateHelp(
+        "The headline names the speaker or a banned word (a lower-third word or thumbnails.banned_words): a thumbnail "
+        "never names a person or organisation or implies an endorsement.",
+        "Set other copy with thumbnails.text, or edit thumbnails.banned_words.",
     ),
 }
 

@@ -141,9 +141,11 @@ def test_stage_places_around_a_registered_overlay(sample_run):
     from rushes.profiles import load
 
     out, take = sample_run.out, sample_run.take
-    prof = load("talking-head", hardware="cpu", overrides=["render.width=640", "render.height=360"])
+    prof = load("talking-head", hardware="cpu", overrides=["render.width=640", "render.height=360", 'captions.place="auto"'])
     base = json.loads((out / "work" / "captions.json").read_text())["placement"]
-    assert base["mode"] == "auto" and base["warnings"] == []
+    # the sample run uses the default band: one baseline, nothing in the band
+    assert base["mode"] == "band" and base["warnings"] == [] and base["band"]["baseline"] == pytest.approx(0.915)
+    assert base["cues"] and {c["baseline"] for c in base["cues"]} == {base["band"]["baseline"]}
     edl = json.loads((out / "work" / "edl.json").read_text())
     ov = {
         "id": "fake-1",

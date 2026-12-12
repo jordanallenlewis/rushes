@@ -2,12 +2,24 @@
 # A hybrid of talking-head (the A-roll) and screen-tutorial (the screen B-roll with the speaker in a card over it).
 # Made for the NASA public-domain example take (docs/design/demo-plan.md section 3):
 #   take/cam.mp4             the interview: 4K 29.97 fps, with the voice, black question cards between answers
-#   take/screen-gistemp.mp4  the B-roll: a 30 s global temperature anomaly map, no audio
+#                            (or one answer cut from it, e.g. the 64 s "2023 was the year of finding out" answer)
+#   ../broll/                the B-roll library (broll.library): NASA Scientific Visualization Studio clips, public
+#                            domain, video only, 1080p. Download them next to the take, never into the repository:
+#     gistemp-map-1880-2023.mp4   SVS 5207 https://svs.gsfc.nasa.gov/vis/a000000/a005200/a005207/2023GISTEMP_Map.mp4
+#     heat-*.mp4                  SVS 5211 https://svs.gsfc.nasa.gov/vis/a000000/a005200/a005211/2023_GISTEMP_Dist_F.mp4
+#     rain-*.mp4                  SVS 4285 https://svs.gsfc.nasa.gov/vis/a000000/a004200/a004285/imergert_1080p_30.mp4
+#     sea-level-*.mp4             SVS 4853 https://svs.gsfc.nasa.gov/vis/a000000/a004800/a004853/sshc_no_cbar_2160p30.mp4
+#   (a take that holds its own screen-gistemp.mp4 uses that one: the take's file always wins over the library)
+# Conditions (NASA media guidelines): no speaker name or title in the graphics, no NASA logo, no implied endorsement;
+# the credit line stays in the description and on the end card.
 # Run with:
 #   rushes run ./take --profile nasa-interview --profile-path examples/profiles
-description = "Example: interview with a data-animation B-roll"
+description = "Example: interview with data-animation B-roll, stat cards, title and end cards, music and SFX"
 extends = "talking-head"
-changelog = ["v1: talking-head A-roll + screen B-roll inserts (broll), speaker in the cut-out over the B-roll"]
+changelog = [
+  "v1: talking-head A-roll + screen B-roll inserts (broll), speaker in the cut-out over the B-roll",
+  "v2: the full toolbox: a B-roll library (GISTEMP map, heat / rainfall / sea-level montage), stat callouts for the numbers, title card, end card with the credit, chapter strip, a low music bed under everything, SFX on graphic entries, accented numbers in the captions",
+]
 
 [ingest]
 main = "cam*"                 # the interview is the A-roll; B-roll files (broll.inserts) never count as main or cam
@@ -16,12 +28,20 @@ main = "cam*"                 # the interview is the A-roll; B-roll files (broll
 max_pause = 0.9               # the silent black question cards between answers go with the pauses
 fillers = "remove"
 false_starts = "remove"
+repeats = "remove"           # "and so so these are": the doubled word goes too
 
 [moves]
 style = "subtle"              # slow push-ins and punch-ins on the A-roll only (never under a B-roll span)
+max_per_min = 8.0             # an interview: two or three gentle punch-ins on the stressed beats of a short answer
+min_gap_s = 4.0
+
+[picture]
+eq = "contrast=1.05:saturation=1.08:gamma=0.98"  # a subtle, consistent grade: a touch more contrast and colour
 
 [captions]
 burn = true
+accent_numbers = true         # the key numbers (2023, two degrees, 19th, 10 degrees) in the accent colour
+accent_words = ["a fifth"]
 
 [matte]
 enabled = true                # the subject matte: the bokeh and the cut-out card over the B-roll use it
@@ -36,12 +56,13 @@ style = "cutout"
 
 [broll]
 enabled = true
-max_per_min = 2.0             # at most two spans start in any minute
-min_gap_s = 20.0              # and at least 20 s of the speaker full frame between two spans
+library = "../broll"          # the shared SVS clips (see the top); relative to the take folder, or an absolute path
+max_per_min = 4.0             # the map, then a three-shot montage (heat waves, rainfall, sea level) in one sentence
+min_gap_s = 0.0               # the montage shots follow each other with no face in between
 
 [broll.inserts.gistemp]
-file = "screen-*"             # glob in the take folder
-phrases = ["temperature anomal", "global temperature", "warming", "the map"]
+file = "*gistemp*"            # the take's screen-gistemp.mp4, else the library's gistemp-map-1880-2023.mp4
+phrases = ["rise of temperature", "temperature anomal", "global temperature", "warming", "the map"]
 kind = "data"                 # a map to read: stays up min_read_s, eases in and out over 1 s
 min_s = 4.0
 max_s = 16.0
@@ -52,6 +73,35 @@ playback = "restart"          # from the clip's start each time ("continue" resu
 overrun = "hold"              # a span longer than the clip holds its last frame ("slow" stretches it first)
 layout = "screen+cam"         # the speaker in the camoverlay card over the B-roll ("screen": the B-roll alone)
 
+# The impacts montage: one short shot per impact as it is named, the B-roll alone (no card popping in and out).
+[broll.inserts.heat]
+file = "heat-*"               # SVS 5211: land temperature anomalies shifting towards the hot extremes
+phrases = ["heat waves"]
+kind = "footage"
+min_s = 0.8
+max_s = 1.1                   # ends as "intense rainfall" starts
+window = "end"                # the latest, most shifted distribution
+layout = "screen"
+transition_s = 0.2
+
+[broll.inserts.rain]
+file = "rain-*"               # SVS 4285: IMERG global precipitation
+phrases = ["intense rainfall"]
+kind = "footage"
+min_s = 0.8
+max_s = 1.1                   # ends as "sea level rise" starts
+layout = "screen"
+transition_s = 0.2
+
+[broll.inserts.sealevel]
+file = "sea-level-*"          # SVS 4853: sea surface height change 1992-2019 on a turning globe
+phrases = ["sea level rise"]
+kind = "footage"
+min_s = 0.8
+max_s = 3.5                   # to the end of the sentence, then back to the speaker
+layout = "screen"
+transition_s = 0.3
+
 [audio]
 # Warmth: not set here, so it inherits the built-in default.
 
@@ -59,17 +109,47 @@ layout = "screen+cam"         # the speaker in the camoverlay card over the B-ro
 ambience = "auto"             # a subtle room bed, so no cut drops to digital silence
 music = "auto"
 music_mood = "calm"
-music_where = "bookends"      # light music under the intro and outro only, none under the answers
+music_where = "all"           # an answer under 60 s gets no bookends; a quiet bed under it all, full in the lead-in and tail
+music_under_db = 26.0         # low under the voice (talking-head: 24)
+music_gap_db = 14.0           # and still low between phrases
+sfx = "subtle"
+sfx_on = ["graphics"]         # a soft sound on each card's entrance (title, lower third, stats, end), never on moves
+sfx_max_per_min = 6
+
+[plan]
+chapter_every = 20            # a 60 s take still gets the 3 chapters YouTube needs when no model is available (fewer: none at all)
+
+[chapters]
+strip = true                  # a small topic label as each chapter starts (never over B-roll or a card)
 
 [graphics]
 enabled = true
-lower_third = { template = "", at = "off", title = "", subtitle = "" }  # no names, no titles, no brand
+title_card = { template = "title-card/clean", title = "The year of finding out", subtitle = "How far the planet has already warmed", hold = 3.5 }
+lower_third = { template = "lower-third/clean", at = "after_title", title = "Climate scientist" }  # generic label only: no name, title or NASA (SOURCE.md conditions)
 link_cards = true
 chapter_cards = false
-end_card = { template = "", title = "", subtitle = "" }
+end_card = { template = "end-card/clean", title = "Warming is already here", subtitle = "Footage: NASA GSFC/SVS, public domain" }  # the full credit and no-endorsement line: [package] description
 
 [graphics.links]
 "temperature anomalies" = { label = "GISTEMP data", url = "https://data.giss.nasa.gov/gistemp/" }
+
+# Stat cards for the spoken numbers, each at its first mention.
+[graphics.callouts]
+"two degrees fahrenheit since" = { title = "+2°F", subtitle = "since the 1800s", hold = 4.5 }
+"10 degrees fahrenheit colder" = { title = "~10°F", subtitle = "colder: the last ice age", hold = 4.0 }
+"a fifth of an ice" = { title = "1/5", subtitle = "of an ice age, in reverse", hold = 4.0 }
+
+[qa]
+# What this profile wires up; a missing one is a warning in qa.json and out/features.json, never a failure.
+expect_features = [
+  "broll", "graphics.title-card", "graphics.lower-third", "graphics.stat-card", "graphics.end-card", "chapter_strip",
+  "music", "sfx", "captions.emphasis", "picture.grade", "picture.skin", "picture.bokeh", "moves",
+]
+
+[thumbnails]
+# No agency name on a thumbnail (it would read as an endorsement); the lower third's words are always excluded too.
+banned_words = ["NASA", "Goddard", "GISS", "SVS"]
+broll_backgrounds = 1  # the data map behind the number concept
 
 [package]
 description = """{lead}

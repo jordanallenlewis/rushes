@@ -50,6 +50,9 @@
         "at_frame": {"type": "integer", "minimum": 0},
         "at": {"type": "number", "minimum": 0},
         "at_take": {"type": "number", "minimum": 0},
+        "tail_s": {"type": "number", "minimum": 0},
+        "speech_end": {"type": ["number", "null"]},
+        "tight": {"type": "boolean"},
         "frames": {"type": "integer", "minimum": 1},
         "duration": {"type": "number", "exclusiveMinimum": 0},
         "reason": {"type": "string", "minLength": 1}
@@ -58,7 +61,8 @@
       "description": "Vetoable intro placement. after_hook leaves a frame gap in pieces for the sting; a short edit records a start fallback and reason."
     },
     "trimmed_words": {"type": "array", "items": {"type": "integer", "minimum": 0}, "description": "indices of transcript words removed inside kept sentences by word-level trims (work/trims.json); absent when there are none"},
-    "edges": {"type": "object", "description": "how the edit begins and ends (cut, words engine): onset, scene_start, first_word_t0, voice_end, last_word_t1, sentence_end, lead_s, tail_s, source_end_s, and override (an edge fragment kept by edits.json keep)"},
+    "caption_dropped_words": {"type": "array", "items": {"type": "integer", "minimum": 0}, "description": "indices of filler and repeated words the profile removes but the cut had to keep (no room or no aligned times: work/trims.json why tight, unaligned, min_trim or min_piece); the captions leave them out, the picture and sound keep them; absent when there are none"},
+    "edges": {"type": "object", "description": "how the edit begins and ends (cut, words engine): onset, scene_start, scene_end (the next scene start after the last word: the tail stops before it), scene_follows, first_word_t0, voice_end, last_word_t1, sentence_end, lead_s, tail_s, source_end_s, and override (an edge fragment kept by edits.json keep)"},
     "lead_s": {"type": "number", "minimum": 0, "description": "quiet before the first word in the edit (s)"},
     "tail_s": {"type": "number", "description": "from the last word to the end of the last piece (s)"},
     "tail_pad_s": {"type": "number", "minimum": 0, "description": "seconds the render holds the last picture (silent) after the edit, where the speech runs straight on in the source and leaves no room for cut.tail"},

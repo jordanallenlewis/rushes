@@ -16,7 +16,8 @@ from .test_moves import face_track, make_pieces, salience_for, sentences_for, wo
 def _run_folder(tmp_path, overrides=(), profile="talking-head", src=(1920, 1080)):
     take = tmp_path / "take"
     take.mkdir(exist_ok=True)
-    over = ["render.width=1920", "render.height=1080", "moves.min_gap_s=1"]  # 3 s pieces: no style gap in the fixture
+    # 3 s pieces: no style gap in the fixture; the flow is off here (its own test turns it on) so moments drive the moves
+    over = ["render.width=1920", "render.height=1080", "moves.min_gap_s=1", "moves.flow=false"]
     prof = load(profile, hardware="cpu", overrides=[*over, *overrides])
     ctx = Ctx(take=take, outdir=tmp_path / "run", profile=prof)
     pieces = make_pieces([12.0, 3.0, 3.0, 4.0, 3.0])
@@ -67,11 +68,12 @@ def test_stage_writes_moves_and_agent_mind_events(tmp_path):
     doc = read_artifact(ctx.w("moves.json"), "moves")
     assert doc["style"] == "subtle" and doc["moves"]
     kinds = {m["kind"] for m in doc["moves"]}
-    assert {"push-in", "punch-in"} <= kinds
+    assert "punch-in" in kinds  # a push-in no longer leads into a punch-in (hard punches stay at 1.06x or less)
     cons = [e for e in evs if e["type"] == "considering"]
     dec = [e for e in evs if e["type"] == "decided"]
     assert len(cons) == len(dec) >= len(doc["moves"])
-    assert {e["decision_id"] for e in dec if e.get("decision_id")} == {m["id"] for m in doc["moves"]}
+    ids = {m["id"] for m in doc["moves"]} | {d["id"] for d in doc["dissolves"]}  # soft cuts are decisions too
+    assert {e["decision_id"] for e in dec if e.get("decision_id")} == ids
     for e in dec:
         assert e["reason"] and "confidence" in e
     for e in cons:
@@ -92,6 +94,7 @@ def test_profile_defaults():
     assert load("short-vertical").get("moves.style") == "energetic"
     assert load("gameplay").get("moves.style") == "off"
     assert load("base").get("moves.over_headroom") == "cap"
+    assert load("base").get("moves.cover_screen_cuts") is True
 
 
 def test_no_other_stage_reads_a_moves_key():
@@ -119,12 +122,43 @@ def test_qa_runs_the_moves_gates_and_notices(tmp_path):
     ctx = _run_folder(tmp_path, src=(1920, 1080))  # 1080p on 1080p: punch-ins past the headroom, within max_upscale
     _events(ctx)
     gates, info = picture_layer_gates(ctx, ctx.profile.section("qa"))
-    assert gates == {"moves_smooth": True, "moves_softness": True, "moves_jump_cuts": True}
+    assert gates == {"moves_smooth": True, "moves_softness": True, "moves_jump_cuts": True, "moves_cut_step": True}
     assert 1.0 < info["moves"]["max_upscale"] <= 1.10
     assert any(e.artifact == "moves" for e in NOTICE_SOURCES)
     from rushes.stages.moves import notices
 
     assert any("effective upscale" in n for n in notices(read_artifact(ctx.w("moves.json"), "moves")))
+
+
+def test_screen_main_stage_covers_every_cut_without_moving_the_camera_overlay(tmp_path):
+    """A synthetic screen-main/camera take records a visible cover for every screen edit, even above the move cap."""
+    ctx = _run_folder(tmp_path, ["moves.max_per_min=1"], profile="screen-tutorial")
+    ing = read_artifact(ctx.w("ingest.json"), "ingest")
+    ing["cam"] = str(ctx.take / "cam.mp4")
+    ing["offsets"] = {"main": 0.0, "cam": 0.0}
+    write_artifact(ctx.w("ingest.json"), "ingest", ing)
+    edl = read_artifact(ctx.w("edl.json"), "edl")
+    ana = read_artifact(ctx.w("analysis.json"), "analysis")
+    main = ana["rushes"]["main"]
+    main["faces"] = [{"t": i / 2, "box": None, "frontal": False} for i in range(90)]
+    main["face_stats"] |= {"found": 0.0, "present": 0.0, "median_box": None}
+    cam = dict(main)
+    cam["rush"] = "cam.mp4"
+    cam["faces"] = [{"t": i / 2, "box": [0.4, 0.15, 0.2, 0.4], "frontal": True} for i in range(90)]
+    cam["face_stats"] = {"samples": 90, "found": 1.0, "present": 1.0, "median_box": cam["faces"][0]["box"]}
+    ana["rushes"]["cam"] = cam
+    write_artifact(ctx.w("analysis.json"), "analysis", ana)
+    write_artifact(
+        ctx.w("salience.json"),
+        "salience",
+        {"source": "rules", "why": "test", "dropped": [], "sentences": salience_for(edl["pieces"], [0.0] * len(edl["pieces"]))},
+    )
+    evs = _events(ctx)
+    doc = read_artifact(ctx.w("moves.json"), "moves")
+    assert doc["cuts"] and all(c["exempt"] is None for c in doc["cuts"])
+    assert all(c["screen"] and c["coverage"] in {"screen-zoom", "screen-reframe"} for c in doc["cuts"])
+    assert not any("overlay_pop" in c for c in doc["cuts"])
+    assert not [e for e in evs if e.get("reason", "").startswith("jump cut left uncovered")]
 
 
 def test_4k_source_moves_are_lossless(tmp_path):
@@ -144,8 +178,9 @@ def test_review_pack_lists_moves_with_the_stage_ids(tmp_path):
     _events(ctx)
     doc = read_artifact(ctx.w("moves.json"), "moves")
     p = build(ctx.outdir, tmp_path / "pack")
-    assert [e["id"] for e in p["moves"]] == [m["id"] for m in doc["moves"]]
-    assert p["counts"]["moves"] == len(doc["moves"]) and all(e["reason"] for e in p["moves"])
+    assert [e["id"] for e in p["moves"] if e["kind"] != "dissolve"] == [m["id"] for m in doc["moves"]]
+    assert {e["id"] for e in p["moves"] if e["kind"] == "dissolve"} == {d["id"] for d in doc["dissolves"]}
+    assert p["counts"]["moves"] == len(doc["moves"]) + len(doc["dissolves"]) and all(e["reason"] for e in p["moves"])
     assert "## Camera moves" in markdown(p)
 
 
@@ -186,11 +221,28 @@ def test_without_salience_no_move_is_placed_and_it_says_why(tmp_path):
     assert doc["moves"] == [] and any("salience" in w for w in doc["warnings"])
 
 
+def test_the_profile_default_flow_keeps_the_camera_moving_and_passes_every_gate(tmp_path):
+    from rushes.stages.qa import picture_layer_gates
+
+    ctx = _run_folder(tmp_path, ["moves.flow=true"])
+    evs = _events(ctx)
+    doc = read_artifact(ctx.w("moves.json"), "moves")
+    flow = [m for m in doc["moves"] if m.get("flow")]
+    assert doc["flow"] is True and doc["idle_s"] == 8.0 and flow
+    assert {m["kind"] for m in flow} <= {"push-in", "pull-out", "drift"} and all(m["id"].startswith("move:") for m in flow)
+    dec = {e["decision_id"] for e in evs if e["type"] == "decided" and e.get("decision_id")}
+    assert {m["id"] for m in flow} <= dec
+    gates, info = picture_layer_gates(ctx, ctx.profile.section("qa"))
+    assert all(gates.values()) and gates["moves_cut_step"], gates
+    assert info["moves"]["max_cut_step"] <= 0.06 + 1e-9
+    assert load("talking-head").get("moves.flow") is True
+
+
 def test_the_reasons_name_the_moment_and_the_density_keys_are_recorded(tmp_path):
     ctx = _run_folder(tmp_path, ["moves.min_salience=0.6", "moves.min_gap_s=2"])
     _events(ctx)
     doc = read_artifact(ctx.w("moves.json"), "moves")
-    assert doc["min_salience"] == 0.6 and doc["min_gap_s"] == 2.0 and doc["max_per_min"] == 3.0
+    assert doc["min_salience"] == 0.6 and doc["min_gap_s"] == 2.0 and doc["max_per_min"] == 8.0
     assert doc["moves"] and all("'so we can see'" in m["reason"] and m["moment"]["score"] >= 0.6 for m in doc["moves"])
 
 

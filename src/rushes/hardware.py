@@ -176,6 +176,26 @@ def detect(probe_encoders: bool = True) -> dict:
     }
 
 
+def decoder_args(accel: str, caps: dict) -> list[str]:
+    """FFmpeg input arguments for a best-effort hardware decode, or ``[]`` for software.
+
+    Thumbnail pre-selection is deliberately the only decision path that uses this helper: its low-resolution
+    measurements are broad ranking signals, while the quality gates keep their existing software decode.  Callers
+    must retry without these arguments when FFmpeg rejects the device or codec.
+    """
+    available = set((caps.get("ffmpeg") or {}).get("hwaccels") or [])
+    requested = str(accel or "auto").lower()
+    if requested in ("cpu", "none", "off"):
+        return []
+    if requested in ("auto", "cuda", "nvenc") and "cuda" in available and (caps.get("gpus") or {}).get("nvidia"):
+        return ["-hwaccel", "cuda"]
+    if requested in ("auto", "vaapi", "qsv") and "vaapi" in available:
+        device = caps.get("vaapi_device")
+        if device:
+            return ["-hwaccel", "vaapi", "-hwaccel_device", str(device)]
+    return []
+
+
 # GPU device nodes the hardware encoders open: VAAPI / QSV through a DRM render node, NVENC through the NVIDIA nodes.
 GPU_DEVICE_GLOBS: tuple[str, ...] = ("/dev/dri/renderD*", "/dev/nvidia*")
 PROBE_TTL_S = 7 * 86400.0  # the encoder probe is redone at least weekly (drivers and groups change under it)
@@ -643,10 +663,19 @@ class _CpuShareGuard:
 
     def run(self, *a, **k):  # noqa: ANN002, ANN003, ANN201
         out = self._sess.run(*a, **k)
+        self._after_run()
+        return out
+
+    def run_with_iobinding(self, *a, **k):  # noqa: ANN002, ANN003, ANN201
+        """Keep the GPU-node guard active when an engine uses ONNX Runtime I/O binding."""
+        out = self._sess.run_with_iobinding(*a, **k)
+        self._after_run()
+        return out
+
+    def _after_run(self) -> None:
         self._runs += 1
         if self._runs == self.CHECK_RUN:
             self._check()
-        return out
 
     def _check(self) -> None:
         from .engines.ports import EngineError  # noqa: PLC0415 - engines import hardware
@@ -691,7 +720,95 @@ class _CpuShareGuard:
             )
 
 
-def ort_session(model: Path, providers: list[str], *, low_memory: bool = False, threads: int = 0):  # noqa: ANN201
+CUDA_ARENA_RESERVE_MIB = 1536
+CUDA_ARENA_MIN_MIB = 1024
+
+
+def cuda_arena_limit_mib(memory: tuple[int, int] | dict | None) -> int | None:
+    """Bound an ORT CUDA arena below currently free VRAM, retaining 1.5 GiB for the desktop and driver.
+
+    A caller with only total memory gets the conservative 80% fallback. The minimum is one GiB because ORT cannot
+    usefully load these vision models below that; process isolation remains the hard cleanup boundary.
+    """
+    if memory is None:
+        return None
+    if isinstance(memory, dict):
+        free, total = memory.get("free_mib"), memory.get("total_mib")
+    else:
+        free, total = memory
+    if isinstance(free, (int, float)) and free > 0:
+        return max(CUDA_ARENA_MIN_MIB, int(free) - CUDA_ARENA_RESERVE_MIB)
+    if isinstance(total, (int, float)) and total > 0:
+        return max(CUDA_ARENA_MIN_MIB, int(float(total) * 0.8))
+    return None
+
+
+class _ArenaShrinkSession:
+    """Add ORT's CUDA arena-shrink request to every run, falling back once if this ORT build lacks it."""
+
+    _warned = False
+
+    def __init__(self, sess) -> None:  # noqa: ANN001
+        self._sess = sess
+        self._enabled = True
+
+    def __getattr__(self, name: str):  # noqa: ANN204
+        return getattr(self._sess, name)
+
+    def _options(self):  # noqa: ANN202
+        import onnxruntime as ort  # noqa: PLC0415
+
+        opts = ort.RunOptions()
+        opts.add_run_config_entry("memory.enable_memory_arena_shrinkage", "gpu:0")
+        return opts
+
+    def _unsupported(self, e: Exception) -> None:
+        self._enabled = False
+        if not type(self)._warned:
+            type(self)._warned = True
+            log(f"hardware: onnxruntime arena shrinkage is unavailable; continuing without it ({type(e).__name__}: {e})")
+
+    def run(self, outputs, inputs, run_options=None):  # noqa: ANN001, ANN201
+        if run_options is not None:
+            return self._sess.run(outputs, inputs, run_options)
+        if not self._enabled:
+            return self._sess.run(outputs, inputs)
+        try:
+            return self._sess.run(outputs, inputs, self._options())
+        except Exception as e:  # noqa: BLE001 - older ORT builds reject this optional run entry
+            if not isinstance(e, (AttributeError, TypeError)) and not any(
+                text in str(e).lower() for text in ("arena_shrink", "arena shrink", "run config", "run option")
+            ):
+                raise
+            self._unsupported(e)
+            return self._sess.run(outputs, inputs)
+
+    def run_with_iobinding(self, binding, run_options=None):  # noqa: ANN001, ANN201
+        if run_options is not None:
+            return self._sess.run_with_iobinding(binding, run_options)
+        if not self._enabled:
+            return self._sess.run_with_iobinding(binding)
+        try:
+            return self._sess.run_with_iobinding(binding, self._options())
+        except Exception as e:  # noqa: BLE001
+            if not isinstance(e, (AttributeError, TypeError)) and not any(
+                text in str(e).lower() for text in ("arena_shrink", "arena shrink", "run config", "run option")
+            ):
+                raise
+            self._unsupported(e)
+            return self._sess.run_with_iobinding(binding)
+
+
+def ort_session(
+    model: Path,
+    providers: list[str],
+    *,
+    low_memory: bool = False,
+    threads: int = 0,
+    graph_optimization: str | None = None,
+    provider_options: dict[str, dict[str, object]] | None = None,
+    prepend_providers: list[str] | None = None,
+):  # noqa: ANN201
     """An ONNX Runtime session with the CPU memory arena disabled (about 0.4 GB saved per worker).
 
     ``low_memory`` (big vision models such as BiRefNet): no memory pattern pre-planning and no graph optimisation
@@ -715,15 +832,42 @@ def ort_session(model: Path, providers: list[str], *, low_memory: bool = False, 
         opts.enable_mem_pattern = False
         opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_DISABLE_ALL
         opts.inter_op_num_threads = 1
+    if graph_optimization == "all":
+        opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+    elif graph_optimization not in (None, "disabled"):
+        raise ValueError(f"unknown ONNX Runtime graph optimization {graph_optimization!r}")
     if threads > 0:
         opts.intra_op_num_threads = int(threads)
-    names = ort_provider_names(providers, ort.get_available_providers())
+    available = ort.get_available_providers()
+    names = [n for n in (prepend_providers or []) if n in available]
+    names += [n for n in ort_provider_names(providers, available) if n not in names]
     gpu = [n for n in names if n != "CPUExecutionProvider"]
     wanted = [b for b in providers if model_backend(b) != "cpu" and b != "CPUExecutionProvider"]
     if wanted and gpu:  # profile the first runs to see where the nodes went (`_CpuShareGuard`)
         opts.enable_profiling = True
         opts.profile_file_prefix = str(Path(tempfile.gettempdir()) / f"rushes-ort-{os.getpid()}-{Path(model).stem}")
-    sess = ort.InferenceSession(str(model), sess_options=opts, providers=names)
+    kwargs: dict[str, object] = {"sess_options": opts, "providers": names}
+    effective_options = {name: dict(opts) for name, opts in (provider_options or {}).items()}
+    if "CUDAExecutionProvider" in names:
+        cuda = effective_options.setdefault("CUDAExecutionProvider", {})
+        cuda.setdefault("arena_extend_strategy", "kSameAsRequested")
+        cuda.setdefault("cudnn_conv_use_max_workspace", "0")
+        limit = cuda_arena_limit_mib(gpu_memory_mib("cuda"))
+        if limit is not None:
+            cuda.setdefault("gpu_mem_limit", str(limit * (1 << 20)))
+    if effective_options:
+        kwargs["provider_options"] = [effective_options.get(name, {}) for name in names]
+    try:
+        sess = ort.InferenceSession(str(model), **kwargs)
+    except TypeError as e:
+        if "provider_options" not in str(e) or "provider_options" not in kwargs:
+            raise
+        # Compatibility with old/minimal ORT bindings; the disposable worker child remains the hard memory boundary.
+        log("hardware: this onnxruntime build does not accept CUDA provider memory options")
+        kwargs.pop("provider_options")
+        sess = ort.InferenceSession(str(model), **kwargs)
+    if "CUDAExecutionProvider" in names:
+        sess = _ArenaShrinkSession(sess)
     if wanted:
         active = list(sess.get_providers() or [])
         if not active or active[0] not in gpu:
@@ -806,6 +950,22 @@ def gpu_vram_gb(backend: str) -> float | None:
     except (ValueError, TypeError, AttributeError):
         return None
     return None
+
+
+def gpu_memory_mib(backend: str) -> tuple[int, int] | None:
+    """``(free, total)`` MiB of the GPU a model backend runs on right now (`ort_device`; cuda: nvidia-smi), or None when
+    unknown (CPU, other backends, no tool). Unlike `gpu_vram_gb` this is free memory, which other programs change from
+    moment to moment: a remote worker sizes a job's inference batch with it, never a model choice or a cache key. On a
+    Windows (WDDM) desktop GPU the free figure is what is left after the owner's apps (browser, chat, games). Best
+    effort, never raises."""
+    if model_backend(backend) != "cuda" or not which("nvidia-smi"):
+        return None
+    out = _cmd(["nvidia-smi", "-i", ort_device(backend), "--query-gpu=memory.free,memory.total",
+                "--format=csv,noheader,nounits"], timeout=5)  # fmt: skip
+    vals = re.findall(r"\d+(?:\.\d+)?", out.splitlines()[0] if out.strip() else "")
+    if len(vals) < 2:
+        return None
+    return int(float(vals[0])), int(float(vals[1]))
 
 
 def available_backends(caps: dict) -> list[str]:

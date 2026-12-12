@@ -32,7 +32,7 @@
     },
     "placement": {
       "type": "object",
-      "description": "Caption placement: mode (auto or off), lifted and halo cue counts, warnings for qa, and each cue box."
+      "description": "Caption placement: mode (band, auto, off or emphasis), band (the reserved caption band x, y, w, h and its one baseline, shares of the frame; place = band only), lifted, halo and scrim cue counts, warnings for qa, and each cue box (with its measured busy share and, behind a busy one, its scrim opacity)."
     },
     "max_line": {
       "type": "integer"
@@ -71,9 +71,15 @@
             "items": {
               "type": "array",
               "prefixItems": [
-                {"type": "number"},
-                {"type": "number"},
-                {"type": "string"}
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string"
+                }
               ],
               "minItems": 3,
               "maxItems": 3
@@ -111,6 +117,14 @@
             "type": "number",
             "minimum": 0,
             "description": "Output start of the cue's first word (qa measures lateness against it)."
+          },
+          "accents": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "description": "Running captions: zero-based words of the cue painted in the accent colour (captions.accent_numbers / accent_words)."
           }
         },
         "additionalProperties": false

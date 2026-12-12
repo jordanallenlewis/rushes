@@ -13,7 +13,7 @@ Produces a word-timed transcript in master-audio time, then groups the words int
 ## Why this tool
 
 - **whisper.cpp** (MIT, Whisper weights MIT) runs on every hardware profile and is the default when a model is configured. `large-v3-turbo` is the recommended model.
-- **faster-whisper** (MIT) is the Python fallback: CPU int8, or CUDA float16.
+- **faster-whisper** (MIT) is the Python fallback: CPU int8, or CUDA float16. A remainder window under 2 mel frames at the end of the audio (left when a segment ends just before the end) is too short to align and gets no words.
 - **Sidecar** lets you reuse a transcript you already trust.
 
 Alternatives:
@@ -50,7 +50,7 @@ Environment: `RUSHES_WHISPER_BIN` (path to `whisper-cli`), `RUSHES_WHISPER_MODEL
 - `work/words.json`: `{schema, words: [{i, w, t0, t1}]}`.
 - `work/sentences.json`: `{schema, sentences: [{id, w0, w1, t0, t1, text}]}`.
 - `work/transcript.txt`: one line per sentence, `[id] start-end text`. Use this to read sentence ids for `edits.json`.
-- `work/transcribe.json`: engine used, counts, `timing` (`aligned`, `asr`, `sidecar`, `none`) and `verbatim`. Aligned words keep the recogniser's times in `asr_t0`/`asr_t1`. `unheard` lists words the recogniser wrote that the audio does not hold (alignment found no letters for them where they would be, and every word around them aligns without them; a misheard word is never dropped): they are left out of `words.json`, so no caption, trim, chapter or description shows them. `work/voice16.wav` is the 16 kHz copy fed to the engine.
+- `work/transcribe.json`: engine used, counts, `timing` (`aligned`, `asr`, `sidecar`, `none`), `verbatim` and, when aligned, `alignment` (`words`, `aligned`, `coverage`, `unaligned_s`, `spread_s`). Aligned words keep the recogniser's times in `asr_t0`/`asr_t1`. `unheard` lists words the recogniser wrote that the audio does not hold (alignment found no letters for them where they would be, and every word around them aligns without them; a misheard word is never dropped): they are left out of `words.json`, so no caption, trim, chapter or description shows them. `work/voice16.wav` is the 16 kHz copy fed to the engine.
 
 Sidecar formats: JSON as `[{"w", "t0", "t1"}]` or `{"words": [...]}`; SRT and VTT cue text is spread evenly across the cue, so word timing from those is approximate.
 
@@ -110,13 +110,30 @@ are. A word that fails keeps the recogniser's times. Every word in `work/words.j
 and keeps the recogniser's `asr_t0`/`asr_t1`.
 
 The words stay in the recogniser's order, never re-sorted, and never overlap: a run of words that did not align sits
-between the aligned words around it (each its recogniser times clamped into that room; with under 20 ms a word, the
-aligned words around the run join it until there is room; a run whose clamped times collapse is spread evenly), the
-chunk after a failed one never searches before that chunk's recogniser end (less 1.4 s, the most the recogniser
-drifted on the demo take), and each chunk aligns the previous chunk's last word again (placed at a chunk's end with
-nothing after it, a word can run late and push the next chunk's first words late; on the demo take "right?" ran 0.6 s
-into "So Montreal"; if it fails there it is placed with the words that did not align, never kept where its new
-neighbours may now sit). An aligned filler keeps its letters' times in `t0`/`t1` and gets `gap_t0`/`gap_t1`, the
+between the aligned words around it on the recogniser's own timing (`placed` in `words.json`: `asr` when its
+recogniser times fit; `shifted` when a word starts right after the one before it because that one ends later, keeping
+its recogniser duration, and a run that then overruns the next aligned word is scaled into the room; with under 20 ms
+a word, the aligned words around the run join it until there is room). Only when a word would still get under 10 ms
+is the run spread in equal parts (`spread`), and qa gate `align_coverage` fails when more than
+`qa.max_align_spread` seconds were (a warning when under `qa.min_align_coverage` of the words aligned).
+`work/transcribe.json` `alignment` holds the numbers (`coverage`, `unaligned_s`, `spread_s`).
+
+A chunk's tail (its words that start within 2.5 s of its end) is aligned again with the next chunk's words after it:
+placed at a chunk's end with nothing after it, words can run late (on the demo take "right?" ran 0.6 s into "So
+Montreal"; on a NASA interview "we are seeing the impacts" went onto the restart after it, "we're seeing those
+impacts", the next chunk could not start before that and failed, and the last 16 s of the take were spread evenly).
+If the next chunk fails, the tail keeps its places from the chunk before; if it passes but a tail word fails its own
+score there, that word is placed with the words that did not align. A chunk that fails is split at a pause in its
+middle third and each half tried again (down to 4 words), so a stretch the transcript does not match loses only its
+own words; after a chunk that still fails, the next never searches before its recogniser end (less 1.4 s, the most
+the recogniser drifted on the demo take).
+
+The model's word separator (`|`) counts as "no letter", like its blank. On a frame where the model is sure of a word
+boundary the blank can be far below every letter (-15 on the NASA take), and a path that could only rest on a blank
+put letters there: a filler's, then the next word's first ("uh" got 40 ms right after "changes", "that" 680 ms), so
+the cut found no room for the filler. That take now aligns 146 of 151 words (was 107; 97 % against 71 %).
+
+An aligned filler keeps its letters' times in `t0`/`t1` and gets `gap_t0`/`gap_t1`, the
 whole gap between the aligned words around it: its letters' spikes are not its sound, the gap is where it must be.
 Only `cut`'s word-level trims read the gap (to find a removed filler's sound, and to keep a kept filler's gap out of a
 removal next to it); pause tightening, captions and loudness see the letters' times, so a kept filler never hides the

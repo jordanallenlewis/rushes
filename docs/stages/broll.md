@@ -23,7 +23,9 @@ Layer: picture. Runs after `picture`, before `audio`, `matte`, `skin`, `bokeh`, 
 
 Profile keys: `broll.*` (see the profile reference), plus `render.width`, `render.height` and `picture.fit`.
 
-The take folder holds the A-roll and the B-roll files. Ingest keeps every file that matches a `broll.inserts` glob out
+The take folder holds the A-roll and the B-roll files. Clips shared by many takes can live in one folder instead,
+`broll.library` (not searched recursively; a relative path is relative to the take folder): an insert whose glob
+matches nothing in the take is looked up there, and the take's own file always wins. Ingest keeps every file that matches a `broll.inserts` glob out
 of the main and camera picks, so the A-roll is `main`. `ingest.main = "cam*"` names it explicitly. Each insert's file
 goes into `ingest.json` with its duration, rate, frames, size and `has_audio`. A B-roll without audio is fine; one
 with audio is muted (`muted = true`).
@@ -52,6 +54,10 @@ with audio is muted (`muted = true`).
    previous kept span ends, and while fewer than `broll.max_per_min` spans start in the 60 s before it.
 5. **Vetoes.** Review vetoes (edits.json `broll`) come off last, so rejecting one span removes exactly that id; every
    other span keeps its place and id.
+   **Butt joins.** Two kept spans less than 0.5 s apart (`FLASH_S`) would flash the speaker for a frame or a few:
+   the earlier span runs on to the next one's first frame (unless a section break lies between), and two spans that
+   touch cut shot to shot with no fade to the A-roll. qa's `broll_no_flash` gate fails any sliver of A-roll under
+   0.5 s between two spans, and a touching pair that still fades (`info.broll_flashes`).
 
 6. **Window.** Each kept span picks the part of the clip that matches what is said, in this order:
    - `at_s`: a clip-time hint in the insert; the window starts there.
@@ -84,6 +90,25 @@ master frame with `picture.fit`:
   (down to half speed); `"loop"` starts the clip again with a crossfade (`broll.transition_s`, at most a third of the
   clip).
 
+**Black bars and still pictures.** Before it renders a span the stage measures the part of the clip the span shows,
+on small gray frames (`rushes.broll.bar_shares`, `motion`, `picture_plan`), and records what it found and did under
+the span's `picture` in `work/broll.json`:
+
+- A **pillarbox or letterbox** (a matched pair of black bars, centred as a fit pads them, while the picture reaches the
+  other two edges) is cropped away, and the picture then fills the frame. `broll.fit = "auto"` (the default) crops it
+  to fill (`cover`) when that loses at most 12% of it, else lays it over a blurred, dimmed fill of itself (`blur`,
+  like `picture.fit = "blur"`); `"cover"` or `"blur"` forces one; `"contain"` keeps `picture.fit` and the bars. A chart
+  or globe on its own black background with margins all round (or off-centre) has no bars and is left as it is.
+- A **still picture** (mean luma change over one second under `broll.static_motion`, 10 on 0..255: a slowly turning
+  globe, a held chart) gets a slow push-in, eased in and out (`ease-in-out`, centred, the moves stage's sub-pixel
+  `perspective` path) from 1.0 to `broll.push_in` (1.06) over the span, never faster than 0.02 scale per second, so a
+  short insert pushes less. `broll.push_in = 1` turns it off.
+
+qa measures the same on the master between each span's crossfades: `broll_no_bars` fails a pillarbox or letterbox
+(unless `broll.fit = "contain"`), and `broll_not_static` fails a still picture without a push-in on screen longer than
+`broll.max_static_s` (3 s). In the review that added them, a slowly turning sea-level globe sat pillarboxed on black
+for 3.5 s.
+
 Each clip is registered as a **base-layer overlay** (`layer = "base"`, the full frame, z 5). The render composites it
 like any overlay (the window path), with an alpha crossfade at both ends (at most a third of the span). A data insert
 eases in and out over 1 s (`transition_s` per insert; a smoothstep curve, `fade.ease = "smooth"` in the overlay
@@ -113,7 +138,8 @@ ramp can lag that long) through the last frame at or before `out1 - fade`. A tes
   margin); if no step clears it, it rewraps narrower onto one more row and steps again. If only the face cannot be
   cleared, the cue keeps clear of the card (a qa gate) with a warning. Only when nothing clears the card does it stay
   centred at the bottom, with a warning.
-- **thumbnails** pick face frames from the A-roll's own face track (the main rush), never from B-roll frames.
+- **thumbnails** never pick from B-roll frames. They use the analyzed camera presenter automatically for a
+  screen-main take and the main-rush presenter otherwise.
 - **shorts** cut from the master and may include B-roll spans.
 
 ## Review

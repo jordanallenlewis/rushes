@@ -51,7 +51,19 @@ end_card = { template = "end-card/clean", title = "Thanks for watching", subtitl
   the first salient sentence after 20% when `work/salience.json` is available, or a sentence end or pause near 30%,
   and moves later to avoid B-roll and other graphics. It is skipped with a recorded reason if it cannot stay outside
   the first and last 15 seconds. It never triggers a sound effect.
-- **End card**: over the last seconds while its template and title are set.
+- **End card**: a full-frame closing card (`end-card/clean`: the title and, below it, a credit or next-step line on
+  a dark card) over the last `graphics.hold` seconds, starting after the last spoken word when at least 3 s remain.
+  It fades in over the last shot in 0.5 s and covers the whole frame; captions of any last words stay on top. Use the
+  subtitle for a footage credit (`subtitle = "Footage: ..."`): qa's `end_card_full_frame` gate fails an end card that
+  was skipped, drawn smaller than the frame, or had its title or credit cut short.
+- **Title card**: `title_card = { template = "title-card/clean", title = "...", subtitle = "...", hold = 3.5 }` opens
+  the video. With `lower_third.at = "after_title"` the lower third waits for the first sentence after it.
+- **Stat callouts**: a big figure and a label when a number is spoken, at its first mention that can be shown:
+
+  ```toml
+  [graphics.callouts]
+  "two degrees fahrenheit" = { title = "+2°F", subtitle = "since the 1800s", hold = 4.5 }
+  ```
 
 Add a card at a specific sentence without touching the profile with `edits.json`:
 
@@ -76,8 +88,11 @@ The same font is used by the thumbnails, so cards and thumbnails match.
 
 Each card tries its template's anchors, best corner first, and takes the first title-safe box that overlaps neither
 a face (from the analyze face track during the card's window) nor any box another stage registered (the camera
-overlay, earlier cards). A card with no clear box is skipped with the reason in `work/graphics.json`. Captions then
-choose a baseline clear of the cards, and qa's `overlay_captions` and `overlay_overlap` gates check the master.
+overlay, earlier cards). A bottom anchor whose box would reach into the caption band (the fixed strip the
+captions keep for the whole video, `captions.place = "band"`) is lifted to sit just above it, or slid beside it when
+it fits there; the move is a `decided` event. A card with no clear box is skipped with the reason in
+`work/graphics.json`. Captions never move for a card; qa's `caption_band`, `overlay_captions` and `overlay_overlap`
+gates check the master.
 Every placed card, including the subscribe cue, is a vetoable review-pack decision with its placement reason. Graphic
 feedback can change `time` (output seconds) to move it while retaining the original decision anchor.
 

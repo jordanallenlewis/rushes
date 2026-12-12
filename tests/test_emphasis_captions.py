@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import copy
 
+import pytest
+
 
 def words(text: str, *, start: float = 0.0, step: float = 0.4) -> list[list]:
     return [[start + i * step, start + i * step + 0.3, w] for i, w in enumerate(text.split())]
@@ -39,6 +41,19 @@ def test_quantity_candidates_include_bare_numbers_and_percent_or_times_suffixes(
     assert any("42%" in text for text in texts)
     assert any("3X" in text for text in texts)
     assert all(len(c["words"]) >= 2 for c in quantities)
+
+
+def test_always_on_phrase_variants_normalise_before_selection_and_junk_numbers_are_dropped():
+    from rushes.stages.captions import emphasis_candidates
+
+    for phrase in ("24 -7,", "24-7", "24 7", "twenty four seven"):
+        dropped = []
+        got = emphasis_candidates(words(phrase), dropped=dropped)
+        assert any(c["text"] == "24/7" and c["rule"] == "quantity" for c in got), (phrase, got, dropped)
+    dropped = []
+    assert emphasis_candidates(words("24,"), dropped=dropped) == []
+    assert dropped == [{"text": "24", "reason": "bare number is not a usable quantity"}]
+    assert any(c["text"] == "20 AGENTS" for c in emphasis_candidates(words("20 agents")))
 
 
 def test_salience_reasons_make_key_term_candidates():
@@ -167,7 +182,7 @@ def _cfg(**captions):
     }
 
 
-def test_emphasis_render_is_uppercase_boxless_and_accents_exactly_one_keyword():
+def test_emphasis_render_is_uppercase_opaque_backed_and_accents_exactly_one_keyword():
     from rushes.stages.captions import build_emphasis_subs, emphasis_candidates
 
     ws = words("We reached 42 percent today.")
@@ -176,11 +191,12 @@ def test_emphasis_render_is_uppercase_boxless_and_accents_exactly_one_keyword():
     [event] = list(subs)
     style = subs.styles["Emphasis"]
 
-    assert style.bold and style.borderstyle == 1 and style.shadow > 0
+    assert style.bold and style.borderstyle == 3 and style.outline >= 4 and style.outlinecolor.a == 0
     assert "42 PERCENT" not in event.text  # one word is wrapped in an ASS colour override
     assert event.text.count("\\1c&H0034AB12&") == 1
     assert "42" in event.text and "PERCENT" in event.text
     assert event.start == round(card["t0"] * 1000)
+    assert "\\fad(100,100)" in event.text
 
 
 def test_emphasis_render_uses_contrasting_fallback_accent_without_a_brand_colour():
@@ -329,7 +345,10 @@ def test_stage_writes_sparse_cues_and_blocks_layout_face_beat(tmp_path):
     assert "42" not in ass and "BIGGEST" in ass and "THINK" in ass
 
 
-def test_emphasis_stage_places_cards_clear_of_floating_overlays(tmp_path):
+@pytest.mark.parametrize("place", ["auto", "band"])
+def test_emphasis_stage_places_cards_clear_of_floating_overlays(tmp_path, place):
+    """``auto``: the card steps clear of the overlay. ``band`` (the default): the card keeps its one baseline, the
+    intruding overlay is reported (qa gate caption_band fails it) and the band is recorded."""
     from rushes import overlays
     from rushes.artifacts import read_artifact, write_artifact
     from rushes.pipeline import Ctx
@@ -344,6 +363,7 @@ def test_emphasis_stage_places_cards_clear_of_floating_overlays(tmp_path):
         overrides=[
             'captions.mode="emphasis"',
             "captions.emphasis_min_gap=0",
+            f'captions.place="{place}"',
             "render.width=640",
             "render.height=360",
         ],
@@ -378,9 +398,14 @@ def test_emphasis_stage_places_cards_clear_of_floating_overlays(tmp_path):
 
     placement = read_artifact(ctx.w("captions.json"), "captions")["placement"]
     [card] = placement["cues"]
+    assert f"\\pos(320,{int(card['baseline'] * 360)})" in ctx.w("captions.ass").read_text()
+    if place == "band":
+        assert placement["lifted"] == 0 and card["baseline"] == placement["band"]["baseline"] == 0.86
+        assert card.get("warning") and placement["warnings"]
+        return
+    assert "band" not in placement
     assert placement["lifted"] == 1 and card["baseline"] < 0.75
     assert card["box"][1] + card["box"][3] <= 0.75
-    assert f"\\pos(320,{int(card['baseline'] * 360)})" in ctx.w("captions.ass").read_text()
 
 
 def test_off_mode_removes_platform_caption_tracks(ctx_factory):

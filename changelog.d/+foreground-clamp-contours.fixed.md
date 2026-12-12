@@ -1,0 +1,1 @@
+Contour lines inside the presenter in cut-out overlays: the static-foreground clamp overwrote solid matte pixels with the mask's soft feathered values, printing the same soft dips on every frame. The clamp now only raises alpha. Closes #88.

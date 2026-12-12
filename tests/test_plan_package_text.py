@@ -211,7 +211,100 @@ def test_package_local_proposal_accepted_and_bad_titles_dropped(sample_run, tmp_
     assert meta["snippet"]["title"] == "A short sample take about this pipeline and its parts"
     assert copy["title_source"]["tier"] == "local"
     tt = read_artifact(ctx.w("thumb_text.json"), "thumb_text")  # "of the" dangles; "Sample take" repeats the title
-    assert "of the" not in tt and "Sample take" not in tt and copy["thumb_source"]["tier"] in ("rules", "none")
+    # the configured tier produced no usable set: deterministic transcript copy, recorded as such, never empty
+    assert tt and "Sample take" not in tt and "of the" not in tt
+    assert copy["thumb_source"]["tier"] == "transcript" and copy["thumb_source"]["llm_configured"] is True
+    assert "transcript fallback" in copy["thumb_source"]["why"]
+    assert {row["source"] for row in copy["thumb_scores"]} <= {"transcript", "rules"}
+
+
+def test_package_reasks_short_model_copy_once_and_keeps_eight_scored_candidates(sample_run, tmp_path, fake):
+    good = [
+        "73% Less Waiting",
+        "Queue Costs Double",
+        "Three Missed Signals",
+        "Before Cache Eviction",
+        "Inside Worker Handoff",
+        "Retries Expose Bottlenecks",
+        "One Silent Fallback",
+        "Latency Spikes Overnight",
+    ]
+    fake.replies = [
+        json.dumps(
+            {
+                "titles": ["Why production pipelines hide their slowest failures"],
+                "lead": "A practical pipeline walkthrough. It exposes the expensive handoffs.",
+                "tags": ["pipeline"],
+            }
+        ),
+        json.dumps({"thumb_text": ["Autonomous Fleet", "Pipelines Explained"]}),
+        json.dumps({"thumb_text": good}),
+    ]
+    take = tmp_path / "take"
+    take.mkdir()
+    ctx = _pkg_ctx(take, sample_run.out, **{"llm.base_url": fake.url, "llm.local_urls": []})
+    package(ctx)
+    chosen = read_artifact(ctx.w("thumb_text.json"), "thumb_text")
+    assert len(chosen) == 8 and set(chosen) == set(good)
+    copy = read_artifact(ctx.w("copy.json"), "copy")
+    assert copy["thumb_source"]["tier"] == "local" and copy["thumb_source"]["llm_configured"]
+    assert len(copy["thumb_scores"]) == 8
+    assert all(
+        row["complements_title"] and row["length"] and row["concreteness"] > 0 and row["uniqueness"]
+        for row in copy["thumb_scores"]
+    )
+    assert len(fake.completions) == 3
+    repair = fake.completions[2]["body"]["messages"][-1]["content"]
+    assert "is too short" in repair and "Autonomous Fleet" in repair  # the schema (8-16 options) asks again first
+
+
+def test_package_copy_research_and_scoring_without_a_network_server(sample_run, tmp_path, monkeypatch):
+    """Exercise the two model passes and repair contract without relying on a loopback socket."""
+    from rushes.llm import TierAnswer
+    from rushes.stages import package as package_mod
+
+    good = [
+        "73% Less Waiting",
+        "Queue Costs Double",
+        "Three Missed Signals",
+        "Before Cache Eviction",
+        "Inside Worker Handoff",
+        "Retries Expose Bottlenecks",
+        "One Silent Fallback",
+        "Latency Spikes Overnight",
+    ]
+    calls = []
+
+    def ask(_cfg, _system, _user, _schema, check, **kwargs):
+        calls.append(kwargs)
+        if kwargs["label"] == "package":
+            return TierAnswer(
+                {
+                    "titles": ["Why production pipelines hide their slowest failures"],
+                    "lead": "A practical pipeline walkthrough. It exposes expensive handoffs.",
+                    "tags": ["pipeline"],
+                },
+                "local",
+                "test tier",
+            )
+        rejected = {"thumb_text": ["Autonomous Fleet", "Pipelines Explained"]}
+        assert "only 0 distinct candidates passed" in check(rejected)[0]
+        accepted = {"thumb_text": good}
+        assert check(accepted) == []
+        return TierAnswer(accepted, "hosted", "best configured tier", attempts=[{"tier": "hosted", "ok": True}])
+
+    monkeypatch.setattr(package_mod, "ask_tiers", ask)
+    monkeypatch.setattr(package_mod, "tiers", lambda _cfg: ([object()], ""))
+    take = tmp_path / "take"
+    take.mkdir()
+    ctx = _pkg_ctx(take, sample_run.out)
+    package_mod.package(ctx)
+    copy = read_artifact(ctx.w("copy.json"), "copy")
+    assert set(read_artifact(ctx.w("thumb_text.json"), "thumb_text")) == set(good)
+    assert len(copy["thumb_scores"]) == 8 and copy["thumb_source"]["tier"] == "hosted"
+    assert all(x["complements_title"] and x["length"] and x["concreteness"] and x["uniqueness"] for x in copy["thumb_scores"])
+    assert [x["label"] for x in calls] == ["package", "thumbnail text"]
+    assert calls[1]["prefer_hosted"] is True and calls[1]["retries"] == 1
 
 
 def test_package_endpoint_down_falls_back_without_delay(sample_run, tmp_path, monkeypatch):
@@ -308,7 +401,8 @@ def test_profile_llm_reaches_the_planner_and_package(tmp_path, sample_run, monke
     f = FakeLLM(
         [
             json.dumps({"topic": "How stations track temperature anomalies", "chapters": [
-                {"id": 0, "title": "Intro"}, {"id": 2, "title": "Why stations disagree"}]}),
+                {"id": 0, "title": "Intro"}, {"id": 2, "title": "Why stations disagree"},
+                {"id": 4, "title": "Averaging the anomalies"}]}),
             json.dumps({"titles": ["How weather stations agree on global warming"], "lead": "A short sample take here.",
                         "tags": ["climate"]}),
         ],
@@ -342,3 +436,77 @@ def test_fallback_to_rules_says_why(tmp_path, monkeypatch):
     _sentences(ctx)
     plan(ctx)
     assert any("rules" in x and "endpoint down" in x for x in lines), lines
+
+
+# ------------------------------------------- a model proposal with too few chapters (every chapter would be dropped)
+def test_plan_reasks_a_proposal_with_fewer_chapters_than_published(tmp_path, fake):
+    """cut drops every chapter when fewer than ``plan.min_chapters`` remain (YouTube needs 3), which also removes the
+    chapter strip. A model that proposed two chapters for a take that holds three passed validation and the run lost
+    both; the proposal is now re-asked, and the repaired one with three chapters is used."""
+    two = {"topic": "How stations track temperature anomalies",
+           "chapters": [{"id": 0, "title": "Intro"}, {"id": 3, "title": "Why stations disagree"}]}  # fmt: skip
+    three = {**two, "chapters": [*two["chapters"], {"id": 5, "title": "Filling the record gaps"}]}
+    fake.replies = [json.dumps(two), json.dumps(three)]
+    ctx = _ctx(tmp_path, **{"llm.base_url": fake.url, "llm.local_urls": [], "plan.min_chapters": 3})
+    _sentences(ctx)
+    plan(ctx)
+    p = read_artifact(ctx.w("plan.json"), "plan")
+    assert len(fake.completions) == 2
+    assert "need at least 3" in fake.completions[1]["body"]["messages"][-1]["content"]
+    assert p["source"] == "llm" and [c["id"] for c in p["chapters"]] == [0, 3, 5]
+
+
+def test_plan_accepts_fewer_chapters_when_the_take_cannot_hold_more(tmp_path, fake):
+    """Only as many chapters as fit ``plan.chapter_min_gap`` apart are asked for: a short take is not re-asked."""
+    two = {"topic": "How stations track temperature anomalies",
+           "chapters": [{"id": 0, "title": "Intro"}, {"id": 2, "title": "Why stations disagree"}]}  # fmt: skip
+    fake.replies = [json.dumps(two)]
+    ctx = _ctx(tmp_path, **{"llm.base_url": fake.url, "llm.local_urls": [], "plan.min_chapters": 3})
+    _sentences(ctx, SENTS[:3], step=8.0)  # 24 s: two chapters 10 s apart fit, three do not
+    plan(ctx)
+    p = read_artifact(ctx.w("plan.json"), "plan")
+    assert len(fake.completions) == 1 and p["source"] == "llm" and len(p["chapters"]) == 2
+
+
+def test_plan_checks_chapter_gaps_on_the_compressed_output_timeline(tmp_path, monkeypatch):
+    """Source starts 20 s apart become 5 s apart after cuts; that three-chapter proposal must be repaired."""
+    from rushes.stages import plan as plan_mod
+
+    three = {
+        "chapters": [
+            {"id": 0, "title": "Intro"},
+            {"id": 1, "title": "Second point"},
+            {"id": 2, "title": "Final point"},
+        ]
+    }
+    one = {"chapters": [{"id": 0, "title": "Intro"}]}
+    checked = []
+
+    class Answer:
+        data = one
+        tier = "test"
+        why = "repaired"
+
+        def record(self):
+            return {"tier": self.tier, "why": self.why, "attempts": []}
+
+        def where(self):
+            return "test repair"
+
+    def ask(_profile, _system, _prompt, _schema, check, **_kwargs):
+        checked.extend(check(three))
+        assert check(one) == []
+        return Answer()
+
+    monkeypatch.setattr(plan_mod, "ask_tiers", ask)
+    ctx = _ctx(tmp_path, **{"plan.min_chapters": 3})
+    sents = _sentences(ctx, SENTS[:3], step=20.0)
+    for sent in sents:
+        sent["t1"] = sent["t0"] + 5.0
+    write_artifact(ctx.w("sentences.json"), "sentences", sents)
+
+    plan(ctx)
+
+    p = read_artifact(ctx.w("plan.json"), "plan")
+    assert any("at least 10 s apart" in error for error in checked)
+    assert p["source"] == "llm" and p["chapters"] == one["chapters"]

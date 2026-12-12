@@ -27,12 +27,14 @@ from ..hardware import mezzanine_encoder
 from ..media import cfr_filter, count_frames, output_colour, probe, video_stream
 from ..pipeline import Ctx, StageFailed, stage
 from ..render import ff
+from ..render.camera import Seg, move_filter
 from ..timeline import from_dicts, output_fps
-from ..util import filter_script_flag, log
+from ..util import filter_script_flag, log, run
 from .picture import fit_chain
 
 DIR = "broll"
 Z = 5  # the base layer's top: under the camera card (10), graphics and captions
+MEASURE_W = 320  # an insert's window is measured (black bars, motion) at this width
 
 
 def broll_edits(ctx: Ctx) -> list[Path]:
@@ -129,9 +131,37 @@ def clip_filter(
             f"[0:v]{cfr_filter(fps)},trim=end_pts={L},tpad=stop_mode=clone:stop={pad},"
             f"trim=start_pts={s0}:end_pts={s0 + n},setpts=PTS-STARTPTS,{colour_tag}[in]"
         )
-    g.append(fit_chain(fit, W, H).replace("[out]", "[fit]"))
-    g.append("[fit]format=yuv420p[v]")
+    pic = sp.get("picture") or {}
+    chain = fit_chain({"cover": "crop", "blur": "blur"}.get(pic.get("fit") or "", fit), W, H).replace("[out]", "[fit]")
+    if pic.get("fit") and pic.get("box"):  # the picture inside its black bars, then filled (cover) or over its own blur
+        x, y, w, h = (float(v) for v in pic["box"])
+        crop = f"crop=w=floor(iw*{w:.4f}/2)*2:h=floor(ih*{h:.4f}/2)*2:x=floor(iw*{x:.4f}):y=floor(ih*{y:.4f}),"
+        chain = chain.replace("[in]", f"[in]{crop}", 1)
+    g.append(chain)
+    push = pic.get("push")
+    mv = move_filter([Seg(0, n, float(push[0]), float(push[1]))], 0, n) if push else ""  # eased, centred, sub-pixel
+    g.append(f"[fit]{mv + ',' if mv else ''}format=yuv420p[v]")
     return inputs, ";".join(g)
+
+
+def window_frames(sp: dict, clip_frames: int, fps: float, width: int = MEASURE_W):  # noqa: ANN201
+    """The part of the clip span ``sp`` shows (its window, before any hold or loop) as small gray frames (n, h, w),
+    and the clip's frame size."""
+    import numpy as np  # noqa: PLC0415
+
+    s0 = int(sp.get("clip_f0") or 0)
+    L = max(1, min(int(clip_frames), int(sp.get("clip_f1") or clip_frames)))
+    n = int(sp["f1"]) - int(sp["f0"])
+    e = max(s0 + 1, min(L, s0 + max(1, round(n * float(sp.get("speed") or 1.0)))))
+    v = video_stream(probe(str(sp["file"]))) or {}
+    sw, sh = int(v.get("width") or 16), int(v.get("height") or 9)
+    h = max(2, round(sh * width / max(1, sw) / 2) * 2)
+    vf = f"{cfr_filter(fps)},trim=start_frame={s0}:end_frame={e},scale={width}:{h}:flags=area,format=gray"
+    raw = run(
+        ["ffmpeg", "-v", "error", "-nostdin", "-i", str(sp["file"]), "-vf", vf, "-f", "rawvideo", "-"], capture_output=True
+    ).stdout
+    k = len(raw) // (width * h)
+    return np.frombuffer(raw[: k * width * h], np.uint8).reshape(k, h, width), (sw, sh)
 
 
 def render_clip(
@@ -216,19 +246,29 @@ def broll(ctx: Ctx) -> None:
     out_dir = ctx.w(DIR)
     shutil.rmtree(out_dir, ignore_errors=True)
     out_dir.mkdir(parents=True)
+    look = {
+        "fit": str(ctx.p("broll.fit", "auto") or "auto"),
+        "push_in": float(ctx.p("broll.push_in", B.PUSH_IN)),
+        "static_motion": float(ctx.p("broll.static_motion", B.STATIC_MOTION)),
+    }
     for n, sp in enumerate(p.spans):
         sp["file"] = found[sp["insert"]]["file"]
+        frames, src_size = window_frames(sp, clip_frames[sp["insert"]], fps)
+        dur = (int(sp["f1"]) - int(sp["f0"])) / fps
+        sp["picture"] = B.picture_plan(B.bar_shares(frames), B.motion(frames, fps), dur, src_size, (W, H), look)
         dst = out_dir / f"span-{n:04d}.mkv"
         render_clip(sp, clip_frames[sp["insert"]], fps, fit, (W, H), colour, xfade, dst)
         dur = (int(sp["f1"]) - int(sp["f0"])) / fps
         want = xfade if sp.get("transition_s") is None else float(sp["transition_s"])
         fade = min(want, dur / 3)
+        fin = 0.0 if sp.get("join_in") else fade  # a butt join with another span cuts shot to shot: no fade to A-roll
+        fout = 0.0 if sp.get("join_out") else fade
         ease = sp.get("ease") or "linear"
         oid = f"broll-{n:04d}"
         overlays.register(
-            ctx, oid, "broll", sp["out0"], sp["out1"], (0.0, 0.0, 1.0, 1.0), dst, Z, layer="base", fade=(fade, fade), ease=ease
+            ctx, oid, "broll", sp["out0"], sp["out1"], (0.0, 0.0, 1.0, 1.0), dst, Z, layer="base", fade=(fin, fout), ease=ease
         )
-        sp |= {"clip": str(dst), "overlay": oid, "fade": round(fade, 6)}
+        sp |= {"clip": str(dst), "overlay": oid, "fade": round(fade, 6), "fade_in": round(fin, 6), "fade_out": round(fout, 6)}
         end = min(clip_frames[sp["insert"]], int(sp.get("clip_f1") or clip_frames[sp["insert"]]))
         shown = round((end - int(sp["clip_f0"])) / float(sp.get("speed") or 1.0))
         sp["overrun_frames"] = max(0, int(sp["f1"]) - int(sp["f0"]) - shown)
@@ -246,3 +286,13 @@ def broll(ctx: Ctx) -> None:
     }
     write_artifact(ctx.w("broll.json"), "broll", doc)
     log(f"broll: {len(p.spans)} span(s), {len(p.dropped)} candidate(s) dropped")
+
+
+def broll_gates(doc: dict) -> tuple[dict, dict]:
+    """qa's gate on work/broll.json: ``broll_no_flash``, no A-roll run under 0.5 s between two B-roll spans (nor a
+    butt join that fades to the A-roll), which flashes the speaker between two shots."""
+    spans = doc.get("spans") or []
+    if len(spans) < 2:
+        return {}, {}
+    bad = B.flashes(spans, float(doc.get("fps") or 30.0))
+    return {"broll_no_flash": not bad}, ({"broll_flashes": bad} if bad else {})

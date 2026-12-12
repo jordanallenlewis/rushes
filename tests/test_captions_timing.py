@@ -45,11 +45,15 @@ def test_flash_cue_extends_into_the_gap():
     assert t1 - t0 >= 0.83 - 1e-3 and not flags
 
 
-def test_flash_cue_between_close_neighbours_merges():
+def test_short_sentence_between_close_neighbours_is_no_flash_and_stays_its_own_cue():
+    """A one-word sentence with too little room: shown for the minimum duration, the next cue starting a little late
+    (within captions.max_late), rather than merged into a neighbouring sentence."""
     ws = mk("This is the first part.", step=0.3) + [[1.75, 1.8, "Yes."]] + mk("Then more.", start=2.4)
     chunks = chunk_words(ws, 32, 1)
-    assert all(t1 - t0 >= 0.83 - 1e-3 for t0, t1, _ in cue_times(chunks))
-    assert not any(text(c) == "Yes." for c in chunks)  # merged with a neighbour, not a flash
+    times = cue_times(chunks)
+    assert all(t1 - t0 >= 0.83 - 1e-3 for t0, t1, _ in times)
+    assert [text(c) for c in chunks] == ["This is the first part.", "Yes.", "Then more."]
+    assert all(t0 - c[0][0] <= 0.25 + 1e-3 for (t0, _, _), c in zip(times, chunks))
 
 
 def test_long_cue_splits_under_max_duration():

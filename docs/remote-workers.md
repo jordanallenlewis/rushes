@@ -38,9 +38,24 @@ input files), and the token is sent over **plain HTTP** unless a TLS proxy is in
        --allow-ip 192.168.1.10 --engines matte/birefnet --idle-exit 1800
    ```
 
-   Add `asr/faster-whisper` to `--engines` (and `pip install "rushes[asr]"` on the worker) to transcribe there too:
-   speech recognition is the `asr` engine family, so with the worker set it runs on its CUDA first and falls back to
-   this machine like any other engine. Only faster-whisper goes out; whisper.cpp and sidecar transcripts stay local.
+   Add `asr/faster-whisper` to `--engines` to transcribe there too: speech recognition is the `asr` engine family, so
+   with the worker set it runs on its CUDA first and falls back to this machine like any other engine. Only
+   faster-whisper goes out; whisper.cpp and sidecar transcripts stay local. Install it into the worker environment
+   without its dependency on the CPU `onnxruntime` package (which would overwrite `onnxruntime-gpu`), plus cuBLAS 12
+   for CTranslate2 4.x, which the CUDA 13 wheels of `onnxruntime-gpu` do not include:
+
+   ```bash
+   uv pip install --python worker-venv --no-deps "faster-whisper>=1.1"
+   uv pip install --python worker-venv "ctranslate2>=4,<5" "huggingface-hub>=0.21" "tokenizers>=0.13,<1" av tqdm \
+       nvidia-cublas-cu12
+   ```
+
+   The cuDNN 9 wheel `onnxruntime-gpu[cuda,cudnn]` installed serves CTranslate2 too; add `nvidia-cudnn-cu12` only on a
+   worker without one, since the two cuDNN wheels share a folder. The worker loads these libraries from the NVIDIA
+   wheels itself and advertises `asr/faster-whisper` on `cuda` only when they load; otherwise its health lists `cpu`
+   only, its log names the missing library, and the client keeps transcription local with `the worker offers
+   asr/faster-whisper on no GPU backend`. Whisper weights are downloaded by the worker on its first transcription
+   (into `RUSHES_MODELS` when set).
    While the worker transcribes or mattes, this machine runs the stages that do not need it (audio, captions) at the
    same time (ADR 0020).
 5. Allow TCP 8792 **from the client's address only** in the host firewall. Never forward the port from your router.
@@ -189,6 +204,8 @@ is in the key already). Changing it never re-runs a finished stage. A busy worke
 | `--idle-exit` | `0` (never) | Exit after this many seconds without a request, so a supervisor can start the worker on demand. |
 | `--max-blob-gb` | `20` | Uploaded input files kept for reuse, completed and in-progress uploads together; the oldest are evicted first, and a file larger than the store is refused. |
 | `--max-inflight` | `2` | Requests allowed to decode/encode or transfer concurrently. GPU model calls stay bounded and ordered by the inference gate; values below 2 are raised to 2. |
+| `--keep-warm` | `last` (`RUSHES_WORKER_KEEP_WARM`) | Applies to CPU jobs and GPU jobs with isolation disabled: `last` keeps that engine's model loaded while the configured headroom remains; `none` releases it after every job. |
+| `--warm-headroom-gb` | `0.5` (`RUSHES_WORKER_WARM_HEADROOM_GB`) | Free GPU memory a kept-warm model must leave after its job; with less, the model is released at once. |
 | `--root` | `<user cache>/rushes/worker` | Work folder: `blobs/` (inputs by sha256) and `jobs/` (one folder per job, deleted after the client fetches the result, or after an hour). |
 
 `GET /v1/health` includes `machine`, the GPU's name when `nvidia-smi` can read it; `rushes bench` uses it to label
@@ -227,9 +244,21 @@ GPU per backend it offers (`null` when unknown), which the client uses to resolv
   batch receives several ordered frames per call (`RUSHES_MATTE_BATCH`; otherwise 4 frames by default, 8 on a GPU
   with at least 24 GB). The worker advertises that limit and its frame-memory budget; before a request runs the client
   and worker derive the same effective width from those settings and the resolved model/source geometry. Batch
-  boundaries restart at every piece, including pieces sharing one transport job. The effective width is included in
-  the range-cache engine fingerprint and recorded in `state.json` as `engines[].cache_material.inference_batch`, so
-  different widths never share cached bytes. A fixed-batch ONNX export safely falls back to one-frame calls.
+  boundaries restart at every piece, including pieces sharing one transport job. The batch is a performance setting,
+  not part of the result: CUDA kernels differ per batch shape, so alpha may differ at the ULP level between widths
+  (measured within one 8-bit code), and the range cache treats every width as the same result (it is not in the
+  engine fingerprint). The requested width is recorded in `state.json` as `engines[].cache_material.inference_batch`
+  and the widths the worker actually used as `engines[].worker_inference_batches`, for diagnostics only. Precision,
+  model and stride stay in the key. A fixed-batch ONNX export safely falls back to one-frame calls.
+- **CUDA precision is explicit and guarded.** `matte.params.precision = "auto"` resolves to fp16 on a CUDA worker
+  that advertises `onnxconverter-common`, otherwise fp32; the concrete precision and converter version enter the
+  range-cache fingerprint and are recorded in `state.json`. The worker caches the converted ONNX beside the
+  source model by source SHA and converter version. On its first frame it compares fp16 with a low-memory CPU fp32
+  reference (avoiding two resident CUDA sessions) and falls back to fp32 CUDA when the mean drift exceeds 0.5/255, the
+  99.9th-percentile drift exceeds 4/255, any pixel drifts more than 64/255, or fp16 is not finite. `matte.params.cuda_algo` selects exhaustive or heuristic cuDNN search.
+  `matte.params.trt = true` opts into TensorRT and its models-cache engine cache; leave it off unless minutes of
+  first-build latency are acceptable. Verify the worker stream contains `onnxruntime providers`, `effective precision`,
+  and `fp16 numerics check`, and verify `state.json` `engines[].cache_material.precision`.
 - **Inputs once.** Files in a request are uploaded in chunks under their sha256 and reused by later requests, so an
   input (a whole file for other engines) is sent once even when it is processed in many ranges.
 - **Results as files.** The worker returns the result with file references, the client downloads them into the
@@ -243,10 +272,53 @@ GPU per backend it offers (`null` when unknown), which the client uses to resolv
   probes and wakes a worker at most once, not once per cache key. The command line starts a new process per run, so
   this never goes stale there. A long-lived program that uses Rushes as a library (a service, a notebook) and wants a
   fresh answer after the worker came back or changed calls `rushes.engines.remote.reset_clients()`.
-- **Only stages that asked.** A disabled stage's cache key never contacts the worker, and the thumbnails cut-out uses
-  the worker only when `matte.enabled = true`; with matte off it runs its one still per candidate locally.
-- **Leases and cancellation.** A protocol-3 client gives every job an id and a 20-second lease, renewed every 5
-  seconds. Ctrl-C, SIGTERM, a run cancellation, a peer-piece error, or a broken streaming connection sends DELETE and
+- **Only work that is needed.** A disabled stage's cache key never contacts the worker. The thumbnail cut-out is an
+  independent portrait-matte consumer and may use a configured worker even when the full-video matte stage is off.
+- **One model configuration at a time.** Jobs with different engine, backend or parameter configurations are queued;
+  same-configuration matte pieces may overlap their CPU preparation, while the cross-process inference lock orders
+  their GPU model calls. The worker log (stderr) has a line per job start and end with GPU memory use, and prefixes
+  every engine line (per-piece timings and the fp16 self-check) with the job id.
+- **GPU memory between jobs.** GPU jobs run in a fresh spawned child process by default. The child builds the engine,
+  runs one job, and exits, which makes the GPU driver reclaim CTranslate2 allocator pools and ONNX Runtime arenas
+  deterministically. This costs a model reload on every GPU job. Set `RUSHES_WORKER_ISOLATE=0` only when warm-model
+  latency matters more than returning all VRAM; in that compatibility mode (and for CPU jobs), `--keep-warm` and
+  `--warm-headroom-gb` retain their previous session-cache policy. Every isolated job logs and diagnoses `vram`
+  samples `before`, `child_peak`, and `after_exit`; the same object remains in the job result for clients that inspect
+  it. Cancellation is cooperative first, then terminates a child that has not stopped after 10 seconds.
+- **The batch follows free GPU memory.** A desktop GPU's memory is shared with its owner's apps, and on Windows a
+  batch that no longer fits does not fail: it spills into shared system memory and crawls (BiRefNet portrait fp16 at
+  batch 4 ran at about 26 s a frame instead of 1.5 s with 15.8 of 16 GB in use). When a matte job starts on CUDA the
+  worker reads the free device memory (`nvidia-smi --query-gpu=memory.free,memory.total`) and uses the largest batch,
+  up to the client's, whose frames fit it plus what its own session already holds, less a 1024 MiB margin
+  (`rushes.engines.matte.VRAM_MARGIN_MIB`). BiRefNet's estimate is about 3500 MiB a frame in fp16 and 7121 MiB in
+  fp32 at 1024 px, four times that at 2048 px (`matte_birefnet.BATCH_FRAME_MIB`); it follows the model input size,
+  not the source-video resolution. Every job logs
+  `inference batch N (requested M): F MiB free, ...`; a smaller multi-frame batch or genuinely insufficient free VRAM
+  is also sent to the client as a warning event of the matte stage (once per change, not per piece). A large model
+  that fits only batch 1 on an otherwise idle card is reported neutrally. The model is never switched on
+  the worker: that would change the result under the same cache key; choose `matte.params.model = "general-lite"` on
+  the client when the GPU is that short.
+  ONNX Runtime's CUDA arena is also capped at the free memory at session creation minus 1.5 GiB (at least 1 GiB),
+  grows with `kSameAsRequested`, and is asked to shrink after every run. Each inference batch logs its width, frame
+  dimensions, used/total VRAM, arena limit and seconds per frame.
+
+  For a real-card check, run `nice -n 10 python scripts/worker_vram_smoke.py --model hr-matting --models DIR`
+  locally, or add `--worker URL` with `RUSHES_REMOTE_TOKEN` set. `--model` defaults to `general-lite`; the script makes
+  an exact model-sized square proxy, prints the effective fp16 per-frame estimate, and relays every per-batch VRAM and
+  seconds/frame line. Fetch the selected model into `DIR` first.
+- **A crawl halves the batch.** If inference stays slower than 5 s a frame for 30 s (`RUSHES_MATTE_SLOW_S_PER_FRAME`,
+  `RUSHES_MATTE_SLOW_SUSTAIN_S` on the worker; the first call at each batch width is warm-up and not counted), the
+  worker halves the batch for the rest of the job, down to 1, and sends the warning `matte on the remote GPU slowed
+  to X s/frame (likely VRAM pressure: N MiB free); batch 4 -> 2`. Later jobs of the same session keep the smaller
+  batch for 10 minutes. Each job logs `inference batches used: 4, 2` and sends them to the client for the stage
+  record; the cache key does not change (see above).
+- **Leases and cancellation.** A protocol-3 client gives every job an id and a 90-second lease, renewed every 5
+  seconds (a client machine thrashing on memory once delayed its heartbeats past the old 20 s lease and failed a
+  matte 135 s into a piece). Heartbeats failing for half the lease log a warning. When the worker ends a job because
+  its lease expired and this client did not cancel it, the client leases the same request again under a new job id,
+  up to twice, with a warning event each time; it never falls back to a local backend for this. Errors name their
+  side: `worker ended the job: lease expired: no heartbeat for N s` (or `client request`, `client disconnected`), or
+  `cancelled by this Rushes (<why>)`. Ctrl-C, SIGTERM, a run cancellation, a peer-piece error, or a broken streaming connection sends DELETE and
   trips the same cooperative cancel flag. Cancellation stops that run's heartbeats before DELETE, retries a failed
   DELETE once, and never cancels another run that shares the process-global client. Thus lease expiry remains the
   backstop when DELETE fails. It stops matte decode and inference no later than the current model call plus the
@@ -259,6 +331,15 @@ Protocol reference (version 3.0): see the module docstring of `rushes.engines.re
 same protocol major. A protocol 2 worker is refused at health with instructions to update it, and the run stays local.
 Protocol compatibility does not override engine-manifest compatibility: install the same Rushes build on the client
 and worker. A manifest mismatch is named by doctor/preflight and that backend is not selected.
+
+### VRAM smoke test
+
+On the GPU PC, run `nice -n 10 uv run python scripts/worker_vram_smoke.py` to start an in-process worker, or add
+`--worker http://127.0.0.1:8792` and set `RUSHES_REMOTE_TOKEN` to test a running worker. The script sends a generated
+speech-free WAV through ASR and a short generated video through matte, and fails if either job leaves more than 600
+MiB above its starting `nvidia-smi` reading. `--matte-video PATH` uses any local reproduction video without copying
+it into the repository; it also reports per-batch VRAM and seconds/frame, failing if a batch exceeds its arena limit
+or the last batch slows to more than twice the first.
 
 ## Measure it
 

@@ -94,6 +94,30 @@ def rule_chapters(sents: list[dict], cut: set[int], every: float, min_gap: float
     return chs
 
 
+def chapters_that_fit(starts: list[float], end: float, gap: float) -> int:
+    """How many chapters the kept sentences can hold: starts (sorted, seconds) at least ``gap`` apart, the first at the
+    first start and the last at least ``gap`` before ``end`` (cut's and YouTube's rules)."""
+    if not starts:
+        return 0
+    n, last = 1, starts[0]
+    for t in starts[1:]:
+        if t - last >= gap and end - t >= gap:
+            n, last = n + 1, t
+    return n
+
+
+def compressed_sentence_times(sents: list[dict], cut: set[int]) -> tuple[dict[int, float], float]:
+    """Kept sentence starts on plan's conservative output-time proxy: cut gaps are removed, speech is retained."""
+    starts: dict[int, float] = {}
+    elapsed = 0.0
+    for sent in sents:
+        if sent["id"] in cut:
+            continue
+        starts[sent["id"]] = elapsed
+        elapsed += max(0.0, float(sent["t1"]) - float(sent["t0"]))
+    return starts, elapsed
+
+
 def keywords_of(texts: list[str], n: int = 10) -> list[str]:
     """The most frequent content words (longer than 3 letters), most frequent first."""
     freq: dict[str, int] = {}
@@ -204,14 +228,19 @@ def plan(ctx: Ctx) -> None:
                 at = [t0[i] for i in ordered if i in t0]
                 if any(b - a < gap for a, b in zip(at, at[1:])):
                     errs.append(f"chapters must start at least {gap:g} s apart")
+                if len(ordered) < need:  # cut publishes none at all below plan.min_chapters (and the strip loses them)
+                    errs.append(f"{len(ordered)} chapters: need at least {need} (fewer means none are published)")
                 errs += [e for c in d["chapters"] for e in proposal_problems(c["title"], "chapter", max_chars=60)]
                 if d.get("topic"):
                     errs += proposal_problems(d["topic"], "topic", max_chars=80)
                 return errs
 
-            t0 = {s["id"]: float(s["t0"]) for s in sents if s["id"] not in cut}
+            t0, end = compressed_sentence_times(sents, cut)
+            need = min(int(ctx.p("plan.min_chapters", 3)), chapters_that_fit(sorted(t0.values()), end, gap))
             transcript = "\n".join(
-                f"[{s['id']} @{int(s['t0']) // 60}:{int(s['t0']) % 60:02d}] {s['text']}" for s in sents if s["id"] not in cut
+                f"[{s['id']} @{int(t0[s['id']]) // 60}:{int(t0[s['id']]) % 60:02d}] {s['text']}"
+                for s in sents
+                if s["id"] not in cut
             )
             ans = ask_tiers(ctx.profile.section("llm"), system, "Transcript:\n" + transcript, schema, check, label="plan")
             tier = ans.record()

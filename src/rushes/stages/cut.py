@@ -322,6 +322,9 @@ def chapters_out(
     gap, pre = float(ctx.p("plan.chapter_min_gap", 10)), float(ctx.p("cut.pre_roll", 0.25))
     chs: list[dict] = []
     for c in plan.get("chapters", []):
+        title = " ".join(str(c["title"]).split())
+        if chs and title.casefold() == chs[-1]["title"].casefold():
+            continue  # one continuing topic is one chapter, even when the plan repeated its label on another shot
         sid = c["id"]
         while sid in S and sid not in kept:
             sid += 1
@@ -333,7 +336,7 @@ def chapters_out(
         t = 0.0 if not chs else round(max(0.0, t - pre), 2)
         if chs and t - chs[-1]["t"] < gap:
             continue
-        chs.append({"t": t, "title": c["title"], "id": sid})
+        chs.append({"t": t, "title": title, "id": sid})
     if chs and total - chs[-1]["t"] < gap and len(chs) > 1:
         chs.pop()
     probs = lint_chapters(chs, total, int(ctx.p("plan.min_chapters", 3)), gap)
@@ -517,6 +520,7 @@ def word_trims(
         str(ctx.p("transcribe.language", "en")),
         extra_fillers=list(ctx.p("cut.filler_words") or []),
         max_fs_words=int(ctx.p("cut.max_false_start_words", 5)),
+        max_restart_words=int(ctx.p("cut.max_restart_words", 8)),
         sent_of=sent_of,
     )
     found = [t for t in found if all(sent_of.get(k) in kept for k in range(t["w0"], t["w1"] + 1))]
@@ -604,6 +608,18 @@ def scene_starts(ctx: Ctx) -> list[float]:
         return []
 
 
+def edge_face_samples(ctx: Ctx) -> list[dict]:
+    """Face/eye samples for the main picture, when analyze has them."""
+    p = ctx.w("analysis.json")
+    if not p.exists():
+        return []
+    try:
+        main = (jload(p).get("rushes") or {}).get("main") or {}
+        return list(main.get("faces") or [])
+    except Exception:  # noqa: BLE001 - the edge still has its deterministic fade fallback
+        return []
+
+
 PARTLY_KEPT = re.compile(r"sentence (\d+) is only partly kept")
 
 
@@ -625,7 +641,7 @@ def build_edl(ctx: Ctx, extra_cut: set[int] | None = None, _degraded: tuple[str,
     env, floor, frag, key_sids = None, edgelib.FLOOR_MIN, {"start": None, "end": None}, set()
     if eng == "words" and ctx.w("voice.wav").exists():
         env = trimlib.envelope_file(ctx.w("voice.wav"), edgelib.HOP)
-        floor = edgelib.floor_db(env)
+        floor = edgelib.speech_relative_floor(env)
         frag = edgelib.edge_fragments(words, sents, env, ing["duration"], floor)
         key_sids = edgelib.key_points(plan).key_sentences(sents, words, env, floor)
     E["key_sids"], E["key_pause"], E["key_post"] = (
@@ -710,11 +726,17 @@ def build_edl(ctx: Ctx, extra_cut: set[int] | None = None, _degraded: tuple[str,
     forbidden = [(w["t0"], w["t1"]) for w in words if sent_of.get(w["i"]) not in kept] if eng == "words" else []
     forbidden += [(t["cut0"], t["cut1"]) for t in found if t["action"] == "cut"]
     edge_info: dict = {}
-    lead_in, tail_beat = float(ctx.p("cut.lead_in", 0.0)), float(ctx.p("cut.tail", 0.0))
+    heal = jload(ctx.w("qa-heal.json")) if ctx.w("qa-heal.json").exists() else {}
+    edge_heal = heal.get("edges") or {}
+    min_lead = max(float(ctx.p("qa.min_lead_s", edgelib.MIN_START_LEAD)), float(edge_heal.get("min_lead_s", 0)))
+    min_tail = max(float(ctx.p("qa.min_tail_s", 0.3)), float(edge_heal.get("min_tail_s", 0)))
+    lead_in = max(float(ctx.p("cut.lead_in", 0.0)), min_lead)
+    tail_beat = max(float(ctx.p("cut.tail", 0.0)), min_tail)
     if eng == "words" and env is not None and pieces:
         edge_info = edgelib.fit_edges(
             pieces, words, kept, sents, env, floor, duration=ing["duration"], scene_starts=scene_starts(ctx),
             lead_in=lead_in, tail=tail_beat, post_roll=E["post_roll"], forbidden=forbidden,
+            min_lead_s=min_lead, face_samples=edge_face_samples(ctx),
         )  # fmt: skip
     pieces = merge_small(pieces, E, forbidden)
     snap(pieces, ing["fps"], ing["duration"])
@@ -761,7 +783,9 @@ def build_edl(ctx: Ctx, extra_cut: set[int] | None = None, _degraded: tuple[str,
         if intro_frames <= 0:
             raise StageFailed(f"intro clip has no video frames after conforming to {out_fps:g} fps: {ip}")
         salience = jload(ctx.w("salience.json")) if ctx.w("salience.json").exists() else None
-        pieces, intro = place_intro(words, sents, pieces, out_fps, intro_frames, requested="after_hook", salience=salience)
+        pieces, intro = place_intro(
+            words, sents, pieces, out_fps, intro_frames, requested="after_hook", salience=salience, energy=env
+        )
         total = max(p["out1"] for p in pieces)
         ctx.events.decided(
             "intro placement",
@@ -792,10 +816,12 @@ def build_edl(ctx: Ctx, extra_cut: set[int] | None = None, _degraded: tuple[str,
     }
     if edge_info:
         fade = float(ctx.p("cut.edge_fade", 0.0))
+        hands_off = not bool(ctx.p("review.signoff", False))
+        allow_pad = bool(ctx.p("cut.lead_pad", True)) or hands_off
         edl["edges"] = edge_info
         edl["lead_s"], edl["tail_s"] = edge_info["lead_s"], edge_info["tail_s"]
-        short_lead, short_tail = edge_info["lead_s"] < lead_in - 0.05, edge_info["tail_s"] < tail_beat - 0.05
-        pad = round((lead_in - edge_info["lead_s"]) * out_fps) / out_fps if short_lead and ctx.p("cut.lead_pad", True) else 0.0
+        short_lead, short_tail = edge_info["lead_s"] < lead_in - 1e-6, edge_info["tail_s"] < tail_beat - 1e-6
+        pad = math.ceil((lead_in - edge_info["lead_s"]) * out_fps - 1e-6) / out_fps if short_lead and allow_pad else 0.0
         prefix_intro = (
             intro_file if intro is None or intro.get("place") != "after_hook" else None
         )  # an after-hook sting is in the timeline
@@ -803,10 +829,15 @@ def build_edl(ctx: Ctx, extra_cut: set[int] | None = None, _degraded: tuple[str,
         pad = 0.0 if intro_s else pad  # the render joins the user's intro instead of holding a picture
         edl["lead_pad_s"] = round(pad, 4)  # the render holds the first picture this long in front of the edit
         edl["master_offset_s"] = round(intro_s or pad, 4)  # everything the master carries in front of the edit
-        edl["fade_in_s"] = fade if fade and short_lead and not pad else 0.0  # else the picture fades up from black
+        clean_fade = max(3.0 / out_fps, min(0.12, fade or 0.12)) if edge_info.get("needs_fade_in") else 0.0
+        edl["fade_in_s"] = clean_fade or (fade if fade and short_lead and not pad else 0.0)
         tail_pad = (
-            round((tail_beat - edge_info["tail_s"]) * out_fps) / out_fps
-            if edge_info["tail_s"] < float(ctx.p("qa.min_tail_s", 0.3)) and ctx.p("cut.lead_pad", True)
+            math.ceil((tail_beat - edge_info["tail_s"]) * out_fps - 1e-6) / out_fps
+            if allow_pad
+            and (
+                edge_info["tail_s"] < min_tail
+                or ((edge_info.get("voice_follows") or edge_info.get("scene_follows")) and short_tail)
+            )
             else 0.0
         )
         edl["tail_pad_s"] = round(tail_pad, 4)  # the render holds the last picture this long after the edit, silent
@@ -823,6 +854,8 @@ def build_edl(ctx: Ctx, extra_cut: set[int] | None = None, _degraded: tuple[str,
         edl["intro"] = intro
     if removed:
         edl["trimmed_words"] = sorted(removed)  # word-level trims (work/trims.json): captions leave these words out
+    if dropped := trimlib.caption_only(found) - set(removed):
+        edl["caption_dropped_words"] = sorted(dropped)  # fillers the cut could not take out: the captions still do
     write_artifact(ctx.w("edl.json"), "edl", edl)
     joins = trim_joins(pieces, [(t["cut0"], t["cut1"]) for t in found if t["action"] == "cut"])
     share = aligned_share(words)
@@ -870,6 +903,7 @@ def _cut_inputs(ctx: Ctx) -> list[Path]:
             "analysis.json",
             "transcribe.json",
             "voice.wav",
+            "qa-heal.json",
         )
     ]
     files += [ctx.w("salience.json"), ctx.take / "edits.json"]
@@ -893,6 +927,9 @@ def _cut_inputs(ctx: Ctx) -> list[Path]:
         "render.outro",
         "render.export_timeline",
         "render.fps",
+        "qa.min_lead_s",
+        "qa.min_tail_s",
+        "review.signoff",
         "transcribe.language",
     ],
     inputs=_cut_inputs,
@@ -900,6 +937,7 @@ def _cut_inputs(ctx: Ctx) -> list[Path]:
     needs=[
         *(f"work/{n}.json" for n in ("ingest", "analysis", "words", "sentences", "flags", "plan", "transcribe", "salience")),
         "work/voice.wav",
+        "work/qa-heal.json",
     ],
     tool="ffmpeg",
     writes=["work/auto-editor.v3", "out/timeline.edl", "out/timeline.otio"],

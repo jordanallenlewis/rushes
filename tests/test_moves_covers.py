@@ -33,7 +33,7 @@ def test_a_big_face_jump_gets_a_static_reframe_with_the_pixels_in_the_reason():
     (m,) = p.moves
     assert m["kind"] == "cut-cover" and m["cover"] == "static" and m["piece"] == 1 and m["ease"] == "hold"
     assert m["id"].startswith("cover:") and m["scale0"] == m["scale1"] == M.STYLES["subtle"].cover
-    assert m["reason"].startswith("static reframe 1.07x: the face jumps 58 px")
+    assert m["reason"].startswith("static reframe 1.06x: the face jumps 58 px")
     cut = {c["f"]: c for c in p.cuts}
     assert cut[pieces[1]["f0"]]["exempt"] is None and cut[pieces[2]["f0"]]["exempt"] is None  # in, and back to wide
     assert all(M.gates(p.doc())[0].values())
@@ -76,6 +76,63 @@ def test_covers_are_not_counted_in_the_move_budget_and_never_use_sfx_kinds():
     assert moves and len(p.moves) > len(moves)  # many covers beside a few moves
     assert {m["kind"] for m in p.moves} <= {"punch-in", "push-in", "ken-burns", "cut-cover"}
     assert all(m["ease"] == "hold" for m in p.moves if m["kind"] == "cut-cover")  # never animated
+    assert all(M.gates(p.doc())[0].values())
+
+
+def test_screen_cuts_alternate_zoom_without_resizing_the_camera_overlay():
+    pieces = make_pieces([3.0] * 8)
+    faces = [{"t": i / 2, "box": None} for i in range(60)]
+    p = M.plan(
+        pieces,
+        words_for(pieces),
+        faces,
+        FPS,
+        cfg(max_per_min=1, min_gap_s=60, cover_screen_cuts=True, transition_s=0.4),
+        chapters=[],
+        sentences=sentences_for(pieces),
+        salience=salience_for(pieces, [0.0] * len(pieces)),
+    )
+    assert all(c["exempt"] is None and c["coverage"] == "screen-zoom" for c in p.cuts)
+    assert not any("overlay_pop" in c for c in p.cuts)
+    assert [m["piece"] for m in p.moves if m.get("cover") == "screen-zoom"] == [1, 3, 5, 7]
+    assert all(M.gates(p.doc())[0].values())
+
+
+def test_screen_cuts_crossfade_for_the_layout_transition_when_no_zoom_fits():
+    pieces = make_pieces([3.0] * 4)
+    faces = [{"t": i / 2, "box": None} for i in range(40)]
+    p = M.plan(
+        pieces,
+        words_for(pieces),
+        faces,
+        FPS,
+        cfg(headroom=1.0, max_upscale=1.02, cover_screen_cuts=True, transition_s=0.4),
+        chapters=[],
+        sentences=sentences_for(pieces),
+        salience=salience_for(pieces, [0.0] * len(pieces)),
+    )
+    assert not p.moves
+    assert len(p.dissolves) == len(pieces) - 1
+    assert all(d["frames"] == 12 and d["f1"] - d["f0"] == 12 for d in p.dissolves)
+    assert all(c["exempt"] is None and c["coverage"] == "crossfade" for c in p.cuts)
+    assert all(M.gates(p.doc())[0].values())
+
+
+def test_screen_cut_safety_stays_on_when_decorative_moves_are_off():
+    pieces = make_pieces([3.0] * 4)
+    p = M.plan(
+        pieces,
+        words_for(pieces),
+        [],
+        FPS,
+        cfg(style="off", screen_main=True, cover_screen_cuts=True),
+        chapters=[],
+        sentences=sentences_for(pieces),
+        salience=salience_for(pieces, [0.9] * len(pieces)),
+    )
+    assert p.style == "off"
+    assert {m["kind"] for m in p.moves} == {"cut-cover"}
+    assert all(c["exempt"] is None for c in p.cuts)
     assert all(M.gates(p.doc())[0].values())
 
 
@@ -176,9 +233,14 @@ def test_rejecting_a_cover_vetoes_exactly_it(tmp_path):
     (ctx.take / "edits.json").write_text(json.dumps({"schema": "rushes.edits/2", "moves": r["edits"]["moves"]}))
     _events(ctx)
     after = read_artifact(ctx.w("moves.json"), "moves")
-    a_ids = {m["id"] for m in after["moves"]} | {d["id"] for d in after["dissolves"]}
-    b_ids = {m["id"] for m in before["moves"]} | {d["id"] for d in before["dissolves"]}
+    # the cover's own soft cuts (the dissolves that soften its scale step) go with it
+    a_ids = {m["id"] for m in after["moves"]} | {d["id"] for d in after["dissolves"] if not d.get("soften")}
+    b_ids = {m["id"] for m in before["moves"]} | {d["id"] for d in before["dissolves"] if not d.get("soften")}
     assert a_ids == b_ids - {c["id"]}
+    gone = {d["f"] for d in before["dissolves"] if d.get("soften")} - {d["f"] for d in after["dissolves"] if d.get("soften")}
+    assert gone == {m["f0"] for m in before["moves"] if m["id"] == c["id"]} | {
+        m["f1"] for m in before["moves"] if m["id"] == c["id"]
+    }
 
 
 # ------------------------------------------------------------------ review findings

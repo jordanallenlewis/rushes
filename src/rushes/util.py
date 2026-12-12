@@ -92,12 +92,32 @@ def jload(p: str | Path) -> Any:
     return json.loads(Path(p).read_text())
 
 
+def jsonable(v: Any) -> Any:
+    """``v`` with numpy scalars and arrays (and tuples) as plain Python bool/int/float/list, recursively: what a JSON
+    file and a JSON Schema check expect. numpy is never imported here; its values are known by their methods."""
+    if isinstance(v, dict):
+        return {k if isinstance(k, str) else str(jsonable(k)): jsonable(x) for k, x in v.items()}
+    if isinstance(v, (list, tuple)):
+        return [jsonable(x) for x in v]
+    if type(v).__module__ == "numpy":
+        if hasattr(v, "tolist"):  # ndarray and numpy scalars (np.int64, np.float32, np.bool_ ...)
+            return jsonable(v.tolist())
+    return v
+
+
+def _json_default(o: Any) -> Any:
+    """``json.dumps`` default: a numpy value written as its Python value; anything else is still an error."""
+    if type(o).__module__ == "numpy" and hasattr(o, "tolist"):
+        return o.tolist()
+    raise TypeError(f"Object of type {type(o).__name__} is not JSON serializable")
+
+
 def jsave(p: str | Path, d: Any) -> None:
     p = Path(p)
     from .cache import atomic_write  # noqa: PLC0415
 
     with atomic_write(p) as tmp:
-        tmp.write_text(json.dumps(d, indent=1, ensure_ascii=False))
+        tmp.write_text(json.dumps(d, indent=1, ensure_ascii=False, default=_json_default))
 
 
 def now() -> str:

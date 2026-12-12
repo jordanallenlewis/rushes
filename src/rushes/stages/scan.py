@@ -16,7 +16,7 @@ from .. import redact as redact_mod
 from ..artifacts import read_artifact, write_artifact
 from ..pipeline import TAKE_EDITS, Ctx, StageFailed, stage
 from ..secrets import SECRETS
-from ..timeline import from_dicts
+from ..timeline import from_dicts, video_offset_s
 from ..util import log, run, which
 
 PII = [
@@ -109,13 +109,17 @@ def ocr_frames(ctx: Ctx, edl: dict) -> list[dict]:
     d = ctx.w("scan_frames")
     d.mkdir(exist_ok=True)
     scan_args = (bool(ctx.p("scan.secrets")), bool(ctx.p("scan.pii")), ctx.p("scan.words"))
+    # the frame shown at Take time t is the main rush's VIDEO time (audio sync plus its picture-only delay); a run
+    # folder without an ingest record (edl.json alone) has no delay to apply
+    f_ing = ctx.w("ingest.json")
+    video_offset = video_offset_s(read_artifact(f_ing, "ingest"), "main") if f_ing.exists() else 0.0
     hits = []
     for i, p in enumerate(edl["pieces"]):
         t = p["src0"] + 0.5
         while t < p["src1"]:
             f = d / f"f{i:04d}_{t:.1f}.png"
             run(
-                ["ffmpeg", "-v", "error", "-y", "-ss", f"{t:.2f}", "-i", edl["source"], "-frames:v", "1"]
+                ["ffmpeg", "-v", "error", "-y", "-ss", f"{max(0.0, t + video_offset):.2f}", "-i", edl["source"], "-frames:v", "1"]
                 + ["-vf", f"scale={OCR_WIDTH}:-2", f]
             )
             res = eng(str(f))
@@ -197,7 +201,8 @@ def build_redactions(ctx: Ctx, edl: dict, hits: list[dict], blur_hits: bool) -> 
 @stage(
     "scan",
     reads=["scan"],
-    inputs=["work/edl.json", "work/sentences.json", TAKE_EDITS],
+    # ingest.json: OCR samples the main rush at its picture offset, so a changed video delay re-runs the scan
+    inputs=["work/edl.json", "work/sentences.json", "work/ingest.json", TAKE_EDITS],
     outputs=["work/scan.json", "work/redact.json"],
     tool="ffmpeg",
     writes=["work/edl.json", "work/scan_frames/**"],  # scan drops kept sentences that show a secret: it rewrites the EDL

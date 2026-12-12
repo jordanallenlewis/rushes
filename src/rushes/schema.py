@@ -161,6 +161,23 @@ SPEC: dict[str, dict[str, tuple]] = {
             {"enum": ["xcorr", "none"]},
         ),
     },
+    "rushes": {
+        role: (
+            D,
+            f"Per-{role}-rush picture timing. Audio sync stays in ingest.offsets and is never changed here.",
+            {
+                "additionalProperties": False,
+                "properties": {
+                    "video_delay_ms": {
+                        "type": [F, S],
+                        "pattern": "^auto$",
+                        "description": "Picture-only delay in milliseconds. auto measures jawOpen against the rush's own voice at ingest; a number overrides measurement. Positive reads a later picture frame. Audio, transcript and cut times never move.",
+                    }
+                },
+            },
+        )
+        for role in ("main", "cam")
+    },
     "analyze": {
         "workers": (
             I,
@@ -237,11 +254,21 @@ SPEC: dict[str, dict[str, tuple]] = {
         ),
     },
     "chapters": {
-        "strip": (B, "Show the current chapter as a small, always-on corner label after the opening hook.", {}),
+        "strip": (B, "Show a short chapter label at each chapter start.", {}),
+        "strip_duration": (
+            F,
+            "Seconds each chapter label remains visible from its chapter start.",
+            {"minimum": 0.25, "maximum": 30},
+        ),
         "strip_corner": (
             S,
-            "Corner for the chapter strip.",
+            "Corner for the chapter strip on camera-first layouts.",
             {"enum": ["top-left", "top-right", "bottom-left", "bottom-right"]},
+        ),
+        "strip_screen_corner": (
+            S,
+            "Preferred corner on screen layouts; bottom corners avoid browser and application chrome.",
+            {"enum": ["bottom-left", "bottom-right"]},
         ),
         "strip_style": (
             S,
@@ -325,6 +352,12 @@ SPEC: dict[str, dict[str, tuple]] = {
             I,
             "Longest abandoned run (words) that counts as a false start.",
             {"minimum": 1, "maximum": 12},
+        ),
+        "max_restart_words": (
+            I,
+            "Longest abandoned run (words) that counts as a false start without a break, when the restart repeats its "
+            'first words and its content ("we are seeing the impacts of those we\'re seeing those impacts").',
+            {"minimum": 2, "maximum": 16},
         ),
         "min_trim": (F, "Word-level removals shorter than this (s) are not worth a cut and stay.", {"minimum": 0}),
         "min_gap": (
@@ -616,9 +649,20 @@ SPEC: dict[str, dict[str, tuple]] = {
     "matte": {
         "enabled": (
             B,
-            "Make a soft subject alpha for every kept piece that shows a face (work/matte/<piece>.mkv). Needed by skin, "
-            "bokeh and cut-out camera overlays; heavy (see matte.engine).",
+            "Make soft subject alpha only for the output ranges consumed by bokeh or cut-out camera overlays "
+            "(work/matte/<range>.mkv); heavy (see matte.engine).",
             {},
+        ),
+        "stride": (
+            [S, I],
+            "Matte inference spacing: 1 = every frame; 2 or 3 = infer keyframes and reconstruct intervening low-resolution "
+            "alpha with OpenCV DIS optical flow before the existing temporal filter. A reconstructed frame where more than "
+            "10 % of the subject, or one solid region over 0.4 % of the frame, disagrees by more than 0.12 between its "
+            "two warped neighbours is inferred exactly. "
+            "auto uses 1 when analyze "
+            "activity is at least 0.08 or normalized face-track speed is at least 0.08/s; 3 when available measures are "
+            "at most 0.012 and 0.015/s respectively; otherwise 2.",
+            {"enum": ["auto", 1, 2, 3]},
         ),
         "refine": (
             S,
@@ -638,12 +682,24 @@ SPEC: dict[str, dict[str, tuple]] = {
             "rushes models fetch mediapipe-face-landmarker (mediapipe-selfie-multiclass sharpens the mask).",
             {},
         ),
+        "rushes": (
+            S,
+            "Which ingest role carries the presenter face: auto = the separate cam rush when present, otherwise the "
+            "main talking-head rush; main or cam pins that role. Layout and camera overlays consume the matching "
+            "retouched pieces.",
+            {"enum": ["auto", "main", "cam"]},
+        ),
         "strength": (
             F,
-            "skin: blend of the retouch (0 = untouched; 0.5 faint, 0.8 the most). Pores and the high-frequency band are "
+            "skin: blend of the retouch (0 = untouched; 0.3 very faint, 0.8 the most). Pores and the high-frequency band are "
             "never changed at any strength. Capped at 0.8: above it the evening's frame-to-frame shimmer on talking "
             "footage exceeds the 0.25/255 qa limit.",
             {"minimum": 0, "maximum": 0.8},
+        ),
+        "feather": (
+            F,
+            "skin: Gaussian mask-edge feather as a share of face width. At least 0.015 prevents visible patch borders.",
+            {"minimum": 0.015, "maximum": 0.05},
         ),
         "redness": (
             F,
@@ -661,9 +717,9 @@ SPEC: dict[str, dict[str, tuple]] = {
         "enabled": (
             B,
             "Blur the background behind the subject like a fast lens (clean plate, disc kernels in linear light, edge "
-            "decontamination; the subject's pixels are never changed). Needs matte.enabled (on without it is a profile "
-            "error); writes the mezzanine (over "
-            "skin's retouch when skin is on). Depth comes from depth.engine (flat by default).",
+            "decontamination; the subject's pixels are never changed). Uses full-frame presenter spans only when a "
+            "take has a separate camera; camera overlays keep their recorded background. Needs matte.enabled; without "
+            "a matte it reports needs matte and skips without failing. Depth comes from depth.engine (flat by default).",
             {},
         ),
         "strength": (
@@ -740,15 +796,50 @@ SPEC: dict[str, dict[str, tuple]] = {
         "style": (S, "Template style used for rule cues: <kind>/<style> (built-in: clean).", {}),
         "lower_third": (
             D,
-            'Lower third: template ("" = none), at = "first_sentence" or "off", title (empty = the brand name), subtitle.',
+            'Lower third: template ("" = none), at = "first_sentence", "after_title" (the first sentence that starts '
+            'after the title card) or "off", title (empty = the brand name), subtitle.',
             {
                 "additionalProperties": False,
                 "properties": {
                     "template": {"type": S},
-                    "at": {"type": S, "enum": ["first_sentence", "off"]},
+                    "at": {"type": S, "enum": ["first_sentence", "after_title", "off"]},
                     "title": {"type": S},
                     "subtitle": {"type": S},
                 },
+            },
+        ),
+        "title_card": (
+            D,
+            'Title card as the video opens: template ("" = none, built-in: title-card/clean), title (empty = none), '
+            "subtitle, hold (seconds; 0 = graphics.hold).",
+            {
+                "additionalProperties": False,
+                "properties": {
+                    "template": {"type": S},
+                    "title": {"type": S},
+                    "subtitle": {"type": S},
+                    "hold": {"type": F, "minimum": 0, "maximum": 60},
+                },
+            },
+        ),
+        "callouts": (
+            D,
+            "Spoken phrase -> { title, subtitle, template, hold }: a card at the first mention of the phrase that can "
+            'be shown, e.g. "two degrees fahrenheit" = { title = "+2°F", subtitle = "since the 1800s" }. template: '
+            "default stat-card/<graphics.style> (a big figure and a label); hold: seconds (0 = graphics.hold). "
+            "Not spaced by graphics.min_gap: placement keeps cards that overlap in time apart.",
+            {
+                "additionalProperties": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["title"],
+                    "properties": {
+                        "title": {"type": S},
+                        "subtitle": {"type": S},
+                        "template": {"type": S},
+                        "hold": {"type": F, "minimum": 0, "maximum": 60},
+                    },
+                }
             },
         ),
         "link_cards": (B, "Show a link card when a phrase in graphics.links is spoken (once per link).", {}),
@@ -787,6 +878,13 @@ SPEC: dict[str, dict[str, tuple]] = {
             B,
             "broll: lay the inserts of broll.inserts over the A-roll where their phrases are spoken (the voice goes "
             "on). Nothing happens without inserts.",
+            {},
+        ),
+        "library": (
+            S,
+            "broll: a folder of B-roll clips shared by many takes (not searched recursively; a relative path is relative "
+            "to the take folder). An insert whose file glob matches nothing in the take is looked up here; the take's "
+            "own file always wins. Empty = the take folder only.",
             {},
         ),
         "inserts": (
@@ -838,6 +936,30 @@ SPEC: dict[str, dict[str, tuple]] = {
             {"minimum": 0, "maximum": 2},
         ),
         "transition_s": (F, "broll: crossfade in and out of each span (seconds, inside the span).", {"minimum": 0, "maximum": 2}),
+        "fit": (
+            S,
+            "broll: a clip with black bars (a pillarbox or letterbox) is cropped to its picture, then fills the frame: "
+            "auto (cropped to fill when that loses at most 12%, else over a blurred fill of itself), cover, blur, or "
+            "contain (picture.fit as it is, bars kept).",
+            {"enum": ["auto", "cover", "blur", "contain"]},
+        ),
+        "push_in": (
+            F,
+            "broll: a still insert (motion under broll.static_motion) eases in from 1.0 to this scale over its span, "
+            "at most 0.02 per second (1 = no push-in).",
+            {"minimum": 1, "maximum": 1.2},
+        ),
+        "static_motion": (
+            F,
+            "broll: an insert whose mean luma change over one second (0..255, measured at 320 px) is under this is a "
+            "still picture (a slow globe, a held chart).",
+            {"minimum": 0, "maximum": 255},
+        ),
+        "max_static_s": (
+            F,
+            "broll_not_static gate: the longest a still B-roll picture may stay on screen without a push-in (seconds).",
+            {"minimum": 0},
+        ),
     },
     "layout": {
         "enabled": (
@@ -938,24 +1060,64 @@ SPEC: dict[str, dict[str, tuple]] = {
             {"items": {"type": S}},
         ),
     },
+    "screen": {
+        "reframe": (
+            S,
+            "Screen layouts: auto removes stable browser/OS chrome and follows readable cursor, changed-region, OCR "
+            "and transcript salience with held framings and eased pans; off leaves screen framing unchanged.",
+            {"enum": ["auto", "off"]},
+        ),
+        "max_zoom": (
+            F,
+            "Largest absolute screen zoom. Auto also clamps this for source resolution; 2.5 is intended for 4K "
+            "screen captures, which tolerate more upscale than camera footage.",
+            {"minimum": 1, "maximum": 4},
+        ),
+        "crop_chrome": (
+            B,
+            "Crop stable browser tab/address/bookmark bars, window title bars and OS taskbars before choosing the "
+            "salient screen region. The crop keeps the source/output aspect inside the detected content rectangle.",
+            {},
+        ),
+    },
     "moves": {
         "style": (
             S,
             "moves: camera moves on the base picture (never on overlays or captions), placed only on what the speaker "
-            "stresses (key points, numbers, turns, punchlines): subtle (slow push-ins, gentle punch-ins), energetic "
-            "(bigger, more often) or off. Each style is a preset of scale ranges, durations, max_per_min, min_gap_s, "
-            "min_salience and max_upscale.",
+            "stresses (key points, numbers, turns, punchlines), plus the flow (moves.flow): subtle (slow push-ins, "
+            "punch-ins of at most 1.06x softened by a short dissolve), energetic (bigger pushes, more often) or off. "
+            "Each style is a preset of scale ranges, durations, max_per_min, min_gap_s, min_salience, idle_s and "
+            "max_upscale.",
             {"enum": ["subtle", "energetic", "off"]},
+        ),
+        "cover_screen_cuts": (
+            B,
+            "moves: cover every edit cut between screen shots, outside max_per_min and min_gap_s: alternate a small "
+            "screen reframe (plus a camera-card pop when the card is present), or crossfade when no safe reframe fits.",
+            {},
+        ),
+        "flow": (
+            B,
+            "moves: keep the camera alive on face pieces: slow continuous push-ins (1.00 -> 1.06-1.10x over a sentence "
+            "or two, eased), occasional slow pull-outs and gentle sideways drifts, so the frame is never still for "
+            "longer than idle_s. Counted in max_per_min and min_gap_s; never carries an SFX.",
+            {},
+        ),
+        "idle_s": (
+            F,
+            "moves: with flow, the longest a face piece stays still, and the planned length of one flow move. 0 = the "
+            "style's preset (subtle 8, energetic 6).",
+            {"minimum": 0, "maximum": 60},
         ),
         "max_per_min": (
             F,
-            "moves: at most this many moves (punch-ins, push-ins, Ken Burns) in any 60 s. 0 = the style's preset "
-            "(subtle 3, energetic 6).",
+            "moves: at most this many moves (punch-ins, push-ins, Ken Burns, flow moves) in any 60 s. 0 = the style's "
+            "preset (subtle 8, energetic 10).",
             {"minimum": 0, "maximum": 30},
         ),
         "min_gap_s": (
             F,
-            "moves: least seconds between the starts of two moves. 0 = the style's preset (subtle 12, energetic 6).",
+            "moves: least seconds between the starts of two moves. 0 = the style's preset (subtle 6, energetic 4).",
             {"minimum": 0, "maximum": 120},
         ),
         "min_salience": (
@@ -986,6 +1148,12 @@ SPEC: dict[str, dict[str, tuple]] = {
             "registered as overlays so graphics and captions avoid it. Replaces picture.layout = pip when on.",
             {},
         ),
+        "consistent": (
+            B,
+            "Choose one face-relative crop, size and corner for the take. Automatic placement changes only after at "
+            "least 20 seconds of sustained obstruction, through a recorded eased transition.",
+            {},
+        ),
         "style": (
             S,
             "camoverlay: rounded (rounded frame), circle, or cutout (the person without the room; needs the matte "
@@ -994,8 +1162,8 @@ SPEC: dict[str, dict[str, tuple]] = {
         ),
         "corner": (
             S,
-            "camoverlay: auto follows the speaker's face yaw per sentence group, with screen busyness only as the "
-            "frontal tie-break; "
+            "camoverlay: auto chooses the duration-weighted calmer take-wide corner when consistent is true; with "
+            "consistent false it follows face yaw per sentence group and uses screen busyness as the frontal tie-break; "
             "an explicit corner pins the overlay so busyness never moves or hides it. left and right mean the "
             "corresponding bottom corner.",
             {"enum": ["auto", "bottom-left", "bottom-right", "top-left", "top-right", "left", "right"]},
@@ -1034,6 +1202,13 @@ SPEC: dict[str, dict[str, tuple]] = {
         ),
         "morph_s": (F, "camoverlay: seconds of the eased pop in and out.", {"minimum": 0, "maximum": 2}),
         "shadow": (B, "camoverlay: soft two-layer drop shadow under the overlay.", {}),
+        "keep_foreground": (
+            S,
+            "cutout: auto builds a rush-cached static mask from consistently segmented foreground attached to the "
+            "presenter (for example a desk microphone), unions it into every scoped overlay alpha and clamps that "
+            "region over time; off uses the matte unchanged.",
+            {"enum": ["auto", "off"]},
+        ),
     },
     "captions": {
         "mode": (
@@ -1102,13 +1277,15 @@ SPEC: dict[str, dict[str, tuple]] = {
         ),
         "place": (
             S,
-            "auto = each cue takes the first baseline clear of faces, registered overlays and busy UI (position, then "
-            "candidates); off = every cue at position.",
-            {"enum": ["auto", "off"]},
+            "band = every cue at position for the whole video and the caption band is reserved: lower thirds, "
+            "callouts, the chapter strip, the camera card and cards keep out of it (they move, captions never do; qa "
+            "gate caption_band); auto = each cue takes the first baseline clear of faces, registered overlays and busy "
+            "UI (position, then candidates), nothing reserved; off = every cue at position, nothing reserved.",
+            {"enum": ["band", "auto", "off"]},
         ),
         "candidates": (
             L,
-            "Alternative baselines (shares of the frame height) tried after position, in order.",
+            "Alternative baselines (shares of the frame height) tried after position, in order (place = auto only).",
             {"items": {"type": F, "minimum": 0.1, "maximum": 0.98}},
         ),
         "busy": (
@@ -1120,6 +1297,31 @@ SPEC: dict[str, dict[str, tuple]] = {
             F,
             "Mean background luma (0-255) behind the caption above which it gets a soft dark halo instead of the plain outline.",
             {"minimum": 0, "maximum": 255},
+        ),
+        "scrim": (
+            S,
+            "A soft, rounded, low-alpha dark box behind a cue so it stays legible over detail: auto = only where the "
+            "picture under the cue's box is busy (scrim_busy; B-roll graphics such as a year counter or a chart axis in "
+            "the band), always = behind every cue, off = never (qa gate caption_legibility). The baseline never moves.",
+            {"enum": ["auto", "always", "off"]},
+        ),
+        "scrim_busy": (
+            F,
+            "Share of strong-edge pixels in a cue's box (the composited picture: the B-roll clip while one shows) above "
+            "which scrim = auto draws the scrim, and above which qa gate caption_legibility checks the cue's contrast.",
+            {"minimum": 0, "maximum": 1},
+        ),
+        "scrim_opacity": (F, "The scrim's opacity (0..1).", {"minimum": 0, "maximum": 1}),
+        "accent_numbers": (
+            B,
+            "Running captions, clean style: paint every number (a word with a digit, or a number word such as two or "
+            "ten) in the brand accent colour (#FFD34D without one). The weight never changes, so the line never reflows.",
+            {},
+        ),
+        "accent_words": (
+            L,
+            'Running captions, clean style: phrases painted in the accent colour wherever a cue holds them whole, e.g. ["a fifth", "sea level rise"].',
+            {"items": {"type": S}},
         ),
         "emphasis_build": (B, "Emphasis mode: reveal the exact phrase one spoken word at a time.", {}),
         "emphasis_overlays": (
@@ -1149,6 +1351,11 @@ SPEC: dict[str, dict[str, tuple]] = {
         "audio_bitrate": (S, "AAC bitrate of the master (stereo; YouTube recommends 384k).", {}),
         "intro": (S, "Path to an intro clip joined before the edit (empty = none).", {}),
         "outro": (S, "Path to an outro clip joined after the edit (empty = none).", {}),
+        "bumper_transition_s": (
+            F,
+            "Picture dissolve and presenter-tail overlap at intro/outro sting edges (s); 0 explicitly asks for hard cuts.",
+            {"minimum": 0, "maximum": 1},
+        ),
         "export_timeline": (
             B,
             "Also write an editable timeline (OpenTimelineIO .otio when installed, else an EDL) next to the master.",
@@ -1184,8 +1391,38 @@ SPEC: dict[str, dict[str, tuple]] = {
             "edges_clean gate: the master runs at least this long (s) after its last word, so it never ends on the word.",
             {"minimum": 0},
         ),
+        "tail_max_jump": (
+            F,
+            "tail_continuity gate: the largest step in mean luma (8-bit levels; chroma half of it) between two frames "
+            "of the master's last second that no planned cut, fade or overlay edge explains.",
+            {"minimum": 0},
+        ),
+        "min_lead_s": (
+            F,
+            "edges_clean gate and cut planner: minimum seconds before the first word; the planner pads when the source has less room.",
+            {"minimum": 0, "maximum": 5},
+        ),
+        "caption_min_contrast": (
+            F,
+            "captions_render gate: minimum measured contrast of an emphasis card's glyphs against its backing plate.",
+            {"minimum": 1, "maximum": 21},
+        ),
+        "caption_legible_contrast": (
+            F,
+            "caption_legibility gate: minimum contrast of the caption text against the brightest detail under a busy "
+            "cue's box, after its scrim (captions.scrim).",
+            {"minimum": 1, "maximum": 21},
+        ),
         "contact_sheet": (B, "Write out/contact.jpg (one frame every few seconds) for a quick human or model glance.", {}),
         "warn_only": (L, "Gate names that warn instead of failing.", {"items": {"type": S}}),
+        "expect_features": (
+            L,
+            "Features this video type should use, checked against out/features.json: a section (broll, music, sfx, "
+            "cards, intro, thumbnails, ...) or a dotted path into one (moves.push-in, graphics.lower-third, "
+            "picture.bokeh, captions.emphasis). A missing one is a warning (warn-only gate expect_features, a notice "
+            "event, qa.json notices), never a failure. Empty = no check.",
+            {"items": {"type": S, "minLength": 1}},
+        ),
         "min_crest": (
             F,
             "Voice chain crest gate: the voice's crest (sample peak and 400 ms window median over speech RMS) must be at "
@@ -1242,6 +1479,22 @@ SPEC: dict[str, dict[str, tuple]] = {
             "vertical masters also keep clear of each vertical platform's UI bands.",
             {"minimum": 0, "maximum": 0.25},
         ),
+        "overlay_min_variance": (
+            F,
+            "overlays_not_blank gate: minimum greyscale variance inside a visible graphics box at its sampled frames.",
+            {"minimum": 0},
+        ),
+        "min_text_px": (
+            F,
+            "overlay_text_size gate: the smallest text any overlay may draw (cards, chapter strip), as a font size in px at "
+            "1080 lines, scaled with the master height (30 = the lower third's second line).",
+            {"minimum": 0},
+        ),
+        "overlay_min_edge_density": (
+            F,
+            "overlays_not_blank gate: minimum share of strong horizontal or vertical detail edges inside a visible graphics box.",
+            {"minimum": 0, "maximum": 1},
+        ),
         "min_vmaf": (
             F,
             "VMAF (only when ffmpeg has libvmaf; informational, never a gate): qa.json info.vmaf flags below_threshold "
@@ -1249,12 +1502,25 @@ SPEC: dict[str, dict[str, tuple]] = {
             "when the fit gives the master another shape than the mezzanine.",
             {"minimum": 0, "maximum": 100},
         ),
+        "min_align_coverage": (
+            F,
+            "align_coverage gate: a warning when less than this share of the words aligned on the audio (the rest keep "
+            "the recogniser's times, so word-level trims there stay in).",
+            {"minimum": 0, "maximum": 1},
+        ),
+        "max_align_spread": (
+            F,
+            "align_coverage gate: fails when more than this many seconds of words were placed in equal parts with no "
+            "timing (a stretch the aligner lost).",
+            {"minimum": 0},
+        ),
     },
     "package": {
         "llm": (
             B,
             "Let the model tier (llm.provider: a detected local server first, then a configured hosted one) propose "
-            "title variants, a description lead, tags and thumbnail text (all validated by code; rules otherwise).",
+            "title variants, a description lead, tags and at least eight complementary thumbnail-copy candidates "
+            "(all validated by code; rules otherwise).",
             {},
         ),
         "title": (S, "Fixed title (overrides generated titles). {topic} and {take} are substituted.", {}),
@@ -1275,21 +1541,141 @@ SPEC: dict[str, dict[str, tuple]] = {
         "height": (I, "Thumbnail height.", {"minimum": 64}),
         "text": (S, 'Text on the thumbnail: a fixed string, "auto" (from the package stage) or "" for none.', {}),
         "max_words": (I, "Scorecard: maximum words of text.", {"minimum": 0}),
+        "presenter_source": (
+            S,
+            "Presenter source for thumbnail cut-outs: auto prefers a dedicated camera rush with a usable face track, "
+            "main uses the primary rush, and cam requests the camera but falls back to main when it is unavailable.",
+            {"enum": ["auto", "main", "cam"]},
+        ),
         "templates": (
             L,
-            "Thumbnail templates, one per candidate in turn (<kind>/<style>; built-in: thumbnail/split, "
-            "thumbnail/text-behind, thumbnail/screen-callout).",
+            "Thumbnail templates, one per candidate in turn (<kind>/<style>). The professional built-ins are "
+            "thumbnail/split (face over a dimmed screen card/grid), thumbnail/screen-callout (chrome-free 2-3x UI "
+            "crop), and thumbnail/text-behind (reaction + transcript-backed number over screen context).",
             {"items": {"type": S}, "minItems": 1},
+        ),
+        "attempts": (
+            I,
+            "Maximum frame/crop/copy/grade combinations tried for each candidate. If none passes every gate, the "
+            "best failed option is kept with a warning in thumbnails.json and the run log.",
+            {"minimum": 1, "maximum": 24},
+        ),
+        "max_candidates": (
+            I,
+            "Maximum low-resolution candidates sent to face, expression and pose scoring on the first pass. Cheap "
+            "sharpness, neighbour motion and luma metrics keep at most three per shot and sentence; later relax "
+            "steps may score more when the reduced set cannot satisfy the unchanged quality gates.",
+            {"minimum": 3, "maximum": 240},
+        ),
+        "context_zoom": (
+            L,
+            "Minimum and maximum screen-context zoom. Chrome is removed before a salient crop in this 2-3x range is chosen.",
+            {"items": {"type": F, "minimum": 2, "maximum": 3}, "minItems": 2, "maxItems": 2},
+        ),
+        "skin_finish": (
+            F,
+            "Subtle thumbnail-only frequency-separated skin finish with local Lab tone evening (0 = off; capped at "
+            "0.2, pores retained, beard/eyes/brows/lips protected, never generative).",
+            {"minimum": 0, "maximum": 0.2},
+        ),
+        "min_phash_distance": (
+            I,
+            "Minimum 64-bit perceptual-hash Hamming distance from an earlier candidate; lower refuses near-identical patterns.",
+            {"minimum": 1, "maximum": 64},
         ),
         "face_range": (
             L,
-            "Scorecard: face height as a share of the thumbnail height, [min, max], when a face is shown.",
+            "Hard gate: presenter face height as a share of thumbnail height, [min, max] (professional default "
+            "[0.40, 0.68]); the full face must also remain inside the frame with margin.",
             {"items": {"type": F, "minimum": 0, "maximum": 1}, "minItems": 2, "maxItems": 2},
         ),
         "min_contrast": (
             F,
             "Scorecard: minimum WCAG contrast of the text against the pixels behind its glyphs.",
             {"minimum": 1, "maximum": 21},
+        ),
+        "hook_words": (
+            L,
+            "Words that make a transcript phrase a headline rather than a fragment. Copy comes from the edit's stat "
+            "cards, callouts, title and end card first; a transcript phrase is used only with a number or one of "
+            "these words (gate text_not_raw_transcript).",
+            {"items": {"type": S}},
+        ),
+        "banned_words": (
+            L,
+            "Words never shown on a thumbnail (names, organisations, anything that would imply an endorsement). The "
+            "words of every lower third (the speaker's name and role) are always added (gate text_no_names).",
+            {"items": {"type": S}},
+        ),
+        "min_eye_open": (
+            F,
+            "Picked frames: eye aspect ratio over the take's open-eye level (75th percentile); below it the lids are "
+            "heavy or the eyes squint and the frame is not used (gate frame_flattering). A take with too few frames "
+            "at the face limits relaxes them step by step, with a notice.",
+            {"minimum": 0, "maximum": 1.5},
+        ),
+        "max_pucker": (
+            F,
+            "Picked frames: the most pursed or funnelled lips (Face Landmarker mouthPucker/mouthFunnel, 0-1) a "
+            "frame may show (gate frame_flattering).",
+            {"minimum": 0, "maximum": 1},
+        ),
+        "max_mouth_open": (
+            F,
+            "Picked frames: the widest inner-lip gap over mouth width (MAR) a frame may show; above it the lips are "
+            "apart mid-word, unless it is a real smile (mouthSmile >= 0.5, MAR <= 0.18, jawOpen <= 0.12) (gate frame_flattering).",
+            {"minimum": 0, "maximum": 0.5},
+        ),
+        "broll_backgrounds_max": (
+            I,
+            "Camera-only takes with B-roll: at most this many thumbnails show B-roll; beyond the broll_backgrounds "
+            "ones, a slot whose room is dim or flat (dim_room_luma / dim_room_detail) takes an unused B-roll frame "
+            "that fits its line and beats the room.",
+            {"minimum": 0},
+        ),
+        "dim_room_luma": (F, "Below this mean luma (0..255) the presenter's room counts as dim.", {"minimum": 0}),
+        "dim_room_detail": (F, "Below this detail (mean luma gradient) the presenter's room counts as flat.", {"minimum": 0}),
+        "min_face_sharpness": (
+            F,
+            "Picked frames: face-crop focus (variance of the Laplacian) over the take's sharp-face level (90th "
+            "percentile); softer faces rank below every sharp one and fail gate frame_flattering.",
+            {"minimum": 0, "maximum": 1.5},
+        ),
+        "defringe_px": (
+            F,
+            "Cut-out edge defringe band at 2160p (scaled with the frame): a light rim or wall spill inside the matte "
+            "edge is pulled to the subject's colour and its soft ramp tightened (0 = off; gate edge_halo).",
+            {"minimum": 0, "maximum": 160},
+        ),
+        "max_edge_halo": (
+            F,
+            "Gate edge_halo: the most a thin ring inside the cut-out's edge may stand above both the subject further "
+            "in and the background just outside (90th percentile, luma levels 0-255).",
+            {"minimum": 0, "maximum": 255},
+        ),
+        "min_face_detail": (
+            F,
+            "Gate face_detail: the thumbnail face's focus over the full-resolution source face resampled to the same "
+            "size (a face upscaled or softened by processing falls well under 1).",
+            {"minimum": 0, "maximum": 2},
+        ),
+        "broll_backgrounds": (
+            I,
+            "How many camera-only concepts put a frame of the edit's own B-roll (the most colourful, detailed frame "
+            "shown) behind the subject when the edit has B-roll (gate broll_background; 0 = never).",
+            {"minimum": 0, "maximum": 12},
+        ),
+        "min_background_luma": (
+            F,
+            "Gate background_filled: mean luma (0-255) of a camera-only concept's background around the subject; "
+            "a brand surface always fails.",
+            {"minimum": 0, "maximum": 255},
+        ),
+        "min_background_detail": (
+            F,
+            "Gate background_filled: mean luma gradient of the background at 320 px wide (a near-empty blur or "
+            "flat surface is under 0.3).",
+            {"minimum": 0, "maximum": 50},
         ),
     },
     "shorts": {
@@ -1512,6 +1898,17 @@ def reference_markdown(ports: list[Port] | None = None) -> str:
             if "pattern" in extra and isinstance(t, list):
                 allowed = " or ".join(x for x in (allowed, "`" + extra["pattern"].strip("^$") + "`") if x)
             lines.append(f"| `{k}` | {_tname(t)} | {allowed} | {d.replace('|', '/')} |")
+        if sec == "rushes":
+            for role in ("main", "cam"):
+                delay = keys[role][2]["properties"]["video_delay_ms"]
+                lines += [
+                    "",
+                    f"### [rushes.{role}]",
+                    "",
+                    "| Key | Type | Allowed | What it does |",
+                    "|---|---|---|---|",
+                    f"| `video_delay_ms` | number or string | `auto` | {delay['description']} |",
+                ]
     for port in _ports(ports):
         params = port.params_schema()["properties"]
         if not params:

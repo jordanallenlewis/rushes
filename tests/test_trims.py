@@ -848,3 +848,151 @@ def test_the_guard_judges_a_filler_by_its_gap():
     assert not trims.outside_too_much(w, 1.30, 2.25)
     assert trims.outside_too_much(w, 1.80, 1.95)  # covers the letters, not the sound
     assert trims.sound_span({"w": "so", "t0": 0.5, "t1": 0.7}) == (0.5, 0.7)
+
+
+# --- review: fillers and repeats that survived the 60 s interview -------------------------------------------------
+
+
+def test_contractions_expand_for_matching():
+    assert trims.tokens("we're") == ["we", "are"]
+    assert trims.tokens("Can't,") == ["can", "not"]
+    assert trims.tokens("it's") == ["it", "is"]
+    assert trims.tokens("NASA's") == ["nasa's"]  # a possessive stays one token
+    assert trims.tokens("we're", "de") == ["we're"]
+
+
+def test_restart_with_contraction_and_no_break_is_a_false_start():
+    """The reviewed render kept "and we are seeing the impacts of those we're seeing those impacts": no comma, no
+    pause, seven abandoned words, and the restart contracted. The repeated content after the restart is the evidence."""
+    w = seq("and we are seeing the impacts of those we're seeing those impacts in heat waves")
+    found = detect(w)
+    assert [(t["reason"], " ".join(t["words"])) for t in found] == [("false_start", "we are seeing the impacts of those")]
+
+
+def test_parallel_phrases_are_not_restarts():
+    assert detect(seq("we're seeing heat waves we're seeing floods and we're seeing fires")) == []
+    assert detect(seq("it's cold and it's wet and at those points at all those places")) == []
+
+
+def test_restart_respects_max_restart_words():
+    w = seq("we are seeing the impacts of those big changes we're seeing those impacts")
+    assert detect(w, max_restart_words=8) == [] or detect(w, max_restart_words=8)[0]["reason"] != "false_start"
+    assert detect(w, max_restart_words=9)[0]["reason"] == "false_start"
+
+
+def test_marker_double_before_a_function_word_is_a_repeat():
+    """ "and so so these are really large changes": the doubled marker is a stutter; "so-so" stays a word."""
+    found = detect(seq("and so so these are really large changes"))
+    assert [(t["reason"], t["words"]) for t in found] == [("repeat", ["so"])]
+    assert detect(seq("the food was so so")) == []
+    assert detect(seq("it was so so good")) == []
+
+
+def _qa(ctx, caption_words, trims_doc=None):
+    """The disfluency gates on ``caption_words`` (the final words_out text, 0.4 s apart)."""
+    from pathlib import Path as _P
+
+    from rushes.stages import qa
+
+    ow = [[round(0.4 * k, 3), round(0.4 * k + 0.3, 3), w] for k, w in enumerate(caption_words.split())]
+    ctx.w("words_out.json").write_text(json.dumps({"schema": "rushes.words_out/1", "words": ow}))
+    ctx.w("edl.json").write_text(json.dumps({"schema": "rushes.edl/2", "pieces": [], "runtime": 1.0}))
+    if trims_doc is not None:
+        ctx.w("trims.json").write_text(json.dumps({"schema": "rushes.trims/1", **trims_doc}))
+    r = qa.QARun(ctx=ctx, Q={}, master=_P("unused.mp4"), probe={})
+    qa.disfluency_family(r)
+    return r
+
+
+REVIEWED = (
+    "when you compare it to other temperature changes, uh, that the planet has seen. and so so these are really large "
+    "changes for the planet and we are seeing the impacts of those we're seeing those impacts in heat waves"
+)
+
+
+def test_disfluency_gates_fail_the_reviewed_captions(tmp_path):
+    """The reviewed 60 s render's captions: a filler, a doubled "so" and a false start all survived; QA passed."""
+    on = {"cut.fillers": "remove", "cut.false_starts": "remove", "cut.repeats": "remove"}
+    r = _qa(make_ctx(tmp_path, **on), REVIEWED)
+    assert r.gates == {"captions_no_fillers": False, "edit_no_repeats": False, "edit_no_doubles": False}
+    d = r.info["disfluency"]
+    assert [x["words"] for x in d["fillers"]] == ["uh,"]
+    assert [x["words"] for x in d["false_starts"]] == ["we are seeing the impacts of those"]
+    assert [x["words"] for x in d["doubles"]] == ["so"]
+    clean = "when you compare it to other temperature changes, that the planet has seen. and so these are really large "
+    clean += "changes for the planet and we're seeing those impacts in heat waves"
+    r = _qa(make_ctx(tmp_path / "clean", **on), clean)
+    assert all(r.gates.values()) and r.gates
+
+
+def test_disfluency_gates_follow_the_profile_keys(tmp_path):
+    r = _qa(make_ctx(tmp_path), REVIEWED)  # every trim key keep: verbatim captions are what the profile asks for
+    assert r.gates == {}
+    r = _qa(make_ctx(tmp_path / "f", **{"cut.fillers": "remove"}), REVIEWED)
+    assert r.gates["captions_no_fillers"] is False
+    assert r.gates["edit_no_repeats"] is True  # false starts kept by the profile: no failure for them
+    assert r.gates["edit_no_doubles"] is False and "edit_no_doubles" in r.warn_only  # a warning while repeats are kept
+
+
+def test_disfluency_gates_catch_a_repeated_phrase_case_and_punct_insensitive(tmp_path):
+    r = _qa(make_ctx(tmp_path, **{"cut.fillers": "remove"}), "We need to, we need to go now. Um.")
+    assert r.gates["edit_no_repeats"] is False and r.gates["captions_no_fillers"] is False
+    assert trims.repeated_ngrams(["We", "need", "to,", "we", "need", "to"]) == [
+        {"w0": 0, "w1": 2, "words": ["We", "need", "to,"]}
+    ]
+
+
+def test_filler_the_cut_must_keep_leaves_the_captions(tmp_path):
+    """A filler with no room to cut (the aligner squeezed it against the next word: why tight) stays in the picture and
+    the sound, but never in the captions: the EDL lists it in caption_dropped_words."""
+    from rushes.artifacts import read_artifact
+    from rushes.stages.captions import caption_skip, output_words
+    from rushes.stages.cut import build_edl
+
+    ctx = make_ctx(tmp_path, **{"cut.fillers": "remove"})
+    words = json.loads(ctx.w("words.json").read_text())["words"]
+    words[3].update(t0=2.26, t1=2.30)  # "uh," jammed against "we" (2.30): no room between the kept words
+    words[2].update(t1=2.20)
+    ctx.w("words.json").write_text(json.dumps({"schema": "rushes.words/1", "words": words}))
+    edl = build_edl(ctx)
+    (item,) = read_artifact(ctx.w("trims.json"), "trims")["items"]
+    assert (item["action"], item["why"]) == ("keep", "tight")
+    assert edl.get("caption_dropped_words") == [3] and not edl.get("trimmed_words")
+    text = [w[2] for w in output_words(words, edl["pieces"], caption_skip(edl))]
+    assert "uh," not in text and "uh" not in " ".join(text).lower().split()
+
+
+def test_caption_only_skips_false_starts():
+    found = [
+        {"reason": "filler", "w0": 1, "w1": 1, "action": "keep", "why": "tight"},
+        {"reason": "repeat", "w0": 4, "w1": 4, "action": "keep", "why": "unaligned"},
+        {"reason": "false_start", "w0": 6, "w1": 9, "action": "keep", "why": "unaligned"},
+        {"reason": "filler", "w0": 12, "w1": 12, "action": "keep", "why": "veto"},
+        {"reason": "filler", "w0": 14, "w1": 14, "action": "keep", "why": "profile"},
+    ]
+    assert trims.caption_only(found) == {1, 4}
+
+
+def test_vetoed_filler_passes_the_gate(tmp_path):
+    """A filler kept on purpose (edits.json keep_trims: trims.json why veto) is allowed in the captions."""
+    from pathlib import Path as _P
+
+    from rushes.stages import qa
+    from rushes.stages.captions import output_words
+    from rushes.stages.cut import build_edl, write_trims
+
+    ctx = make_ctx(tmp_path)  # every trim key keep: the filler stays in the edit
+    edl = build_edl(ctx)
+    words = json.loads(ctx.w("words.json").read_text())["words"]
+    ow = output_words(words, edl["pieces"])
+    assert "uh," in [w[2] for w in ow]
+    ctx.w("words_out.json").write_text(json.dumps({"schema": "rushes.words_out/1", "words": ow}))
+    ctx.profile.values["cut.fillers"] = "remove"
+    found = trims.detect(words, "en")
+    trims.annotate(found, "main")
+    for why, ok in (("veto", True), ("tight", False)):
+        found[0]["action"], found[0]["why"] = "keep", why
+        write_trims(ctx, found, "aligned")
+        r = qa.QARun(ctx=ctx, Q={}, master=_P("unused.mp4"), probe={})
+        qa.disfluency_family(r)
+        assert r.gates["captions_no_fillers"] is ok, why

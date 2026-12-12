@@ -25,6 +25,7 @@ elements with ``data-part="heavy|normal|light"`` arrive in document order.
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
@@ -38,7 +39,7 @@ BUILTIN_DIR = DATA / "templates"
 RUNTIME_DIR = BUILTIN_DIR / "_runtime"
 FONTS_DIR = DATA / "fonts"  # bundled OFL fonts (Inter 400/700, OFL-inter.txt)
 ENGINE_FILES = ("fonts.css", "vars.js", "rushes-motion.js")  # written next to index.html by the engine
-KINDS = ("lower-third", "link-card", "chapter-card", "end-card", "source-card", "subscribe")
+KINDS = ("lower-third", "link-card", "chapter-card", "end-card", "source-card", "subscribe", "title-card", "stat-card")
 
 
 def resolve(name: str, extra: Iterable[Path | str] = ()) -> Path:
@@ -65,6 +66,17 @@ def load_spec(d: Path) -> dict[str, Any]:
     if not isinstance(spec, dict):
         raise RushesError("stage_failed", f"{d}: params.json must be a JSON object", fix="run the template lint")
     return spec
+
+
+_FONT_SIZE = re.compile(r"font-size\s*:\s*(?:calc\(\s*([\d.]+)px\s*\*\s*var\(--s\)\s*\)|([\d.]+)px)", re.I)
+
+
+def text_px(d: Path, scale: float) -> float | None:
+    """The smallest font size the template's ``index.html`` sets, in output pixels at ``scale`` (frame height / 1080):
+    ``calc(Npx * var(--s))`` is ``N * scale``, a plain ``Npx`` is drawn as is. None when it sets no px font size. qa's
+    ``overlay_text_size`` gate holds it against ``qa.min_text_px``."""
+    sizes = [float(a) * float(scale) if a else float(b) for a, b in _FONT_SIZE.findall((Path(d) / "index.html").read_text())]
+    return min(sizes) if sizes else None
 
 
 def param_schema(spec: dict) -> dict:

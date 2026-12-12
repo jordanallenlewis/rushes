@@ -1,7 +1,10 @@
-"""A small current-chapter label, registered as an output-time picture overlay.
+"""A brief chapter-start label, registered as an output-time picture overlay.
 
-The first chapter starts after a short hook. Designed cards and base-layer overlays temporarily suppress the strip;
-the next visible segment resumes the same chapter. Vertical masters never draw it.
+Consecutive duplicate chapter titles merge. Designed cards and base-layer overlays suppress the label; screen layouts
+prefer the lower third above the caption band instead of browser/application chrome, and no label enters the band
+(``rushes.caption_band``). Vertical masters never draw it. The label's text is ``TEXT_PX`` at 1080 lines (scaled with the
+height), on the cards' type scale: above the lower third's second line, the floor of qa's ``overlay_text_size`` gate
+(``qa.min_text_px``); each overlay records its size (``text_px``).
 """
 
 from __future__ import annotations
@@ -13,12 +16,15 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 from .. import overlays
 from ..artifacts import read_artifact, write_artifact
+from ..caption_band import KEYS as BAND_KEYS
+from ..caption_band import Band, clear_of, moved, reserved
 from ..pipeline import Ctx, StageFailed, stage
 from ..util import log
 
 DIR = "chapterstrip"
-HOOK_S = 3.0
 FADE_S = 0.2
+MARGIN = 0.035  # from the frame edges, a share of the frame
+TEXT_PX = 34  # the label's font size at 1080 lines (the lower third's second line is 30): readable at a glance
 Z = 25
 FONTS = Path(__file__).resolve().parents[1] / "data" / "fonts"
 FONT = FONTS / "Inter-400.woff2"
@@ -62,17 +68,22 @@ def _subtract(a: float, b: float, hidden: list[tuple[float, float]]) -> list[tup
     return spans
 
 
-def spans(chapters: list[dict], runtime: float, blockers: list[dict]) -> list[dict]:
-    """Visible chapter-label spans in output time; chapter edges are authoritative."""
-    chs = sorted(
-        ({"t": max(0.0, float(c["t"])), "title": str(c["title"])} for c in chapters if float(c["t"]) < runtime),
+def spans(chapters: list[dict], runtime: float, blockers: list[dict], duration: float = 3.5) -> list[dict]:
+    """Short visible chapter-label spans in output time; duplicate consecutive titles are one chapter."""
+    ordered = sorted(
+        ({"t": max(0.0, float(c["t"])), "title": " ".join(str(c["title"]).split())} for c in chapters if float(c["t"]) < runtime),
         key=lambda c: c["t"],
     )
+    chs = []
+    for ch in ordered:
+        if chs and ch["title"].casefold() == chs[-1]["title"].casefold():
+            continue
+        chs.append(ch)
     hidden = sorted((max(0.0, float(o["out0"])), min(runtime, float(o["out1"]))) for o in blockers if _covered(o))
     out = []
     for i, ch in enumerate(chs):
-        a = ch["t"] + HOOK_S if i == 0 else ch["t"]
-        b = chs[i + 1]["t"] if i + 1 < len(chs) else runtime
+        a = ch["t"]
+        b = min(a + duration, chs[i + 1]["t"] if i + 1 < len(chs) else runtime)
         for x0, x1 in _subtract(a, b, hidden):
             if x1 - x0 >= 0.05:
                 out.append({"out0": x0, "out1": x1, "title": ch["title"]})
@@ -83,8 +94,13 @@ def _font(size: int) -> ImageFont.FreeTypeFont:
     return ImageFont.truetype(str(FONT), size)
 
 
+def text_size(height: int) -> int:
+    """The label's font size in output pixels for a master ``height`` lines tall."""
+    return max(16, round(height * TEXT_PX / 1080))
+
+
 def _draw(title: str, style: str, width: int, height: int, dst: Path) -> tuple[int, int]:
-    size = max(16, round(height * 0.026))
+    size = text_size(height)
     font = _font(size)
     probe = Image.new("L", (1, 1))
     measure = ImageDraw.Draw(probe)
@@ -123,10 +139,58 @@ def _draw(title: str, style: str, width: int, height: int, dst: Path) -> tuple[i
 
 
 def _position(corner: str, w: int, h: int, W: int, H: int) -> tuple[float, float, float, float]:
-    mx, my = 0.035, 0.035
+    mx, my = MARGIN, MARGIN
     x = mx if corner.endswith("left") else 1.0 - mx - w / W
     y = my if corner.startswith("top") else 1.0 - my - h / H
     return x, y, w / W, h / H
+
+
+def _overlaps(a: tuple[float, ...], b: tuple[float, ...]) -> bool:
+    return a[0] < b[0] + b[2] and b[0] < a[0] + a[2] and a[1] < b[1] + b[3] and b[1] < a[1] + a[3]
+
+
+def label_position(
+    preferred: str,
+    screen: bool,
+    w: int,
+    h: int,
+    W: int,
+    H: int,
+    item: dict,
+    blockers: list[dict],
+    band: Band | None,
+    notes: list[dict] | None = None,
+) -> tuple[tuple[float, float, float, float], str]:
+    """Pick a lower safe area on screen layouts and keep it clear of active picture overlays and of the caption
+    ``band`` (a bottom corner whose label would enter it is slid beside it or lifted just above it,
+    `caption_band.clear_of`; the move that wins is appended to ``notes``)."""
+    if screen:
+        order = [preferred, "bottom-right" if preferred == "bottom-left" else "bottom-left"]
+    else:
+        order = [preferred, *[c for c in CORNERS if c != preferred]]
+    order += [c for c in CORNERS if c not in order]
+    active = [
+        tuple(float(o["box"][k]) for k in ("x", "y", "w", "h"))
+        for o in blockers
+        if o.get("box") and float(item["out0"]) < float(o["out1"]) and float(o["out0"]) < float(item["out1"])
+    ]
+    fallback = None
+    for corner in order:
+        box0 = _position(corner, w, h, W, H)
+        box, how = clear_of(box0, band, top=MARGIN, left=MARGIN, right=1 - MARGIN)
+        if box is None:
+            continue
+        fallback = fallback or (box, corner, how, box0)
+        if not any(_overlaps(box, other) for other in active):
+            if how and notes is not None:
+                notes.append({"corner": corner, "how": how, "from": box0, "to": box})
+            return box, corner
+    if fallback is None:  # every corner is in the band: cannot happen with a band inside the frame's lower part
+        return _position(preferred, w, h, W, H), preferred
+    box, corner, how, box0 = fallback
+    if how and notes is not None:
+        notes.append({"corner": corner, "how": how, "from": box0, "to": box})
+    return box, corner
 
 
 def _inputs(ctx: Ctx) -> list[Path]:
@@ -136,7 +200,14 @@ def _inputs(ctx: Ctx) -> list[Path]:
 
 @stage(
     "chapterstrip",
-    reads=["chapters", "render.width", "render.height"],
+    reads=[
+        "chapters",
+        "picture.layout",
+        "layout.enabled",
+        *BAND_KEYS,
+        "render.width",
+        "render.height",
+    ],
     inputs=_inputs,
     outputs=["work/overlays/chapterstrip.json"],
     needs=["work/edl.json", *(f"work/overlays/{o}.json" for o in sorted(_PRIOR_OVERLAY_OWNERS))],
@@ -152,7 +223,9 @@ def chapterstrip(ctx: Ctx) -> None:
     if _vertical_master(ctx):
         _empty(ctx, "hidden in a vertical master")
         return
-    corner, style = str(ctx.p("chapters.strip_corner")), str(ctx.p("chapters.strip_style"))
+    screen = str(ctx.p("picture.layout", "single")) in {"pip", "screen"} or bool(ctx.p("layout.enabled", False))
+    corner = str(ctx.p("chapters.strip_screen_corner", "bottom-left") if screen else ctx.p("chapters.strip_corner"))
+    style = str(ctx.p("chapters.strip_style"))
     if corner not in CORNERS:
         raise StageFailed(f"chapters.strip_corner {corner!r} is unknown", fix=f"use one of {', '.join(CORNERS)}")
     if style not in STYLES:
@@ -160,7 +233,12 @@ def chapterstrip(ctx: Ctx) -> None:
     edl = read_artifact(ctx.w("edl.json"), "edl")
     W, H = int(ctx.p("render.width")), int(ctx.p("render.height"))
     blockers = overlays.load(ctx, owners=_PRIOR_OVERLAY_OWNERS)
-    planned = spans(edl.get("chapters") or [], float(edl["runtime"]), blockers)
+    planned = spans(
+        edl.get("chapters") or [],
+        float(edl["runtime"]),
+        blockers,
+        float(ctx.p("chapters.strip_duration", 3.5)),
+    )
     out = ctx.w(DIR)
     if not planned:
         _empty(ctx, "no chapters")
@@ -169,22 +247,30 @@ def chapterstrip(ctx: Ctx) -> None:
     write_artifact(ctx.w("overlays") / "chapterstrip.json", "overlays", {"owner": "chapterstrip", "overlays": []})
     out.mkdir(parents=True, exist_ok=True)
     made = []
+    band = reserved(ctx)  # the captions' fixed strip: the label keeps out of it
     for i, item in enumerate(planned):
         clip = out / f"strip-{i:04d}.png"
         w, h = _draw(item["title"], style, W, H, clip)
         made.append(clip.relative_to(ctx.outdir).as_posix())
         fade = min(FADE_S, (item["out1"] - item["out0"]) / 3)
+        notes: list[dict] = []
+        box, used_corner = label_position(corner, screen, w, h, W, H, item, blockers, band, notes)
+        for n in notes:
+            moved(ctx, f"chapter strip {i} ({n['corner']})", n["how"], n["from"], n["to"], band)
         overlays.register(
             ctx,
             f"chapter-strip-{i:04d}",
             "chapter-strip",
             item["out0"],
             item["out1"],
-            _position(corner, w, h, W, H),
+            box,
             clip,
             Z,
             style=style,
             fade=(fade, fade),
+            corner=used_corner,
+            ease="smooth",
+            text_px=text_size(H),
         )
     stage_state["made"] = made
     log(f"chapterstrip: {len(planned)} visible span(s)")

@@ -141,6 +141,41 @@ def test_work_file_written_and_truncated_per_run(tmp_path):
     assert [e["type"] for e in got] == ["run_start", "start", "done", "run_end"]  # only the latest run
 
 
+def test_every_earlier_run_is_kept_beside_the_current_one(tmp_path):
+    """A second pass in the same folder (qa's auto-fix re-run) never loses the first pass's events: the previous
+    stream moves to work/events/<its run id>.ndjson; work/events.ndjson is the current run's only."""
+    runs = []
+    for _ in range(3):
+        ev = Events()
+        ev.start_run(tmp_path, ["ingest"], take="t", profile="t")
+        ev.stage_start("ingest", "source")
+        ev.done("miss")
+        ev.end_run(True, None)
+        ev.close()
+        runs.append(json.loads((tmp_path / "work" / "events.ndjson").read_text().splitlines()[0])["run"])
+    hist = tmp_path / "work" / "events"
+    assert sorted(p.name for p in hist.glob("*.ndjson")) == sorted(f"{r}.ndjson" for r in runs[:2])
+    for r in runs[:2]:
+        kept = [json.loads(x) for x in (hist / f"{r}.ndjson").read_text().splitlines()]
+        assert [e["type"] for e in kept] == ["run_start", "start", "done", "run_end"] and kept[0]["run"] == r
+
+
+def test_history_keeps_only_the_newest_runs(tmp_path, monkeypatch):
+    from rushes import events as E
+
+    monkeypatch.setattr(E, "HISTORY_KEEP", 2)
+    work = tmp_path / "work"
+    work.mkdir()
+    for k in range(4):
+        (work / "events.ndjson").write_text(json.dumps({"type": "run_start", "run": f"r{k}"}) + "\n")
+        os.utime(work / "events.ndjson", (1000 + k, 1000 + k))
+        E.keep_previous(work)
+    assert sorted(p.name for p in (work / "events").glob("*.ndjson")) == ["r2.ndjson", "r3.ndjson"]
+    (work / "events.ndjson").write_text("not json\n")
+    assert E.keep_previous(work).name.endswith("-unknown.ndjson")
+    assert E.keep_previous(work) is None  # nothing left to keep
+
+
 def test_events_without_a_run_are_dropped(tmp_path):
     ev = Events()  # a Ctx outside `run` (tests, review): stage calls must be harmless no-ops
     ev.progress(piece=0, pieces=2)
@@ -655,3 +690,30 @@ def test_bokeh_reports_progress_inside_a_piece(ctx_factory, tmp_path, every_tick
     main = test_bokeh._clip(tmp_path / "take.mkv", 30)
     ctx, _ = test_bokeh._ctx(ctx_factory, main, 1.0, [(0.1, 0.5), (0.6, 0.9)], face=lambda t: t < 0.55)
     _assert_in_piece(_stage_events(ctx, "bokeh"))
+
+
+def test_internal_error_keeps_the_innermost_traceback_frames(tmp_path, monkeypatch):
+    """A crash deep inside an engine or library records where it was raised, not only how the pipeline got there."""
+    from rushes import pipeline
+    from rushes.pipeline import Stage
+    from rushes.profiles import Profile
+
+    def deep(n):
+        if n == 0:
+            raise IndexError("raised_in_the_innermost_frame")
+        return deep(n - 1)
+
+    def fn(ctx):
+        deep(10)
+
+    monkeypatch.setattr(pipeline, "load_stages", lambda: {"s0": Stage("s0", fn, [], [], [], "fake s0")})
+    take = tmp_path / "take"
+    take.mkdir()
+    prof = Profile(name="t", path=tmp_path / "t.toml", values={"hardware.accel": "cpu", "hardware.schedule": "serial"})
+    ctx = pipeline.Ctx(take=take, outdir=tmp_path / "out", profile=prof)
+    assert pipeline.run(ctx, only=["s0"]) is False
+    (err,) = [e for e in _read_events(ctx.outdir) if e["type"] == "error"]
+    assert err["kind"] == "internal"
+    tb = err["message"]
+    assert "Traceback" in tb and "line" in tb and "in deep" in tb
+    assert tb.index("raise IndexError") > tb.index("in deep")  # the raising line is there, after its frames

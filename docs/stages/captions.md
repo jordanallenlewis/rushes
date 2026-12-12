@@ -21,25 +21,48 @@ markers, repeated content terms, the plan's topic keywords, and optional
 starts at least `captions.emphasis_min_gap` (20 s) apart, and leaves out graphics cards and B-roll unless
 `captions.emphasis_overlays` is true.
 
-Each selected card is an exact consecutive 2-3-word echo from the edited words, upper-cased without rewriting. It
+Before selection, ASR variants `24 -7`, `24-7`, `24 7` and `twenty four seven` become the timed quantity `24/7`, and
+dangling punctuation is removed. Ordinary quantities such as `20 agents` stay intact; bare number fragments and text
+with no real word or quantity are lint-dropped with a reason in `captions.json`.
+
+Each selected card is an exact consecutive spoken echo (normally 2-3 words; canonical `24/7` may stand alone). It
 starts on the first word, holds 1.0-2.8 s, and can reveal one word at a time with `captions.emphasis_build`. The look is
-lower-centre, boxless white text in heavy Inter Bold (bundled under OFL-1.1; a configured brand font still wins), with
-a soft shadow and exactly one keyword in `brand_values.accent_color` (warm yellow `#FFD34D` when no brand accent is
-configured). No model is needed for selection; any future
+an opaque dark lower-third plate with fully opaque, 1080p-readable heavy Inter Bold (bundled under OFL-1.1; a configured
+brand font still wins), fading only over 0.1 s at its edges, with exactly one keyword in
+`brand_values.accent_color` (warm yellow `#FFD34D` when no brand accent is configured). Placement stays above the
+running-caption baseline and out of the busy centre. No model is needed for selection; any future
 model ranking or phrase proposal must pass the same exact-substring validator before it can affect a card.
 
 Cards are caption review decisions with their deterministic reason. Rejecting a `caption:` decision writes the normal
 caption `hide` edit and vetoes that card on the next run. Their time and box are also registered in
 `work/overlays/captions.json` with `layer = "caption"`; this is metadata for review/coordination, not a second clip for
 the renderer to composite. Emphasis cards use the normal placement candidates to stay clear of faces, floating
-camera overlays and graphics; the chosen baseline drives both the ASS event and registered box.
+camera overlays and graphics with `captions.place = "auto"`; with the default band every card keeps the emphasis
+baseline and the others keep out of its band. The baseline drives both the ASS event and registered box.
 
 `captions.mode = "off"` writes the empty burn-in ASS file but removes SRT/VTT tracks, including stale tracks from an
 earlier mode, so publishing cannot mistake an empty caption track for an upload.
 
 ## Placement
 
-With `captions.place = "auto"` each cue is placed on its own, in output time. Candidates are the default baseline (`captions.position`), then `captions.candidates` in order. The first candidate whose box is clear wins:
+**The caption band (default, `captions.place = "band"`).** Captions keep one fixed position for the whole video.
+Every cue sits on `captions.position` (clamped above a vertical platform's bottom UI), centred, whatever is behind it,
+so captions never jump when a lower third or a camera card appears. The band is the box the widest possible cue can
+draw there: `captions.lines` rows of `captions.max_chars` characters at `captions.size`, plus the largest outline,
+shadow, halo or box padding. With the shipped keys that is about 0.79-0.94 of the frame height (16 %), inside
+title-safe; in emphasis mode it is the emphasis card's box at `captions.emphasis_position`. The band is reserved:
+no other element may enter it. Lower thirds, link, chapter and end cards, stat callouts (graphics), the chapter
+strip, the camera card and source cards move instead: beside the band if they fit there, else lifted to sit just
+above it, else (source cards) shrunk into the room above it, else left out with the reason. Each move is a `decided`
+event of the stage that made it. In emphasis mode the band only has to be clear while a card shows: with
+`captions.emphasis_overlays = false` the cards are timed around graphics and source cards, so those keep their own
+anchors and only the chapter strip and the camera card keep out of the band. Only the style still follows the picture (the halo below). A cue that an overlay
+enters anyway (one forced by an edit) keeps its place with a warning, and qa gate `caption_band` fails the run:
+every cue's baseline must be the band's within 2 px at 1080p (scaled with the height) and no overlay box may enter
+the band while a caption shows. `work/captions.json` records the band (`placement.band`: `x`, `y`, `w`, `h`,
+`baseline`). Code: `rushes.caption_band`.
+
+**Captions that move (`captions.place = "auto"`, the older rule).** Nothing is reserved; each cue is placed on its own, in output time. Candidates are the default baseline (`captions.position`), then `captions.candidates` in order. The first candidate whose box is clear wins:
 
 1. clear of every face box (the `analyze` face track, mapped to output time) and of every overlay box registered by other stages (`work/overlays/<stage>.json`: camera picture-in-picture, graphics) that is active during the cue;
 2. not on busy UI: the share of strong-edge pixels of the base picture behind the box is at most `captions.busy`. The rule is for screen content, so it is skipped while a face is on screen. If every clear candidate is busy, the first clear one is used (faces and overlays matter more than a busy backdrop).
@@ -48,17 +71,32 @@ Over a B-roll span (`work/broll.json`) the B-roll is the content, so a cue that 
 
 If no candidate is clear, the least-overlapping one is used and a warning is written to `work/captions.json` (`placement.warnings`) and shown by `qa`. When the mean luma behind the chosen box is above `captions.halo_above`, the cue gets the halo style: a wide, soft, dark glow instead of the plain outline (never a box). Captions stay the last burned layer. The default style (v0.3) is bold white text with a soft dark outline and a soft drop shadow, so it reads over bright windows without a box; `captions.box` adds a translucent box for busier footage. `captions.place = "off"` keeps every cue at `captions.position`.
 
-The picture probe samples the main rush at 2 frames a second at 320 px wide, only at the cues' middle instants. Without a video main rush it is skipped (faces and overlays still apply).
+The picture probe samples the picture under the captions at 320 px wide: the main rush (2 frames a second, at each cue's middle) and, while a B-roll span shows, its rendered clip (`work/broll/span-*.mkv`, near the cue's start, middle and end, since a clip's graphics change while the cue shows). Without any picture it is skipped (faces and overlays still apply).
+
+**Scrim over busy detail (`captions.scrim`).** A B-roll clip can carry its own graphics in the caption band (a year counter, a timeline axis, a chart's labels); the caption's glyphs would sit on them. With `captions.scrim = "auto"` (the default) a cue whose box holds detail (strong-edge share above `captions.scrim_busy`, 0.12; a speaker's band measures about 0.05) gets a scrim: a soft, rounded, dark box (`captions.scrim_opacity`, 0.55, in `brand.outline_color`) drawn behind the text on its own layer. Back-to-back cues with a scrim share one, so it never blinks between them. The baseline never moves. `"always"` puts it behind every cue, `"off"` never. `placement.cues` records each cue's measured `busy` and its `scrim` opacity, `placement.scrim` the count. Code: `rushes.caption_scrim`.
 
 ## Why this tool
 
 - **pysubs2** (MIT) writes ASS. **libass** (ISC) burns it through the ffmpeg `ass` filter, so there is no browser or extra renderer.
 - The chunking rules are deterministic and tuned for speech:
-  - phrases split at sentence punctuation and at natural pauses longer than `captions.pause_split` (0.5 s); a gap
-    across a cut is the editor's, not a pause, and splits a phrase only when it is longer than 1.2 s (a silence left
-    in the edit);
+  - a cue ends at a sentence end or at a natural pause longer than `captions.pause_split` (0.5 s). A sentence start
+    is a hard break too where the recogniser left out the full stop: a capitalised opener ("clear effects | And
+    people"; function words only, never a name or "I") or a sentence the transcript (`work/sentences.json`) ended on a
+    long pause the cut has since shortened. Two sentences never share a cue unless the cue could not be shown
+    otherwise (the second starts within a flash of the first); a repeated word before the opener ("and And") moves
+    with the sentence it restarts. A gap across a
+    cut is the editor's, not a pause, and splits a phrase only when it is longer than 1.2 s (a silence left in the
+    edit). A sentence that fits the cue (`lines` rows of `max_chars`, the reading speed and `max_duration`) stays one
+    cue, so a short "..., right?" is never cut off from its sentence;
+  - a sentence that does not fit splits at punctuation first (a semicolon or colon, then a comma), then before a
+    clause opener ("colder | and so we've", "but", "because", "which", ...), then before a phrase opener (a
+    preposition, a subject or a relative "that": "those impacts | in heat waves"), then at the widest pause (a breath over 0.15 s, or an edit cut whatever its gap, so trimming the cut never moves the split), then
+    near the middle, preferring balanced halves over tiny fragments. Both rows of a two-row cue break the
+    same way (comma first, never after a function word);
   - a line never exceeds `max_chars`;
-  - a chunk never ends on a function word ("and", "the", "of"); the word moves to the next chunk;
+  - a cue never ends on a dangling function word (a preposition, article, conjunction, auxiliary or pronoun: "of",
+    "the", "to", "and", "was", ...) unless it ends the sentence, and never starts on a verb particle after an
+    unpunctuated break ("finding | out"); the word moves to the next cue (`DANGLING` and `PARTICLES` in the stage);
   - tiny or function-word-only chunks join a neighbour;
   - a cue holds for a beat after its last word and never overlaps the next cue.
 - Then the reading rules (Netflix / BBC subtitle practice) time every cue:
@@ -70,7 +108,8 @@ The picture probe samples the main rush at 2 frames a second at 320 px wide, onl
     up to 60 fps (tested by rendering at 24, 29.97 and 60 fps);
   - reading speed is at most `captions.max_cps` (17 characters per second, spaces counted). A cue extends into the gap
     after it to meet its minimum and its reading speed; when the gap is too short it merges with the neighbour across
-    the smaller pause, if the merged text still fits the line limit, the pause is under 1.2 s and no cut lies between
+    the smaller pause, if the merged text still fits the line limit, the pause is under 1.2 s, the two are not two
+    sentences (the cue reads slightly fast instead) and no cut lies between
     them (a join between pieces is a hard edge, and a cue whose words straddle a cut never asks for a merge, so
     trimming a cut regroups only the cues at that cut; output word times are kept to the microsecond so a piece shifted
     by a frame decides every threshold the same way);
@@ -118,10 +157,13 @@ Alternatives:
 | `captions.lines` | `1` | Lines per caption (1 or 2). |
 | `captions.size` | `0.05` | Font size as a share of the frame height. |
 | `captions.position` | `0.915` | Baseline of the last line as a share of the frame height from the top. |
-| `captions.place` | `"auto"` | `auto`: faces, overlays and busy UI steer each cue; `off`: fixed at `position`. |
-| `captions.candidates` | `[0.82, 0.7, 0.16]` | Alternative baselines tried after `position`, in order. |
+| `captions.place` | `"band"` | `band`: every cue at `position` and the caption band reserved (other elements move); `auto`: faces, overlays and busy UI steer each cue; `off`: fixed at `position`, nothing reserved. |
+| `captions.candidates` | `[0.82, 0.7, 0.16]` | Alternative baselines tried after `position`, in order (`place = "auto"` only). |
 | `captions.busy` | `0.06` | Share of strong-edge pixels behind the caption above which a spot is busy UI. |
 | `captions.halo_above` | `150` | Mean background luma (0-255) above which the halo style is used. |
+| `captions.scrim` | `"auto"` | `auto`: a soft dark box behind a cue over busy detail; `always`: behind every cue; `off`: never. |
+| `captions.scrim_busy` | `0.12` | Strong-edge share in a cue's box above which `auto` draws the scrim (and qa checks its contrast). |
+| `captions.scrim_opacity` | `0.55` | The scrim's opacity. |
 | `captions.outline` | `0.05` | Outline width as a share of the font size (softened by a small blur). |
 | `captions.bold` | `true` | Bold captions (the whole line; the highlight style still changes colour only). |
 | `captions.shadow` | `0.06` | Soft drop shadow depth as a share of the font size (0 = none). |
@@ -134,6 +176,8 @@ Alternatives:
 | `captions.min_gap_frames` | `2` | Smallest gap between consecutive cues, in output frames. |
 | `captions.pause_split` | `0.5` | A pause longer than this (s) ends a caption phrase. |
 | `captions.max_late` | `0.25` | Longest a cue may start after its first word (s). |
+| `captions.accent_numbers` | `false` | Running captions, clean style: numbers (a digit or a number word) in the accent colour. |
+| `captions.accent_words` | `[]` | Running captions, clean style: phrases in the accent colour wherever a cue holds them whole. |
 | `captions.emphasis_build` | `false` | Reveal an emphasis phrase one spoken word at a time. |
 | `captions.emphasis_overlays` | `false` | Allow emphasis cards during graphics cards or B-roll. |
 | `captions.emphasis_max_per_min` | `2.0` | Maximum emphasis cards per edited minute. |
@@ -148,7 +192,7 @@ For vertical frames, a platform profile's `safe_bottom_px` moves the caption pos
 - `work/words_out.json`: `{schema, words: [[start, end, text]]}` in output time.
 - `work/captions.ass`: styled captions for burn-in.
 - `out/captions.srt`, `out/captions.vtt`: caption tracks when the selected mode produces cues and the corresponding output is enabled; absent in `off` mode.
-- `work/captions.json`: chunk count, lint notes, count of chunks ending on a function word, longest line, `cues` (output `t0`/`t1`, `text`, the first word's output start `word_t0`, source words `w0`/`w1`, `flags`; emphasis cues also carry exact `words` and `accent_i` for Shorts), `reading` (the rules used), `fast`, `late` and `short` counts, `placement` (mode, lifted and halo counts, warnings, each cue's baseline, style and box).
+- `work/captions.json`: chunk count, lint notes, count of chunks ending on a function word, longest line, `cues` (output `t0`/`t1`, `text`, the first word's output start `word_t0`, source words `w0`/`w1`, `flags`; emphasis cues also carry exact `words` and `accent_i` for Shorts), `reading` (the rules used), `fast`, `late` and `short` counts, `placement` (mode, the reserved `band` with `place = "band"`, lifted and halo counts, warnings, each cue's baseline, style and box).
 - `work/overlays/captions.json`: emphasis-card timing and boxes (`layer = "caption"`); absent in running/off mode.
 
 ## GPU and hardware

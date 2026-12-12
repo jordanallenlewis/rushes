@@ -953,8 +953,11 @@
               "push-in",
               "punch-in",
               "ken-burns",
+              "screen-reframe",
               "cut-cover",
-              "dissolve"
+              "dissolve",
+              "pull-out",
+              "drift"
             ]
           },
           "out0": {

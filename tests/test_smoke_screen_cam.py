@@ -361,9 +361,20 @@ def _block_network(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return calls
 
 
+SMOKE_CPU_BUDGET_S = (
+    350.0  # measured 193-210 CPU s (1.7 x: a real 2x slowdown fails); wall time varies with box load, CPU time does not much
+)
+
+
+def _cpu_s() -> float:
+    t = os.times()
+    return t.user + t.system + t.children_user + t.children_system
+
+
 @pytest.mark.budget
 def test_smoke_screen_camera_whole_pipeline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     started = time.perf_counter()
+    cpu0 = _cpu_s()
     take, intro = _make_take(tmp_path)
     profile = _profile(tmp_path, intro)
     out = tmp_path / "run"
@@ -382,9 +393,13 @@ def test_smoke_screen_camera_whole_pipeline(tmp_path: Path, monkeypatch: pytest.
         assert rc == 0 and envelope["ok"], envelope.get("error")
         assert main(["review-pack", str(take), "--profile", str(profile), "--hardware", "cpu", "--out", str(out)]) == 0
     assert not calls
-    elapsed = time.perf_counter() - started
-    budget = float(os.environ.get("RUSHES_SMOKE_BUDGET_S") or "90")
-    assert elapsed < budget, f"synthetic screen/camera smoke took {elapsed:.1f} s (budget {budget:.0f} s)"
+    # CPU seconds of this process and its reaped children, not wall time: the work is the same on a loaded box, the wall
+    # clock is not. A real 2x slowdown doubles it.
+    cpu = _cpu_s() - cpu0
+    wall = time.perf_counter() - started
+    budget = float(os.environ.get("RUSHES_SMOKE_CPU_BUDGET_S") or str(SMOKE_CPU_BUDGET_S))
+    print(f"smoke cpu {cpu:.1f} s wall {wall:.1f} s")
+    assert cpu < budget, f"synthetic screen/camera smoke used {cpu:.1f} CPU s (budget {budget:.0f} s; wall {wall:.1f} s)"
 
     ingest = read_artifact(out / "work" / "ingest.json", "ingest")
     assert Path(ingest["main"]).name == "screen.mkv"
@@ -396,7 +411,8 @@ def test_smoke_screen_camera_whole_pipeline(tmp_path: Path, monkeypatch: pytest.
     edl = read_artifact(out / "work" / "edl.json", "edl")
     sting = edl["intro"]
     assert sting["place"] == "after_hook" and not sting["fallback"]
-    assert sting["hook_end"] <= sting["at"] <= sting["hook_end"] + 1 / FPS
+    # the sting sits after the sentence end plus its measured tail (#90), never before the last word ends
+    assert sting["hook_end"] <= sting["at"] <= sting["hook_end"] + sting["tail_s"] + 1 / FPS
     assert any(p["f0"] == sting["at_frame"] + sting["frames"] for p in edl["pieces"])
     review = read_artifact(out / "work" / "draft" / "review.json", "review_pack")
     assert review["intro"][0]["place"] == "after_hook"
@@ -405,9 +421,18 @@ def test_smoke_screen_camera_whole_pipeline(tmp_path: Path, monkeypatch: pytest.
     cam = read_artifact(out / "work" / "camoverlay.json", "camoverlay")
     cam_overlays = read_artifact(out / "work" / "overlays" / "camoverlay.json", "overlays")["overlays"]
     cards = [o for o in cam_overlays if o.get("style") == "cutout"]
-    assert cam["style"] == "cutout" and cards
+    planned_cards = [o for o in cam["overlays"] if o.get("style") == "cutout"]
+    assert cam["style"] == "cutout" and cards and planned_cards
+    assert cam["consistent"] and not cam["geometry_changes"]
     assert {o["corner"] for o in cards} == {"bottom-left"}
+    assert len({tuple(o["overlay_px"][2:]) for o in planned_cards}) == 1
     assert all(not p.get("fallback") for p in cam["pieces"].values())
+    matte = read_artifact(out / "work" / "matte.json", "matte")
+    static = [p for p in matte["pieces"].values() if "camoverlay" in p["consumers"]]
+    assert matte["foreground"]["mode"] == "auto" and static
+    assert max(p["foreground_flicker"] for p in static) == 0.0
+    qa = read_artifact(out / "out" / "qa.json", "qa")
+    assert qa["gates"]["overlay_geometry_stable"] and qa["gates"]["overlay_alpha_stable"]
 
     captions = read_artifact(out / "work" / "captions.json", "captions")
     caption_overlays = read_artifact(out / "work" / "overlays" / "captions.json", "overlays")["overlays"]

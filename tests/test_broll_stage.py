@@ -141,7 +141,13 @@ def _run(tmp_path: Path, take: Path, *sets: str) -> Path:
 
     out = tmp_path / "out"
     args = ["run", str(take), "--profile", str(tmp_path / "br.toml"), "--hardware", "cpu", "--out", str(out)]
-    for s in ("cut.lead_in=0", "cut.tail=0", *sets):  # frames are indexed on the edit: no held first picture, no fades
+    for s in (
+        "cut.lead_in=0",
+        "cut.tail=0",
+        "qa.min_lead_s=0",
+        "qa.min_tail_s=0",
+        *sets,
+    ):  # frames are indexed on the edit: no held first picture, no fades
         args += ["--set", s]
     assert main([*args, "--to", "render"]) == 0
     return out
@@ -284,6 +290,12 @@ def test_camoverlay_draws_the_aroll_in_its_card_over_a_screen_cam_span(tmp_path,
     assert ov["broll"] == sp["id"] and ov["frames"] == sp["f1"] - sp["f0"]
     ovs = read_artifact(out / "work" / "overlays" / "camoverlay.json", "overlays")["overlays"]
     assert ovs[0]["z"] > read_artifact(out / "work" / "overlays" / "broll.json", "overlays")["overlays"][0]["z"]
+    bov = read_artifact(out / "work" / "overlays" / "broll.json", "overlays")["overlays"][0]
+    # the card fades with its B-roll (same window and curve), never popping on its own over the dissolve
+    assert ovs[0]["broll"] == bov["id"] and ovs[0]["fade"] == bov["fade"] and "pop" not in ovs[0]
+    from rushes.stages.qa import broll_overlay_fade_gate
+
+    assert broll_overlay_fade_gate([bov, ovs[0]], 30.0)[0] == {"broll_overlays_fade": True}
     fr = _frames(out / "out" / "master.mp4")
     mid = (sp["f0"] + sp["f1"]) // 2
     x, y, w, h = ov["box_px"][0] + ov["overlay_px"][0], ov["box_px"][1] + ov["overlay_px"][1], *ov["overlay_px"][2:]
@@ -368,3 +380,54 @@ def test_captions_stage_passes_the_opaque_span_as_hidden(tmp_path, monkeypatch):
     fa, fb = opaque_frames(sp, 30.0)  # the shared frame-exact rule: frame fb - 1 sits at out1 - fade, still opaque
     assert abs(a - fa / 30.0) < 1e-6 and abs(b - fb / 30.0) < 1e-6
     assert abs(a - (sp["out0"] + sp["fade"]) - 2 / 30.0) < 1e-6 and abs(b - (sp["out1"] - sp["fade"]) - 1 / 30.0) < 1e-6
+
+
+def _pillarboxed_still(path: Path) -> None:
+    """A still red picture 160 px wide centred on black at 640x360: a pillarbox, and nothing moves."""
+    _ff("-f", "lavfi", "-i", "color=c=red:s=160x360:r=30:d=2", "-vf", "pad=640:360:240:0:black", "-c:v", "libx264",
+        "-preset", "ultrafast", "-pix_fmt", "yuv420p", path)  # fmt: skip
+
+
+def _broll_qa(tmp_path: Path, out: Path, take: Path):  # noqa: ANN202
+    from rushes.media import probe
+    from rushes.pipeline import Ctx
+    from rushes.profiles import load
+    from rushes.stages.qa import QARun, broll_picture_gate
+
+    prof = load(str(tmp_path / "br.toml"), hardware="cpu")
+    prof.values.update({"broll.max_static_s": 2.0, "broll.fit": "auto"})
+    master = out / "out" / "master.mp4"
+    r = QARun(ctx=Ctx(take=take, outdir=out, profile=prof), Q={}, master=master, probe=probe(master))
+    broll_picture_gate(r)
+    return r
+
+
+@ffmpeg_only
+def test_a_pillarboxed_still_insert_fills_the_frame_and_pushes_in(tmp_path):
+    from rushes.artifacts import read_artifact
+
+    take = _take(tmp_path)
+    _pillarboxed_still(take / "screen-map.mp4")
+    out = _run(tmp_path, take)
+    sp = read_artifact(out / "work" / "broll.json", "broll")["spans"][0]
+    pic = sp["picture"]
+    assert pic["bars"]["left"] == pytest.approx(0.375, abs=0.01) and pic["fit"] == "blur" and pic["still"]
+    assert pic["push"] == [1.0, 1.06]
+    fr = _frames(out / "out" / "master.mp4")
+    lead = int(read_artifact(out / "out" / "master.json", "master").get("intro_frames") or 0)
+    mid = fr[sp["f0"] + lead + 45]
+    assert mid[:, :12].reshape(-1, 3).mean(0)[0] > 60  # the left edge shows the picture's blur, not a black bar
+    r = _broll_qa(tmp_path, out, take)
+    assert r.gates == {"broll_no_bars": True, "broll_not_static": True}, r.info
+
+
+@ffmpeg_only
+def test_qa_fails_a_contained_pillarbox_held_still(tmp_path):
+    """The reviewed render: a still globe pillarboxed on black for 3.5 s. Rendered with the old look (fit = contain,
+    no push-in), the master fails both gates once broll.fit is back to auto."""
+    take = _take(tmp_path)
+    _pillarboxed_still(take / "screen-map.mp4")
+    out = _run(tmp_path, take, "broll.fit=contain", "broll.push_in=1.0")
+    r = _broll_qa(tmp_path, out, take)
+    assert r.gates == {"broll_no_bars": False, "broll_not_static": False}, r.info
+    assert r.info["broll_picture"]["spans"][0]["bars"]["left"] > 0.25

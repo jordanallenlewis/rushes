@@ -12,7 +12,8 @@ calling thread started; a piece (``Events.piece``) and a call with ``stage=`` ca
 
 Stages never see the transport: they call ``ctx.events.progress(...)``, ``ctx.events.preview(path)`` and
 ``ctx.events.gate(name, ok)``; the runner (``rushes.pipeline``) emits the stage and run events. An ``Events`` writes to
-``work/events.ndjson`` of the run (truncated when a run starts, so a late reader gets the whole current run) and to any
+``work/events.ndjson`` of the run (a new file when a run starts, so a late reader gets the whole current run; the
+previous run's stream moves to ``work/events/<run>.ndjson``, so no pass is lost) and to any
 extra sinks (``rushes run --events -|fd:N|PATH``). A sink that fails (a reader that went away) is dropped with a log
 line; it never fails the run. Outside a run every call is a no-op, so stages can report unconditionally.
 """
@@ -25,6 +26,7 @@ import functools
 import io
 import json
 import os
+import re
 import stat
 import sys
 import threading
@@ -41,6 +43,40 @@ from .util import log
 SCHEMA_ID = "rushes.event/1"
 SCHEMA_FILE = Path(__file__).parent / "data" / "schema" / "event.schema.json"
 WORK_FILE = "events.ndjson"  # work/events.ndjson
+HISTORY_DIR = "events"  # work/events/<run>.ndjson: the event streams of earlier runs (passes) in this folder
+HISTORY_KEEP = 20
+
+
+def keep_previous(work: Path) -> Path | None:
+    """Move the previous run's work/events.ndjson to work/events/<its run id>.ndjson before a new run truncates it, so
+    every pass (a qa auto-fix re-run included) stays reviewable; only the newest ``HISTORY_KEEP`` are kept. The run id
+    is read from the file's first line (``run_start``); a file without one keeps its modification time as the name.
+    Never raises: the stream is a convenience."""
+    cur = work / WORK_FILE
+    try:
+        if not cur.is_file() or cur.stat().st_size == 0:
+            return None
+        with open(cur, encoding="utf-8") as f:
+            first = f.readline()
+        try:
+            run = str(json.loads(first).get("run") or "")
+        except (ValueError, AttributeError):
+            run = ""
+        if not re.fullmatch(r"[0-9A-Za-z_-]{1,64}", run):
+            run = time.strftime("%Y%m%dT%H%M%S", time.localtime(cur.stat().st_mtime)) + "-unknown"
+        hist = work / HISTORY_DIR
+        hist.mkdir(exist_ok=True)
+        dst = hist / f"{run}.ndjson"
+        os.replace(cur, dst)
+        old = sorted(hist.glob("*.ndjson"), key=lambda p: p.stat().st_mtime)
+        for p in old[: max(0, len(old) - HISTORY_KEEP)]:
+            p.unlink(missing_ok=True)
+        return dst
+    except OSError as e:
+        log(f"events: could not keep the previous work/{WORK_FILE} ({e})")
+        return None
+
+
 TERMINAL = ("done", "error")
 IN_STAGE = ("progress", "preview", "gate", "frame", "device", "notice", "considering", "decided")
 NOTICE_KINDS = ("warning", "notice")
@@ -208,6 +244,9 @@ class Events:
         self._started = 0
         self._last_progress: dict[str, float] = {}
         self._high: dict[str, float] = {}  # per stage, its highest fraction so far: progress never runs backwards
+        self._last_event: dict[str, float] = {}  # per open stage, monotonic time of its last emitted event
+        self._last_fraction: dict[str, float] = {}  # per stage, its last known progress fraction
+        self._last_message: dict[str, str] = {}  # per stage, its last non-empty progress message
         self._last_frame: dict[str, float] = {}
         self._live_busy = False  # a live frame is being read back from a video in the background
         self._live_thread: threading.Thread | None = None
@@ -274,7 +313,33 @@ class Events:
                 validate(ev)
             self._seq += 1
             self._write(json.dumps(ev, separators=(",", ":"), default=str) + "\n")
+            if stage is not None:
+                self._last_event[stage] = _clock()
+                if type_ == "progress":
+                    if ev.get("fraction") is not None:
+                        self._last_fraction[stage] = float(ev["fraction"])
+                    if ev.get("message"):
+                        self._last_message[stage] = str(ev["message"])
             return ev
+
+    def heartbeat(self, stage: str, interval: float) -> float | None:
+        """Repeat an open stage's last known progress if it has been silent for ``interval`` seconds. Returns the seconds
+        until the next check is due, ``None`` once the stage is closed. The check and the event share one lock hold, so
+        progress reported meanwhile is never followed by a heartbeat that repeats the older state."""
+        with self._lock:
+            if stage not in self._open:
+                return None
+            remaining = interval - (_clock() - self._last_event[stage])
+            if remaining > 0:
+                return remaining
+            self.progress(
+                fraction=self._last_fraction.get(stage),
+                message=self._last_message.get(stage) or "working",
+                force=True,
+                stage=stage,
+                heartbeat=True,
+            )
+            return interval
 
     def close(self) -> None:
         """Close the work file and every sink this emitter opened from a path or fd (never stdout / stderr)."""
@@ -311,6 +376,7 @@ class Events:
                 try:
                     w = self._outdir / "work"
                     w.mkdir(parents=True, exist_ok=True)
+                    keep_previous(w)
                     self._work = open(w / WORK_FILE, "w", buffering=1, encoding="utf-8")  # noqa: SIM115
                 except OSError as e:  # the stream is a convenience: never fail the run over it
                     log(f"events: cannot write work/{WORK_FILE} ({e}); continuing without it")
@@ -318,6 +384,7 @@ class Events:
             self._run = f"{time.strftime('%Y%m%dT%H%M%S')}-{uuid.uuid4().hex[:8]}"
             self._seq, self._t_run, self._stages, self._started = 0, _clock(), list(stages), 0
             self._open, self._lane, self._last_progress, self._high = {}, {}, {}, {}
+            self._last_event, self._last_fraction, self._last_message = {}, {}, {}
             self._last_frame, self._devices, self._kept = {}, set(), {}
             self._mode = mode
             graph = {k: list(v) for k, v in deps.items()} if deps is not None else None
@@ -438,6 +505,7 @@ class Events:
         message: str | None = None,
         force: bool = False,
         stage: str | None = None,
+        heartbeat: bool = False,
     ) -> None:
         """Report progress of the running stage. Without ``fraction``, ``piece`` of ``pieces`` (0-based, the piece just
         finished) gives it; without ``fps`` / ``eta_s``, frames and the stage's elapsed time give them. Throttled to
@@ -464,7 +532,17 @@ class Events:
                 eta_s = round(elapsed * (1 - fraction) / fraction, 1)
             fields = {"fraction": None if fraction is None else round(fraction, 4), "piece": piece, "pieces": pieces}
             lane = self._lane.get(stage)
-            self.emit("progress", stage, **fields, frames=frames, fps=fps, eta_s=eta_s, message=message, lane=lane)
+            self.emit(
+                "progress",
+                stage,
+                **fields,
+                frames=frames,
+                fps=fps,
+                eta_s=eta_s,
+                message=message,
+                lane=lane,
+                heartbeat=heartbeat or None,
+            )
 
     def preview(self, path: str | Path, kind: str | None = None, piece: int | None = None) -> None:
         """A file the running stage wrote for people to look at (a still, a contact sheet, a short clip)."""
@@ -487,11 +565,14 @@ class Events:
                 return
             self.emit("gate", stage, gate=name, ok=bool(ok), warn_only=bool(warn_only))
 
-    def notice(self, kind: str, message: str, *, fix: str = "", models: list[str] | None = None) -> None:
+    def notice(
+        self, kind: str, message: str, *, fix: str = "", models: list[str] | None = None, stage: str | None = None
+    ) -> None:
         """Something the user should know or fix while the running stage goes on in a degraded way (a missing model):
-        ``kind`` warning or notice, ``message``, ``fix`` (one command, for the GUI to offer), ``models`` it names."""
+        ``kind`` warning or notice, ``message``, ``fix`` (one command, for the GUI to offer), ``models`` it names.
+        ``stage`` names the stage when the caller is a thread it started (a remote worker's warning, relayed)."""
         with self._lock:
-            stage = self._current()
+            stage = self._current(stage)
             if stage is None:
                 return
             extra = {"models": list(models)} if models else {}
@@ -506,6 +587,13 @@ class Events:
                 return
             self._devices.add((stage, engine, backend))
             self.emit("device", stage, backend=backend, engine=engine)
+
+    def set_lane(self, lane: str) -> None:
+        """Update the running stage's reported lane when it uses a mixed in-stage compute path."""
+        with self._lock:
+            stage = self._current()
+            if stage is not None:
+                self._lane[stage] = lane
 
     @contextlib.contextmanager
     def piece(
@@ -546,12 +634,14 @@ class Events:
         alpha: Path | None = None,
         alpha_t: float | None = None,
         stage: str | None = None,
+        captioned: bool | None = None,
     ) -> None:
         """A live frame of the running stage: written as work/live/<stage>.jpg (about 480 px wide, atomically) and
         announced with a ``frame`` event. At most one per ``FRAME_EVERY_S`` per stage: when throttled nothing is
         decoded, so stages call it after every piece. ``source`` is a video or image path (read at ``t`` seconds), a
         PIL image or an RGB array; ``alpha`` (a matte video, at ``alpha_t``) is laid over it (kind ``matte``). A
-        frame that cannot be made is logged and skipped: it never fails the run."""
+        frame that cannot be made is logged and skipped: it never fails the run. ``captioned`` says whether the captions are
+        already burned into the picture (the studio then hides its own caption layer); omitted when not known."""
         with self._lock:
             stage, outdir = self._current(stage), self._outdir
             if stage is None or outdir is None:
@@ -563,7 +653,7 @@ class Events:
         dst = outdir / "work" / LIVE_DIR / f"{stage}.jpg"
         if not LIVE_SAFE:
             return
-        args = (source, t, kind, t_out, piece, alpha, alpha_t, stage, outdir, dst)
+        args = (source, t, kind, t_out, piece, alpha, alpha_t, stage, outdir, dst, captioned)
         if isinstance(source, (str, Path)) or isinstance(alpha, (str, Path)):
             # Reading a frame back from a video seeks and decodes it (seconds on a long 4K recording): never in the
             # caller's thread, which is often a stage's data path (a remote worker's stream). One grab at a time;
@@ -603,6 +693,7 @@ class Events:
         stage: str,
         outdir: Path,
         dst: Path,
+        captioned: bool | None = None,
     ) -> None:
         try:
             img = _live_image(source, t, alpha, t if alpha_t is None else alpha_t)
@@ -625,6 +716,8 @@ class Events:
         with self._lock:
             if stage in self._open:
                 extra = {"kept": kept} if kept is not None else {}
+                if captioned is not None:
+                    extra["captioned"] = bool(captioned)
                 self.emit("frame", stage, path=dst.relative_to(outdir).as_posix(), kind=kind, t_out=t_out, piece=piece, **extra)
 
     def _keep(self, live: int, stage: str, data: bytes) -> int | None:

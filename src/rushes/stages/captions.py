@@ -21,24 +21,26 @@ import json
 import math
 import re
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import asdict, dataclass
 from fractions import Fraction
 from pathlib import Path
 
 import pysubs2
 
+from .. import caption_scrim as scrim_mod
 from .. import overlays as overlays_mod
 from .. import trims as trims_mod
 from ..artifacts import read_artifact, schema_id, write_artifact
-from ..captions_place import BOX_PAD, HALO_BLUR, HALO_OUTLINE, SOFT_BLUR, cue_box, frame_activity, place_cues
+from ..caption_band import band_for, emphasis_cfg, resolve, vertical_limit
+from ..captions_place import BOX_PAD, HALO_BLUR, HALO_OUTLINE, SOFT_BLUR, cue_box, intersection, place_cues
 from ..contract import RushesError
 from ..lint import MIN_FLASH_S
 from ..lint import captions as lint_captions
 from ..pipeline import Ctx, stage
 from ..render.camera import moved_box
 from ..render.moves_io import load_segments, moves_input
-from ..timeline import from_dicts, master_offset_s, output_fps, to_take, words_in_pieces
+from ..timeline import from_dicts, master_offset_s, output_fps, to_take, video_offset_s, words_in_pieces
 from ..util import log
 from .broll import broll_input, load_spans
 from .layout import layout_input
@@ -47,6 +49,20 @@ from .layout import load as load_layout
 STOP = set(
     "and the of to my i a an in on at for with but or so that this is was it as from by be are like your our their his her".split()
 )
+# Words a cue must not end on (prepositions, articles, conjunctions, auxiliaries, pronoun subjects, "to"): the viewer
+# reads on to the next cue for the sense. ``STOP`` stays the shorter emphasis list.
+DANGLING = frozenset(
+    STOP
+    | set(
+        "about above across after against along among around because before behind below between beyond during except "
+        "into near onto over per since than through toward towards under until upon via within without "
+        "if when while where which who whom whose what how though although unless whether nor yet "
+        "am were been being do does did have has had having can could will would shall should may might must "
+        "not he she we you they".split()
+    )
+)
+# Verb particles: a cue never starts on one after an unpunctuated break ("finding | out").
+PARTICLES = frozenset("out up off down over away along apart aside around through".split())
 EMPHASIS_ACCENT = "#FFD34D"
 
 EMPHASIS_UNITS = {
@@ -108,9 +124,57 @@ OPINION_PHRASES = (
     ("i", "hate"),
 )
 
+EMPHASIS_247 = re.compile(r"^24\s*(?:/|\s*-\s*|\s+)\s*7$", re.I)
+EMPHASIS_WORD = re.compile(r"^[A-Za-z][A-Za-z']+$")
+
+
+def _clean_emphasis_token(text: str) -> str:
+    """Card text has no recogniser punctuation hanging off either end; punctuation inside a quantity stays."""
+    return re.sub(r"^[^\w$£€]+|[^\w%/xX$£€]+$", "", str(text).strip())
+
+
+def normalise_emphasis_words(words: Sequence[Sequence]) -> list[list]:
+    """Canonical words for emphasis selection, retaining each canonical word's source-word span in columns 3/4.
+
+    ASR variants of ``24/7`` become one timed quantity. Other quantities are left alone (``20 agents`` stays two
+    words), and dangling punctuation is removed before a cue can be built.
+    """
+    out: list[list] = []
+    i = 0
+    while i < len(words):
+        w = words[i]
+        raw = _clean_emphasis_token(str(w[2]))
+        take = 1
+        if i + 2 < len(words):
+            phrase = " ".join(_clean_emphasis_token(str(x[2])).casefold() for x in words[i : i + 3])
+            if phrase == "twenty four seven":
+                raw, take = "24/7", 3
+        if take == 1 and EMPHASIS_247.fullmatch(raw):
+            raw = "24/7"
+        elif take == 1 and i + 1 < len(words):
+            pair = f"{raw} {_clean_emphasis_token(str(words[i + 1][2]))}"
+            if EMPHASIS_247.fullmatch(pair):
+                raw, take = "24/7", 2
+        end = i + take - 1
+        if raw:
+            out.append([float(w[0]), float(words[end][1]), raw, i, end])
+        i += take
+    return out
+
+
+def valid_emphasis_text(text: str) -> bool:
+    """A card must contain a real word or a meaningful quantity, never punctuation or a bare ASR number fragment."""
+    toks = [_clean_emphasis_token(t) for t in str(text).split()]
+    toks = [t for t in toks if t]
+    if toks == ["24/7"]:
+        return True
+    has_word = any(EMPHASIS_WORD.fullmatch(t) and bare(t) not in STOP for t in toks)
+    has_number = any(re.fullmatch(r"[$£€]?\d[\d,.]*(?:[%xX]|(?:st|nd|rd|th))?", t) for t in toks)
+    return has_word or (has_number and any(bare(t) in EMPHASIS_UNITS for t in toks))
+
 
 def _echo_text(ws: list[list]) -> str:
-    return " ".join(str(w[2]) for w in ws).upper()
+    return " ".join(_clean_emphasis_token(str(w[2])) for w in ws if _clean_emphasis_token(str(w[2]))).upper()
 
 
 def _emphasis_window(words: list[list], i: int, n: int = 2) -> tuple[int, int]:
@@ -123,24 +187,33 @@ def _emphasis_window(words: list[list], i: int, n: int = 2) -> tuple[int, int]:
 def exact_emphasis_echo(words: list[list], proposal: str) -> list[list] | None:
     """The exact consecutive 2-3 edited words named by ``proposal``, case-insensitive but punctuation-preserving in
     the returned words. This is the validator for model or review suggestions: it can select speech, never invent it."""
-    toks = str(proposal).split()
-    if not 2 <= len(toks) <= 3:
+    source = words
+    normal = normalise_emphasis_words(words)
+    proposal_words = normalise_emphasis_words([[0.0, 0.0, t] for t in str(proposal).split()])
+    toks = [str(w[2]) for w in proposal_words]
+    if not 1 <= len(toks) <= 3 or (len(toks) == 1 and toks[0] != "24/7"):
         return None
     want = [bare(t) for t in toks]
-    for i in range(len(words) - len(toks) + 1):
-        got = [bare(str(w[2])) for w in words[i : i + len(toks)]]
+    for i in range(len(normal) - len(toks) + 1):
+        got = [bare(str(w[2])) for w in normal[i : i + len(toks)]]
         if got == want:
-            return words[i : i + len(toks)]
+            return source[int(normal[i][3]) : int(normal[i + len(toks) - 1][4]) + 1]
     return None
 
 
-def emphasis_candidates(words: list[list], topic_terms: Sequence[str] = (), salience: Sequence[dict | str] = ()) -> list[dict]:
+def emphasis_candidates(
+    words: list[list],
+    topic_terms: Sequence[str] = (),
+    salience: Sequence[dict | str] = (),
+    dropped: list[dict] | None = None,
+) -> list[dict]:
     """Deterministic 2-3-word emphasis candidates from edited output words.
 
     Priority is quantity, superlative, opinion/problem marker, a salience reason, then a repeated or planned key term.
     Every candidate carries the exact edited word triples used to render it and the one word that receives the accent.
     """
-    if len(words) < 2:
+    words = normalise_emphasis_words(words)
+    if not words:
         return []
     norms = [bare(str(w[2])) for w in words]
     out: list[dict] = []
@@ -148,19 +221,25 @@ def emphasis_candidates(words: list[list], topic_terms: Sequence[str] = (), sali
 
     def add(a: int, b: int, rule: str, score: int, accent_i: int, reason: str) -> None:
         a, b = max(0, a), min(len(words), b)
-        if not 2 <= b - a <= 3 or not (a <= accent_i < b) or (a, b, rule) in seen:
+        one_247 = b - a == 1 and str(words[a][2]) == "24/7"
+        if not (one_247 or 2 <= b - a <= 3) or not (a <= accent_i < b) or (a, b, rule) in seen:
             return
         seen.add((a, b, rule))
-        ws = [list(w) for w in words[a:b]]
+        ws = [list(w[:3]) for w in words[a:b]]
+        text = _echo_text(ws)
+        if not valid_emphasis_text(text):
+            if dropped is not None:
+                dropped.append({"text": text, "reason": "not real words or a quantity after normalisation"})
+            return
         t0 = float(ws[0][0])
         t1 = min(t0 + 2.8, max(t0 + 1.0, float(ws[-1][1]) + 0.35))
         out.append(
             {
-                "i0": a,
-                "i1": b - 1,
+                "i0": int(words[a][3]),
+                "i1": int(words[b - 1][4]),
                 "t0": t0,
                 "t1": t1,
-                "text": _echo_text(ws),
+                "text": text,
                 "words": ws,
                 "accent": str(words[accent_i][2]),
                 "accent_i": accent_i - a,
@@ -173,14 +252,21 @@ def emphasis_candidates(words: list[list], topic_terms: Sequence[str] = (), sali
     # Quantities include their unit. Every other recognised number keeps one neighbouring word.
     for i, word in enumerate(norms):
         raw = str(words[i][2])
+        if raw == "24/7":
+            add(i, i + 1, "quantity", 105, i, "normalised always-on quantity: 24/7")
+            continue
         numeric = bool(re.fullmatch(r"[$£€]?\d[\d,.]*(?:(?:st|nd|rd|th)|[%xX])?", raw.strip(".,!?;:"))) or word in NUMBER_WORDS
         if not numeric:
             continue
         if i + 1 < len(words) and norms[i + 1] in EMPHASIS_UNITS:
             add(i, i + 2, "quantity", 100, i, f"number or quantity with unit: {_echo_text(words[i : i + 2])}")
+        elif i + 1 < len(words) and EMPHASIS_WORD.fullmatch(str(words[i + 1][2])) and norms[i + 1] not in STOP:
+            add(i, i + 2, "quantity", 95, i, f"number or quantity: {_echo_text(words[i : i + 2])}")
+        elif re.fullmatch(r"[$£€]?\d[\d,.]*[%xX]", raw) and i > 0 and norms[i - 1] not in STOP:
+            add(i - 1, i + 1, "quantity", 95, i, f"number or quantity: {_echo_text(words[i - 1 : i + 1])}")
         else:
-            a, b = _emphasis_window(words, i)
-            add(a, b, "quantity", 95, i, f"number or quantity: {_echo_text(words[a:b])}")
+            if dropped is not None:
+                dropped.append({"text": _echo_text(words[i : i + 1]), "reason": "bare number is not a usable quantity"})
 
     for i, word in enumerate(norms):
         if word not in SUPERLATIVE_WORDS and not (len(word) > 4 and word.endswith("est")):
@@ -295,6 +381,7 @@ def apply_emphasis_vetoes(cards: list[dict], source_words: list[dict], overrides
             echo = exact_emphasis_echo(c["words"], str(o["text"]))
             if echo is not None:
                 offset = c["words"].index(echo[0])
+                echo = [w[:3] for w in normalise_emphasis_words(echo)]
                 c.update(
                     words=[list(w) for w in echo],
                     text=_echo_text(echo),
@@ -327,6 +414,12 @@ def output_words(words: list[dict], pieces: list[dict], trimmed: set[int] | froz
     return ow
 
 
+def caption_skip(edl: dict) -> set[int]:
+    """Word indices the captions leave out: the words a trim removed (``trimmed_words``) and the fillers the cut had to
+    keep (``caption_dropped_words``: still heard, never written)."""
+    return set(edl.get("trimmed_words") or []) | set(edl.get("caption_dropped_words") or [])
+
+
 def source_indices(words: list[dict], pieces: list[dict], trimmed: set[int] | frozenset[int] = frozenset()) -> list[int]:
     """The source word index (``i``) behind each entry of ``output_words`` (the same ``trimmed``): a word's fate does
     not depend on its neighbours, so the kept words in take order line up one to one with the output words."""
@@ -336,6 +429,19 @@ def source_indices(words: list[dict], pieces: list[dict], trimmed: set[int] | fr
         for k, w in enumerate(words)
         if not w.get("unheard") and int(w.get("i", k)) not in trimmed and words_in_pieces([w], ps)
     ]
+
+
+def sentence_starts(src_idx: Sequence[int], sentences: Sequence[dict]) -> list[int]:
+    """Positions in the output words (``src_idx``: their source indices, ``source_indices``) where a transcript sentence
+    starts: the first kept word of every sentence after the first kept one."""
+    firsts = sorted({int(s["w0"]) for s in sentences if "w0" in s})
+    out, j = [], 0
+    for k in range(1, len(src_idx)):
+        while j < len(firsts) and firsts[j] <= src_idx[k - 1]:
+            j += 1
+        if j < len(firsts) and src_idx[k - 1] < firsts[j] <= src_idx[k]:
+            out.append(k)
+    return out
 
 
 @dataclass(frozen=True)
@@ -363,6 +469,7 @@ _SENTENCE_END = re.compile(r"""[.?!]["'\N{RIGHT SINGLE QUOTATION MARK}\N{RIGHT D
 # 2 us. Every grouping decision in seconds compares with this tolerance, always in the same direction, so a time that
 # sits exactly on a threshold (a 0.5 s pause, a 1.2 s gap) is decided the same way before and after the shift.
 EPS_T = 1e-5
+SOFT_PAUSE_S = 0.15  # a breath this long is a weak phrase boundary (below a hard pause, above jitter)
 
 
 def flash_frames(fps: float) -> int:
@@ -433,10 +540,125 @@ def _too_long(c: list[list], r: Reading) -> bool:
 def _split_point(c: list[list]) -> int:
     """Where to split an over-long chunk: after punctuation first, then at the widest pause; never after a function
     word unless nothing else is possible."""
-    ok = [j for j in range(1, len(c)) if bare(c[j - 1][2]) not in STOP]
+    ok = [j for j in range(1, len(c)) if _clean_break(c, j)]
     if not ok:
         return len(c) // 2
     return max(ok, key=lambda j: (bool(re.search(r"[.?!,;:]$", c[j - 1][2])), round(c[j][0] - c[j - 1][1], 3), -j))
+
+
+def _clean_break(c: list[list], j: int) -> bool:
+    """Splitting ``c`` before word ``j`` leaves no dangling function word at the end of the first part and no verb
+    particle at the start of the second (unless the first part ends on punctuation, where the speaker paused)."""
+    last = c[j - 1][2]
+    if re.search(r"[.?!]$", last):
+        return True
+    if bare(last) in DANGLING:
+        return False
+    return bare(c[j][2]) not in PARTICLES or bool(re.search(r"[,;:]$", last))
+
+
+def _tier(w: list) -> int:
+    """How strong a boundary after word ``w`` is: 3 sentence end, 2 semicolon or colon, 1 comma, 0 none."""
+    return 3 if re.search(r"[.?!]$", w[2]) else 2 if re.search(r"[;:]$", w[2]) else 1 if w[2].endswith(",") else 0
+
+
+# Capitalised, these open a sentence even without a full stop before them: the recogniser sometimes drops it ("clear
+# effects And people"). Function words only, since a name can be capitalised anywhere; never "I".
+OPENERS = frozenset(
+    (STOP | DANGLING | set("there then now well yes no okay this these those it's that's there's we're they're".split())) - {"i"}
+)
+# A clause starts at these: an unpunctuated run splits before one ("colder | and so we've") rather than at a breath
+# inside the clause ("colder and so we've | already").
+CLAUSE_OPENERS = frozenset("and but or so because which while although though whereas yet when where unless until".split())
+# A phrase starts at these (a preposition, a subject, a relative "that"): the next best place to split a run without a
+# clause opener ("those impacts | in heat waves").
+PHRASE_OPENERS = frozenset(
+    "about across after against around at before behind between by during for from in into on onto over since through "
+    "to toward towards under upon with within without that i we they he she you we're we've they're it's".split()
+)
+
+
+def _opener_rank(w: Sequence) -> int:
+    """How good a split before word ``w`` is: 2 a clause opener, 1 a phrase opener, 0 anything else."""
+    b = bare(str(w[2]))
+    return 2 if b in CLAUSE_OPENERS else 1 if b in PHRASE_OPENERS else 0
+
+
+def cased_transcript(words: Sequence[Sequence]) -> bool:
+    """Whether capitals carry meaning in the words (sentence case): fewer than half of them start upper-case. An
+    all-caps or title-case transcript says nothing about sentence starts."""
+    alpha = [str(w[2]) for w in words if str(w[2])[:1].isalpha()]
+    return bool(alpha) and sum(t[:1].isupper() for t in alpha) < len(alpha) / 2
+
+
+def opens_sentence(prev: Sequence | None, w: Sequence, cased: bool = True) -> bool:
+    """Whether word ``w`` starts a sentence after ``prev``: ``prev`` ends one (. ? !), or (``cased``) ``w`` is a
+    capitalised opener (``OPENERS``) the recogniser left without a full stop before it."""
+    if prev is None:
+        return False
+    if _ends_sentence(str(prev[2])):
+        return True
+    t = str(w[2]).lstrip("\"'([\N{LEFT DOUBLE QUOTATION MARK}\N{LEFT SINGLE QUOTATION MARK}")
+    return cased and t[:1].isupper() and not t[1:2].isupper() and bare(t) in OPENERS
+
+
+def _restart(a: Sequence, b: Sequence) -> bool:
+    """``a`` then ``b`` is a restart ("and And people"): the same word again, the second opening the sentence."""
+    return bool(bare(str(a[2]))) and bare(str(a[2])) == bare(str(b[2]))
+
+
+def _wk(w: Sequence) -> tuple:
+    """A word's identity inside one chunking pass (output start and text)."""
+    return (round(float(w[0]), 6), str(w[2]))
+
+
+def cue_sentence_breaks(
+    chunks: Sequence[Sequence[Sequence]], starts: Collection[tuple] = (), cased: bool | None = None
+) -> list[tuple[int, int]]:
+    """``(cue, word)`` for every word inside a cue (not its first) that starts a sentence: after a full stop, a
+    capitalised opener (``opens_sentence``) or a transcript sentence start (``starts``: ``_wk`` keys). A restart ("and
+    And") is not one: the repeat belongs with the sentence it restarts."""
+    if cased is None:
+        cased = cased_transcript([w for c in chunks for w in c])
+    out = []
+    for ci, c in enumerate(chunks):
+        for j in range(1, len(c)):
+            if (opens_sentence(c[j - 1], c[j], cased) or _wk(c[j]) in starts) and not _restart(c[j - 1], c[j]):
+                out.append((ci, j))
+    return out
+
+
+def _phrase_split(
+    c: list[list],
+    fits_one: Callable[[list[list]], bool],
+    cut_between: Callable[[list, list], bool] = lambda a, b: False,
+) -> list[list[list]]:
+    """Split a run of words (no sentence end inside it, no long pause) into cues that each ``fits_one``: at the
+    strongest punctuation first (semicolon or colon, then comma), then before a clause opener (``CLAUSE_OPENERS``),
+    then a phrase opener (``PHRASE_OPENERS``), then at a breath or an edit cut, then near the middle; never leaving a
+    dangling function word before the break or a particle after it when another break exists, and never a tiny leading
+    or trailing fragment while a balanced one does.
+
+    A break across a cut (``cut_between``) counts as a breath whatever its length: the pause there is the editor's,
+    and trimming the cut by a frame must not move the split elsewhere in the run (review-pack caption ids)."""
+    if fits_one(c) or len(c) < 2:
+        return [c]
+    n = len(" ".join(x[2] for x in c))
+    cands = [j for j in range(1, len(c)) if _clean_break(c, j)] or list(range(1, len(c)))
+
+    def size(j: int) -> int:
+        return min(len(_txt(c[:j])), len(_txt(c[j:])))
+
+    sized = [j for j in cands if size(j) >= 10] or cands
+
+    def breath(j: int) -> bool:
+        return cut_between(c[j - 1], c[j]) or c[j][0] - c[j - 1][1] > SOFT_PAUSE_S + EPS_T
+
+    def key(j: int) -> tuple:
+        return (_tier(c[j - 1]), _opener_rank(c[j]), breath(j), -abs(len(_txt(c[:j])) - n / 2))
+
+    j = max(sized, key=key)
+    return _phrase_split(c[:j], fits_one, cut_between) + _phrase_split(c[j:], fits_one, cut_between)
 
 
 def fits(c: list[list], max_chars: int, lines: int) -> bool:
@@ -454,10 +676,13 @@ def fit_reading(
     r: Reading,
     cuts: Sequence[float] = (),
     runtime: float | None = None,
+    opens: Collection[tuple] = (),
 ) -> list[list[list]]:
     """Split chunks longer than ``max_s`` (or needing more than ``max_s`` at ``max_cps``); merge a chunk whose window
     up to the next cue cannot hold ``max(min_s, chars / max_cps)`` with the neighbour across the smaller pause, when the
-    merged text still fits the lines, the merged cue fits ``max_s`` and the pause is under ``MERGE_GAP``.
+    merged text still fits the lines, the merged cue fits ``max_s``, the pause is under ``MERGE_GAP`` and the pair is
+    not two sentences (a full stop ends the first, or the second starts on a word in ``opens``, ``_wk`` keys): a cue a
+    little short of its reading time then reads slightly fast instead of carrying the start of the next sentence.
 
     ``cuts`` (output times of the joins between pieces) are hard edges: no merge across one, and a window that ends at
     one never asks for a merge (the cue gives way to the next instead, ``cue_times``). Trimming a cut by a frame then
@@ -511,7 +736,8 @@ def fit_reading(
     def can_merge(a: int) -> bool:
         m = out[a] + out[a + 1]
         gap_ok = out[a + 1][0][0] - out[a][-1][1] <= MERGE_GAP + EPS_T and not across(a)
-        return gap_ok and fits(m, max_chars, lines) and not _too_long(m, r)
+        sentence = _ends_sentence(out[a][-1][2]) or _wk(out[a + 1][0]) in opens
+        return gap_ok and not sentence and fits(m, max_chars, lines) and not _too_long(m, r)
 
     i = 0
     while i < len(out):
@@ -644,12 +870,14 @@ def cue_records(
     rules: Reading = Reading(),  # noqa: B008
     runtime: float | None = None,
     spans: list[tuple] | None = None,
+    accent: dict | None = None,
 ) -> list[dict]:
     """One record per cue for ``captions.json``: output ``t0``/``t1``, the shown ``text`` (rows joined by a newline),
     ``word_t0`` (the first word's output start, for qa's lateness check) and ``w0``/``w1``, the first and last source
     word (``words.json`` ``i``), which the review pack anchors on; ``flags`` (``fast``, ``late``, ``short``) when a
     reading rule could not be met. ``spans`` (from ``apply_overrides``) gives each chunk its source words when
-    overrides changed the chunks."""
+    overrides changed the chunks. ``accent`` (the ``[captions]`` keys) adds ``accents``, the cue's words that
+    ``captions.accent_numbers`` / ``accent_words`` paint, when there are any."""
     spans = spans if spans is not None else chunk_spans(chunks, src_idx)
     out = []
     for c, (t0, t1, flags), (w0, w1) in zip(chunks, cue_times(chunks, rules, runtime), spans):
@@ -664,6 +892,9 @@ def cue_records(
         }
         if flags:
             rec["flags"] = flags
+        marks = accent_marks([x for ln in rows for x in ln], accent) if accent else set()
+        if marks:
+            rec["accents"] = sorted(marks)
         out.append(rec)
     return out
 
@@ -798,11 +1029,16 @@ def chunk_words(
     rules: Reading = Reading(),  # noqa: B008
     cuts: Sequence[float] = (),
     runtime: float | None = None,
+    starts: Collection[int] = (),
 ) -> list[list[list]]:
     """Readable chunks of output words: phrase rules (no row longer than ``max_chars`` unless it is one word), then the
     reading rules (``fit_reading``; ``cuts`` are the output times of the joins between pieces, ``runtime`` the edit's
-    output length)."""
-    lim = max_chars * lines
+    output length).
+
+    A sentence start is a hard break: after a full stop, at a capitalised opener the recogniser left without one
+    (``opens_sentence``) and at ``starts`` (indices into ``words`` where the transcript starts a sentence, such as one
+    it ended on a long pause the cut has since shortened). No later step joins two sentences into one cue unless the
+    cue could not be shown otherwise (``fit_reading``)."""
     txt = lambda c: " ".join(x[2] for x in c)
     # a pause across a cut is the editor's, not the speaker's: it ends a phrase only past MERGE_GAP (a silence left in
     # the edit), so trimming a tight cut by a frame cannot regroup the rest of the sentence (review-pack caption ids)
@@ -810,24 +1046,43 @@ def chunk_words(
     ok = lambda c: fits(c, max_chars, lines)  # noqa: E731
     chunks: list[list[list]] = []
     cur: list[list] = []
+    fits_one = lambda c: ok(c) and not _too_long(c, rules)  # noqa: E731
+    cased = cased_transcript(words)
+    opens = {_wk(words[k]) for k in range(1, len(words)) if k in starts or opens_sentence(words[k - 1], words[k], cased)}
+    opener = lambda w: w is not None and _wk(w) in opens  # noqa: E731
+    # a dangling word before a sentence start stays put ("effects but | And people"), unless it is a restart ("and
+    # And"), which goes with the sentence it restarts
+    keep = lambda w, nxt: opener(nxt) and not _restart(w, nxt)  # noqa: E731
+
+    def flush(nxt: list | None) -> None:
+        nonlocal cur
+        parts = _phrase_split(cur, fits_one, cut_between)
+        carry: list[list] = []
+        last = parts[-1]
+        # a dangling function word at the end of a hard break (sentence end, pause) belongs to the next cue
+        while (
+            len(last) > 1
+            and nxt is not None
+            and bare(last[-1][2]) in DANGLING
+            and not re.search(r"[.?!]$", last[-1][2])
+            and not keep(last[-1], carry[0] if carry else nxt)
+        ):
+            carry.insert(0, last.pop())
+        chunks.extend(parts)
+        cur = carry
+
     for i, w in enumerate(words):
         nxt = words[i + 1] if i + 1 < len(words) else None
         cur.append(w)
-        t = txt(cur)
-        brk = (
+        # hard breaks: a sentence end or a pause. Commas, semicolons and colons are only the preferred places to split
+        # a run that does not fit, so a short sentence stays one cue.
+        if (
             nxt is None
-            or re.search(r"[.?!;:]$", w[2])
+            or re.search(r"[.?!]$", w[2])
+            or opener(nxt)
             or (nxt[0] - w[1] > (MERGE_GAP if cut_between(w, nxt) else rules.pause_s) + EPS_T)
-            or (w[2].endswith(",") and len(t) >= 12)
-        )
-        if not brk and nxt and (len(t + " " + nxt[2]) > lim or not ok(cur + [nxt])):
-            brk = True
-        if brk:
-            carry = []
-            while len(cur) > 1 and bare(cur[-1][2]) in STOP and not re.search(r"[.?!;:]$", cur[-1][2]) and nxt is not None:
-                carry.insert(0, cur.pop())
-            chunks.append(cur)
-            cur = carry
+        ):
+            flush(nxt)
     if cur:
         chunks.append(cur)
     k = 0
@@ -839,31 +1094,37 @@ def chunk_words(
             weak
             and not re.search(r"[.?!]$", c[-1][2])
             and k + 1 < len(chunks)
+            and not opener(chunks[k + 1][0])
             and ok(c + chunks[k + 1])
             and chunks[k + 1][0][0] - c[-1][1] < 1.2
         ):
             chunks[k + 1] = c + chunks[k + 1]
             chunks.pop(k)
             continue
-        if weak and k > 0 and not re.search(r"[.?!]$", chunks[k - 1][-1][2]) and ok(chunks[k - 1] + c):
+        if weak and k > 0 and not re.search(r"[.?!]$", chunks[k - 1][-1][2]) and not opener(c[0]) and ok(chunks[k - 1] + c):
             chunks[k - 1] += c
             chunks.pop(k)
             continue
         k += 1
     for k in range(len(chunks) - 1):  # hard rule: never end on a function word
-        while len(chunks[k]) > 1 and bare(chunks[k][-1][2]) in STOP and not re.search(r"[.?!]$", chunks[k][-1][2]):
+        while (
+            len(chunks[k]) > 1
+            and bare(chunks[k][-1][2]) in DANGLING
+            and not re.search(r"[.?!]$", chunks[k][-1][2])
+            and not keep(chunks[k][-1], chunks[k + 1][0])
+        ):
             chunks[k + 1].insert(0, chunks[k].pop())
     chunks = [c for c in chunks if c]
     out = []
     for c in chunks:  # re-split anything that grew past the lines, at the best non-function-word point
         while not ok(c):
             fit = [j for j in range(1, len(c)) if ok(c[:j])]
-            good = [j for j in fit if bare(c[j - 1][2]) not in STOP] or fit or [1]
+            good = [j for j in fit if _clean_break(c, j)] or [j for j in fit if bare(c[j - 1][2]) not in DANGLING] or fit or [1]
             j = max(good, key=lambda j: (bool(re.search(r"[,;:]$", c[j - 1][2])), j))
             out.append(c[:j])
             c = c[j:]
         out.append(c)
-    return fit_reading(out, max_chars, lines, rules, cuts, runtime)
+    return fit_reading(out, max_chars, lines, rules, cuts, runtime, opens)
 
 
 def split_lines(c: list[list], max_chars: int, lines: int) -> list[list[list]]:
@@ -907,7 +1168,12 @@ def _split_rows(c: list[list], max_chars: int, lines: int) -> list[list[list]]:
     best = None
     for k in range(1, len(c)):
         a, b = len(" ".join(x[2] for x in c[:k])), len(" ".join(x[2] for x in c[k:]))
-        key = (max(a, b) > max_chars, bare(c[k - 1][2]) in STOP, max(a, b))
+        key = (
+            max(a, b) > max_chars,
+            not _clean_break(c, k),
+            _tier(c[k - 1]) == 0,
+            max(a, b),
+        )
         if best is None or key < best[0]:
             best = (key, k)
     k = best[1] if best else len(c) // 2
@@ -927,23 +1193,23 @@ def _color(hexs: str, alpha: int = 0) -> pysubs2.Color:
 def build_emphasis_subs(
     cards: list[dict], ctx_cfg: dict, W: int, H: int, placed: list[dict] | None = None, cx: int | None = None
 ) -> pysubs2.SSAFile:
-    """Boxless lower-centre emphasis cards. Bundled OFL Inter Bold is the heavy squared fallback; a configured brand
-    font takes precedence. Exactly one word receives the brand accent.
+    """Opaque-backed lower-third emphasis cards. Bundled OFL Inter Bold is the heavy squared fallback; a configured
+    brand font takes precedence. Exactly one word receives the brand accent.
     With ``emphasis_build`` each word starts a new cumulative state at that edited word's start time."""
     C, B = ctx_cfg["captions"], ctx_cfg["brand"]
     subs = pysubs2.SSAFile()
     subs.info.update({"PlayResX": str(W), "PlayResY": str(H), "WrapStyle": "2", "ScaledBorderAndShadow": "yes"})
-    fs = int(round(H * float(C.get("emphasis_size", max(0.06, float(C.get("size", 0.05)) * 1.35)))))
+    fs = max(22, int(round(H * max(0.065, float(C.get("emphasis_size", max(0.065, float(C.get("size", 0.05)) * 1.35)))))))
     st = pysubs2.SSAStyle(
         fontname=B.get("font") or "Inter",
         fontsize=fs,
         primarycolor=_color(B.get("text_color") or "#FFFFFF"),
-        outlinecolor=_color(B.get("outline_color") or "#101010", 0x60),
-        backcolor=_color("#000000", 0x60),
+        outlinecolor=_color(B.get("outline_color") or "#101010"),
+        backcolor=_color("#101010"),
         bold=True,
-        borderstyle=1,
-        outline=0,
-        shadow=max(1.0, round(fs * 0.065, 1)),
+        borderstyle=3,
+        outline=max(4.0, round(fs * 0.20, 1)),
+        shadow=0,
         alignment=pysubs2.Alignment.BOTTOM_CENTER,
         marginl=0,
         marginr=0,
@@ -954,7 +1220,8 @@ def build_emphasis_subs(
 
     def pos(k: int) -> str:
         baseline = float(placed[k]["baseline"]) if placed else default_y
-        return f"{{\\an2\\pos({W // 2 if cx is None else cx},{int(H * baseline)})\\blur{max(1.0, round(fs * 0.045, 1))}}}"
+        x = int(W * float(placed[k].get("cx", 0.5))) if placed and cx is None else W // 2 if cx is None else cx
+        return f"{{\\an2\\pos({x},{int(H * baseline)})\\blur{max(1.0, round(fs * 0.045, 1))}}}"
 
     ass_c = lambda h: f"&H00{h[4:6]}{h[2:4]}{h[0:2]}&"  # noqa: E731  (ASS colours are BGR)
     accent = ass_c((B.get("accent_color") or EMPHASIS_ACCENT).lstrip("#"))
@@ -979,7 +1246,7 @@ def build_emphasis_subs(
                     start=round(float(card["t0"]) * 1000),
                     end=round(float(card["t1"]) * 1000),
                     style="Emphasis",
-                    text=pos(k) + "{\\fad(60,100)}" + shown(card, len(ws)),
+                    text=pos(k) + "{\\fad(100,100)}" + shown(card, len(ws)),
                 )
             )
             continue
@@ -993,10 +1260,47 @@ def build_emphasis_subs(
                     start=round(start * 1000),
                     end=round(end * 1000),
                     style="Emphasis",
-                    text=pos(k) + ("{\\fad(60,0)}" if i == 0 else "") + shown(card, i + 1),
+                    text=pos(k)
+                    + (
+                        "{\\fad(100,100)}"
+                        if len(ws) == 1
+                        else "{\\fad(100,0)}"
+                        if i == 0
+                        else "{\\fad(0,100)}"
+                        if i == len(ws) - 1
+                        else ""
+                    )
+                    + shown(card, i + 1),
                 )
             )
     return subs
+
+
+NUMBER_WORDS = frozenset(
+    "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen "
+    "eighteen nineteen twenty thirty forty fifty sixty seventy eighty ninety hundred thousand million billion "
+    "trillion half".split()
+)
+
+
+def _bare(word: str) -> str:
+    return re.sub(r"[^\w%°.]+", "", str(word).casefold()).strip(".")
+
+
+def accent_marks(words: Sequence[Sequence], C: dict) -> set[int]:
+    """Indices of the cue's words that ``captions.accent_numbers`` (a word with a digit, or a number word) and
+    ``captions.accent_words`` (whole phrases, case-insensitive, matched inside the cue) paint in the accent colour."""
+    toks = [_bare(w[2]) for w in words]
+    marks: set[int] = set()
+    if C.get("accent_numbers", False):
+        marks |= {i for i, t in enumerate(toks) if any(ch.isdigit() for ch in t) or t in NUMBER_WORDS}
+    for phrase in C.get("accent_words") or []:
+        want = [_bare(x) for x in str(phrase).split() if _bare(x)]
+        n = len(want)
+        for i in range(len(toks) - n + 1):
+            if n and toks[i : i + n] == want:
+                marks |= set(range(i, i + n))
+    return marks
 
 
 def build_subs(
@@ -1062,19 +1366,50 @@ def build_subs(
 
     ass_c = lambda h: f"&H00{h[4:6]}{h[2:4]}{h[0:2]}&"  # noqa: E731  (ASS colours are BGR)
     acc_ass = ass_c((B.get("accent_color") or "#FFFFFF").lstrip("#"))
+    mark_ass = ass_c((B.get("accent_color") or EMPHASIS_ACCENT).lstrip("#"))  # accent words: never white on white
     txt_ass = ass_c((B.get("text_color") or "#FFFFFF").lstrip("#"))
     esc = lambda s: s.replace("{", "(").replace("}", ")").replace("\\", "/")
+    scrim = lambda k: float((placed[k].get("scrim") or 0.0) if placed and k < len(placed) else 0.0)  # noqa: E731
+    scrim_ass = (B.get("outline_color") or "#101010").lstrip("#")
     for ci, c in enumerate(chunks):
         wrap = (placed[ci].get("wrap") if placed else None) or C["max_chars"]  # a cue narrowed beside a B-roll card
         lines = split_lines(c, wrap, C["lines"])
         f0, f1 = frs[ci][0], frs[ci][1]
         pos, sty = at(ci)
+        if scrim(ci) > 0:  # behind the text (layer 0): runs on across a back-to-back cue that has one too, never blinks
+            on = ci > 0 and touch[ci - 1] and scrim(ci - 1) > 0
+            run_on = ci < len(touch) and touch[ci] and scrim(ci + 1) > 0
+            x, y, w, h = placed[ci]["box"]
+            shape = scrim_mod.rounded_rect(W * x, H * y, W * (x + w), H * (y + h), fs * SCRIM_RADIUS)
+            fad = f"\\fad({0 if on else 80},{0 if run_on else 80})" if C["style"] == "clean" else ""
+            alpha = f"&H{round(255 * (1 - scrim(ci))):02X}&"
+            subs.append(
+                pysubs2.SSAEvent(
+                    start=ms(f0),
+                    end=ms(frs[ci + 1][0] if run_on else f1),
+                    style=sty,
+                    layer=0,
+                    text=f"{{\\an7\\pos(0,0)\\bord0\\shad0\\blur{round(fs * SCRIM_BLUR, 1)}"
+                    f"\\1c{ass_c(scrim_ass)}\\1a{alpha}{fad}\\p1}}{shape}",
+                )
+            )
         if C["style"] == "clean":
-            text = "\\N".join(esc(" ".join(x[2] for x in ln)) for ln in lines)
+            marks = accent_marks([x for ln in lines for x in ln], C)
+            if marks:
+                rows, k = [], 0
+                for ln in lines:
+                    seg = []
+                    for x in ln:
+                        seg.append(f"{{\\1c{mark_ass}}}{esc(x[2])}{{\\1c{txt_ass}}}" if k in marks else esc(x[2]))
+                        k += 1
+                    rows.append(" ".join(seg))
+                text = "\\N".join(rows)
+            else:
+                text = "\\N".join(esc(" ".join(x[2] for x in ln)) for ln in lines)
             fin = 0 if ci > 0 and touch[ci - 1] else 80
             fout = 0 if ci < len(touch) and touch[ci] else 80
             fad = f"{{\\fad({fin},{fout})}}" if fin or fout else ""
-            subs.append(pysubs2.SSAEvent(start=ms(f0), end=ms(f1), style=sty, text=pos + fad + text))
+            subs.append(pysubs2.SSAEvent(start=ms(f0), end=ms(f1), style=sty, layer=1, text=pos + fad + text))
             continue
         flat = [w for ln in lines for w in ln]
         at_f = lambda t: min(max(round(t * rules.fps), f0), f1)  # noqa: E731,B023  (word edges inside the cue's frames)
@@ -1091,21 +1426,21 @@ def build_subs(
                     seg.append(f"{{\\1c{acc_ass}}}{esc(x[2])}{{\\1c{txt_ass}}}" if k == i else esc(x[2]))
                     k += 1
                 parts.append(" ".join(seg))
-            subs.append(pysubs2.SSAEvent(start=ms(s0), end=ms(s1), style=sty, text=pos + "\\N".join(parts)))
+            subs.append(pysubs2.SSAEvent(start=ms(s0), end=ms(s1), style=sty, layer=1, text=pos + "\\N".join(parts)))
     return subs
 
 
 def caption_cfg(ctx: Ctx, W: int, H: int, overrides: dict | None = None) -> dict:
     C = ctx.profile.section("captions") | (overrides or {})
-    for plat in ctx.profile.platforms.values():  # vertical platforms: keep captions above the UI safe zone
-        sb = plat.get("safe_bottom_px")
-        if sb and H > W:
-            limit = 1 - sb / 1920
-            C["position"] = min(C["position"], limit)
-            C["candidates"] = [min(c, limit) for c in C.get("candidates") or []]  # alternatives stay in the safe zone too
+    limit = vertical_limit(list(ctx.profile.platforms.values()), W, H)  # vertical: captions above the platform UI
+    if limit is not None:
+        C["position"] = min(C["position"], limit)
+        C["candidates"] = [min(c, limit) for c in C.get("candidates") or []]  # alternatives stay in the safe zone too
     return {"captions": C, "brand": ctx.profile.section("brand_values")}
 
 
+SCRIM_RADIUS = 0.35  # the scrim's corner radius, as a share of the font size
+SCRIM_BLUR = 0.3  # the scrim's soft edge, as a share of the font size
 PROBE_FPS = 2.0  # the busy-UI / brightness probe samples the base picture at this rate
 PROBE_WIDTH = 320
 
@@ -1115,6 +1450,7 @@ def _inputs(ctx: Ctx) -> list[Path]:
     paths = [
         ctx.w("edl.json"),
         ctx.w("words.json"),
+        ctx.w("sentences.json"),  # a sentence the transcript ends on a pause starts a cue (``chunk_words``)
         ctx.w("transcribe.json"),
         ctx.w("ingest.json"),
         ctx.w("analysis.json"),
@@ -1235,29 +1571,38 @@ def faces_in_output(
     return {"samples": sorted(out, key=lambda x: x["t"])}
 
 
-def _probe(ctx: Ctx, cues: list[dict], pieces: list):  # noqa: ANN202
-    """``activity`` over the base picture (busy UI and brightness behind each cue) or None without a picture."""
-    from ..engines.face import decode  # noqa: PLC0415
+def picture_frames(ctx: Ctx, cues: list[dict], pieces: list, bspans: list[dict]):  # noqa: ANN202
+    """``frame_at(t)`` over the picture under the captions at every ``caption_scrim.sample_times`` of ``cues`` (a
+    B-roll span's rendered clip while one shows, else the main rush), or None without any picture."""
     from ..media import probe, video_stream  # noqa: PLC0415
 
+    rush, to_rush = None, lambda t: None  # noqa: E731
     try:
-        ing = read_artifact(ctx.w("ingest.json"), "ingest")
-        rush = Path(ing["main"])
-        offset = float((ing.get("offsets") or {}).get("main", 0.0) or 0.0)
-        if video_stream(probe(rush)) is None:
-            return None
-        to_rush = lambda t: None if (tk := to_take(pieces, t)) is None else tk + offset  # noqa: E731
-        want = {int(round(r * PROBE_FPS)) for c in cues if (r := to_rush((c["t0"] + c["t1"]) / 2)) is not None}
-        frames = {}
-        for i, g in enumerate(decode(rush, PROBE_FPS, PROBE_WIDTH, "gray")):
-            if i in want:
-                frames[i] = g
-            if i >= max(want, default=-1):
-                break
-        return frame_activity(frames, PROBE_FPS, to_rush) if frames else None
+        ing = read_artifact(ctx.w("ingest.json"), "ingest") if ctx.w("ingest.json").exists() else {}
+        if ing.get("main") and video_stream(probe(Path(ing["main"]))) is not None:
+            rush, offset = Path(ing["main"]), video_offset_s(ing, "main")
+            to_rush = lambda t: None if (tk := to_take(pieces, t)) is None else tk + offset  # noqa: E731
+    except (RushesError, OSError, ValueError, KeyError) as e:
+        log(f"captions: no base picture probe ({e})")
+    windows = [(float(b["out0"]), float(b["out1"])) for b in bspans]
+    times = [t for c in cues for t in scrim_mod.sample_times(float(c["t0"]), float(c["t1"]), windows)]
+    if rush is None and not any(b.get("clip") for b in bspans):
+        return None
+    try:
+        return scrim_mod.picture_sampler(times, bspans, rush, to_rush, PROBE_FPS, PROBE_WIDTH)
     except (RushesError, OSError, ValueError, KeyError) as e:
         log(f"captions: no picture probe ({e}); placement uses faces and overlays only")
         return None
+
+
+def _probe(ctx: Ctx, cues: list[dict], pieces: list, bspans: list[dict] | None = None):  # noqa: ANN202
+    """``activity`` over the picture under the captions (busy detail and brightness behind each cue: the B-roll clip
+    while one shows, else the base picture) or None without a picture."""
+    bspans = bspans or []
+    frame_at = picture_frames(ctx, cues, pieces, bspans)
+    if frame_at is None:
+        return None
+    return scrim_mod.composite_activity(frame_at, [(float(b["out0"]), float(b["out1"])) for b in bspans])
 
 
 def _plain_tracks(ctx: Ctx, cues: list[dict], C: dict) -> None:
@@ -1336,7 +1681,8 @@ def _emphasis_captions(
     except (OSError, ValueError, RushesError):
         pass
     terms = [*(plan.get("keywords") or []), *(str(plan.get("topic") or "").split())]
-    candidates = emphasis_candidates(ow, terms, _salience_reasons(ctx))
+    lint_dropped: list[dict] = []
+    candidates = emphasis_candidates(ow, terms, _salience_reasons(ctx), lint_dropped)
     for c in candidates:
         c["w0"] = src_idx[int(c["i0"])] if int(c["i0"]) < len(src_idx) else None
         c["w1"] = src_idx[int(c["i1"])] if int(c["i1"]) < len(src_idx) else None
@@ -1354,17 +1700,11 @@ def _emphasis_captions(
     )
     cards = apply_emphasis_vetoes(cards, words, ctx.edits().get("captions") or [])
 
-    baseline = float(C.get("emphasis_position", min(float(C.get("position", 0.915)), 0.86)))
-    box_cfg = C | {
-        "size": float(C.get("emphasis_size", max(0.06, float(C.get("size", 0.05)) * 1.35))),
-        "bold": True,
-        "box": 0.0,
-        "outline": 0.0,
-        "shadow": 0.065,
-        "position": baseline,
-    }
+    box_cfg = emphasis_cfg(C, H)
+    baseline = float(box_cfg["position"])
     analysis = read_artifact(ctx.w("analysis.json"), "analysis") if ctx.w("analysis.json").exists() else None
-    auto = C.get("place", "auto") == "auto"
+    banded = C.get("place", "band") == "band"  # the card keeps one baseline; the others keep out of its band
+    auto = C.get("place", "band") in ("auto", "band")
     activity = _probe(ctx, cards, pieces) if auto and ingest_exists and cards else None
     hidden = broll_hidden(load_spans(ctx))
     segs = load_segments(ctx)
@@ -1383,6 +1723,29 @@ def _emphasis_captions(
             {**c, "baseline": baseline, "style": "plain", "box": cue_box(c, baseline, box_cfg, W, H), "luma": None} for c in cards
         ]
     )
+    # Emphasis is a lower-third card, not a mid-screen annotation over the demonstrated UI.
+    for k, p in enumerate(placed if not banded else []):
+        p["baseline"] = min(0.86, max(0.68, float(p["baseline"])))
+        p["box"] = cue_box(cards[k], p["baseline"], box_cfg, W, H, float(p.get("cx", 0.5)))
+        active = [
+            (float(o["box"]["x"]), float(o["box"]["y"]), float(o["box"]["w"]), float(o["box"]["h"]))
+            for o in blockers
+            if o.get("box")
+            and float(o.get("out0", 0)) < float(cards[k]["t1"])
+            and float(cards[k]["t0"]) < float(o.get("out1", 0))
+        ]
+        if active and any(intersection(p["box"], b) > 1e-9 for b in active):
+            # sideways first (still a lower third), then up the frame: a card never sits under the camera card, a
+            # chapter strip or a graphic (overlay_captions)
+            base0 = float(p["baseline"])
+            tries = [(base0, cx_) for cx_ in (0.68, 0.32, 0.76, 0.24)]
+            tries += [(b_, cx_) for b_ in (0.6, 0.5, 0.4, 0.3, 0.2) for cx_ in (float(p.get("cx", 0.5)), 0.5, 0.68, 0.32)]
+            for b_, cx_ in tries:
+                box = cue_box(cards[k], b_, box_cfg, W, H, cx_)
+                if not any(intersection(box, b) > 1e-9 for b in active):
+                    p.update(cx=cx_, box=box, baseline=b_)
+                    p.pop("warning", None)
+                    break
     subs = build_emphasis_subs(cards, cfg, W, H, placed)
     subs.save(str(ctx.w("captions.ass")))
 
@@ -1439,6 +1802,7 @@ def _emphasis_captions(
             "short": 0,
             "placement": {
                 "mode": "emphasis",
+                **({"band": band_for(resolve(C, list(ctx.profile.platforms.values()), W, H), W, H).as_dict()} if banded else {}),
                 "lifted": sum(1 for p in placed if p["baseline"] != baseline),
                 "halo": 0,
                 "no_luma_probe": sum(1 for p in placed if p.get("luma") is None),
@@ -1448,6 +1812,7 @@ def _emphasis_captions(
                         "t0": p["t0"],
                         "t1": p["t1"],
                         "baseline": p["baseline"],
+                        "cx": p.get("cx", 0.5),
                         "style": "emphasis",
                         "box": list(p["box"]),
                     }
@@ -1461,6 +1826,7 @@ def _emphasis_captions(
                 "max_per_min": float(C.get("emphasis_max_per_min", 2.0)),
                 "min_gap_s": float(C.get("emphasis_min_gap", 20.0)),
                 "build": bool(C.get("emphasis_build", False)),
+                "lint_dropped": lint_dropped,
             },
         },
     )
@@ -1473,7 +1839,8 @@ def _emphasis_captions(
     inputs=_inputs,
     outputs=["work/words_out.json", "work/captions.ass"],
     needs=[
-        *("work/edl.json", "work/words.json", "work/transcribe.json", "work/ingest.json", "work/analysis.json"),
+        *("work/edl.json", "work/words.json", "work/sentences.json", "work/transcribe.json", "work/ingest.json"),
+        "work/analysis.json",
         *("work/plan.json", "work/salience.json", "work/moves.json", "work/broll.json"),
         *("work/layout.json", "work/overlays/*.json"),
     ],
@@ -1481,10 +1848,11 @@ def _emphasis_captions(
     mem_gb=0.5,
 )
 def captions(ctx: Ctx) -> None:
-    """Output-time words, readable chunks, styled ASS for burn-in (placed clear of faces and overlays), SRT/VTT tracks and a lint report."""
+    """Output-time words, readable chunks, styled ASS for burn-in (one fixed baseline in the reserved caption band, or
+    with ``place = "auto"`` placed clear of faces and overlays), SRT/VTT tracks and a lint report."""
     edl = read_artifact(ctx.w("edl.json"), "edl")
     words = read_artifact(ctx.w("words.json"), "words") if ctx.w("words.json").exists() else []
-    trimmed = set(edl.get("trimmed_words") or [])  # one word source for the text and its source indices
+    trimmed = caption_skip(edl)  # one word source for the text and its source indices
     ow = output_words(words, edl["pieces"], trimmed)
     W, H = int(ctx.p("render.width")), int(ctx.p("render.height"))
     cfg = caption_cfg(ctx, W, H)
@@ -1516,8 +1884,10 @@ def captions(ctx: Ctx) -> None:
             ing_ok,
         )
         return
-    chunks = chunk_words(ow, int(C["max_chars"]), int(C["lines"]), rules, [p.out1 for p in pieces[:-1]], runtime)
     src_idx = source_indices(words, edl["pieces"], trimmed)
+    sents = read_artifact(ctx.w("sentences.json"), "sentences") if ctx.w("sentences.json").exists() else []
+    cut_at = [p.out1 for p in pieces[:-1]]
+    chunks = chunk_words(ow, int(C["max_chars"]), int(C["lines"]), rules, cut_at, runtime, sentence_starts(src_idx, sents))
     legacy_src_idx = source_indices(words, edl["pieces"])
     ov = ctx.edits().get("captions") or []  # edits.json caption overrides (rushes feedback apply writes them)
     spans = chunk_spans(chunks, src_idx)
@@ -1554,15 +1924,18 @@ def captions(ctx: Ctx) -> None:
     ]
     analysis = read_artifact(ctx.w("analysis.json"), "analysis") if ctx.w("analysis.json").exists() else None
     ovs = overlays_mod.floating(overlays_mod.load(ctx))  # a B-roll (base layer) is picture, not a box to avoid
-    auto = C.get("place", "auto") == "auto"
-    activity = _probe(ctx, cue_list, pieces) if auto and ing_ok and cue_list else None
-    lay = load_layout(ctx)
+    place = str(C.get("place", "band"))
+    auto = place in ("auto", "band")  # band: one fixed baseline, only the style follows the picture
     bspans = load_spans(ctx)
+    activity = _probe(ctx, cue_list, pieces, bspans) if auto and cue_list else None
+    lay = load_layout(ctx)
     pinned = [(float(b["out0"]), float(b["out1"])) for b in bspans]  # the B-roll is the content: captions stay low
     segs = load_segments(ctx)  # the base picture's camera moves: faces sit where the moved frame shows them
     rewrap = lambda ci, m: [" ".join(x[2] for x in ln) for ln in split_lines(chunks[ci], m, C["lines"])]  # noqa: E731
     faces = layout_faces(analysis, pieces, lay, segs=segs, hidden=broll_hidden(bspans, fps))
     placed = place_cues(cue_list, faces, ovs, activity, C, W, H, pinned=pinned, rewrap=rewrap) if auto else None
+    for p in placed or []:  # a soft dark box behind a cue over busy detail (B-roll graphics in the band)
+        p["scrim"] = scrim_mod.scrim_for(p.get("busy"), C)
     subs = build_subs(chunks, cfg, W, H, placed, rules, runtime)
     subs.save(str(ctx.w("captions.ass")))
     plain = pysubs2.SSAFile()
@@ -1599,7 +1972,7 @@ def captions(ctx: Ctx) -> None:
             check_cps=False,
         )
     ]
-    ends = sum(bare(c[-1][2]) in STOP for c in chunks[:-1])
+    ends = sum(bare(c[-1][2]) in DANGLING and not _ends_sentence(c[-1][2]) for c in chunks[:-1])
     write_artifact(
         ctx.w("captions.json"),
         "captions",
@@ -1608,15 +1981,30 @@ def captions(ctx: Ctx) -> None:
             "lint": probs,
             "ends_on_function_word": ends,
             "max_line": max((len(ln) for _, _, t in cues for ln in t.split("\n")), default=0),
-            "cues": cue_records(chunks, [], int(C["max_chars"]), int(C["lines"]), rules, runtime, spans=spans),
+            "cues": cue_records(
+                chunks,
+                [],
+                int(C["max_chars"]),
+                int(C["lines"]),
+                rules,
+                runtime,
+                spans=spans,
+                accent=C if C.get("style") == "clean" else None,
+            ),
             "reading": asdict(rules),
             "fast": sum("fast" in f for *_, f in times),
             "late": sum("late" in f for *_, f in times),
             "short": sum("short" in f for *_, f in times),
             "placement": {
-                "mode": "auto" if auto else "off",
+                "mode": place if auto else "off",
+                **(
+                    {"band": band_for(resolve(C, list(ctx.profile.platforms.values()), W, H), W, H).as_dict()}
+                    if place == "band"
+                    else {}
+                ),
                 "lifted": sum(1 for p in placed or [] if p["baseline"] != float(C["position"])),
                 "halo": sum(1 for p in placed or [] if p["style"] == "halo"),
+                "scrim": sum(1 for p in placed or [] if p.get("scrim")),
                 "no_luma_probe": sum(1 for p in placed or [] if p.get("luma") is None),  # halo could not be decided
                 "warnings": [p["warning"] for p in placed or [] if p.get("warning")],
                 "cues": [
@@ -1624,6 +2012,8 @@ def captions(ctx: Ctx) -> None:
                     | ({"cx": p["cx"]} if p.get("cx", 0.5) != 0.5 else {})
                     | ({"wrap": p["wrap"]} if p.get("wrap") else {})
                     | ({"over_broll": True} if p.get("pinned") else {})
+                    | ({"busy": round(float(p["busy"]), 4)} if p.get("busy") is not None else {})
+                    | ({"scrim": p["scrim"]} if p.get("scrim") else {})
                     for p in placed or []
                 ],
             },

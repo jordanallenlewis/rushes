@@ -20,22 +20,30 @@ browser never touches camera or screen footage (ADR 0008).
    short to do that records a skip reason. The on-screen clicks are always silent and never become SFX events.
 2. **Placement**: the template's anchors (corners, best first) are tried in order; the first box (title-safe margins)
    that overlaps neither a face from the analyze face track during the card's window nor any overlay registered by
-   another stage or an earlier card wins. A card with no clear box is skipped with the reason.
+   another stage or an earlier card wins. No card enters the caption band (`captions.place = "band"`, the default:
+   the captions keep one position for the whole video): an anchor whose box would reach into it is slid beside the
+   band or lifted to sit just above it, and the move is a `decided` event. A card with no clear box is skipped with
+   the reason.
 3. **Render**: the `graphics` port renders the template at the box's pixel size: ProRes 4444 with alpha holding exactly
    the cue's frames at the output rate. The clip goes to `work/graphics/<id>.mov` and the box to
-   `work/overlays/graphics.json` (z 20), which the render composites (PTS-shifted, output time) and captions avoid.
+   `work/overlays/graphics.json` (z 20), which the render composites (PTS-shifted, output time), with the card's
+   smallest text size in output pixels (`text_px`, from the template's `font-size` at the output height) for qa's
+   `overlay_text_size` gate. A template whose box is the whole frame (`end-card/clean`) is not placed: it covers the
+   frame and fades in over the picture (0.5 s, smoothstep).
 
 ## Templates
 
 `<kind>/<style>` folders with `index.html` and `params.json` (`rushes/data/templates`): `lower-third/clean`,
-`link-card/clean`, `chapter-card/clean`, `end-card/clean`, `subscribe/clean`. Text comes from parameters with neutral defaults; fonts from
+`link-card/clean`, `chapter-card/clean`, `end-card/clean`, `title-card/clean`, `stat-card/clean`, `subscribe/clean`. Text comes from parameters with neutral defaults; fonts from
 the brand (`brand_values.font` + `font_dir`) or the bundled Inter (OFL-1.1, `rushes/data/fonts/OFL-inter.txt`); the
 accent colour from `brand_values.accent_color` (kept out of a template that paints text in the accent when it would
 read under 4.5:1 on the template's surface). A brand's own template folder (DESIGN `templates_dir`, shadowing built-ins
 by name) is supported by `rushes.templates.resolve(name, extra)` but not wired yet: the brand file has no
-`templates_dir` key in this release, so the stage uses the built-ins. Motion follows cut-the-curve: arrivals are waterfall entries (binary
-visibility, each part starting one frame before the previous settles, `power4.out`, travel 3.5-6.5 % of the frame
-height by weight, blur falling from 10 px on text and 18 px on surfaces), exits are the mirror (`power4.in`, the same
+`templates_dir` key in this release, so the stage uses the built-ins. Motion follows cut-the-curve: the surface and
+text reveal as one grouped arrival (all text/detail begins within two frames of the surface, so no empty card is
+shown), using `power4.out`, travel 3.5-6.5 % of the frame height by weight, and blur falling from 10 px on text and
+18 px on surfaces. Every built-in card's smallest text is at least 30 px at 1080 lines (the lower third's second line,
+`qa.min_text_px`). Exits are the mirror (`power4.in`, the same
 distance onward, cut at peak velocity). On exit the whole card moves as one group: the `data-exit` wrapper travels the
 heavy weight's distance with `power4.in` and blurs to the text peak; the clip's last frame is mid-exit.
 
@@ -48,6 +56,10 @@ black and white (the accent too when the template paints text in it).
 
 A render that comes back more than one frame short fails the stage (`gate_failed`); one frame short is padded with a
 fully transparent frame, never a copy of the card.
+
+QA samples each graphics cue at its intro, midpoint and outro. `overlays_not_blank` rejects a visible box whose inset
+has neither text/detail edges nor variance; a hands-off run trims blank edge frames (or drops a blank midpoint cue),
+re-renders from graphics onward and checks once more.
 
 ## Why this tool
 
@@ -73,12 +85,14 @@ Alternatives: Remotion 4.x (plugin only, source-available), Playwright stills (t
 | `graphics.enabled` | `false` | Turn the stage on. |
 | `graphics.engine` | `"graphics/hyperframes"` | Graphics engine. |
 | `graphics.style` | `"clean"` | Style for rule cues (`<kind>/<style>`). |
-| `graphics.lower_third` | `{ template = "lower-third/clean", at = "first_sentence", title = "", subtitle = "" }` | Empty title: the brand name; empty template or `at = "off"`: none. |
+| `graphics.lower_third` | `{ template = "lower-third/clean", at = "first_sentence", title = "", subtitle = "" }` | Empty title: the brand name; empty template or `at = "off"`: none; `at = "after_title"`: the first sentence that starts after the title card. |
 | `graphics.link_cards` | `true` | Link cards for phrases in `graphics.links`. |
 | `graphics.links` | `{}` | Spoken phrase -> `{ label, url }`. |
 | `graphics.chapter_cards` | `true` | A card at each chapter after the first. |
 | `graphics.subscribe` | `false` | One silent three-second subscribe-and-bell click after value has landed. |
-| `graphics.end_card` | `{ template = "", title = "", subtitle = "" }` | End card (off while template or title is empty). |
+| `graphics.end_card` | `{ template = "", title = "", subtitle = "" }` | End card (off while template or title is empty): `end-card/clean` covers the whole frame for the last `graphics.hold` seconds (after the last word when at least its 3 s minimum fits), fading in over 0.5 s; the subtitle carries a credit line. |
+| `graphics.title_card` | `{ template = "", title = "", subtitle = "", hold = 0.0 }` | Title card from the first frame for `hold` seconds (0 = `graphics.hold`); off while template or title is empty. Built-in: `title-card/clean`. |
+| `graphics.callouts` | `{}` | Spoken phrase -> `{ title, subtitle, template, hold }`: a card (default `stat-card/<style>`, a big figure and a label) at the first mention that can be shown. |
 | `graphics.min_gap` | `20.0` | Seconds between link cards. |
 | `graphics.hold` | `5.0` | Seconds a card stays. |
 

@@ -18,11 +18,20 @@ three-second timed-phrase windows; between-phrase pauses are excluded. `speech_p
 Analysis frames are selected by overlap with timed phrases, including short and point-aligned words. With no word
 timings, voice consistency is reported as not measured and a notice says that speech was not confirmed.
 
+**The last second keeps one look** (`tail_continuity`). qa reads the mean Y, U and V of each frame of the master's
+last second (at 64x36) and fails a frame-to-frame step larger than `qa.tail_max_jump` (3 levels of luma, half of
+that in either chroma) that no planned change explains: a cut join or dissolve, an overlay's edge or fade (graphics,
+B-roll, cards), the edit's fade-out or a bumper join, each with a frame either side. It caught a master whose last 14
+frames were the source's next, brighter and cooler shot: the cut's tail ran past a scene cut in the source (the cut
+stage now stops it there). `info.tail_continuity` lists the steps.
+
+**B-roll pictures** (`broll_no_bars`, `broll_not_static`): see [broll.md](broll.md#picture).
+
 For a review pack an agent can read (a filmstrip and waveform at each cut, the gate table, the transcript with flags), run `rushes review <take>` afterwards: see [../review.md](../review.md).
 
 ## Status
 
-**Full** for the gates below. VMAF runs only with an ffmpeg built with libvmaf. On the roadmap: a lip-sync check (audio onsets against mouth motion).
+**Full** for the gates below. VMAF runs only with an ffmpeg built with libvmaf. Lip sync is checked when the face-landmarker model and a full-frame presenter appearance of at least six seconds are available; otherwise the report records why it was not checked.
 
 ## Why this tool
 
@@ -33,34 +42,54 @@ Every gate is a measurement against a number, so the same master always gets the
 | `resolution` | Master size equals `render.width` x `render.height`. |
 | `frame_count` | The master has exactly the EDL's frames (sum of `f1 - f0`, which is `round(runtime x fps)`); skipped when an intro or outro is joined. |
 | `av_sync` | Video and audio durations differ by no more than `qa.av_sync_ms`. |
+| `lip_sync` | On full-frame presenter appearances from `layout.json`, the median `jawOpen`/voice lag stays within 67 ms of the documented -133 ms natural mouth lead. A confident failure logs the suggested `rushes.<role>.video_delay_ms` override; QA never re-renders automatically. |
 | `loudness` | Integrated loudness within `qa.loudness_tolerance` LU of `audio.target_lufs`. |
 | `true_peak` | True peak at or below `qa.max_true_peak`. |
 | `no_clipping` | No clipped samples. |
 | `no_black` | No black run of `qa.max_black` seconds or more, except in the last 3 seconds. |
+| `no_blank_frames` | No flat or near-uniform master frame; the report calls out hits within 0.5 s of a sting boundary. |
+| `soft_insert_edges` | Every configured intro/outro edge is a measured gradual transition unless `render.bumper_transition_s = 0` explicitly requests hard cuts. |
 | `no_freeze` | No frozen picture for `qa.max_freeze` seconds (only when above 0). |
 | `pauses` | No gap between words longer than `qa.max_pause`. |
-| `edges_clean` | The video neither starts in the first word nor ends on the last (words-engine edits). Start: the first piece begins at least 0.1 s before the voice's onset on the source envelope, at or after the scene start, the first 0.15 s of the finished voice (`work/voice_bus.wav`) are quiet, and the first 0.2 s have no black run of 0.1 s. End: the last kept word is a sentence end and ends at least 0.15 s before the source's end, the level falls under the floor + 6 dB inside the tail, the master runs at least `qa.min_tail_s` (0.3) past the word, and the last 0.1 s of the finished voice are quiet. Also: voice already sounding at the recording's first frame is only a notice and a review warning (`info.edges.start.unconfirmed_open`), never a failure: `keep` says the first word is whole, no voice follows the edit that the transcript and the removed speech do not account for (`complete_ok`), and the held lead-in frames the render joined (`master.json` `intro_frames`) are the ones the cut planned (`hold_ok`). A cut-off sentence kept on purpose (`edits.json` `keep`) is listed in `info.edges.override`, not failed. Details in `qa.json` `info.edges`. |
+| `edges_clean` | The video neither starts in the first word nor ends on the last (words-engine edits). Start: the first piece begins at least 0.1 s before the voice's onset on the source envelope, at or after the scene start, the first 0.15 s of the finished voice (`work/voice_bus.wav`) are quiet, and the first 0.2 s have no black run of 0.1 s. End: the last kept word is a sentence end and ends at least 0.15 s before the source's end, the level falls under the floor + 6 dB inside the tail, the master runs at least `qa.min_tail_s` (0.3) past the word, and the last 0.1 s of the finished voice are quiet. Also: voice already sounding at the recording's first frame is only a notice and a review warning (`info.edges.start.unconfirmed_open`), never a failure: `keep` says the first word is whole, no voice follows the edit that the transcript and the removed speech do not account for, and the edit ends before the next sentence the recogniser missed (`edges.next_voice`) (`complete_ok`), and the held lead-in frames the render joined (`master.json` `intro_frames`) are the ones the cut planned (`hold_ok`). A cut-off sentence kept on purpose (`edits.json` `keep`) is listed in `info.edges.override`, not failed. Details in `qa.json` `info.edges`. |
 | `platform_<name>` | Duration within the platform's limit, for platforms whose orientation matches the master. |
 | `edl_valid` | The edit list has no validator rejections. |
 | `scan_clean` | `scan` left nothing to review. |
 | `captions` | Caption lint notes stay at or below max(2, one per 20 cues). |
 | `caption_timing` | Every cue in `captions.json` lasts `captions.min_duration`..`max_duration` (shorter only when the captions stage flagged it `short`, and never under 0.25 s except the one cue of an edit shorter than that), starts at least `captions.min_gap_frames` frames after the previous one, at most `captions.max_late` after its first word and before the edit's runtime, and reads at most `captions.max_cps` unless flagged `fast` (the speech outruns the limit). Flagged cues are listed under `info.caption_fast`, `caption_late` and `caption_short`; `info.caption_fast_share` is the share of fast cues and `caption_fast_count` their number (informational); fast cues also get a plain-language warning in `notices`, never a failure. `info.caption_rows` lists cues wrapped past `captions.lines` + 1 rows (`t0`, row count), with a `caption_rows` notice. |
+| `caption_sentences` | No running caption cue runs from one sentence into the next: no full stop followed by more words in the same cue, and no sentence start mid-cue (a capitalised opener such as "And" or "The" the recogniser left without a full stop, never a name or "I"; or a sentence start of `work/sentences.json`). A repeat before the opener ("and And") and a start within a flash of the cue's first word (a forced merge) are allowed; a cue whose text an override changed is skipped. `info.caption_sentences` lists the crossing cues. |
+| `captions_render` | Every emphasis cue's hold frame meets `qa.caption_min_contrast`; when RapidOCR or pytesseract is installed, OCR of the recorded card region must equal the normalized intended text. OCR alone is skipped with an info reason when the extra is absent. |
+| `captions_no_fillers` | Only when `cut.fillers = "remove"`: no filler sound (uh, um, er, per language, plus `cut.filler_words`; case and punctuation ignored) in the final caption words (`work/words_out.json`). A filler the cut had to keep is left out of the captions (`caption_dropped_words`), so one here is a miss. Words an `edits.json` `keep_trims` veto kept are allowed. `info.disfluency` lists what was found. |
+| `edit_no_repeats` | Only when a word-level trim key is `remove`: no phrase of three or more words said twice in a row ("we need to, we need to"), and, with `cut.false_starts` / `cut.repeats` on, no false start or repeated phrase the cut's own rules find (`rushes.trims.leftovers`). |
+| `edit_no_doubles` | Only when a word-level trim key is `remove`: no doubled word ("so so these are"). A warning while `cut.repeats` keeps them, a failure once it removes them. |
+| `align_coverage` | Only when transcribe aligned the words (`work/transcribe.json` `timing: aligned`): at most `qa.max_align_spread` seconds of words placed in equal parts with no timing (`work/words.json` `placed: spread`; in a words.json from before `placed`, a run of three or more unaligned words of one length, end to end). A warning only when under `qa.min_align_coverage` of the words aligned (the rest keep the recogniser's times; word-level trims there stay in, `why: unaligned`). `info.alignment` holds `coverage`, `unaligned_s` and `spread_s`. |
 | `lint` | No hard match from `lint.banned` in the caption text. Soft matches (`lint.soft`) are reported only. |
 | `matte_stability` | Only when the matte stage matted pieces: each piece's matte flickers at most `qa.matte_stability` (share of pixels crossing alpha 0.5 per frame, static-camera frames). |
 | `matte_empty` | Only when the matte stage matted pieces: the subject covers at least `qa.matte_min_area` of the frame where the face track has a face. |
 | `matte_refine_area` | Only when the matte stage refined pieces (`matte.refine`): the refinement lost at most 1 % of the coarse matte's subject inside its box (pixels that were at least 0.5 and fell below it, plus alpha lowered where the coarse matte was above 0.9). |
 | `matte_refine_blocks` | Only when pieces were refined: the refinement added no block structure (blockiness, the gradient energy on 2/4/8/16 px tile borders against inside the tiles in the soft band, at most 1.5 over the coarse matte's own). |
-| `skin_change_mean` | Only when the skin stage retouched pieces: mean change inside skin at most 1.0/255 per piece (the limit is stated at the default strength and scaled by strength / 0.5 above it). |
-| `skin_texture` | Only when skin ran: Laplacian variance of the luma in skin at least 98 % of the source's (pores kept). |
+| `skin_change_mean` | Only when the skin stage retouched pieces: mean change inside skin at most 1.0/255 per piece (the limit is stated at the default strength and scaled by strength / 0.3 above it). |
+| `skin_mask_softness` | Only when skin ran: the narrowest sampled 10--90 % mask edge is at least 1 % of face width. |
+| `skin_texture_kept` | Only when skin ran: high-frequency luma energy remains at least 85 % of the source and the difference-map gradient stays below 0.6/255 per pixel. |
+| `skin_texture` | Compatibility name for the high-frequency luma-energy check. |
 | `skin_shimmer` | Only when skin ran: mean frame-to-frame change of the retouch layer in skin at most 0.25/255 at every strength, measured motion-compensated (the previous frame's layer warped by a landmark affine fit; the fixed-position number is reported as `shimmer_static`, not gated). |
 | `skin_outside` | Only when skin ran: the written piece, decoded, is byte-identical to the source decode outside the mask grown by 1 px (whole chroma cells); not compared (null) with a lossy mezzanine codec. |
 | `bokeh_halo` | Only when the bokeh stage blurred pieces: the composite's halo score (normalised luminance step across the alpha edge band, `picture.halo`) at most 0.05 above the source's on the same alpha. |
 | `bokeh_plate_flicker` | Only when bokeh ran: the blurred background's mean frame difference on static-camera frames no higher than the source background's (+0.05/255). |
 | `bokeh_halo_p90` | Only when bokeh ran: the 90th percentile of the per-pixel halo deviation at most 0.10 above the source's. |
 | `bokeh_band_range` | Only when bokeh ran: on every frame, at most 1e-4 of the soft band's pixels (0.02 <= alpha < 1) outside the local range of subject and blurred-background luma by more than 0.05 plus one stored luma code of rounding uncertainty, or clipped. |
+| `caption_band` | Only when captions are burned with `captions.place = "band"` (the default): every cue's baseline in `captions.json` is the reserved band's, within 2 px at 1080p (scaled with the master height), and no floating overlay box (full-frame pictures aside) enters the band while a caption is on screen. `info.caption_band` holds the band, the baseline in px, the tolerance, and the drifting cues and intruding overlays. |
+| `caption_legibility` | Only for burned running captions with placement boxes: at each cue's middle (over a B-roll span also near its start and end) the picture under the cue's box, without the captions (the B-roll clip while one shows, else the main rush), is darkened by the scrim the cue was given (`captions.scrim`) and measured. A cue fails when the background is busy (strong-edge share above `captions.scrim_busy`) and its brightest detail is within `qa.caption_legible_contrast` (3.0) of the text colour: white glyphs on a white year counter or axis. `info.caption_legibility` lists the failing cues with `busy`, `contrast` and `scrim`. |
 | `overlay_captions` | Only when overlays are registered and captions are burned: no caption cue box (`captions.json` placement) overlaps an overlay box while both are on screen. |
 | `overlay_overlap` | Only with overlays: no two overlay boxes (camera picture-in-picture, graphics) overlap while both are on screen. A full-frame overlay is exempt from the overlay gates. |
+| `overlay_text_size` | Only with text overlays (graphics cards, the chapter strip): each one's smallest text (`text_px`, font size in output pixels; a card without the record is measured from its template) is at least `qa.min_text_px` (30, the lower third's second line) x height / 1080. A text overlay whose size cannot be measured fails. `info.overlay_text` lists the floor, the small and the unmeasured overlays. |
+| `broll_overlays_fade` | Only when an overlay is tied to a fading B-roll shot (it names it in `broll`, or shows for exactly its span, as the camera card over a `screen+cam` span): on every output frame of the shot's fade in or out the overlay is either not shown or at the shot's own opacity (within 0.02), from the plan (alpha fades and the clip's own `pop`). `info.broll_overlay_fades` names the overlay, the shot, the worst difference and when. |
+| `end_card_full_frame` | Only with an end card configured (`graphics.end_card`): it was drawn (a review veto aside), covers the whole frame, and shows its configured title and subtitle (the credit) in full. `info.end_card` says what is wrong. |
 | `overlay_safe` | Only with overlays: every overlay's visible part (its registered `content`, else its whole box; a camera card's shadow room may reach the frame edge) keeps `qa.overlay_margin` of the frame clear on each side and, on a vertical master, clear of each vertical platform's `safe_bottom_px` / `safe_right_px` band (stated at 1080x1920). A `cutout` camera stands on the bottom edge by design: its bottom keeps no margin (the platform band still applies). |
+| `moves_smooth` | Only when the moves stage placed moves: per move the sampled scale and crop centre are monotonic and the largest second difference is at most half the largest first difference (no stepped, zoompan-like path). |
+| `moves_softness` | Only with moves: the effective upscale (scale / source headroom) at most `moves.max_upscale`. |
+| `moves_jump_cuts` | Only with moves: every jump cut without an exemption changes the framing by at least 4% or has its dissolve record. |
+| `moves_cut_step` | Only with moves: the instant scale step at every cut (frame before against first frame after) at most 0.07, so no hard punch jolts. The planner's hard punches step at most 0.06 (1.06x) and get a short soft dissolve; the old instant 1.10x punch fails. Screen cuts, screen-reframe frames and cuts hidden under B-roll are not measured; `info.moves.max_cut_step` and `jarring_cuts` say where. |
 | `bokeh_subject` | Only when bokeh ran: no stored sample of an alpha-1 pixel differs from the base in the delivered piece (outside the face-sharpen ellipse when that is on); skipped for a ProRes mezzanine. |
 
 Alternatives:
@@ -69,11 +98,11 @@ Alternatives:
 |---|---|---|
 | ffmpeg-quality-metrics and VMAF | MIT; BSD-2-Clause-Patent | qa calls ffmpeg's libvmaf filter directly when present. Debian's ffmpeg has no libvmaf filter, so a different build is needed. |
 | pyloudnorm | MIT | Loudness measurement alternative. |
-| A custom lip-sync model | varies | Roadmap; research-grade models have unclear weight licences. |
+| MediaPipe face landmarker | Apache-2.0 | `rushes models fetch face-landmarker`; supplies the deterministic `jawOpen` signal. Missing weights skip the gate. |
 
 ## Profile keys it reads
 
-`[qa]`, `audio.target_lufs`, `render.width`, `render.height`, `captions.max_chars`, `captions.min_duration`, `captions.max_duration`, `captions.max_cps`, `captions.min_gap_frames`, `captions.max_late`, `lint`, `platforms`.
+`[qa]`, `audio.target_lufs`, `render.width`, `render.height`, `captions.max_chars`, `captions.min_duration`, `captions.max_duration`, `captions.max_cps`, `captions.min_gap_frames`, `captions.max_late`, `lint`, `platforms`, `cut.fillers`, `cut.repeats`, `cut.false_starts`, `cut.filler_words`, `cut.max_false_start_words`, `cut.max_restart_words`, `transcribe.language`.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -83,18 +112,25 @@ Alternatives:
 | `qa.max_freeze` | `0.0` | Longest allowed frozen run, seconds; 0 does not check. |
 | `qa.av_sync_ms` | `100.0` | Maximum audio and video duration difference. |
 | `qa.max_pause` | `1.2` | Longest pause left between words in the master. |
+| `qa.tail_max_jump` | `3.0` | tail_continuity: largest unexplained mean-luma step between two frames of the last second (chroma: half). |
+| `broll.max_static_s` | `3.0` | broll_not_static: longest a still B-roll picture without a push-in may stay on screen. |
+| `qa.caption_min_contrast` | `4.5` | Minimum measured emphasis-card text/plate contrast. |
+| `qa.caption_legible_contrast` | `3.0` | `caption_legibility`: minimum text contrast against the brightest detail under a busy cue, after its scrim. |
 | `qa.contact_sheet` | `true` | Write `out/contact.jpg`. |
 | `qa.warn_only` | `["pause_floor"]` | Gate names that warn instead of failing. |
+| `qa.expect_features` | `[]` | Features this video type should use (see "Features used" below); a missing one is a warning, never a failure. |
 | `qa.matte_stability` | `0.010` | matte_stability limit. |
 | `qa.matte_min_area` | `0.02` | matte_empty limit. |
 | `qa.overlay_margin` | `0.02` | overlay_safe: share of the frame each overlay keeps clear on every side. |
 | `qa.min_vmaf` | `90.0` | VMAF level under which `info.vmaf.below_threshold` is set (only with libvmaf; informational). |
+| `qa.min_align_coverage` | `0.9` | Share of words that must align on the audio, else `align_coverage` warns. |
+| `qa.max_align_spread` | `1.0` | Seconds of words spread evenly (no timing) above which `align_coverage` fails. |
 | `lint.banned` | `[]` | Regexes that must never appear in public text. |
 | `lint.soft` | marketing-words regex | Regexes reported but not failed. |
 
 ## Inputs and outputs
 
-- Input: `out/master.mp4`, `work/edl.json`, `work/scan.json`, `work/captions.json`, `work/words_out.json`, and
+- Input: `out/master.mp4`, `work/edl.json`, `work/ingest.json`, `work/layout.json`, `work/scan.json`, `work/captions.json`, `work/words_out.json`, and
   `work/voice_bus.wav` for the informational voice measurements and tone gates.
 - `out/qa.json`: `pass`, per-gate results, `failed`, `warned`, `notices`, and details (resolution, durations, loudness figures, informational voice LRA and per-30-second speech p90 spread, black runs, long pauses, caption lint notes, overlay collisions, VMAF or why it was not measured). `audio_offset` is measured after the intro when one is joined (`master.json` `intro_frames`); `info.audio_offset_ms.bumpers` then says the intro and outro audio themselves are not checked, and a master joined by a render that did not record `intro_frames` is not measured and gets a notice (`audio_offset: not checked (...)`).
 - `out/qa.json` `engines`: one row per stage that ran and engine or external program it used: `stage`, `engine`, `family`, `backend` (for example `cpu`, `remote:cuda`, `encoder libx264`), `version`, `licence`, `isolation` (`inproc`, `subprocess`, `program`). Port engines (matte, face, depth, graphics) come from what `ctx.engines` recorded; external programs and ASR/cut engines get their licence from the component registry. Disabled stages list nothing.
@@ -102,6 +138,27 @@ Alternatives:
 - `out/contact.jpg`: contact sheet, one frame every few seconds.
 
 `rushes publish` refuses to run unless `out/qa.json` says `pass`.
+
+## Features used (`out/features.json`)
+
+Every completed run that goes through qa writes `out/features.json` (`rushes.features/1`, module `rushes/features.py`) at its end, a cached re-run included: which tools fired and how often, read from the run's own artifacts, so it says what the video really got rather than what the profile asked for. The same artifacts always give the same file.
+
+```json
+{"schema": "rushes.features/1",
+ "moves": {"push-in": 3, "punch-in": 2, "cut-cover": 1}, "dissolves": 1,
+ "broll": {"inserts": 2, "footage": 1, "data": 1}, "cards": 1,
+ "graphics": {"lower-third": 1, "chapter-card": 3, "end-card": 1}, "chapter_strip": 4,
+ "layout": {"screen": 2, "appearances": 3}, "camoverlay": 2,
+ "music": {"bed": "calm-pad", "where": ["body"]}, "ambience": "roomtone", "sfx": 4,
+ "captions": {"mode": "running", "cues": 48, "emphasis": 0, "burned": true},
+ "picture": {"matte": true, "skin": true, "bokeh": true, "grade": false, "denoise": false, "pip": false},
+ "intro": true, "outro": false, "chapters": 4, "thumbnails": 3, "shorts": 1, "titles": 5,
+ "expect": {"key": "qa.expect_features", "expected": ["broll", "moves.push-in"], "missing": []}}
+```
+
+Sources: `moves` and `dissolves` from `work/moves.json` (plus camera-card dissolves in `work/camoverlay.json`); `broll` from `work/broll.json` spans; `cards`, `graphics` (by cue kind), `layout` (screen spans and presenter appearances), `camoverlay` (clips) from their stage artifacts; `chapter_strip` from `work/overlays/chapterstrip.json`; `music` (the chosen track and the sections it plays under, or the `audio.music` file), `ambience` from `work/audio.json`; `sfx` from `work/sfx.json` events; `captions` from `work/captions.json` (emphasis = cues with an accent); `picture`: matte, skin and bokeh when the stage processed a piece, grade when `picture.lut` or `picture.eq` is set, denoise, pip; `intro` / `outro` from `out/master.json` (the held lead-in and tail pads do not count); `chapters` from `work/edl.json`; `thumbnails`, `shorts` and `titles` from their stages' records. A missing or unreadable artifact counts as unused.
+
+`qa.expect_features` lists what a video type should use: a section (`"broll"`, `"music"`, `"sfx"`, `"intro"`) or a dotted path into one (`"moves.push-in"`, `"graphics.lower-third"`, `"picture.bokeh"`, `"captions.emphasis"`). A name counts as used when its value is a positive count, true, a name, or a section with anything used. For the features made before qa, qa adds the warn-only gate `expect_features` (always under `warned`, never `failed`), a `notices` line and a `notice` event (kind `warning`) per missing name, naming the feature and the key, and `info.features` (`expected`, `missing`, `after_qa`). Thumbnails, shorts and titles are made after qa, so the run's end checks them; every missing name, of either kind, is listed in `out/features.json` `expect.missing`. A cached re-run keeps qa's earlier result and rewrites `out/features.json`.
 
 ## GPU and hardware
 

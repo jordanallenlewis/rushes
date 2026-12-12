@@ -1,0 +1,1 @@
+Fixed CUDA fp16 matte contours by detecting interior alpha dips, retrying affected batches in fp32, gating stored mattes and cut-out clips, and deriving overlay shadows only from the filled outer silhouette.

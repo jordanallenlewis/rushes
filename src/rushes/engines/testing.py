@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import os
 import tempfile
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -14,6 +16,7 @@ import jsonschema
 from .ports import EngineCtx, EngineError, Manifest, Port, is_permissive
 
 FAKE_PORT: Port = Port("fake", core=False)
+WORKER_TEST_PORT: Port = Port("workertest", core=False)
 
 _GAIN = {"gain": {"type": "integer", "minimum": 1, "default": 1, "description": "Multiplier applied to the value."}}
 
@@ -28,6 +31,52 @@ class FakeRes:
     ok: bool
     value: int
     backend: str
+
+
+@dataclass(frozen=True)
+class WorkerIsolationReq:
+    action: str = "normal"
+    seconds: float = 0.0
+
+
+@dataclass(frozen=True)
+class WorkerIsolationRes:
+    pid: int
+    started: float
+    ended: float
+
+
+@WORKER_TEST_PORT.engine("workertest/isolation", licence="MIT", backends=("cuda", "cpu"), params={}, version="1")
+def worker_isolation(req: WorkerIsolationReq, ctx: EngineCtx) -> WorkerIsolationRes:
+    """Pickle-safe worker-process probe used by the isolation contract tests."""
+    started = time.monotonic()
+    if req.action == "crash":
+        os._exit(23)
+    if req.action == "atexit_crash":  # a runtime that dies in interpreter teardown (CTranslate2 + CUDA on Windows)
+        import atexit
+
+        atexit.register(os._exit, 23)
+    if req.action == "stuck":
+        time.sleep(max(30.0, req.seconds))
+    ctx.log("child log")
+    if ctx.warn is not None:
+        ctx.warn("child warning")
+    if ctx.diagnostics is not None:
+        ctx.diagnostics({"child": os.getpid()})
+    if req.action == "locked":
+        gate = ctx.infer_lock
+        if gate is not None:
+            with gate:
+                started = time.monotonic()
+                time.sleep(req.seconds)
+                ended = time.monotonic()
+        else:
+            time.sleep(req.seconds)
+            ended = time.monotonic()
+    else:
+        time.sleep(req.seconds)
+        ended = time.monotonic()
+    return WorkerIsolationRes(os.getpid(), started, ended)
 
 
 def _compute(req: FakeReq, ctx: EngineCtx) -> FakeRes:

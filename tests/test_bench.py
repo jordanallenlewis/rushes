@@ -183,7 +183,9 @@ class FakeClient(Client):
     def put_blob(self, sha, path):  # pragma: no cover - has_blob is always True
         raise AssertionError
 
-    def run(self, msg, on_log, *, wait_s=0, cancelled=None):
+    # on_warning / on_diagnostics: the worker stream's warning and diagnostics lines (added with the VRAM lease
+    # work); this in-memory worker sends neither, but RemoteEngine always passes the callbacks
+    def run(self, msg, on_log, *, wait_s=0, cancelled=None, on_warning=None, on_diagnostics=None):
         from rushes.engines import EngineCtx
         from rushes.engines.matte import MATTE
         from rushes.engines.remote import decode_value, encode_value

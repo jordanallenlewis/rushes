@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
@@ -212,7 +214,8 @@ def test_bokeh_skips_only_pieces_hidden_by_the_opaque_part_of_a_span():
 
 
 def _mv_plan(covered=None):  # noqa: ANN001, ANN202
-    """Three back-to-back pieces of 360 frames in one sentence: push-in, punch-in (cut 360), push-in (cut 720)."""
+    """Three back-to-back pieces of 360 frames: wide, punch-in (cut 360), push-in (cut 720). The first piece says
+    nothing salient: a push-in no longer leads into a punch-in (hard punches are at most 1.06x, pushes start there)."""
     from rushes.picture import moves as M
 
     pieces = [
@@ -225,7 +228,8 @@ def _mv_plan(covered=None):  # noqa: ANN001, ANN202
     cfg = {"style": "subtle", "max_per_min": 0.0, "max_upscale": 0.0, "over_headroom": "cap", "headroom": 2.0, "vetoes": []}
     cfg |= {"min_gap_s": 0}
     sents = [{"id": k, "t0": k * 13.0 + 0.1, "t1": k * 13.0 + 11.9, "text": "so we can see"} for k in range(3)]
-    sal = [{"id": k, "score": 0.9, "reason": "key_point", "cues": [], "source": "rules"} for k in range(3)]
+    sal = [{"id": k, "score": 0.9 if k else 0.0, "reason": "key_point" if k else "none", "cues": [], "source": "rules"}
+           for k in range(3)]  # fmt: skip
     p = M.plan(pieces, words, faces, 30.0, cfg | ({"covered": covered} if covered is not None else {}),
                sentences=sents, salience=sal)  # fmt: skip
     return p, M.gates(p.doc())[0]
@@ -237,7 +241,7 @@ def _sig(p):  # noqa: ANN001, ANN202
 
 def test_moves_fixture_places_a_punch_in_on_the_first_cut():
     base, gates = _mv_plan()
-    assert [m["kind"] for m in base.moves] == ["push-in", "punch-in", "push-in"]
+    assert [m["kind"] for m in base.moves] == ["punch-in", "push-in"]
     assert all(c["exempt"] is None for c in base.cuts) and gates["moves_jump_cuts"]
 
 
@@ -312,8 +316,17 @@ def test_example_nasa_interview_profile_loads_and_validates():
     ins = p.values["broll.inserts"]["gistemp"]
     assert ins["layout"] == "screen+cam" and "temperature anomal" in ins["phrases"]
     assert p.values["graphics.links"]["temperature anomalies"]["label"] == "GISTEMP data"
-    assert p.values["graphics.lower_third"]["template"] == ""
+    lt = p.values["graphics.lower_third"]
+    # a generic label after the title card: no speaker name or title (the footage's conditions)
+    assert lt["at"] == "after_title" and lt["title"] == "Climate scientist" and not lt.get("subtitle")
+    assert p.values["moves.max_per_min"] >= 6 and p.values["picture.eq"]  # interview polish: punch-ins and a grade
     assert "NASA does not endorse Rushes" in p.values["package.description"]
+    # the toolbox: a B-roll library and montage, stat callouts, title and end cards, captions accents, music and SFX
+    assert p.values["broll.library"] and {"heat", "rain", "sealevel"} <= set(p.values["broll.inserts"])
+    assert {c["title"] for c in p.values["graphics.callouts"].values()} == {"+2°F", "~10°F", "1/5"}
+    assert p.values["graphics.title_card"]["title"] and "NASA" in p.values["graphics.end_card"]["subtitle"]
+    assert p.values["captions.accent_numbers"] and p.values["sound.sfx"] == "subtle" and p.values["sound.music"] == "auto"
+    assert p.values["chapters.strip"] is True
 
 
 def test_captions_see_no_aroll_face_under_a_broll_span():
@@ -576,3 +589,102 @@ def test_a_year_said_twice_is_one_year_not_a_range():
     n = sp["f1"] - sp["f0"]
     assert sp["clip_f1"] == stop and sp["clip_f0"] == max(0, stop - n)
     assert sp["clip_f1"] - sp["clip_f0"] > 1
+
+
+# ------------------------------------------------------------------------------------------------- broll.library
+def _vid(p: Path, size: int = 10) -> Path:
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_bytes(b"\0" * size)
+    return p
+
+
+def test_broll_library_supplies_inserts_the_take_lacks(ctx_factory, tmp_path):
+    from rushes.stages.ingest import broll_files, library_videos
+
+    lib = tmp_path / "lib"
+    heat = _vid(lib / "heat-jellyfish.mp4")
+    _vid(lib / "notes.txt")
+    inserts = {"heat": {"file": "heat-*", "phrases": ["heat waves"]}, "map": {"file": "screen-*", "phrases": ["map"]}}
+    ctx = ctx_factory(**{"broll.enabled": True, "broll.library": str(lib), "broll.inserts": inserts})
+    screen = _vid(ctx.take / "screen-map.mp4")
+    cam = _vid(ctx.take / "cam.mp4", 100)
+    got = broll_files(ctx, [cam, screen])
+    assert got == {"heat": heat, "map": screen}
+    assert library_videos(ctx) == [heat]  # videos only: the notes are never media
+
+
+def test_broll_take_file_wins_over_the_library(ctx_factory, tmp_path):
+    from rushes.stages.ingest import broll_files
+
+    lib = tmp_path / "lib"
+    _vid(lib / "screen-old.mp4", 1000)
+    inserts = {"map": {"file": "screen-*", "phrases": ["map"]}}
+    ctx = ctx_factory(**{"broll.enabled": True, "broll.library": str(lib), "broll.inserts": inserts})
+    screen = _vid(ctx.take / "screen-map.mp4")
+    assert broll_files(ctx, [screen]) == {"map": screen}
+
+
+def test_broll_library_relative_to_the_take_and_missing_is_empty(ctx_factory):
+    from rushes.stages.ingest import library_videos
+
+    ctx = ctx_factory(**{"broll.enabled": True, "broll.library": "../shared", "broll.inserts": {}})
+    assert library_videos(ctx) == []  # no such folder: nothing, never an error
+    clip = _vid(ctx.take.parent / "shared" / "sea-level.mp4")
+    assert library_videos(ctx) == [clip.resolve()]
+    assert library_videos(ctx_factory(**{"broll.enabled": True, "broll.library": ""})) == []
+
+
+def test_ingest_inputs_hash_the_library_clips_an_insert_uses(ctx_factory, tmp_path):
+    from rushes.stages.ingest import _inputs
+
+    lib = tmp_path / "lib"
+    used = _vid(lib / "rain.mp4")
+    unused = _vid(lib / "other.mp4")
+    inserts = {"rain": {"file": "rain*", "phrases": ["rainfall"]}}
+    ctx = ctx_factory(**{"broll.enabled": True, "broll.library": str(lib), "broll.inserts": inserts})
+    _vid(ctx.take / "cam.mp4", 100)
+    got = _inputs(ctx)
+    assert used in got and unused not in got
+
+
+MONTAGE = {
+    "heat": {"kind": "footage", "phrases": ["heat"], "min_s": 1.0, "max_s": 1.0},
+    "rain": {"kind": "footage", "phrases": ["rain"], "min_s": 1.0, "max_s": 1.0},
+}
+
+
+def _montage(gap_words: int):  # noqa: ANN202
+    """'heat' spans 1.0 s from its word; 'rain' starts ``gap_words`` words (0.4 s each) after the first span would
+    have reached it: a 1.2 s start for one filler word, so the A-roll between them is a few frames."""
+    w = _words("heat " + " ".join(["so"] * (2 + gap_words)) + " rain and more words to end the thought here now .")
+    return _plan(w, _sents(w, [len(w) - 1]), [(0.0, 12.0)], MONTAGE, min_gap_s=0.0, lead_s=0.0, join_guard_s=0.0)
+
+
+def test_montage_spans_butt_join_with_no_frame_of_the_speaker_between():
+    p = _montage(0)
+    a, b = p.spans
+    assert 0 < b["f0"] - round(1.0 * FPS) < round(B.FLASH_S * FPS)  # the planned gap was a flash of the A-roll
+    assert a["f1"] == b["f0"] and a["out1"] == b["out0"]
+    assert a["join_out"] == b["id"] and b["join_in"] == a["id"]
+    assert "butt-join" in a["reason"]
+    assert B.flashes(p.spans, FPS) == []
+
+
+def test_a_real_pause_of_the_speaker_between_shots_is_kept():
+    p = _montage(3)  # 1.2 s more: well over FLASH_S
+    a, b = p.spans
+    assert b["f0"] - a["f1"] >= round(B.FLASH_S * FPS)
+    assert "join_out" not in a and "join_in" not in b and B.flashes(p.spans, FPS) == []
+
+
+def test_broll_gate_flags_a_sliver_of_a_roll_or_a_faded_butt_join():
+    from rushes.stages.broll import broll_gates
+
+    sp = lambda i, f0, f1, **k: {"id": f"broll:{i:010x}", "f0": f0, "f1": f1, **k}  # noqa: E731
+    ok, _ = broll_gates({"fps": 30.0, "spans": [sp(1, 0, 30, fade_out=0.0), sp(2, 30, 60, fade_in=0.0), sp(3, 120, 150)]})
+    assert ok == {"broll_no_flash": True}
+    bad, info = broll_gates({"fps": 30.0, "spans": [sp(1, 0, 30), sp(2, 32, 60)]})
+    assert bad == {"broll_no_flash": False} and info["broll_flashes"][0]["frames"] == 2
+    faded, info = broll_gates({"fps": 30.0, "spans": [sp(1, 0, 30, fade=0.2), sp(2, 30, 60, fade=0.2)]})
+    assert faded == {"broll_no_flash": False} and info["broll_flashes"][0]["frames"] == 0
+    assert broll_gates({"fps": 30.0, "spans": [sp(1, 0, 30)]}) == ({}, {})

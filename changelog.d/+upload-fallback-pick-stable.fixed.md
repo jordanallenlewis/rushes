@@ -1,0 +1,1 @@
+The thumbnail picker ranks a frame in a pause ahead of an equally sharp one in its first, cheap pass (as the final score does), so which frame wins no longer depends on encoder noise; the worker publishes uploads on file systems with neither hard links nor an atomic no-replace rename (a sandboxed kernel) by checking and renaming under one lock.

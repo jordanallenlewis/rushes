@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "rushes.moves/1",
   "title": "Camera moves (work/moves.json)",
-  "description": "Moves the render applies to the base picture before the overlays (DESIGN 10.10b): push-in, punch-in (on a salient moment) and ken-burns, each an R2 decision (move:<hash>) with a reason, plus the quiet cut covers (static reframe in moves with kind cut-cover, dissolves in dissolves; decision ids cover:<hash>). cuts: every jump cut with the reason it is exempt from the framing change (null: covered). Read by render (camera crop + one scale), qa (moves_smooth, moves_softness, moves_jump_cuts) and the review pack.",
+  "description": "Moves the render applies to the base picture before the overlays (DESIGN 10.10b): push-in, punch-in (on a salient moment) and ken-burns, plus the flow's slow push-in / pull-out / drift (moves.flow), each an R2 decision (move:<hash>) with a reason, plus the quiet cut covers (static reframe in moves with kind cut-cover, dissolves in dissolves; decision ids cover:<hash>). cuts: every jump cut with the reason it is exempt from the framing change (null: covered). Read by render (camera crop + one scale), qa (moves_smooth, moves_softness, moves_jump_cuts, moves_cut_step) and the review pack.",
   "type": "object",
   "required": [
     "schema",
@@ -82,7 +82,10 @@
               "push-in",
               "punch-in",
               "ken-burns",
-              "cut-cover"
+              "screen-reframe",
+              "cut-cover",
+              "pull-out",
+              "drift"
             ]
           },
           "piece": {
@@ -143,6 +146,7 @@
             "enum": [
               "linear",
               "ease-in-out",
+              "ease-in",
               "ease-out",
               "hold"
             ]
@@ -177,13 +181,28 @@
           },
           "cover": {
             "enum": [
-              "static"
+              "static",
+              "screen-zoom"
             ],
-            "description": "A cut cover (kind cut-cover): a static reframe of the piece after a jump cut where the face visibly jumps; never animated, outside max_per_min and min_gap_s."
+            "description": "A cut cover (kind cut-cover): a static reframe after a visible jump or a subtle screen zoom; never animated, outside max_per_min and min_gap_s."
           },
           "jump_px": {
             "type": "number",
             "description": "How far the face jumped across the cut it covers, px at 1080p."
+          },
+          "flow": {
+            "type": "boolean",
+            "description": "A flow move (moves.flow): part of the slow continuous camera path on face pieces no moment took; never carries an SFX."
+          },
+          "stroke": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "description": "A flow move that runs across cuts is written as one part per piece: [part, parts]."
           }
         },
         "additionalProperties": true
@@ -218,6 +237,20 @@
             ],
             "description": "The cut is covered by a short dissolve (render mixes the frames around it) instead of a framing change."
           },
+          "screen": {
+            "type": "boolean",
+            "description": "Both pieces around this cut are screen segments."
+          },
+          "coverage": {
+            "enum": [
+              "framing-change",
+              "dissolve",
+              "screen-zoom",
+              "screen-reframe",
+              "crossfade"
+            ],
+            "description": "The visible treatment that prevents this cut from being bare."
+          },
           "jump_px": {
             "type": "number",
             "description": "How far the face jumps across this cut, px at 1080p (cuts with a face on both sides); qa fails a cut that says 'no visible jump' with 6 px or more."
@@ -225,6 +258,11 @@
           "card": {
             "type": "string",
             "description": "The B-roll span whose presenter card shows the A-roll across this cut without the camera moves; camoverlay dissolves the card there (camoverlay.json dissolves) and qa fails the cut without it."
+          },
+          "soft": {
+            "type": "integer",
+            "minimum": 2,
+            "description": "The framing change at this cut is softened by a short dissolve of this many frames (dissolves with soften)."
           }
         },
         "additionalProperties": false
@@ -246,6 +284,21 @@
       "minimum": 0,
       "maximum": 1,
       "description": "Least salience (plus delivery lift) a sentence needed to get a move."
+    },
+    "flow": {
+      "type": "boolean",
+      "description": "Flow moves on (moves.flow): slow continuous push-ins, pull-outs and drifts on face pieces."
+    },
+    "idle_s": {
+      "type": "number",
+      "minimum": 0,
+      "description": "Flow: the longest a face piece stays still, and the planned length of one flow move (the style's preset unless the profile sets it)."
+    },
+    "screen_max_zoom": {
+      "type": "number",
+      "minimum": 1,
+      "maximum": 4,
+      "description": "Absolute zoom cap used by automatic screen reframing."
     },
     "dissolves": {
       "type": "array",
@@ -313,6 +366,10 @@
           },
           "rev": {
             "type": "string"
+          },
+          "soften": {
+            "type": "boolean",
+            "description": "A soft cut: the dissolve mixes a hard punch's scale step over a few frames; the framing change still covers the cut."
           }
         },
         "additionalProperties": true
