@@ -54,6 +54,21 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 |---|---|---|---|
 | `range_max_gb` | number | 0.. | Size cap, in GB, of the per-piece range cache that heavy engines (matte, depth, ...) share in the user cache folder; least-recently-used entries are pruned past it. `rushes cache gc` prunes on demand. |
 
+## [generate]
+
+| Key | Type | Allowed | What it does |
+|---|---|---|---|
+| `enabled` | boolean |  | Allow configured media generators. Off uses only the deterministic local plate. |
+| `provider` | string |  | Generation provider: auto follows generate.preference then available local providers; a kind:name value pins one; none uses the deterministic plate. |
+| `preference` | array |  | Provider ids allowed and preferred by auto, in order. Cloud API and CLI providers are considered only when listed here. |
+| `send_frames` | boolean |  | Allow reference frames to be sent to a configured generator. Off by default. |
+| `timeout_s` | number | 1.. | Seconds to wait for one generation provider attempt before falling back. |
+| `max_per_run` | integer | 0.. | Maximum non-fallback generations in one run; 0 means unlimited. |
+| `model` | string |  | Model id for a pinned generator; empty lets the adapter or manifest choose. |
+| `local_model` | string |  | Local diffusion model id or path; empty means local diffusion is unavailable. |
+| `base_url_env` | string |  | Environment variable holding an image API base URL (never put the URL or a key here). |
+| `api_key_env` | string |  | Environment variable holding an image API key (never put a key in a profile). |
+
 ## [models]
 
 | Key | Type | Allowed | What it does |

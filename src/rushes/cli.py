@@ -537,6 +537,10 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         "hyperframes": _hyperframes_status(),
         "remote": remote.as_dict(),
     }
+    from .generate import provider_status  # noqa: PLC0415
+
+    generate_settings = prof.section("generate") if prof is not None else {}
+    data["generate"] = provider_status(generate_settings)
     if getattr(args, "run", None):
         from .examples_check import example_hint  # noqa: PLC0415
 
@@ -567,6 +571,12 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     else:
         L.append("ffmpeg: NOT FOUND (required): install ffmpeg 6+ and put it on PATH")
     L.append("tools: " + ", ".join(f"{k}{'' if v else ' (missing)'}" for k, v in caps["tools"].items()))
+    L.append(
+        "generate: "
+        + ", ".join(
+            f"{p['id']} ({'/'.join(p['capabilities'])}{'' if p['available'] else ', unavailable'})" for p in data["generate"]
+        )
+    )
     if caps["node"]:
         L.append(f"node: {caps['node']} (HyperFrames motion graphics need >= 22.19)")
     hf = data["hyperframes"]

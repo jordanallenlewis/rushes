@@ -58,6 +58,7 @@ graphics = ["rapidocr>=3.0", "onnxruntime>=1.18", "pytesseract>=0.3.13"]  # Apac
 cards = ["playwright>=1.65.3,<1.66", "h11>=0.14,<1"]  # Apache-2.0, MIT; browser installed explicitly by the user
 publish = ["google-api-python-client>=2.100", "google-auth-oauthlib>=1.2"]  # Apache-2.0
 llm-anthropic = ["anthropic>=0.40"]                 # MIT
+generate-local = ["diffusers>=0.32", "torch>=2.2"] # Apache-2.0, BSD-3-Clause
 agent = ["mcp>=2.3,<3"]                             # MIT (tree: MIT/BSD/Apache-2.0); `rushes mcp`, agent adapters (spike)
 cuda = ["faster-whisper>=1.1", "onnxruntime-gpu>=1.18"]   # NVIDIA: CTranslate2 CUDA + ONNX Runtime CUDA EP
 rocm = ["onnxruntime-rocm>=1.18; platform_system == 'Linux'"]  # AMD ROCm EP (wheels from AMD's index; see docs/hardware.md)

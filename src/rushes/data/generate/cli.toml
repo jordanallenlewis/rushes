@@ -1,0 +1,10 @@
+[[provider]]
+name = "codex"
+quality_rank = 70
+model = "gpt-image-1.5"
+output = "{output}"
+command = [
+  "codex", "exec", "--skip-git-repo-check", "-C", "{workdir}",
+  "-s", "workspace-write", "-m", "{model}",
+  "-c", "model_reasoning_effort=low", "-o", "out.md", "{prompt}",
+]

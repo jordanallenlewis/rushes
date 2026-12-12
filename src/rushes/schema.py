@@ -123,6 +123,26 @@ SPEC: dict[str, dict[str, tuple]] = {
             {"minimum": 0},
         ),
     },
+    "generate": {
+        "enabled": (B, "Allow configured media generators. Off uses only the deterministic local plate.", {}),
+        "provider": (
+            S,
+            "Generation provider: auto follows generate.preference then available local providers; a kind:name value pins one; none uses the deterministic plate.",
+            {},
+        ),
+        "preference": (
+            L,
+            "Provider ids allowed and preferred by auto, in order. Cloud API and CLI providers are considered only when listed here.",
+            {"items": {"type": S}},
+        ),
+        "send_frames": (B, "Allow reference frames to be sent to a configured generator. Off by default.", {}),
+        "timeout_s": (F, "Seconds to wait for one generation provider attempt before falling back.", {"minimum": 1}),
+        "max_per_run": (I, "Maximum non-fallback generations in one run; 0 means unlimited.", {"minimum": 0}),
+        "model": (S, "Model id for a pinned generator; empty lets the adapter or manifest choose.", {}),
+        "local_model": (S, "Local diffusion model id or path; empty means local diffusion is unavailable.", {}),
+        "base_url_env": (S, "Environment variable holding an image API base URL (never put the URL or a key here).", {}),
+        "api_key_env": (S, "Environment variable holding an image API key (never put a key in a profile).", {}),
+    },
     "models": {
         "auto_fetch_core": (
             B,

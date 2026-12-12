@@ -468,6 +468,18 @@ proper = {}
 [review]
 signoff = false  # opt-in: hold the render until cut, look and package are signed off (rushes signoff)
 
+[generate]
+enabled = false
+provider = "auto"
+preference = []
+send_frames = false
+timeout_s = 300.0
+max_per_run = 0
+model = ""
+local_model = ""
+base_url_env = ""
+api_key_env = ""
+
 [llm]
 provider = "auto"  # local OpenAI-compatible server on loopback if one answers, else deterministic; "none" to opt out
 base_url = "http://127.0.0.1:8080/v1"
