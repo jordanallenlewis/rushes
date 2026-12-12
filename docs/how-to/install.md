@@ -100,4 +100,4 @@ terminal.
 echo 'export PATH="$(brew --prefix ffmpeg-full)/bin:$PATH"' >> ~/.zprofile
 ```
 
-Tested on: macOS 26.7.3, Apple M3 Max (base steps, on a Mac already in use; extras not tested).
+Tested on: macOS 26.7.3, Apple M3 Max, with Python 3.13 for the extras. Not a clean account.
