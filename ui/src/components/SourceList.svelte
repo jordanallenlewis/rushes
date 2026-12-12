@@ -10,7 +10,7 @@
 <ul class="src" class:compact aria-label="Sources">
   {#each sources as s (s.file)}
     <li data-role={s.role}>
-      <span class="role {s.role}" title={s.from === 'name' ? 'Guessed from the file name; confirmed after ingest' : ''}>{ROLE_LABEL[s.role]}{s.from === 'name' ? '?' : ''}</span>
+      {#if s.role !== 'main' || s.from !== 'name'}<span class="role {s.role}">{s.role === 'main' ? 'Main video' : ROLE_LABEL[s.role]}</span>{/if}
       <span class="file" title={s.file}>{s.file.split('/').pop()}</span>
       {#if resolution(s)}<span class="meta num">{resolution(s)}</span>{/if}
       {#if s.offset}<span class="meta mono num" title="Synced to the main recording">{s.offset > 0 ? '+' : ''}{s.offset.toFixed(2)} s</span>{/if}

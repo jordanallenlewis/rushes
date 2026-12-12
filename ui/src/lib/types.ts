@@ -29,7 +29,20 @@ export interface Capabilities {
   cam_corner?: boolean;
   /** `signoff: true` on run / rerun (hands-on); absent on older serves. */
   signoff: boolean;
+  new_take?: boolean;
+  upload?: boolean;
+  example?: boolean;
+  source_media?: boolean;
 }
+
+export interface ProfileRow { name: string; description: string; }
+export interface ProfileQuestion {
+  id: string; label: string; kind: 'text' | 'choice' | 'boolean' | 'colour' | 'file' | string;
+  choices: (string | boolean)[]; default: string | boolean | number | null; help: string;
+}
+export interface NewTake { take: string; path: string; created: boolean; }
+export interface TakeFile { name: string; size: number; mtime: number; kind: 'video' | 'audio'; }
+export interface TakeFiles { take: string; path: string; files: TakeFile[]; other: number; }
 
 export interface TakeRun {
   profile: string;
