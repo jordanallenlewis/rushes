@@ -12,9 +12,10 @@ scored on the primary rush in one decode (edge density + 4 x frame difference at
 the last group; the corner region mapped through ``picture.fit``; a screen that cannot be read is recorded in
 ``score_error`` and scores calm), the corner is chosen once over all groups (`choose_corners`: ``busy``,
 ``calm_ratio``, ``min_dwell``, ``hide_busy``; side and placement time carry through skipped pieces), and consecutive
-groups on one corner in one style, back to back, become one span. A bottom corner whose card would enter the reserved
-caption band (``rushes.caption_band``) is drawn lifted to sit just above it (the corner is still scored where it is);
-the captions never move for the camera.
+groups on one corner in one style, back to back, become one span. A rounded or circle bottom corner whose card would
+enter the reserved caption band (``rushes.caption_band``) is drawn lifted to sit just above it (the corner is still
+scored where it is). A cut-out always stays on the frame's bottom edge; captions step aside or rewrap around its
+actual box instead.
 
 Styles: ``rounded``, ``circle`` and ``cutout``. The cut-out uses the matte stage's alpha (``work/matte/<range>.mkv``,
 made on the same rush); a sentence group with any required range lacking a matte falls back to ``rounded`` with the
@@ -40,6 +41,8 @@ from .. import overlays
 from ..artifacts import read_artifact, write_artifact
 from ..caption_band import KEYS as BAND_KEYS
 from ..caption_band import lift_px, moved, reserved
+from ..captions_place import GAP as CAPTION_GAP
+from ..captions_place import SIDE as CAPTION_SIDE
 from ..engines.face import display_size, proxy_size
 from ..ffpipe import Pipe
 from ..media import fps_rational, output_colour, probe, video_stream
@@ -220,6 +223,16 @@ def camoverlay_gates(doc: dict) -> tuple[dict[str, bool], dict]:
         return {}, {}
     gates: dict[str, bool] = {}
     info: dict = {}
+    cutouts = [o for o in doc["overlays"] if o.get("style") == "cutout"]
+    if cutouts:
+        floating = []
+        for o in cutouts:
+            _bx, _by, _bw, bh = (int(v) for v in o["box_px"])
+            _ox, oy, _ow, oh = (int(v) for v in o["overlay_px"])
+            if abs(oy + oh - bh) > 1:
+                floating.append({"id": str(o["id"]), "bottom_px": oy + oh, "frame_edge_px": bh})
+        gates["cutout_bottom_edge"] = not floating
+        info["cutout_bottom_edge"] = {"checked": len(cutouts), "floating": floating[:50]}
     if doc.get("consistent", True):
         fps = float(doc.get("fps") or 30.0)
         ovs = sorted(doc["overlays"], key=lambda o: (float(o["out0"]), str(o["id"])))
@@ -829,15 +842,34 @@ def _geometry(
 
 
 def _keep_band(ctx: Ctx, geo: dict, cfg: dict, W: int, H: int) -> None:
-    """Lift every corner spot of ``geo`` whose card (with its shadow room, the registered box) would enter the caption
-    band so it sits just above it (`caption_band.lift_px`): the captions keep one position, the camera card moves.
-    A ``decided`` event per lifted spot. Applied after the corners are scored, so the scores (and the matte stage's
-    plan of cut-out ranges, `planned_matte_ranges`) stay those of the corner itself."""
+    """Lift box-style corner spots whose shadow room would enter the caption band.
+
+    A cut-out is deliberately excluded: its source crop reaches the source bottom and its output geometry must keep
+    reaching the frame bottom. Captions test their actual boxes against a cut-out and use one sideways/narrowed layout
+    for that continuous span. If the configured cut-out is too wide to leave even that narrowed lane, it is scaled
+    down while retaining the same side and bottom anchor. Applied after scoring, so decisions use the true corner.
+    """
     band = reserved(ctx)
     if band is None:
         return
     pad, top = C.shadow_pad(W), int(round(float(cfg["margin"]) * W))
     for s, g in geo.items():
+        if s == "cutout":
+            w, h = g["size"]
+            lines = max(1, int(ctx.p("captions.lines", 1)))
+            min_caption_w = band.w * lines / (lines * 2 + 1)
+            max_cutout_w = int((1 - float(cfg["margin"]) - CAPTION_SIDE - CAPTION_GAP - min_caption_w) * W)
+            bottom_hits = any(band.x < (x + w) / W and x / W < band.x + band.w for x, _y in (g["bottom-left"], g["bottom-right"]))
+            if bottom_hits and 2 <= max_cutout_w < w:
+                nw = max(2, max_cutout_w // 2 * 2)
+                nh = max(2, int(round(h * nw / w / 2)) * 2)
+                before = (g["bottom-left"][0] / W, g["bottom-left"][1] / H, w / W, h / H)
+                g["size"] = (nw, nh)
+                for corner in C.CORNERS:
+                    g[corner] = C.corner_xy(s, corner, nw, nh, float(cfg["margin"]), W, H)
+                x, y = g["bottom-left"]
+                moved(ctx, "camera cut-out", "scale", before, (x / W, y / H, nw / W, nh / H), band)
+            continue
         w, h = g["size"]
         for corner in C.CORNERS:
             x, y = g[corner]

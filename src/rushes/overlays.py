@@ -96,7 +96,8 @@ def register(
     (x, y, w, h, each 0..1 of the frame). ``clip`` is a video or a still image, or None when the file comes later. A
     still is told apart by file extension (.png .jpg .jpeg .webp .bmp) and looped at the output rate by the render.
     ``content`` is the visible element inside ``box`` when the box also holds transparent room (a camera card's soft
-    shadow); qa's safe zone holds ``content``, while caption avoidance and overlap keep using the whole ``box``.
+    shadow); qa's safe zone holds ``content``. Caption avoidance and overlap use the whole ``box`` except for a camera
+    cut-out, whose visible crop is the collision boundary while its shadow may pass behind captions.
     ``style`` is the element's look (a camera's ``rounded``, ``circle`` or ``cutout``); qa lets a ``cutout`` camera stand
     on the bottom edge. ``broll`` names the B-roll overlay this one belongs to (a camera card over a ``screen+cam`` span):
     qa holds it to that B-roll's opacity while the B-roll fades. ``pop`` is the clip's own eased entrance and exit

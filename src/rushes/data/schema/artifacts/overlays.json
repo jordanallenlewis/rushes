@@ -79,7 +79,7 @@
           },
           "content": {
             "type": "object",
-            "description": "The visible element inside box when box also holds transparent room (a camera card's shadow); qa's safe zone holds this one.",
+            "description": "The visible element inside box when box also holds transparent room (a camera card's shadow); qa's safe zone holds this one, and captions avoid this boundary for a camera cutout.",
             "required": [
               "x",
               "y",

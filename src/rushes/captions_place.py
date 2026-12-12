@@ -1,8 +1,9 @@
 """Caption placement (DESIGN 10.14).
 
-``captions.place = "band"`` (the default): every cue on the one fixed baseline (``captions.position``) for the whole
-video; the caption band is reserved and every other element keeps out of it (``rushes.caption_band``), so captions
-never jump. Only the style follows the picture (the halo below).
+``captions.place = "band"`` (the default): every cue stays on the one fixed baseline (``captions.position``). Other
+elements keep out of the reserved band except a bottom-anchored camera cut-out: each actual caption box is checked
+against it, and only a colliding continuous cut-out span gets one stable sideways or narrower caption layout. The
+baseline never changes and captions do not jump from word to word. Only the style follows the picture (the halo below).
 
 ``captions.place = "auto"`` (the older rule): per cue, the first baseline whose box is clear of faces, overlays and
 busy UI. All times are output time and all boxes are normalised ``(x, y, w, h)`` of the frame. Candidates are the default
@@ -38,6 +39,7 @@ EPS = 1e-9
 SIDE = 0.05  # a cue shifted sideways keeps this much of the frame width clear at the edge
 GAP = 0.01  # and this much between it and the overlay it steps around
 NARROW = (0.8, 0.65, 0.5)  # a pinned cue that cannot step aside rewraps at these shares of its longest row
+CUTOUT_NARROW = (*NARROW, 0.4, 0.3, 0.25)  # vertical cut-outs can require narrower, taller caption rows
 EDGE_STRONG = 32  # gradient magnitude (0..255) that counts as an edge pixel in the busy-UI measure
 
 Box = tuple[float, float, float, float]
@@ -171,6 +173,108 @@ def _banded(c: dict, overlays: list[dict], activity: Callable | None, cfg: dict,
     return d
 
 
+def _is_cutout(o: dict) -> bool:
+    return o.get("kind") == "camera" and o.get("style") == "cutout" and o.get("box")
+
+
+def _banded_cutouts(
+    cues: list[dict], overlays: list[dict], activity: Callable | None, cfg: dict, W: int, H: int, rewrap
+) -> list[dict]:  # noqa: ANN001
+    """Band placement with one horizontal layout per continuous cut-out span.
+
+    Centred cues that miss the corner silhouette's registered box are untouched. If any cue in a span hits it, all
+    cues in that span use the nearest common centre; only when no centre works are they rewrapped to a common width.
+    """
+    out = [_banded(c, overlays, activity, cfg, W, H) for c in cues]
+    cutouts = sorted((o for o in overlays if _is_cutout(o)), key=lambda o: (float(o["out0"]), float(o["out1"])))
+    segments: list[list[dict]] = []
+    for o in cutouts:
+        if segments and float(o["out0"]) <= max(float(x["out1"]) for x in segments[-1]) + EPS:
+            segments[-1].append(o)
+        else:
+            segments.append([o])
+    configured_lines = max(1, int(cfg.get("lines", 1)))
+    max_lines = configured_lines * 2 + 1
+    for segment in segments:
+        t0, t1 = min(float(o["out0"]) for o in segment), max(float(o["out1"]) for o in segment)
+        indices = [i for i, c in enumerate(cues) if float(c["t0"]) < t1 and t0 < float(c["t1"])]
+        if not indices:
+            continue
+
+        def blockers(i: int, active: list[dict] = segment) -> list[Box]:
+            c = cues[i]
+            return [
+                (
+                    (o.get("content") or o["box"])["x"],
+                    (o.get("content") or o["box"])["y"],
+                    (o.get("content") or o["box"])["w"],
+                    (o.get("content") or o["box"])["h"],
+                )
+                for o in active
+                if float(o["out0"]) < float(c["t1"]) and float(c["t0"]) < float(o["out1"])
+            ]
+
+        if all(not any(intersection(out[i]["box"], b) > EPS for b in blockers(i)) for i in indices):
+            continue
+        longest = max((max((len(x) for x in _lines(cues[i])), default=1) for i in indices), default=1)
+        wraps = [None]
+        if rewrap is not None:
+            wraps += list(dict.fromkeys(max(1, int(longest * f)) for f in CUTOUT_NARROW))
+        chosen = None
+        for wrap in wraps:
+            layouts = {}
+            valid = True
+            for i in indices:
+                lines = list(_lines(cues[i])) if wrap is None else list(rewrap(i, wrap))
+                if len(lines) > max_lines:
+                    valid = False
+                    break
+                cc = {**cues[i], "lines": lines}
+                layouts[i] = (cc, cue_box(cc, float(cfg["position"]), cfg, W, H))
+            if not valid:
+                continue
+            centres = {0.5}
+            for i, (_cc, box) in layouts.items():
+                centres.update(_shifts(box, [b for b in blockers(i) if intersection(box, b) > EPS]))
+            for cx in sorted(centres, key=lambda x: abs(x - 0.5)):
+                boxes = {i: cue_box(cc, float(cfg["position"]), cfg, W, H, cx) for i, (cc, _box) in layouts.items()}
+                if all(not any(intersection(boxes[i], b) > EPS for b in blockers(i)) for i in indices):
+                    chosen = wrap, cx, layouts, boxes
+                    break
+            if chosen:
+                break
+        if chosen is None:
+            for i in indices:
+                out[i]["warning"] = (
+                    f"no horizontal caption lane beside the bottom-anchored cut-out at {t0:.2f}-{t1:.2f} s; "
+                    "reduce camoverlay.size"
+                )
+            continue
+        wrap, cx, layouts, boxes = chosen
+        for i in indices:
+            out[i]["cx"], out[i]["box"] = cx, boxes[i]
+            out[i].pop("warning", None)
+            if wrap is not None:
+                out[i]["wrap"], out[i]["lines"] = wrap, layouts[i][0]["lines"]
+            info = activity(float(cues[i]["t0"]), float(cues[i]["t1"]), boxes[i]) if activity is not None else {}
+            luma = info.get("luma")
+            out[i].update(
+                {
+                    "luma": luma,
+                    "busy": info.get("busy"),
+                    "style": "halo" if luma is not None and luma > float(cfg.get("halo_above", 150)) else "plain",
+                }
+            )
+            remaining = [o for o in overlays if not _is_cutout(o)]
+            if any(
+                intersection(boxes[i], b) > EPS for b in _overlay_boxes(remaining, float(cues[i]["t0"]), float(cues[i]["t1"]))
+            ):
+                out[i]["warning"] = (
+                    f"an overlay enters the caption band at {float(cues[i]['t0']):.2f}-{float(cues[i]['t1']):.2f} s"
+                )
+    return out
+
+
 def place_cues(
     cues: list[dict],
     faces: dict | None,
@@ -193,7 +297,7 @@ def place_cues(
     default = float(cfg["position"])
     cands = [default] + [float(c) for c in cfg.get("candidates") or [] if float(c) != default]
     if str(cfg.get("place", "band")) == "band":
-        return [_banded(c, overlays, activity, cfg, W, H) for c in cues]
+        return _banded_cutouts(cues, overlays, activity, cfg, W, H, rewrap)
     auto = str(cfg.get("place", "band")) == "auto"
     busy_max, halo_above = float(cfg.get("busy", 0.06)), float(cfg.get("halo_above", 150))
     out = []

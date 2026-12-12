@@ -33,6 +33,10 @@ the camera instead.
   same rounded fallback rather than changing shape or size between groups. `keep_foreground = "auto"` unions the
   matte stage's cached stationary attached-object mask (for example a desk microphone) into the cut-out alpha. The
   camera picture is only cropped and scaled; a face is never generated or altered (ADR 0010).
+- **Captions**: rounded and circle cards retain the reserved-band lift. A cut-out remains bottom-anchored; centred
+  captions that miss it horizontally do not move, and colliding captions use one sideways or narrower layout for the
+  continuous cut-out span. Only when the configured size leaves no such lane is the cut-out scaled down, still on the
+  bottom edge.
 - **Over B-roll** (`screen+cam` spans): the card belongs to its B-roll shot. Where the shot fades in or out, the card
   fades with it (the span's `fade_in` / `fade_out` and curve as the overlay's alpha fade), so it never hangs over the
   dissolve at full opacity; it pops on its own only where the shot cuts to another shot. The overlay names its
@@ -88,8 +92,9 @@ Clips are not range-cached; they are rendered again whenever the stage re-runs.
   `alpha_stability`. Its inputs are keyed on `matte.json`, which changes
   whenever the matte stage's alpha files can.
 
-QA adds `overlay_geometry_stable` (one size and position except recorded eased changes) and, for a foreground-clamped
-cut-out, `overlay_alpha_stable` (static-region frame-to-frame alpha change at most 0.002).
+QA adds `overlay_geometry_stable` (one size and position except recorded eased changes), `cutout_bottom_edge` (every
+cut-out reaches the registered frame bottom) and, for a foreground-clamped cut-out, `overlay_alpha_stable`
+(static-region frame-to-frame alpha change at most 0.002).
 
 ## How to drive it
 

@@ -1495,19 +1495,18 @@ def overlay_gates(
     """``overlay_captions`` (no caption cue box over an overlay box while both show), ``overlay_overlap`` (no two
     overlays over each other at the same time) and ``overlay_safe`` (every overlay's visible ``content``, or its whole
     box when it registered none, inside ``safe_zone``; a camera card's shadow room may reach the frame edge). A
-    ``cutout`` camera (``style`` in the manifest) stands the person on the bottom edge by design, so its bottom keeps no
-    margin; it still keeps clear of a vertical platform's bottom UI band, and its other edges keep the margin. Times
-    are output seconds, boxes normalised ``(x, y, w, h)``. A full-frame overlay (a picture replacing the base) is
-    exempt. No overlays, no gates."""
+    ``cutout`` camera (``style`` in the manifest) stands the person on the frame bottom by design in landscape and
+    vertical formats, so its bottom keeps no margin or platform-UI inset; its other edges keep the margin. Times are
+    output seconds, boxes normalised ``(x, y, w, h)``. A full-frame overlay (a picture replacing the base) is exempt.
+    No overlays, no gates."""
     ovs = [o for o in overlays if o.get("box") and not _full_frame(_box(o["box"]))]
     if not ovs:
         return {}, {}
     sx0, sy0, sx1, sy1 = safe_zone(W, H, margin, platforms)
-    floor = safe_zone(W, H, 0.0, platforms)[3]  # the bottom a cut-out may stand on: the frame edge or the UI band
     unsafe = []
     for o in ovs:
         x, y, w, h = _box(o.get("content") or o["box"])
-        bottom = floor if o.get("kind") == "camera" and o.get("style") == "cutout" else sy1
+        bottom = 1.0 if o.get("kind") == "camera" and o.get("style") == "cutout" else sy1
         if x < sx0 - EPS_EDGE or y < sy0 - EPS_EDGE or x + w > sx1 + EPS_EDGE or y + h > bottom + EPS_EDGE:
             unsafe.append(o["id"])
     overlaps = []
@@ -1522,7 +1521,9 @@ def overlay_gates(
             continue
         for o in ovs:
             t0, t1 = max(float(c["t0"]), o["out0"]), min(float(c["t1"]), o["out1"])
-            if t1 > t0 and _inter(_box(c["box"]), _box(o["box"])) > EPS_AREA:
+            cutout = o.get("kind") == "camera" and o.get("style") == "cutout"
+            target = o.get("content") if cutout and o.get("content") else o["box"]
+            if t1 > t0 and _inter(_box(c["box"]), _box(target)) > EPS_AREA:
                 hits.append({"overlay": o["id"], "t0": round(t0, 3), "t1": round(t1, 3)})
     g = {"overlay_captions": not hits, "overlay_overlap": not overlaps, "overlay_safe": not unsafe}
     info = {
@@ -1882,8 +1883,8 @@ BAND_TOLERANCE_PX = 2.0  # caption baseline drift allowed at 1080 lines, scaled 
 def caption_band_gate(placement: dict, overlays: list[dict], H: int) -> tuple[bool | None, dict]:
     """``caption_band``: with a reserved caption band (``placement["band"]``, ``captions.place = "band"``) every cue's
     baseline is the band's, within ``BAND_TOLERANCE_PX`` x ``H / 1080`` px, and no floating overlay box (full-frame
-    pictures and caption-layer entries aside) enters the band while a caption is on screen. ``(None, {})`` when no band
-    was reserved (no gate)."""
+    pictures and caption-layer entries aside) enters the band while a caption is on screen. A cut-out is checked
+    against each actual cue box instead of the whole band. ``(None, {})`` when no band was reserved (no gate)."""
     if not placement.get("band"):
         return None, {}
     band = Band.from_dict(placement["band"])
@@ -1898,11 +1899,12 @@ def caption_band_gate(placement: dict, overlays: list[dict], H: int) -> tuple[bo
     for o in overlays:
         if not o.get("box") or o.get("layer") in {"base", "caption"} or _full_frame(_box(o["box"])):
             continue
-        if not band.hits(_box(o["box"])):
-            continue
         for c in cues:
             t0, t1 = max(float(c["t0"]), float(o["out0"])), min(float(c["t1"]), float(o["out1"]))
-            if t1 > t0:
+            cutout = o.get("kind") == "camera" and o.get("style") == "cutout"
+            target = _box(c["box"]) if cutout and c.get("box") else band.box
+            overlay_box = o.get("content") if cutout and o.get("content") else o["box"]
+            if t1 > t0 and _inter(target, _box(overlay_box)) > EPS_AREA:
                 intrusions.append({"overlay": o["id"], "owner": o.get("owner"), "t0": round(t0, 3), "t1": round(t1, 3)})
                 break
     info = {
