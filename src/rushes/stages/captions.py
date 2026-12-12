@@ -1221,7 +1221,9 @@ def build_emphasis_subs(
     def pos(k: int) -> str:
         baseline = float(placed[k]["baseline"]) if placed else default_y
         x = int(W * float(placed[k].get("cx", 0.5))) if placed and cx is None else W // 2 if cx is None else cx
-        return f"{{\\an2\\pos({x},{int(H * baseline)})\\blur{max(1.0, round(fs * 0.045, 1))}}}"
+        scale = float(placed[k].get("scale", 1.0)) if placed else 1.0
+        size = "" if scale == 1.0 else f"\\fs{max(1, round(fs * scale))}\\bord{max(1.0, round(st.outline * scale, 1))}"
+        return f"{{\\an2\\pos({x},{int(H * baseline)})\\blur{max(1.0, round(fs * 0.045, 1))}{size}}}"
 
     ass_c = lambda h: f"&H00{h[4:6]}{h[2:4]}{h[0:2]}&"  # noqa: E731  (ASS colours are BGR)
     accent = ass_c((B.get("accent_color") or EMPHASIS_ACCENT).lstrip("#"))
@@ -1816,6 +1818,7 @@ def _emphasis_captions(
                         "style": "emphasis",
                         "box": list(p["box"]),
                     }
+                    | ({"scale": p["scale"]} if p.get("scale") else {})
                     | ({"warning": p["warning"]} if p.get("warning") else {})
                     for p in placed
                 ],

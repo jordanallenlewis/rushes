@@ -40,6 +40,7 @@ SIDE = 0.05  # a cue shifted sideways keeps this much of the frame width clear a
 GAP = 0.01  # and this much between it and the overlay it steps around
 NARROW = (0.8, 0.65, 0.5)  # a pinned cue that cannot step aside rewraps at these shares of its longest row
 CUTOUT_NARROW = (*NARROW, 0.4, 0.3, 0.25)  # vertical cut-outs can require narrower, taller caption rows
+CUTOUT_SCALE = (0.95, 0.9, 0.85, 0.8, 0.75, 0.7)  # a one-line cue that cannot rewrap (emphasis) is set this much smaller
 EDGE_STRONG = 32  # gradient magnitude (0..255) that counts as an edge pixel in the busy-UI measure
 
 Box = tuple[float, float, float, float]
@@ -183,7 +184,8 @@ def _banded_cutouts(
     """Band placement with one horizontal layout per continuous cut-out span.
 
     Centred cues that miss the corner silhouette's registered box are untouched. If any cue in a span hits it, all
-    cues in that span use the nearest common centre; only when no centre works are they rewrapped to a common width.
+    cues in that span use the nearest common centre; only when no centre works are they rewrapped to a common width, or, without ``rewrap`` (a one-line emphasis card),
+    set smaller by one common ``scale``.
     """
     out = [_banded(c, overlays, activity, cfg, W, H) for c in cues]
     cutouts = sorted((o for o in overlays if _is_cutout(o)), key=lambda o: (float(o["out0"]), float(o["out1"])))
@@ -217,11 +219,14 @@ def _banded_cutouts(
         if all(not any(intersection(out[i]["box"], b) > EPS for b in blockers(i)) for i in indices):
             continue
         longest = max((max((len(x) for x in _lines(cues[i])), default=1) for i in indices), default=1)
-        wraps = [None]
+        tries: list[tuple[int | None, float]] = [(None, 1.0)]
         if rewrap is not None:
-            wraps += list(dict.fromkeys(max(1, int(longest * f)) for f in CUTOUT_NARROW))
+            tries += [(m, 1.0) for m in dict.fromkeys(max(1, int(longest * f)) for f in CUTOUT_NARROW)]
+        else:
+            tries += [(None, f) for f in CUTOUT_SCALE]
         chosen = None
-        for wrap in wraps:
+        for wrap, scale in tries:
+            sized = cfg if scale == 1.0 else {**cfg, "size": float(cfg["size"]) * scale}
             layouts = {}
             valid = True
             for i in indices:
@@ -230,16 +235,16 @@ def _banded_cutouts(
                     valid = False
                     break
                 cc = {**cues[i], "lines": lines}
-                layouts[i] = (cc, cue_box(cc, float(cfg["position"]), cfg, W, H))
+                layouts[i] = (cc, cue_box(cc, float(cfg["position"]), sized, W, H))
             if not valid:
                 continue
             centres = {0.5}
             for i, (_cc, box) in layouts.items():
                 centres.update(_shifts(box, [b for b in blockers(i) if intersection(box, b) > EPS]))
             for cx in sorted(centres, key=lambda x: abs(x - 0.5)):
-                boxes = {i: cue_box(cc, float(cfg["position"]), cfg, W, H, cx) for i, (cc, _box) in layouts.items()}
+                boxes = {i: cue_box(cc, float(cfg["position"]), sized, W, H, cx) for i, (cc, _box) in layouts.items()}
                 if all(not any(intersection(boxes[i], b) > EPS for b in blockers(i)) for i in indices):
-                    chosen = wrap, cx, layouts, boxes
+                    chosen = wrap, scale, cx, layouts, boxes
                     break
             if chosen:
                 break
@@ -250,12 +255,14 @@ def _banded_cutouts(
                     "reduce camoverlay.size"
                 )
             continue
-        wrap, cx, layouts, boxes = chosen
+        wrap, scale, cx, layouts, boxes = chosen
         for i in indices:
             out[i]["cx"], out[i]["box"] = cx, boxes[i]
             out[i].pop("warning", None)
             if wrap is not None:
                 out[i]["wrap"], out[i]["lines"] = wrap, layouts[i][0]["lines"]
+            if scale != 1.0:
+                out[i]["scale"] = scale
             info = activity(float(cues[i]["t0"]), float(cues[i]["t1"]), boxes[i]) if activity is not None else {}
             luma = info.get("luma")
             out[i].update(
