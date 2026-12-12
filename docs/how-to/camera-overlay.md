@@ -53,13 +53,17 @@ face fills), `shadow` and `morph_s` (the pop in and out) are in the [stage page]
 
 Every stage that draws over the picture registers its boxes in output time (`work/overlays/*.json`). Graphics place
 their cards clear of the camera box and of faces. Captions keep one fixed position for the whole video (the caption
-band, `captions.place = "band"`): a bottom-corner camera card that would reach into it is drawn lifted to sit just
-above it (a `cutout` camera then no longer stands on the bottom edge), and the captions never move for it. Then qa
-checks the master: `caption_band` (one caption baseline, nothing in the band while a caption shows), `overlay_captions` (no burned caption over an overlay while both show),
+band, `captions.place = "band"`): a rounded or circle card that reaches into it is lifted above it. A `cutout` always
+stays on the bottom edge. Its actual horizontal overlap is checked first; clear centred captions remain untouched,
+while captions that would collide use one stable sideways or narrower layout for the continuous cut-out span. The
+camera stage scales an unusually wide cut-out down only when the configured caption rows cannot fit beside it,
+retaining the bottom anchor. Then qa
+checks the master: `caption_band` (one caption baseline, no unhandled collision in the band), `overlay_captions` (no burned caption over an overlay while both show),
 `overlay_overlap` (no two overlays over each other) and `overlay_safe` (the visible card inside the title-safe margin
 and the platform's UI bands; its soft shadow may run to the edge). A failure there fails the run. The `cutout` style
-stands the person on the bottom edge on purpose, so `overlay_safe` lets a cut-out camera's bottom reach the frame edge;
-its other edges keep the margin, and on a vertical master it still keeps clear of the platform's bottom UI band.
+stands the person on the bottom edge on purpose, so `overlay_safe` lets its bottom reach the frame edge in landscape
+and vertical masters; its other edges still keep the title-safe and platform side margins. `cutout_bottom_edge` fails
+if a rendered cut-out floats above that edge.
 
 ## When the camera is not shown
 

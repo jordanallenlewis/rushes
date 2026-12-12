@@ -404,6 +404,10 @@ GATE_HELP: dict[str, GateHelp] = {
         "An overlay sits outside the safe zone, where a player or platform UI can hide it.",
         "Raise its margin (picture.pip_margin, camoverlay.margin) or lower qa.overlay_margin.",
     ),
+    "cutout_bottom_edge": GateHelp(
+        "A camera cut-out floats above the frame bottom, leaving the person's source crop ending in a visible horizontal cut.",
+        "Re-run from camoverlay. If it still floats, lower camoverlay.size so the captions have room beside the cut-out.",
+    ),
     # ---- thumbnails (out/thumbnails.json, per candidate)
     "face_present": GateHelp(
         "No analyzed face is available in the selected real frame.",

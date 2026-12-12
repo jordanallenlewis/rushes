@@ -9,11 +9,12 @@ emphasis mode the band is the emphasis card's one boxed line (up to ``EMPHASIS_C
 covers about 0.79-0.94 of the frame height (16 %), inside title-safe.
 
 No other element may enter the band: lower thirds, link, chapter and end cards, stat callouts, the chapter strip, the
-camera card, source cards. Each owner asks `clear_of` for a box clear of it: kept when it misses the band, else slid
+box-style camera card, source cards. Each owner asks `clear_of` for a box clear of it: kept when it misses the band, else slid
 beside it, else lifted to sit just above it, else (where the owner allows) shrunk into the room above it; with no
 room it is left out with the reason. Every move is a ``decided`` event of the owning stage (`moved`). qa gate
 ``caption_band`` checks the result: one caption baseline for every cue and no overlay box in the band while a
-caption shows.
+caption shows. A camera cut-out is the exception: it stays on the bottom edge and the actual cue boxes keep clear of
+its visible crop.
 
 ``place = "auto"`` keeps the older per-cue avoidance (captions lift over faces and overlays; no band is reserved) and
 ``place = "off"`` a fixed baseline without a band. Captions that are not burned in (``captions.burn = false``,
@@ -195,7 +196,13 @@ def moved(ctx: Ctx, what: str, how: str, before: Any, after: Any, band: Band | N
     """The ``decided`` event of a placement the band changed: ``what`` moved (``how``) from ``before`` to ``after``."""
     if band is None:
         return
-    verb = {"side": "slid beside", "lift": "lifted above", "shrink": "shrunk above", "no room": "left out: no room above"}
+    verb = {
+        "side": "slid beside",
+        "lift": "lifted above",
+        "shrink": "shrunk above",
+        "scale": "scaled beside",
+        "no room": "left out: no room above",
+    }
     ctx.events.decided(
         f"{what}: {verb.get(how, how)} the caption band",
         f"the captions keep one fixed position for the whole video (band y {band.y:.3f}-{band.y + band.h:.3f}); "

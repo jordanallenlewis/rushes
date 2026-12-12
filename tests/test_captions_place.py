@@ -25,6 +25,10 @@ def overlay(box, out0=0.0, out1=10.0, id="gfx-1"):
     return {"id": id, "owner": "graphics", "out0": out0, "out1": out1, "box": {"x": x, "y": y, "w": w, "h": h}, "z": 1}
 
 
+def cutout(box, out0=0.0, out1=10.0, id="cam-1"):
+    return overlay(box, out0, out1, id) | {"owner": "camoverlay", "kind": "camera", "style": "cutout"}
+
+
 def face(box, t0=0.0, t1=10.0, step=0.5):
     n = int((t1 - t0) / step) + 1
     return {"samples": [{"t": t0 + i * step, "box": list(box)} for i in range(n)]}
@@ -67,6 +71,67 @@ def test_bright_background_uses_halo():
     assert c["style"] == "halo"
     [d] = place_cues([cue()], {"samples": []}, [], lambda t0, t1, box: {"busy": 0.0, "luma": 90.0}, CFG, W, H)
     assert d["style"] == "plain"
+
+
+def test_band_caption_stays_centred_when_it_misses_a_bottom_cutout_horizontally():
+    cfg = CFG | {"place": "band", "lines": 2}
+    card = cutout((0.02, 0.55, 0.22, 0.45))
+    [p] = place_cues([cue(text="Short caption")], None, [card], None, cfg, W, H)
+    assert p["baseline"] == cfg["position"] and p["cx"] == 0.5 and not p.get("wrap")
+    assert inter(p["box"], (0.02, 0.55, 0.22, 0.45)) == 0
+
+
+def test_wide_band_captions_share_one_stable_lane_beside_a_bottom_cutout():
+    cfg = CFG | {"place": "band", "lines": 2}
+    card = cutout((0.70, 0.55, 0.30, 0.45), 1.0, 5.0)
+    cues = [cue(1.2, 2.0, "A caption line that reaches the presenter"), cue(2.0, 3.0, "A much shorter line")]
+
+    def rewrap(i, m):
+        words, rows, row = cues[i]["text"].split(), [], ""
+        for word in words:
+            if row and len(row) + len(word) + 1 > m:
+                rows.append(row)
+                row = word
+            else:
+                row = f"{row} {word}".strip()
+        return [*rows, row]
+
+    placed = place_cues(cues, None, [card], None, cfg, W, H, rewrap=rewrap)
+    assert placed[0]["cx"] == placed[1]["cx"] < 0.5
+    assert all(p["baseline"] == cfg["position"] and inter(p["box"], (0.70, 0.55, 0.30, 0.45)) == 0 for p in placed)
+
+
+def test_one_line_emphasis_cards_shrink_together_beside_a_bottom_cutout():
+    card = cutout((0.02, 0.55, 0.23, 0.45), 1.0, 5.0)
+    cfg = {**CFG, "place": "band", "position": 0.86, "size": 0.12, "bold": True, "box": 1.0}
+    cues = [cue(1.2, 2.0, "SEVEN SMALL CHECKS"), cue(3.0, 4.0, "ONE RULE"), cue(6.0, 7.0, "SEVEN SMALL CHECKS")]
+    wide, short, later = place_cues(cues, None, [card], None, cfg, 1920, 1080)
+    assert wide["scale"] == short["scale"] < 1.0 and wide["cx"] == short["cx"]
+    assert "scale" not in later and later["cx"] == 0.5
+    assert len({p["baseline"] for p in (wide, short, later)}) == 1
+    assert not any(p.get("warning") for p in (wide, short, later))
+    content = tuple((card.get("content") or card["box"])[k] for k in "xywh")
+    assert inter(wide["box"], content) == 0 and inter(short["box"], content) == 0
+
+
+def test_vertical_band_caption_moves_sideways_while_cutout_keeps_the_bottom_lane():
+    cfg = CFG | {"place": "band", "lines": 2, "size": 0.04}
+    card = cutout((0.58, 0.55, 0.42, 0.45))
+    words = "Vertical captions stay beside the presenter".split()
+
+    def rewrap(_i, m):
+        rows, row = [], ""
+        for word in words:
+            if row and len(row) + len(word) + 1 > m:
+                rows.append(row)
+                row = word
+            else:
+                row = f"{row} {word}".strip()
+        return [*rows, row]
+
+    [p] = place_cues([cue(text=" ".join(words))], None, [card], None, cfg, 1080, 1920, rewrap=rewrap)
+    assert p["baseline"] == cfg["position"] and p["cx"] < 0.5
+    assert inter(p["box"], (0.58, 0.55, 0.42, 0.45)) == 0
 
 
 def test_busy_ui_lifts_caption_unless_a_face_is_on_screen():

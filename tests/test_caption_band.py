@@ -214,6 +214,18 @@ def test_gate_fails_an_overlay_in_the_band_while_a_caption_shows():
     assert caption_band_gate(_placement([0.915] * 4), [gap, full], H)[0] is True
 
 
+def test_gate_allows_a_cutout_in_the_band_only_when_actual_caption_boxes_miss_it():
+    from rushes.stages.qa import caption_band_gate
+
+    cam = overlay((0.0, 0.55, 0.25, 0.45), id="cam-cutout") | {"kind": "camera", "style": "cutout"}
+    clear = _placement([0.915])
+    clear["cues"][0]["box"] = [0.35, 0.8, 0.3, 0.1]
+    assert caption_band_gate(clear, [cam], H)[0] is True
+    clear["cues"][0]["box"] = [0.15, 0.8, 0.3, 0.1]
+    ok, info = caption_band_gate(clear, [cam], H)
+    assert ok is False and info["intrusions"][0]["overlay"] == "cam-cutout"
+
+
 def test_gate_is_absent_without_a_band():
     from rushes.stages.qa import caption_band_gate
 

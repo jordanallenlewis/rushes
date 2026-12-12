@@ -250,6 +250,17 @@ def test_overlay_over_a_caption_fails():
     assert info["overlays"]["caption_hits"][0]["overlay"] == "g1"
 
 
+def test_cutout_shadow_room_may_pass_behind_a_caption_but_visible_crop_may_not():
+    from rushes.stages.qa import overlay_gates
+
+    cam = _cam("cam-0", "cutout", 0.65, 0.55, 0.35, 0.45)
+    cam["content"] = {"x": 0.70, "y": 0.58, "w": 0.30, "h": 0.42}
+    cue = {"t0": 1.0, "t1": 2.0, "box": [0.60, 0.80, 0.08, 0.08]}
+    assert overlay_gates([cam], [cue], 1920, 1080, 0.0, [])[0]["overlay_captions"] is True
+    cue["box"] = [0.68, 0.80, 0.08, 0.08]
+    assert overlay_gates([cam], [cue], 1920, 1080, 0.0, [])[0]["overlay_captions"] is False
+
+
 def test_overlays_overlapping_each_other_fail():
     from rushes.stages.qa import overlay_gates
 
@@ -316,13 +327,13 @@ def test_cutout_camera_may_stand_on_the_bottom_edge():
     assert overlay_gates([dict(graphic, style="cutout")], [], 1920, 1080, 0.02, [])[0]["overlay_safe"] is False
 
 
-def test_cutout_on_a_vertical_master_still_keeps_clear_of_the_platform_ui():
+def test_cutout_on_a_vertical_master_still_stands_on_the_frame_bottom():
     from rushes.stages.qa import overlay_gates
 
     plats = [{"aspect": "9:16", "safe_bottom_px": 300, "safe_right_px": 120}]
     standing = _cam("cam-0000", "cutout", 0.30, 0.60, 0.40, 0.40)
     assert overlay_gates([standing], [], 1080, 1920, 0.02, [])[0]["overlay_safe"] is True
-    assert overlay_gates([standing], [], 1080, 1920, 0.02, plats)[0]["overlay_safe"] is False
+    assert overlay_gates([standing], [], 1080, 1920, 0.02, plats)[0]["overlay_safe"] is True
 
 
 def test_no_overlays_no_overlay_gates():

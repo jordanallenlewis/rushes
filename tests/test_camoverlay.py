@@ -332,6 +332,23 @@ def test_geometry_and_static_alpha_qa_gates_reject_unplanned_changes_and_flicker
     assert camoverlay_gates(doc)[0] == {"overlay_alpha_stable": True}
 
 
+def test_cutout_qa_gate_rejects_a_person_floating_above_the_frame_bottom():
+    from rushes.stages.camoverlay import camoverlay_gates
+
+    base = {
+        "reason": None,
+        "consistent": False,
+        "overlays": [
+            {"id": "cam-0", "style": "cutout", "out0": 0.0, "box_px": [0, 700, 500, 380], "overlay_px": [20, 20, 460, 360]}
+        ],
+    }
+    gates, info = camoverlay_gates(base)
+    assert gates["cutout_bottom_edge"] is True and info["cutout_bottom_edge"]["floating"] == []
+    base["overlays"][0]["overlay_px"][1] = 0
+    gates, info = camoverlay_gates(base)
+    assert gates["cutout_bottom_edge"] is False and info["cutout_bottom_edge"]["floating"][0]["id"] == "cam-0"
+
+
 def test_corner_geometry():
     w, h = C.corner_size("rounded", (0, 0, 1600, 900), 0.22, 1920, 1080)
     assert (w, h) == (422, 238) and w % 2 == 0 and h % 2 == 0
@@ -1208,7 +1225,7 @@ def _box(b: dict) -> tuple[float, float, float, float]:
     return b["x"], b["y"], b["w"], b["h"]
 
 
-def test_bottom_corner_cards_are_lifted_clear_of_the_caption_band(ctx_factory):
+def test_box_cards_are_lifted_but_cutouts_stay_on_the_bottom_edge(ctx_factory):
     from rushes.caption_band import reserved
     from rushes.stages.camoverlay import _keep_band
 
@@ -1226,7 +1243,10 @@ def test_bottom_corner_cards_are_lifted_clear_of_the_caption_band(ctx_factory):
     w, h = C.corner_size("rounded", (0, 0, 1920, 1080), 0.22, 1920, 1080)
     g = {"size": (w, h), **{c: C.corner_xy("rounded", c, w, h, 0.025, 1920, 1080) for c in C.CORNERS}}
     before = dict(g)
-    geo = {"rounded": g}
+    cw, ch = C.corner_size("cutout", (0, 0, 1200, 1080), 0.22, 1920, 1080)
+    cutout = {"size": (cw, ch), **{c: C.corner_xy("cutout", c, cw, ch, 0.025, 1920, 1080) for c in C.CORNERS}}
+    cutout_before = dict(cutout)
+    geo = {"rounded": g, "cutout": cutout}
     _keep_band(ctx, geo, cfg, 1920, 1080)
     band = reserved(ctx)
     pad = C.shadow_pad(1920)
@@ -1238,5 +1258,38 @@ def test_bottom_corner_cards_are_lifted_clear_of_the_caption_band(ctx_factory):
     assert g["top-left"] == before["top-left"] and g["bottom-right"][1] < before["bottom-right"][1]
     assert g["right"] == g["bottom-right"] and g["left"] == g["bottom-left"]
     assert (g["bottom-right"][1] + h + pad) / 1080 <= band.y
+    assert cutout == cutout_before
+    assert cutout["bottom-left"][1] + ch == 1080 and cutout["bottom-right"][1] + ch == 1080
     lifted = [c for c in Recorder.calls if c[0] == "decided"]
     assert len(lifted) == 2 and all("lifted above the caption band" in c[1][0] for c in lifted)
+
+
+def test_wide_vertical_cutout_scales_down_only_as_far_as_a_caption_lane_needs(ctx_factory):
+    from rushes.stages.camoverlay import _keep_band
+
+    ctx = ctx_factory(
+        **{
+            "captions.position": 0.82,
+            "captions.size": 0.05,
+            "captions.lines": 2,
+            "captions.max_chars": 32,
+            "render.width": 1080,
+            "render.height": 1920,
+        }
+    )
+
+    class Recorder:
+        calls: list = []
+
+        def __getattr__(self, name: str):  # noqa: ANN204
+            return lambda *a, **k: self.calls.append((name, a, k))
+
+    ctx.events = Recorder()  # type: ignore[assignment]
+    cfg = {"margin": 0.025}
+    w, h = C.corner_size("cutout", (0, 0, 1600, 800), 0.6, 1080, 1920)
+    g = {"size": (w, h), **{c: C.corner_xy("cutout", c, w, h, 0.025, 1080, 1920) for c in C.CORNERS}}
+    _keep_band(ctx, {"cutout": g}, cfg, 1080, 1920)
+    nw, nh = g["size"]
+    assert nw < w and nh < h
+    assert g["bottom-left"][1] + nh == 1920 and g["bottom-right"][1] + nh == 1920
+    assert any("scaled beside the caption band" in c[1][0] for c in Recorder.calls if c[0] == "decided")
