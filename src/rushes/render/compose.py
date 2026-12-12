@@ -62,6 +62,7 @@ class WindowSources:
     base: list[tuple[int, Source]]
     overlays: dict[str, dict] = field(default_factory=dict)  # id -> overlay manifest entry
     pre: list[str] = field(default_factory=list)  # picture plan filters (denoise, LUT, grade)
+    cam_pre: list[str] = field(default_factory=list)  # the measured grade for the semantic camera role
     fit: str = "pad"
     cam: list[tuple[int, Source]] | None = None
     pip: dict | None = None
@@ -342,7 +343,8 @@ def compose_window(w: Window, sources: WindowSources, ass: Path | None, enc: Enc
         m = int(W * pp["margin"])
         x = f"W-w-{m}" if pp["corner"].endswith("right") else f"{m}"
         y = f"H-h-{m}" if pp["corner"].startswith("bottom") else f"{m}"
-        cam = picture("cam", f"[in]scale={cw}:-2:flags=lanczos,setsar=1[out]")
+        cp = "".join("," + f for f in S.cam_pre)
+        cam = picture("cam", f"[in]null{cp},scale={cw}:-2:flags=lanczos,setsar=1[out]")
         g.append(f"[{cur}][{cam}]overlay={x}:{y}:eof_action=pass[pip]")
         cur = "pip"
     for k, oid in enumerate(i for i in w.overlays if i not in S.redact):

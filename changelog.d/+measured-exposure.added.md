@@ -1,0 +1,1 @@
+Underexposed camera takes are now brightened automatically. One measured correction holds for the whole take and follows the camera through full screen, background blur, overlays and thumbnails. Well exposed takes stay unchanged, and `picture.exposure = "off"` turns it off.

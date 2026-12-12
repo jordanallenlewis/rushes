@@ -38,6 +38,8 @@ frames, so the master always has `sum(f1 - f0) = round(runtime x fps)` frames (c
 and up) and BT.601 (smpte170m) for SD, always limited range. Every picture run is tagged with it, RGB(A) overlays are
 converted into it, and the master carries `colorspace`, `color_primaries`, `color_trc` and `color_range`.
 
+The picture plan's measured exposure curve is role-aware: the main camera and a separate camera picture-in-picture use their own recorded constant curve. Camera overlays and presenter clips consume that same record before render, while a screen base remains unchanged.
+
 **Render gates:** the master has exactly the planned frames (edit plus bumpers) and A/V durations within one frame.
 Render deletes `out/qa.json` when it starts and writes a failing one (`render.frame_count` or `render.av_duration`)
 when one of its gates fails, so `rushes publish` (which also needs render then qa done in `state.json`) never ships an

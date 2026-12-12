@@ -23,6 +23,106 @@
     "pre": {
       "type": "array"
     },
+    "cam_pre": {
+      "type": "array"
+    },
+    "exposure": {
+      "type": "object",
+      "description": "One measured exposure decision per semantic camera role. The recorded curve is constant for the take and role.",
+      "required": [
+        "mode",
+        "strength",
+        "roles"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "auto",
+            "off"
+          ]
+        },
+        "strength": {
+          "type": "number"
+        },
+        "roles": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "required": [
+              "role",
+              "mode",
+              "strength",
+              "samples",
+              "applied",
+              "stops",
+              "gain",
+              "reason"
+            ],
+            "properties": {
+              "role": {
+                "enum": [
+                  "main",
+                  "cam"
+                ]
+              },
+              "mode": {
+                "enum": [
+                  "auto",
+                  "off"
+                ]
+              },
+              "strength": {
+                "type": "number"
+              },
+              "samples": {
+                "type": "integer"
+              },
+              "applied": {
+                "type": "boolean"
+              },
+              "stops": {
+                "type": "number"
+              },
+              "gain": {
+                "type": "number"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "times": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                }
+              },
+              "subject_area": {
+                "type": "string"
+              },
+              "scene_p50": {
+                "type": "number"
+              },
+              "scene_p95": {
+                "type": "number"
+              },
+              "scene_p99": {
+                "type": "number"
+              },
+              "subject_p50": {
+                "type": "number"
+              },
+              "subject_p75": {
+                "type": "number"
+              },
+              "subject_p90": {
+                "type": "number"
+              }
+            },
+            "additionalProperties": true
+          }
+        }
+      },
+      "additionalProperties": false
+    },
     "width": {
       "type": "integer"
     },

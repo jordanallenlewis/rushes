@@ -224,8 +224,8 @@ def test_stage_reuses_best_frame_to_fill_requested_candidate_count(ctx_factory, 
 
     original = thumbnail_stage._distinct_frames
 
-    def one_distinct(rows, rush, work, count, minimum):  # noqa: ANN001, ANN202
-        return original(rows, rush, work, 1, minimum)
+    def one_distinct(rows, rush, work, count, minimum, exposure=""):  # noqa: ANN001, ANN202
+        return original(rows, rush, work, 1, minimum, exposure)
 
     monkeypatch.setattr(thumbnail_stage, "_distinct_frames", one_distinct)
     ctx = _stage_ctx(ctx_factory, tmp_path, face=False)

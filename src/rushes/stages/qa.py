@@ -68,6 +68,8 @@ from ..artifacts import artifact_names, read_artifact, write_artifact
 from ..audiolab import BOOM_SOURCE_RISE, dynamics_gates, lag_samples, measure, speech_dynamics, tone_ratios
 from ..caption_band import Band
 from ..contract import RushesError
+from ..exposure import decide as exposure_decide
+from ..exposure import decode_frame, measure_arrays, sample_times
 from ..gatehelp import failure, track_hint
 from ..intro import speech_floor_db
 from ..lint import MIN_FLASH_S, caption_timing, lint_text
@@ -486,6 +488,33 @@ def picture_detector_gates(r: QARun) -> None:
         r.info["freeze_starts"] = fr
         r.gates["no_freeze"] = not fr
     insert_picture_gates(r, _qa_gray_frames(r.master))
+
+
+def subject_exposure_family(r: QARun) -> None:
+    """Warn when sampled camera appearances in the delivered master still have unused exposure range."""
+    picture = r.art("work/picture.json", "picture", {}) or {}
+    roles = (picture.get("exposure") or {}).get("roles") or {}
+    if not roles:
+        return
+    role = "main" if "main" in roles else "cam"
+    if role == "main":
+        ranges = [{"src0": float(p.get("out0", 0)), "src1": float(p.get("out1", 0))} for p in r.edl.get("pieces") or []]
+    else:
+        layout = r.art("work/layout.json", "layout", {}) or {}
+        ranges = [{"src0": float(a["f0"]) / r.fps, "src1": float(a["f1"]) / r.fps} for a in layout.get("appearances") or []]
+    if not ranges:
+        return  # a small camera card is not a reliable whole-subject exposure sample
+    frames = []
+    for at in sample_times(ranges):
+        try:
+            frames.append(decode_frame(r.master, at))
+        except (OSError, RuntimeError, ValueError):
+            continue
+    measured = measure_arrays(frames)
+    verdict = exposure_decide(measured)
+    r.gates["subject_exposure"] = not bool(verdict.get("applied"))
+    r.warn_only.add("subject_exposure")
+    r.info["subject_exposure"] = verdict | {"role": role, "measured_in": "master"}
 
 
 # ------------------------------------------------------------------------------------------------ the last second keeps one look
@@ -2170,6 +2199,7 @@ GATE_FAMILIES: list[Callable[[QARun], None]] = [
     sound_gates,
     sound_licence_gates,
     picture_detector_gates,
+    subject_exposure_family,
     tail_continuity_gate,
     broll_picture_gate,
     lip_sync_gate,
@@ -2436,6 +2466,9 @@ def _facts(r: QARun) -> dict:
         "sting_level_dbfs": sting.get("window_level_dbfs"),
         "sting_floor_dbfs": sting.get("floor_dbfs"),
         "track_hint": track_hint(read_artifact(ing, "ingest") if ing.exists() else None),
+        "subject_p75": (r.info.get("subject_exposure") or {}).get("subject_p75"),
+        "scene_p95": (r.info.get("subject_exposure") or {}).get("scene_p95"),
+        "scene_p99": (r.info.get("subject_exposure") or {}).get("scene_p99"),
     }
 
 

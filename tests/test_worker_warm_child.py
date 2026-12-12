@@ -87,6 +87,9 @@ def test_idle_timeout_ends_a_warm_child(tmp_path, monkeypatch):
     try:
         pid = _run(worker, 1, WorkerIsolationReq())[1].pid
         assert _gone(pid, 3.0)
+        deadline = time.monotonic() + 3.0  # the reaper clears the key just after the process is gone
+        while worker.sessions.key is not None and time.monotonic() < deadline:
+            time.sleep(0.02)
         assert worker.sessions.key is None
     finally:
         worker.close()

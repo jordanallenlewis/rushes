@@ -26,6 +26,7 @@ from .. import layout as LAY
 from .. import overlays
 from ..artifacts import read_artifact, schema_id, write_artifact
 from ..engines.face import display_size
+from ..exposure import filter_for
 from ..hardware import mezzanine_encoder
 from ..media import count_frames, output_colour, probe, video_stream
 from ..pipeline import Ctx, StageFailed, stage
@@ -61,7 +62,7 @@ def layout_edits(ctx: Ctx) -> list[Path]:
 
 
 def _inputs(ctx: Ctx) -> list[Path]:
-    paths = [ctx.w(n) for n in ("ingest.json", "edl.json", "words.json", "sentences.json", "analysis.json")]
+    paths = [ctx.w(n) for n in ("ingest.json", "edl.json", "words.json", "sentences.json", "analysis.json", "picture.json")]
     if ctx.w("salience.json").exists():
         paths.append(ctx.w("salience.json"))
     paths += broll_input(ctx) + layout_edits(ctx)
@@ -161,7 +162,9 @@ def no_face(track: dict, t0: float, t1: float) -> list[tuple[float, float]]:
     return runs
 
 
-def render_face(sources: list[dict], crop: tuple, size: tuple[int, int], fps: float, colour, dst: Path) -> None:  # noqa: ANN001
+def render_face(
+    sources: list[dict], crop: tuple, size: tuple[int, int], fps: float, colour, dst: Path, exposure: str = ""
+) -> None:  # noqa: ANN001
     """One appearance: the camera ``sources`` (``{path, f0, frames}`` at the output rate, in order) cropped and
     scaled to fill ``size``, lossless FFV1, exactly ``sum(frames)`` frames."""
     from ..engines.matte import PREROLL_S  # noqa: PLC0415
@@ -182,7 +185,8 @@ def render_face(sources: list[dict], crop: tuple, size: tuple[int, int], fps: fl
         vf = f"setpts=PTS+{ss:.6f}/TB," if ss > 0 else ""
         tail_clone = max(0, int(s.get("tail_clone", TAIL_CLONE)))
         vf += f"{cfr_filter(fps)},tpad=stop_mode=clone:stop={tail_clone},trim=start_pts={f0}:end_pts={f0 + int(s['frames'])},"
-        vf += f"setpts=PTS-STARTPTS,crop={cw}:{ch}:{cx}:{cy},scale={W}:{H}:flags=lanczos,setsar=1,{colour.tag()},format=yuv420p"
+        vf += f"setpts=PTS-STARTPTS,crop={cw}:{ch}:{cx}:{cy},scale={W}:{H}:flags=lanczos,setsar=1,{colour.tag()}"
+        vf += (f",{exposure}" if exposure else "") + ",format=yuv420p"
         chains.append(f"[{k}:v:0]{vf}[s{k}]")
     graph = ";".join(chains)
     graph += ";" + "".join(f"[s{k}]" for k in range(len(sources))) + f"concat=n={len(sources)}:v=1:a=0[v]"
@@ -276,13 +280,15 @@ def refresh_face_clips(ctx: Ctx, prefer: str) -> None:
     col = output_colour(vs)
     size = (int(ctx.p("render.width")), int(ctx.p("render.height")))
     crop = tuple(doc["crop"])
+    plan = read_artifact(ctx.w("picture.json"), "picture") if ctx.w("picture.json").exists() else {}
+    exposure = filter_for(((plan.get("exposure") or {}).get("roles") or {}).get("cam"))
     for n, appearance in enumerate(appearances):
         b0, b1 = (int(v) for v in appearance.get("body") or (appearance["f0"], appearance["f1"]))
         if b1 <= b0:
             continue
         dst = Path(appearance.get("clip") or ctx.w(DIR) / f"face-{n:04d}.mkv")
         sources = cam_sources(placed, b0, b1, fps, cam_path, cam_off, col, ctx=ctx, prefer=prefer, tail_clone=tail_clone)
-        render_face(sources, crop, size, fps, col, dst)
+        render_face(sources, crop, size, fps, col, dst, exposure)
     log(f"layout: refreshed {len(appearances)} full-frame camera clip(s) from {prefer}")
 
 
@@ -293,7 +299,7 @@ def refresh_face_clips(ctx: Ctx, prefer: str) -> None:
     outputs=["work/layout.json"],
     tool="ffmpeg",
     needs=[
-        *(f"work/{n}.json" for n in ("ingest", "edl", "words", "sentences", "analysis", "salience", "broll")),
+        *(f"work/{n}.json" for n in ("ingest", "edl", "words", "sentences", "analysis", "salience", "broll", "picture")),
     ],
     writes=["work/layout/**", "work/overlays/layout.json", "work/edits_layout.json"],  # face clips, overlay, vetoes
 )
@@ -367,13 +373,15 @@ def layout(ctx: Ctx) -> None:
     out_dir = ctx.w(DIR)
     shutil.rmtree(out_dir, ignore_errors=True)
     out_dir.mkdir(parents=True)
+    plan = read_artifact(ctx.w("picture.json"), "picture") if ctx.w("picture.json").exists() else {}
+    exposure = filter_for(((plan.get("exposure") or {}).get("roles") or {}).get("cam"))
     for n, a in enumerate(res.appearances):
         f0, f1 = int(a["f0"]), int(a["f1"])
         n_in, n_out = transition_frames(f0, f1, total, xfade, fps) if morph else (0, 0)
         b0, b1 = f0 + n_in, f1 - n_out  # with the morph, camoverlay draws [f0, b0) and [b1, f1) from the camera itself
         dst = out_dir / f"face-{n:04d}.mkv"
         sources = cam_sources(placed, b0, b1, fps, cam_path, cam_off, col, tail_clone=tail_clone)
-        render_face(sources, crop, (W, H), fps, col, dst)
+        render_face(sources, crop, (W, H), fps, col, dst, exposure)
         d = (f1 - f0) / fps
         fin = 0.0 if (morph or f0 == 0) else min(xfade, d / 3)
         fout = 0.0 if (morph or f1 >= total) else min(xfade, d / 3)

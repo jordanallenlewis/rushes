@@ -4,7 +4,11 @@
 
 ## What it does
 
-Plans the look of the video: single camera or picture-in-picture, how a source with another aspect ratio fills the canvas, optional denoise, a LUT and a simple grade. It does not touch pixels itself. It writes a filter plan that `render` applies in the same single ffmpeg pass as the cut and the captions, so there is no extra generation loss.
+Plans the look of the video: single camera or picture-in-picture, how a source with another aspect ratio fills the canvas, optional denoise, measured exposure, a LUT and a simple grade. It measures at most seven frames spread evenly over the whole recording of each camera (so changing a cut never changes the look), then writes a filter plan that `render` applies in the same single ffmpeg pass as the cut and captions. Screen recordings are never measured or corrected.
+
+Automatic exposure uses the face track's face-and-subject area when it exists, otherwise a robust centre subject area. It takes percentiles in each frame and then their median across frames, so an odd frame cannot set the look. A low face value alone is not a reason to lift: both the subject distribution and unused scene highlight range must agree. A dark-skinned subject in a scene that already spans the tonal range, and a deliberately low-key scene with bright highlights, are left unchanged.
+
+One constant luma curve is chosen for the whole take and role. It fixes black and white, lifts midtones, rolls smoothly into the unused highlight range, changes no chroma, and is capped at 1.2 stops. The dead band leaves an already exposed camera byte-identical. The same recorded curve feeds the base render, camera picture-in-picture, full-screen presenter appearances, rounded and cut-out camera overlays, bokeh composites, and thumbnail presenter frames. `work/picture.json` records the samples, percentiles, gain and plain-language reason.
 
 ## v0.1 status
 
@@ -34,7 +38,7 @@ Alternatives:
 
 ## Profile keys it reads
 
-`[picture]`, `render.width`, `render.height`.
+`[picture]`, `ingest.cam`, `render.width`, `render.height`, `camoverlay.enabled`.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -46,13 +50,15 @@ Alternatives:
 | `picture.denoise` | `"off"` | `off`, `light` or `medium` (ffmpeg `hqdn3d`). |
 | `picture.lut` | `""` | Path to a `.cube` LUT applied to the main video. The stage fails if the file is missing. |
 | `picture.eq` | `""` | Extra ffmpeg `eq` arguments, for example `contrast=1.03:saturation=1.05`. |
+| `picture.exposure` | `"auto"` | `auto` measures camera footage and applies one conservative take-wide curve; `off` gives the previous output exactly. |
+| `picture.exposure_strength` | `1.0` | Share of the automatic lift, 0 to 1; the full lift is capped at 1.2 stops. |
 | `picture.plugins` | `[]` | Reserved, keep empty: `bgblur` and `skin` are now `bokeh.enabled` and `skin.enabled`. |
 | `render.width`, `render.height` | `1920`, `1080` | Canvas size. |
 
 ## Inputs and outputs
 
-- Input: `work/ingest.json` (camera file and its offset).
-- `work/picture.json`: layout, fit, the list of filters to apply first, canvas size, picture-in-picture geometry and camera offset (`plugins_skipped` is always empty).
+- Inputs: `work/ingest.json` and `work/analysis.json` (camera roles, recording length and face track).
+- `work/picture.json`: layout, fit, filter lists, exposure measurements and reasons by role, canvas size, picture-in-picture geometry and camera offset (`plugins_skipped` is always empty).
 
 ## GPU and hardware
 

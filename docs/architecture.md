@@ -79,3 +79,5 @@ CMX 3600 EDL (`out/timeline.edl`) so any edit can be finished by hand in an NLE.
 - A new stage: a module in `src/rushes/stages/`, its name in `STAGE_NAMES`/`LAYERS`/`MODULES`, schema keys, docs page.
 - A plugin (GPL, AGPL, non-commercial): never imported; call it as a separate program, behind an opt-in profile key,
   with a loud licence note in the registry and the docs.
+
+Measured picture decisions are artifacts too. `work/picture.json` contains the per-camera exposure measurement and curve. Render, layout camera clips, camera overlays and thumbnails list it as an input, so a setting or measurement change invalidates exactly the images carrying the camera look; screen analysis, words and audio remain cached.
