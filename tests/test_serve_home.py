@@ -807,6 +807,37 @@ def test_run_times_out_kills_and_caps_output():
     assert rc == 0 and data == b"hi\n"
 
 
+def test_run_lets_a_command_exit_after_its_output_ends(monkeypatch):
+    """End of output is not the exit: the command's own exit code counts, however late it is scheduled to exit."""
+    import os
+    import sys
+
+    from rushes.serve import media
+
+    gate, release = os.pipe()
+
+    class Popen(media.subprocess.Popen):
+        def wait(self, timeout=None):
+            os.write(release, b"\n")  # the command may exit only once _run waits for it
+            return super().wait(timeout)
+
+    monkeypatch.setattr(media.subprocess, "Popen", Popen)
+    script = f"import os; os.write(1, b'hi\\n'); os.close(1); os.read({gate}, 1); os._exit(3)"
+    try:
+        assert media._run([sys.executable, "-c", script], timeout=60, pass_fds=(gate,)) == (3, b"hi\n")
+    finally:
+        os.close(gate)
+        os.close(release)
+
+
+def test_run_stops_a_command_that_hangs_after_its_output_ends():
+    from rushes.contract import RushesError
+    from rushes.serve import media
+
+    with pytest.raises(RushesError, match="took longer"):
+        media._run(["sh", "-c", "exec >&-; exec sleep 60"], timeout=0.3)
+
+
 def test_source_jobs_are_bounded(monkeypatch):
     import threading
 

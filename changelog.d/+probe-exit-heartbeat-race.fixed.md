@@ -1,0 +1,1 @@
+On a busy machine the web UI no longer treats a successful `ffprobe` or `ffmpeg` read of a take as failed because the program had not quite exited when its output ended, and a stage's heartbeat no longer repeats older progress right after a newer report.

@@ -322,12 +322,24 @@ class Events:
                         self._last_message[stage] = str(ev["message"])
             return ev
 
-    def stage_activity(self, stage: str) -> tuple[float, float | None, str | None] | None:
-        """Last event time and known progress for an open stage, atomically; ``None`` once it is closed."""
+    def heartbeat(self, stage: str, interval: float) -> float | None:
+        """Repeat an open stage's last known progress if it has been silent for ``interval`` seconds. Returns the seconds
+        until the next check is due, ``None`` once the stage is closed. The check and the event share one lock hold, so
+        progress reported meanwhile is never followed by a heartbeat that repeats the older state."""
         with self._lock:
             if stage not in self._open:
                 return None
-            return self._last_event[stage], self._last_fraction.get(stage), self._last_message.get(stage)
+            remaining = interval - (_clock() - self._last_event[stage])
+            if remaining > 0:
+                return remaining
+            self.progress(
+                fraction=self._last_fraction.get(stage),
+                message=self._last_message.get(stage) or "working",
+                force=True,
+                stage=stage,
+                heartbeat=True,
+            )
+            return interval
 
     def close(self) -> None:
         """Close the work file and every sink this emitter opened from a path or fd (never stdout / stderr)."""

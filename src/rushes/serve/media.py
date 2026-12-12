@@ -186,6 +186,7 @@ def _run(cmd: list[str], *, timeout: float, max_out: int | None = None, sink: Ca
                 if max_out is not None and size > max_out:
                     raise RushesError("stage_failed", f"{what} wrote more than {max_out} bytes", fix="check the file plays")
                 buf += chunk
+            p.wait()  # end of output comes just before the exit: let it finish (the timer still stops one that hangs)
         finally:
             timer.cancel()
             if p.poll() is None:

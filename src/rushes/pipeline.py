@@ -719,23 +719,10 @@ def run_stage(ctx: Ctx, st: Stage, force: bool = False, lane: str | None = None)
 def _heartbeat(ctx: Ctx, stage: str, stop: threading.Event, interval: float) -> None:
     """Keep an otherwise silent running stage visible on its event stream."""
     while not stop.is_set():
-        activity = ctx.events.stage_activity(stage)
-        if activity is None:
+        due = ctx.events.heartbeat(stage, interval)
+        if due is None:
             return
-        last_event, fraction, message = activity
-        remaining = interval - (time.monotonic() - last_event)
-        if remaining > 0:
-            stop.wait(remaining)
-            continue
-        if stop.is_set():
-            return
-        ctx.events.progress(
-            fraction=fraction,
-            message=message or "working",
-            force=True,
-            stage=stage,
-            heartbeat=True,
-        )
+        stop.wait(due)
 
 
 def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
