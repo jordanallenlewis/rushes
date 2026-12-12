@@ -8,6 +8,8 @@ You need Python 3.11 or newer and `ffmpeg` on your `PATH`.
 
 ## 1. Install and check the machine
 
+Complete the [install guide](../how-to/install.md) for your OS, then continue at step 2.
+
 ```bash
 pip install rushes
 rushes doctor

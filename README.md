@@ -122,6 +122,9 @@ non-interactive, every result is a file, and every model output is checked by co
 
 ## Install
 
+Follow the [step-by-step install guide](docs/how-to/install.md) for Windows, Debian/Ubuntu, and macOS,
+including checks with `rushes doctor` and troubleshooting.
+
 Rushes needs Python 3.11 or newer (Debian 12, Ubuntu 24.04 and later ship it) and FFmpeg on your `PATH`. Install
 FFmpeg and pipx first, then open a new terminal:
 

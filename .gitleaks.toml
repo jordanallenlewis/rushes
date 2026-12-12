@@ -1,0 +1,10 @@
+[extend]
+useDefault = true
+
+# Pipeline cache hashes in the mock run state are 16 hexadecimal characters.
+[[allowlists]]
+description = "Mock pipeline cache keys"
+condition = "AND"
+paths = ['''^ui/mock/fixtures/root/sample-take/_rushes/talking-head/state\.json$''']
+regexTarget = "line"
+regexes = ['''^\s*"key": "[0-9a-f]{16}",?\s*$''']
