@@ -19,6 +19,7 @@ Generated from `components/registry.yaml` by `rushes deps docs`. Do not edit by 
 | [captions](captions.md) | pysubs2 + libass, pycaps |
 | [render](render.md) | Hardware encoder auto-select, SVT-AV1 |
 | [qa](qa.md) | ffmpeg detectors, VMAF / ffmpeg-quality-metrics, gitleaks, Microsoft Presidio, RapidOCR, Caption / metadata lint |
+| [thumbnails](thumbnails.md) | pytesseract, ImageHash |
 | [cards](cards.md) | Playwright |
 | [thumbnail](thumbnail.md) | DeepGaze IIE, Thumbnail scorecard, Real-ESRGAN-ncnn-vulkan |
 | [package](package.md) | YouTube search-suggest keyword probe, Chapter + copy generator |
