@@ -45,7 +45,7 @@ def exposure_roles(ingest: dict, analysis: dict, configured_cam: bool) -> list[s
 @stage(
     "picture",
     reads=["picture", "ingest.cam", "render.width", "render.height", "camoverlay.enabled"],
-    inputs=["work/ingest.json", "work/edl.json", "work/analysis.json"],
+    inputs=["work/ingest.json", "work/analysis.json"],
     outputs=["work/picture.json"],
     tool="ffmpeg",
     mem_gb=0.5,
@@ -53,7 +53,6 @@ def exposure_roles(ingest: dict, analysis: dict, configured_cam: bool) -> list[s
 def picture(ctx: Ctx) -> None:
     """Plan the look: layout, fit, denoise, LUT and grade, applied by render in a single ffmpeg pass."""
     ing = read_artifact(ctx.w("ingest.json"), "ingest")
-    edl = read_artifact(ctx.w("edl.json"), "edl") if ctx.w("edl.json").exists() else {"pieces": []}
     analysis = read_artifact(ctx.w("analysis.json"), "analysis") if ctx.w("analysis.json").exists() else {}
     P = ctx.profile.section("picture")
     for pl in P.get("plugins") or []:
@@ -83,6 +82,8 @@ def picture(ctx: Ctx) -> None:
     exposure: dict[str, dict] = {}
     mode, strength = str(P.get("exposure", "auto")), float(P.get("exposure_strength", 1.0))
     rushes = analysis.get("rushes") or {}
+    # The whole recording, not the kept pieces: changing a cut must not change the look or re-run the picture stages.
+    whole = [{"src0": 0.0, "src1": float(ing.get("duration") or 0.0)}]
     # A separate cam file is semantically a camera even without landmarks.  A lone
     # main file needs face evidence and no configured camera sidecar: screen-led
     # profiles reserve that sidecar for the presenter and never grade the screen.
@@ -99,7 +100,7 @@ def picture(ctx: Ctx) -> None:
                 "reason": "picture.exposure = off",
             }
             if mode == "off"
-            else measure(Path(ing[role]), edl.get("pieces") or [], rushes.get(role), video_offset_s(ing, role), mode, strength)
+            else measure(Path(ing[role]), whole, rushes.get(role), video_offset_s(ing, role), mode, strength)
         ) | {"role": role}
     main_exposure = filter_for(exposure.get("main"))
     if main_exposure:

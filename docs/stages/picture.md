@@ -4,7 +4,7 @@
 
 ## What it does
 
-Plans the look of the video: single camera or picture-in-picture, how a source with another aspect ratio fills the canvas, optional denoise, measured exposure, a LUT and a simple grade. It measures at most seven evenly spaced frames inside the kept ranges of each semantic camera rush, then writes a filter plan that `render` applies in the same single ffmpeg pass as the cut and captions. Screen recordings are never measured or corrected.
+Plans the look of the video: single camera or picture-in-picture, how a source with another aspect ratio fills the canvas, optional denoise, measured exposure, a LUT and a simple grade. It measures at most seven frames spread evenly over the whole recording of each camera (so changing a cut never changes the look), then writes a filter plan that `render` applies in the same single ffmpeg pass as the cut and captions. Screen recordings are never measured or corrected.
 
 Automatic exposure uses the face track's face-and-subject area when it exists, otherwise a robust centre subject area. It takes percentiles in each frame and then their median across frames, so an odd frame cannot set the look. A low face value alone is not a reason to lift: both the subject distribution and unused scene highlight range must agree. A dark-skinned subject in a scene that already spans the tonal range, and a deliberately low-key scene with bright highlights, are left unchanged.
 
@@ -57,7 +57,7 @@ Alternatives:
 
 ## Inputs and outputs
 
-- Inputs: `work/ingest.json`, `work/edl.json` and `work/analysis.json` (camera roles, kept ranges and face track).
+- Inputs: `work/ingest.json` and `work/analysis.json` (camera roles, recording length and face track).
 - `work/picture.json`: layout, fit, filter lists, exposure measurements and reasons by role, canvas size, picture-in-picture geometry and camera offset (`plugins_skipped` is always empty).
 
 ## GPU and hardware

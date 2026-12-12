@@ -24,7 +24,7 @@ SAMPLES = 7
 
 
 def sample_times(pieces: Sequence[dict], count: int = SAMPLES) -> list[float]:
-    """Even positions in the concatenated kept ranges, returned in take time."""
+    """Even positions in the concatenated ranges, returned in take time."""
     spans = [(float(p["src0"]), float(p["src1"])) for p in pieces if float(p["src1"]) > float(p["src0"])]
     total = sum(b - a for a, b in spans)
     if total <= 0:
@@ -121,7 +121,7 @@ def measure_arrays(frames: Sequence[np.ndarray], boxes: Sequence[Sequence[float]
             }
         )
     if not rows:
-        return {"samples": 0, "reason": "no kept frame could be measured"}
+        return {"samples": 0, "reason": "no frame could be measured"}
     result = {key: round(float(np.median([r[key] for r in rows])), 2) for key in rows[0]}
     result |= {"samples": len(rows), "subject_area": max(set(reasons), key=reasons.count)}
     return result
