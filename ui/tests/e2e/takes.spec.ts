@@ -65,7 +65,7 @@ test('completed projects lead to their output', async ({ page }) => {
     }),
   );
   await page.goto('');
-  await page.getByRole('button', { name: 'Open video' }).click();
+  await page.getByRole('button', { name: 'Open video', exact: true }).click();
   await expect(page).toHaveURL(/#\/take\/finished-take\/talking-head\/outputs$/);
 });
 
