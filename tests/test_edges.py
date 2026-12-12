@@ -490,7 +490,9 @@ def test_cut_drops_the_fragment_at_the_source_end_and_gives_a_tail(tmp_path):
     assert any("dropped sentence" in w and "recording cuts it off" in w for w in edl["warnings"])
     assert 2 not in edl["kept_sentences"] and 1 in edl["kept_sentences"]
     assert edl["pieces"][-1]["src1"] <= 7.95 and edl["tail_s"] >= 0.45  # the last kept word ends at 6.9
-    assert edl["edges"]["sentence_end"] and edl["lead_s"] >= 0.75 and edl["pieces"][0]["src0"] <= 2.0 - 0.75 + 0.05
+    assert edl["edges"]["sentence_end"]
+    assert edl["lead_s"] == pytest.approx(0.25, abs=0.04)
+    assert edl["pieces"][0]["src0"] < 2.0
 
 
 def test_edits_keep_overrides_the_fragment_drop(tmp_path):
@@ -509,7 +511,7 @@ def test_cut_never_starts_before_the_scene_start(tmp_path):
     ctx = _cut_ctx(tmp_path, TAKE, VOICE, 12.0, scenes=[1.9])
     edl = build_edl(ctx)
     assert edl["pieces"][0]["src0"] >= 1.9 - 1e-6 and edl["edges"]["scene_start"] == 1.9
-    assert edl["lead_s"] < 0.8 and edl["lead_pad_s"] > 0.6  # no room: the first picture is held for the rest
+    assert edl["lead_s"] + edl["lead_pad_s"] == pytest.approx(0.25, abs=0.04)  # no room: the first picture is held for the rest
 
 
 def test_a_late_first_word_time_starts_at_the_real_onset(tmp_path):
@@ -525,7 +527,7 @@ def test_the_defaults_are_a_natural_rhythm():
     from rushes.profiles import load
 
     p = load("talking-head", hardware="cpu")
-    assert p.get("cut.lead_in") >= 0.5 and p.get("cut.tail") >= 0.5
+    assert p.get("cut.lead_in") == 0.25 and p.get("cut.tail") >= 0.5
     assert p.get("cut.max_pause") >= 0.9 and p.get("cut.post_roll") >= 0.4 and p.get("cut.pre_roll") >= 0.3
     assert p.get("cut.key_pause") <= p.get("qa.max_pause")
 
@@ -567,6 +569,7 @@ def test_cut_holds_the_first_picture_where_the_source_has_no_room(tmp_path):
     from rushes.stages.cut import build_edl
 
     ctx = _cut_ctx(tmp_path, TAKE, VOICE, 12.0, scenes=[1.97])
+    ctx.profile.values["cut.lead_in"] = 0.8
     edl = build_edl(ctx)
     assert edl["lead_pad_s"] == pytest.approx(0.8 - edl["lead_s"], abs=0.04) and edl["fade_in_s"] == 0.0
     ctx2 = _cut_ctx(tmp_path / "b", TAKE, VOICE, 12.0, scenes=[1.97])
@@ -1343,6 +1346,7 @@ def test_sting_in_the_timeline_and_a_lead_in_beat_share_one_master_offset(tmp_pa
     ctx = _cut_ctx(tmp_path, spec, [(0.3, 5.3), (7.0, 8.9)], 12.0)
     ctx.profile.values["render.intro"] = str(clip)
     ctx.profile.values["intro.place"] = "after_hook"
+    ctx.profile.values["cut.lead_in"] = 0.8
     edl = build_edl(ctx)
     sting = edl["intro"]
     assert sting["place"] == "after_hook" and sting["frames"] == 30

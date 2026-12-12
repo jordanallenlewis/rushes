@@ -4,7 +4,7 @@
 // from params.json, duration, fps, scale (frame height / 1080) and colours. Fills [data-var] elements, then moves
 // every [data-part] element as a function of time only (HyperFrames seeks each frame on its own, "hf-seek"):
 //
-//   arrival  grouped entry: the surface starts first and every text/detail part follows within two frames, so a card
+//   arrival  grouped entry: the surface and text start together (already settled on an opening title), so a card
 //            is never presented as an empty box; each part travels from below by its weight's share, eased power4.out, its blur
 //            falling from the peak (10 px text, up to 20 px surfaces) to 0.
 //   exit     the mirror, on the shared wrapper ([data-exit]) so the parts leave as one group: every part settled,
@@ -36,7 +36,6 @@
     if (!s) el.setAttribute("data-empty", "1");
   });
 
-  var fps = Number(V.fps) || 30;
   var duration = Number(V.duration) || 1;
   var arrive = M.arrive || {};
   var exit = M.exit || {};
@@ -52,7 +51,7 @@
     var holder = el.querySelector("[data-var]") || (el.hasAttribute("data-var") ? el : null);
     if (holder && holder.getAttribute("data-empty")) { el.style.visibility = "hidden"; return; }
     var w = weights[el.getAttribute("data-part")] || weights.normal || { travel: 0.04, duration: 0.15 };
-    var start = t + Math.min(parts.length, 2) / fps;
+    var start = V.startSettled ? -Number(w.duration) : t;
     var peak = el.hasAttribute("data-surface") ? Number(blur.surface) || 0 : Number(blur.text) || 0;
     parts.push({ el: el, start: start, dur: Number(w.duration), travel: Number(w.travel) * unit, peak: peak });
   });

@@ -286,10 +286,10 @@ GATE_HELP: dict[str, GateHelp] = {
         "Turn on the stage that makes the feature in the profile, or remove the name from qa.expect_features.",
     ),
     "broll_no_flash": GateHelp(
-        "Two B-roll shots have a sliver of the speaker (under half a second) between them, or fade to the speaker at "
-        "their join: the face flashes on screen for a moment; qa.json info.broll_flashes lists them.",
-        "Re-run from the broll stage: it butt-joins spans closer than 0.5 s. To keep the speaker on screen between "
-        "shots instead, raise broll.min_gap_s; a span set by hand should touch the next or leave a real pause.",
+        "A single frame interrupts B-roll (info.broll_flash_frames), or a short gap or fade shows the speaker "
+        "between shots (info.broll_flashes).",
+        "Inspect the flagged master frames and re-render. For gaps under 0.5 s, re-run broll to join the shots "
+        "or raise broll.min_gap_s to leave a longer pause.",
     ),
     "broll_no_bars": GateHelp(
         "A B-roll shot shows black bars (a pillarbox or letterbox) around its picture; qa.json info.broll_picture "

@@ -13,6 +13,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from fractions import Fraction
 from pathlib import Path
 
 from .. import redact as redact_mod
@@ -193,7 +194,10 @@ def run_chain(
 
 def output_pts(rate: str, f0: int) -> str:
     """Frame N of a window that starts on output frame ``f0`` is stamped with its output time (captions, overlays)."""
-    return f"setpts=(N+{f0})/({rate})/TB"
+    # Concat uses microseconds, CFR inputs use frame ticks. Dividing through seconds can truncate
+    # an overlay PTS one tick early, making framesync pass the base through at the window end.
+    r = Fraction(rate)
+    return f"settb=1/{r.numerator},setpts=(N+{f0})*{r.denominator}"
 
 
 EASE_STEPS = 6  # an eased fade is this many linear pieces through the smoothstep curve
@@ -626,7 +630,7 @@ def encode_delivery(
     ``fades``: ``edge_fades`` filters, applied on the re-stamped picture."""
     r = fps_rational(fps)
     rate = f"{r.numerator}/{r.denominator}"
-    vf = [f"setpts=N/({rate})/TB", *(fades or []), "format=yuv420p", *enc.vf_tail]
+    vf = [output_pts(rate, 0), *(fades or []), "format=yuv420p", *enc.vf_tail]
     tmp = dst.with_name(dst.stem + ".part" + dst.suffix)
     demux = ["-f", "concat", "-safe", "0"] if Path(src).suffix == ".ffconcat" else []
     cmd = ["ffmpeg", "-v", "error", "-y", *enc.pre, *demux, "-i", str(src), "-i", str(audio), "-map", "0:v", "-map", "1:a"]

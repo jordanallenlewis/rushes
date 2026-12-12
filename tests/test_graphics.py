@@ -47,12 +47,31 @@ def test_builtin_templates_lint_clean(kind):
     assert lint_template(BUILTIN_DIR / kind / "clean") == []
 
 
-def test_surface_and_text_reveal_within_two_frames():
-    from rushes.engines.graphics import schedule
-    from rushes.templates import load_spec
+@pytest.mark.skipif(not shutil.which("node"), reason="needs node")
+@pytest.mark.parametrize("opening", [True, False])
+def test_card_motion_starts_with_text(tmp_path, opening):
+    from rushes.engines.graphics import prepare_project
 
-    starts = [x[0] for x in schedule(load_spec(resolve("link-card/clean")), ["heavy", "normal", "light"], FPS)]
-    assert max(starts) - min(starts) <= 2 / FPS + 1e-9
+    template = resolve("title-card/clean" if opening else "stat-card/clean")
+    req = GraphicsReq(template, {"title": "Test"}, 3, 30000 / 1001, 640, 240, start_settled=opening)
+    project = tmp_path / "card"
+    prepare_project(req, project)
+    # Run the shipped seek handler with a surface, rule and title.
+    script = """
+    global.window = {addEventListener() {}};
+    const parts = ["heavy", "light", "heavy"].map((weight, i) => ({
+        style: {}, querySelector: () => null, getAttribute: () => weight,
+        hasAttribute: key => key === "data-surface" && i === 0
+    }));
+    global.document = {documentElement: {style: {setProperty() {}}}, querySelector: () => null,
+        querySelectorAll: selector => selector === "[data-part]" ? parts : []};
+    require("./vars.js");
+    require("./rushes-motion.js");
+    console.log(JSON.stringify(parts.map(p => p.style)));
+    """
+    parts = json.loads(subprocess.check_output(["node", "-e", script], cwd=project))
+    assert all(p["visibility"] == "visible" for p in parts)
+    assert all((p["filter"] == "none") == opening for p in parts)
 
 
 def test_template_lint_rejects_remote_url(tmp_path):
@@ -754,6 +773,18 @@ def test_title_card_opens_the_video_for_its_own_hold(ctx_factory):
     assert got[0]["out0"] == 0.0 and got[0]["out1"] == pytest.approx(3.5)
     assert got[0]["params"] == {"title": "The year of finding out", "subtitle": "Climate, 2023"}
     assert got[0]["anchor"] == {"t": 0.0}  # the take time the edit opens on: a review veto finds it
+
+
+@ffmpeg_only
+def test_opening_title_is_settled_from_frame_zero(ctx_factory, fake_graphics):
+    tc = {"template": "title-card/clean", "title": "Opening", "subtitle": "First line", "hold": 3.5}
+    ctx = _ctx(ctx_factory, runtime=10.0, **{"graphics.title_card": tc})
+    assert run_stage(ctx, load_stages()["graphics"])
+    (cue,) = read_artifact(ctx.w("graphics.json"), "graphics")["cues"]
+    clip = Path(cue["clip"])
+    first = _rgba(clip, 0)
+    assert first[..., 3].max() == 255
+    np.testing.assert_array_equal(first, _rgba(clip, 20))
 
 
 def test_no_title_card_without_template_or_title(ctx_factory):

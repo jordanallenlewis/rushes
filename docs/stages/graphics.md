@@ -39,9 +39,9 @@ the brand (`brand_values.font` + `font_dir`) or the bundled Inter (OFL-1.1, `rus
 accent colour from `brand_values.accent_color` (kept out of a template that paints text in the accent when it would
 read under 4.5:1 on the template's surface). A brand's own template folder (DESIGN `templates_dir`, shadowing built-ins
 by name) is supported by `rushes.templates.resolve(name, extra)` but not wired yet: the brand file has no
-`templates_dir` key in this release, so the stage uses the built-ins. Motion follows cut-the-curve: the surface and
-text reveal as one grouped arrival (all text/detail begins within two frames of the surface, so no empty card is
-shown), using `power4.out`, travel 3.5-6.5 % of the frame height by weight, and blur falling from 10 px on text and
+`templates_dir` key in this release, so the stage uses the built-ins. A title starting at frame zero is already
+settled and readable, including during a held lead-in. On later cards the surface and text start together,
+using `power4.out`, travel 3.5-6.5 % of the frame height by weight, and blur falling from 10 px on text and
 18 px on surfaces. Every built-in card's smallest text is at least 30 px at 1080 lines (the lower third's second line,
 `qa.min_text_px`). Exits are the mirror (`power4.in`, the same
 distance onward, cut at peak velocity). On exit the whole card moves as one group: the `data-exit` wrapper travels the

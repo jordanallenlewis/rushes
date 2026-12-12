@@ -918,6 +918,7 @@ def _cut_inputs(ctx: Ctx) -> list[Path]:
 
 @stage(
     "cut",
+    version=2,
     reads=[
         "cut",
         "plan.chapter_min_gap",

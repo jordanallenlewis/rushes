@@ -524,7 +524,7 @@ def fit_edges(
     lo = max([scene, 0.0] + [voice_end(env, b, floor, hi=w0["t0"], hop=hop) + 0.03 for _a, b in forbidden if b <= w0["t0"]])
     lo = min(lo, w0["t0"])
     onset = onset_back(env, w0["t0"], floor, lo=lo, hop=hop)
-    p0["src0"] = max(lo, min(p0["src0"], onset - max(lead_in, min_lead_s)))
+    p0["src0"] = max(lo, onset - max(lead_in, min_lead_s))
     clean_start, clean_reason, needs_fade = clean_inpoint(p0["src0"], onset, min_lead_s, face_samples)
     p0["src0"] = clean_start
     wl = kw[-1]

@@ -701,3 +701,21 @@ def test_old_picture_plugins_point_to_their_stages(ctx_factory, plugin, key):
     with pytest.raises(StageFailed) as e:
         picture(ctx)
     assert plugin in e.value.message and e.value.fix and (key is None or key in e.value.fix)
+
+
+@ffmpeg_only
+def test_ntsc_overlay_survives_last_frame_of_multi_piece_window(tmp_path):
+    from rushes.hardware import mezzanine_encoder
+    from rushes.render.compose import Source, compose_window
+
+    fps, rate = 30000 / 1001, "30000/1001"
+    base, clip, dst = (tmp_path / name for name in ("base.mkv", "clip.mkv", "window.mkv"))
+    _base(base, 2, rate, "black")
+    _base(clip, 3, rate, "white")
+    ov = {"id": "map", "out0": 392 / fps, "out1": 470 / fps, "clip": str(clip)}
+    card = {"id": "card", "out0": 438 / fps, "out1": 470 / fps}
+    window = split_windows(470 / fps, fps, [ov, card])[1]
+    src = _sources(tmp_path, base, 36, fps, {"map": ov}, rate)
+    src.base = [(392, Source(str(base), 0, 36)), (428, Source(str(base), 0, 42))]
+    compose_window(window, src, None, mezzanine_encoder("ffv1", "yuv420p"), dst)
+    assert _gray_frames(dst, 320, 180).mean(axis=(1, 2)).min() > 245

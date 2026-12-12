@@ -617,6 +617,18 @@ def gray_frames(path: Path, start: int, frames: int, fps: float, width: int = 32
     return np.frombuffer(raw[: n * width * h], np.uint8).reshape(n, h, width)
 
 
+def _flash_frames(frames: np.ndarray, start: int) -> list[int]:
+    """Isolated full-picture changes. A normal cut stays changed across the two neighbours."""
+    small = frames[:, ::4, ::4].astype(np.int16)
+    steps = np.abs(np.diff(small, axis=0)).mean(axis=(1, 2))
+    flashes = []
+    for i in np.flatnonzero(np.minimum(steps[:-1], steps[1:]) > 20) + 1:
+        across = np.abs(small[i - 1] - small[i + 1]).mean()
+        if across < 0.5 * min(steps[i - 1], steps[i]):
+            flashes.append(start + int(i))
+    return flashes
+
+
 def broll_picture_gate(r: QARun) -> None:
     """``broll_no_bars``: no B-roll span shows a pillarbox or letterbox on the master (unless ``broll.fit =
     "contain"``); ``broll_not_static``: none holds a still picture without a push-in longer than ``broll.max_static_s``.
@@ -633,12 +645,17 @@ def broll_picture_gate(r: QARun) -> None:
     max_still = float(r.ctx.p("broll.max_static_s", B.MAX_STATIC_S))
     still_below = float(r.ctx.p("broll.static_motion", B.STATIC_MOTION))
     shown, barred = [], []
+    flashes = []
     for sp in spans:
-        a = off + int(sp["f0"]) + math.ceil(float(sp.get("fade_in", sp.get("fade")) or 0.0) * fps)
-        b = off + int(sp["f1"]) - math.ceil(float(sp.get("fade_out", sp.get("fade")) or 0.0) * fps)
+        # Scan the whole span, including fades, so every piece and overlay border has both neighbours.
+        first, end = off + int(sp["f0"]), off + int(sp["f1"])
+        frames = gray_frames(r.master, first, end - first, fps)
+        flashes.extend(_flash_frames(frames, first))
+        a = first + math.ceil(float(sp.get("fade_in", sp.get("fade")) or 0.0) * fps)
+        b = end - math.ceil(float(sp.get("fade_out", sp.get("fade")) or 0.0) * fps)
         if b - a < 2:
             continue
-        frames = gray_frames(r.master, a, b - a, fps)
+        frames = frames[a - first : b - first]
         pic = sp.get("picture") or {}
         mot = B.motion(frames, fps)
         bars = B.bar_shares(frames)
@@ -654,6 +671,9 @@ def broll_picture_gate(r: QARun) -> None:
         shown.append(row)
         if any(v > 0 for v in bars.values()) and not contain:
             barred.append(row)
+    if flashes:
+        r.info["broll_flash_frames"] = flashes
+    r.gates["broll_no_flash"] = r.gates.get("broll_no_flash", True) and not flashes
     still = B.still_spans(shown, max_still)
     r.gates["broll_no_bars"] = not barred
     r.gates["broll_not_static"] = not still
@@ -2201,7 +2221,6 @@ GATE_FAMILIES: list[Callable[[QARun], None]] = [
     picture_detector_gates,
     subject_exposure_family,
     tail_continuity_gate,
-    broll_picture_gate,
     lip_sync_gate,
     screen_master_gates,
     edit_gates,
@@ -2209,6 +2228,7 @@ GATE_FAMILIES: list[Callable[[QARun], None]] = [
     align_family,
     edges_gates,
     picture_layer_family,
+    broll_picture_gate,  # combines master flashes with the span-plan gate
     interior_alpha_family,
     notice_family,
     engine_notice_family,
@@ -2536,6 +2556,7 @@ def cleanup_after_pass(ctx: Ctx) -> None:
 
 @stage(
     "qa",
+    version=2,
     reads=[
         *("qa", "audio.target_lufs", "render.width", "render.height", "captions.max_chars", "lint", "platforms"),
         *("captions.min_duration", "captions.max_duration", "captions.max_cps", "captions.min_gap_frames"),

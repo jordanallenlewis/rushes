@@ -435,6 +435,7 @@ def in_source_order(pieces: list[dict]) -> bool:
 
 @stage(
     "render",
+    version=2,
     reads=[
         *(
             "render",

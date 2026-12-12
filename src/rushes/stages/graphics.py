@@ -635,6 +635,7 @@ def _record(ctx: Ctx, doc: dict) -> None:
 
 @stage(
     "graphics",
+    version=2,
     reads=["graphics", "brand_values", "render.width", "render.height", *BAND_KEYS],
     inputs=_inputs,
     outputs=["work/graphics.json"],
@@ -713,7 +714,13 @@ def graphics(ctx: Ctx) -> None:
             moved(ctx, f"{c['kind']} {c['id']} ({n['anchor']})", n["how"], n["from"], n["to"], band)
         n = c["f1"] - c["f0"]
         req = GraphicsReq(
-            Path(c["template_dir"]), {**c["params"], **_extra_for(c, extra)}, n / fps, fps, round(box[2] * W), round(box[3] * H)
+            Path(c["template_dir"]),
+            {**c["params"], **_extra_for(c, extra)},
+            n / fps,
+            fps,
+            round(box[2] * W),
+            round(box[3] * H),
+            start_settled=c["kind"] == "title-card" and c["f0"] == 0,
         )
         res, _backend, scratch = eng.attempt(req, ctx)
         clip = gdir / f"{c['id']}.mov"

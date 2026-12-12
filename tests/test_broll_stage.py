@@ -418,7 +418,7 @@ def test_a_pillarboxed_still_insert_fills_the_frame_and_pushes_in(tmp_path):
     mid = fr[sp["f0"] + lead + 45]
     assert mid[:, :12].reshape(-1, 3).mean(0)[0] > 60  # the left edge shows the picture's blur, not a black bar
     r = _broll_qa(tmp_path, out, take)
-    assert r.gates == {"broll_no_bars": True, "broll_not_static": True}, r.info
+    assert r.gates == {"broll_no_flash": True, "broll_no_bars": True, "broll_not_static": True}, r.info
 
 
 @ffmpeg_only
@@ -429,5 +429,36 @@ def test_qa_fails_a_contained_pillarbox_held_still(tmp_path):
     _pillarboxed_still(take / "screen-map.mp4")
     out = _run(tmp_path, take, "broll.fit=contain", "broll.push_in=1.0")
     r = _broll_qa(tmp_path, out, take)
-    assert r.gates == {"broll_no_bars": False, "broll_not_static": False}, r.info
+    assert r.gates == {"broll_no_flash": True, "broll_no_bars": False, "broll_not_static": False}, r.info
     assert r.info["broll_picture"]["spans"][0]["bars"]["left"] > 0.25
+
+
+@ffmpeg_only
+def test_master_flash_gate_checks_both_sides_of_borders_with_intro(tmp_path):
+    from rushes.pipeline import Ctx
+    from rushes.profiles import load
+    from rushes.stages.qa import QARun, broll_picture_gate
+
+    master = tmp_path / "master.mp4"
+    # Three isolated flashes and a lasting cut. The master has five extra frames before the edit.
+    _ff(
+        "-f",
+        "lavfi",
+        "-i",
+        "color=black:s=160x90:r=30:d=2",
+        "-vf",
+        "negate=enable='eq(n,14)+eq(n,25)+eq(n,36)+gte(n,45)'",
+        "-c:v",
+        "libx264",
+        master,
+    )
+    ctx = Ctx(take=tmp_path, outdir=tmp_path, profile=load("talking-head", hardware="cpu"))
+    r = QARun(ctx, {}, master, {})
+    r._arts = {
+        "work/edl.json": {"out_fps": 30, "pieces": [{"f0": 0}, {"f0": 10}]},
+        "out/master.json": {"intro_frames": 5},
+        "work/broll.json": {"spans": [{"f0": 5, "f1": 50}]},
+    }
+    broll_picture_gate(r)
+    assert not r.gates["broll_no_flash"]
+    assert r.info["broll_flash_frames"] == [14, 25, 36]

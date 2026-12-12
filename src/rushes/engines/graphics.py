@@ -48,6 +48,7 @@ class GraphicsReq:
     width: int
     height: int
     assets: dict[str, Path] = field(default_factory=dict, hash=False)
+    start_settled: bool = False
 
 
 @dataclass(frozen=True)
@@ -125,6 +126,7 @@ def prepare_project(req: GraphicsReq, dst: Path) -> dict[str, Any]:
         "scale": float(req.params.get("scale") or req.height / max(1.0, float((spec.get("box") or {}).get("h", 0.2)) * 1080)),
         "colors": colors,
         "motion": spec.get("motion") or {},
+        "startSettled": req.start_settled,
     }
     (dst / "fonts.css").write_text(_font_css(req.params, dst))
     js = json.dumps(vars_, ensure_ascii=True).replace("</", "<\\/")
@@ -230,7 +232,7 @@ hyperframes: FnEngine = GRAPHICS.engine(
     backends=("cpu",),
     params={},
     mem_gb=1.0,
-    version=f"hyperframes-{tools.HYPERFRAMES_PIN}+chrome-{tools.CHROME_PIN}",
+    version=f"hyperframes-{tools.HYPERFRAMES_PIN}+chrome-{tools.CHROME_PIN}+motion2",
 )(_render_hyperframes)
 hyperframes.prober(_hf_probe)
 
@@ -241,10 +243,9 @@ def schedule(spec: dict, weights: list[str], fps: float) -> list[tuple[float, fl
     m = spec.get("motion") or {}
     arrive, ws = m.get("arrive") or {}, m.get("weights") or {}
     delay, out = float(arrive.get("delay", 0.0)), []
-    for i, w in enumerate(weights):
+    for w in weights:
         dur = float((ws.get(w) or ws.get("normal") or {"duration": 0.15})["duration"])
-        start = delay + min(i, 2) / fps
-        out.append((start, dur))
+        out.append((delay, dur))
     return out
 
 
@@ -261,6 +262,8 @@ def fake_engine(id: str = "graphics/fake") -> FnEngine:  # noqa: A002
         heavy = (m.get("weights") or {}).get("heavy") or {"travel": 0.065, "duration": 0.18}
         travel = float(heavy["travel"]) * 1080 * scale
         ((start, dur),) = schedule(spec, ["heavy"], req.fps)
+        if req.start_settled:
+            start = -dur
         exit_d = float((m.get("exit") or {}).get("duration", 0.3))
         exit_at = req.duration - exit_d
         out = ctx.scratch / "clip.mov"
@@ -301,7 +304,7 @@ def fake_engine(id: str = "graphics/fake") -> FnEngine:  # noqa: A002
     m = Manifest(
         id=id,
         family="graphics",
-        version="1",
+        version="2",
         licence="MIT",
         isolation="inproc",
         backends=("cpu",),
