@@ -1399,6 +1399,21 @@ def _alpha_health_rows(name: str, frames, total: int) -> list[dict]:  # noqa: AN
     return rows
 
 
+def _alpha_health_samples(name: str, frames, total: int) -> tuple[list[dict], list[np.ndarray]]:  # noqa: ANN001
+    """Interior-health rows and the same sampled alpha frames for temporal fragment QA."""
+    from ..picture.alpha_health import interior_dips  # noqa: PLC0415
+
+    wanted = _sample_indices(total)
+    rows = []
+    samples = []
+    for i, alpha in enumerate(frames):
+        if i in wanted:
+            sample = np.asarray(alpha, np.float32).copy()
+            samples.append(sample)
+            rows.append({"file": name, "frame": i, **interior_dips(sample)})
+    return rows, samples
+
+
 def _alpha_health_result(rows: list[dict], gate: str) -> tuple[bool, dict]:
     from ..picture.alpha_health import DIP_FRACTION_LIMIT  # noqa: PLC0415
 
@@ -1430,6 +1445,8 @@ def interior_alpha_family(r: QARun) -> None:
 
     cam = r.art("work/camoverlay.json", "camoverlay", {}) or {}
     overlay_rows = []
+    fragment_rows = []
+    fragment_samples = 0
     for item in cam.get("overlays") or []:
         if str(item.get("style") or cam.get("style")) != "cutout":
             continue
@@ -1439,11 +1456,29 @@ def interior_alpha_family(r: QARun) -> None:
         if not path.exists():
             path = r.ctx.w("camoverlay") / f"{item.get('id')}.mov"
         if path.exists():
-            overlay_rows += _alpha_health_rows(path.name, _overlay_alphas(path), int(item.get("frames") or 0))
+            rows, samples = _alpha_health_samples(path.name, _overlay_alphas(path), int(item.get("frames") or 0))
+            overlay_rows += rows
+            if samples:
+                from ..picture.alpha_health import fragment_residue  # noqa: PLC0415
+
+                fragment_rows.append({"file": path.name, **fragment_residue(samples)})
+                fragment_samples += len(samples)
     if overlay_rows:
         ok, info = _alpha_health_result(overlay_rows, "camoverlay_interior_alpha")
         r.gates["camoverlay_interior_alpha"] = ok
         r.info["camoverlay_interior_alpha"] = info
+    if fragment_rows:
+        from ..picture.alpha_health import FRAGMENT_FRACTION_LIMIT  # noqa: PLC0415
+
+        failures = [row for row in fragment_rows if float(row["fragment_fraction"]) > FRAGMENT_FRACTION_LIMIT]
+        worst = max(fragment_rows, key=lambda row: float(row["fragment_fraction"]))
+        r.gates["camoverlay_fragments"] = not failures
+        r.info["camoverlay_fragments"] = {
+            "samples": fragment_samples,
+            "limit": FRAGMENT_FRACTION_LIMIT,
+            "worst": worst,
+            "failures": failures[:30],
+        }
 
 
 # ------------------------------------------------------------------------------------------------ notices

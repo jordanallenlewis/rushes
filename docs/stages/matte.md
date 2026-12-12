@@ -21,11 +21,18 @@ changes), the resolved stride and the engine fingerprint. Changing an unrelated 
 invalidate another range (`cache.range_max_gb` caps the cache).
 
 For a cut-out overlay with `camoverlay.keep_foreground = "auto"`, matte also samples up to 12 of the planned overlay
-alphas and their camera pixels across the take. Pixels that stay visually stationary, have recurring segmentation
-confidence and belong to a component attached to the stable presenter become one low-resolution static foreground mask. The mask is slightly dilated and feathered, cached
-per rush and sampled alpha content, then unioned into only the scoped files consumed by camoverlay. Marked pixels are
-clamped to the same alpha on every frame, so a stationary microphone or boom arm cannot turn translucent or flicker.
-`work/matte/foreground.mkv` is the one-frame cached mask; no full unscoped take alpha is created.
+alphas and their camera pixels across the take. Thin microphone arms must form a continuous, elongated
+protrusion beyond the moving body edge. A thick microphone can merge with the sleeve. If a substantial part drops
+out, matte follows its stationary outer edge to hold both the missing and intact parts. The object must be solid
+in at least 80% of samples and its camera pixels must stay steady. Where the matte lost it, the picture must still
+show it: an elbow that rested in one place and then lifted shows the room there, so it is not held. Small shifts of the presenter's outline and
+speckled chair texture do not qualify. The low-resolution mask is feathered, cached per
+rush and sampled alpha content, then unioned into only the scoped files consumed by camoverlay. Small nearby detached
+components are removed unless they join the person in an adjacent frame (so a briefly motion-blurred hand stays).
+When no object qualifies the mask is empty and the original matte files are not rewritten.
+`work/matte/foreground.mkv` is the one-frame cached mask; no full unscoped take alpha is created. QA samples the final
+cut-out clip and fails `camoverlay_fragments` when fixed edge scraps or small detached components exceed 0.5% of the
+subject area; QA checks for thick attached objects before narrowing the measurement to the edge band.
 
 A piece must lie on the camera rush: one that starts before the rush does (a camera started after the main
 recording) or ends more than 2 frames after its last frame is **skipped** with a reason. Up to 2 frames past the end

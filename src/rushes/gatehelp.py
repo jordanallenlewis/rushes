@@ -366,6 +366,10 @@ GATE_HELP: dict[str, GateHelp] = {
         "A final cut-out camera clip still has low-alpha contours inside the person.",
         "Re-run from matte and camoverlay; use camoverlay.style = rounded if the source matte cannot be made clean.",
     ),
+    "camoverlay_fragments": GateHelp(
+        "A final cut-out camera clip has fixed edge scraps or small detached fragments near the presenter.",
+        "Re-run from matte and camoverlay; inspect the cut-out over a dark background, or use camoverlay.style = rounded.",
+    ),
     "overlay_text_size": GateHelp(
         "Text on an overlay (a card, the chapter strip) is smaller than the floor ({min_px} px at this height) and hard "
         "to read on a phone; qa.json info.overlay_text lists each one (small) and any text overlay whose size was not "

@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import numpy as np
-from scipy.ndimage import binary_fill_holes, distance_transform_edt, label, minimum
+from scipy.ndimage import binary_dilation, binary_fill_holes, binary_opening, distance_transform_edt, label, minimum
 
 DIP_FRACTION_LIMIT = 0.0005
+FRAGMENT_FRACTION_LIMIT = 0.005
 
 
 def _largest(mask: np.ndarray) -> int:
@@ -83,4 +84,69 @@ def interior_dips(alpha: np.ndarray) -> dict[str, float | int]:
         "hole_pixels": int(np.count_nonzero(holes_mask)),
         "largest_hole_component": _largest(holes_mask),
         "holes": int(holes),
+    }
+
+
+def fragment_residue(samples: list[np.ndarray]) -> dict[str, float | int]:
+    """Area of suspicious fixed edge scraps or small detached components near the main subject.
+
+    Fixed pixels must stay solid to within the 16-bit storage quantum across all samples and lie in the silhouette's
+    narrow outer band. Exclude the solid interior of an attached object before measuring this band, then allow
+    elongated arms too. Detached components are counted only when small next to the largest subject component.
+    """
+    if not samples:
+        return {"fragment_fraction": 0.0, "fragment_pixels": 0, "fixed_pixels": 0, "detached_pixels": 0, "subject_pixels": 0}
+    arrays = [np.asarray(a, np.float32) for a in samples]
+    if any(a.ndim != 2 or a.shape != arrays[0].shape for a in arrays):
+        raise ValueError("fragment_residue: samples must be equally sized 2-D arrays")
+    stack = np.stack(arrays)
+    h, w = stack.shape[1:]
+    subject = np.median(stack, axis=0) >= 0.5
+    edge = subject & (distance_transform_edt(subject) <= max(2.0, 0.02 * min(h, w)))
+    fixed = np.max(stack, axis=0) - np.min(stack, axis=0) <= 2.0 / 65535.0
+    fixed &= np.min(stack, axis=0) >= 0.98
+    # Measure thickness before clipping to the edge. Keep detached scraps in the measurement.
+    components, _ = label(subject)
+    main_id = np.argmax(np.bincount(components.ravel())[1:]) + 1 if subject.any() else 0
+    thick = binary_opening(fixed & (components == main_id), iterations=max(2, round(w / 100)))
+    fixed &= edge & ~thick
+    fixed_labels, fixed_count = label(fixed)
+    suspicious_fixed = fixed.copy()
+    for component in range(1, fixed_count + 1):
+        region = fixed_labels == component
+        ys, xs = np.where(region)
+        if len(xs) < max(6, round(h * w * 0.00035)):
+            continue
+        coords = np.column_stack((xs, ys)).astype(np.float64)
+        covariance = np.cov(coords, rowvar=False) if len(coords) > 1 else np.zeros((2, 2))
+        eigenvalues = np.linalg.eigvalsh(covariance)
+        elongation = np.sqrt(float(eigenvalues[-1]) / max(0.25, float(eigenvalues[0])))
+        extent = max(int(np.ptp(xs)) + 1, int(np.ptp(ys)) + 1)
+        if elongation >= 3.0 and extent >= max(8, round(w / 32)) and distance_transform_edt(region).max() >= 1.5:
+            suspicious_fixed[region] = False
+
+    detached = 0
+    for alpha in stack:
+        labels, count = label(alpha >= 0.5)
+        if count < 2:
+            continue
+        sizes = np.bincount(labels.ravel())
+        main_label = int(np.argmax(sizes[1:]) + 1)
+        main = labels == main_label
+        near = binary_dilation(main, iterations=max(2, round(min(h, w) * 0.03)))
+        frame_detached = sum(
+            int(sizes[component])
+            for component in range(1, count + 1)
+            if component != main_label and sizes[component] <= 0.03 * sizes[main_label] and np.any((labels == component) & near)
+        )
+        detached = max(detached, frame_detached)
+    fixed_pixels = int(np.count_nonzero(suspicious_fixed))
+    subject_pixels = int(np.count_nonzero(subject))
+    pixels = fixed_pixels + detached
+    return {
+        "fragment_fraction": float(pixels / subject_pixels) if subject_pixels else 0.0,
+        "fragment_pixels": pixels,
+        "fixed_pixels": fixed_pixels,
+        "detached_pixels": detached,
+        "subject_pixels": subject_pixels,
     }

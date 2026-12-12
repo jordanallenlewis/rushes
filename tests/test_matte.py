@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
+from scipy.ndimage import distance_transform_edt, gaussian_filter
 
 from rushes.artifacts import read_artifact, write_artifact
 from rushes.engines.matte import MATTE, MatteReq, fake_engine, read_alpha, write_alpha
@@ -414,19 +415,94 @@ def test_stability_gate_fails_on_flicker(tmp_path):
     assert matte_gates(empty, max_flicker=0.010, min_area=0.02)[0]["matte_empty"] is False
 
 
-def test_static_foreground_mask_keeps_an_attached_microphone_but_not_room_texture():
+def _studio_samples(sway=5, microphone=False):
+    y, x = np.mgrid[:360, :640]
+    # A 44 x 120 foam cover, rounded at the top and flush with the bottom edge.
+    mic = np.maximum(abs(x - 448.5) - 7, 0) ** 2 + np.maximum(254 - y, 0) ** 2 <= 14.5**2
+    samples = []
+    for i, dx in enumerate(np.rint(sway * np.sin(np.linspace(0, 2 * np.pi, 13)))):
+        body = ((x - 320 - dx) / 115) ** 2 + (np.maximum(278 - y, 0) / 205) ** 2 <= 1
+        if microphone:
+            body |= mic & ((i != 0) | (y >= 290))
+        samples.append(body.astype(np.float32))
+    return samples, mic
+
+
+@pytest.mark.parametrize("sway", [1, 5])
+def test_static_foreground_no_ring_on_studio_presenter(sway):
     from rushes.stages.matte import static_foreground_mask
 
+    samples, _ = _studio_samples(sway)
+    assert not static_foreground_mask(samples).any()
+
+
+def _studio_pictures(samples, mic=None):
+    """Camera pixels for the samples: a light room, a gray shirt where the person is, the foam cover always in view."""
+    frames = []
+    for alpha in samples:
+        frame = np.full((*alpha.shape, 3), 200, np.uint8)
+        frame[alpha >= 0.5] = 90
+        if mic is not None:
+            frame[mic] = 25
+        frames.append(frame)
+    return frames
+
+
+def test_static_foreground_does_not_hold_an_elbow_that_rests_and_then_moves_away():
+    """An elbow is as still as a microphone until it lifts; where it was, the picture then shows the room."""
+    from rushes.stages.matte import static_foreground_mask
+
+    samples, elbow = _studio_samples(microphone=True)
+    frames = _studio_pictures(samples)
+    assert not static_foreground_mask(samples, frames).any()
+    assert not static_foreground_mask(samples).any()  # no pictures: no evidence that the object is still there
+    assert static_foreground_mask(samples, _studio_pictures(samples, elbow)).any()
+
+
+def test_static_foreground_holds_whole_foam_microphone_and_passes_fragment_qa():
+    from rushes.picture.alpha_health import FRAGMENT_FRACTION_LIMIT, fragment_residue
+    from rushes.stages.matte import static_foreground_mask
+
+    samples, mic = _studio_samples(microphone=True)
+    samples = [gaussian_filter(a, 1.5) for a in samples]  # a matte edge is soft, never a step
+    mask = static_foreground_mask(samples, _studio_pictures(samples, mic))
+    held = mask >= 0.5
+    assert held[distance_transform_edt(mic) > 3].all()  # all of it inside the soft edge
+    assert not any(np.any(held & ~mic & (a < 0.5)) for a in samples)  # beside the microphone it adds nothing
+    mask[held] = 1
+    result = fragment_residue([np.maximum(a, mask) for a in samples])
+    assert result["fragment_fraction"] <= FRAGMENT_FRACTION_LIMIT
+
+
+def _swaying_person(with_arm: bool = False) -> list[np.ndarray]:
+    yy, xx = np.mgrid[:90, :160]
     samples = []
-    for i in range(8):
-        alpha = np.zeros((90, 160), np.float32)
-        alpha[18:86, 55:105] = 1.0  # seated presenter
-        alpha[57:61, 100:145] = 0.18 if i % 2 else 0.72  # microphone arm touches the presenter and flickers
-        alpha[50:54, 10:30] = 0.4  # stationary false positive, detached in the room
+    for i, dx in enumerate((-2, -1, 0, 1, 2, 1, 0, -1)):
+        distance = np.sqrt(((xx - (80 + dx)) / 30) ** 2 + ((yy - 50) / 38) ** 2)
+        alpha = np.clip((1.08 - distance) / 0.18, 0.0, 1.0).astype(np.float32)
+        if with_arm:
+            alpha[57:61, 100:145] = 0.18 if i % 2 else 0.72
         samples.append(alpha)
-    mask = static_foreground_mask(samples)
+    return samples
+
+
+def test_static_foreground_mask_rejects_a_swaying_person_and_keeps_only_a_microphone_arm():
+    from rushes.stages.matte import static_foreground_mask
+
+    assert not np.any(static_foreground_mask(_swaying_person()) >= 0.5)
+    mask = static_foreground_mask(_swaying_person(with_arm=True))
     assert mask[59, 135] > 0.5
-    assert mask[52, 20] < 0.1
+    assert mask[30, 80] < 0.1  # neither the person core nor its recurring soft edge is held
+
+
+def test_static_foreground_mask_rejects_textured_chair_fragments_touching_the_person():
+    from rushes.stages.matte import static_foreground_mask
+
+    samples = _swaying_person()
+    for i, alpha in enumerate(samples):
+        texture = (np.indices((24, 28)).sum(axis=0) + i % 2) % 3 != 0
+        alpha[48:72, 105:133][texture] = 0.62
+    assert not np.any(static_foreground_mask(samples) >= 0.5)
 
 
 @ffmpeg_only
@@ -448,9 +524,25 @@ def test_static_foreground_region_is_clamped_without_alpha_flicker(tmp_path):
     assert stats["foreground_coverage"] == 1.0 and stats["foreground_dropout"] == 0.0
     assert min(arm) > 0.5 and max(arm) - min(arm) < 1e-6
 
-    empty = _stabilize_foreground(src, tmp_path / "empty.mkv", np.zeros_like(mask), (160, 90), FPS, [True] * 10, [True] * 10)
-    assert empty["foreground_pixels"] == 0
-    assert empty["foreground_coverage"] == 0.0 and empty["foreground_dropout"] == 1.0
+    empty_path = tmp_path / "empty.mkv"
+    assert _stabilize_foreground(src, empty_path, np.zeros_like(mask), (160, 90), FPS, [True] * 10, [True] * 10) is None
+    assert not empty_path.exists()  # an empty object solve leaves the engine alpha file untouched
+
+
+def test_detached_fragment_cleanup_keeps_a_briefly_detached_hand():
+    from rushes.stages.matte import _detached_fragment_mask
+
+    body = np.zeros((90, 160), np.float32)
+    body[18:86, 55:105] = 1.0
+    current = body.copy()
+    current[48:55, 108:116] = 1.0  # hand separated for this frame by a motion-blurred gap
+    current[65:68, 107:110] = 1.0  # persistent nearby chair speck
+    adjacent = body.copy()
+    adjacent[48:55, 100:116] = 1.0
+    adjacent[65:68, 107:110] = 1.0
+    remove = _detached_fragment_mask(adjacent, current, adjacent, np.zeros_like(current, bool))
+    assert not np.any(remove[48:55, 108:116])
+    assert np.any(remove[65:68, 107:110])
 
 
 def _sample_clip(tmp_path: Path) -> Path:
@@ -1718,7 +1810,6 @@ def test_flow_reconstruct_infers_a_frame_where_one_region_disagrees_even_on_a_la
 def test_static_foreground_clamp_never_lowers_a_solid_subject(tmp_path):
     """A hole in the recurring set inside a solid subject (a moving mouth or eye) is smeared soft by the mask's feather;
     the clamp must not print that soft value over the subject as a constant dip in every frame (#88)."""
-    from rushes.picture.alpha_health import interior_dips
     from rushes.stages.matte import _stabilize_foreground, static_foreground_mask
 
     frames = []
@@ -1730,10 +1821,8 @@ def test_static_foreground_clamp_never_lowers_a_solid_subject(tmp_path):
     for i, s in enumerate(samples):
         s[80:95, 140:170] = 0.0 if i % 2 else 0.05  # not recurring at 0.08: a hole in the candidate set
     mask = static_foreground_mask(samples)
-    assert mask.min() < 1.0 and mask[87, 155] < 0.99  # the mask itself is soft there
+    assert not np.any(mask >= 0.5)
     src, dst = tmp_path / "raw.mkv", tmp_path / "stable.mkv"
     write_alpha(src, frames, (320, 180), FPS)
-    _stabilize_foreground(src, dst, mask, (320, 180), FPS, [True] * 10, [True] * 10)
-    for a in read_alpha(dst):
-        assert interior_dips(a)["dip_pixels"] == 0
-        assert float(a[87, 155]) > 0.999
+    assert _stabilize_foreground(src, dst, mask, (320, 180), FPS, [True] * 10, [True] * 10) is None
+    assert not dst.exists()

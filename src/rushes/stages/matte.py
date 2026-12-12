@@ -86,9 +86,7 @@ AUTO_LOW_FACE_SPEED = 0.015  # normalized frame diagonals per second
 AUTO_HIGH_FACE_SPEED = 0.08
 CHECK_EVERY = 5  # the refinement's blockiness is measured on every 5th frame (its area loss on every frame)
 REFINE_ALGO = "matte-refine/2"  # bump when picture.refine changes its pixels (range cache key of refined pieces)
-FOREGROUND_ALGO = (
-    "matte-static-foreground/2"  # /2: the clamp never lowers alpha (a soft mask value over a solid subject drew contour lines)
-)
+FOREGROUND_ALGO = "matte-static-foreground/4"  # /4: recover thick objects merged into the body
 FOREGROUND_SAMPLES = 12
 FOREGROUND_WIDTH = 640
 PIPELINE_AHEAD = 2  # the piece being posted plus at most two upload/infer pieces
@@ -128,31 +126,126 @@ def _resize_alpha(alpha: np.ndarray, width: int = FOREGROUND_WIDTH) -> np.ndarra
 def static_foreground_mask(samples: list[np.ndarray], frames: list[np.ndarray] | None = None) -> np.ndarray:
     """A fixed mask for consistently segmented foreground attached to the presenter.
 
-    The matte engine is the general-purpose segmentation pass sampled here. Low-confidence pixels that recur in at
-    least 60% of samples and belong to a component touching the stable subject are treated as a stationary foreground
-    object. A small dilation and feather keeps thin microphone arms and their edges; unrelated room pixels are not
-    connected to the subject seed and stay out.
+    Thin arms protrude beyond the body band. A thick object can merge with the sleeve, so look for a
+    substantial dropout along an otherwise stationary outline even inside the body band.
+    ``frames`` (the camera pixels) must show the object unchanged in the dropout; without them only arms are found.
     """
     if not samples:
         return np.zeros((1, 1), np.float32)
-    from scipy.ndimage import binary_dilation, binary_propagation, gaussian_filter  # noqa: PLC0415
+    from scipy.ndimage import binary_dilation, binary_opening, binary_propagation, distance_transform_edt, gaussian_filter, label  # noqa: PLC0415
 
     stack = np.stack([np.asarray(a, np.float32) for a in samples])
-    recurring = np.mean(stack >= 0.08, axis=0) >= 0.60
+    h, w = stack.shape[1:]
+    recurring = np.mean(stack >= 0.15, axis=0) >= 0.60
     confidence = np.quantile(stack, 0.75, axis=0)
-    candidate = recurring & (confidence >= 0.12)
+    candidate = recurring & (confidence >= 0.55)
+    unchanged = None
     if frames and len(frames) == len(samples):
         rgb = np.stack([np.asarray(f, np.float32) / 255.0 for f in frames])
         median = np.median(rgb, axis=0)
         variation = np.quantile(np.max(np.abs(rgb - median), axis=-1), 0.8, axis=0)
         candidate &= variation <= 0.08
-    core = np.mean(stack >= 0.70, axis=0) >= 0.60
-    near_subject = binary_dilation(core, iterations=max(2, round(stack.shape[2] / 80)))
-    seeds = candidate & near_subject
-    attached = binary_propagation(seeds, mask=candidate) if np.any(seeds) else np.zeros_like(candidate)
-    solid = binary_dilation(attached, iterations=max(1, round(stack.shape[2] / 320)))
-    feathered = gaussian_filter(solid.astype(np.float32), sigma=max(0.7, stack.shape[2] / 640))
-    return np.clip(feathered / 0.95, 0.0, 1.0).astype(np.float32)
+        unchanged = np.max(np.abs(rgb - median), axis=-1) <= 0.08
+
+    # Opening each sample removes a thin prop before finding the presenter's thick body. The low recurrence threshold
+    # makes the exclusion envelope follow a small sway instead of mistaking its ordinary edge band for an object.
+    opened = []
+    for alpha in stack:
+        body = binary_opening(alpha >= 0.5, iterations=max(1, round(w / 100)))
+        opened.append(_largest_component(body))
+    body = np.mean(opened, axis=0) >= 0.25
+    edge = max(2, round(w / 160))
+    body_band = binary_dilation(body, iterations=edge)
+    outside = binary_opening(candidate & ~body_band, structure=np.ones((3, 3), bool))
+    labels, count = label(outside)
+    attached = binary_dilation(body_band, iterations=max(2, edge))
+    accepted = np.zeros_like(outside)
+    for component in range(1, count + 1):
+        region = labels == component
+        ys, xs = np.where(region)
+        if not len(xs):
+            continue
+        coords = np.column_stack((xs, ys)).astype(np.float64)
+        covariance = np.cov(coords, rowvar=False) if len(coords) > 1 else np.zeros((2, 2))
+        eigenvalues = np.linalg.eigvalsh(covariance)
+        elongation = math.sqrt(float(eigenvalues[-1]) / max(0.25, float(eigenvalues[0])))
+        extent = max(int(np.ptp(xs)) + 1, int(np.ptp(ys)) + 1)
+        useful = len(xs) >= max(6, round(h * w * 0.00035)) and extent >= max(8, round(w / 32))
+        thick = float(distance_transform_edt(region).max()) >= 1.5
+        if useful and thick and elongation >= 3.0 and np.any(region & attached):
+            accepted |= region
+
+    # A thin arm may cross the excluded edge band at its attachment.
+    solid = accepted | (candidate & binary_dilation(accepted, iterations=edge + 2))
+
+    # A foam cover touching a sleeve survives the body opening. A sway loses only a narrow strip,
+    # whereas an intermittent object loses a thick patch against a normally fixed outer contour.
+    steady = candidate & (np.mean(stack >= 0.9, axis=0) >= 0.8)
+    dropout = np.zeros_like(steady)
+    for i, alpha in enumerate(stack):
+        gap = steady & (alpha < 0.5)
+        if unchanged is not None:
+            # The object is still in the picture where the matte lost it. An elbow that moved away shows the room.
+            gap &= unchanged[i]
+            core = distance_transform_edt(gap) >= max(3, round(w / 100))
+            dropout |= binary_propagation(core, mask=gap)
+    if dropout.any():
+        background = np.mean(stack < 0.1, axis=0) >= 0.8
+        outline = steady & binary_dilation(background, iterations=edge + 2)  # across the matte's soft edge
+        fixed = binary_propagation(outline & dropout & attached, structure=np.ones((3, 3), bool), mask=outline)
+        if fixed.any():
+            # Follow the contour into the intact half, limiting the reach into the torso.
+            intact = steady & (np.min(stack, axis=0) >= 0.5)
+            solid |= (intact | dropout) & (distance_transform_edt(~fixed) <= w / 12)
+
+    # Feather within the selected outline so a concave sleeve corner cannot join the hold.
+    feathered = gaussian_filter(solid.astype(np.float32), sigma=max(0.7, w / 640))
+    return np.where(solid, np.clip(feathered / 0.95, 0.5, 1.0), 0.0).astype(np.float32)
+
+
+def _largest_component(mask: np.ndarray) -> np.ndarray:
+    from scipy.ndimage import label  # noqa: PLC0415
+
+    labels, count = label(mask)
+    if not count:
+        return np.zeros_like(mask)
+    sizes = np.bincount(labels.ravel())
+    return labels == int(np.argmax(sizes[1:]) + 1)
+
+
+def _detached_fragment_mask(
+    previous: np.ndarray | None, alpha: np.ndarray, following: np.ndarray | None, protected: np.ndarray
+) -> np.ndarray:
+    """Small nearby components to drop, except a held object or a limb attached in an adjacent frame."""
+    from scipy.ndimage import binary_dilation, label  # noqa: PLC0415
+
+    on = alpha >= 0.5
+    labels, count = label(on)
+    if count < 2:
+        return np.zeros_like(on)
+    sizes = np.bincount(labels.ravel())
+    main_label = int(np.argmax(sizes[1:]) + 1)
+    main = labels == main_label
+    near = binary_dilation(main, iterations=max(2, round(min(alpha.shape) * 0.03)))
+    adjacent = []
+    for other in (previous, following):
+        if other is not None:
+            other_on = other >= 0.5
+            other_main = _largest_component(other_on)
+            adjacent.append((other_main, other_on & ~other_main))
+    remove = np.zeros_like(on)
+    for component in range(1, count + 1):
+        if component == main_label or sizes[component] > 0.03 * sizes[main_label]:
+            continue
+        region = labels == component
+        if not np.any(region & near) or np.any(region & protected):
+            continue
+        moving = binary_dilation(region, iterations=max(2, round(min(alpha.shape) * 0.015)))
+        persistent = any(np.any(region & other_detached) for _other_main, other_detached in adjacent)
+        if not persistent and any(np.any(moving & other_main) for other_main, _other_detached in adjacent):
+            continue
+        remove |= region
+    return binary_dilation(remove, iterations=2) & ~main & ~protected
 
 
 def _alpha_stats_samples(
@@ -225,24 +318,33 @@ def _stabilize_foreground(
     fps: float,
     static: list[bool],
     face: list[bool],
-) -> dict:
+) -> dict | None:
     """Union a static mask into one scoped alpha and measure the alpha written for its marked pixels."""
     from PIL import Image  # noqa: PLC0415
 
     w, h = size
     full = np.asarray(Image.fromarray(mask, "F").resize((w, h), Image.Resampling.BILINEAR), np.float32)
     marked = full >= 0.5
+    if not np.any(marked):
+        return None
     flips: list[float] = []
     areas: list[float] = []
     previous_on = None
 
     def frames():  # noqa: ANN202
         nonlocal previous_on
-        for i, alpha in enumerate(read_alpha(src)):
+        source = iter(read_alpha(src))
+        previous = None
+        current = next(source, None)
+        following = next(source, None)
+        i = 0
+        while current is not None:
+            alpha = current.copy()
+            alpha[_detached_fragment_mask(previous, current, following, marked)] = 0.0
             # Raise only: a marked pixel never goes below the matte. Overwriting it with the mask's soft value (a feathered
             # edge, or a hole in the recurring set) printed that value as a constant dip across every frame (#88).
             out = np.maximum(alpha, full)
-            out[full >= 0.999] = 1.0
+            out[marked] = 1.0
             on = out >= 0.5
             if i < len(face) and face[i]:
                 areas.append(float(on.mean()))
@@ -250,6 +352,9 @@ def _stabilize_foreground(
                 flips.append(float(np.count_nonzero(on != previous_on)) / on.size)
             previous_on = on
             yield out
+            previous, current = current, following
+            following = next(source, None)
+            i += 1
 
     n = write_alpha(dst, frames(), size, fps)
     pixels = int(np.count_nonzero(marked))
@@ -658,6 +763,7 @@ def _refine_piece(
 
 @stage(
     "matte",
+    version=2,
     reads=[
         "matte",
         "bokeh.enabled",
@@ -953,6 +1059,8 @@ def matte(ctx: Ctx) -> None:
                     src = out_dir / f"{key}.mkv"
                     tmp = ctx.w("scratch") / f"foreground-{os.getpid()}-{key}.mkv"
                     result = _stabilize_foreground(src, tmp, mask, (width, height), out_fps, static, face)
+                    if result is None:
+                        continue
                     if result.pop("frames") != p.frames:
                         tmp.unlink(missing_ok=True)
                         raise StageFailed(f"matte: foreground clamp for {key} did not preserve {p.frames} frames")
