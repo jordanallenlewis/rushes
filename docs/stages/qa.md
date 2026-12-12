@@ -68,9 +68,11 @@ Every gate is a measurement against a number, so the same master always gets the
 | `matte_empty` | Only when the matte stage matted pieces: the subject covers at least `qa.matte_min_area` of the frame where the face track has a face. |
 | `matte_refine_area` | Only when the matte stage refined pieces (`matte.refine`): the refinement lost at most 1 % of the coarse matte's subject inside its box (pixels that were at least 0.5 and fell below it, plus alpha lowered where the coarse matte was above 0.9). |
 | `matte_refine_blocks` | Only when pieces were refined: the refinement added no block structure (blockiness, the gradient energy on 2/4/8/16 px tile borders against inside the tiles in the soft band, at most 1.5 over the coarse matte's own). |
+| `matte_interior_dips` | Sampled stored mattes have no enclosed low-alpha contour or broad soft hole over 0.05 % of their measured interior. A below-0.9 component with a below-0.5 core connected to the true exterior is a gap between body parts and is excluded. |
+| `camoverlay_interior_alpha` | The same enclosed-dip measurement on final cut-out camera clips, after overlay rendering. |
 | `skin_change_mean` | Only when the skin stage retouched pieces: mean change inside skin at most 1.0/255 per piece (the limit is stated at the default strength and scaled by strength / 0.3 above it). |
 | `skin_mask_softness` | Only when skin ran: the narrowest sampled 10--90 % mask edge is at least 1 % of face width. |
-| `skin_texture_kept` | Only when skin ran: high-frequency luma energy remains at least 85 % of the source and the difference-map gradient stays below 0.6/255 per pixel. |
+| `skin_texture_kept` | Only when skin ran: high-frequency luma energy remains at least 85 % of the source and the face-scaled, locally averaged difference-map gradient stays below 0.6/255 per pixel. |
 | `skin_texture` | Compatibility name for the high-frequency luma-energy check. |
 | `skin_shimmer` | Only when skin ran: mean frame-to-frame change of the retouch layer in skin at most 0.25/255 at every strength, measured motion-compensated (the previous frame's layer warped by a landmark affine fit; the fixed-position number is reported as `shimmer_static`, not gated). |
 | `skin_outside` | Only when skin ran: the written piece, decoded, is byte-identical to the source decode outside the mask grown by 1 px (whole chroma cells); not compared (null) with a lossy mezzanine codec. |

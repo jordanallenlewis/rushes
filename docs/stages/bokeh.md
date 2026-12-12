@@ -17,7 +17,11 @@ every webcam blur) and leaves the old background in the hair as a rim. Bokeh avo
 2. **Clean plate.** Up to 48 frames spread over the piece, at most 960 px wide: each pixel is the temporal median of
    the frames on which it was background (outside the subject's alpha, grown by 0.4 % of the width), so wherever the
    subject moved, the real background behind them comes back; the rest is filled by push-pull interpolation from
-   the background around it. A piece whose camera moves (analyze activity) fills each frame's hole from that frame.
+   the background around it. The plate keeps that seen/unseen map. If a soft matte lobe hid a real narrow gap in
+   every plate sample, pixels below alpha 0.5 whose colour matches definite visible background nearby restore the
+   current background into only that unseen region before blur. The transition is filtered, so the guessed fill
+   cannot make a straight seam and subject colour cannot make a halo. A piece whose camera moves (analyze activity)
+   fills each frame's hole from that frame.
 3. **Depth** (`depth.engine`): `flat` (default) blurs the whole background at one strength. `vda-small` (Video Depth
    Anything Small) gives relative depth: the blur grows with distance behind the subject's plane, and objects nearer
    than the subject by more than `bokeh.keep_sharp` of the depth span (a microphone) stay sharp.
@@ -35,15 +39,17 @@ every webcam blur) and leaves the old background in the hair as a rim. Bokeh avo
    `(1 - a) B_new` or above `a + (1 - a) B_new`, so a wrong `B_old` gives no black rim and nothing clips, which is `a F + (1 - a) B_new`: no rim of the old background,
    no division by alpha. Where alpha is 1 the frame is untouched. The default flat-depth path composites in the
    stored YUV planes, where the per-channel RGB clamp and the guided filter do not commute. It keeps the
-   refinement's consistency step on luma (bokeh/7): a band sample outside the envelope of the old background and the
-   visible background within 12 px at 1920 wide by more than 0.05 of the code span gets the least alpha that explains
+   refinement's consistency step on luma (bokeh/7): a subject-side band sample (alpha >= 0.5) outside the envelope of
+   the old background and the visible background within 12 px at 1920 wide by more than 0.05 of the code span gets the least alpha that explains
    it, with the subject's local luma range as the foreground (black or white without one). Without it a dark,
    motion-blurred hand the matte gave alpha 0.5 over a bright wall had its foreground clamped to black and came out a
-   translucent grey ghost; no clamp can repair an alpha that is too low. It keeps the luma form of the clamp (`aF` within `[0, a]` in normalised luma, bokeh/5), so a black chair arm seen through a band at alpha
-   0.1 is blurred like the rest of the background instead of staying a sharp dark rim, and a lit shirt edge the
-   matte left mostly background does not stay a bright notch. Tighter still (bokeh/6), an edge's foreground colour is
-   the subject's own nearby colour: `aF` stays within `a` times the luma range of the subject's definite samples
-   (alpha >= 0.95) within 24 px at 1920 wide (at least 12 px), and within `[0, a]` only where no subject is in reach.
+   translucent grey ghost; no clamp can repair an alpha that is too low. It keeps the luma form of the clamp (`aF`
+   within `[0, a]` in normalised luma, bokeh/5), so a black chair arm seen through a band at alpha 0.1 is blurred like
+   the rest of the background instead of staying a sharp dark rim, and a lit shirt edge the matte left mostly
+   background does not stay a bright notch. Tighter still (bokeh/6), an edge's foreground colour is
+   the subject's own nearby colour: `aF` stays within `a` times the luma range of definite subject samples (alpha >=
+   0.95) within 24 px at 1920 wide (at least 12 px). With no definite subject in reach, a target below alpha 0.5 uses
+   the old background as both bounds: a gap stays background rather than becoming a black/white foreground patch.
    A thin bright gap of wall between a chair arm and a shirt, which the low-resolution plate under-reads, is then
    blurred with the background instead of staying a sharp sliver brighter than both sides.
 6. **Grain.** The camera's noise (robust temporal and spatial estimates on flat background, the smaller one) is added

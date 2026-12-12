@@ -10,8 +10,9 @@ On CUDA, ``matte.params.precision = "auto"`` uses an atomically cached keep-I/O-
 options; a remote worker compares the first fp16 alpha with fp32 before keeping it. TensorRT EP is opt-in because its
 engine build is slow. Other ONNX Runtime backends stay fp32.
 
-Per frame: the RGB frame squashed to the model's square input, ImageNet-normalised, one inference, a sigmoid
-(`birefnet_model`; the CPU steps run on a thread pool so the session never waits), then
+Per frame: the RGB frame squashed to the model's square input, ImageNet-normalised, one inference, a sigmoid and a
+connected-component repair of shallow enclosed subject uncertainty (`birefnet_model`; the CPU steps run on a thread
+pool so the session never waits), then
 `rushes.engines.matte.run_matte` restores the aspect ratio at the model's width (at most the source width), lifts the
 matte onto the full-resolution luma and smooths it over time. Needs the ``matte`` extra (onnxruntime). The ONNX
 session is kept between pieces and released at the end of the stage (`rushes.engines.matte.release_models`).
@@ -36,7 +37,7 @@ from pathlib import Path
 
 import numpy as np
 
-from ..picture.alpha_health import DIP_FRACTION_LIMIT, interior_dips
+from ..picture.alpha_health import DIP_FRACTION_LIMIT, interior_dips, solidify_shallow_interior
 from .face import display_size
 from .matte import (
     MATTE,
@@ -447,7 +448,7 @@ class _GuardedFp16Session:
         bad = []
         for i in range(len(raw)):
             alpha = 1.0 / (1.0 + np.exp(-raw[i, 0].astype(np.float32)))
-            health = interior_dips(alpha)
+            health = interior_dips(solidify_shallow_interior(alpha))
             if health["dip_fraction"] > DIP_FRACTION_LIMIT:
                 bad.append((i, health))
         if not bad:
@@ -608,7 +609,8 @@ def birefnet_model(sess, default_size: int = 1024, log=lambda s: None, warn=None
         return [result[i, 0] for i in range(len(arrays))]
 
     def post(out: np.ndarray) -> np.ndarray:
-        return (1.0 / (1.0 + np.exp(-out))).astype(np.float32)
+        alpha = (1.0 / (1.0 + np.exp(-out))).astype(np.float32)
+        return solidify_shallow_interior(alpha)
 
     return Model(run=run, pre=pre, post=post, batch=batch), size
 
@@ -647,7 +649,9 @@ def _name(ctx: EngineCtx) -> str:
     mem_gb=MEM_GB,
 )
 def birefnet(req: MatteReq | MatteLowReq | MatteLowBatchReq, ctx: EngineCtx) -> MatteRes | MatteLowRes | MatteLowBatchRes:
-    name = _name(ctx)  # source-version boundary includes the per-piece remote-batch and cache contract
+    # source-version boundary: this function's text is the engine version (cache key, remote match); it covers the per-piece
+    # remote-batch contract and the post-processing of `birefnet_model` (shallow interior repair).
+    name = _name(ctx)
     from dataclasses import replace  # noqa: PLC0415
 
     from ..compute import split, thread_count  # noqa: PLC0415

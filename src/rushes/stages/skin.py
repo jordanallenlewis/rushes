@@ -86,7 +86,7 @@ STRENGTH_MAX = 0.8
 CHANGE_MAX = 1.0 / 255  # mean change inside skin
 TEXTURE_MIN = 0.85  # high-frequency luma energy in skin kept, against the source
 MASK_SOFTNESS_MIN = 0.01  # minimum 10--90 % mask transition, as a share of face width
-PATCH_GRAD_MAX = 0.6 / 255  # maximum spatial gradient of the before/after difference map
+PATCH_GRAD_MAX = 0.6 / 255  # maximum gradient of the locally averaged before/after difference map
 SHIMMER_MAX = 0.25 / 255  # mean frame-to-frame change of the retouch layer inside skin
 
 
@@ -575,9 +575,17 @@ class _Meter:
             hb = yb - ndi.gaussian_filter(yb, sigma, mode="reflect")
             self.hf_in += float(np.square(ha[skin]).sum())
             self.hf_out += float(np.square(hb[skin]).sum())
+            # A gradient of the raw 8-bit difference map measures quantisation: one rounded code changing beside an
+            # unchanged pixel is already larger than the patch limit.  Average at roughly 1.5 px on a 480 px face
+            # first.  Normalising by the filtered skin support prevents the zero change outside the mask from being
+            # pulled into the measurement; a constant retouch therefore stays constant right up to its soft mask.
+            patch_sigma = float(np.clip(1.5 * fw / 480.0, 1.0, 2.0))
             diff = (yb - ya) / 255.0
-            dy, dx = np.gradient(diff)
-            self.patch_gradient = max(self.patch_gradient, float(np.hypot(dx, dy)[skin].max(initial=0.0)))
+            support = ndi.gaussian_filter(skin.astype(np.float32), patch_sigma, mode="constant")
+            smooth = ndi.gaussian_filter(diff * skin, patch_sigma, mode="constant") / np.maximum(support, 1e-4)
+            dy, dx = np.gradient(smooth)
+            measured = skin & (support >= 0.5)
+            self.patch_gradient = max(self.patch_gradient, float(np.hypot(dx, dy)[measured].max(initial=0.0)))
             self.quality_samples += 1
         if self.prev is not None:
             pl, pbox, ppts = self.prev

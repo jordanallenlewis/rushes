@@ -9,6 +9,34 @@ import numpy as np
 import pytest
 
 
+def test_birefnet_post_lifts_only_shallow_enclosed_subject_uncertainty():
+    from rushes.engines.matte_birefnet import birefnet_model
+
+    class Session:
+        def get_inputs(self):
+            return [SimpleNamespace(name="input", shape=[1, 3, 128, 128])]
+
+        def get_outputs(self):
+            return [SimpleNamespace(name="output")]
+
+        def get_providers(self):
+            return ["CPUExecutionProvider"]
+
+    model, _ = birefnet_model(Session())
+    frames = []
+    for level in (0.64, 0.75, 0.90):
+        alpha = np.zeros((128, 128), np.float32)
+        alpha[12:, 20:108] = 1.0
+        alpha[72:, 42:70] = level  # shallow shadowed clothing, enclosed by subject and the frame border
+        alpha[35:, 72:82] = 0.58
+        alpha[35:, 76:78] = 0.20  # a real narrow gap with a low core, open to the frame border
+        logits = np.log(np.clip(alpha, 1e-6, 1 - 1e-6) / np.clip(1 - alpha, 1e-6, 1))
+        frames.append(model.post(logits))
+    assert all(np.allclose(frame[75:, 45:65], 1.0) for frame in frames)
+    assert all(float(frame[60, 77]) < 0.21 for frame in frames)
+    assert all(np.array_equal(frame[75:, 45:65], frames[0][75:, 45:65]) for frame in frames[1:])
+
+
 def test_fp16_conversion_keeps_float32_io_and_caches_by_source_and_converter(tmp_path, monkeypatch):
     onnx = pytest.importorskip("onnx")
     pytest.importorskip("onnxconverter_common")

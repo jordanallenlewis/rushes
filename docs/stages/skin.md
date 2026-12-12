@@ -95,8 +95,9 @@ Every open retouch model found is generative (GFPGAN, CodeFormer), so none is us
   full-scale units (1/255 = one 8-bit level): `change_mean` (mean absolute change over skin, mask >= 0.5), `texture`
   (legacy Laplacian variance), `texture_kept` (high-frequency luma energy, retouched over source), `mask_softness`
   (the narrowest 10--90 % edge width divided by face width), and `patch_gradient` (maximum spatial gradient of the
-  luma difference map). These four quality fields are measured on at most 12 face frames. `shimmer` is the
-  frame-to-frame change of the unrounded change layer over skin, motion-compensated: the previous frame's layer is
+  luma difference map after a Gaussian average scaled from 1 px to 2 px with face width, normalised inside the skin
+  mask so outside zeros do not make an edge). These four quality fields are measured on at most 12 face frames.
+  `shimmer` is the frame-to-frame change of the unrounded change layer over skin, motion-compensated: the previous frame's layer is
   warped onto this frame by the same landmark affine fit, so a retouch that simply moves with the face does not count.
   `shimmer_static` is the same difference at fixed image positions (informational, not gated), and `outside_changed`
   counts samples of the written piece, decoded, that differ from the source decode outside the grown mask. It is
@@ -107,7 +108,7 @@ Every open retouch model found is generative (GFPGAN, CodeFormer), so none is us
 ## Gates (in qa)
 
 `skin_change_mean` (<= 1.0/255), `skin_mask_softness` (10--90 % edge width >= 1 % of face width everywhere),
-`skin_texture_kept` (high-frequency luma energy >= 85 % and difference-map gradient <= 0.6/255 per pixel),
+`skin_texture_kept` (high-frequency luma energy >= 85 % and locally averaged difference-map gradient <= 0.6/255 per pixel),
 `skin_texture` (the compatible texture check), `skin_shimmer` (<= 0.25/255), and `skin_outside` (0 samples).
 DESIGN 10.7 states the change limit at the default strength; the change grows linearly with the strength, so above
 0.3 that limit scales by strength / 0.3. Texture, softness, patch smoothness, shimmer and outside are absolute.

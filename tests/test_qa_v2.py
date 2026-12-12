@@ -34,6 +34,31 @@ def test_interior_alpha_gate_rejects_dips_and_accepts_clean_synthetic_alpha():
     assert "dip_fraction" in info["message"] and "520 pixels" in info["message"]
 
 
+def test_interior_alpha_treats_an_exterior_connected_limb_gap_as_background():
+    from rushes.picture.alpha_health import interior_dips
+
+    alpha = np.zeros((180, 240), np.float32)
+    alpha[15:, 25:215] = 1.0
+    # A narrow gap opens through the bottom of the frame. Its 0.58 shoulders made alpha > 0.5 look like one filled
+    # silhouette, but at the gate's 0.9 contour the 0.35 core is visibly connected to the exterior.
+    alpha[70:, 105:135] = 0.58
+    alpha[70:, 113:127] = 0.35
+    health = interior_dips(alpha)
+    assert health["dip_pixels"] == 0
+
+
+def test_interior_alpha_keeps_enclosed_contours_and_soft_torso_holes_as_dips():
+    from rushes.picture.alpha_health import interior_dips
+
+    alpha = np.zeros((180, 240), np.float32)
+    alpha[15:175, 25:215] = 1.0
+    alpha[55:58, 70:170] = 0.45  # thin enclosed contour
+    alpha[95:135, 85:155] = 0.72  # broad enclosed soft hole
+    health = interior_dips(alpha)
+    assert health["dip_pixels"] == 3100
+    assert health["largest_dip_component"] == 2800
+
+
 def test_blank_frame_and_soft_insert_edge_detectors_use_pixels_not_render_metadata():
     from rushes.stages.qa import flat_frame_indices, soft_edge_metric
 

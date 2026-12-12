@@ -72,7 +72,7 @@ from ..picture.bokeh import (
     sharpen_face,
 )
 from ..picture.halo import halo_deviations
-from ..picture.plate import HOLE_ALPHA, clean_plate, fill_background, grow_for, hole_mask, resize
+from ..picture.plate import HOLE_ALPHA, clean_plate, fill_background, grow_for, hole_mask, recover_unseen_background, resize
 from ..picture.yuv import (
     Layout,
     join_planes,
@@ -93,8 +93,8 @@ from .broll import broll_input, load_spans
 from .matte import _coverage, _frame_flags, _has_face, matte_asset, rush_frames
 
 DIR = "bokeh"
-# bokeh/6 + the band alpha made consistent with the frame on luma; bump when its pixels change (range cache key)
-ALGO = "bokeh/7"
+# bokeh/7 + unseen plate parts recovered from visible background, low alpha kept as background; bump when its pixels change (range cache key)
+ALGO = "bokeh/8"
 WORK_WIDTH = 960  # plate, depth, blur and the flicker measurements at most this wide (the blur hides the resolution)
 PLATE_SAMPLES = 48  # frames spread over a piece that build its clean plate
 MAX_COC_SHARE = 0.025  # the largest blur disc's diameter at strength 1, as a share of the frame width
@@ -401,7 +401,7 @@ def _bokeh_piece(
         src_flicker.add(small, ~hole_mask(a_s, grow), bool(static[i]) if i < len(static) else True)
         tick(PASS1_SHARE * (i + 1))  # progress inside the piece: the analysis pass is the first quarter
     still = sum(1 for s in static[:frames] if s) >= STATIC_SHARE * frames
-    plate = clean_plate(samples, sample_a, grow) if still and samples else None
+    plate, unseen = clean_plate(samples, sample_a, grow, return_unseen=True) if still and samples else (None, None)
     del samples, sample_a
     sigma = float(np.median(sigmas)) if sigmas else 0.0
     max_coc = p["strength"] * MAX_COC_SHARE * work[0] / 2.0  # radius at working size
@@ -436,21 +436,30 @@ def _bokeh_piece(
             span = float((1 << lay.bits) - 1) if colour.src_range == "pc" else 219.0 * scale
             workers, pending = _pool_limits(size, work, lay, pool_threads)
             assert static_backgrounds is not None
-            background_y = static_backgrounds[0][0]
 
             def prepare(item):  # noqa: ANN001, ANN202
                 i, (pl, a) = item
+                a_s = resize(a, work)
+                assert plate is not None and unseen is not None
+                bg, recovered = recover_unseen_background(small_of(pl), a_s, plate, unseen, grow)
+                blurred = layered_blur(bg, None, max_coc) if recovered else static_blurred
+                backgrounds = (
+                    composite_yuv_backgrounds(blurred, bg, size, colour.matrix, colour.src_range, lay)
+                    if recovered
+                    else static_backgrounds
+                )
+                assert blurred is not None and backgrounds is not None
                 planes, clipped, a_used = composite_yuv(
                     pl,
                     a,
-                    static_blurred,
-                    plate,
+                    blurred,
+                    bg,
                     size,
                     colour.matrix,
                     colour.src_range,
                     lay,
                     keep=a >= 1.0,
-                    backgrounds=static_backgrounds,
+                    backgrounds=backgrounds,
                     return_clipped=True,
                     return_alpha=True,
                 )
@@ -467,17 +476,17 @@ def _bokeh_piece(
                     planes = (Y, planes[1], planes[2])
                     clipped |= grain_clipped
                 qa_out, qa_src, qa_blur, a_s, qa_clipped = _qa_luma_planes(
-                    planes[0], pl[0], background_y, a, clipped, work, colour.src_range, lay
+                    planes[0], pl[0], backgrounds[0][0], a, clipped, work, colour.src_range, lay
                 )
                 bad = band_range_luma(qa_out, a_s, qa_blur, qa_src, quantum=1.0 / span, clipped=qa_clipped)
                 halo = None
                 if i % HALO_EVERY == 0:
                     halo = halo_deviations(a_s, qa_out), halo_deviations(a_s, qa_src)
-                return i, planes, a_s, bad, halo
+                return i, planes, a_s, bad, halo, blurred
 
             base_frames = _planes(base, b0, b0 + frames, fps, lay, size, base_threads, tail_clone=tail_clone)
             source = enumerate(zip(base_frames, read_alpha(alpha, threads_=alpha_threads)))
-            for i, planes, a_s, counts, halo in ordered_frame_pool(
+            for i, planes, a_s, counts, halo, blurred in ordered_frame_pool(
                 source,
                 prepare,
                 workers=workers,
@@ -486,7 +495,7 @@ def _bokeh_piece(
             ):
                 bad, nb, clipped = counts
                 band_bad, band_px, band_clipped = band_bad + bad, band_px + nb, band_clipped + clipped
-                plate_flicker.add(static_blurred, a_s < HOLE_ALPHA, bool(static[i]) if i < len(static) else True)
+                plate_flicker.add(blurred, a_s < HOLE_ALPHA, bool(static[i]) if i < len(static) else True)
                 if halo is not None and halo[0] is not None and halo[1] is not None:
                     halos.append(halo[0])
                     halos_src.append(halo[1])
@@ -502,7 +511,7 @@ def _bokeh_piece(
         source = [] if fast_static else enumerate(zip(base_frames, read_alpha(alpha, threads_=alpha_threads)))
         for i, (pl, a) in source:
             a_s = resize(a, work)
-            small = None if static_blurred is not None else small_of(pl)
+            small = small_of(pl)
             t = near = None
             if maps is not None:
                 d = next(maps, None)
@@ -510,8 +519,12 @@ def _bokeh_piece(
                     raise StageFailed(f"bokeh: the depth map of {dst.stem} ends at frame {i}; the piece has {frames}")
                 t, near, focus = defocus(resize(d, work), a_s, p["keep_sharp"], focus)
             subject = a_s if near is None else np.maximum(a_s, near)
-            bg = plate if static_blurred is not None else fill_background(small, subject, plate, grow)
-            blurred = static_blurred if static_blurred is not None else layered_blur(bg, t, max_coc)
+            plate_frame = plate
+            recovered = False
+            if plate is not None and unseen is not None:
+                plate_frame, recovered = recover_unseen_background(small, a_s, plate, unseen, grow)
+            bg = plate_frame if static_blurred is not None else fill_background(small, subject, plate_frame, grow)
+            blurred = layered_blur(bg, t, max_coc) if recovered or static_blurred is None else static_blurred
             plate_flicker.add(blurred, ~hole_mask(a_s, grow), bool(static[i]) if i < len(static) else True)
             if near is not None and (near > 0).any():
                 assert small is not None
@@ -555,7 +568,7 @@ def _bokeh_piece(
                     colour.src_range,
                     lay,
                     keep=keep,
-                    backgrounds=static_backgrounds,
+                    backgrounds=static_backgrounds if not recovered else None,
                     return_background=True,
                     return_clipped=True,
                     return_alpha=True,
