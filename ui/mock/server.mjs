@@ -23,6 +23,7 @@ const opt = (k, d) => {
   return i >= 0 ? argv[i + 1] : d;
 };
 const ROOT = path.resolve(opt('--root', path.join(HERE, 'fixtures', 'root')));
+const SHOWN = opt('--shown-root', ROOT);
 const PORT = Number(opt('--port', 8765));
 const TOKEN = opt('--token', crypto.randomBytes(24).toString('base64url'));
 const SPEED = Number(opt('--speed', 4));
@@ -42,6 +43,9 @@ CAPS.cam_corner = argv.includes('--cam-corner');
 // `signoff: true` on run / rerun (hands-on) arrives with a newer serve (capabilities.signoff); off unless --signoff.
 // `--scenario failed|hold` replaces the end of each simulated run with a deterministic check failure or sign-off hold.
 if (argv.includes('--signoff')) CAPS.signoff = true;
+const NO_NEW = argv.includes('--no-new-take');
+Object.assign(CAPS, { new_take: !NO_NEW, upload: !NO_NEW && !argv.includes('--no-upload'), example: !NO_NEW, source_media: !NO_NEW });
+const EMPTY = argv.includes('--empty');
 const SCENARIO = opt('--scenario', '');
 const SAFE = /^[A-Za-z0-9][A-Za-z0-9._ -]*$/;
 
@@ -102,7 +106,7 @@ function within(base, rel) {
   const p = path.resolve(base, rel);
   return p === base || p.startsWith(base + path.sep) ? p : null;
 }
-const MIME = { '.mp4': 'video/mp4', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.json': 'application/json', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.svg': 'image/svg+xml', '.ico': 'image/x-icon' };
+const MIME = { '.mp4': 'video/mp4', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.svg': 'image/svg+xml', '.ico': 'image/x-icon' };
 function sendFile(req, res, file, extraHeaders = {}) {
   const st = fs.statSync(file);
   const type = MIME[path.extname(file).toLowerCase()] ?? 'application/octet-stream';
@@ -127,8 +131,12 @@ function sendFile(req, res, file, extraHeaders = {}) {
 
 // ---------------------------------------------------------------- state
 function listTakes() {
-  if (!exists(ROOT)) return [];
-  return fs
+  const made = [...created.entries()].filter(([, c]) => c.files.size).map(([take, c]) => {
+    const items = [...c.files.values()];
+    return { take, path: path.join(SHOWN, take), videos: items.filter((f) => f.kind === 'video').map((f) => f.name), sources: items.map((f) => ({ file: f.name, role: 'main', size: f.size, duration: 51, width: 1920, height: 1080, fps: 30, from: 'name' })), profiles: [], runs: [] };
+  });
+  if (EMPTY || !exists(ROOT)) return made;
+  return [...made, ...fs
     .readdirSync(ROOT, { withFileTypes: true })
     .filter((d) => d.isDirectory() && SAFE.test(d.name) && !d.name.startsWith('.'))
     .map((d) => {
@@ -160,7 +168,7 @@ function listTakes() {
           };
         }),
       };
-    });
+    })];
 }
 
 const runs = new Map(); // run_id -> run
@@ -217,7 +225,8 @@ function simEvents(take, profile) {
   const from = readMock(take).replay?.[profile] ?? profile;
   const f = path.join(runDir(take, from), 'mock', 'sim-events.ndjson');
   const g = path.join(runDir(take, from), 'work', 'events.ndjson');
-  const src = exists(f) ? f : g;
+  const sample = path.join(runDir('sample-take', 'talking-head'), 'mock', 'sim-events.ndjson');
+  const src = exists(f) ? f : exists(g) ? g : created.has(take) && exists(sample) ? sample : g;
   return exists(src) ? fs.readFileSync(src, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
 }
 
@@ -275,7 +284,7 @@ function startRun(take, profile, argvList, filter) {
     if (!e) return finish(run, 'done', true);
     const { _hold, ...rest } = e;
     const out = schedFields({ ...rest, run: id, seq: run._i, t: Date.now() / 1000 });
-    if (out.type === 'run_start') out.take = take;
+    if (out.type === 'run_start') { out.take = take; out.profile = profile; }
     if (out.type === 'run_end' && filter) out.failed = null;
     emit(s, out);
     run.last_event = out;
@@ -410,6 +419,68 @@ route('POST', '/api/profile/save', async (req, res) => {
   send(res, 200, env('profile save', { path: path.join(ROOT, '.config', 'rushes', 'profiles', `${slug}.toml`), name: slug }));
 });
 
+const MEDIA_RE = /\.(mp4|mov|mkv|webm|m4v|avi|mts|wav|flac|m4a|mp3|aac|ogg|opus)$/i;
+const kindOf = (name) => (/\.(wav|flac|m4a|mp3|aac|ogg|opus)$/i.test(name) ? 'audio' : 'video');
+const created = new Map();
+const overlay = new Map();
+function nameProblem(name) {
+  if (typeof name !== 'string' || !SAFE.test(name) || name.length > 128) return 'use letters, digits, spaces, dots, dashes and underscores (at most 128)';
+  if (/[. ]$/.test(name)) return 'a name cannot end with a dot or a space';
+  if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9]) *(\.|$)/i.test(name) || ['profiles', 'example'].includes(name.toLowerCase())) return `${name} is reserved`;
+  return '';
+}
+const takeExists = (take) => created.has(take) || (!EMPTY && exists(path.join(ROOT, take)));
+function filesOf(take) {
+  if (created.has(take)) return [...created.get(take).files.values()];
+  const dir = path.join(ROOT, take); const mock = readMock(take);
+  const disk = exists(dir) ? fs.readdirSync(dir).filter((f) => MEDIA_RE.test(f)).map((f) => { const st = fs.statSync(path.join(dir, f)); return { name: f, size: st.size, mtime: st.mtimeMs / 1000, kind: kindOf(f) }; }) : [];
+  const listed = (mock.sources ?? []).map((source) => ({ name: source.file, size: source.size ?? 734003200, mtime: 1765000000, kind: kindOf(source.file) }));
+  const master = !disk.length && !listed.length && mock.master ? [{ name: path.basename(mock.master), size: 922378, mtime: 1765000000, kind: 'video' }] : [];
+  return [...disk, ...listed, ...master, ...(overlay.get(take) ?? [])];
+}
+route('GET', '/api/profiles', (req, res) => {
+  const base = PROFILE_QUESTIONS.find((q) => q.id === 'base_profile')?.choices ?? ['talking-head'];
+  send(res, 200, env('profile list', [...base.map((name) => ({ name, description: '' })), ...[...mockProfiles.keys()].map((name) => ({ name, description: 'Saved profile' }))]));
+});
+route('POST', '/api/takes', async (req, res) => {
+  if (NO_NEW) return fail(res, 405, 'serve', 'usage', 'not found', 'update the server to create projects in Studio');
+  const b = await body(req); if (!b) return fail(res, 400, 'serve take new', 'usage', 'bad JSON', 'send a JSON body');
+  const bad = nameProblem(b.name); if (bad) return fail(res, 400, 'serve take new', 'usage', `take name ${JSON.stringify(b.name)}: ${bad}`, 'pick a simple folder name');
+  if (takeExists(b.name)) { if (b.exist_ok === true) return send(res, 200, env('serve take new', { take: b.name, path: path.join(SHOWN, b.name), created: false })); return fail(res, 409, 'serve take new', 'locked', `a folder called ${b.name} already exists`, 'pick another name or use the existing folder'); }
+  created.set(b.name, { files: new Map() }); send(res, 201, env('serve take new', { take: b.name, path: path.join(SHOWN, b.name), created: true }));
+});
+route('POST', '/api/takes/example', (req, res) => {
+  if (!CAPS.example) return fail(res, 501, 'serve example', 'usage', 'the bundled example is not available', 'add a project folder');
+  if (EMPTY && !created.has('sample-take')) created.set('sample-take', { files: new Map([['take.mp4', { name: 'take.mp4', size: 922378, mtime: Date.now() / 1000, kind: 'video' }]]) });
+  send(res, created.has('sample-take') ? 201 : 200, env('serve example', { take: 'sample-take', path: path.join(SHOWN, 'sample-take'), created: created.has('sample-take') }));
+});
+route('GET', '/api/takes/{take}/files', (req, res, p) => {
+  if (NO_NEW) return fail(res, 404, 'serve', 'usage', 'not found', 'update the server');
+  if (!takeOk(res, p.take)) return; send(res, 200, env('serve take files', { take: p.take, path: path.join(SHOWN, p.take), files: filesOf(p.take).sort((a, b) => a.name.localeCompare(b.name)), other: 0 }));
+});
+route('PUT', '/api/takes/{take}/upload/{name}', async (req, res, p) => {
+  if (!CAPS.upload) return fail(res, 404, 'serve', 'usage', 'not found', 'copy footage into the folder');
+  if (!takeOk(res, p.take)) return; if (nameProblem(p.name) || !MEDIA_RE.test(p.name)) return fail(res, 400, 'serve upload', 'usage', `file name ${JSON.stringify(p.name)}`, 'upload a video or audio file');
+  let size = 0; for await (const chunk of req) size += chunk.length;
+  const file = { name: p.name, size, mtime: Date.now() / 1000, kind: kindOf(p.name) };
+  if (created.has(p.take)) created.get(p.take).files.set(p.name, file); else overlay.set(p.take, [...(overlay.get(p.take) ?? []), file]);
+  send(res, 201, env('serve upload', { file: p.name, size }));
+});
+route('POST', '/__mock/drop', async (req, res) => {
+  const b = (await body(req)) ?? {}; if (!created.has(b.take)) return fail(res, 404, 'mock', 'usage', 'no such created take', 'create it first');
+  created.get(b.take).files.set(b.name, { name: b.name, size: b.size ?? 1000, mtime: Date.now() / 1000, kind: kindOf(b.name) }); send(res, 200, env('mock drop', { ok: true }));
+});
+route('GET', '/media/{take}/source/{name}/poster.jpg', (req, res, p) => {
+  if (!CAPS.source_media || !takeOk(res, p.take)) return; const still = path.join(HERE, 'fixtures', 'root', 'sample-take', '_rushes', 'talking-head', 'mock', 'live', 'render', '0.jpg');
+  if (p.take !== 'sample-take' || !exists(still)) return fail(res, 404, 'serve media', 'usage', 'no poster', 'needs a video source'); sendFile(req, res, still, { 'Cache-Control': 'no-store' });
+});
+route('GET', '/media/{take}/source/{name}', (req, res, p) => {
+  if (!CAPS.source_media || !takeOk(res, p.take)) return;
+  const file = path.join(REPO, 'examples', 'sample-take', 'take.mp4');
+  if (p.take !== 'sample-take' || p.name !== 'take.mp4' || !exists(file)) return fail(res, 404, 'serve media', 'usage', `no source ${p.name}`, 'use a source file from the take');
+  sendFile(req, res, file, { 'Cache-Control': 'no-store' });
+});
+
 route('GET', '/api/contract', (req, res) => {
   const loop = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
   send(res, 200, env('contract', { rushes_json: 1, serve: { capabilities: { ...CAPS, open_folder: CAPS.open_folder && loop } }, commands: {} }));
@@ -444,7 +515,7 @@ route('POST', '/api/runs/{id}/{action}', (req, res, p) => {
 });
 
 function takeOk(res, take, profile = 'talking-head') {
-  if (!SAFE.test(take) || !exists(path.join(ROOT, take))) {
+  if (!SAFE.test(take) || !(created.has(take) || (!EMPTY && exists(path.join(ROOT, take))))) {
     fail(res, 404, 'serve', 'usage', `no take ${take}`, 'GET /api/takes lists the takes');
     return false;
   }
@@ -763,7 +834,7 @@ server.on('upgrade', (req, socket, head) => {
   wss.handleUpgrade(req, socket, head, (ws) => {
     // Like serve: 1008 for a take or profile it does not know, 4404 when this take never ran with this profile
     // (no run folder, no live run), 1013 past 8 sockets per take and profile or 32 in all.
-    if (!SAFE.test(take) || !exists(path.join(ROOT, take)) || !/^[a-z0-9][a-z0-9-]*$/.test(profile)) return ws.close(1008, 'unknown take');
+    if (!SAFE.test(take) || !(created.has(take) || (!EMPTY && exists(path.join(ROOT, take)))) || !/^[a-z0-9][a-z0-9-]*$/.test(profile)) return ws.close(1008, 'unknown take');
     const live = [...runs.values()].some((x) => x.take === take && x.profile === profile && ['running', 'paused'].includes(x.state));
     if (!live && !exists(runDir(take, profile))) return ws.close(4404, 'no run yet');
     const s = stream(take, profile);

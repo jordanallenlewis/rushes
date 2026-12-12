@@ -53,6 +53,7 @@ async function small(page: Page): Promise<string[]> {
 
 const views: [string, string][] = [
   ['takes', '#/'],
+  ['new project', '#/new'],
   ['run', '#/take/sample-take/talking-head/run'],
   ['review', '#/take/sample-take/talking-head/review'],
   ['outputs', '#/take/sample-take/talking-head/outputs'],

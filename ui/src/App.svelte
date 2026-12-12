@@ -4,6 +4,7 @@
   import { bindKeys, dispatchKey } from './lib/keys';
   import Takes from './views/Takes.svelte';
   import TakeShell from './views/TakeShell.svelte';
+  import NewProject from './views/NewProject.svelte';
   import ShortcutSheet from './components/ShortcutSheet.svelte';
   import Toasts from './components/Toasts.svelte';
 
@@ -13,6 +14,7 @@
       { keys: '?', what: 'Show or hide this sheet', group: 'General', run: () => (app.sheet = !app.sheet) },
       { keys: 'Escape', what: 'Close the sheet or a dialog', group: 'General', run: () => (app.sheet = false) },
       { keys: 'G', what: 'Go to the take list', group: 'General', run: () => app.go({ view: 'takes', take: null }) },
+      { keys: 'N', what: 'New project', group: 'General', run: () => app.caps.new_take && app.go({ view: 'new', take: null }) },
     ]);
   });
 </script>
@@ -20,7 +22,9 @@
 <svelte:window onkeydown={(e) => dispatchKey(e)} />
 
 <div class="shell">
-  {#if app.route.view === 'takes' || !app.route.take}
+  {#if app.route.view === 'new'}
+    {#key app.route.take ?? ''}<NewProject take={app.route.take} />{/key}
+  {:else if app.route.view === 'takes' || !app.route.take}
     <Takes />
   {:else}
     {#key `${app.route.take}/${app.route.profile}`}

@@ -3,9 +3,9 @@ import { waitIdle } from './util';
 
 test('take list shows single and multi-file takes', async ({ page }) => {
   await page.goto('');
-  await expect(page.getByRole('heading', { name: 'Takes' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /^Projects/ })).toBeVisible();
   const sample = page.locator('[data-take="sample-take"]');
-  await expect(sample).toContainText(/Finished|Running/); // run.spec may be running it in the other worker
+  await expect(sample).toContainText(/Done|Running/); // run.spec may be running it in the other worker
   const obs = page.locator('[data-take="obs-take"]');
   await expect(obs).toContainText('3 files');
   await expect(obs.getByLabel('Sources')).toContainText('Camera');
@@ -53,7 +53,7 @@ test('bad deep links show an error instead of a fake run', async ({ page }) => {
   await expect(page.getByText('Reconnecting', { exact: true })).toHaveCount(0);
 });
 
-test('Run again asks before starting a replacement run', async ({ page }) => {
+test('completed projects lead to their output', async ({ page }) => {
   await page.route('**/api/takes', (route) =>
     route.fulfill({
       contentType: 'application/json',
@@ -65,13 +65,8 @@ test('Run again asks before starting a replacement run', async ({ page }) => {
     }),
   );
   await page.goto('');
-  let prompt = '';
-  page.once('dialog', async (d) => {
-    prompt = d.message();
-    await d.dismiss();
-  });
-  await page.getByRole('button', { name: 'Run again' }).click();
-  expect(prompt).toContain('Run finished-take again?');
+  await page.getByRole('button', { name: 'Open video' }).click();
+  await expect(page).toHaveURL(/#\/take\/finished-take\/talking-head\/outputs$/);
 });
 
 test('completed take detail asks before starting another run', async ({ page }) => {
