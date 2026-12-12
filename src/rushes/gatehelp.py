@@ -288,7 +288,7 @@ GATE_HELP: dict[str, GateHelp] = {
     "broll_no_flash": GateHelp(
         "A single frame interrupts B-roll (info.broll_flash_frames), or a short gap or fade shows the speaker "
         "between shots (info.broll_flashes).",
-        "Inspect the flagged master frames and re-render. For gaps under 0.5 s, re-run broll to join the shots "
+        "Inspect the flagged master frames and re-render. For gaps under 1 s, re-run broll to join the shots "
         "or raise broll.min_gap_s to leave a longer pause.",
     ),
     "broll_no_bars": GateHelp(

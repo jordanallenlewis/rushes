@@ -54,10 +54,10 @@ with audio is muted (`muted = true`).
    previous kept span ends, and while fewer than `broll.max_per_min` spans start in the 60 s before it.
 5. **Vetoes.** Review vetoes (edits.json `broll`) come off last, so rejecting one span removes exactly that id; every
    other span keeps its place and id.
-   **Butt joins.** Two kept spans less than 0.5 s apart (`FLASH_S`) would flash the speaker for a frame or a few:
+   **Butt joins.** Two kept spans less than 1 s apart (`FLASH_S`) would only flash the speaker:
    the earlier span runs on to the next one's first frame (unless a section break lies between), and two spans that
    touch cut shot to shot with no fade to the A-roll. qa's `broll_no_flash` gate fails any sliver of A-roll under
-   0.5 s between two spans, and a touching pair that still fades (`info.broll_flashes`).
+   1 s between two spans, and a touching pair that still fades (`info.broll_flashes`).
    It also checks every interior frame of each span on the final master, including both sides of piece and
    overlay borders. A large change from both neighbours that immediately reverses fails the gate.
    `info.broll_flash_frames` lists zero-based master indices including the intro.

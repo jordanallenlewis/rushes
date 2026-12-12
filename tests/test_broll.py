@@ -670,6 +670,13 @@ def test_montage_spans_butt_join_with_no_frame_of_the_speaker_between():
     assert B.flashes(p.spans, FPS) == []
 
 
+def test_a_half_second_return_to_the_speaker_is_joined_too():
+    """Half a second of the speaker with a fade on each side is gone before the eye settles on it."""
+    a, b = _montage(1).spans
+    assert a["f1"] == b["f0"] and a["join_out"] == b["id"]
+    assert B.flashes([{"id": "a", "f0": 0, "f1": 30}, {"id": "b", "f0": 45, "f1": 90}], FPS)[0]["frames"] == 15
+
+
 def test_a_real_pause_of_the_speaker_between_shots_is_kept():
     p = _montage(3)  # 1.2 s more: well over FLASH_S
     a, b = p.spans

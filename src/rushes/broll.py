@@ -49,7 +49,7 @@ DEFAULTS = {
     "merge_gap_s": 2.0,
     "join_guard_s": 0.3,
 }
-FLASH_S = 0.5  # A-roll between two B-roll spans shorter than this flashes the speaker: the spans butt-join instead
+FLASH_S = 1.0  # a return to the speaker shorter than this between two B-roll spans is a flicker: the spans butt-join
 MIN_SPEED = 0.5  # ``slow`` overrun: the slowest a window plays before it holds
 DATA_READ_S = 8.0  # a data visual's default min_read_s
 DATA_TRANSITION_S = 1.0  # and its eased crossfade
@@ -344,7 +344,7 @@ def plan(
             out.dropped.append(x | {"reason": f"vetoed in review ({x['id']})"})
             continue
         spans.append(x)
-    # 5b: butt joins. A sliver of A-roll (under FLASH_S) between two spans flashes the speaker for a frame or a few:
+    # 5b: butt joins. A sliver of A-roll (under FLASH_S) between two spans flashes the speaker:
     # the earlier span runs on to the next one's first frame, unless an output gap (a section break) lies between.
     for a, b in zip(spans, spans[1:]):
         gap = b["f0"] - a["f1"]

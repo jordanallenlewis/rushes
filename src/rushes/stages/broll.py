@@ -195,6 +195,7 @@ def render_clip(
 
 @stage(
     "broll",
+    version=2,
     reads=["broll", "render.width", "render.height", "picture.fit"],
     inputs=_inputs,
     outputs=["work/broll.json"],
@@ -289,7 +290,7 @@ def broll(ctx: Ctx) -> None:
 
 
 def broll_gates(doc: dict) -> tuple[dict, dict]:
-    """qa's gate on work/broll.json: ``broll_no_flash``, no A-roll run under 0.5 s between two B-roll spans (nor a
+    """qa's gate on work/broll.json: ``broll_no_flash``, no A-roll run under `FLASH_S` between two B-roll spans (nor a
     butt join that fades to the A-roll), which flashes the speaker between two shots."""
     spans = doc.get("spans") or []
     if len(spans) < 2:
