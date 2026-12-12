@@ -1382,7 +1382,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("tools", help="pinned Node tools: install (the only network use besides models fetch) or status")
     p.add_argument("action", choices=["install", "status"])
-    p.add_argument("tool", choices=["hyperframes"])
+    p.add_argument("tool", nargs="?", default="hyperframes", choices=["hyperframes"], help="default: hyperframes")
     p.add_argument("--force", action="store_true", help="install: reinstall even when the pinned install is complete")
     p.add_argument(
         "--yes",
