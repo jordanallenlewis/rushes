@@ -3,7 +3,15 @@
 from __future__ import annotations
 
 import numpy as np
-from scipy.ndimage import binary_dilation, binary_fill_holes, binary_opening, distance_transform_edt, label, minimum
+from scipy.ndimage import (
+    binary_dilation,
+    binary_fill_holes,
+    binary_opening,
+    distance_transform_edt,
+    label,
+    minimum,
+    uniform_filter,
+)
 
 DIP_FRACTION_LIMIT = 0.0005
 FRAGMENT_FRACTION_LIMIT = 0.005
@@ -40,13 +48,74 @@ def solidify_shallow_interior(alpha: np.ndarray, solid: float = 0.99, core: floa
     return out
 
 
-def interior_dips(alpha: np.ndarray) -> dict[str, float | int]:
+def _picture_array(picture: np.ndarray, shape: tuple[int, int]) -> np.ndarray:
+    """RGB float picture at ``shape``; health callers already have matching frames, so never resample evidence."""
+    p = np.asarray(picture)
+    if p.ndim == 2:
+        p = np.repeat(p[..., None], 3, axis=2)
+    if p.ndim != 3 or p.shape[:2] != shape or p.shape[2] < 3:
+        raise ValueError("interior_dips: picture must be an HxW, HxWx3, or HxWx4 array matching alpha")
+    p = p[..., :3].astype(np.float32)
+    if np.issubdtype(np.asarray(picture).dtype, np.integer):
+        p /= np.float32(np.iinfo(np.asarray(picture).dtype).max)
+    elif p.size and float(np.nanmax(p)) > 1.5:
+        p /= np.float32(255)
+    return np.clip(p, 0.0, 1.0)
+
+
+def _looks_like_gap(component: np.ndarray, alpha: np.ndarray, picture: np.ndarray, texture: np.ndarray) -> bool:
+    """Whether one enclosed soft region contains a coherent, visibly non-subject opening.
+
+    The component's deepest half must be thick enough not to be a contour or scattered model noise. Its camera pixels
+    must then differ from the nearby solid subject in chroma and brightness, or in texture. The caller excludes the
+    component as a whole, including its antialiased edge. This deliberately uses no learned labels: the alpha proposes
+    a region and the picture only answers whether that region really shows different material.
+    """
+    minimum = float(alpha[component].min(initial=1.0))
+    core = component & (alpha < (minimum + 1.0) / 2.0)
+    core_pixels = int(np.count_nonzero(core))
+    minimum_pixels = max(9, round(alpha.size * 0.00001))
+    if core_pixels < minimum_pixels:
+        return False
+    depth = distance_transform_edt(core)
+    minimum_radius = max(2.0, 0.0032 * min(alpha.shape))
+    thickest = float(depth.max(initial=0.0))
+    if thickest < minimum_radius:
+        return False
+
+    radius = max(2, round(0.006 * min(alpha.shape)))
+    ring = binary_dilation(component, iterations=radius) & ~component & (alpha >= 0.95)
+    if np.count_nonzero(ring) < minimum_pixels:
+        return False
+    core_sample = core & (depth >= max(1.0, min(3.0, thickest / 2.0)))
+    if not core_sample.any():
+        core_sample = core
+
+    core_colour = np.median(picture[core_sample], axis=0)
+    subject_colour = np.median(picture[ring], axis=0)
+    core_chroma = core_colour / max(float(core_colour.sum()), 1e-6)
+    subject_chroma = subject_colour / max(float(subject_colour.sum()), 1e-6)
+    chroma_difference = float(np.linalg.norm(core_chroma - subject_chroma))
+    brightness_difference = abs(float(np.mean(core_colour) - np.mean(subject_colour)))
+
+    texture_difference = abs(float(np.median(texture[core_sample])) - float(np.median(texture[ring])))
+    colour_difference = (chroma_difference >= 0.03 and brightness_difference >= 0.08) or (
+        chroma_difference >= 0.08 and brightness_difference >= 0.03
+    )
+    return colour_difference or texture_difference >= 0.02
+
+
+def interior_dips(alpha: np.ndarray, picture: np.ndarray | None = None) -> dict[str, float | int]:
     """Measure suspicious low alpha well inside a subject silhouette.
 
     The silhouette is ``alpha > 0.5`` with enclosed holes filled, then eroded by 1.5% of the short image side so an
     ordinary soft subject edge cannot count. A region below 0.9 that reaches the real exterior and has a core below
-    0.5 is an opening between body parts, not an interior dip. Fully transparent enclosed regions are reported as
-    holes and excluded too. Enclosed thin contours and broad soft holes remain dips.
+    0.5 is an opening between body parts, not an interior dip.
+
+    With alpha alone, an enclosed component with a core below 0.05 is treated as a real hole. With a matching optional
+    camera ``picture``, every enclosed component instead needs a coherent deepest half whose colour or texture differs
+    from the surrounding solid subject. Its whole connected soft region then counts as a gap. Thin contours, scattered
+    low samples and a low-alpha patch whose picture still contains the surrounding clothing remain dips.
     """
     a = np.asarray(alpha, np.float32)
     if a.ndim != 2:
@@ -61,19 +130,40 @@ def interior_dips(alpha: np.ndarray) -> dict[str, float | int]:
             "largest_hole_component": 0,
             "holes": 0,
         }
+    p = _picture_array(picture, a.shape) if picture is not None else None
     subject = a > 0.5
     filled = binary_fill_holes(subject)
     margin = max(1.0, 0.015 * min(a.shape))
     interior = distance_transform_edt(filled) > margin
-    holes_mask = interior & ~subject & (a < 0.05)
-    _, holes = label(holes_mask)
     low_labels, low_count = label(a < 0.9)
     exterior = ~filled
     opening_labels = np.unique(low_labels[exterior & (a < 0.5)])
     opening = np.isin(low_labels, opening_labels[opening_labels > 0]) if low_count else np.zeros_like(interior)
     openings_mask = interior & opening
-    dips = interior & (a < 0.9) & ~holes_mask & ~openings_mask
-    measured_interior = interior & ~holes_mask & ~openings_mask
+    texture = None
+    if p is not None:
+        grey = p @ np.array([0.299, 0.587, 0.114], np.float32)
+        mean = uniform_filter(grey, size=7, mode="nearest")
+        variance = uniform_filter(grey * grey, size=7, mode="nearest") - mean * mean
+        texture = np.sqrt(np.maximum(variance, 0.0))
+    gap_labels: list[int] = []
+    candidate_labels = np.unique(low_labels[interior])
+    for k in candidate_labels[candidate_labels > 0]:
+        component = low_labels == k
+        if not np.any(component & interior) or np.any(component & exterior & (a < 0.5)):
+            continue
+        if p is not None:
+            assert texture is not None
+            is_gap = _looks_like_gap(component, a, p, texture)
+        else:
+            is_gap = bool(np.any(component & (a < 0.05)))
+        if is_gap:
+            gap_labels.append(int(k))
+    holes_mask = interior & np.isin(low_labels, gap_labels)
+    _, holes = label(holes_mask)
+    exempt = holes_mask | openings_mask
+    dips = interior & (a < 0.9) & ~exempt
+    measured_interior = interior & ~exempt
     interior_pixels = int(np.count_nonzero(measured_interior))
     dip_pixels = int(np.count_nonzero(dips))
     return {

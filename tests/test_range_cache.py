@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 import threading
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import ClassVar
 
@@ -22,6 +22,7 @@ from rushes.timeline import from_dicts
 from .conftest import has_ffmpeg
 
 CALLS: list[tuple[int, int, str]] = []  # (f0, f1, backend) of every real run of the fake range engine
+RESETS: list[int] = []
 RANGE = port("rangefake")
 
 
@@ -31,6 +32,7 @@ class FramesReq:
     f0: int
     f1: int
     fps: float
+    temporal_reset: int = field(default=0, metadata={"range_cache": False})
 
 
 @dataclass(frozen=True)
@@ -50,6 +52,7 @@ class FramesRes:
 @RANGE.engine("rangefake/frames", licence="MIT", backends=("cpu",), params={}, unit="range", overlap_s=0.5)
 def frames_engine(req: FramesReq, ctx: EngineCtx) -> FramesRes:
     CALLS.append((req.f0, req.f1, ctx.backend))
+    RESETS.append(req.temporal_reset)
     out = ctx.scratch / "frames.json"
     out.write_text(json.dumps(list(range(req.f0, req.f1))))
     return FramesRes(path=out, frames=req.f1 - req.f0)
@@ -76,6 +79,7 @@ def user_cache(tmp_path, monkeypatch):
     root = tmp_path / "usercache"
     monkeypatch.setenv("RUSHES_CACHE", str(root))
     CALLS.clear()
+    RESETS.clear()
     return root / "range"
 
 
@@ -108,11 +112,23 @@ def test_overlap_padding_trimmed_exactly(ctx_factory):
         assert json.loads(Path(res.path).read_text()) == list(range(f0, f1))
     # padded by ceil(0.5 s * 30 fps) = 15 frames each side, clamped at frame 0
     assert CALLS == [(85, 175, "cpu"), (0, 55, "cpu"), (0, 16, "cpu")]
+    assert RESETS == [15, 5, 0]
     # a repeat is served from the cache without running the engine, still exact
     res = bound.run(FramesReq(rush, 100, 160, 30.0), ctx)
     assert len(CALLS) == 3 and json.loads(Path(res.path).read_text()) == list(range(100, 160))
     assert ctx.state["stages"]["matte"]["range_cache"] == {"hits": 1, "misses": 3}
     assert not any((ctx.work / "scratch").iterdir()), "scratch of every cached run is cleaned"
+
+
+def test_internal_reset_does_not_make_cache_fill_order_observable(ctx_factory):
+    ctx = ctx_factory()
+    ctx.stage = "matte"
+    bound = select("rangefake", ctx)
+    rush = ctx.take / "rush.mkv"
+    first = bound.run(FramesReq(rush, 20, 30, 30.0, temporal_reset=3), ctx)
+    second = bound.run(FramesReq(rush, 20, 30, 30.0, temporal_reset=9), ctx)
+    assert Path(first.path).read_bytes() == Path(second.path).read_bytes()
+    assert CALLS == [(5, 45, "cpu")] and RESETS == [15]
 
 
 def test_range_key_uses_backend_actually_used_and_params(ctx_factory, user_cache):

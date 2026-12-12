@@ -265,7 +265,7 @@ def _req_extras(req: Any) -> dict[str, Any]:
     """Request fields other than the range itself, as key material (existing files by content fingerprint)."""
     out: dict[str, Any] = {}
     for f in dataclasses.fields(req):
-        if f.name in ("rush", "f0", "f1"):
+        if f.name in ("rush", "f0", "f1") or f.metadata.get("range_cache") is False:
             continue
         v = getattr(req, f.name)
         if isinstance(v, Path):
@@ -394,7 +394,10 @@ def run_range(bound: BoundEngine, req: Any, ctx: Ctx) -> Any:
         bound.note_engine(ctx, str(meta.get("backend", backend)), req)
         return dataclasses.replace(res, **{type(res).range_field: mine})
 
-    res, backend, scratch = bound.attempt(dataclasses.replace(req, f0=p0, f1=p1), ctx, lookup=lookup)
+    padded = {"f0": p0, "f1": p1}
+    if "temporal_reset" in getattr(req, "__dataclass_fields__", {}):
+        padded["temporal_reset"] = lead
+    res, backend, scratch = bound.attempt(dataclasses.replace(req, **padded), ctx, lookup=lookup)
     if scratch is None:
         return res
     try:

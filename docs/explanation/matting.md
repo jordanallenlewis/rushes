@@ -16,12 +16,14 @@ per-image models and adds the time dimension itself, deterministically:
 2. **Edge-aware upsampling**: a guided filter against the full-resolution luma moves the edge onto the real picture
    edge, but only inside the low-resolution matte's own 3x3 band, so dark hair cannot smear into a dark wall.
 3. **Motion-adaptive temporal filter** (`matte.params.temporal`, default 0.6): where the picture is still, alpha is
-   averaged over frames; where it moves, alpha follows at once. A still speaker gets a steady edge without lag on a
-   moving hand.
+   averaged over frames; where it moves, alpha follows at once. The first repaired alpha is the initial state, never
+   an assumed zero frame. A new frame has at least 0.5 weight before the configured strength is applied (0.7 at the
+   default), which opens a newly visible limb gap sooner without changing the filter's shape.
 4. **A 0.8 px feather** (at 1920 px) so the edge is never a hard step.
 
-The pieces of the edit are matted on the camera rush at the output frame rate, padded by half a second so the temporal
-filter is warm at the first frame, and cached per range (see [caching](caching.md)).
+The pieces of the edit are matted on the camera rush at the output frame rate, padded by half a second for range
+context, and cached per range (see [caching](caching.md)). Temporal state resets at the first frame retained from that
+range, so discarded lead frames cannot fade a newly occupied shirt or arm region in from background alpha.
 
 ## Two engines, one contract
 
@@ -42,7 +44,7 @@ a person (ADR 0010): a matte only decides where the person is.
 
 ## How a matte is judged
 
-Two numbers come out of every matte, and both are computed by code on the frames, not by eye:
+Three checks come out of every matte, and all are computed by code on the frames, not by eye:
 
 - **Stability**: the share of pixels whose alpha crosses 0.5 between two consecutive frames, over pairs where the
   picture itself barely changes (no scene cut, low activity). On a seated speaker a good matte flips well under 0.1 %
@@ -53,6 +55,13 @@ Two numbers come out of every matte, and both are computed by code on the frames
   into the bright window behind someone scores higher. It compares engines on one clip and is the basis of bokeh's
   halo gates (the blurred composite may not be worse than the source's own blend). It is an average over the whole
   edge, so a wide fringe on one part of the outline moves it less than a still makes you expect.
+- **Interior alpha**: a low-alpha component well inside the filled subject is a fault unless it is a real opening.
+  QA pairs each stored matte sample with its same-piece camera frame. A real opening has a coherent, thick deepest
+  half whose chroma and brightness, or texture, differs from the solid subject around it; its whole connected soft
+  edge is then excluded even when alpha never crosses 0.5. A thin contour, dark clothing fold, scattered low pixels,
+  or a low-alpha patch whose camera pixels still show the shirt remains a fault.
+  Alpha-only callers remain supported: an exterior-connected opening or an enclosed component with a nearly
+  transparent core is excluded without picture evidence.
 
 The [matting benchmark](matting-benchmark.md) runs both measurements, plus speed and peak memory, for every engine
 and backend on the public-domain benchmark clip. A piece without a face (a screen-only stretch) is skipped with a

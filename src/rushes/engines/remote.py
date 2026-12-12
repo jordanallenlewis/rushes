@@ -330,10 +330,15 @@ def encode_value(v: Any, blobs: dict[str, Path], *, files_root: Path | None = No
     """JSON for a request or result. Paths become ``$blob`` refs (``blobs`` collects sha -> path) or, with
     ``files_root`` (the worker's job folder), ``$file`` refs relative to it (anything outside is a protocol error)."""
     if dataclasses.is_dataclass(v) and not isinstance(v, type):
-        return {
+        fields = dataclasses.fields(v)
+        out = {
             "$type": type_name(type(v)),
-            "fields": {f.name: encode_value(getattr(v, f.name), blobs, files_root=files_root) for f in dataclasses.fields(v)},
+            "fields": {f.name: encode_value(getattr(v, f.name), blobs, files_root=files_root) for f in fields},
         }
+        optional = [f.name for f in fields if f.metadata.get("wire_optional") is True]
+        if optional:
+            out["optional"] = optional
+        return out
     if isinstance(v, Path):
         if files_root is not None:
             try:
@@ -365,10 +370,12 @@ def decode_value(v: Any, path_for: Callable[[str, Any], Path], prefixes: tuple[s
             fields = v.get("fields") or {}
             names = {f.name for f in dataclasses.fields(cls)}
             unknown = set(fields) - names
-            if unknown:
-                raise EngineError("bad_input", redact_url(f"{v['$type']}: unknown fields {', '.join(sorted(unknown))}"))
+            optional = set(v.get("optional") or ())
+            unexpected = unknown - optional
+            if unexpected:
+                raise EngineError("bad_input", redact_url(f"{v['$type']}: unknown fields {', '.join(sorted(unexpected))}"))
             try:
-                return cls(**{k: decode_value(x, path_for, prefixes) for k, x in fields.items()})
+                return cls(**{k: decode_value(x, path_for, prefixes) for k, x in fields.items() if k in names})
             except TypeError as e:
                 raise EngineError("bad_input", redact_url(f"{v['$type']}: {e}")) from e
         for kind in ("$blob", "$file", "$dir"):

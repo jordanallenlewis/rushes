@@ -1387,31 +1387,60 @@ def _overlay_alphas(path: Path):  # noqa: ANN202 - iterator of HxW float arrays
         yield np.frombuffer(buf, "<u2").reshape(h, w).astype(np.float32) / np.float32(65535)
 
 
-def _alpha_health_rows(name: str, frames, total: int) -> list[dict]:  # noqa: ANN001
-    """Health records for at most 12 evenly spaced frames from one alpha stream."""
+def _alpha_health_pictures(path: Path):  # noqa: ANN202 - iterator of HxWx3 uint8 arrays
+    """Decode camera pixels stored on the same frame grid as a matte piece."""
+    from ..engines.matte import _frames_from  # noqa: PLC0415
+
+    vs = video_stream(probe(path)) or {}
+    w, h = int(vs.get("width") or 0), int(vs.get("height") or 0)
+    if not w or not h:
+        return
+    cmd = [
+        "ffmpeg",
+        "-v",
+        "error",
+        "-nostdin",
+        "-i",
+        str(path),
+        "-map",
+        "0:v:0",
+        "-f",
+        "rawvideo",
+        "-pix_fmt",
+        "rgb24",
+        "-",
+    ]
+    for buf in _frames_from(cmd, w * h * 3, f"ffmpeg could not read the picture of {path.name}"):
+        yield np.frombuffer(buf, np.uint8).reshape(h, w, 3)
+
+
+def _alpha_health_rows(  # noqa: ANN001
+    name: str, frames, total: int, pictures=None, picture_filter=None, samples: list[np.ndarray] | None = None
+) -> list[dict]:
+    """Health records for at most 12 evenly spaced frames from one alpha stream; ``samples`` collects those alphas."""
     from ..picture.alpha_health import interior_dips  # noqa: PLC0415
 
     wanted = _sample_indices(total)
     rows = []
-    for i, alpha in enumerate(frames):
+    paired = zip(frames, pictures) if pictures is not None else ((alpha, None) for alpha in frames)
+    for i, (alpha, picture) in enumerate(paired):
         if i in wanted:
-            rows.append({"file": name, "frame": i, **interior_dips(alpha)})
+            if samples is not None:
+                samples.append(np.asarray(alpha, np.float32).copy())
+            if picture is not None and picture_filter is not None:
+                picture = picture_filter(alpha, picture)
+            rows.append({"file": name, "frame": i, **interior_dips(alpha, picture)})
     return rows
 
 
-def _alpha_health_samples(name: str, frames, total: int) -> tuple[list[dict], list[np.ndarray]]:  # noqa: ANN001
-    """Interior-health rows and the same sampled alpha frames for temporal fragment QA."""
-    from ..picture.alpha_health import interior_dips  # noqa: PLC0415
-
-    wanted = _sample_indices(total)
-    rows = []
-    samples = []
-    for i, alpha in enumerate(frames):
-        if i in wanted:
-            sample = np.asarray(alpha, np.float32).copy()
-            samples.append(sample)
-            rows.append({"file": name, "frame": i, **interior_dips(sample)})
-    return rows, samples
+def _overlay_picture(alpha: np.ndarray, picture: np.ndarray) -> np.ndarray:
+    """Straight camera colour of a cut-out frame. Premultiplied colour is divided by its alpha: read as stored, every
+    low-alpha patch would look darker than the person around it and pass for a real gap."""
+    transparent = picture[alpha < 0.001]
+    if not len(transparent) or float(np.median(np.max(transparent, axis=1))) > 1.0:
+        return picture
+    straight = picture.astype(np.float32) / np.maximum(alpha, 0.05)[..., None]
+    return np.clip(np.rint(straight), 0, 255).astype(np.uint8)
 
 
 def _alpha_health_result(rows: list[dict], gate: str) -> tuple[bool, dict]:
@@ -1437,7 +1466,9 @@ def interior_alpha_family(r: QARun) -> None:
     for key, rec in (matte.get("pieces") or {}).items():
         path = r.ctx.w("matte") / f"{key}.mkv"
         if not rec.get("skipped") and path.exists():
-            matte_rows += _alpha_health_rows(path.name, read_alpha(path), int(rec.get("frames") or 0))
+            picture_path = r.ctx.w("skin") / f"{key}.mkv"
+            pictures = _alpha_health_pictures(picture_path) if picture_path.exists() else None
+            matte_rows += _alpha_health_rows(path.name, read_alpha(path), int(rec.get("frames") or 0), pictures)
     if matte_rows:
         ok, info = _alpha_health_result(matte_rows, "matte_interior_dips")
         r.gates["matte_interior_dips"] = ok
@@ -1456,8 +1487,15 @@ def interior_alpha_family(r: QARun) -> None:
         if not path.exists():
             path = r.ctx.w("camoverlay") / f"{item.get('id')}.mov"
         if path.exists():
-            rows, samples = _alpha_health_samples(path.name, _overlay_alphas(path), int(item.get("frames") or 0))
-            overlay_rows += rows
+            samples: list[np.ndarray] = []
+            overlay_rows += _alpha_health_rows(
+                path.name,
+                _overlay_alphas(path),
+                int(item.get("frames") or 0),
+                _alpha_health_pictures(path),
+                _overlay_picture,
+                samples,
+            )
             if samples:
                 from ..picture.alpha_health import fragment_residue  # noqa: PLC0415
 

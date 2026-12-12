@@ -258,7 +258,11 @@ GPU per backend it offers (`null` when unknown), which the client uses to resolv
   range-cache fingerprint and are recorded in `state.json`. The worker caches the converted ONNX beside the
   source model by source SHA and converter version. On its first frame it compares fp16 with a low-memory CPU fp32
   reference (avoiding two resident CUDA sessions) and falls back to fp32 CUDA when the mean drift exceeds 0.5/255, the
-  99.9th-percentile drift exceeds 4/255, any pixel drifts more than 64/255, or fp16 is not finite. `matte.params.cuda_algo` selects exhaustive or heuristic cuDNN search.
+  99.9th-percentile drift exceeds 4/255, any pixel drifts more than 64/255, or fp16 is not finite. If a later fp16
+  batch has suspicious interior alpha, the worker frees fp16, checks only the worst frame with fp32 CUDA, and keeps
+  fp32 only when that frame is clearly healthier. Otherwise it reloads fp16, remembers that dip shape, and makes at
+  most two such comparisons per session. Non-finite or all-black fp16 output still switches immediately.
+  `matte.params.cuda_algo` selects exhaustive or heuristic cuDNN search.
   `matte.params.trt = true` opts into TensorRT and its models-cache engine cache; leave it off unless minutes of
   first-build latency are acceptable. Verify the worker stream contains `onnxruntime providers`, `effective precision`,
   and `fp16 numerics check`, and verify `state.json` `engines[].cache_material.precision`.
@@ -336,6 +340,8 @@ GPU per backend it offers (`null` when unknown), which the client uses to resolv
 
 Protocol reference (version 3.0): see the module docstring of `rushes.engines.remote`. Client and worker must use the
 same protocol major. A protocol 2 worker is refused at health with instructions to update it, and the run stays local.
+Fields explicitly marked optional on the wire are ignored when an older request dataclass does not know them; a newer
+request dataclass likewise supplies its default when an older sender omits one.
 Protocol compatibility does not override engine-manifest compatibility: install the same Rushes build on the client
 and worker. A manifest mismatch is named by doctor/preflight and that backend is not selected.
 

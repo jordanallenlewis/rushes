@@ -7,8 +7,9 @@ positions, which shift whenever an earlier piece changes, so a cached range surv
 FFV1 ``gray16le`` file at the rush's display size and rate ``fps`` holding ``frames`` frames (at most 2 past the end
 of the rush, cloned as render's ``tpad`` clones them); 0 = background, 65535 = subject.
 
-Matte engines are ``unit = "range"``: ``BoundEngine.run`` pads the request by ``overlap_s`` so the temporal filter is
-warm at a piece's first frame, serves cached ranges and trims the result to exactly ``f1 - f0`` frames.
+Matte engines are ``unit = "range"``: ``BoundEngine.run`` pads the request by ``overlap_s``, serves cached ranges and
+trims the result to exactly ``f1 - f0`` frames. The temporal filter resets on the first kept frame so discarded lead
+context cannot fade a new subject region in from zero.
 
 Every core engine shares `run_matte`: decode the range at full size and ``infer`` low-resolution keyframe alphas (put
 on the 16-bit grid). With stride 2 or 3, intervening frames are DIS-flow reconstructed and high-disagreement frames
@@ -32,7 +33,7 @@ import os
 import threading
 import time
 from collections.abc import Callable, Iterable, Iterator, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path, PureWindowsPath
 from typing import ClassVar
 
@@ -41,6 +42,7 @@ import numpy as np
 from ..events import tick
 from ..ffpipe import Pipe
 from ..media import cfr_filter, fps_rational, probe, video_stream
+from ..picture.alpha import TEMPORAL_VERSION
 from ..timeline import TAIL_CLONE
 from .face import display_size
 from .ports import EngineCtx, EngineError, FnEngine, Manifest, Port
@@ -49,7 +51,7 @@ ALPHA_PIX_FMT = "gray16le"
 FEATHER_PX_AT_1080P = 0.8  # Gaussian sigma in px at 1920 px wide; scaled to the rush width
 GUIDED_EPS = 1e-3  # guided filter regularisation on 0..1 luma (smaller follows weaker edges)
 GUIDED_R_DIV = 192  # guided filter radius = low-res width / this (5 px at 1024 wide), at least 2
-OVERLAP_S = 0.5  # temporal context on each side of a piece (warms the temporal filter)
+OVERLAP_S = 0.5  # context on each side of a cached piece; temporal state resets at the first kept frame
 # A post-processing tile whose values span at most this (4 of 65535 levels) is filled with their midpoint instead of
 # computed (`rushes.picture.alpha.MattePost` ``near``): BiRefNet leaves 0-3 levels of noise on the background and inside
 # the subject, so exact constancy alone computes about 3/4 of every 4K frame. Invisible: a 10-bit picture step is 64.
@@ -86,10 +88,11 @@ class MatteReq:
     seed_mask: Path | None = None
     stride: int = 1
     tail_clone: int = TAIL_CLONE
+    temporal_reset: int = field(default=0, metadata={"range_cache": False, "wire_optional": True})
 
     def engine_cache_material(self) -> dict[str, int]:
         """Output-affecting temporal sampling, folded into local and remote engine fingerprints."""
-        material = {"stride": int(self.stride), "tail_clone": int(self.tail_clone)}
+        material = {"stride": int(self.stride), "tail_clone": int(self.tail_clone), "temporal": TEMPORAL_VERSION}
         if self.stride > 1:  # the in-between frames' reconstruction: bump when its guard or blend changes
             material["reconstruct"] = RECONSTRUCT_VERSION
         return material
@@ -866,8 +869,8 @@ def _finish(
             return y, pre
 
         def frames() -> Iterator[tuple[np.ndarray, np.ndarray]]:
-            for y, pre in omap(pool, prepared, lows(pool, t), post_ahead):
-                yield post.push(None, y, prepared=pre), y  # type: ignore[arg-type]
+            for i, (y, pre) in enumerate(omap(pool, prepared, lows(pool, t), post_ahead)):
+                yield post.push(None, y, prepared=pre, reset=i == req.temporal_reset), y  # type: ignore[arg-type]
 
         def written() -> Iterator[np.ndarray]:
             it = prefetch(frames(), 2)

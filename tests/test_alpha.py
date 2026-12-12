@@ -119,6 +119,18 @@ def test_feather_blurs_and_preserves_range():
     assert np.array_equal(feather(a, 0), a)
 
 
+def test_mattepost_reset_starts_the_kept_first_frame_at_steady_state():
+    from rushes.picture.alpha import MattePost
+
+    shape = (32, 48)
+    post = MattePost(shape, shape, 2, 1e-3, 0.6, 0.0, tile=16)
+    luma = np.zeros(shape, np.float32)
+    post.push(np.zeros(shape, np.float32), luma)  # discarded range-cache lead context
+    first = post.push(np.ones(shape, np.float32), luma, reset=True)
+    steady = post.push(np.ones(shape, np.float32), luma)
+    assert np.array_equal(first, steady) and np.all(first == 65535)
+
+
 # ---------------------------------------------------------------------------------------- MattePost (tiled, W43)
 def _reference(alphas, lumas, r, eps, s, px):
     """The whole-frame path `run_matte` used before 0.3.0rc2: guided_upsample -> temporal_filter -> feather -> uint16."""
@@ -215,7 +227,7 @@ def test_mattepost_skips_constant_tiles_exactly():
 def test_mattepost_near_fill_stays_within_its_tolerance(clip, s, px, levels, seed):
     """Near-constant tiles (values spanning at most ``near``) are filled with their midpoint: every output sample stays
     within 2 x near + 1 16-bit levels of the exact path (the temporal blend contracts any carried error by at least
-    0.4 per frame)."""
+    0.5 per frame)."""
     from rushes.picture.alpha import MattePost
 
     alphas, lumas = clip

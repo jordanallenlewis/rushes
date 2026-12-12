@@ -227,6 +227,34 @@ def test_encode_decode_round_trip(src):
     assert back == CopyReq(src=src, times=2, note=None)
 
 
+def test_matte_temporal_reset_round_trips_and_is_optional_for_an_older_worker(src, monkeypatch):
+    from rushes.engines.matte import MatteReq
+
+    req = MatteReq(src, 10, 20, 30.0, temporal_reset=7)
+    wire = rm.encode_value(req, {})
+    got = rm.decode_value(wire, lambda _kind, _value: src, ("rushes.",))
+    assert got.temporal_reset == 7
+    assert wire["optional"] == ["temporal_reset"]
+
+    @dataclass(frozen=True)
+    class OlderMatteReq:
+        rush: Path
+        f0: int
+        f1: int
+        fps: float
+        seed_mask: Path | None = None
+        stride: int = 1
+        tail_clone: int = 2
+
+    monkeypatch.setattr(rm, "resolve_type", lambda _name, _prefixes: OlderMatteReq)
+    older = rm.decode_value(wire, lambda _kind, _value: src, ("rushes.",))
+    assert older == OlderMatteReq(src, 10, 20, 30.0)
+
+    del wire["fields"]["temporal_reset"]
+    monkeypatch.setattr(rm, "resolve_type", lambda _name, _prefixes: MatteReq)
+    assert rm.decode_value(wire, lambda _kind, _value: src, ("rushes.",)).temporal_reset == 0
+
+
 def test_decode_refuses_types_outside_prefixes(src):
     wire = rm.encode_value(CopyReq(src=src, times=1), {})
     wire["$type"] = "os:PathLike"

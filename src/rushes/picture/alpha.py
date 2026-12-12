@@ -19,10 +19,11 @@ try:  # the matte extra brings it (mediapipe); its filters release the GIL and a
 except ImportError:  # pragma: no cover - depends on the environment
     _cv2 = None
 
-__all__ = ["feather", "guided_upsample", "temporal_filter"]
+__all__ = ["TEMPORAL_VERSION", "feather", "guided_upsample", "temporal_filter"]
 
+TEMPORAL_VERSION = 2  # cache boundary: v2 lets a newly opened gap follow its current frame a little sooner
 _MOTION_BLUR = 9  # box size for the local frame-difference estimate
-_W_MIN = 0.4  # weight of the new frame on perfectly still pixels
+_W_MIN = 0.5  # weight of the new frame on perfectly still pixels
 _W_GAIN = 8.0  # weight gained per unit of blurred luma difference
 
 
@@ -113,7 +114,7 @@ def guided_lo(a: np.ndarray, g_lo: np.ndarray, r: int, eps: float) -> tuple[np.n
 def temporal_filter(alphas: Iterable[np.ndarray], lumas: Iterable[np.ndarray], strength: float) -> Iterator[np.ndarray]:
     """Motion-adaptive EMA over a matte sequence (frames in order).
 
-    Weight of the new frame is ``w = clip(0.4 + 8 d, 0.4, 1)`` with ``d`` the 9x9-blurred absolute luma
+    Weight of the new frame is ``w = clip(0.5 + 8 d, 0.5, 1)`` with ``d`` the 9x9-blurred absolute luma
     difference to the previous frame, then scaled by ``strength``: ``w' = 1 - strength * (1 - w)``. Still
     pixels average over frames; moving ones follow the new frame. ``strength`` 0 passes the input through.
     """
@@ -372,13 +373,22 @@ class MattePost:
         return np.stack([coef, off, mn, mx], axis=-1), self._flat(mn, mx)  # (lo_h, lo_w, 4): one gather per tap
 
     def push(
-        self, alpha_lo: np.ndarray, luma: np.ndarray, g_lo: np.ndarray | None = None, prepared: tuple | None = None
+        self,
+        alpha_lo: np.ndarray,
+        luma: np.ndarray,
+        g_lo: np.ndarray | None = None,
+        prepared: tuple | None = None,
+        *,
+        reset: bool = False,
     ) -> np.ndarray:
         """The next frame's quantised alpha (uint16, ``hi_shape``) for a low-resolution alpha and the frame's luma
-        (``prepared``: `prepare`'s result for them, else computed here)."""
+        (``prepared``: `prepare`'s result for them, else computed here). ``reset`` starts temporal state from this
+        frame, used at the first kept frame after range-cache lead context."""
         import time  # noqa: PLC0415
 
         t0, c0 = time.perf_counter(), time.thread_time()
+        if reset:
+            self.prev_l, self.prev_a, self.prev_c = None, None, {}
         l = np.asarray(luma) if np.asarray(luma).ndim == 3 else np.asarray(luma, dtype=np.float32)
         if prepared is None:
             if g_lo is None:

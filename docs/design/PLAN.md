@@ -434,7 +434,7 @@ list[tuple]`.
 def guided_upsample(alpha_lo: np.ndarray, guide_hi: np.ndarray, r: int, eps: float) -> np.ndarray
     # result clamped between erode3x3(alpha_lo) and dilate3x3(alpha_lo), upsampled
 def temporal_filter(alphas: Iterable[np.ndarray], lumas: Iterable[np.ndarray], strength: float) -> Iterator[np.ndarray]
-    # motion-adaptive EMA: w = clip(0.4 + 8 * d, 0.4, 1) scaled by strength; d = blurred |luma_t - luma_t-1|
+    # motion-adaptive EMA: w = clip(0.5 + 8 * d, 0.5, 1) scaled by strength; d = blurred |luma_t - luma_t-1|
 def feather(alpha: np.ndarray, px: float) -> np.ndarray
 ```
 

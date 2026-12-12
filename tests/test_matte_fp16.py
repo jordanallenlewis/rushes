@@ -11,6 +11,7 @@ import pytest
 
 def test_birefnet_post_lifts_only_shallow_enclosed_subject_uncertainty():
     from rushes.engines.matte_birefnet import birefnet_model
+    from rushes.picture.alpha import temporal_filter
 
     class Session:
         def get_inputs(self):
@@ -35,6 +36,8 @@ def test_birefnet_post_lifts_only_shallow_enclosed_subject_uncertainty():
     assert all(np.allclose(frame[75:, 45:65], 1.0) for frame in frames)
     assert all(float(frame[60, 77]) < 0.21 for frame in frames)
     assert all(np.array_equal(frame[75:, 45:65], frames[0][75:, 45:65]) for frame in frames[1:])
+    filtered = list(temporal_filter(frames, [np.zeros_like(frames[0])] * len(frames), 0.6))
+    assert np.array_equal(filtered[0], filtered[-1])  # the repaired first frame starts at the steady state
 
 
 def test_fp16_conversion_keeps_float32_io_and_caches_by_source_and_converter(tmp_path, monkeypatch):
@@ -259,16 +262,79 @@ def test_runtime_health_guard_reruns_damaged_batch_framewise_and_stays_fp32():
 
     mb._FP16_FALLBACKS.clear()
     fp16, fallback = DippedSession(0.0), SolidSession(8.0)
-    guarded = mb._GuardedFp16Session(fp16, None, lambda: fallback, None, "portrait.onnx")
+    guarded = mb._GuardedFp16Session(fp16, None, lambda: fallback, None, "portrait.onnx", lambda: fp16)
     logs, warnings = [], []
     x = np.zeros((4, 3, 128, 128), np.float32)
     got = guarded.run_array("x", "y", x, logs.append, warnings.append)
     again = guarded.run_array("x", "y", x[:1], logs.append, warnings.append)
 
     assert got.shape == (4, 1, 128, 128) and again.shape == (1, 1, 128, 128)
-    assert fp16.calls == 1 and fallback.calls == 5  # offending batch was rerun one frame at a time
-    assert warnings == ["matte: fp16 output had interior dips, using fp32"]
+    assert fp16.calls == 1 and fallback.calls == 6  # compare one frame, rerun four, then serve the next call
+    assert warnings == ["matte: fp16 output had interior dips that fp32 avoided, using fp32"]
     assert mb._FP16_FALLBACKS["portrait.onnx"] == warnings[0]
+
+
+def test_runtime_health_guard_keeps_fp16_for_the_same_dip_and_bounds_comparisons():
+    from rushes.engines import matte_birefnet as mb
+
+    class DippedSession(_ArraySession):
+        def run(self, outputs, feeds):  # noqa: ANN001
+            self.calls += 1
+            x = next(iter(feeds.values()))
+            y = np.full((len(x), 1, 128, 128), 8.0, np.float32)
+            y[:, :, 48:56, 24:104] = 0.0
+            return [y]
+
+    fp16, fp32 = DippedSession(0.0), DippedSession(0.0)
+    reloads = []
+
+    def reload_fp16():
+        reloads.append(True)
+        return fp16
+
+    guarded = mb._GuardedFp16Session(fp16, None, lambda: fp32, None, reload_fp16=reload_fp16)
+    logs, warnings = [], []
+    x = np.zeros((3, 3, 128, 128), np.float32)
+    first = guarded.run_array("x", "y", x, logs.append, warnings.append)
+    second = guarded.run_array("x", "y", x, logs.append, warnings.append)
+
+    assert first.shape == second.shape == (3, 1, 128, 128)
+    assert fp32.calls == 1 and len(reloads) == 1 and guarded._health_comparisons == 1
+    assert warnings == [] and "keeping fp16" in logs[0]
+
+
+def test_runtime_health_guard_has_a_hard_comparison_cap_for_different_dips():
+    from rushes.engines import matte_birefnet as mb
+
+    class VariableDipSession(_ArraySession):
+        def run(self, outputs, feeds):  # noqa: ANN001
+            self.calls += 1
+            x = next(iter(feeds.values()))
+            height = int(round(float(x[0, 0, 0, 0])))
+            y = np.full((len(x), 1, 128, 128), 8.0, np.float32)
+            y[:, :, 32 : 32 + height, 24:104] = -0.4
+            return [y]
+
+    fp16, fp32 = VariableDipSession(0.0), VariableDipSession(0.0)
+    guarded = mb._GuardedFp16Session(fp16, None, lambda: fp32, None, reload_fp16=lambda: fp16)
+    for height in (3, 20, 45, 60):
+        x = np.full((1, 3, 128, 128), height, np.float32)
+        guarded.run_array("x", "y", x, lambda _s: None)
+
+    assert guarded._health_comparisons == mb.MAX_HEALTH_COMPARISONS == 2
+    assert fp32.calls == 2
+
+
+def test_runtime_health_guard_sends_all_black_fp16_straight_to_fp32():
+    from rushes.engines import matte_birefnet as mb
+
+    fp16, fp32 = _ArraySession(-20.0), _ArraySession(8.0)
+    guarded = mb._GuardedFp16Session(fp16, None, lambda: fp32, None)
+    warnings = []
+    got = guarded.run_array("x", "y", np.zeros((2, 3, 2, 2), np.float32), lambda _s: None, warnings.append)
+
+    assert np.all(got == 8.0) and fp32.calls == 2
+    assert warnings == ["matte: fp16 output was non-finite or all black, using fp32"]
 
 
 def test_first_frame_numerics_guard_counts_dips_inside_fp32_subject():

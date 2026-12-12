@@ -85,7 +85,8 @@ FP16_RECIPE = 3  # bump when the conversion recipe (converter, block list, outpu
 MEAN_FP16_ALPHA_DIFF = 0.5 / 255
 P999_FP16_ALPHA_DIFF = 4 / 255
 MAX_FP16_ALPHA_DIFF = 64 / 255
-ALPHA_HEALTH_VERSION = 1
+ALPHA_HEALTH_VERSION = 3
+MAX_HEALTH_COMPARISONS = 2
 _FP16_LOCK = threading.Lock()
 _NUMERIC_LOCK = threading.Lock()
 _NUMERIC_CHECKS: dict[tuple[str, str, str, bool], bool] = {}
@@ -423,9 +424,12 @@ def _ort_run(sess, inp: str, out: str, x: np.ndarray, *, io_binding: bool) -> np
 class _GuardedFp16Session:
     """An fp16 CUDA session with one-time numerics and per-batch interior-alpha guards."""
 
-    def __init__(self, fp16, reference, fallback, key: tuple[str, str, str, bool] | None, source: str = ""):  # noqa: ANN001
+    def __init__(self, fp16, reference, fallback, key: tuple[str, str, str, bool] | None, source: str = "", reload_fp16=None):  # noqa: ANN001
         self._fp16, self._reference, self._fallback, self._key, self._source = fp16, reference, fallback, key, source
+        self._reload_fp16 = reload_fp16
         self._fp32 = None
+        self._health_comparisons = 0
+        self._accepted_dips: set[tuple[int, int]] = set()
 
     def __getattr__(self, name: str):  # noqa: ANN204
         active = self._fp16 if self._fp16 is not None else self._fp32
@@ -437,33 +441,82 @@ class _GuardedFp16Session:
             del fp16
             gc.collect()  # release the CUDA arena before allocating the full fp32 session
             self._fp32 = self._fallback()
-            self._fallback = None
         return self._fp32
 
     def _fallback_batch(self, inp: str, out: str, x: np.ndarray) -> np.ndarray:
         session = self._fp32_fallback()
         return np.concatenate([_ort_run(session, inp, out, frame, io_binding=True) for frame in np.split(x, len(x))])
 
+    @staticmethod
+    def _picture(x: np.ndarray, i: int) -> np.ndarray:
+        rgb = x[i, :3].transpose(1, 2, 0) * _STD + _MEAN
+        return np.clip(rgb, 0.0, 1.0).astype(np.float32)
+
+    @staticmethod
+    def _health_signature(health: dict) -> tuple[int, int]:  # noqa: ANN001
+        fraction = max(float(health["dip_fraction"]), 1e-9)
+        coherence = float(health["largest_dip_component"]) / max(1.0, float(health["dip_pixels"]))
+        return int(np.floor(np.log10(fraction))), int(np.clip(round(coherence * 4), 0, 4))
+
+    @staticmethod
+    def _clearly_healthier(fp16: dict, fp32: dict) -> bool:  # noqa: ANN001
+        before, after = float(fp16["dip_fraction"]), float(fp32["dip_fraction"])
+        return after <= DIP_FRACTION_LIMIT or after <= before * 0.5
+
+    def _switch(self, inp: str, out: str, x: np.ndarray, why: str, log, warn) -> np.ndarray:  # noqa: ANN001
+        if self._source:
+            _FP16_FALLBACKS[self._source] = why
+        log(why)
+        if warn is not None:
+            warn(why)
+        return self._fallback_batch(inp, out, x)
+
+    def _restore_fp16(self) -> None:
+        fp32, self._fp32 = self._fp32, None
+        del fp32
+        gc.collect()
+        if self._reload_fp16 is None:
+            raise RuntimeError("fp16 health comparison cannot restore its session")
+        self._fp16 = self._reload_fp16()
+
     def _health_fallback(self, inp: str, out: str, x: np.ndarray, raw: np.ndarray, log, warn) -> np.ndarray:  # noqa: ANN001
         bad = []
         for i in range(len(raw)):
             alpha = 1.0 / (1.0 + np.exp(-raw[i, 0].astype(np.float32)))
-            health = interior_dips(solidify_shallow_interior(alpha))
+            if not np.isfinite(alpha).all() or float(alpha.max(initial=0.0)) <= 0.05:
+                why = "matte: fp16 output was non-finite or all black, using fp32"
+                return self._switch(inp, out, x, why, log, warn)
+            health = interior_dips(alpha, self._picture(x, i))
             if health["dip_fraction"] > DIP_FRACTION_LIMIT:
                 bad.append((i, health))
         if not bad:
             return raw
-        worst = max((health for _, health in bad), key=lambda item: float(item["dip_fraction"]))
-        why = "matte: fp16 output had interior dips, using fp32"
-        if self._source:
-            _FP16_FALLBACKS[self._source] = why
+        worst_i, worst = max(bad, key=lambda item: float(item[1]["dip_fraction"]))
+        signature = self._health_signature(worst)
+        if signature in self._accepted_dips or self._health_comparisons >= MAX_HEALTH_COMPARISONS:
+            return raw
+
+        self._health_comparisons += 1
+        fp32 = self._fp32_fallback()
+        fp32_raw = _ort_run(fp32, inp, out, x[worst_i : worst_i + 1], io_binding=True)
+        fp32_alpha = 1.0 / (1.0 + np.exp(-fp32_raw[0, 0].astype(np.float32)))
+        fp32_health = interior_dips(fp32_alpha, self._picture(x, worst_i))
+        if self._clearly_healthier(worst, fp32_health):
+            why = "matte: fp16 output had interior dips that fp32 avoided, using fp32"
+            log(f"{why} (frame {worst_i}, dip_fraction {worst['dip_fraction']:.7f} -> {fp32_health['dip_fraction']:.7f})")
+            if self._source:
+                _FP16_FALLBACKS[self._source] = why
+            if warn is not None:
+                warn(why)
+            return self._fallback_batch(inp, out, x)
+
+        self._accepted_dips.add(signature)
+        self._restore_fp16()
         log(
-            f"{why} (frame {bad[0][0]}, dip_fraction {worst['dip_fraction']:.7f}, "
-            f"dip_pixels {worst['dip_pixels']}, largest {worst['largest_dip_component']})"
+            f"matte: fp16 and fp32 have the same interior dip; keeping fp16 "
+            f"(frame {worst_i}, dip_fraction {worst['dip_fraction']:.7f} vs {fp32_health['dip_fraction']:.7f})"
         )
-        if warn is not None:
-            warn(why)
-        return self._fallback_batch(inp, out, x)
+        return raw
 
     def run_array(self, inp: str, out: str, x: np.ndarray, log, warn=None) -> np.ndarray:  # noqa: ANN001
         if self._fp16 is None:
@@ -557,7 +610,8 @@ def _session(
     key = (_source_sha(source), ort_device(backend), fp16_sha, bool(trt))
     reference = functools.partial(_new_session, source, source, "cpu", threads, cuda_algo, False) if guard else None
     fallback = functools.partial(_new_session, source, source, backend, threads, cuda_algo, False)
-    return _GuardedFp16Session(primary, reference, fallback, key if guard else None, str(source))
+    reload_fp16 = functools.partial(_new_session, fp16, source, backend, threads, cuda_algo, trt)
+    return _GuardedFp16Session(primary, reference, fallback, key if guard else None, str(source), reload_fp16)
 
 
 on_release(_session.cache_clear)

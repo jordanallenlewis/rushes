@@ -60,3 +60,71 @@ def test_fragment_qa_fails_fixed_edge_scraps_and_detached_speckles():
     got = fragment_residue(samples)
     assert got["fragment_fraction"] > FRAGMENT_FRACTION_LIMIT
     assert got["fixed_pixels"] and got["detached_pixels"]
+
+
+def _sleeve_gap() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    alpha = np.zeros((240, 320), np.float32)
+    alpha[20:220, 35:285] = 1.0
+    alpha[90:140, 130:190] = 0.65
+    alpha[100:130, 140:180] = 0.1
+    yy, xx = np.mgrid[:240, :320]
+    weave = ((xx // 3 + yy // 4) % 2)[..., None]
+    shirt = np.where(weave, np.array([118, 68, 52]), np.array([105, 58, 45])).astype(np.uint8)
+    background = shirt.copy()
+    background[90:140, 130:190] = [35, 160, 210]
+    return alpha, background, shirt
+
+
+def test_picture_evidence_accepts_a_sleeve_gap_and_its_soft_edge():
+    alpha, picture, _shirt = _sleeve_gap()
+    got = interior_dips(alpha, picture)
+    assert got["dip_pixels"] == 0
+    assert got["hole_pixels"] == 3000
+
+
+def test_picture_evidence_uses_the_component_depth_when_alpha_never_crosses_half():
+    alpha, picture, _shirt = _sleeve_gap()
+    alpha[90:140, 130:190] = 0.78
+    alpha[100:130, 140:180] = 0.62
+    got = interior_dips(alpha, picture)
+    assert got["dip_pixels"] == 0
+    assert got["hole_pixels"] == 3000
+
+
+def test_same_low_shape_filled_with_shirt_texture_remains_a_fault():
+    alpha, _background, shirt = _sleeve_gap()
+    got = interior_dips(alpha, shirt)
+    assert got["dip_pixels"] == 3000
+    assert got["hole_pixels"] == 0
+
+
+def test_a_dark_fold_with_the_shirts_chroma_remains_a_fault():
+    alpha = _silhouette()
+    alpha[110:113, 100:220] = 0.1
+    shirt = np.full((*alpha.shape, 3), [110, 65, 50], np.uint8)
+    dark_fold = shirt.copy()
+    dark_fold[110:113, 100:220] //= 2
+    got = interior_dips(alpha, dark_fold)
+    assert got["dip_pixels"] == 360
+    assert got["hole_pixels"] == 0
+
+
+def test_texture_difference_can_identify_a_same_colour_background():
+    alpha, _background, _shirt = _sleeve_gap()
+    yy, xx = np.mgrid[:240, :320]
+    weave = ((xx // 3 + yy // 4) % 2)[..., None]
+    picture = np.where(weave, np.array([160, 100, 80]), np.array([62, 26, 16])).astype(np.uint8)
+    picture[90:140, 130:190] = [111, 63, 48]  # same median colour, unlike the woven subject texture
+    got = interior_dips(alpha, picture)
+    assert got["dip_pixels"] == 0
+    assert got["hole_pixels"] == 3000
+
+
+def test_picture_difference_does_not_excuse_a_thin_contour():
+    alpha = _silhouette()
+    alpha[110:112, 100:220] = 0.1
+    picture = np.full((*alpha.shape, 3), [110, 65, 50], np.uint8)
+    picture[110:112, 100:220] = [30, 170, 220]
+    got = interior_dips(alpha, picture)
+    assert got["dip_pixels"] == 240
+    assert got["hole_pixels"] == 0

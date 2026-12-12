@@ -34,6 +34,41 @@ def test_interior_alpha_gate_rejects_dips_and_accepts_clean_synthetic_alpha():
     assert "dip_fraction" in info["message"] and "520 pixels" in info["message"]
 
 
+def test_interior_alpha_gate_uses_matching_picture_evidence_for_a_real_gap():
+    from rushes.stages.qa import _alpha_health_result, _alpha_health_rows
+
+    alpha = np.zeros((180, 240), np.float32)
+    alpha[15:170, 25:215] = 1.0
+    alpha[70:120, 95:145] = 0.65
+    alpha[80:110, 105:135] = 0.1
+    shirt = np.full((180, 240, 3), [105, 65, 45], np.uint8)
+    camera = shirt.copy()
+    camera[70:120, 95:145] = [35, 160, 215]
+
+    rows = _alpha_health_rows("gap.mkv", iter([alpha]), 1, iter([camera]))
+    assert _alpha_health_result(rows, "matte_interior_dips")[0] is True
+    assert rows[0]["hole_pixels"] == 2500
+
+
+def test_cutout_colour_is_recovered_from_premultiplied_frames():
+    """Stored premultiplied, a hole in the shirt is darker than the shirt; its own colour is still the shirt's."""
+    from rushes.picture.alpha_health import DIP_FRACTION_LIMIT, interior_dips
+    from rushes.stages.qa import _overlay_picture
+
+    alpha = np.zeros((180, 240), np.float32)
+    alpha[15:170, 25:215] = 1.0
+    alpha[70:120, 95:145] = 0.4
+    shirt = np.full((180, 240, 3), [105, 65, 45], np.uint8)
+    gap = shirt.copy()
+    gap[70:120, 95:145] = [35, 160, 215]
+    for camera, fault in ((shirt, True), (gap, False)):
+        stored = np.rint(camera * alpha[..., None]).astype(np.uint8)
+        colour = _overlay_picture(alpha, stored)
+        assert np.abs(colour[alpha > 0.1].astype(int) - camera[alpha > 0.1]).max() <= 2
+        assert (interior_dips(alpha, colour)["dip_fraction"] > DIP_FRACTION_LIMIT) is fault
+    assert _overlay_picture(alpha, shirt) is shirt  # straight colour is used as it is
+
+
 def test_interior_alpha_treats_an_exterior_connected_limb_gap_as_background():
     from rushes.picture.alpha_health import interior_dips
 
