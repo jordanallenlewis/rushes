@@ -9,14 +9,6 @@
 One profile file per video type. Driven from the command line or by your AI agent.<br>
 You steer every decision alongside the agent, or hand it the whole run.</p>
 
-> [!WARNING]
-> Rushes is in early development (v0.x, pre-alpha) and changes quickly. Expect rough edges and breaking changes between
-> releases, including to the CLI, profiles and output layout; it is not yet ready for production work. Bug reports and
-> feedback are very welcome in [Issues](https://github.com/jordanallenlewis/rushes/issues) and
-> [Discussions](https://github.com/jordanallenlewis/rushes/discussions).
->
-> What 1.0 means and what comes before it: [ROADMAP.md](ROADMAP.md).
-
 <p align="center">
   <a href="#example"><img src="docs/assets/demo/before-after.webp" width="800"
     alt="Before and after: a wipe moves between a raw interview take and the same moment edited by Rushes, with the pauses and fillers cut, captions, a blurred background and a temperature-map B-roll with the speaker in a corner card. A strip below marks the 10 cuts across the 52-second raw take."></a><br>
@@ -43,10 +35,24 @@ You steer every decision alongside the agent, or hand it the whole run.</p>
 </p>
 
 ```bash
-pipx install rushes                  # or run it without installing: uvx rushes --help (see Install)
-rushes doctor                        # ffmpeg, the encoders that work, GPUs
+pipx install "rushes[asr,align]"     # needs FFmpeg and Python 3.11+ (see Install)
+rushes models fetch --core           # one download, about 400 MB
 rushes run ./my-take --profile talking-head
 ```
+
+Give it a folder with your recording. You get back:
+
+- **The finished video:** retakes, fillers and dead air cut, sound cleaned up and levelled, captions burned in.
+- **More from the same take:** vertical shorts, thumbnails, a title, a description with chapters, and caption files.
+- **The edit itself:** every cut has a reason you can read and overrule, and the timeline opens in Resolve, Premiere or
+  Kdenlive.
+
+It runs on your own machine, on a plain CPU or any GPU. A language model is optional.
+
+Rushes is young (v0.x, pre-alpha): expect rough edges and breaking changes between releases. Tell us what broke in
+[Issues](https://github.com/jordanallenlewis/rushes/issues), or ask in
+[Discussions](https://github.com/jordanallenlewis/rushes/discussions). If it saves you an edit, a star helps other
+people find it.
 
 > [!TIP]
 > **Try it in a minute:** in a clone of this repository, `examples/sample-take/` is a 51-second CC0 take with
@@ -149,19 +155,17 @@ py -m pipx ensurepath
 Then any one of:
 
 ```bash
-pipx install rushes                                     # its own environment, `rushes` on your PATH
+pipx install "rushes[asr,align]"                        # its own environment, `rushes` on your PATH
 uvx rushes --help                                       # run it without installing (needs uv)
 docker run --rm ghcr.io/jordanallenlewis/rushes --help  # CPU image: FFmpeg and transcription included
 ```
 
-> [!NOTE]
-> PyPI (`pipx install rushes`, `uvx rushes`) and the container image are published from the first release on. Until
-> then, install from a clone (needs git: `sudo apt install git` on Debian and Ubuntu):
->
-> ```bash
-> git clone https://github.com/jordanallenlewis/rushes && cd rushes
-> pipx install --editable ".[asr,align]"
-> ```
+To work on Rushes itself, install from a clone:
+
+```bash
+git clone https://github.com/jordanallenlewis/rushes && cd rushes
+pipx install --editable ".[asr,align]"
+```
 
 Want the latest `main` instead? A nightly pre-release wheel and container image are published every day ([docs/how-to/nightly.md](docs/how-to/nightly.md)); unstable, not for real work.
 
@@ -274,7 +278,7 @@ the concept is in [docs/profiles.md](docs/profiles.md).
 
 ## Tools per stage
 
-| Stage | Default | Alternatives / plugins | v0.2 |
+| Stage | Default | Alternatives / plugins | Today |
 |---|---|---|---|
 | Transcribe | whisper.cpp, faster-whisper (MIT) | sidecar transcript; WhisperX, Parakeet (roadmap); CrisperWhisper (plugin, non-commercial weights) | full |
 | Retakes and filler | Rushes retake detector (deterministic) + optional LLM | | full |
