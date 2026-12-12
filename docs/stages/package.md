@@ -28,7 +28,7 @@ Model titles are scored together with it; `Untitled video` is only a candidate w
 
 - Code builds everything that has a rule: chapters (the model never supplies timestamps), field limits, the privacy field, proper-name spelling.
 - Titles are scored by code: length (40 to 70 characters is best), a transcript keyword in the first 40 characters, no question-mark ending, no shouting caps, no weak patterns such as "tutorial", "update", "part 2" or a year. The highest score wins.
-- The model, if a tier answers, must return JSON that fits a schema with at least one usable title and no banned text. Each title must be 3 to 14 words within `title_max`, end on a content word, and hold no `<`, `>` or URL; each thumbnail text 1 to `thumbnails.max_words` words with the same checks. Bad items are dropped and listed in `copy.json` `dropped_titles`. A reply with no usable title is repaired once, then the next tier, or deterministic copy, is used.
+- The model, if a tier answers, must return JSON that fits a schema with at least one usable title and no banned text. Each title must be 3 to 14 words within `title_max`, end on a content word, and hold no `<`, `>` or URL. Bad items are dropped and listed in `copy.json` `dropped_titles`. A reply with no usable title is repaired once, then the next tier, or deterministic copy, is used.
 - YouTube field rules enforced: title 1 to 100 characters, description at most 5,000, tags at most 500 characters in total, no `<` or `>`. The stage fails when a rule or a banned word is hit.
 
 Alternatives:
@@ -41,7 +41,7 @@ Alternatives:
 
 ## Profile keys it reads
 
-`[package]`, `[llm]`, `brand_values`, `publish`, `lint`, `platforms`. It also uses `thumbnails.max_words`.
+`[package]`, `[llm]`, `brand_values`, `publish`, `lint`, `platforms`.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -66,9 +66,8 @@ Alternatives:
 - `out/meta.json`: the upload body (snippet, status, paid placement declaration, playlist, chapters, file paths).
 - `out/description.txt`: title and description as plain text for review.
 - `work/titles.json` (`{schema, items: [...]}`): every title candidate with its score, reasons and `tier` (`local`, `hosted`, `rules`, `folder`, `profile` or `neutral`).
-- `work/thumb_text.json` (`{schema, items: [...]}`): thumbnail text options: the model's (filtered for phrase, length and overlap with the title); when no tier is configured or a configured tier produces no usable set, short transcript phrases (`copy.json` `thumb_scores[].source = transcript`, the model failure in `thumb_source.why`), then deterministic angle lines (`rules`).
-- `work/copy.json`: always written. The validated model answer when one was used, plus `text_tier` (`{tier, why, attempts}`), `title_source` and `thumb_source` (`{tier, why}`): which tier produced the text and why.
-- Events: a `decided` event for the title (with every candidate and score) and one for the thumbnail text.
+- `work/copy.json`: always written. The validated model answer when one was used, plus `text_tier` (`{tier, why, attempts}`) and `title_source`: which tier produced the text and why.
+- Events: a `decided` event for the title with every candidate and score.
 - Log: which server and model wrote the copy, or why the rules title was used.
 
 The stage key holds the resolved local endpoint when `package.llm` is on, so starting a local server re-runs `package`.

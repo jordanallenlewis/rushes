@@ -409,33 +409,21 @@ title_max = 100
 count = 3
 width = 1280
 height = 720
-text = "auto"
-max_words = 4
-engine = "auto"
 presenter_source = "auto"
-templates = ["thumbnail/split", "thumbnail/screen-callout", "thumbnail/text-behind"]
-attempts = 6
-max_candidates = 48
-context_zoom = [2.0, 3.0]
+provider_plate = true
+max_candidates = 120
 skin_finish = 0.18
 min_phash_distance = 10
-face_range = [0.40, 0.68]
-min_contrast = 4.5
-hook_words = ["why", "how", "never", "already", "only", "real", "truth", "secret", "mistake", "wrong", "stop", "finally", "hidden", "nobody", "everyone", "biggest", "worst", "best", "actually", "warning", "faster", "fastest"]
-banned_words = []
 min_eye_open = 0.92
 max_pucker = 0.15
 max_mouth_open = 0.08
 min_face_sharpness = 0.85
 defringe_px = 40.0
-max_edge_halo = 15.0
-min_face_detail = 0.8
-broll_backgrounds = 1
-broll_backgrounds_max = 2
-dim_room_luma = 50.0
-dim_room_detail = 1.0
-min_background_luma = 30.0
-min_background_detail = 0.3
+
+[thumbnails.creative]
+provider = "auto"
+send_frames = false
+timeout_s = 300.0
 
 [shorts]
 enabled = true

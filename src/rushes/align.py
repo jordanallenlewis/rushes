@@ -28,8 +28,8 @@ letter emissions nor energy above the take's noise floor. Only then is it marked
 low-SNR word is not hidden: its speech evidence vetoes the flag. Flagged candidates remain in canonical words and
 sentences to protect the cut; captions may omit them.
 A filler is never dropped and its tokens explain no letter (the model never learnt fillers: a path may park them on
-real speech). On the NASA interview (1428 words) this marks the two added words at 1:45 of the edit ("and it turns
-out") and nothing else; on its verbatim transcript (1635 words, no added words) it marks none. Kept on purpose: a one-letter "a" the audio
+real speech). On a reviewed long interview this marks the two deliberately added words and nothing else; on its
+verbatim transcript it marks none. Kept on purpose: a one-letter "a" the audio
 holds, and words a filler's path sat on.
 """
 
@@ -207,7 +207,7 @@ def ctc_align(logp: np.ndarray, tokens: list[int], blank: int = BLANK) -> list[i
     """The most likely frame (spike) of each token when every other frame is a blank or the word separator ``|``
     (the trellis WhisperX and the torchaudio tutorial use, with the separator as a second way to say "no letter"), or
     None when the frames cannot hold the tokens. Tokens never include ``|``: on a frame the model is sure is a word
-    boundary the blank can be far below every letter (-15 on the NASA take), so a trellis that may only stay on a
+    boundary the blank can be far below every letter (-15 on the reviewed take), so a trellis that may only stay on a
     blank parks letters there (a filler's, then the next word's first: "uh" got 40 ms, "that" 680 ms)."""
     T, n = logp.shape[0], len(tokens)
     if n == 0:
@@ -650,7 +650,7 @@ def _chunks(words: list[dict]) -> list[tuple[int, int]]:
 def _commit_end(words: list[dict], a: int, b: int) -> int:
     """Where a chunk ``[a, b)`` that is not the last stops committing: its tail (the words starting within ``TAIL_S``
     of its last recogniser end, always its last word, never its first) is aligned again as the head of the next
-    chunk. Placed at a chunk's end a word has nothing to its right to hold it: on the NASA take "we are seeing the
+    chunk. Placed at a chunk's end a word has nothing to its right to hold it: on a reviewed take "we are seeing the
     impacts" went onto the restart after it ("we're seeing those impacts"), the next chunk could not start before
     that, failed, and the take's last 16 s were placed by the recogniser."""
     end = words[b - 1]["t1"] - TAIL_S
@@ -731,6 +731,11 @@ def align_words(samples: np.ndarray, words: list[dict], emit: Emitter, rate: int
         spans: dict[int, list[int]] = {}
         for k, fr in zip(owner, frames):
             spans.setdefault(k, []).append(f0 + fr)
+        # Places kept from an older path are valid only beside the path that made them. A word this path does not
+        # hold (dropped as unheard, or beyond this chunk's end) lost its place to its neighbours: keeping it would
+        # put it on frames another word now owns.
+        for k in [k for k in pending if k not in spans]:
+            del pending[k]
         for k, fr in spans.items():
             pending.pop(k, None)
             if not ok[k]:  # this word's neighbourhood does not hold its letters: recogniser times, placed below

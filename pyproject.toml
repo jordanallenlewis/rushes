@@ -42,6 +42,7 @@ dependencies = [
   "pyyaml>=6.0",        # MIT
   "jsonschema>=4.20",   # MIT
   "pillow>=10.0",       # MIT-CMU (HPND)
+  "opencv-contrib-python>=4.9",  # Apache-2.0; the thumbnail compositor and picker (mediapipe already depends on this build)
 ]
 
 [project.optional-dependencies]
@@ -52,6 +53,7 @@ matte = ["onnxruntime>=1.18", "onnxconverter-common>=1.16", "mediapipe>=0.10.14"
 ocr = ["rapidocr>=3.0", "onnxruntime>=1.18", "pytesseract>=0.3.13"]  # Apache-2.0, MIT, Apache-2.0 (tesseract is external)
 align = ["onnxruntime>=1.18"]                       # MIT; CTC word alignment (wav2vec2-base-960h ONNX, Apache-2.0)
 face = ["onnxruntime>=1.18", "mediapipe>=0.10.14"]  # MIT, Apache-2.0 (YuNet runs on onnxruntime; no OpenCV needed)
+thumbs = ["pymatting>=1.1.12"]                       # MIT; optional ML foreground estimation (uses numba)
 # graphics: the thumbnail and card scorecard's feed-size OCR. HyperFrames itself is a pinned Node program, installed by
 # `rushes tools install hyperframes` (Node >= 22.19), never a Python dependency.
 graphics = ["rapidocr>=3.0", "onnxruntime>=1.18", "pytesseract>=0.3.13"]  # Apache-2.0, MIT, Apache-2.0
@@ -64,7 +66,7 @@ cuda = ["faster-whisper>=1.1", "onnxruntime-gpu>=1.18"]   # NVIDIA: CTranslate2 
 rocm = ["onnxruntime-rocm>=1.18; platform_system == 'Linux'"]  # AMD ROCm EP (wheels from AMD's index; see docs/hardware.md)
 directml = ["onnxruntime-directml>=1.18; platform_system == 'Windows'"]
 apple = ["onnxruntime>=1.18"]                        # CoreML EP ships in the default macOS wheel
-all = ["rushes[asr,align,cut,audio,ocr,matte,face,graphics,cards,publish]"]
+all = ["rushes[asr,align,cut,audio,ocr,matte,face,thumbs,graphics,cards,publish]"]
 serve = ["starlette>=0.46", "uvicorn>=0.34", "websockets>=14", "segno>=1.6"]  # BSD-3 x3, BSD-3 (QR); scripts/licence_check.py
 
 [project.urls]

@@ -24,6 +24,7 @@ from PIL import Image
 
 from ..hardware import detect, model_backend
 from ..llm import is_loopback
+from ..procs import run_group
 from .providers import Capability, Generated, Limits, Provider, ProviderKind, Request, register
 
 DATA = Path(__file__).resolve().parent.parent / "data" / "generate"
@@ -141,15 +142,7 @@ class ManifestCliProvider(Provider):
                 command.append(str(part).format_map(values))
             timeout = float(request.settings.get("timeout_s", 300))
             try:
-                done = subprocess.run(
-                    command,
-                    cwd=workdir,
-                    env=_minimal_env(list(self.manifest.get("env") or [])),
-                    capture_output=True,
-                    text=True,
-                    timeout=timeout,
-                    check=False,
-                )
+                done = run_group(command, cwd=workdir, env=_minimal_env(list(self.manifest.get("env") or [])), timeout=timeout)
             except (OSError, subprocess.TimeoutExpired) as e:
                 raise RuntimeError(f"command failed: {e}") from e
             if done.returncode:

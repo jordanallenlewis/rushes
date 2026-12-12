@@ -405,60 +405,37 @@ GATE_HELP: dict[str, GateHelp] = {
         "Raise its margin (picture.pip_margin, camoverlay.margin) or lower qa.overlay_margin.",
     ),
     # ---- thumbnails (out/thumbnails.json, per candidate)
-    "frame_flattering": GateHelp(
-        "The thumbnail's frame is unflattering or unmeasured: eyes narrowed, a mouth open mid-word or pursed lips, or "
-        "a face softer than the take's sharp frames (thumbnails.json quality.frame says which).",
-        "Fetch the landmark model (rushes models fetch mediapipe-face-landmarker); pick a frame by hand with edits.json "
-        "thumbnail.frame; or relax thumbnails.min_eye_open, thumbnails.max_pucker or thumbnails.min_face_sharpness.",
+    "face_present": GateHelp(
+        "No analyzed face is available in the selected real frame.",
+        "Fetch the face landmark model or choose a frame with edits.json thumbnail.frame.",
     ),
-    "edge_halo": GateHelp(
-        "A light ring shows along the cut-out's edge (wall spill, a soft light matte ramp or a rim light): it reads as "
-        "a glow around the head on the new background.",
-        "Widen the defringe band with thumbnails.defringe_px, use a sharper matte model (matte.params), or allow more "
-        "with thumbnails.max_edge_halo.",
+    "eyes_open": GateHelp(
+        "The chosen frame has unmeasured or insufficiently open eyes.",
+        "Choose another frame or relax thumbnails.min_eye_open.",
     ),
-    "face_detail": GateHelp(
-        "The thumbnail face is softer than the source face at the same size, enlarged, or cut from a frame that is not "
-        "the full-resolution source.",
-        "Keep the thumbnail face no larger than the source face (thumbnails.face_range), lower thumbnails.skin_finish, "
-        "or lower thumbnails.min_face_detail.",
+    "redaction_privacy": GateHelp(
+        "The source moment overlaps a redaction window.",
+        "Choose another frame and verify scan.redact; redacted moments cannot be used in thumbnails.",
     ),
-    "background_filled": GateHelp(
-        "The background behind the subject is near-black or empty (a flat brand surface or a dark, heavily blurred room).",
-        "Give the edit B-roll (broll.inserts) so thumbnails.broll_backgrounds can use it, or lower "
-        "thumbnails.min_background_luma / thumbnails.min_background_detail.",
+    "legible_at_320": GateHelp(
+        "The smallest headline line is too small at 320 px feed width.",
+        "Use shorter creative copy or another thumbnails.creative.provider.",
     ),
-    "broll_background": GateHelp(
-        "The edit has B-roll but this concept, chosen to show it, has none behind the subject (its frame could not be read).",
-        "Check the B-roll insert files exist (broll.inserts), or set thumbnails.broll_backgrounds = 0.",
+    "skin_not_clipped": GateHelp(
+        "More than 0.5% of the rendered skin region clips.",
+        "Use a darker plate or inspect the compositor brief; thumbnails.skin_finish cannot repair clipped exposure.",
     ),
-    "broll_background_matches_text": GateHelp(
-        'Warn-level: the B-roll frame behind the subject says the opposite of the headline ("colder" on a warming map).',
-        "Re-run thumbnails (a contradicting frame is skipped when another fits), change the line with thumbnails.text, "
-        "or set thumbnails.broll_backgrounds = 0.",
+    "text_not_clipped": GateHelp(
+        "The compositor clipped headline glyphs at the canvas edge.",
+        "Use shorter creative copy or inspect the saved brief before changing thumbnails.width.",
     ),
-    "text_stands_alone": GateHelp(
-        'The headline is not a complete idea on its own: a bare number, date or era ("19th century") or a comparison '
-        'with no reference ("~10°F colder": colder than what?).',
-        "Re-run thumbnails (a line that carries its own claim or comparison is used first), or set thumbnails.text.",
+    "subject_not_bleeding": GateHelp(
+        "The subject cut-out has an unintended straight edge inside the canvas.",
+        "Choose another frame or inspect the matte before adjusting thumbnails.defringe_px.",
     ),
-    "background_no_text": GateHelp(
-        "The B-roll background still shows burned-in text (a timestamp, a legend) after the crop.",
-        "Re-run thumbnails (another frame is tried), or set thumbnails.broll_backgrounds = 0 for this take.",
-    ),
-    "text_not_raw_transcript": GateHelp(
-        "The headline is a raw transcript fragment: words copied from the speech with no number and no hook word.",
-        "Give the edit stat cards or callouts (graphics.callouts), set the copy with thumbnails.text, or add hook words "
-        "to thumbnails.hook_words.",
-    ),
-    "text_from_beats": GateHelp(
-        "The headline ignores the edit's own beats (stat cards, callouts, title or end card) while one is still unused.",
-        "Re-run thumbnails; if a beat line is unwanted, change graphics.callouts or set thumbnails.text.",
-    ),
-    "text_no_names": GateHelp(
-        "The headline names the speaker or a banned word (a lower-third word or thumbnails.banned_words): a thumbnail "
-        "never names a person or organisation or implies an endorsement.",
-        "Set other copy with thumbnails.text, or edit thumbnails.banned_words.",
+    "distinct_candidate": GateHelp(
+        "This candidate is perceptually too close to an earlier thumbnail.",
+        "Choose a different expression or source moment; thumbnails.min_phash_distance sets the threshold.",
     ),
 }
 

@@ -206,8 +206,6 @@ SAFE_SET_KEYS: frozenset[str] = frozenset(
         "package.tags",
         "package.hashtags",
         "thumbnails.count",
-        "thumbnails.text",
-        "thumbnails.max_words",
         "shorts.count",
         "shorts.min_s",
         "shorts.max_s",

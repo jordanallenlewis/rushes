@@ -20,6 +20,7 @@ or when no face detector can run (it cannot prove there is no face). Faces are n
 
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 import subprocess
@@ -46,6 +47,8 @@ CORE_BAND_AT_1080P = 24  # px inside the solid core used as the fringe's replace
 MIN_COVERAGE = 0.01  # a matte with less subject than this is "no subject"
 THUMB_SKIN_MAX = 0.20  # thumbnails stay far below the skin stage's already-conservative 0.8 maximum
 RIM_BAND_AT_2160P = 40.0  # px inside the matte edge where a light rim (backlight, wall spill) is pulled to the subject
+THUMB_MATTE_ALGO = "full-frame-refine-v6"
+FULL_MATTE_HEIGHT = 960
 _LUMA = np.array([0.2126, 0.7152, 0.0722], np.float32)
 
 
@@ -89,30 +92,13 @@ def decontaminate(rgb: np.ndarray, a: np.ndarray, band: float) -> np.ndarray:
     local background colour, and the compositing equation is inverted in between. The estimate is bounded around the
     inner colour before spill-weighted blending. Opaque pixels are byte-for-byte unchanged.
     """
-    inner = a >= OPAQUE
-    if not inner.any():
-        inner = a >= 0.5
-    if not inner.any():
-        return rgb
-    f = rgb.astype(np.float32)
-    _distance, indices = ndi.distance_transform_edt(~inner, return_indices=True)
-    foreground = f[indices[0], indices[1]]
-    outside = a <= 0.01
-    if outside.any():
-        _distance, bg_indices = ndi.distance_transform_edt(~outside, return_indices=True)
-        background = f[bg_indices[0], bg_indices[1]]
-        aa = np.maximum(a[..., None], 0.12)
-        unmixed = (f - (1.0 - a[..., None]) * background) / aa
-        unmixed = np.clip(unmixed, foreground - 48.0, foreground + 48.0)
-        estimate = 0.35 * unmixed + 0.65 * foreground
-    else:
-        estimate = foreground
-    edge = (a > 0.005) & (a < OPAQUE)
-    spill = np.sqrt(np.mean((f - foreground) ** 2, axis=2))
-    weight = np.clip((OPAQUE - a) / 0.18, 0.0, 1.0) * np.clip((spill - 3.0) / 22.0, 0.0, 1.0) * edge
-    # A tiny inner-neighbourhood blur avoids turning a soft hair edge into repeated nearest-neighbour blocks.
-    estimate = ndi.gaussian_filter(estimate, (max(0.35, band / 16), max(0.35, band / 16), 0))
-    return np.clip(f * (1 - weight[..., None]) + estimate * weight[..., None], 0, 255).astype(np.uint8)
+    from .decontam import estimate_foreground  # noqa: PLC0415
+
+    # The ML solver scales superlinearly and can take several minutes on a
+    # multi-megapixel still. The deterministic multilevel solver is the quality
+    # path at that size; small crops may use PyMatting directly.
+    estimated, _method = estimate_foreground(rgb, a, prefer_pymatting=a.size <= 900_000)
+    return np.rint(estimated * 255).astype(np.uint8)
 
 
 def suppress_rim(rgb: np.ndarray, a: np.ndarray, band: float) -> tuple[np.ndarray, np.ndarray]:
@@ -353,12 +339,17 @@ def _finish_cutout(
     accent: str | None,
     engine_params: dict[str, dict[str, Any]] | None,
     defringe_px: float,
+    refine_head: bool = False,
 ) -> tuple[Path, dict]:
     img = Image.open(frame).convert("RGB")
     rgb = np.asarray(img)
     H, W = rgb.shape[:2]
     if a.shape != (H, W):
         raise EngineError("failed", f"{engine}: the still matte has no frame of {W}x{H}")
+    if refine_head:
+        from .matte_head import refine_alpha  # noqa: PLC0415
+
+        a = refine_alpha(rgb, a, pull_px=0, face=face_box)
     k = H / 2160.0
     clean = decontaminate(rgb, a, CORE_BAND_AT_1080P * (H / 1080.0))
     clean, a = suppress_rim(clean, a, float(defringe_px) * k)
@@ -390,6 +381,10 @@ def _finish_cutout(
         "defringe_px": round(float(defringe_px) * k, 2),
         "source_size": [W, H],
     }
+    if refine_head:
+        from .matte_head import crown_spike  # noqa: PLC0415
+
+        info["crown_spike"] = round(crown_spike(a, face), 5)
     if coverage < MIN_COVERAGE:
         info["reason"] = "the matte found no subject on this frame"
     return out, info
@@ -405,6 +400,7 @@ def cutouts(
     engine_params: dict[str, dict[str, Any]] | None = None,
     defringe_px: float = RIM_BAND_AT_2160P,
     threads: int = 1,
+    head_crop: bool = False,
 ) -> list[tuple[Path, dict]]:
     """Cut out ordered stills with one matte engine call (and therefore one remote worker job)."""
     frames = [Path(p) for p in frames]
@@ -413,6 +409,30 @@ def cutouts(
     boxes = list(face_boxes or [None] * len(frames))
     if len(boxes) != len(frames):
         raise ValueError("face_boxes must match frames")
+    original_frames = list(frames)
+    original_boxes = [list(box) if box is not None else None for box in boxes]
+    original_sizes = [Image.open(frame).size for frame in frames]
+    crop_boxes: list[tuple[int, int, int, int] | None] = [None] * len(frames)
+    if head_crop and all(box is not None for box in boxes):
+        # Run one inexpensive whole-person pass instead of replacing the source
+        # with a narrow head crop.  Alpha is enlarged and refined against the
+        # original pixels below, so the compositor receives real source edges,
+        # complete hair and shoulders, while inference stays bounded on CPU.
+        aspects = [width / height for width, height in original_sizes]
+        if max(aspects) - min(aspects) > 1e-3:
+            raise EngineError("bad_input", "thumbnail cut-out batch frames have different aspect ratios")
+        target_h = min(FULL_MATTE_HEIGHT, *(height for _width, height in original_sizes))
+        target_w = max(1, round(target_h * aspects[0]))
+        prepared, prepared_boxes = [], []
+        for frame, box, (source_w, source_h) in zip(frames, boxes, original_sizes, strict=True):
+            assert box is not None
+            image = Image.open(frame).convert("RGB")
+            dst = frame.with_name(frame.stem + ".full-matte.png")
+            image.resize((target_w, target_h), Image.LANCZOS).save(dst)
+            prepared.append(dst)
+            sx, sy = target_w / source_w, target_h / source_h
+            prepared_boxes.append([box[0] * sx, box[1] * sy, box[2] * sx, box[3] * sy])
+        frames, boxes = prepared, prepared_boxes
     sizes = [Image.open(frame).size for frame in frames]
     if len(set(sizes)) != 1:
         raise EngineError("bad_input", "thumbnail cut-out batch frames have different sizes")
@@ -435,20 +455,54 @@ def cutouts(
         shutil.rmtree(scratch, ignore_errors=True)
     if len(alphas) != len(frames):
         raise EngineError("failed", f"{used.manifest.id}: batch returned {len(alphas)} of {len(frames)} mattes")
-    return [
-        _finish_cutout(
-            frame,
-            alpha,
-            used.manifest.id,
-            backend,
-            box,
-            skin_strength,
-            accent,
-            engine_params,
-            defringe_px,
-        )
-        for frame, alpha, box in zip(frames, alphas, boxes, strict=True)
-    ]
+    if head_crop:
+        full_alphas = [
+            np.asarray(
+                Image.fromarray(np.uint8(np.clip(alpha * 255, 0, 255))).resize(size, Image.Resampling.BILINEAR),
+                np.float32,
+            )
+            / 255.0
+            for alpha, size in zip(alphas, original_sizes, strict=True)
+        ]
+        finished = [
+            _finish_cutout(
+                frame,
+                alpha,
+                used.manifest.id,
+                backend,
+                box,
+                skin_strength,
+                accent,
+                engine_params,
+                defringe_px,
+                refine_head=True,
+            )
+            for frame, alpha, box in zip(original_frames, full_alphas, original_boxes, strict=True)
+        ]
+    else:
+        finished = [
+            _finish_cutout(
+                frame,
+                alpha,
+                used.manifest.id,
+                backend,
+                box,
+                skin_strength,
+                accent,
+                engine_params,
+                defringe_px,
+            )
+            for frame, alpha, box in zip(frames, alphas, boxes, strict=True)
+        ]
+    for result, original, original_box, original_size, crop_box in zip(
+        finished, original_frames, original_boxes, original_sizes, crop_boxes, strict=True
+    ):
+        info = result[1]
+        info["original_source"] = str(original)
+        info["original_source_size"] = list(original_size)
+        info["source_face"] = original_box
+        info["head_crop"] = list(crop_box) if crop_box is not None else None
+    return finished
 
 
 def cutout(
@@ -461,6 +515,7 @@ def cutout(
     engine_params: dict[str, dict[str, Any]] | None = None,
     defringe_px: float = RIM_BAND_AT_2160P,
     threads: int = 1,
+    head_crop: bool = False,
 ) -> tuple[Path, dict]:
     """The subject of one frame; retries use this single-frame form after the first choices were batched."""
     return cutouts(
@@ -472,4 +527,40 @@ def cutout(
         engine_params=engine_params,
         defringe_px=defringe_px,
         threads=threads,
+        head_crop=head_crop,
     )[0]
+
+
+def cached_cutout(
+    frame: Path,
+    matte: BoundEngine,
+    cache_dir: Path,
+    *,
+    runner: Callable[..., tuple[Path, dict]] = cutout,
+    **kwargs: Any,
+) -> tuple[Path, dict]:
+    """Persistent refined-matte/foreground cache keyed by frame, crop inputs and algorithm version."""
+    face = kwargs.get("face_box")
+    key_input = {
+        "frame_sha256": hashlib.sha256(Path(frame).read_bytes()).hexdigest(),
+        "face": [round(float(v), 4) for v in face] if face is not None else None,
+        "head_crop": bool(kwargs.get("head_crop")),
+        "defringe_px": round(float(kwargs.get("defringe_px", RIM_BAND_AT_2160P)), 4),
+        "skin_strength": round(float(kwargs.get("skin_strength", 0.0)), 4),
+        "accent": kwargs.get("accent"),
+        "matte": matte.fingerprint() if hasattr(matte, "fingerprint") else str(matte),
+        "algorithm": THUMB_MATTE_ALGO,
+    }
+    key = hashlib.sha256(json.dumps(key_input, sort_keys=True).encode()).hexdigest()[:24]
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    png, meta = cache_dir / f"{key}.png", cache_dir / f"{key}.json"
+    if png.is_file() and meta.is_file():
+        info = json.loads(meta.read_text())
+        info["cache"] = "hit"
+        info["file"] = str(png)
+        return png, info
+    made, info = runner(frame, matte, **kwargs)
+    shutil.copyfile(made, png)
+    stored = {**info, "cache": "miss", "cache_key": key, "file": str(png)}
+    meta.write_text(json.dumps(stored, sort_keys=True))
+    return png, stored

@@ -26,6 +26,8 @@ jobs:
         run: uv run --only-group dev ruff check src tests
       - name: Format (ruff format --check; `uv run ruff format src tests` fixes it)
         run: uv run --only-group dev ruff format --check src tests
+      - name: Lockfile is current (`uv lock` fixes it; the Dockerfile installs exactly what uv.lock says)
+        run: uv lock --check
       - name: Changelog fragments build (changelog.d/README.md)
         run: uvx --from 'towncrier==26.9.0' towncrier build --draft --version next > /dev/null
 

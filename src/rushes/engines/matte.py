@@ -763,7 +763,7 @@ def _flow_reconstruct(
     such pixels after an opening of `WARP_OPEN_PX` (a moving edge disagrees in a thin band, an object present in one
     key only in a solid blob), as a share of the frame over `WARP_BLOB_SHARE`. Counted against the whole frame, a hand
     that appears between two keyframes (4.96 % of a 4K frame, 16 % of the subject) passed; counted against the
-    subject, a hand a few % of a large subject still passed (nasa-60 0007), and the blend drew it at half opacity.
+    subject, a hand a few % of a large subject still passed in a reviewed fixture, and the blend drew it at half opacity.
     """
     try:
         import cv2  # type: ignore[import-not-found]  # noqa: PLC0415

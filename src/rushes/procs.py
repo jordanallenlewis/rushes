@@ -212,3 +212,46 @@ def _api() -> _Win:
     if _WIN is None:
         _WIN = _Win()
     return _WIN
+
+
+def run_group(command: list[str], *, timeout: float, **kwargs: Any) -> subprocess.CompletedProcess:
+    """Run a command-line tool that must never hang the run: stdin is closed (``/dev/null``), the tool leads its own process
+    group, and on a timeout (or any exit) the whole group is killed, so a wrapper's native child never outlives the call.
+
+    Raises ``subprocess.TimeoutExpired`` like ``subprocess.run``. Output is captured as text.
+    """
+    kwargs.setdefault("capture_output", True)
+    kwargs.setdefault("text", True)
+    proc = subprocess.Popen(command, stdin=subprocess.DEVNULL, start_new_session=os.name == "posix", **_pipes(kwargs))
+    try:
+        out, err = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _kill_group(proc)
+        proc.communicate()
+        raise
+    except BaseException:
+        _kill_group(proc)
+        raise
+    finally:
+        _kill_group(proc)  # grandchildren the tool left behind
+    return subprocess.CompletedProcess(command, proc.returncode, out, err)
+
+
+def _pipes(kwargs: dict[str, Any]) -> dict[str, Any]:
+    out = dict(kwargs)
+    if out.pop("capture_output", False):
+        out["stdout"] = subprocess.PIPE
+        out["stderr"] = subprocess.PIPE
+    out.pop("check", None)
+    return out
+
+
+def _kill_group(proc: subprocess.Popen) -> None:
+    if os.name != "posix":
+        if proc.poll() is None:
+            proc.kill()
+        return
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except OSError:
+        pass

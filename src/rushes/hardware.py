@@ -49,7 +49,6 @@ STAGE_BACKENDS: dict[str, dict[str, list[str]]] = {
     },
     "shorts": {"encode": ["cuda", "videotoolbox", "qsv", "vaapi", "amf", "cpu"]},
     "picture": {"onnx": ["cuda", "rocm", "directml", "coreml", "openvino", "cpu"], "torch": ["cuda", "rocm", "mps", "cpu"]},
-    "thumbnails": {"onnx": ["cuda", "rocm", "directml", "coreml", "openvino", "cpu"]},
     "scan": {"onnx": ["cuda", "rocm", "directml", "coreml", "openvino", "cpu"]},
     "audio": {"cpu": ["cpu"]},
 }

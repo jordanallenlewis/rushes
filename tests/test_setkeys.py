@@ -9,7 +9,7 @@ _FORBIDDEN_SECTIONS = {"llm", "hardware", "publish", "plugins", "cache", "ingest
 # reviewed one by one: safe ingest choices accept no path (the boolean changes the role of an already matched camera;
 # audio_track picks an existing stream by auto / index / title substring)
 _REVIEWED_EXCEPTIONS = {"ingest.audio_track", "ingest.cam_as_main_when_alone"}
-_TEXT_KEYS = {"package.title", "package.tags", "package.hashtags", "thumbnails.text", "retakes.filler_words"}
+_TEXT_KEYS = {"package.title", "package.tags", "package.hashtags", "retakes.filler_words"}
 # phrases matched against the transcript (like retakes.filler_words), never shown or executed
 _TEXT_KEYS |= {f"layout.{k}" for k in ("opinion", "address", "demo", "cta", "visual")}
 # ids, not free text: each is pattern-checked by the schema and only looked up (a track id in the sound library and the

@@ -1554,8 +1554,7 @@ SPEC: dict[str, dict[str, tuple]] = {
         "llm": (
             B,
             "Let the model tier (llm.provider: a detected local server first, then a configured hosted one) propose "
-            "title variants, a description lead, tags and at least eight complementary thumbnail-copy candidates "
-            "(all validated by code; rules otherwise).",
+            "title variants, a description lead and tags (all validated by code; rules otherwise).",
             {},
         ),
         "title": (S, "Fixed title (overrides generated titles). {topic} and {take} are substituted.", {}),
@@ -1571,41 +1570,51 @@ SPEC: dict[str, dict[str, tuple]] = {
         "title_max": (I, "Maximum title length.", {"minimum": 10, "maximum": 100}),
     },
     "thumbnails": {
+        "creative": (
+            D,
+            "Small, strictly validated thumbnail creative brief proposed before deterministic assembly.",
+            {
+                "additionalProperties": False,
+                "properties": {
+                    "provider": {
+                        "type": S,
+                        "enum": ["auto", "none", "cli:codex"],
+                        "description": "auto uses the local-first text tiers; none uses the plain fallback; cli:codex uses the isolated read-only CLI tier.",
+                    },
+                    "send_frames": {
+                        "type": B,
+                        "description": "Allow request frames to reach model tiers when the request also explicitly opts in. Off by default; the CLI tier is always text-only.",
+                    },
+                    "timeout_s": {
+                        "type": F,
+                        "minimum": 1,
+                        "description": "Seconds to wait for a creative model attempt before falling back.",
+                    },
+                },
+            },
+        ),
         "count": (I, "Number of thumbnail candidates.", {"minimum": 0, "maximum": 12}),
         "width": (I, "Thumbnail width.", {"minimum": 64}),
         "height": (I, "Thumbnail height.", {"minimum": 64}),
-        "text": (S, 'Text on the thumbnail: a fixed string, "auto" (from the package stage) or "" for none.', {}),
-        "max_words": (I, "Scorecard: maximum words of text.", {"minimum": 0}),
         "presenter_source": (
             S,
             "Presenter source for thumbnail cut-outs: auto prefers a dedicated camera rush with a usable face track, "
             "main uses the primary rush, and cam requests the camera but falls back to main when it is unavailable.",
             {"enum": ["auto", "main", "cam"]},
         ),
-        "templates": (
-            L,
-            "Thumbnail templates, one per candidate in turn (<kind>/<style>). The professional built-ins are "
-            "thumbnail/split (face over a dimmed screen card/grid), thumbnail/screen-callout (chrome-free 2-3x UI "
-            "crop), and thumbnail/text-behind (reaction + transcript-backed number over screen context).",
-            {"items": {"type": S}, "minItems": 1},
-        ),
-        "attempts": (
-            I,
-            "Maximum frame/crop/copy/grade combinations tried for each candidate. If none passes every gate, the "
-            "best failed option is kept with a warning in thumbnails.json and the run log.",
-            {"minimum": 1, "maximum": 24},
+        "provider_plate": (
+            B,
+            "Generate one background plate per validated generic topic when media generation is enabled; provider "
+            "plates are tried before usable real footage and the deterministic procedural fallback.",
+            {},
         ),
         "max_candidates": (
             I,
             "Maximum low-resolution candidates sent to face, expression and pose scoring on the first pass. Cheap "
-            "sharpness, neighbour motion and luma metrics keep at most three per shot and sentence; later relax "
+            "sharpness, neighbour motion and luma metrics keep the sharpest frame of every equal slice of the take (a "
+            "smile lasts a second or two), then fill by rank within a per-shot and per-sentence share; later relax "
             "steps may score more when the reduced set cannot satisfy the unchanged quality gates.",
             {"minimum": 3, "maximum": 240},
-        ),
-        "context_zoom": (
-            L,
-            "Minimum and maximum screen-context zoom. Chrome is removed before a salient crop in this 2-3x range is chosen.",
-            {"items": {"type": F, "minimum": 2, "maximum": 3}, "minItems": 2, "maxItems": 2},
         ),
         "skin_finish": (
             F,
@@ -1617,30 +1626,6 @@ SPEC: dict[str, dict[str, tuple]] = {
             I,
             "Minimum 64-bit perceptual-hash Hamming distance from an earlier candidate; lower refuses near-identical patterns.",
             {"minimum": 1, "maximum": 64},
-        ),
-        "face_range": (
-            L,
-            "Hard gate: presenter face height as a share of thumbnail height, [min, max] (professional default "
-            "[0.40, 0.68]); the full face must also remain inside the frame with margin.",
-            {"items": {"type": F, "minimum": 0, "maximum": 1}, "minItems": 2, "maxItems": 2},
-        ),
-        "min_contrast": (
-            F,
-            "Scorecard: minimum WCAG contrast of the text against the pixels behind its glyphs.",
-            {"minimum": 1, "maximum": 21},
-        ),
-        "hook_words": (
-            L,
-            "Words that make a transcript phrase a headline rather than a fragment. Copy comes from the edit's stat "
-            "cards, callouts, title and end card first; a transcript phrase is used only with a number or one of "
-            "these words (gate text_not_raw_transcript).",
-            {"items": {"type": S}},
-        ),
-        "banned_words": (
-            L,
-            "Words never shown on a thumbnail (names, organisations, anything that would imply an endorsement). The "
-            "words of every lower third (the speaker's name and role) are always added (gate text_no_names).",
-            {"items": {"type": S}},
         ),
         "min_eye_open": (
             F,
@@ -1661,15 +1646,6 @@ SPEC: dict[str, dict[str, tuple]] = {
             "apart mid-word, unless it is a real smile (mouthSmile >= 0.5, MAR <= 0.18, jawOpen <= 0.12) (gate frame_flattering).",
             {"minimum": 0, "maximum": 0.5},
         ),
-        "broll_backgrounds_max": (
-            I,
-            "Camera-only takes with B-roll: at most this many thumbnails show B-roll; beyond the broll_backgrounds "
-            "ones, a slot whose room is dim or flat (dim_room_luma / dim_room_detail) takes an unused B-roll frame "
-            "that fits its line and beats the room.",
-            {"minimum": 0},
-        ),
-        "dim_room_luma": (F, "Below this mean luma (0..255) the presenter's room counts as dim.", {"minimum": 0}),
-        "dim_room_detail": (F, "Below this detail (mean luma gradient) the presenter's room counts as flat.", {"minimum": 0}),
         "min_face_sharpness": (
             F,
             "Picked frames: face-crop focus (variance of the Laplacian) over the take's sharp-face level (90th "
@@ -1681,36 +1657,6 @@ SPEC: dict[str, dict[str, tuple]] = {
             "Cut-out edge defringe band at 2160p (scaled with the frame): a light rim or wall spill inside the matte "
             "edge is pulled to the subject's colour and its soft ramp tightened (0 = off; gate edge_halo).",
             {"minimum": 0, "maximum": 160},
-        ),
-        "max_edge_halo": (
-            F,
-            "Gate edge_halo: the most a thin ring inside the cut-out's edge may stand above both the subject further "
-            "in and the background just outside (90th percentile, luma levels 0-255).",
-            {"minimum": 0, "maximum": 255},
-        ),
-        "min_face_detail": (
-            F,
-            "Gate face_detail: the thumbnail face's focus over the full-resolution source face resampled to the same "
-            "size (a face upscaled or softened by processing falls well under 1).",
-            {"minimum": 0, "maximum": 2},
-        ),
-        "broll_backgrounds": (
-            I,
-            "How many camera-only concepts put a frame of the edit's own B-roll (the most colourful, detailed frame "
-            "shown) behind the subject when the edit has B-roll (gate broll_background; 0 = never).",
-            {"minimum": 0, "maximum": 12},
-        ),
-        "min_background_luma": (
-            F,
-            "Gate background_filled: mean luma (0-255) of a camera-only concept's background around the subject; "
-            "a brand surface always fails.",
-            {"minimum": 0, "maximum": 255},
-        ),
-        "min_background_detail": (
-            F,
-            "Gate background_filled: mean luma gradient of the background at 320 px wide (a near-empty blur or "
-            "flat surface is under 0.3).",
-            {"minimum": 0, "maximum": 50},
         ),
     },
     "shorts": {

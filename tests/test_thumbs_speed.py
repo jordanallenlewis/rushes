@@ -35,6 +35,22 @@ def test_cheap_preselection_is_deterministic_and_bounded_per_group():
     assert max(Counter(r["sentence"] for r in one).values()) <= 3
 
 
+def test_cheap_preselection_fills_the_pool_on_a_one_shot_take_and_covers_the_whole_take():
+    """A single-shot interview must not be cut to three frames, and a brief moment must not fall outside the pool because
+    the sharpest frames of the take were elsewhere (a smile lasts a second or two)."""
+    from rushes.thumbs.pick import select_cheap_candidates
+
+    rows = [
+        {"t": i / 10, "shot": 0, "sentence": i // 40, "sharpness": 100 - i / 10, "motion": 0, "cheap_score": 100 - i / 10}
+        for i in range(600)  # 60 s, sharpest at the start, one shot
+    ]
+    got = select_cheap_candidates(rows, 60)
+    assert len(got) == 60
+    ts = sorted(r["t"] for r in got)
+    assert max(b - a for a, b in zip(ts, ts[1:])) <= 2.1, ts  # no stretch of the take longer than ~2 slices is skipped
+    assert ts[-1] > 55
+
+
 def _ntsc_clip(tmp_path, seconds: int = 6, gop: int = 59):  # noqa: ANN001, ANN202
     """A 29.97 fps H.264 clip with B-frames and a long GOP (like a camera file): every frame looks different."""
     rush = tmp_path / "ntsc.mp4"
@@ -131,6 +147,44 @@ def test_picker_decodes_the_rush_in_a_few_passes_not_one_seek_per_frame(tmp_path
 
 
 @ffmpeg_only
+def test_picker_hard_filters_cropped_heads_before_expression_ranking(tmp_path, monkeypatch):
+    from rushes.thumbs import pick as P
+
+    rush = _ntsc_clip(tmp_path, seconds=10)
+    messages = []
+    monkeypatch.setattr(P, "log", messages.append)
+    cropped = [_row(i / 2, 0.0, 0.0, box=(0.2, 0.06, 0.3, 0.3)) for i in range(8)]
+    whole = [_row(4 + i / 2, 0.0, 0.0, box=(0.2, 0.25, 0.3, 0.3)) for i in range(12)]
+
+    def measure(t, rgb):  # noqa: ANN001, ANN202
+        del rgb
+        return {"ear": 0.3, "mar": 0.04, "smile": 1.0 if t < 4 else 0.2, "pucker": 0.0}
+
+    picks = P.pick_frame_scores(_analysis([*cropped, *whole]), rush, 3, measure=measure)
+    assert picks and all(pick["t"] >= 4 for pick in picks)
+    assert all("head_cropped" not in pick for pick in picks)
+    assert "thumbnails: 12 of 20 frames pass the whole-head filter" in messages
+
+
+@ffmpeg_only
+def test_picker_marks_every_fallback_when_no_whole_head_frame_passes(tmp_path, monkeypatch):
+    from rushes.thumbs import pick as P
+
+    rush = _ntsc_clip(tmp_path, seconds=6)
+    messages = []
+    monkeypatch.setattr(P, "log", messages.append)
+    rows = [_row(i / 2, 0.0, 0.0, box=(-0.02, 0.01, 0.3, 0.3)) for i in range(12)]
+
+    def measure(_t, _rgb):  # noqa: ANN001, ANN202
+        return {"ear": 0.3, "mar": 0.04, "smile": 0.4, "pucker": 0.0}
+
+    picks = P.pick_frame_scores(_analysis(rows), rush, 3, measure=measure)
+    assert picks and all(pick.get("head_cropped") is True for pick in picks)
+    assert "relaxed whole-head filter to step 1" in "\n".join(messages)
+    assert "relaxed whole-head filter to step 4" in "\n".join(messages)
+
+
+@ffmpeg_only
 def test_cutout_gives_the_matte_engine_the_stage_threads(tmp_path):
     """The cut-out's local matte ran with one thread (``EngineCtx`` default): over a minute per 4K BiRefNet still."""
     from PIL import Image
@@ -192,6 +246,38 @@ def test_cutouts_batch_n_slots_into_one_matte_call(tmp_path):
 
 
 @ffmpeg_only
+def test_thumbnail_cutout_keeps_full_source_person_instead_of_head_crop(tmp_path):
+    from PIL import Image, ImageDraw
+
+    from rushes.engines.matte import MATTE
+    from rushes.engines.matte import fake_engine as fake_matte
+    from rushes.engines.ports import BoundEngine
+    from rushes.thumbs.cutout import cutout
+
+    frame = tmp_path / "person.png"
+    image = Image.new("RGB", (640, 360), (180, 190, 200))
+    draw = ImageDraw.Draw(image)
+    draw.ellipse((270, 35, 370, 145), fill=(165, 105, 80))
+    draw.rounded_rectangle((145, 125, 495, 360), radius=70, fill=(30, 45, 65))
+    image.save(frame)
+    eng = fake_matte("disc", id="matte/fake-thumbs-full-person")
+    MATTE.register(eng)
+    try:
+        path, info = cutout(
+            frame,
+            BoundEngine(eng, ("cpu",)),
+            face_box=[270, 45, 100, 100],
+            head_crop=True,
+        )
+    finally:
+        MATTE._engines.pop(eng.manifest.id, None)  # noqa: SLF001
+    assert Image.open(path).size == image.size
+    assert info["source_size"] == [640, 360]
+    assert info["original_source_size"] == [640, 360]
+    assert info["head_crop"] is None
+
+
+@ffmpeg_only
 def test_picker_expands_the_reduced_pool_on_the_relax_path(tmp_path, monkeypatch):
     from rushes.thumbs import pick as P
 
@@ -240,7 +326,7 @@ def test_thumbnails_stage_reports_progress_through_its_phases(ctx_factory, tmp_p
     fr = [e["fraction"] for e in prog]
     assert len(prog) >= 5 and fr == sorted(fr) and fr[-1] > 0.5, fr
     msgs = [e.get("message") or "" for e in prog]
-    assert any("candidate frames" in m for m in msgs) and any(m.startswith("thumbnail 3") for m in msgs), msgs
+    assert any("candidate frames" in m for m in msgs) and any(m.startswith("thumbnail ") for m in msgs), msgs
     assert any(e.get("eta_s") is not None for e in prog)
     raw = json.loads(ctx.o("thumbnails.json").read_text())
     assert raw["lane"] == "cpu"

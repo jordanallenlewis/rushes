@@ -175,7 +175,7 @@ def _pkg_ctx(take, out, **values):
     return Ctx(take=take, outdir=out, profile=prof)
 
 
-def test_package_without_model_uses_a_transcript_phrase(sample_run, tmp_path, monkeypatch):
+def test_package_without_model_uses_a_transcript_title(sample_run, tmp_path, monkeypatch):
     take = tmp_path / "Project test"
     take.mkdir()
     ctx = _pkg_ctx(take, sample_run.out)
@@ -187,15 +187,13 @@ def test_package_without_model_uses_a_transcript_phrase(sample_run, tmp_path, mo
     copy = read_artifact(ctx.w("copy.json"), "copy")
     assert copy["title_source"]["tier"] == "rules" and copy["text_tier"]["tier"] == "rules"
     assert all("tier" in t for t in read_artifact(ctx.w("titles.json"), "titles"))
-    assert [d["message"] for d in seen] == ["video title", "thumbnail text"]
-    tt = read_artifact(ctx.w("thumb_text.json"), "thumb_text")
-    assert all(len(tokens(t)) <= 4 and "Project" not in t for t in tt)
+    assert [d["message"] for d in seen] == ["video title"]
 
 
 def test_package_local_proposal_accepted_and_bad_titles_dropped(sample_run, tmp_path, fake):
     fake.replies = [json.dumps({
         "titles": ["A short sample take about this pipeline and its parts", "Watch what happens when the", "x <b>"],
-        "lead": "A short sample take. It shows the pipeline.", "tags": ["sample"], "thumb_text": ["Sample take", "of the"],
+        "lead": "A short sample take. It shows the pipeline.", "tags": ["sample"],
     })]  # fmt: skip
     take = tmp_path / "Project test"
     take.mkdir()
@@ -210,101 +208,35 @@ def test_package_local_proposal_accepted_and_bad_titles_dropped(sample_run, tmp_
     meta = read_artifact(ctx.o("meta.json"), "meta")
     assert meta["snippet"]["title"] == "A short sample take about this pipeline and its parts"
     assert copy["title_source"]["tier"] == "local"
-    tt = read_artifact(ctx.w("thumb_text.json"), "thumb_text")  # "of the" dangles; "Sample take" repeats the title
-    # the configured tier produced no usable set: deterministic transcript copy, recorded as such, never empty
-    assert tt and "Sample take" not in tt and "of the" not in tt
-    assert copy["thumb_source"]["tier"] == "transcript" and copy["thumb_source"]["llm_configured"] is True
-    assert "transcript fallback" in copy["thumb_source"]["why"]
-    assert {row["source"] for row in copy["thumb_scores"]} <= {"transcript", "rules"}
 
 
-def test_package_reasks_short_model_copy_once_and_keeps_eight_scored_candidates(sample_run, tmp_path, fake):
-    good = [
-        "73% Less Waiting",
-        "Queue Costs Double",
-        "Three Missed Signals",
-        "Before Cache Eviction",
-        "Inside Worker Handoff",
-        "Retries Expose Bottlenecks",
-        "One Silent Fallback",
-        "Latency Spikes Overnight",
-    ]
-    fake.replies = [
-        json.dumps(
-            {
-                "titles": ["Why production pipelines hide their slowest failures"],
-                "lead": "A practical pipeline walkthrough. It exposes the expensive handoffs.",
-                "tags": ["pipeline"],
-            }
-        ),
-        json.dumps({"thumb_text": ["Autonomous Fleet", "Pipelines Explained"]}),
-        json.dumps({"thumb_text": good}),
-    ]
-    take = tmp_path / "take"
-    take.mkdir()
-    ctx = _pkg_ctx(take, sample_run.out, **{"llm.base_url": fake.url, "llm.local_urls": []})
-    package(ctx)
-    chosen = read_artifact(ctx.w("thumb_text.json"), "thumb_text")
-    assert len(chosen) == 8 and set(chosen) == set(good)
-    copy = read_artifact(ctx.w("copy.json"), "copy")
-    assert copy["thumb_source"]["tier"] == "local" and copy["thumb_source"]["llm_configured"]
-    assert len(copy["thumb_scores"]) == 8
-    assert all(
-        row["complements_title"] and row["length"] and row["concreteness"] > 0 and row["uniqueness"]
-        for row in copy["thumb_scores"]
-    )
-    assert len(fake.completions) == 3
-    repair = fake.completions[2]["body"]["messages"][-1]["content"]
-    assert "is too short" in repair and "Autonomous Fleet" in repair  # the schema (8-16 options) asks again first
-
-
-def test_package_copy_research_and_scoring_without_a_network_server(sample_run, tmp_path, monkeypatch):
-    """Exercise the two model passes and repair contract without relying on a loopback socket."""
+def test_package_uses_one_model_pass_without_a_network_server(sample_run, tmp_path, monkeypatch):
+    """Exercise the package model pass without relying on a loopback socket."""
     from rushes.llm import TierAnswer
     from rushes.stages import package as package_mod
 
-    good = [
-        "73% Less Waiting",
-        "Queue Costs Double",
-        "Three Missed Signals",
-        "Before Cache Eviction",
-        "Inside Worker Handoff",
-        "Retries Expose Bottlenecks",
-        "One Silent Fallback",
-        "Latency Spikes Overnight",
-    ]
     calls = []
 
     def ask(_cfg, _system, _user, _schema, check, **kwargs):
         calls.append(kwargs)
-        if kwargs["label"] == "package":
-            return TierAnswer(
-                {
-                    "titles": ["Why production pipelines hide their slowest failures"],
-                    "lead": "A practical pipeline walkthrough. It exposes expensive handoffs.",
-                    "tags": ["pipeline"],
-                },
-                "local",
-                "test tier",
-            )
-        rejected = {"thumb_text": ["Autonomous Fleet", "Pipelines Explained"]}
-        assert "only 0 distinct candidates passed" in check(rejected)[0]
-        accepted = {"thumb_text": good}
-        assert check(accepted) == []
-        return TierAnswer(accepted, "hosted", "best configured tier", attempts=[{"tier": "hosted", "ok": True}])
+        return TierAnswer(
+            {
+                "titles": ["Why production pipelines hide their slowest failures"],
+                "lead": "A practical pipeline walkthrough. It exposes expensive handoffs.",
+                "tags": ["pipeline"],
+            },
+            "local",
+            "test tier",
+        )
 
     monkeypatch.setattr(package_mod, "ask_tiers", ask)
-    monkeypatch.setattr(package_mod, "tiers", lambda _cfg: ([object()], ""))
     take = tmp_path / "take"
     take.mkdir()
     ctx = _pkg_ctx(take, sample_run.out)
     package_mod.package(ctx)
     copy = read_artifact(ctx.w("copy.json"), "copy")
-    assert set(read_artifact(ctx.w("thumb_text.json"), "thumb_text")) == set(good)
-    assert len(copy["thumb_scores"]) == 8 and copy["thumb_source"]["tier"] == "hosted"
-    assert all(x["complements_title"] and x["length"] and x["concreteness"] and x["uniqueness"] for x in copy["thumb_scores"])
-    assert [x["label"] for x in calls] == ["package", "thumbnail text"]
-    assert calls[1]["prefer_hosted"] is True and calls[1]["retries"] == 1
+    assert copy["text_tier"]["tier"] == "local"
+    assert [item["label"] for item in calls] == ["package"]
 
 
 def test_package_endpoint_down_falls_back_without_delay(sample_run, tmp_path, monkeypatch):
@@ -317,14 +249,6 @@ def test_package_endpoint_down_falls_back_without_delay(sample_run, tmp_path, mo
     assert time.perf_counter() - t0 < 3.0
     copy = read_artifact(ctx.w("copy.json"), "copy")
     assert copy["text_tier"]["tier"] == "rules" and "endpoint down" in copy["text_tier"]["attempts"][0]["error"]
-
-
-def test_rules_thumb_text_complements_the_title():
-    from rushes.stages.package import rules_thumb_text
-
-    tt = rules_thumb_text(SENTS, 4, "Why NASA tracks temperature anomalies")
-    assert all(not {w.lower() for w in tokens(t)} & {"temperature", "anomalies"} and len(tokens(t)) <= 4 for t in tt)
-    assert rules_thumb_text(SENTS, 0, "") == []
 
 
 # ------------------------------------------------------------------------- topic-shift chapters (finding 49)
