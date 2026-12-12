@@ -16,10 +16,21 @@ from rushes.worker import Worker
 
 TOKEN = "test-token-0123456789"
 ENGINE = "workertest/isolation"
+_WORKERS: list[Worker] = []
+
+
+@pytest.fixture(autouse=True)
+def _close_workers():  # noqa: ANN202
+    yield
+    for worker in _WORKERS:
+        worker.close()
+    _WORKERS.clear()
 
 
 def _worker(tmp_path: Path) -> Worker:
-    return Worker(token=TOKEN, root=tmp_path / "worker", engines=[ENGINE])
+    worker = Worker(token=TOKEN, root=tmp_path / "worker", engines=[ENGINE])
+    _WORKERS.append(worker)
+    return worker
 
 
 def _run(worker: Worker, jid: str, req: WorkerIsolationReq, lines: list[dict] | None = None) -> tuple[dict, WorkerIsolationRes]:
@@ -43,16 +54,17 @@ def _run(worker: Worker, jid: str, req: WorkerIsolationReq, lines: list[dict] | 
     return result, decoded
 
 
-def test_gpu_jobs_spawn_fresh_children_and_forward_events(tmp_path):
+def test_gpu_jobs_reuse_a_warm_child_and_forward_events(tmp_path):
     worker = _worker(tmp_path)
     lines: list[dict] = []
     first_result, first = _run(worker, "a", WorkerIsolationReq(), lines)
     _, second = _run(worker, "b", WorkerIsolationReq())
-    assert first.pid != os.getpid() and second.pid != os.getpid() and first.pid != second.pid
-    with pytest.raises(ProcessLookupError):
-        os.kill(first.pid, 0)
+    assert first.pid != os.getpid() and second.pid == first.pid
+    assert first.loads == second.loads == 1
+    os.kill(first.pid, 0)
     assert {next(iter(line)) for line in lines if line} >= {"log", "warning", "diagnostics"}
     assert {"before", "after_exit", "child_peak", "first_message_s", "child_total_s"} <= set(first_result["vram"])
+    assert first_result["vram"]["reused"] is False
 
 
 def test_cancel_terminates_a_stuck_child(tmp_path, monkeypatch):

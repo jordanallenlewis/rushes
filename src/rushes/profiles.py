@@ -63,6 +63,7 @@ DEPRECATED_THUMBNAIL_KEYS = frozenset(
         "thumbnails.weights.text_legibility",
     }
 )
+_WARNED_DEPRECATED: set[str] = set()  # keys already warned about in this process
 
 
 def _search_kinds() -> set[str]:
@@ -313,7 +314,9 @@ def load(
     for key in sorted(DEPRECATED_THUMBNAIL_KEYS & flat.keys()):
         flat.pop(key)
         source.pop(key, None)
-        log(f"WARNING: profile key {key} is no longer used and is ignored")
+        if key not in _WARNED_DEPRECATED:  # a long-lived process (the studio) loads profiles many times a second
+            _WARNED_DEPRECATED.add(key)
+            log(f"WARNING: profile key {key} is no longer used and is ignored")
     if source.get("name") != str(path):
         flat["name"] = path.stem
         source["name"] = str(path)

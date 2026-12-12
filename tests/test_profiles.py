@@ -172,6 +172,7 @@ def test_removed_thumbnail_keys_load_ignored_with_one_warning_each(tmp_path, cap
     from rushes import util
 
     monkeypatch.setattr(util, "QUIET", False)
+    monkeypatch.setattr(P, "_WARNED_DEPRECATED", set())
     (tmp_path / "legacy-thumbs.toml").write_text(
         '[thumbnails]\ntext = "auto"\nmax_words = 4\ntemplates = ["thumbnail/split"]\nface_range = [0.5, 0.65]\n'
     )
@@ -181,6 +182,8 @@ def test_removed_thumbnail_keys_load_ignored_with_one_warning_each(tmp_path, cap
         message = f"WARNING: profile key thumbnails.{key} is no longer used and is ignored"
         assert warnings.count(message) == 1
         assert profile.get(f"thumbnails.{key}") is None
+    P.load("legacy-thumbs", [str(tmp_path)])  # the studio loads profiles many times a second: warned once per key and process
+    assert capsys.readouterr().err == ""
 
 
 def test_removed_thumbnail_shim_does_not_allow_other_unknown_keys(tmp_path):

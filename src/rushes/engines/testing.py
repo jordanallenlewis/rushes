@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import os
+import sys
 import tempfile
 import time
 from dataclasses import dataclass
@@ -44,14 +45,32 @@ class WorkerIsolationRes:
     pid: int
     started: float
     ended: float
+    loads: int = 0
 
 
-@WORKER_TEST_PORT.engine("workertest/isolation", licence="MIT", backends=("cuda", "cpu"), params={}, version="1")
+_WORKER_LOADS = 0
+_WORKER_PARAMS = {"variant": {"type": "string", "default": "default"}}
+
+
+@WORKER_TEST_PORT.engine("workertest/isolation", licence="MIT", backends=("cuda", "cpu"), params=_WORKER_PARAMS, version="1")
 def worker_isolation(req: WorkerIsolationReq, ctx: EngineCtx) -> WorkerIsolationRes:
     """Pickle-safe worker-process probe used by the isolation contract tests."""
+    global _WORKER_LOADS  # noqa: PLW0603 - deliberately models a process-local loaded session
+
+    if _WORKER_LOADS == 0:
+        _WORKER_LOADS += 1
     started = time.monotonic()
     if req.action == "crash":
         os._exit(23)
+    if req.action == "stderr_crash":
+        print("second-job-stderr", file=sys.stderr, flush=True)
+        os._exit(23)
+    if req.action == "stderr":
+        print("first-job-stderr", file=sys.stderr, flush=True)
+    if req.action == "oom":
+        raise EngineError("oom", "fake worker out of memory")
+    if req.action == "bad_input":
+        raise EngineError("bad_input", "fake bad input")
     if req.action == "atexit_crash":  # a runtime that dies in interpreter teardown (CTranslate2 + CUDA on Windows)
         import atexit
 
@@ -76,7 +95,7 @@ def worker_isolation(req: WorkerIsolationReq, ctx: EngineCtx) -> WorkerIsolation
     else:
         time.sleep(req.seconds)
         ended = time.monotonic()
-    return WorkerIsolationRes(os.getpid(), started, ended)
+    return WorkerIsolationRes(os.getpid(), started, ended, _WORKER_LOADS)
 
 
 def _compute(req: FakeReq, ctx: EngineCtx) -> FakeRes:
