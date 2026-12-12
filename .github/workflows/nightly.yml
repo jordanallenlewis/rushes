@@ -1,6 +1,7 @@
 name: Nightly
 # A rolling pre-release of main, in the style of Neovim's `nightly` release and the scientific-Python nightly wheels:
-#   - every day at 09:17 UTC (and on demand), on the newest of main's last 20 commits whose required CI is green, when
+#   - every day at 09:17 UTC (and on demand), on the newest of main's last 20 commits whose required CI is green and whose
+#     .github/workflows equal main's head (GITHUB_TOKEN cannot tag or release a commit with other workflow files), when
 #     that is not the commit the `nightly` tag already points at (a main that keeps moving cannot starve it; a manual
 #     run may name the commit with the `sha` input);
 #   - the full test suite on Linux, macOS and Windows x Python 3.11 and 3.13 first (GitHub-hosted runners, free for a
@@ -10,7 +11,7 @@ name: Nightly
 #     version is patched in the build job's checkout only (scripts/nightly.py), never committed. Each file has build
 #     provenance (actions/attest-build-provenance), plus SHA256SUMS and a CycloneDX SBOM of the locked dependencies;
 #   - the GitHub release `nightly` (pre-release, never "latest") moves to the built commit and gets all its assets
-#     replaced; the container image ghcr.io/<owner>/rushes is pushed as :nightly and :nightly-YYYYMMDD (dated tags
+#     replaced; then the container image ghcr.io/<owner>/rushes is pushed as :nightly and :nightly-YYYYMMDD (dated tags
 #     older than 30 days are deleted);
 #   - nothing goes to PyPI. A failure opens (or updates) one issue "Nightly build failing"; the next success closes it.
 # Where: every job runs on GitHub-hosted runners. The maintainer's self-hosted release pool serves only release.yml,
@@ -61,7 +62,8 @@ jobs:
           echo "date=$date" >> "$GITHUB_OUTPUT"
           tagged="$(git rev-parse -q --verify 'refs/tags/nightly^{commit}' || true)"
           # Which commit: the one asked for (it must be on main), else the newest of main's last 20 commits whose required
-          # CI is green, so a main that keeps moving (CI still running on the newest commit) does not starve the nightly.
+          # CI is green and whose workflow files equal main's head, so a main that keeps moving (CI still running on the
+          # newest commit) does not starve the nightly.
           if [ -n "$INPUT_SHA" ]; then
             [[ "$INPUT_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::sha must be a full 40-character commit id"; exit 1; }
             git merge-base --is-ancestor "$INPUT_SHA" "$GITHUB_SHA" || { echo "::error::$INPUT_SHA is not on main"; exit 1; }
@@ -72,6 +74,11 @@ jobs:
           sha=""
           for c in "${candidates[@]}"; do
             git cat-file -e "$c:scripts/nightly.py" 2> /dev/null || continue  # commits from before the nightly existed
+            # GitHub refuses GITHUB_TOKEN (it cannot hold the `workflows` permission) a tag or release on a commit whose
+            # .github/workflows differ from the default branch's, so only commits with main's workflows can be published.
+            if ! git diff --quiet "$c" "$GITHUB_SHA" -- .github/workflows; then
+              echo "${c:0:12} has older workflow files than main; skipped" >> "problems-$c.txt"; continue
+            fi
             if gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$c/check-runs?per_page=100" --jq '.check_runs[]' \
                 | python3 scripts/nightly.py ci-green > "problems-$c.txt"; then sha="$c"; break; fi
           done
@@ -79,8 +86,8 @@ jobs:
             echo "build=false" >> "$GITHUB_OUTPUT"
             echo "sha=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
             p="problems-${candidates[0]}.txt"; [ -f "$p" ] || p=/dev/null
-            echo "::warning::no recent commit on main has green required CI, so no nightly tonight (newest ${candidates[0]:0:12}: $(tr '\n' ';' < "$p"))"
-            echo "Skipped: none of main's last ${#candidates[@]} commits has green required CI." >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning::no recent commit on main is publishable (green required CI and main's workflow files), so no nightly tonight (newest ${candidates[0]:0:12}: $(tr '\n' ';' < "$p"))"
+            echo "Skipped: none of main's last ${#candidates[@]} commits has green required CI together with main's .github/workflows (GitHub does not let GITHUB_TOKEN tag or release a commit with older workflow files)." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           version="$(python3 scripts/nightly.py version "$date" --sha "$sha")"
@@ -224,7 +231,7 @@ jobs:
 
   image:
     name: Container image (:nightly and :nightly-YYYYMMDD)
-    needs: [check, test, build]
+    needs: [check, test, build, release]
     runs-on: ubuntu-latest
     permissions: {contents: read, packages: write}
     timeout-minutes: 60
@@ -304,7 +311,7 @@ jobs:
 
   release:
     name: Publish the rolling GitHub release
-    needs: [check, test, build, image]
+    needs: [check, test, build]
     runs-on: ubuntu-latest
     permissions: {contents: write}
     timeout-minutes: 15
@@ -381,8 +388,8 @@ jobs:
 
   close-issue:
     name: Close the failing-nightly issue
-    needs: [check, release]
-    if: needs.release.result == 'success'
+    needs: [check, release, image]
+    if: needs.release.result == 'success' && needs.image.result == 'success'
     runs-on: ubuntu-latest
     permissions: {issues: write}
     timeout-minutes: 10
