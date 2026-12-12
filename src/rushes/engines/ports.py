@@ -108,6 +108,12 @@ class EngineError(RushesError):
         return {**super().as_dict(), "kind": self.envelope_kind}
 
 
+class ProviderCreationError(EngineError):
+    """A requested model provider disappeared while its runtime was creating a session."""
+
+    provider_creation_failed = True
+
+
 @dataclass(frozen=True)
 class Manifest:
     id: str

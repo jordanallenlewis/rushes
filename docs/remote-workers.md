@@ -286,8 +286,10 @@ GPU per backend it offers (`null` when unknown), which the client uses to resolv
   worker. A different configuration, cancellation or lease expiry, a child crash, an out-of-memory error,
   `--keep-warm none`, insufficient `--warm-headroom-gb`, the child idle timeout, or worker shutdown ends the child and
   waits for its GPU allocations to be reclaimed before another configuration starts. Ordinary typed engine errors do
-  not discard a healthy child. `RUSHES_WORKER_CHILD_IDLE_S` controls the idle timeout (180 seconds by default; `0`
-  restores one child per job). Every isolated job logs and diagnoses `vram` samples `before`, `child_peak`, and
+  not discard a healthy child. If ONNX Runtime silently loses a requested provider while creating a session, the
+  worker discards that child and retries the job once in a fresh child. `RUSHES_WORKER_CHILD_IDLE_S` controls the idle
+  timeout (180 seconds by default; `0` restores one child per job). Every isolated job logs and diagnoses `vram`
+  samples `before`, `child_peak`, and
   `after_exit`, plus whether the child was reused; the same object remains in the job result for clients that inspect
   it. Cancellation is cooperative first, then terminates a child that has not stopped after 10 seconds.
 - **The batch follows free GPU memory.** A desktop GPU's memory is shared with its owner's apps, and on Windows a

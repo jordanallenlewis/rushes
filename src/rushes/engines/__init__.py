@@ -15,6 +15,7 @@ from .ports import (
     FnEngine,
     Manifest,
     Port,
+    ProviderCreationError,
     is_permissive,
     port,
 )
@@ -50,6 +51,7 @@ __all__ = [
     "FnEngine",
     "Manifest",
     "Port",
+    "ProviderCreationError",
     "builtin_ports",
     "is_permissive",
     "port",

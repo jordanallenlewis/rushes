@@ -224,11 +224,19 @@ def _fake_ort(monkeypatch, available: list[str], active: list[str] | None, raise
 
 def test_ort_session_silent_cpu_fallback_is_unavailable(monkeypatch, tmp_path):
     # CUDA is listed but its libraries are missing: onnxruntime quietly builds a CPU session
-    _fake_ort(monkeypatch, ["CUDAExecutionProvider", "CPUExecutionProvider"], ["CPUExecutionProvider"])
+    _fake_ort(
+        monkeypatch,
+        ["CUDAExecutionProvider", "CPUExecutionProvider"],
+        ["CPUExecutionProvider"],
+        raises=r"failed to load C:\Users\Alice\onnxruntime\cudnn64_9.dll",
+    )
     with pytest.raises(EngineError) as e:
         hardware.ort_session(tmp_path / "m.onnx", ["cuda"])
     assert e.value.kind == "unavailable"
     assert "CUDAExecutionProvider" in str(e.value)
+    assert e.value.provider_creation_failed is True
+    assert "provider error: failed to load" in str(e.value)
+    assert "Alice" not in str(e.value)
 
 
 def test_ort_session_disables_max_cudnn_workspace_by_default(monkeypatch, tmp_path):

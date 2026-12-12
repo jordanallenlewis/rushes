@@ -798,6 +798,17 @@ class _ArenaShrinkSession:
             return self._sess.run_with_iobinding(binding)
 
 
+def _provider_error_reason(error: BaseException) -> str:
+    """A short runtime reason safe to send off this machine."""
+    text = " ".join(str(error).split())
+    home = str(Path.home())
+    if home:
+        text = re.sub(re.escape(home), "<home>", text, flags=re.IGNORECASE)
+    text = re.sub(r"(?i)([A-Z]:[\\/](?:Users|Documents and Settings)[\\/])[^\\/\s:;]+", r"\1<user>", text)
+    text = re.sub(r"/(?:home|Users)/[^/\s:;]+", "/<home>", text)
+    return text[:300]
+
+
 def ort_session(
     model: Path,
     providers: list[str],
@@ -865,20 +876,31 @@ def ort_session(
         log("hardware: this onnxruntime build does not accept CUDA provider memory options")
         kwargs.pop("provider_options")
         sess = ort.InferenceSession(str(model), **kwargs)
-    if "CUDAExecutionProvider" in names:
-        sess = _ArenaShrinkSession(sess)
     if wanted:
         active = list(sess.get_providers() or [])
         if not active or active[0] not in gpu:
-            from .engines.ports import EngineError  # noqa: PLC0415 - engines import hardware
+            from .engines.ports import ProviderCreationError  # noqa: PLC0415 - engines import hardware
 
             asked = ", ".join(gpu) or f"a provider for {', '.join(wanted)}"
-            raise EngineError(
+            reason = ""
+            add_config = getattr(opts, "add_session_config_entry", None)
+            if callable(add_config):
+                del sess
+                try:
+                    add_config("session.disable_cpu_ep_fallback", "1")
+                    diagnostic = ort.InferenceSession(str(model), **kwargs)
+                    del diagnostic
+                except Exception as error:  # noqa: BLE001 - this is the provider's own diagnostic
+                    reason = _provider_error_reason(error)
+            raise ProviderCreationError(
                 "unavailable",
-                f"onnxruntime runs {model.name} on {active[0] if active else 'nothing'} instead of {asked}",
+                f"onnxruntime runs {model.name} on {active[0] if active else 'nothing'} instead of {asked}"
+                + (f"; provider error: {reason}" if reason else ""),
                 fix="install the GPU runtime the provider needs (e.g. onnxruntime-gpu[cuda,cudnn]), or set "
                 'hardware.accel = "cpu"',
             )
+        if "CUDAExecutionProvider" in names:
+            sess = _ArenaShrinkSession(sess)
         return _CpuShareGuard(sess, model.name, gpu)
     return sess
 
