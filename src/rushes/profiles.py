@@ -34,6 +34,36 @@ class ProfileError(Exception):
 
 SEARCH_KINDS = ("extra", "env", "cwd", "user", "builtin")
 
+DEPRECATED_THUMBNAIL_KEYS = frozenset(
+    {
+        "thumbnails.attempts",
+        "thumbnails.banned_words",
+        "thumbnails.broll_backgrounds",
+        "thumbnails.broll_backgrounds_max",
+        "thumbnails.concepts",
+        "thumbnails.context_zoom",
+        "thumbnails.dim_room_detail",
+        "thumbnails.dim_room_luma",
+        "thumbnails.engine",
+        "thumbnails.face_range",
+        "thumbnails.hook_words",
+        "thumbnails.max_edge_halo",
+        "thumbnails.max_words",
+        "thumbnails.min_background_detail",
+        "thumbnails.min_background_luma",
+        "thumbnails.min_contrast",
+        "thumbnails.min_face_detail",
+        "thumbnails.templates",
+        "thumbnails.text",
+        "thumbnails.weights.expression",
+        "thumbnails.weights.focal_clarity",
+        "thumbnails.weights.framing",
+        "thumbnails.weights.layout_cleanliness",
+        "thumbnails.weights.subject_contrast",
+        "thumbnails.weights.text_legibility",
+    }
+)
+
 
 def _search_kinds() -> set[str]:
     """RUSHES_PROFILE_SEARCH (comma-separated kinds) narrows the search path; agent tool children set builtin,user."""
@@ -280,6 +310,10 @@ def load(
             val = v
         flat[k.strip()] = val
         source[k.strip()] = "--set"
+    for key in sorted(DEPRECATED_THUMBNAIL_KEYS & flat.keys()):
+        flat.pop(key)
+        source.pop(key, None)
+        log(f"WARNING: profile key {key} is no longer used and is ignored")
     if source.get("name") != str(path):
         flat["name"] = path.stem
         source["name"] = str(path)

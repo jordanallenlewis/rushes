@@ -83,7 +83,7 @@
   const body = $derived(meta?.description ?? desc.split('\n').slice(2).join('\n').trim());
   const thumbInfo = $derived.by(() => {
     try {
-      const items = (JSON.parse(texts['out/thumbnails.json'] ?? '{}').items ?? []) as { file?: string; score?: number; pass?: boolean; fails?: string[] }[];
+      const items = (JSON.parse(texts['out/thumbnails.json'] ?? '{}').items ?? []) as { file?: string; pass?: boolean; fails?: string[] }[];
       return Object.fromEntries(items.map((x, i) => [x.file ?? `out/thumbnail_${i + 1}.jpg`, x]));
     } catch {
       return {};
@@ -188,7 +188,7 @@
               <img src={fileUrl(app.client, take, profile, f.path)} alt="Thumbnail {i + 1}" loading="lazy" />
               <div class="cap">
                 <b>{i === 0 ? 'Best' : `Option ${i + 1}`}</b>
-                {#if info}<small class:bad={info.pass === false}>{info.pass === false ? `fails ${(info.fails ?? []).join(', ')}` : `score ${info.score?.toFixed(1) ?? ''}`}</small>{/if}
+                {#if info}<small class:bad={info.pass === false}>{info.pass === false ? `fails ${(info.fails ?? []).join(', ')}` : 'passes quality gates'}</small>{/if}
               </div>
               {@render actions(f, true)}
             </li>

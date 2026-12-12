@@ -30,7 +30,6 @@ WRAP: dict[str, str] = {
     "flags": "flags",
     "words_out": "words",
     "titles": "items",
-    "thumb_text": "items",
     "thumbnails": "items",
     "shorts": "items",
 }

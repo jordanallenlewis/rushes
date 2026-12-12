@@ -27,7 +27,6 @@ CORE_MODULES: tuple[str, ...] = (
     "rushes.engines.matte_birefnet",
     "rushes.engines.matte_mediapipe",
     "rushes.engines.graphics",
-    "rushes.engines.thumbnail_render",
     "rushes.engines.depth",
     "rushes.engines.asr",
 )

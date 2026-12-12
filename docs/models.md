@@ -76,7 +76,7 @@ propose, tier by tier, and code validates every proposal:
 A proposal that fails its checks (schema, ids, phrase and length rules, lint) gets one repair round, then the next
 tier is asked; with no valid proposal the rules result stands. A local endpoint is probed before each request, so a
 server that is down costs at most `llm.detect_timeout`, not `llm.timeout`. `plan.json` `text_tier` and `copy.json`
-`text_tier` / `title_source` / `thumb_source` record which tier produced the text and why, and the stages emit
+`text_tier` / `title_source` record which tier produced the text and why, and the stages emit
 `decided` events with the same.
 
 | Setting | Effect |

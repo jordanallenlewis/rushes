@@ -2,157 +2,53 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "rushes.thumbnails/2",
   "title": "Thumbnail candidates (out/thumbnails.json)",
-  "description": "Candidates with their scorecards, best first (out/thumbnail_1.jpg is items[0]).",
+  "description": "Distinct real-frame candidates rendered from saved compositor briefs.",
   "type": "object",
-  "required": [
-    "schema",
-    "items"
-  ],
+  "required": ["schema", "items"],
   "properties": {
-    "schema": {
-      "const": "rushes.thumbnails/2"
-    },
+    "schema": {"const": "rushes.thumbnails/2"},
     "items": {
       "type": "array",
       "items": {
         "type": "object",
+        "required": ["file", "brief", "creative", "compositor", "gates", "needs_a_look", "needs_a_look_reasons"],
         "properties": {
-          "file": {
-            "type": "string"
-          },
-          "source_t": {
-            "type": [
-              "number",
-              "null"
-            ],
-            "description": "Rush time of the real presenter frame; null for a text layout on a plain surface (no usable frame)."
-          },
-          "context_t": {
-            "type": [
-              "number",
-              "null"
-            ],
-            "description": "Main-rush time of the background context frame; null when no usable frame exists."
-          },
-          "subject_role": {
-            "enum": [
-              "main",
-              "cam",
-              null
-            ],
-            "description": "Rush role that supplied the presenter cut-out; null for a text layout."
-          },
-          "pass": {
-            "type": "boolean"
-          },
-          "feed": {
-            "type": "string",
-            "description": "The candidate at feed size (320 px wide)."
-          },
-          "template": {
-            "type": "string"
-          },
-          "layout": {
-            "enum": [
-              "subject",
-              "text"
-            ],
-            "description": "subject = a real cut-out of the speaker; text = no face or no cut-out."
-          },
-          "score": {
-            "type": "number"
-          },
-          "text": {
-            "type": "string"
-          },
-          "text_source": {
-            "type": "string",
-            "description": "configured, local/hosted model tier, transcript-grounded statistic, or deterministic rules."
-          },
-          "ocr_320": {
-            "type": "number",
-            "minimum": 0,
-            "maximum": 1
-          },
-          "ocr_168": {
-            "type": "number",
-            "minimum": 0,
-            "maximum": 1
-          },
-          "concept": {
-            "description": "screen-grid, screen-callout and reaction-stat need a screen rush; a camera-only take gets face-headline, face-number (or face-keyword) and face-close.",
-            "enum": [
-              "screen-grid",
-              "screen-callout",
-              "reaction-stat",
-              "face-headline",
-              "face-number",
-              "face-keyword",
-              "face-close"
-            ]
-          },
-          "gates": {
+          "file": {"type": "string"},
+          "brief": {"type": "string"},
+          "source_t": {"type": ["number", "null"]},
+          "subject_role": {"enum": ["main", "cam", null]},
+          "layout": {"enum": ["subject", "plain"]},
+          "text": {"type": "string"},
+          "creative": {
             "type": "object",
-            "description": "Per-candidate hard gates, including face, depth layering, chrome, unique copy, dual-size OCR, contrast and pattern distance.",
-            "additionalProperties": {
-              "type": "boolean"
-            }
+            "required": ["tier", "model", "attempts", "flags"],
+            "properties": {
+              "tier": {"type": "string"},
+              "model": {"type": ["string", "null"]},
+              "attempts": {"type": "array"},
+              "flags": {"type": "array", "items": {"type": "string"}}
+            },
+            "additionalProperties": false
           },
-          "contrast_min": {
-            "type": [
-              "number",
-              "null"
-            ]
-          },
-          "face_h": {
-            "type": [
-              "number",
-              "null"
-            ]
-          },
-          "head_margin": {
-            "type": [
-              "object",
-              "null"
-            ],
-            "description": "Full-head side/top margins and chin distance from the lower edge, including the hard pass gate."
-          },
-          "frame_scores": {
-            "type": [
-              "object",
-              "null"
-            ],
-            "description": "Auditable picker components: eye-contact method/score, MAR, jaw, smile, brow/furrow, closed-mouth fallback, pause, sharpness, exposure and motion clarity."
-          },
-          "attempts": {
-            "type": "array",
-            "description": "Bounded hands-off frame/context/copy/grade searches for this slot, with gates and failures for each try."
-          },
-          "warning": {
-            "type": "string",
-            "description": "Present only when every hands-off attempt failed and the best-scoring fallback was shipped."
-          },
-          "layout_signature": {
-            "type": "object",
-            "description": "Normalised face and text boxes used with the perceptual hash by the distinct-pattern gate."
-          },
-          "corner_clear": {
-            "type": "boolean"
-          }
+          "cutout": {"type": ["object", "null"]},
+          "face_reason": {"type": ["string", "null"]},
+          "plates": {"type": "array"},
+          "panels": {"type": "array"},
+          "notices": {"type": "array", "items": {"type": "string"}},
+          "compositor": {"type": "object"},
+          "gate_results": {"type": "object"},
+          "gates": {"type": "object", "additionalProperties": {"type": "boolean"}},
+          "pass": {"type": "boolean"},
+          "needs_a_look": {"type": "boolean"},
+          "needs_a_look_reasons": {"type": "array", "items": {"type": "string"}},
+          "frame_scores": {"type": "object"}
         },
-        "required": [
-          "file"
-        ],
-        "additionalProperties": true
+        "additionalProperties": false
       }
     },
-    "lane": {
-      "type": "string",
-      "description": "Actual stage compute mix: cpu, or cpu + remote GPU (cut-out)."
-    },
+    "lane": {"type": "string"},
     "timings": {
       "type": "object",
-      "description": "Benchmark phase wall seconds.",
       "properties": {
         "pick": {"type": "number", "minimum": 0},
         "score": {"type": "number", "minimum": 0},
@@ -163,5 +59,5 @@
       "additionalProperties": false
     }
   },
-  "additionalProperties": true
+  "additionalProperties": false
 }

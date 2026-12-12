@@ -87,7 +87,7 @@ Until task F0 lands, use `.venv/bin/pytest` and `.venv/bin/ruff` instead of `uv 
 - A matte comparison report (`docs/explanation/matting-benchmark.md`) lists mediapipe, birefnet and (if installed)
   matanyone2 on the benchmark clip: stability, halo score, fps and peak memory per backend.
 - The screen-tutorial sample (synthetic screen + camera) produces a rounded camera overlay that never covers captions or
-  graphics, and thumbnails whose scorecards pass.
+  graphics, and distinct thumbnails whose compositor and privacy gates pass.
 - `rushes --json` outputs use the v1 envelope; `rushes contract --json` exists and docs reference it.
 - README, ROADMAP, CHANGELOG, stage pages and the profile reference updated; scrub check passes; no new dependency
   outside the licence rules.
@@ -616,24 +616,11 @@ Laplacian variance in the box drops >= 90 %); `test_manual_redact_box_applied`.
 
 - [ ] Steps as standard. Commit: `feat(scan): blur on-screen secrets instead of only failing`.
 
-#### Task V11: thumbnails v2 (picker, cut-out, HTML templates, scorecard)
+#### Task V11: thumbnails v2
 
-**Files:** create `src/rushes/thumbs/pick.py`, `cutout.py`, `score.py`, `src/rushes/engines/thumbnail_render.py`
-(port, `hyperframes-still`, `playwright`, `pillow` engines, fake), `src/rushes/data/templates/thumbnail/{split,
-text-behind,screen-callout}/`, modify `stages/thumbnails.py`, schema (`thumbnails.templates`, `thumbnails.engine`,
-`thumbnails.face_range = [0.20, 0.55]`, `thumbnails.min_contrast = 4.5`); `tests/test_thumbs.py`.
-
-**Interfaces:** `def pick_frames(analysis: dict, rush: Path, n: int) -> list[float]` (eye contact relative to the take's
-median pose); `def cutout(frame: Path, matte: BoundEngine) -> tuple[Path, dict]` (RGBA + face box);
-`def scorecard(png: Path, words: list[dict], spec: dict) -> dict` (ocr_320, contrast_min, words, face_h, corner_clear,
-greyscale_ok, clutter, pass, score).
-
-**Tests:** `test_scorecard_fails_unreadable_small_text` (synthetic 12 px text -> ocr_320 < 1);
-`test_contrast_measured_behind_glyphs`; `test_corner_text_fails`; `test_thumbnails_without_face_use_text_layout`
-(Review focus 2); `test_never_calls_generative_or_upscale_on_face` (engines list contains no such engine; the upscale
-helper refuses an input with a detected face).
-
-- [ ] Steps as standard. Commit: `feat(thumbnails): real-frame cut-outs, HTML templates, feed-size scorecard`.
+Superseded by the single thumbnail director path documented in `docs/stages/thumbnails.md`: distinct real-frame
+picks, one cached matte per candidate, schema-checked creative direction, deterministic assembly, and the native
+thumbnail compositor with feed-size and clipping gates.
 
 #### Task V12: QA additions and `rushes review`
 

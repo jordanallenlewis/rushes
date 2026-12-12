@@ -15,9 +15,8 @@ or rewrite one.
 | [0005](0005-cache-keys-and-range-cache.md) | Cache keys include engine fingerprints; heavy picture work cached per piece | Proposed |
 | [0006](0006-words-before-pixels-mezzanine-captions-last.md) | Edit on words first; picture work only on kept pieces; mezzanine; captions last | Proposed |
 | [0007](0007-gate-the-master-before-derivatives.md) | Gate the master before any derivative; gates are code | Accepted |
-| [0008](0008-hyperframes-for-graphics-and-thumbnails.md) | HyperFrames renders graphics and thumbnails, pinned, local, telemetry off | Proposed |
+| [0008](0008-hyperframes-for-graphics-and-thumbnails.md) | HyperFrames renders graphics, pinned, local, telemetry off | Proposed |
 | [0009](0009-person-matting-and-layered-bokeh.md) | Permissive matte by default, SAM 3 + MatAnyone 2 as plugin, clean-plate bokeh | Proposed |
-| [0010](0010-thumbnails-real-frames-templates-scorecard.md) | Thumbnails from real frames, HTML templates and a feed-size scorecard | Proposed |
 | [0011](0011-hardware-auto-per-stage-cpu-baseline.md) | Hardware picked per stage with a live probe; CPU is the tested baseline | Accepted |
 | [0012](0012-versioned-cli-json-contract.md) | A versioned CLI JSON contract with stability tiers and fixed exit codes | Proposed |
 | [0013](0013-publishing-private-readback-idempotent.md) | Publishing: separate command, private by default, read-back, idempotent ledger | Accepted |

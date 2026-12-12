@@ -80,7 +80,7 @@ SEG_SCALE = 4  # the frame-wide segment map is kept at 1/4 of the frame size
 # strength: the change grows linearly with the strength, so above the default that limit scales by
 # strength / DEFAULT_STRENGTH. Texture, shimmer and outside are absolute at every strength.
 DEFAULT_STRENGTH = 0.3
-# skin.strength's schema maximum: with the motion-compensated shimmer measure, the NASA interview (30 frames of
+# skin.strength's schema maximum: with the motion-compensated shimmer measure, a reviewed interview (30 frames of
 # speech with head motion) gives 0.221/255 at 0.8, 0.249/255 at 0.9 and 0.276/255 at 1.0; 0.8 keeps a margin.
 STRENGTH_MAX = 0.8
 CHANGE_MAX = 1.0 / 255  # mean change inside skin

@@ -48,6 +48,7 @@ from __future__ import annotations
 
 import functools
 import math
+import os
 import subprocess
 from collections.abc import Callable, Iterator
 from fractions import Fraction
@@ -62,7 +63,7 @@ MIN_GAP_S = 2.0
 POSE_FLOOR = 0.06  # pose proxies are 0..1: at least this much spread before a deviation counts
 MIN_LOOK = 0.3
 CANDIDATES = 24
-SAMPLE = 16  # face frames sampled across the take for the EAR / MAR medians
+SAMPLE = 32  # uniformly spaced face frames for take-relative expression scales
 SCORE_W = 320  # sharpness is measured at this width
 PRESELECT_W = 320  # cheap candidate metrics never decode wider than this
 MEASURE_W = 960  # frames are decoded this wide for the landmarker
@@ -88,9 +89,17 @@ EYE_SYMMETRY_MIN = 0.55
 MIN_EYE_OPEN = 0.92  # EAR over the take's open-eye level (75th percentile): below this, heavy lids or a squint
 MAX_PUCKER = 0.15  # mouthPucker / mouthFunnel blendshape: above this the lips are pursed mid-word
 MIN_FACE_SHARPNESS = 0.85  # face-crop Laplacian variance over the take's sharp-face level (90th percentile)
+WHOLE_HEAD_STEPS = (
+    (0.25, 0.01, 0.02),
+    (0.20, 0.0075, 0.015),
+    (0.15, 0.005, 0.01),
+    (0.10, 0.0, 0.0),
+)
+MIN_WHOLE_HEAD_FRAMES = 12
 MAX_MOUTH_OPEN = 0.08  # MAR (inner-lip gap / mouth width): above this, lips apart and teeth showing, unless a real smile
 SMILE_TEETH = 0.5  # mouthSmile at or above this, with a wide mouth (MAR <= SMILE_MAR_MAX), is a smile, not speech
 SMILE_MAR_MAX = 0.18  # a smile spreads the lips: wider than ~5.5x the gap; a taller gap is speech
+SMILE_GRIN_MAR_MAX = 0.45  # with the jaw measured as nearly closed, a smile with teeth may have a tall lip gap
 SMILE_JAW_MAX = 0.12  # and the jaw stays nearly closed (jawOpen); a dropped jaw is mid-word
 UNMEASURED = 0.1  # a frame whose eyes were not measured ranks below every measured one
 LIMITS = {
@@ -123,13 +132,58 @@ def relax_steps(limits: dict | None = None) -> list[dict]:
 def real_smile(smile: float | None, mar: float | None, jaw: float | None = None) -> bool:
     """Lips apart in a smile (wide mouth, corners up), not mid-word: mouthSmile high, the mouth much wider than its
     gap is tall, and the jaw nearly closed (when measured)."""
-    return (
-        smile is not None
-        and mar is not None
-        and float(smile) >= SMILE_TEETH
-        and float(mar) <= SMILE_MAR_MAX
-        and (jaw is None or float(jaw) <= SMILE_JAW_MAX)
+    if smile is None or mar is None or float(smile) < SMILE_TEETH:
+        return False
+    if jaw is not None:  # the jaw blendshape tells a grin from speech; a grin shows teeth, so its lip gap is tall
+        return float(jaw) <= SMILE_JAW_MAX and float(mar) <= SMILE_GRIN_MAR_MAX
+    return float(mar) <= SMILE_MAR_MAX
+
+
+def portrait_rank_score(row: dict) -> float:
+    """Single portrait ranking: lens contact/open eyes, expression, focus, then visible-frame penalties."""
+    contact = row.get("eye_contact", 0.0)
+    if isinstance(contact, dict):
+        contact = contact.get("score", 0.0)
+    eye_open = row.get("eye_open", 1.0)
+    eyes = float(np.clip(1.0 if eye_open is None else eye_open, 0, 1.1))
+    smile, mar, jaw = row.get("smile"), row.get("mar"), row.get("jaw_open")
+    grin = real_smile(smile, mar, jaw)
+    smile_term = float(np.clip(smile or 0.0, 0, 1)) if grin else 0.0
+    mar_value, jaw_value = float(mar or 0.0), float(jaw or 0.0)
+    pucker = float(row.get("pucker") or 0.0)
+    relaxed = float(np.exp(-5 * mar_value - 5 * jaw_value - 4 * pucker)) if not grin else 0.6
+    sharp = float(np.clip(row.get("face_sharpness_rel", 1.0) or 0.0, 0, 1))
+    pose = float(row.get("pose", 1.0) or 0.0)
+    mouth_penalty = 0.0 if grin else 3.0 * max(0.0, mar_value - MAX_MOUTH_OPEN) + 2.0 * max(0.0, jaw_value - 0.08)
+    return float(
+        6.0 * float(contact)
+        + 2.0 * eyes
+        + 2.2 * smile_term
+        + 0.55 * relaxed
+        + 0.35 * sharp
+        - mouth_penalty
+        - 3.0 * pucker
+        - 2.0 * max(0.0, 0.65 - pose)
+        - 6.0 * float(row.get("hand_occluder") or 0.0)
     )
+
+
+def rank_cached_features(rows: list[dict]) -> list[dict]:
+    """Rank an offline picker-feature cache with the same portrait score used by live picking."""
+    ears = [float(row["ear"]) for row in rows if row.get("ear") is not None]
+    sharpness = [float(row["face_sharpness"]) for row in rows if row.get("face_sharpness") is not None]
+    open_level = float(np.percentile(ears, 75)) if ears else 1.0
+    sharp_level = float(np.percentile(sharpness, 90)) if sharpness else 1.0
+    ranked = []
+    for source in rows:
+        row = dict(source)
+        row["eye_open"] = None if row.get("ear") is None else float(row["ear"]) / max(open_level, 1e-6)
+        row["face_sharpness_rel"] = (
+            None if row.get("face_sharpness") is None else float(row["face_sharpness"]) / max(sharp_level, 1e-6)
+        )
+        row["total"] = round(portrait_rank_score(row), 4)
+        ranked.append(row)
+    return sorted(ranked, key=lambda row: (-float(row["total"]), float(row["t"])))
 
 
 LEFT_EYE = (33, 160, 158, 133, 153, 144)
@@ -363,6 +417,13 @@ def _group_at(t: float, boundaries: list[float]) -> int:
     return int(np.searchsorted(np.asarray(boundaries, dtype=float), t, side="right"))
 
 
+def _by_rank(rows: list[dict], ranked: list[dict]) -> list[dict]:
+    """``rows`` best cheap score first: the picker's statistics sample the head of the pool, so it must be the best
+    frames of the whole take, not the first seconds of it."""
+    place = {id(r): i for i, r in enumerate(ranked)}
+    return sorted(rows, key=lambda r: place[id(r)])
+
+
 def select_cheap_candidates(rows: list[dict], max_candidates: int, per_group: int = 3) -> list[dict]:
     """Deterministically keep the strongest cheap rows, capped per shot and sentence and in total."""
     if max_candidates <= 0:
@@ -379,12 +440,33 @@ def select_cheap_candidates(rows: list[dict], max_candidates: int, per_group: in
     out: list[dict] = []
     shot_counts: dict[int, int] = {}
     sentence_counts: dict[int, int] = {}
+    # the cap spreads the pool over the take's shots and sentences; a take with one shot (an interview) or few
+    # sentences must still fill the pool, or only ``per_group`` frames would ever be looked at
+    shots = {int(r.get("shot", 0)) for r in rows} or {0}
+    sentences = {int(r.get("sentence", 0)) for r in rows} or {0}
+    shot_cap = max(per_group, -(-max_candidates // len(shots)))
+    sentence_cap = max(per_group, -(-max_candidates // len(sentences)))
+    # first the sharpest frame of every equal slice of the take, so a brief expression (a smile lasts a second or
+    # two) is never outside the pool just because the sharpest frames of the take were elsewhere
+    ts = [float(r["t"]) for r in rows]
+    if ts and max_candidates > 1 and max(ts) > min(ts):
+        lo, width = min(ts), (max(ts) - min(ts)) / max_candidates
+        best: dict[int, dict] = {}
+        for row in ranked:  # ranked best first: the first row of a slice is its best
+            best.setdefault(min(max_candidates - 1, int((float(row["t"]) - lo) / width)), row)
+        for _k, row in sorted(best.items()):
+            out.append(row)
+            shot, sentence = int(row.get("shot", 0)), int(row.get("sentence", 0))
+            shot_counts[shot] = shot_counts.get(shot, 0) + 1
+            sentence_counts[sentence] = sentence_counts.get(sentence, 0) + 1
+        if len(out) >= max_candidates:
+            return _by_rank(out, ranked)[:max_candidates]
     for spaced in (True, False):
         for row in ranked:
             if row in out:
                 continue
             shot, sentence = int(row.get("shot", 0)), int(row.get("sentence", 0))
-            if shot_counts.get(shot, 0) >= per_group or sentence_counts.get(sentence, 0) >= per_group:
+            if shot_counts.get(shot, 0) >= shot_cap or sentence_counts.get(sentence, 0) >= sentence_cap:
                 continue
             if spaced and any(abs(float(row["t"]) - float(old["t"])) < MIN_GAP_S for old in out):
                 continue
@@ -392,8 +474,8 @@ def select_cheap_candidates(rows: list[dict], max_candidates: int, per_group: in
             shot_counts[shot] = shot_counts.get(shot, 0) + 1
             sentence_counts[sentence] = sentence_counts.get(sentence, 0) + 1
             if len(out) >= max_candidates:
-                return out
-    return out
+                return _by_rank(out, ranked)
+    return _by_rank(out, ranked)
 
 
 def cheap_preselect(
@@ -497,6 +579,40 @@ def face_sharpness(rgb: np.ndarray, box: list[float] | None) -> dict | None:
     return {"sharpness": float(lap.var()), "isotropy": min(gx, gy) / max(1e-6, max(gx, gy))}
 
 
+def hand_occluder(rgb: np.ndarray, box: list[float] | None) -> float:
+    """Cheap skin-area cue for a hand entering the chin/neck region from below or either side."""
+    import cv2  # noqa: PLC0415
+
+    if not box or len(box) < 4:
+        return 0.0
+    x0, y0, x1, y1 = (float(value) for value in box[:4])
+    width, height = x1 - x0, y1 - y0
+    if width <= 1 or height <= 1:
+        return 0.0
+    H, W = rgb.shape[:2]
+    left, right = max(0, round(x0 - width)), min(W, round(x1 + width))
+    top, bottom = max(0, round(y0 + 0.50 * height)), min(H, round(y1 + 1.25 * height))
+    if right <= left or bottom <= top:
+        return 0.0
+    ycc = cv2.cvtColor(rgb, cv2.COLOR_RGB2YCrCb)
+    skin = (ycc[..., 1] > 133) & (ycc[..., 1] < 180) & (ycc[..., 2] > 77) & (ycc[..., 2] < 135) & (ycc[..., 0] > 45)
+    yy, xx = np.mgrid[:H, :W]
+    face = ((xx - (x0 + x1) / 2) / max(width * 0.62, 1)) ** 2 + ((yy - (y0 + y1) / 2) / max(height * 0.62, 1)) ** 2 <= 1
+    neck = (xx > x0 + 0.31 * width) & (xx < x1 - 0.31 * width) & (yy >= y1) & (yy < y1 + 0.65 * height)
+    region = np.zeros((H, W), bool)
+    region[top:bottom, left:right] = True
+    candidate = (skin & region & ~face & ~neck).astype(np.uint8)
+    candidate = cv2.morphologyEx(candidate, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+    count, _labels, stats, _ = cv2.connectedComponentsWithStats(candidate, 8)
+    area = 0
+    for index in range(1, count):
+        x, y, w, _h, pixels = stats[index]
+        enters = x <= x0 or x + w >= x1 or y <= y1 + 0.25 * height
+        if enters and pixels >= 0.008 * width * height:
+            area += int(pixels)
+    return float(np.clip(area / max(width * height, 1), 0, 1))
+
+
 def frame_flattering(record: dict | None, limits: dict | None = None) -> tuple[bool, str | None]:
     """The thumbnail gate on a picked frame's record (`pick_frame_scores`): eyes measured and open against the take,
     mouth closed or smiling (not open, not pursed) and the face at least ``min_face_sharpness`` of the take's
@@ -579,7 +695,7 @@ def expression(points: np.ndarray, blend: dict[str, float] | None = None) -> dic
     corner_mid = (points[61] + points[291]) / 2
     smile = float(np.clip(((mouth_mid[1] - corner_mid[1]) / max(width, 1e-6) - 0.01) / 0.08, 0.0, 1.0))
     smile_method = "geometry"
-    surprise = cheek = jaw_open = brow_raise = brow_down = pucker = squint = None
+    surprise = cheek = jaw_open = brow_raise = brow_down = pucker = squint = blink = None
     if blend:
         if "mouthSmileLeft" in blend or "mouthSmileRight" in blend:
             smile = (blend.get("mouthSmileLeft", 0.0) + blend.get("mouthSmileRight", 0.0)) / 2
@@ -592,6 +708,7 @@ def expression(points: np.ndarray, blend: dict[str, float] | None = None) -> dic
         surprise = (eye_wide + jaw_open) / 2  # raised brows alone are not an expressive thumbnail
         pucker = max(blend.get("mouthPucker", 0.0), blend.get("mouthFunnel", 0.0))
         squint = (blend.get("eyeSquintLeft", 0.0) + blend.get("eyeSquintRight", 0.0)) / 2
+        blink = (blend.get("eyeBlinkLeft", 0.0) + blend.get("eyeBlinkRight", 0.0)) / 2
     centre = (points[33] + points[263]) / 2
     scale = max(1e-6, float(np.linalg.norm(points[33] - points[263])))
     brow_distance = float(np.linalg.norm(points[107] - points[336])) / scale
@@ -615,6 +732,7 @@ def expression(points: np.ndarray, blend: dict[str, float] | None = None) -> dic
         "surprise": surprise,
         "pucker": pucker,
         "squint": squint,
+        "blink": blink,
         "box": [float(v) for v in (*points[:, :2].min(0), *points[:, :2].max(0))],
         "embedding": embedding,
     }
@@ -797,6 +915,27 @@ def look_scores(faces: list[dict]) -> list[float]:
     return out
 
 
+def whole_head_visible(row: dict, step: int = 0) -> bool:
+    """Whether an analysed face box leaves conservative room for hair above and jaw/ears at both source edges."""
+    box = row.get("box")
+    if not isinstance(box, (list, tuple)) or len(box) < 4:
+        return False
+    x, y, width, height = (float(value) for value in box[:4])
+    top_face_heights, top_margin, side_margin = WHOLE_HEAD_STEPS[step]
+    return (
+        width > 0
+        and height > 0
+        and y - top_face_heights * height >= top_margin
+        and x >= side_margin
+        and x + width <= 1.0 - side_margin
+    )
+
+
+def whole_head_filter(rows: list[dict], step: int = 0) -> list[dict]:
+    """Apply the source-frame headroom and side-margin gate without changing row order."""
+    return [row for row in rows if whole_head_visible(row, step)]
+
+
 def _spaced(ranked: list[float], n: int, gap: float) -> list[float]:
     out: list[float] = []
     for t in ranked:
@@ -924,6 +1063,8 @@ def expression_score(
     )
     pucker = m.get("pucker")
     pursed = pucker is not None and float(pucker) > float(lim["max_pucker"])
+    blink = m.get("blink")
+    blinked = blink is not None and float(blink) > 0.35
     eye_open = None
     if open_level and m.get("ear") is not None:
         eye_open = float(m["ear"]) / open_level
@@ -945,17 +1086,37 @@ def expression_score(
         "brow": brow_state,
         "pause": bool(between_words),
         "pucker": None if pucker is None else round(float(pucker), 4),
+        "blink": None if blink is None else round(float(blink), 4),
         "eye_open": None if eye_open is None else round(eye_open, 4),
     }
     if mouth_open:
         return {"pass": False, "score": 0.0, **common, "reason": "open_mouth"}
     if pursed:
         return {"pass": False, "score": 0.0, **common, "reason": "pursed_lips"}
+    if blinked and not closed_mouth_fallback:
+        return {"pass": False, "score": 0.0, **common, "reason": "blink"}
     if eye_open is not None and eye_open < float(lim["min_eye_open"]) and not closed_mouth_fallback:
         return {"pass": False, "score": 0.0, **common, "reason": "squint"}
     if not brow_state["pass"] and not closed_mouth_fallback:
         return {"pass": False, "score": 0.0, **common, "reason": "brow_furrow"}
-    score = eyes * (0.72 + 1.28 * energy)
+    # Auditable engagement: open eyes and a moderate-to-high smile lead; a slightly raised brow helps, while a
+    # dropped jaw never does. Hard rejects above keep blinks and mid-word mouths out before this ranking term.
+    smile_term = float(np.clip(smile / 0.65, 0.0, 1.0))
+    brow_term = float(np.clip((float(m.get("brow_raise") or 0.0) + 0.05) / 0.45, 0.0, 1.0))
+    blink_term = 1.0 - float(np.clip(float(blink or 0.0) / 0.35, 0.0, 1.0))
+    jaw_term = 1.0 - float(np.clip(float(jaw or 0.0) / JAW_OPEN_MAX, 0.0, 1.0))
+    engagement = 0.38 * eyes + 0.34 * smile_term + 0.12 * brow_term + 0.10 * blink_term + 0.06 * jaw_term
+    rank_energy = 0.80 * smile_term + 0.12 * blink_term + 0.08 * jaw_term
+    score = eyes * (0.38 + 1.75 * rank_energy)
+    common["breakdown"] = {
+        "eyes_open": round(eyes, 4),
+        "smile": round(smile_term, 4),
+        "brow_raise": round(brow_term, 4),
+        "blink_low": round(blink_term, 4),
+        "jaw_closed": round(jaw_term, 4),
+        "engagement": round(engagement, 4),
+        "rank_energy": round(rank_energy, 4),
+    }
     if closed_mouth_fallback and not brow_state["pass"]:
         score *= 0.55
     return {"pass": True, "score": float(score), **common, "expression": "smile" if smile >= 0.25 else "neutral"}
@@ -1028,7 +1189,7 @@ def pick_frame_scores(
     if faces:
         meas = default_measure() if measure is True else (measure or None)
         try:
-            return _pick_faces(
+            picked = _pick_faces(
                 faces,
                 rush,
                 n,
@@ -1043,6 +1204,10 @@ def pick_frame_scores(
                 list(r.get("scenes") or []),
                 decode_args,
             )
+            summary = ", ".join(f"{float(row['t']):.3f}s={float(row['total']):.4f}" for row in picked[:6])
+            if summary:
+                log(f"thumbnails: picked {summary}")
+            return picked
         finally:
             close = getattr(meas, "close", None)
             if close:
@@ -1084,6 +1249,19 @@ def _pick_faces(
     scenes: list[dict] | None = None,
     decode_args: list[str] | None = None,
 ) -> list[dict]:
+    all_faces = faces
+    whole_head_faces = whole_head_filter(all_faces)
+    log(f"thumbnails: {len(whole_head_faces)} of {len(all_faces)} frames pass the whole-head filter")
+    target = min(MIN_WHOLE_HEAD_FRAMES, len(all_faces))
+    for step in range(1, len(WHOLE_HEAD_STEPS)):
+        if len(whole_head_faces) >= target:
+            break
+        whole_head_faces = whole_head_filter(all_faces, step)
+        log(f"thumbnails: relaxed whole-head filter to step {step} ({len(whole_head_faces)} frames pass)")
+    head_cropped = len(whole_head_faces) < target
+    if head_cropped:
+        log(f"thumbnails: relaxed whole-head filter to step {len(WHOLE_HEAD_STEPS)} (all frames allowed)")
+    faces = all_faces if head_cropped else whole_head_faces
     steps = relax_steps(limits)
     lim = steps[0]
     looks = look_scores(faces)
@@ -1131,6 +1309,8 @@ def _pick_faces(
             if memo is not None:
                 memo["m"] = m
         box = (m or {}).get("box") if m else None
+        if m is not None:
+            m = {**m, "hand_occluder": hand_occluder(rgb, box)}
         measured[key] = m
         sharp[key] = face_sharpness(rgb, box or track_box(t, rgb))
         qual[key] = quality(rgb)
@@ -1172,14 +1352,21 @@ def _pick_faces(
     ear = mar = None
     open_level = None
     brow: dict[str, tuple[float, float] | None] | None = None
-    sample = [t for _, t in initial[:SAMPLE]]
+    # the take's own baseline (eye openness, mouth, brows) is measured on frames spread over the whole take, not on
+    # whichever frames ranked first (the best-ranked ones are pauses and sharp frames: a biased baseline)
+    face_times = sorted(float(row["t"]) for row in faces)
+    sample_count = min(SAMPLE, len(face_times))
+    sample = [face_times[round(i * (len(face_times) - 1) / max(sample_count - 1, 1))] for i in range(sample_count)]
     # Only the cheap reduced pool reaches the expensive decoder and face/expression measure on the first pass.
-    prefetch(sample + [t for _, t in fallback_cand])
-    # the take's sharp-face level: the 90th percentile of face-crop focus over the sample and the candidates
-    focus = [q["sharpness"] for q in (face_q(t) for t in sample) if q]
+    prefetch(sample + [t for _lk, t in fallback_cand])
+    baseline_times = sample
+    # Normalisation must be independent of the quality preselector: its best
+    # frame per time slice is correlated with open eyes and sharp faces.  A
+    # uniform face-track sample matches the offline feature population.
+    focus = [q["sharpness"] for q in (face_q(t) for t in baseline_times) if q]
     sharp_level = float(np.percentile(focus, 90)) if focus else None
     if meas:
-        ms = [m_at(t) for t in sample]
+        ms = [m_at(t) for t in baseline_times]
         ears = [m["ear"] for m in ms if m and m.get("ear") is not None]
         ear = _stats(ears)
         open_level = float(np.percentile(ears, 75)) if ears else None
@@ -1207,12 +1394,19 @@ def _pick_faces(
             return 0.0, {}, m
         fq = face_q(t)
         rel = fq["sharpness"] / sharp_level if (fq and sharp_level) else None
-        pause_weight = PAUSE_BONUS if pause else 1.0
         contact_score = max(0.12, contact["score"]) if closed_mouth_fallback else contact["score"]
-        total = contact_score**2 * expr["score"] ** 2 * pause_weight * max(0.01, q["q"])
-        if rel is not None:  # a soft face ranks below every sharp one; among sharp ones the sharper face wins gently
-            total *= (0.25 if rel < float(lim["min_face_sharpness"]) else 1.0) * (0.85 + 0.15 * min(1.0, rel))
-            total *= 0.9 + 0.1 * float(np.sqrt(fq["isotropy"]))  # a face smeared along one axis (motion blur)
+        rank_row = {
+            **(m or {}),
+            "eye_contact": contact_score,
+            "eye_open": expr.get("eye_open"),
+            "face_sharpness_rel": rel,
+            "pose": lk,
+        }
+        total = portrait_rank_score(rank_row) + 0.05 * float(np.log1p(max(0.0, q["q"]))) + (0.05 if pause else 0.0)
+        if rel is not None and rel < float(lim["min_face_sharpness"]):
+            total -= 1.5
+        if fq is not None:
+            total -= 0.15 * (1 - float(np.sqrt(fq["isotropy"])))
         measured_eyes = bool(m) and m.get("ear") is not None
         if meas and not measured_eyes:
             total *= UNMEASURED
@@ -1226,6 +1420,7 @@ def _pick_faces(
             "eyes_measured": measured_eyes,
             "eye_open": expr.get("eye_open"),
             "pucker": expr.get("pucker"),
+            "hand_occluder": None if not m else round(float(m.get("hand_occluder") or 0.0), 4),
             "face_sharpness": None if fq is None else round(fq["sharpness"], 3),
             "face_sharpness_rel": None if rel is None else round(rel, 4),
             "face_isotropy": None if fq is None else round(fq["isotropy"], 4),
@@ -1245,12 +1440,26 @@ def _pick_faces(
         prefetch([t for _, t in extra])
         if meas and ear:
             cand = list(cand)
+        probe_ranked = []
+        for lk, t in cand:
+            total, _record, measured_at = scored(t, lk)
+            smile_hint = float((measured_at or {}).get("smile") or 0.0)
+            probe_ranked.append((smile_hint, total, t))
+        # Expression nudging is expensive, so probe the strongest reduced-pool
+        # rows rather than multiplying every decode by five.  This still finds
+        # a brief smile beside a strong neutral frame while keeping CPU work
+        # close to the original bounded preselect.
+        probe_count = max(24, n * 8)
+        probe = {t for _smile, _score, t in sorted(probe_ranked, key=lambda item: (-item[0], -item[1], item[2]))[:probe_count]}
+        prefetch([t + delta for t in probe for delta in NUDGE_S if t0 <= t + delta <= t1])
         ranked = []
         for lk, t in cand:
-            total, record, measured_at = scored(t, lk)
+            options = [t + delta for delta in NUDGE_S if t0 <= t + delta <= t1] if t in probe else [t]
+            nudged = max(options, key=lambda value: (scored(value, lk)[0], -abs(value - t)))
+            total, record, measured_at = scored(nudged, lk)
             if total <= 0:
                 continue
-            ranked.append((total, t, measured_at, record, lk))
+            ranked.append((total, nudged, measured_at, record, lk))
         ranked.sort(key=lambda x: -x[0])
         if meas and len(ranked) < n:
             already = {round(t, 3) for _, t, _, _, _ in ranked}
@@ -1299,8 +1508,38 @@ def _pick_faces(
         for _t, record, _lk in picks:
             record["limits"] = dict(lim)
             record["relax_step"] = step_i
+            if head_cropped:
+                record["head_cropped"] = True
         good = sum(frame_flattering(record, lim)[0] for _t, record, _lk in picks)
         if good >= want or (not meas and len(picks) >= want) or step_i == len(steps) - 1:
             break
         log(f"thumbnails: {good} of {want} frames meet the face limits {lim}; relaxing them one step")
+    debug_t = os.environ.get("RUSHES_THUMB_DEBUG_T")
+    if debug_t:
+        try:
+            requested = float(debug_t)
+            take_t = requested - off
+            nearest = min(faces, key=lambda row: abs(float(row["t"]) - take_t))
+            nearest_t = float(nearest["t"])
+            nearest_lk = looks[faces.index(nearest)]
+            target_score, _target_record, target_measure = scored(nearest_t, nearest_lk)
+            winner = max((float(record.get("total", 0)), float(record["t"])) for _t, record, _lk in picks)
+            contact = eye_contact(target_measure, nearest_lk)
+            target_expression = expression_score(
+                target_measure,
+                ear,
+                mar,
+                brow,
+                between_words=pause_at(nearest_t, words),
+                open_level=open_level,
+                limits=lim,
+            )
+            log(
+                f"DEBUG: thumbnails: score of nearest frame to {requested:g}s: "
+                f"{nearest_t + off:.3f}s={target_score:.4f} "
+                f"(contact={float(contact['score']):.4f}, expression={target_expression.get('reason', 'pass')}); "
+                f"winner {winner[1]:.3f}s={winner[0]:.4f}"
+            )
+        except (ValueError, IndexError):
+            log(f"DEBUG: thumbnails: score of nearest frame to {debug_t}: unavailable")
     return [record for _t, record, _lk in picks]

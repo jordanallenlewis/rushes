@@ -477,7 +477,6 @@ Every family ships a fake engine and `rushes.testing.engine_contract(engine, sam
 | `face` | frames -> boxes, landmarks, blendshapes | MediaPipe, YuNet |
 | `ocr` | frames -> text boxes | RapidOCR, Tesseract |
 | `graphics` | template + params + window -> alpha clip | HyperFrames / Remotion 4.x |
-| `thumbnail_render` | template + params -> PNG + word boxes | HyperFrames still, Playwright, Pillow |
 | `llm` | prompt + schema -> proposal | none, openai-compatible (local first), openai, anthropic |
 
 ### 8.7 Hardware abstraction
@@ -909,11 +908,10 @@ cut, ±1.5 s) and the contact sheet. Records every engine, backend and plugin wi
 
 - **package:** v0.1 (title scoring, description template, chapters, tags, lint, optional LLM variants validated by
   code). **New:** link list from the brand with UTM-free plain URLs by default; platform field limits from specs.
-- **thumbnails:** ADR 0010. Ported frame picker (blendshapes, eye contact relative to the take's median pose, blink,
-  sharpness), cut-out (matte port on a still, choke, translucent-edge decontamination, optional rim), HTML templates
-  with text-behind-subject occlusion rules, scorecard at 320x180 and 168x94 (OCR every word, contrast >= 4.5 behind
-  glyphs, words <= 4, face 20-55 % height, bottom-right clear, greyscale check, clutter), three candidates from
-  different templates.
+- **thumbnails:** one direct path: distinct real-frame picks, one cached head-and-shoulders matte per candidate,
+  schema-checked creative direction, deterministic assembly into `rushes.thumb-brief/1`, and the built-in compositor.
+  Retained gates cover face/eyes, privacy, 320 px legibility, clipped skin/text, subject bleed and candidate distance;
+  unavailable models or assets degrade to an honest procedural layout marked for review.
 - **shorts:** v0.1 window finder; **new** layouts: face-centred 9:16 crop from the face track (One-Euro smoothed),
   stacked screen-over-face for screen formats (neither cropped blind), word-highlight captions within platform safe
   zones; audio sliced from the finished master so loudness matches; gates on duration, safe zones and loudness.

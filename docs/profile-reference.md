@@ -502,7 +502,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 
 | Key | Type | Allowed | What it does |
 |---|---|---|---|
-| `llm` | boolean |  | Let the model tier (llm.provider: a detected local server first, then a configured hosted one) propose title variants, a description lead, tags and at least eight complementary thumbnail-copy candidates (all validated by code; rules otherwise). |
+| `llm` | boolean |  | Let the model tier (llm.provider: a detected local server first, then a configured hosted one) propose title variants, a description lead and tags (all validated by code; rules otherwise). |
 | `title` | string |  | Fixed title (overrides generated titles). {topic} and {take} are substituted. |
 | `description` | string |  | Description template. Fields: {lead} {chapters} {links} {hashtags} {credits}. |
 | `tags` | array |  | Tags always added. |
@@ -515,35 +515,20 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 
 | Key | Type | Allowed | What it does |
 |---|---|---|---|
+| `creative` | object |  | Small, strictly validated thumbnail creative brief proposed before deterministic assembly. |
 | `count` | integer | 0..12 | Number of thumbnail candidates. |
 | `width` | integer | 64.. | Thumbnail width. |
 | `height` | integer | 64.. | Thumbnail height. |
-| `text` | string |  | Text on the thumbnail: a fixed string, "auto" (from the package stage) or "" for none. |
-| `max_words` | integer | 0.. | Scorecard: maximum words of text. |
 | `presenter_source` | string | `auto`, `main`, `cam` | Presenter source for thumbnail cut-outs: auto prefers a dedicated camera rush with a usable face track, main uses the primary rush, and cam requests the camera but falls back to main when it is unavailable. |
-| `templates` | array |  | Thumbnail templates, one per candidate in turn (<kind>/<style>). The professional built-ins are thumbnail/split (face over a dimmed screen card/grid), thumbnail/screen-callout (chrome-free 2-3x UI crop), and thumbnail/text-behind (reaction + transcript-backed number over screen context). |
-| `attempts` | integer | 1..24 | Maximum frame/crop/copy/grade combinations tried for each candidate. If none passes every gate, the best failed option is kept with a warning in thumbnails.json and the run log. |
-| `max_candidates` | integer | 3..240 | Maximum low-resolution candidates sent to face, expression and pose scoring on the first pass. Cheap sharpness, neighbour motion and luma metrics keep at most three per shot and sentence; later relax steps may score more when the reduced set cannot satisfy the unchanged quality gates. |
-| `context_zoom` | array |  | Minimum and maximum screen-context zoom. Chrome is removed before a salient crop in this 2-3x range is chosen. |
+| `provider_plate` | boolean |  | Generate one background plate per validated generic topic when media generation is enabled; provider plates are tried before usable real footage and the deterministic procedural fallback. |
+| `max_candidates` | integer | 3..240 | Maximum low-resolution candidates sent to face, expression and pose scoring on the first pass. Cheap sharpness, neighbour motion and luma metrics keep the sharpest frame of every equal slice of the take (a smile lasts a second or two), then fill by rank within a per-shot and per-sentence share; later relax steps may score more when the reduced set cannot satisfy the unchanged quality gates. |
 | `skin_finish` | number | 0..0.2 | Subtle thumbnail-only frequency-separated skin finish with local Lab tone evening (0 = off; capped at 0.2, pores retained, beard/eyes/brows/lips protected, never generative). |
 | `min_phash_distance` | integer | 1..64 | Minimum 64-bit perceptual-hash Hamming distance from an earlier candidate; lower refuses near-identical patterns. |
-| `face_range` | array |  | Hard gate: presenter face height as a share of thumbnail height, [min, max] (professional default [0.40, 0.68]); the full face must also remain inside the frame with margin. |
-| `min_contrast` | number | 1..21 | Scorecard: minimum WCAG contrast of the text against the pixels behind its glyphs. |
-| `hook_words` | array |  | Words that make a transcript phrase a headline rather than a fragment. Copy comes from the edit's stat cards, callouts, title and end card first; a transcript phrase is used only with a number or one of these words (gate text_not_raw_transcript). |
-| `banned_words` | array |  | Words never shown on a thumbnail (names, organisations, anything that would imply an endorsement). The words of every lower third (the speaker's name and role) are always added (gate text_no_names). |
 | `min_eye_open` | number | 0..1.5 | Picked frames: eye aspect ratio over the take's open-eye level (75th percentile); below it the lids are heavy or the eyes squint and the frame is not used (gate frame_flattering). A take with too few frames at the face limits relaxes them step by step, with a notice. |
 | `max_pucker` | number | 0..1 | Picked frames: the most pursed or funnelled lips (Face Landmarker mouthPucker/mouthFunnel, 0-1) a frame may show (gate frame_flattering). |
 | `max_mouth_open` | number | 0..0.5 | Picked frames: the widest inner-lip gap over mouth width (MAR) a frame may show; above it the lips are apart mid-word, unless it is a real smile (mouthSmile >= 0.5, MAR <= 0.18, jawOpen <= 0.12) (gate frame_flattering). |
-| `broll_backgrounds_max` | integer | 0.. | Camera-only takes with B-roll: at most this many thumbnails show B-roll; beyond the broll_backgrounds ones, a slot whose room is dim or flat (dim_room_luma / dim_room_detail) takes an unused B-roll frame that fits its line and beats the room. |
-| `dim_room_luma` | number | 0.. | Below this mean luma (0..255) the presenter's room counts as dim. |
-| `dim_room_detail` | number | 0.. | Below this detail (mean luma gradient) the presenter's room counts as flat. |
 | `min_face_sharpness` | number | 0..1.5 | Picked frames: face-crop focus (variance of the Laplacian) over the take's sharp-face level (90th percentile); softer faces rank below every sharp one and fail gate frame_flattering. |
 | `defringe_px` | number | 0..160 | Cut-out edge defringe band at 2160p (scaled with the frame): a light rim or wall spill inside the matte edge is pulled to the subject's colour and its soft ramp tightened (0 = off; gate edge_halo). |
-| `max_edge_halo` | number | 0..255 | Gate edge_halo: the most a thin ring inside the cut-out's edge may stand above both the subject further in and the background just outside (90th percentile, luma levels 0-255). |
-| `min_face_detail` | number | 0..2 | Gate face_detail: the thumbnail face's focus over the full-resolution source face resampled to the same size (a face upscaled or softened by processing falls well under 1). |
-| `broll_backgrounds` | integer | 0..12 | How many camera-only concepts put a frame of the edit's own B-roll (the most colourful, detailed frame shown) behind the subject when the edit has B-roll (gate broll_background; 0 = never). |
-| `min_background_luma` | number | 0..255 | Gate background_filled: mean luma (0-255) of a camera-only concept's background around the subject; a brand surface always fails. |
-| `min_background_detail` | number | 0..50 | Gate background_filled: mean luma gradient of the background at 320 px wide (a near-empty blur or flat surface is under 0.3). |
 
 ## [shorts]
 

@@ -168,6 +168,27 @@ def test_unknown_key_did_you_mean(tmp_path):
     assert "cut.max_paus" in str(e.value) and "max_pause" in str(e.value)
 
 
+def test_removed_thumbnail_keys_load_ignored_with_one_warning_each(tmp_path, capsys, monkeypatch):
+    from rushes import util
+
+    monkeypatch.setattr(util, "QUIET", False)
+    (tmp_path / "legacy-thumbs.toml").write_text(
+        '[thumbnails]\ntext = "auto"\nmax_words = 4\ntemplates = ["thumbnail/split"]\nface_range = [0.5, 0.65]\n'
+    )
+    profile = P.load("legacy-thumbs", [str(tmp_path)])
+    warnings = capsys.readouterr().err
+    for key in ("text", "max_words", "templates", "face_range"):
+        message = f"WARNING: profile key thumbnails.{key} is no longer used and is ignored"
+        assert warnings.count(message) == 1
+        assert profile.get(f"thumbnails.{key}") is None
+
+
+def test_removed_thumbnail_shim_does_not_allow_other_unknown_keys(tmp_path):
+    (tmp_path / "bad-legacy-thumbs.toml").write_text('[thumbnails]\ntext = "auto"\nunknown_legacy_key = true\n')
+    with pytest.raises(P.ProfileError, match="thumbnails.unknown_legacy_key: unknown key"):
+        P.load("bad-legacy-thumbs", [str(tmp_path)])
+
+
 def test_bad_enum_and_type(tmp_path):
     (tmp_path / "bad.toml").write_text('[publish]\nprivacy = "everyone"\n[cut]\nmax_pause = "long"\n')
     errs = P.validate(P.load("bad", [str(tmp_path)], validate_it=False))
