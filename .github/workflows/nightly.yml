@@ -327,11 +327,16 @@ jobs:
         run: |
           set -euo pipefail
           title="Rushes nightly ($VERSION)"
-          if gh release view nightly > /dev/null 2>&1; then
+          # The tag first, through the refs API (a call that fails prints its own reason), then the release on that tag.
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/nightly" > /dev/null 2>&1; then
             gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/nightly" -f sha="$SHA" -F force=true > /dev/null
+          else
+            gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref=refs/tags/nightly -f sha="$SHA" > /dev/null
+          fi
+          if gh release view nightly > /dev/null 2>&1; then
             gh release edit nightly --title "$title" --notes-file notes.md --prerelease --latest=false
           else
-            gh release create nightly --target "$SHA" --title "$title" --notes-file notes.md --prerelease --latest=false
+            gh release create nightly --verify-tag --title "$title" --notes-file notes.md --prerelease --latest=false
           fi
           gh release upload nightly dist/* --clobber
           # Replace, not accumulate: drop every asset of an earlier night (their names carry the old date).
