@@ -1,0 +1,74 @@
+{
+ "schema": "rushes.site-example/1",
+ "clip": "CC0 sample take",
+ "credit": "",
+ "youtube": "",
+ "after": {
+  "video": "after.mp4",
+  "poster": "after.jpg",
+  "seconds": 32.5
+ },
+ "before": {
+  "video": "before.mp4",
+  "poster": "before.jpg",
+  "seconds": 51.0
+ },
+ "thumbnails": [
+  {
+   "rank": 1,
+   "large": "thumbs/1.jpg",
+   "feed": "thumbs/1-feed.jpg",
+   "text": "Raw recording",
+   "score": 3.33,
+   "passed": false
+  },
+  {
+   "rank": 2,
+   "large": "thumbs/2.jpg",
+   "feed": "thumbs/2-feed.jpg",
+   "text": "Today I want",
+   "score": 3.311,
+   "passed": false
+  },
+  {
+   "rank": 3,
+   "large": "thumbs/3.jpg",
+   "feed": "thumbs/3-feed.jpg",
+   "text": "Welcome to this short",
+   "score": 3.28,
+   "passed": false
+  }
+ ],
+ "titles": [
+  {
+   "title": "Lands on a word",
+   "score": 0.7,
+   "tier": "rules",
+   "why": "the plan topic phrase (rules)"
+  }
+ ],
+ "description": "Lands on a word\n\nWelcome to this short sample take. Today I want to show you how a raw recording becomes a finished video.",
+ "captions": {
+  "srt": "captions.srt",
+  "vtt": "captions.vtt",
+  "excerpt": [
+   "1\n00:00:00,827 --> 00:00:02,227\nWelcome to this short sample",
+   "2\n00:00:02,297 --> 00:00:03,397\ntake.",
+   "3\n00:00:03,457 --> 00:00:05,427\nToday I want to show you how"
+  ]
+ },
+ "shorts": [
+  {
+   "video": "shorts/1.mp4",
+   "poster": "shorts/1.jpg",
+   "title": "The first thing you need to know is that every cut lands on a word boundary",
+   "seconds": 21.2
+  }
+ ],
+ "gates": {
+  "total": 26,
+  "passed": 26,
+  "failed": [],
+  "warned": []
+ }
+}

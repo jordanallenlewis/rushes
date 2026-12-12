@@ -52,27 +52,46 @@
   <div><span class="install-line"><code>pipx install rushes</code><button type="button" class="copy-inline" data-copy="pipx install rushes">Copy</button></span></div>
 </div>
 
-<!-- "See it" is switched off until the full-quality before/after exists. To turn it on: set the src and poster of the two videos
-     below (assets/see/ is not in the repository), update the captions, delete the `hidden`
-     attribute on this section and restore the nav link above. -->
+<!-- "See it" is switched off until the real example exists. To turn it on: run
+       python3 scripts/make_site_example.py <run folder> --before <raw trim> --youtube <url> --clip "..." --credit "..."
+     which fills assets/example/ and example.json from one run's real output, commit those files, delete the `hidden`
+     attribute on this section and restore the nav link above. Refreshing the example later is the same command. -->
 <section id="see" hidden><div class="wrap">
   <div class="kicker">See it</div>
-  <h2>One take, one profile.</h2>
-  <p class="lead">The raw take on the left, the same take after <code>rushes run</code> on the right. Retakes, a filler and the
-  talk aimed at the editor are gone, captions are burned in, and the loudness lands on the platform target.</p>
-  <!-- Swap the clips by replacing assets/see/before.mp4, after.mp4 and their .jpg posters; keep the names. -->
+  <h2>One run, the whole package.</h2>
+  <p class="lead" id="ex-lead">The raw take and the finished video, then everything else the same run produced: thumbnails ranked at feed size,
+  scored title variants, a description with chapters, captions, a vertical short and the quality-gate results.</p>
+
   <div class="ba">
     <figure>
-      <video id="vb" controls preload="none" playsinline width="640" height="360" aria-label="The raw take"></video>
-      <figcaption><b>Raw take</b><span>51 s</span></figcaption>
+      <video id="vb" controls preload="none" playsinline width="1280" height="720" aria-label="The raw take"></video>
+      <figcaption><b>Raw take</b><span id="ex-bsec"></span></figcaption>
     </figure>
     <figure>
       <video id="va" controls preload="none" playsinline width="1280" height="720" aria-label="The same take after Rushes"></video>
-      <figcaption><b>After Rushes</b><span>33 s · captions · -14 LUFS</span></figcaption>
+      <figcaption><b>After Rushes</b><span id="ex-asec"></span></figcaption>
     </figure>
   </div>
   <div class="ba-actions"><button type="button" class="btn" id="both">Play both</button>
-    <span class="credit">Placeholder clip: a synthetic, CC0 sample take, run on a CPU with the stock talking-head profile.</span></div>
+    <a class="btn" id="ex-yt" href="#" hidden>Watch the finished video on YouTube</a>
+    <span id="ex-gates" class="status done" hidden><i></i><span></span></span></div>
+  <p class="credit" id="ex-credit"></p>
+
+  <h3 class="sub-h">Thumbnails, as Rushes ranked them</h3>
+  <p class="lead">Each candidate is scored at feed size (320 px) and at phone size before it is ranked.</p>
+  <div class="thumbs-grid" id="ex-thumbs"></div>
+
+  <div class="two">
+    <div class="card"><h3>Title variants</h3><ol class="titles" id="ex-titles"></ol></div>
+    <div class="card"><h3>Captions</h3><pre class="excerpt" id="ex-cap"></pre>
+      <p class="dl"><a id="ex-srt" href="#" download>Download SRT</a> · <a id="ex-vtt" href="#" download>Download VTT</a></p></div>
+  </div>
+  <div class="card" style="margin-top:16px"><h3>Description with chapters</h3><pre class="excerpt" id="ex-desc"></pre></div>
+
+  <div id="ex-shorts-wrap" hidden>
+    <h3 class="sub-h">Vertical short</h3>
+    <div class="shorts" id="ex-shorts"></div>
+  </div>
 </div></section>
 
 <section id="replay"><div class="wrap">
