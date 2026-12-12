@@ -218,7 +218,7 @@ def takes(draw):
     return words_of(spec), round(t + 0.5, 3)
 
 
-def run_cut(words, duration, fps=30.0):
+def run_cut(words, duration, fps=30.0, unmatched=None):
     from rushes.stages.cut import drop_slivers, merge_small, place, snap
     from rushes.stages.transcribe import sentences_from_words
 
@@ -232,7 +232,7 @@ def run_cut(words, duration, fps=30.0):
     found = trims.detect(words, "en", fillers=True, repeats=True, false_starts=True)
     trims.annotate(found, "main")
     trims.refine(found, words, env, 0.01, min_gap=0.12, max_pause=0.75)
-    pieces, removed = trims.apply(words, kept, sents, E, found, duration)
+    pieces, removed = trims.apply(words, kept, sents, E, found, duration, unmatched=unmatched)
     forbidden = [(t["cut0"], t["cut1"]) for t in found if t["action"] == "cut"]
     pieces = merge_small(pieces, E, forbidden)
     snap(pieces, fps, duration)
@@ -996,3 +996,75 @@ def test_vetoed_filler_passes_the_gate(tmp_path):
         r = qa.QARun(ctx=ctx, Q={}, master=_P("unused.mp4"), probe={})
         qa.disfluency_family(r)
         assert r.gates["captions_no_fillers"] is ok, why
+
+
+@pytest.mark.parametrize("continuous", [False, True])
+def test_trim_snap_excludes_both_ends_of_removed_voice(continuous):
+    words = words_of([("go", 0.4, 1.01), ("go", 1.05, 1.21), ("go", 1.37, 2.0)])
+    env = envelope(3, [(0.4, 2)] if continuous else [(1.03, 1.28)])
+    found = [trims._cand(words, "repeat", 1, 1)]
+    trims.annotate(found, "main")
+    trims.refine(found, words, env, 0.01, fps=30, handle=0.005)
+    assert found[0]["cut0"] == pytest.approx(1.0)
+    assert found[0]["cut1"] == pytest.approx(1.4 if continuous else 1.3)
+
+
+def test_continuous_repeat_has_no_samples_in_the_crossfade():
+    from rushes.stages.audio import splice_pcm
+
+    words = words_of([("try", 0.2, 1.0), ("the", 1.0, 1.2), ("the", 1.2, 2)])
+    found = trims.detect(words)
+    trims.annotate(found, "main")
+    trims.refine(found, words, envelope(3, [(0.2, 2)]), 0.01, fps=50, handle=0.005)
+    pieces = trims.subtract([{"src0": 0, "src1": 2, "sids": [0]}], [(found[0]["cut0"], found[0]["cut1"])])
+    removed = np.zeros(2000)
+    removed[1000:1200] = 1
+    assert not splice_pcm(removed, 1000, pieces, crossfade_ms=10).any()
+
+
+@pytest.mark.parametrize(
+    "opener,drop", [("and", True), ("So,", True), ("uh", True), ("Yes.", False), ("but", False), ("And?", False)]
+)
+def test_short_piece_before_restart(opener, drop):
+    words = words_of(
+        [("Done.", 0.2, 1.0), (opener, 2.5, 2.81), ("we", 3, 3.2), ("can,", 3.3, 3.6), ("we", 4, 4.2), ("will.", 4.3, 5)]
+    )
+    found, pieces, removed = run_cut(words, 5.5)
+    assert (1 in removed) == drop
+    assert {2, 3} <= removed
+    assert len(pieces) == (2 if drop else 3)
+    if drop:
+        assert found[0]["words"] == [opener]
+        if opener == "uh":
+            assert found[0]["reason"] == "filler" and found[0]["cut0"] == found[1]["cut0"]
+            return
+        assert found[0]["reason"] == "false_start"
+        assert found[0]["cut0"] == found[1]["cut0"]
+        vetoes = [found[0]["id"]]
+        again, _, removed = run_cut(words, 5.5, unmatched=vetoes)
+        assert not vetoes and again[0]["why"] == "veto" and removed == {2, 3}
+
+
+def test_short_sentence_opener_without_restart_stays():
+    words = words_of([("Done.", 0.2, 1), ("and", 2.5, 2.7), ("continue.", 2.8, 3.5)])
+    assert not run_cut(words, 4)[2]
+
+
+def test_chapter_survives_the_trim_of_its_first_word(tmp_path):
+    from rushes.stages.cut import chapters_out
+
+    ctx = make_ctx(tmp_path, **{"plan.min_chapters": 2})
+    pieces = [{"src0": 0, "src1": 12, "out0": 0, "out1": 12}, {"src0": 16, "src1": 30, "out0": 12, "out1": 26}]
+    sents = [{"id": 0, "t0": 1, "t1": 11}, {"id": 1, "t0": 13, "t1": 29}]
+    plan = {"chapters": [{"id": 0, "title": "First"}, {"id": 1, "title": "Second"}]}
+    chapters, problems = chapters_out(plan, pieces, sents, {0, 1}, 26, ctx)
+    assert not problems and chapters[1]["t"] == 12
+
+
+def test_connector_between_two_restarts_combines_both_removals():
+    starts = [0.02, 0.54, 1.94, 2.46, 2.98, 3.5, 4.02, 4.54]
+    words = words_of([(w, t, t + 0.5) for w, t in zip("and we and use we we, use we".split(), starts, strict=True)])
+    found, pieces, removed = run_cut(words, 5.54)
+    assert removed == set(range(6))
+    assert len({(t["cut0"], t["cut1"]) for t in found}) == 1
+    assert pieces[0]["src0"] >= words[5]["t1"]

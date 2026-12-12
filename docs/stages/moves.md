@@ -50,7 +50,7 @@ eased camera path, the way an editor keeps a talking head alive:
   `ease-in`, `linear`, `ease-out`, so the speed carries across; `stroke` = `[part, parts]`, all `flow: true`) and the
   cut needs no cover. A move ends on a cut with a big face jump (30 px or more, or a cut retake / filler) near its
   planned end, and the next one starts 5% tighter or wider there: that small step covers the jump. Never two hard steps
-  at neighbouring cuts; any other visible jump inside the flow gets the 2-frame dissolve cover.
+  at neighbouring cuts; other jumps inside the flow follow the face matching rule below.
 - **Where the flow meets other moves** (a punch-in, a chapter start, a screen piece) its scale ends within 6% of the
   next piece's, and at least 4% away from it across a visible jump, so that cut both covers the jump and stays soft.
 - Flow moves are decisions (`move:<hash>`, a `considering` / `decided` pair each, reason quoting what is said) and are
@@ -61,7 +61,7 @@ eased camera path, the way an editor keeps a talking head alive:
 ### Hard punches and soft cuts
 
 A hard punch (a punch-in, a static cut cover, the cut back to wide after either) is kept only where it covers a jump
-cut, is at most 1.06x (a 6% step), and is softened: a cut whose scale steps 5.5% or more gets a **4-frame soft dissolve**
+cut and is at most 1.06x (a 6% step). Where face matching allows it, steps of 5.5% or more get a **4-frame soft dissolve**
 (2 frames when a piece beside it is shorter than 6 frames), so the change mixes over a few frames instead of landing on
 one. The framing change still covers the jump; the dissolve (`dissolves[]` with `soften: true`, `cuts[].soft` = its
 frames, id `cover:<hash>`) only softens it, so rejecting it in review leaves the cut covered. Two punch-ins are never
@@ -124,11 +124,15 @@ at 1080p) and chooses:
 | Face jump | Cover | Decision id and reason (examples) |
 |---|---|---|
 | under 6 px | none: the cut is invisible and stays as it is, with the reason in `cuts` | `no visible jump (the face moves 3 px at 1080p)` |
-| 6-30 px | a **2-frame dissolve** (a morph cut): the last frame before and the first after the cut are mixed 2/3 + 1/3 and 1/3 + 2/3; no frame is added or lost, audio sync is untouched | `cover:...` `2-frame dissolve: the face jumps 11 px at the cut (1080p)` |
-| 30 px and up | a **static reframe**: the piece after the cut is held at a fixed scale (1.06x in both styles, within the headroom cap), centred on the face, then the next cut returns to wide, so framings alternate; no animation; both 6% steps get a soft dissolve | `cover:...` `static reframe 1.06x: the face jumps 58 px at the cut (1080p)` |
+| 6-30 px | Clean cut unless the boxes nearly coincide, when a two-frame dissolve can cover the jump | `clean cut to avoid mixing displaced faces` |
+| 30 px and up | Static reframe at up to 1.06x when the piece and its neighbours allow it, otherwise the same matching rule applies | `static reframe 1.06x` |
 
-A cut where a retake, filler or false start was cut is always covered (a dissolve at least, even when the face did not move), whatever `max_per_min` and `min_gap_s` say. A static reframe needs room: a piece that already has a move, a neighbour whose framing would then match, or a scale
-cap under 1.04x fall back to a dissolve. Chapter starts and cuts hidden under the opaque part of a B-roll span get no
+**Face matching.** Two faces on the same rush are treated as the same presenter. All four corresponding box edges
+must land within 8 pixels at 1920×1080, both in the source and after applying the final camera crops on the frames
+either side of the cut. This applies to two-frame covers, soft cuts and presenter cards, including after retakes.
+Otherwise the existing reframe or plain cut stands. Transitions to other rushes and screen crossfades are unchanged.
+
+Chapter starts and cuts hidden under the opaque part of a B-roll span get no
 cover (a cover under a span's opaque part is dropped; a hidden cut is exempt as before). Covers are
 decisions with ids `cover:<hash>`, listed in the review pack's moves section next to the moves; rejecting one writes
 the usual `moves` veto (`kind` `cut-cover` or `dissolve`) and removes exactly that cover. Static covers sit in
@@ -136,10 +140,9 @@ the usual `moves` veto (`kind` `cut-cover` or `dissolve`) and removes exactly th
 framed face like any move); dissolves are listed in `dissolves` and a `cuts` entry carries `cover: "dissolve"`.
 Render applies the dissolves to the base picture in both the fast path and the window path. A covered cut that falls
 on a window edge (an overlay edge, or the split at eight runs) is still drawn: each window reads the one neighbouring
-frame, mixes it in and drops it, so the windows together equal one window. With no headroom for a punch-in the visible
-jump cuts still get a dissolve (it needs no scale); qa fails a `cover: "dissolve"` cut with no record in `dissolves`
+frame, mixes it in and drops it, so the windows together equal one window. QA fails a `cover: "dissolve"` cut with no record in `dissolves`
 and a `no visible jump` cut with no measured `jump_px`. B-roll hides a cut only in a span's opaque frames
-(`rushes.broll.opaque_frames`); a `screen+cam` span, whose presenter card shows the A-roll without the moves, hides no cut while `camoverlay.enabled` is on (that setting is part of the moves key). A covered cut inside such a card is tagged `cuts[].card`; camoverlay then mixes the 2-frame dissolve into the card's own pieces (the styled RGBA frames: picture, cut-out silhouette and shadow alike) (same frame count, `camoverlay.json` `dissolves`), and `moves_jump_cuts` counts the cut as covered only when that record exists.
+(`rushes.broll.opaque_frames`); a `screen+cam` span, whose presenter card shows the A-roll without the moves, hides no cut while `camoverlay.enabled` is on (that setting is part of the moves key). A covered cut eligible for a dissolve inside such a card is tagged `cuts[].card`; camoverlay then mixes the 2-frame dissolve into the card's own pieces (the styled RGBA frames: picture, cut-out silhouette and shadow alike) (same frame count, `camoverlay.json` `dissolves`), and `moves_jump_cuts` counts the cut as covered only when that record exists.
 
 With `moves.cover_screen_cuts = true` (the default), every visible cut between screen pieces gets deterministic
 coverage even though the main rush has no face. The planner alternates wide screen framing with a subtle zoom toward

@@ -20,11 +20,11 @@ With ``moves.flow`` the face pieces no moment took get the **flow** (``_plan_flo
 push-ins, drifts and pull-outs (kinds ``push-in`` / ``drift`` / ``pull-out``, ``flow`` true), so the frame is never still
 for longer than ``Style.idle_s``; it counts in ``max_per_min`` / ``min_gap_s`` after the moments' moves. A hard punch
 (punch-in, static cover, the cut back to wide) is at most ``1 + HARD_MAX`` and a cut that steps ``SOFT_FROM`` or more
-gets a short soft dissolve (``_soften``); qa's ``moves_cut_step`` fails a cut that steps more than ``MAX_CUT_STEP``.
+can get a short soft dissolve (``_soften``); qa's ``moves_cut_step`` fails a cut that steps more than ``MAX_CUT_STEP``.
 
 A jump cut no move changes the framing across gets a **cut cover** (the quiet category, ``COVER_KINDS``, id prefix
 ``cover:``; never animated, no SFX, outside ``max_per_min`` and ``min_gap_s``). A visible face jump gets a static
-reframe (alternating wide and ``Style.cover``) or, for a small jump or no room, a short dissolve. Screen-main cuts
+reframe or a clean cut. Only closely matching face boxes may dissolve on the same rush. Screen-main cuts
 alternate a subtle screen reframe and, when visible, pulse the camera overlay; without safe scale headroom they
 crossfade. A jump the face does not make (under ``SEE_PX``) stays as it is, with the reason in ``cuts``. qa's
 ``moves_jump_cuts`` only checks cuts with no exemption and no dissolve. Each move's ``reason`` quotes the moment
@@ -47,14 +47,15 @@ import math
 import re
 from dataclasses import dataclass, field
 
-from ..render.camera import Seg, clamp_centre, move_segments, sample, transform_at
+from ..render.camera import Seg, clamp_centre, move_segments, sample, transform_at, zoom_box
 from .prosody import LIFT_WEIGHT, SAL_FLOOR
 
 MIN_STEP = 0.04  # the smallest scale change that reads as a new framing at a jump cut
 NO_COVER = "no room for a cut cover here"  # a visible jump nothing could cover (a one-frame piece, no neighbour room)
 COVER_KINDS = ("cut-cover", "dissolve")  # the quiet category: never animated, no SFX, outside max_per_min / min_gap_s
 SEE_PX = 6.0  # a face that moves less than this across a cut (px at 1080p) makes an invisible jump: left as it is
-STATIC_PX = 30.0  # from this much a jump gets a static reframe; between SEE_PX and this, a short dissolve
+STATIC_PX = 30.0  # from this much a jump gets a static reframe when possible
+MATCH_PX = 8.0  # maximum displacement of any face box edge at 1080p for a dissolve
 DISSOLVE_FRAMES = 2  # the two frames around the cut are mixed (a morph cut): no frame is added or lost
 EDGE_S = 1.0  # the face is compared over this long before and after the cut
 OPEN_S = 2.5  # a cut-in lands on a salient sentence that starts within this many seconds of the piece start
@@ -274,7 +275,7 @@ def plan(
         lo_p = hi_p - PUNCH_GAP
     punch_ok = lo_p >= 1.0 + MIN_STEP - 1e-9
     if not punch_ok:
-        out.warnings.append(f"no headroom for punch-ins (scale cap {cap:.3f}); visible jump cuts get a dissolve")
+        out.warnings.append(f"no headroom for punch-ins (scale cap {cap:.3f})")
 
     # edits.json moves: review rejects (hide) and framings (a crop centre and / or scale a reviewer set in the studio)
     vetoes = [(str(v["kind"]), float(v["t"])) for v in cfg.get("vetoes") or [] if v.get("hide")]
@@ -495,6 +496,21 @@ def plan(
             vetoed_punch.add(m["piece"])
     moves = kept
     opaque_cut = lambda f: hidden_cut(opaque, f)  # noqa: E731
+    # Check the final camera path, including review edits. Cards show the unscaled source.
+    total = max([frames, *(g.f1 for g in segments(moves))])
+    sc, cx, cy = sample(segments(moves), total)
+    clean = set()
+    for k in range(1, len(pieces)):
+        f = int(pieces[k]["f0"])
+        a, b = info[k - 1]["edge1"], info[k]["edge0"]
+        if info[k - 1]["kind"] != "face" or info[k]["kind"] != "face":
+            continue
+        if pieces[k - 1].get("rush", "main") != pieces[k].get("rush", "main"):
+            continue
+        left = zoom_box(a, sc[f - 1], cx[f - 1], cy[f - 1])
+        right = zoom_box(b, sc[f], cx[f], cy[f])
+        if not (_boxes_match(a, b) and _boxes_match(left, right)):
+            clean.add(f)
     kept_d = []
     for d in dissolves:
         hid = opaque_cut(d["f"])
@@ -506,20 +522,20 @@ def plan(
         elif vetoed("dissolve", d["src0"]):
             out.considered.append(_skip(pieces[d["piece"]], "dissolve", f"vetoed in review ({d['id']})"))
             vetoed_dissolve.add(d["piece"])
+        elif d["f"] in clean:
+            seen[d["piece"]] = "clean cut to avoid mixing displaced faces"
         else:
             kept_d.append(d)
     dissolves = kept_d
     dis_at = {d["f"] for d in dissolves}
     screen_cuts = {int(pieces[k]["f0"]) for k in range(1, len(pieces)) if info[k]["kind"] == info[k - 1]["kind"] == "screen"}
-    skip = {int(d["f"]) for d in dissolves} | screen_cuts  # a dissolve already; screen cuts keep their own coverage
+    skip = {int(d["f"]) for d in dissolves} | screen_cuts | clean
     soft = _soften(out, pieces, moves, skip, fps, frames, opaque, vetoed, rev_of, ms)
     soft_at = {d["f"]: d["frames"] for d in soft}
     dissolves += soft
 
     # the jump cuts: covered when the framing changes by MIN_STEP across the cut (qa's moves_jump_cuts), else the
     # reason it is left as it is. Most cuts have nothing salient to land on; that is by design, not a failure.
-    total = max([frames, *(g.f1 for g in segments(moves))]) if moves else frames
-    sc, _, _ = sample(segments(moves), total) if moves and total else ([], [], [])
     starts = {int(m["f0"]) for m in moves if m["kind"] == "punch-in"}
     for k in range(1, len(pieces)):
         i, prev, f = info[k], info[k - 1], int(pieces[k]["f0"])
@@ -567,7 +583,7 @@ def plan(
         if f in soft_at and why is None:
             cut["soft"] = soft_at[f]  # the framing change is softened by a short dissolve
         card = next((str(c[2]) for c in cfg.get("cards") or [] if int(c[0]) < f < int(c[1])), None)
-        if card and why is None:
+        if card and why is None and f not in clean:
             cut["card"] = card  # the presenter card shows the A-roll here, without the camera moves: camoverlay dissolves it
         out.cuts.append(cut)
         if why is not None and why != NO_COVER and k not in seen:
@@ -946,6 +962,13 @@ def _soften(out, pieces, moves, skip, fps, frames, opaque, vetoed, rev_of, ms) -
 
 
 # ------------------------------------------------------------------------------------------------ cut covers
+
+
+def _boxes_match(a: list[float], b: list[float]) -> bool:
+    """All four edges must nearly coincide, including changes of height or width."""
+    x, y, w, h = a
+    u, v, r, s = b
+    return max(abs(x - u) * 1920, abs(y - v) * 1080, abs(x + w - u - r) * 1920, abs(y + h - v - s) * 1080) <= MATCH_PX
 
 
 def _face_jump(a: list[float] | None, b: list[float] | None) -> float:

@@ -565,7 +565,7 @@ def screen_plan(
     outputs=["work/moves.json", "work/screen.json"],
     needs=[*(f"work/{n}.json" for n in (*INPUTS, "broll", "cards", "layout")), "work/voice.wav"],
     writes=["work/edits_moves.json"],
-    version=2,
+    version=3,
     tool="ffmpeg",
 )
 def moves(ctx: Ctx) -> None:

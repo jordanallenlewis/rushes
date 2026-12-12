@@ -331,9 +331,13 @@ def chapters_out(
         if sid not in S:
             continue
         t = out_time(pieces, S[sid]["t0"])
+        if t is not None:
+            t = max(0.0, t - pre)
+        else:  # a word trim removed the chapter opener, but its sentence continues
+            t = next((p["out0"] for p in pieces if S[sid]["t0"] < p["src0"] < S[sid]["t1"]), None)
         if t is None:
             continue
-        t = 0.0 if not chs else round(max(0.0, t - pre), 2)
+        t = 0.0 if not chs else round(t, 2)
         if chs and t - chs[-1]["t"] < gap:
             continue
         chs.append({"t": t, "title": title, "id": sid})
@@ -532,11 +536,6 @@ def word_trims(
             previous = []
     refs = [str(x) for x in ed.get("keep_trims", [])]
     unmatched = trimlib.annotate(found, "main", keep=refs, kinds=kinds, previous=previous)
-    if unmatched:
-        log(
-            f"cut: {len(unmatched)} edits.json keep_trims entries name no trim (listed in trims.json unmatched_vetoes): "
-            + ", ".join(unmatched[:8])
-        )
     if not any(t["action"] == "cut" for t in found):
         return found, set(), timing, unmatched
     if timing == "aligned":  # per word: a trim is cut only when its words and both neighbours aligned
@@ -558,6 +557,7 @@ def word_trims(
         0.01,
         min_gap=float(ctx.p("cut.min_gap", 0.2)),
         max_pause=E["max_pause"],
+        handle=float(ctx.p("audio.crossfade_ms", 10)) / 2000 if ctx.p("audio.joins", "crossfade") == "crossfade" else 0,
         min_trim=float(ctx.p("cut.min_trim", 0.12)),
         fps=float(read_artifact(ctx.w("ingest.json"), "ingest")["fps"]),
     )
@@ -714,7 +714,9 @@ def build_edl(ctx: Ctx, extra_cut: set[int] | None = None, _degraded: tuple[str,
         word_trims(ctx, words, sent_of, kept, ed, E) if eng == "words" else ([], set(), "none", [])
     )
     if eng == "words" and removed:
-        pieces, removed = trimlib.apply(words, kept, sents, E, found, ing["duration"])
+        pieces, removed = trimlib.apply(
+            words, kept, sents, E, found, ing["duration"], unmatched=unmatched, lang=str(ctx.p("transcribe.language", "en"))
+        )
     elif eng == "words":
         pieces = build_pieces(words, kept, sents, E)
     elif eng == "silence":
@@ -723,6 +725,11 @@ def build_edl(ctx: Ctx, extra_cut: set[int] | None = None, _degraded: tuple[str,
         pieces = auto_editor_pieces(ctx.w("voice.wav"), ctx, E, db)
     else:
         pieces = [{"src0": 0.0, "src1": ing["duration"], "sids": [s["id"] for s in sents]}]
+    if unmatched:
+        log(
+            f"cut: {len(unmatched)} edits.json keep_trims entries name no trim (listed in trims.json unmatched_vetoes): "
+            + ", ".join(unmatched[:8])
+        )
     forbidden = [(w["t0"], w["t1"]) for w in words if sent_of.get(w["i"]) not in kept] if eng == "words" else []
     forbidden += [(t["cut0"], t["cut1"]) for t in found if t["action"] == "cut"]
     edge_info: dict = {}
@@ -860,6 +867,9 @@ def build_edl(ctx: Ctx, extra_cut: set[int] | None = None, _degraded: tuple[str,
     joins = trim_joins(pieces, [(t["cut0"], t["cut1"]) for t in found if t["action"] == "cut"])
     share = aligned_share(words)
     write_trims(ctx, found, timing, joins, unmatched, share)
+    for t in found:
+        if t["action"] == "cut" and "explanation" in t:
+            ctx.events.decided("word trim", t["explanation"], chosen=t["words"], decision_id=t["id"])
     if ctx.p("render.export_timeline", True):
         off = master_offset_s(edl)
         if not write_otio(pieces, out_fps, ing["main"], ctx.o("timeline.otio"), intro, intro_file, off):
@@ -918,9 +928,11 @@ def _cut_inputs(ctx: Ctx) -> list[Path]:
 
 @stage(
     "cut",
-    version=2,
+    version=4,
     reads=[
         "cut",
+        "audio.joins",
+        "audio.crossfade_ms",
         "plan.chapter_min_gap",
         "plan.min_chapters",
         "intro.place",

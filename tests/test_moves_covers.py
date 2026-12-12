@@ -136,7 +136,7 @@ def test_screen_cut_safety_stays_on_when_decorative_moves_are_off():
     assert all(M.gates(p.doc())[0].values())
 
 
-def test_a_cover_next_to_a_punch_in_falls_back_to_a_dissolve():
+def test_a_cover_next_to_a_punch_in_leaves_displaced_faces_clean():
     pieces = make_pieces([3.0] * 4)
     boxes = [box(), box(0.03), box(0.06), box(0.09)]
     p = plan(pieces, boxes, scores=[0, 0, 0.9, 0], min_gap_s=0)  # piece 2 is punched: the cut into 1 cannot go tight
@@ -233,14 +233,8 @@ def test_rejecting_a_cover_vetoes_exactly_it(tmp_path):
     (ctx.take / "edits.json").write_text(json.dumps({"schema": "rushes.edits/2", "moves": r["edits"]["moves"]}))
     _events(ctx)
     after = read_artifact(ctx.w("moves.json"), "moves")
-    # the cover's own soft cuts (the dissolves that soften its scale step) go with it
-    a_ids = {m["id"] for m in after["moves"]} | {d["id"] for d in after["dissolves"] if not d.get("soften")}
-    b_ids = {m["id"] for m in before["moves"]} | {d["id"] for d in before["dissolves"] if not d.get("soften")}
-    assert a_ids == b_ids - {c["id"]}
-    gone = {d["f"] for d in before["dissolves"] if d.get("soften")} - {d["f"] for d in after["dissolves"] if d.get("soften")}
-    assert gone == {m["f0"] for m in before["moves"] if m["id"] == c["id"]} | {
-        m["f1"] for m in before["moves"] if m["id"] == c["id"]
-    }
+    assert not before["dissolves"] and not after["dissolves"]
+    assert {m["id"] for m in after["moves"]} == {m["id"] for m in before["moves"]} - {c["id"]}
 
 
 # ------------------------------------------------------------------ review findings
@@ -323,6 +317,8 @@ def test_a_covered_cut_inside_a_presenter_card_is_tagged_and_the_gate_wants_the_
     pieces = make_pieces([3.0] * 4)
     span = [pieces[1]["f0"] - 10, pieces[2]["f1"] + 10, "broll:card"]
     p = plan(pieces, [box(), box(0.03), box(0.03), box(0.03)], cards=[span])
+    assert not any(c.get("card") for c in p.cuts)  # the card must not mix the displaced face either
+    p = plan(pieces, [box(), box(0.004), box(), box()], cards=[span])
     doc = p.doc()
     tagged = {c["f"]: c.get("card") for c in doc["cuts"]}
     assert tagged[pieces[1]["f0"]] == "broll:card" and tagged[pieces[2]["f0"]] == "broll:card"
@@ -331,3 +327,12 @@ def test_a_covered_cut_inside_a_presenter_card_is_tagged_and_the_gate_wants_the_
     dissolves = [{"f": pieces[1]["f0"], "broll": "broll:card"}, {"f": pieces[2]["f0"], "broll": "broll:card"}]
     assert M.gates({**doc, "_camoverlay": {"dissolves": dissolves}})[0]["moves_jump_cuts"]
     assert not M.gates({**doc, "_camoverlay": {"dissolves": dissolves[:1]}})[0]["moves_jump_cuts"]
+
+
+def test_clean_cut_checks_position_and_size_and_leaves_other_footage_alone():
+    pieces = make_pieces([3.0] * 3)
+    for changed in (box(0.01), box(w=0.17), (0.42, 0.2, 0.16, 0.3)):
+        p = plan(pieces, [box(), changed, changed])
+        assert not p.dissolves
+    pieces[1]["rush"] = "other"
+    assert plan(pieces, [box(), box(0.01), box(0.01)]).dissolves

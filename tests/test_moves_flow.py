@@ -1,5 +1,5 @@
-"""Eased camera motion (moves.flow): slow continuous push-ins, pull-outs and drifts on face pieces, soft hard punches
-(at most 1.06x, softened by a short dissolve) and qa's per-cut scale-step gate (``moves_cut_step``)."""
+"""Eased camera motion (moves.flow): slow continuous push-ins, pull-outs and drifts on face pieces, hard punches
+(at most 1.06x) and qa's per-cut scale-step gate (``moves_cut_step``)."""
 
 import pytest
 from hypothesis import example, given, settings
@@ -81,7 +81,7 @@ def test_screen_and_hidden_cuts_are_not_measured():
 
 
 @pytest.mark.parametrize("style", ["subtle", "energetic"])
-def test_hard_punches_are_at_most_1_06_and_softened_by_a_short_dissolve(style):
+def test_hard_punches_are_at_most_1_06_and_keep_a_clean_face_cut(style):
     pieces = make_pieces([3.0] * 5)
     plan = M.plan(pieces, words_for(pieces), track(pieces, [box()] * 5), FPS, cfg(style=style, min_gap_s=0),
                   chapters=[], sentences=sentences_for(pieces), salience=salience_for(pieces, [0.9] * 5))  # fmt: skip
@@ -93,26 +93,25 @@ def test_hard_punches_are_at_most_1_06_and_softened_by_a_short_dissolve(style):
         step = abs(sc[c["f"]] - sc[c["f"] - 1])
         assert step <= M.HARD_MAX + 1e-9
         if step >= M.SOFT_FROM - 1e-9:
-            d = soft[c["f"]]
-            assert 2 <= d["frames"] <= 4 and d["id"].startswith("cover:") and "soft" in d["reason"]
-            assert c["exempt"] is None and c["coverage"] == "framing-change" and c["soft"] == d["frames"]
-    assert soft, "a 1.06x punch is softened"
+            assert c["coverage"] == "framing-change" and "soft" not in c
+    assert not soft
     assert all(M.gates(plan.doc())[0].values())
 
 
-def test_static_cut_cover_is_1_06_and_softened():
+def test_static_cut_cover_is_1_06_and_clean():
     pieces = make_pieces([3.0] * 4)
     plan = M.plan(pieces, words_for(pieces), track(pieces, [box(), box(0.03), box(0.03), box(0.03)]), FPS, cfg(),
                   chapters=[], sentences=sentences_for(pieces), salience=salience_for(pieces, [0.0] * 4))  # fmt: skip
     (m,) = plan.moves
     assert m["cover"] == "static" and m["scale0"] == pytest.approx(1.06)
-    assert {d["f"] for d in plan.dissolves if d.get("soften")} == {pieces[1]["f0"], pieces[2]["f0"]}
+    assert not plan.dissolves
     assert all(M.gates(plan.doc())[0].values())
 
 
 def test_a_vetoed_soft_dissolve_keeps_the_cut_covered_by_its_framing_change():
     pieces = make_pieces([3.0] * 4)
     boxes = [box(), box(0.03), box(0.03), box(0.03)]
+    pieces[1]["rush"] = "other"  # transitions to and from other material still soften
     first = M.plan(pieces, words_for(pieces), track(pieces, boxes), FPS, cfg(), chapters=[],
                    sentences=sentences_for(pieces), salience=salience_for(pieces, [0.0] * 4))  # fmt: skip
     d = next(d for d in first.dissolves if d.get("soften"))
@@ -175,17 +174,18 @@ def test_one_move_runs_across_cuts_with_no_visible_jump():
     assert all(M.gates(plan.doc())[0].values())
 
 
-def test_visible_jumps_inside_the_flow_are_covered_and_never_two_hard_steps_in_a_row():
+def test_displaced_faces_in_flow_stay_clean_without_two_hard_steps_in_a_row():
     pieces = make_pieces([2.5] * 16)
     boxes = [box(0.03 * (k % 2)) for k in range(16)]  # 58 px at every cut
     plan = flow_plan(pieces, boxes)
     sc = scales(plan, pieces)
-    dis = {d["f"]: d for d in plan.dissolves}
+    assert not plan.dissolves
     hard = []
     for c in plan.cuts:
         step = abs(sc[c["f"]] - sc[c["f"] - 1])
         assert step <= M.HARD_MAX + 1e-9
-        assert c["exempt"] is None and (step >= M.MIN_STEP - 1e-9 or c["f"] in dis)
+        if step < M.MIN_STEP - 1e-9:
+            assert "clean cut" in c["exempt"]
         hard.append(step >= M.MIN_STEP - 1e-9)
     assert not any(a and b for a, b in zip(hard, hard[1:]))
     assert all(M.gates(plan.doc())[0].values())

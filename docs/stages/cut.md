@@ -121,6 +121,10 @@ advice: cut derives the advice again from the current language, setting and alig
 The cut points are not the word times (aligned times
 mark letter onsets): each is the quietest 10 ms frame between the kept word and the removed sound, found in the voice
 envelope, nearest the kept speech, with `min_gap` of quiet left when there is room and the pause under `max_pause`.
+The planner follows the voiced run back from the first removed word and forward from the last, bounded by the
+neighbouring kept words when speech runs together. These limits take priority over padding. The cut rounds away
+from the removed voice and reserves half of `audio.crossfade_ms` on each side where space permits.
+
 Touching trims are one removal. Its cut points are put on frames (the removal widens to the next frame, so snapping
 leaves them be), and no removed word may stay half or more outside it, beyond a slack of two frames that is never
 more than a quarter of the word: else `why: tight`. A kept stretch between removals shorter than `min_piece` keeps the later removal
@@ -131,6 +135,11 @@ extracts each piece and concatenates them losslessly, as for any cut. Captions l
 `caption_dropped_words` and the captions leave it out. A kept false start stays in the captions (leaving out seconds
 of speech would show a gap where the voice goes on), and qa's `edit_no_repeats` fails on it. The validator rejects an EDL in which a removed word lies half or more inside the
 pieces, beyond the same slack (two frames, at most a quarter of the word): what passes refine passes here.
+
+An English “and” or “so,” alone in a piece under one second immediately before a removed false start goes with the
+restart. The connector gets its own vetoable `false_start` decision sharing the removal span. Adjacent filler trims
+already share that span when enabled. Answers, contrasts such as “but”, and openers that continue without a cut
+stay. A chapter whose first word was trimmed starts at the first surviving piece of that sentence.
 
 **Every trim is a review decision.** `work/trims.json` (`rushes.trims/1`) lists every candidate, cut or not:
 

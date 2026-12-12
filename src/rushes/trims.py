@@ -18,6 +18,7 @@ import re
 
 import numpy as np
 
+from . import edges
 from .decision_id import decision_key, digest, ms
 
 KINDS = ("filler", "repeat", "false_start")
@@ -467,6 +468,7 @@ def refine(
     max_pause: float = 0.75,
     min_trim: float = 0.12,
     fps: float | None = None,
+    handle: float = 0.0,
 ) -> None:
     """Set ``cut0``/``cut1`` of every active trim (touching trims are one removal and share them).
 
@@ -479,6 +481,7 @@ def refine(
     word may stay half or more (beyond ``removed_slack``) outside its removal; with ``fps`` the cut points are put on
     frames first. No room (or a word would): ``why: tight``; a removal shorter than ``min_trim``: ``why: min_trim``. The words a removal takes out are listed in
     the EDL (``trimmed_words``), so captions never show them whatever their aligned times say."""
+    floor = edges.speech_relative_floor(env)
     loud = _loud_level(env)
     end = len(env) * hop
     for g in _groups(found):
@@ -492,6 +495,8 @@ def refine(
         lo = p_end + TAIL if prev else max(0.0, first["t0"] - 0.5)
         hi = n_start - HEAD if nxt else min(end, last["t1"] + 0.5)
         why = None
+        if hi - lo < min_trim:  # give up the handles on kept speech before giving up a continuous restart
+            lo, hi = p_end, n_start
         if hi - lo < min_trim:
             why = "tight"
         else:
@@ -515,9 +520,19 @@ def refine(
                 c0 = s0 if s0 >= lo - 1e-9 else math.ceil(c0 * fps - 1e-6) / fps
                 c1 = s1 if s1 <= hi + 1e-9 else math.floor(c1 * fps + 1e-6) / fps
                 extra = 0.0
+            # In continuous speech, bound the voiced run at the kept neighbours. Give the
+            # crossfade its handles where possible, sacrificing padding before speech.
+            onset = edges.onset_back(env, first["t0"], floor, lo=p_end, hop=hop)
+            stop = edges.voice_end(env, last["t1"], floor, hi=n_start, hop=hop)
+            left = min(first["t0"] - handle, max(p_end, onset - handle))
+            right = max(last["t1"] + handle, min(n_start, stop + handle))
+            c0 = min(c0, math.floor(left * fps + 1e-6) / fps if fps else left)
+            c1 = max(c1, math.ceil(right * fps - 1e-6) / fps if fps else right)
             # whatever the envelope says (one with no quiet in it, or quieter inside the words than around them), no
             # removed word may stay half or more outside the removal (``outside_too_much``, the validator's rule)
-            if any(outside_too_much(w, c0, c1, extra) for w in words[w0 : w1 + 1]):
+            if (prev and c0 < p_end - 0.03) or (nxt and c1 > n_start + 0.03):
+                why = "tight"
+            elif any(outside_too_much(w, c0, c1, extra) for w in words[w0 : w1 + 1]):
                 why = "tight"
             elif c1 - c0 < min_trim:
                 why = "min_trim"
@@ -558,7 +573,15 @@ def subtract(pieces: list[dict], spans: list[tuple[float, float]]) -> list[dict]
 
 
 def apply(
-    words: list[dict], kept: set[int], sents: list[dict], E: dict, found: list[dict], duration: float
+    words: list[dict],
+    kept: set[int],
+    sents: list[dict],
+    E: dict,
+    found: list[dict],
+    duration: float,
+    *,
+    unmatched: list[str] | None = None,
+    lang: str = "en",
 ) -> tuple[list[dict], set[int]]:
     """Sentence pieces (``cut.build_pieces``) minus the active trims -> (pieces, removed word indices). A part of a
     piece that a removal leaves shorter than ``min_piece`` with speech in it keeps the removal next to it instead
@@ -566,6 +589,33 @@ def apply(
     from .stages.cut import build_pieces  # noqa: PLC0415
 
     base = build_pieces(words, kept, sents, E)
+    # Include a stranded sentence opener in the restart before testing min_piece.
+    # Fillers already have their own candidate and share the span via _groups.
+    for group in _groups(found):
+        restart = group[0]
+        i = restart["w0"] - 1
+        if restart["reason"] != "false_start" or i < 1 or lang.split("-")[0] != "en":
+            continue
+        # A contrast or alternative ("but", "or") may carry the meaning of the reply.
+        if words[i]["w"].lower() not in {"and", "and,", "so,"} or any(t["w0"] <= i <= t["w1"] for t in found):
+            continue
+        if not any(s["w0"] <= i and restart["w1"] < s["w1"] for s in sents if s["id"] in kept):
+            continue
+        piece = next((p for p in base if p["src0"] <= words[i]["t0"] < restart["cut0"] <= p["src1"]), None)
+        if not piece or words[i - 1]["t1"] > piece["src0"] or restart["cut0"] - piece["src0"] >= 1:
+            continue
+        opener = _cand(words, "false_start", i, i)
+        missing = annotate([opener], restart["rush"], keep=unmatched)
+        if unmatched:
+            unmatched[:] = missing
+        found.insert(found.index(restart), opener)
+        if opener["action"] == "cut":
+            opener["explanation"] = "isolated connector under one second before a removed restart"
+            opener["cut0"], opener["cut1"] = piece["src0"], restart["cut1"]
+    # The connector can bridge two removals. All decisions then share the outer bounds.
+    for group in _groups(found):
+        for t in group:
+            t["cut0"], t["cut1"] = group[0]["cut0"], group[-1]["cut1"]
     while True:
         groups = [g for g in _groups(found) if "cut0" in g[0]]
         spans = [(g[0]["cut0"], g[0]["cut1"]) for g in groups]
