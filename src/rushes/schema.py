@@ -123,6 +123,41 @@ SPEC: dict[str, dict[str, tuple]] = {
             {"minimum": 0},
         ),
     },
+    "generate": {
+        "enabled": (B, "Allow configured media generators. Off uses only the deterministic local plate.", {}),
+        "provider": (
+            S,
+            "Generation provider: auto follows generate.preference then available local providers; a kind:name value pins one; none uses the deterministic plate.",
+            {},
+        ),
+        "preference": (
+            L,
+            "Provider ids allowed and preferred by auto, in order. Cloud API and CLI providers are considered only when listed here.",
+            {"items": {"type": S}},
+        ),
+        "send_frames": (B, "Allow reference frames to be sent to a configured generator. Off by default.", {}),
+        "timeout_s": (F, "Seconds to wait for one generation provider attempt before falling back.", {"minimum": 1}),
+        "max_per_run": (I, "Maximum non-fallback generations in one run; 0 means unlimited.", {"minimum": 0}),
+        "providers": (
+            D,
+            "Settings keyed by provider id. Each provider receives only its own model, endpoint environment names, "
+            "request fields, supported sizes, and optional timeout override.",
+            {
+                "additionalProperties": {
+                    "type": D,
+                    "additionalProperties": False,
+                    "properties": {
+                        "model": {"type": S},
+                        "base_url_env": {"type": S},
+                        "api_key_env": {"type": S},
+                        "sizes": {"type": L, "items": {"type": S, "pattern": "^(?:[1-9][0-9]*x[1-9][0-9]*|auto)$"}},
+                        "fields": {"type": L, "items": {"type": S}},
+                        "timeout_s": {"type": F, "minimum": 1},
+                    },
+                }
+            },
+        ),
+    },
     "models": {
         "auto_fetch_core": (
             B,

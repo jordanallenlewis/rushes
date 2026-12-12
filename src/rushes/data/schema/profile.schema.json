@@ -206,6 +206,77 @@
     }
    }
   },
+  "generate": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "enabled": {
+     "type": "boolean",
+     "description": "Allow configured media generators. Off uses only the deterministic local plate."
+    },
+    "provider": {
+     "type": "string",
+     "description": "Generation provider: auto follows generate.preference then available local providers; a kind:name value pins one; none uses the deterministic plate."
+    },
+    "preference": {
+     "type": "array",
+     "description": "Provider ids allowed and preferred by auto, in order. Cloud API and CLI providers are considered only when listed here.",
+     "items": {
+      "type": "string"
+     }
+    },
+    "send_frames": {
+     "type": "boolean",
+     "description": "Allow reference frames to be sent to a configured generator. Off by default."
+    },
+    "timeout_s": {
+     "type": "number",
+     "description": "Seconds to wait for one generation provider attempt before falling back.",
+     "minimum": 1
+    },
+    "max_per_run": {
+     "type": "integer",
+     "description": "Maximum non-fallback generations in one run; 0 means unlimited.",
+     "minimum": 0
+    },
+    "providers": {
+     "type": "object",
+     "description": "Settings keyed by provider id. Each provider receives only its own model, endpoint environment names, request fields, supported sizes, and optional timeout override.",
+     "additionalProperties": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "model": {
+        "type": "string"
+       },
+       "base_url_env": {
+        "type": "string"
+       },
+       "api_key_env": {
+        "type": "string"
+       },
+       "sizes": {
+        "type": "array",
+        "items": {
+         "type": "string",
+         "pattern": "^(?:[1-9][0-9]*x[1-9][0-9]*|auto)$"
+        }
+       },
+       "fields": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        }
+       },
+       "timeout_s": {
+        "type": "number",
+        "minimum": 1
+       }
+      }
+     }
+    }
+   }
+  },
   "models": {
    "type": "object",
    "additionalProperties": false,
