@@ -45,7 +45,7 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__
-from .engines.ports import PORTS, EngineCtx, EngineError
+from .engines.ports import PORTS, EngineCtx, EngineError, ProviderCreationError
 from .engines.remote import PROTOCOL, PROTOCOL_MINOR, SHA_RE, decode_value, encode_value, safe_relpath
 from .events import relay
 
@@ -419,9 +419,12 @@ def worker_engines(engine_ids: Sequence[str] | None = None) -> dict[str, Any]:
     return out
 
 
-def _child_error(eid: str, backend: str, error: BaseException) -> dict[str, str]:
+def _child_error(eid: str, backend: str, error: BaseException) -> dict[str, Any]:
     if isinstance(error, EngineError):
-        return {"kind": error.kind, "message": error.message}
+        out = {"kind": error.kind, "message": error.message}
+        if getattr(error, "provider_creation_failed", False):
+            out["provider_creation_failed"] = True
+        return out
     if isinstance(error, MemoryError) or "outofmemory" in type(error).__name__.lower():
         return {"kind": "oom", "message": f"{eid} ran out of memory on the worker"}
     return {"kind": "failed", "message": f"{eid} on the worker's {backend}: {type(error).__name__}: {error}"}
@@ -1079,6 +1082,7 @@ class Worker:
         job_warn: Callable[[object], None],
         job_diagnostics: Callable[[dict], None],
         vram: dict,
+        provider_retry: bool = False,
     ) -> Any:
         """Run one GPU job in a reusable isolated child while watching cancellation and VRAM."""
         key = self._warm_key(eid, backend, params)
@@ -1089,7 +1093,8 @@ class Worker:
         vram["child_peak"] = before
         vram["reused"] = reused
         result: Any = None
-        error: dict[str, str] | None = None
+        error: dict[str, Any] | None = None
+        max_frames = 0
         cancel_at: float | None = None
         t_job = time.monotonic()
         stderr_at = child.stderr_path.stat().st_size if child.stderr_path.exists() else 0
@@ -1130,6 +1135,8 @@ class Worker:
                 elif kind == "diagnostics":
                     job_diagnostics(value)
                 elif kind == "event":
+                    if isinstance(value, dict) and isinstance(value.get("frames"), int):
+                        max_frames = max(max_frames, value["frames"])
                     emit(value)
                 elif kind == "result":
                     result = value
@@ -1158,6 +1165,7 @@ class Worker:
             and (result is not None or error is not None)
             and not control.event.is_set()
             and (error or {}).get("kind") != "oom"
+            and not (error or {}).get("provider_creation_failed")
             and self.child_idle_s > 0
             and self.sessions.policy.keep_warm != "none"
             and (_free(after_job) is None or _free(after_job) >= self.sessions.policy.headroom_mib)
@@ -1179,7 +1187,38 @@ class Worker:
         if control.event.is_set():
             raise EngineError("failed", f"remote job cancelled ({control.reason or 'client request'})")
         if error is not None:
-            raise EngineError(error.get("kind", "failed"), error.get("message", f"{eid} child failed"))
+            message = error.get("message", f"{eid} child failed")
+            if error.get("provider_creation_failed"):
+                provider_error = ProviderCreationError(error.get("kind", "unavailable"), message)
+                if not provider_retry:
+                    control.check()
+                    job_log("model provider creation failed; retrying once in a fresh child")
+                    job_diagnostics({"provider_retry": {"attempt": 2, "reason": str(message)[:300]}})
+                    _rmtree(out)
+                    out.mkdir()
+
+                    def retry_emit(value: dict) -> None:
+                        frames = value.get("frames") if isinstance(value, dict) else None
+                        if not isinstance(frames, int) or frames > max_frames:
+                            emit(value)
+
+                    return self._isolated_run_child(
+                        eid,
+                        req,
+                        backend,
+                        params,
+                        out,
+                        threads,
+                        control,
+                        retry_emit,
+                        job_log,
+                        job_warn,
+                        job_diagnostics,
+                        vram,
+                        provider_retry=True,
+                    )
+                raise provider_error
+            raise EngineError(error.get("kind", "failed"), message)
         if result is None:
             code = exitcode
             kind = "oom" if code in (-9, 9, 137, -1073741801, -1073741676, -1073740791) else "failed"

@@ -27,6 +27,7 @@ def _run(
     req: WorkerIsolationReq,
     *,
     params: dict | None = None,
+    emit=None,
 ) -> tuple[dict, WorkerIsolationRes]:
     result = worker.run(
         {
@@ -40,7 +41,7 @@ def _run(
             "params": params or {},
             "req": encode_value(req, {}),
         },
-        lambda _line: None,
+        emit or (lambda _line: None),
     )
     decoded = decode_value(result["res"], lambda *_: None, ("rushes.",))
     assert isinstance(decoded, WorkerIsolationRes)
@@ -161,6 +162,52 @@ def test_ordinary_engine_error_keeps_the_child(tmp_path):
             pid = worker._warm_children[0].process.pid
         result = _run(worker, 2, WorkerIsolationReq())[1]
         assert result.pid == pid and result.loads == 1
+    finally:
+        worker.close()
+
+
+def test_provider_creation_failure_retries_in_a_fresh_child(tmp_path):
+    worker = _worker(tmp_path)
+    lines = []
+    try:
+        _, result = _run(worker, 1, WorkerIsolationReq("provider_once"), emit=lines.append)
+        first_pid = next(line["diagnostics"]["provider_failure_pid"] for line in lines if "diagnostics" in line)
+        assert result.pid != first_pid
+        assert result.loads == 1
+        assert _gone(first_pid)
+        assert [line["frames"] for line in lines if "frames" in line] == [2, 3]
+        assert any("retrying once in a fresh child" in line.get("log", "") for line in lines)
+        assert any("provider_retry" in line.get("diagnostics", {}) for line in lines)
+    finally:
+        worker.close()
+
+
+def test_provider_creation_failure_only_retries_once(tmp_path):
+    worker = _worker(tmp_path)
+    try:
+        with pytest.raises(EngineError) as found:
+            _run(worker, 1, WorkerIsolationReq("provider_always"))
+        assert found.value.kind == "unavailable"
+        assert found.value.message == "fake provider unavailable"
+    finally:
+        worker.close()
+
+
+def test_cancelled_provider_creation_failure_is_not_retried(tmp_path):
+    worker = _worker(tmp_path)
+    lines = []
+
+    def cancel_on_failure(line):  # noqa: ANN001
+        lines.append(line)
+        if line.get("log") == "fake provider creation failed":
+            worker.cancel_job(f"{1:032x}")
+
+    try:
+        with pytest.raises(EngineError, match="ended the job"):
+            _run(worker, 1, WorkerIsolationReq("provider_always"), emit=cancel_on_failure)
+        failures = [line for line in lines if "provider_failure_pid" in line.get("diagnostics", {})]
+        assert len(failures) == 1
+        assert not any("provider_retry" in line.get("diagnostics", {}) for line in lines)
     finally:
         worker.close()
 

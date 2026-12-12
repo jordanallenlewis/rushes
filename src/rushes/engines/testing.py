@@ -14,7 +14,7 @@ from typing import Any
 
 import jsonschema
 
-from .ports import EngineCtx, EngineError, Manifest, Port, is_permissive
+from .ports import EngineCtx, EngineError, Manifest, Port, ProviderCreationError, is_permissive
 
 FAKE_PORT: Port = Port("fake", core=False)
 WORKER_TEST_PORT: Port = Port("workertest", core=False)
@@ -71,6 +71,23 @@ def worker_isolation(req: WorkerIsolationReq, ctx: EngineCtx) -> WorkerIsolation
         raise EngineError("oom", "fake worker out of memory")
     if req.action == "bad_input":
         raise EngineError("bad_input", "fake bad input")
+    if req.action in ("provider_once", "provider_always"):
+        from ..events import tick  # noqa: PLC0415 - only the isolated-worker fixture needs progress
+
+        marker = ctx.scratch.parent / "provider-failed-once"
+        if req.action == "provider_always" or not marker.exists():
+            tick(2, force=True)
+            marker.write_text("failed")
+            (ctx.scratch / "partial").write_text("discard me")
+            ctx.log("fake provider creation failed")
+            if ctx.diagnostics is not None:
+                ctx.diagnostics({"provider_failure_pid": os.getpid()})
+            raise ProviderCreationError("unavailable", "fake provider unavailable")
+        marker.unlink()
+        tick(1, force=True)
+        tick(3, force=True)
+        if (ctx.scratch / "partial").exists():
+            raise EngineError("failed", "the retry kept output from its first attempt")
     if req.action == "atexit_crash":  # a runtime that dies in interpreter teardown (CTranslate2 + CUDA on Windows)
         import atexit
 
