@@ -26,7 +26,7 @@ from ..picture import moves as M
 from ..pipeline import Ctx, stage
 from ..render.camera import clamp_centre
 from ..render.moves_io import load_segments, moves_input  # noqa: F401 (re-exported)
-from ..screen import median_chrome_bounds, ocr_boxes, select_salient_region, smooth_reframes
+from ..screen import median_chrome_bounds, ocr_boxes, score_salient_region, select_readable_region, smooth_reframes
 from ..timeline import output_fps, video_offset_s
 from ..util import jsonable, log, run
 
@@ -294,14 +294,20 @@ def _candidate_points(pieces: list[dict], screen_pieces: set[int]) -> list[dict]
     return [points[i] for i in sorted(set(keep))]
 
 
-def _overlay_box(ctx: Ctx) -> list[float] | None:
+def _overlay_box(ctx: Ctx, *, legacy: bool = False) -> list[float] | None:
     if not bool(ctx.p("camoverlay.enabled", False)):
         return None
     size, margin = float(ctx.p("camoverlay.size", 0.22)), float(ctx.p("camoverlay.margin", 0.025))
+    style = str(ctx.p("camoverlay.style", "rounded"))
     corner = str(ctx.p("camoverlay.corner", "auto"))
     left = corner in ("left", "bottom-left")
+    if legacy:
+        return [margin if left else 1 - margin - size, 1 - margin - size, size, size]
+    aspect = float(ctx.p("render.width", 1920)) / max(1.0, float(ctx.p("render.height", 1080)))
+    height = size * aspect if style in ("circle", "cutout") else size * aspect / (16 / 9)
+    height = min(1.0, height)
     # Auto placement is usually bottom-right; reserving that box also feeds the same calmer-corner bias to camoverlay.
-    return [margin if left else 1 - margin - size, 1 - margin - size, size, size]
+    return [margin if left else 1 - margin - size, 1 - height if style == "cutout" else 1 - margin - height, size, height]
 
 
 def _terms(words: list[dict], t: float) -> list[str]:
@@ -414,7 +420,13 @@ def screen_plan(
     # OCR all selected target frames when the optional stack is present; otherwise boxes are empty and geometry wins.
     boxes, engines = [], []
     for _q, frame in valid:
-        b, engine = ocr_boxes(frame) if src[0] >= 1280 else ([], "heuristic")
+        ocr_scale = min(1.0, 960 / frame.width)
+        ocr_frame = (
+            frame.resize((960, max(2, round(frame.height * ocr_scale))), Image.Resampling.BOX) if ocr_scale < 1.0 else frame
+        )
+        b, engine = ocr_boxes(ocr_frame) if src[0] >= 1280 else ([], "heuristic")
+        if ocr_scale < 1.0:
+            b = [{**word, "box": [float(value) / ocr_scale for value in word["box"]]} for word in b]
         boxes.append(b)
         engines.append(engine)
     chrome_idx = np.linspace(0, len(valid) - 1, min(SCREEN_CHROME_SAMPLES, len(valid))).round().astype(int)
@@ -444,6 +456,8 @@ def screen_plan(
     max_zoom = max(chrome_scale, quality_cap)
     planned = []
     prev_gray = None
+    held_by_piece: dict[int, dict] = {}
+    overlay_box = _overlay_box(ctx)
     for (q, frame), b in zip(valid, boxes):
         heights = sorted(float(x["box"][3]) for x in b if not x["box"][1] < proxy_rect[1])
         line = heights[len(heights) // 2] if heights else None
@@ -452,19 +466,52 @@ def screen_plan(
         gray = np.asarray(frame.convert("L"), np.float32)
         changed = None if prev_gray is None else np.clip(np.abs(gray - prev_gray) / 48.0, 0, 1)
         prev_gray = gray
-        picked = select_salient_region(
+        terms = _terms(words, q["src"])
+        picked = select_readable_region(
             frame,
             proxy_rect,
             desired,
+            max_zoom,
+            output_size=(max(2, round(src[0] / head)), max(2, round(src[1] / head))),
             boxes=b,
-            terms=_terms(words, q["src"]),
+            terms=terms,
             changed=changed,
-            overlay_box=_overlay_box(ctx),
+            overlay_box=overlay_box,
+            initial_overlay_box=_overlay_box(ctx, legacy=True),
             aspect=src[0] / max(1, src[1]),
         )
         zoom = min(max_zoom, max(chrome_scale, float(picked["zoom"])))
         centre = clamp_centre(tuple(picked["centre"]), zoom)
-        planned.append({**q, "t": q["out"], "zoom": zoom, "centre": list(centre), "score": picked["score"], "line_px": picked["line_px"], "ocr_words": picked["ocr_words"]})  # fmt: skip
+        prior = held_by_piece.get(int(q["piece"]))
+        held_score = None
+        if prior is not None:
+            held_score = score_salient_region(
+                frame,
+                prior["region"],
+                boxes=b,
+                terms=terms,
+                changed=changed,
+                overlay_box=overlay_box,
+                nested=float(prior["zoom"]) > float(prior["start_zoom"]) + 0.01,
+            )
+        content_changed = bool(changed is not None and float(np.mean(changed >= 0.5)) >= 0.25)
+        row = {**q, "t": q["out"], "zoom": zoom, "centre": list(centre), "score": picked["score"], "line_px": picked["line_px"], "ocr_words": picked["ocr_words"], "text_height_share": picked["text_height_share"], "text_height_method": picked["text_height_method"], "readability_limited": picked["readability_limited"], "region": picked["region"], "start_zoom": desired, "content_changed": content_changed}  # fmt: skip
+        if held_score is not None:
+            row["held_score"] = held_score
+        planned.append(row)
+        if prior is None:
+            held_by_piece[int(q["piece"])] = row
+        else:
+            same = (
+                abs(float(row["zoom"]) - float(prior["zoom"])) <= 0.01
+                and max(abs(float(a) - float(b)) for a, b in zip(row["centre"], prior["centre"])) <= 0.01
+            )
+            improvement = float(row["score"]) - float(held_score)
+            clearly_better = improvement >= max(1.0, abs(float(held_score)) * 0.08)
+            if not same and (clearly_better or content_changed):
+                held_by_piece[int(q["piece"])] = row
+        if picked["warning"] and picked["warning"] not in base["warnings"]:
+            base["warnings"].append(picked["warning"])
     planned = [
         q
         for k in sorted(screen_pieces)
@@ -478,6 +525,8 @@ def screen_plan(
             "piece": q["piece"],
             "ocr_words": q["ocr_words"],
             "line_px": q["line_px"],
+            "text_height_share": q["text_height_share"],
+            "text_height_method": q["text_height_method"],
         }
         for q in planned
     ]
@@ -507,6 +556,7 @@ def screen_plan(
         "picture.layout",
         "camoverlay.enabled",
         "camoverlay.corner",
+        "camoverlay.style",
         "camoverlay.size",
         "camoverlay.margin",
         "layout.transition_s",
@@ -515,6 +565,7 @@ def screen_plan(
     outputs=["work/moves.json", "work/screen.json"],
     needs=[*(f"work/{n}.json" for n in (*INPUTS, "broll", "cards", "layout")), "work/voice.wav"],
     writes=["work/edits_moves.json"],
+    version=2,
     tool="ffmpeg",
 )
 def moves(ctx: Ctx) -> None:

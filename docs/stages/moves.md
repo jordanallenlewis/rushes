@@ -78,12 +78,20 @@ The main source file is a stage input, so a changed screen recording invalidates
   bookmark bars, window title bars, and bottom or side OS taskbars. Optional OCR recognises browser words and clocks;
   full-width/height separators plus band texture are the offline fallback. The crop fits the output aspect inside the
   detected content rectangle.
-- The target combines cursor-like high-contrast detail, changed pixels between samples, OCR words matching transcript
-  words within three seconds, and general UI/text density. A camera-overlay box is penalised, so meaningful UI is not
-  placed under the presenter card.
-- Body text is targeted at 1.2% or more of output height. A 4K screen with no OCR evidence starts at 1.6x; the absolute
-  zoom is capped by `screen.max_zoom` (2.5x by default) and scaled down for sources below 4K. Framing holds for about
-  four seconds, with a short eased pan to a stronger target; it never continuously wanders.
+- The first target uses the established cursor, changed-pixel, transcript-matching OCR and general UI/text-density
+  score unchanged. If that crop needs tightening, every later crop stays inside it; only its final edge-safe shift may
+  extend by up to 8% of the first crop. Those nested steps penalise empty canvas (a regular faint dot grid does not
+  count as detail), dense content under the real camera-overlay box, and strong edges or connected detail crossing any
+  crop border. This keeps the original subject while avoiding bisected words, avatars and panel borders.
+- Body text is targeted at 1.2% or more of output height, with a 15% planning margin. A 4K screen with no OCR evidence
+  starts at 1.6x. Each sample measures the selected crop with the same OCR/edge-component estimator used by the QA
+  gate and tightens only as far as needed inside its first region. There are at most five extra region
+  evaluations and no extra OCR pass. The absolute zoom is capped by `screen.max_zoom` (2.5x by default) and scaled
+  down for sources below 4K; if the cap cannot reach the target, the best framing is kept and `work/screen.json`
+  records a warning instead of failing moves.
+- Identical consecutive samples collapse to one held framing. A different target produces a short eased pan only
+  when its score is clearly better than the held crop rescored on that same current frame; a large page change takes
+  the new target directly. The minimum interval remains about four seconds, and the camera never continuously wanders.
 
 These absolute `screen-reframe` holds and pans replace the older decorative Ken Burns/cut-cover transform on the same
 screen piece. They live in `work/moves.json`, so render still has one authoritative transform path and applies one
@@ -226,7 +234,8 @@ why.
   `screen-reframe` and cuts hidden under a B-roll span are not measured. `info.moves.max_cut_step`, `cut_step_limit`
   and `jarring_cuts` (the failing cut frames) are in `out/qa.json`.
 - `screen_readable`: sampled rendered screen text is estimated at 1.2% or more of master height, from OCR boxes or an
-  edge-component estimate. It warns by default, so uncertain/no-OCR evidence does not stop a hands-off run.
+  edge-component estimate. The gate's limit and method are unchanged. It warns by default, so uncertain/no-OCR
+  evidence or text that remains too small at `screen.max_zoom` does not stop a hands-off run.
 - `no_os_chrome`: sampled master frames on screen segments contain no detected browser/OS chrome. This is a failure;
   the default `screen.crop_chrome = true` means a hands-off rerun from moves performs the crop again.
 

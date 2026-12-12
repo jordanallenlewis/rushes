@@ -1,0 +1,1 @@
+Screen recordings now zoom in, within the part of the screen already chosen, until the content's text is large enough to read; the framing avoids cutting through words and panels and stays still while the screen does.
