@@ -239,21 +239,41 @@
      "description": "Maximum non-fallback generations in one run; 0 means unlimited.",
      "minimum": 0
     },
-    "model": {
-     "type": "string",
-     "description": "Model id for a pinned generator; empty lets the adapter or manifest choose."
-    },
-    "local_model": {
-     "type": "string",
-     "description": "Local diffusion model id or path; empty means local diffusion is unavailable."
-    },
-    "base_url_env": {
-     "type": "string",
-     "description": "Environment variable holding an image API base URL (never put the URL or a key here)."
-    },
-    "api_key_env": {
-     "type": "string",
-     "description": "Environment variable holding an image API key (never put a key in a profile)."
+    "providers": {
+     "type": "object",
+     "description": "Settings keyed by provider id. Each provider receives only its own model, endpoint environment names, request fields, supported sizes, and optional timeout override.",
+     "additionalProperties": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "model": {
+        "type": "string"
+       },
+       "base_url_env": {
+        "type": "string"
+       },
+       "api_key_env": {
+        "type": "string"
+       },
+       "sizes": {
+        "type": "array",
+        "items": {
+         "type": "string",
+         "pattern": "^(?:[1-9][0-9]*x[1-9][0-9]*|auto)$"
+        }
+       },
+       "fields": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        }
+       },
+       "timeout_s": {
+        "type": "number",
+        "minimum": 1
+       }
+      }
+     }
     }
    }
   },

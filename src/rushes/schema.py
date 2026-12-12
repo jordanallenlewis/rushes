@@ -138,10 +138,25 @@ SPEC: dict[str, dict[str, tuple]] = {
         "send_frames": (B, "Allow reference frames to be sent to a configured generator. Off by default.", {}),
         "timeout_s": (F, "Seconds to wait for one generation provider attempt before falling back.", {"minimum": 1}),
         "max_per_run": (I, "Maximum non-fallback generations in one run; 0 means unlimited.", {"minimum": 0}),
-        "model": (S, "Model id for a pinned generator; empty lets the adapter or manifest choose.", {}),
-        "local_model": (S, "Local diffusion model id or path; empty means local diffusion is unavailable.", {}),
-        "base_url_env": (S, "Environment variable holding an image API base URL (never put the URL or a key here).", {}),
-        "api_key_env": (S, "Environment variable holding an image API key (never put a key in a profile).", {}),
+        "providers": (
+            D,
+            "Settings keyed by provider id. Each provider receives only its own model, endpoint environment names, "
+            "request fields, supported sizes, and optional timeout override.",
+            {
+                "additionalProperties": {
+                    "type": D,
+                    "additionalProperties": False,
+                    "properties": {
+                        "model": {"type": S},
+                        "base_url_env": {"type": S},
+                        "api_key_env": {"type": S},
+                        "sizes": {"type": L, "items": {"type": S, "pattern": "^(?:[1-9][0-9]*x[1-9][0-9]*|auto)$"}},
+                        "fields": {"type": L, "items": {"type": S}},
+                        "timeout_s": {"type": F, "minimum": 1},
+                    },
+                }
+            },
+        ),
     },
     "models": {
         "auto_fetch_core": (

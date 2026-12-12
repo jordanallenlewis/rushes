@@ -475,10 +475,7 @@ preference = []
 send_frames = false
 timeout_s = 300.0
 max_per_run = 0
-model = ""
-local_model = ""
-base_url_env = ""
-api_key_env = ""
+providers = {}
 
 [llm]
 provider = "auto"  # local OpenAI-compatible server on loopback if one answers, else deterministic; "none" to opt out

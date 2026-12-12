@@ -1,10 +1,11 @@
 [[provider]]
 name = "codex"
 quality_rank = 70
-model = "gpt-image-1.5"
 output = "{output}"
+model_args = ["-m", "{model}"]
+env = []
 command = [
   "codex", "exec", "--skip-git-repo-check", "-C", "{workdir}",
-  "-s", "workspace-write", "-m", "{model}",
+  "-s", "workspace-write",
   "-c", "model_reasoning_effort=low", "-o", "out.md", "{prompt}",
 ]

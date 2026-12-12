@@ -64,10 +64,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `send_frames` | boolean |  | Allow reference frames to be sent to a configured generator. Off by default. |
 | `timeout_s` | number | 1.. | Seconds to wait for one generation provider attempt before falling back. |
 | `max_per_run` | integer | 0.. | Maximum non-fallback generations in one run; 0 means unlimited. |
-| `model` | string |  | Model id for a pinned generator; empty lets the adapter or manifest choose. |
-| `local_model` | string |  | Local diffusion model id or path; empty means local diffusion is unavailable. |
-| `base_url_env` | string |  | Environment variable holding an image API base URL (never put the URL or a key here). |
-| `api_key_env` | string |  | Environment variable holding an image API key (never put a key in a profile). |
+| `providers` | object |  | Settings keyed by provider id. Each provider receives only its own model, endpoint environment names, request fields, supported sizes, and optional timeout override. |
 
 ## [models]
 

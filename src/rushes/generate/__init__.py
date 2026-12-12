@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable
 
-from PIL import Image, PngImagePlugin
+from PIL import Image, ImageOps, PngImagePlugin
 
 from ..cache import atomic_write
 from ..decision_id import decision_key
@@ -33,18 +33,6 @@ SAFETY_CLAUSE = (
     "Safety and composition: depict no real person and no identifiable person's face. "
     "Do not include text, signatures, watermarks, or logos."
 )
-_FACE = re.compile(
-    r"\b(?:close[- ]?up of |show |depict |generate )?(?:a |the |their |his |her )?(?:human |person'?s? )?face\b", re.I
-)
-_REAL_PERSON = re.compile(
-    r"\b(?:portrait of|photo of|photograph of|image of|featuring|depicting|showing)\s+"
-    r"(?:Dr\.?|Mr\.?|Ms\.?|Mrs\.?|President|Professor)?\s*([A-Z][a-z]+(?:\s+[A-Z][a-z]+){1,3})\b"
-)
-_KNOWN_PEOPLE = re.compile(
-    r"\b(?:Barack Obama|Donald Trump|Joe Biden|Taylor Swift|Elon Musk|Beyonce|Beyonc[eé]|Oprah Winfrey|"
-    r"Tom Cruise|Scarlett Johansson|Dwayne Johnson|Keanu Reeves|Mark Zuckerberg|Bill Gates)\b",
-    re.I,
-)
 _DECISION_LOCK = threading.Lock()
 
 
@@ -59,8 +47,14 @@ class GenResult:
     seed: int | None
 
 
-def plate_prompt(topic: str, mood: str = "cinematic", palette: str | Iterable[str] = "") -> str:
+def plate_prompt(
+    topic: str,
+    mood: str = "cinematic",
+    palette: str | Iterable[str] = "",
+    known_names: Iterable[str] = (),
+) -> str:
     """Build a thumbnail background prompt, deliberately without people, lettering or marks."""
+    topic = _replace_known_names(str(topic), known_names)
     colours = ", ".join(str(x) for x in palette) if not isinstance(palette, str) else palette
     palette_note = f" Palette: {colours}." if colours.strip() else ""
     return (
@@ -81,23 +75,12 @@ def _settings(ctx: Any) -> dict[str, Any]:
             out = {k.removeprefix("generate."): v for k, v in ctx.items() if str(k).startswith("generate.")}
         if "hardware.accel" in ctx:
             out["accel"] = ctx["hardware.accel"]
-        return out
+        return _nested_provider_settings(out)
     profile = getattr(ctx, "profile", ctx)
     if hasattr(profile, "section"):
         out = dict(profile.section("generate"))
     elif hasattr(profile, "get"):
-        keys = (
-            "enabled",
-            "provider",
-            "preference",
-            "send_frames",
-            "timeout_s",
-            "max_per_run",
-            "model",
-            "local_model",
-            "base_url_env",
-            "api_key_env",
-        )
+        keys = ("enabled", "provider", "preference", "send_frames", "timeout_s", "max_per_run", "providers")
         out = {k: profile.get(f"generate.{k}") for k in keys if profile.get(f"generate.{k}") is not None}
     else:
         out = {}
@@ -107,6 +90,21 @@ def _settings(ctx: Any) -> dict[str, Any]:
         with_caps = getattr(ctx, "_caps", None)
         if with_caps is not None:
             out["caps"] = with_caps
+    return _nested_provider_settings(out)
+
+
+def _nested_provider_settings(settings: dict[str, Any]) -> dict[str, Any]:
+    out = dict(settings)
+    providers = dict(out.get("providers") or {}) if isinstance(out.get("providers"), dict) else {}
+    for key in list(out):
+        if not key.startswith("providers."):
+            continue
+        remainder = key.removeprefix("providers.")
+        if "." not in remainder:
+            continue
+        provider_id, field = remainder.rsplit(".", 1)
+        providers.setdefault(provider_id, {})[field] = out.pop(key)
+    out["providers"] = providers
     return out
 
 
@@ -147,17 +145,34 @@ def _hash_file(path: Path) -> str:
     return h.hexdigest()
 
 
-def _safe_prompt(prompt: str) -> str:
+def _known_name_patterns(known_names: Iterable[str]) -> list[tuple[str, re.Pattern[str]]]:
+    patterns = []
+    for value in known_names:
+        name = " ".join(str(value).split())
+        if name:
+            patterns.append((name, re.compile(rf"(?<!\w){re.escape(name)}(?!\w)", re.I)))
+    return patterns
+
+
+def _replace_known_names(text: str, known_names: Iterable[str]) -> str:
+    for _name, pattern in _known_name_patterns(known_names):
+        text = pattern.sub("a person", text)
+    return text
+
+
+def _safe_prompt(prompt: str, known_names: Iterable[str] = ()) -> str:
+    known_names = tuple(known_names)
     prompt = " ".join(str(prompt).split())
     if not prompt:
         raise ValueError("generation prompt must not be empty")
-    if _FACE.search(prompt):
-        raise ValueError("generation prompts may not ask for a person's face")
-    match = _KNOWN_PEOPLE.search(prompt) or _REAL_PERSON.search(prompt)
-    if match:
-        name = match.group(0)
-        raise ValueError(f"generation prompts may not name a real person ({name!r})")
-    return f"{SAFETY_CLAUSE}\n\n{prompt}"
+    for name, pattern in _known_name_patterns(known_names):
+        likeness = re.compile(
+            rf"\b(?:portrait|photo|photograph|image|face)\s+of\s+(?:Dr\.?|Mr\.?|Ms\.?|Mrs\.?)?\s*{pattern.pattern}",
+            re.I,
+        )
+        if likeness.search(prompt):
+            raise ValueError(f"generation prompts may not request a known person's likeness ({name!r})")
+    return f"{SAFETY_CLAUSE}\n\n{_replace_known_names(prompt, known_names)}"
 
 
 def _normalise_preference(values: Any) -> list[str]:
@@ -192,9 +207,27 @@ def _provider_order(settings: dict[str, Any]) -> list[Provider]:
     return result
 
 
+def _provider_settings(settings: dict[str, Any], provider: Provider) -> dict[str, Any]:
+    shared = {key: value for key, value in settings.items() if key != "providers"}
+    configured = (settings.get("providers") or {}).get(provider.id, {})
+    if isinstance(configured, dict):
+        shared.update(configured)
+    return shared
+
+
 def _public_settings(settings: dict[str, Any]) -> dict[str, Any]:
     """Settings that affect bytes and are safe for cache metadata (never environment values or caps)."""
-    keep = ("model", "local_model", "timeout_s", "send_frames", "accel", "base_url_env", "api_key_env")
+    keep = (
+        "model",
+        "timeout_s",
+        "send_frames",
+        "accel",
+        "base_url_env",
+        "api_key_env",
+        "sizes",
+        "fields",
+        "accent_colours",
+    )
     return {k: settings[k] for k in keep if k in settings}
 
 
@@ -209,7 +242,7 @@ def _key(
 ) -> str:
     blob = {
         "provider": provider.id,
-        "model": settings.get("model") or settings.get("local_model"),
+        "model": settings.get("model"),
         "prompt": prompt,
         "negative": negative,
         "size": list(size),
@@ -224,7 +257,8 @@ def _metadata_path(path: Path) -> Path:
     return path.with_suffix(path.suffix + ".json")
 
 
-def _write_metadata(path: Path, data: dict[str, Any]) -> None:
+def _write_metadata(path: Path, data: dict[str, Any]) -> list[str]:
+    notices: list[str] = []
     text = json.dumps(data, sort_keys=True, separators=(",", ":"))
     try:
         with Image.open(path) as image:
@@ -236,10 +270,35 @@ def _write_metadata(path: Path, data: dict[str, Any]) -> None:
             pnginfo.add_text("rushes.generate", text)
             with atomic_write(path) as temp:
                 image.save(temp, format="PNG", pnginfo=pnginfo)
-    except (OSError, ValueError):
-        pass
-    with atomic_write(_metadata_path(path)) as temp:
-        temp.write_text(json.dumps(data, indent=2) + "\n")
+    except Exception as e:  # noqa: BLE001 - metadata failure is a result notice, never a generation failure
+        notices.append(f"could not embed generation metadata in {path.name}: {e}")
+    try:
+        with atomic_write(_metadata_path(path)) as temp:
+            temp.write_text(json.dumps(data, indent=2) + "\n")
+    except Exception as e:  # noqa: BLE001 - metadata failure is a result notice, never a generation failure
+        notices.append(f"could not write generation metadata sidecar for {path.name}: {e}")
+    return notices
+
+
+def _normalise_image(source: Path, output: Path, size: tuple[int, int]) -> tuple[tuple[int, int], bool]:
+    try:
+        with Image.open(source) as image:
+            image.load()
+            native = image.size
+            normalised = ImageOps.fit(image.convert("RGB"), size, method=Image.Resampling.LANCZOS, centering=(0.5, 0.5))
+            output.parent.mkdir(parents=True, exist_ok=True)
+            with atomic_write(output) as temp:
+                normalised.save(temp, format="PNG")
+    except (OSError, ValueError) as e:
+        raise RuntimeError(f"output is not a decodable image: {e}") from e
+    return native, native != size
+
+
+def _relative_asset(path: Path, root: Path) -> str:
+    try:
+        return path.resolve().relative_to(root.resolve()).as_posix()
+    except ValueError:
+        return path.name
 
 
 def _record_decision(ctx: Any, metadata: dict[str, Any]) -> None:
@@ -283,6 +342,9 @@ def _cached(path: Path, prompt: str, seed: int | None, notices: list[str], ctx: 
         metadata = json.loads(meta_path.read_text())
         with Image.open(path) as image:
             image.verify()
+        with Image.open(path) as image:
+            if list(image.size) != metadata.get("size"):
+                return None
     except (OSError, ValueError):
         return None
     _record_decision(ctx, metadata)
@@ -298,9 +360,10 @@ def image(
     seed: int | None = None,
     refs: Iterable[Path | str] = (),
     cache_dir: Path | str | None = None,
+    known_names: Iterable[str] = (),
 ) -> GenResult:
     """Generate an image, trying configured providers in order and always ending at the deterministic plate."""
-    safe_prompt = _safe_prompt(prompt)
+    known_names = tuple(known_names)
     try:
         width, height = int(size[0]), int(size[1])
     except (TypeError, ValueError, IndexError) as e:
@@ -314,10 +377,17 @@ def image(
     settings = _settings(ctx)
     settings["accent_colours"] = _accents(ctx)
     notices: list[str] = []
+    try:
+        safe_prompt = _safe_prompt(prompt, known_names)
+        blocked = False
+    except ValueError as e:
+        safe_prompt = f"{SAFETY_CLAUSE}\n\n{_replace_known_names(' '.join(str(prompt).split()), known_names)}"
+        notices.append(f"generation prompt blocked: {e}; used the deterministic plate")
+        blocked = True
     sent_refs = requested_refs if settings.get("send_frames", False) else ()
     if requested_refs and not sent_refs:
         notices.append("reference frames were not sent because generate.send_frames is false")
-    providers = _provider_order(settings)
+    providers = [get("none")] if blocked else _provider_order(settings)
     maximum = max(0, int(settings.get("max_per_run", 0) or 0))
     shared = getattr(ctx, "_shared", None)
     if maximum and isinstance(shared, dict) and int(shared.get("generate_count", 0)) >= maximum:
@@ -333,7 +403,7 @@ def image(
                 f"{provider.id} supports at most {provider.limits.max_size[0]}x{provider.limits.max_size[1]}; tried the next provider"
             )
             continue
-        attempt_settings = dict(settings)
+        attempt_settings = _provider_settings(settings, provider)
         if not provider.available(attempt_settings):
             continue
         refs_for_provider = sent_refs[: provider.limits.max_refs] if provider.limits.max_refs else ()
@@ -350,6 +420,8 @@ def image(
             generated: Generated = provider.generate(request)
             if not generated.path.is_file():
                 raise RuntimeError("provider returned no file")
+            native_size, resized = _normalise_image(generated.path, output, (width, height))
+            generated.path = output
             metadata = {
                 "schema": "rushes.generated-asset/1",
                 "generated": True,
@@ -361,15 +433,25 @@ def image(
                 "seed": seed,
                 "generation_id": generated.id,
                 "size": [width, height],
+                "native_size": list(native_size),
+                "resized": resized,
                 "refs": [_hash_file(path) for path in refs_for_provider],
                 "cache_key": digest,
-                "asset": str(generated.path),
+                "asset": _relative_asset(generated.path, root),
             }
-            _write_metadata(generated.path, metadata)
+            metadata_notices = _write_metadata(generated.path, metadata)
             _record_decision(ctx, metadata)
             if provider.kind != ProviderKind.NONE and isinstance(shared, dict):
                 shared["generate_count"] = int(shared.get("generate_count", 0)) + 1
-            return GenResult(generated.path, provider.id, generated.model, False, notices + generated.notices, safe_prompt, seed)
+            return GenResult(
+                generated.path,
+                provider.id,
+                generated.model,
+                False,
+                notices + generated.notices + metadata_notices,
+                safe_prompt,
+                seed,
+            )
         except Exception as e:  # noqa: BLE001 - a generator must never fail a run
             notices.append(f"{provider.id} failed: {type(e).__name__}: {e}")
     return GenResult(None, "none", None, False, notices + ["no image provider could produce a plate"], safe_prompt, seed)
@@ -382,7 +464,7 @@ def provider_status(settings: dict[str, Any] | None = None) -> list[dict[str, An
         {
             "id": provider.id,
             "kind": provider.kind.value,
-            "available": provider.available(settings),
+            "available": provider.available(_provider_settings(_nested_provider_settings(settings), provider)),
             "capabilities": [capability.value for capability in sorted(provider.capabilities, key=str)],
             "unsupported": [capability.value for capability in Capability if not provider.supports(capability)],
         }

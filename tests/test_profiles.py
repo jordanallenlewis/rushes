@@ -143,6 +143,20 @@ def test_bad_enum_and_type(tmp_path):
     assert any("publish.privacy" in e for e in errs) and any("cut.max_pause" in e for e in errs)
 
 
+def test_generate_provider_tables_validate_and_remain_separate(tmp_path):
+    (tmp_path / "generators.toml").write_text(
+        '[generate]\nenabled = true\nprovider = "api:openai-compatible"\n'
+        '[generate.providers."api:openai-compatible"]\nmodel = "api-model"\nbase_url_env = "IMAGE_URL"\n'
+        'api_key_env = "IMAGE_KEY"\nsizes = ["1024x1024"]\nfields = ["model", "prompt", "n", "size"]\n'
+        '[generate.providers."local:diffusers"]\nmodel = "local-model"\ntimeout_s = 90.0\n'
+    )
+    profile = P.load("generators", [str(tmp_path)])
+    assert profile.get("generate.providers.api:openai-compatible.model") == "api-model"
+    assert profile.get("generate.providers.api:openai-compatible.base_url_env") == "IMAGE_URL"
+    assert profile.get("generate.providers.local:diffusers.model") == "local-model"
+    assert profile.get("generate.providers.local:diffusers.timeout_s") == 90.0
+
+
 def test_set_override_and_hardware():
     prof = P.load("talking-head", hardware="nvidia", overrides=["cut.max_pause=0.5", 'captions.style="highlight"'])
     assert prof.get("cut.max_pause") == 0.5 and prof.source["cut.max_pause"] == "--set"
