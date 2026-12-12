@@ -638,7 +638,7 @@ def edges_gate(
     word is a sentence end at least ``MIN_SOURCE_END`` before the source end, the level drops under floor + 6 dB within the
     tail, the master runs at least ``min_tail_s`` past the word, the last 0.1 s of the voice are quiet. A fragment the user
     kept (``edits.json`` ``keep``; ``edges.override``) is reported, not failed. ``lead_pad_s``: the render holds the first
-    picture, silent, that long in front of the edit: it counts to the lead and covers the voice bus's head.
+    picture, silent, that long in front of the edit: it counts to the lead and to the quiet head before the voice bus.
     ``tail_pad_s``: the same at the end, after the last word (the speech runs straight on in the source, so the tail
     beat is a held last picture over silence; ``master_s`` already includes it)."""
     e = edl.get("edges") or {}
@@ -661,7 +661,8 @@ def edges_gate(
     }
     if bus_env is not None and len(bus_env):
         bthr = bus_threshold(bus_env)
-        start["bus_ok"] = lead_pad_s >= BUS_HEAD_S or bool(np.max(bus_env[: max(1, int(round(BUS_HEAD_S / hop)))]) <= bthr)
+        head = int(round((BUS_HEAD_S - lead_pad_s) / hop))  # the silent held picture is the first part of the quiet head
+        start["bus_ok"] = head <= 0 or bool(np.max(bus_env[:head]) <= bthr)
     if black_ok is not None:
         start["black_ok"] = bool(black_ok)
     # voice already sounding at the source's first frame: only an explicit keep says the first word is whole (the held
@@ -688,8 +689,7 @@ def edges_gate(
         end["hold_ok"] = tail_hold_ok
     if bus_env is not None and len(bus_env):
         bthr = bus_threshold(bus_env)
-        end["bus_ok"] = (
-            bool(np.max(bus_env[-max(1, int(round(BUS_TAIL_S / hop))) :]) <= bthr) or override or tail_pad_s >= BUS_TAIL_S
-        )
+        rest = int(round((BUS_TAIL_S - tail_pad_s) / hop))
+        end["bus_ok"] = rest <= 0 or bool(np.max(bus_env[-rest:]) <= bthr) or override
     end["ok"] = all(v for k, v in end.items() if k.endswith("_ok"))
     return bool(start["ok"] and end["ok"]), {"start": start, "end": end, "override": override}

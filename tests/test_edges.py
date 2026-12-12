@@ -565,6 +565,18 @@ def edges_gate_pad(edl, bus, pad):
     return edges.edges_gate(edl, _env(), min_tail_s=0.3, master_s=11.0, last_word_out_s=10.3, bus_env=bus, lead_pad_s=pad)
 
 
+def test_gate_counts_a_held_lead_in_toward_the_quiet_head():
+    """0.13 s of silent held picture and the voice 0.1 s into its own bus: 0.23 s of quiet, not a start on the word."""
+    frames = round(11.0 / edges.HOP)
+    bus = np.full(frames, -80.0)
+    bus[10:1030] = -20.0
+    gate = {"min_tail_s": 0.3, "master_s": 11.0, "last_word_out_s": 10.3, "bus_env": bus}
+    assert edges.edges_gate(_edl(), _env(), **gate)[1]["start"]["bus_ok"] is False  # 0.1 s alone is too short
+    assert edges.edges_gate(_edl(), _env(), lead_pad_s=0.13, **gate)[1]["start"]["bus_ok"] is True
+    bus[0:10] = -20.0  # sound right after a hold that is too short to be the whole head
+    assert edges.edges_gate(_edl(), _env(), lead_pad_s=0.13, **gate)[1]["start"]["bus_ok"] is False
+
+
 def test_cut_holds_the_first_picture_where_the_source_has_no_room(tmp_path):
     from rushes.stages.cut import build_edl
 
