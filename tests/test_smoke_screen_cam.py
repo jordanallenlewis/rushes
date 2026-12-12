@@ -430,9 +430,11 @@ def test_smoke_screen_camera_whole_pipeline(tmp_path: Path, monkeypatch: pytest.
     matte = read_artifact(out / "work" / "matte.json", "matte")
     static = [p for p in matte["pieces"].values() if "camoverlay" in p["consumers"]]
     assert matte["foreground"]["mode"] == "auto" and static
-    assert max(p["foreground_flicker"] for p in static) == 0.0
+    # The scene has no object beside the presenter: nothing is held, so there is no held object to measure either.
+    assert matte["foreground"]["pixels"] == 0 and not any("foreground_flicker" in p for p in static)
     qa = read_artifact(out / "out" / "qa.json", "qa")
-    assert qa["gates"]["overlay_geometry_stable"] and qa["gates"]["overlay_alpha_stable"]
+    assert qa["gates"]["overlay_geometry_stable"] and qa["gates"]["camoverlay_fragments"]
+    assert "overlay_alpha_stable" not in qa["gates"]
 
     captions = read_artifact(out / "work" / "captions.json", "captions")
     caption_overlays = read_artifact(out / "work" / "overlays" / "captions.json", "overlays")["overlays"]
