@@ -69,6 +69,7 @@ from ..engines.matte import (
 )
 from ..engines.ports import FALLBACK_KINDS
 from ..media import fps_rational, probe, video_stream
+from ..picture import dropout
 from ..pipeline import Ctx, StageFailed, stage
 from ..pipeline import cancelled as run_cancelled
 from ..profiles import COARSE_MATTES
@@ -249,10 +250,15 @@ def _detached_fragment_mask(
 
 
 def _alpha_stats_samples(
-    path: Path, static: list[bool], face: list[bool], wanted: set[int] | None = None
+    path: Path,
+    static: list[bool],
+    face: list[bool],
+    wanted: set[int] | None = None,
+    small: list[np.ndarray] | None = None,
 ) -> tuple[dict, list[np.ndarray]]:
     """``stability`` (pixels crossing 0.5 per frame, over consecutive pairs of static frames) and ``area`` (share with
-    alpha >= 0.5, over frames with a face) of an alpha file; None where no frame qualifies. Rounded to 5 places."""
+    alpha >= 0.5, over frames with a face) of an alpha file; None where no frame qualifies. Rounded to 5 places.
+    ``small`` collects every frame on the grid `_dropouts` measures on."""
     flips: list[float] = []
     areas: list[float] = []
     prev = None
@@ -260,6 +266,8 @@ def _alpha_stats_samples(
     for i, a in enumerate(read_alpha(path)):
         if wanted and i in wanted:
             samples.append(_resize_alpha(a))
+        if small is not None:
+            small.append(dropout.sample(a, dropout.grid(*a.shape)))
         on = a >= 0.5
         if i < len(face) and face[i]:
             areas.append(float(on.mean()))
@@ -275,6 +283,28 @@ def _alpha_stats_samples(
 def alpha_stats(path: Path, static: list[bool], face: list[bool]) -> dict:
     """``stability`` and ``area`` for one alpha file; see ``_alpha_stats_samples``."""
     return _alpha_stats_samples(path, static, face)[0]
+
+
+def _dropouts(alphas: list[np.ndarray], rush: Path, s0: int, fps: float, tail_clone: int) -> dict:
+    """Record fields for the ``matte_dropout`` gate: the frames of a finished matte (``alphas``, every frame on the
+    small grid) on which a part of the subject is gone although the camera shows it. The rush is decoded only around
+    frames whose subject shrank and grew back."""
+
+    def pictures(a: int, b: int) -> list[np.ndarray]:
+        for k in [k for k in kept if k < a]:
+            del kept[k]  # suspects come in order: earlier pictures are not asked for again
+        start = max([a, *(k + 1 for k in kept)])
+        decoded = decode_range(rush, s0 + start, s0 + b, fps, tail_clone=tail_clone) if start < b else ()
+        for k, frame in enumerate(decoded, start):
+            kept[k] = dropout.sample(frame, dropout.grid(*frame.shape[:2]))
+        return [kept[k] for k in range(a, b)]
+
+    kept: dict[int, np.ndarray] = {}
+    found, unmeasured = dropout.scan(alphas, pictures)
+    out: dict = {"dropouts": found}
+    if unmeasured:
+        out["dropouts_unmeasured"] = unmeasured
+    return out
 
 
 def _foreground_sample_plan(work: list[tuple]) -> dict[str, set[int]]:
@@ -318,6 +348,7 @@ def _stabilize_foreground(
     fps: float,
     static: list[bool],
     face: list[bool],
+    small: list[np.ndarray] | None = None,
 ) -> dict | None:
     """Union a static mask into one scoped alpha and measure the alpha written for its marked pixels."""
     from PIL import Image  # noqa: PLC0415
@@ -361,7 +392,11 @@ def _stabilize_foreground(
     coverage: list[float] = []
     flicker: list[float] = []
     previous_alpha = None
+    if small is not None:
+        small.clear()  # the alpha written here replaces the one measured before
     for alpha in read_alpha(dst):
+        if small is not None:
+            small.append(dropout.sample(alpha, dropout.grid(*alpha.shape)))
         if pixels:
             coverage.append(float(np.count_nonzero(alpha[marked] >= 0.5)) / pixels)
             if previous_alpha is not None:
@@ -381,7 +416,8 @@ def _stabilize_foreground(
 
 def matte_gates(doc: dict, max_flicker: float, min_area: float) -> tuple[dict[str, bool], dict]:
     """qa gates on ``matte.json``: ``matte_stability`` (every measured piece at most ``max_flicker``) and ``matte_empty``
-    (every piece with a face covers at least ``min_area`` of the frame). With a refined piece also
+    (every piece with a face covers at least ``min_area`` of the frame), and ``matte_dropout`` (no frame lost a part of
+    the subject that the camera still shows) when every piece was checked for it. With a refined piece also
     ``matte_refine_area`` (the refinement lost at most `picture.refine.MAX_AREA_LOSS` of the coarse subject) and
     ``matte_refine_blocks`` (it added no block structure: blockiness at most ``MAX_BLOCKINESS``). No gates when no piece
     was matted."""
@@ -403,17 +439,23 @@ def matte_gates(doc: dict, max_flicker: float, min_area: float) -> tuple[dict[st
         }
     }
     gates = {"matte_stability": not unstable, "matte_empty": not empty}
+    if all("dropouts" in p for p in done.values()):
+        lost = [{"piece": k, **d} for k, p in sorted(done.items()) for d in p["dropouts"]]
+        gates["matte_dropout"] = not lost
+        info["matte"]["dropouts"] = lost[:30]
+        info["matte"]["dropout_frames"] = len(lost)
+        info["matte"]["dropout_unmeasured"] = sum(int(p.get("dropouts_unmeasured") or 0) for p in done.values())
     refined = {k: p for k, p in done.items() if p.get("refine")}
     if refined:  # a refinement must not cut the subject away or draw blocks, whatever the blur's band gate says
         from ..picture.refine import MAX_AREA_LOSS, MAX_BLOCKINESS  # noqa: PLC0415
 
-        lost = sorted(k for k, p in refined.items() if float(p.get("refine_area_loss") or 0.0) > MAX_AREA_LOSS)
+        cut = sorted(k for k, p in refined.items() if float(p.get("refine_area_loss") or 0.0) > MAX_AREA_LOSS)
         blocky = sorted(k for k, p in refined.items() if float(p.get("refine_blockiness") or 1.0) > MAX_BLOCKINESS)
-        gates |= {"matte_refine_area": not lost, "matte_refine_blocks": not blocky}
+        gates |= {"matte_refine_area": not cut, "matte_refine_blocks": not blocky}
         info["matte"] |= {
             "refine_area_loss_max": MAX_AREA_LOSS,
             "refine_blockiness_max": MAX_BLOCKINESS,
-            "refine_area_lost": lost,
+            "refine_area_lost": cut,
             "refine_blocky": blocky,
         }
     return gates, info
@@ -888,6 +930,7 @@ def matte(ctx: Ctx) -> None:
         foreground_record = None
         foreground_samples: list[np.ndarray] = []
         sample_plan = _foreground_sample_plan(work) if foreground_enabled else {}
+        small: dict[str, list[np.ndarray]] = {}
         if method != "off":
             counts = active.record(ctx).setdefault("refine_cache", {"hits": 0, "misses": 0})
         client = getattr(active.engine, "client", None) if active.backend.startswith("remote:") else None
@@ -1013,7 +1056,8 @@ def matte(ctx: Ctx) -> None:
                     hit, checks = _refine_piece(ctx, cache, rhash or "", rush_path, s0, s1, out_fps, dst, method, tail_clone)
                     counts["hits" if hit else "misses"] += 1
                 static, face = _frame_flags(rush, s0, p.frames, out_fps, offset)
-                stats, sampled = _alpha_stats_samples(dst, static, face, sample_plan.get(key))
+                small[key] = []
+                stats, sampled = _alpha_stats_samples(dst, static, face, sample_plan.get(key), small[key])
                 foreground_samples += sampled
                 recs[key] = {"engine": active.manifest.id, "backend": active.backend, "fps": out_fps, "frames": p.frames}
                 recs[key] |= {**scope, "src": [s0, s1], **stats}
@@ -1058,7 +1102,7 @@ def matte(ctx: Ctx) -> None:
                     static, face = _frame_flags(rush, s0, p.frames, out_fps, offset)
                     src = out_dir / f"{key}.mkv"
                     tmp = ctx.w("scratch") / f"foreground-{os.getpid()}-{key}.mkv"
-                    result = _stabilize_foreground(src, tmp, mask, (width, height), out_fps, static, face)
+                    result = _stabilize_foreground(src, tmp, mask, (width, height), out_fps, static, face, small[key])
                     if result is None:
                         continue
                     if result.pop("frames") != p.frames:
@@ -1070,6 +1114,15 @@ def matte(ctx: Ctx) -> None:
                     f"matte: static foreground mask from {foreground_record['samples']} samples, "
                     f"{foreground_record['pixels']} marked pixels ({foreground_record['cache']})"
                 )
+            for item in work:  # on the files as they are now, after every step that may change them
+                key = str(item[1])
+                if key not in small:
+                    continue
+                recs[key] |= _dropouts(small.pop(key), rush_path, int(item[5]), out_fps, tail_clone)
+                for d in recs[key]["dropouts"]:
+                    log(
+                        f"matte: piece {key} frame {d['frame']} lost {100 * d['share']:.1f} % of the frame the camera still shows"
+                    )
             pipeline_ok = True
         finally:
             if executor is not None:

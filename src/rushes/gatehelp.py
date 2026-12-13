@@ -189,6 +189,11 @@ GATE_HELP: dict[str, GateHelp] = {
         "The cut-out lost the person in some pieces (almost nothing matted).",
         "Check the face track; try another matte engine (matte.engine), or lower qa.matte_min_area.",
     ),
+    "matte_dropout": GateHelp(
+        "A part of the person, such as a fast-moving hand, disappears from the cut-out for a few frames.",
+        "Look at the frames in out/qa.json info.matte.dropouts; try another matte engine or model (matte.engine, "
+        "matte.params.model), or turn background blur off for the take.",
+    ),
     "matte_refine_area": GateHelp(
         "Matte refinement removed too much of the person.",
         "Turn refinement off with matte.refine = false.",

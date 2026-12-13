@@ -1,0 +1,1 @@
+A fast-moving hand no longer disappears from the cut-out or the background blur for a few frames: a part of the person that the matting model drops while the camera still shows it is put back, and the new `matte_dropout` check looks at every frame and fails when one is still missing.

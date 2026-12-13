@@ -62,6 +62,15 @@ when the available measures stay at or below 0.012 and 0.015/s respectively; oth
 analysis). The resolved stride and adaptive inference count are recorded. On a remote run the client sends only the
 scheduled keyframes and adaptive refinements in its lossless proxy; the worker simply infers the frames it receives.
 
+**A part of the subject the model drops.** A matting network judges each picture alone and can reject a motion-blurred
+hand on the frames where it moves fastest; a stride of 1 does not help, because the model is wrong on those very
+frames. When the subject is smaller than both shortly before and shortly after (within 4 frames), the stage compares
+the picture with the background seen at the same place on nearby frames. Where it differs, or where the subject is in
+both neighbouring mattes and the picture did not change, the missing part is put back before the upsample and the
+temporal filter. A hand that really went away shows the background and stays away. This costs no inference. While a
+frame is judged, at most 4 more full-size frames (100 MB at 4K) are held beside the frame budget. The comparison needs a still camera; on a moving one only a part that rests can be
+put back. The log names the restored frames.
+
 **Refinement for coarse mattes** (`matte.refine`, default `off`; experimental). A low-resolution matte
 (`matte/mediapipe`) has a wide soft edge: a little alpha over plain background next to the person, too little inside
 the edge, and now and then a soft blob on a nearby object. Background blur over it leaves out-of-range pixels in that
@@ -179,6 +188,11 @@ the reason. Foreground-clamped ranges also record `foreground_flicker` and `fore
 
 - `matte_stability`: every piece's stability at most `qa.matte_stability` (default 0.010, 1 % of pixels per frame).
 - `matte_empty`: every piece with a face covers at least `qa.matte_min_area` (default 0.02) of the frame.
+- `matte_dropout`: no frame lost a part of the subject (at least 0.25 % of the frame) that the matte has within 4 frames
+  before and after and that the camera still shows. Every frame of every finished alpha is checked, after the static
+  foreground and refinement steps; the rush is decoded only around frames whose subject shrank and grew back.
+  `matte.json` lists them per piece as `dropouts`. Frames that cannot be judged because the camera moves are counted in
+  `dropouts_unmeasured` and `info.matte.dropout_unmeasured`, and do not fail the gate.
 - `overlay_alpha_stable` (through camoverlay): static attached-foreground alpha flicker at most 0.002 per frame.
 - `matte_refine_area`, `matte_refine_blocks` (only when `matte.refine` refined a piece): the refinement lost at most
   1 % of the coarse subject in its box, and added no tile-border structure (blockiness at most 1.5 over the coarse

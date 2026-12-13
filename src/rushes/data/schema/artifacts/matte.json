@@ -213,6 +213,36 @@
           "minimum": 0,
           "maximum": 1
         },
+        "dropouts": {
+          "type": "array",
+          "description": "Frames of this alpha on which a part of the subject is gone although the camera shows it there, and shortly before and after the matte has it (qa matte_dropout). Every frame is checked.",
+          "items": {
+            "type": "object",
+            "required": [
+              "frame",
+              "share"
+            ],
+            "properties": {
+              "frame": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Frame of the alpha file."
+              },
+              "share": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1,
+                "description": "Area of the missing part as a share of the frame."
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "dropouts_unmeasured": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Frames whose subject shrank and grew back that could not be judged, because the camera moves; absent when none."
+        },
         "refine": {
           "type": "string",
           "description": "The refinement applied to the engine's alpha (matte.refine as resolved, e.g. colour); absent when off."

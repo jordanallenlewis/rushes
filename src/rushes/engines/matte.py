@@ -13,7 +13,8 @@ context cannot fade a new subject region in from zero.
 
 Every core engine shares `run_matte`: decode the range at full size and ``infer`` low-resolution keyframe alphas (put
 on the 16-bit grid). With stride 2 or 3, intervening frames are DIS-flow reconstructed and high-disagreement frames
-are inferred adaptively. The low alpha is lifted onto full-resolution luma (`rushes.picture.alpha.guided_upsample`), smooth it over
+are inferred adaptively. A part of the subject the model loses for a few frames while the camera still shows it (a
+motion-blurred hand) is put back (`rushes.picture.dropout`). The low alpha is lifted onto full-resolution luma (`rushes.picture.alpha.guided_upsample`), smooth it over
 time (``temporal_filter``, strength ``params.temporal``), feather 0.8 px at 1920 px wide (scaled to the width) and
 encode. The stages overlap on a thread pool and the post-processing runs in tiles that skip provably constant regions
 (`rushes.picture.alpha.MattePost`, the same result as the three whole-frame functions within one 16-bit level); per
@@ -43,6 +44,7 @@ from ..events import tick
 from ..ffpipe import Pipe
 from ..media import cfr_filter, fps_rational, probe, video_stream
 from ..picture.alpha import TEMPORAL_VERSION
+from ..picture.dropout import DROPOUT_VERSION, recovered
 from ..timeline import TAIL_CLONE
 from .face import display_size
 from .ports import EngineCtx, EngineError, FnEngine, Manifest, Port
@@ -93,6 +95,7 @@ class MatteReq:
     def engine_cache_material(self) -> dict[str, int]:
         """Output-affecting temporal sampling, folded into local and remote engine fingerprints."""
         material = {"stride": int(self.stride), "tail_clone": int(self.tail_clone), "temporal": TEMPORAL_VERSION}
+        material["dropout"] = DROPOUT_VERSION
         if self.stride > 1:  # the in-between frames' reconstruction: bump when its guard or blend changes
             material["reconstruct"] = RECONSTRUCT_VERSION
         return material
@@ -607,7 +610,8 @@ class Plan:
     @property
     def frames(self) -> int:
         """Full-resolution frames alive at most: the queues, the one the decoder holds, the one being post-processed
-        and the previous one the temporal filter keeps."""
+        and the previous one the temporal filter keeps. Not counted: up to `rushes.picture.dropout.REACH` more (100 MB
+        at 4K) that `recovered` holds only while it judges a frame whose subject just shrank."""
         return self.decode + 1 + self.ahead + self.parallel + 1 + self.lift + self.post + 2
 
 
@@ -868,8 +872,11 @@ def _finish(
                 pre = post.prepare(a16.astype(np.float32) / np.float32(65535), g)
             return y, pre
 
+        restored: list[int] = []
+
         def frames() -> Iterator[tuple[np.ndarray, np.ndarray]]:
-            for i, (y, pre) in enumerate(omap(pool, prepared, lows(pool, t), post_ahead)):
+            whole = recovered(lows(pool, t), lambda i, _found: restored.append(i))
+            for i, (y, pre) in enumerate(omap(pool, prepared, whole, post_ahead)):
                 yield post.push(None, y, prepared=pre, reset=i == req.temporal_reset), y  # type: ignore[arg-type]
 
         def written() -> Iterator[np.ndarray]:
@@ -901,6 +908,9 @@ def _finish(
     if post.tiles:
         tile_note = f"{100.0 * post.computed / post.tiles:.0f} % of tiles computed, {n_thr} threads"
         t.note = f"{t.note}; {tile_note}" if t.note else tile_note
+    if restored:
+        ctx.log(f"restored a part of the subject the model dropped on {len(restored)} frame(s): "
+                + ", ".join(str(req.f0 + i) for i in restored[:20]) + (" ..." if len(restored) > 20 else ""))  # fmt: skip
     ctx.log(t.line(n, wall))
     return MatteRes(alpha=out, frames=n)
 
