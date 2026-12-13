@@ -210,7 +210,7 @@ def test_sendcmd_lines_reproduce_the_path():
 
 # ---- layout: safe zones, re-placed overlays, the caption band ----------------------------------------------------------
 
-from rushes.shorts_layout import caption_band, place_overlays, safe_box  # noqa: E402
+from rushes.shorts_layout import caption_band, layout_gates, place_overlays, safe_box  # noqa: E402
 
 PLATS = [
     {"aspect": "9:16", "safe_bottom_px": 420, "safe_right_px": 120, "safe_top_px": 150},
@@ -237,65 +237,129 @@ def test_caption_band_sits_above_the_bottom_zone_and_left_of_the_right_zone():
 boxes = st.tuples(st.floats(0, 0.9), st.floats(0, 0.9), st.floats(0.05, 1.0), st.floats(0.05, 1.0)).map(
     lambda b: (b[0], b[1], min(b[2], 1 - b[0]), min(b[3], 1 - b[1]))
 )
+W, H = 1080, 1920
+MASTER = (1920, 1080)
+
+
+def _ov(i, kind, box, t0=0.0, t1=5.0, text_px=None, z=20):
+    o = {"id": i, "kind": kind, "out0": t0, "out1": t1, "z": z, "box": dict(zip("xywh", box, strict=True))}
+    if text_px is not None:
+        o["text_px"] = text_px
+    return o
+
+
+def _layout(src, avoid, plats=PLATS):
+    sb = safe_box(W, H, plats)
+    band = caption_band(sb, W, H, size=0.045, lines=2)
+    return sb, band["top"], place_overlays(src, MASTER, W, H, sb, band["top"], avoid=avoid)
 
 
 @settings(max_examples=400, deadline=None)
 @given(
     ovs=st.lists(
-        st.tuples(boxes, st.sampled_from(["camera", "graphic"]), st.floats(0, 20), st.floats(0.5, 10)), min_size=1, max_size=4
+        st.tuples(boxes, st.sampled_from(["camera", "graphic", "text", "insert"]), st.floats(0, 20), st.floats(0.5, 10)),
+        min_size=1,
+        max_size=4,
     ),
     avoid=st.none() | st.tuples(st.integers(0, 1500), st.integers(60, 600)).map(lambda a: (a[0], a[0] + a[1])),
 )
-def test_replaced_overlays_stay_out_of_the_safe_zones_and_keep_their_side(ovs, avoid):
-    W, H = 1080, 1920
-    sb = safe_box(W, H, PLATS)
-    band = caption_band(sb, W, H, size=0.045, lines=2)
-    src = [
-        {"id": f"o{i}", "kind": k, "out0": t, "out1": t + d, "box": {"x": b[0], "y": b[1], "w": b[2], "h": b[3]}}
-        for i, (b, k, t, d) in enumerate(ovs)
-    ]
-    placed = place_overlays(src, (1920, 1080), W, H, sb, band["top"], avoid=avoid)
+def test_laid_out_overlays_pass_the_layout_gates_and_the_text_floor(ovs, avoid):
+    src = []
+    for i, (b, k, t, d) in enumerate(ovs):
+        box = (0, 0, 1, 1) if k == "insert" else b
+        src.append(
+            _ov(
+                f"o{i}",
+                "broll" if k == "insert" else ("graphic" if k == "text" else k),
+                box,
+                t,
+                t + d,
+                text_px=30.0 if k == "text" else None,
+                z=5 if k == "insert" else 20,
+            )
+        )
+    sb, band_top, placed = _layout(src, avoid)
     assert [p["id"] for p in placed] == [o["id"] for o in src]
-    shown = [p for p in placed if p["px"] is not None]
-    for i, a in enumerate(shown):  # shown at the same time: never over each other
-        for b in shown[i + 1 :]:
-            if a["out0"] < b["out1"] and b["out0"] < a["out1"]:
-                ax, ay, aw, ah = a["px"]
-                bx, by, bw, bh = b["px"]
-                assert ay + ah <= by or by + bh <= ay or ax + aw <= bx or bx + bw <= ax, (a, b)
     for p in placed:
         assert (p["px"] is None) == bool(p.get("skipped"))
-    for p, o in zip(placed, src):
         if p["px"] is None:
             continue
         x, y, w, h = p["px"]
-        assert w >= 2 and h >= 2 and w % 2 == 0 and h % 2 == 0
-        assert x >= sb[0] and y >= sb[1] and x + w <= sb[2] and y + h <= sb[3], (p, sb)
-        assert y + h <= band["top"]  # never over the captions
-        left = o["box"]["x"] + o["box"]["w"] / 2 < 0.5  # it keeps its side: pinned to that edge of the safe box
-        assert x % 2 == 0 and y % 2 == 0  # 4:2:0: an odd position would move by a pixel when composited
-        assert abs(x - sb[0]) <= 1 if left else abs(x + w - sb[2]) <= 1
+        assert w >= 2 and h >= 2 and w % 2 == 0 and h % 2 == 0 and x % 2 == 0 and y % 2 == 0
+        if p.get("text_px"):
+            assert p["short_text_px"] >= 30.0 * W / 1080 - 1e-6  # never below the floor
         if p["kind"] == "camera":
-            assert w <= 0.45 * W + 2
-        else:
-            assert w <= 0.8 * (sb[2] - sb[0]) + 2
+            assert avoid is None  # the presenter cut-out is dropped whenever the presenter is on screen
+    gates, info = layout_gates(placed, sb, band_top, avoid)
+    assert all(gates.values()), info
 
 
-@pytest.mark.parametrize("kind", ["camera", "graphic"])
-def test_overlays_move_off_the_face(kind):
-    """A bottom-corner card and a lower third with the face in the middle third: both stay clear of the face."""
-    W, H = 1080, 1920
+def test_a_full_screen_insert_fills_the_width_of_its_zone_clear_of_the_face():
+    face = (150, 740)
+    src = [_ov("map", "broll", (0, 0, 1, 1), z=5)]
+    sb, band_top, (p,) = _layout(src, face)
+    x, y, w, h = p["px"]
+    assert y >= face[1]  # below the face, never over it
+    assert y + h <= band_top  # and above the captions
+    assert w / h == pytest.approx(16 / 9, abs=0.02)  # the whole picture, not cropped
+    assert w >= 0.8 * W  # large enough to read, not a box on the chest
+    assert abs(x + w / 2 - W / 2) <= 2  # centred across the frame
+
+
+def test_a_number_card_keeps_its_text_size_with_and_without_an_insert():
+    """The same card laid out twice: alone (its own band) and over a full-screen insert (no room beside it)."""
+    face = (150, 740)
+    card = _ov("n", "graphic", (0.66, 0.06, 0.3, 0.24), text_px=30.0)
+    floor = 30.0 * W / 1080
+    sb, band_top, (alone,) = _layout([card], face)
+    assert alone["px"] is not None and alone["short_text_px"] >= floor
+    assert alone["px"][2] >= 0.3 * 1920 * W / 1920  # not the 90 px label the wide layout shrank it to
+    insert = _ov("map", "broll", (0, 0, 1, 1), z=5)
+    sb, band_top, (m, n) = _layout([insert, card], face)
+    assert n["px"] is not None and n["short_text_px"] >= floor
+    assert n["host"] == "map"  # no room beside the insert: it sits in the insert's corner
+    mx, my, mw, mh = m["px"]
+    x, y, w, h = n["px"]
+    assert mx <= x and my <= y and x + w <= mx + mw and y + h <= my + mh
+    gates, info = layout_gates([m, n], sb, band_top, face)
+    assert all(gates.values()), info
+
+
+def test_a_card_that_cannot_stay_readable_is_left_out_not_shrunk():
+    wide = _ov("w", "graphic", (0.0, 0.5, 1.0, 0.2), text_px=30.0)  # as wide as the master: 1920 px of card, 906 px of room
+    _, _, (p,) = _layout([wide], None)
+    assert p["px"] is None and "readable" in p["skipped"]
+    crowded = _ov("c", "graphic", (0.04, 0.5, 0.46, 0.28), text_px=30.0)
+    _, _, (p,) = _layout([crowded], (150, 1240))  # the face leaves less than the card needs anywhere
+    assert p["px"] is None
+
+
+def test_the_presenter_cutout_is_dropped_when_the_presenter_is_on_screen():
+    cam = _ov("cam", "camera", (0.72, 0.53, 0.28, 0.47))
+    _, _, (p,) = _layout([cam], (150, 740))
+    assert p["px"] is None and "presenter" in p["skipped"]
+    _, _, (q,) = _layout([cam], None)  # no face track: kept, like any small overlay
+    assert q["px"] is not None
+
+
+def test_layout_gates_flag_an_overlay_on_the_face_over_the_captions_or_overlapping():
     sb = safe_box(W, H, PLATS)
-    band = caption_band(sb, W, H, size=0.045, lines=2)
-    face = (700, 980)
-    src = [
-        {"id": "a", "kind": kind, "out0": 0, "out1": 5, "box": {"x": 0.7, "y": 0.62, "w": 0.25, "h": 0.32}},
-        {"id": "b", "kind": "graphic", "out0": 1, "out1": 4, "box": {"x": 0.05, "y": 0.74, "w": 0.4, "h": 0.12}},
-    ]
-    for p in place_overlays(src, (1920, 1080), W, H, sb, band["top"], avoid=face):
-        assert p["px"] is not None, p
-        _x, y, _w, h = p["px"]
-        assert y + h <= face[0] or y >= face[1], p
+    a = {"id": "a", "out0": 0, "out1": 5, "px": (54, 600, 400, 200)}
+    b = {"id": "b", "out0": 1, "out1": 4, "px": (200, 700, 400, 200)}
+    g, info = layout_gates([a, b], sb, 1258, (100, 650))
+    assert not g["overlay_face"] and not g["overlay_overlap"] and g["overlay_captions"]
+    c = {"id": "c", "out0": 0, "out1": 5, "px": (54, 1200, 400, 200)}
+    g, _ = layout_gates([c], sb, 1258, None)
+    assert not g["overlay_captions"]
+
+
+def test_overlay_text_gate_holds_short_cards_to_the_floor_at_the_shorts_width():
+    from rushes.stages.qa import overlay_text_gate
+
+    cards = [{"id": "ok", "kind": "graphic", "text_px": 30.0}, {"id": "small", "kind": "graphic", "text_px": 12.0}]
+    g, info = overlay_text_gate(cards, W, 30.0)  # the floor is stated at 1080 lines, a Short is held at 1080 of width
+    assert g == {"overlay_text_size": False}
+    assert [s["id"] for s in info["overlay_text"]["small"]] == ["small"]
 
 
 # ---- audio: renormalised to the Short's target through the chain's gain solver ------------------------------------------
@@ -599,10 +663,13 @@ def test_reframed_short_from_the_master(tmp_path):
         cols = np.flatnonzero(face.any(0))
         assert cols.size, k
         assert cols[0] > 0 and cols[-1] < SW - 1, (k, cols[0], cols[-1])
-    # camera card (red) and graphic (green) present where they were re-placed, while they show
+    # the graphic (green) is present where it was re-placed, while it shows; the camera card (red) is left out: the
+    # presenter is the Short's own picture
     ov = {o["id"]: o for o in it["overlays"]}
-    assert set(ov) == {"cam-0001", "g-0001"}
-    for oid, t, want in (("cam-0001", 4.0, (230, 20, 20)), ("g-0001", 3.5, (20, 210, 20))):
+    assert set(ov) == {"g-0001"}
+    assert [(o["id"], "presenter" in o["reason"]) for o in it["overlays_skipped"]] == [("cam-0001", True)]
+    assert (fr[round(4.0 * 30)].astype(int) == np.array((230, 20, 20))).all(2).sum() == 0  # no red card anywhere
+    for oid, t, want in (("g-0001", 3.5, (20, 210, 20)),):
         x, y, w, h = ov[oid]["px"]
         f = round(t * 30)
         patch = fr[f, y + h // 4 : y + 3 * h // 4, x + w // 4 : x + 3 * w // 4].reshape(-1, 3).mean(0)

@@ -8,8 +8,9 @@ Picture (``shorts.fit``):
 - ``reframe`` (default): built from the master's own picture, not the raw source. The render's window path composes the
   Short's frames: mezzanine pieces (bokeh, skin) or source pieces with redaction and the picture plan. Then a
   face-centred 9:16 crop (`shorts_reframe`: static per sentence group, eased or cut between groups, the face inside on
-  every frame) and one lanczos scale. The long-form overlays (camera card, graphics) are re-placed for vertical
-  (`shorts_layout`) rather than cropped in half. The vertical word-highlight captions are burned last, in the caption
+  every frame) and one lanczos scale. The long-form overlays are laid out again for vertical (`shorts_layout`): text
+  cards at a readable size, inserts across the width clear of the face, the presenter cut-out left out, and qa's text
+  size and overlap checks run on the result (``layout_gates`` in shorts.json). The vertical word-highlight captions are burned last, in the caption
   band above the platforms' bottom UI zone and clear of the right-hand buttons. Lossless FFV1 parts, one delivery
   encode. Applying the crop path with ``sendcmd`` on a ``crop`` is this stage's own small renderer: the moves stage's
   renderer (``render.camera``) crops at the frame's own aspect, not 9:16. Shorts ignore work/moves.json (no second
@@ -43,7 +44,7 @@ from ..pipeline import MEZZANINE_KEYS, Ctx, StageFailed, mezzanine_writer, stage
 from ..render.compose import Source, WindowSources, _esc, compose_window, concat_windows, encode_delivery, run_chain
 from ..render.fastpath import cut_chain, delivery_choices, encode, piece_starts
 from ..render.windows import limit_runs, overlay_frames, split_windows
-from ..shorts_layout import caption_band, place_overlays, safe_box
+from ..shorts_layout import caption_band, layout_gates, place_overlays, safe_box
 from ..shorts_reframe import crop_path, crop_y, sendcmd_lines
 from ..timeline import frame_pieces, from_dicts, intro_frame_range, output_fps, video_offset_s, video_tail_clone_frames
 from ..util import log, norm_words
@@ -568,7 +569,9 @@ def render_reframe(ctx: Ctx, k: int, win: dict, S0: int, S1: int, spans: list[di
     shown.sort(key=lambda o: (int(o.get("z", 0) or 0), o["out0"], str(o["id"])))
     if plan.get("pip"):
         log(f"shorts: {PIP_DROPPED}")
-    placed = place_overlays(shown, master, W, H, safe, band["top"], avoid=_face_band(samples, sh, ch, H, cy))
+    face = _face_band(samples, sh, ch, H, cy)
+    min_text = float(ctx.p("qa.min_text_px", 30.0))
+    placed = place_overlays(shown, master, W, H, safe, band["top"], avoid=face, min_text_px=min_text)
     ovs, skipped = {}, []
     for o in placed:
         if o["px"] is None:
@@ -577,6 +580,22 @@ def render_reframe(ctx: Ctx, k: int, win: dict, S0: int, S1: int, spans: list[di
             continue
         x, y, w, h = o.pop("px")
         ovs[str(o["id"])] = {**o, "box": {"x": x / W, "y": y / H, "w": w / W, "h": h / H}, "px": [x, y, w, h]}
+    gates, gate_info = layout_gates(placed, safe, band["top"], face)
+    from .qa import overlay_gates as qa_overlap_gates  # noqa: PLC0415
+    from .qa import overlay_text_gate  # noqa: PLC0415
+
+    cards = [{**o, "text_px": o["short_text_px"], "box": o["box"]} for o in ovs.values() if o.get("short_text_px") is not None]
+    # qa's own text-size gate, held at the Short's width (a phone's width: 1080 px of width = the 1080 lines it is stated at)
+    text_gate, text_info = overlay_text_gate(cards, W, min_text)
+    loose = [
+        o for o in ovs.values() if not o.get("host") and not o.get("insert")
+    ]  # full-bleed inserts are exempt, as a full-frame overlay is in qa
+    over_gate, over_info = qa_overlap_gates(loose, [], W, H, 0.05, vertical_platforms(ctx))
+    gates = {**gates, **text_gate, **{k: v for k, v in over_gate.items() if k == "overlay_overlap"}}
+    if not all(gates.values()):
+        bad = sorted(k for k, v in gates.items() if not v)
+        log(f"WARNING: shorts: short_{k} layout checks failed: {', '.join(bad)}")
+        ctx.events.notice("warning", f"short {k}: layout checks failed ({', '.join(bad)})", fix="see layout_gates in shorts.json")
     band_clear = all(o["px"][1] + o["px"][3] <= band["top"] for o in ovs.values())  # nothing enters the caption band
     if shown:
         ctx.events.decided(
@@ -687,8 +706,18 @@ def render_reframe(ctx: Ctx, k: int, win: dict, S0: int, S1: int, spans: list[di
         **({"mezzanine_fallback": fallback} if fallback else {}),
         "safe": list(safe),
         "captions": {"baseline": band["baseline"], "cx": band["cx"], "top": band["top"], "band_clear": band_clear},
-        "overlays": [{"id": i, "kind": o.get("kind"), "owner": o.get("owner"), "px": o["px"]} for i, o in ovs.items()],
+        "overlays": [
+            {
+                "id": i,
+                "kind": o.get("kind"),
+                "owner": o.get("owner"),
+                "px": o["px"],
+                **{k: o[k] for k in ("short_text_px", "host", "insert") if k in o},
+            }
+            for i, o in ovs.items()
+        ],
         "overlays_skipped": skipped,
+        "layout_gates": {"gates": gates, **gate_info, **text_info, **over_info},
         **({"pip": PIP_DROPPED} if plan.get("pip") else {}),
         "crop": crop,
     }
