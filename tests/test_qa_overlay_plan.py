@@ -65,25 +65,32 @@ def test_reviewed_inset_that_stays_opaque_through_the_dissolve_fails():
     assert bad["overlay"] == "cam-b0000" and bad["broll"] == "broll-0000" and bad["worst"] > 0.3
 
 
-def test_an_overlay_that_fades_with_its_broll_passes():
+def test_a_card_that_fades_with_its_broll_passes_but_a_speaker_card_must_not_show_in_the_dissolve():
     from rushes.stages.qa import broll_overlay_fade_gate
 
-    card = _ov("cam-b0000", 6.0, 23.6, kind="camera", owner="camoverlay", broll="broll-0000",
-               fade={"in": 1.0, "out": 1.0, "ease": "smooth"})  # fmt: skip
+    card = _ov(
+        "gfx-0000", 6.0, 23.6, kind="graphic", owner="x", broll="broll-0000", fade={"in": 1.0, "out": 1.0, "ease": "smooth"}
+    )
     assert broll_overlay_fade_gate([_broll(), card], 29.97) == ({"broll_overlays_fade": True}, {})
     linear = card | {"fade": {"in": 1.0, "out": 1.0}}  # the right length on another curve still differs mid-fade
     assert broll_overlay_fade_gate([_broll(), linear], 29.97)[0] == {"broll_overlays_fade": False}
-    gone = _ov("cam-b0000", 6.0, 22.6, kind="camera", owner="camoverlay", broll="broll-0000",
-               fade={"in": 1.0, "out": 0.0, "ease": "smooth"})  # fmt: skip  # cut before the fade-out starts
-    assert broll_overlay_fade_gate([_broll(), gone], 29.97)[0] == {"broll_overlays_fade": True}
+    # the speaker card over a dissolve shows the speaker twice, even at the B-roll's own opacity: fails both ways
+    cam = card | {"id": "cam-b0000", "kind": "camera", "owner": "camoverlay"}
+    g, info = broll_overlay_fade_gate([_broll(), cam], 29.97)
+    assert g == {"broll_overlays_fade": False} and info["broll_overlay_fades"][0]["overlay"] == "cam-b0000"
+    late_in = cam | {"out0": 7.0, "fade": None, "pop": {"in": 0.35, "out": 0.35}, "out1": 22.6}  # between the dissolves
+    assert broll_overlay_fade_gate([_broll(), late_in], 29.97)[0] == {"broll_overlays_fade": True}
+    only_in = late_in | {"out0": 6.5}  # starts while the shot is still dissolving in
+    assert broll_overlay_fade_gate([_broll(), only_in], 29.97)[0] == {"broll_overlays_fade": False}
+    only_out = late_in | {"out1": 23.0}  # still there when the shot starts dissolving out (22.6 s)
+    assert broll_overlay_fade_gate([_broll(), only_out], 29.97)[0] == {"broll_overlays_fade": False}
 
 
 def test_a_pop_on_a_side_where_the_broll_cuts_is_fine_and_untied_overlays_are_ignored():
     from rushes.stages.qa import broll_overlay_fade_gate
 
-    card = _ov("cam-b0000", 6.0, 23.6, kind="camera", owner="camoverlay", broll="broll-0000", pop={"in": 0.35, "out": 0.0},
-               fade={"in": 0.0, "out": 1.0, "ease": "smooth"})  # fmt: skip
-    assert broll_overlay_fade_gate([_broll(fin=0.0), card], 29.97)[0] == {"broll_overlays_fade": True}
+    card = _ov("cam-b0000", 6.0, 22.6, kind="camera", owner="camoverlay", broll="broll-0000", pop={"in": 0.35, "out": 0.35})
+    assert broll_overlay_fade_gate([_broll(fin=0.0), card], 29.97)[0] == {"broll_overlays_fade": True}  # cut in, gone before out
     stat = _ov("gfx-002-stat-card", 20.0, 24.5)  # a card of its own over the dissolve, not tied to the B-roll
     assert broll_overlay_fade_gate([_broll(), stat], 29.97) == ({}, {})
     assert broll_overlay_fade_gate([_broll(fin=0.0, fout=0.0)], 29.97) == ({}, {})

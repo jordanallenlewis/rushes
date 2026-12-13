@@ -1,0 +1,1 @@
+A card that is the last picture of the video now holds sharp to its final frame instead of freezing mid-exit, the speaker card over a B-roll shot appears only after the shot has covered the picture and leaves before it uncovers it (the presenter is no longer shown twice during a dissolve), and qa fails a video that ends on a half-finished animation.

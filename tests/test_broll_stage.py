@@ -287,15 +287,20 @@ def test_camoverlay_draws_the_aroll_in_its_card_over_a_screen_cam_span(tmp_path,
     co = read_artifact(out / "work" / "camoverlay.json", "camoverlay")
     assert co["source"] == "broll" and len(co["overlays"]) == 1
     ov = co["overlays"][0]
-    assert ov["broll"] == sp["id"] and ov["frames"] == sp["f1"] - sp["f0"]
     ovs = read_artifact(out / "work" / "overlays" / "camoverlay.json", "overlays")["overlays"]
     assert ovs[0]["z"] > read_artifact(out / "work" / "overlays" / "broll.json", "overlays")["overlays"][0]["z"]
     bov = read_artifact(out / "work" / "overlays" / "broll.json", "overlays")["overlays"][0]
-    # the card fades with its B-roll (same window and curve), never popping on its own over the dissolve
-    assert ovs[0]["broll"] == bov["id"] and ovs[0]["fade"] == bov["fade"] and "pop" not in ovs[0]
-    from rushes.stages.qa import broll_overlay_fade_gate
+    # the card never shares a frame with the large speaker: it waits for the B-roll to cover the picture (the end of
+    # the fade in) and is gone before the fade out starts, popping on its own curve in between
+    head, tail = round(bov["fade"]["in"] * 30), round(bov["fade"]["out"] * 30)
+    assert ov["broll"] == sp["id"] and ov["frames"] == sp["f1"] - sp["f0"] - head - tail
+    assert ovs[0]["broll"] == bov["id"] and "fade" not in ovs[0] and ovs[0]["pop"]["in"] > 0 and ovs[0]["pop"]["out"] > 0
+    assert ovs[0]["out0"] == pytest.approx((sp["f0"] + head) / 30) and ovs[0]["out1"] == pytest.approx((sp["f1"] - tail) / 30)
+    from rushes.stages.qa import broll_overlay_fade_gate, overlay_alpha
 
     assert broll_overlay_fade_gate([bov, ovs[0]], 30.0)[0] == {"broll_overlays_fade": True}
+    for f in [*range(sp["f0"], sp["f0"] + head), *range(sp["f1"] - tail, sp["f1"])]:  # both dissolves
+        assert overlay_alpha(ovs[0], f / 30) == 0.0, f
     fr = _frames(out / "out" / "master.mp4")
     mid = (sp["f0"] + sp["f1"]) // 2
     x, y, w, h = ov["box_px"][0] + ov["overlay_px"][0], ov["box_px"][1] + ov["overlay_px"][1], *ov["overlay_px"][2:]

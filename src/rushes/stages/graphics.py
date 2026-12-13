@@ -669,7 +669,7 @@ def _record(ctx: Ctx, doc: dict) -> None:
 
 @stage(
     "graphics",
-    version=3,
+    version=4,
     reads=["graphics", "brand_values", "render.width", "render.height", *BAND_KEYS],
     inputs=_inputs,
     outputs=["work/graphics.json"],
@@ -693,6 +693,7 @@ def graphics(ctx: Ctx) -> None:
     edl = read_artifact(ctx.w("edl.json"), "edl")
     fps = output_fps(edl)
     pieces = from_dicts(edl["pieces"], fps)
+    edit_frames = round(float(edl["runtime"]) * fps)
     W, H = int(ctx.p("render.width")), int(ctx.p("render.height"))
     todo, skipped = _cues(ctx)
     shutil.rmtree(gdir, ignore_errors=True)
@@ -747,6 +748,7 @@ def graphics(ctx: Ctx) -> None:
         for n in notes:
             moved(ctx, f"{c['kind']} {c['id']} ({n['anchor']})", n["how"], n["from"], n["to"], band)
         n = c["f1"] - c["f0"]
+        settled = c["f1"] >= edit_frames  # the last picture of the video: it holds, never exits mid-motion
         req = GraphicsReq(
             Path(c["template_dir"]),
             {**c["params"], **_extra_for(c, extra)},
@@ -755,6 +757,7 @@ def graphics(ctx: Ctx) -> None:
             round(box[2] * W),
             round(box[3] * H),
             start_settled=c["kind"] == "title-card" and c["f0"] == 0,
+            end_settled=settled,
         )
         res, _backend, scratch = eng.attempt(req, ctx)
         clip = gdir / f"{c['id']}.mov"
@@ -795,6 +798,7 @@ def graphics(ctx: Ctx) -> None:
                 "clip": str(clip),
                 **({"auto_trim": {"head_frames": head, "tail_frames": tail}} if head or tail else {}),
                 **({"text_px": tpx} if tpx is not None else {}),
+                **({"end_settled": True} if settled else {}),
             }
         )
         log(f"graphics: {c['id']} {c['out0']:.2f}-{c['out1']:.2f}s at ({box[0]:.2f}, {box[1]:.2f})")

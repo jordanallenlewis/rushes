@@ -38,6 +38,7 @@
           "clip": {"type": "string"},
           "reason": {"type": "string", "description": "Why this graphic was placed at this time."},
           "text_px": {"type": "number", "exclusiveMinimum": 0, "description": "The card's smallest text (font size in output pixels, from its template at the output height)."},
+          "end_settled": {"type": "boolean", "description": "The cue is the last picture of the video: its clip holds, settled, to its final frame (no exit animation), so the held last frame of the master is sharp. qa's final_picture_settled gate checks every cue that reaches the end carries it."},
           "want": {
             "type": "object",
             "description": "An end card's configured text (graphics.end_card title and subtitle): qa's end_card_full_frame gate checks it is shown in full.",

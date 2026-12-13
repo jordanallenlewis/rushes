@@ -30,6 +30,8 @@ family function there, or, for a picture-layer stage with its own ``<stage>_gate
 - ``overlay_text_family``: ``overlay_text_size``, every card and chapter label at least ``qa.min_text_px`` (px at 1080
   lines, scaled). ``broll_overlay_fade_family``: ``broll_overlays_fade``, an overlay tied to a fading B-roll shot is at
   its opacity on every frame of the fade. The graphics stage adds ``end_card_full_frame`` (``PICTURE_LAYER_GATES``).
+- ``final_picture_family``: ``final_picture_settled``, the video never ends on a half-finished animation: a graphic that
+  reaches the end is rendered settled, and a full-frame end card's last frame is as sharp as a second before.
 - ``overlay_gates``: no overlay over a burned caption, no two overlays over each other at the same time, every overlay
   inside the frame's safe zone (``qa.overlay_margin``, plus the UI bands of vertical platforms).
 - ``caption_band_family``: ``caption_band``, the burned captions keep one baseline for the whole video (within 2 px
@@ -1958,7 +1960,9 @@ def broll_overlay_fade_gate(ovs: list[dict], fps: float) -> tuple[Gates, dict]:
     """``broll_overlays_fade``: while a B-roll (base layer) fades in or out, every floating overlay tied to it (`_tied`)
     is either not shown or shown at the B-roll's own opacity (within ``FADE_TOLERANCE``), checked on every output frame of
     each fade (`overlay_alpha`). A card that keeps full opacity, or pops on its own curve, while its B-roll dissolves to
-    the speaker is a ghost of the shot that is leaving. ``({}, {})`` when no B-roll fade has an overlay tied to it."""
+    the speaker is a ghost of the shot that is leaving. A camera overlay (the presenter in a card) is held to a stricter
+    rule: not shown at all during either fade, since the B-roll there is still partly the large presenter (it appears
+    after the shot covers the picture and leaves before it uncovers it). ``({}, {})`` when no B-roll fade has an overlay tied to it."""
     base = [o for o in ovs if o.get("layer") == "base" and o.get("fade")]
     floating = [o for o in ovs if o.get("layer") not in {"base", "caption"}]
     tied_any, bad = False, []
@@ -1980,7 +1984,9 @@ def broll_overlay_fade_gate(ovs: list[dict], fps: float) -> tuple[Gates, dict]:
                     va = overlay_alpha(o, t)
                     if va <= 0.0:
                         continue
-                    d = abs(va - overlay_alpha(b, t))
+                    # a camera card carries the presenter: while the B-roll is still partly the large presenter it
+                    # must not show at all, or the viewer sees the presenter twice
+                    d = va if o.get("kind") == "camera" else abs(va - overlay_alpha(b, t))
                     if d > worst:
                         worst, at = d, t
             if worst > FADE_TOLERANCE:
@@ -1995,6 +2001,69 @@ def broll_overlay_fade_family(r: QARun) -> None:
     from .. import overlays as overlays_mod  # noqa: PLC0415
 
     g, info = broll_overlay_fade_gate(overlays_mod.load(r.ctx), r.fps)
+    r.gates.update(g)
+    r.info.update(info)
+
+
+FINAL_SHARP_KEEP = 0.85  # the last picture keeps at least this share of the sharpness it had a second before
+
+
+def sharpness(gray: np.ndarray) -> float:
+    """Mean absolute neighbour difference of a gray frame (a blur or a half-finished exit lowers it)."""
+    g = np.asarray(gray, dtype=np.float32)
+    if g.ndim != 2 or g.shape[0] < 2 or g.shape[1] < 2:
+        return 0.0
+    return float((np.abs(np.diff(g, axis=1)).mean() + np.abs(np.diff(g, axis=0)).mean()) / 2)
+
+
+def final_picture_gate(doc: dict, edit_frames: int, ref: np.ndarray | None, last: np.ndarray | None) -> tuple[Gates, dict]:
+    """``final_picture_settled``: the video never ends on a half-finished animation. Every graphic that reaches the end
+    of the edit must be rendered settled (``end_settled`` in work/graphics.json: its clip holds to its final frame
+    instead of exiting, the render holds that frame after the edit), and where a full-frame card is the last picture
+    its central rows are at least ``FINAL_SHARP_KEEP`` as sharp in the last frame (``last``) as a second earlier
+    (``ref``, gray, same size): an exit that blurs and shifts the title fails it. ``({}, {})`` without a graphic at the end."""
+    ends = [c for c in doc.get("cues") or [] if int(c.get("f1") or 0) >= edit_frames]
+    if not ends:
+        return {}, {}
+    bad = [
+        {"id": c.get("id"), "why": "its clip ends in an exit animation (re-run graphics)"}
+        for c in ends
+        if not c.get("end_settled")
+    ]
+    info: dict = {}
+    full = [c for c in ends if all(float((c.get("box") or {}).get(k, 0)) >= 1 - 1e-6 for k in ("w", "h"))]
+    if full and ref is not None and last is not None and ref.shape == last.shape:
+        h = ref.shape[0]
+        rows = slice(int(h * 0.15), int(h * 0.65))
+        a, b = sharpness(ref[rows]), sharpness(last[rows])
+        info["final_sharpness"] = {"before": round(a, 3), "last": round(b, 3)}
+        if a > 0.5 and b < FINAL_SHARP_KEEP * a:
+            bad.append(
+                {"id": full[0].get("id"), "why": f"the last frame is blurred: sharpness {b:.2f} against {a:.2f} a second earlier"}
+            )
+    return {"final_picture_settled": not bad}, ({"final_picture": {"bad": bad}, **info} if bad else info)
+
+
+def final_picture_family(r: QARun) -> None:
+    """``final_picture_settled`` on the master's last frames (`final_picture_gate`); skipped when a bumper follows the edit."""
+    doc = r.art("work/graphics.json", "graphics", {}) or {}
+    mj = r.master_json
+    edit_frames = round(float(r.edl["runtime"]) * r.fps)
+    outro = int(mj.get("bumper_frames") or 0) - int(mj.get("tail_pad_frames") or 0) - int(mj.get("intro_frames") or 0)
+    outro -= int(mj.get("timeline_intro_frames") or 0)
+    if outro > 0 or not any(int(c.get("f1") or 0) >= edit_frames for c in doc.get("cues") or []):
+        return
+    total = int(mj.get("frames") or 0)
+    ref = last = None
+    if total > round(r.fps) + 1:
+        try:
+            ref = gray_frames(r.master, total - 1 - round(r.fps), 1, r.fps)
+            last = gray_frames(r.master, total - 1, 1, r.fps)
+        except (OSError, subprocess.CalledProcessError, ValueError):
+            ref = last = None
+        if ref is not None and (not len(ref) or not len(last)):
+            ref = last = None
+    g, info = final_picture_gate(doc, edit_frames, None if ref is None else ref[0], None if last is None else last[0])
     r.gates.update(g)
     r.info.update(info)
 
@@ -2302,6 +2371,7 @@ GATE_FAMILIES: list[Callable[[QARun], None]] = [
     edges_gates,
     picture_layer_family,
     broll_picture_gate,  # combines master flashes with the span-plan gate
+    final_picture_family,
     interior_alpha_family,
     notice_family,
     engine_notice_family,

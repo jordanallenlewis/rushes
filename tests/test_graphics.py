@@ -966,3 +966,45 @@ def test_stat_card_ends_at_a_different_number(ctx_factory, next_word, at, end, r
     assert reason in card["why"]
     if end < 6:
         assert f"{at:.3f}s" in card["why"]
+
+
+# ------------------------------------------------------------------------------------------------- the last picture holds
+@ffmpeg_only
+def test_end_card_holds_settled_to_its_last_frame(ctx_factory, fake_graphics):
+    """The clip of a card that is the last picture of the video never exits: the master holds its final frame after the
+    edit, so an exit animation would freeze mid-motion (a half-blurred title)."""
+    sents = [{"id": 0, "t0": 1.0, "t1": 4.0, "text": "Hello there."}]
+    ctx = _ctx(ctx_factory, sentences=sents, runtime=12.0, face=[0.35, 0.1, 0.3, 0.5], **{"graphics.end_card": END})
+    assert run_stage(ctx, load_stages()["graphics"])
+    doc = read_artifact(ctx.w("graphics.json"), "graphics")
+    (end,) = [c for c in doc["cues"] if c["kind"] == "end-card"]
+    assert end["end_settled"] is True and end["f1"] == 12 * 30
+    clip = Path(end["clip"])
+    last, held = _rgba(clip, end["frames"] - 1), _rgba(clip, end["frames"] - 20)
+    np.testing.assert_array_equal(last, held)  # the final frame is the settled card
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs node")
+@pytest.mark.parametrize("last", [True, False])
+def test_card_motion_exits_only_when_something_follows(tmp_path, last):
+    from rushes.engines.graphics import prepare_project
+
+    req = GraphicsReq(resolve("end-card/clean"), {"title": "Done"}, 3, 30000 / 1001, 640, 240, end_settled=last)
+    project = tmp_path / "card"
+    prepare_project(req, project)
+    script = """
+    global.window = {addEventListener() {}};
+    const group = {style: {}};
+    const parts = ["light", "heavy", "normal"].map(w => ({style: {}, querySelector: () => null, getAttribute: () => w,
+        hasAttribute: () => false}));
+    global.document = {documentElement: {style: {setProperty() {}}}, querySelector: s => s === "[data-exit]" ? group : null,
+        querySelectorAll: s => s === "[data-part]" ? parts : []};
+    require("./vars.js");
+    require("./rushes-motion.js");
+    window.__rushesRenderAt(3 - 1 / 29.97);
+    console.log(JSON.stringify({group: group.style, parts: parts.map(p => p.style)}));
+    """
+    got = json.loads(subprocess.check_output(["node", "-e", script], cwd=project))
+    held = got["group"].get("filter") in (None, "none") and "-" not in str(got["group"].get("transform", "translate3d(0,0px,0)"))
+    assert held is last, got
+    assert all(p["visibility"] == "visible" for p in got["parts"])

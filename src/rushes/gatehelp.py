@@ -383,11 +383,19 @@ GATE_HELP: dict[str, GateHelp] = {
         'Use a full-frame end card template (graphics.end_card.template = "end-card/clean") and keep its title and '
         "subtitle within the template's lengths; re-run from graphics.",
     ),
+    "final_picture_settled": GateHelp(
+        "The video ends on a half-finished animation: a card that reaches the end of the edit exits mid-motion and the held "
+        "last picture freezes it (a blurred, shifted title), or the last frame is blurred next to a second before; "
+        "qa.json info.final_picture says which.",
+        "Re-run from graphics (graphics.end_card): a card that is the last picture of the video is rendered settled (it holds sharp to its "
+        "final frame); a hand-made card should hold, not exit, at the end.",
+    ),
     "broll_overlays_fade": GateHelp(
-        "An overlay tied to a B-roll shot (the speaker card over it) stays at another opacity while that shot fades, so "
-        "it hangs over the dissolve as a ghost; qa.json info.broll_overlay_fades lists the overlay, the shot and when.",
-        "Re-run from camoverlay: its card over a B-roll fades with the shot (broll.transition_s, the insert's "
-        "transition_s); a card drawn by hand should end before the fade or use the shot's fade.",
+        "An overlay tied to a B-roll shot stays at another opacity while that shot fades, so it hangs over the dissolve "
+        "as a ghost; a speaker card (camera overlay) shows while the shot is still partly the large speaker, so the "
+        "viewer sees the speaker twice; qa.json info.broll_overlay_fades lists the overlay, the shot and when.",
+        "Re-run from camoverlay: its card over a B-roll appears after the shot has covered the picture and leaves before "
+        "it uncovers it (broll.transition_s, the insert's transition_s); a card drawn by hand should do the same.",
     ),
     "overlays_not_blank": GateHelp(
         "A graphic shows an empty box (flat, edgeless) at its intro, middle or outro: the card appears before its content.",

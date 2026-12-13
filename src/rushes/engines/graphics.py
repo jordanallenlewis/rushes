@@ -49,6 +49,7 @@ class GraphicsReq:
     height: int
     assets: dict[str, Path] = field(default_factory=dict, hash=False)
     start_settled: bool = False
+    end_settled: bool = False  # the clip is the last picture of the video: it holds to its final frame, never exits
 
 
 @dataclass(frozen=True)
@@ -127,6 +128,7 @@ def prepare_project(req: GraphicsReq, dst: Path) -> dict[str, Any]:
         "colors": colors,
         "motion": spec.get("motion") or {},
         "startSettled": req.start_settled,
+        "endSettled": req.end_settled,
     }
     (dst / "fonts.css").write_text(_font_css(req.params, dst))
     js = json.dumps(vars_, ensure_ascii=True).replace("</", "<\\/")
@@ -265,7 +267,7 @@ def fake_engine(id: str = "graphics/fake") -> FnEngine:  # noqa: A002
         if req.start_settled:
             start = -dur
         exit_d = float((m.get("exit") or {}).get("duration", 0.3))
-        exit_at = req.duration - exit_d
+        exit_at = float("inf") if req.end_settled else req.duration - exit_d
         out = ctx.scratch / "clip.mov"
         cmd = ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", f"{W}x{H}"]
         cmd += ["-r", fps_arg(req.fps), "-i", "-", "-frames:v", str(n), "-c:v", "prores_ks", "-profile:v", "4444"]

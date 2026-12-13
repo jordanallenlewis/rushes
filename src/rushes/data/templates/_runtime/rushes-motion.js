@@ -11,7 +11,8 @@
 //            the wrapper moves the heavy travel onward in the same direction with power4.in over exit.duration, its
 //            blur rising to the text peak. The clip's last frame is mid-exit (near peak velocity); the cut to the
 //            picture after it is the end of the clip. No opacity tween: blur and opacity on one element break
-//            headless compositing.
+//            headless compositing. A clip that is the last picture of the video (V.endSettled) never exits: nothing
+//            follows it but a held copy of its final frame, so it holds, settled and sharp, to that frame.
 (function () {
   "use strict";
   var V = window.RUSHES_VARS || {};
@@ -56,7 +57,7 @@
     parts.push({ el: el, start: start, dur: Number(w.duration), travel: Number(w.travel) * unit, peak: peak });
   });
   var exitDur = Number(exit.duration) || 0.3;
-  var exitAt = duration - exitDur;
+  var exitAt = V.endSettled ? Infinity : duration - exitDur;
   var group = document.querySelector("[data-exit]");
   var groupBase = ""; // the wrapper carries no transform of its own (templates centre it with flex)
   var groupTravel = Number((weights.heavy || weights.normal || { travel: 0.065 }).travel) * unit;

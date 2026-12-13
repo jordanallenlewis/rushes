@@ -924,6 +924,37 @@ def _broll_fade(b: dict) -> tuple[float, float, str]:
     return fin, fout, str(b.get("ease") or "linear")
 
 
+def trim_sources(srcs: list[dict], head: int, tail: int) -> list[dict]:
+    """The card's source runs without their first ``head`` and last ``tail`` frames (copies): each run's start moves on
+    by what is dropped from it, its matte start with it, and a run that now starts the card loses its cut-cover flag."""
+    out: list[dict] = []
+    skip = head
+    for src in srcs:
+        n = int(src["frames"])
+        if skip >= n:
+            skip -= n
+            continue
+        run = dict(src)
+        if skip:
+            run["f0"], run["frames"] = int(src["f0"]) + skip, n - skip
+            if "alpha_f0" in src:
+                run["alpha_f0"] = int(src["alpha_f0"]) + skip
+        skip = 0
+        out.append(run)
+    drop = tail
+    while drop and out:
+        n = int(out[-1]["frames"])
+        if drop >= n:
+            drop -= n
+            out.pop()
+        else:
+            out[-1]["frames"] = n - drop
+            drop = 0
+    if out:
+        out[0].pop("dissolve", None)  # nothing before it to mix with
+    return out
+
+
 def _broll_cards(ctx: Ctx, cfg: dict, style: str, ing: dict, bspans: list[dict]) -> None:
     """The A-roll speaker in the card over each ``screen+cam`` B-roll span (a take without a camera rush).
 
@@ -931,9 +962,10 @@ def _broll_cards(ctx: Ctx, cfg: dict, style: str, ing: dict, bspans: list[dict])
     reads the matte of those pieces from the right frame). Each span is one group; its corner is scored on the span's
     B-roll clip (already the master frame, so no fit mapping), chosen with the same rules as the camera's
     (``choose_corners``), and drawn by the same renderer. A span without a face in the A-roll gets no card. The card
-    fades with its B-roll (the span's ``fade_in`` / ``fade_out`` and ``ease`` as the overlay's alpha fade, `_broll_fade`)
-    and pops on its own (``morph_s``) only on a side where the B-roll cuts; it records the B-roll overlay it belongs to
-    (``broll``) for qa's ``broll_overlays_fade`` gate."""
+    never shows with the large presenter: where the B-roll dissolves (the span's ``fade_in`` / ``fade_out``, `_broll_fade`)
+    the card is drawn only between the dissolves, popping in (``morph_s``) as the B-roll finishes covering the picture
+    and out before it starts to uncover it; where the B-roll cuts it pops at the cut. It records the B-roll overlay it
+    belongs to (``broll``) for qa's ``broll_overlays_fade`` gate."""
     edl = read_artifact(ctx.w("edl.json"), "edl")
     role = "main"
     placed = load_pieces(ctx, role)
@@ -1059,11 +1091,22 @@ def _broll_cards(ctx: Ctx, cfg: dict, style: str, ing: dict, bspans: list[dict])
         x, y = geo[s][c]
         bx, by, bw, bh = C.overlay_box(x, y, w, h, W, H)
         run = {"style": s, "size": [W, H], "fps": fps, "box": [bx, by, bw, bh], "overlay": [x - bx, y - by, w, h]}
-        # The card belongs to the B-roll: where the B-roll fades it fades on the same curve (an alpha fade in the
-        # render), where the B-roll cuts (a butt join with another shot) it pops in or out on its own.
-        fin, fout, ease = g["fade"]
+        # The card belongs to the B-roll but never shares a frame with the large presenter: where the B-roll fades the
+        # card waits until the B-roll covers the picture (it pops in as the fade ends) and is gone before the fade out
+        # starts (it pops out before); where the B-roll cuts it pops on its own at the edge, as before.
+        fin, fout, _ease = g["fade"]
         pop_s = float(cfg.get("morph_s", 0.35) or 0.0)
-        run |= {"crop": list(geo[s]["crop"]), "sources": srcs, "enter": fin <= 0, "exit": fout <= 0}
+        head, tail = round(fin * fps), round(fout * fps)
+        shown = (g["f1"] - tail) - (g["f0"] + head)
+        if shown < max(3, math.ceil(2 * pop_s * fps) + 1):
+            recs[g["broll"]]["skipped"] = "the shot is too short to show the speaker between its dissolves"
+            all_groups[-1]["corner"] = "hidden"
+            dissolves += [{"f": f, "broll": g["broll"], "overlay": None, "frames": 0} for f in joins_of[n]]
+            log(f"camoverlay: {g['broll']} no card ({recs[g['broll']]['skipped']})")
+            continue
+        srcs = trim_sources(srcs, head, tail)
+        t0, t1 = (g["f0"] + head) / fps, (g["f1"] - tail) / fps
+        run |= {"crop": list(geo[s]["crop"]), "sources": srcs, "enter": True, "exit": True}
         oid = f"cam-b{n:04d}"
         dst = out_dir / f"{oid}.mov"
         try:
@@ -1078,8 +1121,8 @@ def _broll_cards(ctx: Ctx, cfg: dict, style: str, ing: dict, bspans: list[dict])
             ctx,
             oid,
             "camera",
-            g["t0"],
-            g["t1"],
+            t0,
+            t1,
             box,
             dst,
             Z,
@@ -1088,16 +1131,14 @@ def _broll_cards(ctx: Ctx, cfg: dict, style: str, ing: dict, bspans: list[dict])
             corner=shown_corner,
             reason=why,
             params={"corner": shown_corner},
-            fade=(fin, fout) if fin > 0 or fout > 0 else None,
-            ease=ease,
             broll=g.get("broll_overlay"),
-            pop=(pop_s if run["enter"] else 0.0, pop_s if run["exit"] else 0.0),
+            pop=(pop_s, pop_s),
         )
         ovs.append(
             {
                 "id": oid,
-                "out0": g["t0"],
-                "out1": g["t1"],
+                "out0": t0,
+                "out1": t1,
                 "corner": shown_corner,
                 "reason": why,
                 "style": s,
@@ -1105,11 +1146,12 @@ def _broll_cards(ctx: Ctx, cfg: dict, style: str, ing: dict, bspans: list[dict])
                 "broll": g["broll"],
             }
         )
-        ovs[-1] |= {"frames": g["f1"] - g["f0"], "clip": str(dst), "box_px": [bx, by, bw, bh], "overlay_px": run["overlay"]}
+        ovs[-1] |= {"frames": sum(int(x["frames"]) for x in srcs), "clip": str(dst), "box_px": [bx, by, bw, bh]}
+        ovs[-1]["overlay_px"] = run["overlay"]
         dissolves += [
             {"f": f, "broll": g["broll"], "overlay": oid, "frames": C.DISSOLVE_FRAMES}
             for f in joins_of[n]
-            if any(x.get("dissolve") for x in srcs)
+            if g["f0"] + head < f < g["f1"] - tail and any(x.get("dissolve") for x in srcs)
         ]
         log(f"camoverlay: {oid} over {g['broll']} {g['t0']:.2f}-{g['t1']:.2f} s {s} {c}")
     doc = {
