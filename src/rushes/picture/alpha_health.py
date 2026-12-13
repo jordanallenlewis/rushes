@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 from scipy.ndimage import (
     binary_dilation,
@@ -15,6 +17,9 @@ from scipy.ndimage import (
 
 DIP_FRACTION_LIMIT = 0.0005
 FRAGMENT_FRACTION_LIMIT = 0.005
+CHROMA_STEP = 0.03
+BRIGHTNESS_STEP = 0.08
+MIN_CHROMA_SHIFT = 0.015
 
 
 def _largest(mask: np.ndarray) -> int:
@@ -99,9 +104,13 @@ def _looks_like_gap(component: np.ndarray, alpha: np.ndarray, picture: np.ndarra
     brightness_difference = abs(float(np.mean(core_colour) - np.mean(subject_colour)))
 
     texture_difference = abs(float(np.median(texture[core_sample])) - float(np.median(texture[ring])))
-    colour_difference = (chroma_difference >= 0.03 and brightness_difference >= 0.08) or (
-        chroma_difference >= 0.08 and brightness_difference >= 0.03
-    )
+    # Chroma and brightness add up as one distance. Two separate cliffs rejected a dark gap whose chroma differed by
+    # 0.02 (limit 0.03) although it was half as bright as the subject, and a pale wall whose brightness differed by 0.02
+    # (limit 0.03) although its chroma was five times the limit. A hue shift is still required for a brightness-only
+    # difference: a shadowed fold in the same cloth has the cloth's chroma and must stay a fault.
+    colour_difference = math.hypot(chroma_difference / CHROMA_STEP, brightness_difference / BRIGHTNESS_STEP) >= math.sqrt(
+        2.0
+    ) and (chroma_difference >= MIN_CHROMA_SHIFT or brightness_difference < BRIGHTNESS_STEP)
     return colour_difference or texture_difference >= 0.02
 
 

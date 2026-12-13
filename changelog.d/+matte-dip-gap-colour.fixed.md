@@ -1,0 +1,1 @@
+The matte interior-dip check no longer fails a real gap between arm and torso that is much darker, or much different in hue, from the subject but just under one of two separate colour limits. A shadowed fold in the same cloth still fails.

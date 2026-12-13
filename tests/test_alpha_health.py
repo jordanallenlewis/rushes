@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import numpy as np
+from scipy.ndimage import gaussian_filter
 
 from rushes.picture.alpha_health import FRAGMENT_FRACTION_LIMIT, fragment_residue, interior_dips
 
@@ -128,3 +129,58 @@ def test_picture_difference_does_not_excuse_a_thin_contour():
     got = interior_dips(alpha, picture)
     assert got["dip_pixels"] == 240
     assert got["hole_pixels"] == 0
+
+
+def _enclosed_patch() -> tuple[np.ndarray, np.ndarray]:
+    """A subject in a flat shirt colour with a thick, enclosed, nearly transparent patch and a soft edge."""
+    alpha = _silhouette()
+    alpha[95:150, 120:200] = 0.6
+    alpha[102:143, 128:192] = 0.04
+    shirt = np.full((*alpha.shape, 3), [111, 63, 48], np.uint8)  # flat, so only colour can tell a gap from cloth
+    return alpha, shirt
+
+
+def _soft_patch(shirt: np.ndarray, colour: list[int]) -> np.ndarray:
+    """``colour`` inside the patch, blended in softly so the picture has no hard edge that would read as texture."""
+    mask = np.zeros(shirt.shape[:2], np.float32)
+    mask[102:143, 128:192] = 1.0
+    mask = gaussian_filter(mask, 3)[..., None]
+    return (shirt * (1.0 - mask) + np.array(colour, np.float32) * mask).astype(np.uint8)
+
+
+def _chroma_and_brightness(picture: np.ndarray) -> tuple[float, float]:
+    core = picture[102:143, 128:192].reshape(-1, 3).astype(np.float32).mean(axis=0) / 255
+    subject = picture[60:90, 120:200].reshape(-1, 3).astype(np.float32).mean(axis=0) / 255
+    chroma = float(np.linalg.norm(core / core.sum() - subject / subject.sum()))
+    return chroma, abs(float(core.mean() - subject.mean()))
+
+
+def test_a_dark_gap_with_a_small_hue_shift_is_a_gap():
+    # Half as bright as the shirt with chroma 0.02 away: below the old chroma limit of 0.03, but not a fold.
+    alpha, shirt = _enclosed_patch()
+    picture = _soft_patch(shirt, [46, 26, 18])
+    chroma, brightness = _chroma_and_brightness(picture)
+    assert 0.015 <= chroma < 0.03 and brightness > 0.08
+    got = interior_dips(alpha, picture)
+    assert got["dip_pixels"] == 0
+    assert got["hole_pixels"] == 55 * 80
+
+
+def test_a_pale_wall_with_a_strong_hue_shift_and_a_small_brightness_step_is_a_gap():
+    alpha, shirt = _enclosed_patch()
+    picture = _soft_patch(shirt, [78, 90, 56])  # brightness 0.02 from the shirt, chroma 0.14 away
+    chroma, brightness = _chroma_and_brightness(picture)
+    assert chroma >= 0.08 and brightness < 0.03
+    got = interior_dips(alpha, picture)
+    assert got["dip_pixels"] == 0
+    assert got["hole_pixels"] == 55 * 80
+
+
+def test_a_thick_shadow_with_the_shirts_chroma_remains_a_fault():
+    alpha, shirt = _enclosed_patch()
+    picture = _soft_patch(shirt, [55, 31, 24])  # the shirt's own chroma at half the brightness
+    chroma, brightness = _chroma_and_brightness(picture)
+    assert chroma < 0.015 and brightness > 0.08
+    got = interior_dips(alpha, picture)
+    assert got["hole_pixels"] == 0
+    assert got["dip_pixels"] == 55 * 80
