@@ -416,7 +416,7 @@ GATE_HELP: dict[str, GateHelp] = {
     ),
     "overlay_face": GateHelp(
         "In a Short, a graphic or insert covers the presenter's face.",
-        "Re-run from shorts. If it stays, shorten the caption band or leave the graphic out of the Short.",
+        'Re-run from shorts. If it stays, set shorts.fit = "blur" to show the whole wide picture instead of the close crop.',
     ),
     "cutout_bottom_edge": GateHelp(
         "A camera cut-out floats above the frame bottom, leaving the person's source crop ending in a visible horizontal cut.",
