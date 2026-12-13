@@ -2065,7 +2065,8 @@ def caption_legibility_check(
 ) -> tuple[bool | None, dict]:
     """``caption_legibility``: at each cue's sample times (``caption_scrim.sample_times``; over a B-roll span, its start,
     middle and end) the picture under the cue's box (``frame_at``: the composited picture without the captions) is
-    darkened by the scrim the cue was given (``scrim`` opacity in the placement record, none without) and measured: a
+    darkened by the scrim the cue was given (``scrim`` opacity in the placement record, only inside ``scrim_t0``..``scrim_t1``
+    when the scrim lives with part of the cue, none without) and measured: a
     cue fails when that background is busy (strong-edge share above ``busy_max``) and its brightest detail comes within
     ``min_contrast`` of the text (``caption_scrim.illegible``). ``(None, info)`` when no picture could be read."""
     from .. import caption_scrim as cs  # noqa: PLC0415
@@ -2074,12 +2075,14 @@ def caption_legibility_check(
     for c in cues:
         if not c.get("box"):
             continue
-        op = float(c.get("scrim") or 0.0)
+        full = float(c.get("scrim") or 0.0)
+        s0, s1 = float(c.get("scrim_t0", c["t0"])), float(c.get("scrim_t1", c["t1"]))  # the scrim may live with part of the cue
         for t in cs.sample_times(float(c["t0"]), float(c["t1"]), windows):
             g = frame_at(t)
             if g is None:
                 continue
             looked += 1
+            op = full if s0 <= t < s1 else 0.0
             leg = cs.legibility(cs.crop(g, tuple(c["box"])), op, text, scrim)
             if cs.illegible(leg, busy_max, min_contrast):
                 bad.append({"t0": round(float(c["t0"]), 3), "at": t, "scrim": op, **leg})

@@ -166,7 +166,42 @@ def composite_activity(frame_at: Callable[[float], np.ndarray | None], spans: Se
             return {}
         return {"busy": max(busy_share(r) for r in regs), "luma": float(np.mean([r.mean() for r in regs]))}
 
+    activity.frame_at = frame_at  # type: ignore[attr-defined]  # scrim_window re-reads the same pictures
+    activity.spans = list(spans)  # type: ignore[attr-defined]
     return activity
+
+
+def scrim_window(
+    frame_at: Callable[[float], np.ndarray | None],
+    spans: Sequence[tuple[float, float]],
+    t0: float,
+    t1: float,
+    box: Box,
+    limit: float,
+) -> tuple[float, float]:
+    """The part of the cue ``[t0, t1)`` that needs its scrim, for a cue whose box measured busy somewhere.
+
+    The scrim is drawn only while the busy picture is behind the words. When every busy sample (``sample_times``) lies
+    in a B-roll span and the base picture under the cue is calm, that is the cue's overlap with those spans (the
+    scrim then follows the B-roll in and out); busy detail in the base picture itself, or nothing readable, keeps
+    the whole cue."""
+    inside = lambda t: next(((a, b) for a, b in spans if a <= t < b), None)  # noqa: E731
+    busy_in: list[tuple[float, float]] = []
+    for t in sample_times(t0, t1, spans):
+        g = frame_at(t)
+        if g is None:
+            return t0, t1
+        if busy_share(crop(g, box)) <= limit:
+            continue
+        span = inside(t)
+        if span is None:
+            return t0, t1
+        busy_in.append(span)
+    if not busy_in:
+        return t0, t1
+    a = max(t0, min(s[0] for s in busy_in))
+    b = min(t1, max(s[1] for s in busy_in))
+    return (a, b) if b > a else (t0, t1)
 
 
 def rounded_rect(x0: float, y0: float, x1: float, y1: float, r: float) -> str:
