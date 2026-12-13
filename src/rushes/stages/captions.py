@@ -33,7 +33,7 @@ from .. import overlays as overlays_mod
 from .. import trims as trims_mod
 from ..artifacts import read_artifact, schema_id, write_artifact
 from ..caption_band import band_for, emphasis_cfg, resolve, vertical_limit
-from ..captions_place import BOX_PAD, HALO_BLUR, HALO_OUTLINE, SOFT_BLUR, cue_box, intersection, place_cues
+from ..captions_place import BOX_PAD, HALO_BLUR, HALO_OUTLINE, SOFT_BLUR, cue_box, intersection, place_cues, text_measurer
 from ..contract import RushesError
 from ..lint import MIN_FLASH_S
 from ..lint import captions as lint_captions
@@ -546,15 +546,43 @@ def _split_point(c: list[list]) -> int:
     return max(ok, key=lambda j: (bool(re.search(r"[.?!,;:]$", c[j - 1][2])), round(c[j][0] - c[j - 1][1], 3), -j))
 
 
-def _clean_break(c: list[list], j: int) -> bool:
-    """Splitting ``c`` before word ``j`` leaves no dangling function word at the end of the first part and no verb
-    particle at the start of the second (unless the first part ends on punctuation, where the speaker paused)."""
+FRACTION_WORDS = frozenset(
+    "half halves third thirds quarter quarters fifth fifths sixth sixths seventh eighth eighths ninth tenth tenths "
+    "hundredth thousandth millionth".split()
+)
+
+
+NUMERAL = re.compile(r"[$£€]?\d[\d,.]*(?:st|nd|rd|th|[%xX°])?")  # 10, 2023, 19th, $5, 3x, 12%
+SCALE_NAMES = ("fahrenheit", "celsius", "centigrade", "kelvin")  # "degrees | Fahrenheit": the scale belongs to its unit
+
+
+def _quantity_word(word: str) -> bool:
+    """A digit token, a number word or a fraction word ("10", "two", "fifth"): the head of a number phrase."""
+    b = bare(word)
+    return bool(NUMERAL.fullmatch(str(word).strip(".,!?;:"))) or b in NUMBER_WORDS or b in FRACTION_WORDS
+
+
+def _break_cost(c: list[list], j: int) -> int:
+    """How bad splitting ``c`` before word ``j`` is: 0 clean; 1 leaves a dangling function word at the end of the first
+    part or a verb particle at the start of the second; 2 tears a phrase in two: between a number and what it counts or
+    scales ("two | degrees", "ten | percent"), before "of" ("a fifth | of an ice age") or before a temperature scale
+    ("degrees | Fahrenheit"). A part that ends on punctuation (the speaker paused) is always clean, as is a number
+    that ends a part before a clause or phrase opener."""
     last = c[j - 1][2]
     if re.search(r"[.?!]$", last):
-        return True
+        return 0
+    paused = bool(re.search(r"[,;:]$", last))
+    nxt = bare(c[j][2])
+    if not paused and (nxt in ("of", *SCALE_NAMES) or (_quantity_word(last) and not _opener_rank(c[j]))):
+        return 2
     if bare(last) in DANGLING:
-        return False
-    return bare(c[j][2]) not in PARTICLES or bool(re.search(r"[,;:]$", last))
+        return 1
+    return 0 if nxt not in PARTICLES or paused else 1
+
+
+def _clean_break(c: list[list], j: int) -> bool:
+    """Splitting ``c`` before word ``j`` tears nothing (`_break_cost` 0)."""
+    return _break_cost(c, j) == 0
 
 
 def _tier(w: list) -> int:
@@ -1205,7 +1233,7 @@ def _split_rows(c: list[list], max_chars: int, lines: int) -> list[list[list]]:
         a, b = len(" ".join(x[2] for x in c[:k])), len(" ".join(x[2] for x in c[k:]))
         key = (
             max(a, b) > max_chars,
-            not _clean_break(c, k),
+            _break_cost(c, k),
             _tier(c[k - 1]) == 0,
             max(a, b),
         )
@@ -1407,6 +1435,7 @@ def build_subs(
     txt_ass = ass_c((B.get("text_color") or "#FFFFFF").lstrip("#"))
     esc = lambda s: s.replace("{", "(").replace("}", ")").replace("\\", "/")
     scrim = lambda k: float((placed[k].get("scrim") or 0.0) if placed and k < len(placed) else 0.0)  # noqa: E731
+    whole = lambda k: scrim(k) > 0 and placed[k].get("scrim_t0") is None  # noqa: E731  (a scrim that spans its whole cue)
     scrim_ass = (B.get("outline_color") or "#101010").lstrip("#")
     for ci, c in enumerate(chunks):
         wrap = (placed[ci].get("wrap") if placed else None) or C["max_chars"]  # a cue narrowed beside a B-roll card
@@ -1414,16 +1443,24 @@ def build_subs(
         f0, f1 = frs[ci][0], frs[ci][1]
         pos, sty = at(ci)
         if scrim(ci) > 0:  # behind the text (layer 0): runs on across a back-to-back cue that has one too, never blinks
-            on = ci > 0 and touch[ci - 1] and scrim(ci - 1) > 0
-            run_on = ci < len(touch) and touch[ci] and scrim(ci + 1) > 0
+            on = ci > 0 and touch[ci - 1] and whole(ci - 1)
+            run_on = ci < len(touch) and touch[ci] and whole(ci + 1)
             x, y, w, h = placed[ci]["box"]
             shape = scrim_mod.rounded_rect(W * x, H * y, W * (x + w), H * (y + h), fs * SCRIM_RADIUS)
-            fad = f"\\fad({0 if on else 80},{0 if run_on else 80})" if C["style"] == "clean" else ""
+            s0, s1, fin_ms, fout_ms = f0, f1, 0 if on else 80, 0 if run_on else 80
+            win = placed[ci].get("scrim_t0")
+            if win is not None:  # the busy picture is behind only part of the cue: the scrim lives with that part
+                s0 = min(f1, max(f0, round(float(win) * rules.fps)))
+                s1 = max(s0 + 1, min(f1, round(float(placed[ci]["scrim_t1"]) * rules.fps)))
+                lead, tail = placed[ci].get("scrim_fade") or (0.08, 0.08)
+                fin_ms, fout_ms = round(1000 * float(lead)), round(1000 * float(tail))
+                run_on = False
+            fad = f"\\fad({fin_ms},{fout_ms})" if C["style"] == "clean" else ""
             alpha = f"&H{round(255 * (1 - scrim(ci))):02X}&"
             subs.append(
                 pysubs2.SSAEvent(
-                    start=ms(f0),
-                    end=ms(frs[ci + 1][0] if run_on else f1),
+                    start=ms(s0),
+                    end=ms(frs[ci + 1][0] if run_on else s1),
                     style=sty,
                     layer=0,
                     text=f"{{\\an7\\pos(0,0)\\bord0\\shad0\\blur{round(fs * SCRIM_BLUR, 1)}"
@@ -1519,6 +1556,18 @@ def _caption_edits(ctx: Ctx) -> Path:
     if not same:
         write_artifact(p, "edits_captions", want)
     return p
+
+
+def _span_fades(bspans: list[dict], t0: float, t1: float) -> tuple[float, float]:
+    """``(in, out)`` seconds a scrim over ``[t0, t1)`` fades with the B-roll span it follows: the span's own fade where
+    the scrim starts or ends with it, else a short fade."""
+    lead = tail = 0.08
+    for b in bspans:
+        if abs(float(b["out0"]) - t0) < 1e-3:
+            lead = float(b.get("fade_in", b.get("fade") or 0.0) or 0.0)
+        if abs(float(b["out1"]) - t1) < 1e-3:
+            tail = float(b.get("fade_out", b.get("fade") or 0.0) or 0.0)
+    return lead, tail
 
 
 def broll_hidden(spans: list[dict], fps: float | None = None) -> list[tuple[float, float]]:
@@ -1972,9 +2021,21 @@ def captions(ctx: Ctx) -> None:
     segs = load_segments(ctx)  # the base picture's camera moves: faces sit where the moved frame shows them
     rewrap = lambda ci, m: [" ".join(x[2] for x in ln) for ln in split_lines(chunks[ci], m, C["lines"])]  # noqa: E731
     faces = layout_faces(analysis, pieces, lay, segs=segs, hidden=broll_hidden(bspans, fps))
-    placed = place_cues(cue_list, faces, ovs, activity, C, W, H, pinned=pinned, rewrap=rewrap) if auto else None
+    brand = cfg["brand"]  # boxes follow the text as the style's own font draws it (libass), not a per-character guess
+    measure = text_measurer(str(brand.get("font") or "DejaVu Sans"), bool(C.get("bold", False)), str(brand.get("font_dir") or ""))
+    placing = C | {"_measure": measure} if measure is not None else C
+    placed = place_cues(cue_list, faces, ovs, activity, placing, W, H, pinned=pinned, rewrap=rewrap) if auto else None
+    mode_, limit_, _op = scrim_mod.scrim_cfg(C)
     for p in placed or []:  # a soft dark box behind a cue over busy detail (B-roll graphics in the band)
         p["scrim"] = scrim_mod.scrim_for(p.get("busy"), C)
+        if p["scrim"] and mode_ == "auto" and hasattr(activity, "frame_at"):  # only while the busy picture is behind it
+            w0, w1 = scrim_mod.scrim_window(
+                activity.frame_at, activity.spans, float(p["t0"]), float(p["t1"]), tuple(p["box"]), limit_
+            )
+            if (w0, w1) != (float(p["t0"]), float(p["t1"])):
+                p["scrim_t0"], p["scrim_t1"] = round(w0, 4), round(w1, 4)
+                lead, tail = _span_fades(bspans, w0, w1)
+                p["scrim_fade"] = [lead, tail]
     subs = build_subs(chunks, cfg, W, H, placed, rules, runtime)
     subs.save(str(ctx.w("captions.ass")))
     plain = pysubs2.SSAFile()
@@ -2053,6 +2114,7 @@ def captions(ctx: Ctx) -> None:
                     | ({"over_broll": True} if p.get("pinned") else {})
                     | ({"busy": round(float(p["busy"]), 4)} if p.get("busy") is not None else {})
                     | ({"scrim": p["scrim"]} if p.get("scrim") else {})
+                    | ({"scrim_t0": p["scrim_t0"], "scrim_t1": p["scrim_t1"]} if p.get("scrim_t0") is not None else {})
                     for p in placed or []
                 ],
             },

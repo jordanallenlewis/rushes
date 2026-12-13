@@ -32,7 +32,7 @@
     },
     "placement": {
       "type": "object",
-      "description": "Caption placement: mode (band, auto, off or emphasis), band (the reserved caption band x, y, w, h and its one baseline, shares of the frame; place = band only), lifted, halo and scrim cue counts, warnings for qa, and each cue box (with its measured busy share and, behind a busy one, its scrim opacity)."
+      "description": "Caption placement: mode (band, auto, off or emphasis), band (the reserved caption band x, y, w, h and its one baseline, shares of the frame; place = band only), lifted, halo and scrim cue counts, warnings for qa, and each cue box (sized to the measured text; with its measured busy share and, behind a busy one, its scrim opacity and, when the busy picture is behind only part of the cue, the scrim_t0 and scrim_t1 it lives between)."
     },
     "max_line": {
       "type": "integer"

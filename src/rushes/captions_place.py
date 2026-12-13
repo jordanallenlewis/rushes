@@ -20,7 +20,11 @@ the base picture; ``None`` means no picture information (no busy or halo decisio
 
 from __future__ import annotations
 
+import shutil
+import subprocess
 from collections.abc import Callable
+from functools import lru_cache
+from pathlib import Path
 
 import numpy as np
 
@@ -41,6 +45,7 @@ GAP = 0.01  # and this much between it and the overlay it steps around
 NARROW = (0.8, 0.65, 0.5)  # a pinned cue that cannot step aside rewraps at these shares of its longest row
 CUTOUT_NARROW = (*NARROW, 0.4, 0.3, 0.25)  # vertical cut-outs can require narrower, taller caption rows
 CUTOUT_SCALE = (0.95, 0.9, 0.85, 0.8, 0.75, 0.7)  # a one-line cue that cannot rewrap (emphasis) is set this much smaller
+TEXT_SIDE = 0.55  # a measured box's clearance left and right of the ink, as a share of the font size (about the top and bottom)
 EDGE_STRONG = 32  # gradient magnitude (0..255) that counts as an edge pixel in the busy-UI measure
 
 Box = tuple[float, float, float, float]
@@ -52,14 +57,84 @@ def _lines(cue: dict) -> list[str]:
     return str(cue.get("text", "")).split("\n")
 
 
+@lru_cache(maxsize=64)
+def font_file(family: str, bold: bool, fontsdir: str = "") -> str | None:
+    """The font file libass draws ``family`` with: a file of the brand's ``fontsdir`` whose family and weight match,
+    else the one fontconfig picks (the system lookup libass itself falls back on). None when neither is found."""
+    from PIL import ImageFont  # noqa: PLC0415
+
+    if fontsdir and Path(fontsdir).is_dir():
+        for f in sorted(Path(fontsdir).iterdir()):
+            if f.suffix.lower() not in {".ttf", ".otf", ".ttc"}:
+                continue
+            try:
+                fam, style = ImageFont.truetype(str(f), 20).getname()
+            except OSError:
+                continue
+            if fam.casefold() == family.casefold() and ("bold" in style.casefold()) == bold:
+                return str(f)
+    if shutil.which("fc-match"):
+        try:
+            out = subprocess.run(
+                ["fc-match", "-f", "%{file}", f"{family}:{'bold' if bold else 'regular'}"],
+                capture_output=True,
+                text=True,
+                timeout=10,
+                check=False,
+            ).stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if out and Path(out).is_file():
+            return out
+    return None
+
+
+def text_measurer(family: str, bold: bool, fontsdir: str = "") -> Callable[[str, float], float] | None:
+    """``measure(text, size_px) -> width in px`` of ``text`` as libass draws it at ASS ``Fontsize`` ``size_px`` in the
+    font that renders it (`font_file`), or None when that font cannot be found (the estimate in `cue_box` stays).
+
+    An ASS font size is the height of the font's cell (ascent plus descent), not its em, so a glyph is drawn
+    ``size_px * em / (ascent + descent)`` large: DejaVu Sans at size 54 has a 46 px em."""
+    path = font_file(family, bold, fontsdir)
+    if path is None:
+        return None
+    from PIL import ImageFont  # noqa: PLC0415
+
+    try:
+        ref = ImageFont.truetype(path, 1000)
+    except OSError:
+        return None
+    ascent, descent = ref.getmetrics()
+    cell = max(1, ascent + descent) / 1000.0  # cell height as a multiple of the em
+    fonts: dict[int, ImageFont.FreeTypeFont] = {}
+
+    def measure(text: str, size_px: float) -> float:
+        em = max(1.0, size_px / cell)
+        key = round(em * 8)  # eighth-pixel sizes: every cue of one size shares a font object
+        if key not in fonts:
+            fonts[key] = ImageFont.truetype(path, key / 8)
+        return float(fonts[key].getlength(text))
+
+    return measure
+
+
 def cue_box(cue: dict, baseline: float, cfg: dict, W: int, H: int, cx: float = 0.5) -> Box:
     """Rendered box of ``cue`` with its last baseline at ``baseline`` (share of frame height), centred on ``cx`` (share
     of the frame width; the middle by default). It includes the largest outline, shadow, blur, halo or box padding that
-    the configured ASS styles can draw."""
+    the configured ASS styles can draw.
+
+    The width is the text's measured width when ``cfg["_measure"]`` is set (`text_measurer`: the font that renders it),
+    with ``TEXT_SIDE`` clearance each side; otherwise an estimate from the character count, wide enough for any text."""
     fs = float(cfg["size"])  # share of H
     lines = _lines(cue)
-    cw = CHAR_W * (BOLD_W if cfg.get("bold") else 1.0)
-    w = min(0.98, max(len(x) for x in lines) * fs * cw * WIDTH_MARGIN * H / W) if lines else 0.0
+    measure = cfg.get("_measure")
+    side = 0.0
+    if measure is not None and lines:
+        w = min(0.98, max(measure(x, round(fs * H)) for x in lines) / W)
+        side = TEXT_SIDE
+    else:
+        cw = CHAR_W * (BOLD_W if cfg.get("bold") else 1.0)
+        w = min(0.98, max(len(x) for x in lines) * fs * cw * WIDTH_MARGIN * H / W) if lines else 0.0
     top = baseline - (len(lines) - 1) * fs * LINE_H - fs
     bottom = baseline + fs * DESCENT
     if float(cfg.get("box", 0.0) or 0.0) > 0:
@@ -67,7 +142,7 @@ def cue_box(cue: dict, baseline: float, cfg: dict, W: int, H: int, cx: float = 0
     else:
         plain = max(float(cfg.get("outline", 0.0)), float(cfg.get("shadow", 0.0))) + SOFT_BLUR
         effect = max(plain, HALO_OUTLINE + HALO_BLUR)
-    py, px = fs * effect, fs * effect * H / W
+    py, px = fs * effect, fs * max(effect, side) * H / W
     x0, x1 = max(0.0, cx - w / 2 - px), min(1.0, cx + w / 2 + px)
     y0, y1 = max(0.0, top - py), min(1.0, bottom + py)
     return (round(x0, 6), round(y0, 6), round(x1 - x0, 6), round(y1 - y0, 6))
