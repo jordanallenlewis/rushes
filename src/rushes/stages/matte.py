@@ -48,6 +48,7 @@ import math
 import os
 import shutil
 import threading
+from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor, TimeoutError
 from pathlib import Path
 
@@ -290,17 +291,24 @@ def _dropouts(alphas: list[np.ndarray], rush: Path, s0: int, fps: float, tail_cl
     small grid) on which a part of the subject is gone although the camera shows it. The rush is decoded only around
     frames whose subject shrank and grew back."""
 
+    source_shape = None
+
     def pictures(a: int, b: int) -> list[np.ndarray]:
+        nonlocal source_shape
         for k in [k for k in kept if k < a]:
             del kept[k]  # suspects come in order: earlier pictures are not asked for again
         start = max([a, *(k + 1 for k in kept)])
         decoded = decode_range(rush, s0 + start, s0 + b, fps, tail_clone=tail_clone) if start < b else ()
         for k, frame in enumerate(decoded, start):
-            kept[k] = dropout.sample(frame, dropout.grid(*frame.shape[:2]))
+            source_shape = frame.shape[:2]
+            kept[k] = dropout.sample(frame, dropout.grid(*source_shape))
         return [kept[k] for k in range(a, b)]
 
     kept: dict[int, np.ndarray] = {}
     found, unmeasured = dropout.scan(alphas, pictures)
+    for item in found:
+        assert source_shape is not None
+        item["source_shape"] = list(source_shape)
     out: dict = {"dropouts": found}
     if unmeasured:
         out["dropouts_unmeasured"] = unmeasured
@@ -414,7 +422,7 @@ def _stabilize_foreground(
     }
 
 
-def matte_gates(doc: dict, max_flicker: float, min_area: float) -> tuple[dict[str, bool], dict]:
+def matte_gates(doc: dict, max_flicker: float, min_area: float, visible: Callable | None = None) -> tuple[dict[str, bool], dict]:
     """qa gates on ``matte.json``: ``matte_stability`` (every measured piece at most ``max_flicker``) and ``matte_empty``
     (every piece with a face covers at least ``min_area`` of the frame), and ``matte_dropout`` (no frame lost a part of
     the subject that the camera still shows) when every piece was checked for it. With a refined piece also
@@ -440,7 +448,23 @@ def matte_gates(doc: dict, max_flicker: float, min_area: float) -> tuple[dict[st
     }
     gates = {"matte_stability": not unstable, "matte_empty": not empty}
     if all("dropouts" in p for p in done.values()):
-        lost = [{"piece": k, **d} for k, p in sorted(done.items()) for d in p["dropouts"]]
+        lost, outside = [], []
+        for key, rec in sorted(done.items()):
+            for d in rec["dropouts"]:
+                finding = {"piece": key, "frame": d["frame"], "share": d["share"]}
+                # Legacy findings without spatial evidence still fail the gate.
+                if visible and d.get("runs") and d.get("source_shape"):
+                    shape = tuple(d["source_shape"])
+                    mask = visible(rec, d["frame"], shape)
+                    if mask is not None:
+                        grid = dropout.sample(mask, dropout.grid(*shape)).ravel()
+                        if not any(grid[a:b].any() for a, b in d["runs"]):
+                            outside.append(finding)
+                            continue
+                lost.append(finding)
+        if outside:
+            info["matte"]["outside_crop"] = outside[:30]
+            info["matte"]["outside_crop_frames"] = len(outside)
         gates["matte_dropout"] = not lost
         info["matte"]["dropouts"] = lost[:30]
         info["matte"]["dropout_frames"] = len(lost)
@@ -805,7 +829,7 @@ def _refine_piece(
 
 @stage(
     "matte",
-    version=2,
+    version=3,
     reads=[
         "matte",
         "bokeh.enabled",

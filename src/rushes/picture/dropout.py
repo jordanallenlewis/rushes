@@ -56,6 +56,7 @@ class Dropout:
     share: float
     loss: float
     measured: bool = True
+    missing: np.ndarray | None = None
 
 
 def grid(height: int, width: int) -> tuple[int, int]:
@@ -210,7 +211,9 @@ def find_dropout(alphas: Sequence[np.ndarray], rgbs: Sequence[np.ndarray], i: in
     soft = np.where(core | held, 1.0, soft)
     out = np.zeros((h, w), np.float32)
     out[box] = np.where(union & ndi.binary_dilation(keep, iterations=3 * px), soft, 0.0)
-    return Dropout(out, share, loss, measured=still)
+    missing = np.zeros((h, w), bool)
+    missing[box] = keep  # The measured loss excludes the soft seam added for recovery.
+    return Dropout(out, share, loss, measured=still, missing=missing)
 
 
 def recovered(items: Iterable[tuple], note: Callable[[int, Dropout], None] | None = None) -> Iterator[tuple]:
@@ -265,7 +268,7 @@ def recovered(items: Iterable[tuple], note: Callable[[int, Dropout], None] | Non
 
 
 def scan(alphas: Sequence[np.ndarray], pictures: Callable[[int, int], Sequence[np.ndarray]]) -> tuple[list[dict], int]:
-    """Dropouts left in a finished matte: ``([{"frame", "share"}], frames that could not be judged)``.
+    """Dropouts left in a finished matte: ``([{"frame", "share", "runs"}], frames that could not be judged)``.
 
     Every frame of ``alphas`` (on the grid) is looked at; ``pictures(a, b)`` gives the camera pictures of frames
     ``[a, b)`` on the same grid and is only asked around frames whose subject shrank and grew back."""
@@ -277,7 +280,9 @@ def scan(alphas: Sequence[np.ndarray], pictures: Callable[[int, int], Sequence[n
         if got is None:
             continue
         if got.alpha is not None and got.share >= MIN_LOSS:
-            found.append({"frame": i, "share": round(got.share, 5)})
+            assert got.missing is not None
+            edges = np.flatnonzero(np.diff(got.missing.ravel(), prepend=False, append=False))
+            found.append({"frame": i, "share": round(got.share, 5), "runs": edges.reshape(-1, 2).tolist()})
         elif not got.measured:
             unmeasured += 1
     return found, unmeasured

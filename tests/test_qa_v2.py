@@ -780,3 +780,43 @@ def test_insert_start_jump_is_reported_as_a_warning(monkeypatch):
     assert r.gates["insert_start_jump"] is False
     assert "insert_start_jump" in r.warn_only
     assert r.info["insert_edges"]["insert_start"]["ratio"] > 2.0
+
+
+def test_interior_dips_count_only_visible_pixels(ctx_factory, monkeypatch):
+    from rushes.engines import matte
+    from rushes.stages import qa
+
+    ctx = ctx_factory(**QA_KEYS)
+    path = ctx.w("matte") / "0001.mkv"
+    path.parent.mkdir(exist_ok=True)
+    path.touch()
+    alpha = np.ones((120, 160), np.float32)
+    alpha[90:95, 50:100] = 0.65
+    monkeypatch.setattr(matte, "read_alpha", lambda path: iter([alpha]))
+    rec = {"frames": 1, "out": [40, 41], "piece": 1, "consumers": ["bokeh"]}
+    docs = {
+        "matte": {"role": "cam", "pieces": {"0001": rec}},
+        "layout": {"crop": [10, 0, 140, 80], "appearances": [{"body": [40, 41]}]},
+    }
+    r = types.SimpleNamespace(ctx=ctx, art=lambda path, name, default: docs.get(name, default), gates={}, info={})
+    qa.interior_alpha_family(r)
+    assert r.gates["matte_interior_dips"]
+    assert r.info["matte_interior_dips"]["outside_crop"][0]["dip_pixels"] == 250
+    alpha[78:82, 50:100] = 0.65
+    qa.interior_alpha_family(r)
+    assert not r.gates["matte_interior_dips"]
+    assert r.info["matte_interior_dips"]["worst"]["dip_pixels"] == 100
+
+
+def test_main_matte_uses_render_fit_and_camera_move():
+    from rushes.render.camera import move_segments
+    from rushes.stages.qa import _matte_visibility
+
+    picture = {"width": 100, "height": 100, "fit": "crop"}
+    moves = move_segments([{"path": [[51, 2, 0.25, 0.5], [52, 2, 0.25, 0.5]]}])
+    visible = _matte_visibility({"role": "main"}, {}, {}, picture, moves)
+    rec = {"out": [50, 53], "consumers": ["bokeh"]}
+    mask = visible(rec, 0, (100, 200))
+    assert mask.sum() == 10000 and mask[:, 50:150].all()
+    mask = visible(rec, 1, (100, 200))
+    assert mask.sum() == 2500 and mask[25:75, 25:75].all()

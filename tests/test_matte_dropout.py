@@ -165,3 +165,31 @@ def test_the_stage_measures_finished_mattes_and_the_gate_fails_on_a_dropout(tmp_
     good = _dropouts(mattes[s0:], clip, s0, FPS, 2)
     assert good == {"dropouts": []}
     assert matte_gates({"pieces": {"0000": {**base, "frames": N - s0, **good}}}, 0.01, 0.02)[0]["matte_dropout"] is True
+
+
+def test_dropout_follows_face_and_cutout_crops_within_one_piece(tmp_path):
+    from rushes.artifacts import read_artifact, write_artifact
+    from rushes.stages.matte import _dropouts, matte_gates
+    from rushes.stages.qa import _matte_visibility
+
+    pictures, mattes = _shot()
+    clip = tmp_path / "hand.mkv"
+    write_rgb(clip, pictures, FPS)
+    rec = _dropouts(_drop_hand(mattes)[5:], clip, 5, FPS, 2)
+    rec.update(piece=2, out=[100, 135], consumers=["bokeh", "camoverlay"], fps=FPS)
+    layout = {"crop": [0, 0, 180, H], "appearances": [{"body": [100, 116]}]}
+    cam = {
+        "framing": {"cutout": [180, 0, 140, H]},
+        "overlays": [{"style": "cutout", "pieces": [2], "out0": 116 / FPS, "out1": 135 / FPS}],
+    }
+    rec.update(frames=N - 5, engine="matte/fake", backend="cpu", area=0.3, stability=0.0)
+    doc = {"role": "cam", "pieces": {"0002": rec}, "reason": None, "rush": clip.name, "engine": "matte/fake"}
+    write_artifact(tmp_path / "matte.json", "matte", doc)
+    doc = read_artifact(tmp_path / "matte.json", "matte")
+    visible = _matte_visibility(doc, layout, cam, {}, [])
+    gates, info = matte_gates(doc, 0.01, 0.02, visible)
+    assert not gates["matte_dropout"]
+    assert [d["frame"] for d in info["matte"]["dropouts"]] == [16]
+    assert [d["frame"] for d in info["matte"]["outside_crop"]] == [15]
+    cam["framing"]["cutout"] = [0, 0, 180, H]
+    assert matte_gates(doc, 0.01, 0.02, _matte_visibility(doc, layout, cam, {}, []))[0]["matte_dropout"]

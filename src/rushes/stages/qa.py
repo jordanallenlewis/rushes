@@ -78,7 +78,8 @@ from ..intro import speech_floor_db
 from ..lint import MIN_FLASH_S, caption_timing, lint_text
 from ..media import count_frames, detect_runs, probe, video_stream
 from ..pipeline import MEZZ_DIR, STAGE_NAMES, Ctx, StageFailed, load_stages, load_state, stage, tool_fingerprint
-from ..render.moves_io import load_dissolves
+from ..render.camera import Seg, transform_at, unzoom_region
+from ..render.moves_io import load_dissolves, load_segments
 from ..screen import frame_gates, ocr_boxes
 from ..timeline import from_dicts, master_offset_s, output_fps, video_delay_ms
 from ..util import fhash, log, out, run, stderr_of
@@ -1430,6 +1431,59 @@ PICTURE_LAYER_GATES: list[StageGates] = [
 ]
 
 
+def _matte_visibility(matte: dict, layout: dict, cam: dict, picture: dict, moves: list[Seg]) -> Callable:
+    """Map local alpha frames to the union of their consumers' source crops. None means check the full frame."""
+
+    def visible(rec: dict, index: int, shape: tuple[int, int]) -> np.ndarray | None:
+        if not rec.get("out") or not rec.get("consumers"):
+            return None
+        frame = rec["out"][0] + index
+        h, w = shape
+        crops = []
+        if "bokeh" in rec["consumers"]:
+            if matte.get("role") == "main":
+                from .camoverlay import to_source  # noqa: PLC0415
+
+                if not picture:
+                    return None
+                size = (picture["width"], picture["height"])
+                region = to_source((0, 0, 1, 1), (w, h), size, picture.get("fit", "pad"))
+                x, y, cw, ch = unzoom_region(region, *transform_at(moves, frame))
+                crops.append((round(x * w), round(y * h), round(cw * w), round(ch * h)))
+            elif matte.get("role") == "cam" and "appearances" in layout:
+                for item in layout["appearances"]:
+                    start, end = item.get("body") or (item["f0"], item["f1"])
+                    if start <= frame < end:
+                        crops.append(layout.get("crop"))
+            else:
+                return None
+        if "camoverlay" in rec["consumers"]:
+            if "overlays" not in cam or "piece" not in rec:
+                return None
+            for clip in cam["overlays"]:
+                if clip["style"] != "cutout" or ("pieces" in clip and rec["piece"] not in clip["pieces"]):
+                    continue
+                if round(clip["out0"] * rec["fps"]) <= frame < round(clip["out1"] * rec["fps"]):
+                    crops.append(cam.get("framing", {}).get("cutout"))
+        mask = np.zeros(shape, bool)
+        for crop in crops:
+            if not crop:
+                return None
+            x, y, width, height = crop
+            mask[y : y + height, x : x + width] = True
+        return mask
+
+    return visible
+
+
+def _visible_matte_frames(ctx: Ctx, matte: dict) -> Callable:
+    def load(name: str) -> dict:
+        path = ctx.w(f"{name}.json")
+        return read_artifact(path, name) if path.exists() else {}
+
+    return _matte_visibility(matte, load("layout"), load("camoverlay"), load("picture"), load_segments(ctx))
+
+
 def picture_layer_gates(ctx: Ctx, Q: dict) -> tuple[Gates, dict]:
     """Each picture stage's gate function on its artifact (no artifact: the stage did not run, no gates). An artifact
     whose stage module is not installed is recorded as not checked under ``info.picture_gates``."""
@@ -1448,7 +1502,10 @@ def picture_layer_gates(ctx: Ctx, Q: dict) -> tuple[Gates, dict]:
         if e.artifact == "moves":  # a cut inside a presenter card is covered only by camoverlay's card dissolve
             cam = ctx.w("camoverlay.json")
             doc = {**doc, "_camoverlay": json.loads(cam.read_text()) if cam.exists() else {}}
-        sg, sinfo = fn(doc, *e.args(Q))
+        args = e.args(Q)
+        if e.artifact == "matte":
+            args = (*args, _visible_matte_frames(ctx, doc))
+        sg, sinfo = fn(doc, *args)
         g.update(sg)
         info.update(sinfo)
     return g, info
@@ -1528,7 +1585,7 @@ def _alpha_health_pictures(path: Path):  # noqa: ANN202 - iterator of HxWx3 uint
 
 
 def _alpha_health_rows(  # noqa: ANN001
-    name: str, frames, total: int, pictures=None, picture_filter=None, samples: list[np.ndarray] | None = None
+    name: str, frames, total: int, pictures=None, picture_filter=None, samples: list[np.ndarray] | None = None, visible=None
 ) -> list[dict]:
     """Health records for at most 12 evenly spaced frames from one alpha stream; ``samples`` collects those alphas."""
     from ..picture.alpha_health import interior_dips  # noqa: PLC0415
@@ -1542,7 +1599,8 @@ def _alpha_health_rows(  # noqa: ANN001
                 samples.append(np.asarray(alpha, np.float32).copy())
             if picture is not None and picture_filter is not None:
                 picture = picture_filter(alpha, picture)
-            rows.append({"file": name, "frame": i, **interior_dips(alpha, picture)})
+            mask = visible(i, alpha.shape) if visible else None
+            rows.append({"file": name, "frame": i, **interior_dips(alpha, picture, visible=mask)})
     return rows
 
 
@@ -1562,6 +1620,14 @@ def _alpha_health_result(rows: list[dict], gate: str) -> tuple[bool, dict]:
     bad = [row for row in rows if float(row["dip_fraction"]) > DIP_FRACTION_LIMIT]
     worst = max(rows, key=lambda row: float(row["dip_fraction"])) if rows else None
     info = {"samples": len(rows), "limit": DIP_FRACTION_LIMIT, "worst": worst, "failures": bad[:30]}
+    outside = [
+        {"file": row["file"], "frame": row["frame"], "dip_pixels": row["outside_pixels"]}
+        for row in rows
+        if row.get("outside_pixels")
+    ]
+    if outside:
+        info["outside_crop"] = outside[:30]
+        info["outside_crop_frames"] = len(outside)
     if bad:
         info["message"] = (
             f"{gate}: {bad[0]['file']} frame {bad[0]['frame']} has dip_fraction {bad[0]['dip_fraction']:.7f} "
@@ -1575,19 +1641,24 @@ def interior_alpha_family(r: QARun) -> None:
     from ..engines.matte import read_alpha  # noqa: PLC0415
 
     matte = r.art("work/matte.json", "matte", {}) or {}
+    cam = r.art("work/camoverlay.json", "camoverlay", {}) or {}
+    visible = _matte_visibility(
+        matte, r.art("work/layout.json", "layout", {}), cam, r.art("work/picture.json", "picture", {}), load_segments(r.ctx)
+    )
     matte_rows = []
     for key, rec in (matte.get("pieces") or {}).items():
         path = r.ctx.w("matte") / f"{key}.mkv"
         if not rec.get("skipped") and path.exists():
             picture_path = r.ctx.w("skin") / f"{key}.mkv"
             pictures = _alpha_health_pictures(picture_path) if picture_path.exists() else None
-            matte_rows += _alpha_health_rows(path.name, read_alpha(path), int(rec.get("frames") or 0), pictures)
+            matte_rows += _alpha_health_rows(
+                path.name, read_alpha(path), int(rec.get("frames") or 0), pictures, visible=functools.partial(visible, rec)
+            )
     if matte_rows:
         ok, info = _alpha_health_result(matte_rows, "matte_interior_dips")
         r.gates["matte_interior_dips"] = ok
         r.info["matte_interior_dips"] = info
 
-    cam = r.art("work/camoverlay.json", "camoverlay", {}) or {}
     overlay_rows = []
     fragment_rows = []
     fragment_samples = 0
@@ -2815,7 +2886,7 @@ def cleanup_after_pass(ctx: Ctx) -> None:
 
 @stage(
     "qa",
-    version=3,
+    version=4,
     reads=[
         *("qa", "audio.target_lufs", "render.width", "render.height", "captions.max_chars", "lint", "platforms"),
         *("captions.min_duration", "captions.max_duration", "captions.max_cps", "captions.min_gap_frames"),

@@ -114,7 +114,9 @@ def _looks_like_gap(component: np.ndarray, alpha: np.ndarray, picture: np.ndarra
     return colour_difference or texture_difference >= 0.02
 
 
-def interior_dips(alpha: np.ndarray, picture: np.ndarray | None = None) -> dict[str, float | int]:
+def interior_dips(
+    alpha: np.ndarray, picture: np.ndarray | None = None, *, visible: np.ndarray | None = None
+) -> dict[str, float | int]:
     """Measure suspicious low alpha well inside a subject silhouette.
 
     The silhouette is ``alpha > 0.5`` with enclosed holes filled, then eroded by 1.5% of the short image side so an
@@ -173,9 +175,16 @@ def interior_dips(alpha: np.ndarray, picture: np.ndarray | None = None) -> dict[
     exempt = holes_mask | openings_mask
     dips = interior & (a < 0.9) & ~exempt
     measured_interior = interior & ~exempt
+    # Classify openings using the full silhouette so cropping cannot turn an enclosed dip into a gap.
+    outside = {}
+    if visible is not None:
+        outside = {"outside_pixels": int(np.count_nonzero(dips & ~visible))}
+        dips &= visible
+        measured_interior &= visible
     interior_pixels = int(np.count_nonzero(measured_interior))
     dip_pixels = int(np.count_nonzero(dips))
     return {
+        **outside,
         "dip_fraction": float(dip_pixels / interior_pixels) if interior_pixels else 0.0,
         "dip_pixels": dip_pixels,
         "largest_dip_component": _largest(dips),

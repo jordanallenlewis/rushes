@@ -228,6 +228,23 @@
                 "minimum": 0,
                 "description": "Frame of the alpha file."
               },
+              "source_shape": {
+                "description": "Decoded source height and width.",
+                "type": "array",
+                "items": {"type": "integer", "minimum": 1},
+                "minItems": 2,
+                "maxItems": 2
+              },
+              "runs": {
+                "description": "Missing pixels as half-open runs on the flattened row-major dropout grid.",
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "items": {"type": "integer", "minimum": 0},
+                  "minItems": 2,
+                  "maxItems": 2
+                }
+              },
               "share": {
                 "type": "number",
                 "minimum": 0,
