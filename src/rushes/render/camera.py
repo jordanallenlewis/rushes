@@ -194,7 +194,8 @@ def _param_expr(segs: list[Seg], at: int, which: str) -> str:
         c0, c1 = (g.c0[0], g.c1[0]) if axis == "x" else (g.c0[1], g.c1[1])
         c = f"({_num(c0)}+{_num(c1 - c0)}*{v})"
         size = "W" if axis == "x" else "H"
-        lo = f"clip({c}-0.5/{s},0,1-1/{s})"
+        # max(0, ...): at s == 1 rounding can leave 1-1/s at -2e-16, and ffmpeg clip() is NaN when min > max
+        lo = f"clip({c}-0.5/{s},0,max(0,1-1/{s}))"
         far = which in ("x1", "x3") if axis == "x" else which in ("y2", "y3")
         val = f"{size}*({lo}+1/{s})" if far else f"{size}*{lo}"
         expr = f"if(between(in-1,{g.f0 - at},{g.f1 - 1 - at}),{val},{expr})"
