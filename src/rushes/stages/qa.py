@@ -238,8 +238,8 @@ def harshness_check(r: QARun, wav: Path) -> None:
     """The tone gates: the finished voice (work/voice_bus.wav, the voice chain's output before any music bed or SFX)
     against its source (work/voice_edit.wav), on speech frames (``audiolab.tone_ratios``):
 
-    - ``harshness``: at most ``qa.max_harshness`` dB brighter (energy above 5 kHz relative to the whole band); more than
-      2.5 dB darker is a notice ("may sound dull"), never a failure;
+    - ``harshness``: at most ``qa.max_harshness`` dB brighter (energy above 5 kHz relative to energy from 150 Hz up).
+      More than 2.5 dB darker is a notice ("may sound dull"), never a failure.
     - ``lowmid``: the 150-400 Hz share within ``qa.max_lowmid`` dB of the source's, either way (warmth not mud, not thin);
     - ``boom``: the share under 150 Hz at or under ``qa.max_boom`` dB, or not over the source's + 1 dB (a boomy source
       the chain did not make boomier passes).

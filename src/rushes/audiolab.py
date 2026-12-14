@@ -4,8 +4,8 @@ I / LRA / TP / M_max   EBU R128 integrated loudness, loudness range, true peak, 
 crest, crest_med       transient peak vs speech RMS; crest_med = median over 400 ms speech windows. Natural close-mic
                        speech: 14-20 dB raw, 10-14 dB well processed, < 8 dB sounds squashed
 crest999               like crest, with the 99.9th percentile of |x| in speech frames as the peak (robust to one stray peak)
-hf_ratio               speech-frame energy above 5 kHz relative to the whole band (dB): brightness / harshness; the qa
-                       ``harshness`` gate compares the master's with the source voice's
+hf_ratio               speech-frame energy above 5 kHz relative to the whole band (dB). The QA harshness gate excludes
+                       energy below 150 Hz from the reference for both the source and finished voice.
 lowmid_ratio           speech energy at 150-400 Hz relative to the whole band (dB): warmth / mud (qa ``lowmid``)
 sub150_ratio           speech energy under 150 Hz relative to the whole band (dB): boom (qa ``boom``)
 bands                  speech-frame energy per band relative to the 400-1k band (dB): boom < 120 Hz ... air 9-16 kHz
@@ -93,15 +93,15 @@ BOOM_CUT = 150.0  # Hz: energy under this is boom (with the fundamental of a low
 BOOM_SOURCE_RISE = 1.0  # dB: QA allows this much more sub-150 share than the original source
 
 
-def band_ratio(sp: np.ndarray, sr: int, lo: float | None, hi: float | None) -> float | None:
-    """Energy of ``sp`` (speech frames, joined) between ``lo`` and ``hi`` Hz (None: open) relative to the whole band, dB;
-    None when too short or silent."""
+def band_ratio(sp: np.ndarray, sr: int, lo: float | None, hi: float | None, *, ref_lo: float = 0.0) -> float | None:
+    """Energy between ``lo`` and ``hi`` Hz (None means open) relative to energy from ``ref_lo`` Hz up, in dB.
+    Return None when the speech frames are too short or silent."""
     from scipy import signal  # noqa: PLC0415
 
     if sp.size < 4096:
         return None
     f, p = signal.welch(sp.astype(np.float64), sr, nperseg=4096)
-    tot = float(p.sum())
+    tot = float(p[f >= ref_lo].sum())
     if not np.isfinite(tot) or tot <= 0:
         return None
     sel = (f >= (lo or 0.0)) & (f < (hi or np.inf))
@@ -124,13 +124,13 @@ def _speech(x: np.ndarray, sr: int) -> np.ndarray | None:
 
 
 def tone_ratios(x: np.ndarray, sr: int) -> dict[str, float | None]:
-    """The tone of the speech frames of ``x``: ``hf_ratio`` (> 5 kHz), ``lowmid_ratio`` (150-400 Hz) and
-    ``sub150_ratio`` (< 150 Hz), each relative to the whole band, dB."""
+    """Speech energy ratios in dB. Exclude rumble from the HF reference so high-pass filtering alone
+    cannot raise the measured brightness. Low-mid and sub-150 shares use the whole band."""
     sp = _speech(x, sr)
     if sp is None:
         return {"hf_ratio": None, "lowmid_ratio": None, "sub150_ratio": None}
     return {
-        "hf_ratio": hf_ratio(sp, sr),
+        "hf_ratio": band_ratio(sp, sr, HF_CUT, None, ref_lo=BOOM_CUT),
         "lowmid_ratio": band_ratio(sp, sr, *LOWMID),
         "sub150_ratio": band_ratio(sp, sr, None, BOOM_CUT),
     }

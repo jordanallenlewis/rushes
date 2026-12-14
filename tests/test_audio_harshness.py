@@ -111,6 +111,15 @@ def test_qa_harshness_gate_fails_a_brighter_master_and_logs_both_numbers(ctx_fac
     assert ok.gates["harshness"] is True
 
 
+def test_qa_harshness_passes_highpass_only(ctx_factory, tmp_path):
+    t = np.arange(3 * SR) / SR
+    source = np.sin(2 * np.pi * 60 * t) + np.sin(2 * np.pi * 800 * t) + 0.1 * np.sin(2 * np.pi * 6000 * t)
+    voice = signal.sosfilt(signal.butter(4, 120, "highpass", fs=SR, output="sos"), source)
+    r = _qa_run(ctx_factory, tmp_path, voice, source)
+    assert r.gates["harshness"] is True
+    assert r.info["harshness"]["delta_db"] == pytest.approx(0, abs=0.05)
+
+
 def test_qa_harshness_without_a_spliced_voice_is_not_checked(ctx_factory, tmp_path):
     from rushes.stages import qa
 
