@@ -45,6 +45,10 @@ Every gate is a measurement against a number, so the same master always gets the
 | `lip_sync` | On full-frame presenter appearances from `layout.json`, the median `jawOpen`/voice lag stays within 67 ms of the documented -133 ms natural mouth lead. A confident failure logs the suggested `rushes.<role>.video_delay_ms` override; QA never re-renders automatically. |
 | `loudness` | Integrated loudness within `qa.loudness_tolerance` LU of `audio.target_lufs`. |
 | `true_peak` | True peak at or below `qa.max_true_peak`. |
+| `word_endings` | No word loses more than 15 dB at a join (`word_end_drops` in `qa.json`). |
+| `accent_sync` | Every sound effect peaks within 80 ms of its picture event (`accent_offsets_ms`). |
+| `final_dialogue` | The voice gain changes by no more than 3 dB over the closing words. |
+| `audible_tail` | The master ends with no more than 250 ms of silence. |
 | `no_clipping` | No clipped samples. |
 | `no_black` | No black run of `qa.max_black` seconds or more, except in the last 3 seconds. |
 | `no_blank_frames` | No flat or near-uniform master frame; the report calls out hits within 0.5 s of a sting boundary. |
