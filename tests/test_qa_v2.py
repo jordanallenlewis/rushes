@@ -34,8 +34,10 @@ def test_interior_alpha_gate_rejects_dips_and_accepts_clean_synthetic_alpha():
     assert "dip_fraction" in info["message"] and "520 pixels" in info["message"]
 
 
-def test_interior_alpha_gate_uses_matching_picture_evidence_for_a_real_gap():
-    from rushes.stages.qa import _alpha_health_result, _alpha_health_rows
+@pytest.mark.parametrize(("role", "picture"), [("cam", "skin/cam/gap.mkv"), ("main", "skin/gap.mkv")])
+def test_interior_alpha_gate_uses_matching_picture_evidence_for_a_real_gap(ctx_factory, monkeypatch, role, picture):
+    from rushes.engines import matte
+    from rushes.stages import qa
 
     alpha = np.zeros((180, 240), np.float32)
     alpha[15:170, 25:215] = 1.0
@@ -45,9 +47,18 @@ def test_interior_alpha_gate_uses_matching_picture_evidence_for_a_real_gap():
     camera = shirt.copy()
     camera[70:120, 95:145] = [35, 160, 215]
 
-    rows = _alpha_health_rows("gap.mkv", iter([alpha]), 1, iter([camera]))
-    assert _alpha_health_result(rows, "matte_interior_dips")[0] is True
-    assert rows[0]["hole_pixels"] == 2500
+    ctx = ctx_factory()
+    r = qa.QARun(ctx=ctx, Q={}, master=Path("master.mp4"), probe={})
+    r._arts["work/matte.json"] = {"role": role, "pieces": {"gap": {"frames": 1}}}
+    for path in (ctx.w("matte/gap.mkv"), ctx.w(picture)):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+    monkeypatch.setattr(matte, "read_alpha", lambda path: iter([alpha]))
+    monkeypatch.setattr(qa, "_alpha_health_pictures", lambda path: iter([camera]))
+
+    qa.interior_alpha_family(r)
+    assert r.gates["matte_interior_dips"] is True
+    assert r.info["matte_interior_dips"]["worst"]["hole_pixels"] == 2500
 
 
 def test_cutout_colour_is_recovered_from_premultiplied_frames():

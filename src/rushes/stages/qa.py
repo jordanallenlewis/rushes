@@ -1573,13 +1573,14 @@ def _alpha_health_result(rows: list[dict], gate: str) -> tuple[bool, dict]:
 def interior_alpha_family(r: QARun) -> None:
     """Sample stored mattes and final cut-out clips for low-alpha contours inside the subject."""
     from ..engines.matte import read_alpha  # noqa: PLC0415
+    from .skin import piece_file  # noqa: PLC0415
 
     matte = r.art("work/matte.json", "matte", {}) or {}
     matte_rows = []
     for key, rec in (matte.get("pieces") or {}).items():
         path = r.ctx.w("matte") / f"{key}.mkv"
         if not rec.get("skipped") and path.exists():
-            picture_path = r.ctx.w("skin") / f"{key}.mkv"
+            picture_path = piece_file(r.ctx, matte.get("role") or "main", key)
             pictures = _alpha_health_pictures(picture_path) if picture_path.exists() else None
             matte_rows += _alpha_health_rows(path.name, read_alpha(path), int(rec.get("frames") or 0), pictures)
     if matte_rows:
