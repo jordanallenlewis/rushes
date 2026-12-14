@@ -663,23 +663,39 @@ def cap_events(
     return sorted(kept, key=lambda e: e["t"]), dropped
 
 
+def accent_peak(y: np.ndarray, sr: int) -> int:
+    """Centre of the loudest 10 ms, ignoring isolated sample spikes in a sweep."""
+    return int(np.argmax(rms_env_db(y, max(1, round(sr * 0.01)))))
+
+
 def mix_sfx(
-    mix: np.ndarray, sr: int, placed: list[dict], sounds: dict[str, np.ndarray], ref_m: float, under_db: float
+    mix: np.ndarray,
+    sr: int,
+    placed: list[dict],
+    sounds: dict[str, np.ndarray],
+    ref_m: float,
+    under_db: float,
+    words: list[tuple[float, float]] | None = None,
 ) -> tuple[np.ndarray, list[dict]]:
     """Each SFX measured alone (max momentary loudness) and placed ``under_db`` under ``ref_m`` (the voice's
-    95th-percentile momentary loudness), centred (-3 dB per channel), starting on its event."""
+    95th-percentile momentary loudness), centred (-3 dB per channel), peaking on its event."""
     out = np.asarray(mix, np.float32).copy()
     n = len(out)
     recs = []
+    counts: dict[str, int] = {}
     for e in placed:
         y = np.asarray(sounds[e["asset"]], np.float32)
         y = y.mean(1) if y.ndim > 1 else y
         mm = momentary(np.pad(y, (0, max(0, round(0.4 * sr) - len(y)))), sr)
         mx = float(mm.max()) if mm.size else -70.0
-        g = ref_m - under_db - mx
-        i = round(e["t"] * sr)
-        k = min(len(y), n - i)
-        if k > 0 and i >= 0:
-            out[i : i + k] += (y[:k] * np.float32(undb(g) * np.sqrt(0.5)))[:, None]
+        i = round(e["t"] * sr) - accent_peak(y, sr)
+        # Duck the entire effect on any overlap so gain modulation cannot move its peak.
+        overlap = any(a * sr < i + len(y) and b * sr > i for a, b in words or [])
+        count = counts.get(e["asset"], 0)
+        counts[e["asset"]] = count + 1
+        g = ref_m - under_db - mx - (6 if overlap else 0) - (0, 2, 1, 3)[count % 4]
+        lo, hi = max(0, i), min(n, i + len(y))
+        if hi > lo:  # at the opening, discard the pre-roll without delaying the peak
+            out[lo:hi] += (y[lo - i : hi - i] * np.float32(undb(g) * np.sqrt(0.5)))[:, None]
         recs.append({**e, "gain_db": round(g, 2), "M_max": round(mx + g, 1)})
     return out, recs

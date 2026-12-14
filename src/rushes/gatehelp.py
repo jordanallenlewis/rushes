@@ -51,6 +51,22 @@ GATE_HELP: dict[str, GateHelp] = {
         _CORRUPT_FIX,
         "TP",
     ),
+    "word_endings": GateHelp(
+        "A word loses more than 15 dB at a join.",
+        "Check word_end_drops in qa.json and increase cut.post_roll or keep the adjacent phrase.",
+    ),
+    "accent_sync": GateHelp(
+        "An effect is missing or peaks more than 80 ms from its picture event.",
+        "Check accent_offsets_ms in qa.json and replace the effect or mute it with sound.sfx_mute.",
+    ),
+    "final_dialogue": GateHelp(
+        "Voice gain changes by more than 3 dB over the closing words.",
+        "Check the dialogue bus and lower the music with sound.music_under_db.",
+    ),
+    "audible_tail": GateHelp(
+        "The master ends with more than a quarter second of silence.",
+        "Check the end card and the audio in render.outro.",
+    ),
     "no_clipping": GateHelp(
         "Samples hit full scale ({clipped} clipped): the sound is distorted.",
         "Use an unclipped source ({track_hint}), or lower audio.true_peak.",

@@ -1,0 +1,157 @@
+"""Measured dialogue cuts and delivered audio regressions from issue #177."""
+
+import numpy as np
+import pytest
+import soundfile as sf
+
+from rushes import trims
+from rushes.audio.soundscape import accent_peak, mix_sfx
+from rushes.stages.audio import splice_pcm
+from rushes.stages.cut import protect_joins
+from rushes.stages.qa import QARun, accent_offset, delivery_audio_gates, dialogue_change
+from rushes.stages.render import fill_tail
+from rushes.trims import envelope
+
+SR = 48000
+
+
+def _join(tokens, end=1.0, separate=True):
+    words = [dict(i=i, w=w, t0=a, t1=b) for i, (w, a, b) in enumerate(tokens)]
+    pieces = [dict(src0=0, src1=end), dict(src0=3, src1=4)]
+    env = np.full(400, -60.0)
+    env[50:109] = -20
+    env[115:118] = -80
+    removed = set()
+    sid = {w["i"]: int(separate and w["t0"] >= 3) for w in words}
+    protect_joins(pieces, words, {0, 1}, sid, removed, set(), env, 50, 0.15)
+    return pieces, removed
+
+
+def test_release_snaps_to_a_quiet_frame_after_consonant():
+    pieces, _ = _join([("emissions", 0.5, 1), ("then", 3.1, 3.5)])
+    assert pieces[0]["src1"] == 1.16
+
+
+def test_separate_thoughts_leave_a_breath():
+    pieces, _ = _join([("first.", 0.5, 1), ("Second", 3, 3.5)])
+    assert pieces[0]["src1"] - 1 + 3 - pieces[1]["src0"] >= 0.15
+
+
+def test_hesitation_suffix_dropped_at_a_cut_but_connected_so_stays():
+    words = [("first", 0.5, 1), ("uh,", 1.4, 1.5), ("and—", 1.5, 1.6), ("so", 1.7, 1.8)]
+    words += [("discard", 2, 2.2), ("Next", 3, 3.5)]
+    pieces, removed = _join(words, 1.9)
+    assert removed == {1, 2, 3} and pieces[0]["src1"] < 1.4
+    _, removed = _join([("first", 0.5, 1), ("so", 1.4, 1.5), ("then", 3, 3.5)], 1.8, separate=False)
+    assert not removed
+
+
+def test_tight_trim_keeps_the_whole_phrase():
+    words = [dict(i=i, w=w, t0=a, t1=b) for i, (w, a, b) in enumerate([("try", 0.2, 1), ("the", 1, 1.2), ("the", 1.2, 2)])]
+    found = trims.detect(words)
+    trims.annotate(found, "main")
+    trims.refine(found, words, np.full(300, -20.0), 0.01, fps=50, handle=0.005, protect_release=True)
+    assert found[0]["action"] == "keep" and found[0]["why"] == "tight"
+
+
+def test_click_covered_only_in_the_pause():
+    x = np.full(3 * SR, 0.0002, np.float32)
+    x[SR // 2] = x[SR - 4000] = 0.3
+    y = splice_pcm(x, SR, [dict(src0=0, src1=1), dict(src0=2, src1=3)], words=[(0.2, 0.7), (2.1, 2.5)])
+    assert y[SR // 2] == x[SR // 2]
+    assert np.max(np.abs(y[SR - 5000 : SR - 3000])) < 0.001
+
+
+@pytest.mark.parametrize("mode", ["fade", "crossfade", "roomtone"])
+def test_no_fade_into_last_word(mode):
+    x = np.full(SR, 0.1, np.float32)
+    y = splice_pcm(x, SR, [dict(src0=0, src1=1)], words=[(0.2, 1)], mode=mode)
+    np.testing.assert_array_equal(y[-1000:], x[-1000:])
+
+
+def test_peak_alignment_including_zero_and_repeat_variation():
+    y = np.hanning(SR // 2).astype(np.float32) * np.sin(2 * np.pi * 500 * np.arange(SR // 2) / SR)
+    events = [{"asset": "sweep", "t": t} for t in (0, 1, 2)]
+    mix = np.zeros((3 * SR, 2), np.float32)
+    out, recs = mix_sfx(mix, SR, events, {"sweep": y}, -16, 16)
+    for e in events:
+        k = e["t"] * SR
+        a = max(0, k - SR // 2)
+        assert abs(a + accent_peak(out[a : k + SR // 2, 0], SR) - k) < 0.01 * SR
+    assert len({r["gain_db"] for r in recs}) == 3
+
+
+def test_duck_only_the_effect_overlapping_a_word():
+    y = np.random.default_rng(0).standard_normal(SR // 4)
+    args = (np.zeros((2 * SR, 2)), SR, [{"asset": "a", "t": 1}], {"a": y}, -16, 16)
+    clear, _ = mix_sfx(*args)
+    ducked, _ = mix_sfx(*args, words=[(0.95, 1.1)])
+    np.testing.assert_allclose(ducked, clear * 10 ** (-6 / 20), atol=1e-7)
+
+
+def test_room_air_fills_the_end_card_without_altering_the_mix(tmp_path):
+    src = tmp_path / "mix.wav"
+    x = np.zeros(SR, np.float32)
+    x[: SR // 2] = 0.1
+    sf.write(src, x, SR, subtype="FLOAT")
+    out = fill_tail(src, tmp_path / "filled.wav")
+    y = sf.read(out)[0]
+    assert np.array_equal(y[: SR // 2], x[: SR // 2])
+    assert np.min(envelope(y[-SR // 4 :], SR)) > -75
+    assert np.array_equal(sf.read(src)[0], x)
+
+
+def test_accent_moves_only_in_delivery():
+    # The planned mix is on time. A delivery-only delay must still fail.
+    sr = 8000
+    voice = np.random.default_rng(0).normal(0, 0.1, 2 * sr)
+    fx = np.zeros_like(voice)
+    fx[sr - 40 : sr + 40] = 0.01 * np.hanning(80)
+    delayed = voice + np.roll(fx, round(0.3 * sr))
+    assert accent_offset(delayed, voice, voice + fx, sr, 1) == pytest.approx(300, abs=1)
+    assert accent_offset(voice, voice, voice + fx, sr, 1) is None
+
+
+def test_fading_music_and_natural_inflection_do_not_fail_dialogue():
+    t = np.arange(2 * SR) / SR
+    voice = 0.2 * np.sin(2 * np.pi * 300 * t) * (1 - t / 2)
+    music = 0.02 * np.cos(2 * np.pi * 550 * t) * (1 - t / 2)
+    assert dialogue_change(voice + music, voice, SR, [[0, 2]]) == pytest.approx(0, abs=0.1)
+
+
+@pytest.mark.parametrize("bad", [True, False])
+def test_nasa_master_gates(ctx_factory, bad):
+    ctx = ctx_factory()
+    ctx.work.mkdir(parents=True, exist_ok=True)
+    sr = 8000
+    words = [[8.6, 8.94], [33.2, 33.4], [52.8, 53.5], [53.5, 54.2]]
+    voice = np.full(55 * sr, 0.1, np.float32)
+    base = voice.copy()
+    for (_, end), db in zip(words[:2], (21, 26)):
+        k = round(end * sr)
+        if bad:
+            base[k - round(0.03 * sr) : k] *= 10 ** (-db / 20)
+    if bad:
+        base[53 * sr : 54 * sr] *= np.linspace(1, 0.1, sr)
+        base[54 * sr :] *= 0.1
+        base[-round(0.46 * sr) :] = 0
+    mixed = base.copy()
+    events = []
+    for at, peak in [(0, 0.45), (4.65, 4.95), (14.51, 14.83), (25.16, 25.48), (29.20, 29.51)]:
+        events.append({"t": at})
+        k = round((peak if bad else at) * sr)
+        mixed[k : k + 80] += 0.02 * np.hanning(80)
+    for name, data in [("voice_bus", voice), ("mix", base), ("mix_sfx", mixed), ("qa_audio", mixed)]:
+        sf.write(ctx.w(name + ".wav"), data, sr, subtype="FLOAT")
+    r = QARun(ctx, {}, ctx.o("master.mp4"), {})
+    r._arts = {
+        "work/edl.json": {"pieces": [{"out1": t} for t in (8.94, 33.4, 55)]},
+        "work/words_out.json": words,
+        "work/sfx.json": {"events": events},
+    }
+    delivery_audio_gates(r, ctx.w("qa_audio.wav"), envelope(mixed, sr))
+    assert r.gates == dict.fromkeys(["word_endings", "accent_sync", "final_dialogue", "audible_tail"], not bad)
+    if bad:
+        assert r.info["end_silence_s"] == 0.46
+        assert [d["drop_db"] for d in r.info["word_end_drops"]] == [21, 26]
+        assert min(r.info["accent_offsets_ms"]) >= 300

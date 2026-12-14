@@ -17,6 +17,8 @@ import math
 import re
 from pathlib import Path
 
+import numpy as np
+
 from .. import edges as edgelib
 from .. import trims as trimlib
 from ..artifacts import read_artifact, write_artifact
@@ -153,6 +155,80 @@ def snap(pieces: list[dict], fps: float, duration: float) -> None:
             else:
                 p["src0"] = prev["src1"]
         p["src0"], p["src1"] = round(p["src0"], 4), round(p["src1"], 4)
+
+
+def protect_joins(
+    pieces: list[dict],
+    words: list[dict],
+    kept: set[int],
+    sent_of: dict[int, int],
+    removed: set[int],
+    protected: set[int],
+    env: np.ndarray,
+    fps: float,
+    gap: float,
+    scenes: list[float] | None = None,
+) -> None:
+    """Choose quiet source frames after the release. Never borrow time from discarded speech."""
+    floor = edgelib.speech_relative_floor(env)
+
+    def audible(w: dict) -> bool:
+        return sent_of.get(w["i"]) in kept and w["i"] not in removed
+
+    def level(frame: int) -> float:
+        k = round(frame / fps / edgelib.HOP)
+        return float(np.max(env[max(0, k - 1) : k + 2], initial=-180))
+
+    for p, q in zip(pieces, pieces[1:]):
+        left = [w for w in words if p["src0"] <= w["t0"] < p["src1"] and audible(w)]
+        right = next((w for w in words if q["src0"] - 0.03 <= w["t0"] < q["src1"] and audible(w)), None)
+        if not left or not right:
+            continue
+        # Only a dangling suffix at a discontinuity, never "so" introducing its own continuing phrase.
+        i = len(left)
+        while i and trimlib.norm(left[i - 1]["w"]) in {"uh", "um", "er", "and", "so"}:
+            i -= 1
+        suffix = left[i:]
+        if (
+            suffix
+            and (right["i"] != left[-1]["i"] + 1 or sent_of[right["i"]] != sent_of[left[-1]["i"]])
+            and any(trimlib.norm(w["w"]) in {"uh", "um", "er", "so"} for w in suffix)
+            and not (len(suffix) == 1 and trimlib.norm(suffix[0]["w"]) == "so" and edgelib.SENTENCE_END.search(suffix[0]["w"]))
+            and not any(w["i"] in protected for w in suffix)
+        ):
+            if not i or suffix[0]["t0"] - left[i - 1]["t1"] < trimlib.TAIL + 1 / fps:
+                raise StageFailed(f"Stranded hesitation at {suffix[0]['t0']:.2f}s", fix="Keep the complete phrase in edits.json.")
+            removed.update(w["i"] for w in suffix)
+            left = left[:i]
+            p["src1"] = math.floor(suffix[0]["t0"] * fps) / fps
+        last = left[-1]
+        end, start = last["t1"], right["t0"]
+        between = words[last["i"] + 1 : right["i"]]
+        limit = min(q["src0"], trimlib.sound_span(between[0])[0] - 0.005) if between else q["src0"]
+        scene = edgelib.next_scene(scenes or [], end)
+        if scene is not None:
+            limit = min(limit, scene)
+        if between and between[0]["i"] in removed:
+            limit = min(limit, p["src1"] + 0.00005)  # respect an earlier measured trim onset
+        breath = gap if sent_of[last["i"]] != sent_of[right["i"]] else 0.0
+        # Preserve the requested post-roll where possible, with up to 80 ms to find a quieter frame.
+        release = max(end + trimlib.TAIL, edgelib.voice_end(env, end, floor, hi=limit, max_fwd=0.16))
+        need = max(release, end + breath - (start - q["src0"]))
+        hi = math.floor(min(limit, max(p["src1"], need) + 0.08) * fps + 1e-6)
+        lo = math.ceil(release * fps - 1e-6)
+        if hi < lo:
+            raise StageFailed(
+                f"No room for the release of '{last['w']}' at {end:.2f}s", fix="Keep the adjacent phrase in edits.json."
+            )
+        first = min(hi, max(lo, math.ceil(max(need, p["src1"] - 0.03) * fps - 1e-6)))
+        p["src1"] = round(min(range(first, hi + 1), key=level) / fps, 4)
+        if start - q["src0"] + p["src1"] - end < breath - 0.0001:
+            earliest = trimlib.sound_span(between[-1])[1] + 0.005 if between else p["src1"]
+            earliest = max([earliest] + [s for s in scenes or [] if s <= start])
+            target = math.floor((start - breath + p["src1"] - end) * fps + 1e-6) / fps
+            if target < earliest - 0.0001:
+                raise StageFailed(f"No breath after '{last['w']}' at {end:.2f}s", fix="Keep the adjacent phrase in edits.json.")
+            q["src0"] = round(target, 4)
 
 
 def drop_slivers(
@@ -559,6 +635,7 @@ def word_trims(
         max_pause=E["max_pause"],
         handle=float(ctx.p("audio.crossfade_ms", 10)) / 2000 if ctx.p("audio.joins", "crossfade") == "crossfade" else 0,
         min_trim=float(ctx.p("cut.min_trim", 0.12)),
+        protect_release=True,
         fps=float(read_artifact(ctx.w("ingest.json"), "ingest")["fps"]),
     )
     removed = {k for t in found if t["action"] == "cut" for k in range(t["w0"], t["w1"] + 1)}
@@ -706,6 +783,15 @@ def build_edl(ctx: Ctx, extra_cut: set[int] | None = None, _degraded: tuple[str,
             warn_edges.append(
                 f"review sentence {sid}: no word aligned and its voice is very quiet (kept; cut it with edits.json cut if it is not speech)"
             )
+    english = str(ctx.p("transcribe.language", "en")).split("-")[0] == "en"
+    if eng == "words" and english:
+        for j, s in enumerate(sents):
+            adjacent = sents[max(0, j - 1) : j] + sents[j + 1 : j + 2]
+            if not any(other["id"] in cut for other in adjacent):
+                continue
+            tokens = {trimlib.norm(w["w"]) for w in words[s["w0"] : s["w1"] + 1]}
+            if tokens and tokens <= {"uh", "um", "er", "and", "so"} and tokens != {"and"}:
+                cut.add(s["id"])
     cut -= keep_ids
     kept = {s["id"] for s in sents if s["id"] not in cut}
     db = float(ctx.p("cut.silence_db", -35))
@@ -739,9 +825,10 @@ def build_edl(ctx: Ctx, extra_cut: set[int] | None = None, _degraded: tuple[str,
     min_tail = max(float(ctx.p("qa.min_tail_s", 0.3)), float(edge_heal.get("min_tail_s", 0)))
     lead_in = max(float(ctx.p("cut.lead_in", 0.0)), min_lead)
     tail_beat = max(float(ctx.p("cut.tail", 0.0)), min_tail)
+    scenes = scene_starts(ctx) if eng == "words" and env is not None else []
     if eng == "words" and env is not None and pieces:
         edge_info = edgelib.fit_edges(
-            pieces, words, kept, sents, env, floor, duration=ing["duration"], scene_starts=scene_starts(ctx),
+            pieces, words, kept, sents, env, floor, duration=ing["duration"], scene_starts=scenes,
             lead_in=lead_in, tail=tail_beat, post_roll=E["post_roll"], forbidden=forbidden,
             min_lead_s=min_lead, face_samples=edge_face_samples(ctx),
         )  # fmt: skip
@@ -751,6 +838,11 @@ def build_edl(ctx: Ctx, extra_cut: set[int] | None = None, _degraded: tuple[str,
     pieces = drop_slivers(pieces, kept_words, ing["fps"], ing["duration"], forbidden)
     if not pieces:
         raise StageFailed("the edit is empty (everything was cut); check edits.json, [retakes] and the transcript")
+    if eng == "words" and env is not None and len(pieces) > 1:
+        protected = {i for i, sid in sent_of.items() if not english or sid in keep_ids}
+        protected.update(i for t in found if t.get("why") == "veto" for i in range(t["w0"], t["w1"] + 1))
+        gap = min(0.15, float(ctx.p("cut.min_gap", 0.2)))
+        protect_joins(pieces, words, kept, sent_of, removed, protected, env, ing["fps"], gap, scenes)
     out_fps = float(ctx.p("render.fps", 0) or 0) or float(ing["fps"])  # frame indices at the output rate
     E["frame"] = 1.0 / max(float(ing["fps"]), out_fps)
     pieces = place(pieces, out_fps)  # no piece with zero output frames
@@ -847,8 +939,8 @@ def build_edl(ctx: Ctx, extra_cut: set[int] | None = None, _degraded: tuple[str,
             )
             else 0.0
         )
-        edl["tail_pad_s"] = round(tail_pad, 4)  # the render holds the last picture this long after the edit, silent
-        edl["fade_out_s"] = fade if fade and short_tail and not tail_pad else 0.0  # a tail pad is silent and still
+        edl["tail_pad_s"] = round(tail_pad, 4)  # the render holds the last picture this long after the edit
+        edl["fade_out_s"] = fade if fade and short_tail and not tail_pad else 0.0  # a tail pad holds the picture
         edl["master_tail_s"] = round(outro_s + tail_pad, 4)  # everything the master carries after the edit
     else:
         prefix_intro = (
@@ -928,7 +1020,7 @@ def _cut_inputs(ctx: Ctx) -> list[Path]:
 
 @stage(
     "cut",
-    version=4,
+    version=5,
     reads=[
         "cut",
         "audio.joins",

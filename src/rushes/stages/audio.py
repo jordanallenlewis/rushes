@@ -56,6 +56,27 @@ def _ramp(n: int, up: bool) -> np.ndarray:
     return (r if up else 1 - r).astype(np.float32)
 
 
+def cover_clicks(pause: np.ndarray, sr: int) -> None:
+    """Crossfade isolated 5–40 ms transients into neighbouring quiet audio, in place."""
+    n = max(1, round(sr * 0.005))
+    blocks = pause[: len(pause) // n * n].reshape(-1, n)
+    if len(blocks) < 6:
+        return
+    power = np.mean(blocks**2, axis=1)
+    hot = np.flatnonzero(power > max(1e-6, 32 * float(np.median(power))))
+    for burst in np.split(hot, np.flatnonzero(np.diff(hot) > 1) + 1):
+        if not 0 < len(burst) <= 8 or burst[0] < 2 or burst[-1] + 2 >= len(blocks):
+            continue
+        a, b = burst[0] - 1, burst[-1] + 2
+        if power[a - 1] > 1e-5 or power[b] > 1e-5:
+            continue
+        bed = np.resize(blocks[a - 1], (b - a) * n)
+        g = np.ones_like(bed)
+        g[:n], g[-n:] = _ramp(n, True), _ramp(n, False)
+        region = pause[a * n : b * n]
+        region += (bed - region) * g
+
+
 def splice_pcm(
     x: np.ndarray,
     sr: int,
@@ -74,8 +95,8 @@ def splice_pcm(
     (quarter-sine) gains: the room tone of both sides is uncorrelated, so its power stays constant and the join never
     drops to silence. Handles clamp to the source and to a third of each piece. Pieces that touch are passed through.
     ``roomtone``: the v0.1 fades (``fade_ms``) with the take's own room tone (``chain.room_tone``) under each fade at the
-    complementary power. ``fade``: the v0.1 fades to and from silence. The head and tail of the edit fade from and to
-    silence in every mode (no click)."""
+    complementary power. ``fade``: the v0.1 fades to and from silence. The closing fade is limited to the available
+    pause after the last timed word."""
     x = np.asarray(x, np.float32)
     x = x.mean(1) if x.ndim > 1 else x
     bd = [(max(0, min(a, len(x))), max(0, min(b, len(x)))) for a, b in _bounds(pieces, sr)]
@@ -87,6 +108,14 @@ def splice_pcm(
         y[o : o + b - a] = x[a:b]
     if not pieces:
         return y
+    tail_room = lens.copy()
+    if words:
+        for i, (a, b) in enumerate(bd):
+            end = max((round(t1 * sr) for t0, t1 in words if t0 * sr < b and t1 * sr > a), default=a)
+            tail_room[i] = max(0, b - end)
+            if i + 1 < len(bd) and b < bd[i + 1][0]:
+                start = max(end + round(0.08 * sr), b - round(0.35 * sr))
+                cover_clicks(y[offs[i] + start - a : offs[i + 1]], sr)
     if mode in ("fade", "roomtone"):
         rt = room_tone(x, sr, words, seconds=2.0) if mode == "roomtone" else None
         rp = 0
@@ -95,6 +124,9 @@ def splice_pcm(
             if fd <= 0:
                 continue
             for up, s0 in ((True, o), (False, o + L - fd)):
+                if not up:
+                    fd = min(fd, tail_room[i])
+                    s0 = o + L - fd
                 g = _ramp(fd, up)
                 y[s0 : s0 + fd] *= g
                 inner = (up and i > 0) or (not up and i < len(pieces) - 1)
@@ -110,10 +142,10 @@ def splice_pcm(
         b0, a1 = bd[i][1], bd[i + 1][0]
         if a1 == b0:
             continue  # contiguous in the source: already continuous
-        hj = min(h, lens[i] // 3, lens[i + 1] // 3, a1, len(x) - b0)
+        hj = min(h, tail_room[i], lens[i] // 3, lens[i + 1] // 3, a1, len(x) - b0)
         j = int(offs[i + 1])
         if hj <= 0:  # no handle on one side (the source's edge): short in-piece fades rather than a butt splice
-            fo, fi = min(2 * h, lens[i] // 3), min(2 * h, lens[i + 1] // 3)
+            fo, fi = min(2 * h, tail_room[i], lens[i] // 3), min(2 * h, lens[i + 1] // 3)
             if fo > 0:
                 y[j - fo : j] *= _ramp(fo, False)
             if fi > 0:
@@ -124,7 +156,7 @@ def splice_pcm(
     head = min(2 * h, lens[0] // 3)
     if head > 0:
         y[:head] *= np.sin((np.arange(head) + 0.5) / head * np.pi / 2) ** 2
-    tail = min(2 * h, lens[-1] // 3)
+    tail = min(2 * h, lens[-1] // 3, tail_room[-1])
     if tail > 0:
         y[len(y) - tail :] *= np.cos((np.arange(tail) + 0.5) / tail * np.pi / 2) ** 2
     return y
@@ -140,8 +172,8 @@ def splice(
     crossfade_ms: float = 10.0,
     words: list[tuple[float, float]] | None = None,
 ) -> None:
-    """Concatenate the kept pieces of src (``joins``: see ``splice_pcm``); ``fade`` is the v0.1 ffmpeg splice."""
-    if joins == "fade":
+    """Concatenate the kept pieces of src (``joins``: see ``splice_pcm``). Untimed fades use the v0.1 ffmpeg splice."""
+    if joins == "fade" and not words:
         graph = splice_graph(pieces, fade_ms)
         gf = dst.with_suffix(".filter")
         gf.write_text(graph)
@@ -416,6 +448,7 @@ def _inputs(ctx: Ctx) -> list[Path]:
 
 @stage(
     "audio",
+    version=2,
     reads=[
         *("audio", "cut.fade_ms", "qa.loudness_tolerance", "qa.max_true_peak"),
         *("qa.min_crest", "qa.max_limiter_share", "qa.max_pause_floor", "qa.max_boom", "qa.warn_only"),
@@ -451,7 +484,7 @@ def audio(ctx: Ctx) -> None:
     edit = ctx.w("voice_edit.wav")
     joins = str(A.get("joins", "crossfade"))
     src_words = None
-    if joins == "roomtone" and ctx.w("words.json").exists():  # the room tone comes from the take's own pauses
+    if joins != "fade" and ctx.w("words.json").exists():  # "fade" stays the byte-identical v0.1 ffmpeg splice
         src_words = [(float(w["t0"]), float(w["t1"])) for w in read_artifact(ctx.w("words.json"), "words")]
     splice(
         ctx.w("voice.wav"),

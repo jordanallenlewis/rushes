@@ -367,8 +367,7 @@ def test_mix_sfx_places_each_sound_on_its_event(pack):
     mix = np.zeros((n, 2), np.float32)
     snd = {"click-soft": sf.read(str(pack / "click-soft.flac"), dtype="float32")[0]}
     out, recs = ss.mix_sfx(mix, SR, [{"kind": "punch-in", "t": 2.0, "ref": "m", "asset": "click-soft"}], snd, -16.0, 16.0)
-    nz = np.flatnonzero(np.abs(out[:, 0]) > 1e-6)
-    assert abs(nz[0] / SR - 2.0) < 0.002 and recs[0]["gain_db"] < 0
+    assert abs(ss.accent_peak(out[:, 0], SR) / SR - 2.0) < 0.002 and recs[0]["gain_db"] < 0
     assert np.allclose(out[:, 0], out[:, 1])
 
 

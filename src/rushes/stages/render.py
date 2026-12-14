@@ -83,6 +83,36 @@ def master_audio(ctx: Ctx, strict: bool = True) -> Path:
     return ctx.w("mix.wav")
 
 
+def fill_tail(audio: Path, dst: Path) -> Path:
+    """Carry quiet room air through a silent hold or end card, leaving the mix and speech untouched."""
+    import numpy as np
+    import soundfile as sf
+
+    from ..audio import soundpack
+    from ..trims import envelope
+
+    info = sf.info(audio)
+    with sf.SoundFile(audio) as f:
+        sr = f.samplerate
+        start = max(0, len(f) - 20 * sr)
+        f.seek(start)
+        tail = f.read(dtype="float32", always_2d=True)
+    live = np.flatnonzero(envelope(tail, sr) > -75)
+    first = (int(live[-1]) + 1) * round(sr * 0.01) if live.size else 0
+    n = len(tail) - first
+    if n < sr * 0.03:
+        return audio
+    air = soundpack.render("room-air")[:n, : tail.shape[1]].copy()
+    air *= 10 ** (-60 / 20) / np.sqrt(np.mean(air**2))
+    ramp = round(sr * 0.02)
+    air[:ramp] *= np.linspace(0, 1, ramp)[:, None]
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    data, sr = sf.read(audio, dtype="float32", always_2d=True)  # r+ refuses WAVs with a LIST (string) header
+    data[start + first :] = tail[first:] + air
+    sf.write(dst, data, sr, subtype=info.subtype, format=info.format)
+    return dst
+
+
 def load_moves(ctx: Ctx) -> list[Seg]:
     """The camera moves of work/moves.json as renderer segments (``stages.moves.load_segments``)."""
     return load_segments(ctx)
@@ -270,7 +300,7 @@ def window_path(
     bumper_frames = intro_frames = timeline_intro_frames = 0
     inserts: list[Path] = []
     tail_n = 0 if selected else tail_pad_frames(edl, fps)
-    if tail_n and windows:  # the speech runs straight on in the source: hold the last picture, silent, after the last word
+    if tail_n and windows:  # the speech runs straight on in the source: hold the last picture after the last word
         one, hold = rd / "tail_pad_one.mkv", rd / "tail_pad.mkv"
         wl = windows[-1]
         compose_window(replace(wl, out0=wl.out1 - 1 / fps, f0=wl.f1 - 1), sources, None, enc, one)
@@ -341,6 +371,8 @@ def window_path(
         ch = int((audio_streams(probe(audio)) or [{}])[0].get("channels") or 1)
         audio = rd / ("audio_range.wav" if selected else "audio_full.wav")
         join_audio(audio_segments, fps, audio, ch)
+    if not selected:
+        audio = fill_tail(audio, rd / "tail.wav")
     listing = rd / "joined.ffconcat"
     concat_windows(parts, fps, listing)
     frames = edit_frames + bumper_frames
@@ -423,7 +455,8 @@ def fast_path(ctx: Ctx, ing: dict, edl: dict, plan: dict, ass: Path | None, colo
     )
     frames = sum(p.frames for p in pieces if p.frames > 0)
     with ctx.events.piece(piece=None, pieces=None, before=0, frames=frames, total=frames):  # one long encode
-        used = fastpath.encode(ctx, graph, inputs, master_audio(ctx), fps, frames, ctx.o("master.mp4"), colour)
+        audio = fill_tail(master_audio(ctx), ctx.w(RENDER_DIR) / "tail.wav")
+        used = fastpath.encode(ctx, graph, inputs, audio, fps, frames, ctx.o("master.mp4"), colour)
     ctx.events.progress(fraction=1.0, frames=frames, message="single-pass encode")
     return {"encoder": used, "path": "fast", "frames": frames, "bumper_frames": 0, "intro_frames": 0}
 
@@ -435,7 +468,7 @@ def in_source_order(pieces: list[dict]) -> bool:
 
 @stage(
     "render",
-    version=2,
+    version=3,
     reads=[
         *(
             "render",

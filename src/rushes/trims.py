@@ -469,6 +469,7 @@ def refine(
     min_trim: float = 0.12,
     fps: float | None = None,
     handle: float = 0.0,
+    protect_release: bool = False,
 ) -> None:
     """Set ``cut0``/``cut1`` of every active trim (touching trims are one removal and share them).
 
@@ -530,7 +531,9 @@ def refine(
             c1 = max(c1, math.ceil(right * fps - 1e-6) / fps if fps else right)
             # whatever the envelope says (one with no quiet in it, or quieter inside the words than around them), no
             # removed word may stay half or more outside the removal (``outside_too_much``, the validator's rule)
-            if (prev and c0 < p_end - 0.03) or (nxt and c1 > n_start + 0.03):
+            # A required release wins over a trim even when the frame snap backs into continuous speech.
+            release = TAIL if protect_release else -0.03
+            if (prev and c0 < p_end + release - 1e-6) or (nxt and c1 > n_start + 0.03):
                 why = "tight"
             elif any(outside_too_much(w, c0, c1, extra) for w in words[w0 : w1 + 1]):
                 why = "tight"

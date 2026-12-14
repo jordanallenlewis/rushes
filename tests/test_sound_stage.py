@@ -295,7 +295,9 @@ def test_sfx_on_picture_events_within_the_cap_never_on_a_cut(ctx_factory):
     diff = np.abs(y - x).max(1)
     near = np.zeros(len(diff), bool)
     for t in ts:
-        near[round(t * SR) : round((t + 0.7) * SR)] = True
+        a, b = round((t - 0.7) * SR), round((t + 0.7) * SR)
+        near[a:b] = True
+        assert abs((a + ss.accent_peak(diff[a:b], SR)) / SR - t) < 0.08
     assert diff[~near].max() < 1e-3 and diff[near].max() > 1e-3  # sound only on its events (the plain cut at 20 s
     # carries one only because a punch-in is there)
     ev = _lines(buf)

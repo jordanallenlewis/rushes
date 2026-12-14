@@ -9,7 +9,8 @@ family function there, or, for a picture-layer stage with its own ``<stage>_gate
 - ``master_gates``: resolution, frame count (master frames == sum of piece frames + intro/outro frames), A/V duration.
 - ``sound_gates``: integrated loudness and true peak (measured on the delivered AAC), no clipping, ``audio_offset`` (the
   delivered audio against the spliced source voice, within half a frame; measured after the intro when one is joined),
-  and with ``audio.chain = "voice"`` the voice dynamics gates (``crest``, ``pause_floor`` on the delivered AAC,
+  word endings, accent timing, closing voice gain, trailing silence, and with ``audio.chain = "voice"`` the voice
+  dynamics gates (``crest``, ``pause_floor`` on the delivered AAC,
   ``limiter`` from work/audio.json).
 - ``sound_licence_gates``: ``sound_licence``, every music / ambience / SFX asset of the master licensed for publishing
   (work/audio.json, work/sfx.json), with a fix text; the asset records in ``info.sound_assets``. With music or
@@ -285,6 +286,114 @@ def harshness_check(r: QARun, wav: Path) -> None:
         r.gates["boom"] = out["sub150_ratio"] <= lim["max_boom"] or delta.get("sub150_ratio", 99.0) <= BOOM_SOURCE_RISE
 
 
+def word_end_drops(env: np.ndarray, words: list, joins: list[float]) -> list[dict]:
+    """Largest fall over up to 30 ms in the final 60 ms of each outgoing word (10 ms RMS frames)."""
+    drops = []
+    for join in joins:
+        word = next((w for w in reversed(words) if w[0] < join), None)
+        if not word:
+            continue
+        end = min(join, word[1])
+        k = round(end * 100)
+        levels = env[max(round(word[0] * 100), k - 6) : k]
+        if len(levels) < 2:
+            continue
+        drop = max(float(levels[max(0, i - 3) : i].max() - levels[i]) for i in range(1, len(levels)))
+        drops.append({"join_s": join, "word_end_s": end, "drop_db": round(drop, 2)})
+    return drops
+
+
+def dialogue_change(master: np.ndarray, voice: np.ndarray, sr: int, words: list) -> float | None:
+    """Measure delivered voice gain, projecting onto the clean bus to reject uncorrelated music and natural inflection."""
+    if not words:
+        return None
+    end = round(words[-1][1] * sr)
+    step = round(0.1 * sr)
+    gains = []
+    for a in range(max(0, end - 2 * sr), end - step + 1, step):
+        if not any(w[0] * sr <= a + step // 2 < w[1] * sr for w in words):
+            continue
+        x, y = voice[a : a + step], master[a : a + step]
+        power = float(x @ x)
+        if len(x) == len(y) == step and power > step * 1e-5:
+            gains.append(20 * math.log10(max(1e-6, float(x @ y) / power)))
+    if len(gains) < 2:
+        return None
+    n = min(3, len(gains) // 2)
+    return round(float(np.median(gains[-n:]) - np.median(gains[:n])), 2)
+
+
+def accent_offset(master: np.ndarray, base: np.ndarray, mixed: np.ndarray, sr: int, event: float) -> float | None:
+    """Locate the isolated effect in the delivered AAC by correlation, then measure its peak relative to picture."""
+    from scipy.signal import correlate
+
+    from ..audio.soundscape import accent_peak
+
+    centre = round(event * sr)
+    a, b = max(0, centre - sr), min(len(base), len(mixed), centre + sr)
+    if b <= a or len(master) < b:
+        return None
+    effect = mixed[a:b] - base[a:b]
+    peak = accent_peak(effect, sr)
+    # A short fingerprint around the peak also works when an opening effect has no pre-roll.
+    lo, hi = max(0, peak - sr // 20), min(len(effect), peak + sr // 20)
+    ref = effect[lo:hi]
+    energy = float(ref @ ref)
+    corr = correlate(master[a:b] - base[a:b], ref, mode="valid")
+    if energy < 1e-10 or corr.max() < 0.2 * energy:
+        return None
+    return round(1000 * (a + int(corr.argmax()) + peak - lo - centre) / sr, 3)
+
+
+def delivery_audio_gates(r: QARun, wav: Path, env: np.ndarray) -> None:
+    import soundfile as sf
+
+    offset = master_offset_s(r.edl, r.master_json)
+    live = np.flatnonzero(env > -75)
+    silence = (len(env) - (int(live[-1]) + 1 if live.size else 0)) / 100
+    r.gates["audible_tail"] = silence <= 0.25
+    r.info["end_silence_s"] = silence
+    words = r.words_out
+    if not words:
+        from .audio import _words_out
+
+        words = _words_out(r.ctx, r.edl["pieces"], set(r.edl.get("trimmed_words") or []))
+    joins = [p["out1"] for p in r.edl["pieces"][:-1]]
+    drops = word_end_drops(env[round(offset * 100) :], words, joins)
+    if drops:
+        r.info["word_end_drops"] = drops
+        r.gates["word_endings"] = all(d["drop_db"] <= 15 for d in drops)
+    sr = sf.info(wav).samplerate
+
+    # Read only the closing phrase and the event windows, even for a long master.
+    def mono(path: Path, start: int) -> np.ndarray:
+        return sf.read(path, start=start, frames=2 * sr, dtype="float32", always_2d=True)[0].mean(axis=1)
+
+    head = round(offset * sr)
+    voice = r.ctx.w("voice_bus.wav")
+    if words and voice.exists():
+        start = max(0, round(words[-1][1] * sr) - 2 * sr)
+        closing = [(w[0] - start / sr, w[1] - start / sr) for w in words if w[1] > start / sr]
+        change = dialogue_change(mono(wav, head + start), mono(voice, start), sr, closing)
+        r.info["final_dialogue_change_db"] = change
+        if change is not None:
+            r.gates["final_dialogue"] = abs(change) <= 3
+    doc = r.art("work/sfx.json", "sfx", {})
+    if doc.get("events") and "sfx" not in (r.ctx.p("stages.skip") or []):
+        base, mixed = r.ctx.w("mix.wav"), r.ctx.w("mix_sfx.wav")
+        if not base.exists() or not mixed.exists():
+            r.gates["accent_sync"] = False
+            r.info["accent_offsets_ms"] = "missing reference mix"
+            return
+        offsets = []
+        for event in doc["events"]:
+            t = event["t"]
+            start = max(0, round(t * sr) - sr)
+            offsets.append(accent_offset(mono(wav, head + start), mono(base, start), mono(mixed, start), sr, t - start / sr))
+        r.info["accent_offsets_ms"] = offsets
+        r.gates["accent_sync"] = all(v is not None and abs(v) <= 80 for v in offsets)
+
+
 def sound_gates(r: QARun) -> None:
     ctx, Q = r.ctx, r.Q
     wav = ctx.w("qa_audio.wav")
@@ -294,7 +403,9 @@ def sound_gates(r: QARun) -> None:
     audio_offset_check(r, wav)
     harshness_check(r, wav)
     voice_dynamics_info(r)
-    sting_clear_of_speech_gate(r, trimlib.envelope_file(wav, 0.01))
+    env = trimlib.envelope_file(wav, 0.01)
+    delivery_audio_gates(r, wav, env)
+    sting_clear_of_speech_gate(r, env)
     wav.unlink()
     target = float(ctx.p("audio.target_lufs"))
     r.info["loudness"] = {k: m.get(k) for k in ("I", "TP", "LRA", "crest", "crest_med", "floor_pause", "clipped")} | {
@@ -2560,7 +2671,7 @@ def _needs(profile: object) -> list[str]:
     ]
     fixed += ["work/audio.json", "work/transcribe.json", "work/mezz.json", "work/picture.json", "work/analysis.json"]
     fixed += list(dict.fromkeys(f"work/{e.artifact}.json" for e in (*PICTURE_LAYER_GATES, *NOTICE_SOURCES)))
-    fixed += ["work/sfx.json", "work/mix_sfx.wav", "work/voice_bus.wav", "work/voice.wav"]
+    fixed += ["work/sfx.json", "work/mix.wav", "work/mix_sfx.wav", "work/voice_bus.wav", "work/voice.wav"]
     if profile.get("qa.expect_features"):  # type: ignore[attr-defined]
         fixed += [f for f in FEATURE_INPUTS if f not in fixed]
     fixed += ["work/words.json", "work/trims.json", "work/sentences.json"]  # disfluency veto positions; caption cue sentences
@@ -2653,6 +2764,8 @@ def _inputs(ctx: Ctx) -> list[Path]:
         "work/picture.json",
         "work/analysis.json",
         "work/sfx.json",
+        "work/mix.wav",
+        "work/mix_sfx.wav",
         "work/voice.wav",
         "work/ingest.json",
     ]
@@ -2702,7 +2815,7 @@ def cleanup_after_pass(ctx: Ctx) -> None:
 
 @stage(
     "qa",
-    version=2,
+    version=3,
     reads=[
         *("qa", "audio.target_lufs", "render.width", "render.height", "captions.max_chars", "lint", "platforms"),
         *("captions.min_duration", "captions.max_duration", "captions.max_cps", "captions.min_gap_frames"),

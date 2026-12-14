@@ -38,7 +38,7 @@ def _opt(ctx: Ctx, name: str, key: str) -> list[dict]:
 
 
 def _inputs(ctx: Ctx) -> list[Path]:
-    fixed = ["mix.wav", "audio.json", "edl.json", "graphics.json", "camoverlay.json", "moves.json"]
+    fixed = ["mix.wav", "audio.json", "words.json", "edl.json", "graphics.json", "camoverlay.json", "moves.json"]
     return [ctx.w(f) for f in fixed] + soundrun.library_files(ctx, kinds=("sfx",))
 
 
@@ -52,6 +52,7 @@ def _anchor(pieces: list, t: float) -> tuple[str, int] | None:
 
 @stage(
     "sfx",
+    version=2,
     reads=[
         "sound.sfx",
         "sound.sfx_on",
@@ -63,7 +64,9 @@ def _anchor(pieces: list, t: float) -> tuple[str, int] | None:
     ],
     inputs=_inputs,
     outputs=["work/sfx.json"],  # and work/mix_sfx.wav when SFX are placed (state "made": missing = re-run)
-    needs=[f"work/{f}" for f in ("mix.wav", "audio.json", "edl.json", "graphics.json", "camoverlay.json", "moves.json")],
+    needs=[
+        f"work/{f}" for f in ("mix.wav", "audio.json", "words.json", "edl.json", "graphics.json", "camoverlay.json", "moves.json")
+    ],
     writes=["work/mix_sfx.wav"],
 )
 def sfx(ctx: Ctx) -> None:
@@ -124,7 +127,10 @@ def sfx(ctx: Ctx) -> None:
     ref = ((aj.get("stages") or {}).get("voice_bus") or {}).get("M_p95")
     ref = float(ref) if ref is not None else float(np.percentile(ss.momentary(mix, sr), 95))
     sounds = {aid: sf.read(str(cat[aid].path), dtype="float32", always_2d=True)[0] for aid in {e["asset"] for e in clean}}
-    out, recs = ss.mix_sfx(mix, sr, clean, sounds, ref, float(P["under_db"]))
+    from .audio import _words_out
+
+    words = _words_out(ctx, edl["pieces"], set(edl.get("trimmed_words") or []))
+    out, recs = ss.mix_sfx(mix, sr, clean, sounds, ref, float(P["under_db"]), words)
     y, gr = master_limit(out, sr, float(ctx.p("audio.true_peak", -1.5)))
     sf.write(str(ctx.w(OUT)), y, sr, subtype="FLOAT")
     for r in recs:
