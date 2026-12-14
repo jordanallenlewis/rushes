@@ -136,6 +136,7 @@ def test_move_filter_runs_only_on_the_frames_a_segment_touches():
     assert ":enable='between(n,5,14)+between(n,35,39)'" in f
 
 
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmpeg")
 def test_move_ending_at_scale_one_renders_its_last_frame(tmp_path):
     """1.035505 + -0.035505 is 0.9999999999999999 in floating point, so ``1-1/s`` dips below 0 on the move's last
     frame. ffmpeg's clip() is NaN when min > max, which made perspective fail the whole window (EINVAL)."""

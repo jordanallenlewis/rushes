@@ -288,18 +288,21 @@ def harshness_check(r: QARun, wav: Path) -> None:
 
 
 def word_end_drops(env: np.ndarray, words: list, joins: list[float]) -> list[dict]:
-    """Largest fall over up to 30 ms in the final 60 ms of each outgoing word (10 ms RMS frames)."""
+    """Measure loss into the last retained 10 ms frame or across the join itself."""
     drops = []
     for join in joins:
         word = next((w for w in reversed(words) if w[0] < join), None)
         if not word:
             continue
         end = min(join, word[1])
-        k = round(end * 100)
-        levels = env[max(round(word[0] * 100), k - 6) : k]
-        if len(levels) < 2:
+        k = round(join * 100)
+        before = env[max(round(word[0] * 100), k - 4) : k]
+        if not len(before) or k > len(env):
             continue
-        drop = max(float(levels[max(0, i - 3) : i].max() - levels[i]) for i in range(1, len(levels)))
+        # A cut can fade the last 30 ms of speech or drop abruptly at the first incoming frame.
+        drop = float(before.max() - before[-1])
+        if k < len(env):
+            drop = max(drop, float(before[-1] - env[k]))
         drops.append({"join_s": join, "word_end_s": end, "drop_db": round(drop, 2)})
     return drops
 

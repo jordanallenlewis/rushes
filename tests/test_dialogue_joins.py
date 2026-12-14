@@ -8,7 +8,7 @@ from rushes import trims
 from rushes.audio.soundscape import accent_peak, mix_sfx
 from rushes.stages.audio import splice_pcm
 from rushes.stages.cut import StageFailed, protect_joins
-from rushes.stages.qa import QARun, accent_offset, delivery_audio_gates, dialogue_change
+from rushes.stages.qa import QARun, accent_offset, delivery_audio_gates, dialogue_change, word_end_drops
 from rushes.stages.render import fill_tail
 from rushes.trims import envelope
 
@@ -117,6 +117,30 @@ def test_fading_music_and_natural_inflection_do_not_fail_dialogue():
     voice = 0.2 * np.sin(2 * np.pi * 300 * t) * (1 - t / 2)
     music = 0.02 * np.cos(2 * np.pi * 550 * t) * (1 - t / 2)
     assert dialogue_change(voice + music, voice, SR, [[0, 2]]) == pytest.approx(0, abs=0.1)
+
+
+def test_word_release_before_join_is_clean():
+    env = np.full(120, -20.0)
+    env[96:100] = [-20, -28, -37, -45]
+    env[100:] = -45
+    assert word_end_drops(env, [[0.5, 1.0]], [1.1]) == [{"join_s": 1.1, "word_end_s": 1.0, "drop_db": 0.0}]
+
+
+def test_clipped_word_at_join_fails(ctx_factory):
+    ctx = ctx_factory()
+    ctx.work.mkdir(parents=True, exist_ok=True)
+    wav = ctx.w("qa_audio.wav")
+    audio = np.full(2 * SR, 0.1, np.float32)
+    audio[SR:] *= 0.1
+    sf.write(wav, audio, SR, subtype="FLOAT")
+    r = QARun(ctx, {}, ctx.o("master.mp4"), {})
+    r._arts = {
+        "work/edl.json": {"pieces": [{"out1": 1.0}, {"out1": 2.0}]},
+        "work/words_out.json": [[0.5, 1.0]],
+    }
+    delivery_audio_gates(r, wav, envelope(audio, SR))
+    assert r.info["word_end_drops"][0]["drop_db"] == 20
+    assert not r.gates["word_endings"]
 
 
 @pytest.mark.parametrize("bad", [True, False])
