@@ -204,18 +204,24 @@ def protect_joins(
         last = left[-1]
         end, start = last["t1"], right["t0"]
         between = words[last["i"] + 1 : right["i"]]
-        limit = min(q["src0"], trimlib.sound_span(between[0])[0] - 0.005) if between else q["src0"]
+        if between and between[0]["i"] in removed:
+            # An earlier trim already measured where the removed word starts; its sound span can be the whole
+            # surrounding gap (gap_t0), which would leave no room for the kept word's release.
+            limit = min(q["src0"], p["src1"] + 0.00005)
+        elif between:
+            limit = min(q["src0"], trimlib.sound_span(between[0])[0] - 0.005)
+        else:
+            limit = q["src0"]
         scene = edgelib.next_scene(scenes or [], end)
         if scene is not None:
             limit = min(limit, scene)
-        if between and between[0]["i"] in removed:
-            limit = min(limit, p["src1"] + 0.00005)  # respect an earlier measured trim onset
         breath = gap if sent_of[last["i"]] != sent_of[right["i"]] else 0.0
         # Preserve the requested post-roll where possible, with up to 80 ms to find a quieter frame.
         release = max(end + trimlib.TAIL, edgelib.voice_end(env, end, floor, hi=limit, max_fwd=0.16))
         need = max(release, end + breath - (start - q["src0"]))
         hi = math.floor(min(limit, max(p["src1"], need) + 0.08) * fps + 1e-6)
-        lo = math.ceil(release * fps - 1e-6)
+        # The post-roll is required; the decay past it is preferred but may not run into a measured bound.
+        lo = max(math.ceil((end + trimlib.TAIL) * fps - 1e-6), min(math.ceil(release * fps - 1e-6), hi))
         if hi < lo:
             raise StageFailed(
                 f"No room for the release of '{last['w']}' at {end:.2f}s", fix="Keep the adjacent phrase in edits.json."

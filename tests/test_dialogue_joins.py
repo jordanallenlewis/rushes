@@ -7,7 +7,7 @@ import soundfile as sf
 from rushes import trims
 from rushes.audio.soundscape import accent_peak, mix_sfx
 from rushes.stages.audio import splice_pcm
-from rushes.stages.cut import protect_joins
+from rushes.stages.cut import StageFailed, protect_joins
 from rushes.stages.qa import QARun, accent_offset, delivery_audio_gates, dialogue_change
 from rushes.stages.render import fill_tail
 from rushes.trims import envelope
@@ -155,3 +155,32 @@ def test_nasa_master_gates(ctx_factory, bad):
         assert r.info["end_silence_s"] == 0.46
         assert [d["drop_db"] for d in r.info["word_end_drops"]] == [21, 26]
         assert min(r.info["accent_offsets_ms"]) >= 300
+
+
+def _filler_join(env_end, trim_at):
+    # "climate," 0.5-1.0, a removed "uh," whose sound span is the whole surrounding gap, then "with" at 3.0.
+    words = [
+        dict(i=0, w="climate,", t0=0.5, t1=1.0),
+        dict(i=1, w="uh,", t0=1.6, t1=1.7, gap_t0=1.0, gap_t1=2.9),
+        dict(i=2, w="with", t0=3.0, t1=3.5),
+    ]
+    pieces = [dict(src0=0, src1=trim_at), dict(src0=3, src1=4)]
+    env = np.full(400, -60.0)
+    env[50:env_end] = -20
+    env[300:350] = -20
+    protect_joins(pieces, words, {0}, {0: 0, 1: 0, 2: 0}, {1}, set(), env, 50, 0.15)
+    return pieces
+
+
+def test_removed_filler_bounds_the_release_at_its_measured_trim():
+    # The filler's gap-wide span starts at the word's end; the measured trim point still leaves room.
+    assert 1.08 <= _filler_join(105, 1.12)[0]["src1"] <= 1.12
+
+
+def test_decay_past_the_measured_trim_is_preferred_not_required():
+    assert _filler_join(116, 1.12)[0]["src1"] == 1.12
+
+
+def test_trim_inside_the_post_roll_still_fails():
+    with pytest.raises(StageFailed, match="No room for the release"):
+        _filler_join(105, 1.06)
