@@ -216,6 +216,23 @@ def test_mask_edge_width_accepts_soft_edge_and_rejects_hard_patch():
     assert mask_edge_width(hard) / FW < 0.01
 
 
+def test_opening_mouth_excludes_current_lips_and_teeth():
+    from rushes.stages.skin import _smooth_landmarks
+
+    img = _face(texture=0)
+    closed = _landmarks()
+    opened = closed.copy()
+    lips = FEATURES["lips"]
+    opened[lips] = _ellipse(120, 176, 20, 17, len(lips))
+    prev = skin_mask(img, closed, None, None)
+    current = skin_mask(img, opened, None, None)
+    tracked = skin_mask(img, _smooth_landmarks(opened, closed), None, prev)
+    # The lower mouth was skin in the previous frame. Both bands must follow the new soft lip boundary.
+    assert np.all(prev[184:189, 120] > 0.9)
+    assert not tracked[176:189, 120].any()
+    np.testing.assert_allclose(tracked[180:196, 120], current[180:196, 120], atol=1e-6)
+
+
 def test_mask_follows_the_previous_frame_half_way():
     img = _face()
     lm = _landmarks()
@@ -555,6 +572,24 @@ def test_skin_patch_gradient(radius, passes):
     assert skin_gates({"pieces": {"0": piece}})[0]["skin_texture_kept"] is passes
 
 
+@pytest.mark.parametrize("crease", [True, False], ids=["crease", "flat"])
+def test_patch_gradient_uses_flat_source_skin(crease):
+    from rushes.stages.skin import PATCH_GRAD_MAX, _Meter, skin_gates
+
+    img = np.full((SIZE, SIZE, 3), 160, np.uint8)
+    stripe = np.s_[:, 115:125]
+    if crease:
+        img[stripe] -= 35
+    out = img.copy()
+    out[stripe] -= 5
+    mask = ndi.gaussian_filter(_disc_mask(120, 130, 54), 0.015 * FW)
+    meter = _Meter(255.0)
+    meter.add(img, out, np.dstack([mask, mask]), out.astype(np.float32) - img, (0, 0, SIZE, SIZE), _landmarks())
+    piece = {"outside_changed": 0, **meter.result()}
+    assert (piece["patch_gradient"] <= PATCH_GRAD_MAX) is crease
+    assert skin_gates({"pieces": {"0": piece}})[0]["skin_texture_kept"] is crease
+
+
 def test_skin_quality_gates_reject_hard_patch_and_texture_killing():
     from rushes.stages.skin import _Meter, skin_gates
 
@@ -749,6 +784,24 @@ def test_second_run_serves_every_piece_from_the_range_cache(ctx_factory, tmp_pat
     assert FakeLandmarker.calls == calls
     assert read_artifact(ctx.w("skin.json"), "skin")["pieces"] == first
     assert (ctx.w("skin") / "0000.mkv").exists() and not (ctx.w("skin") / "0001.mkv").exists()
+
+
+@ffmpeg_only
+def test_measurement_change_invalidates_range_cache(ctx_factory, tmp_path, fake_models, monkeypatch):
+    import rushes.stages.skin as mod
+
+    main = _face_clip(tmp_path / "take.mkv", 12)
+    ctx, _ = _ctx(ctx_factory, main, 0.4, [(0.0, 0.4)])
+    st = load_stages()["skin"]
+    assert run_stage(ctx, st)
+    calls = FakeLandmarker.calls
+    # Simulate a percentile edit without an ALGO bump, keeping the module name and size unchanged.
+    source = Path(mod.__file__)
+    changed = tmp_path / source.name
+    changed.write_text(source.read_text().replace("percentile(gradients, 99)", "percentile(gradients, 98)"))
+    monkeypatch.setattr(mod, "__file__", str(changed))
+    assert run_stage(ctx, st, force=True)
+    assert FakeLandmarker.calls > calls
 
 
 # ------------------------------------------------------------------------------------------------- shimmer meter

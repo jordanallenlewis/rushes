@@ -248,7 +248,8 @@ def skin_mask(
         tone = tone * (1 - _beard((h, w), P))
     # Union every allowed region first, then feather once.  In particular, do not reapply binary feature hulls after
     # this blur: that used to stamp hard internal borders into an otherwise soft mask.
-    m = _blur(np.dstack([tone, base * tex_red]), max(1.0, feather * fw))
+    sigma = max(1.0, feather * fw)
+    m = _blur(np.dstack([tone, base * tex_red]), sigma)
     m *= _grow(oval, 4 * feather * fw)[..., None]  # only trims the numerically tiny far tail
     m[m < MASK_FLOOR] = 0
     m = np.clip(m, 0, 1)
@@ -256,7 +257,10 @@ def skin_mask(
         out[y0:y1, x0:x1] = m
         return out
     out = np.multiply(prev, np.float32(0.5), dtype=np.float32)  # 50/50 with the previous frame's mask
-    out[y0:y1, x0:x1] += 0.5 * m
+    # History must not fill a newly opened mouth. Cap the blend with the same soft feature boundary.
+    region = out[y0:y1, x0:x1]
+    region += 0.5 * m
+    np.minimum(region, _blur(1 - cut, sigma)[..., None], out=region)
     return _floor(out)
 
 

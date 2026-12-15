@@ -15,7 +15,8 @@ Per kept piece of the presenter rush selected by `skin.rushes`, at the **output 
    `full_chroma_int`, `full_chroma_inp`). swscale's default rounding darkens a round trip by about 1.3 levels; with these
    flags natural footage comes back within 0.1 level.
 2. **Landmarks**: MediaPipe face landmarker (478 points) on a copy at most 1280 px wide, smoothed over frames (EMA
-   0.55) and reset when the face jumps more than 1.5 % of its width, so the mask never lags. Every piece gets a fresh
+   0.55) and reset when the face jumps more than 1.5 % of its width. Lips use the current frame's landmarks so
+   the exclusion follows speech even when the head stays still. Every piece gets a fresh
    landmarker: its tracking never carries over from the piece before, so a piece's pixels depend only on its own
    frames (what the range cache key assumes).
 3. **Mask**: the face oval grown by 3 % of the face width, minus the eyes, brows, lips and nostrils (their hulls plus
@@ -23,7 +24,9 @@ Per kept piece of the presenter rush selected by `skin.rushes`, at the **output 
    minus anything with strong fine texture (the hair guard: stubble, brow hair, the hairline), with a threshold set
    relative to the face's own median texture so a noisy or sharp camera keeps its skin covered; all allowed regions
    are unioned and feathered once (Gaussian sigma `skin.feather`, 1.5 % by default), with no hard per-region borders, and
-   blended 50/50 with the previous frame's mask; values under 1/512 are 0 after the blend too. `skin.protect_beard` also keeps the jaw, chin and moustache region out
+   blended 50/50 with the previous frame's mask. The current feathered feature exclusions cap the blend so history
+   cannot fill an opening mouth. Values under 1/512 are 0 after the blend too. `skin.protect_beard` also keeps
+   the jaw, chin and moustache region out
    of tone evening (a generic full-beard prior). When that rush has a subject matte, the face mask is multiplied by
    it, so even the feathered face region cannot leave the tracked presenter.
 4. **Frequency separation**: `low = Gaussian(I, 0.45 % of the face width, at least 1.5 px)`. `I - low` (pores,
@@ -53,7 +56,8 @@ retouched, qa lists a notice (`skin: enabled but no piece was retouched (<reason
 For a single-camera talking head, when skin is the last enabled pixel-changing stage (bokeh off, or on without a matte), it writes the **mezzanine** through
 `rushes.mezzanine.write_piece` / `skip_piece` / `write_manifest` (`work/mezz.json`); with bokeh on, bokeh reads
 `work/skin/<piece>.mkv` and writes the mezzanine. Retouched pieces are cached per source range, keyed on the rush hash,
-the range, the algorithm version, the strength, redness and beard keys, the models and the output format, so after an
+the range, the algorithm version, a hash of both skin modules (to invalidate cached measurements when the code changes),
+the strength, redness and beard keys, the models and the output format, so after an
 edit only changed pieces are retouched again. Pieces still to retouch run several at once (one per five threads of the
 stage's CPU share, at most four, the longest first): a piece's landmarks, masks and encode run in frame order, so one
 piece at a time left most cores idle. The pixels and records are those of one piece at a time.
@@ -96,7 +100,9 @@ Every open retouch model found is generative (GFPGAN, CodeFormer), so none is us
   (legacy Laplacian variance), `texture_kept` (high-frequency luma energy, retouched over source), `mask_softness`
   (the narrowest 10--90 % edge width divided by face width), and `patch_gradient` (the worst sampled frame's 99th-percentile
   spatial gradient of the luma difference map after a Gaussian average scaled from 1 px to 2 px with face width, normalised inside the skin
-  mask so outside zeros do not make an edge). These four quality fields are measured on at most 12 face frames.
+  mask so outside zeros do not make an edge). Only locally flat skin contributes to this percentile. The source luma
+  gradient after the same Gaussian smoothing must be below 0.01 full scale per pixel throughout a 5×5 neighbourhood.
+  Frames without eligible pixels do not raise the maximum. Sampling covers at most 12 face frames.
   `shimmer` is the frame-to-frame change of the unrounded change layer over skin, motion-compensated: the previous frame's layer is
   warped onto this frame by the same landmark affine fit, so a retouch that simply moves with the face does not count.
   `shimmer_static` is the same difference at fixed image positions (informational, not gated), and `outside_changed`
@@ -108,7 +114,7 @@ Every open retouch model found is generative (GFPGAN, CodeFormer), so none is us
 ## Gates (in qa)
 
 `skin_change_mean` (<= 1.0/255), `skin_mask_softness` (10--90 % edge width >= 1 % of face width everywhere),
-`skin_texture_kept` (high-frequency luma energy >= 85 % and locally averaged difference-map gradient <= 0.6/255 per pixel),
+`skin_texture_kept` (high-frequency luma energy >= 85 % and p99 change gradient on flat skin <= 0.6/255 per pixel),
 `skin_texture` (the compatible texture check), `skin_shimmer` (<= 0.25/255), and `skin_outside` (0 samples).
 DESIGN 10.7 states the change limit at the default strength; the change grows linearly with the strength, so above
 0.3 that limit scales by strength / 0.3. Texture, softness, patch smoothness, shimmer and outside are absolute.

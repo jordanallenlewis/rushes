@@ -44,8 +44,10 @@ from ..events import tick
 from ..frame_pool import frame_workers, ordered_frame_pipeline
 from ..hardware import mezzanine_encoder, mezzanine_pix_fmt
 from ..media import cfr_filter, fps_rational, output_colour, probe, video_stream
+from ..picture import skin as picture_skin
 from ..picture.skin import (
     CARRY,
+    FEATURES,
     SWS_FLAGS,
     Carry,
     face_box,
@@ -65,7 +67,7 @@ from ..util import fhash, log
 from .matte import _coverage, _has_face, rush_frames
 
 DIR = "skin"
-ALGO = "skin/7"  # wide soft mask, texture exclusion on both bands, lower default and added quality measures
+ALGO = "skin/8"  # track the current mouth and measure abrupt changes on locally flat skin
 LANDMARKER_MODEL = "mediapipe-face-landmarker"
 SEGMENTER_MODEL = "mediapipe-selfie-multiclass"
 _SHA = {LANDMARKER_MODEL: "64184e229b26", SEGMENTER_MODEL: "c6748b1253a9"}
@@ -585,8 +587,10 @@ class _Meter:
             smooth = ndi.gaussian_filter(diff * skin, patch_sigma, mode="constant") / np.maximum(support, 1e-4)
             dy, dx = np.gradient(smooth)
             measured = skin & (support >= 0.5)
-            # Ignore isolated blemish edges while keeping the worst sampled frame.
-            gradients = np.hypot(dx, dy)[measured]
+            # A correction following a natural crease is not evidence of a patch on flat skin.
+            source_gradient = np.hypot(*np.gradient(ndi.gaussian_filter(ya, patch_sigma) / 255.0))
+            flat = measured & (ndi.maximum_filter(source_gradient, size=5) < 0.01)
+            gradients = np.hypot(dx, dy)[flat]
             if gradients.size:
                 self.patch_gradient = max(self.patch_gradient, float(np.percentile(gradients, 99)))
             self.quality_samples += 1
@@ -632,6 +636,13 @@ def _as_rgb8(a: np.ndarray, full: float) -> np.ndarray:
     if a.dtype == np.uint8:
         return a
     return np.clip(np.asarray(a, np.float32) * (255.0 / full), 0, 255).astype(np.uint8)
+
+
+def _smooth_landmarks(pts: np.ndarray, prev: np.ndarray) -> np.ndarray:
+    # Speech can move the lips substantially while the median landmark motion stays near zero.
+    smoothed = LANDMARK_EMA * prev + (1 - LANDMARK_EMA) * pts
+    smoothed[FEATURES["lips"]] = pts[FEATURES["lips"]]
+    return smoothed
 
 
 def _retouch_piece(
@@ -693,7 +704,7 @@ def _retouch_piece(
                         if track_prev is not None:
                             jump = float(np.median(np.linalg.norm(pts - track_prev, axis=1))) / max(fw, 1.0)
                             if jump < JUMP:
-                                pts = LANDMARK_EMA * track_prev + (1 - LANDMARK_EMA) * pts
+                                pts = _smooth_landmarks(pts, track_prev)
                                 reset = False
                             else:
                                 mask_prev = None  # the face moved fast: no lagging mask or carried change
@@ -932,6 +943,8 @@ def skin(ctx: Ctx) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
     cap = ctx.p("cache.range_max_gb")
     cache = RangeCache(default_root(), DEFAULT_MAX_GB if cap is None else float(cap))
+    # Range hits reuse the meter results too. Version them from both the meter and its image helpers.
+    measurement_version = fhash([__file__, picture_skin.__file__])
     recs: dict[str, dict] = {}
     mezz: dict[str, dict] = {}
     models = None
@@ -975,6 +988,7 @@ def skin(ctx: Ctx) -> None:
             matte_file = matte_file if mrec and not mrec.get("skipped") and matte_file.is_file() else None
             material = {
                 "algo": ALGO,
+                "measurement": measurement_version,
                 **params,
                 **info,
                 "fps": str(fps_rational(out_fps)),
