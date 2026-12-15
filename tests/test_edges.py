@@ -1468,6 +1468,29 @@ def _qa_edges_hands_off(ctx, edl):
     return run.gates["edges_clean"], run.info["edges"]
 
 
+@pytest.mark.parametrize("burst_ms", [25, 80], ids=["mouth-click", "sustained-defect"])
+def test_lead_in_skips_only_isolated_clicks(tmp_path, burst_ms):
+    import soundfile as sf
+
+    from rushes.stages.cut import build_edl
+
+    ctx = _cut_ctx(tmp_path, TAKE[:3], VOICE[:1], 4.5)
+    x, sr = sf.read(ctx.w("voice.wav"))
+    start = round(1.78 * sr)
+    burst = 0.25 * np.sin(2 * np.pi * 2500 * np.arange(sr * burst_ms // 1000) / sr)
+    x[start : start + len(burst)] += burst
+    sf.write(ctx.w("voice.wav"), x, sr)
+
+    edl = build_edl(ctx)
+    ok, info = _qa_edges_hands_off(ctx, edl)
+    if burst_ms == 25:
+        assert ok, info
+        assert 1.805 <= edl["pieces"][0]["src0"] <= 1.9
+        assert edl["lead_s"] + edl["lead_pad_s"] >= ctx.p("cut.lead_in")
+    else:
+        assert not ok and not info["start"]["bus_ok"]
+
+
 def test_speech_running_on_to_the_source_end_gets_a_quiet_end_hands_off(tmp_path):
     from rushes.stages.cut import build_edl
 

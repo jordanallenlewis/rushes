@@ -21,6 +21,7 @@ from ..audio import chain as voice_chain
 from ..audio import soundrun
 from ..audio.chain import room_tone
 from ..audiolab import dynamics_gates, measure
+from ..edges import click_spans
 from ..gatehelp import explain, failure, track_hint
 from ..pipeline import Ctx, StageFailed, stage
 from ..timeline import from_dicts, intro_frame_range, output_fps, words_in_pieces
@@ -58,22 +59,12 @@ def _ramp(n: int, up: bool) -> np.ndarray:
 
 def cover_clicks(pause: np.ndarray, sr: int) -> None:
     """Crossfade isolated 5–40 ms transients into neighbouring quiet audio, in place."""
-    n = max(1, round(sr * 0.005))
-    blocks = pause[: len(pause) // n * n].reshape(-1, n)
-    if len(blocks) < 6:
-        return
-    power = np.mean(blocks**2, axis=1)
-    hot = np.flatnonzero(power > max(1e-6, 32 * float(np.median(power))))
-    for burst in np.split(hot, np.flatnonzero(np.diff(hot) > 1) + 1):
-        if not 0 < len(burst) <= 8 or burst[0] < 2 or burst[-1] + 2 >= len(blocks):
-            continue
-        a, b = burst[0] - 1, burst[-1] + 2
-        if power[a - 1] > 1e-5 or power[b] > 1e-5:
-            continue
-        bed = np.resize(blocks[a - 1], (b - a) * n)
+    for start, end, n in click_spans(pause, sr):
+        a, b = start - n, end + n
+        bed = np.resize(pause[a - n : a], b - a)
         g = np.ones_like(bed)
         g[:n], g[-n:] = _ramp(n, True), _ramp(n, False)
-        region = pause[a * n : b * n]
+        region = pause[a:b]
         region += (bed - region) * g
 
 

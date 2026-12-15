@@ -751,11 +751,14 @@ def build_edl(ctx: Ctx, extra_cut: set[int] | None = None, _degraded: tuple[str,
             cut.add(sid)
     if eng == "words":  # never end mid-sentence when a complete sentence is in reach
         falls = None
+        voice = None
         if ctx.w("voice.wav").exists():
             import soundfile as sf  # noqa: PLC0415
 
             y, rate = sf.read(ctx.w("voice.wav"), dtype="float32", always_2d=False)
             y = y if y.ndim == 1 else y.mean(axis=1)
+
+            voice = (y, rate)
 
             def falls(w: dict) -> bool | None:
                 return edgelib.pitch_falls(y, rate, w["t0"], w["t1"])
@@ -836,7 +839,7 @@ def build_edl(ctx: Ctx, extra_cut: set[int] | None = None, _degraded: tuple[str,
         edge_info = edgelib.fit_edges(
             pieces, words, kept, sents, env, floor, duration=ing["duration"], scene_starts=scenes,
             lead_in=lead_in, tail=tail_beat, post_roll=E["post_roll"], forbidden=forbidden,
-            min_lead_s=min_lead, face_samples=edge_face_samples(ctx),
+            min_lead_s=min_lead, face_samples=edge_face_samples(ctx), voice=voice, fps=ing["fps"],
         )  # fmt: skip
     pieces = merge_small(pieces, E, forbidden)
     snap(pieces, ing["fps"], ing["duration"])

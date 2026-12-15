@@ -21,7 +21,9 @@ plus a margin, so a quiet room and a noisy one are judged alike.
 
 from __future__ import annotations
 
+import math
 import re
+from collections.abc import Iterator
 from typing import Callable, Protocol
 
 import numpy as np
@@ -67,6 +69,23 @@ def _settled(sample: dict) -> bool:
     if sample.get("motion") is not None:
         return float(sample["motion"]) <= 0.04
     return True
+
+
+def click_spans(pause: np.ndarray, sr: int) -> Iterator[tuple[int, int, int]]:
+    """Yield isolated 5–40 ms bursts as (start, exclusive end, fade length) in samples."""
+    n = max(1, round(sr * 0.005))
+    blocks = pause[: len(pause) // n * n].reshape(-1, n)
+    if len(blocks) < 6:
+        return
+    power = np.mean(blocks**2, axis=1)
+    hot = np.flatnonzero(power > max(1e-6, 32 * float(np.median(power))))
+    for burst in np.split(hot, np.flatnonzero(np.diff(hot) > 1) + 1):
+        if not 0 < len(burst) <= 8 or burst[0] < 2 or burst[-1] + 2 >= len(blocks):
+            continue
+        a, b = burst[0] - 1, burst[-1] + 2
+        if power[a - 1] > 1e-5 or power[b] > 1e-5:
+            continue
+        yield int(burst[0]) * n, (int(burst[-1]) + 1) * n, n
 
 
 def clean_inpoint(
@@ -486,6 +505,8 @@ def fit_edges(
     forbidden: list[tuple[float, float]],
     min_lead_s: float = MIN_START_LEAD,
     face_samples: list[dict] | None = None,
+    voice: tuple[np.ndarray, int] | None = None,
+    fps: float = 0.0,
     hop: float = HOP,
 ) -> dict:
     """Give the first piece its lead-in beat and the last its tail beat (in place), measured from the envelope:
@@ -525,6 +546,15 @@ def fit_edges(
     lo = min(lo, w0["t0"])
     onset = onset_back(env, w0["t0"], floor, lo=lo, hop=hop)
     p0["src0"] = max(lo, onset - max(lead_in, min_lead_s))
+    if voice is not None and fps > 0:
+        samples, sr = voice
+        # Include the frame snap and enough preceding room tone to recognise a click right at the cut.
+        frame_start = math.floor(p0["src0"] * fps + 1e-6) / fps
+        offset = max(0, round((frame_start - 0.01) * sr))
+        for _, end, _ in click_spans(samples[offset : round(onset * sr)], sr):
+            after = math.ceil((offset + end) * fps / sr) / fps
+            if p0["src0"] < after <= onset - min_lead_s:
+                p0["src0"] = after
     clean_start, clean_reason, needs_fade = clean_inpoint(p0["src0"], onset, min_lead_s, face_samples)
     p0["src0"] = clean_start
     wl = kw[-1]
