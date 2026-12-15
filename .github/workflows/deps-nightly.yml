@@ -57,8 +57,9 @@ jobs:
         if: steps.check.outputs.ids != ''
         env: {GH_TOKEN: "${{ github.token }}", REPO: "${{ github.repository }}"}
         run: |
-          git config user.name "Jordan Allen Lewis"
-          git config user.email "42820601+jordanallenlewis@users.noreply.github.com"
+          # the maintainer's identity, read from main's last commit (every commit there is his), so no address is written here
+          git config user.name "$(git log -1 --format=%an)"
+          git config user.email "$(git log -1 --format=%ae)"
           git switch -C deps/nightly
           git add components/registry.yaml docs/components
           git diff --cached --quiet && { echo "nothing to commit"; exit 0; }
