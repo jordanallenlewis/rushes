@@ -104,10 +104,10 @@ def splice_pcm(
     if words:
         for i, (a, b) in enumerate(bd):
             timed = [(t0, t1) for t0, t1 in words if t0 * sr < b and t1 * sr > a]
-            if timed:
-                # Word times can run late. Respect the measured opening and leave a guard at other joins.
-                onset = min(t0 for t0, _ in timed)
-                onset = min(onset, first_onset) if i == 0 and first_onset is not None else onset - 0.04
+            if timed and i == 0 and first_onset is not None:
+                # Only the opening has a measured speech onset; word times alone can run late and hide a real onset,
+                # so later pieces are never click-repaired from them.
+                onset = min(min(t0 for t0, _ in timed), first_onset)
                 lead = max(0, round(onset * sr) - a)
                 cover_clicks(y[offs[i] : offs[i] + lead], sr)
             end = max((round(t1 * sr) for _, t1 in timed), default=a)

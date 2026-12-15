@@ -1648,3 +1648,18 @@ def test_room_tone_above_a_gated_floor_is_not_voice():
     assert np.all(speech > floor + edges.VOICED_DB)
     # the plain floor is below the room tone, which is the defect
     assert edges.floor_db(env) + edges.VOICED_DB < room.mean()
+
+
+def test_later_piece_speech_onset_survives_a_late_word_time():
+    """Only the opening has a measured onset: a late word time must never let the repair erase a later onset."""
+    import numpy as np
+
+    from rushes.stages.audio import splice_pcm
+
+    sr = 16000
+    x = np.full(2 * sr, 0.0005, np.float32)
+    x[round(1.100 * sr) : round(1.108 * sr)] = 0.1  # a short speech onset before the (late) word time
+    pieces = [{"src0": 0.0, "src1": 0.8}, {"src0": 1.0, "src1": 2.0}]
+    y = splice_pcm(x, sr, pieces, mode="crossfade", words=[(0.2, 0.5), (1.2, 1.6)], first_onset=0.2)
+    at = round(0.8 * sr) + round(0.1 * sr)
+    assert float(np.max(np.abs(y[at - 80 : at + 208]))) > 0.05
