@@ -540,6 +540,21 @@ def test_skin_gates_fail_on_a_bad_piece():
     assert not skin_gates({"pieces": {"0000": ok | {"outside_changed": 3}}})[0]["skin_outside"]
 
 
+@pytest.mark.parametrize(("radius", "passes"), [pytest.param(2, True, id="blemish"), pytest.param(18, False, id="patch")])
+def test_skin_patch_gradient(radius, passes):
+    from rushes.stages.skin import TEXTURE_MIN, _Meter, skin_gates
+
+    img = _face(texture=8)
+    out = img.copy()
+    out[_disc_mask(*_cheek(), radius) > 0] -= 6
+    mask = ndi.gaussian_filter(_disc_mask(SIZE / 2, SIZE / 2 + 10, 0.45 * FW), 0.015 * FW)
+    meter = _Meter(255.0)
+    meter.add(img, out, np.dstack([mask, mask]), out.astype(np.float32) - img, (0, 0, SIZE, SIZE), _landmarks())
+    piece = {"outside_changed": 0, **meter.result()}
+    assert piece["texture_kept"] >= TEXTURE_MIN
+    assert skin_gates({"pieces": {"0": piece}})[0]["skin_texture_kept"] is passes
+
+
 def test_skin_quality_gates_reject_hard_patch_and_texture_killing():
     from rushes.stages.skin import _Meter, skin_gates
 

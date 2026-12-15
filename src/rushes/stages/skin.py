@@ -86,7 +86,7 @@ STRENGTH_MAX = 0.8
 CHANGE_MAX = 1.0 / 255  # mean change inside skin
 TEXTURE_MIN = 0.85  # high-frequency luma energy in skin kept, against the source
 MASK_SOFTNESS_MIN = 0.01  # minimum 10--90 % mask transition, as a share of face width
-PATCH_GRAD_MAX = 0.6 / 255  # maximum gradient of the locally averaged before/after difference map
+PATCH_GRAD_MAX = 0.6 / 255  # limit on the 99th percentile of locally averaged retouch gradients
 SHIMMER_MAX = 0.25 / 255  # mean frame-to-frame change of the retouch layer inside skin
 
 
@@ -585,7 +585,10 @@ class _Meter:
             smooth = ndi.gaussian_filter(diff * skin, patch_sigma, mode="constant") / np.maximum(support, 1e-4)
             dy, dx = np.gradient(smooth)
             measured = skin & (support >= 0.5)
-            self.patch_gradient = max(self.patch_gradient, float(np.hypot(dx, dy)[measured].max(initial=0.0)))
+            # Ignore isolated blemish edges while keeping the worst sampled frame.
+            gradients = np.hypot(dx, dy)[measured]
+            if gradients.size:
+                self.patch_gradient = max(self.patch_gradient, float(np.percentile(gradients, 99)))
             self.quality_samples += 1
         if self.prev is not None:
             pl, pbox, ppts = self.prev
