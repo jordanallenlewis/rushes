@@ -25,7 +25,10 @@ jobs:
           uv run rushes deps check --json > deps.json || true
           uv run python - <<'PY'
           import json, os
-          rows = json.load(open("deps.json"))
+          env = json.load(open("deps.json"))  # the standard rushes_json envelope; the rows are under "data"
+          if not isinstance(env, dict) or not isinstance(env.get("data"), list):
+              raise SystemExit(f"rushes deps check --json gave no row list: {json.dumps(env)[:500]}")
+          rows = env["data"]
           out = [r for r in rows if r.get("status") == "outdated" and r.get("auto_bump")]
           lines = [f"- `{r['id']}`: {r['pinned']} -> {r['latest']}" for r in out]
           with open(os.environ["GITHUB_OUTPUT"], "a") as f:
