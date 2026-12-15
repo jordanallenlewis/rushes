@@ -1293,3 +1293,12 @@ def test_wide_vertical_cutout_scales_down_only_as_far_as_a_caption_lane_needs(ct
     assert nw < w and nh < h
     assert g["bottom-left"][1] + nh == 1920 and g["bottom-right"][1] + nh == 1920
     assert any("scaled beside the caption band" in c[1][0] for c in Recorder.calls if c[0] == "decided")
+
+
+def test_shape_alpha_preserves_bottom_notch():
+    matte = np.ones((180, 120), np.float32)
+    matte[-4, 40:60] = 0.65
+    matte[-3:] = 0.1
+    shaped = C.shape_alpha("cutout", 120, 180, matte)
+    assert np.all(shaped[-3:, 40:60] == 0.1)
+    assert np.all(shaped[-3:, :40] == 1)

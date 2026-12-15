@@ -286,7 +286,14 @@ def alpha_stats(path: Path, static: list[bool], face: list[bool]) -> dict:
     return _alpha_stats_samples(path, static, face)[0]
 
 
-def _dropouts(alphas: list[np.ndarray], rush: Path, s0: int, fps: float, tail_clone: int) -> dict:
+def _dropouts(
+    alphas: list[np.ndarray],
+    rush: Path,
+    s0: int,
+    fps: float,
+    tail_clone: int,
+    repairs: dict[int, np.ndarray] | None = None,
+) -> dict:
     """Record fields for the ``matte_dropout`` gate: the frames of a finished matte (``alphas``, every frame on the
     small grid) on which a part of the subject is gone although the camera shows it. The rush is decoded only around
     frames whose subject shrank and grew back."""
@@ -305,7 +312,7 @@ def _dropouts(alphas: list[np.ndarray], rush: Path, s0: int, fps: float, tail_cl
         return [kept[k] for k in range(a, b)]
 
     kept: dict[int, np.ndarray] = {}
-    found, unmeasured = dropout.scan(alphas, pictures)
+    found, unmeasured = dropout.scan(alphas, pictures, repairs)
     for item in found:
         assert source_shape is not None
         item["source_shape"] = list(source_shape)
@@ -313,6 +320,32 @@ def _dropouts(alphas: list[np.ndarray], rush: Path, s0: int, fps: float, tail_cl
     if unmeasured:
         out["dropouts_unmeasured"] = unmeasured
     return out
+
+
+def _repair_dropouts(path: Path, repairs: dict[int, np.ndarray], fps: float, expected: int) -> None:
+    """Raise only reported parts. Replace the FFV1 piece atomically as it may be linked to the range cache."""
+    from ..engines.face import display_size  # noqa: PLC0415
+    from ..picture.plate import resize  # noqa: PLC0415
+
+    size = display_size(path)
+
+    def frames():  # noqa: ANN202
+        for i, alpha in enumerate(read_alpha(path, raw=True)):
+            if i in repairs:
+                part = np.rint(resize(repairs[i], size) * 65535.0).astype(alpha.dtype)
+                np.maximum(alpha, part, out=alpha)
+            yield alpha
+
+    tmp = path.with_name(f".{path.stem}.{os.getpid()}.repair.mkv")
+    try:
+        n = write_alpha(tmp, frames(), size, fps, raw=True)
+        if n != expected:
+            raise StageFailed(f"matte: dropout repair for {path.stem} gave {n} frames; the piece has {expected}")
+        tmp.replace(path)
+    finally:
+        tmp.unlink(missing_ok=True)
+    indices = list(repairs)
+    log(f"matte: piece {path.stem} repaired {len(indices)} dropout frame(s) after the finished-matte scan: {indices}")
 
 
 def _foreground_sample_plan(work: list[tuple]) -> dict[str, set[int]]:
@@ -829,7 +862,7 @@ def _refine_piece(
 
 @stage(
     "matte",
-    version=3,
+    version=5,
     reads=[
         "matte",
         "bokeh.enabled",
@@ -1142,7 +1175,23 @@ def matte(ctx: Ctx) -> None:
                 key = str(item[1])
                 if key not in small:
                     continue
-                recs[key] |= _dropouts(small.pop(key), rush_path, int(item[5]), out_fps, tail_clone)
+                alphas, s0 = small.pop(key), int(item[5])
+                repairs: dict[int, np.ndarray] = {}
+                measured = _dropouts(alphas, rush_path, s0, out_fps, tail_clone, repairs)
+                if repairs:
+                    path = out_dir / f"{key}.mkv"
+                    frames = recs[key]["frames"]
+                    _repair_dropouts(path, repairs, out_fps, frames)
+                    static, face = _frame_flags(rush, s0, frames, out_fps, offset)
+                    alphas.clear()
+                    stats, _ = _alpha_stats_samples(path, static, face, small=alphas)
+                    recs[key].update(stats)
+                    measured = _dropouts(alphas, rush_path, s0, out_fps, tail_clone)
+                    ctx.events.notice(
+                        "notice", f"matte: piece {key} had a dropout on frame(s) {sorted(repairs)}, put back after the scan"
+                    )
+                recs[key].update(measured)
+                recs[key]["repaired_dropouts"] = sorted(repairs)  # audit: frames the finished-matte scan repaired
                 for d in recs[key]["dropouts"]:
                     log(
                         f"matte: piece {key} frame {d['frame']} lost {100 * d['share']:.1f} % of the frame the camera still shows"

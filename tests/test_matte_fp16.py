@@ -431,3 +431,30 @@ def test_when_no_converter_loads_nothing_is_cached_and_the_session_falls_back_to
     assert mb._session(str(source), "cuda", 1, "fp16") == "fp32-session"
     assert built == [source]
     assert "fp16 conversion invalid, using fp32" in mb._FP16_FALLBACKS[str(source)]
+
+
+def test_birefnet_repair_uses_each_frames_picture():
+    from rushes.engines.matte_birefnet import birefnet_model
+
+    class Session:
+        def get_inputs(self):
+            return [SimpleNamespace(name="input", shape=[None, 3, 128, 128])]
+
+        def get_outputs(self):
+            return [SimpleNamespace(name="output")]
+
+        def run(self, outputs, inputs):
+            logits = np.full((len(inputs["input"]), 1, 128, 128), 12, np.float32)
+            logits[:, :, 35:85, 35:85] = -1.5
+            return [logits]
+
+    model, _ = birefnet_model(Session())
+    shirt = np.zeros((128, 128, 3), np.uint8)
+    gap = shirt.copy()
+    gap[45:75, 45:75] = [198, 170, 120]
+    inputs = [model.pre(frame) for frame in (shirt, gap)]
+    assert model.batch is not None
+    for results in (model.batch(inputs), [model.run(x) for x in inputs]):
+        solid, open_gap = map(model.post, results)
+        assert solid[60, 60] == 1
+        assert open_gap[60, 60] < 0.2

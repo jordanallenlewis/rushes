@@ -53,6 +53,7 @@ def test_interior_alpha_gate_uses_matching_picture_evidence_for_a_real_gap(ctx_f
     for path in (ctx.w("matte/gap.mkv"), ctx.w(picture)):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.touch()
+    importlib.import_module("rushes.stages.matte")  # Bind the real reader before QA imports stages under the patch.
     monkeypatch.setattr(matte, "read_alpha", lambda path: iter([alpha]))
     monkeypatch.setattr(qa, "_alpha_health_pictures", lambda path: iter([camera]))
 
@@ -803,6 +804,7 @@ def test_interior_dips_count_only_visible_pixels(ctx_factory, monkeypatch):
     path.touch()
     alpha = np.ones((120, 160), np.float32)
     alpha[90:95, 50:100] = 0.65
+    importlib.import_module("rushes.stages.matte")  # Bind the real reader before QA imports stages under the patch.
     monkeypatch.setattr(matte, "read_alpha", lambda path: iter([alpha]))
     rec = {"frames": 1, "out": [40, 41], "piece": 1, "consumers": ["bokeh"]}
     docs = {

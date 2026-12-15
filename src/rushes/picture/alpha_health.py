@@ -10,6 +10,7 @@ from scipy.ndimage import (
     binary_fill_holes,
     binary_opening,
     distance_transform_edt,
+    find_objects,
     label,
     minimum,
     uniform_filter,
@@ -20,6 +21,7 @@ FRAGMENT_FRACTION_LIMIT = 0.005
 CHROMA_STEP = 0.03
 BRIGHTNESS_STEP = 0.08
 MIN_CHROMA_SHIFT = 0.015
+NEAR_BLACK = 0.05
 
 
 def _largest(mask: np.ndarray) -> int:
@@ -68,6 +70,94 @@ def _picture_array(picture: np.ndarray, shape: tuple[int, int]) -> np.ndarray:
     return np.clip(p, 0.0, 1.0)
 
 
+def _soft_components(a: np.ndarray, margin: float) -> tuple[np.ndarray, np.ndarray]:
+    """Mark openings by label, including notches whose soft lip reaches a cut frame edge."""
+    labels, count = label(a < 0.9)
+    opening = np.zeros(count + 1, bool)
+    band = int(margin) + 1
+    for edge, values in ((labels, a), (labels[::-1], a[::-1]), (labels.T, a.T), (labels.T[::-1], a.T[::-1])):
+        # Require the same component to touch this edge and have a low core nearby.
+        near = edge[:band][values[:band] < 0.5]
+        opening[np.intersect1d(edge[0], near)] = True
+    return labels, opening
+
+
+def _texture(picture: np.ndarray) -> np.ndarray:
+    grey = picture @ np.array([0.299, 0.587, 0.114], np.float32)
+    mean = uniform_filter(grey, size=7, mode="nearest")
+    variance = uniform_filter(grey * grey, size=7, mode="nearest") - mean * mean
+    return np.sqrt(np.maximum(variance, 0.0))
+
+
+def _colour_distance(colour: np.ndarray, reference: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Combined distance and its chroma and brightness differences, for either cloth or background."""
+    chroma = colour / np.maximum(colour.sum(axis=-1, keepdims=True), 1e-6)
+    reference_chroma = reference / np.maximum(reference.sum(axis=-1, keepdims=True), 1e-6)
+    chroma_difference = np.linalg.norm(chroma - reference_chroma, axis=-1)
+    brightness, reference_brightness = colour.mean(axis=-1), reference.mean(axis=-1)
+    # Normalising nearly black RGB amplifies single-code-value noise into large hue shifts.
+    chroma_difference = np.where(np.maximum(brightness, reference_brightness) < NEAR_BLACK, 0.0, chroma_difference)
+    brightness_difference = np.abs(brightness - reference_brightness)
+    distance = np.hypot(chroma_difference / CHROMA_STEP, brightness_difference / BRIGHTNESS_STEP)
+    return distance, chroma_difference, brightness_difference
+
+
+def _different_material(
+    colour: np.ndarray,
+    texture: np.ndarray,
+    subject_colour: np.ndarray,
+    subject_texture: np.ndarray | float,
+    background: np.ndarray | None = None,
+) -> np.ndarray:
+    """Compare individual pixels or a component median with the solid ring."""
+    distance, chroma_difference, brightness_difference = _colour_distance(colour, subject_colour)
+    texture_difference = np.abs(texture - subject_texture)
+    # Chroma and brightness add up as one distance. Two separate cliffs rejected a dark gap whose chroma differed by
+    # 0.02 (limit 0.03) although it was half as bright as the subject, and a pale wall whose brightness differed by 0.02
+    # (limit 0.03) although its chroma was five times the limit. A hue shift is still required for a brightness-only
+    # difference: a shadowed fold in the same cloth has the cloth's chroma and must stay a fault.
+    colour_difference = (distance >= math.sqrt(2.0)) & (
+        (chroma_difference >= MIN_CHROMA_SHIFT) | (brightness_difference < BRIGHTNESS_STEP)
+    )
+    different = colour_difference | (texture_difference >= 0.02)
+    if background is not None:
+        different |= _colour_distance(colour, background)[0] < distance
+    return different
+
+
+def repair_interior(alpha: np.ndarray, picture: np.ndarray) -> np.ndarray:
+    """Solidify only subject material inside soft pockets, preserving openings and visible background."""
+    a = np.asarray(alpha, np.float32)
+    out = a.copy()
+    labels, opening = _soft_components(a, max(1.0, 0.015 * min(a.shape)))
+    radius = max(2, round(0.006 * min(a.shape)))
+    p = texture = background = None
+    for k, bounds in enumerate(find_objects(labels), 1):
+        if opening[k]:
+            continue
+        # Bound each dilation to the pocket and its ring, even on a noisy high-resolution matte.
+        box = tuple(slice(max(0, b.start - radius), b.stop + radius) for b in bounds)
+        component = labels[box] == k
+        ring = binary_dilation(component, iterations=radius) & (a[box] >= 0.95)
+        if np.count_nonzero(ring) < max(9, round(a.size * 0.00001)):
+            continue
+        if p is None:
+            p = _picture_array(picture, a.shape)
+            texture = _texture(p)
+            exterior = opening[labels] & (a <= 0.05)
+            if exterior.any():
+                background = np.median(p[exterior], axis=0)
+        assert texture is not None
+        # A pocket can span multiple fabrics. Use the spatially closest solid sample for each pixel.
+        indices = distance_transform_edt(~ring, return_distances=False, return_indices=True)
+        nearest = tuple(indices[:, component])
+        colour = p[box][component]
+        solid = p[box][nearest]
+        different = _different_material(colour, texture[box][component], solid, texture[box][nearest], background)
+        out[box][component] = np.where(different, a[box][component], 1.0)
+    return out
+
+
 def _looks_like_gap(component: np.ndarray, alpha: np.ndarray, picture: np.ndarray, texture: np.ndarray) -> bool:
     """Whether one enclosed soft region contains a coherent, visibly non-subject opening.
 
@@ -96,22 +186,14 @@ def _looks_like_gap(component: np.ndarray, alpha: np.ndarray, picture: np.ndarra
     if not core_sample.any():
         core_sample = core
 
-    core_colour = np.median(picture[core_sample], axis=0)
-    subject_colour = np.median(picture[ring], axis=0)
-    core_chroma = core_colour / max(float(core_colour.sum()), 1e-6)
-    subject_chroma = subject_colour / max(float(subject_colour.sum()), 1e-6)
-    chroma_difference = float(np.linalg.norm(core_chroma - subject_chroma))
-    brightness_difference = abs(float(np.mean(core_colour) - np.mean(subject_colour)))
-
-    texture_difference = abs(float(np.median(texture[core_sample])) - float(np.median(texture[ring])))
-    # Chroma and brightness add up as one distance. Two separate cliffs rejected a dark gap whose chroma differed by
-    # 0.02 (limit 0.03) although it was half as bright as the subject, and a pale wall whose brightness differed by 0.02
-    # (limit 0.03) although its chroma was five times the limit. A hue shift is still required for a brightness-only
-    # difference: a shadowed fold in the same cloth has the cloth's chroma and must stay a fault.
-    colour_difference = math.hypot(chroma_difference / CHROMA_STEP, brightness_difference / BRIGHTNESS_STEP) >= math.sqrt(
-        2.0
-    ) and (chroma_difference >= MIN_CHROMA_SHIFT or brightness_difference < BRIGHTNESS_STEP)
-    return colour_difference or texture_difference >= 0.02
+    return bool(
+        _different_material(
+            np.median(picture[core_sample], axis=0),
+            np.median(texture[core_sample]),
+            np.median(picture[ring], axis=0),
+            np.median(texture[ring]),
+        )
+    )
 
 
 def interior_dips(
@@ -146,23 +228,16 @@ def interior_dips(
     filled = binary_fill_holes(subject)
     margin = max(1.0, 0.015 * min(a.shape))
     interior = distance_transform_edt(filled) > margin
-    low_labels, low_count = label(a < 0.9)
-    exterior = ~filled
-    opening_labels = np.unique(low_labels[exterior & (a < 0.5)])
-    opening = np.isin(low_labels, opening_labels[opening_labels > 0]) if low_count else np.zeros_like(interior)
-    openings_mask = interior & opening
-    texture = None
-    if p is not None:
-        grey = p @ np.array([0.299, 0.587, 0.114], np.float32)
-        mean = uniform_filter(grey, size=7, mode="nearest")
-        variance = uniform_filter(grey * grey, size=7, mode="nearest") - mean * mean
-        texture = np.sqrt(np.maximum(variance, 0.0))
+    low_labels, opening = _soft_components(a, margin)
+    opening[low_labels[~filled & (a < 0.5)]] = True
+    openings_mask = interior & opening[low_labels]
+    texture = _texture(p) if p is not None else None
     gap_labels: list[int] = []
     candidate_labels = np.unique(low_labels[interior])
     for k in candidate_labels[candidate_labels > 0]:
-        component = low_labels == k
-        if not np.any(component & interior) or np.any(component & exterior & (a < 0.5)):
+        if opening[k]:
             continue
+        component = low_labels == k
         if p is not None:
             assert texture is not None
             is_gap = _looks_like_gap(component, a, p, texture)

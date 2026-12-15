@@ -30,12 +30,12 @@ import numpy as np
 
 __all__ = ["DROPOUT_VERSION", "HISTORY", "REACH", "Dropout", "find_dropout", "grid", "recovered", "sample", "scan", "suspects"]
 
-DROPOUT_VERSION = 1  # cache boundary: bump when a recovered pixel can change
+DROPOUT_VERSION = 2  # cache boundary: bump when a recovered pixel can change
 REACH = 4  # the part must be there at most this many frames before and after; also the look-ahead of `recovered`
 HISTORY = 24  # earlier frames kept to know the background
 WIDTH = 640  # the measuring grid's width
 MIN_LOSS = 0.0025  # smallest loss looked at, as a share of the frame ...
-MIN_LOSS_SUBJECT = 0.01  # ... and of the subject
+MIN_LOSS_SUBJECT = 0.005  # ... and of the subject
 MIN_PART = 0.0005  # smallest connected piece of a part, as a share of the frame
 MIN_GAIN = 0.5  # a find must explain at least this share of the loss
 MAX_GAIN = 2.5  # a find larger than this many times the loss is something else (a light switched on, a passer-by)
@@ -245,7 +245,9 @@ def recovered(items: Iterable[tuple], note: Callable[[int, Dropout], None] | Non
     while waiting or pull():
         item, alpha, rgb = waiting[0]
         area = _area(alpha)
-        if recent and max(recent) - area >= max(MIN_LOSS, MIN_LOSS_SUBJECT * max(recent)):
+        # Only reject losses below the absolute floor before lookahead. As in suspects(), find_dropout
+        # applies the subject-relative limit to the smaller of the two peaks via _loss.
+        if recent and max(recent) - area >= MIN_LOSS:
             while len(waiting) <= REACH and pull():
                 pass
             found = find_dropout(
@@ -267,11 +269,16 @@ def recovered(items: Iterable[tuple], note: Callable[[int, Dropout], None] | Non
         del item  # the consumer's frame: nothing here keeps it
 
 
-def scan(alphas: Sequence[np.ndarray], pictures: Callable[[int, int], Sequence[np.ndarray]]) -> tuple[list[dict], int]:
+def scan(
+    alphas: Sequence[np.ndarray],
+    pictures: Callable[[int, int], Sequence[np.ndarray]],
+    repairs: dict[int, np.ndarray] | None = None,
+) -> tuple[list[dict], int]:
     """Dropouts left in a finished matte: ``([{"frame", "share", "runs"}], frames that could not be judged)``.
 
     Every frame of ``alphas`` (on the grid) is looked at; ``pictures(a, b)`` gives the camera pictures of frames
-    ``[a, b)`` on the same grid and is only asked around frames whose subject shrank and grew back."""
+    ``[a, b)`` on the same grid and is only asked around frames whose subject shrank and grew back.
+    If supplied, ``repairs`` collects the reconstructed alpha for each reported frame on the same grid."""
     found: list[dict] = []
     unmeasured = 0
     for i in suspects([_area(a) for a in alphas]):
@@ -280,6 +287,8 @@ def scan(alphas: Sequence[np.ndarray], pictures: Callable[[int, int], Sequence[n
         if got is None:
             continue
         if got.alpha is not None and got.share >= MIN_LOSS:
+            if repairs is not None:
+                repairs[i] = got.alpha
             assert got.missing is not None
             edges = np.flatnonzero(np.diff(got.missing.ravel(), prepend=False, append=False))
             found.append({"frame": i, "share": round(got.share, 5), "runs": edges.reshape(-1, 2).tolist()})

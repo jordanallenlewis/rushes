@@ -37,7 +37,7 @@ from pathlib import Path
 
 import numpy as np
 
-from ..picture.alpha_health import DIP_FRACTION_LIMIT, interior_dips, solidify_shallow_interior
+from ..picture.alpha_health import DIP_FRACTION_LIMIT, interior_dips, repair_interior, solidify_shallow_interior
 from .face import display_size
 from .matte import (
     MATTE,
@@ -85,7 +85,7 @@ FP16_RECIPE = 3  # bump when the conversion recipe (converter, block list, outpu
 MEAN_FP16_ALPHA_DIFF = 0.5 / 255
 P999_FP16_ALPHA_DIFF = 4 / 255
 MAX_FP16_ALPHA_DIFF = 64 / 255
-ALPHA_HEALTH_VERSION = 3
+ALPHA_HEALTH_VERSION = 4
 MAX_HEALTH_COMPARISONS = 2
 _FP16_LOCK = threading.Lock()
 _NUMERIC_LOCK = threading.Lock()
@@ -421,6 +421,12 @@ def _ort_run(sess, inp: str, out: str, x: np.ndarray, *, io_binding: bool) -> np
     return np.asarray(binding.copy_outputs_to_cpu()[0])
 
 
+def _input_picture(x: np.ndarray, i: int) -> np.ndarray:
+    """Recover camera RGB from the corresponding ImageNet-normalised model input."""
+    rgb = x[i, :3].transpose(1, 2, 0) * _STD + _MEAN
+    return np.clip(rgb, 0.0, 1.0).astype(np.float32)
+
+
 class _GuardedFp16Session:
     """An fp16 CUDA session with one-time numerics and per-batch interior-alpha guards."""
 
@@ -446,11 +452,6 @@ class _GuardedFp16Session:
     def _fallback_batch(self, inp: str, out: str, x: np.ndarray) -> np.ndarray:
         session = self._fp32_fallback()
         return np.concatenate([_ort_run(session, inp, out, frame, io_binding=True) for frame in np.split(x, len(x))])
-
-    @staticmethod
-    def _picture(x: np.ndarray, i: int) -> np.ndarray:
-        rgb = x[i, :3].transpose(1, 2, 0) * _STD + _MEAN
-        return np.clip(rgb, 0.0, 1.0).astype(np.float32)
 
     @staticmethod
     def _health_signature(health: dict) -> tuple[int, int]:  # noqa: ANN001
@@ -486,7 +487,7 @@ class _GuardedFp16Session:
             if not np.isfinite(alpha).all() or float(alpha.max(initial=0.0)) <= 0.05:
                 why = "matte: fp16 output was non-finite or all black, using fp32"
                 return self._switch(inp, out, x, why, log, warn)
-            health = interior_dips(alpha, self._picture(x, i))
+            health = interior_dips(alpha, _input_picture(x, i))
             if health["dip_fraction"] > DIP_FRACTION_LIMIT:
                 bad.append((i, health))
         if not bad:
@@ -500,7 +501,7 @@ class _GuardedFp16Session:
         fp32 = self._fp32_fallback()
         fp32_raw = _ort_run(fp32, inp, out, x[worst_i : worst_i + 1], io_binding=True)
         fp32_alpha = 1.0 / (1.0 + np.exp(-fp32_raw[0, 0].astype(np.float32)))
-        fp32_health = interior_dips(fp32_alpha, self._picture(x, worst_i))
+        fp32_health = interior_dips(fp32_alpha, _input_picture(x, worst_i))
         if self._clearly_healthier(worst, fp32_health):
             why = "matte: fp16 output had interior dips that fp32 avoided, using fp32"
             log(f"{why} (frame {worst_i}, dip_fraction {worst['dip_fraction']:.7f} -> {fp32_health['dip_fraction']:.7f})")
@@ -634,12 +635,12 @@ def birefnet_model(sess, default_size: int = 1024, log=lambda s: None, warn=None
         x = np.asarray(rgb, np.float32) / np.float32(255)
         return np.ascontiguousarray(((x - _MEAN) / _STD).transpose(2, 0, 1)[None], np.float32)
 
-    def run(x: np.ndarray) -> np.ndarray:
+    def run(x: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         if isinstance(sess, _GuardedFp16Session):
             result = sess.run_array(inp.name, output.name, x, log, warn)
         else:
             result = _ort_run(sess, inp.name, output.name, x, io_binding=use_io_binding)
-        return result[0, 0]
+        return result[0, 0], x
 
     can_batch = not (isinstance(inp.shape[0], int) and inp.shape[0] == 1)
 
@@ -660,11 +661,15 @@ def birefnet_model(sess, default_size: int = 1024, log=lambda s: None, warn=None
                 raise
             can_batch = False
             return [run(x) for x in arrays]
-        return [result[i, 0] for i in range(len(arrays))]
+        return [(result[i, 0], x) for i, x in enumerate(arrays)]
 
-    def post(out: np.ndarray) -> np.ndarray:
-        alpha = (1.0 / (1.0 + np.exp(-out))).astype(np.float32)
-        return solidify_shallow_interior(alpha)
+    def post(out: object) -> np.ndarray:
+        # Carry the matching camera input through serial and batched inference to the CPU post worker.
+        logits, x = out if isinstance(out, tuple) else (np.asarray(out), None)
+        alpha = (1.0 / (1.0 + np.exp(-logits))).astype(np.float32)
+        if x is None:
+            return solidify_shallow_interior(alpha)
+        return repair_interior(alpha, _input_picture(x, 0))
 
     return Model(run=run, pre=pre, post=post, batch=batch), size
 
@@ -704,7 +709,7 @@ def _name(ctx: EngineCtx) -> str:
 )
 def birefnet(req: MatteReq | MatteLowReq | MatteLowBatchReq, ctx: EngineCtx) -> MatteRes | MatteLowRes | MatteLowBatchRes:
     # source-version boundary: this function's text is the engine version (cache key, remote match); it covers the per-piece
-    # remote-batch contract and the post-processing of `birefnet_model` (shallow interior repair).
+    # remote-batch contract and the post-processing of `birefnet_model` (picture-guided interior repair).
     name = _name(ctx)
     from dataclasses import replace  # noqa: PLC0415
 

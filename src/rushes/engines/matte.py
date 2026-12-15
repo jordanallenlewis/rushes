@@ -456,7 +456,7 @@ class Model:
     normalisation) and ``post`` (thread-safe; e.g. a sigmoid) run on a thread pool, ``run`` (one frame at a time, in
     order: the ONNX session or a segmenter) on its own thread. ``post(run(pre(x)))`` is the plain ``Infer``."""
 
-    run: Infer
+    run: Callable[[np.ndarray], object]
     pre: Callable[[np.ndarray], object] = lambda x: x
     post: Callable[[object], np.ndarray] = lambda y: y  # type: ignore[assignment,return-value]
     parallel: int = 1  # ``run`` may be called from this many threads at once (CPU models with one instance each)

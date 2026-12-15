@@ -21,9 +21,10 @@ except ImportError:  # pragma: no cover - depends on the environment
 
 __all__ = ["TEMPORAL_VERSION", "feather", "guided_upsample", "temporal_filter"]
 
-TEMPORAL_VERSION = 2  # cache boundary: v2 lets a newly opened gap follow its current frame a little sooner
+TEMPORAL_VERSION = 4  # bounded hold at unchanged source pixels
 _MOTION_BLUR = 9  # box size for the local frame-difference estimate
-_W_MIN = 0.5  # weight of the new frame on perfectly still pixels
+_HOLD_DELTA = 0.05
+_W_MIN = 0.5  # minimum new-frame weight outside the hold
 _W_GAIN = 8.0  # weight gained per unit of blurred luma difference
 
 
@@ -111,12 +112,22 @@ def guided_lo(a: np.ndarray, g_lo: np.ndarray, r: int, eps: float) -> tuple[np.n
     return coef, off, ndi.minimum_filter(a, size=3, mode="nearest"), ndi.maximum_filter(a, size=3, mode="nearest")
 
 
+def _temporal_weight(diff: np.ndarray, motion: np.ndarray, delta: np.ndarray, strength: float) -> np.ndarray:
+    """Hold small model fluctuations at unchanged pixels without trapping earlier alpha errors."""
+    w = np.clip(_W_MIN + _W_GAIN * motion, _W_MIN, 1.0)
+    w = 1.0 - strength * (1.0 - w)
+    if strength > 0:
+        still = diff <= np.finfo(np.float32).eps  # Allow rounding between tiled and matrix RGB conversion.
+        w[still & (np.abs(delta) < _HOLD_DELTA)] = 0
+    return w
+
+
 def temporal_filter(alphas: Iterable[np.ndarray], lumas: Iterable[np.ndarray], strength: float) -> Iterator[np.ndarray]:
     """Motion-adaptive EMA over a matte sequence (frames in order).
 
-    Weight of the new frame is ``w = clip(0.5 + 8 d, 0.5, 1)`` with ``d`` the 9x9-blurred absolute luma
+    Weight of the new frame is ``w = clip(0.5 + 8 d, 0.5, 1)`` with ``d`` the 9x9-mean luma
     difference to the previous frame, then scaled by ``strength``: ``w' = 1 - strength * (1 - w)``. Still
-    pixels average over frames; moving ones follow the new frame. ``strength`` 0 passes the input through.
+    pixels hold their alpha for changes below 0.05. ``strength`` 0 passes the input through.
     """
     s = float(np.clip(strength, 0.0, 1.0))
     prev_a: np.ndarray | None = None
@@ -124,13 +135,14 @@ def temporal_filter(alphas: Iterable[np.ndarray], lumas: Iterable[np.ndarray], s
     for a, l in zip(alphas, lumas):
         a = np.clip(np.asarray(a, dtype=np.float32), 0.0, 1.0)
         l = np.asarray(l, dtype=np.float32)
-        if prev_a is None:
+        if prev_a is None or prev_l is None:
             out = a
         else:
-            d = ndi.uniform_filter(np.abs(l - prev_l), size=_MOTION_BLUR, mode="nearest")
-            w = np.clip(_W_MIN + _W_GAIN * d, _W_MIN, 1.0)
-            w = 1.0 - s * (1.0 - w)
-            out = np.clip(prev_a + w * (a - prev_a), 0.0, 1.0).astype(np.float32)
+            diff = np.abs(l - prev_l)
+            d = ndi.uniform_filter(diff, size=_MOTION_BLUR, mode="nearest")
+            delta = a - prev_a
+            w = _temporal_weight(diff, d, delta, s)
+            out = np.clip(prev_a + w * delta, 0.0, 1.0).astype(np.float32)
         prev_a, prev_l = out, l
         yield out
 
@@ -227,8 +239,7 @@ class MattePost:
 
     ``near`` (0 = exact) also fills a tile whose values span at most ``near`` with their midpoint on the 16-bit grid:
     model noise of a few levels on a solid background or inside the subject (BiRefNet leaves 0-3 levels) otherwise
-    makes nearly every tile computed. An output sample then stays within 2 x near + 1 levels of the exact path (each
-    fill is inside the range it replaces, and the temporal blend shrinks a carried error by at least 0.4 a frame)."""
+    makes nearly every tile computed. Static pixels retain the approximation until their luma changes."""
 
     def __init__(
         self,
@@ -449,12 +460,13 @@ class MattePost:
             if first:
                 ot = at
             else:
+                assert prev_a is not None and prev_l is not None
                 diff = np.abs(self._lum(l, ry, cx) - self._lum(prev_l, ry, cx))
                 dd = _box_tiles(diff, _MOTION_BLUR)[:, h:-h, h:-h]
-                w = np.clip(_W_MIN + _W_GAIN * dd, _W_MIN, 1.0)
-                w = 1.0 - self.s * (1.0 - w)
                 pa = self._gather(prev_a, iy, ix)
-                ot = np.clip(pa + w * (at - pa), 0.0, 1.0).astype(np.float32, copy=False)
+                delta = at - pa
+                w = _temporal_weight(diff[:, h:-h, h:-h], dd, delta, self.s)
+                ot = np.clip(pa + w * delta, 0.0, 1.0).astype(np.float32, copy=False)
             self._put(out, chunk, ot)
             mask = self._mask(chunk)
             v = np.where(mask, ot, ot[:, :1, :1])  # the padding takes the tile's first pixel, always inside

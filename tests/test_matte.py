@@ -302,6 +302,46 @@ def test_remote_piece_failure_cancels_peers_and_restarts_every_piece_once_locall
 
 
 @ffmpeg_only
+def test_stage_repairs_only_frames_that_lose_part_of_the_subject_after_raw_recovery(
+    ctx_factory, tmp_path, fake_matte, monkeypatch
+):
+    from rushes.picture import dropout
+    from rushes.picture.alpha import MattePost
+    from rushes.stages import matte
+
+    fake_matte(pattern="disc")  # constant raw subject, so recovered() sees no loss
+    main = tmp_path / "still.mp4"
+    _ff("-f", "lavfi", "-i", "color=gray:s=160x90:r=30", "-t", "1", main)
+    ctx, _ = _ctx(ctx_factory, main, 1.0, [(0.0, 1.0)])
+    monkeypatch.setattr(dropout, "WIDTH", 80)  # exercise lifting the part from the measuring grid
+    before, logs = [], []
+    push = MattePost.push
+
+    def lose_part(self, *args, **kwargs):
+        alpha = push(self, *args, **kwargs).copy()
+        if len(before) in (14, 15):
+            alpha[:, 98:] = 0
+        before.append(alpha.copy())
+        return alpha
+
+    monkeypatch.setattr(MattePost, "push", lose_part)
+    monkeypatch.setattr(matte, "log", logs.append)
+    assert run_stage(ctx, load_stages()["matte"])
+    assert any("repaired 2 dropout frame(s) after the finished-matte scan: [14, 15]" in line for line in logs)
+    after = list(read_alpha(ctx.w("matte/0000.mkv"), raw=True))
+    assert len(before) >= len(after) == 30  # the engine also processes trailing context outside the piece
+    for i, (old, new) in enumerate(zip(before, after)):
+        if i in (14, 15):
+            assert old[45, 104] == 0 and new[45, 104] >= 32768
+            assert np.all(new >= old)
+        else:
+            assert new.tobytes() == old.tobytes()
+    rec = read_artifact(ctx.w("matte.json"), "matte")["pieces"]["0000"]
+    assert rec["dropouts"] == []
+    assert rec["repaired_dropouts"] == [14, 15]
+
+
+@ffmpeg_only
 def test_matte_with_fake_engine_writes_exact_frames(ctx_factory, tmp_path, fake_matte):
     fake_matte(pattern="luma")  # alpha = the frame's luma: frame k of the piece shows its source index
     main = _ramp_clip(tmp_path / "take.mp4")
@@ -1322,7 +1362,7 @@ def test_stride_is_part_of_request_engine_fingerprint(ctx_factory, tmp_path):
     clip.write_bytes(b"fingerprint only")
     one = MatteReq(clip, 0, 3, FPS, stride=1)
     three = MatteReq(clip, 0, 3, FPS, stride=3)
-    assert one.engine_cache_material() == {"stride": 1, "tail_clone": 2, "temporal": 2, "dropout": 1}
+    assert one.engine_cache_material() == {"stride": 1, "tail_clone": 2, "temporal": 4, "dropout": 2}
     assert bound.fingerprint(ctx=ctx, req=one) != bound.fingerprint(ctx=ctx, req=three)
 
 

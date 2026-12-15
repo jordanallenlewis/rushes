@@ -498,7 +498,8 @@ def shape_alpha(style: str, w: int, h: int, matte: np.ndarray | None = None) -> 
             raise ValueError("the cutout style needs the matte's alpha")
         a = np.clip(np.asarray(matte, np.float32), 0, 1).copy()
         band = max(2, h // 60)
-        a[-band:, :] = np.maximum(a[-band:, :], a[-band - 1, :])
+        above = a[-band - 1]
+        np.maximum(a[-band:], above, out=a[-band:], where=above >= 0.95)
         return a
     return _rrect(w, h, _radius(style, w, h))
 

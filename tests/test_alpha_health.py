@@ -3,7 +3,7 @@ from __future__ import annotations
 import numpy as np
 from scipy.ndimage import gaussian_filter
 
-from rushes.picture.alpha_health import FRAGMENT_FRACTION_LIMIT, fragment_residue, interior_dips
+from rushes.picture.alpha_health import FRAGMENT_FRACTION_LIMIT, fragment_residue, interior_dips, repair_interior
 
 
 def _silhouette() -> np.ndarray:
@@ -116,6 +116,7 @@ def test_texture_difference_can_identify_a_same_colour_background():
     weave = ((xx // 3 + yy // 4) % 2)[..., None]
     picture = np.where(weave, np.array([160, 100, 80]), np.array([62, 26, 16])).astype(np.uint8)
     picture[90:140, 130:190] = [111, 63, 48]  # same median colour, unlike the woven subject texture
+    assert repair_interior(alpha, picture)[110, 160] == alpha[110, 160]
     got = interior_dips(alpha, picture)
     assert got["dip_pixels"] == 0
     assert got["hole_pixels"] == 3000
@@ -184,3 +185,81 @@ def test_a_thick_shadow_with_the_shirts_chroma_remains_a_fault():
     got = interior_dips(alpha, picture)
     assert got["hole_pixels"] == 0
     assert got["dip_pixels"] == 55 * 80
+
+
+def _soft_blob(h: int, w: int, ry: float, rx: float, floor: float) -> np.ndarray:
+    """A soft dip: ``floor`` at its centre, rising smoothly to 1 at its rim, like a matte's uncertain pocket."""
+    y, x = np.mgrid[:h, :w].astype(np.float32)
+    d = np.sqrt(((y - h / 2) / ry) ** 2 + ((x - w / 2) / rx) ** 2)
+    return np.clip(floor + (1 - floor) * np.clip(d - 0.4, 0, 0.6) / 0.6, 0, 1).astype(np.float32)
+
+
+def test_enclosed_soft_pocket_on_dark_cloth_is_repaired():
+    # The shape of a real failure (a soft pocket between arm, mic and a black shirt near the bottom edge), made up.
+    pocket = np.ones((1000, 1000), np.float32)
+    pocket[-180:-20, 400:550] = _soft_blob(160, 150, 70, 65, 0.18)
+    black = np.zeros((1000, 1000, 3), np.uint8)
+    assert interior_dips(pocket, black)["dip_pixels"] > 10_000
+    assert interior_dips(repair_interior(pocket, black), black)["dip_pixels"] == 0
+
+
+def test_border_notch_is_open_only_at_the_frame_edge():
+    alpha = np.ones((200, 200), np.float32)
+    alpha[145:, 80:120] = 0.7
+    alpha[150:-3, 90:110] = 0.2
+    black = np.zeros_like(alpha)
+    for _ in range(4):
+        assert interior_dips(alpha, black)["dip_pixels"] == 0
+        np.testing.assert_array_equal(repair_interior(alpha, black), alpha)
+        alpha = np.rot90(alpha)
+    alpha[-4, 90:110] = 0.7  # Still touches the border, but its core is outside the 3 px margin.
+    assert interior_dips(alpha, black)["dip_pixels"] == 55 * 40
+    alpha[-4, 90:110] = 0.2
+    alpha[-1] = 1
+    visible = np.ones_like(alpha, bool)
+    visible[-1] = False
+    assert interior_dips(alpha, black, visible=visible)["dip_pixels"] == 54 * 40
+
+
+def test_repair_preserves_background_inside_black_pocket():
+    alpha = np.ones((128, 128), np.float32)
+    alpha[20:100, 30:95] = 0.18
+    alpha[40:70, 60:80] = 0.0
+    picture = np.zeros((128, 128, 3), np.uint8)
+    picture[40:70, 60:80] = [198, 170, 120]
+    repaired = repair_interior(alpha, picture)
+    assert np.all(repaired[25:95, 35:55] == 1)
+    assert np.all(repaired[40:70, 60:80] == 0)
+
+
+def test_repair_matches_nearest_material_on_mixed_ring():
+    alpha = np.ones((100, 100), np.float32)
+    alpha[25:75, 25:75] = 0.2
+    picture = np.full((100, 100, 3), [120, 65, 45], np.uint8)
+    picture[:, :40] = [55, 80, 100]
+    repaired = repair_interior(alpha, picture)
+    assert repaired[50, 30] == repaired[50, 65] == 1
+
+
+def test_repair_ignores_near_black_chroma_noise():
+    alpha = np.ones((64, 64), np.float32)
+    alpha[20:44, 20:44] = 0.2
+    picture = np.full((64, 64, 3), [2, 3, 1], np.uint8)
+    # The exterior happens to share the pocket's noisy hue, but the cloth matches its brightness.
+    alpha[:5] = 0
+    picture[:5] = [4, 1, 2]
+    picture[20:44, 20:44] = [3, 1, 2]
+    assert np.all(repair_interior(alpha, picture)[20:44, 20:44] == 1)
+
+
+def test_repair_preserves_pixels_closer_to_exterior_than_cloth():
+    alpha = np.ones((64, 64), np.float32)
+    alpha[:10] = 0
+    alpha[20:44, 20:44] = 0.2
+    picture = np.full(alpha.shape, 100, np.uint8)
+    picture[:10] = 90
+    picture[20:44, 20:32] = 91
+    picture[20:44, 32:44] = 99
+    repaired = repair_interior(alpha, picture)
+    assert repaired[32, 25] == alpha[32, 25]
+    assert repaired[32, 38] == 1

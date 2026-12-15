@@ -88,8 +88,10 @@ def test_a_resting_hand_that_drops_out_is_found_without_any_view_of_the_backgrou
 
 def test_on_a_moving_camera_a_fast_hand_is_reported_as_not_judged():
     pictures, mattes = _shot(camera=12)
-    found, unmeasured, _ = _scan(_drop_hand(mattes), pictures)
+    repairs = {}
+    found, unmeasured = dropout.scan(_drop_hand(mattes), lambda a, b: pictures[a:b], repairs)
     assert found == [] and unmeasured == len(LOST)
+    assert repairs == {}
 
 
 def test_recovered_puts_the_hand_back_and_leaves_every_other_frame_alone():
@@ -193,3 +195,20 @@ def test_dropout_follows_face_and_cutout_crops_within_one_piece(tmp_path):
     assert [d["frame"] for d in info["matte"]["outside_crop"]] == [15]
     cam["framing"]["cutout"] = [0, 0, 180, H]
     assert matte_gates(doc, 0.01, 0.02, _matte_visibility(doc, layout, cam, {}, []))[0]["matte_dropout"]
+
+
+def test_recovery_matches_gate_just_above_loss_limit():
+    # Opening leaves 26 of 30 pixels, just above the 25.75-pixel gate floor on a 29% subject.
+    body = np.zeros((100, 103), np.float32)
+    body[20:80, 20:70] = 1
+    whole = body.copy()
+    whole[45:50, 70:76] = 1
+    picture = np.zeros((100, 103, 3), np.uint8)
+    picture[whole > 0] = SHIRT
+    mattes = [whole, body, whole]
+    pictures = [picture] * 3
+    found, _, _ = _scan(mattes, pictures)
+    assert [d["frame"] for d in found] == [1]
+    low = [(a * 65535).astype("<u2") for a in mattes]
+    out = list(dropout.recovered(zip(low, pictures)))
+    assert out[1][0][47, 72] == 65535

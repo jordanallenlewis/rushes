@@ -213,6 +213,11 @@
           "minimum": 0,
           "maximum": 1
         },
+        "repaired_dropouts": {
+          "type": "array",
+          "description": "Frames of this alpha whose dropout the finished-matte scan found and put back before the final measurement (audit trail; empty when none).",
+          "items": {"type": "integer", "minimum": 0}
+        },
         "dropouts": {
           "type": "array",
           "description": "Frames of this alpha on which a part of the subject is gone although the camera shows it there, and shortly before and after the matte has it (qa matte_dropout). Every frame is checked.",
