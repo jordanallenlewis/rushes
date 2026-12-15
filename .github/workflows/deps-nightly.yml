@@ -41,7 +41,14 @@ jobs:
         run: for id in $IDS; do uv run rushes deps bump "$id"; done && uv run rushes deps docs
       - name: Install bumped Python components and run the sample take through QA
         if: steps.check.outputs.ids != ''
-        run: uv sync --group dev --upgrade && uv run pytest -q
+        run: uv sync --group dev --upgrade && uv run pytest -q -n auto -m "not budget"
+      - name: Time and CPU budgets (alone, after the parallel suite; as ci.yml)
+        if: steps.check.outputs.ids != ''
+        # The self-hosted pool shares its CPUs with heavier work at a lower priority, by design: there the budgets are looser.
+        env:
+          RUSHES_E2E_BUDGET_S: ${{ runner.environment == 'self-hosted' && '300' || '' }}
+          RUSHES_DRAFT_CPU_RATIO: ${{ runner.environment == 'self-hosted' && '0.4' || '' }}
+        run: uv run pytest -q -m budget
       - name: Open PR
         if: steps.check.outputs.ids != ''
         uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8.1.3
