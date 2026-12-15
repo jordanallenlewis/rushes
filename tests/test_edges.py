@@ -601,23 +601,49 @@ def test_hands_off_guarantees_the_lead_even_when_padding_was_disabled(tmp_path):
     assert edl["edges"]["lead_s"] + edl["lead_pad_s"] >= ctx.p("qa.min_lead_s")
 
 
-def test_hands_off_qa_retries_its_edge_repair_once(ctx_factory, monkeypatch):
+@pytest.mark.parametrize(
+    ("start", "end", "expected"),
+    [
+        ({"lead_ok": False}, {}, {"edges": {"min_lead_s": 0.1333}}),
+        ({"scene_ok": False}, {}, {"edges": {"min_lead_s": 0.1333}}),
+        ({}, {"tail_ok": False}, {"edges": {"min_tail_s": 0.3333}}),
+        ({"bus_ok": False}, {}, {"audio": True}),
+        ({}, {"bus_ok": False}, {"audio": True}),
+    ],
+    ids=["lead", "scene", "tail", "head-bus", "tail-bus"],
+)
+def test_edge_heal_only_changes_failed_bounds(ctx_factory, start, end, expected):
+    from rushes.stages.qa import QARun, _edge_heal
+
+    ctx = ctx_factory()
+    r = QARun(ctx, {"min_lead_s": 0.1, "min_tail_s": 0.3}, ctx.o("master.mp4"), {})
+    r._arts["work/edl.json"] = {"out_fps": 30.0}
+    r.info["edges"] = {"start": start, "end": end}
+    assert _edge_heal(r) == expected
+
+
+@pytest.mark.parametrize("restart", ["cut", "audio"])
+def test_hands_off_qa_retries_its_edge_repair_once(ctx_factory, monkeypatch, restart):
     from rushes import pipeline
 
     ctx = ctx_factory(**{"review.signoff": False})
     calls = []
 
-    def fake_run(c, start, stop, force, only):  # noqa: ANN001
+    def fake_run(c, start, stop, force, only, *, force_audio=False):  # noqa: ANN001
         calls.append((start, stop, force, only))
         if len(calls) == 1:
-            c._shared["qa_heal"] = {"edges": {"min_lead_s": 0.14, "min_tail_s": 0.34}}
+            c._shared["qa_heal"] = {"edges": {"min_lead_s": 0.14}} if restart == "cut" else {"audio": True}
             return False
-        assert json.loads(c.w("qa-heal.json").read_text())["edges"]["min_lead_s"] == 0.14
+        assert force_audio == (restart == "audio")
+        if restart == "cut":
+            assert json.loads(c.w("qa-heal.json").read_text())["edges"]["min_lead_s"] == 0.14
+        else:
+            assert not c.w("qa-heal.json").exists()
         return True
 
     monkeypatch.setattr(pipeline, "_run", fake_run)
     assert pipeline.run(ctx, only=["qa"])
-    assert calls == [(None, None, False, ["qa"]), ("cut", "qa", False, None)]
+    assert calls == [(None, None, False, ["qa"]), (restart, "qa", False, None)]
 
 
 def _silent_dup_ctx(tmp_path):
@@ -1489,6 +1515,42 @@ def test_lead_in_skips_only_isolated_clicks(tmp_path, burst_ms):
         assert edl["lead_s"] + edl["lead_pad_s"] >= ctx.p("cut.lead_in")
     else:
         assert not ok and not info["start"]["bus_ok"]
+
+
+def test_lead_repair_stops_at_measured_onset():
+    from rushes.stages.audio import splice_pcm
+
+    sr = 16000
+    x = np.full(sr, 0.0005, np.float32)
+    x[1600:1728] = x[3200:3328] = x[6400:6528] = 0.1
+    y = splice_pcm(x, sr, [{"src0": 0, "src1": 1}], words=[(0.3, 0.7)], first_onset=0.2)
+    assert np.max(y[1600:1728]) < 0.001
+    np.testing.assert_array_equal(y[3200:11200], x[3200:11200])
+
+
+@pytest.mark.parametrize("burst_ms", [8, 80], ids=["mouth-click", "sustained-defect"])
+def test_audio_repairs_only_isolated_lead_clicks(tmp_path, burst_ms):
+    import soundfile as sf
+
+    from rushes.stages.audio import audio
+    from rushes.stages.cut import build_edl
+    from rushes.trims import envelope_file
+
+    ctx = _cut_ctx(tmp_path, TAKE[:3], VOICE[:1], 4.5)
+    x, sr = sf.read(ctx.w("voice.wav"))
+    # Give the synthetic voice speech-like crest factor for the finish chain.
+    x[: 2 * sr] *= 2  # -60 dBFS room tone
+    x[2 * sr :] *= 0.15 * np.random.default_rng(1).standard_normal(len(x) - 2 * sr)
+    start = round((2.0 - 0.14) * sr)
+    burst = 10 ** (-36.4 / 20) * np.sin(2 * np.pi * 2500 * np.arange(sr * burst_ms // 1000) / sr)
+    x[start : start + len(burst)] += burst
+    sf.write(ctx.w("voice.wav"), x, sr)
+    edl = build_edl(ctx)
+    assert edl["edges"]["lead_s"] >= ctx.p("cut.lead_in")
+    audio(ctx)
+    bus = envelope_file(ctx.w("voice_bus.wav"), edges.HOP)
+    head = bus[: round(edges.BUS_HEAD_S / edges.HOP)]
+    assert (np.max(head) <= edges.bus_threshold(bus)) == (burst_ms == 8)
 
 
 def test_speech_running_on_to_the_source_end_gets_a_quiet_end_hands_off(tmp_path):

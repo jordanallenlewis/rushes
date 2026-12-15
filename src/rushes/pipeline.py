@@ -897,15 +897,16 @@ def run(ctx: Ctx, start: str | None = None, stop: str | None = None, force: bool
             heal = ctx._shared.pop("qa_heal", None)
             if ok or not heal or ctx.p("review.signoff", False):
                 return ok
-            jsave(ctx.w("qa-heal.json"), heal)
-            restart = "cut" if heal.get("edges") else "graphics"
+            if heal.get("edges") or heal.get("overlays"):
+                jsave(ctx.w("qa-heal.json"), heal)
+            restart = "cut" if heal.get("edges") else "audio" if heal.get("audio") else "graphics"
             retry_stop = max(only, key=STAGE_NAMES.index) if only else stop
             log(f"qa: repairing {', '.join(sorted(heal))} once; re-running {restart} onward through {retry_stop or 'the run'}")
             ctx.events.notice(
                 "notice",
                 f"QA repaired {', '.join(sorted(heal))} automatically and is re-checking once",
             )
-            return _run(ctx, restart, retry_stop, False, None)
+            return _run(ctx, restart, retry_stop, False, None, force_audio=bool(heal.get("audio")))
     finally:
         _release_when_done(lock, stragglers(ctx))
 
@@ -1304,7 +1305,9 @@ def write_features(ctx: Ctx) -> None:
         log(f"features: WARNING: {features.message(name)}")
 
 
-def _run(ctx: Ctx, start: str | None, stop: str | None, force: bool, only: list[str] | None) -> bool:
+def _run(
+    ctx: Ctx, start: str | None, stop: str | None, force: bool, only: list[str] | None, *, force_audio: bool = False
+) -> bool:
     from .hardware import max_memory_gb  # noqa: PLC0415
     from .sched import Executor, lane_kind  # noqa: PLC0415
 
@@ -1380,7 +1383,8 @@ def _run(ctx: Ctx, start: str | None, stop: str | None, force: bool, only: list[
         try:
             compute = importlib.import_module(".compute", __package__)
             with compute.share(pl.threads or ctx.compute_threads()):
-                return run_stage(sctx, stages[n], force=force and (not only or n in only), lane=pl.lane)
+                rerun = (force and (not only or n in only)) or (force_audio and n == "audio")
+                return run_stage(sctx, stages[n], force=rerun, lane=pl.lane)
         finally:
             sctx.on_backend = None
 

@@ -77,6 +77,7 @@ def splice_pcm(
     crossfade_ms: float = 10.0,
     fade_ms: float = 30.0,
     words: list[tuple[float, float]] | None = None,
+    first_onset: float | None = None,
 ) -> np.ndarray:
     """The kept pieces of ``x`` (mono, source time) joined end to end; every piece keeps exactly its own sample count,
     so the picture's timing never moves.
@@ -102,7 +103,14 @@ def splice_pcm(
     tail_room = lens.copy()
     if words:
         for i, (a, b) in enumerate(bd):
-            end = max((round(t1 * sr) for t0, t1 in words if t0 * sr < b and t1 * sr > a), default=a)
+            timed = [(t0, t1) for t0, t1 in words if t0 * sr < b and t1 * sr > a]
+            if timed:
+                # Word times can run late. Respect the measured opening and leave a guard at other joins.
+                onset = min(t0 for t0, _ in timed)
+                onset = min(onset, first_onset) if i == 0 and first_onset is not None else onset - 0.04
+                lead = max(0, round(onset * sr) - a)
+                cover_clicks(y[offs[i] : offs[i] + lead], sr)
+            end = max((round(t1 * sr) for _, t1 in timed), default=a)
             tail_room[i] = max(0, b - end)
             if i + 1 < len(bd) and b < bd[i + 1][0]:
                 start = max(end + round(0.08 * sr), b - round(0.35 * sr))
@@ -162,6 +170,7 @@ def splice(
     joins: str = "crossfade",
     crossfade_ms: float = 10.0,
     words: list[tuple[float, float]] | None = None,
+    first_onset: float | None = None,
 ) -> None:
     """Concatenate the kept pieces of src (``joins``: see ``splice_pcm``). Untimed fades use the v0.1 ffmpeg splice."""
     if joins == "fade" and not words:
@@ -199,7 +208,16 @@ def splice(
         from scipy import signal  # noqa: PLC0415
 
         x, sr = signal.resample_poly(x, 48000, sr).astype(np.float32), 48000
-    y = splice_pcm(x, sr, pieces, mode=joins, crossfade_ms=crossfade_ms, fade_ms=fade_ms, words=words)
+    y = splice_pcm(
+        x,
+        sr,
+        pieces,
+        mode=joins,
+        crossfade_ms=crossfade_ms,
+        fade_ms=fade_ms,
+        words=words,
+        first_onset=first_onset,
+    )
     gaps = [max(0, round((float(b["out0"]) - float(a["out1"])) * sr)) for a, b in zip(pieces, pieces[1:])]
     for i, n in reversed([(i, n) for i, n in enumerate(gaps) if n]):
         at = sum(round((float(p["src1"]) - float(p["src0"])) * sr) for p in pieces[: i + 1])
@@ -485,6 +503,7 @@ def audio(ctx: Ctx) -> None:
         joins=joins,
         crossfade_ms=float(A.get("crossfade_ms", 10.0)),
         words=src_words,
+        first_onset=(edl.get("edges") or {}).get("onset"),
     )
     intro_file = str(ctx.p("render.intro") or "")
     if (edl.get("intro") or {}).get("place") == "after_hook" and intro_file:

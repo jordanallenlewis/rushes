@@ -553,7 +553,7 @@ def fit_edges(
         offset = max(0, round((frame_start - 0.01) * sr))
         for _, end, _ in click_spans(samples[offset : round(onset * sr)], sr):
             after = math.ceil((offset + end) * fps / sr) / fps
-            if p0["src0"] < after <= onset - min_lead_s:
+            if p0["src0"] < after <= onset - max(min_lead_s, BUS_HEAD_S):
                 p0["src0"] = after
     clean_start, clean_reason, needs_fade = clean_inpoint(p0["src0"], onset, min_lead_s, face_samples)
     p0["src0"] = clean_start

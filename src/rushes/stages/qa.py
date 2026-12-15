@@ -2785,6 +2785,21 @@ EDGE_WORDS = {
 }
 
 
+def _edge_heal(r: QARun) -> dict:
+    info = r.info["edges"]
+    start, end = info["start"], info["end"]
+    frame = 1.0 / max(r.fps, 1.0)
+    bounds = {}
+    if start.get("lead_ok") is False or start.get("scene_ok") is False:
+        bounds["min_lead_s"] = round(float(r.Q.get("min_lead_s", edgelib.MIN_START_LEAD)) + frame, 4)
+    if end.get("tail_ok") is False:
+        bounds["min_tail_s"] = round(float(r.Q.get("min_tail_s", 0.3)) + frame, 4)
+    heal: dict = {"edges": bounds} if bounds else {}
+    if any(side.get("bus_ok") is False for side in (start, end)):
+        heal["audio"] = True
+    return heal
+
+
 def edges_problem(info: object) -> str:
     """The failed ``edges_clean`` checks (``info.edges``), in words."""
     got = [
@@ -2937,13 +2952,7 @@ def qa(ctx: Ctx) -> None:
     log(f"qa: {'PASS' if not failed else 'FAIL'} " + " ".join(f"{k}={'ok' if ok else 'X'}" for k, ok in g.items()))
     if failed:
         if not ctx.p("review.signoff", False):
-            heal: dict = {}
-            if "edges_clean" in failed:
-                frame = 1.0 / max(r.fps, 1.0)
-                heal["edges"] = {
-                    "min_lead_s": round(float(Q.get("min_lead_s", edgelib.MIN_START_LEAD)) + frame, 4),
-                    "min_tail_s": round(float(Q.get("min_tail_s", 0.3)) + frame, 4),
-                }
+            heal = _edge_heal(r) if "edges_clean" in failed else {}
             if "overlays_not_blank" in failed and r.info.get("overlay_heal"):
                 heal["overlays"] = r.info["overlay_heal"]
             if heal:
