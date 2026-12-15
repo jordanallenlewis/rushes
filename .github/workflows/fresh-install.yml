@@ -27,6 +27,12 @@ on:
       - .dockerignore
       - .github/workflows/fresh-install.yml
       - .github/workflows/release.yml
+      # as under pull_request: an audio-chain change that reaches main also runs the fresh-asr sample take (#211)
+      - src/rushes/audio/**
+      - src/rushes/audiolab.py
+      - src/rushes/stages/audio.py
+      - src/rushes/stages/qa.py
+      - examples/sample-take/**
   pull_request:
     paths:
       - pyproject.toml
