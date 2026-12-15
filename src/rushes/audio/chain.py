@@ -1105,7 +1105,10 @@ def finish(voice: Path, words: Words, cfg: dict, work: Path, beds_fn: BedsFn | N
             break
         if len(boom["rounds"]) == 2:
             boom["round_limit_reached"] = True
-            steps.append("boom match: still over limit after two rounds")
+            message = f"boom match: still over the limit after two rounds ({after:g} dB, limit {match['limit_db']:g} dB)"
+            warn.append(message)
+            steps.append(f"WARNING: {message}")
+            log("audio: WARNING: " + message)
             break
         x, match = boom_match(x, sr, x_in, max_boom)
 

@@ -401,3 +401,23 @@ def test_boom_match_preserves_centred_peak_headroom(tmp_path):
     assert info["unreachable"] and not info["rounds"]
     assert any("unreachable" in step for step in skipped["steps"])
     assert np.array_equal(sf.read(tmp_path / "voice_bus.wav")[0], sf.read(baseline / "voice_bus.wav")[0])
+
+
+def test_boom_match_warns_when_two_rounds_do_not_reach_the_limit(tmp_path, monkeypatch):
+    from rushes.audio import chain
+
+    # every round cuts, and peak catching always puts the share back over the limit
+    monkeypatch.setattr(
+        chain,
+        "boom_match",
+        lambda x, sr, ref, max_boom=chain.BOOM_MAX: (x, {"shelf_db": -0.1, "limit_db": -6.0, "before_sub150_ratio": -5.0}),
+    )
+    monkeypatch.setattr(chain, "tone_ratios", lambda x, sr: {"sub150_ratio": -5.0})
+    t = np.arange(3 * SR) / SR
+    src = tmp_path / "voice.wav"
+    sf.write(src, 0.2 * np.sin(2 * np.pi * 900 * t), SR, subtype="FLOAT")
+    cfg = {"highpass": 0, "denoise": "off", "deplosive": False, "expander": False, "warmth": False, "deesser": False}
+    rep = chain.finish(src, [], cfg, tmp_path)
+    boom = rep["stages"]["boom_match"]
+    assert len(boom["rounds"]) == 2 and boom["round_limit_reached"]
+    assert any("still over the limit after two rounds" in w for w in rep["warnings"])
