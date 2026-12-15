@@ -94,8 +94,8 @@ Every open retouch model found is generative (GFPGAN, CodeFormer), so none is us
 - `work/skin.json` (`rushes.skin/1`): per piece the frames, rush range, frames with a face and quality measurements in
   full-scale units (1/255 = one 8-bit level): `change_mean` (mean absolute change over skin, mask >= 0.5), `texture`
   (legacy Laplacian variance), `texture_kept` (high-frequency luma energy, retouched over source), `mask_softness`
-  (the narrowest 10--90 % edge width divided by face width), and `patch_gradient` (maximum spatial gradient of the
-  luma difference map after a Gaussian average scaled from 1 px to 2 px with face width, normalised inside the skin
+  (the narrowest 10--90 % edge width divided by face width), and `patch_gradient` (the worst sampled frame's 99th-percentile
+  spatial gradient of the luma difference map after a Gaussian average scaled from 1 px to 2 px with face width, normalised inside the skin
   mask so outside zeros do not make an edge). These four quality fields are measured on at most 12 face frames.
   `shimmer` is the frame-to-frame change of the unrounded change layer over skin, motion-compensated: the previous frame's layer is
   warped onto this frame by the same landmark affine fit, so a retouch that simply moves with the face does not count.
