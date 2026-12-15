@@ -283,3 +283,41 @@ def test_warmth_guard_accounts_for_boom_headroom_used_by_eq(ctx_factory, tmp_pat
     assert 0 <= info["bell_db"] < 1.45
     assert finished_rise <= BOOM_SOURCE_RISE
     assert _qa(ctx_factory, tmp_path, voice, source).gates["boom"]
+
+
+def test_low_shelf_response():
+    from rushes.audio.dsp import lowshelf_sos
+
+    _, h = signal.sosfreqz(lowshelf_sos(150, -3.0, SR), worN=[0, 150, 3000], fs=SR)
+    assert 20 * np.log10(abs(h)) == pytest.approx([-3.0, -1.5, 0.0], abs=0.01)
+
+
+def test_boom_match_corrects_leveler_rise_on_voice_bus(tmp_path):
+    from rushes.audio.chain import BOOM_MATCH_MAX, finish
+    from rushes.audiolab import BOOM_SOURCE_RISE, tone_ratios
+
+    # The compressor pulls down loud mid-band syllables more than the quiet low notes.
+    t = np.arange(6 * SR) / SR
+    x = np.where(t % 3 < 2.25, 0.1 * np.sin(2 * np.pi * 100 * t), 0.325 * np.sin(2 * np.pi * 900 * t))
+    src = tmp_path / "voice.wav"
+    sf.write(src, x, SR, subtype="FLOAT")
+    cfg = {"highpass": 0, "denoise": "off", "deplosive": False, "expander": False, "warmth": False, "deesser": False}
+    rep = finish(src, [], cfg, tmp_path)
+    info = rep["stages"]["boom_match"]
+    source = tone_ratios(x, SR)["sub150_ratio"]
+    assert info["before_sub150_ratio"] > max(-6.0, source + BOOM_SOURCE_RISE)
+    assert -BOOM_MATCH_MAX <= info["shelf_db"] < 0
+    voice, sr = sf.read(tmp_path / "voice_bus.wav", dtype="float32")
+    after = tone_ratios(voice, sr)["sub150_ratio"]
+    assert after == info["after_sub150_ratio"]
+    assert round(after - source, 2) <= BOOM_SOURCE_RISE - 0.1
+
+
+def test_boom_match_leaves_a_bassy_source_unchanged():
+    from rushes.audio.chain import boom_match
+
+    x = _voiced(100.0)
+    y, info = boom_match(x, SR, x)
+    assert info["before_sub150_ratio"] > -6.0
+    assert info["shelf_db"] == 0
+    assert np.array_equal(x, y)

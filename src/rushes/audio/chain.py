@@ -48,6 +48,7 @@ from ..audiolab import (
     speech_hf_ratio,
     speech_level_series,
     speech_phrases,
+    tone_ratios,
 )
 from ..util import log, which
 from .dsp import (
@@ -58,6 +59,7 @@ from .dsp import (
     highshelf_sos,
     integrated_loudness,
     limit,
+    lowshelf_sos,
     momentary,
     peak_blocks,
     peaking_sos,
@@ -82,7 +84,8 @@ BED_HEADROOM = 1.0  # dB: with soundscape beds, the most master gain over what t
 SPEECH_PAD = 0.1  # s: speech activity is the words widened by this on each side
 CENTRE_DB = 3.01  # dB: how much lower each channel's level (and peak) sits than the mono voice's
 BELL_LOW = 160.0  # Hz: the warmth bell's lowest centre, above qa's boom band (under 150 Hz)
-BOOM_RISE = 0.2  # dB: reserve for the later de-esser and dynamics stages to reshape the sub-150 share
+BOOM_RISE = 0.2  # dB: local warmth limit only; boom_match checks the voice after dynamics
+BOOM_MATCH_MAX = 3.0  # dB: maximum corrective low shelf
 BOOM_SAFETY = 0.05  # dB: measurement headroom under the QA boom limits
 BOOM_MAX = -6.0  # dB: default qa.max_boom, overridden internally when the profile changes it
 BOOM_F0 = 110.0  # Hz: only a voice well below a normal male pitch is inherently at risk from the chest bell
@@ -700,6 +703,32 @@ def tone_match(
     return y, info
 
 
+def boom_match(x: np.ndarray, sr: int, ref: np.ndarray, max_boom: float = BOOM_MAX) -> tuple[np.ndarray, dict]:
+    """Check both QA boom limits after dynamics and trim only the excess below 150 Hz."""
+    source = tone_ratios(ref, sr)["sub150_ratio"]
+    before = tone_ratios(x, sr)["sub150_ratio"]
+    info = {"source_sub150_ratio": source, "before_sub150_ratio": before, "after_sub150_ratio": before, "shelf_db": 0.0}
+    if source is None or before is None:
+        return x, info
+    # Either limit passes QA. Leave a small dead band between triggering and correcting.
+    limit_db = max(max_boom, source + BOOM_SOURCE_RISE)
+    if before <= limit_db - BOOM_SAFETY:
+        return x, info
+
+    # Search in hundredths of a dB so the audit records the exact cut. Always filter the original.
+    lo, hi = 1, round(100 * BOOM_MATCH_MAX)
+    while True:
+        cut = (lo + hi) // 2
+        y = signal.sosfilt(lowshelf_sos(BOOM_CUT, -cut / 100, sr), x).astype(np.float32)
+        after = tone_ratios(y, sr)["sub150_ratio"]
+        if lo == hi:
+            return y, info | {"shelf_db": -cut / 100, "after_sub150_ratio": after}
+        if after is not None and after <= limit_db - 2 * BOOM_SAFETY:
+            hi = cut
+        else:
+            lo = cut + 1
+
+
 def leveler(
     x: np.ndarray,
     sr: int,
@@ -1046,6 +1075,12 @@ def finish(voice: Path, words: Words, cfg: dict, work: Path, beds_fn: BedsFn | N
     x, S["peak_catcher"] = peak_catcher(x, sr, min(PEAK_OVER, tp - 0.6 - target + CENTRE_DB))  # centred: under the ceiling
     x = _finite(x, "peak catcher", S)
     steps.append(f"peak catcher at {S['peak_catcher']['ceiling_dbfs']} dBFS")
+
+    # Peak catching can itself raise the low-end share. Only linear gain remains on the voice bus.
+    x, S["boom_match"] = boom_match(x, sr, x_in, float(C.get("max_boom", BOOM_MAX)))
+    x = _finite(x, "boom match", S)
+    if S["boom_match"]["shelf_db"]:
+        steps.append(f"boom match: low shelf {S['boom_match']['shelf_db']:+.2f} dB at {BOOM_CUT:g} Hz")
 
     gv = target - integrated_loudness(x, sr)
     vbus = _finite((x * undb(gv)).astype(np.float32), "voice bus", S)

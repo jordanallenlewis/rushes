@@ -457,7 +457,7 @@ def _inputs(ctx: Ctx) -> list[Path]:
 
 @stage(
     "audio",
-    version=2,
+    version=3,
     reads=[
         *("audio", "cut.fade_ms", "qa.loudness_tolerance", "qa.max_true_peak"),
         *("qa.min_crest", "qa.max_limiter_share", "qa.max_pause_floor", "qa.max_boom", "qa.warn_only"),
