@@ -321,3 +321,83 @@ def test_boom_match_leaves_a_bassy_source_unchanged():
     assert info["before_sub150_ratio"] > -6.0
     assert info["shelf_db"] == 0
     assert np.array_equal(x, y)
+
+
+def test_boom_match_leaves_audio_just_under_limit_unchanged():
+    from rushes.audio.chain import boom_match
+
+    t = np.arange(3 * SR) / SR
+    ref = 0.1 * np.sin(2 * np.pi * 1000 * t)
+    x = (ref + 0.0575 * np.sin(2 * np.pi * 100 * t)).astype(np.float32)
+    y, info = boom_match(x, SR, ref)
+    assert info["before_sub150_ratio"] == -6.04
+    assert info["limit_db"] == -6.0
+    assert info["shelf_db"] == 0
+    assert np.array_equal(x, y)
+
+
+def _bass_with_transients(burst_gain: float) -> np.ndarray:
+    t = np.arange(4 * SR) / SR
+    bursts = np.sin(2 * np.pi * 3000 * t) * (t % 0.5 < 0.002)
+    return (0.05 * (np.sin(2 * np.pi * 100 * t) + burst_gain * bursts)).astype(np.float32)
+
+
+def test_boom_match_skips_unreachable_cut():
+    from rushes.audio.chain import boom_match
+
+    x = _bass_with_transients(3)
+    ref = 0.1 * np.sin(2 * np.pi * 1000 * np.arange(len(x)) / SR)
+    y, info = boom_match(x, SR, ref)
+    assert info["unreachable"]
+    assert info["after_sub150_ratio"] == info["before_sub150_ratio"] > info["limit_db"]
+    assert info["shelf_db"] == 0
+    assert np.array_equal(x, y)
+
+
+def test_boom_match_preserves_centred_peak_headroom(tmp_path):
+    from rushes.audio.chain import CENTRE_DB, finish
+    from rushes.audio.dsp import integrated_loudness, true_peak_db
+    from rushes.audiolab import tone_ratios
+
+    src = tmp_path / "voice.wav"
+    sf.write(src, _bass_with_transients(9.25), SR, subtype="FLOAT")
+    cfg = {
+        "target_lufs": -14.0,
+        "true_peak": -1.5,
+        "highpass": 0,
+        "denoise": "off",
+        "deplosive": False,
+        "expander": False,
+        "warmth": False,
+        "compress": False,
+        "deesser": False,
+        "tone_match": False,
+    }
+
+    def centred_peak(work: Path) -> float:
+        voice, sr = sf.read(work / "voice_bus.wav", dtype="float32")
+        return true_peak_db(voice, sr) + cfg["target_lufs"] - integrated_loudness(voice, sr) - CENTRE_DB
+
+    baseline = tmp_path / "baseline"
+    # Disable matching for the comparison only.
+    finish(src, [], cfg | {"max_boom": 0.0}, baseline)
+    rep = finish(src, [], cfg, tmp_path)
+    boom = rep["stages"]["boom_match"]
+    assert 1 <= len(boom["rounds"]) <= 2
+    assert boom["rounds"][0]["peak_catcher"]["gr_max_db"] > 0
+    voice, sr = sf.read(tmp_path / "voice_bus.wav", dtype="float32")
+    assert boom["after_sub150_ratio"] == tone_ratios(voice, sr)["sub150_ratio"]
+    peak = centred_peak(tmp_path)
+    assert peak <= centred_peak(baseline) + 0.1
+    assert peak <= cfg["true_peak"] - 0.1
+    assert rep["limiter_share"] <= 0.05
+
+    # Stronger bursts make the target unreachable after the initial catch. The
+    # warning must survive finish(), and no shelf or extra catch may touch the bus.
+    sf.write(src, _bass_with_transients(16), SR, subtype="FLOAT")
+    finish(src, [], cfg | {"max_boom": 0.0}, baseline)
+    skipped = finish(src, [], cfg, tmp_path)
+    info = skipped["stages"]["boom_match"]
+    assert info["unreachable"] and not info["rounds"]
+    assert any("unreachable" in step for step in skipped["steps"])
+    assert np.array_equal(sf.read(tmp_path / "voice_bus.wav")[0], sf.read(baseline / "voice_bus.wav")[0])

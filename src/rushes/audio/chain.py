@@ -704,26 +704,34 @@ def tone_match(
 
 
 def boom_match(x: np.ndarray, sr: int, ref: np.ndarray, max_boom: float = BOOM_MAX) -> tuple[np.ndarray, dict]:
-    """Check both QA boom limits after dynamics and trim only the excess below 150 Hz."""
+    """Leave passing or unmeasurable audio untouched. On a boom violation, search for the smallest
+    0.01 dB shelf cut reaching twice BOOM_SAFETY below the more permissive QA limit. If the target
+    is unreachable within BOOM_MATCH_MAX, report it and return the original samples.
+    """
     source = tone_ratios(ref, sr)["sub150_ratio"]
     before = tone_ratios(x, sr)["sub150_ratio"]
     info = {"source_sub150_ratio": source, "before_sub150_ratio": before, "after_sub150_ratio": before, "shelf_db": 0.0}
     if source is None or before is None:
         return x, info
-    # Either limit passes QA. Leave a small dead band between triggering and correcting.
-    limit_db = max(max_boom, source + BOOM_SOURCE_RISE)
-    if before <= limit_db - BOOM_SAFETY:
+    # QA compares the source delta rounded to hundredths, as are the measured ratios.
+    limit_db = max(max_boom, round(source + BOOM_SOURCE_RISE, 2))
+    info["limit_db"] = limit_db
+    if before <= limit_db:
         return x, info
 
     # Search in hundredths of a dB so the audit records the exact cut. Always filter the original.
+    target = round(limit_db - 2 * BOOM_SAFETY, 10)  # avoid rejecting equality from subtraction noise
     lo, hi = 1, round(100 * BOOM_MATCH_MAX)
     while True:
         cut = (lo + hi) // 2
         y = signal.sosfilt(lowshelf_sos(BOOM_CUT, -cut / 100, sr), x).astype(np.float32)
         after = tone_ratios(y, sr)["sub150_ratio"]
+        qualifies = after is not None and after <= target
         if lo == hi:
+            if not qualifies:
+                return x, info | {"unreachable": True}
             return y, info | {"shelf_db": -cut / 100, "after_sub150_ratio": after}
-        if after is not None and after <= limit_db - 2 * BOOM_SAFETY:
+        if qualifies:
             hi = cut
         else:
             lo = cut + 1
@@ -748,11 +756,11 @@ def leveler(
     return _gain_curve(x, g, step), {"mean_db": round(float(-g.mean()), 2), "p95_db": round(float(-np.percentile(g, 5)), 2)}
 
 
-def peak_catcher(x: np.ndarray, sr: int, over: float = PEAK_OVER) -> tuple[np.ndarray, dict]:
+def peak_catcher(x: np.ndarray, sr: int, over: float = PEAK_OVER, *, tolerance: float = 0.3) -> tuple[np.ndarray, dict]:
     """Look-ahead limiter so peaks end at most ``over`` dB above the loudness that is left: consonant transients only.
 
     Limiting lowers the loudness a little, so the ceiling is re-solved (a few secant steps) until peak-to-loudness is
-    ``over`` within 0.3 dB; the later linear gain then puts the peaks exactly ``over`` above the target."""
+    within ``tolerance`` dB of ``over``. Linear makeup preserves this peak-to-loudness ratio."""
     i_in = integrated_loudness(x, sr)
     pk = peak_blocks(x, sr)
 
@@ -764,7 +772,7 @@ def peak_catcher(x: np.ndarray, sr: int, over: float = PEAK_OVER) -> tuple[np.nd
     y, gr, p0 = run(c0)
     c1 = c0 + (over - p0)
     for _ in range(4):
-        if abs(p0 - over) <= 0.3 or c1 >= c0 + 6:
+        if abs(p0 - over) <= tolerance or c1 >= c0 + 6:
             break
         y1, gr1, p1 = run(c1)
         y, gr = y1, gr1
@@ -1072,15 +1080,44 @@ def finish(voice: Path, words: Words, cfg: dict, work: Path, beds_fn: BedsFn | N
         x = _finite(x, "tone match", S)
         if S["tone_match"]["shelf_db"]:
             steps.append(f"tone match: high shelf {S['tone_match']['shelf_db']:+.1f} dB at {HF_CUT * 0.8 / 1000:g} kHz")
-    x, S["peak_catcher"] = peak_catcher(x, sr, min(PEAK_OVER, tp - 0.6 - target + CENTRE_DB))  # centred: under the ceiling
+    over = min(PEAK_OVER, tp - 0.6 - target + CENTRE_DB)  # centred: under the ceiling
+    x, S["peak_catcher"] = peak_catcher(x, sr, over)
     x = _finite(x, "peak catcher", S)
     steps.append(f"peak catcher at {S['peak_catcher']['ceiling_dbfs']} dBFS")
 
-    # Peak catching can itself raise the low-end share. Only linear gain remains on the voice bus.
-    x, S["boom_match"] = boom_match(x, sr, x_in, float(C.get("max_boom", BOOM_MAX)))
-    x = _finite(x, "boom match", S)
-    if S["boom_match"]["shelf_db"]:
-        steps.append(f"boom match: low shelf {S['boom_match']['shelf_db']:+.2f} dB at {BOOM_CUT:g} Hz")
+    # A shelf can raise peaks after loudness makeup. Catch them again after every cut, then
+    # check the resulting boom share. Allow one retry if catching transients raised it too far.
+    max_boom = float(C.get("max_boom", BOOM_MAX))
+    x, match = boom_match(x, sr, x_in, max_boom)
+    boom = S["boom_match"] = match | {"rounds": []}
+    while match["shelf_db"]:
+        x = _finite(x, "boom match", S)
+        # Keep the same ceiling but solve more closely. The usual 0.3 dB tolerance can leave
+        # a measurable peak increase after makeup on transient-heavy takes.
+        x, catcher = peak_catcher(x, sr, over, tolerance=0.05)
+        x = _finite(x, "peak catcher", S)
+        after = tone_ratios(x, sr)["sub150_ratio"]
+        boom["rounds"].append(match | {"peak_catcher": catcher, "post_peak_sub150_ratio": after})
+        boom["shelf_db"] = round(sum(r["shelf_db"] for r in boom["rounds"]), 2)
+        boom["after_sub150_ratio"] = after
+        steps.append(f"boom match: low shelf {match['shelf_db']:+.2f} dB at {BOOM_CUT:g} Hz, peaks caught again")
+        if after is None or after <= match["limit_db"]:
+            break
+        if len(boom["rounds"]) == 2:
+            boom["round_limit_reached"] = True
+            steps.append("boom match: still over limit after two rounds")
+            break
+        x, match = boom_match(x, sr, x_in, max_boom)
+
+    if match.get("unreachable"):
+        boom["unreachable"] = True
+        message = (
+            f"boom match: target unreachable with a {BOOM_MATCH_MAX:g} dB cut "
+            f"({match['before_sub150_ratio']:g} dB, limit {match['limit_db']:g} dB), shelf skipped"
+        )
+        warn.append(message)
+        steps.append(f"WARNING: {message}")
+        log("audio: WARNING: " + message)
 
     gv = target - integrated_loudness(x, sr)
     vbus = _finite((x * undb(gv)).astype(np.float32), "voice bus", S)
