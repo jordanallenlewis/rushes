@@ -99,3 +99,19 @@ def test_registry_path_last_resort_is_the_working_folder_then_a_clear_error(tmp_
         raise AssertionError("expected FileNotFoundError")
     cwd = _reg(tmp_path / "components" / "registry.yaml", "cwd")
     assert deps.registry_path(pkg_dir=pkg) == cwd
+
+
+def test_vendored_components_are_never_auto_bumped(monkeypatch):
+    """A vendored copy's pin is the revision in the repo; the nightly job must not move it without the files."""
+    from rushes import deps
+
+    vendored = [c for c in deps.load() if str(c.get("install", "")).startswith("vendored")]
+    assert len(vendored) >= 4
+    for c in vendored:
+        assert c.get("auto_bump") is False, c["id"]
+    (c,) = [c for c in vendored if c["id"] == "auto-editor-official-skills"]
+    monkeypatch.setattr(deps, "latest", lambda src: "0123456789abcdef")
+    row = deps.check_one(c)
+    assert row["status"] == "outdated" and row["auto_bump"] is False  # still reported, never bumped unattended
+    free = dict(c, auto_bump=None)
+    assert deps.check_one(free)["auto_bump"] is True  # the opt-out is what stops it, not the pin's shape
