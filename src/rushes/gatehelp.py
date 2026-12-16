@@ -312,6 +312,12 @@ GATE_HELP: dict[str, GateHelp] = {
         "Inspect the flagged master frames and re-render. For gaps under 1 s, re-run broll to join the shots "
         "or raise broll.min_gap_s to leave a longer pause.",
     ),
+    "broll_readable": GateHelp(
+        "A data visual (a chart, a map with a legend: by its declared kind or its measured picture detail) is fully "
+        "visible for less than its read time; qa.json info.broll_unreadable lists the spans, read and visible seconds.",
+        "Re-run from the broll stage: it extends a data visual through the following sentences or leaves it out. "
+        "Give the insert a shorter transition_s, or a larger max_s, or let the speaker say more over it.",
+    ),
     "broll_no_bars": GateHelp(
         "A B-roll shot shows black bars (a pillarbox or letterbox) around its picture; qa.json info.broll_picture "
         "lists the spans and the bars measured on the master.",
