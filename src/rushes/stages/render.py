@@ -36,7 +36,7 @@ from ..render.compose import (
     soften_part_join,
 )
 from ..render.moves_io import load_dissolves, load_segments, moves_input
-from ..render.windows import Window, limit_runs, split_windows
+from ..render.windows import Window, limit_runs, split_range, split_windows
 from ..timeline import from_dicts, intro_frame_range, output_fps, video_offset_s, video_tail_clone_frames
 from ..util import log
 
@@ -153,6 +153,41 @@ def lead_pad_frames(edl: dict, fps: float) -> int:
     return max(0, round(float(edl.get("lead_pad_s") or 0.0) * fps))
 
 
+def _tail_pad(
+    wl: Window, tail_n: int, sources: WindowSources, overlays: list[dict], enc: EncoderChoice, one: Path, hold: Path
+) -> list[tuple[Path, int]]:
+    """The held last picture after the edit (``tail_n`` frames after window ``wl``, the edit's last), as parts. An
+    overlay that runs on past the edit (an end card that waits for the last word) keeps playing over the held picture:
+    the hold is then composed like the windows, on the last picture without those overlays."""
+    on = split_range(wl.f1, wl.f1 + tail_n, sources.fps, [o for o in overlays if str(o["id"]) in sources.overlays])
+    carried = {i for w in on for i in w.overlays}
+    last = replace(wl, out0=wl.out1 - 1 / sources.fps, f0=wl.f1 - 1, overlays=tuple(i for i in wl.overlays if i not in carried))
+    compose_window(last, sources, None, enc, one)
+    hold_frame(one, hold, tail_n, sources.fps, enc, sources.col)
+    if not carried:
+        return [(hold, tail_n)]
+    held = replace(
+        sources,
+        base=[(wl.f1, Source(str(hold), 0, tail_n))],  # the held picture, under the overlays that run on
+        pre=[],
+        cam_pre=[],
+        fit="pad",  # the held frame is already the output size
+        cam=None,
+        pip=None,
+        redact={},
+        base_size=None,
+        post=[],
+        moves=[],
+        dissolves={},
+    )
+    parts = []
+    for k, w in enumerate(on):
+        dst = one.with_name(f"tail_pad_{k:02d}.mkv")
+        compose_window(w, held, None, enc, dst)
+        parts.append((dst, w.frames))
+    return parts
+
+
 def tail_pad_frames(edl: dict, fps: float) -> int:
     """Frames of the held last picture the render puts after the edit (``edl.json`` ``tail_pad_s``)."""
     return max(0, round(float(edl.get("tail_pad_s") or 0.0) * fps))
@@ -247,7 +282,14 @@ def window_path(
         dissolves=load_dissolves(ctx),
     )
     rd = ctx.w(RENDER_DIR)
-    for old in [*rd.glob("window_*"), *rd.glob("intro*"), *rd.glob("outro*"), *rd.glob("joined*"), *rd.glob("audio*")]:
+    for old in [
+        *rd.glob("window_*"),
+        *rd.glob("intro*"),
+        *rd.glob("outro*"),
+        *rd.glob("joined*"),
+        *rd.glob("audio*"),
+        *rd.glob("tail_pad*"),
+    ]:
         old.unlink()
     boxes = redact_mod.load(ctx)
     sources.src_size = redact_mod.frame_size(ing["main"]) if boxes else (0, 0)  # decoded (rotated) size, like OCR's
@@ -303,10 +345,8 @@ def window_path(
     if tail_n and windows:  # the speech runs straight on in the source: hold the last picture after the last word
         one, hold = rd / "tail_pad_one.mkv", rd / "tail_pad.mkv"
         wl = windows[-1]
-        compose_window(replace(wl, out0=wl.out1 - 1 / fps, f0=wl.f1 - 1), sources, None, enc, one)
-        hold_frame(one, hold, tail_n, fps, enc, sources.col)
+        parts += _tail_pad(wl, tail_n, sources, overlays, enc, one, hold)
         bumper_frames += tail_n
-        parts.append((hold, tail_n))
         audio_segments.append((None, tail_n))
     for role, clip in [] if selected else _bumpers(ctx):  # a selected edit range never includes delivery bumpers
         insert_part = rd / f"{role}.mkv"

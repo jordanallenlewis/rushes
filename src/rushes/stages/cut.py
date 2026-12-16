@@ -22,10 +22,13 @@ import numpy as np
 from .. import edges as edgelib
 from .. import trims as trimlib
 from ..artifacts import read_artifact, write_artifact
+from ..contract import RushesError
 from ..intro import place_intro
 from ..lint import chapters as lint_chapters
 from ..media import conformed_frame_count, probe, video_stream
 from ..pipeline import Ctx, StageFailed, stage
+from ..templates import load_spec
+from ..templates import resolve as resolve_template
 from ..timeline import frame_pieces, from_dicts, master_offset_s, planned_bumpers, to_output
 from ..util import jload, log, run, stderr_of, which
 
@@ -948,6 +951,12 @@ def build_edl(ctx: Ctx, extra_cut: set[int] | None = None, _degraded: tuple[str,
             )
             else 0.0
         )
+        card_s = end_card_hold(ctx)
+        if card_s and allow_pad:  # the end card starts after the last word's tail beat and holds at least hold.min
+            short = tail_beat + card_s - edge_info["tail_s"]
+            tail_pad = max(tail_pad, math.ceil(short * out_fps - 1e-6) / out_fps if short > 1e-6 else 0.0)
+        if card_s:
+            edl["end_card_at"] = round(total - edge_info["tail_s"] + tail_beat, 4)  # output time the end card may start
         edl["tail_pad_s"] = round(tail_pad, 4)  # the render holds the last picture this long after the edit
         edl["fade_out_s"] = fade if fade and short_tail and not tail_pad else 0.0  # a tail pad holds the picture
         edl["master_tail_s"] = round(outro_s + tail_pad, 4)  # everything the master carries after the edit
@@ -1027,6 +1036,19 @@ def _cut_inputs(ctx: Ctx) -> list[Path]:
     return files
 
 
+def end_card_hold(ctx: Ctx) -> float:
+    """Seconds a configured end card (``graphics.end_card``) needs after the speech: its template's ``hold.min``; 0 when
+    graphics are off or no end card is configured. The cut keeps that much master after the last word's tail beat."""
+    ec = ctx.p("graphics.end_card") or {}
+    if not ctx.p("graphics.enabled", False) or not (ec.get("template") and ec.get("title")):
+        return 0.0
+    try:
+        spec = load_spec(resolve_template(str(ec["template"])))
+    except RushesError:
+        return 0.0  # the graphics stage reports the bad template
+    return max(0.0, float((spec.get("hold") or {}).get("min", 1.0)))
+
+
 @stage(
     "cut",
     version=5,
@@ -1043,6 +1065,8 @@ def _cut_inputs(ctx: Ctx) -> list[Path]:
         "render.fps",
         "qa.min_lead_s",
         "qa.min_tail_s",
+        "graphics.enabled",
+        "graphics.end_card",
         "review.signoff",
         "transcribe.language",
     ],

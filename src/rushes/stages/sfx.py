@@ -3,7 +3,8 @@
 The audio stage runs before moves and graphics (and the draft tier shares it), so it cannot hear their events. This
 pass runs after captions: it reads the events the run placed, keeps only the event groups allowed by
 ``sound.sfx_on`` (graphics only by default), then applies the cap (``soundscape.cap_events``), places each SFX
-centred under the voice and re-applies the master's true-peak limiter,
+centred under the voice, never on a word (``soundscape.clear_of_speech``: moved into a pause near its event or
+dropped), and re-applies the master's true-peak limiter,
 and writes ``work/mix_sfx.wav``. ``work/sfx.json`` (``rushes.sfx/1``) records every SFX with its R2 decision id
 (``sfx:<h>``: event kind + rush + the take time of the event), the asset with its licence, and ``mix``: the master
 audio the render muxes. With nothing placed ``mix`` is ``work/mix.wav`` itself, so ``sound.sfx = "off"`` delivers
@@ -130,7 +131,16 @@ def sfx(ctx: Ctx) -> None:
     from .audio import _words_out
 
     words = _words_out(ctx, edl["pieces"], set(edl.get("trimmed_words") or []))
+    clean, off_speech = ss.clear_of_speech(clean, sounds, sr, words, len(mix) / sr)  # never on the dialogue
+    doc["skipped"] = sorted([*doc["skipped"], *off_speech], key=lambda e: e["t"])
+    if not clean:
+        doc["reason"] = "every sound would land on speech"
+        write_artifact(ctx.w("sfx.json"), "sfx", doc)
+        log(f"sfx: nothing placed ({doc['reason']})")
+        return
     out, recs = ss.mix_sfx(mix, sr, clean, sounds, ref, float(P["under_db"]), words)
+    for rec in recs:
+        rec["span"] = [round(v, 4) for v in ss.sfx_span(float(rec["t"]), sounds[rec["asset"]], sr)]
     y, gr = master_limit(out, sr, float(ctx.p("audio.true_peak", -1.5)))
     sf.write(str(ctx.w(OUT)), y, sr, subtype="FLOAT")
     for r in recs:

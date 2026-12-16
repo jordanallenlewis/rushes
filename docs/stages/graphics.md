@@ -94,7 +94,7 @@ Alternatives: Remotion 4.x (plugin only, source-available), Playwright stills (t
 | `graphics.links` | `{}` | Spoken phrase -> `{ label, url }`. |
 | `graphics.chapter_cards` | `true` | A card at each chapter after the first. |
 | `graphics.subscribe` | `false` | One silent three-second subscribe-and-bell click after value has landed. |
-| `graphics.end_card` | `{ template = "", title = "", subtitle = "" }` | End card (off while template or title is empty): `end-card/clean` covers the whole frame for the last `graphics.hold` seconds (after the last word when at least its 3 s minimum fits), fading in over 0.5 s; the subtitle carries a credit line. |
+| `graphics.end_card` | `{ template = "", title = "", subtitle = "" }` | End card (off while template or title is empty): `end-card/clean` covers the whole frame for the last `graphics.hold` seconds, starting after the last word and the cut's tail beat (`cut.tail`); the cut holds the last picture so its 3 s minimum always fits there and the card runs on over that hold; it fades in over 0.5 s; the subtitle carries a credit line. |
 | `graphics.title_card` | `{ template = "", title = "", subtitle = "", hold = 0.0 }` | Title card from the first frame for `hold` seconds (0 = `graphics.hold`); off while template or title is empty. Built-in: `title-card/clean`. |
 | `graphics.callouts` | `{}` | Spoken phrase -> `{ title, subtitle, template, hold }`: a card (default `stat-card/<style>`, a big figure and a label) at the first mention that can be shown. |
 | `graphics.min_gap` | `20.0` | Seconds between link cards. |

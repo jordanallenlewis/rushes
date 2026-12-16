@@ -733,6 +733,11 @@ def test_sting_clear_of_speech_uses_master_energy_and_aligned_word_end():
     r = SimpleNamespace(**{**base, "gates": {}, "info": {}, "words_out": [[4.0, 4.4, "word"]]})
     sting_clear_of_speech_gate(r, energy)
     assert r.gates["sting_clear_of_speech"] is True
+    # a held lead-in picture in front of the edit: the edit's word ends move by it in master time (#90)
+    edl = {**base["edl"], "lead_pad_s": 0.1, "master_offset_s": 0.1}
+    r = SimpleNamespace(**{**base, "edl": edl, "gates": {}, "info": {}, "words_out": [[3.9, 4.4, "word"]]})
+    sting_clear_of_speech_gate(r, energy)
+    assert r.info["sting_clear_of_speech"]["word_end_s"] == 4.5 and r.gates["sting_clear_of_speech"] is False
 
 
 def test_insert_flat_asset_frames_are_exempt_but_other_flat_frames_fail(monkeypatch):

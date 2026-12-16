@@ -457,8 +457,9 @@ def sting_clear_of_speech_gate(r: QARun, envelope: np.ndarray) -> None:
     span = _intro_master_range(r)
     if span is None or not r.words_out or not len(envelope):
         return
-    boundary = span[0] / r.fps
-    before = [float(w[1]) for w in r.words_out if float(w[1]) <= boundary + 1e-6]
+    boundary = span[0] / r.fps  # master time; the output words are in edit time, after what the master carries in front
+    offset = master_offset_s(r.edl, r.master_json)
+    before = [float(w[1]) + offset for w in r.words_out if float(w[1]) + offset <= boundary + 1e-6]
     if not before:
         return
     word_end = max(before)
@@ -476,6 +477,68 @@ def sting_clear_of_speech_gate(r: QARun, envelope: np.ndarray) -> None:
         "window_level_dbfs": round(level, 1),
         "floor_dbfs": round(floor, 1),
     }
+
+
+END_CARD_RELEASE_S = 0.12  # an end card starts at least this long after the last word (as a sting, #90)
+
+
+def end_card_speech_check(cues: list[dict], words: list, release: float = END_CARD_RELEASE_S) -> tuple[bool | None, dict]:
+    """``end_card_clear_of_speech``: the end card (``graphics.json`` cue of kind ``end-card``, edit time) starts at least
+    ``release`` after the last word before it and no word (``words_out``, ``[t0, t1, text]``) plays under it. ``(None,
+    {})`` without an end card or words."""
+    ends = [c for c in cues if c.get("kind") == "end-card"]
+    if not ends or not words:
+        return None, {}
+    t0, t1 = float(ends[-1]["out0"]), float(ends[-1]["out1"])
+    under = [w for w in words if float(w[1]) > t0 - release + 1e-3 and float(w[0]) < t1]
+    last = max((float(w[1]) for w in words if float(w[0]) < t1), default=None)
+    info = {
+        "card_s": round(t0, 3),
+        "last_word_end_s": round(last, 3) if last is not None else None,
+        "gap_ms": round((t0 - last) * 1000, 1) if last is not None else None,
+        "under": [{"t0": round(float(w[0]), 3), "text": str(w[2]) if len(w) > 2 else ""} for w in under][:10],
+    }
+    return not under, info
+
+
+def end_card_clear_of_speech_gate(r: QARun) -> None:
+    """``end_card_clear_of_speech`` (`end_card_speech_check`) on ``work/graphics.json``; a warning only when the profile
+    allows speech under the end card (``qa.end_card_over_speech``)."""
+    doc = r.art("work/graphics.json", "graphics", {}) or {}
+    ok, info = end_card_speech_check(doc.get("cues") or [], r.words_out)
+    if ok is None:
+        return
+    r.gates["end_card_clear_of_speech"] = ok
+    r.info["end_card_clear_of_speech"] = info
+    if r.Q.get("end_card_over_speech", False):
+        r.warn_only.add("end_card_clear_of_speech")
+
+
+def sfx_speech_check(events: list[dict], words: list, tol: float = 1e-3) -> tuple[bool | None, dict]:
+    """``sfx_clear_of_speech``: no placed sound (``sfx.json`` events with their ``span``, edit time) overlaps a word
+    (``words_out``). ``(None, {})`` without placed sounds that record a span."""
+    spans = [e for e in events if e.get("span")]
+    if not spans:
+        return None, {}
+    on = []
+    for e in spans:
+        a, b = float(e["span"][0]), float(e["span"][1])
+        hit = next((w for w in words if float(w[0]) < b - tol and a + tol < float(w[1])), None)
+        if hit is not None:
+            on.append({"id": e.get("id"), "ref": e.get("ref"), "span": e["span"], "word": str(hit[2]) if len(hit) > 2 else ""})
+    return not on, {"sounds": len(spans), "on_speech": on[:10]}
+
+
+def sfx_clear_of_speech_gate(r: QARun) -> None:
+    """``sfx_clear_of_speech`` (`sfx_speech_check`) on ``work/sfx.json``."""
+    doc = r.art("work/sfx.json", "sfx", {}) or {}
+    if "sfx" in (r.ctx.p("stages.skip") or []):
+        return
+    ok, info = sfx_speech_check(doc.get("events") or [], r.words_out)
+    if ok is None:
+        return
+    r.gates["sfx_clear_of_speech"] = ok
+    r.info["sfx_clear_of_speech"] = info
 
 
 def flat_frame_indices(frames: np.ndarray, max_std: float = 1.5, max_range: float = 5.0) -> list[int]:
@@ -2555,6 +2618,8 @@ GATE_FAMILIES: list[Callable[[QARun], None]] = [
     lip_sync_gate,
     screen_master_gates,
     edit_gates,
+    end_card_clear_of_speech_gate,
+    sfx_clear_of_speech_gate,
     disfluency_family,
     align_family,
     edges_gates,

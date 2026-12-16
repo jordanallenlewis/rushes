@@ -1436,6 +1436,11 @@ SPEC: dict[str, dict[str, tuple]] = {
             "edges_clean gate: the master runs at least this long (s) after its last word, so it never ends on the word.",
             {"minimum": 0},
         ),
+        "end_card_over_speech": (
+            B,
+            "end_card_clear_of_speech gate as a warning only: allow speech under the end card (a closing line read over it).",
+            {},
+        ),
         "tail_max_jump": (
             F,
             "tail_continuity gate: the largest step in mean luma (8-bit levels; chroma half of it) between two frames "

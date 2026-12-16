@@ -668,6 +668,53 @@ def accent_peak(y: np.ndarray, sr: int) -> int:
     return int(np.argmax(rms_env_db(y, max(1, round(sr * 0.01)))))
 
 
+SFX_SLIDE_S = 0.3  # s: a sound may move this far from its picture event to stay clear of speech
+SFX_SPEECH_GUARD_S = 0.05  # s: and keeps this far from a word on either side
+
+
+def sfx_span(t: float, y: np.ndarray, sr: int) -> tuple[float, float]:
+    """Output time the sound ``y`` (peaking on its event at ``t``, ``mix_sfx``) occupies."""
+    y = y.mean(1) if y.ndim > 1 else y
+    a = t - accent_peak(y, sr) / sr
+    return a, a + len(y) / sr
+
+
+def clear_of_speech(
+    placed: list[dict],
+    sounds: dict[str, np.ndarray],
+    sr: int,
+    words: list[tuple[float, float]],
+    end: float,
+    slide: float = SFX_SLIDE_S,
+    guard: float = SFX_SPEECH_GUARD_S,
+) -> tuple[list[dict], list[dict]]:
+    """Keep every sound off the dialogue: a sound whose span (``sfx_span``) touches a word (``words``, output-time
+    ``(t0, t1)``, padded by ``guard``) moves to the nearest time within ``slide`` of its event where it lands in a pause,
+    else it is dropped with the reason, as is one that would run past the edit's audio (``end``) or start before it.
+    Returns (kept, each with ``t`` moved and ``moved_s`` when it moved; dropped)."""
+    busy = sorted((a - guard, b + guard) for a, b in words)
+    kept: list[dict] = []
+    dropped: list[dict] = []
+    for e in placed:
+        y = np.asarray(sounds[e["asset"]], np.float32)
+        a0, b0 = sfx_span(float(e["t"]), y, sr)
+        length, lead = b0 - a0, float(e["t"]) - a0
+
+        def clear(a: float, length: float = length) -> bool:
+            return a >= 0.0 and a + length <= end + 1e-9 and not any(x < a + length and a < y_ for x, y_ in busy)
+
+        starts = [a0] + [y_ for _, y_ in busy] + [x - length for x, _ in busy]  # flush against a word, either side
+        ok = sorted((abs(a - a0), a) for a in starts if abs(a - a0) <= slide + 1e-9 and clear(a))
+        if not ok:
+            why = "would land on speech" if a0 >= 0.0 and b0 <= end + 1e-9 else "would run outside the edit's audio"
+            dropped.append({**e, "reason": f"{why} (no pause within {slide:g} s of the event)"})
+            continue
+        a = ok[0][1]
+        moved = round(a - a0, 4)
+        kept.append({**e, "t": a + lead} | ({"moved_s": moved} if abs(moved) > 1e-6 else {}))
+    return kept, dropped
+
+
 def mix_sfx(
     mix: np.ndarray,
     sr: int,
