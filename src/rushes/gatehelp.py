@@ -316,7 +316,8 @@ GATE_HELP: dict[str, GateHelp] = {
         "A data visual (a chart, a map with a legend: by its declared kind or its measured picture detail) is fully "
         "visible for less than its read time; qa.json info.broll_unreadable lists the spans, read and visible seconds.",
         "Re-run from the broll stage: it extends a data visual through the following sentences or leaves it out. "
-        "Give the insert a shorter transition_s, or a larger max_s, or let the speaker say more over it.",
+        "Give the insert (broll.inserts.<name>) a shorter transition_s, a larger max_s or a smaller min_read_s, "
+        "or let the speaker say more over it.",
     ),
     "broll_no_bars": GateHelp(
         "A B-roll shot shows black bars (a pillarbox or letterbox) around its picture; qa.json info.broll_picture "
