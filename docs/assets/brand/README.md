@@ -16,7 +16,7 @@ is custom lowercase lettering with the same lean. Use these files as they are.
 | `favicon.ico`, `favicon-16.png`, `favicon-32.png` | Favicon fallbacks (the ICO holds 16, 32 and 48 px) |
 | `apple-touch-icon-180.png`, `icon-512.png`, `icon-512-dark.png` | App and home-screen icons |
 | `github-avatar-500.png` | Square avatar for the project's accounts |
-| `og-image-1200x630.png` | Link preview image |
+| `og-image-1200x630.png` | Link preview image (also the GitHub social preview, uploaded in Settings): the web studio mid-run. The player shows NASA GSFC/SVS globe B-roll (public domain) from the example edit; no person appears, per the media decision in `docs/assets/demo/MANIFEST.md`. |
 
 ## Usage rules
 
