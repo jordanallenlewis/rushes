@@ -368,9 +368,9 @@ class Ctx:
                 from .profiles import with_take_values  # noqa: PLC0415
 
                 self.profile = with_take_values(self.profile, values, "edits.json")
-        from .canvas import with_source_cap  # noqa: PLC0415 - no upscaling past the source (render.upscale)
-
-        self.profile = with_source_cap(self)
+        # no upscaling past the source (render.upscale). It only changes profile values, which the stage keys hold
+        # already, so its code stays out of every stage's code fingerprint (imported by name, not statement).
+        self.profile = importlib.import_module(".canvas", __package__).with_source_cap(self)
 
     @property
     def engines(self) -> "Engines":
