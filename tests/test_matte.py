@@ -1866,3 +1866,65 @@ def test_static_foreground_clamp_never_lowers_a_solid_subject(tmp_path):
     write_alpha(src, frames, (320, 180), FPS)
     assert _stabilize_foreground(src, dst, mask, (320, 180), FPS, [True] * 10, [True] * 10) is None
     assert not dst.exists()
+
+
+@ffmpeg_only
+def test_matte_rerun_from_the_range_cache_leaves_no_temporary_files(ctx_factory, tmp_path, fake_matte):
+    """#205: a forced re-run links each piece from the range cache onto the file that is already that entry; rename(2)
+    is a no-op between two links to one file, which used to leave ``.0000.mkv.<pid>.tmp`` behind on every run."""
+    fake_matte()
+    main = _ramp_clip(tmp_path / "take.mp4")
+    ctx, _ = _ctx(ctx_factory, main, 2.0, [(0.2, 0.8), (1.0, 1.9)])
+    st = load_stages()["matte"]
+    assert run_stage(ctx, st)
+    assert run_stage(ctx, st, force=True)
+    state = json.loads((ctx.outdir / "state.json").read_text())["stages"]["matte"]
+    assert state["range_cache"]["hits"] == 2
+    assert sorted(p.name for p in ctx.w("matte").iterdir() if p.name.startswith(".")) == []
+    assert (ctx.w("matte") / "0000.mkv").exists() and (ctx.w("matte") / "0001.mkv").exists()
+
+
+def test_link_leaves_no_temporary_file_on_a_same_file_hit_or_a_failure(tmp_path, monkeypatch):
+    from rushes import util
+
+    src = tmp_path / "entry.mkv"
+    src.write_bytes(b"alpha")
+    dst = tmp_path / "matte" / "0000.mkv"
+    util.link_into_place(src, dst)
+    util.link_into_place(src, dst)  # dst is already src's inode
+    assert dst.read_bytes() == b"alpha" and dst.samefile(src)
+    assert [p.name for p in dst.parent.iterdir()] == ["0000.mkv"]
+
+    other = tmp_path / "other.mkv"
+    other.write_bytes(b"new")
+
+    def boom(a, b):  # noqa: ANN001, ANN202
+        raise OSError("disk full")
+
+    monkeypatch.setattr(util.os, "replace", boom)
+    with pytest.raises(OSError, match="disk full"):
+        util.link_into_place(other, dst)
+    assert [p.name for p in dst.parent.iterdir()] == ["0000.mkv"] and dst.read_bytes() == b"alpha"
+
+
+def test_stale_temporary_files_of_dead_writers_are_removed(tmp_path):
+    import os
+    import subprocess
+    import sys
+
+    from rushes.util import remove_stale_temps
+
+    dead = subprocess.Popen([sys.executable, "-c", "pass"])
+    dead.wait()
+    live = os.getppid()  # a process that is certainly running
+    names = [
+        f".0000.mkv.{dead.pid}.tmp",
+        f".0001.{dead.pid}.repair.mkv",
+        f".0002.mkv.{live}.tmp",
+        "0000.mkv",
+        ".keep",
+    ]
+    for n in names:
+        (tmp_path / n).write_bytes(b"x")
+    assert remove_stale_temps(tmp_path) == 2
+    assert sorted(p.name for p in tmp_path.iterdir()) == sorted([f".0002.mkv.{live}.tmp", "0000.mkv", ".keep"])
