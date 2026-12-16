@@ -142,7 +142,7 @@ SPEC: dict[str, dict[str, tuple]] = {
             D,
             "Settings keyed by provider id. Each provider receives only its own model, endpoint environment names, "
             "request fields, supported sizes, and optional timeout override. local:wangp also takes url (the WanGP "
-            "server, e.g. http://127.0.0.1:8000; or base_url_env), templates (capability -> WanGP template name), fps "
+            "server, e.g. http://127.0.0.1:8000; or base_url_env), templates (capability -> WanGP template name; unset = the tested defaults), fps "
             "(clip frame rate) and voice (a voice description for voice lines).",
             {
                 "additionalProperties": {

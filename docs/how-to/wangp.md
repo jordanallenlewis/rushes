@@ -41,10 +41,11 @@ timeout_s = 1800.0                    # one asset, including a cold model load o
 # fps = 24.0                          # clip frame rate Rushes asks for (WanGP adapts it to the model)
 # voice = "A calm, neutral adult narrator voice, medium pace."
 
-# Optional: pin a WanGP template per capability (names as WanGP lists them); unset = WanGP's configured default.
-[generate.providers."local:wangp".templates]
-video-clip = "LTX-2 2.5 Distilled"
-music = "ACE-Step 1.5 Turbo LM 1.7B"
+# Optional: another WanGP template per capability (names as WanGP lists them). Unset = the templates tested on a
+# 16 GB card: image "Qwen Image 2.1 Turbo 8 Steps", video-clip "LTX-2 2.5 Distilled",
+# music "ACE-Step 1.5 Turbo LM 1.7B", voice "Qwen3 1.7B". A template WanGP has not used yet downloads its model first.
+# [generate.providers."local:wangp".templates]
+# video-clip = "LTX-2 2.5 Distilled"
 
 [broll.inserts.forest]
 generate = "Slow aerial drift over a misty pine forest at sunrise, soft golden light, calm nature B-roll"

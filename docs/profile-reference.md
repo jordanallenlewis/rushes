@@ -64,7 +64,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `send_frames` | boolean |  | Allow reference frames to be sent to a configured generator. Off by default. |
 | `timeout_s` | number | 1.. | Seconds to wait for one generation provider attempt before falling back. |
 | `max_per_run` | integer | 0.. | Maximum non-fallback generations in one run; 0 means unlimited. |
-| `providers` | object |  | Settings keyed by provider id. Each provider receives only its own model, endpoint environment names, request fields, supported sizes, and optional timeout override. local:wangp also takes url (the WanGP server, e.g. http://127.0.0.1:8000; or base_url_env), templates (capability -> WanGP template name), fps (clip frame rate) and voice (a voice description for voice lines). |
+| `providers` | object |  | Settings keyed by provider id. Each provider receives only its own model, endpoint environment names, request fields, supported sizes, and optional timeout override. local:wangp also takes url (the WanGP server, e.g. http://127.0.0.1:8000; or base_url_env), templates (capability -> WanGP template name; unset = the tested defaults), fps (clip frame rate) and voice (a voice description for voice lines). |
 
 ## [models]
 

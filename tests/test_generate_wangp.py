@@ -172,7 +172,7 @@ def test_request_settings_per_capability():
         Request(Capability.VIDEO_CLIP, generate.SAFETY_CLAUSE + "\n\nmist over pines", (1920, 1080), out, seed=4, duration_s=5)
     )
     assert video == {
-        "template": "gen_video",
+        "template": "gen_video/LTX-2 2.5 Distilled",
         "prompt": "mist over pines",
         "negative_prompt": wangp.NEGATIVE,
         "seed": 4,
@@ -197,7 +197,7 @@ def test_request_settings_per_capability():
     )
     song = wangp.build_settings(Request(Capability.MUSIC, "calm ambient synth pads, 90 BPM", (0, 0), out, duration_s=20))
     assert song == {
-        "template": "gen_song",
+        "template": "gen_song/ACE-Step 1.5 Turbo LM 1.7B",
         "prompt": "[Instrumental]",
         "alt_prompt": "calm ambient synth pads, 90 BPM",
         "seed": -1,
@@ -205,14 +205,14 @@ def test_request_settings_per_capability():
     }
     line = wangp.build_settings(Request(Capability.VOICE, "Welcome back.", (0, 0), out, options={"voice": "a warm low voice"}))
     assert line == {
-        "template": "gen_speech_from_description",
+        "template": "gen_speech_from_description/Qwen3 1.7B",
         "prompt": "Welcome back.",
         "alt_prompt": "a warm low voice",
         "seed": -1,
     }
     assert wangp.build_settings(Request(Capability.VOICE, "Hi.", (0, 0), out))["alt_prompt"] == wangp.DEFAULT_VOICE
     still = wangp.build_settings(Request(Capability.IMAGE, "x", (3840, 2160), out))
-    assert still["resolution"] == "1600x896" and still["template"] == "gen_image"
+    assert still["resolution"] == "1600x896" and still["template"] == "gen_image/Qwen Image 2.1 Turbo 8 Steps"
 
 
 def test_probe_reads_the_task_templates(server):
@@ -226,7 +226,7 @@ def test_probe_reads_the_task_templates(server):
 def test_video_clip_end_to_end_with_provenance_and_cache(server, tmp_path):
     res = generate.video_clip("mist over a pine forest", (1920, 1080), 5, ctx=_ctx(server.url), seed=1, cache_dir=tmp_path / "g")
     assert res.path is not None and res.path.suffix == ".mp4" and res.provider == "local:wangp", res.notices
-    assert res.model == "wangp:gen_video"
+    assert res.model == "wangp:gen_video/LTX-2 2.5 Distilled"
     meta = json.loads(res.path.with_suffix(".mp4.json").read_text())
     assert meta["generated"] is True and meta["capability"] == "video-clip" and meta["provider"] == "local:wangp"
     assert meta["duration_s"] > 0
@@ -248,7 +248,10 @@ def test_music_bed_and_voice_line_are_48k_wav(server, tmp_path):
     for res in (bed, line):
         assert res.path is not None and res.path.suffix == ".wav", res.notices
         assert audio_streams(probe(res.path))[0]["sample_rate"] == "48000"
-    assert server.generated[0]["template"] == "gen_song" and server.generated[0]["prompt"] == "[Instrumental]"
+    assert (
+        server.generated[0]["template"] == "gen_song/ACE-Step 1.5 Turbo LM 1.7B"
+        and server.generated[0]["prompt"] == "[Instrumental]"
+    )
     assert server.generated[1]["alt_prompt"] == "a calm narrator"
 
 
@@ -407,7 +410,7 @@ def test_a_run_uses_a_generated_broll_clip_and_music_bed(tmp_path, server):
     rep = read_artifact(work / "audio.json", "audio")
     assert rep["generated_music"]["provider"] == "local:wangp"
     templates = [s["template"] for s in server.generated]
-    assert templates == ["gen_video", "gen_song"]
+    assert templates == ["gen_video/LTX-2 2.5 Distilled", "gen_song/ACE-Step 1.5 Turbo LM 1.7B"]
     decisions = json.loads((work / "decisions.json").read_text())["decisions"]
     assert {d["capability"] for d in decisions if d.get("generated")} >= {"video-clip", "music"}
 

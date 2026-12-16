@@ -46,6 +46,14 @@ TASKS = {
     Capability.MUSIC: "gen_song",
     Capability.VOICE: "gen_speech_from_description",
 }
+# Named templates (not WanGP's per-task defaults, which change between releases and may pick a model that is not
+# downloaded yet): the ones tested on a 16 GB card. A profile overrides any of them in [generate.providers."local:wangp".templates].
+DEFAULT_TEMPLATES = {
+    Capability.IMAGE: "Qwen Image 2.1 Turbo 8 Steps",
+    Capability.VIDEO_CLIP: "LTX-2 2.5 Distilled",
+    Capability.MUSIC: "ACE-Step 1.5 Turbo LM 1.7B",
+    Capability.VOICE: "Qwen3 1.7B",
+}
 MEDIA = {Capability.IMAGE: "image", Capability.VIDEO_CLIP: "video", Capability.MUSIC: "audio", Capability.VOICE: "audio"}
 NEGATIVE = "text, letters, captions, watermark, signature, logo, recognisable real person, celebrity likeness"
 DEFAULT_VOICE = "A neutral, clear adult narrator voice, medium pace, calm and friendly."
@@ -190,6 +198,7 @@ def build_settings(request: Request) -> dict[str, Any]:
     cap = request.capability
     templates = request.settings.get("templates") or {}
     name = str(templates.get(cap.value) or "").strip() if isinstance(templates, dict) else ""
+    name = name or DEFAULT_TEMPLATES[cap]
     task = TASKS[cap]
     out: dict[str, Any] = {"template": f"{task}/{name}" if name else task}
     seed = request.seed if request.seed is not None else -1
