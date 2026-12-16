@@ -1177,6 +1177,23 @@ def caption_sentences_check(
     return not bad, {"cues": checked, "crossing": bad[:20]}
 
 
+def caption_picture_gate(r: QARun, cj: dict) -> None:
+    """``caption_picture``: no burned cue shows a flash (under ``MIN_FLASH_S``) over a picture it does not belong to: a
+    B-roll change (``broll.json`` spans, ``captions.picture_changes``) a few frames after the cue starts or before it
+    ends (the captions stage moves such edges onto the change, ``captions.align_to_pictures``). ``info.caption_picture``
+    lists every cue a change splits with the shorter part (``sliver``)."""
+    from .captions import picture_changes, picture_slivers  # noqa: PLC0415
+
+    cues = cj.get("cues") or []
+    spans = (r.art("work/broll.json", "broll", {}) or {}).get("spans") or []
+    if cj.get("mode") in ("emphasis", "off") or not cues or not spans:
+        return
+    split = picture_slivers([(float(c["t0"]), float(c["t1"])) for c in cues], picture_changes(spans), 0.5 / r.fps)
+    rows = [{"t0": cues[k]["t0"], "change": b, "sliver": s, "text": cues[k]["text"].replace("\n", " ")} for k, b, s in split]
+    r.info["caption_picture"] = rows[:20]
+    r.gates["caption_picture"] = not any(x["sliver"] < MIN_FLASH_S for x in rows)
+
+
 def caption_sentences_gate(r: QARun) -> None:
     """``caption_sentences`` on the captions stage's cues (`caption_sentences_check`)."""
     from .captions import _wk, output_words, sentence_starts, source_indices  # noqa: PLC0415
@@ -1255,6 +1272,7 @@ def edit_gates(r: QARun) -> None:
     r.info.update(tinfo)
     r.gates["caption_timing"] = ok
     caption_sentences_gate(r)
+    caption_picture_gate(r, cj)
     if note := caption_fast_notice(tinfo, float(ctx.p("captions.max_cps", 17.0))):
         r.notices.append(note)  # a warning, never a failure: the speech itself outruns the reading speed
     if note := caption_rows_notice(tinfo, int(ctx.p("captions.lines", 1))):

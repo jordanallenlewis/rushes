@@ -275,6 +275,13 @@ GATE_HELP: dict[str, GateHelp] = {
         "not be shown otherwise); if a merge is forced, a larger captions.max_late or a smaller captions.min_duration "
         "leaves room to show the sentences apart.",
     ),
+    "caption_picture": GateHelp(
+        "A caption flashes over the wrong picture: a B-roll clip starts or ends a few frames after the cue starts or "
+        "before it ends, so the phrase shows briefly over the picture before or after its own. info.caption_picture "
+        "lists every cue a picture change splits.",
+        "Re-run from the captions stage (it moves such cue edges onto the picture change); if a cue cannot move without "
+        "starting more than captions.max_late after its first word, move the B-roll span in edits.json.",
+    ),
     "caption_legibility": GateHelp(
         "A burned caption sits on busy detail it collides with (a B-roll clip's year counter, chart axis or labels in "
         "the caption band) with too little contrast to read. info.caption_legibility lists the cues and what was measured.",
