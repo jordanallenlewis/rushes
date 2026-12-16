@@ -335,3 +335,43 @@ def test_provider_receives_only_generic_topic_and_records_prompt(ctx_factory, tm
     provider = next(plate for plate in cards[0]["plates"] if plate["id"] == "provider")
     assert provider["prompt"] == "orbital control room"
     assert "provider.png" in json.loads(Path(cards[0]["brief"]).read_text())["plate"]["file"]
+
+
+def _picked(t: float, **values) -> dict:  # noqa: ANN003
+    row = {
+        "t": t,
+        "eye_open": 1.0,
+        "expression": {"mouth_open": False, "mar": 0.03, "smile": 0.6},
+        "pucker": 0.0,
+        "face_sharpness_rel": 1.0,
+    }
+    row.update(values)
+    return row
+
+
+def test_flattering_first_never_offers_an_unmeasured_or_mid_word_frame():
+    from rushes.stages.thumbnails import flattering_first
+
+    unmeasured = _picked(16.0, eye_open=None, expression={"mar": None, "mouth_open": None})
+    mid_word = _picked(20.0, expression={"mouth_open": True, "mar": 0.3})
+    good = [_picked(23.3), _picked(60.8)]
+    assert flattering_first([unmeasured, good[0], mid_word, good[1]]) == good
+    # with no measured face at all, the picker's order stays (and the stage flags every card)
+    assert flattering_first([unmeasured, mid_word]) == [unmeasured, mid_word]
+
+
+@ffmpeg_only
+def test_measured_expressions_of_a_static_camera_count_as_distinct(tmp_path):
+    from rushes.stages.thumbnails import _distinct_frames
+
+    still = tmp_path / "still.mp4"
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=gray:size=320x180:rate=10:duration=8"]
+        + ["-pix_fmt", "yuv420p", still],
+        check=True,
+    )
+    rows = [_picked(1.0), _picked(3.5), _picked(6.0)]
+    picked = _distinct_frames(rows, still, tmp_path, 3, 10)
+    assert [row["t"] for row in picked] == [1.0, 3.5, 6.0]  # one locked-off shot, three measured expressions
+    unmeasured = [{"t": 1.0}, {"t": 3.5}]
+    assert len(_distinct_frames(unmeasured, still, tmp_path, 3, 10)) == 1  # unmeasured frames still need a new picture

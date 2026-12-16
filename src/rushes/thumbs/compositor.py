@@ -745,7 +745,12 @@ def harden_edge(alpha: np.ndarray, edge_px: float) -> np.ndarray:
     changes; solid subject and clear background stay as they were."""
     if edge_px <= 0:
         return alpha
-    ramp = np.clip((alpha - 0.5) / max(edge_px, 0.5) * 2.0 + 0.5, 0.0, 1.0)
+    alpha = np.asarray(alpha, np.float32)
+    # signed distance (px) to the 0.5 contour, from the local slope of the ramp: (alpha - 0.5) / |grad alpha|
+    gx = cv2.Sobel(alpha, cv2.CV_32F, 1, 0, ksize=3) / 8.0
+    gy = cv2.Sobel(alpha, cv2.CV_32F, 0, 1, ksize=3) / 8.0
+    slope = np.maximum(np.hypot(gx, gy), 1e-3)
+    ramp = np.clip((alpha - 0.5) / slope / max(edge_px, 0.5) + 0.5, 0.0, 1.0)
     ramp = ramp * ramp * (3.0 - 2.0 * ramp)
     return np.where((alpha > 0.0) & (alpha < 1.0), ramp, alpha).astype(np.float32)
 
@@ -945,11 +950,19 @@ def _subject(
     # hair as a purple tint: the whole head (everything above the chin line, not only the face oval) is guarded.
     chin_y = face_spec["cy"] + face_spec["ry"]
     head_rows = np.clip((chin_y + face_radius * 0.5 - np.arange(height, dtype=np.float32)) / max(face_radius * 0.5, 1), 0, 1)
-    face_edge_guard = 1 - 0.92 * np.maximum(face_soft_2d, head_rows[:, None] * (canvas_alpha > 0.02))
+    face_edge_guard = 1 - 0.92 * face_soft_2d
+    head = (head_rows[:, None] * (canvas_alpha > 0.02))[..., None]
+
+    def rim_colour(colour: list[float]) -> np.ndarray:
+        # on the head the rim keeps its brightness but loses its hue: a neutral light, never a purple or blue tint
+        value = np.asarray(colour, np.float32)
+        neutral = np.full(3, float(value @ np.asarray([0.2126, 0.7152, 0.0722], np.float32)), np.float32)
+        return value * (1 - head) + neutral * head
+
     hot_mask = rim_mask((rim["side"], -0.2)) * face_edge_guard
     cool_mask = rim_mask((-rim["side"], -0.5)) * face_edge_guard
-    f += np.asarray(rim["hot"], np.float32) * hot_mask[..., None] * opacity[0] * (1 - 0.5 * f)
-    f += np.asarray(rim["cool"], np.float32) * cool_mask[..., None] * opacity[1] * (1 - 0.5 * f)
+    f += rim_colour(rim["hot"]) * hot_mask[..., None] * opacity[0] * (1 - 0.5 * f)
+    f += rim_colour(rim["cool"]) * cool_mask[..., None] * opacity[1] * (1 - 0.5 * f)
     if bounce := rim.get("bounce", 0):
         axis = np.linspace(0, 1, width, dtype=np.float32)
         if rim.get("bounce_direction", "right") == "left":

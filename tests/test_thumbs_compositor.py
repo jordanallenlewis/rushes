@@ -392,3 +392,65 @@ def test_nasa_portrait_face_zone_is_nonempty_when_landmarker_is_available():
         pytest.skip("MediaPipe face landmarker is unavailable")
     zone, _ = found
     assert zone.any()
+
+
+def test_harden_edge_recentres_a_soft_ramp_and_keeps_solid_pixels():
+    from rushes.thumbs.compositor import harden_edge
+
+    ramp = np.tile(np.linspace(0.0, 1.0, 41, dtype=np.float32), (4, 1))  # a 40 px soft model edge
+    hard = harden_edge(ramp, 2.0)
+    translucent = ((hard > 0.02) & (hard < 0.98)).sum(1)
+    assert translucent.max() <= 3  # about edge_px wide, not 40
+    assert hard[0, 0] == 0.0 and hard[0, -1] == 1.0
+    assert abs(float(hard[0, 20]) - 0.5) < 0.01  # centred on the 0.5 contour
+    assert np.array_equal(harden_edge(ramp, 0.0), ramp)
+
+
+def test_soft_matte_over_a_bright_source_leaves_no_halo_with_a_crisp_edge(tmp_path):
+    cv2 = pytest.importorskip("cv2")
+    _synthetic_assets(tmp_path)
+    # the source background behind the subject was a bright wall, and the model matte is soft: its ramp carries the wall
+    subject = np.asarray(Image.open(tmp_path / "subject.png").convert("RGB")).copy()
+    alpha = np.asarray(Image.open(tmp_path / "subject-alpha.png"), np.float32) / 255
+    soft = cv2.GaussianBlur(alpha, (0, 0), 6)
+    wall = (soft < 0.97) & (soft > 0.0)
+    subject[wall] = (subject[wall] * soft[wall, None] + 245 * (1 - soft[wall, None])).astype(np.uint8)
+    Image.fromarray(subject).save(tmp_path / "subject.png")
+    Image.fromarray(np.uint8(soft * 255)).save(tmp_path / "subject-alpha.png")
+    brief = _brief("thumb_brief_screen_panel.json")
+    brief["subject"]["edge_cleanup"]["light_wrap"] = 0.0
+    soft_halo = render_brief(brief, base_dir=tmp_path).metrics["edge_halo"]
+    brief["subject"]["edge_cleanup"]["edge_px"] = 1.5
+    crisp_halo = render_brief(brief, base_dir=tmp_path).metrics["edge_halo"]
+    assert soft_halo > 4.0
+    assert crisp_halo < soft_halo * 0.5
+
+
+def test_head_bleed_ignores_shoulders_below_the_frame_and_flags_a_cut_head():
+    from rushes.thumbs.compositor import _head_bleeds
+
+    alpha = np.zeros((300, 200), np.float32)
+    alpha[20:300, 40:160] = 1.0  # head and body; the body runs off the canvas bottom
+    assert not _head_bleeds(alpha, (100, 100), (640, 360), chin_y=100 + 140)
+    assert _head_bleeds(alpha, (100, -40), (640, 360), chin_y=-40 + 140)  # the crown above the canvas
+    assert _head_bleeds(alpha, (520, 100), (640, 360), chin_y=100 + 140)  # the head off the right edge
+    assert not _head_bleeds(np.zeros((10, 10), np.float32), (0, 0), (640, 360), chin_y=5)
+
+
+def test_rim_on_the_head_is_neutral_not_purple(tmp_path):
+    pytest.importorskip("cv2")
+    _synthetic_assets(tmp_path)
+    brief = _brief("thumb_brief_screen_panel.json")
+    brief["subject"]["rims"].update(hot=[0.78, 0.3, 1.0], cool=[0.78, 0.3, 1.0], opacity=[0.9, 0.9], bounce=0.0)
+    lit = np.asarray(render_brief(brief, base_dir=tmp_path).image, np.float32)
+    dark = copy.deepcopy(brief)
+    dark["subject"]["rims"].update(opacity=[0.0, 0.0])
+    plain = np.asarray(render_brief(dark, base_dir=tmp_path).image, np.float32)
+    added = lit - plain
+    spec = brief["subject"]
+    chin = spec["placement"][1] + (spec["grade"]["face"]["cy"] + spec["grade"]["face"]["ry"] - spec["head_anchor"][1]) * spec["scale"]
+    head_rows = added[: max(0, int(chin) - 10)]
+    lifted = head_rows.sum(2) > 6
+    assert lifted.any()
+    tint = head_rows[lifted]
+    assert float(np.median(tint[:, 2] - tint[:, 1])) < 3.0  # no blue/purple cast added on the head
