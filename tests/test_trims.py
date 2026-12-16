@@ -762,10 +762,17 @@ def test_cut_fingerprint_leaves_out_the_review_pack():
     assert "rushes.review_pack" not in mods and "rushes.decision_id" in mods
     # what cut fingerprints beyond the common core every stage has (ingest's set): its own module, the lint it
     # always used, and W1's two leaves; an absolute count breaks whenever main grows the core
+    # rushes.templates: cut reads the end card template's hold.min (end_card_hold), so a template change must refingerprint cut
     extra = set(mods) - set(fingerprint_modules("rushes.stages.ingest"))
-    assert extra <= {"rushes.stages.cut", "rushes.lint", "rushes.trims", "rushes.edges", "rushes.decision_id", "rushes.intro"}, (
-        extra
-    )
+    assert extra <= {
+        "rushes.stages.cut",
+        "rushes.lint",
+        "rushes.trims",
+        "rushes.edges",
+        "rushes.decision_id",
+        "rushes.intro",
+        "rushes.templates",
+    }, extra
     import rushes.decision_id as leaf
 
     assert "from ." not in Path(leaf.__file__).read_text()  # a leaf: standard library only

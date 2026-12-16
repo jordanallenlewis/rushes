@@ -404,6 +404,18 @@ GATE_HELP: dict[str, GateHelp] = {
         'Use a full-frame end card template (graphics.end_card.template = "end-card/clean") and keep its title and '
         "subtitle within the template's lengths; re-run from graphics.",
     ),
+    "end_card_clear_of_speech": GateHelp(
+        "The end card starts before the last spoken word has finished (or within a breath of it), so speech plays under "
+        "the card; qa.json info.end_card_clear_of_speech lists the card start, the last word and the words under it.",
+        "Re-run from the cut stage: it keeps the card's hold (the template's hold.min) of master after the last word; "
+        "or allow a closing line read over the card with qa.end_card_over_speech = true, or drop graphics.end_card.",
+    ),
+    "sfx_clear_of_speech": GateHelp(
+        "A placed sound effect overlaps a spoken word, so it can mask the voice; qa.json info.sfx_clear_of_speech lists "
+        "the sounds, their spans and the word each one lands on.",
+        'Re-run from the sfx stage (it places sounds in gaps), or set sound.sfx = "off", or narrow sound.sfx_on to the '
+        "picture-event groups that stay clear of speech.",
+    ),
     "final_picture_settled": GateHelp(
         "The video ends on a half-finished animation: a card that reaches the end of the edit exits mid-motion and the held "
         "last picture freezes it (a blurred, shifted title), or the last frame is blurred next to a second before; "
