@@ -157,7 +157,7 @@ paths:
   /api/takes:
     get:
       tags: [serve]
-      summary: "Take folders under --root: [{take, path, videos, profiles, runs: [{profile, outdir, status, master, draft, running}]}]"
+      summary: "Take folders under --root: [{take, path, videos, profiles, runs: [{profile, outdir, status, master, draft, running, name, name_source, title}]}]"
       responses:
         "200":
           description: envelope, command "serve takes"
@@ -236,6 +236,89 @@ paths:
         "200": {$ref: "#/components/responses/Envelope"}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "404": {$ref: "#/components/responses/Error"}
+  /api/takes/{take}/name:
+    post:
+      tags: [serve]
+      summary: "Rename a project (a run folder): rushes project rename. {take, profile, name, source, title, untitled}"
+      description: |
+        A project's display name is the name given here (stored in the run folder's project.json; it wins over every
+        later automatic title), else the finished video's title (out/meta.json snippet.title, from the package stage),
+        else the take folder's name (untitled). name null or blank drops the manual name. At most 120 characters,
+        one line.
+      parameters: [{$ref: "#/components/parameters/take"}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [profile]
+              properties:
+                profile: {type: string}
+                name: {type: [string, "null"]}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/Error"}
+  /api/takes/{take}/delete:
+    post:
+      tags: [serve]
+      summary: "Delete projects of a take: rushes project delete. {take, dry_run, permanent, bytes, projects: [{profile, name, bytes, trash_id, expires}]}"
+      description: |
+        Moves each run folder (_rushes/<profile>) into the take's trash (_rushes/.trash/<trash_id>), restorable for 7
+        days (POST /restore); then it is deleted (rushes serve empties expired entries at start and hourly; also
+        rushes project trash --empty). The take's footage, edits.json and feedback.json are never touched; links are
+        removed, never followed. bytes is the disk space the projects take (freed for good once the trash empties, or
+        now with permanent). dry_run only reports. A running project (this server's run, or any process holding the
+        run lock) is 409 locked and nothing is moved.
+      parameters: [{$ref: "#/components/parameters/take"}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                profiles: {type: array, items: {type: string}, minItems: 1, maxItems: 64}
+                profile: {type: string, description: "one project (instead of profiles)"}
+                dry_run: {type: boolean, default: false}
+                permanent: {type: boolean, default: false, description: "delete now: no trash, no undo"}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+  /api/takes/{take}/restore:
+    post:
+      tags: [serve]
+      summary: "Undo a delete: rushes project restore. {take, profile, trash_id, name, source, title, untitled}"
+      description: 409 locked when a run folder of that profile exists again.
+      parameters: [{$ref: "#/components/parameters/take"}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id]
+              properties:
+                id: {type: string, description: the trash_id the delete returned}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+  /api/trash:
+    get:
+      tags: [serve]
+      summary: "Deleted projects still in the trash under --root: rushes project trash. {trash: [{take, trash_id, profile, name, bytes, trashed_at, expires, expired}], days}"
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
   /api/takes/{take}/upload/{name}:
     put:
       tags: [serve]
@@ -754,6 +837,9 @@ components:
               draft: {type: boolean}
               running: {type: [string, "null"], description: the run_id of this server's live run}
               updated: {type: [number, "null"], description: when the run folder last changed (epoch seconds)}
+              name: {type: string, description: "the project's display name: the manual name, else the video's title, else the take's name"}
+              name_source: {enum: [manual, title, take], description: "take: no title yet (the studio shows it as untitled)"}
+              title: {type: [string, "null"], description: "the finished video's title (out/meta.json), when the package stage wrote it"}
     RunRequest:
       type: object
       properties:

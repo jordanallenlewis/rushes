@@ -1,0 +1,1 @@
+Delete projects from the studio (one from its menu, or several with Select): the dialog names them and the disk space they free, a running project is refused, the footage is never touched, and Undo or Recently deleted restores them for 7 days; agents use `rushes project delete|restore|trash` or the same API.

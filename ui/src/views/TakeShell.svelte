@@ -18,6 +18,10 @@
   import RunNotice from '../components/RunNotice.svelte';
   import RunSwitcher from '../components/RunSwitcher.svelte';
   import { TakeRuns } from '../lib/takeRuns.svelte';
+  import { projectName, tabTitle } from '../lib/projects';
+  import { deleteProjects } from '../lib/projectActions';
+  import DeleteDialog from '../components/DeleteDialog.svelte';
+  import RenameDialog from '../components/RenameDialog.svelte';
   import OutputsView from './OutputsView.svelte';
   import ReviewView from './ReviewView.svelte';
   import RunView from './RunView.svelte';
@@ -35,6 +39,20 @@
   let menu = $state<HTMLDivElement>();
   let confirmState = $state<null | { title: string; message: string; confirmLabel: string; cancelLabel?: string; destructive?: boolean; action: () => void }>(null);
 
+  // The project's name (#256): the manual name, else the video's title, else the take's name (untitled).
+  const row = $derived(runs.row(profile));
+  const named = $derived(projectName(take, row));
+  $effect(() => { document.title = tabTitle(named.name); });
+  let renaming = $state(false); let deleting = $state(false);
+  async function saveName(name: string | null) {
+    renaming = false;
+    try { await app.client.rename(take, profile, name); await runs.refresh(); } catch (e) { app.error(e, 'Could not rename the project'); }
+  }
+  async function confirmDelete() {
+    deleting = false;
+    const done = await deleteProjects([{ take, profiles: [profile] }], () => void runs.refresh());
+    if (done.length) app.go({ view: 'takes', take: null });
+  }
   const run = $derived(withSchedStatus(s.run, s.status?.stages, s.status?.schedule?.deps, s.status?.schedule?.mode));
   const interruptedEvent = $derived.by(() => {
     const stage = run.order.find((name) => run.stages[name]?.error?.kind === 'interrupted');
@@ -139,7 +157,7 @@
 
 <header class="bar">
   <button class="brand" onclick={() => app.go({ view: 'takes', take: null })} aria-label="All takes"><Logo /><span>Rushes</span></button>
-  <nav class="crumb" aria-label="Take"><span class="take" title={take}>{take}</span><RunSwitcher {profile} {runs} /></nav>
+  <nav class="crumb" aria-label="Take"><span class="take" title="{named.name} (take {take}, profile {profile})" data-testid="project-name">{named.name}</span>{#if named.untitled && row}<span class="untitled" title="Rushes names the project after the video's title once it has one">Untitled</span>{/if}<RunSwitcher {profile} {runs} /></nav>
   <div class="tabs" role="tablist">
     <button role="tab" title="Run (1)" aria-selected={app.route.view === 'run'} class:on={app.route.view === 'run'} onclick={() => app.go({ view: 'run' })}>Run</button>
     <button role="tab" title="Review (2)" aria-selected={app.route.view === 'review'} class:on={app.route.view === 'review'} onclick={() => app.go({ view: 'review' })}>Review</button>
@@ -159,6 +177,8 @@
         {#if s.active}<button role="menuitem" onclick={() => { closeMore(false); cancelRun(); }}>Cancel run</button>{/if}
         {#if hasRun}<button role="menuitem" onclick={() => { closeMore(false); void startFromHeader(); }}>{run.ended ? 'Run again' : 'Run from the start'}</button>{/if}
         {#if app.caps.open_folder}<button role="menuitem" onclick={() => { closeMore(); void openOut(); }}>Open output folder</button>{/if}
+        {#if app.caps.projects && row}<button role="menuitem" onclick={() => { closeMore(false); renaming = true; }}>Rename project</button>
+        <button class="danger" role="menuitem" onclick={() => { closeMore(false); deleting = true; }}>Delete project…</button>{/if}
         <button class="phone-profile" role="menuitem" onclick={chooseProfile}>Change profile ({profile})</button>
         <button role="menuitem" onclick={() => { closeMore(); app.sheet = true; }}>Keyboard shortcuts</button>
         <button class="agent-toggle" role="menuitem" onclick={() => { closeMore(); app.agentOpen = !app.agentOpen; }}>{app.agentOpen ? 'Hide' : 'Show'} agent panel</button>
@@ -199,13 +219,17 @@
   {:else if summary.kind === 'idle'}<button class="btn primary primary-control" disabled={busy} onclick={startFromHeader}><Icon name="play" />Run</button>{/if}
 </nav>
 
+{#if renaming && row}<RenameDialog current={named.name} title={row.title ?? null} manual={named.source === 'manual'} onsave={saveName} oncancel={() => (renaming = false)} />{/if}
+{#if deleting && row}<DeleteDialog items={[{ take, profile, name: named.name, running: !!row.running || !!s.active }]} onconfirm={confirmDelete} oncancel={() => (deleting = false)} />{/if}
 {#if confirmState}<ConfirmDialog title={confirmState.title} message={confirmState.message} confirmLabel={confirmState.confirmLabel} cancelLabel={confirmState.cancelLabel} destructive={confirmState.destructive} oncancel={() => closeConfirm()} onconfirm={() => closeConfirm(true)} />{/if}
 
 <style>
   .bar { display: flex; align-items: center; gap: var(--s-8); min-height: 64px; padding: var(--s-8) var(--s-24); border-bottom: 1px solid var(--c-line); }
   .brand { display: flex; align-items: center; gap: var(--s-8); padding: var(--s-4); border: 0; background: none; font-size: var(--fs-lg); font-weight: 650; cursor: pointer; }
   .crumb { display: flex; align-items: center; gap: var(--s-8); min-width: 0; color: var(--c-muted); }
-  .take { max-width: 260px; overflow: hidden; color: var(--c-text); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+  .untitled { flex: none; color: var(--c-faint); font-size: var(--fs-xs); font-style: italic; }
+  .menu button.danger { color: var(--c-danger); }
+  .take { max-width: 360px; overflow: hidden; color: var(--c-text); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
   .tabs { display: flex; align-self: stretch; margin-left: var(--s-16); }
   .tabs button { position: relative; min-width: 72px; border: 0; background: transparent; color: var(--c-muted); cursor: pointer; }
   .tabs button.on { color: var(--c-text); }

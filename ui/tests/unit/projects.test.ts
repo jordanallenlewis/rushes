@@ -1,0 +1,38 @@
+import { describe, expect, it } from 'vitest';
+import { deletable, deletedText, expiresText, freesText, projectName, tabTitle } from '../../src/lib/projects';
+import type { RunRow } from '../../src/lib/runs';
+
+const row = (o: Partial<RunRow>): RunRow => ({ profile: 'talking-head', outdir: 'x', status: 'done', master: true, draft: false, running: null, ...o });
+
+describe('project names (#256)', () => {
+  it('uses the video title once the package stage chose it', () => {
+    expect(projectName('take-03', row({ name: 'How I run agents at home', name_source: 'title' }))).toEqual({ name: 'How I run agents at home', untitled: false, source: 'title' });
+  });
+  it('a manual name wins and is shown as is', () => {
+    expect(projectName('take-03', row({ name: 'Team demo', name_source: 'manual', title: 'Auto title' })).name).toBe('Team demo');
+  });
+  it('before a title exists, and on an older serve, the take name stands in, untitled', () => {
+    expect(projectName('take-03', row({ name: 'take-03', name_source: 'take' }))).toEqual({ name: 'take-03', untitled: true, source: 'take' });
+    expect(projectName('take-03', row({}))).toMatchObject({ name: 'take-03', untitled: true });
+    expect(projectName('take-03', undefined)).toMatchObject({ name: 'take-03', untitled: true });
+  });
+  it('names the browser tab after the project', () => {
+    expect(tabTitle('Team demo')).toBe('Team demo · Rushes');
+    expect(tabTitle(null)).toBe('Projects · Rushes');
+  });
+});
+
+describe('deleting projects (#257)', () => {
+  it('leaves a running project out', () => {
+    expect(deletable({ runs: [row({}), row({ profile: 'screen-tutorial', running: 'r1' })] })).toEqual({ profiles: ['talking-head'], running: ['screen-tutorial'] });
+  });
+  it('words the dialog and the toast', () => {
+    expect(freesText(5 * 1024 ** 3)).toBe('Frees 5.0 GB');
+    expect(freesText(null)).toBeNull();
+    expect(deletedText(['One'])).toBe('Deleted One');
+    expect(deletedText(['One', 'Two'])).toBe('Deleted 2 projects');
+    expect(expiresText({ expires: 1000 + 6.5 * 86400 }, 1000)).toBe('removed in 6 days');
+    expect(expiresText({ expires: 1000 + 1.2 * 86400 }, 1000)).toBe('removed in 1 day');
+    expect(expiresText({ expires: 1000 + 3600 }, 1000)).toBe('removed today');
+  });
+});

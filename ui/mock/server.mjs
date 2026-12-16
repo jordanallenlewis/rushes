@@ -46,6 +46,30 @@ if (argv.includes('--signoff')) CAPS.signoff = true;
 const NO_NEW = argv.includes('--no-new-take');
 Object.assign(CAPS, { new_take: !NO_NEW, upload: !NO_NEW && !argv.includes('--no-upload'), example: !NO_NEW, source_media: !NO_NEW });
 const EMPTY = argv.includes('--empty');
+// Projects (#256, #257): rename, delete to the trash, restore. In memory only: the fixture folders are never changed.
+CAPS.projects = !argv.includes('--no-projects');
+const projectNames = new Map(); // take/profile -> manual name
+const trashed = new Map(); // take/profile -> trash entry (the run folder is hidden from the listing while trashed)
+const TRASH_DAYS = 7;
+function videoTitle(dir) {
+  const f = path.join(dir, 'out', 'meta.json');
+  if (!exists(f)) return null;
+  const m = readJson(f);
+  return (m.snippet?.title ?? m.title ?? '').trim() || null;
+}
+function named(take, profile, dir) {
+  const title = videoTitle(dir); const manual = projectNames.get(`${take}/${profile}`);
+  if (manual) return { name: manual, name_source: 'manual', title };
+  return title ? { name: title, name_source: 'title', title } : { name: take, name_source: 'take', title: null };
+}
+function dirBytes(dir) {
+  let n = 0;
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) n += dirBytes(p); else if (e.isFile()) n += fs.statSync(p).size;
+  }
+  return n;
+}
 const SCENARIO = opt('--scenario', '');
 const SAFE = /^[A-Za-z0-9][A-Za-z0-9._ -]*$/;
 
@@ -142,7 +166,7 @@ function listTakes() {
     .map((d) => {
       const dir = path.join(ROOT, d.name);
       const rr = path.join(dir, '_rushes');
-      const profiles = exists(rr) ? fs.readdirSync(rr).filter((p) => fs.statSync(path.join(rr, p)).isDirectory()) : [];
+      const profiles = exists(rr) ? fs.readdirSync(rr).filter((p) => fs.statSync(path.join(rr, p)).isDirectory() && !trashed.has(`${d.name}/${p}`)) : [];
       const videos = fs.readdirSync(dir).filter((f) => /\.(mp4|mov|mkv|m4v)$/i.test(f));
       const mock = exists(path.join(dir, 'mock.json')) ? readJson(path.join(dir, 'mock.json')) : {};
       if (!videos.length && mock.sources) videos.push(...mock.sources.map((x) => x.file));
@@ -165,6 +189,7 @@ function listTakes() {
             profile: p, outdir: r, status, master: exists(path.join(r, 'out', 'master.mp4')) || (!!mock.master && !replayed), draft: (!!mock.draft && !replayed) || exists(path.join(r, 'work', 'draft', 'draft.mp4')), running: live?.run_id ?? null,
             // like serve: when the run folder last changed (epoch seconds)
             ...(NO_OUTPUTS ? {} : { updated: live ? live.started : ats.length ? Math.max(...ats) / 1000 : null }),
+            ...named(d.name, p, r),
           };
         }),
       };
@@ -494,6 +519,44 @@ route('GET', '/api/contract', (req, res) => {
   send(res, 200, env('contract', { rushes_json: 1, serve: { capabilities: { ...CAPS, open_folder: CAPS.open_folder && loop } }, commands: {} }));
 });
 route('GET', '/api/takes', (req, res) => send(res, 200, env('serve takes', listTakes())));
+const hasProject = (take, profile) => typeof profile === 'string' && SAFE.test(profile) && !trashed.has(`${take}/${profile}`) && exists(runDir(take, profile));
+route('POST', '/api/takes/{take}/name', async (req, res, p) => {
+  const b = (await body(req)) ?? {};
+  if (!hasProject(p.take, b.profile)) return fail(res, 400, 'project rename', 'usage', `no project ${JSON.stringify(b.profile)} in ${p.take}`, 'list them with rushes project list <take>');
+  if (b.name != null && typeof b.name !== 'string') return fail(res, 400, 'project rename', 'usage', 'name must be text or null', 'send {"profile", "name"}');
+  const clean = (b.name ?? '').split(/\s+/).filter(Boolean).join(' ');
+  if (clean.length > 120) return fail(res, 400, 'project rename', 'usage', 'the project name is longer than 120 characters', 'shorten it');
+  if (clean) projectNames.set(`${p.take}/${b.profile}`, clean); else projectNames.delete(`${p.take}/${b.profile}`);
+  const n = named(p.take, b.profile, runDir(p.take, b.profile));
+  send(res, 200, env('project rename', { take: p.take, profile: b.profile, name: n.name, source: n.name_source, title: n.title, untitled: n.name_source === 'take' }));
+});
+route('POST', '/api/takes/{take}/delete', async (req, res, p) => {
+  const b = (await body(req)) ?? {};
+  const profiles = b.profiles ?? (b.profile ? [b.profile] : []);
+  if (!Array.isArray(profiles) || !profiles.length) return fail(res, 400, 'project delete', 'usage', 'name the projects to delete', 'send {"profiles": [...]}');
+  for (const prof of profiles) {
+    if (!hasProject(p.take, prof)) return fail(res, 400, 'project delete', 'usage', `no project ${JSON.stringify(prof)} in ${p.take}`, 'list them with rushes project list <take>');
+    const live = [...runs.values()].find((x) => x.take === p.take && x.profile === prof && ['running', 'paused'].includes(x.state));
+    if (live) return fail(res, 409, 'project delete', 'locked', `${p.take}/${prof} is running; it cannot be deleted until it stops`, `POST /api/runs/${live.run_id}/cancel, then delete it`);
+  }
+  const now = Date.now() / 1000;
+  const rows = profiles.map((prof) => ({ profile: prof, name: named(p.take, prof, runDir(p.take, prof)).name, bytes: dirBytes(runDir(p.take, prof)) }));
+  if (b.dry_run !== true) for (const r of rows) {
+    r.trash_id = b.permanent === true ? null : `${r.profile}~${new Date(now * 1000).toISOString().replace(/[-:]/g, '').slice(0, 15)}`;
+    r.expires = b.permanent === true ? null : now + TRASH_DAYS * 86400;
+    trashed.set(`${p.take}/${r.profile}`, { take: p.take, trash_id: r.trash_id, profile: r.profile, name: r.name, bytes: r.bytes, trashed_at: now, expires: r.expires, expired: false, permanent: b.permanent === true });
+  }
+  send(res, 200, env('project delete', { take: p.take, dry_run: b.dry_run === true, permanent: b.permanent === true, bytes: rows.reduce((n, r) => n + r.bytes, 0), projects: rows }));
+});
+route('POST', '/api/takes/{take}/restore', async (req, res, p) => {
+  const b = (await body(req)) ?? {};
+  const hit = [...trashed.entries()].find(([, e]) => e.take === p.take && e.trash_id === b.id && !e.permanent);
+  if (!hit) return fail(res, 400, 'project restore', 'usage', `nothing called ${b.id} in the trash of ${p.take}`, 'it may have been emptied');
+  trashed.delete(hit[0]);
+  const n = named(p.take, hit[1].profile, runDir(p.take, hit[1].profile));
+  send(res, 200, env('project restore', { take: p.take, profile: hit[1].profile, trash_id: b.id, name: n.name, source: n.name_source, title: n.title, untitled: n.name_source === 'take' }));
+});
+route('GET', '/api/trash', (req, res) => send(res, 200, env('project trash', { trash: [...trashed.values()].filter((e) => !e.permanent).map(({ permanent, ...e }) => e), days: TRASH_DAYS })));
 route('GET', '/api/runs', (req, res) => send(res, 200, env('serve runs', [...runs.values()].reverse().map(view))));
 route('GET', '/api/runs/{id}', (req, res, p) => {
   const r = runs.get(p.id);

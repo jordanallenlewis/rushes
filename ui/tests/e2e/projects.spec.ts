@@ -1,0 +1,96 @@
+import { expect, test } from '@playwright/test';
+
+// Projects (#256, #257) on a mock of their own: names from the video's title, rename, delete (one, several, from the
+// studio) with undo. Each test leaves the listing as it found it.
+const TITLE = 'Welcome to the sample take';
+
+test('a project is named after its video and a rename sticks everywhere', async ({ page }) => {
+  await page.goto('');
+  const card = page.locator('[data-take="sample-take"]');
+  await expect(card.getByRole('heading', { level: 2 })).toHaveText(TITLE);
+  await expect(card).toContainText('sample-take'); // the take id stays visible
+  await expect(page).toHaveTitle('Projects · Rushes');
+  await card.getByRole('button', { name: `More for ${TITLE}` }).click();
+  await page.getByRole('menuitem', { name: 'Rename' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Rename project' });
+  await dialog.getByRole('textbox').fill('  Team   demo ');
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(card.getByRole('heading', { level: 2 })).toHaveText('Team demo');
+  await page.reload();
+  await expect(card.getByRole('heading', { level: 2 })).toHaveText('Team demo');
+  await page.goto('#/take/sample-take/talking-head/run');
+  await expect(page.getByTestId('project-name')).toHaveText('Team demo');
+  await expect(page).toHaveTitle('Team demo · Rushes');
+  await page.getByRole('button', { name: /^Run: talking-head/ }).click();
+  await expect(page.getByRole('option').filter({ hasText: 'Team demo' })).toContainText('talking-head');
+  await page.keyboard.press('Escape');
+  // back to the video's title
+  await page.getByRole('button', { name: /^More/ }).click();
+  await page.getByRole('menuitem', { name: 'Rename project' }).click();
+  await page.getByRole('dialog', { name: 'Rename project' }).getByRole('button', { name: "Use the video's title" }).click();
+  await expect(page.getByTestId('project-name')).toHaveText(TITLE);
+});
+
+test('a run without a title yet shows the take name, marked untitled', async ({ page }) => {
+  await page.goto('#/take/sample-take/screen-tutorial/run');
+  await expect(page.getByTestId('project-name')).toHaveText('sample-take');
+  await expect(page.locator('.crumb')).toContainText('Untitled');
+});
+
+test('delete one project from its menu, with the space it frees, and undo', async ({ page }) => {
+  await page.goto('');
+  const card = page.locator('[data-take="sample-take"]');
+  await card.getByRole('button', { name: `More for ${TITLE}` }).click();
+  await page.getByRole('menuitem', { name: /^Delete/ }).click();
+  const dialog = page.getByRole('alertdialog');
+  await expect(dialog).toContainText('Delete 2 projects?');
+  await expect(dialog).toContainText(TITLE);
+  await expect(dialog.getByTestId('delete-frees')).toContainText(/Frees \d/);
+  await expect(dialog).toContainText('The footage is kept. You can undo this for 7 days.');
+  await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+  await dialog.getByRole('button', { name: 'Delete 2 projects' }).click();
+  await expect(page.getByText('Deleted 2 projects')).toBeVisible();
+  await expect(page.locator('details.trash summary')).toContainText('Recently deleted');
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(page.getByText('Restored 2 projects')).toBeVisible();
+  await expect(card.getByRole('heading', { level: 2 })).toHaveText(TITLE);
+  await expect(page.locator('details.trash')).toHaveCount(0);
+});
+
+test('select several projects and delete them; restore from Recently deleted', async ({ page }) => {
+  await page.goto('');
+  await page.getByRole('button', { name: 'Select' }).click();
+  await expect(page.getByRole('checkbox', { name: 'Select obs-take' })).toBeDisabled(); // nothing has run there
+  await page.getByRole('checkbox', { name: `Select ${TITLE}` }).check();
+  const bar = page.getByRole('region', { name: 'Selected projects' });
+  await expect(bar).toContainText('1 selected');
+  await bar.getByRole('button', { name: /Delete/ }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Delete 2 projects' }).click();
+  await expect(bar).toHaveCount(0);
+  const trash = page.locator('details.trash');
+  await trash.locator('summary').click();
+  await expect(trash.getByRole('listitem')).toHaveCount(2);
+  await expect(trash).toContainText('removed in 6 days');
+  await trash.getByRole('button', { name: 'Restore' }).first().click();
+  await trash.getByRole('button', { name: 'Restore' }).first().click();
+  await expect(trash).toHaveCount(0);
+  await expect(page.locator('[data-take="sample-take"]').getByRole('heading', { level: 2 })).toHaveText(TITLE);
+});
+
+test('delete from the studio goes back to the list; a running project cannot be deleted', async ({ page }) => {
+  await page.goto('#/take/sample-take/screen-tutorial/run');
+  await page.getByRole('button', { name: /^More/ }).click();
+  await page.getByRole('menuitem', { name: 'Delete project…' }).click();
+  const dialog = page.getByRole('alertdialog');
+  await expect(dialog).toContainText('Delete sample-take?');
+  await dialog.getByRole('button', { name: 'Delete project' }).click();
+  await expect(page).toHaveURL(/#\/$/);
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(page.getByText('Restored the project')).toBeVisible();
+  const r = await page.request.post('api/takes/sample-take/run', { headers: { Authorization: 'Bearer e2e' }, data: { profile: 'talking-head' } });
+  expect(r.ok()).toBe(true);
+  const del = await page.request.post('api/takes/sample-take/delete', { headers: { Authorization: 'Bearer e2e' }, data: { profiles: ['talking-head'] } });
+  expect(del.status()).toBe(409);
+  const id = (await r.json()).data.run_id;
+  await page.request.post(`api/runs/${id}/cancel`, { headers: { Authorization: 'Bearer e2e' } });
+});

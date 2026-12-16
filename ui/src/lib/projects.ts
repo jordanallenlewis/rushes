@@ -1,0 +1,47 @@
+// Project names (#256) and deletes (#257). A project is a run folder of a take (`_rushes/<profile>`); its name is the
+// name the user gave it, else the title Rushes chose for the finished video, else the take's name (untitled).
+import type { RunRow } from './runs';
+import type { Take, TrashEntry } from './types';
+import { fmtBytes } from './home';
+
+export interface ProjectName {
+  name: string;
+  /** No title yet: the take's name stands in. */
+  untitled: boolean;
+  source: 'manual' | 'title' | 'take';
+}
+
+/** The display name of a run (an older serve sends no name: the take's name, untitled). */
+export function projectName(take: string, run?: Pick<RunRow, 'name' | 'name_source'> | null): ProjectName {
+  const name = run?.name?.trim();
+  const source = run?.name_source ?? 'take';
+  if (!name || source === 'take') return { name: take, untitled: true, source: 'take' };
+  return { name, untitled: false, source };
+}
+
+/** The browser tab's title for a view. */
+export function tabTitle(name?: string | null): string {
+  return name ? `${name} · Rushes` : 'Projects · Rushes';
+}
+
+/** The profiles of a take that can be deleted (every run folder) and those that cannot right now (running). */
+export function deletable(t: Pick<Take, 'runs'>): { profiles: string[]; running: string[] } {
+  return { profiles: t.runs.filter((r) => !r.running).map((r) => r.profile), running: t.runs.filter((r) => r.running).map((r) => r.profile) };
+}
+
+/** "Frees 1.2 GB" for the confirm dialog; null while the size is not known. */
+export function freesText(bytes: number | null | undefined): string | null {
+  return typeof bytes === 'number' ? `Frees ${fmtBytes(bytes)}` : null;
+}
+
+/** "Deleted 2 projects" / "Deleted How I run agents at home". */
+export function deletedText(names: string[]): string {
+  return names.length === 1 ? `Deleted ${names[0]}` : `Deleted ${names.length} projects`;
+}
+
+/** "in 6 days" / "today" until a trashed project is removed for good. */
+export function expiresText(e: Pick<TrashEntry, 'expires'>, now = Date.now() / 1000): string {
+  const days = Math.floor((e.expires - now) / 86400);
+  if (days < 1) return 'removed today';
+  return `removed in ${days} day${days === 1 ? '' : 's'}`;
+}
