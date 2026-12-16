@@ -1148,6 +1148,15 @@ SPEC: dict[str, dict[str, tuple]] = {
             "longer than idle_s. Counted in max_per_min and min_gap_s; never carries an SFX.",
             {},
         ),
+        "min_cut_step": (
+            F,
+            "moves: the smallest instant scale change at a face cut that reads as a deliberate new framing. A smaller "
+            "one (a 4-6% hard punch, a push-in's reset to wide) reads as an accident and becomes none: a held punch-in "
+            "or cut cover is left out, a move starts from the framing before the cut and eases on; a visible jump cut "
+            "nothing else covers then gets a morph cut (an 8-frame blend across the join, audio untouched). 0 = keep "
+            "the small hard punches.",
+            {"minimum": 0, "maximum": 0.5},
+        ),
         "idle_s": (
             F,
             "moves: with flow, the longest a face piece stays still, and the planned length of one flow move. 0 = the "
