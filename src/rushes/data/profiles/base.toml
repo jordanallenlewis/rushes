@@ -202,6 +202,8 @@ sfx = "off"
 sfx_on = ["graphics"]
 sfx_max_per_min = 1
 sfx_mute = []
+sfx_source = "auto"
+sfx_character = "neutral"
 
 [matte]
 enabled = false

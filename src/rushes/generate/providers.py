@@ -16,6 +16,7 @@ class Capability(StrEnum):
     video_clip = "video-clip"
     music = "music"
     voice = "voice"
+    sfx = "sfx"
 
     IMAGE = image
     IMAGE_EDIT = image_edit
@@ -23,6 +24,7 @@ class Capability(StrEnum):
     VIDEO_CLIP = video_clip
     MUSIC = music
     VOICE = voice
+    SFX = sfx
 
 
 class ProviderKind(StrEnum):
@@ -49,6 +51,8 @@ class Request:
     seed: int | None = None
     refs: tuple[Path, ...] = ()
     settings: dict[str, Any] = field(default_factory=dict)
+    duration_s: float | None = None  # sound capabilities: the exact length the caller needs
+    sample_rate: int | None = None
 
 
 @dataclass
@@ -65,6 +69,7 @@ class Provider(ABC):
     capabilities: frozenset[Capability]
     limits: Limits
     quality_rank: int = 0
+    output_licence: str | None = None  # the terms of what it makes, for provenance records (None: see the provider)
 
     @property
     def id(self) -> str:
@@ -75,6 +80,10 @@ class Provider(ABC):
 
     def supports(self, capability: Capability) -> bool:
         return capability in self.capabilities
+
+    def version(self) -> str | None:
+        """The installed engine's version, part of the cache key (None: the provider's model setting only)."""
+        return None
 
     @abstractmethod
     def available(self, settings: dict[str, Any] | None = None) -> bool:

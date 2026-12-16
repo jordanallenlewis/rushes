@@ -61,6 +61,16 @@ SFX_STYLES = {
 }
 PRIORITY = {"graphic": 0, "transition": 1, "punch-in": 2, "push-in": 3, "ken-burns": 3}
 SFX_SPACING = 1.5  # s: two SFX never closer than this
+# What a sound-effect generator is asked for in place of each pack sound (sound.sfx_source, rushes.generate.sound).
+SFX_PROMPTS = {
+    "whoosh-soft": "a soft whoosh",
+    "swish-soft": "a soft swish",
+    "click-soft": "a soft click",
+    "pop-soft": "a soft pop",
+    "whoosh-low": "a low, deep whoosh",
+}
+SFX_FIT_GUARD_S = 0.025  # s: a sound generated to fit a pause keeps this far from the words on either side
+SFX_FIT_MIN_S = 0.08  # s: no shorter sound is generated to fit a pause (a pause shorter than this keeps the pack length)
 WINDOW_S = 60.0
 
 
@@ -666,6 +676,48 @@ def cap_events(
 def accent_peak(y: np.ndarray, sr: int) -> int:
     """Centre of the loudest 10 ms, ignoring isolated sample spikes in a sweep."""
     return int(np.argmax(rms_env_db(y, max(1, round(sr * 0.01)))))
+
+
+def pause_at(
+    t: float, words: list[tuple[float, float]], end: float, guard: float = SFX_FIT_GUARD_S
+) -> tuple[float, float] | None:
+    """The pause around output time ``t`` between the words (``(t0, t1)``, output time), less ``guard`` on each side
+    that borders a word; ``(0, end)`` without words; None when ``t`` is inside a word or the pause is used up."""
+    if any(a <= t < b for a, b in words):
+        return None
+    lo = max((b + guard for _a, b in words if b <= t), default=0.0)
+    hi = min((a - guard for a, _b in words if a > t), default=end)
+    return (lo, hi) if hi > lo else None
+
+
+def sound_on_speech(t: float, y: np.ndarray, sr: int, words: list[tuple[float, float]]) -> bool:
+    """Whether ``y`` placed peaking on ``t`` (``mix_sfx``) plays under a word."""
+    y = y.mean(1) if y.ndim > 1 else y
+    a = t - accent_peak(y, sr) / sr
+    return any(w0 < a + len(y) / sr and a < w1 for w0, w1 in words)
+
+
+def fit_length(
+    t: float, native_s: float, words: list[tuple[float, float]], end: float
+) -> tuple[float, tuple[float, float] | None]:
+    """The length to generate for a sound on ``t`` whose pack sound is ``native_s`` long: the pack length, or the room
+    in the pause around ``t`` (``pause_at``) when that is shorter and at least ``SFX_FIT_MIN_S``; with the pause to fit
+    (None: no pause to fit)."""
+    gap = pause_at(t, words, end)
+    if gap is None or not words:
+        return native_s, None
+    room = gap[1] - gap[0]
+    if room >= native_s:
+        return native_s, gap
+    return (room, gap) if room >= SFX_FIT_MIN_S else (native_s, None)
+
+
+def place_in(t: float, y: np.ndarray, sr: int, gap: tuple[float, float]) -> float:
+    """The event time for ``y`` (peaking on it, ``mix_sfx``) nearest ``t`` that keeps the whole sound inside ``gap``."""
+    y = y.mean(1) if y.ndim > 1 else y
+    lead = accent_peak(y, sr) / sr
+    start = min(max(t - lead, gap[0]), gap[1] - len(y) / sr)
+    return start + lead
 
 
 def mix_sfx(

@@ -31,6 +31,7 @@ def _values(**over):
     v["audio.target_lufs"] = -14.0
     v["qa.max_true_peak"] = -1.0
     v["qa.min_crest"] = 6.0  # the synthetic voice is denser than speech
+    v["sound.sfx_source"] = "pack"  # the pack sounds these tests measure, even where a sound generator is installed
     return v | over
 
 

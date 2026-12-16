@@ -711,6 +711,27 @@ components:
   - cpu
   - cuda
   notes: ~22x real time on one desktop core. No permissive CPU successor beats it (DPDFNet is NC-ND).
+- id: earshot
+  stage: sfx
+  name: earshot (sound effects from words)
+  repo: https://github.com/Leonxlnx/earshot
+  homepage: https://leonxlnx.github.io/earshot-site/
+  licence: MIT (code); rendered sounds free for any use; learned sounds from CC0 / public-domain recordings
+  licence_flags: []
+  licence_fit_for_core: core
+  pinned_version: v1.0.0
+  update_source:
+    type: github
+    id: Leonxlnx/earshot
+  install: uv sync --group earshot (git dependency at the v1.0.0 commit; the PyPI name earshot is another project)
+  used_by:
+  - sfx
+  fallback: the starter pack's synthesised sounds (sound.sfx_source = pack)
+  format_coverage:
+  - all
+  hardware_profiles:
+  - cpu
+  notes: Optional local:earshot provider for the sfx capability (docs/generate.md). CPU only, no model download for make.
 - id: ffmpeg-voice-chain
   stage: audio
   name: ffmpeg voice chain (highpass, adeclick, deesser, acompressor, alimiter)
