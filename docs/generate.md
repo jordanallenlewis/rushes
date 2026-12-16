@@ -1,8 +1,10 @@
 # Media generation
 
 Rushes has a vendor-neutral generation layer. Stages ask for a capability; profiles choose which installed provider may
-answer. The core slice implements `image`. The declared `image-edit`, `image-transparent`, `video-clip`, `music`, and
-`voice` capabilities are currently unsupported.
+answer. Implemented: `image` (every provider, with a deterministic fallback), and `video-clip`, `music` and `voice`
+through providers that have them (today `local:wangp`, see [how-to/wangp.md](how-to/wangp.md)). These three have no
+deterministic fallback: when no provider can make the asset, the caller leaves it out and the run goes on unchanged.
+`image-edit` and `image-transparent` are declared but not implemented yet.
 
 ## Generate an image plate
 
@@ -31,6 +33,11 @@ Only provider ids explicitly pinned by `provider` or listed in `preference` may 
 variable; it is never stored in the profile, cache metadata, decision record, or command output. Settings under each
 `[generate.providers."<id>"]` table apply only to that provider. A provider without a table uses its adapter defaults;
 the top-level `generate.timeout_s` remains the fallback timeout for all providers.
+
+Clips, beds and voice lines: `video_clip(prompt, (w, h), seconds, ctx=...)`, `music(style, seconds, ctx=...)` and
+`voice(text, voice_description=..., ctx=...)` return the same `GenResult`, with `path = None` and notices when no
+provider could make the asset. Their sidecar is `<asset>.json` (`generated: true`, capability, provider, model, prompt,
+seed, duration), and they are listed in `work/decisions.json` like images.
 
 From Python:
 
@@ -94,6 +101,10 @@ Lanczos-resized to the exact requested dimensions before caching.
   are accepted. Downloads require HTTPS except for loopback HTTP, keep the redirect scheme unchanged, use the provider
   timeout, and are capped at 25 MB. DALL-E-style services can opt into fields such as `response_format` and configure
   their own sizes (for example `1792x1024`).
+- `local:wangp`: a [WanGP](https://github.com/deepbeepmeep/WanGP) MCP server the user runs (never bundled: its licence
+  forbids embedding in paid products). Image, video-clip, music and voice through WanGP's task templates; `url` (or
+  `base_url_env`), optional `templates`, `fps`, `voice`, `api_key_env`, `timeout_s`. Clips are used by
+  `broll.inserts.<name>.generate`, beds by `audio.music_generate`. See [how-to/wangp.md](how-to/wangp.md).
 - CLI providers: loaded from package manifests in `rushes/data/generate`; the core manifest invokes an installed,
   signed-in headless image-capable CLI and verifies the resulting image.
 

@@ -914,6 +914,33 @@ components:
   - apple
   - cpu
   notes: 'Only commercially plausible local generator (MusicGen and YuE weights are NC). Provenance unproven: optional.'
+- id: wangp
+  stage: broll
+  name: WanGP (user-run generation server for B-roll, stills, music and voice)
+  repo: https://github.com/deepbeepmeep/WanGP
+  homepage: https://github.com/deepbeepmeep/WanGP
+  licence: WanGP Community License 2.0 (free use incl. companies; no embedding in a paid product, no paid hosted access); each model has its own licence
+  licence_flags:
+  - source-available
+  - weights-separate
+  licence_fit_for_core: plugin
+  pinned_version: MCP API 2.1 (server 1.30.0, 2026-12)
+  update_source:
+    type: github-commits
+    id: deepbeepmeep/WanGP
+  install: optional, user-installed and user-run; Rushes talks to its MCP server over HTTP (generate provider local:wangp)
+  used_by:
+  - broll
+  - audio
+  - thumbnails
+  fallback: inserts without a clip are left out; no generated bed; next image provider
+  format_coverage:
+  - all
+  hardware_profiles:
+  - cuda
+  - rocm
+  notes: Never bundled or redistributed (its licence forbids embedding in paid products). docs/how-to/wangp.md. Issue
+    259.
 - id: kenney-audio-packs
   stage: sfx
   name: Kenney audio packs

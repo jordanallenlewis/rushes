@@ -1,0 +1,1 @@
+Generated B-roll, music beds and voice lines from a WanGP you run yourself (`local:wangp`): `broll.inserts.<name>.generate`, `audio.music_generate`, and `rushes.generate.video_clip` / `music` / `voice`. Generated media is labelled as generated and never takes the speaker off screen; without a reachable WanGP the run is unchanged.

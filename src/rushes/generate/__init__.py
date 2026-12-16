@@ -1,10 +1,14 @@
-"""Vendor-neutral media generation. Image is the only implemented capability."""
+"""Vendor-neutral media generation: image plates, and (with a provider that has them) B-roll clips, music beds and
+voice lines. Every result is provenance-labelled as generated; a provider failure is a notice, never a failed run."""
 
 from __future__ import annotations
 
 import hashlib
 import json
 import re
+import shutil
+import subprocess
+import tempfile
 import threading
 from dataclasses import dataclass
 from pathlib import Path
@@ -28,6 +32,7 @@ from .providers import (
     register,
     unregister,
 )
+from .wangp import install_wangp_provider
 
 SAFETY_CLAUSE = (
     "Safety and composition: depict no real person and no identifiable person's face. "
@@ -102,8 +107,16 @@ def _nested_provider_settings(settings: dict[str, Any]) -> dict[str, Any]:
         remainder = key.removeprefix("providers.")
         if "." not in remainder:
             continue
-        provider_id, field = remainder.rsplit(".", 1)
-        providers.setdefault(provider_id, {})[field] = out.pop(key)
+        # A flattened profile key: providers.<id>.<field>[.<sub>...]. The id is the longest registered provider id the
+        # key starts with (ids may hold dots), else everything before the last dot; deeper parts nest
+        # (``templates.video-clip`` -> {"templates": {"video-clip": ...}}).
+        known = sorted((p.id for p in all_providers() if remainder.startswith(p.id + ".")), key=len, reverse=True)
+        provider_id, field = (known[0], remainder[len(known[0]) + 1 :]) if known else remainder.rsplit(".", 1)
+        node = providers.setdefault(provider_id, {})
+        *parents, leaf = field.split(".") if known else [field]
+        for part in parents:
+            node = node.setdefault(part, {})
+        node[leaf] = out.pop(key)
     out["providers"] = providers
     return out
 
@@ -227,6 +240,9 @@ def _public_settings(settings: dict[str, Any]) -> dict[str, Any]:
         "sizes",
         "fields",
         "accent_colours",
+        "templates",
+        "fps",
+        "voice",
     )
     return {k: settings[k] for k in keep if k in settings}
 
@@ -307,7 +323,7 @@ def _record_decision(ctx: Any, metadata: dict[str, Any]) -> None:
     decision = {
         "id": decision_key("generated", [metadata["provider"], metadata["cache_key"]]),
         "generated": True,
-        "capability": "image",
+        "capability": metadata.get("capability", "image"),
         **{k: metadata.get(k) for k in ("provider", "model", "prompt", "seed", "asset", "generation_id")},
     }
     shared = getattr(ctx, "_shared", None)
@@ -457,6 +473,249 @@ def image(
     return GenResult(None, "none", None, False, notices + ["no image provider could produce a plate"], safe_prompt, seed)
 
 
+MEDIA_SUFFIX = {Capability.VIDEO_CLIP: ".mp4", Capability.MUSIC: ".wav", Capability.VOICE: ".wav"}
+MAX_MEDIA_S = 600.0
+
+
+def _media_ok(path: Path, capability: Capability) -> float:
+    """The asset's duration in seconds; raises when it is not a decodable clip of the wanted kind."""
+    from ..media import audio_streams, probe, video_stream  # noqa: PLC0415 - ffprobe only when media is generated
+
+    try:
+        info = probe(path)
+        duration = float(info["format"]["duration"])
+    except Exception as e:  # noqa: BLE001
+        raise RuntimeError(f"output is not decodable media: {e}") from e
+    if capability is Capability.VIDEO_CLIP and video_stream(info) is None:
+        raise RuntimeError("output has no video stream")
+    if capability is not Capability.VIDEO_CLIP and not audio_streams(info):
+        raise RuntimeError("output has no audio stream")
+    if not duration > 0:
+        raise RuntimeError("output has no duration")
+    return duration
+
+
+def _normalise_media(source: Path, output: Path, capability: Capability) -> None:
+    """Video: an .mp4 as delivered (remuxed if it came in another container). Audio: 48 kHz PCM WAV."""
+    output.parent.mkdir(parents=True, exist_ok=True)
+    if capability is Capability.VIDEO_CLIP and source.suffix.lower() == ".mp4":
+        with atomic_write(output) as temp:
+            shutil.copyfile(source, temp)
+        return
+    with tempfile.TemporaryDirectory(prefix="rushes-media-", dir=output.parent) as temp_dir:
+        temp = Path(temp_dir) / f"normalised{output.suffix}"
+        codec = ["-c", "copy"] if capability is Capability.VIDEO_CLIP else ["-vn", "-ar", "48000", "-c:a", "pcm_s16le"]
+        done = subprocess.run(
+            ["ffmpeg", "-v", "error", "-y", "-i", str(source), *codec, str(temp)], capture_output=True, text=True
+        )
+        if done.returncode or not temp.is_file():
+            raise RuntimeError(f"could not normalise the output: {(done.stderr or '').strip()[-300:]}")
+        shutil.move(str(temp), output)
+
+
+def _cached_media(path: Path, prompt: str, seed: int | None, notices: list[str], ctx: Any) -> GenResult | None:
+    meta_path = _metadata_path(path)
+    if not path.is_file() or not meta_path.is_file():
+        return None
+    try:
+        metadata = json.loads(meta_path.read_text())
+        _media_ok(path, Capability(metadata["capability"]))
+    except (OSError, ValueError, KeyError, RuntimeError):
+        return None
+    _record_decision(ctx, metadata)
+    return GenResult(path, str(metadata["provider"]), metadata.get("model"), True, notices, prompt, seed)
+
+
+def _generate_media(
+    capability: Capability,
+    prompt: str,
+    *,
+    size: tuple[int, int],
+    duration_s: float,
+    options: dict[str, Any],
+    ctx: Any,
+    seed: int | None,
+    cache_dir: Path | str | None,
+    blocked_notice: str | None = None,
+) -> GenResult:
+    """One video-clip, music or voice asset from the first provider that has the capability, else no asset.
+
+    There is no deterministic fallback for these capabilities: callers treat ``path is None`` as "leave it out", so a
+    run without a reachable generator is exactly the run it would have been without asking for one."""
+    if not 0 < duration_s <= MAX_MEDIA_S:
+        raise ValueError(f"{capability.value} length must be between 0 and {MAX_MEDIA_S:.0f} seconds")
+    settings = _settings(ctx)
+    notices: list[str] = [blocked_notice] if blocked_notice else []
+    if blocked_notice:
+        return GenResult(None, "none", None, False, notices, prompt, seed)
+    providers = _provider_order(settings)
+    maximum = max(0, int(settings.get("max_per_run", 0) or 0))
+    shared = getattr(ctx, "_shared", None)
+    if maximum and isinstance(shared, dict) and int(shared.get("generate_count", 0)) >= maximum:
+        return GenResult(
+            None, "none", None, False, [f"generate.max_per_run = {maximum} reached; nothing generated"], prompt, seed
+        )
+    root = _cache_root(ctx, cache_dir)
+    suffix = MEDIA_SUFFIX[capability]
+    for provider in providers:
+        if provider is None or not provider.supports(capability):
+            continue
+        attempt_settings = _provider_settings(settings, provider)
+        if not provider.available(attempt_settings):
+            continue
+        blob = {
+            "capability": capability.value,
+            "provider": provider.id,
+            "model": attempt_settings.get("model"),
+            "prompt": prompt,
+            "size": list(size),
+            "duration_s": round(float(duration_s), 3),
+            "options": options,
+            "seed": seed,
+            "settings": _public_settings(attempt_settings),
+        }
+        digest = hashlib.sha256(json.dumps(blob, sort_keys=True, separators=(",", ":"), default=str).encode()).hexdigest()
+        output = root / provider.id.replace(":", "-") / f"{digest}{suffix}"
+        if hit := _cached_media(output, prompt, seed, notices, ctx):
+            return hit
+        output.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with tempfile.TemporaryDirectory(prefix="rushes-generate-", dir=output.parent) as temp_dir:
+                request = Request(
+                    capability,
+                    prompt,
+                    size,
+                    Path(temp_dir) / f"generated{suffix}",
+                    seed=seed,
+                    settings=attempt_settings,
+                    duration_s=float(duration_s),
+                    options=dict(options),
+                )
+                generated: Generated = provider.generate(request)
+                if not generated.path.is_file():
+                    raise RuntimeError("provider returned no file")
+                _media_ok(generated.path, capability)
+                _normalise_media(generated.path, output, capability)
+            actual = _media_ok(output, capability)
+            metadata = {
+                "schema": "rushes.generated-asset/1",
+                "generated": True,
+                "capability": capability.value,
+                "provider": provider.id,
+                "model": generated.model,
+                "prompt": prompt,
+                "options": options,
+                "seed": seed,
+                "generation_id": generated.id,
+                "size": list(size),
+                "duration_s": round(actual, 3),
+                "requested_duration_s": round(float(duration_s), 3),
+                "cache_key": digest,
+                "asset": _relative_asset(output, root),
+            }
+            metadata_notices: list[str] = []
+            try:
+                with atomic_write(_metadata_path(output)) as temp:
+                    temp.write_text(json.dumps(metadata, indent=2) + "\n")
+            except Exception as e:  # noqa: BLE001 - metadata failure is a result notice, never a generation failure
+                metadata_notices.append(f"could not write generation metadata sidecar for {output.name}: {e}")
+            _record_decision(ctx, metadata)
+            if isinstance(shared, dict):
+                shared["generate_count"] = int(shared.get("generate_count", 0)) + 1
+            return GenResult(
+                output, provider.id, generated.model, False, notices + generated.notices + metadata_notices, prompt, seed
+            )
+        except Exception as e:  # noqa: BLE001 - a generator must never fail a run
+            output.unlink(missing_ok=True)
+            notices.append(f"{provider.id} failed: {type(e).__name__}: {e}")
+    return GenResult(None, "none", None, False, notices + [f"no {capability.value} provider could produce it"], prompt, seed)
+
+
+def video_clip(
+    prompt: str,
+    size: tuple[int, int],
+    seconds: float = 5.0,
+    *,
+    ctx: Any = None,
+    seed: int | None = None,
+    cache_dir: Path | str | None = None,
+    known_names: Iterable[str] = (),
+) -> GenResult:
+    """Generate a short B-roll clip (no people's likeness, no text). ``path`` is None when no provider could."""
+    try:
+        width, height = int(size[0]), int(size[1])
+    except (TypeError, ValueError, IndexError) as e:
+        raise ValueError("clip size must be a (width, height) pair") from e
+    if width < 1 or height < 1:
+        raise ValueError("clip width and height must be positive")
+    blocked = None
+    try:
+        safe = _safe_prompt(prompt, tuple(known_names))
+    except ValueError as e:
+        safe, blocked = " ".join(str(prompt).split()), f"generation prompt blocked: {e}; no clip generated"
+    return _generate_media(
+        Capability.VIDEO_CLIP,
+        safe,
+        size=(width, height),
+        duration_s=seconds,
+        options={},
+        ctx=ctx,
+        seed=seed,
+        cache_dir=cache_dir,
+        blocked_notice=blocked,
+    )
+
+
+def music(
+    style: str,
+    seconds: float = 30.0,
+    *,
+    ctx: Any = None,
+    seed: int | None = None,
+    cache_dir: Path | str | None = None,
+) -> GenResult:
+    """Generate an instrumental music bed described by ``style`` (genre, instruments, mood, tempo)."""
+    style = " ".join(str(style).split())
+    if not style:
+        raise ValueError("music style must not be empty")
+    return _generate_media(
+        Capability.MUSIC,
+        style,
+        size=(0, 0),
+        duration_s=seconds,
+        options={"instrumental": True},
+        ctx=ctx,
+        seed=seed,
+        cache_dir=cache_dir,
+    )
+
+
+def voice(
+    text: str,
+    *,
+    voice_description: str = "",
+    ctx: Any = None,
+    seed: int | None = None,
+    cache_dir: Path | str | None = None,
+    max_seconds: float = 60.0,
+) -> GenResult:
+    """Generate a spoken line in a described synthetic voice. Rushes never sends a voice sample: no cloning."""
+    text = " ".join(str(text).split())
+    if not text:
+        raise ValueError("voice text must not be empty")
+    options = {"voice": " ".join(str(voice_description).split())} if voice_description else {}
+    return _generate_media(
+        Capability.VOICE,
+        text,
+        size=(0, 0),
+        duration_s=max_seconds,
+        options=options,
+        ctx=ctx,
+        seed=seed,
+        cache_dir=cache_dir,
+    )
+
+
 def provider_status(settings: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """Provider inventory for ``rushes doctor`` and diagnostics."""
     settings = settings or {}
@@ -474,6 +733,7 @@ def provider_status(settings: dict[str, Any] | None = None) -> list[dict[str, An
 
 Capabilities = Capability
 install_builtin_providers()
+install_wangp_provider()
 
 __all__ = [
     "Capability",
@@ -484,8 +744,11 @@ __all__ = [
     "ProviderKind",
     "all_providers",
     "image",
+    "music",
     "plate_prompt",
     "provider_status",
     "register",
     "unregister",
+    "video_clip",
+    "voice",
 ]

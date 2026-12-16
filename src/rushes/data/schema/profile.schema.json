@@ -241,7 +241,7 @@
     },
     "providers": {
      "type": "object",
-     "description": "Settings keyed by provider id. Each provider receives only its own model, endpoint environment names, request fields, supported sizes, and optional timeout override.",
+     "description": "Settings keyed by provider id. Each provider receives only its own model, endpoint environment names, request fields, supported sizes, and optional timeout override. local:wangp also takes url (the WanGP server, e.g. http://127.0.0.1:8000; or base_url_env), templates (capability -> WanGP template name), fps (clip frame rate) and voice (a voice description for voice lines).",
      "additionalProperties": {
       "type": "object",
       "additionalProperties": false,
@@ -271,6 +271,23 @@
        "timeout_s": {
         "type": "number",
         "minimum": 1
+       },
+       "url": {
+        "type": "string"
+       },
+       "templates": {
+        "type": "object",
+        "additionalProperties": {
+         "type": "string"
+        }
+       },
+       "fps": {
+        "type": "number",
+        "minimum": 1,
+        "maximum": 120
+       },
+       "voice": {
+        "type": "string"
        }
       }
      }
@@ -872,6 +889,16 @@
      "description": "Music level under speech, in dB below the voice.",
      "minimum": 0,
      "maximum": 40
+    },
+    "music_generate": {
+     "type": "string",
+     "description": "When music is empty: the style of an instrumental bed for the generation provider to make (genre, instruments, mood, tempo; needs generate.enabled and a provider with music, e.g. local:wangp). Labelled generated in audio.json; no bed when no provider can make it. Empty = none."
+    },
+    "music_generate_s": {
+     "type": "number",
+     "description": "Length of the generated bed in seconds (it loops under longer videos).",
+     "minimum": 5,
+     "maximum": 600
     },
     "joins": {
      "type": "string",
@@ -1530,17 +1557,24 @@
     },
     "inserts": {
      "type": "object",
-     "description": "Insert name -> { file, phrases, kind, min_s, max_s, min_read_s, window, at_s, years, cumulative, playback, overrun, layout, transition_s }, e.g. \"map\" = { file = \"screen-*\", phrases = [\"the map\"] }. file: glob in the take folder (kept out of ingest.main and ingest.cam); phrases: spoken words that place it (case-insensitive, the last word a prefix); kind: data (a chart or map to read: stays up min_read_s, eased in and out) or footage; min_s / max_s: span length (default 4 / 14); min_read_s: a data span runs on through the next sentences to at least this, or is left out (default 8 for data, -1 = default); window: which part of the clip shows: auto (a time hint, a spoken year, the end of a cumulative animation, else the start), start or end; at_s: clip second the window starts at (-1 = none); years: [first, last] year the clip runs through, so a spoken year or decade picks the window; cumulative: the animation builds up to its end (auto shows the end); playback: restart (from the clip start each time) or continue; overrun: hold (freeze the last frame), slow (stretch the window down to half speed, then hold) or loop (crossfaded); layout: screen+cam (the speaker in the camoverlay card over it) or screen (B-roll only); transition_s: this insert's crossfade (data: 1 s eased; -1 = default).",
+     "description": "Insert name -> { file, phrases, kind, min_s, max_s, min_read_s, window, at_s, years, cumulative, playback, overrun, layout, transition_s }, e.g. \"map\" = { file = \"screen-*\", phrases = [\"the map\"] }. file: glob in the take folder (kept out of ingest.main and ingest.cam); phrases: spoken words that place it (case-insensitive, the last word a prefix); kind: data (a chart or map to read: stays up min_read_s, eased in and out) or footage; min_s / max_s: span length (default 4 / 14); min_read_s: a data span runs on through the next sentences to at least this, or is left out (default 8 for data, -1 = default); window: which part of the clip shows: auto (a time hint, a spoken year, the end of a cumulative animation, else the start), start or end; at_s: clip second the window starts at (-1 = none); years: [first, last] year the clip runs through, so a spoken year or decade picks the window; cumulative: the animation builds up to its end (auto shows the end); playback: restart (from the clip start each time) or continue; overrun: hold (freeze the last frame), slow (stretch the window down to half speed, then hold) or loop (crossfaded); layout: screen+cam (the speaker in the camoverlay card over it) or screen (B-roll only); transition_s: this insert's crossfade (data: 1 s eased; -1 = default); generate: a prompt for a clip made by the generation provider (generate.enabled) when file matches nothing (or is unset), generate_s long (default 5 s): kind footage, always screen+cam, labelled generated in broll.json, left out when no provider can make it.",
      "additionalProperties": {
       "type": "object",
       "additionalProperties": false,
       "required": [
-       "file",
        "phrases"
       ],
       "properties": {
        "file": {
         "type": "string"
+       },
+       "generate": {
+        "type": "string"
+       },
+       "generate_s": {
+        "type": "number",
+        "minimum": 1,
+        "maximum": 30
        },
        "phrases": {
         "type": "array",

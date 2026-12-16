@@ -393,6 +393,11 @@ def _voice(ctx: Ctx, A: dict, edit: Path, words: list[tuple[float, float]], edl:
         )
     max_floor = float(ctx.p("qa.max_pause_floor", -55.0))
     max_boom = float(ctx.p("qa.max_boom", -6.0))
+    made: dict = {"steps": []}
+    if not A.get("music") and str(A.get("music_generate") or "").strip():
+        bed = generated_bed(ctx, A, made)
+        if bed is not None:  # the chain mixes it as the audio.music bed (looped, ducked under the voice)
+            A = {**A, "music": str(bed)}
     beds_fn, sound = soundrun.plan_beds(ctx, A, words, edl)
     try:
         rep = voice_chain.finish(
@@ -407,6 +412,10 @@ def _voice(ctx: Ctx, A: dict, edit: Path, words: list[tuple[float, float]], edl:
         raise StageFailed(f"audio: {cause} ({e})", kind="gate_failed", fix=fix) from e
     check_buses(ctx)
     rep["sound"] = soundrun.finish_report(ctx, sound, rep["stages"].pop("sound", None))
+    if "generated_music" in made:
+        rep["generated_music"] = made["generated_music"]
+    elif made["steps"]:
+        rep["generated_music"] = {"generated": False, "skipped": made["steps"][0]}
     fin, target = rep["out"], float(A["target_lufs"])
     tol, tpmax = float(ctx.p("qa.loudness_tolerance", 1.0)), float(ctx.p("qa.max_true_peak", -1.0))
     lim = dict(
@@ -455,6 +464,30 @@ def _inputs(ctx: Ctx) -> list[Path]:
     return files
 
 
+def _key_values(values: dict) -> dict:
+    """The generated-bed keys (audio.music_generate*, generate.*) enter the key only when a bed is generated, so a
+    profile that does not ask for one keeps its audio key (rushes#259)."""
+    if str(values.get("audio.music_generate") or "").strip() and not values.get("audio.music"):
+        return values
+    return {k: v for k, v in values.items() if not k.startswith(("generate.", "audio.music_generate"))}
+
+
+def generated_bed(ctx: Ctx, A: dict, rep: dict) -> Path | None:
+    """``audio.music_generate`` (a style: genre, instruments, mood, tempo) as an instrumental bed from the configured
+    generation provider (rushes#259), recorded in audio.json ``generated_music``; None (no bed, a notice) when no
+    provider can make one, so the mix is then the one it would have been without asking."""
+    from .. import generate  # noqa: PLC0415 - only runs that ask for a generated bed load the generation layer
+
+    res = generate.music(str(A["music_generate"]), float(A.get("music_generate_s") or 60.0), ctx=ctx, seed=0)
+    for note in res.notices:
+        log(f"audio: generated music bed: {note}")
+    if res.path is None:
+        rep["steps"].append("no generated music bed: no generation provider could make one")
+        return None
+    rep["generated_music"] = {"generated": True, "provider": res.provider, "model": res.model, "prompt": res.prompt}
+    return res.path
+
+
 @stage(
     "audio",
     version=3,
@@ -472,7 +505,9 @@ def _inputs(ctx: Ctx) -> list[Path]:
             "plugins.allow",
         ),
         *("intro.place", "render.intro", "render.bumper_transition_s"),
+        "generate",
     ],
+    key_values=lambda ctx, values: _key_values(values),
     inputs=_inputs,
     outputs=["work/mix.wav", "work/audio.json", "work/voice_bus.wav", "work/fx_bus.wav"],
     tool="ffmpeg",
@@ -568,8 +603,10 @@ def audio(ctx: Ctx) -> None:
     _buses(voice, ctx)
     check_buses(ctx)
     mixed = voice
-    if A["music"]:
-        mp = Path(A["music"]).expanduser()
+    mp = Path(A["music"]).expanduser() if A["music"] else None
+    if mp is None and str(A.get("music_generate") or "").strip():
+        mp = generated_bed(ctx, A, rep)
+    if mp is not None:
         if not mp.exists():
             raise StageFailed(f"music bed not found: {mp}")
         mixed = ctx.w("voice_music.wav")
@@ -596,7 +633,7 @@ def audio(ctx: Ctx) -> None:
                 mixed,
             ]
         )
-        rep["steps"].append(f"music bed {mp.name}, ducked")
+        rep["steps"].append(f"music bed {mp.name}{' (generated)' if 'generated_music' in rep else ''}, ducked")
     target, tp = float(A["target_lufs"]), float(A["true_peak"])
     if which("ffmpeg-normalize"):
         run(

@@ -141,7 +141,9 @@ SPEC: dict[str, dict[str, tuple]] = {
         "providers": (
             D,
             "Settings keyed by provider id. Each provider receives only its own model, endpoint environment names, "
-            "request fields, supported sizes, and optional timeout override.",
+            "request fields, supported sizes, and optional timeout override. local:wangp also takes url (the WanGP "
+            "server, e.g. http://127.0.0.1:8000; or base_url_env), templates (capability -> WanGP template name), fps "
+            "(clip frame rate) and voice (a voice description for voice lines).",
             {
                 "additionalProperties": {
                     "type": D,
@@ -153,6 +155,10 @@ SPEC: dict[str, dict[str, tuple]] = {
                         "sizes": {"type": L, "items": {"type": S, "pattern": "^(?:[1-9][0-9]*x[1-9][0-9]*|auto)$"}},
                         "fields": {"type": L, "items": {"type": S}},
                         "timeout_s": {"type": F, "minimum": 1},
+                        "url": {"type": S},
+                        "templates": {"type": D, "additionalProperties": {"type": S}},
+                        "fps": {"type": F, "minimum": 1, "maximum": 120},
+                        "voice": {"type": S},
                     },
                 }
             },
@@ -480,6 +486,18 @@ SPEC: dict[str, dict[str, tuple]] = {
         "deess": (B, "ffmpeg deesser on the voice.", {}),
         "music": (S, "Path to a music bed (licence recorded in the take's manifest); empty = none.", {}),
         "music_duck_db": (F, "Music level under speech, in dB below the voice.", {"minimum": 0, "maximum": 40}),
+        "music_generate": (
+            S,
+            "When music is empty: the style of an instrumental bed for the generation provider to make (genre, "
+            "instruments, mood, tempo; needs generate.enabled and a provider with music, e.g. local:wangp). Labelled "
+            "generated in audio.json; no bed when no provider can make it. Empty = none.",
+            {},
+        ),
+        "music_generate_s": (
+            F,
+            "Length of the generated bed in seconds (it loops under longer videos).",
+            {"minimum": 5, "maximum": 600},
+        ),
         "joins": (
             S,
             "How the kept pieces join: crossfade = equal-power crossfade over the pieces' own handles (room tone never "
@@ -946,14 +964,19 @@ SPEC: dict[str, dict[str, tuple]] = {
             "animation builds up to its end (auto shows the end); playback: restart (from the clip start each time) "
             "or continue; overrun: hold (freeze the last frame), slow (stretch the window down to half speed, then "
             "hold) or loop (crossfaded); layout: screen+cam (the speaker in the camoverlay card over it) or screen "
-            "(B-roll only); transition_s: this insert's crossfade (data: 1 s eased; -1 = default).",
+            "(B-roll only); transition_s: this insert's crossfade (data: 1 s eased; -1 = default); generate: a prompt "
+            "for a clip made by the generation provider (generate.enabled) when file matches nothing (or is unset), "
+            "generate_s long (default 5 s): kind footage, always screen+cam, labelled generated in broll.json, left "
+            "out when no provider can make it.",
             {
                 "additionalProperties": {
                     "type": "object",
                     "additionalProperties": False,
-                    "required": ["file", "phrases"],
+                    "required": ["phrases"],
                     "properties": {
                         "file": {"type": S},
+                        "generate": {"type": S},
+                        "generate_s": {"type": F, "minimum": 1, "maximum": 30},
                         "phrases": {"type": L, "items": {"type": S}},
                         "min_s": {"type": F, "minimum": 0.5},
                         "max_s": {"type": F, "minimum": 0.5},

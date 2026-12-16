@@ -203,13 +203,43 @@ def broll_files(ctx: Ctx, videos: list[Path]) -> dict[str, Path | None]:
     return out
 
 
+def _wants_generation(values: dict) -> bool:
+    inserts = values.get("broll.inserts") or {}
+    return bool(values.get("broll.enabled", True)) and any(str((i or {}).get("generate") or "").strip() for i in inserts.values())
+
+
 def _key_values(ctx: Ctx, values: dict) -> dict:
-    """broll keys enter ingest's key only when broll places something: off, or no inserts, keeps the old key."""
+    """broll keys enter ingest's key only when broll places something: off, or no inserts, keeps the old key. The
+    generate keys enter it only when an insert asks for a generated clip (rushes#259)."""
+    if not _wants_generation(values):
+        values = {k: v for k, v in values.items() if not k.startswith("generate.")}
     if not values.get("broll.enabled", True) or not values.get("broll.inserts"):
         return {k: v for k, v in values.items() if not k.startswith("broll.")}
     if not values.get("broll.library"):  # no library: the key a take had before broll.library existed
         return {k: v for k, v in values.items() if k != "broll.library"}
     return values
+
+
+def generate_insert(ctx: Ctx, name: str, ins: dict, size: tuple[int, int]) -> tuple[Path | None, dict | None]:
+    """An insert's clip generated from its ``generate`` prompt (rushes#259), when no file matched: (file, provenance)
+    or (None, None) with the reason logged as an ingest warning; the run then goes on without that insert."""
+    prompt = str((ins or {}).get("generate") or "").strip()
+    if not prompt:
+        return None, None
+    from .. import generate  # noqa: PLC0415 - only runs that ask for generated media load the generation layer
+
+    seconds = float((ins or {}).get("generate_s") or 5.0)
+    res = generate.video_clip(prompt, size, seconds, ctx=ctx)
+    for note in res.notices:
+        log(f"ingest: broll {name}: {note}")
+    if res.path is None:
+        return None, None
+    root = ctx.work if getattr(ctx, "work", None) is not None else res.path.parent
+    try:
+        asset = res.path.resolve().relative_to(Path(root).resolve()).as_posix()
+    except ValueError:
+        asset = res.path.name
+    return res.path, {"provider": res.provider, "model": res.model, "prompt": res.prompt, "asset": asset}
 
 
 def broll_info(f: Path) -> dict:
@@ -321,7 +351,7 @@ def video_delays(ctx: Ctx, main: Path, cam: Path | None, main_fps: float) -> dic
 
 @stage(
     "ingest",
-    reads=["ingest", "rushes", "broll.enabled", "broll.inserts", "broll.library"],
+    reads=["ingest", "rushes", "broll.enabled", "broll.inserts", "broll.library", "generate"],
     inputs=_inputs,
     outputs=["work/ingest.json", "work/voice.wav"],
     tool="ffmpeg",
@@ -394,13 +424,24 @@ def ingest(ctx: Ctx) -> None:
     }
     if brolls:
         info["broll"] = {}
+        inserts_cfg = ctx.p("broll.inserts") or {}
         for name, f in brolls.items():
+            made = None
             if f is None:
-                msg = f"broll insert {name!r}: no video matches its file glob; it is left out"
+                f, made = generate_insert(ctx, name, inserts_cfg.get(name) or {}, (int(info["width"]), int(info["height"])))
+            if f is None:
+                wanted = str((inserts_cfg.get(name) or {}).get("generate") or "").strip()
+                msg = (
+                    f"broll insert {name!r}: no clip could be generated (see the generate notices above); it is left out"
+                    if wanted
+                    else f"broll insert {name!r}: no video matches its file glob; it is left out"
+                )
                 info["warnings"].append(msg)
                 log("ingest: WARNING: " + msg)
                 continue
             info["broll"][name] = broll_info(f)
+            if made:
+                info["broll"][name]["generated"] = made
             b = info["broll"][name]
             log(
                 f"ingest: broll {name}={f.name} {b['width']}x{b['height']}@{b['fps']:.2f} {b['duration']:.1f}s"

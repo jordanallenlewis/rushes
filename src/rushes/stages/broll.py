@@ -216,7 +216,7 @@ def broll(ctx: Ctx) -> None:
     edl = read_artifact(ctx.w("edl.json"), "edl")
     fps = output_fps(edl, ing)
     found = ing.get("broll") or {}
-    usable = {k: v for k, v in inserts.items() if k in found}
+    usable = {k: (B.generated_insert(v) if found[k].get("generated") else v) for k, v in inserts.items() if k in found}
     for k in sorted(set(inserts) - set(usable)):
         log(f"broll: insert {k!r} has no file in the take (ingest found none); left out")
     if not usable:
@@ -254,6 +254,8 @@ def broll(ctx: Ctx) -> None:
     }
     for n, sp in enumerate(p.spans):
         sp["file"] = found[sp["insert"]]["file"]
+        if found[sp["insert"]].get("generated"):  # provenance: this span shows generated media (rushes#259)
+            sp["generated"] = found[sp["insert"]]["generated"]
         frames, src_size = window_frames(sp, clip_frames[sp["insert"]], fps)
         dur = (int(sp["f1"]) - int(sp["f0"])) / fps
         sp["picture"] = B.picture_plan(B.bar_shares(frames), B.motion(frames, fps), dur, src_size, (W, H), look)
@@ -281,7 +283,12 @@ def broll(ctx: Ctx) -> None:
         "reason": None if p.spans else "no phrase of any insert placed a span",
         "fps": fps,
         "transition_s": xfade,
-        "inserts": {k: B.insert_cfg(v) | {"file": found[k]["file"], "frames": clip_frames[k]} for k, v in usable.items()},
+        "inserts": {
+            k: B.insert_cfg(v)
+            | {"file": found[k]["file"], "frames": clip_frames[k]}
+            | ({"generated": found[k]["generated"]} if found[k].get("generated") else {})
+            for k, v in usable.items()
+        },
         "spans": p.spans,
         "dropped": p.dropped,
     }

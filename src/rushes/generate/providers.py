@@ -49,6 +49,10 @@ class Request:
     seed: int | None = None
     refs: tuple[Path, ...] = ()
     settings: dict[str, Any] = field(default_factory=dict)
+    # video-clip, music and voice: the wanted length in seconds (None = the provider's default), and per-capability
+    # options such as a voice description ("voice") or a music style caption ("style"). Images ignore both.
+    duration_s: float | None = None
+    options: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
