@@ -1604,6 +1604,37 @@ SPEC: dict[str, dict[str, tuple]] = {
             },
         ),
         "count": (I, "Number of thumbnail candidates.", {"minimum": 0, "maximum": 12}),
+        "style": (
+            S,
+            "Thumbnail style: face is the face-led design (the presenter cut out over a plate with a headline); band "
+            "is the headline band (one full-bleed real frame, one solid band, one line of condensed type with up to "
+            "two accent words), for commentary, news, reviews, tips lists and series; auto takes band when no "
+            "presenter frame passes the face gates, else face.",
+            {"enum": ["face", "band", "auto"]},
+        ),
+        "band": (
+            D,
+            "The headline-band style (thumbnails.style = band).",
+            {
+                "additionalProperties": False,
+                "properties": {
+                    "position": {
+                        "type": S,
+                        "enum": ["auto", "top", "bottom"],
+                        "description": "Where the band sits: auto takes the side that covers no face and the least detail.",
+                    },
+                    "series_text": {
+                        "type": S,
+                        "description": "A fixed headline for a recurring series (one line, up to six words); wrap the accent words in asterisks, e.g. 'THIS WEEK IN *CODE*'. Empty: the creative headline.",
+                    },
+                    "accent": {
+                        "type": S,
+                        "pattern": "^(auto|#[0-9a-fA-F]{6})$",
+                        "description": "Accent colour of the keywords: auto takes the frame's dominant saturated hue; #RRGGBB fixes it. Either is lifted towards white until it reaches 7:1 contrast on the band.",
+                    },
+                },
+            },
+        ),
         "width": (I, "Thumbnail width.", {"minimum": 64}),
         "height": (I, "Thumbnail height.", {"minimum": 64}),
         "presenter_source": (

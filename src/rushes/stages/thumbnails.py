@@ -26,7 +26,7 @@ from ..thumbs.compositor import render_brief
 from ..thumbs.context import broll_frames
 from ..thumbs.creative import CreativeRequest, plain_creative, write_creative
 from ..thumbs.cutout import cached_cutout
-from ..thumbs.pick import LIMITS, pick_frame_scores, pick_frames
+from ..thumbs.pick import LIMITS, MIN_GAP_S, frame_flattering, pick_frame_scores, pick_frames
 from ..timeline import video_offset_s
 from ..util import log, run
 
@@ -473,9 +473,179 @@ def _gate_results(
     }
 
 
+def thumbnail_style(setting: str, rows: list[dict], has_face: bool) -> str:
+    """``face`` or ``band``: ``auto`` takes the headline band when the take has no presenter frame that passes the
+    face gates (no face, or none flattering), else the face-led design."""
+    if setting in ("face", "band"):
+        return setting
+    flattering = has_face and any(frame_flattering(row)[0] for row in rows)
+    return "face" if flattering else "band"
+
+
+def _band_frames(
+    rows: list[dict],
+    rush: Path,
+    exposure: str,
+    broll: list[dict],
+    work: Path,
+    count: int,
+    minimum: int,
+) -> list[dict]:
+    """Up to ``count`` real frames for band thumbnails, presenter and footage alternating (presenter first) so the
+    candidates differ in idea: flattering presenter picks at least ``MIN_GAP_S`` apart, then the edit's strongest
+    B-roll frames that pass the plate gate, kept apart by perceptual hash."""
+    presenter: list[dict] = []
+    flattering = [row for row in rows if frame_flattering(row)[0]]
+    for row in flattering or ([] if any(row.get("eye_open") is not None for row in rows) else rows):
+        at = float(row["t"])
+        if all(abs(at - old["t"]) >= MIN_GAP_S for old in presenter):
+            presenter.append({"t": at, "row": row, "kind": "presenter"})
+        if len(presenter) >= count:
+            break
+    footage: list[dict] = []
+    hashes: list[int] = []
+    for position, row in enumerate(broll, 1):
+        path = _grab(str(row["file"]), float(row["t"]), work / f"band-broll-{position}.png")
+        usable_frame, _reason = _plate_usable(path, footage=True)
+        value = _phash(Image.open(path))
+        if not usable_frame or any(_hash_distance(value, old) < minimum for old in hashes):
+            path.unlink(missing_ok=True)
+            continue
+        hashes.append(value)
+        footage.append({"t": None, "path": path, "kind": "broll", "insert": row.get("insert")})
+    picked: list[dict] = []
+    for index in range(max(len(presenter), len(footage))):
+        picked += [pool[index] for pool in (presenter, footage) if index < len(pool)]
+    picked = picked[:count]
+    for index, item in enumerate(picked, 1):
+        if item["kind"] == "presenter":
+            item["path"] = _grab(str(rush), item["t"], work / f"band-{index}-{item['t']:.3f}.png", exposure)
+    return picked
+
+
+def _band_thumbnails(
+    ctx: Ctx,
+    *,
+    rows: list[dict],
+    rush: Path,
+    exposure: str,
+    presenter: dict,
+    offset: float,
+    words: list[dict],
+    graphics: dict,
+    broll: list[dict],
+    title: str,
+    canvas: tuple[int, int],
+    work: Path,
+    count: int,
+) -> tuple[list[dict], float]:
+    """The headline-band style (`rushes.thumbs.band`): one real frame per candidate, one band, one line."""
+    from ..thumbs.band import fallback_headlines, headline_words, render_band  # noqa: PLC0415
+    from ..thumbs.cutout import detect_faces  # noqa: PLC0415
+
+    settings = ctx.profile.section("thumbnails")
+    band = dict(settings.get("band") or {})
+    frames = _band_frames(rows, rush, exposure, broll, work, count, int(settings.get("min_phash_distance", 10)))
+    notes: list[str] = []
+    if not frames:
+        notes.append("no usable real frame: the procedural plate was used")
+        plate = _procedural_plate(ctx, title, canvas, work, 0)
+        frames = [{"t": None, "path": plate, "kind": "procedural"}]
+    if len(frames) < count:
+        notes.append(f"only {len(frames)} distinct real frame(s) for {count} candidates: frames repeat with new headlines")
+        frames = [frames[index % len(frames)] for index in range(count)]
+    face_track = [sample for sample in presenter.get("faces") or [] if sample.get("box")]
+    cfg = ctx.profile.tree()
+    fallbacks = fallback_headlines(list(graphics.get("cues") or []), title)
+    render_seconds = 0.0
+    cards: list[dict] = []
+    prior_headlines: list[str] = []
+    prior_directions: list[dict[str, Any]] = []
+    for index, item in enumerate(frames, 1):
+        image = Image.open(item["path"]).convert("RGB")
+        detected = detect_faces(image)
+        faces = [
+            [box[0] * image.width, box[1] * image.height, box[2] * image.width, box[3] * image.height] for box in detected or []
+        ]
+        if item["kind"] == "presenter" and not faces and (track := _face_at(face_track, float(item["t"]) - offset)):
+            faces = [[track[0] * image.width, track[1] * image.height, track[2] * image.width, track[3] * image.height]]
+        request = CreativeRequest(
+            title=title,
+            transcript_excerpt=_transcript_excerpt(words, float(item["t"] or 0.0)),
+            onscreen_text=_onscreen_text(graphics),
+            frame_notes=_frame_notes(item.get("row") or {}, prior_headlines),
+            canvas={"width": canvas[0], "height": canvas[1]},
+            send_frames=False,
+            frames=[],
+            earlier_candidates=prior_directions,
+            frame_repeated=any(frame is item for frame in frames[: index - 1]),
+        )
+        creative = write_creative(cfg, request)
+        series = str(band.get("series_text") or "")
+        if creative.brief or series:
+            lines = list((creative.brief or {}).get("lines") or [])
+            line_words, accent = headline_words(lines, series, title)
+        else:
+            line_words, accent = fallbacks[(index - 1) % len(fallbacks)]
+        render_started = time.monotonic()
+        result = render_band(
+            np.asarray(image, np.uint8),
+            canvas,
+            line_words,
+            accent,
+            faces=faces,
+            position=str(band.get("position") or "auto"),
+            accent=str(band.get("accent") or "auto"),
+        )
+        render_seconds += time.monotonic() - render_started
+        output = ctx.o(f"thumbnail_{index}.jpg")
+        output.parent.mkdir(parents=True, exist_ok=True)
+        result.image.save(output, quality=94, subsampling=0)
+        brief_file = work / f"brief_{index}.json"
+        brief_file.write_text(json.dumps({**result.brief, "frame": str(item["path"])}, indent=2, sort_keys=True) + "\n")
+        headline = " ".join(line_words)
+        prior_headlines.append(headline)
+        prior_directions.append({"headline": headline, "plate": item["kind"], "subject_side": None, "mood": None})
+        reasons = [f"band gate failed: {name.replace('_', ' ')}" for name, ok in result.gates.items() if not ok]
+        if creative.source == "fallback" and not series:
+            reasons.append("no creative model answered: the headline comes from the edit's own cards or title")
+        if item["kind"] == "procedural":
+            reasons.append("no real frame: the procedural plate was used")
+        cards.append(
+            {
+                "file": str(output),
+                "brief": str(brief_file),
+                "source_t": item["t"],
+                "subject_role": None,
+                "layout": "band",
+                "text": headline,
+                "creative": _creative_record(creative),
+                "cutout": None,
+                "face_reason": None,
+                "plates": [
+                    {
+                        "id": item["kind"],
+                        "kind": item["kind"],
+                        "description": _plate_description(item["kind"], Path(item["path"]), "the full-bleed frame"),
+                    }
+                ],
+                "panels": [],
+                "notices": list(notes),
+                "compositor": result.metrics,
+                "gate_results": result.metrics,
+                "gates": result.gates,
+                "pass": all(result.gates.values()),
+                "needs_a_look": bool(reasons),
+                "needs_a_look_reasons": reasons,
+                "frame_scores": dict(item.get("row") or {}),
+            }
+        )
+    return cards, render_seconds
+
+
 @stage(
     "thumbnails",
-    version=7,
+    version=8,
     reads=[
         "thumbnails",
         "generate",
@@ -568,6 +738,33 @@ def thumbnails(ctx: Ctx) -> None:
     manual = (ctx.edits().get("thumbnail") or {}).get("frame") if (ctx.take / "edits.json").exists() else None
     if manual is not None and not any(start <= float(manual) <= end for start, end in redacted):
         rows.insert(0, {"t": float(manual) + offset, "manual": True, "limits": limits})
+    style = thumbnail_style(str(settings.get("style", "face") or "face"), rows, bool(presenter.get("faces")))
+    if style == "band":
+        report(PICK_SHARE, "picked frames for the headline band")
+        band_started = time.monotonic()
+        cards, render_seconds = _band_thumbnails(
+            ctx,
+            rows=rows,
+            rush=rush,
+            exposure=exposure,
+            presenter=presenter,
+            offset=offset,
+            words=words,
+            graphics=graphics,
+            broll=broll_frames(broll_doc, ingest),
+            title=title,
+            canvas=(width, height),
+            work=work,
+            count=count,
+        )
+        timings = {
+            "pick": band_started - pick_started + (time.monotonic() - band_started - render_seconds),
+            "score": 0.0,
+            "cutout": 0.0,
+            "render": render_seconds,
+        }
+        write_artifact(ctx.o("thumbnails.json"), "thumbnails", {"items": cards, "lane": "cpu", "timings": timings})
+        return
     candidates = _distinct_frames(rows, rush, work, count, int(settings.get("min_phash_distance", 10)), exposure)
     distinct_count = len(candidates)
     if len(candidates) < count:

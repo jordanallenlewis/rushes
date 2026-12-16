@@ -43,6 +43,28 @@ When no creative model answers, the result is deliberately plain: the video's ti
 procedural plate. It is written successfully and flagged `needs_a_look`. Missing face, landmark, matte, panel, provider,
 or optional OCR support also degrades without aborting the stage; the item explains the fallback.
 
+## Headline-band style
+
+`thumbnails.style = "band"` swaps the face-led design for an editorial headline band, for commentary, news,
+reviews, tips lists and recurring series, where the subject's own imagery carries the thumbnail. It is opt-in; the
+default stays `face`, and `auto` takes the band only when no presenter frame passes the face gates.
+
+- **Frame:** one real frame per candidate, full bleed, cover-cropped to the canvas with a light grade (contrast 1.08,
+  saturation 1.12). Presenter picks (only frames that pass `frame_flattering`, a medium close-up framed on the face)
+  alternate with the edit's strongest B-roll frames, so the candidates differ in idea. No cut-out, no generated pixels.
+- **Band:** one black band at 85 % opacity across the full width, 24.5 % of the height, in the upper or lower third.
+  `thumbnails.band.position = "auto"` takes the side that covers no detected face and the least detail.
+- **Text:** one line of at most six upper-case words in the bundled condensed display face (Anton, OFL), sized to fill
+  92 % of the width, no taller than two thirds of the band. No stroke, glow, shadow, arrows or logos.
+- **Accent:** up to two words (the creative headline's emphasized line, numbers first) in one accent colour: the
+  frame's dominant saturated hue, or `thumbnails.band.accent = "#RRGGBB"`, lifted towards white until it reaches 7:1
+  on the band. The rest is white.
+- **Series:** `thumbnails.band.series_text = "THIS WEEK IN *CODE*"` fixes the headline; asterisks mark accent words.
+
+Band gates: one line, at most two accent words, no face box under the band, text contrast at least 7:1, and the
+headline readable at 168x94 (an OCR round trip when an OCR engine is installed, else at least 9 px glyph height).
+A failed gate makes the card `needs_a_look`. The brief is `rushes.thumb-band/1`.
+
 ## Gates
 
 The retained gates are independent of the deleted layout system:
