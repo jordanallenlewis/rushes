@@ -1588,9 +1588,18 @@ def _alpha_health_pictures(path: Path):  # noqa: ANN202 - iterator of HxWx3 uint
 
 
 def _alpha_health_rows(  # noqa: ANN001
-    name: str, frames, total: int, pictures=None, picture_filter=None, samples: list[np.ndarray] | None = None, visible=None
+    name: str,
+    frames,
+    total: int,
+    pictures=None,
+    picture_filter=None,
+    samples: list[np.ndarray] | None = None,
+    visible=None,
+    strands: bool = False,
 ) -> list[dict]:
-    """Health records for at most 12 evenly spaced frames from one alpha stream; ``samples`` collects those alphas."""
+    """Health records for at most 12 evenly spaced frames from one alpha stream; ``samples`` collects those alphas.
+    ``strands`` adds the unsupported low-alpha strand residue (`rushes.picture.strands.strand_residue`) where the
+    camera picture is known."""
     from ..picture.alpha_health import interior_dips  # noqa: PLC0415
 
     wanted = _sample_indices(total)
@@ -1603,7 +1612,12 @@ def _alpha_health_rows(  # noqa: ANN001
             if picture is not None and picture_filter is not None:
                 picture = picture_filter(alpha, picture)
             mask = visible(i, alpha.shape) if visible else None
-            rows.append({"file": name, "frame": i, **interior_dips(alpha, picture, visible=mask)})
+            row = {"file": name, "frame": i, **interior_dips(alpha, picture, visible=mask)}
+            if strands and picture is not None:
+                from ..picture.strands import strand_residue  # noqa: PLC0415
+
+                row.update(strand_residue(alpha, picture))
+            rows.append(row)
     return rows
 
 
@@ -1656,12 +1670,30 @@ def interior_alpha_family(r: QARun) -> None:
             picture_path = piece_file(r.ctx, matte.get("role") or "main", key)
             pictures = _alpha_health_pictures(picture_path) if picture_path.exists() else None
             matte_rows += _alpha_health_rows(
-                path.name, read_alpha(path), int(rec.get("frames") or 0), pictures, visible=functools.partial(visible, rec)
+                path.name,
+                read_alpha(path),
+                int(rec.get("frames") or 0),
+                pictures,
+                visible=functools.partial(visible, rec),
+                strands=True,
             )
     if matte_rows:
         ok, info = _alpha_health_result(matte_rows, "matte_interior_dips")
         r.gates["matte_interior_dips"] = ok
         r.info["matte_interior_dips"] = info
+    strand_rows = [row for row in matte_rows if "strand_fraction" in row]
+    if strand_rows:
+        from ..picture.strands import RESIDUE_LIMIT  # noqa: PLC0415
+
+        bad = [row for row in strand_rows if float(row["strand_fraction"]) > RESIDUE_LIMIT]
+        worst = max(strand_rows, key=lambda row: float(row["strand_fraction"]))
+        r.gates["matte_strands"] = not bad
+        r.info["matte_strands"] = {
+            "samples": len(strand_rows),
+            "limit": RESIDUE_LIMIT,
+            "worst": {k: worst[k] for k in ("file", "frame", "strand_fraction", "strand_pixels")},
+            "failures": [{k: row[k] for k in ("file", "frame", "strand_fraction", "strand_pixels")} for row in bad[:30]],
+        }
 
     overlay_rows = []
     fragment_rows = []

@@ -383,6 +383,11 @@ GATE_HELP: dict[str, GateHelp] = {
         "A stored subject matte has low-alpha contours well inside the person; qa.json records the affected frame and pixels.",
         "Re-run from matte. On CUDA, set matte.params.precision = fp32 if the BiRefNet health guard cannot recover it.",
     ),
+    "matte_strands": GateHelp(
+        "A stored subject matte keeps thin low-alpha strands away from the person where the camera shows only "
+        "background (ghost outlines after a fast gesture); qa.json records the frame and the strand share.",
+        "Re-run from matte (the finished matte drops such strands; see rushes.picture.strands).",
+    ),
     "camoverlay_interior_alpha": GateHelp(
         "A final cut-out camera clip still has low-alpha contours inside the person.",
         "Re-run from matte and camoverlay; use camoverlay.style = rounded if the source matte cannot be made clean.",
