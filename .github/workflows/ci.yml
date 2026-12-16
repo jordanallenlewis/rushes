@@ -48,11 +48,13 @@ jobs:
         with: {python-version: "${{ matrix.python }}"}
       - name: System tools (ffmpeg, fonts; preinstalled on the self-hosted image)
         run: |
-          if command -v ffmpeg > /dev/null && fc-list | grep -qi dejavu; then ffmpeg -hide_banner -version | head -1
+          if command -v ffmpeg > /dev/null && grep -qi dejavu <<< "$(fc-list)"; then ffmpeg -hide_banner -version | head -1
           else sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core fontconfig; fi
       - name: Install
         env: {EXTRAS: "${{ matrix.extras }}"}
-        run: uv sync --group dev --extra serve $EXTRAS
+        run: |
+          read -ra extras <<< "$EXTRAS"  # EXTRAS holds zero or more "--extra name" flags
+          uv sync --group dev --extra serve "${extras[@]}"
       - name: Type check (non-blocking)
         run: uv run ty check src
         continue-on-error: true
