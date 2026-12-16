@@ -32,7 +32,8 @@
           "why": {"enum": [null, "veto", "profile", "min_trim", "min_piece", "tight", "unaligned"]},
           "vetoed_by": {"type": "string", "description": "the keep_trims entry that kept this trim when it named the same words at a moved span (within 150 ms)"},
           "cut0": {"type": "number", "description": "source time the removal starts (cut only)"},
-          "cut1": {"type": "number", "description": "source time the removal ends (cut only)"}
+          "cut1": {"type": "number", "description": "source time the removal ends (cut only)"},
+          "moved": {"enum": ["connector", "second"], "description": "a repeat whose first copy had no clean cut: removed with the connector before it, or the second copy instead (w0..w1 are the words removed); anchor and id still name the first copy"}
         },
         "additionalProperties": false
       }

@@ -200,7 +200,12 @@ def protect_joins(
                 raise StageFailed(f"Stranded hesitation at {suffix[0]['t0']:.2f}s", fix="Keep the complete phrase in edits.json.")
             removed.update(w["i"] for w in suffix)
             left = left[:i]
-            p["src1"] = math.floor(suffix[0]["t0"] * fps) / fps
+            # The suffix's sound can start well before its aligned letter onset (an unwritten "uh" run into "and"):
+            # the piece ends before that sound, at the quiet frame between it and the kept word, never inside it.
+            on = suffix[0]["t0"]
+            if i and (v := trimlib.valley(env, edgelib.HOP, left[-1]["t1"], on, floor + edgelib.VOICED_DB)) is not None:
+                on = min(on, edgelib.onset_back(env, on, floor, lo=v))
+            p["src1"] = math.floor(on * fps) / fps
         last = left[-1]
         end, start = last["t1"], right["t0"]
         between = words[last["i"] + 1 : right["i"]]
@@ -662,7 +667,23 @@ def write_trims(
     unmatched: list[str] | None = None,
     share: float | None = None,
 ) -> None:
-    keys = ("anchor", "id", "rush", "reason", "w0", "w1", "t0", "t1", "words", "action", "why", "vetoed_by", "cut0", "cut1")
+    keys = (
+        "anchor",
+        "id",
+        "rush",
+        "reason",
+        "w0",
+        "w1",
+        "t0",
+        "t1",
+        "words",
+        "action",
+        "why",
+        "vetoed_by",
+        "cut0",
+        "cut1",
+        "moved",
+    )
     items = [{k: t[k] for k in keys if k in t} for t in found]
     spans = sorted({(t["cut0"], t["cut1"]) for t in found if t["action"] == "cut"})
     doc = {

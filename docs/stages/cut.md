@@ -125,6 +125,22 @@ The planner follows the voiced run back from the first removed word and forward 
 neighbouring kept words when speech runs together. These limits take priority over padding. The cut rounds away
 from the removed voice and reserves half of `audio.crossfade_ms` on each side where space permits.
 
+Both sides of the removal are bounded by the deepest quiet frame between the kept word and the removed sound (at or
+under the voiced level): the removed sound's voiced run is walked from its aligned time only back to that valley, and
+the kept word's sound only forward to it. Sound within 0.2 s after a kept word's last letter, before the removed
+sound starts, is that word's release (a decay over the voiced level, or a final stop's burst after its closure, as in
+"climate") and stays in the piece; the next kept word's acoustic onset, often before its aligned letter onset, stays
+too. A cut never lands inside either kept word, and a filler whose neighbour's decay only looked continuous with it is
+removed instead of kept as `tight`.
+
+A repeat whose first copy has no clean cut (glued to the word before it: "and so, so these") moves the removal: to the
+first copy with the connector before it ("and so", when that is and, so or a filler sound), else to the second copy.
+The trim keeps its anchor and id, so a veto still names it, and `trims.json` records the words actually removed
+(`w0`..`w1`, `words`) with `moved: connector` or `moved: second`.
+
+A dangling "and" / "so" / filler suffix the cut drops before a section break ends its piece at the quiet frame before
+the suffix's sound, which can start well before its aligned time (an unwritten "uh" run into "and").
+
 Touching trims are one removal. Its cut points are put on frames (the removal widens to the next frame, so snapping
 leaves them be), and no removed word may stay half or more outside it, beyond a slack of two frames that is never
 more than a quarter of the word: else `why: tight`. A kept stretch between removals shorter than `min_piece` keeps the later removal
