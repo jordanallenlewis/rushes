@@ -26,7 +26,7 @@ from ..thumbs.compositor import render_brief
 from ..thumbs.context import broll_frames
 from ..thumbs.creative import CreativeRequest, plain_creative, write_creative
 from ..thumbs.cutout import cached_cutout
-from ..thumbs.pick import LIMITS, pick_frame_scores, pick_frames
+from ..thumbs.pick import LIMITS, frame_flattering, pick_frame_scores, pick_frames
 from ..timeline import video_offset_s
 from ..util import log, run
 
@@ -247,15 +247,35 @@ def _hash_distance(left: int, right: int) -> int:
     return (left ^ right).bit_count()
 
 
+def _expression_measured(row: dict) -> bool:
+    """The picker measured this frame's face (eyes and mouth), so it already kept it apart from the other picks by
+    time and by expression; a whole-frame hash cannot tell two expressions of one locked-off camera apart."""
+    return row.get("eye_open") is not None and (row.get("expression") or {}).get("mar") is not None
+
+
+def flattering_first(rows: list[dict]) -> list[dict]:
+    """The picked rows a thumbnail may use, best first: when any frame passes `frame_flattering` (eyes open, mouth
+    closed or smiling, face sharp; a manual pick always passes), only those; an unflattering frame (mid-word, eyes
+    narrowed, face not measured) is never chosen over repeating a flattering one. With no flattering frame at all (no
+    face measure), every row stays, in the picker's order, and the stage flags each card."""
+    good = [row for row in rows if frame_flattering(row)[0]]
+    return good or list(rows)
+
+
 def _distinct_frames(rows: list[dict], rush: Path, work: Path, count: int, minimum: int, exposure: str = "") -> list[dict]:
     selected: list[dict] = []
-    for row in rows:
+    for row in flattering_first(rows):
         at = float(row["t"])
         path = _grab(str(rush), at, work / f"candidate-{len(selected) + 1}-{at:.3f}.png", exposure)
         value = _phash(Image.open(path))
+        measured = _expression_measured(row)
         if selected and (
             any(abs(at - old["t"]) < 0.45 for old in selected)
-            or any(_hash_distance(value, old["phash"]) < minimum for old in selected)
+            or any(
+                _hash_distance(value, old["phash"]) < minimum
+                for old in selected
+                if not (measured and _expression_measured(old["score"]))
+            )
         ):
             path.unlink(missing_ok=True)
             continue
@@ -768,6 +788,10 @@ def thumbnails(ctx: Ctx) -> None:
         reasons.extend(f"compositor hard gate failed: {name.replace('_', ' ')}" for name in hard_failures)
         if not candidate["face_present"]:
             reasons.append("no face was detected for the chosen frame")
+        elif candidate["t"] is not None:
+            flattering, why = frame_flattering(candidate["score"])
+            if not flattering:
+                reasons.append(f"unflattering frame: {why}")
         if not has_matte:
             reasons.append(f"no subject matte: {candidate['cutout_reason'] or 'matte unavailable'}")
         if str(creative_brief.get("plate")) not in plates:

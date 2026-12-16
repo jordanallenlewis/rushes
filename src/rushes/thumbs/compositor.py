@@ -221,6 +221,7 @@ BRIEF_SCHEMA: dict[str, Any] = {
                             },
                         },
                         "estimate_foreground": {"type": "boolean"},
+                        "edge_px": {"type": "number", "minimum": 0},
                         "recolor_cool_edge": {
                             "type": "object",
                             "additionalProperties": False,
@@ -737,6 +738,45 @@ def _match_plate_grade(
     return matched, float(gain), [float(cast[0]), float(cast[1])], clipped, chroma_shift, hue_shift
 
 
+def harden_edge(alpha: np.ndarray, edge_px: float) -> np.ndarray:
+    """Re-centre a soft matte ramp on its 0.5 contour, ``edge_px`` wide at the output scale. A model matte computed at
+    ~1 MP and scaled to the subject carries a ramp tens of pixels wide whose translucent pixels still hold the old
+    (often bright) background: on a new plate that reads as a pale halo and a blurred, pasted-on edge. Only the ramp
+    changes; solid subject and clear background stay as they were."""
+    if edge_px <= 0:
+        return alpha
+    ramp = np.clip((alpha - 0.5) / max(edge_px, 0.5) * 2.0 + 0.5, 0.0, 1.0)
+    ramp = ramp * ramp * (3.0 - 2.0 * ramp)
+    return np.where((alpha > 0.0) & (alpha < 1.0), ramp, alpha).astype(np.float32)
+
+
+def _head_bleeds(alpha: np.ndarray, origin: tuple[int, int], size: tuple[int, int], chin_y: float) -> bool:
+    """Whether the head (subject above the chin line) leaves the canvas at the top or a side. Shoulders running off
+    the bottom, or a body cut at a side the source already cut, are the intended bust framing, not a bleed."""
+    ox, oy = origin
+    width, height = size
+    rows = max(0, min(alpha.shape[0], round(chin_y - oy)))
+    ys, xs = np.nonzero(alpha[:rows] > 0.5)
+    if not len(xs):
+        return False
+    return bool(oy + int(ys.min()) < 0 or ox + int(xs.min()) < 0 or ox + int(xs.max()) >= width)
+
+
+def edge_halo(canvas: np.ndarray, plate: np.ndarray, alpha: np.ndarray, ring_px: float = 6.0) -> float:
+    """Mean luma (0-255) by which the composite outside the subject's 0.5 contour, within ``ring_px``, is brighter
+    than the plate there: a bright fringe carried over from the source background (a halo). 0 when there is none."""
+    outside = alpha < 0.5
+    if outside.all() or not outside.any():
+        return 0.0
+    distance = cv2.distanceTransform(outside.astype(np.uint8), cv2.DIST_L2, 5)
+    ring = outside & (distance <= ring_px)
+    if not ring.any():
+        return 0.0
+    luma = np.asarray([0.2126, 0.7152, 0.0722], np.float32)
+    lift = (canvas[ring] @ luma - plate[ring] @ luma) * 255
+    return round(float(np.clip(lift, 0, None).mean()), 3)
+
+
 def _subject(
     spec: dict[str, Any], size: tuple[int, int], base: Path, background: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, bool, float, float, list[float], float, float, tuple[int, int, int, int]]:
@@ -769,7 +809,11 @@ def _subject(
     place_x, place_y = spec["placement"]
     ox = round(place_x - source_head_x * spec["scale"] * spec["squeeze"])
     oy = round(place_y - source_head_y * spec["scale"])
-    bleeds = ox < 0 or oy < 0 or ox + new_width > width or oy + new_height > height
+    grade = spec["grade"]
+    face_spec = _transform_region(grade["face"], spec["scale"] * spec["squeeze"], spec["scale"], ox, oy)
+    bleeds = _head_bleeds(alpha, (ox, oy), (width, height), face_spec["cy"] + face_spec["ry"])
+    if edge_px := spec["edge_cleanup"].get("edge_px"):
+        alpha = harden_edge(alpha, float(edge_px))
     canvas_rgb = np.zeros((height, width, 3), np.float32)
     canvas_alpha = np.zeros((height, width), np.float32)
     x0, y0, x1, y1 = max(ox, 0), max(oy, 0), min(ox + new_width, width), min(oy + new_height, height)
@@ -783,8 +827,6 @@ def _subject(
         except ImportError as exc:
             raise RuntimeError("subject.edge_cleanup.estimate_foreground needs the Rushes thumbs extra (pymatting)") from exc
         canvas_rgb = estimate_foreground_ml(canvas_rgb.astype(np.float64), canvas_alpha.astype(np.float64)).astype(np.float32)
-    grade = spec["grade"]
-    face_spec = _transform_region(grade["face"], spec["scale"] * spec["squeeze"], spec["scale"], ox, oy)
     face = _ellipse((height, width), face_spec)
     face_radius = min(face_spec["rx"], face_spec["ry"])
     face_soft_2d = _soft_mask(face, face_radius) * canvas_alpha
@@ -899,8 +941,11 @@ def _subject(
         )
 
     opacity = rim["opacity"] if isinstance(rim["opacity"], list) else [rim["opacity"], rim["opacity"]]
-    # Coloured edge light is useful on clothes, but on a head it reads as purple/blue skin contamination.
-    face_edge_guard = 1 - 0.92 * face_soft_2d
+    # Coloured edge light is useful on clothes, but on a head it reads as purple/blue skin contamination, and on dark
+    # hair as a purple tint: the whole head (everything above the chin line, not only the face oval) is guarded.
+    chin_y = face_spec["cy"] + face_spec["ry"]
+    head_rows = np.clip((chin_y + face_radius * 0.5 - np.arange(height, dtype=np.float32)) / max(face_radius * 0.5, 1), 0, 1)
+    face_edge_guard = 1 - 0.92 * np.maximum(face_soft_2d, head_rows[:, None] * (canvas_alpha > 0.02))
     hot_mask = rim_mask((rim["side"], -0.2)) * face_edge_guard
     cool_mask = rim_mask((-rim["side"], -0.5)) * face_edge_guard
     f += np.asarray(rim["hot"], np.float32) * hot_mask[..., None] * opacity[0] * (1 - 0.5 * f)
@@ -1172,7 +1217,9 @@ def render_brief(brief: dict, *, base_dir: Path | None = None, strict: bool = Fa
             if dx > 0:
                 shadow[:, :dx] = 0
         canvas *= 1 - edge["contact_shadow"] * shadow[..., None]
+    plate_only = canvas.copy()
     canvas[:] = canvas * (1 - alpha[..., None]) + subject * alpha[..., None]
+    halo = edge_halo(canvas, plate_only, alpha)
     if brief["headline"]["order"] == "front":
         for layer, _, _ in layers:
             _blend(canvas, layer)
@@ -1211,6 +1258,7 @@ def render_brief(brief: dict, *, base_dir: Path | None = None, strict: bool = Fa
         "text_clipped": any(info["clipped"] for _, _, info in layers),
         "min_text_height_px_at_320": min(info["glyph_height"] for _, _, info in layers) * scale_320,
         "subject_bleeds_off_frame": bleeds,
+        "edge_halo": halo,
     }
     failures = []
     if skin_clipped > 0.005:
