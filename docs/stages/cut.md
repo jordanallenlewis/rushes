@@ -106,6 +106,14 @@ Rules first and deterministic (`src/rushes/trims.py`):
   impacts of those we're seeing those impacts" drops "we are seeing the impacts of those". Parallel phrases with new
   content ("we're seeing heat waves, we're seeing floods") are left alone.
 
+**What filler cuts need.** A transcript that holds the fillers and aligned word times: `transcribe.align = "auto"`
+with the aligner installed (`pip install "rushes[align]"`, `rushes models fetch --core`; `rushes doctor` says whether
+it can run), which also turns on the verbatim prompt that makes the recogniser write "um" down; the default
+`transcribe.model = "small"` or larger for real takes. Without
+alignment the run shows a `notice` whenever `cut.fillers`, `cut.repeats` or `cut.false_starts` is `remove`, even when
+it found no trim: an unaligned recogniser leaves most fillers out, so "no trims" there does not mean the take has none.
+See [transcribe](transcribe.md#verbatim-words-and-aligned-times-word-level-cuts).
+
 Trims are found only inside sentences the cut keeps. They are cut only on aligned (or JSON sidecar) word times
 (`transcribe.align`): whisper's own times can be a second off, and `.srt`/`.vtt` sidecar words are only spread over
 their cue. Alignment is judged per word: a trim is cut only when its words and the kept word on each side say
