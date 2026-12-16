@@ -458,6 +458,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `width` | integer | 16..7680 | Master width in pixels. |
 | `height` | integer | 16..4320 | Master height in pixels. |
 | `fps` | number | 0..240 | Master frame rate; 0 = keep the source rate. |
+| `upscale` | boolean |  | false = a source smaller than width x height in both directions renders at its own size (same aspect as width x height, no side below the source's); true = always render at width x height. |
 | `audio_bitrate` | string |  | AAC bitrate of the master (stereo; YouTube recommends 384k). |
 | `intro` | string |  | Path to an intro clip joined before the edit (empty = none). |
 | `outro` | string |  | Path to an outro clip joined after the edit (empty = none). |

@@ -2249,6 +2249,10 @@
      "minimum": 0,
      "maximum": 240
     },
+    "upscale": {
+     "type": "boolean",
+     "description": "false = a source smaller than width x height in both directions renders at its own size (same aspect as width x height, no side below the source's); true = always render at width x height."
+    },
     "audio_bitrate": {
      "type": "string",
      "description": "AAC bitrate of the master (stereo; YouTube recommends 384k)."

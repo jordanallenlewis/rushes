@@ -1393,6 +1393,12 @@ SPEC: dict[str, dict[str, tuple]] = {
         "width": (I, "Master width in pixels.", {"minimum": 16, "maximum": 7680}),
         "height": (I, "Master height in pixels.", {"minimum": 16, "maximum": 4320}),
         "fps": (F, "Master frame rate; 0 = keep the source rate.", {"minimum": 0, "maximum": 240}),
+        "upscale": (
+            B,
+            "false = a source smaller than width x height in both directions renders at its own size (same aspect as "
+            "width x height, no side below the source's); true = always render at width x height.",
+            {},
+        ),
         "audio_bitrate": (S, "AAC bitrate of the master (stereo; YouTube recommends 384k).", {}),
         "intro": (S, "Path to an intro clip joined before the edit (empty = none).", {}),
         "outro": (S, "Path to an outro clip joined after the edit (empty = none).", {}),

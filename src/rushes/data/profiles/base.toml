@@ -358,6 +358,7 @@ place = "after_hook"
 width = 1920
 height = 1080
 fps = 0.0
+upscale = false     # a smaller source renders at its own size (no upscaling); true keeps width x height
 audio_bitrate = "384k"
 intro = ""
 outro = ""
