@@ -1177,6 +1177,32 @@ def caption_sentences_check(
     return not bad, {"cues": checked, "crossing": bad[:20]}
 
 
+def caption_broll_text_gate(r: QARun, cj: dict) -> None:
+    """``caption_broll_text``: no burned cue covers text inside the B-roll under it (a year counter, an axis, a legend:
+    ``rushes.broll_text``, read by the captions stage, ``placement.cues[].text_overlap``) unless the stage recorded
+    that no clear baseline existed (its ``warning``). Skipped, with ``info.caption_broll_text.probe = "none"``, when no
+    OCR engine read the clips."""
+    pl = cj.get("placement") or {}
+    probe = pl.get("text_probe")
+    if probe is None:
+        return
+    rows = [c for c in pl.get("cues") or [] if c.get("text_overlap") is not None]
+    texty = [w for w in pl.get("warnings") or [] if "text inside the B-roll" in str(w)]
+    covered = [
+        {"t0": c["t0"], "t1": c["t1"], "overlap": c["text_overlap"]}
+        for c in rows
+        if float(c["text_overlap"]) > 0 and not any(f"{float(c['t0']):.2f}-" in w for w in texty)
+    ]
+    r.info["caption_broll_text"] = {
+        "probe": probe,
+        "lifted": pl.get("text_lifted", 0),
+        "covered": covered[:20],
+        "no_clear_baseline": texty[:20],
+    }
+    if probe != "none":
+        r.gates["caption_broll_text"] = not covered
+
+
 def caption_sentences_gate(r: QARun) -> None:
     """``caption_sentences`` on the captions stage's cues (`caption_sentences_check`)."""
     from .captions import _wk, output_words, sentence_starts, source_indices  # noqa: PLC0415
@@ -1255,6 +1281,7 @@ def edit_gates(r: QARun) -> None:
     r.info.update(tinfo)
     r.gates["caption_timing"] = ok
     caption_sentences_gate(r)
+    caption_broll_text_gate(r, cj)
     if note := caption_fast_notice(tinfo, float(ctx.p("captions.max_cps", 17.0))):
         r.notices.append(note)  # a warning, never a failure: the speech itself outruns the reading speed
     if note := caption_rows_notice(tinfo, int(ctx.p("captions.lines", 1))):

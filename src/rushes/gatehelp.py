@@ -275,6 +275,12 @@ GATE_HELP: dict[str, GateHelp] = {
         "not be shown otherwise); if a merge is forced, a larger captions.max_late or a smaller captions.min_duration "
         "leaves room to show the sentences apart.",
     ),
+    "caption_broll_text": GateHelp(
+        "A caption covers text inside the B-roll under it (a year counter, a chart's axis values, a legend). "
+        "info.caption_broll_text lists the cues and how much of each caption box sits on the clip's text.",
+        "Re-run from the captions stage (it raises the captions over such a clip just clear of its text); if no baseline "
+        "is clear, pick a B-roll clip without text at the bottom or move the span in edits.json.",
+    ),
     "caption_legibility": GateHelp(
         "A burned caption sits on busy detail it collides with (a B-roll clip's year counter, chart axis or labels in "
         "the caption band) with too little contrast to read. info.caption_legibility lists the cues and what was measured.",
