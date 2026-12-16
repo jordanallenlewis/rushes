@@ -23,6 +23,12 @@ ffmpeg_only = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs f
 FIXTURES = Path(__file__).parent / "fixtures" / "wangp"
 
 TEMPLATES = json.loads((FIXTURES / "templates.json").read_text())
+MEDIA_FILES = {"video": "clip.mp4", "image": "still.png", "audio": "track.mp3"}
+
+
+def _fixture(name: str) -> dict:
+    """A reply recorded from WanGP 1.30.0 (MCP API 2.1)."""
+    return json.loads((FIXTURES / name).read_text())
 
 
 def _ff(*args) -> None:  # noqa: ANN002
@@ -83,31 +89,36 @@ class MockWanGP:
         if name == "wangp_templates":
             return TEMPLATES
         if name == "wangp_generate":
-            settings = args["settings"]
-            self.generated.append(settings)
+            self.generated.append(args["settings"])
             assert args.get("wait") is False
-            return {"status": "queued", "job_id": f"job-{len(self.generated)}"}
+            return _fixture("generate-submitted.json") | {"job_id": f"job-{len(self.generated)}"}
         if name == "wangp_session" and args["action"] == "get_job":
             job = args["arguments"]["job_id"]
             settings = self.generated[int(job.split("-")[1]) - 1]
             if self.ending == "running":
-                return {"status": "running", "job_id": job}
-            if self.ending == "error":
-                return {"status": "error", "job_id": job, "error": {"message": "CUDA out of memory"}}
+                return _fixture("job-running.json") | {"job_id": job}
+            done = _fixture("job-done.json") | {"job_id": job}
+            if self.ending == "error":  # a finished job that failed: status "done", result.success false
+                done["result"] |= {"success": False, "successful_tasks": 0, "failed_tasks": 1, "gallery_items": []}
+                done["result"]["errors"] = ["CUDA out of memory"]
+                return done
             kind = {"gen_video": "video", "gen_image": "image"}.get(settings["template"].split("/")[0], "audio")
-            name_ = {"video": "clip.mp4", "image": "still.png", "audio": "track.mp3"}[kind]
-            return {
-                "status": "done",
-                "job_id": job,
-                "result": {"gallery_items": [{"media_id": f"{kind}:{job}", "media_type": kind, "filename": name_}]},
-            }
+            item = done["result"]["gallery_items"][0] | {"media_id": f"{kind}:{job}", "media_type": kind}
+            item["path"] = "@outputs/out" + Path(MEDIA_FILES[kind]).suffix
+            done["result"]["gallery_items"] = [item]
+            return done
         if name == "wangp_session" and args["action"] == "create_gallery_download":
             media = args["arguments"]["media_id"]
             kind = media.split(":")[0]
             token = f"tok{len(self.downloads)}{kind}"
-            self.downloads[token] = self.media_dir / {"video": "clip.mp4", "image": "still.png", "audio": "track.mp3"}[kind]
-            rel = f"/wangp_api/gallery/download/{token}"
-            return {"download_url": ("http://0.0.0.0:7866" + rel) if self.absolute_urls else rel, "method": "GET"}
+            self.downloads[token] = self.media_dir / MEDIA_FILES[kind]
+            rel = f"/wangp_api/files/download/{token}"
+            return _fixture("download.json") | {
+                "token": token,
+                "media_id": media,
+                "filename": "out" + Path(MEDIA_FILES[kind]).suffix,
+                "download_url": ("http://0.0.0.0:7866" + rel) if self.absolute_urls else rel,
+            }
         if name == "wangp_session" and args["action"] == "cancel_job":
             return {"status": "cancelled", "job_id": args["arguments"]["job_id"]}
         raise AssertionError(f"unexpected tool {name} {args}")
@@ -283,7 +294,7 @@ def test_failed_job_is_a_notice(server, tmp_path):
     server.ending = "error"
     res = generate.video_clip("waves", (1280, 720), 2, ctx=_ctx(server.url), cache_dir=tmp_path / "g")
     assert res.path is None
-    assert any("ended error" in n and "CUDA out of memory" in n for n in res.notices)
+    assert any("failed: CUDA out of memory" in n for n in res.notices)
 
 
 @ffmpeg_only

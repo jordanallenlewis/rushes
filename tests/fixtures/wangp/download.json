@@ -1,0 +1,18 @@
+{
+ "status": "done",
+ "token": "dummyTokenForTests000000",
+ "path": "@outputs/2026-12-16-13h04m16s_seed42_Welcome back. Today we look at how a small home se.wav",
+ "filename": "2026-12-16-13h04m16s_seed42_Welcome back. Today we look at how a small home se.wav",
+ "size_bytes": 257228,
+ "mime_type": "audio/wav",
+ "expires_in_seconds": 86400,
+ "resource_uri": "wangp://files/dummyTokenForTests000000/0/257228",
+ "resource_chunk_bytes": 8388608,
+ "resumable": true,
+ "continuation": "Read wangp://files/<token>/<offset>/<length>; offsets count decoded bytes and length is at most 8388608. Keep token and offset across reconnects.",
+ "download_url": "/wangp_api/files/download/dummyTokenForTests000000",
+ "method": "GET",
+ "range_header": "Range: bytes=<offset>-<last-byte>",
+ "media_id": "audio:c2b0914ba48e",
+ "media_type": "audio"
+}

@@ -18,7 +18,7 @@ voice          gen_speech_from_description    the words, a voice description (ne
 
 Protocol (MCP streamable HTTP, JSON-RPC 2.0 over POST ``<url>/mcp``): ``initialize``, then ``tools/call`` of
 ``wangp_templates`` (probe: which tasks exist), ``wangp_generate`` (``wait=false`` -> a job id), ``wangp_session``
-``get_job`` until the job ends, ``wangp_session`` ``create_gallery_download`` for each output, then a plain GET of the
+``get_job`` until it reports ``done`` (its ``result`` then holds ``success``, ``errors`` and ``gallery_items``), ``wangp_session`` ``create_gallery_download`` for each output, then a plain GET of the
 returned short-lived URL (relative to the server). Unreachable servers are remembered for a few minutes so a run does
 not wait on them once per asset.
 """
@@ -211,6 +211,27 @@ def build_settings(request: Request) -> dict[str, Any]:
     return out
 
 
+def _finished(job: dict[str, Any]) -> bool:
+    """WanGP's get_job reply: ``done`` (true once the job ended, with ``status`` "done"); older shapes only ``status``."""
+    return job.get("done") is True or str(job.get("status") or "").lower() in TERMINAL
+
+
+def _failure(job: dict[str, Any]) -> str | None:
+    """Why an ended job produced nothing usable, or None. The outcome is ``result`` {success, cancelled, errors,
+    gallery_items, ...}; ``status`` alone is "done" for a finished job, successful or not."""
+    outcome = job.get("result") if isinstance(job.get("result"), dict) else {}
+    errors = [e.get("message", e) if isinstance(e, dict) else e for e in outcome.get("errors") or []]
+    detail = "; ".join(str(e) for e in errors)[:300]
+    if outcome.get("cancelled"):
+        return "was cancelled" + (f": {detail}" if detail else "")
+    if outcome.get("success") is False or errors:
+        return "failed: " + (detail or _error_text(job))
+    status = str(job.get("status") or "").lower()
+    if status and status not in OK_STATES:
+        return f"ended {status}: {_error_text(job)}"
+    return None
+
+
 def _media_items(result: Any) -> list[dict[str, Any]]:
     """Every gallery record (a dict with a ``media_id``) in a job result, outermost first."""
     found: list[dict[str, Any]] = []
@@ -354,7 +375,7 @@ class WanGPProvider(Provider):
         reply = client.call("wangp_generate", {"settings": wanted, "wait": False})
         job = str(reply.get("job_id") or (reply.get("job") or {}).get("job_id") or "")
         result = reply
-        while job and str(result.get("status") or "").lower() not in TERMINAL:
+        while job and not _finished(result):
             left = timeout - (time.monotonic() - started)
             if left <= 0:
                 try:
@@ -368,18 +389,19 @@ class WanGPProvider(Provider):
                 {"action": "get_job", "arguments": {"job_id": job, "wait_s": wait_s, "event_limit": 3}},
                 timeout=wait_s + 60,
             )
-        status = str(result.get("status") or "").lower()
-        if status and status not in OK_STATES:
-            raise WanGPError(f"WanGP job {job or '?'} ended {status}: {_error_text(result)}")
+        if problem := _failure(result):
+            raise WanGPError(f"WanGP job {job or '?'} {problem}")
         want = MEDIA[request.capability]
-        items = [item for item in _media_items(result) if _kind(item) in (want, "")]
+        outcome = result.get("result") if isinstance(result.get("result"), dict) else result
+        items = [item for item in _media_items(outcome) if _kind(item) in (want, "")]
         if not items:
             raise WanGPError(f"WanGP job {job or '?'} returned no {want}")
         item = next((i for i in items if _kind(i) == want), items[0])
         descriptor = client.call(
             "wangp_session", {"action": "create_gallery_download", "arguments": {"media_id": item["media_id"]}}
         )
-        suffix = Path(str(item.get("filename") or descriptor.get("filename") or "")).suffix.lower() or request.output.suffix
+        named = descriptor.get("filename") or item.get("filename") or item.get("path") or ""
+        suffix = Path(str(named)).suffix.lower() or request.output.suffix
         target = request.output.with_suffix(suffix)
         left = max(30.0, timeout - (time.monotonic() - started))
         _download(_download_url(base, descriptor), target, left, token)
