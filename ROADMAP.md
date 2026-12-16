@@ -1,166 +1,201 @@
-# Roadmap to 1.0
+# Rushes roadmap
 
-Rushes 1.0 is defined by what it can do and how well it does it, not by a date. Each milestone lists what it adds,
-its checks and its polish bar. Status words: shipped (✓), **next**,
-planned, later. The full task plan is in [docs/design/PLAN.md](docs/design/PLAN.md); released changes are in
-[CHANGELOG.md](CHANGELOG.md); issues for each milestone are in
-[GitHub milestones](https://github.com/jordanallenlewis/rushes/milestones).
+Each minor release has a milestone below. Before 1.0, a minor release can break compatibility with the CLI,
+profiles or output layout. Patch releases fix bugs.
 
-Rushes is pre-alpha. Until 1.0, any minor release may change the CLI, profiles or output layout, and the changelog
-says how to migrate. **North star:** the AI does the busy work and the heavy lifting; you steer as much or as little as you like, from
-handing it the whole run to placing every cut, and you can edit anything directly. Everything stays local-first,
-open source and gated by deterministic QA checks.
+To pick work, start with the highest-priority unclaimed issue in [the backlog](docs/TODO.md) and follow
+[AGENTS.md](AGENTS.md) to claim it. See the [design plan](docs/design/PLAN.md) for implementation details
+and the [changelog](CHANGELOG.md) for released changes.
 
-## 0.3: Finish the first formats (**next**)
+## Roadmap by version
 
-Talking head, screen tutorial and the review loop work end to end, everywhere we claim support.
+The To-do workflow refreshes this section from [GitHub milestones](https://github.com/jordanallenlewis/rushes/milestones).
+Edit the issues and milestones on GitHub to update it.
 
-**Shipped**
-- ✓ Full pipeline from ingest to render, QA, package and thumbnails; private-by-default YouTube upload
-- ✓ Stage graph with CPU, GPU and remote-worker lanes; `rushes doctor`, `rushes bench`, model store with hashes
-- ✓ Picture stages, voice chain, pacing, emphasis captions, presenter appearances, soundscape, chapter strip
-- ✓ Review loop and the web studio with the agent pane (`rushes serve`); reproducible examples; PyPI and container
-  release workflow
+<!-- roadmap:start -->
 
-**Left:** open PRs #13 and #39, CLI polish (#16, #17, #25), the FFmpeg 9.1 AAC hang on macOS and Windows (#11), docs
-index gaps (#18, #29).
+### 0.3: Finish the first formats
 
-**Done when**
-- the 0.3.0 tag is published to PyPI and the container registry from the release workflow
-- the sample take and the public NASA example reproduce with no drift
-- no open bug labelled `bug` against talking-head or screen-tutorial
+19 of 40 done
 
-**Polish bar:** every error has a `kind` and a `fix` sentence; the README demo is reproducible from the repository.
+Talking-head, screen tutorial and the review loop work end to end on every supported OS, with the web studio and agent pane.
 
-## 0.4: Steer the edit (planned)
+- [ ] [#88](https://github.com/jordanallenlewis/rushes/issues/88) camera overlay: thin dark contour lines appear inside the cut-out subject (P0) (in progress)
+- [ ] [#92](https://github.com/jordanallenlewis/rushes/issues/92) feat(thumbnails): design-led thumbnails with a reference bar (expression, subject grade, focal object, curiosity text) (P0)
+- [ ] [#11](https://github.com/jordanallenlewis/rushes/issues/11) Render hangs in the AAC encode with FFmpeg 9.1 (macOS and Windows installs) (P1)
+- [ ] [#63](https://github.com/jordanallenlewis/rushes/issues/63) Interview edit quality: captions, fillers, cues, end card, grade, dissolves, B-roll (P1) (in progress)
+- [ ] [#64](https://github.com/jordanallenlewis/rushes/issues/64) Thumbnail quality: hook text, frame choice, 4K source, no halo, B-roll background (P1)
+- [ ] [#86](https://github.com/jordanallenlewis/rushes/issues/86) feat(generate): vendor-neutral media generation (local models first, any API or subscription CLI opt-in) (P1)
+- [ ] [#89](https://github.com/jordanallenlewis/rushes/issues/89) skin: the retouch leaves visible patches with hard borders (P1)
+- [ ] [#90](https://github.com/jordanallenlewis/rushes/issues/90) edit: a sting or transition can start before the preceding word has fully ended (P1)
+- [ ] [#181](https://github.com/jordanallenlewis/rushes/issues/181) thumbnails: headline-band style (full-bleed frame, one bold band, accent keywords) as an opt-in second style (P1)
+- [ ] [#194](https://github.com/jordanallenlewis/rushes/issues/194) Captions cover text inside B-roll (timelines, chart axes) (P1)
+- [ ] [#195](https://github.com/jordanallenlewis/rushes/issues/195) Visible jump cuts are left uncovered (P1)
+- [ ] [#75](https://github.com/jordanallenlewis/rushes/issues/75) Docs: word-level filler trims need word alignment; the tiny model hides them (P2)
+- [ ] [#76](https://github.com/jordanallenlewis/rushes/issues/76) Render at the source resolution when it is smaller than the profile's size (P2)
+- [ ] [#120](https://github.com/jordanallenlewis/rushes/issues/120) tests: test_planar_composite_edge_band_recovers_the_premultiplied_foreground fails on a fixed counterexample (flaky on main) (P2)
+- [ ] [#131](https://github.com/jordanallenlewis/rushes/issues/131) thumbnails: picked frames look flat, purple light tints dark hair, and the screenshot looks washed out (P2)
+- [ ] [#136](https://github.com/jordanallenlewis/rushes/issues/136) captions: trimming one cut can regroup a cue far from it (P2)
+- [ ] [#179](https://github.com/jordanallenlewis/rushes/issues/179) Matte: ghost outlines after a fast hand and window showing at blurred fingertips (P2)
+- [ ] [#196](https://github.com/jordanallenlewis/rushes/issues/196) Data B-roll (charts) is on screen too briefly to read (P2)
+- [ ] [#197](https://github.com/jordanallenlewis/rushes/issues/197) Single-word caption cues flash for a fraction of a second (P2)
+- [ ] [#198](https://github.com/jordanallenlewis/rushes/issues/198) Last words play under the end card and fade early (P2)
+- [ ] [#205](https://github.com/jordanallenlewis/rushes/issues/205) matte: temporary .mkv.<pid>.tmp files are left in work/matte (P3)
+- [x] [#16](https://github.com/jordanallenlewis/rushes/issues/16) `rushes profile explain --keys <typo>` prints nothing and exits 0
+- [x] [#17](https://github.com/jordanallenlewis/rushes/issues/17) `rushes tools status` should not need the tool name
+- [x] [#18](https://github.com/jordanallenlewis/rushes/issues/18) Add the broll-interview how-to to the docs index
+- [x] [#59](https://github.com/jordanallenlewis/rushes/issues/59) Remote GPU worker: GPU memory grows per job until matte slows to a crawl
+- [x] [#60](https://github.com/jordanallenlewis/rushes/issues/60) QA gate `bokeh_band_range` fails on the interview example
+- [x] [#62](https://github.com/jordanallenlewis/rushes/issues/62) Every stage reports progress at least once a minute
+- [x] [#122](https://github.com/jordanallenlewis/rushes/issues/122) align: two words can be placed on the same frames (stale kept tail place), found by a property test
+- [x] [#166](https://github.com/jordanallenlewis/rushes/issues/166) qa: matte_interior_dips rejects a real dark gap between arm and torso on a colour cliff
+- [x] [#169](https://github.com/jordanallenlewis/rushes/issues/169) matte: a fast-moving hand disappears for two frames and no check notices
+- [x] [#170](https://github.com/jordanallenlewis/rushes/issues/170) captions: backing box is much wider than the text, splits phrases, and shows as a grey smudge
+- [x] [#171](https://github.com/jordanallenlewis/rushes/issues/171) end card and dissolves: the last half second is a frozen blurred title, and dissolves show the presenter twice
+- [x] [#172](https://github.com/jordanallenlewis/rushes/issues/172) shorts: graphics from the wide version are shrunk until they cannot be read
+- [x] [#177](https://github.com/jordanallenlewis/rushes/issues/177) Dialogue joins clip word endings; effect accents land late; ending fades the last words
+- [x] [#182](https://github.com/jordanallenlewis/rushes/issues/182) QA word_endings gate flags a word's normal release as a clipped ending
+- [x] [#185](https://github.com/jordanallenlewis/rushes/issues/185) QA harshness gate counts a low-cut as added brightness
+- [x] [#186](https://github.com/jordanallenlewis/rushes/issues/186) QA matte checks miss the skin picture for camera-role mattes
+- [x] [#187](https://github.com/jordanallenlewis/rushes/issues/187) QA matte gates fail on areas the layout crops out
+- [x] [#188](https://github.com/jordanallenlewis/rushes/issues/188) QA skin_texture_kept fails on one local edge (uses the maximum gradient)
+- [x] [#189](https://github.com/jordanallenlewis/rushes/issues/189) A mouth click before the first word lands in the lead-in
 
-The web studio becomes the place you direct the edit, without touching the CLI.
+### 0.4: Steer the edit
 
-- Conversation or notes per take that re-run only the affected stages (#40)
-- Live checklist with real figures (#41); result cards per turn (#42); version history with compare and revert (#43)
-- Add media in the browser and a guided first run (#44)
-- Compute you can see and choose: the studio shows the device per heavy stage (local GPU, remote GPU worker or CPU)
-  and lets you pick or override it; `rushes doctor` and a setup guide add a remote worker (#56)
-- Autonomy level as a CLI flag and profile key that matches the UI dial
+3 of 19 done
 
-**Done when**
-- a scripted browser test goes from drop files to signed-off render using only the studio
-- steering a note re-runs only the stages named in the review pack (test on the sample take)
-- reverting to a version restores byte-identical outputs (test)
-- the CLI can do everything the studio does (contract test lists any gap)
-- the studio shows the device for every heavy stage, and an override changes where that stage runs (test with a
-  fake worker); `rushes doctor` guides adding a worker; a how-to documents local, remote and CPU-only setups
+The web studio lets you steer the edit by conversation or notes, see real progress, open result cards and move between versions.
 
-**Polish bar:** keyboard reachable; empty, loading and error states everywhere; dark and light themes; phone-width
-layout; every action undoable or confirmed; no number shown that did not come from an event.
+- [ ] [#84](https://github.com/jordanallenlewis/rushes/issues/84) compute: never fall back silently to a multi-hour CPU crawl when a remote worker is unavailable (part of #56) (P1)
+- [ ] [#40](https://github.com/jordanallenlewis/rushes/issues/40) Web studio: steer the edit by conversation or notes (P2)
+- [ ] [#41](https://github.com/jordanallenlewis/rushes/issues/41) Web studio: live progress checklist with measured figures (P2)
+- [ ] [#42](https://github.com/jordanallenlewis/rushes/issues/42) Web studio: result cards for each turn (P2)
+- [ ] [#43](https://github.com/jordanallenlewis/rushes/issues/43) Web studio: version history with compare and revert (P2)
+- [ ] [#44](https://github.com/jordanallenlewis/rushes/issues/44) Web studio: add media and first-run setup in the browser (P2)
+- [ ] [#56](https://github.com/jordanallenlewis/rushes/issues/56) Compute choice: see and pick where each heavy stage runs (P2)
+- [ ] [#93](https://github.com/jordanallenlewis/rushes/issues/93) Per-stage device override: let the run API and scheduler honour a chosen device (P2)
+- [ ] [#115](https://github.com/jordanallenlewis/rushes/issues/115) thumbnails: headlines can still be fragments (for example a bare date range or a number plus half a phrase) (P2)
+- [ ] [#116](https://github.com/jordanallenlewis/rushes/issues/116) thumbnails: hair edge reads soft next to the hand-made reference (P2)
+- [ ] [#117](https://github.com/jordanallenlewis/rushes/issues/117) thumbnails: pairwise judge to choose between candidates (milestone 3 of the thumbnail work) (P2)
+- [ ] [#132](https://github.com/jordanallenlewis/rushes/issues/132) ui: a failed final check shows one long technical paragraph instead of a short list (P2)
+- [ ] [#77](https://github.com/jordanallenlewis/rushes/issues/77) rushes run --events: mark stages the profile leaves off (P3)
+- [ ] [#99](https://github.com/jordanallenlewis/rushes/issues/99) Frame events should say whether captions are burned in (P3)
+- [ ] [#118](https://github.com/jordanallenlewis/rushes/issues/118) thumbnails: frame picker uses hand-tuned scores, learn the ranking from labelled frames (P3)
+- [ ] [#206](https://github.com/jordanallenlewis/rushes/issues/206) ui(phone): finished run shows two Review buttons in the bottom bar (P3)
+- [x] [#65](https://github.com/jordanallenlewis/rushes/issues/65) Run page redesign, stage 1: status strip, semantic colours, failed and needs-you states, phone layout
+- [x] [#66](https://github.com/jordanallenlewis/rushes/issues/66) Run page redesign, stage 2: agent rail, grouped decisions, compute line
+- [x] [#95](https://github.com/jordanallenlewis/rushes/issues/95) Home page and new-project flow on the Studio design system
 
-## 0.5: Edit anything (planned)
+### 0.5: Short-form action reels
 
-You are in the driver's seat, from hands-off to hands-on: every AI decision is an editable object on a timeline, as in
-a classic editor. The AI still does the heavy lifting from your profile.
+0 of 15 done
 
-- Timeline editor in the studio (#57): move and trim cuts and clips; move, edit or delete cards, captions, zooms and
-  moves, B-roll and sound effects; adjust audio levels
-- Manual edits are locked: they are stored with the edit and survive re-runs, and the agent respects them (#58)
-- Edits re-render only the affected range
+Action footage (riding, sports, POV cameras) in, a vertical reel out: highlights from motion, telemetry and sound, cuts on the beat, a 9:16 crop that follows the subject, platform safe zones and export presets, measured by QA gates on a 30 s benchmark clip.
 
-**Done when**
-- a scripted browser test drags a card and trims a cut, only the affected range re-renders, and a later agent re-run
-  keeps both changes
-- every decision type the pipeline emits has an edit control (a test lists the decision types and fails on any
-  without one)
-- a locked edit is never changed by a re-run; the agent reports a conflict instead (test)
-- the CLI can lock, unlock and list manual edits
+- [ ] [#219](https://github.com/jordanallenlewis/rushes/issues/219) Action-footage ingest and telemetry extraction (P1)
+- [ ] [#220](https://github.com/jordanallenlewis/rushes/issues/220) Signals-first highlight scoring (P1)
+- [ ] [#221](https://github.com/jordanallenlewis/rushes/issues/221) Airtime and jump detection from accelerometer (P1)
+- [ ] [#222](https://github.com/jordanallenlewis/rushes/issues/222) Beat, downbeat and section analysis of the music track (P1)
+- [ ] [#223](https://github.com/jordanallenlewis/rushes/issues/223) Beat-synced reel planner and cutter (P1)
+- [ ] [#224](https://github.com/jordanallenlewis/rushes/issues/224) 9:16 subject-following reframe with smooth virtual camera (P1)
+- [ ] [#225](https://github.com/jordanallenlewis/rushes/issues/225) Per-platform export presets and safe-zone masks (P1)
+- [ ] [#226](https://github.com/jordanallenlewis/rushes/issues/226) 30-second benchmark clip and QA gates for action reels (P1)
+- [ ] [#227](https://github.com/jordanallenlewis/rushes/issues/227) Gyro-based stabilisation and horizon lock (P2)
+- [ ] [#228](https://github.com/jordanallenlewis/rushes/issues/228) Speed ramps and slow motion (P2)
+- [ ] [#229](https://github.com/jordanallenlewis/rushes/issues/229) Action-friendly transitions and colour looks (P2)
+- [ ] [#230](https://github.com/jordanallenlewis/rushes/issues/230) Telemetry overlays, hook text and cover frame (P2)
+- [ ] [#231](https://github.com/jordanallenlewis/rushes/issues/231) Mobile audio mix: music bed, ride sound, wind control (P2)
+- [ ] [#232](https://github.com/jordanallenlewis/rushes/issues/232) Batch reels from a folder and seeded variants (P2)
+- [ ] [#22](https://github.com/jordanallenlewis/rushes/issues/22) Verify and cite the Instagram Reels and TikTok platform limits (P3)
 
-**Polish bar:** drag, trim and undo feel immediate on a draft-tier preview; every edit is undoable; the timeline is
-keyboard operable; the UI always shows which items are the user's and which are the AI's.
+### 0.6: Edit anything
 
-## 0.6: Formats proven on a public benchmark (planned)
+0 of 12 done
 
-Every default format passes its QA gates on openly licensed footage, with speed numbers anyone can reproduce.
+Every AI decision is an editable object on a timeline; manual edits are locked and survive re-runs.
 
-- Public benchmark set with a `SOURCES` file (#45)
-- Performance budgets in `rushes bench` (#46)
-- Podcast with speaker-driven camera switching; gameplay with highlight finder; subject-tracking reframe for shorts
-- QA: VMAF against the composed picture, lip-sync offset check
+- [ ] [#160](https://github.com/jordanallenlewis/rushes/issues/160) Understand the video before editing it: one context timeline that every edit decision follows (P1)
+- [ ] [#57](https://github.com/jordanallenlewis/rushes/issues/57) Timeline editor: every AI decision is an editable object (P2)
+- [ ] [#58](https://github.com/jordanallenlewis/rushes/issues/58) Manual edits are locked and survive re-runs (P2)
+- [ ] [#159](https://github.com/jordanallenlewis/rushes/issues/159) J-cuts and L-cuts: let the sound lead or trail the picture at a cut (P2)
+- [ ] [#161](https://github.com/jordanallenlewis/rushes/issues/161) Scene behind the presenter: show the topic without losing the face (P2)
+- [ ] [#162](https://github.com/jordanallenlewis/rushes/issues/162) Text and cards between the presenter and the background (P2)
+- [ ] [#163](https://github.com/jordanallenlewis/rushes/issues/163) Colour as a signal: grey for an aside, colour for the active speaker (P2)
+- [ ] [#167](https://github.com/jordanallenlewis/rushes/issues/167) Old television and tape look for the presenter, for one phrase at a time (P2)
+- [ ] [#174](https://github.com/jordanallenlewis/rushes/issues/174) shorts: split the frame for a wide insert instead of floating it on the presenter (P2)
+- [ ] [#87](https://github.com/jordanallenlewis/rushes/issues/87) feat(ui): right-click context menus in the studio (P3)
+- [ ] [#164](https://github.com/jordanallenlewis/rushes/issues/164) Object showcase: cut-out objects on a brand backdrop, one per spoken name (P3)
+- [ ] [#165](https://github.com/jordanallenlewis/rushes/issues/165) Conversation scene: rebuild a chat and follow it message by message (P3)
 
-**Done when**
-- the scheduled CI run passes every built-in profile on the benchmark set and publishes a table
-- each format has a tutorial or how-to page and property tests for its core rule
-- budgets are published: a 60 s interview renders in 15 minutes or less on the reference machine with a GPU worker;
-  the CPU-only budget is set from the first benchmark run and must not rise without a changelog entry
+### 0.7: Formats proven on a public benchmark
 
-**Polish bar:** each stage page states what is simple and what is full; a failing gate names the stage, the
-measurement and the fix.
+0 of 8 done
 
-## 0.7: Publish and accessible outputs (planned)
+Every default format passes the QA gates on a public benchmark set, with published speed and memory numbers.
 
-Get a finished video to where people watch it, with captions everyone can use.
+- [ ] [#61](https://github.com/jordanallenlewis/rushes/issues/61) Speed: thumbnails, skin evening and background blur dominate a CPU run (P1)
+- [ ] [#91](https://github.com/jordanallenlewis/rushes/issues/91) thumbnails: pick candidates cheaply, batch the cut-outs, and show the real compute lanes (part of #61) (P1)
+- [ ] [#45](https://github.com/jordanallenlewis/rushes/issues/45) Public benchmark set and a QA gate per default format (P2)
+- [ ] [#46](https://github.com/jordanallenlewis/rushes/issues/46) Performance budgets in `rushes bench` (P2)
+- [ ] [#74](https://github.com/jordanallenlewis/rushes/issues/74) A CPU-safe demo hardware preset and profile (P2)
+- [ ] [#83](https://github.com/jordanallenlewis/rushes/issues/83) feat(profiles): product launch video profile (P2)
+- [ ] [#147](https://github.com/jordanallenlewis/rushes/issues/147) Background blur should use a free GPU worker instead of only the local CPU (P2)
+- [ ] [#73](https://github.com/jordanallenlewis/rushes/issues/73) Torch-based matte, depth and speech engines for ZeroGPU-style hosts (P3)
 
-- Idempotent, private-by-default publishing with read-back (#47); thumbnails, caption track, playlist, scheduled publish
-- Draft-first publishers for TikTok, LinkedIn, Vimeo; verified platform presets (#22, #23, #27)
-- SRT and WebVTT sidecars, caption QA for reading speed and contrast (#48)
-- Analytics pull and suggestions that you accept as a profile diff, never applied silently
+### 0.8: Publish and accessible outputs
 
-**Done when**
-- a retried upload creates one video (fake-client test); every publisher refuses public without a confirm flag
-- an upload to a test channel is read back field by field
-- caption sidecars match the edited audio within one frame and pass the caption QA gate
-- an analytics report builds from fixture data
+1 of 3 done
 
-**Polish bar:** every refusal explains itself; quota use is printed before upload.
+Private-by-default publishing with read-back to the main platforms, and captions delivered as accessible files.
 
-## 0.8: Stable contract and trust (planned)
+- [ ] [#47](https://github.com/jordanallenlewis/rushes/issues/47) Publishing: idempotent, private-by-default uploads with read-back (P3)
+- [ ] [#48](https://github.com/jordanallenlewis/rushes/issues/48) Accessibility of outputs: caption files and caption QA (P3)
+- [x] [#23](https://github.com/jordanallenlewis/rushes/issues/23) New built-in platform preset: LinkedIn
 
-Freeze what 1.0 will promise, and prove install, docs and security on every platform.
+### 0.9: Stable contract and trust
 
-- Stability contract and deprecation policy (#49); `profile_version` and `rushes profile migrate` (#50)
-- Install on Linux, macOS and Windows tested in CI (#51)
-- Docs complete per Diátaxis with a drift check (#52, #18, #19, #29)
-- Security and privacy guarantees documented and tested (#53)
-- Test hardening (#20, #21, #24)
+3 of 15 done
 
-**Done when**
-- the contract test shows only additions to stable commands since the previous release
-- fresh install, `rushes doctor` and the sample run pass on three OSes in CI
-- tutorials run verbatim in CI; link check and generated-reference check pass
-- a default run opens no network connection except to a configured worker or an enabled service (test)
-- a full-history secrets scan is clean
+Stable CLI, profile schema and output layout with a deprecation policy; install, docs and security work on all three OSes.
 
-**Polish bar:** no 0.x deprecation left unresolved; every documented command has an example that runs.
+- [ ] [#101](https://github.com/jordanallenlewis/rushes/issues/101) macOS and Windows test suites must pass (nightly gate) (P1)
+- [ ] [#201](https://github.com/jordanallenlewis/rushes/issues/201) tests: test_python_fetch_watchdog_interrupts_a_close_delimited_slow_body is flaky under CPU load (P2)
+- [ ] [#215](https://github.com/jordanallenlewis/rushes/issues/215) tests: test_cross_process_infer_lock_serializes_split_style_inference is flaky under coverage on 3.11 (thread dies in settrace) (P2)
+- [ ] [#19](https://github.com/jordanallenlewis/rushes/issues/19) Write an install how-to with expected rushes doctor output per OS (P3) (in progress)
+- [ ] [#20](https://github.com/jordanallenlewis/rushes/issues/20) Unit tests for `util.extract_json`, `mmss` and `srt_time` (P3) (in progress)
+- [ ] [#21](https://github.com/jordanallenlewis/rushes/issues/21) Unit test for `redact.pad_box` clamping at the frame edge (P3) (in progress)
+- [ ] [#49](https://github.com/jordanallenlewis/rushes/issues/49) Stability contract and deprecation policy (P3)
+- [ ] [#50](https://github.com/jordanallenlewis/rushes/issues/50) Profile schema version and `rushes profile migrate` (P3)
+- [ ] [#51](https://github.com/jordanallenlewis/rushes/issues/51) Install and run on Linux, macOS and Windows in CI (P3)
+- [ ] [#52](https://github.com/jordanallenlewis/rushes/issues/52) Docs complete per Diataxis, with a drift check (P3)
+- [ ] [#53](https://github.com/jordanallenlewis/rushes/issues/53) Security and privacy guarantees, documented and tested (P3)
+- [ ] [#68](https://github.com/jordanallenlewis/rushes/issues/68) docs: Debian/Ubuntu section of the install how-to (P3)
+- [x] [#24](https://github.com/jordanallenlewis/rushes/issues/24) Make `test_docs_generated` fail when the committed component pages are stale
+- [x] [#69](https://github.com/jordanallenlewis/rushes/issues/69) docs: macOS section of the install how-to
+- [x] [#79](https://github.com/jordanallenlewis/rushes/issues/79) ci: nightly builds (rolling pre-release, cross-platform tests, benchmark)
 
-## 1.0: Launch (planned)
+### 1.0: Launch
 
-1.0 is the point where these are true. This section is the contract.
+0 of 2 done
 
-1. **Stable surface.** The CLI, the `rushes_json` envelope, the profile schema and the output layout do not break
-   within 1.x. Removals need a deprecation of at least two minor releases with a warning and a migration command.
-2. **Install anywhere.** `pipx install rushes`, `uv tool install rushes` and the container image work on Linux,
-   macOS and Windows, checked in CI on every release.
-3. **Docs complete.** Tutorials, how-to guides, reference and explanation per Diátaxis; every stage and built-in
-   profile has a reference page and a how-to; tutorials run in CI.
-4. **Proven formats.** All default formats pass their QA gates on the public benchmark set, in CI, with published
-   speed and memory budgets.
-5. **You steer.** A review UI where you steer the edit by conversation or notes, follow a checklist of real
-   progress, open result cards and move between versions; hands-off still works.
-6. **Edit anything.** Every AI decision is editable in a timeline editor; manual edits persist across re-runs.
-7. **Compute is your choice.** Local GPU, remote GPU workers and CPU-only are all supported and selectable, and the
-   studio shows where each heavy step runs.
-8. **Publishing.** Private by default, read back after upload, public only with an explicit flag.
-9. **Accessible outputs.** Captions delivered as SRT and WebVTT as well as burned in, checked by a QA gate.
-10. **Security and privacy.** Local by default; no network use you did not enable; secrets never in logs or
-   artifacts; loopback-only server by default; a published threat model.
-11. **Launch assets.** A shareable repo card re-rendered per release and a README hero with the logo, a one-line
-   description and a real screenshot of the studio mid-run (#54).
+The 1.0 contract is met, launch assets are ready and the project is announced.
 
-**Done when** every item above has its check green on the release commit and the 1.0.0 tag is published.
+- [ ] [#81](https://github.com/jordanallenlewis/rushes/issues/81) Launch: product-release video for 1.0 (P2)
+- [ ] [#54](https://github.com/jordanallenlewis/rushes/issues/54) Launch assets: repo card and README hero (P3)
 
-## Later (after 1.0)
+### No milestone yet
 
-Export to editing suites, opt-in stock, generated-media and music connectors, scheduled and watch-folder runs, shared
-workspaces, a desktop application, more platforms.
+- [ ] [#233](https://github.com/jordanallenlewis/rushes/issues/233) 360 footage: auto-reframe to flat (P3)
+- [ ] [#234](https://github.com/jordanallenlewis/rushes/issues/234) Semantic highlight scoring and learned feedback (P3)
+
+<!-- roadmap:end -->
+
+## Later
+
+Ideas without a target release include export to editing suites, opt-in stock media and music services,
+generated media, scheduled runs, watch folders and shared workspaces.
 
 ## Needs the maintainer
 
-A PyPI account that owns `rushes` with a trusted publisher (before the first PyPI release), and a test YouTube channel
-with an OAuth client (0.7).
+A test YouTube channel with an OAuth client for the publishing integration tests (0.8).
