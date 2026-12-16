@@ -163,6 +163,11 @@ def test_band_stage_writes_band_cards_with_gates(ctx_factory, tmp_path):
         assert brief["schema"] == "rushes.thumb-band/1" and brief["band"]["opacity"] == band.BAND_OPACITY
 
 
+def test_fallback_headlines_keep_inner_punctuation():
+    heads = fallback_headlines([{"kind": "stat-card", "params": {"title": "~10°F", "subtitle": "colder: the last ice age."}}], "")
+    assert heads[0] == (["10°F", "COLDER:", "THE", "LAST", "ICE", "AGE"], {0, 1})
+
+
 def test_fallback_headlines_use_stat_cards_then_title_card_then_title():
     cues = [
         {"kind": "title-card", "params": {"title": "The year of finding out", "subtitle": "How far it warmed"}},
@@ -176,7 +181,7 @@ def test_fallback_headlines_use_stat_cards_then_title_card_then_title():
         "THE YEAR OF FINDING OUT",
         "WHY 2 DEGREES OF WARMING MATTERS",
     ]
-    assert heads[0][1] == {0, 1}
+    assert heads[0][1] == {0}  # "+2°F", not "+2°F SINCE"
     assert heads[1][1] == {3, 4}
     assert heads[2][1] == {1, 2}
     assert fallback_headlines([], "") == [(["VIDEO"], set())]

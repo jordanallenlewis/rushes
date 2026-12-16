@@ -582,7 +582,7 @@ def _band_thumbnails(
         )
         creative = write_creative(cfg, request)
         series = str(band.get("series_text") or "")
-        if creative.brief or series:
+        if series or (creative.brief and creative.source != "fallback"):
             lines = list((creative.brief or {}).get("lines") or [])
             line_words, accent = headline_words(lines, series, title)
         else:

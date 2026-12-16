@@ -114,13 +114,14 @@ def headline_words(lines: list[dict[str, Any]] | None, series_text: str = "", fa
 
 
 _CONNECTORS = {"A", "AN", "AND", "THE", "OF", "TO", "IN", "ON", "FOR", "AT", "BY", "OR", "IS", "WITH", "FROM"}
+_WEAK = _CONNECTORS | {"SINCE", "AGO", "THAN", "PER", "OVER", "UNDER", "AFTER", "BEFORE", "ABOUT", "INTO", "ARE", "WAS"}
 
 
 def _auto_accent(words: list[str]) -> set[int]:
     """A number and the word after it (``2 DEGREES``), else the last one or two content words."""
     for index, word in enumerate(words):
         if any(ch.isdigit() for ch in word):
-            following = index + 1 < len(words) and words[index + 1] not in _CONNECTORS and len(words) > 2
+            following = index + 1 < len(words) and words[index + 1].rstrip(":,;.") not in _WEAK and len(words) > 2
             return {index, index + 1} if following else {index}
     content = [index for index, word in enumerate(words) if word not in _CONNECTORS]
     if len(content) <= 1:
@@ -147,10 +148,11 @@ def fallback_headlines(cues: list[dict[str, Any]], title: str) -> list[tuple[lis
     out: list[tuple[list[str], set[int]]] = []
     seen: set[str] = set()
     for text in texts:
-        words = [_clean(raw) for raw in _WORD.findall(text)]
-        words = [word.rstrip(":,;.") for word in words if word.rstrip(":,;.")][:MAX_WORDS]
-        while len(words) > 1 and words[-1] in _CONNECTORS:
+        words = [word for word in (_clean(raw) for raw in _WORD.findall(text)) if word.strip(":,;.")][:MAX_WORDS]
+        while len(words) > 1 and words[-1].rstrip(":,;.") in _CONNECTORS:
             words.pop()
+        if words:
+            words[-1] = words[-1].rstrip(":,;.")
         key = " ".join(words)
         if words and key not in seen:
             seen.add(key)
