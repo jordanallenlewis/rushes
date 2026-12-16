@@ -70,7 +70,7 @@ jobs:
         with: {python-version: "3.13", enable-cache: false}  # a fresh install: nothing from a cache
       - name: System tools (ffmpeg, fonts; preinstalled on the self-hosted image)
         run: |
-          if command -v ffmpeg > /dev/null && fc-list | grep -qi dejavu; then ffmpeg -hide_banner -version | head -1
+          if command -v ffmpeg > /dev/null && grep -qi dejavu <<< "$(fc-list)"; then ffmpeg -hide_banner -version | head -1
           else sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core fontconfig; fi
       - name: Install with a fresh resolve (newest allowed versions, no lock)
         run: uv sync --group dev --extra asr --extra serve --upgrade
@@ -100,7 +100,7 @@ jobs:
       - name: Build the sdist and the wheel from it (with the web UI); check both
         run: |
           uv build -o dist --build-constraint scripts/build-constraints.txt --require-hashes
-          unzip -l dist/*.whl | grep -q 'rushes/data/ui/index.html'
+          grep -q 'rushes/data/ui/index.html' <<< "$(unzip -l ./dist/*.whl)"
           uvx --from 'twine==7.0.0' twine check --strict dist/*
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: {name: wheel, path: dist/*.whl, if-no-files-found: error, retention-days: 7}
