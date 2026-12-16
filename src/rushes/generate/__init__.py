@@ -5,11 +5,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
 import tempfile
 import threading
+import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable
@@ -244,7 +246,30 @@ def _public_settings(settings: dict[str, Any]) -> dict[str, Any]:
         "fps",
         "voice",
     )
-    return {k: settings[k] for k in keep if k in settings}
+    public = {k: settings[k] for k in keep if k in settings}
+    if where := _endpoint_identity(settings):
+        public["endpoint"] = where
+    return public
+
+
+def _endpoint_identity(settings: dict[str, Any]) -> str:
+    """Which server answers: scheme, host, port and path of ``url`` (else of the URL in ``base_url_env``), without
+    user info, query or fragment, so two servers never share a cache entry and no credential reaches the metadata."""
+    url = str(settings.get("url") or "").strip()
+    if not url and settings.get("base_url_env"):
+        url = os.environ.get(str(settings["base_url_env"]), "").strip()
+    if not url:
+        return ""
+    parts = urllib.parse.urlsplit(url)
+    try:
+        port = parts.port
+    except ValueError:
+        port = None
+    host = (parts.hostname or "").lower()
+    netloc = f"[{host}]" if ":" in host else host
+    if port:
+        netloc += f":{port}"
+    return urllib.parse.urlunsplit((parts.scheme.lower(), netloc, parts.path.rstrip("/"), "", ""))
 
 
 def _key(

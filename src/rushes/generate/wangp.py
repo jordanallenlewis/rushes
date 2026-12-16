@@ -86,8 +86,47 @@ def endpoint(settings: dict[str, Any]) -> str:
     return url
 
 
+def _origin(url: str) -> tuple[str, str, int | None]:
+    """Scheme, host and port of ``url`` (the default port filled in), the unit a bearer token is scoped to."""
+    parts = urllib.parse.urlsplit(url)
+    scheme = parts.scheme.lower()
+    try:
+        port = parts.port
+    except ValueError:
+        port = None
+    return scheme, (parts.hostname or "").lower(), port or {"http": 80, "https": 443}.get(scheme)
+
+
+class _SameOriginRedirects(urllib.request.HTTPRedirectHandler):
+    """Follows a redirect only within the origin of the request it answers. urllib keeps every request header
+    (``Authorization`` included) on a redirect, so a hop to another origin would hand it the WanGP token: refuse it."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001, ANN201
+        target = urllib.parse.urljoin(req.full_url, newurl)
+        if _origin(target) != _origin(req.full_url):
+            scheme, host, port = _origin(target)
+            raise WanGPError(f"WanGP redirected to another origin ({scheme}://{host}:{port}); refused")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def _opener(url: str) -> urllib.request.OpenerDirector:
-    return urllib.request.build_opener(urllib.request.ProxyHandler({})) if is_loopback(url) else urllib.request.build_opener()
+    handlers: list[urllib.request.BaseHandler] = [_SameOriginRedirects()]
+    if is_loopback(url):
+        handlers.append(urllib.request.ProxyHandler({}))
+    return urllib.request.build_opener(*handlers)
+
+
+def _connection_failure(error: BaseException) -> bool:
+    """The endpoint could not be reached or stopped answering (not a refused call, a failed job or a local disk error)."""
+    if isinstance(error, urllib.error.HTTPError):
+        return False
+    return isinstance(error, (urllib.error.URLError, ConnectionError, TimeoutError))
+
+
+def _mark_unreachable(base: str) -> None:
+    with _LOCK:
+        _UNREACHABLE[base] = time.time()
+        _PROBES.pop(base, None)
 
 
 class McpClient:
@@ -372,12 +411,22 @@ class WanGPProvider(Provider):
         try:
             info = probe(settings)
         except (OSError, urllib.error.URLError, ValueError, WanGPError) as e:
-            with _LOCK:
-                _UNREACHABLE[base] = time.time()
+            _mark_unreachable(base)
             raise WanGPError(f"WanGP at {base} is not reachable: {e}") from e
         task = TASKS[request.capability]
         if task not in info["tasks"]:
             raise WanGPError(f"this WanGP has no {task} task for {request.capability.value}")
+        try:
+            return self._session(request, base, token, timeout, started)
+        except OSError as e:
+            if not _connection_failure(e):
+                raise
+            # The probe was cached: the server went away since. Remember it so later assets skip it too.
+            _mark_unreachable(base)
+            raise WanGPError(f"WanGP at {base} is not reachable: {e}") from e
+
+    def _session(self, request: Request, base: str, token: str, timeout: float, started: float) -> Generated:
+        settings = request.settings
         client = McpClient(base, token=token, timeout=_connect_timeout(settings))
         client.initialize()
         wanted = build_settings(request)

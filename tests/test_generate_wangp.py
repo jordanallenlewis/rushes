@@ -471,3 +471,155 @@ def test_a_profile_toml_with_pinned_templates_reaches_the_provider(tmp_path):
     got = _provider_settings(_settings(Ctx()), get("local:wangp"))
     assert got["templates"] == {"video-clip": "LTX-2 2.5 Distilled"}
     assert (got["url"], got["timeout_s"]) == ("http://127.0.0.1:8000", 1800.0)
+
+
+class _Hop:
+    """A loopback HTTP server that answers every request with ``reply(handler)`` and records the headers it saw."""
+
+    def __init__(self, reply):  # noqa: ANN001
+        self.seen: list[dict[str, str]] = []
+        hop = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *a):  # noqa: ANN002
+                pass
+
+            def _any(self):
+                hop.seen.append(dict(self.headers))
+                length = int(self.headers.get("Content-Length") or 0)
+                if length:
+                    self.rfile.read(length)
+                reply(self)
+
+            do_GET = do_POST = _any  # noqa: N815
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.server.shutdown()
+
+
+def _redirect(to: str):  # noqa: ANN202
+    def reply(handler):  # noqa: ANN001
+        handler.send_response(302)
+        handler.send_header("Location", to)
+        handler.send_header("Content-Length", "0")
+        handler.end_headers()
+
+    return reply
+
+
+def _ok(handler):  # noqa: ANN001
+    handler.send_response(200)
+    handler.send_header("Content-Type", "application/json")
+    handler.send_header("Content-Length", "2")
+    handler.end_headers()
+    handler.wfile.write(b"{}")
+
+
+@pytest.fixture
+def elsewhere():
+    other = _Hop(_ok)
+    yield other
+    other.close()
+
+
+def test_a_download_redirected_to_another_origin_never_carries_the_token(tmp_path, elsewhere):
+    door = _Hop(_redirect(f"{elsewhere.url}/stolen"))
+    try:
+        with pytest.raises(wangp.WanGPError, match="another origin"):
+            wangp._download(f"{door.url}/wangp_api/files/download/x", tmp_path / "out.mp4", 5, "dummy-test-token")
+    finally:
+        door.close()
+    assert door.seen[0].get("Authorization") == "Bearer dummy-test-token"
+    assert all("Authorization" not in h for h in elsewhere.seen)
+
+
+def test_an_mcp_call_redirected_to_another_origin_never_carries_the_token(elsewhere):
+    door = _Hop(_redirect(f"{elsewhere.url}/mcp"))
+    try:
+        with pytest.raises(wangp.WanGPError, match="another origin"):
+            wangp.McpClient(door.url, token="dummy-test-token", timeout=5).initialize()
+    finally:
+        door.close()
+    assert all("Authorization" not in h for h in elsewhere.seen)
+
+
+def test_a_same_origin_redirect_is_still_followed(tmp_path):
+    calls = []
+
+    def reply(handler):  # noqa: ANN001
+        calls.append(handler.path)
+        if handler.path == "/moved":
+            _redirect("/here")(handler)
+        else:
+            _ok(handler)
+
+    hop = _Hop(reply)
+    try:
+        wangp._download(f"{hop.url}/moved", tmp_path / "out.bin", 5, "dummy-test-token")
+    finally:
+        hop.close()
+    assert calls == ["/moved", "/here"] and (tmp_path / "out.bin").read_bytes() == b"{}"
+    assert hop.seen[1].get("Authorization") == "Bearer dummy-test-token"
+
+
+def test_two_wangp_servers_never_share_a_cache_entry():
+    from rushes.generate.providers import get
+
+    provider = get("local:wangp")
+    a = {"url": "http://gpu-a:8000", "templates": {"video-clip": "LTX"}}
+    b = {"url": "http://gpu-b:8000", "templates": {"video-clip": "LTX"}}
+    assert generate._public_settings(a) != generate._public_settings(b)
+    key = lambda s: generate._key(provider, "waves", None, (640, 360), 1, (), s)  # noqa: E731
+    assert key(a) != key(b)
+
+
+def test_the_endpoint_in_cache_metadata_carries_no_credential(monkeypatch):
+    public = generate._public_settings({"url": "https://user:secret@GPU.example:8443/wangp/?key=secret#x"})
+    assert public["endpoint"] == "https://gpu.example:8443/wangp"
+    monkeypatch.setenv("RUSHES_TEST_WANGP_URL", "http://gpu-c:8000")
+    assert generate._public_settings({"base_url_env": "RUSHES_TEST_WANGP_URL"})["endpoint"] == "http://gpu-c:8000"
+
+
+def _cached_probe_then(monkeypatch, failure: BaseException) -> list[int]:
+    attempts: list[int] = []
+    info = {"url": "http://gpu-gone:8000", "server": {}, "tasks": {"gen_video": None}, "capabilities": ["video-clip"]}
+    monkeypatch.setattr(wangp, "probe", lambda settings, fresh=False: info)
+
+    def initialize(self):  # noqa: ANN001, ANN202
+        attempts.append(1)
+        raise failure
+
+    monkeypatch.setattr(wangp.McpClient, "initialize", initialize)
+    return attempts
+
+
+def test_a_server_lost_after_a_cached_probe_is_not_retried_per_asset(monkeypatch, tmp_path):
+    import urllib.error
+
+    wangp._UNREACHABLE.clear()
+    attempts = _cached_probe_then(monkeypatch, urllib.error.URLError(ConnectionRefusedError(111, "refused")))
+    provider = wangp.WanGPProvider()
+    settings = {"url": "http://gpu-gone:8000"}
+    request = Request(Capability.VIDEO_CLIP, "waves", (1280, 720), tmp_path / "a.mp4", duration_s=2, settings=settings)
+    try:
+        with pytest.raises(wangp.WanGPError, match="not reachable"):
+            provider.generate(request)
+        assert not provider.available(settings)
+        assert attempts == [1]
+    finally:
+        wangp._UNREACHABLE.clear()
+
+
+def test_a_refused_call_does_not_mark_the_server_unreachable(monkeypatch, tmp_path):
+    wangp._UNREACHABLE.clear()
+    _cached_probe_then(monkeypatch, wangp.WanGPError("model not downloaded"))
+    provider = wangp.WanGPProvider()
+    settings = {"url": "http://gpu-gone:8000"}
+    request = Request(Capability.VIDEO_CLIP, "waves", (1280, 720), tmp_path / "a.mp4", duration_s=2, settings=settings)
+    with pytest.raises(wangp.WanGPError, match="model not downloaded"):
+        provider.generate(request)
+    assert provider.available(settings)
