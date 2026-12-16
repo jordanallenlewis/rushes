@@ -86,7 +86,10 @@ def _evidence(alpha: np.ndarray, rgb: np.ndarray, width: int) -> tuple[np.ndarra
         z = np.zeros(alpha.shape, np.float32)
         return z, np.ones_like(z), np.zeros(alpha.shape, bool)
     dist = ndi.distance_transform_edt(~core)
-    ramp = np.clip((dist - STRAND_GAP_PX * s) / max(STRAND_RAMP_PX * s, 1e-3), 0.0, 1.0).astype(np.float32)
+    # At least 1.5 px of untouched soft edge and a 2 px fade at any working size: the matte's own feather and upsampling
+    # band never gets narrower than that.
+    gap, fade = max(STRAND_GAP_PX * s, 1.5), max(STRAND_RAMP_PX * s, 2.0)
+    ramp = np.clip((dist - gap) / fade, 0.0, 1.0).astype(np.float32)
     ramp[core] = 0.0
     bg = alpha < BACKGROUND_ALPHA
     r = max(2, round(STRAND_REACH_PX * s))

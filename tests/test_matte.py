@@ -305,6 +305,7 @@ def test_remote_piece_failure_cancels_peers_and_restarts_every_piece_once_locall
 def test_stage_repairs_only_frames_that_lose_part_of_the_subject_after_raw_recovery(
     ctx_factory, tmp_path, fake_matte, monkeypatch
 ):
+    from rushes.engines import matte as engine_matte
     from rushes.picture import dropout
     from rushes.picture.alpha import MattePost
     from rushes.stages import matte
@@ -326,6 +327,9 @@ def test_stage_repairs_only_frames_that_lose_part_of_the_subject_after_raw_recov
 
     monkeypatch.setattr(MattePost, "push", lose_part)
     monkeypatch.setattr(matte, "log", logs.append)
+    # A uniform grey picture gives no colour evidence for the disc's soft rim; keep the strand drop out of this
+    # byte-for-byte check of the dropout repair (it is tested on its own in test_strands.py).
+    monkeypatch.setattr(engine_matte, "drop_strands", lambda q, _rgb: q)
     assert run_stage(ctx, load_stages()["matte"])
     assert any("repaired 2 dropout frame(s) after the finished-matte scan: [14, 15]" in line for line in logs)
     after = list(read_alpha(ctx.w("matte/0000.mkv"), raw=True))
@@ -1253,6 +1257,8 @@ def test_fast_run_matte_matches_the_old_path(tmp_path, monkeypatch, pattern):
     from rushes.engines.matte import luma
 
     monkeypatch.setenv("RUSHES_MATTE_THREADS", "3")
+    # The old loop predates the strand drop (tested on its own in test_strands.py); compare the post-processing alone.
+    monkeypatch.setattr(mt, "drop_strands", lambda q, _rgb: q)
     clip = tmp_path / "c.mp4"
     _ff("-f", "lavfi", "-i", "testsrc2=size=480x270:rate=30", "-t", 1, "-c:v", "libx264", "-preset", "ultrafast", clip)
     req = MatteReq(clip, 2, 26, FPS)
@@ -1362,7 +1368,7 @@ def test_stride_is_part_of_request_engine_fingerprint(ctx_factory, tmp_path):
     clip.write_bytes(b"fingerprint only")
     one = MatteReq(clip, 0, 3, FPS, stride=1)
     three = MatteReq(clip, 0, 3, FPS, stride=3)
-    assert one.engine_cache_material() == {"stride": 1, "tail_clone": 2, "temporal": 4, "dropout": 2}
+    assert one.engine_cache_material() == {"stride": 1, "tail_clone": 2, "temporal": 4, "dropout": 2, "strands": 1}
     assert bound.fingerprint(ctx=ctx, req=one) != bound.fingerprint(ctx=ctx, req=three)
 
 
