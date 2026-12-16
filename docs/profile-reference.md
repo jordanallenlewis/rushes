@@ -604,6 +604,13 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `min_score` | number | Detection confidence below which a face is ignored. |
 | `nms` | number | Overlap (IoU) above which two detections count as the same face. |
 
+## [graphics.params]
+
+| Key | Type | What it does |
+|---|---|---|
+| `palette` | array | Accent colours for the card's stroke, left to right; empty: the brand accent, else a spectrum. |
+| `endscreen_layout` | string | YouTube end-screen elements an end card given the whole frame keeps clear (#273). |
+
 ## [matte.params]
 
 | Key | Type | What it does |

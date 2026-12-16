@@ -1513,6 +1513,30 @@
     "engine": {
      "type": "string",
      "description": "graphics engine id, or auto (the first allowed engine whose backend probe passes)."
+    },
+    "params": {
+     "type": "object",
+     "description": "Engine parameters for the graphics family; each engine reads the keys it declares (plugin engines may add keys; the selected engine's own schema checks them at run time).",
+     "properties": {
+      "palette": {
+       "type": "array",
+       "items": {
+        "type": "string",
+        "pattern": "^#[0-9a-fA-F]{6}$"
+       },
+       "default": [],
+       "description": "Accent colours for the card's stroke, left to right; empty: the brand accent, else a spectrum."
+      },
+      "endscreen_layout": {
+       "type": "string",
+       "enum": [
+        "video+subscribe",
+        "2videos+subscribe"
+       ],
+       "default": "video+subscribe",
+       "description": "YouTube end-screen elements an end card given the whole frame keeps clear (#273)."
+      }
+     }
     }
    }
   },

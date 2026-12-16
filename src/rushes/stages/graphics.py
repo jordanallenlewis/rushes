@@ -58,6 +58,7 @@ from ..artifacts import read_artifact, write_artifact
 from ..caption_band import KEYS as BAND_KEYS
 from ..caption_band import Band, clear_of, moved, reserved
 from ..engines.graphics import GraphicsReq
+from ..engines.graphics_cinetic import cinetic_status
 from ..engines.ports import EngineError
 from ..media import count_frames
 from ..pipeline import TAKE_EDITS, Ctx, StageFailed, stage
@@ -71,6 +72,7 @@ from .captions import NUMBER_WORDS
 from .cut import plan_sentence
 
 DIR = "graphics"
+CINETIC_CHOICES = ("cinetic", "graphics/cinetic")
 Z = 20  # above a camera picture-in-picture (camoverlay), below captions (burned last)
 MARGIN_X, MARGIN_Y = 0.04, 0.06  # title-safe margins, share of the frame
 FACE_PAD = 0.02  # a face box grows by this much on each side before the overlap test
@@ -707,21 +709,34 @@ def graphics(ctx: Ctx) -> None:
             raise StageFailed(
                 f"template {tdir} fails the lint: {'; '.join(errs[:5])}", kind="gate_failed", fix="fix the template"
             )
+    eng = None
     try:
         eng = ctx.engines.select("graphics")
     except EngineError as e:
         choice = ctx.p("graphics.engine", "auto") or "auto"
-        st = tools.hyperframes_status()
-        if e.kind != "unavailable" or st["ok"] or choice not in ("auto", "hyperframes", "graphics/hyperframes"):
-            raise  # another engine's problem: its own error, not HyperFrames'
+        if e.kind == "unavailable" and choice in CINETIC_CHOICES:
+            # The optional Cinetic renderer is not installed here: say so, then draw with the built-in renderer.
+            cst = cinetic_status()
+            msg = f"graphics: the Cinetic renderer is not ready ({cst['reason'] or e}); using the built-in renderer"
+            log(f"WARNING: {msg}; to use it: {cst['fix']}")
+            ctx.events.notice("warning", msg, fix=cst["fix"])
+            choice = "graphics/hyperframes"
+            try:
+                eng = ctx.engines.select("graphics", choice=choice)
+            except EngineError as e2:
+                e = e2
+        if eng is None:
+            st = tools.hyperframes_status()
+            if e.kind != "unavailable" or st["ok"] or choice not in ("auto", "hyperframes", "graphics/hyperframes"):
+                raise e from None  # another engine's problem: its own error, not HyperFrames'
 
-        g = tools.graphics_status(st)  # HyperFrames not ready (Node too old, not installed): loud, never silent
-        msg = f"graphics: off, {g['reason']}; {len(todo)} card(s) not drawn"
-        log(f"WARNING: {msg}; run: {g['fix']}")
-        ctx.events.notice("warning", msg, fix=g["fix"])
-        skipped += [{"kind": c["kind"], "reason": f"{c['why']}: {g['reason']}", "t": c["out0"]} for c in todo]
-        _record(ctx, {"engine": None, "reason": msg, "cues": [], "skipped": skipped})
-        return
+            g = tools.graphics_status(st)  # HyperFrames not ready (Node too old, not installed): loud, never silent
+            msg = f"graphics: off, {g['reason']}; {len(todo)} card(s) not drawn"
+            log(f"WARNING: {msg}; run: {g['fix']}")
+            ctx.events.notice("warning", msg, fix=g["fix"])
+            skipped += [{"kind": c["kind"], "reason": f"{c['why']}: {g['reason']}", "t": c["out0"]} for c in todo]
+            _record(ctx, {"engine": None, "reason": msg, "cues": [], "skipped": skipped})
+            return
     brand = ctx.profile.section("brand_values")
     extra: dict[str, Any] = {"scale": H / 1080}
     if brand.get("accent_color"):

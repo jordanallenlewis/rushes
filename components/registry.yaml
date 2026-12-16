@@ -935,6 +935,29 @@ components:
   hardware_profiles:
   - cpu
   notes: 'Only CC0 audio may ship in the public repo. Sonniss GDC (royalty-free, no redistribution, no ML training), Mixkit and ZapSplat: point to, never ship.'
+- id: cinetic
+  stage: motion
+  name: Cinetic Studio (optional card renderer, graphics/cinetic)
+  repo: https://github.com/Leonxlnx/cinetic
+  homepage: https://github.com/Leonxlnx/cinetic
+  licence: MIT
+  licence_flags:
+  - attribution
+  licence_fit_for_core: core
+  pinned_version: v3.0.0
+  auto_bump: false
+  update_source:
+    type: github
+    id: Leonxlnx/cinetic
+  install: 'user-installed from upstream: npx skills add Leonxlnx/cinetic --skill cinetic-studio (or copy skills/cinetic-studio), then the rushes[cinetic] extra (skia-python, uharfbuzz)'
+  used_by:
+  - motion
+  fallback: HyperFrames (the built-in renderer)
+  format_coverage:
+  - all
+  hardware_profiles:
+  - cpu
+  notes: 'Never vendored: graphics/cinetic imports kinetic.py and lettering.py from the user''s install at run time ($RUSHES_CINETIC_DIR or an agent skills folder). Its Python tools make no network calls; its Remotion kit (not used) fetches sounds and logos only when asked. Credit Cinetic (MIT) when it draws your cards.'
 - id: hyperframes
   stage: motion
   name: HyperFrames
