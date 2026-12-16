@@ -1015,8 +1015,8 @@ def _no_small_steps(out, pieces, info, moves, fps, frames, opaque, head, rev_of,
     step becomes no step: a held punch-in or static cut cover that makes it is left out; a move that starts on the cut
     starts from the scale and centre the frame before it ends on and eases to its own end (a slow push-in or
     pull-out); a still piece after it gets a slow pull-out back to its framing over at least ``MIN_GLIDE_S`` (the
-    piece's still run where shorter). Jump cuts this leaves bare get a morph cut (``_morph_cuts``). Screen cuts and cuts
-    hidden under B-roll or a card keep their plan."""
+    piece's still run where shorter). Jump cuts this leaves bare get a morph cut (``_morph_cuts``). Screen cuts keep
+    their plan; under B-roll or a card only a held punch is left out (it would still step where the speaker returns)."""
     from ..review_pack import assign_ids  # noqa: PLC0415
 
     moves = list(moves)
@@ -1024,8 +1024,7 @@ def _no_small_steps(out, pieces, info, moves, fps, frames, opaque, head, rev_of,
         if info[k]["kind"] != "face" or info[k - 1]["kind"] != "face":
             continue
         f = int(pieces[k]["f0"])
-        if hidden_cut(opaque, f) is not None:
-            continue
+        hidden = hidden_cut(opaque, f) is not None  # a punch held past the B-roll still steps where the speaker returns
         for _ in range(3):  # leaving a hold out can expose the step of what lies under it
             total = max([frames, f + 1, *(g.f1 for g in segments(moves))])
             sc, cx, cy = sample(segments(moves), total)
@@ -1035,6 +1034,8 @@ def _no_small_steps(out, pieces, info, moves, fps, frames, opaque, head, rev_of,
             at = [m for m in moves if int(m["f0"]) == f and not m.get("path")]
             held = [m for m in at if m["kind"] in ("punch-in", "cut-cover") and m.get("ease") == "hold"]
             why = f"a {step * 100:.0f}% step at the cut reads as an accident, not a new shot"
+            if hidden and not held:
+                break
             if held:
                 for m in held:
                     moves.remove(m)
