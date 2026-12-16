@@ -755,13 +755,26 @@ def harden_edge(alpha: np.ndarray, edge_px: float) -> np.ndarray:
     return np.where((alpha > 0.0) & (alpha < 1.0), ramp, alpha).astype(np.float32)
 
 
-def _head_bleeds(alpha: np.ndarray, origin: tuple[int, int], size: tuple[int, int], chin_y: float) -> bool:
-    """Whether the head (subject above the chin line) leaves the canvas at the top or a side. Shoulders running off
-    the bottom, or a body cut at a side the source already cut, are the intended bust framing, not a bleed."""
+HEAD_HALF_WIDTH = 1.5  # the head's half-width in face-oval radii (ears and hair), for the bleed gate
+
+
+def _head_bleeds(
+    alpha: np.ndarray,
+    origin: tuple[int, int],
+    size: tuple[int, int],
+    chin_y: float,
+    head_x: tuple[float, float] | None = None,
+) -> bool:
+    """Whether the head (subject above the chin line, within ``head_x`` canvas columns when given) leaves the canvas
+    at the top or a side. Shoulders running off the bottom or a side are the intended bust framing, not a bleed."""
     ox, oy = origin
     width, height = size
     rows = max(0, min(alpha.shape[0], round(chin_y - oy)))
-    ys, xs = np.nonzero(alpha[:rows] > 0.5)
+    head = alpha[:rows] > 0.5
+    if head_x is not None:
+        columns = np.arange(alpha.shape[1]) + ox
+        head &= ((columns >= head_x[0]) & (columns <= head_x[1]))[None, :]
+    ys, xs = np.nonzero(head)
     if not len(xs):
         return False
     return bool(oy + int(ys.min()) < 0 or ox + int(xs.min()) < 0 or ox + int(xs.max()) >= width)
@@ -816,7 +829,13 @@ def _subject(
     oy = round(place_y - source_head_y * spec["scale"])
     grade = spec["grade"]
     face_spec = _transform_region(grade["face"], spec["scale"] * spec["squeeze"], spec["scale"], ox, oy)
-    bleeds = _head_bleeds(alpha, (ox, oy), (width, height), face_spec["cy"] + face_spec["ry"])
+    bleeds = _head_bleeds(
+        alpha,
+        (ox, oy),
+        (width, height),
+        face_spec["cy"] + face_spec["ry"],
+        (face_spec["cx"] - HEAD_HALF_WIDTH * face_spec["rx"], face_spec["cx"] + HEAD_HALF_WIDTH * face_spec["rx"]),
+    )
     if edge_px := spec["edge_cleanup"].get("edge_px"):
         alpha = harden_edge(alpha, float(edge_px))
     canvas_rgb = np.zeros((height, width, 3), np.float32)

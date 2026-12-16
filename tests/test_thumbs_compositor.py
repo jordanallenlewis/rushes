@@ -435,6 +435,12 @@ def test_head_bleed_ignores_shoulders_below_the_frame_and_flags_a_cut_head():
     assert _head_bleeds(alpha, (100, -40), (640, 360), chin_y=-40 + 140)  # the crown above the canvas
     assert _head_bleeds(alpha, (520, 100), (640, 360), chin_y=100 + 140)  # the head off the right edge
     assert not _head_bleeds(np.zeros((10, 10), np.float32), (0, 0), (640, 360), chin_y=5)
+    # a shoulder rising above the chin line at the right edge is framing; the head itself stays inside
+    wide = np.zeros((300, 300), np.float32)
+    wide[20:300, 100:200] = 1.0  # head
+    wide[200:300, 0:300] = 1.0  # shoulders, up above the chin line
+    assert _head_bleeds(wide, (400, 0), (640, 360), chin_y=240)
+    assert not _head_bleeds(wide, (400, 0), (640, 360), chin_y=240, head_x=(400 + 90, 400 + 210))
 
 
 def test_rim_on_the_head_is_neutral_not_purple(tmp_path):
@@ -448,7 +454,10 @@ def test_rim_on_the_head_is_neutral_not_purple(tmp_path):
     plain = np.asarray(render_brief(dark, base_dir=tmp_path).image, np.float32)
     added = lit - plain
     spec = brief["subject"]
-    chin = spec["placement"][1] + (spec["grade"]["face"]["cy"] + spec["grade"]["face"]["ry"] - spec["head_anchor"][1]) * spec["scale"]
+    chin = (
+        spec["placement"][1]
+        + (spec["grade"]["face"]["cy"] + spec["grade"]["face"]["ry"] - spec["head_anchor"][1]) * spec["scale"]
+    )
     head_rows = added[: max(0, int(chin) - 10)]
     lifted = head_rows.sum(2) > 6
     assert lifted.any()
