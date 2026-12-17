@@ -30,7 +30,7 @@ family function there, or, for a picture-layer stage with its own ``<stage>_gate
   under ``notices``, never a failure.
 - ``overlay_text_family``: ``overlay_text_size``, every card and chapter label at least ``qa.min_text_px`` (px at 1080
   lines, scaled). ``broll_overlay_fade_family``: ``broll_overlays_fade``, an overlay tied to a fading B-roll shot is at
-  its opacity on every frame of the fade. The graphics stage adds ``end_card_full_frame`` (``PICTURE_LAYER_GATES``).
+  its opacity on every frame of the fade. The graphics stage adds ``end_card_full_frame`` and, for a YouTube end screen, ``end_screen_clear`` (``PICTURE_LAYER_GATES``).
 - ``final_picture_family``: ``final_picture_settled``, the video never ends on a half-finished animation: a graphic that
   reaches the end is rendered settled, and a full-frame end card's last frame is as sharp as a second before.
 - ``overlay_gates``: no overlay over a burned caption, no two overlays over each other at the same time, every overlay

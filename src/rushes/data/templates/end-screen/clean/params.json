@@ -1,0 +1,78 @@
+{
+  "name": "end-screen/clean",
+  "kind": "end-screen",
+  "licence": "Apache-2.0",
+  "description": "A YouTube end screen over the last 5-20 s: the last shot (or a LUMEN backdrop) under a soft grade with a slow drifting light, an optional sign-off line in the band above YouTube's element areas, and those areas left clear for the elements placed in YouTube Studio.",
+  "params": {
+    "title": {
+      "type": "string",
+      "default": "",
+      "maxLength": 40,
+      "description": "Sign-off line above the end-screen elements; empty shows none."
+    },
+    "subtitle": {
+      "type": "string",
+      "default": "",
+      "maxLength": 64,
+      "description": "A second, smaller line; empty hides it."
+    },
+    "band": {
+      "type": "string",
+      "default": "0.05,0.05,0.9,0.23",
+      "pattern": "^[0-9.]+,[0-9.]+,[0-9.]+,[0-9.]+$",
+      "description": "The text band x,y,w,h as shares of the frame (graphics computes it from the slot geometry)."
+    },
+    "veil": {
+      "type": "string",
+      "default": "0.55",
+      "pattern": "^(0(\\.[0-9]+)?|1(\\.0+)?)$",
+      "description": "Opacity of the grade over the picture: about 0.5 over the last shot, lower over a backdrop, 1 for a plain surface."
+    }
+  },
+  "box": {
+    "w": 1.0,
+    "h": 1.0
+  },
+  "anchors": [
+    "center"
+  ],
+  "hold": {
+    "min": 5.0,
+    "max": 20.0
+  },
+  "colors": {
+    "text": "#ffffff",
+    "surface": "#0f1216",
+    "accent": "#d9dde3"
+  },
+  "motion": {
+    "arrive": {
+      "ease": "power4.out",
+      "from": "below",
+      "overlap_frames": 1,
+      "delay": 0.2
+    },
+    "exit": {
+      "ease": "power4.in",
+      "duration": 0.3
+    },
+    "weights": {
+      "heavy": {
+        "travel": 0.05,
+        "duration": 0.22
+      },
+      "normal": {
+        "travel": 0.035,
+        "duration": 0.18
+      },
+      "light": {
+        "travel": 0.03,
+        "duration": 0.14
+      }
+    },
+    "blur": {
+      "text": 8,
+      "surface": 18
+    }
+  }
+}

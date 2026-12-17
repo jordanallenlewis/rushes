@@ -55,6 +55,35 @@
             },
             "description": "Blank edge frames removed by the one-pass overlays_not_blank repair."
           },
+          "end_screen": {
+            "type": "object",
+            "description": "The end card is a YouTube end screen (graphics.end_screen): its layout, the side of the video element, the background (last_shot, lumen or surface) and why, the element areas (slots, normalised to the frame) and the sign-off text band above them, the share of the face under the element areas and the frame size. qa's end_screen_clear gate and the package stage's meta.json end_screen read it.",
+            "required": ["layout", "side", "background", "slots", "text_band", "face_under_slots", "frame"],
+            "properties": {
+              "layout": {"enum": ["video+subscribe", "2videos+subscribe"]},
+              "side": {"enum": ["left", "right", "both"]},
+              "background": {"enum": ["last_shot", "lumen", "surface"]},
+              "background_why": {"type": "string"},
+              "slots": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["kind", "x", "y", "w", "h"],
+                  "properties": {
+                    "kind": {"enum": ["video", "subscribe"]},
+                    "x": {"type": "number"}, "y": {"type": "number"}, "w": {"type": "number"}, "h": {"type": "number"}
+                  }
+                }
+              },
+              "text_band": {
+                "type": "object",
+                "properties": {"x": {"type": "number"}, "y": {"type": "number"}, "w": {"type": "number"}, "h": {"type": "number"}}
+              },
+              "face_under_slots": {"type": "number", "minimum": 0},
+              "frame": {"type": "array", "items": {"type": "integer"}, "minItems": 2, "maxItems": 2}
+            },
+            "additionalProperties": false
+          },
           "backdrop": {
             "type": "object",
             "description": "A full-frame card drawn over a LUMEN shader loop (graphics.backdrop = \"lumen\"): provider, LUMEN version and style, seed, loop length and frames per loop, and the cache key of work/generate/lumen/<cache_key>.mkv.",

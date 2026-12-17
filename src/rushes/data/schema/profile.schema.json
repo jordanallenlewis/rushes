@@ -1499,6 +1499,48 @@
       }
      }
     },
+    "end_screen": {
+     "type": "object",
+     "description": "YouTube end screen over the last seconds, in place of the end card: layout (none = the video ends on its last shot; video+subscribe or 2videos+subscribe = the areas YouTube Studio's end-screen elements cover stay clear), side (where the video element goes in video+subscribe: auto keeps faces out of the element areas), hold (5-20 s), title and subtitle (an optional sign-off line above the elements), background (auto = the LUMEN backdrop when graphics.backdrop is lumen, else the last shot under a soft grade; last_shot; lumen). The element positions and times go to out/meta.json end_screen for placing in YouTube Studio.",
+     "additionalProperties": false,
+     "properties": {
+      "layout": {
+       "type": "string",
+       "enum": [
+        "none",
+        "video+subscribe",
+        "2videos+subscribe"
+       ]
+      },
+      "side": {
+       "type": "string",
+       "enum": [
+        "auto",
+        "left",
+        "right"
+       ]
+      },
+      "hold": {
+       "type": "number",
+       "minimum": 5,
+       "maximum": 20
+      },
+      "title": {
+       "type": "string"
+      },
+      "subtitle": {
+       "type": "string"
+      },
+      "background": {
+       "type": "string",
+       "enum": [
+        "auto",
+        "last_shot",
+        "lumen"
+       ]
+      }
+     }
+    },
     "backdrop": {
      "type": "string",
      "description": "Backdrop of a full-frame card (the end card): plain = the template's own surface; lumen = a looping LUMEN shader backdrop in the brand colours behind a translucent surface (`rushes tools install lumen`; style, seed and render_height in [generate.providers.\"local:lumen\"]). Without LUMEN the card stays plain, with a notice.",

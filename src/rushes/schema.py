@@ -915,6 +915,26 @@ SPEC: dict[str, dict[str, tuple]] = {
                 "properties": {"template": {"type": S}, "title": {"type": S}, "subtitle": {"type": S}},
             },
         ),
+        "end_screen": (
+            D,
+            "YouTube end screen over the last seconds, in place of the end card: layout (none = the video ends on its "
+            "last shot; video+subscribe or 2videos+subscribe = the areas YouTube Studio's end-screen elements cover stay "
+            "clear), side (where the video element goes in video+subscribe: auto keeps faces out of the element areas), "
+            "hold (5-20 s), title and subtitle (an optional sign-off line above the elements), background (auto = the "
+            "LUMEN backdrop when graphics.backdrop is lumen, else the last shot under a soft grade; last_shot; lumen). "
+            "The element positions and times go to out/meta.json end_screen for placing in YouTube Studio.",
+            {
+                "additionalProperties": False,
+                "properties": {
+                    "layout": {"type": S, "enum": ["none", "video+subscribe", "2videos+subscribe"]},
+                    "side": {"type": S, "enum": ["auto", "left", "right"]},
+                    "hold": {"type": F, "minimum": 5, "maximum": 20},
+                    "title": {"type": S},
+                    "subtitle": {"type": S},
+                    "background": {"type": S, "enum": ["auto", "last_shot", "lumen"]},
+                },
+            },
+        ),
         "backdrop": (
             S,
             "Backdrop of a full-frame card (the end card): plain = the template's own surface; lumen = a looping LUMEN "

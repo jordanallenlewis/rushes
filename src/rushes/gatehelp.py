@@ -423,6 +423,13 @@ GATE_HELP: dict[str, GateHelp] = {
         "Use a template whose smallest font is at least qa.min_text_px at 1080 lines (calc(Npx * var(--s)) in its "
         "index.html), or lower qa.min_text_px only for a design meant to be small; re-run from graphics / chapterstrip.",
     ),
+    "end_screen_clear": GateHelp(
+        "The YouTube end screen is not ready for YouTube Studio's elements: it is not 5-20 s long, its sign-off line "
+        "touches an element area, or the speaker's face sits under one; qa.json info.end_screen says which.",
+        'Re-run from graphics with graphics.end_screen.side = "auto" (the video element goes to the side clear of the '
+        'face) or graphics.end_screen.background = "lumen", keep graphics.end_screen.hold within 5-20 s, or set '
+        'graphics.end_screen.layout = "none".',
+    ),
     "end_card_full_frame": GateHelp(
         "The end card is not a full-frame closing card: it was skipped, drawn as a small card over the speaker, or its "
         "title or credit line was cut short; qa.json info.end_card says which.",
