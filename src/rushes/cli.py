@@ -493,6 +493,8 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         detect,
         max_memory_gb,
         memory_source,
+        opencv_conflict,
+        opencv_distributions,
         ort_providers,
         stage_plan,
         suggest_profile,
@@ -533,6 +535,8 @@ def cmd_doctor(args: argparse.Namespace) -> int:
             plan_warnings += [f"per-stage plan unavailable: profile {args.profile or 'talking-head'} is invalid: {e}"]
     core_missing = _missing_core_models()
     core_warn = [f"core models missing ({', '.join(core_missing)}): {CORE_CMD}"] if core_missing else []
+    opencv = opencv_distributions()
+    opencv_warn = [w] if (w := opencv_conflict(opencv)) else []
     fillers, fill_warn = _filler_alignment(prof)
     mem_gb, mem_from = memory_source()
     budget = max_memory_gb(prof.get("hardware.max_memory_gb", 0) if prof else 0, total_gb=mem_gb)
@@ -545,6 +549,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         "max_memory_gb": round(budget, 1),
         "memory_limit": {"gb": round(mem_gb, 1), "source": mem_from},
         "core_models": {"missing": core_missing, "fix": CORE_CMD},
+        "opencv": {"distributions": opencv, "conflict": bool(opencv_warn)},
         "filler_alignment": fillers,
         "hyperframes": _hyperframes_status(),
         "remote": remote.as_dict(),
@@ -562,7 +567,12 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         if not caps["tools"]["ffmpeg"]:
             err = RushesError("missing_tool", "ffmpeg not found", fix="install ffmpeg 6+ and put it on PATH")
             return emit(envelope("doctor", False, data, err))
-        _out(args, data, "", warnings=list(caps.get("device_hints") or []) + core_warn + fill_warn + plan_warnings)
+        _out(
+            args,
+            data,
+            "",
+            warnings=list(caps.get("device_hints") or []) + core_warn + opencv_warn + fill_warn + plan_warnings,
+        )
         return 0
     L = [f"rushes {__version__} on {caps['os']} {caps['machine']}, {caps['cpu_count']} CPUs"]
     L.append("GPUs: " + (", ".join(f"{k}: {'; '.join(v['devices'])}" for k, v in caps["gpus"].items()) or "none (CPU baseline)"))
@@ -599,6 +609,8 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     g = data["graphics"]
     L.append("graphics: on" if g["on"] else f"graphics: off, {g['reason']}; run `{g['fix']}`")
     L.extend(core_warn or ["core models: all fetched"])
+    L.append("opencv: " + (", ".join(opencv) or "not installed"))
+    L.extend(f"  warning: {w}" for w in opencv_warn)
     L.append(
         "filler cuts (word alignment): "
         + (

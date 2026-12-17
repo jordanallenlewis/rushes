@@ -49,7 +49,11 @@ dependencies = [
   "pyyaml>=6.0",        # MIT
   "jsonschema>=4.20",   # MIT
   "pillow>=10.0",       # MIT-CMU (HPND)
-  "opencv-contrib-python>=4.9",  # Apache-2.0; the thumbnail compositor and picker (mediapipe already depends on this build)
+  # Apache-2.0; the thumbnail compositor, picker and scorer. Core OpenCV only: no contrib module (cv2.saliency,
+  # ximgproc, ...) and no GUI. Extras pull other builds (mediapipe: opencv-contrib-python, rapidocr:
+  # opencv-python-headless); they all install the same `cv2` and the last one wins, so Rushes must work on any of
+  # them. `rushes doctor` warns when more than one is installed.
+  "opencv-python-headless>=4.9",
 ]
 
 [project.optional-dependencies]
