@@ -30,7 +30,7 @@ Optional local:lumen provider (docs/generate.md). Its own page is driven headles
 
 - **Tier:** core (flags: node22, telemetry)
 - **Licence:** Apache-2.0
-- **Pinned:** `v0.10.25`  **Update source:** `npm:hyperframes`
+- **Pinned:** `0.10.46`  **Update source:** `npm:hyperframes`
 - **Repo:** https://github.com/heygen-com/hyperframes  **Home:** https://hyperframes.heygen.com
 - **Install:** `npm i -D hyperframes   (Node >= 22.19)`
 - **Used by:** motion, captions, thumbnail, intro  **Formats:** all  **Hardware:** cpu
@@ -102,7 +102,7 @@ The only full AND mature open NLE engine (since 2003). Optional backend: write .
 
 - **Tier:** core
 - **Licence:** MIT
-- **Pinned:** `0.83.2`  **Update source:** `npm:@lottiefiles/dotlottie-web`
+- **Pinned:** `0.84.0`  **Update source:** `npm:@lottiefiles/dotlottie-web`
 - **Repo:** https://github.com/LottieFiles/dotlottie-web  **Home:** https://lottiefiles.com
 - **Install:** `npm (inside a HyperFrames composition)`
 - **Used by:** motion  **Formats:** all  **Hardware:** cpu

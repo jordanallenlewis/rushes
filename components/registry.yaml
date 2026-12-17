@@ -204,7 +204,7 @@ components:
   - weights-separate
   - attribution
   licence_fit_for_core: core
-  pinned_version: v0.12.0
+  pinned_version: "0.13.0"
   update_source:
     type: pypi
     id: onnx-asr
@@ -256,7 +256,7 @@ components:
   - nc
   - weights-separate
   licence_fit_for_core: plugin
-  pinned_version: v2.1.0
+  pinned_version: "2.2.0"
   update_source:
     type: github
     id: nyrahealth/CrisperWhisper
@@ -579,7 +579,7 @@ components:
   licence: Apache-2.0
   licence_flags: []
   licence_fit_for_core: core
-  pinned_version: v1.3.0
+  pinned_version: "1.4.0"
   update_source:
     type: pypi
     id: mediapipe
@@ -805,7 +805,7 @@ components:
   licence: MIT
   licence_flags: []
   licence_fit_for_core: core
-  pinned_version: v1.46.2
+  pinned_version: "1.46.6"
   update_source:
     type: pypi
     id: ffmpeg-normalize
@@ -1041,7 +1041,7 @@ components:
   - node22
   - telemetry
   licence_fit_for_core: core
-  pinned_version: v0.10.25
+  pinned_version: "0.10.46"
   update_source:
     type: npm
     id: hyperframes
@@ -1198,7 +1198,7 @@ components:
   licence: MIT
   licence_flags: []
   licence_fit_for_core: core
-  pinned_version: 0.83.2
+  pinned_version: "0.84.0"
   update_source:
     type: npm
     id: '@lottiefiles/dotlottie-web'
@@ -1486,7 +1486,7 @@ components:
   licence: Apache-2.0
   licence_flags: []
   licence_fit_for_core: core
-  pinned_version: v1.65.2
+  pinned_version: "1.66.0"
   update_source:
     type: pypi
     id: playwright
@@ -1641,7 +1641,7 @@ components:
   licence_flags:
   - agpl
   licence_fit_for_core: plugin
-  pinned_version: v2.26.2
+  pinned_version: "2.28.0"
   update_source:
     type: github
     id: gitroomhq/postiz-app
@@ -1691,7 +1691,7 @@ components:
   licence: MIT
   licence_flags: []
   licence_fit_for_core: core
-  pinned_version: v1.7.1
+  pinned_version: "1.7.8"
   update_source:
     type: github
     id: Zhouxiaoka/autoclip
@@ -2125,7 +2125,7 @@ components:
   licence_flags:
   - telemetry
   licence_fit_for_core: core
-  pinned_version: v0.1.1237
+  pinned_version: "0.1.1489"
   update_source:
     type: github
     id: Forward-Future/scarlet
@@ -2289,7 +2289,7 @@ components:
   licence: MIT (Resolve itself proprietary, Studio-only scripting)
   licence_flags: []
   licence_fit_for_core: plugin
-  pinned_version: v5.14.30
+  pinned_version: "11.3.3"
   update_source:
     type: github
     id: samuelgursky/davinci-resolve-mcp

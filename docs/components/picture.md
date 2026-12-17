@@ -54,7 +54,7 @@ Last commit 2025-10. Only the Small model is permissive; gate Base/Large behind 
 
 - **Tier:** core
 - **Licence:** Apache-2.0
-- **Pinned:** `v1.3.0`  **Update source:** `pypi:mediapipe`
+- **Pinned:** `1.4.0`  **Update source:** `pypi:mediapipe`
 - **Repo:** https://github.com/google-ai-edge/mediapipe  **Home:** https://ai.google.dev/edge/mediapipe
 - **Install:** `pip install mediapipe`
 - **Used by:** skin, picture, thumbnail, shorts  **Formats:** all  **Hardware:** cpu, apple
