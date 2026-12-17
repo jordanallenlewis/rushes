@@ -47,6 +47,8 @@ import hashlib
 import json
 import os
 import shutil
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -215,7 +217,7 @@ def _planes(
     )
     from ..compute import split  # noqa: PLC0415
 
-    dec, filt, enc = split((1, 1, 1), total=threads_)
+    dec, filt, enc = split((DECODE_WEIGHT, 1, 1), total=threads_)  # rawvideo out: the decoder is the work
     cmd = ["ffmpeg", "-v", "error", "-nostdin", "-threads", str(dec), *seek, "-i", str(path), "-map", "0:v:0", "-an"]
     cmd += ["-filter_threads", str(filt), "-vf", vf, "-fps_mode", "passthrough", "-frames:v", str(f1 - f0)]
     cmd += ["-threads", str(enc), "-f", "rawvideo", "-pix_fmt", lay.pix_fmt, "-"]
@@ -281,26 +283,69 @@ def _nearest_box(track: dict | None, t: float) -> list | None:
     return min(faces, key=lambda s: abs(float(s["t"]) - t)).get("box")
 
 
-class _Flicker:
-    """Mean absolute frame difference over background pixels of static-camera frame pairs (0..1 units)."""
+def _alpha_float(raw: np.ndarray) -> np.ndarray:
+    """`read_alpha`'s float frame from its raw uint16 one (the same expression), done on a pool worker instead of the
+    thread that reads the pipe."""
+    return raw.astype(np.float32) / np.float32(65535)
 
-    def __init__(self) -> None:
+
+def _pair_difference(img: np.ndarray, prev: np.ndarray, bg: np.ndarray) -> float:
+    return float(np.abs(img - prev)[bg].mean())
+
+
+class _Flicker:
+    """Mean absolute frame difference over background pixels of static-camera frame pairs (0..1 units).
+
+    With ``pool`` (an executor) each pair's difference is computed there, off the thread that feeds the frame pool;
+    the sum is still taken in frame order, so the value is the same as without one."""
+
+    BACKLOG = 8  # pairs in flight before the oldest is waited for (each holds two working-size pictures)
+
+    def __init__(self, pool=None) -> None:  # noqa: ANN001
         self.total = 0.0
         self.n = 0
         self.prev: np.ndarray | None = None
+        self.pool = pool
+        self.pending: deque = deque()
 
     def add(self, img: np.ndarray, bg: np.ndarray, static: bool) -> None:
         if self.prev is not None and static and bg.any():
-            self.total += float(np.abs(img - self.prev)[bg].mean())
+            if self.pool is None:
+                self.total += _pair_difference(img, self.prev, bg)
+            else:
+                self.pending.append(self.pool.submit(_pair_difference, img, self.prev, bg))
+                while len(self.pending) > self.BACKLOG:
+                    self.total += self.pending.popleft().result()
             self.n += 1
         self.prev = img
 
     def value(self) -> float | None:
+        while self.pending:
+            self.total += self.pending.popleft().result()
         return round(self.total / self.n, 7) if self.n else None
 
 
 PASS1_SHARE = 0.25  # in-piece progress: the analysis pass's share of a piece's work (pass 2 blurs and encodes)
-POOL_MAX_BYTES = 1 << 30  # completed frames can be large; never retain more than 1 GiB or 1/4 of current headroom
+POOL_MEM_SHARE = 0.4  # share of the memory headroom (at the piece's start) the frames in flight may use
+ITEM_BYTES_PER_PIXEL = 13  # full-size float32/bool temporaries of one frame in flight (alpha, grain, clip masks)
+DECODE_WEIGHT = 4  # `_planes`: share of its threads for the decoder (against one each for the filter and output)
+CHECK_WORKERS = 8  # frame-pool threads of the delivered-file subject check
+IO_SHARE = 4  # each ffmpeg pipe (base and alpha decode, depth decode, encode) gets 1/IO_SHARE of the stage's threads
+IO_MAX = 8  # ... at most this many: a 4K H.264 decode on one thread delivers only about 8 frames/s
+
+
+def _thread_plan(budget: int, with_depth: bool, decode_bound: bool = False) -> tuple[int, int, int, int, int]:
+    """``(pool, base, alpha, encode, depth)`` threads for a piece from the stage's CPU share.
+
+    The per-frame work (plate recovery, composite, grain, QA) is nearly all of the CPU time, so the frame pool gets the
+    whole share; each ffmpeg pipe gets a slice beside it, enough that a 4K decode keeps up with the pool. The pipes
+    mostly wait on the pool, so the overlap keeps the cores busy rather than oversubscribing them."""
+    budget = max(1, int(budget))
+    # ``decode_bound`` (the subject check): the pool's own CPU work is small, so the decoders get twice the slice
+    io = max(1, min(IO_MAX, budget // (IO_SHARE // 2 if decode_bound else IO_SHARE)))
+    # `read_alpha` gives its decoder a third of its threads; 16-bit FFV1 alpha is the slowest stream to decode
+    # (about 7 frames/s at 4K on one thread), so it gets three times the slice
+    return budget, io, 3 * io, io, 3 * io if with_depth else 1
 
 
 def _grain_luma(  # noqa: ANN202
@@ -345,28 +390,25 @@ def _qa_luma_planes(
 
 
 def _pool_limits(size: tuple[int, int], work: tuple[int, int], lay: Layout, workers: int | None = None) -> tuple[int, int]:
-    """Worker and pending-frame caps whose conservative retained/working arrays fit the bokeh byte budget."""
+    """Worker and pending-frame caps whose conservative retained/working arrays fit the bokeh byte budget.
+
+    The budget is `POOL_MEM_SHARE` of the memory headroom at the piece's start (cgroup-aware), so a 4K piece on a
+    machine with room keeps every worker busy; with too little room the workers drop to what fits (never below one)."""
     W, H = size
     workers = frame_workers() if workers is None else max(1, workers)
     pixels, proxy = W * H, work[0] * work[1]
-    item_bytes = 2 * lay.frame_bytes(W, H) + 13 * pixels + 24 * proxy
-    safe = hardware.mem_headroom_bytes() // 4
-    budget = max(item_bytes, min(POOL_MAX_BYTES, safe))
-    return workers, frame_pool_pending(item_bytes, budget, workers=workers)
+    item_bytes = 2 * lay.frame_bytes(W, H) + ITEM_BYTES_PER_PIXEL * pixels + 24 * proxy
+    budget = max(item_bytes, int(hardware.mem_headroom_bytes() * POOL_MEM_SHARE))
+    pending = frame_pool_pending(item_bytes, budget, workers=workers)
+    return max(1, min(workers, pending)), pending
 
 
 def _bokeh_piece(
     base: Path, b0: int, frames: int, fps: float, alpha: Path, depth: Path | None, dst: Path, p: dict, fmt: dict, ctx_info: dict
 ) -> dict:
     """Blur one piece's background into ``dst``; returns its record (the measurements)."""
-    from ..compute import split  # noqa: PLC0415
-
     budget = frame_workers(ctx_info.get("threads"), reserve=0)
-    if depth is not None:  # the depth decoder runs beside the alpha decoder: it takes its own slice of the lease
-        pool_threads, base_threads, alpha_threads, encode_threads, depth_threads = split((3, 1, 1, 1, 1), total=budget)
-    else:
-        pool_threads, base_threads, alpha_threads, encode_threads = split((3, 1, 1, 1), total=budget)
-        depth_threads = 1
+    pool_threads, base_threads, alpha_threads, encode_threads, depth_threads = _thread_plan(budget, depth is not None)
     size, colour, lay, out_pix, kind = fmt["size"], fmt["colour"], fmt["lay"], fmt["out_pix"], fmt["kind"]
     W, H = size
     work = (min(W, WORK_WIDTH), max(2, round(min(W, WORK_WIDTH) * H / W)))
@@ -383,22 +425,35 @@ def _bokeh_piece(
         off, span = (0.0, float((1 << lay.bits) - 1)) if colour.src_range == "pc" else (16.0 * scale, 219.0 * scale)
         return np.clip((y.astype(np.float32) - off) / span, 0.0, 1.0)
 
-    # pass 1: plate samples, grain, the source's background flicker
+    # pass 1: plate samples, grain, the source's background flicker. The per-frame work (working-size picture and
+    # alpha, the hole) runs on the frame pool; the order-dependent sums run here in frame order.
     samples, sample_a, sigmas = [], [], []
-    src_flicker = _Flicker()
+    measure = ThreadPoolExecutor(2, thread_name_prefix="rushes-bokeh-flicker")  # the flicker pairs, in order
+    src_flicker = _Flicker(measure)
     prev_y = None
-    base_frames = _planes(base, b0, b0 + frames, fps, lay, size, base_threads, tail_clone=tail_clone)
-    for i, (pl, a) in enumerate(zip(base_frames, read_alpha(alpha, threads_=alpha_threads))):
+    workers, pending = _pool_limits(size, work, lay, pool_threads)
+
+    def analyse(item):  # noqa: ANN001, ANN202
+        i, (pl, raw) = item
+        a = _alpha_float(raw)
         small, a_s = small_of(pl), resize(a, work)
+        grain_y = p["grain"] and (i in gpicks or (i + 1) in gpicks)
+        y = y_of(pl[0]) * 255.0 if grain_y else None
+        return i, small, a_s, ~hole_mask(a_s, grow), y, a if p["grain"] and i in gpicks else None
+
+    base_frames = _planes(base, b0, b0 + frames, fps, lay, size, base_threads, tail_clone=tail_clone)
+    source = enumerate(zip(base_frames, read_alpha(alpha, raw=True, threads_=alpha_threads)))
+    for i, small, a_s, background, now_y, a in ordered_frame_pool(
+        source, analyse, workers=workers, max_pending=pending, thread_name_prefix="rushes-bokeh-scan"
+    ):
         if i in picks:
             samples.append(small)
             sample_a.append(a_s)
         if i in gpicks and p["grain"]:
             pair = prev_y is not None and i < len(static) and static[i] and static[i - 1]
-            now_y = y_of(pl[0]) * 255.0
             sigmas.append(grain_sigma_luma(now_y, a, prev_y if pair else None))
-        prev_y = y_of(pl[0]) * 255.0 if p["grain"] and (i + 1) in gpicks else None
-        src_flicker.add(small, ~hole_mask(a_s, grow), bool(static[i]) if i < len(static) else True)
+        prev_y = now_y if p["grain"] and (i + 1) in gpicks else None
+        src_flicker.add(small, background, bool(static[i]) if i < len(static) else True)
         tick(PASS1_SHARE * (i + 1))  # progress inside the piece: the analysis pass is the first quarter
     still = sum(1 for s in static[:frames] if s) >= STATIC_SHARE * frames
     plate, unseen = clean_plate(samples, sample_a, grow, return_unseen=True) if still and samples else (None, None)
@@ -410,7 +465,7 @@ def _bokeh_piece(
     tmp = dst.with_name(f".{dst.stem}.part{dst.suffix}")
     proc = _encoder(tmp, size, fps, colour, lay, out_pix, kind, encode_threads)
     assert proc.stdin is not None
-    plate_flicker = _Flicker()
+    plate_flicker = _Flicker(measure)
     halos: list[np.ndarray] = []
     halos_src: list[np.ndarray] = []
     band_bad = band_px = band_clipped = 0
@@ -438,7 +493,8 @@ def _bokeh_piece(
             assert static_backgrounds is not None
 
             def prepare(item):  # noqa: ANN001, ANN202
-                i, (pl, a) = item
+                i, (pl, raw) = item
+                a = _alpha_float(raw)
                 a_s = resize(a, work)
                 assert plate is not None and unseen is not None
                 bg, recovered = recover_unseen_background(small_of(pl), a_s, plate, unseen, grow)
@@ -485,7 +541,7 @@ def _bokeh_piece(
                 return i, planes, a_s, bad, halo, blurred
 
             base_frames = _planes(base, b0, b0 + frames, fps, lay, size, base_threads, tail_clone=tail_clone)
-            source = enumerate(zip(base_frames, read_alpha(alpha, threads_=alpha_threads)))
+            source = enumerate(zip(base_frames, read_alpha(alpha, raw=True, threads_=alpha_threads)))
             for i, planes, a_s, counts, halo, blurred in ordered_frame_pool(
                 source,
                 prepare,
@@ -618,9 +674,12 @@ def _bokeh_piece(
                 break
             n += 1
     except BaseException:
+        measure.shutdown(wait=False, cancel_futures=True)
         proc.abort()
         tmp.unlink(missing_ok=True)
         raise
+    flicker = plate_flicker.value(), src_flicker.value()
+    measure.shutdown()
     code, err = proc.finish()
     if code != 0:
         tmp.unlink(missing_ok=True)
@@ -640,8 +699,8 @@ def _bokeh_piece(
         "band_px": band_px,
         "band_bad_share": round(band_bad / band_px, 7) if band_px else 0.0,
         "band_clipped": band_clipped,
-        "plate_flicker": plate_flicker.value(),
-        "source_flicker": src_flicker.value(),
+        "plate_flicker": flicker[0],
+        "source_flicker": flicker[1],
         "subject_changed": changed,
     }
 
@@ -666,29 +725,31 @@ def _subject_changed(
     lay, size = fmt["lay"], fmt["size"]
     if fmt["kind"] != "ffv1":
         return None
-    from ..compute import split  # noqa: PLC0415
+    _, io, alpha_io, _, _ = _thread_plan(threads_, False, decode_bound=True)
+    out = _planes(dst, 0, frames, fps, lay, size, io)
+    src = _planes(base, b0, b0 + frames, fps, lay, size, io, tail_clone=tail_clone)
 
-    out_threads, src_threads, alpha_threads = split((1, 1, 1), total=threads_)
-    out = _planes(dst, 0, frames, fps, lay, size, out_threads)
-    src = _planes(base, b0, b0 + frames, fps, lay, size, src_threads, tail_clone=tail_clone)
-    changed = 0
-    for i, (po, pb, a) in enumerate(zip(out, src, read_alpha(alpha, raw=True, threads_=alpha_threads))):
+    def count(item) -> int:  # noqa: ANN001
+        i, (po, pb, a) = item
         keep = a == 65535
         if p["face_sharpen"] > 0:
             m = _face_mask(_nearest_box(track, t0 + i / fps), size)
             if m is not None:
                 keep &= m <= 0
         if not keep.any():
-            continue
-        changed += int(np.count_nonzero(po[0][keep] != pb[0][keep]))
+            return 0
+        n = int(np.count_nonzero(po[0][keep] != pb[0][keep]))
         by, bx = 1 << lay.sy, 1 << lay.sx
         H, W = keep.shape
         ph, pw = -(-H // by) * by, -(-W // bx) * bx
         block = np.pad(keep, ((0, ph - H), (0, pw - W)), mode="edge") if (ph, pw) != (H, W) else keep
         block = block.reshape(ph // by, by, pw // bx, bx).any((1, 3))
-        changed += int(np.count_nonzero(po[1][block] != pb[1][block]))
-        changed += int(np.count_nonzero(po[2][block] != pb[2][block]))
-    return changed
+        n += int(np.count_nonzero(po[1][block] != pb[1][block]))
+        return n + int(np.count_nonzero(po[2][block] != pb[2][block]))
+
+    source = enumerate(zip(out, src, read_alpha(alpha, raw=True, threads_=alpha_io)))
+    workers = max(1, min(CHECK_WORKERS, int(threads_)))  # three decodes feed it; the comparison itself is cheap
+    return sum(ordered_frame_pool(source, count, workers=workers, thread_name_prefix="rushes-bokeh-check"))
 
 
 # ------------------------------------------------------------------------------------------------- gates
