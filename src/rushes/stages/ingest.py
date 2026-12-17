@@ -220,25 +220,27 @@ def _key_values(ctx: Ctx, values: dict) -> dict:
     return values
 
 
+# Generated B-roll lives in ingest's own footprint (declared in ``writes``), so a take-store save keeps the clip with
+# the ingest.json that names it and a restore into another profile's run folder brings it along (rushes#259).
+GENERATED_DIR = "generate/broll"
+
+
 def generate_insert(ctx: Ctx, name: str, ins: dict, size: tuple[int, int]) -> tuple[Path | None, dict | None]:
     """An insert's clip generated from its ``generate`` prompt (rushes#259), when no file matched: (file, provenance)
-    or (None, None) with the reason logged as an ingest warning; the run then goes on without that insert."""
+    or (None, None) with the reason logged as an ingest warning; the run then goes on without that insert. The
+    provenance ``asset`` is the clip's path relative to the work folder, which is how later stages find it."""
     prompt = str((ins or {}).get("generate") or "").strip()
     if not prompt:
         return None, None
     from .. import generate  # noqa: PLC0415 - only runs that ask for generated media load the generation layer
 
     seconds = float((ins or {}).get("generate_s") or 5.0)
-    res = generate.video_clip(prompt, size, seconds, ctx=ctx)
+    res = generate.video_clip(prompt, size, seconds, ctx=ctx, cache_dir=ctx.work / GENERATED_DIR)
     for note in res.notices:
         log(f"ingest: broll {name}: {note}")
     if res.path is None:
         return None, None
-    root = ctx.work if getattr(ctx, "work", None) is not None else res.path.parent
-    try:
-        asset = res.path.resolve().relative_to(Path(root).resolve()).as_posix()
-    except ValueError:
-        asset = res.path.name
+    asset = res.path.resolve().relative_to(ctx.work.resolve()).as_posix()
     return res.path, {"provider": res.provider, "model": res.model, "prompt": res.prompt, "asset": asset}
 
 
@@ -357,7 +359,7 @@ def video_delays(ctx: Ctx, main: Path, cam: Path | None, main_fps: float) -> dic
     tool="ffmpeg",
     key_values=_key_values,
     needs=[],
-    writes=["work/cam_audio.wav", "work/main_audio.wav"],
+    writes=["work/cam_audio.wav", "work/main_audio.wav", f"work/{GENERATED_DIR}/**"],
     share=True,
 )
 def ingest(ctx: Ctx) -> None:

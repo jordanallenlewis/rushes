@@ -30,6 +30,17 @@ _SRC: dict[tuple[str, int, int], tuple[str, list[str]]] = {}  # (file, size, mti
 # These modules control runtime resource use and diagnostics only. Their callers are still fingerprinted, but changing
 # pool sizing or sampling must not invalidate cached media whose bytes are independent of those choices.
 _CODE_FINGERPRINT_EXCLUDE = frozenset({"rushes.compute", "rushes.utilization"})
+# The generation layer (rushes#259) keys what it makes itself: every generated asset is cached under the hash of its
+# request (capability, provider, model, prompt, size, seed, settings), and a stage that asks for one carries the
+# generate.* settings in its key. Its transport code (HTTP, polling, auth) never changes the bytes of a given request,
+# so it re-keys no stage, and a stage that only may generate does not carry the whole layer in its code fingerprint.
+_CODE_FINGERPRINT_EXCLUDE_PACKAGES = ("rushes.generate",)
+
+
+def _fingerprinted(module: str) -> bool:
+    if module in _CODE_FINGERPRINT_EXCLUDE:
+        return False
+    return not any(module == p or module.startswith(p + ".") for p in _CODE_FINGERPRINT_EXCLUDE_PACKAGES)
 
 
 def _origin(module: str) -> Path | None:
@@ -80,7 +91,7 @@ def fingerprint_modules(module: str) -> dict[str, str]:
             continue
         sha, imports = _read_source(path, m)
         seen[m] = sha
-        todo += [n for n in imports if (n == root or n.startswith(root + ".")) and n not in _CODE_FINGERPRINT_EXCLUDE]
+        todo += [n for n in imports if (n == root or n.startswith(root + ".")) and _fingerprinted(n)]
         parent = m.rpartition(".")[0]
         if parent:  # importing a.b.c runs a/__init__ and a/b/__init__
             todo.append(parent)

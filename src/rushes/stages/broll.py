@@ -55,13 +55,34 @@ def broll_edits(ctx: Ctx) -> list[Path]:
     return [p]
 
 
+def insert_files(ctx: Ctx, ing: dict) -> dict[str, dict]:
+    """ingest.json's B-roll records with ``file`` pointing into this run folder. A generated clip (rushes#259) is
+    found by its ``generated.asset`` below the work folder, never by the absolute path ingest wrote: a take-store
+    restore brings the clip into this run folder, and the path ingest recorded belongs to the run that made it."""
+    out = {}
+    for name, rec in (ing.get("broll") or {}).items():
+        asset = str((rec.get("generated") or {}).get("asset") or "")
+        if asset:
+            work = ctx.work.resolve()
+            f = (work / asset).resolve()
+            if not f.is_relative_to(work):
+                raise StageFailed(f"broll insert {name!r}: generated asset {asset!r} is outside the work folder")
+            rec = {**rec, "file": str(f)}
+        out[name] = rec
+    return out
+
+
 def _inputs(ctx: Ctx) -> list[Path]:
     paths = [ctx.w(n) for n in ("ingest.json", "edl.json", "words.json", "sentences.json")]
     try:
         ing = json.loads(ctx.w("ingest.json").read_text())
     except (OSError, ValueError):
         ing = {}
-    files = [Path(b["file"]) for b in (ing.get("broll") or {}).values() if Path(b.get("file", "")).is_file()]
+    try:
+        recs = insert_files(ctx, ing)
+    except StageFailed:
+        recs = {}
+    files = [Path(b["file"]) for b in recs.values() if Path(b.get("file", "")).is_file()]
     return paths + files + broll_edits(ctx)
 
 
@@ -215,7 +236,7 @@ def broll(ctx: Ctx) -> None:
     ing = read_artifact(ctx.w("ingest.json"), "ingest")
     edl = read_artifact(ctx.w("edl.json"), "edl")
     fps = output_fps(edl, ing)
-    found = ing.get("broll") or {}
+    found = insert_files(ctx, ing)
     usable = {k: (B.generated_insert(v) if found[k].get("generated") else v) for k, v in inserts.items() if k in found}
     for k in sorted(set(inserts) - set(usable)):
         log(f"broll: insert {k!r} has no file in the take (ingest found none); left out")

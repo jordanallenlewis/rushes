@@ -64,6 +64,10 @@ UNREACHABLE_TTL_S = 300.0
 PROBE_TTL_S = 300.0
 TERMINAL = {"done", "completed", "complete", "succeeded", "success", "finished", "error", "failed", "cancelled", "canceled"}
 OK_STATES = {"done", "completed", "complete", "succeeded", "success", "finished"}
+# timeout_s bounds an attempt end to end (probe, submit, polling, download). Cancelling a job that ran out of time is
+# the one call made after it, and it gets at most this long.
+CANCEL_GRACE_S = 5.0
+_READ_BYTES = 1 << 20
 
 _LOCK = threading.Lock()
 _UNREACHABLE: dict[str, float] = {}
@@ -73,6 +77,57 @@ _IDS = itertools.count(1)
 
 class WanGPError(RuntimeError):
     pass
+
+
+class WanGPTimeout(WanGPError):
+    """The attempt's ``timeout_s`` ran out (never a sign that the server is unreachable)."""
+
+
+def _left(deadline: float | None, fallback: float) -> float:
+    """Seconds a blocking call may take: ``fallback`` capped by what is left before ``deadline``; raises
+    ``WanGPTimeout`` when nothing is left."""
+    if deadline is None:
+        return fallback
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise WanGPTimeout("the generation time budget (timeout_s) is spent")
+    return min(fallback, left)
+
+
+def _sock_timeout(response: Any, seconds: float) -> None:
+    """Re-arm the socket timeout of an open urllib response, so no single read outlasts the deadline (urllib sets it
+    once, when the connection opens)."""
+    sock = getattr(getattr(getattr(response, "fp", None), "raw", None), "_sock", None)
+    if sock is not None:
+        sock.settimeout(seconds)
+
+
+def _read_all(response: Any, limit: int, deadline: float | None, fallback: float, sink: Any = None) -> bytes:
+    """Read ``response`` in chunks, each read bounded by the deadline; ``limit`` bytes at most (an error past it when
+    writing to ``sink``, a truncation otherwise)."""
+    parts: list[bytes] = []
+    total = 0
+    while True:
+        if deadline is not None:
+            _sock_timeout(response, _left(deadline, fallback))
+        try:
+            block = response.read(min(_READ_BYTES, limit - total + 1) if sink is not None else min(_READ_BYTES, limit - total))
+        except TimeoutError as e:
+            if deadline is not None and time.monotonic() >= deadline:
+                raise WanGPTimeout("the generation time budget (timeout_s) is spent") from e
+            raise
+        if not block:
+            break
+        total += len(block)
+        if sink is not None:
+            if total > limit:
+                raise WanGPError("output exceeds the 2 GB download limit")
+            sink.write(block)
+        else:
+            parts.append(block)
+            if total >= limit:
+                break
+    return b"".join(parts)
 
 
 def endpoint(settings: dict[str, Any]) -> str:
@@ -132,8 +187,8 @@ def _mark_unreachable(base: str) -> None:
 class McpClient:
     """The few MCP calls Rushes needs, over streamable HTTP (JSON or single-event SSE replies)."""
 
-    def __init__(self, base: str, *, token: str = "", timeout: float = 60.0):
-        self.base, self.token, self.timeout = base, token, timeout
+    def __init__(self, base: str, *, token: str = "", timeout: float = 60.0, deadline: float | None = None):
+        self.base, self.token, self.timeout, self.deadline = base, token, timeout, deadline
         self.session: str | None = None
         self.server: dict[str, Any] = {}
 
@@ -144,10 +199,16 @@ class McpClient:
         if self.session:
             headers["Mcp-Session-Id"] = self.session
         req = urllib.request.Request(f"{self.base}/mcp", json.dumps(body).encode(), headers, method="POST")
-        with _opener(self.base).open(req, timeout=timeout or self.timeout) as response:
-            self.session = response.headers.get("Mcp-Session-Id") or self.session
-            ctype = response.headers.get("Content-Type", "")
-            raw = response.read(32 * 1024 * 1024).decode("utf-8", "replace")
+        wait = timeout or self.timeout
+        try:
+            with _opener(self.base).open(req, timeout=_left(self.deadline, wait)) as response:
+                self.session = response.headers.get("Mcp-Session-Id") or self.session
+                ctype = response.headers.get("Content-Type", "")
+                raw = _read_all(response, 32 * 1024 * 1024, self.deadline, wait).decode("utf-8", "replace")
+        except (TimeoutError, urllib.error.URLError) as e:
+            if self.deadline is not None and time.monotonic() >= self.deadline and not isinstance(e, urllib.error.HTTPError):
+                raise WanGPTimeout("the generation time budget (timeout_s) is spent") from e
+            raise
         if not raw.strip():
             return None
         if "text/event-stream" in ctype:
@@ -334,23 +395,25 @@ def _download_url(base: str, descriptor: dict[str, Any]) -> str:
     return url
 
 
-def _download(url: str, output: Path, timeout: float, token: str) -> None:
+def _download(url: str, output: Path, deadline: float, token: str) -> None:
+    """GET ``url`` into ``output``; every read is bounded by ``deadline`` (time.monotonic), so a slow or stalled
+    transfer ends at the attempt's timeout."""
     headers = {"Authorization": f"Bearer {token}"} if token else {}
     req = urllib.request.Request(url, headers=headers)
     output.parent.mkdir(parents=True, exist_ok=True)
-    total = 0
-    with _opener(url).open(req, timeout=timeout) as response, output.open("wb") as sink:
-        declared = response.headers.get("Content-Length")
-        if declared and int(declared) > MAX_DOWNLOAD_BYTES:
-            raise WanGPError("output exceeds the 2 GB download limit")
-        while block := response.read(1 << 20):
-            total += len(block)
-            if total > MAX_DOWNLOAD_BYTES:
+    try:
+        with _opener(url).open(req, timeout=_left(deadline, 3600.0)) as response, output.open("wb") as sink:
+            declared = response.headers.get("Content-Length")
+            if declared and int(declared) > MAX_DOWNLOAD_BYTES:
                 raise WanGPError("output exceeds the 2 GB download limit")
-            sink.write(block)
+            _read_all(response, MAX_DOWNLOAD_BYTES, deadline, 3600.0, sink=sink)
+    except (TimeoutError, urllib.error.URLError) as e:
+        if time.monotonic() >= deadline and not isinstance(e, urllib.error.HTTPError):
+            raise WanGPTimeout("the generation time budget (timeout_s) is spent") from e
+        raise
 
 
-def probe(settings: dict[str, Any], *, fresh: bool = False) -> dict[str, Any]:
+def probe(settings: dict[str, Any], *, fresh: bool = False, deadline: float | None = None) -> dict[str, Any]:
     """What the WanGP at the configured URL offers: ``{"url", "server", "tasks", "capabilities"}``. Raises when it
     cannot be reached. Cached for a few minutes per URL."""
     base = endpoint(settings)
@@ -361,7 +424,7 @@ def probe(settings: dict[str, Any], *, fresh: bool = False) -> dict[str, Any]:
         hit = _PROBES.get(base)
         if hit and not fresh and now - hit[0] < PROBE_TTL_S:
             return hit[1]
-    client = McpClient(base, token=_token(settings), timeout=_connect_timeout(settings))
+    client = McpClient(base, token=_token(settings), timeout=_connect_timeout(settings), deadline=deadline)
     client.initialize()
     listed = client.call("wangp_templates", {})
     tasks = {str(t.get("task")): t.get("default_template") for t in listed.get("tasks") or [] if isinstance(t, dict)}
@@ -408,8 +471,11 @@ class WanGPProvider(Provider):
         token = _token(settings)
         timeout = float(settings.get("timeout_s") or 300.0)
         started = time.monotonic()
+        deadline = started + timeout
         try:
-            info = probe(settings)
+            info = probe(settings, deadline=deadline)
+        except WanGPTimeout as e:
+            raise WanGPError(f"WanGP at {base} did not answer within {timeout:.0f}s") from e
         except (OSError, urllib.error.URLError, ValueError, WanGPError) as e:
             _mark_unreachable(base)
             raise WanGPError(f"WanGP at {base} is not reachable: {e}") from e
@@ -417,7 +483,9 @@ class WanGPProvider(Provider):
         if task not in info["tasks"]:
             raise WanGPError(f"this WanGP has no {task} task for {request.capability.value}")
         try:
-            return self._session(request, base, token, timeout, started)
+            return self._session(request, base, token, timeout, deadline)
+        except WanGPTimeout as e:
+            raise WanGPError(f"WanGP did not deliver within {timeout:.0f}s: {e}") from e
         except OSError as e:
             if not _connection_failure(e):
                 raise
@@ -425,28 +493,32 @@ class WanGPProvider(Provider):
             _mark_unreachable(base)
             raise WanGPError(f"WanGP at {base} is not reachable: {e}") from e
 
-    def _session(self, request: Request, base: str, token: str, timeout: float, started: float) -> Generated:
+    def _session(self, request: Request, base: str, token: str, timeout: float, deadline: float) -> Generated:
         settings = request.settings
-        client = McpClient(base, token=token, timeout=_connect_timeout(settings))
+        client = McpClient(base, token=token, timeout=_connect_timeout(settings), deadline=deadline)
         client.initialize()
         wanted = build_settings(request)
         reply = client.call("wangp_generate", {"settings": wanted, "wait": False})
         job = str(reply.get("job_id") or (reply.get("job") or {}).get("job_id") or "")
         result = reply
         while job and not _finished(result):
-            left = timeout - (time.monotonic() - started)
+            left = deadline - time.monotonic()
             if left <= 0:
+                client.deadline = None  # the one call past the budget, bounded by its own grace
                 try:
-                    client.call("wangp_session", {"action": "cancel_job", "arguments": {"job_id": job}})
+                    client.call("wangp_session", {"action": "cancel_job", "arguments": {"job_id": job}}, timeout=CANCEL_GRACE_S)
                 except (OSError, ValueError, WanGPError):
                     pass  # the job is abandoned either way; the timeout is the error to report
                 raise WanGPError(f"WanGP job {job} did not finish within {timeout:.0f}s; cancelled")
             wait_s = max(1, min(20, int(left)))
-            result = client.call(
-                "wangp_session",
-                {"action": "get_job", "arguments": {"job_id": job, "wait_s": wait_s, "event_limit": 3}},
-                timeout=wait_s + 60,
-            )
+            try:  # the HTTP wait is capped by the deadline too (the client clips it to what is left)
+                result = client.call(
+                    "wangp_session",
+                    {"action": "get_job", "arguments": {"job_id": job, "wait_s": wait_s, "event_limit": 3}},
+                    timeout=wait_s + 60,
+                )
+            except WanGPTimeout:
+                result = {}  # out of time mid-poll: the loop cancels the job
         if problem := _failure(result):
             raise WanGPError(f"WanGP job {job or '?'} {problem}")
         want = MEDIA[request.capability]
@@ -461,8 +533,7 @@ class WanGPProvider(Provider):
         named = descriptor.get("filename") or item.get("filename") or item.get("path") or ""
         suffix = Path(str(named)).suffix.lower() or request.output.suffix
         target = request.output.with_suffix(suffix)
-        left = max(30.0, timeout - (time.monotonic() - started))
-        _download(_download_url(base, descriptor), target, left, token)
+        _download(_download_url(base, descriptor), target, deadline, token)
         model = str(item.get("model_type") or result.get("model_type") or wanted["template"])
         return Generated(target, model=f"wangp:{model}", id=job or str(item["media_id"]))
 

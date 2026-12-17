@@ -10,6 +10,7 @@ import json
 import shutil
 import subprocess
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -45,6 +46,7 @@ class MockWanGP:
         self.ending = "done"
         self.downloads: dict[str, Path] = {}
         self.absolute_urls = False
+        self.slow: dict[str, float] = {}  # "get_job" / "download": seconds the server stalls before answering
         mock = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -75,6 +77,12 @@ class MockWanGP:
                 self.send_response(200)
                 self.send_header("Content-Length", str(len(raw)))
                 self.end_headers()
+                if mock.slow.get("download"):  # half the body, then a stall mid-transfer
+                    self.wfile.write(raw[: len(raw) // 2])
+                    self.wfile.flush()
+                    time.sleep(mock.slow["download"])
+                    self.wfile.write(raw[len(raw) // 2 :])
+                    return
                 self.wfile.write(raw)
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -95,6 +103,7 @@ class MockWanGP:
         if name == "wangp_session" and args["action"] == "get_job":
             job = args["arguments"]["job_id"]
             settings = self.generated[int(job.split("-")[1]) - 1]
+            time.sleep(self.slow.get("get_job", 0.0))
             if self.ending == "running":
                 return _fixture("job-running.json") | {"job_id": job}
             done = _fixture("job-done.json") | {"job_id": job}
@@ -303,11 +312,38 @@ def test_failed_job_is_a_notice(server, tmp_path):
 @ffmpeg_only
 def test_timeout_cancels_the_job(server, tmp_path, monkeypatch):
     server.ending = "running"
-    clock = iter(range(0, 10_000, 30))
+    clock = iter(range(0, 10_000))
     monkeypatch.setattr(wangp.time, "monotonic", lambda: float(next(clock)))
     res = generate.video_clip("waves", (1280, 720), 2, ctx=_ctx(server.url, timeout_s=60), cache_dir=tmp_path / "g")
     assert res.path is None and any("did not finish" in n for n in res.notices)
     assert ("wangp_session", {"action": "cancel_job", "arguments": {"job_id": "job-1"}}) in server.calls
+
+
+@ffmpeg_only
+def test_a_stalled_poll_ends_at_the_timeout(server, tmp_path):
+    """timeout_s bounds the attempt: a get_job reply that never comes in time is cut at the deadline (it used to get
+    wait_s + 60 s), then the job is cancelled."""
+    server.ending = "running"
+    server.slow["get_job"] = 6.0
+    started = time.monotonic()
+    res = generate.video_clip("waves", (1280, 720), 2, ctx=_ctx(server.url, timeout_s=1.5), cache_dir=tmp_path / "g")
+    elapsed = time.monotonic() - started
+    assert res.path is None and any("did not finish" in n for n in res.notices), res.notices
+    assert elapsed < 1.5 + wangp.CANCEL_GRACE_S - 1.0, elapsed
+    assert ("wangp_session", {"action": "cancel_job", "arguments": {"job_id": "job-1"}}) in server.calls
+    assert wangp.WanGPProvider().available(_ctx(server.url)["generate"]["providers"]["local:wangp"])  # not "unreachable"
+
+
+@ffmpeg_only
+def test_a_stalled_download_ends_at_the_timeout(server, tmp_path):
+    """The download gets what is left of timeout_s, not at least 30 s more, and each read is bounded by it."""
+    server.slow["download"] = 6.0
+    started = time.monotonic()
+    res = generate.video_clip("waves", (1280, 720), 2, ctx=_ctx(server.url, timeout_s=1.5), cache_dir=tmp_path / "g")
+    elapsed = time.monotonic() - started
+    assert res.path is None and any("within 2s" in n for n in res.notices), res.notices
+    assert elapsed < 3.0, elapsed
+    assert not list((tmp_path / "g").rglob("*.mp4"))
 
 
 def test_blocked_likeness_prompt_sends_nothing(server, tmp_path):
@@ -413,6 +449,33 @@ def test_a_run_uses_a_generated_broll_clip_and_music_bed(tmp_path, server):
     assert templates == ["gen_video/LTX-2 2.5 Distilled", "gen_song/ACE-Step 1.5 Turbo LM 1.7B"]
     decisions = json.loads((work / "decisions.json").read_text())["decisions"]
     assert {d["capability"] for d in decisions if d.get("generated")} >= {"video-clip", "music"}
+
+
+@ffmpeg_only
+def test_a_take_store_restore_of_ingest_brings_the_generated_clip(tmp_path, server):
+    """ingest is shared across a take's profiles (ADR 0020): its generated B-roll is in its footprint, so the store
+    keeps it with ingest.json and a restore into another run folder brings it, with nothing read from the first run."""
+    from rushes.artifacts import read_artifact
+    from rushes.cli import main
+
+    _ff("-f", "lavfi", "-i", "color=c=red:s=320x176:r=24:d=2", "-pix_fmt", "yuv420p", server.media_dir / "clip.mp4")
+    take = _gen_take(tmp_path)
+    profile = _profile(tmp_path, server.url)
+    first = _run_to_render(tmp_path, take, profile)
+    asset = read_artifact(first / "work" / "ingest.json", "ingest")["broll"]["sky"]["generated"]["asset"]
+    shutil.rmtree(first)  # nothing of the first run folder is left to lean on
+    out2 = tmp_path / "out-other"
+    args = ["run", str(take), "--profile", str(profile), "--hardware", "cpu", "--out", str(out2), "--to", "broll"]
+    for s in ("cut.lead_in=0", "cut.tail=0", "qa.min_lead_s=0", "qa.min_tail_s=0", "captions.max_chars=20"):
+        args += ["--set", s]
+    assert main(args) == 0
+    events = [json.loads(x) for x in (out2 / "work" / "events.ndjson").read_text().splitlines()]
+    ingest_done = next(e for e in events if e["type"] == "done" and e["stage"] == "ingest")
+    assert ingest_done["cache"] == "hit" and ingest_done["note"] == "take store"
+    assert (out2 / "work" / asset).is_file()
+    assert len(server.generated) == 2  # the first run's clip and bed; nothing generated again
+    spans = read_artifact(out2 / "work" / "broll.json", "broll")["spans"]
+    assert len(spans) == 1 and Path(spans[0]["file"]) == (out2 / "work" / asset).resolve()
 
 
 @ffmpeg_only
@@ -530,7 +593,9 @@ def test_a_download_redirected_to_another_origin_never_carries_the_token(tmp_pat
     door = _Hop(_redirect(f"{elsewhere.url}/stolen"))
     try:
         with pytest.raises(wangp.WanGPError, match="another origin"):
-            wangp._download(f"{door.url}/wangp_api/files/download/x", tmp_path / "out.mp4", 5, "dummy-test-token")
+            wangp._download(
+                f"{door.url}/wangp_api/files/download/x", tmp_path / "out.mp4", time.monotonic() + 5, "dummy-test-token"
+            )
     finally:
         door.close()
     assert door.seen[0].get("Authorization") == "Bearer dummy-test-token"
@@ -559,7 +624,7 @@ def test_a_same_origin_redirect_is_still_followed(tmp_path):
 
     hop = _Hop(reply)
     try:
-        wangp._download(f"{hop.url}/moved", tmp_path / "out.bin", 5, "dummy-test-token")
+        wangp._download(f"{hop.url}/moved", tmp_path / "out.bin", time.monotonic() + 5, "dummy-test-token")
     finally:
         hop.close()
     assert calls == ["/moved", "/here"] and (tmp_path / "out.bin").read_bytes() == b"{}"
@@ -578,8 +643,8 @@ def test_two_wangp_servers_never_share_a_cache_entry():
 
 
 def test_the_endpoint_in_cache_metadata_carries_no_credential(monkeypatch):
-    public = generate._public_settings({"url": "https://user:secret@GPU.example:8443/wangp/?key=secret#x"})
-    assert public["endpoint"] == "https://gpu.example:8443/wangp"
+    public = generate._public_settings({"url": "https://user:secret@EXAMPLE.com:8443/wangp/?key=secret#x"})
+    assert public["endpoint"] == "https://example.com:8443/wangp"
     monkeypatch.setenv("RUSHES_TEST_WANGP_URL", "http://gpu-c:8000")
     assert generate._public_settings({"base_url_env": "RUSHES_TEST_WANGP_URL"})["endpoint"] == "http://gpu-c:8000"
 
@@ -587,7 +652,7 @@ def test_the_endpoint_in_cache_metadata_carries_no_credential(monkeypatch):
 def _cached_probe_then(monkeypatch, failure: BaseException) -> list[int]:
     attempts: list[int] = []
     info = {"url": "http://gpu-gone:8000", "server": {}, "tasks": {"gen_video": None}, "capabilities": ["video-clip"]}
-    monkeypatch.setattr(wangp, "probe", lambda settings, fresh=False: info)
+    monkeypatch.setattr(wangp, "probe", lambda settings, fresh=False, deadline=None: info)
 
     def initialize(self):  # noqa: ANN001, ANN202
         attempts.append(1)

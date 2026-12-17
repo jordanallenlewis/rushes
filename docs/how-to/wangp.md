@@ -36,7 +36,7 @@ provider = "auto"                     # or "local:wangp" to use only WanGP
 
 [generate.providers."local:wangp"]
 url = "http://127.0.0.1:8000"         # WanGP's MCP server (the /mcp suffix is optional); or base_url_env = "WANGP_URL"
-timeout_s = 1800.0                    # one asset, including a cold model load or first download
+timeout_s = 1800.0                    # one asset end to end (probe, job, download), including a cold model load
 # api_key_env = "WANGP_TOKEN"         # sent as a bearer token, for a proxy in front of WanGP
 # fps = 24.0                          # clip frame rate Rushes asks for (WanGP adapts it to the model)
 # voice = "A calm, neutral adult narrator voice, medium pace."
