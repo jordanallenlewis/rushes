@@ -338,6 +338,13 @@ GATE_HELP: dict[str, GateHelp] = {
         "Give the insert (broll.inserts.<name>) a shorter transition_s, a larger max_s or a smaller min_read_s, "
         "or let the speaker say more over it.",
     ),
+    "broll_min_on_screen": GateHelp(
+        "A B-roll insert is on screen for less than its floor (broll.min_on_screen_s, longer for a busy picture, or the "
+        "insert's min_s when larger), so it flashes by before a viewer takes it in; qa.json info.broll_too_short lists "
+        "the spans and info.broll_insert_durations every insert's seconds.",
+        "Re-run from the broll stage: it runs a short insert on to the next phrase boundary past the floor or leaves "
+        "it out. Lower broll.min_on_screen_s only to accept shorter inserts on purpose.",
+    ),
     "broll_no_bars": GateHelp(
         "A B-roll shot shows black bars (a pillarbox or letterbox) around its picture; qa.json info.broll_picture "
         "lists the spans and the bars measured on the master.",

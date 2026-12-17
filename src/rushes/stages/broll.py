@@ -270,7 +270,9 @@ def broll(ctx: Ctx) -> None:
     sents = read_artifact(ctx.w("sentences.json"), "sentences") if ctx.w("sentences.json").exists() else []
     vetoes = (read_artifact(ctx.w("edits_broll.json"), "edits_broll") if ctx.w("edits_broll.json").exists() else {}).get("broll")
     clip_frames = {k: round(float(found[k]["duration"]) * fps) for k in usable}
-    cfg = {k: ctx.p(f"broll.{k}") for k in ("max_per_min", "min_gap_s", "lead_s", "merge_gap_s", "join_guard_s")}
+    cfg = {
+        k: ctx.p(f"broll.{k}") for k in ("max_per_min", "min_gap_s", "lead_s", "merge_gap_s", "join_guard_s", "min_on_screen_s")
+    }
     pieces = from_dicts(edl["pieces"], fps)
     xfade = float(ctx.p("broll.transition_s", 0.2) or 0.0)
     # what each insert's picture holds to read: a dense chart or map is a data visual whatever its declared kind
@@ -294,6 +296,7 @@ def broll(ctx: Ctx) -> None:
         clip_frames,
         reads,
         xfade,
+        details=dense,
     )
     for k, c in enumerate(p.considered):  # agent mind: one considering + decided pair per span (placed or not)
         ctx.events.considering(c["subject"], c["candidates"], c["criteria"], c["scores"])
@@ -350,6 +353,7 @@ def broll(ctx: Ctx) -> None:
         "reason": None if p.spans else "no phrase of any insert placed a span",
         "fps": fps,
         "transition_s": xfade,
+        "min_on_screen_s": float(cfg["min_on_screen_s"] if cfg["min_on_screen_s"] is not None else B.DEFAULTS["min_on_screen_s"]),
         "inserts": {
             k: B.insert_cfg(v, reads[k])
             | {"file": found[k]["file"], "frames": clip_frames[k], "detail": dense[k]}
@@ -377,11 +381,25 @@ def opaque_s(sp: dict, fps: float) -> float:
 def broll_gates(doc: dict) -> tuple[dict, dict]:
     """qa's gates on work/broll.json: ``broll_no_flash``, no A-roll run under `FLASH_S` between two B-roll spans (nor a
     butt join that fades to the A-roll), which flashes the speaker between two shots; ``broll_readable``, every data
-    visual fully visible (fades not counted) for at least its read time."""
+    visual fully visible (fades not counted) for at least its read time; ``broll_min_on_screen``, every span on screen
+    for at least its floor (``broll.min_on_screen_s``, or the span's own recorded floor), with every insert's duration
+    in ``info.broll_insert_durations``. A broll.json written before the floor existed is not judged on it."""
     spans = doc.get("spans") or []
     fps = float(doc.get("fps") or 30.0)
     gates: dict = {}
     info: dict = {}
+    if spans and doc.get("min_on_screen_s") is not None:
+        base = float(doc["min_on_screen_s"])
+        rows = []
+        for s in spans:
+            floor = float(s.get("min_on_screen_s") or base) if base > 0 else 0.0
+            secs = round((int(s["f1"]) - int(s["f0"])) / fps, 3)
+            rows.append({"id": s.get("id"), "insert": s.get("insert"), "seconds": secs, "min_on_screen_s": round(floor, 3)})
+        info["broll_insert_durations"] = rows
+        short = [r for r in rows if r["seconds"] < r["min_on_screen_s"] - 1.5 / fps]
+        gates["broll_min_on_screen"] = not short
+        if short:
+            info["broll_too_short"] = short
     short = [
         {"id": s.get("id"), "read_s": s["read_s"], "opaque_s": opaque_s(s, fps)}
         for s in spans

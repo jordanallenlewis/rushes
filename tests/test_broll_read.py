@@ -15,10 +15,10 @@ def _words(text: str, step: float = 0.4) -> list[dict]:
     return [{"w": w, "t0": k * step, "t1": k * step + 0.3, "i": k} for k, w in enumerate(text.split())]
 
 
-def _plan(words, inserts, reads=None, runtime=30.0):  # noqa: ANN001
+def _plan(words, inserts, reads=None, runtime=30.0, **cfg):  # noqa: ANN001, ANN003
     sents = [{"id": 0, "w0": 0, "w1": len(words) - 1}]
     pieces = frame_pieces([(0.0, runtime)], FPS)
-    return B.plan(words, sents, pieces, [], runtime, FPS, inserts, {"max_per_min": 10, "min_gap_s": 0}, reads=reads)
+    return B.plan(words, sents, pieces, [], runtime, FPS, inserts, {"max_per_min": 10, "min_gap_s": 0} | cfg, reads=reads)
 
 
 def chart(h: int = 180, w: int = 320) -> np.ndarray:
@@ -95,7 +95,8 @@ def test_declared_min_read_s_wins_over_the_measured_read_time() -> None:
     reads = {"a": 6.8, "b": 6.8}
     auto = _plan(words, {"a": busy, "b": nxt}, reads=reads)
     assert any(d["insert"] == "a" and "too quick to read" in d["reason"] for d in auto.dropped)
-    set_ = _plan(words, {"a": {**busy, "min_read_s": 0}, "b": {**nxt, "min_read_s": 0}}, reads=reads)
+    # a fast montage also turns off the on-screen floor (broll.min_on_screen_s, #407), or it would hold 'a' into 'b'
+    set_ = _plan(words, {"a": {**busy, "min_read_s": 0}, "b": {**nxt, "min_read_s": 0}}, reads=reads, min_on_screen_s=0.0)
     assert {s["insert"] for s in set_.spans} >= {"a", "b"}
     assert not any("too quick to read" in d.get("reason", "") for d in set_.dropped)
     a = next(s for s in set_.spans if s["insert"] == "a")
