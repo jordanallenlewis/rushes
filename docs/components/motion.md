@@ -14,6 +14,18 @@ Generated from `components/registry.yaml`. Licence tiers: **core** (may be a har
 
 Never vendored: graphics/cinetic imports kinetic.py and lettering.py from the user's install at run time ($RUSHES_CINETIC_DIR or an agent skills folder). Its Python tools make no network calls; its Remotion kit (not used) fetches sounds and logos only when asked. Credit Cinetic (MIT) when it draws your cards.
 
+## LUMEN (generative shader backdrops)
+
+- **Tier:** core
+- **Licence:** MIT
+- **Pinned:** `3c544000253721f4da8be28c70e85ddb7911cb3f`  **Update source:** `manual:Leonxlnx/lumenshaders (no releases; bump PIN and TREE_DIGEST in rushes/generate/lumen.py)`
+- **Repo:** https://github.com/Leonxlnx/lumenshaders  **Home:** https://lumenshaders.vercel.app
+- **Install:** `rushes tools install lumen   (the upstream tree at the pinned commit, digest-checked; needs rushes[cards])`
+- **Used by:** motion, thumbnail  **Formats:** all  **Hardware:** cpu, vulkan
+- **Fallback:** the template's plain surface (graphics.backdrop = plain) and the gradient plate (none provider)
+
+Optional local:lumen provider (docs/generate.md). Its own page is driven headless (Playwright Chromium, network refused, seeded); SwiftShader on CPU, about 0.2 s per 960x540 frame. Nothing vendored.
+
 ## HyperFrames
 
 - **Tier:** core (flags: node22, telemetry)

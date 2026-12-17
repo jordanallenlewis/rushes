@@ -8,7 +8,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from rushes.artifacts import read_artifact, write_artifact
@@ -353,13 +353,17 @@ def test_planar_composite_matches_bokeh2_with_stated_soft_edge_tolerance():
 
 @settings(max_examples=30, deadline=None)
 @given(
-    alpha=st.floats(min_value=0.5, max_value=0.94, allow_nan=False, allow_infinity=False),
+    alpha=st.floats(min_value=0.5, max_value=0.99, allow_nan=False, allow_infinity=False),
     foreground=st.floats(min_value=0.15, max_value=0.85, allow_nan=False, allow_infinity=False),
     old_bg=st.floats(min_value=0.1, max_value=0.9, allow_nan=False, allow_infinity=False),
     new_bg=st.floats(min_value=0.1, max_value=0.9, allow_nan=False, allow_infinity=False),
 )
+@example(alpha=0.95, foreground=0.25, old_bg=0.5, new_bg=0.75)  # #120: the mixed definite sample bounded F (3 codes)
+@example(alpha=0.95, foreground=0.15, old_bg=0.2, new_bg=0.5)
+@example(alpha=0.98, foreground=0.15, old_bg=0.1, new_bg=0.9)
 def test_planar_composite_edge_band_recovers_the_premultiplied_foreground(alpha, foreground, old_bg, new_bg):
-    """On the subject side of the soft band, YUV obeys I=aF+(1-a)Bold -> aF+(1-a)Bnew to quantisation."""
+    """On the subject side of the soft band, YUV obeys I=aF+(1-a)Bold -> aF+(1-a)Bnew to quantisation. That includes
+    alpha >= SUBJECT_ALPHA, where the field's own samples bound the foreground: they are unmixed first (#120)."""
     from rushes.picture.bokeh import composite_yuv
     from rushes.picture.yuv import layout, rgb_to_yuv
 
@@ -375,6 +379,21 @@ def test_planar_composite_edge_band_recovers_the_premultiplied_foreground(alpha,
     got = composite_yuv(base, a, new, old, (8, 8), "bt709", "tv", lay)
     want = rgb_to_yuv(expected, "bt709", "tv", lay)
     assert max(int(np.abs(x.astype(np.int16) - y.astype(np.int16)).max()) for x, y in zip(got, want)) <= 2
+
+
+def test_subject_luma_range_unmixes_definite_samples_below_alpha_one():
+    """A definite sample at alpha 0.95 over a bright background is brighter than the subject; its foreground is."""
+    from rushes.picture.bokeh import subject_luma_range
+
+    y = np.full((16, 16), 16 + 0.95 * 40 + 0.05 * 200, np.float32)
+    a = np.full((16, 16), 0.95, np.float32)
+    band = np.zeros((16, 16), bool)
+    band[8, 8] = True
+    old = np.full((16, 16), 216.0, np.float32)
+    mixed = subject_luma_range(y, a, band, 16.0, 235.0)
+    unmixed = subject_luma_range(y, a, band, 16.0, 235.0, background=old)
+    assert float(mixed[0][0]) == pytest.approx(64.0, abs=0.01)
+    assert float(unmixed[0][0]) == pytest.approx(56.0, abs=0.01) and float(unmixed[1][0]) == pytest.approx(56.0, abs=0.01)
 
 
 def test_planar_composite_keeps_constant_regions_exact():

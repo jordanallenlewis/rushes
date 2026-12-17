@@ -168,11 +168,14 @@ def encode(
             *cargs,
             *(colour.args() if colour else []),
             *("-r", rate, "-frames:v", str(frames)),
-            *("-c:a", "aac", "-b:a", audio_bitrate or ctx.p("render.audio_bitrate", "384k"), "-ar", "48000", "-ac", "2"),
-            *("-t", f"{frames / float(r):.6f}", "-movflags", "+faststart", str(tmp)),
         ]
+
+        def build(bitrate: str, cmd: list[str] = cmd) -> list[str]:
+            aud = ["-c:a", "aac", "-b:a", bitrate, "-ar", "48000", "-ac", "2"]
+            return [*cmd, *aud, "-t", f"{frames / float(r):.6f}", "-movflags", "+faststart", str(tmp)]
+
         log(f"render: encoding with {enc} ({accel})")
-        res = ff.ffmpeg(cmd)
+        res = ff.delivery_encode(build, audio_bitrate or ctx.p("render.audio_bitrate", "384k"), f"encoding with {enc}")
         if res.returncode == 0:
             tmp.replace(dst)
             return {"accel": accel, "encoder": enc}

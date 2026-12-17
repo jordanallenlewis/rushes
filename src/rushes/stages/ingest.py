@@ -319,6 +319,45 @@ def video_delays(ctx: Ctx, main: Path, cam: Path | None, main_fps: float) -> dic
     return records
 
 
+def choose_rushes(ctx: Ctx, files: list[Path]) -> tuple[Path, Path | None, dict[str, Path | None]]:
+    """``(main, cam, brolls)`` of the take's media ``files``: the main rush, the camera rush (or None) and the B-roll
+    inserts' files. Raises ``StageFailed`` when the take has no usable main rush. The render size (``rushes.canvas``)
+    reads the same main rush, so it is chosen here only."""
+    videos = [f for f in files if f.suffix.lower() in VIDEO_EXT]
+    if not videos:
+        raise StageFailed(
+            f"no video files in {ctx.take} (looked for {', '.join(sorted(VIDEO_EXT))})",
+            fix="put the take's video file in the take folder",
+        )
+    brolls = broll_files(ctx, videos)
+    inserts = {f for f in brolls.values() if f is not None}
+    videos = [v for v in videos if v not in inserts]  # a B-roll is never the main or the camera rush
+    if not videos:
+        raise StageFailed(
+            f"every video in {ctx.take} is a B-roll insert ({', '.join(sorted(f.name for f in inserts))})",
+            fix="add the A-roll (the take with the voice) or narrow the broll.inserts file globs",
+        )
+    cam_pat, main_pat = ctx.p("ingest.cam"), ctx.p("ingest.main")
+    cam = pick(videos, cam_pat, set()) if cam_pat else None
+    main = pick(videos, main_pat, {cam} if cam else set()) if main_pat else None
+    if main is None:
+        rest = [v for v in videos if v != cam]
+        if not rest:
+            if ctx.p("ingest.cam_as_main_when_alone", False):
+                # Opt-in for formats where the camera may be either a presenter rush or the whole A-roll.
+                main, cam = cam, None
+            else:
+                raise StageFailed("only a camera file matched; set [ingest] main")
+        else:
+            # An OBS-style program*.* file is the finished composite (camera already in it): it is the base only when
+            # nothing else is left, so a cam + screen + program take puts the screen under the camera, not the camera twice.
+            raw = [v for v in rest if not v.name.lower().startswith("program")]
+            main = max(raw or rest, key=lambda f: f.stat().st_size)
+    if cam == main:
+        cam = None
+    return main, cam, brolls
+
+
 @stage(
     "ingest",
     reads=["ingest", "rushes", "broll.enabled", "broll.inserts", "broll.library"],
@@ -340,38 +379,9 @@ def ingest(ctx: Ctx) -> None:
             kind="usage",
             fix="copy the media into the take folder instead of linking to it, or run the take yourself without the agent",
         )
-    videos = [f for f in files if f.suffix.lower() in VIDEO_EXT]
-    if not videos:
-        raise StageFailed(
-            f"no video files in {ctx.take} (looked for {', '.join(sorted(VIDEO_EXT))})",
-            fix="put the take's video file in the take folder",
-        )
-    brolls = broll_files(ctx, videos)
+    main, cam, brolls = choose_rushes(ctx, files)
     inserts = {f for f in brolls.values() if f is not None}
-    videos = [v for v in videos if v not in inserts]  # a B-roll is never the main or the camera rush
-    if not videos:
-        raise StageFailed(
-            f"every video in {ctx.take} is a B-roll insert ({', '.join(sorted(f.name for f in inserts))})",
-            fix="add the A-roll (the take with the voice) or narrow the broll.inserts file globs",
-        )
-    cam_pat, aud_pat, main_pat = ctx.p("ingest.cam"), ctx.p("ingest.audio"), ctx.p("ingest.main")
-    cam = pick(videos, cam_pat, set()) if cam_pat else None
-    main = pick(videos, main_pat, {cam} if cam else set()) if main_pat else None
-    if main is None:
-        rest = [v for v in videos if v != cam]
-        if not rest:
-            if ctx.p("ingest.cam_as_main_when_alone", False):
-                # Opt-in for formats where the camera may be either a presenter rush or the whole A-roll.
-                main, cam = cam, None
-            else:
-                raise StageFailed("only a camera file matched; set [ingest] main")
-        else:
-            # An OBS-style program*.* file is the finished composite (camera already in it): it is the base only when
-            # nothing else is left, so a cam + screen + program take puts the screen under the camera, not the camera twice.
-            raw = [v for v in rest if not v.name.lower().startswith("program")]
-            main = max(raw or rest, key=lambda f: f.stat().st_size)
-    if cam == main:
-        cam = None
+    aud_pat = ctx.p("ingest.audio")
     ext_audio = pick([f for f in files if f not in inserts], aud_pat, {main, cam}) if aud_pat else None
     pr = probe(main)
     vs = video_stream(pr)

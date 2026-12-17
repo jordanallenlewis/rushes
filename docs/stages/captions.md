@@ -73,6 +73,8 @@ If no candidate is clear, the least-overlapping one is used and a warning is wri
 
 The picture probe samples the picture under the captions at 320 px wide: the main rush (2 frames a second, at each cue's middle) and, while a B-roll span shows, its rendered clip (`work/broll/span-*.mkv`, near the cue's start, middle and end, since a clip's graphics change while the cue shows). Without any picture it is skipped (faces and overlays still apply).
 
+**Clear of text inside the B-roll.** A B-roll clip often carries its own text where the captions sit: an animated map's year counter and timeline, a chart's axis values, a legend. Covering it hides what the viewer needs to read the picture. When an OCR engine is installed (the `ocr` extra: tesseract), the captions stage reads the lower part of each B-roll clip (up to 6 frames, about one a second) and, for a span whose text meets the captions' columns, raises every cue over that span to one baseline just clear of the text (by at most 20% of the frame height and never into an overlay; otherwise the cue stays and carries a placement warning). Tokens are kept only when they read as type: at least 50% OCR confidence, a type-sized height, and either a neighbour on the same row or 75% confidence, so map and cloud textures do not count. `placement.text_probe` says how the clips were read (`"none"` without OCR: nothing moves), `placement.text_lifted` counts the raised cues, and each cue over B-roll records `text_overlap` (the share of its box over the clip's text). qa gate `caption_broll_text` checks it. Code: `rushes.broll_text`.
+
 **Scrim over busy detail (`captions.scrim`).** A B-roll clip can carry its own graphics in the caption band (a year counter, a timeline axis, a chart's labels); the caption's glyphs would sit on them. With `captions.scrim = "auto"` (the default) a cue whose box holds detail (strong-edge share above `captions.scrim_busy`, 0.12; a speaker's band measures about 0.05) gets a scrim: a soft, rounded, dark box (`captions.scrim_opacity`, 0.55, in `brand.outline_color`) drawn behind the text on its own layer. Back-to-back cues with a scrim share one, so it never blinks between them. The baseline never moves. `"always"` puts it behind every cue, `"off"` never. `placement.cues` records each cue's measured `busy` and its `scrim` opacity, `placement.scrim` the count. Code: `rushes.caption_scrim`.
 
 ## Why this tool
@@ -100,7 +102,11 @@ The picture probe samples the picture under the captions at 320 px wide: the mai
   - a cue never ends on a dangling function word (a preposition, article, conjunction, auxiliary or pronoun: "of",
     "the", "to", "and", "was", ...) unless it ends the sentence, and never starts on a verb particle after an
     unpunctuated break ("finding | out"); the word moves to the next cue (`DANGLING` and `PARTICLES` in the stage);
-  - tiny or function-word-only chunks join a neighbour;
+  - tiny or function-word-only chunks join a neighbour; when the joined text no longer fits the lines, the pair is
+    re-split at its best phrase break instead, so a lone word such as "We" (left behind when the auxiliaries after it
+    moved on) reads with the phrase it belongs to and never flashes on its own. The same holds for a one-word cue the
+    reading rules find too short to read. qa (`caption_timing`) fails a one-word cue under `min_duration` that does
+    not end a sentence, flagged `short` or not;
   - a cue holds for a beat after its last word and never overlaps the next cue.
 - Then the reading rules (Netflix / BBC subtitle practice) time every cue:
   - a cue lasts at least `captions.min_duration` (0.83 s) and at most `captions.max_duration` (7 s); a longer chunk is
@@ -119,6 +125,10 @@ The picture probe samples the picture under the captions at 320 px wide: the mai
   - a cue never starts more than `captions.max_late` (0.25 s) after its first word. When a cue's minimum would push
     the next one later than that, it gives way instead: it ends early and is flagged `short` if that takes it under
     the minimum. So lateness never builds up over a run of short phrases or jump cuts;
+  - a cue never shows a sliver over the picture before or after its own: a B-roll span's start or end (at the middle
+    of its crossfade) up to 0.35 s after a cue starts delays the cue to the change (within `max_late` of its first
+    word), and one up to 0.35 s before a cue ends ends it there. A cue that spans a change with more on both sides
+    stays (one phrase over both pictures). qa fails a remaining flash over the wrong picture (`caption_picture`);
   - every cue ends by the edit's runtime (cues near the end move earlier, keeping their gaps), so none is lost past
     the last frame;
   - when no rule can fit a cue, the speech itself is faster than the limit: the cue keeps its words and is flagged

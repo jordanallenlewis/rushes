@@ -275,6 +275,19 @@ GATE_HELP: dict[str, GateHelp] = {
         "not be shown otherwise); if a merge is forced, a larger captions.max_late or a smaller captions.min_duration "
         "leaves room to show the sentences apart.",
     ),
+    "caption_picture": GateHelp(
+        "A caption flashes over the wrong picture: a B-roll clip starts or ends a few frames after the cue starts or "
+        "before it ends, so the phrase shows briefly over the picture before or after its own. info.caption_picture "
+        "lists every cue a picture change splits.",
+        "Re-run from the captions stage (it moves such cue edges onto the picture change); if a cue cannot move without "
+        "starting more than captions.max_late after its first word, move the B-roll span in edits.json.",
+    ),
+    "caption_broll_text": GateHelp(
+        "A caption covers text inside the B-roll under it (a year counter, a chart's axis values, a legend). "
+        "info.caption_broll_text lists the cues and how much of each caption box sits on the clip's text.",
+        "Re-run from the captions stage (it raises the captions over such a clip just clear of its text); if no baseline "
+        "is clear, pick a B-roll clip without text at the bottom or move the span in edits.json.",
+    ),
     "caption_legibility": GateHelp(
         "A burned caption sits on busy detail it collides with (a B-roll clip's year counter, chart axis or labels in "
         "the caption band) with too little contrast to read. info.caption_legibility lists the cues and what was measured.",
@@ -311,6 +324,13 @@ GATE_HELP: dict[str, GateHelp] = {
         "between shots (info.broll_flashes).",
         "Inspect the flagged master frames and re-render. For gaps under 1 s, re-run broll to join the shots "
         "or raise broll.min_gap_s to leave a longer pause.",
+    ),
+    "broll_readable": GateHelp(
+        "A data visual (a chart, a map with a legend: by its declared kind or its measured picture detail) is fully "
+        "visible for less than its read time; qa.json info.broll_unreadable lists the spans, read and visible seconds.",
+        "Re-run from the broll stage: it extends a data visual through the following sentences or leaves it out. "
+        "Give the insert (broll.inserts.<name>) a shorter transition_s, a larger max_s or a smaller min_read_s, "
+        "or let the speaker say more over it.",
     ),
     "broll_no_bars": GateHelp(
         "A B-roll shot shows black bars (a pillarbox or letterbox) around its picture; qa.json info.broll_picture "
@@ -383,6 +403,11 @@ GATE_HELP: dict[str, GateHelp] = {
         "A stored subject matte has low-alpha contours well inside the person; qa.json records the affected frame and pixels.",
         "Re-run from matte. On CUDA, set matte.params.precision = fp32 if the BiRefNet health guard cannot recover it.",
     ),
+    "matte_strands": GateHelp(
+        "A stored subject matte keeps thin low-alpha strands away from the person where the camera shows only "
+        "background (ghost outlines after a fast gesture); qa.json records the frame and the strand share.",
+        "Re-run from matte (the finished matte drops such strands; see rushes.picture.strands).",
+    ),
     "camoverlay_interior_alpha": GateHelp(
         "A final cut-out camera clip still has low-alpha contours inside the person.",
         "Re-run from matte and camoverlay; use camoverlay.style = rounded if the source matte cannot be made clean.",
@@ -403,6 +428,32 @@ GATE_HELP: dict[str, GateHelp] = {
         "title or credit line was cut short; qa.json info.end_card says which.",
         'Use a full-frame end card template (graphics.end_card.template = "end-card/clean") and keep its title and '
         "subtitle within the template's lengths; re-run from graphics.",
+    ),
+    "one_line": GateHelp(
+        "The headline band's text does not fit on one line; the band style shows its headline on a single line.",
+        "Shorten the headline (up to six words), or set thumbnails.band.series_text to a shorter fixed headline; "
+        "re-run the thumbnails stage.",
+    ),
+    "accent_words_max_2": GateHelp(
+        "More than two words of the headline band are in the accent colour, so no word stands out.",
+        "Wrap at most two words in asterisks in thumbnails.band.series_text, or leave it empty so the creative "
+        "headline picks its own accents; re-run the thumbnails stage.",
+    ),
+    "band_clear_of_faces": GateHelp(
+        "The headline band covers a face in the frame; qa.json info shows how many faces are under it.",
+        "Set thumbnails.band.position to top or bottom (whichever covers no face), or auto to let it pick; "
+        "re-run the thumbnails stage.",
+    ),
+    "text_contrast_7": GateHelp(
+        "The headline band's text or accent colour has less than 7:1 contrast against the band's background.",
+        "Set thumbnails.band.accent to auto, or to a lighter #RRGGBB (it is lifted towards white until it reaches 7:1); "
+        "re-run the thumbnails stage.",
+    ),
+    "legible_at_168": GateHelp(
+        "The headline is too small to read when the thumbnail is shown 168 px wide in a feed (OCR does not read it, or "
+        "its capitals are under 9 px tall).",
+        "Use fewer or shorter words in thumbnails.band.series_text so the line sets larger, or set thumbnails.band.position "
+        "to the side with less detail; re-run the thumbnails stage.",
     ),
     "final_picture_settled": GateHelp(
         "The video ends on a half-finished animation: a card that reaches the end of the edit exits mid-motion and the held "
@@ -476,6 +527,10 @@ GATE_HELP: dict[str, GateHelp] = {
         "The compositor clipped headline glyphs at the canvas edge.",
         "Use shorter creative copy or inspect the saved brief before changing thumbnails.width.",
     ),
+    "subject_vertical_edge": GateHelp(
+        "The subject cut-out ends in a long straight vertical edge: the source frame cut the person off at its side.",
+        "Choose a frame where the whole head and shoulders are inside the camera frame, or check matte.engine's cut-out.",
+    ),
     "subject_not_bleeding": GateHelp(
         "The subject cut-out has an unintended straight edge inside the canvas.",
         "Choose another frame or inspect the matte before adjusting thumbnails.defringe_px.",
@@ -483,6 +538,10 @@ GATE_HELP: dict[str, GateHelp] = {
     "distinct_candidate": GateHelp(
         "This candidate is perceptually too close to an earlier thumbnail.",
         "Choose a different expression or source moment; thumbnails.min_phash_distance sets the threshold.",
+    ),
+    "edge_halo": GateHelp(
+        "A bright fringe from the source background rims the subject cut-out.",
+        "Raise thumbnails.defringe_px to pull the rim to the subject's colour (thumbnails.max_edge_halo sets the limit).",
     ),
 }
 

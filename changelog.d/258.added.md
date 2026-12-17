@@ -1,0 +1,1 @@
+New opt-in thumbnail style `thumbnails.style = "band"`: one full-bleed real frame, one solid headline band, one line of condensed type with up to two accent words in the frame's own colour, checked for faces under the band, 7:1 contrast and legibility at feed size.

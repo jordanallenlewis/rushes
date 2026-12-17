@@ -17,7 +17,8 @@ def _run_folder(tmp_path, overrides=(), profile="talking-head", src=(1920, 1080)
     take = tmp_path / "take"
     take.mkdir(exist_ok=True)
     # 3 s pieces: no style gap in the fixture; the flow is off here (its own test turns it on) so moments drive the moves
-    over = ["render.width=1920", "render.height=1080", "moves.min_gap_s=1", "moves.flow=false"]
+    # min_cut_step = 0: these tests check ids, vetoes and events on the small hard punches (their own test turns it on)
+    over = ["render.width=1920", "render.height=1080", "moves.min_gap_s=1", "moves.flow=false", "moves.min_cut_step=0"]
     prof = load(profile, hardware="cpu", overrides=[*over, *overrides])
     ctx = Ctx(take=take, outdir=tmp_path / "run", profile=prof)
     pieces = make_pieces([12.0, 3.0, 3.0, 4.0, 3.0])
