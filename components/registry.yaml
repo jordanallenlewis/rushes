@@ -2303,6 +2303,30 @@ components:
   - cuda
   - apple
   notes: Authors .drt timelines offline; hero-video finishing path only.
+- id: pytorch
+  stage: bokeh
+  name: PyTorch
+  repo: https://github.com/pytorch/pytorch
+  homepage: https://pytorch.org
+  licence: BSD-3-Clause
+  licence_flags: []
+  licence_fit_for_core: core
+  pinned_version: 2.9.1
+  update_source:
+    type: pypi
+    id: torch
+  install: pip install "rushes[gpu]" (or the torch build for your GPU from pytorch.org)
+  used_by:
+  - bokeh
+  fallback: the numpy frame path on the CPU (same equations, the reference)
+  format_coverage:
+  - all
+  hardware_profiles:
+  - cuda
+  - rocm
+  - mps
+  notes: Optional. Runs bokeh's static-plate frame work (composite, grain, QA proxies) on any torch GPU device (CUDA,
+    ROCm, Apple MPS, Intel XPU); `hardware.accel = "cpu"` or no GPU keeps the numpy path. Also used by generate-local.
 
 # Model weights fetched by `rushes models fetch <id>` (never hosted by Rushes; every file is an upstream release with a
 # sha256 and size pin; a wrong hash stores nothing). tier: core = permissive licence; plugin = needs --accept-licence.

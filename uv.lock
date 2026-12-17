@@ -3777,6 +3777,9 @@ generate-local = [
     { name = "diffusers" },
     { name = "torch" },
 ]
+gpu = [
+    { name = "torch" },
+]
 graphics = [
     { name = "onnxruntime" },
     { name = "pytesseract" },
@@ -3870,11 +3873,12 @@ requires-dist = [
     { name = "soundfile", specifier = ">=0.12" },
     { name = "starlette", marker = "extra == 'serve'", specifier = ">=0.46" },
     { name = "torch", marker = "extra == 'generate-local'", specifier = ">=2.2" },
+    { name = "torch", marker = "extra == 'gpu'", specifier = ">=2.2" },
     { name = "uharfbuzz", marker = "extra == 'cinetic'", specifier = ">=0.39" },
     { name = "uvicorn", marker = "extra == 'serve'", specifier = ">=0.34" },
     { name = "websockets", marker = "extra == 'serve'", specifier = ">=14" },
 ]
-provides-extras = ["asr", "cut", "audio", "cinetic", "matte", "ocr", "align", "face", "thumbs", "graphics", "cards", "publish", "llm-anthropic", "generate-local", "agent", "cuda", "rocm", "directml", "apple", "all", "serve"]
+provides-extras = ["asr", "cut", "audio", "cinetic", "matte", "ocr", "align", "face", "thumbs", "graphics", "cards", "publish", "llm-anthropic", "generate-local", "gpu", "agent", "cuda", "rocm", "directml", "apple", "all", "serve"]
 
 [package.metadata.requires-dev]
 dev = [
