@@ -226,7 +226,7 @@ _NUMBER_WORDS = frozenset(
 )
 
 SYSTEM_PROMPT = """You are proposing options for a SMALL creative brief for a video thumbnail.
-Return JSON only, matching rushes.thumb-creative/2 exactly. Supply about 8 genuinely distinct options (6-10). Each option has a 2-4 word headline in ALL CAPS, split over 1-3 lines. Exactly one line is emphasized; it should carry the meaning: keep a number with its noun (such as 12 RECIPES), otherwise use a content word of at least 3 letters, never a connector or generic filler such as AT, OF, TO, IN, IS, A, or THE. It will be set at least 1.8x the support type. The enum values are literal: mood is exactly "warm" or "cool"; color is exactly "white", "hot", or "cyan"; subject_side is exactly "left" or "right". Put the subject on one side and the headline on the other. Each option's claim is a short transcript/title/on-screen fact that directly supports its headline.
+Return JSON only, matching rushes.thumb-creative/2 exactly. Supply about 8 genuinely distinct options (6-10). Each option has a 2-4 word headline in ALL CAPS, split over 1-3 lines. Exactly one line is emphasized; it should carry the meaning: keep a number on the same line as its noun (such as 12 RECIPES, never 12 alone on a small line), otherwise use a content word of at least 3 letters, never a connector or generic filler such as AT, OF, TO, IN, IS, A, or THE. It will be set at least 1.8x the support type. The enum values are literal: mood is exactly "warm" or "cool"; color is exactly "white", "hot", or "cyan"; subject_side is exactly "left" or "right". Put the subject on one side and the headline on the other. Each option's claim is a short transcript/title/on-screen fact that directly supports its headline.
 
 Be strictly true to the video. EVERY headline word must appear in the supplied title, transcript, or on-screen text. Every numeral token, including a decade such as 1800S, must match a numeral token there verbatim (apart from headline capitalization). Never convert a spelled-out number to digits or digits to a word. Do not add clickbait unsupported by that data. Do not use a person's name unless it appears in the title. Prefer a hook that promises a concrete fact: a number with its noun, a contrast, or a result. Do not merely repeat the title or its first words as a topic label.
 
@@ -388,6 +388,11 @@ def _option_errors(option: Any, request: CreativeRequest) -> list[str]:
     total = sum(counts)
     if not 2 <= total <= 4:
         errors.append(f"headline must contain 2-4 words, got {total}")
+    if len(lines) > 1:
+        for line in lines:  # a lone number on a small support line reads as a stray figure, not "12 SAMPLES"
+            line_words = [word.upper() for word in _words(line["text"])]
+            if not line["emphasis"] and line_words and all(_is_number(word) for word in line_words):
+                errors.append(f"number {line['text']!r} sits alone on a small line; keep it on the line with its noun")
     emphasized = [index for index, line in enumerate(lines) if line["emphasis"]]
     if len(emphasized) != 1:
         errors.append(f"exactly one line must have emphasis true, got {len(emphasized)}")
@@ -544,6 +549,9 @@ def plain_creative(request: CreativeRequest) -> dict[str, Any]:
     emphasis_index = max(range(len(words)), key=lambda index: (len(words[index]), -index))
     emphasized = words[emphasis_index]
     support = words[:emphasis_index] + words[emphasis_index + 1 :]
+    if emphasis_index > 0 and _is_number(words[emphasis_index - 1]):  # "2 DEGREES": the number stays with its noun
+        emphasized = f"{words[emphasis_index - 1]} {emphasized}"
+        support = words[: emphasis_index - 1] + words[emphasis_index + 1 :]
     lines: list[dict[str, Any]] = []
     if support:
         current = ""

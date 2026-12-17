@@ -2,6 +2,18 @@
 
 Generated from `components/registry.yaml`. Licence tiers: **core** (may be a hard dependency or a called program), **plugin** (opt-in, user-installed, out of process), **reference** (ideas only), **exclude** (not used).
 
+## LUMEN (generative shader backdrops)
+
+- **Tier:** core
+- **Licence:** MIT
+- **Pinned:** `3c544000253721f4da8be28c70e85ddb7911cb3f`  **Update source:** `manual:Leonxlnx/lumenshaders (no releases; bump PIN and TREE_DIGEST in rushes/generate/lumen.py)`
+- **Repo:** https://github.com/Leonxlnx/lumenshaders  **Home:** https://lumenshaders.vercel.app
+- **Install:** `rushes tools install lumen   (the upstream tree at the pinned commit, digest-checked; needs rushes[cards])`
+- **Used by:** motion, thumbnail  **Formats:** all  **Hardware:** cpu, vulkan
+- **Fallback:** the template's plain surface (graphics.backdrop = plain) and the gradient plate (none provider)
+
+Optional local:lumen provider (docs/generate.md). Its own page is driven headless (Playwright Chromium, network refused, seeded); SwiftShader on CPU, about 0.2 s per 960x540 frame. Nothing vendored.
+
 ## HyperFrames
 
 - **Tier:** core (flags: node22, telemetry)

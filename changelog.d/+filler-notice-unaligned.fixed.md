@@ -1,0 +1,1 @@
+The cut now warns that filler, repeat and false-start cuts need aligned word times even when it found no trim: without alignment the recogniser leaves the fillers out. The transcribe and cut docs say what filler cuts need.

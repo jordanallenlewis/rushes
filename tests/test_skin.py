@@ -179,11 +179,39 @@ def test_capped_work_resolution_matches_full_resolution_retouch():
         1,
     ).astype(np.float32)
     mask = np.dstack([mask, mask])
-    reference = retouch_layer_reference(stored, mask, face_w, 0.5, 0.7)[0]
-    current = retouch_layer(stored, mask, face_w, 0.5, 0.7)[0]
+    reference, ref_layer, ref_box, _ = retouch_layer_reference(stored, mask, face_w, 0.5, 0.7)
+    current, cur_layer, cur_box, _ = retouch_layer(stored, mask, face_w, 0.5, 0.7)
+    assert ref_box == cur_box
+    assert float(np.abs(ref_layer - cur_layer).max()) <= 0.1  # the correction field itself: within a tenth of a code
+    # Written through the same fixed dither, a field difference of a few hundredths of a code flips a sample by one
+    # code with about that probability (plain rounding did the same, only at the half-code crossings).
     delta = np.abs(reference.astype(np.int16) - current.astype(np.int16))
     assert delta.max() <= 1
-    assert np.percentile(delta, 99.9) == 0
+    assert float((delta > 0).mean()) <= 0.01
+
+
+def test_dither_round_writes_a_sub_code_change_without_hard_edged_plateaus():
+    """Issue 89: a smooth retouch of a fraction of a code, rounded plainly, becomes flat one-code plateaus whose borders
+    are hard lines. The dithered rounding averages to the computed change over a few pixels, has no long contour, keeps
+    unchanged samples exactly, and uses the same pattern for the same frame position."""
+    from rushes.picture.skin import dither_round
+
+    h, w = 96, 256
+    base = np.full((h, w), 120.0, np.float32)
+    change = np.tile(np.linspace(0.0, 0.9, w, dtype=np.float32), (h, 1))  # a smooth ramp from 0 to 0.9 codes
+    plain = np.rint(base + change) - base
+    dithered = dither_round(base + change, 40, 300) - base
+    # plain rounding: one hard step from 0 to 1 at 0.5 codes, a straight vertical contour down the whole height
+    steps = np.abs(np.diff(plain, axis=1)) > 0
+    assert steps.any(axis=1).all() and int(steps.sum(axis=1).max()) == 1
+    # dithered: the local mean follows the ramp (no step), every sample is within one code of the base
+    local = ndi.uniform_filter(dithered, 8, mode="nearest")
+    assert float(np.abs(local - change)[:, 8:-8].max()) < 0.2
+    assert set(np.unique(dithered)) <= {0.0, 1.0}
+    assert np.array_equal(dither_round(base, 40, 300), base)  # no change stays exactly the source
+    assert np.array_equal(dither_round(base + change, 40, 300), dithered + base)  # fixed pattern per position
+    negative = dither_round(base - change, 0, 0) - base
+    assert abs(float(negative.mean()) + float(change.mean())) < 0.02
 
 
 def test_protect_beard_keeps_the_lower_face_out_of_tone_evening():
