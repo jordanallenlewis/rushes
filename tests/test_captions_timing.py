@@ -525,3 +525,25 @@ def test_speech_break_needs_reading_time_on_both_sides():
     assert len(chunk_words(ws, 32, 2, R, runtime=2.4)) == 2
     assert len(chunk_words(ws, 32, 2, R, runtime=1.9)) == 1
     assert len(chunk_words(ws, 32, 2, Reading(max_cps=6), runtime=3)) == 1
+
+
+def test_a_last_cue_one_frame_from_readable_is_decided_in_whole_frames():
+    """Found by the randomised cut-trim test (#136): trimming a cut a frame earlier moves every later word, and their
+    times are re-rounded to the millisecond. The last word "now" has exactly the 27 frames a cue needs before the edit
+    ends (0.9009 s at 29.97 fps); in seconds the shifted take measured 0.9006 s and the cue was no longer split off,
+    which regrouped the cue before it, far from the cut. The window is now counted in whole frames."""
+    fps = 30000 / 1001
+    words = [
+        [12.928, 13.39, "then", 24],
+        [13.676, 14.273, "okay", 25],
+        [14.373, 14.752, "click", 26],
+        [14.852, 15.361, "so", 27],
+        [15.381, 15.829, "here", 28],
+        [16.391, 16.942, "now", 29],
+    ]
+    d = 1 / fps
+    moved = [[round(a - d, 3), round(b - d, 3), t, i] for a, b, t, i in words]
+    rules = Reading(fps=fps)
+    a = chunk_words(words, 32, 1, rules=rules, runtime=17.292)
+    b = chunk_words(moved, 32, 1, rules=rules, runtime=17.292 - d)
+    assert [c[0][3] for c in a] == [c[0][3] for c in b] == [24, 29]
