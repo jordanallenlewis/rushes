@@ -330,6 +330,8 @@ mode = "running"
 burn = true
 clean_repeats = true
 style = "clean"
+highlight = "auto"   # spoken / keywords / both; auto follows style (highlight = spoken, clean = keywords)
+keyword_colour = ""  # highlight = both: the keywords' colour; empty = a light tint opposite the accent
 max_chars = 32
 lines = 2
 size = 0.05          # v0.3: heavier and a touch larger, readable over bright windows (was 0.045, regular weight)

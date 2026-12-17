@@ -17,6 +17,7 @@ The take's edits.json ``captions`` overrides (``{t, text?, hide?}``, `apply_over
 
 from __future__ import annotations
 
+import colorsys
 import json
 import math
 import re
@@ -1501,6 +1502,29 @@ def accent_marks(words: Sequence[Sequence], C: dict) -> set[int]:
     return marks
 
 
+HIGHLIGHTS = ("spoken", "keywords", "both")
+
+
+def highlight_mode(C: dict) -> str:
+    """What the running captions emphasise: ``spoken`` (the active word follows the speech), ``keywords`` (the
+    ``accent_numbers`` / ``accent_words`` marks) or ``both``. ``captions.highlight`` wins when set; ``auto`` (or an
+    older config without it) follows ``captions.style``: highlight -> spoken, clean -> keywords."""
+    h = str(C.get("highlight") or "auto")
+    if h in HIGHLIGHTS:
+        return h
+    return "spoken" if C.get("style") == "highlight" else "keywords"
+
+
+def keyword_tint(active_hex: str) -> str:
+    """The default ``captions.keyword_colour`` beside an active word in ``active_hex``: the opposite hue, kept light
+    (lightness 0.75-0.85, never white) so it reads on the dark outline and never looks like the active word."""
+    h = active_hex.lstrip("#")
+    r, g, b = (int(h[i : i + 2], 16) / 255 for i in (0, 2, 4))
+    hue, light, sat = colorsys.rgb_to_hls(r, g, b)
+    r, g, b = colorsys.hls_to_rgb((hue + 0.5) % 1.0, min(max(light, 0.75), 0.85), sat if sat > 0.2 else 0.6)
+    return "#" + "".join(f"{round(v * 255):02X}" for v in (r, g, b))
+
+
 def build_subs(
     chunks: list[list[list]],
     ctx_cfg: dict,
@@ -1564,8 +1588,14 @@ def build_subs(
         return f"{{\\an2\\pos({x},{y}){blur if glow else soft}}}", "CapHalo" if glow else "Cap"
 
     ass_c = lambda h: f"&H00{h[4:6]}{h[2:4]}{h[0:2]}&"  # noqa: E731  (ASS colours are BGR)
-    acc_ass = ass_c((B.get("accent_color") or "#FFFFFF").lstrip("#"))
-    mark_ass = ass_c((B.get("accent_color") or EMPHASIS_ACCENT).lstrip("#"))  # accent words: never white on white
+    mode = highlight_mode(C)
+    explicit = str(C.get("highlight") or "auto") in HIGHLIGHTS
+    mark_hex = B.get("accent_color") or EMPHASIS_ACCENT  # accent words: never white on white
+    # the active word: an explicit captions.highlight never goes white on white either; auto keeps the older output
+    acc_ass = ass_c((mark_hex if explicit else B.get("accent_color") or "#FFFFFF").lstrip("#"))
+    mark_ass = ass_c(mark_hex.lstrip("#"))
+    if mode == "both":  # keywords take a second colour so the active word stays the one that stands out
+        mark_ass = ass_c((C.get("keyword_colour") or keyword_tint(mark_hex)).lstrip("#"))
     txt_ass = ass_c((B.get("text_color") or "#FFFFFF").lstrip("#"))
     esc = lambda s: s.replace("{", "(").replace("}", ")").replace("\\", "/")
     scrim = lambda k: float((placed[k].get("scrim") or 0.0) if placed and k < len(placed) else 0.0)  # noqa: E731
@@ -1589,7 +1619,7 @@ def build_subs(
                 lead, tail = placed[ci].get("scrim_fade") or (0.08, 0.08)
                 fin_ms, fout_ms = round(1000 * float(lead)), round(1000 * float(tail))
                 run_on = False
-            fad = f"\\fad({fin_ms},{fout_ms})" if C["style"] == "clean" else ""
+            fad = f"\\fad({fin_ms},{fout_ms})" if mode == "keywords" else ""
             alpha = f"&H{round(255 * (1 - scrim(ci))):02X}&"
             subs.append(
                 pysubs2.SSAEvent(
@@ -1601,8 +1631,8 @@ def build_subs(
                     f"\\1c{ass_c(scrim_ass)}\\1a{alpha}{fad}\\p1}}{shape}",
                 )
             )
-        if C["style"] == "clean":
-            marks = accent_marks([x for ln in lines for x in ln], C)
+        marks = accent_marks([x for ln in lines for x in ln], C) if mode != "spoken" else set()
+        if mode == "keywords":
             if marks:
                 rows, k = [], 0
                 for ln in lines:
@@ -1630,8 +1660,10 @@ def build_subs(
             for ln in lines:
                 seg = []
                 for x in ln:
-                    # colour only, same weight: a bold active word is wider and reflows the centred line (jitter)
-                    seg.append(f"{{\\1c{acc_ass}}}{esc(x[2])}{{\\1c{txt_ass}}}" if k == i else esc(x[2]))
+                    # colour only, same weight: a bold active word is wider and reflows the centred line (jitter);
+                    # a keyword that is also the active word shows the active colour
+                    tint = acc_ass if k == i else mark_ass if k in marks else None
+                    seg.append(f"{{\\1c{tint}}}{esc(x[2])}{{\\1c{txt_ass}}}" if tint else esc(x[2]))
                     k += 1
                 parts.append(" ".join(seg))
             subs.append(pysubs2.SSAEvent(start=ms(s0), end=ms(s1), style=sty, layer=1, text=pos + "\\N".join(parts)))
@@ -2250,7 +2282,7 @@ def captions(ctx: Ctx) -> None:
                 rules,
                 runtime,
                 spans=spans,
-                accent=C if C.get("style") == "clean" else None,
+                accent=C if highlight_mode(C) != "spoken" else None,
                 pictures=pictures,
             ),
             "reading": asdict(rules),

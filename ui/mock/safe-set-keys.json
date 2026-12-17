@@ -54,6 +54,8 @@
  "captions.emphasis_min_gap",
  "captions.emphasis_overlays",
  "captions.halo_above",
+ "captions.highlight",
+ "captions.keyword_colour",
  "captions.lines",
  "captions.max_chars",
  "captions.max_cps",

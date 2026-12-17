@@ -1383,6 +1383,21 @@ SPEC: dict[str, dict[str, tuple]] = {
             "clean = phrase appears; highlight = active word emphasised (vertical formats).",
             {"enum": ["clean", "highlight"]},
         ),
+        "highlight": (
+            S,
+            "What running captions emphasise: spoken = the active word follows the speech word by word (from the "
+            "aligned word times); keywords = the accent_numbers / accent_words marks; both = the active word plus "
+            "the keywords in keyword_colour (an active keyword shows the active colour). Colour only, so the centred "
+            "line never reflows. auto follows style (highlight = spoken, clean = keywords). Shorts always show the "
+            "active word (both keeps the keywords there too).",
+            {"enum": ["auto", "spoken", "keywords", "both"]},
+        ),
+        "keyword_colour": (
+            S,
+            'highlight = both: the keywords\' colour, "#RRGGBB"; empty = a light tint opposite the accent colour, '
+            "distinct from the active word.",
+            {"pattern": "^(#[0-9A-Fa-f]{6})?$"},
+        ),
         "max_chars": (I, "Maximum characters per caption line.", {"minimum": 8, "maximum": 80}),
         "lines": (I, "Lines per caption (1 or 2).", {"minimum": 1, "maximum": 2}),
         "size": (F, "Font size as a share of the frame height.", {"minimum": 0.01, "maximum": 0.2}),
@@ -1465,13 +1480,15 @@ SPEC: dict[str, dict[str, tuple]] = {
         "scrim_opacity": (F, "The scrim's opacity (0..1).", {"minimum": 0, "maximum": 1}),
         "accent_numbers": (
             B,
-            "Running captions, clean style: paint every number (a word with a digit, or a number word such as two or "
-            "ten) in the brand accent colour (#FFD34D without one). The weight never changes, so the line never reflows.",
+            "Running captions, highlight = keywords or both (the clean style): paint every number (a word with a digit, "
+            "or a number word such as two or ten) in the brand accent colour (#FFD34D without one; keyword_colour with "
+            "highlight = both). The weight never changes, so the line never reflows.",
             {},
         ),
         "accent_words": (
             L,
-            'Running captions, clean style: phrases painted in the accent colour wherever a cue holds them whole, e.g. ["a fifth", "sea level rise"].',
+            "Running captions, highlight = keywords or both (the clean style): phrases painted in the accent colour "
+            '(keyword_colour with highlight = both) wherever a cue holds them whole, e.g. ["a fifth", "sea level rise"].',
             {"items": {"type": S}},
         ),
         "emphasis_build": (B, "Emphasis mode: reveal the exact phrase one spoken word at a time.", {}),

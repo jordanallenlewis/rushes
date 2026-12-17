@@ -66,6 +66,13 @@ PIP_DROPPED = (
 )
 
 
+def short_highlight(ctx: Ctx) -> str:
+    """A Short always follows the speech word by word: ``captions.highlight = both`` keeps its keyword marks there too
+    and an explicit ``spoken`` stays explicit; anything else is ``auto`` (the highlight style)."""
+    h = str(ctx.p("captions.highlight", "auto") or "auto")
+    return h if h in ("spoken", "both") else "auto"
+
+
 def find_windows(spans: list[dict], min_s: float, max_s: float, count: int) -> list[dict]:
     """spans: [{id, t0, t1, text}] in output time, in order. Returns non-overlapping best windows."""
     cands = []
@@ -426,6 +433,7 @@ def render_fit(ctx: Ctx, k: int, T0: float, T1: float, aud: Path) -> dict:
         H,
         {
             "style": "highlight",
+            "highlight": short_highlight(ctx),
             "max_chars": min(int(ctx.p("captions.max_chars")), 18),
             "lines": 2,
             "size": 0.05,
@@ -611,7 +619,13 @@ def render_reframe(ctx: Ctx, k: int, win: dict, S0: int, S1: int, spans: list[di
         ctx,
         W,
         H,
-        {"style": "highlight", "max_chars": min(int(ctx.p("captions.max_chars")), CAP_CHARS), "lines": 2, "size": CAP_SIZE},
+        {
+            "style": "highlight",
+            "highlight": short_highlight(ctx),
+            "max_chars": min(int(ctx.p("captions.max_chars")), CAP_CHARS),
+            "lines": 2,
+            "size": CAP_SIZE,
+        },
     )
     cfg["captions"]["position"] = band["baseline"]
     ass = ctx.w(f"short{k}.ass")

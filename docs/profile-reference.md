@@ -424,6 +424,8 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `burn` | boolean |  | Burn captions into the master. |
 | `clean_repeats` | boolean |  | Conservative stutter cleanup: only for resolved English (configured English, or the detected language when transcribe.language is auto), collapse an immediate case-insensitive repeat of a, an, the, and, but, or, I, we, he, she, they, our or your (never prepositions, so, it, you or my, which can legitimately double: sign in in Chrome). Both tokens must be punctuation-free, in the same cue and sentence, no more than 0.3 s apart, with no edit cut between them. Every other word is kept. Caption text overrides stay verbatim. |
 | `style` | string | `clean`, `highlight` | clean = phrase appears; highlight = active word emphasised (vertical formats). |
+| `highlight` | string | `auto`, `spoken`, `keywords`, `both` | What running captions emphasise: spoken = the active word follows the speech word by word (from the aligned word times); keywords = the accent_numbers / accent_words marks; both = the active word plus the keywords in keyword_colour (an active keyword shows the active colour). Colour only, so the centred line never reflows. auto follows style (highlight = spoken, clean = keywords). Shorts always show the active word (both keeps the keywords there too). |
+| `keyword_colour` | string |  | highlight = both: the keywords' colour, "#RRGGBB"; empty = a light tint opposite the accent colour, distinct from the active word. |
 | `max_chars` | integer | 8..80 | Maximum characters per caption line. |
 | `lines` | integer | 1..2 | Lines per caption (1 or 2). |
 | `size` | number | 0.01..0.2 | Font size as a share of the frame height. |
@@ -447,8 +449,8 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `scrim` | string | `auto`, `always`, `off` | A soft, rounded, low-alpha dark box behind a cue so it stays legible over detail: auto = only where the picture under the cue's box is busy (scrim_busy; B-roll graphics such as a year counter or a chart axis in the band), always = behind every cue, off = never (qa gate caption_legibility). The baseline never moves. |
 | `scrim_busy` | number | 0..1 | Share of strong-edge pixels in a cue's box (the composited picture: the B-roll clip while one shows) above which scrim = auto draws the scrim, and above which qa gate caption_legibility checks the cue's contrast. |
 | `scrim_opacity` | number | 0..1 | The scrim's opacity (0..1). |
-| `accent_numbers` | boolean |  | Running captions, clean style: paint every number (a word with a digit, or a number word such as two or ten) in the brand accent colour (#FFD34D without one). The weight never changes, so the line never reflows. |
-| `accent_words` | array |  | Running captions, clean style: phrases painted in the accent colour wherever a cue holds them whole, e.g. ["a fifth", "sea level rise"]. |
+| `accent_numbers` | boolean |  | Running captions, highlight = keywords or both (the clean style): paint every number (a word with a digit, or a number word such as two or ten) in the brand accent colour (#FFD34D without one; keyword_colour with highlight = both). The weight never changes, so the line never reflows. |
+| `accent_words` | array |  | Running captions, highlight = keywords or both (the clean style): phrases painted in the accent colour (keyword_colour with highlight = both) wherever a cue holds them whole, e.g. ["a fifth", "sea level rise"]. |
 | `emphasis_build` | boolean |  | Emphasis mode: reveal the exact phrase one spoken word at a time. |
 | `emphasis_overlays` | boolean |  | Emphasis mode: allow a card during graphics cards or B-roll; false keeps those picture moments clear. |
 | `emphasis_max_per_min` | number | 0..12 | Emphasis mode: maximum cards per minute of edited runtime (the total is rounded down, with one allowed in a short edit). |
