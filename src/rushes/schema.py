@@ -939,14 +939,16 @@ SPEC: dict[str, dict[str, tuple]] = {
             "file: glob in the take folder (kept out of ingest.main and ingest.cam); phrases: spoken words that place "
             "it (case-insensitive, the last word a prefix); kind: data (a chart or map to read: stays up min_read_s, "
             "eased in and out) or footage; min_s / max_s: span length (default 4 / 14); min_read_s: a data span runs "
-            "on through the next sentences to at least this, or is left out (default 8 for data, -1 = default); "
+            "on through the next sentences to at least this fully visible (fades not counted), or is left out (default 8 for "
+            "data, capped at max_s, -1 = default); any insert whose picture is dense with text, axes or outlines is a "
+            "data visual too and stays up its measured read time (2.5-8 s), above max_s if need be; "
             "window: which part of the clip shows: auto (a time hint, a spoken year, the end of a cumulative "
             "animation, else the start), start or end; at_s: clip second the window starts at (-1 = none); years: "
             "[first, last] year the clip runs through, so a spoken year or decade picks the window; cumulative: the "
             "animation builds up to its end (auto shows the end); playback: restart (from the clip start each time) "
             "or continue; overrun: hold (freeze the last frame), slow (stretch the window down to half speed, then "
             "hold) or loop (crossfaded); layout: screen+cam (the speaker in the camoverlay card over it) or screen "
-            "(B-roll only); transition_s: this insert's crossfade (data: 1 s eased; -1 = default).",
+            "(B-roll only); transition_s: this insert's crossfade (data: 0.2 s eased; -1 = default).",
             {
                 "additionalProperties": {
                     "type": "object",
@@ -1667,6 +1669,12 @@ SPEC: dict[str, dict[str, tuple]] = {
             "Picked frames: face-crop focus (variance of the Laplacian) over the take's sharp-face level (90th "
             "percentile); softer faces rank below every sharp one and fail gate frame_flattering.",
             {"minimum": 0, "maximum": 1.5},
+        ),
+        "max_edge_halo": (
+            F,
+            "Largest mean brightness lift (luma 0-255) the composite may show in a 6 px ring just outside the cut-out "
+            "over the plate there: a bright fringe carried over from the source background (gate edge_halo).",
+            {"minimum": 0, "maximum": 255},
         ),
         "defringe_px": (
             F,

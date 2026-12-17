@@ -501,8 +501,8 @@ class Client:
     def _http_error(self, e: urllib.error.HTTPError, method: str, path: str) -> EngineError:
         try:
             info = json.loads(e.read() or b"{}")
-        except ValueError:
-            info = {}
+        except (ValueError, OSError, http.client.HTTPException):  # a worker that answers and then resets the connection
+            info = {}  # still gives its status code: classify by that rather than crash the run with a raw socket error
         err = info.get("error") if isinstance(info, dict) else None
         msg = (err.get("message") if isinstance(err, dict) else None) or (info.get("message") if isinstance(info, dict) else None)
         msg = msg or (err if isinstance(err, str) else "") or e.reason
