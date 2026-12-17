@@ -141,15 +141,31 @@ def endpoint(settings: dict[str, Any]) -> str:
     return url
 
 
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
 def _origin(url: str) -> tuple[str, str, int | None]:
-    """Scheme, host and port of ``url`` (the default port filled in), the unit a bearer token is scoped to."""
+    """Scheme, host and effective port of ``url`` (a missing port becomes the scheme's default), the unit a bearer
+    token is scoped to. A malformed port gives ``-1``, which matches no real origin."""
     parts = urllib.parse.urlsplit(url)
     scheme = parts.scheme.lower()
     try:
         port = parts.port
     except ValueError:
-        port = None
-    return scheme, (parts.hostname or "").lower(), port or {"http": 80, "https": 443}.get(scheme)
+        port = -1
+    if port is None:
+        port = _DEFAULT_PORTS.get(scheme)
+    return scheme, (parts.hostname or "").lower(), port
+
+
+def _same_origin(url: str, base: str) -> bool:
+    """``url`` is on exactly the configured endpoint's origin: same scheme, host and effective port, and no user-info
+    of its own (``http://ours@elsewhere/`` and the like). Only then may it carry the WanGP token."""
+    given, ours = urllib.parse.urlsplit(url), urllib.parse.urlsplit(base)
+    if (given.username, given.password) != (ours.username, ours.password):
+        return False
+    origin = _origin(url)
+    return origin[2] != -1 and bool(origin[1]) and origin == _origin(base)
 
 
 class _SameOriginRedirects(urllib.request.HTTPRedirectHandler):
@@ -388,17 +404,20 @@ def _download_url(base: str, descriptor: dict[str, Any]) -> str:
         raise WanGPError(f"create_gallery_download gave no URL: {json.dumps(descriptor)[:200]}")
     if url.startswith("/"):
         return base + url
-    given, ours = urllib.parse.urlsplit(url), urllib.parse.urlsplit(base)
-    if (given.scheme, given.hostname) != (ours.scheme, ours.hostname):
+    if not _same_origin(url, base):
         # WanGP builds absolute URLs from its own listen address; behind a proxy or door only the path is meaningful.
+        # Anything not on exactly our origin (another port, scheme or host, or user-info) is rebased, so the token
+        # never leaves the configured endpoint.
+        given = urllib.parse.urlsplit(url)
         return base + urllib.parse.urlunsplit(("", "", given.path, given.query, ""))
     return url
 
 
-def _download(url: str, output: Path, deadline: float, token: str) -> None:
+def _download(url: str, output: Path, deadline: float, token: str, base: str | None = None) -> None:
     """GET ``url`` into ``output``; every read is bounded by ``deadline`` (time.monotonic), so a slow or stalled
-    transfer ends at the attempt's timeout."""
-    headers = {"Authorization": f"Bearer {token}"} if token else {}
+    transfer ends at the attempt's timeout. The token goes only to an exact origin match with ``base`` (the
+    configured endpoint; ``url`` itself when not given)."""
+    headers = {"Authorization": f"Bearer {token}"} if token and _same_origin(url, base or url) else {}
     req = urllib.request.Request(url, headers=headers)
     output.parent.mkdir(parents=True, exist_ok=True)
     try:
@@ -533,7 +552,7 @@ class WanGPProvider(Provider):
         named = descriptor.get("filename") or item.get("filename") or item.get("path") or ""
         suffix = Path(str(named)).suffix.lower() or request.output.suffix
         target = request.output.with_suffix(suffix)
-        _download(_download_url(base, descriptor), target, deadline, token)
+        _download(_download_url(base, descriptor), target, deadline, token, base)
         model = str(item.get("model_type") or result.get("model_type") or wanted["template"])
         return Generated(target, model=f"wangp:{model}", id=job or str(item["media_id"]))
 

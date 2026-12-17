@@ -696,3 +696,57 @@ def test_a_refused_call_does_not_mark_the_server_unreachable(monkeypatch, tmp_pa
     with pytest.raises(wangp.WanGPError, match="model not downloaded"):
         provider.generate(request)
     assert provider.available(settings)
+
+
+BASE = "http://gpu.lan:7866"
+REL = "/wangp_api/files/download/tok"
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        f"http://gpu.lan:7866{REL}",
+        f"http://GPU.lan:7866{REL}",
+        f"http://gpu.lan:7866{REL}?x=1",
+    ],
+)
+def test_a_download_url_on_exactly_our_origin_is_kept_and_gets_the_token(url):
+    assert wangp._download_url(BASE, {"download_url": url}) == url
+    assert wangp._same_origin(url, BASE)
+
+
+def test_default_ports_are_normalised_in_the_origin_check():
+    assert wangp._same_origin(f"https://gpu.lan:443{REL}", "https://gpu.lan")
+    assert wangp._same_origin(f"https://gpu.lan{REL}", "https://gpu.lan:443")
+    assert wangp._same_origin(f"http://gpu.lan:80{REL}", "http://gpu.lan")
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        f"http://gpu.lan:7867{REL}",  # same host, another port: an unrelated service
+        f"http://gpu.lan{REL}",  # same host, default port
+        f"https://gpu.lan:7866{REL}",  # another scheme
+        f"http://other.lan:7866{REL}",  # another host
+        "http://gpu.lan:7866" + chr(64) + f"evil.lan:7866{REL}",  # user-info trick: the host is evil.lan
+        "http://someone" + chr(64) + f"gpu.lan:7866{REL}",  # user-info of its own on our host
+        f"http://gpu.lan:notaport{REL}",  # malformed port
+    ],
+)
+def test_a_download_url_off_our_origin_is_rebased_and_never_gets_the_token(url):
+    assert not wangp._same_origin(url, BASE)
+    assert wangp._download_url(BASE, {"download_url": url}) == BASE + REL
+
+
+def test_the_token_goes_only_to_the_configured_origin_not_another_port_on_the_same_host(tmp_path, elsewhere):
+    ours = _Hop(_ok)
+    try:
+        decoy = f"{elsewhere.url}{REL}"  # 127.0.0.1, another port: an unrelated service on the same host
+        assert not wangp._same_origin(decoy, ours.url)
+        wangp._download(decoy, tmp_path / "a.bin", time.monotonic() + 5, "dummy-test-token", ours.url)
+        url = wangp._download_url(ours.url, {"download_url": decoy})
+        wangp._download(url, tmp_path / "b.bin", time.monotonic() + 5, "dummy-test-token", ours.url)
+    finally:
+        ours.close()
+    assert all("Authorization" not in h for h in elsewhere.seen)
+    assert ours.seen[0].get("Authorization") == "Bearer dummy-test-token"
