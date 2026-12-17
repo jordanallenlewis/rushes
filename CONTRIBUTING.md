@@ -71,6 +71,11 @@ need a real model or Node are marked (`slow`, `node`) and skip themselves when i
 `uv sync` if you work on transcription. `uv run rushes doctor` shows what ffmpeg, GPUs and optional tools were found;
 optional tools reported as missing are normal.
 
+**Run `scripts/check-fast.sh` before every push** (about 30 s to a minute): ruff check and format, `uv lock --check`, the
+scrub check, the changelog build, the CI-policy tests, action pinning, actionlint and zizmor. These are the gates that
+fail most pull requests; `--fix` formats first. CI shards the test suite 3 ways (`RUSHES_TEST_SHARD=2/3 uv run pytest`
+runs one slice).
+
 Run the checks CI runs (the same commands, in the order CI runs them):
 
 ```bash

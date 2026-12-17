@@ -215,3 +215,29 @@ def sample_run(_sample_run_base, tmp_path, monkeypatch) -> SampleRun:
     monkeypatch.setenv("RUSHES_CACHE", str(dst / "usercache"))
     info = json.loads((dst / "session.json").read_text())
     return SampleRun(dst / "take", dst / "out", info["rc"], info["envelope"], info["network"], info["seconds"], dst)
+
+
+def pytest_collection_modifyitems(config, items):
+    """CI sharding without a plugin: RUSHES_TEST_SHARD="2/3" keeps only the second of three deterministic slices.
+
+    Whole files go to the lightest shard first (largest file first, weight = number of tests), so module fixtures stay
+    together and every shard computes the same split. Every test lands in exactly one shard; unset = run everything.
+    """
+    spec = os.environ.get("RUSHES_TEST_SHARD", "")
+    if not spec:
+        return
+    index, count = (int(x) for x in spec.split("/"))
+    assert 1 <= index <= count, f"RUSHES_TEST_SHARD={spec!r}"
+    files: dict[str, list] = {}
+    for item in items:
+        files.setdefault(item.nodeid.split("::")[0], []).append(item)
+    load = [0] * count
+    owner: dict[str, int] = {}
+    for name, its in sorted(files.items(), key=lambda kv: (-len(kv[1]), kv[0])):
+        k = load.index(min(load))
+        owner[name] = k
+        load[k] += len(its)
+    keep = [i for i in items if owner[i.nodeid.split("::")[0]] == index - 1]
+    deselected = [i for i in items if owner[i.nodeid.split("::")[0]] != index - 1]
+    config.hook.pytest_deselected(items=deselected)
+    items[:] = keep

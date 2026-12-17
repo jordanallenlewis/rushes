@@ -43,6 +43,7 @@ uv run ty check src                  # non-blocking
 uv run pytest -q -n auto -m "not budget and not e2e and not smoke"  # units: what a PR's CI runs (fast tier)
 uv run pytest -q                     # everything incl. the e2e video edit (needs ffmpeg): what the merge queue runs
 scripts/scrub_check.sh        # must pass before every commit
+scripts/check-fast.sh            # run before every push: lint, format, lock, scrub, actionlint, zizmor (~1 min)
 ```
 
 ## Rules
