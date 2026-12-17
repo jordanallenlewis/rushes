@@ -47,7 +47,6 @@ DEPRECATED_THUMBNAIL_KEYS = frozenset(
         "thumbnails.engine",
         "thumbnails.face_range",
         "thumbnails.hook_words",
-        "thumbnails.max_edge_halo",
         "thumbnails.max_words",
         "thumbnails.min_background_detail",
         "thumbnails.min_background_luma",

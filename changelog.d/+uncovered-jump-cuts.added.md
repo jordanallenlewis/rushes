@@ -1,0 +1,1 @@
+qa now lists every jump cut a viewer still sees (the face visibly jumps and no B-roll, dissolve or deliberate reframe covers it, including chapter starts and 4-6% punches that read as accidents) as a notice with its time and reason.

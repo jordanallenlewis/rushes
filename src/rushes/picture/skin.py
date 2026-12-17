@@ -28,6 +28,7 @@ __all__ = [
     "OVAL",
     "SWS_FLAGS",
     "face_box",
+    "dither_round",
     "face_width",
     "luma",
     "mask_edge_width",
@@ -446,6 +447,23 @@ def retouch_layer_resolve(
     return resolved, (d, prepared.box)
 
 
+def dither_round(x: np.ndarray, y0: int = 0, x0: int = 0) -> np.ndarray:
+    """``x`` rounded to whole codes with a fixed screen-space dither (interleaved gradient noise; ``(y0, x0)`` is the
+    array's top-left pixel in the frame, so the pattern stays put from frame to frame).
+
+    The retouch changes skin by a fraction of a code. Plain rounding turns such a smooth change into flat one-code
+    plateaus with hard borders wherever it crosses half a code (issue 89); with the dither the written change averages to
+    the computed one over a few pixels, with no contour. An unchanged integer sample stays exactly itself (the
+    thresholds lie in [0, 1))."""
+    h, w = x.shape[:2]
+    yy = np.arange(y0, y0 + h, dtype=np.float64)[:, None]
+    xx = np.arange(x0, x0 + w, dtype=np.float64)[None, :]
+    t = np.modf(52.9829189 * np.modf(0.06711056 * xx + 0.00583715 * yy)[0])[0].astype(np.float32)
+    if x.ndim == 3:
+        t = t[..., None]
+    return np.floor(np.asarray(x, np.float32) + t)
+
+
 def retouch_layer_render(
     prepared: PreparedRetouch,
 ) -> tuple[np.ndarray, np.ndarray | None, tuple[int, int, int, int]]:
@@ -457,7 +475,7 @@ def retouch_layer_render(
     if roi is None or mt is None or mr is None or d is None:
         return out, None, prepared.box
     layer = (np.float32(prepared.full * prepared.strength) * (mt * d[..., :3] + mr * d[..., 3:])).astype(np.float32)
-    out[y0:y1, x0:x1] = np.clip(np.rint(roi + layer), 0, prepared.full).astype(frame.dtype)
+    out[y0:y1, x0:x1] = np.clip(dither_round(roi + layer, y0, x0), 0, prepared.full).astype(frame.dtype)
     return out, layer, (x0, y0, x1, y1)
 
 

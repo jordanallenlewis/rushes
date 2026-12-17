@@ -175,3 +175,54 @@ def srt_time(x: float) -> str:
 def mmss(t: float) -> str:
     t = int(t)
     return f"{t // 3600}:{t // 60 % 60:02d}:{t % 60:02d}" if t >= 3600 else f"{t // 60}:{t % 60:02d}"
+
+
+def link_into_place(src: Path, dst: Path) -> None:
+    """Hard-link (or copy) ``src`` to ``dst`` through a temporary name, leaving no temporary file on any path.
+
+    ``rename(2)`` does nothing when both names are hard links to the same file, so a cache hit that links the entry
+    ``dst`` already points at used to leave the temporary link behind on every run (issue 205)."""
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        if os.path.samefile(src, dst):
+            return
+    except OSError:
+        pass  # dst missing (or src unreadable: the link below raises the real error)
+    tmp = dst.with_name(f".{dst.name}.{os.getpid()}.tmp")
+    tmp.unlink(missing_ok=True)
+    try:
+        try:
+            os.link(src, tmp)
+        except OSError:
+            shutil.copy2(src, tmp)
+        os.replace(tmp, dst)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+_TEMP_PID = re.compile(r"^\..+\.(\d+)(?:\.tmp|\.repair\.mkv)$")
+
+
+def _pid_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True  # exists, owned by someone else
+    return True
+
+
+def remove_stale_temps(folder: Path) -> int:
+    """Remove temporary files (``.<name>.<pid>.tmp``, ``.<stem>.<pid>.repair.mkv``) a crashed or killed earlier run
+    left in ``folder``: those whose writer process is gone. A live writer's files are kept. Returns how many went."""
+    removed = 0
+    for p in folder.glob(".*"):
+        m = _TEMP_PID.match(p.name)
+        if not m or not p.is_file():
+            continue
+        pid = int(m.group(1))
+        if pid == os.getpid() or not _pid_alive(pid):
+            p.unlink(missing_ok=True)
+            removed += 1
+    return removed
