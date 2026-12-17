@@ -24,7 +24,7 @@ from rushes.templates import resolve
 
 from .conftest import has_ffmpeg
 
-skia = pytest.importorskip("skia", reason="the cinetic extra (skia-python) is not installed")
+skia = pytest.importorskip("skia", reason="the cinetic extra (skia-python) or its system libEGL is missing", exc_type=ImportError)
 ffmpeg_only = pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
 
 # A stand-in for Cinetic Studio's kinetic.py / lettering.py: the same call shapes, drawn with plain Skia text.
