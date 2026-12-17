@@ -1,0 +1,1 @@
+A delivery encode that stops making progress (FFmpeg 9.1's AAC encoder could hang at 384k on some audio) is now stopped after five minutes and retried once with AAC at 320k, or fails with a clear message, instead of hanging the run. ffmpeg no longer inherits the terminal's stdin.
