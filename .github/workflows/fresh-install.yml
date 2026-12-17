@@ -168,8 +168,7 @@ jobs:
       - name: rushes doctor
         run: '"$VENV_BIN/rushes" doctor'
       - name: First run on the CC0 sample take (README), CPU only
-        # FFmpeg 9.1 (Homebrew, Windows builds) hangs in the AAC encode: issue #11. Non-blocking there until fixed.
-        continue-on-error: ${{ runner.os != 'Linux' }}
+        # Blocking on every OS: a stuck delivery encode is stopped and retried or fails clearly (#11), never hangs.
         timeout-minutes: 10
         run: |
           cp -R examples/sample-take "$RUNNER_TEMP/sample-take"
@@ -256,8 +255,7 @@ jobs:
       - name: rushes doctor
         run: '"$VENV_BIN/rushes" doctor'
       - name: First run on the CC0 sample take (README), CPU only
-        # FFmpeg 9.1 (Homebrew, Windows builds) hangs in the AAC encode: issue #11. Non-blocking there until fixed.
-        continue-on-error: true
+        # Blocking: a stuck delivery encode is stopped and retried or fails clearly (#11), it never hangs.
         timeout-minutes: 10
         run: |
           cp -R examples/sample-take "$RUNNER_TEMP/sample-take"

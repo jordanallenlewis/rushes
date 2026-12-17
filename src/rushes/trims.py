@@ -59,6 +59,7 @@ _BREAK = re.compile(r"[,;:\-–—…]$|\.\.\.$")
 BREAK_PAUSE = 0.15  # s: a pause this long before a restart counts as a break
 TAIL = 0.08  # s kept after a kept word's last letter onset (CTC spike), at least
 HEAD = 0.03  # s kept before a kept word's first letter onset, at least
+RELEASE_S = 0.2  # sound this soon after a kept word's last letter is its release (a decay, a stop's burst): kept
 
 
 def norm(w: str) -> str:
@@ -458,6 +459,27 @@ def _quietest(env: np.ndarray, hop: float, lo: float, hi: float, prefer_late: bo
     return round((a + k) * hop, 4)
 
 
+def valley(env: np.ndarray, hop: float, a: float, b: float, thr: float) -> float | None:
+    """The deepest frame in ``[a, b]`` when it is quiet (at or under ``thr``): where one sound ends and the next starts.
+    None when nothing between them is quiet (continuous speech)."""
+    i0, i1 = max(0, math.ceil(a / hop)), min(len(env) - 1, math.floor(b / hop))
+    if i1 < i0:
+        return None
+    k = i0 + int(np.argmin(env[i0 : i1 + 1]))
+    return round(k * hop, 4) if env[k] <= thr else None
+
+
+def _release_end(env: np.ndarray, hop: float, t: float, until: float, thr: float) -> float | None:
+    """The end of kept word ``t``'s release: one frame past its last sounding frame (over ``thr``) within ``RELEASE_S``
+    after ``t`` and before ``until`` (the removed sound's onset). A final stop's burst after its closure ("climate"),
+    or a long decay, is part of the word: a cut inside it clips the word. None when nothing sounds there."""
+    i0, i1 = max(0, math.ceil(t / hop)), min(len(env) - 1, math.floor(min(until, t + RELEASE_S) / hop) - 1)
+    if i1 < i0:
+        return None
+    hot = np.flatnonzero(env[i0 : i1 + 1] > thr)
+    return round((i0 + int(hot[-1]) + 1) * hop, 4) if len(hot) else None
+
+
 def refine(
     found: list[dict],
     words: list[dict],
@@ -483,10 +505,11 @@ def refine(
     frames first. No room (or a word would): ``why: tight``; a removal shorter than ``min_trim``: ``why: min_trim``. The words a removal takes out are listed in
     the EDL (``trimmed_words``), so captions never show them whatever their aligned times say."""
     floor = edges.speech_relative_floor(env)
+    thr = floor + edges.VOICED_DB
     loud = _loud_level(env)
     end = len(env) * hop
-    for g in _groups(found):
-        w0, w1 = g[0]["w0"], g[-1]["w1"]
+
+    def span(w0: int, w1: int) -> tuple[str | None, float, float]:
         first, last = words[w0], words[w1]
         prev = words[w0 - 1] if w0 > 0 else None
         nxt = words[w1 + 1] if w1 + 1 < len(words) else None
@@ -495,9 +518,25 @@ def refine(
         n_start = sound_span(nxt)[0] if nxt else end
         lo = p_end + TAIL if prev else max(0.0, first["t0"] - 0.5)
         hi = n_start - HEAD if nxt else min(end, last["t1"] + 0.5)
-        why = None
+        # Where the removed sound starts and ends, and where the kept words' own sound ends and starts: each voiced run
+        # is walked from the aligned time only as far as the deepest quiet frame between the two words, so a kept
+        # word's decay that stays a little over the voiced level never joins the removed filler's run (which made the
+        # cut land inside the kept word, or gave up as "tight").
+        r_on = r_off = k_on = None
+        if prev and (v := valley(env, hop, p_end, first["t0"], thr)) is not None:
+            r_on = edges.onset_back(env, first["t0"], floor, lo=v, hop=hop)
+        if nxt and (v := valley(env, hop, last["t1"], n_start, thr)) is not None:
+            k_on = edges.onset_back(env, n_start, floor, lo=v, hop=hop)
+            r_off = min(edges.voice_end(env, last["t1"], floor, hi=k_on, hop=hop), v)
+        why, c0, c1 = None, 0.0, 0.0
         if hi - lo < min_trim:  # give up the handles on kept speech before giving up a continuous restart
             lo, hi = p_end, n_start
+        else:  # keep the kept words' release and onset whole when the removed sound leaves room for them
+            rel = _release_end(env, hop, p_end, r_on, thr) if prev and r_on is not None else None
+            if rel is not None and rel < r_on - 1e-9:
+                lo = max(lo, rel)
+            if k_on is not None and r_off < k_on - 1e-9:
+                hi = min(hi, k_on)
         if hi - lo < min_trim:
             why = "tight"
         else:
@@ -505,6 +544,10 @@ def refine(
             hot = np.flatnonzero(env[i0 : i1 + 1] > loud) if i1 >= i0 else np.array([], dtype=int)
             a_end = (i0 + hot[0]) * hop if len(hot) else (lo + hi) / 2
             b_start = (i0 + hot[-1] + 1) * hop if len(hot) else (lo + hi) / 2
+            if r_on is not None and lo < r_on < a_end:
+                a_end = r_on  # the removed sound starts here, before its first loud frame
+            if r_off is not None and b_start < r_off < hi:
+                b_start = r_off
             a_end, b_start = max(lo, min(a_end, hi)), min(hi, max(b_start, lo))
             if prev:
                 lo = max(lo, min(p_end + min_gap / 2, a_end))
@@ -523,8 +566,8 @@ def refine(
                 extra = 0.0
             # In continuous speech, bound the voiced run at the kept neighbours. Give the
             # crossfade its handles where possible, sacrificing padding before speech.
-            onset = edges.onset_back(env, first["t0"], floor, lo=p_end, hop=hop)
-            stop = edges.voice_end(env, last["t1"], floor, hi=n_start, hop=hop)
+            onset = r_on if r_on is not None else edges.onset_back(env, first["t0"], floor, lo=p_end, hop=hop)
+            stop = r_off if r_off is not None else edges.voice_end(env, last["t1"], floor, hi=n_start, hop=hop)
             left = min(first["t0"] - handle, max(p_end, onset - handle))
             right = max(last["t1"] + handle, min(n_start, stop + handle))
             c0 = min(c0, math.floor(left * fps + 1e-6) / fps if fps else left)
@@ -539,12 +582,46 @@ def refine(
                 why = "tight"
             elif c1 - c0 < min_trim:
                 why = "min_trim"
+        return why, c0, c1
+
+    for g in _groups(found):
+        w0, w1 = g[0]["w0"], g[-1]["w1"]
+        why, c0, c1 = span(w0, w1)
+        if why == "tight" and len(g) == 1 and g[0]["reason"] == "repeat":
+            why, c0, c1 = _repeat_elsewhere(g[0], words, span, (why, c0, c1))
         for t in g:
             if why:
                 t["action"], t["why"] = "keep", why
                 t.pop("cut0", None), t.pop("cut1", None)
             else:
                 t["cut0"], t["cut1"] = c0, c1
+
+
+REPEAT_CONNECTORS = frozenset({"and", "so", "uh", "um", "er", "ah"})
+
+
+def _repeat_elsewhere(t: dict, words: list[dict], span, tight: tuple) -> tuple:  # noqa: ANN001
+    """A repeat whose first copy has no clean cut (``span`` says tight): "and so, so these" glues the first "so" to
+    "and". Either copy says the same, so the removal moves to one that cuts cleanly: the first copy with the
+    connector before it ("and so", ``moved: connector``), else the second copy (``moved: second``). The trim keeps
+    its anchor and id (a veto still names it) and records the words actually taken out. Only on aligned words."""
+    w0, w1 = t["w0"], t["w1"]
+    n = w1 - w0 + 1
+    tries = []
+    if w0 > 1 and norm(words[w0 - 1]["w"]) in REPEAT_CONNECTORS:
+        tries.append(("connector", w0 - 1, w1))
+    if w1 + n < len(words) and [norm(w["w"]) for w in words[w0 : w1 + 1]] == [norm(w["w"]) for w in words[w0 + n : w1 + n + 1]]:
+        tries.append(("second", w0 + n, w1 + n))
+    for how, a, b in tries:
+        if not all(w.get("aligned", True) for w in words[a - 1 : min(len(words), b + 2)]):
+            continue
+        got = span(a, b)
+        if got[0] is None:
+            t["w0"], t["w1"], t["moved"] = a, b, how
+            t["words"] = [w["w"] for w in words[a : b + 1]]
+            t["t0"], t["t1"] = float(words[a]["t0"]), float(words[b]["t1"])
+            return got
+    return tight
 
 
 def _loud_level(env: np.ndarray) -> float:

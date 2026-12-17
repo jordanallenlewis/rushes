@@ -357,7 +357,8 @@ class Ctx:
     def __post_init__(self) -> None:
         """Per-take profile values (edits.json ``profile``, written by ``rushes feedback apply`` or by hand) are
         layered over the profile here, so every command on this take (run, status, signoff, review-pack) sees the same
-        values and the stage keys follow them through the normal cache."""
+        values and the stage keys follow them through the normal cache. The render size is then capped at the source's
+        (``rushes.canvas``) the same way."""
         if not self.apply_take_profile:
             return
         f = Path(self.take) / "edits.json"
@@ -367,6 +368,9 @@ class Ctx:
                 from .profiles import with_take_values  # noqa: PLC0415
 
                 self.profile = with_take_values(self.profile, values, "edits.json")
+        # no upscaling past the source (render.upscale). It only changes profile values, which the stage keys hold
+        # already, so its code stays out of every stage's code fingerprint (imported by name, not statement).
+        self.profile = importlib.import_module(".canvas", __package__).with_source_cap(self)
 
     @property
     def engines(self) -> "Engines":

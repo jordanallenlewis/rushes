@@ -317,6 +317,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `chapter_cards` | boolean |  | Show a chapter card at each chapter after the first. |
 | `subscribe` | boolean |  | Show one silent, subtle subscribe-and-bell click animation after value has landed, clear of B-roll and other graphics. |
 | `end_card` | object |  | End card over the last graphics.hold seconds: template ("" = none), title, subtitle. |
+| `backdrop` | string | `plain`, `lumen` | Backdrop of a full-frame card (the end card): plain = the template's own surface; lumen = a looping LUMEN shader backdrop in the brand colours behind a translucent surface (`rushes tools install lumen`; style, seed and render_height in [generate.providers."local:lumen"]). Without LUMEN the card stays plain, with a notice. |
 | `min_gap` | number | 0.. | Seconds at least between two link cards (a mention too soon waits for the next one). |
 | `hold` | number | 0.5..60 | Seconds a card stays, clamped to its template's hold window. |
 
@@ -381,6 +382,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `style` | string | `subtle`, `energetic`, `off` | moves: camera moves on the base picture (never on overlays or captions), placed only on what the speaker stresses (key points, numbers, turns, punchlines), plus the flow (moves.flow): subtle (slow push-ins, punch-ins of at most 1.06x softened by a short dissolve), energetic (bigger pushes, more often) or off. Each style is a preset of scale ranges, durations, max_per_min, min_gap_s, min_salience, idle_s and max_upscale. |
 | `cover_screen_cuts` | boolean |  | moves: cover every edit cut between screen shots, outside max_per_min and min_gap_s: alternate a small screen reframe (plus a camera-card pop when the card is present), or crossfade when no safe reframe fits. |
 | `flow` | boolean |  | moves: keep the camera alive on face pieces: slow continuous push-ins (1.00 -> 1.06-1.10x over a sentence or two, eased), occasional slow pull-outs and gentle sideways drifts, so the frame is never still for longer than idle_s. Counted in max_per_min and min_gap_s; never carries an SFX. |
+| `min_cut_step` | number | 0..0.5 | moves: the smallest instant scale change at a face cut that reads as a deliberate new framing. A smaller one (a 4-6% hard punch, a push-in's reset to wide) reads as an accident and becomes none: a held punch-in or cut cover is left out, a move starts from the framing before the cut and eases on; a visible jump cut nothing else covers then gets a morph cut (an 8-frame blend across the join, audio untouched). 0 = keep the small hard punches. |
 | `idle_s` | number | 0..60 | moves: with flow, the longest a face piece stays still, and the planned length of one flow move. 0 = the style's preset (subtle 8, energetic 6). |
 | `max_per_min` | number | 0..30 | moves: at most this many moves (punch-ins, push-ins, Ken Burns, flow moves) in any 60 s. 0 = the style's preset (subtle 8, energetic 10). |
 | `min_gap_s` | number | 0..120 | moves: least seconds between the starts of two moves. 0 = the style's preset (subtle 6, energetic 4). |
@@ -458,6 +460,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `width` | integer | 16..7680 | Master width in pixels. |
 | `height` | integer | 16..4320 | Master height in pixels. |
 | `fps` | number | 0..240 | Master frame rate; 0 = keep the source rate. |
+| `upscale` | boolean |  | false = a source smaller than width x height in both directions renders at its own size (same aspect as width x height, no side below the source's); true = always render at width x height. |
 | `audio_bitrate` | string |  | AAC bitrate of the master (stereo; YouTube recommends 384k). |
 | `intro` | string |  | Path to an intro clip joined before the edit (empty = none). |
 | `outro` | string |  | Path to an outro clip joined after the edit (empty = none). |
@@ -520,6 +523,8 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 |---|---|---|---|
 | `creative` | object |  | Small, strictly validated thumbnail creative brief proposed before deterministic assembly. |
 | `count` | integer | 0..12 | Number of thumbnail candidates. |
+| `style` | string | `face`, `band`, `auto` | Thumbnail style: face is the face-led design (the presenter cut out over a plate with a headline); band is the headline band (one full-bleed real frame, one solid band, one line of condensed type with up to two accent words), for commentary, news, reviews, tips lists and series; auto takes band when no presenter frame passes the face gates, else face. |
+| `band` | object |  | The headline-band style (thumbnails.style = band). |
 | `width` | integer | 64.. | Thumbnail width. |
 | `height` | integer | 64.. | Thumbnail height. |
 | `presenter_source` | string | `auto`, `main`, `cam` | Presenter source for thumbnail cut-outs: auto prefers a dedicated camera rush with a usable face track, main uses the primary rush, and cam requests the camera but falls back to main when it is unavailable. |

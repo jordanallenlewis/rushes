@@ -463,3 +463,36 @@ def test_rim_on_the_head_is_neutral_not_purple(tmp_path):
     assert lifted.any()
     tint = head_rows[lifted]
     assert float(np.median(tint[:, 2] - tint[:, 1])) < 3.0  # no blue/purple cast added on the head
+
+
+def _dark_ui(path: Path) -> np.ndarray:
+    image = Image.new("RGB", (1600, 1000), (22, 24, 30))
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((0, 0, 1600, 70), fill=(36, 40, 52))
+    for y in range(140, 940, 90):
+        draw.rounded_rectangle((80, y, 1100, y + 50), radius=10, fill=(40, 46, 60))
+        draw.rectangle((110, y + 18, 520, y + 32), fill=(200, 204, 214))
+        draw.rounded_rectangle((1180, y, 1520, y + 50), radius=10, fill=(56, 132, 230))
+    image.save(path)
+    return np.asarray(image, np.float32) / 255
+
+
+def test_screen_panel_keeps_a_dark_interface_dark_and_its_own_colours(tmp_path):
+    from rushes.thumbs.compositor import _panel
+
+    source = _dark_ui(tmp_path / "ui.png")
+    spec = {"file": "ui.png", "crop": [0, 0, 1600, 1000], "tilt": 0, "perspective": 0, "x": 0, "y": 0, "width": 1600}
+    spec["glow"] = [0.2, 0.6, 1.0]
+    rgba = _panel(spec, tmp_path)
+    inner = rgba[40:-40, 40:-40, :3]
+    src = source[40:-40, 40:-40]
+    luma = lambda rgb: rgb @ np.float32([0.299, 0.587, 0.114])  # noqa: E731
+    # the background stays as dark as the source (it was lifted to a pale grey before #131)
+    assert float(np.median(luma(inner))) == pytest.approx(float(np.median(luma(src))), abs=0.03)
+    # contrast is kept, not flattened toward mid-grey
+    assert float(np.percentile(luma(inner), 99) - np.percentile(luma(inner), 1)) >= 0.95 * float(
+        np.percentile(luma(src), 99) - np.percentile(luma(src), 1)
+    )
+    # no colour cast: the neutral background keeps its hue balance (no purple tint)
+    background = inner[luma(src) < 0.13]
+    assert float(np.abs(background.mean(0) - src[luma(src) < 0.13].mean(0)).max()) < 0.03

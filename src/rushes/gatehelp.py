@@ -275,6 +275,19 @@ GATE_HELP: dict[str, GateHelp] = {
         "not be shown otherwise); if a merge is forced, a larger captions.max_late or a smaller captions.min_duration "
         "leaves room to show the sentences apart.",
     ),
+    "caption_picture": GateHelp(
+        "A caption flashes over the wrong picture: a B-roll clip starts or ends a few frames after the cue starts or "
+        "before it ends, so the phrase shows briefly over the picture before or after its own. info.caption_picture "
+        "lists every cue a picture change splits.",
+        "Re-run from the captions stage (it moves such cue edges onto the picture change); if a cue cannot move without "
+        "starting more than captions.max_late after its first word, move the B-roll span in edits.json.",
+    ),
+    "caption_broll_text": GateHelp(
+        "A caption covers text inside the B-roll under it (a year counter, a chart's axis values, a legend). "
+        "info.caption_broll_text lists the cues and how much of each caption box sits on the clip's text.",
+        "Re-run from the captions stage (it raises the captions over such a clip just clear of its text); if no baseline "
+        "is clear, pick a B-roll clip without text at the bottom or move the span in edits.json.",
+    ),
     "caption_legibility": GateHelp(
         "A burned caption sits on busy detail it collides with (a B-roll clip's year counter, chart axis or labels in "
         "the caption band) with too little contrast to read. info.caption_legibility lists the cues and what was measured.",
@@ -390,6 +403,11 @@ GATE_HELP: dict[str, GateHelp] = {
         "A stored subject matte has low-alpha contours well inside the person; qa.json records the affected frame and pixels.",
         "Re-run from matte. On CUDA, set matte.params.precision = fp32 if the BiRefNet health guard cannot recover it.",
     ),
+    "matte_strands": GateHelp(
+        "A stored subject matte keeps thin low-alpha strands away from the person where the camera shows only "
+        "background (ghost outlines after a fast gesture); qa.json records the frame and the strand share.",
+        "Re-run from matte (the finished matte drops such strands; see rushes.picture.strands).",
+    ),
     "camoverlay_interior_alpha": GateHelp(
         "A final cut-out camera clip still has low-alpha contours inside the person.",
         "Re-run from matte and camoverlay; use camoverlay.style = rounded if the source matte cannot be made clean.",
@@ -422,6 +440,32 @@ GATE_HELP: dict[str, GateHelp] = {
         "the sounds, their spans and the word each one lands on.",
         'Re-run from the sfx stage (it places sounds in gaps), or set sound.sfx = "off", or narrow sound.sfx_on to the '
         "picture-event groups that stay clear of speech.",
+    ),
+    "one_line": GateHelp(
+        "The headline band's text does not fit on one line; the band style shows its headline on a single line.",
+        "Shorten the headline (up to six words), or set thumbnails.band.series_text to a shorter fixed headline; "
+        "re-run the thumbnails stage.",
+    ),
+    "accent_words_max_2": GateHelp(
+        "More than two words of the headline band are in the accent colour, so no word stands out.",
+        "Wrap at most two words in asterisks in thumbnails.band.series_text, or leave it empty so the creative "
+        "headline picks its own accents; re-run the thumbnails stage.",
+    ),
+    "band_clear_of_faces": GateHelp(
+        "The headline band covers a face in the frame; qa.json info shows how many faces are under it.",
+        "Set thumbnails.band.position to top or bottom (whichever covers no face), or auto to let it pick; "
+        "re-run the thumbnails stage.",
+    ),
+    "text_contrast_7": GateHelp(
+        "The headline band's text or accent colour has less than 7:1 contrast against the band's background.",
+        "Set thumbnails.band.accent to auto, or to a lighter #RRGGBB (it is lifted towards white until it reaches 7:1); "
+        "re-run the thumbnails stage.",
+    ),
+    "legible_at_168": GateHelp(
+        "The headline is too small to read when the thumbnail is shown 168 px wide in a feed (OCR does not read it, or "
+        "its capitals are under 9 px tall).",
+        "Use fewer or shorter words in thumbnails.band.series_text so the line sets larger, or set thumbnails.band.position "
+        "to the side with less detail; re-run the thumbnails stage.",
     ),
     "final_picture_settled": GateHelp(
         "The video ends on a half-finished animation: a card that reaches the end of the edit exits mid-motion and the held "

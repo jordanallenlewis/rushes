@@ -131,6 +131,10 @@ def _integral_sum(integral: np.ndarray, x: int, y: int, width: int, height: int)
     return float(integral[y + height, x + width] - integral[y, x + width] - integral[y + height, x] + integral[y, x])
 
 
+PANEL_CROP_FRACTIONS = (1.0, 0.75, 0.55, 0.4)  # crop widths tried, as fractions of the widest 16:10 crop (>= 1200 px)
+PANEL_ZOOM_PREFERENCE = 0.35  # score = structure density x (widest / crop width) ** this
+
+
 def _ranked_panel_crops(image: Image.Image) -> list[tuple[int, int, int, int]]:
     width, height = image.size
     aspect = 16 / 10
@@ -142,7 +146,7 @@ def _ranked_panel_crops(image: Image.Image) -> list[tuple[int, int, int, int]]:
     structure = cv2.GaussianBlur(np.minimum(edges, 255), (0, 0), 2)
     integral = cv2.integral(structure)
     minimum = 1200
-    widths = sorted({max_width, max(minimum, round(max_width * 0.82)), minimum}, reverse=True)
+    widths = sorted({max(minimum, round(max_width * fraction)) for fraction in PANEL_CROP_FRACTIONS}, reverse=True)
     ranked: list[tuple[float, tuple[int, int, int, int]]] = []
     for crop_width in widths:
         crop_height = round(crop_width / aspect)
@@ -153,7 +157,9 @@ def _ranked_panel_crops(image: Image.Image) -> list[tuple[int, int, int, int]]:
         for y in ys:
             for x in xs:
                 density = _integral_sum(integral, x, y, crop_width, crop_height) / (crop_width * crop_height)
-                score = density * (0.95 + 0.05 * crop_width / max_width)
+                # fewer, larger elements: a tighter crop shows its widgets bigger in the panel, so it is preferred
+                # unless it holds clearly less structure than a wider one (#131)
+                score = density * (max_width / crop_width) ** PANEL_ZOOM_PREFERENCE
                 candidate = (x, y, x + crop_width, y + crop_height)
                 ranked.append((score, candidate))
     return [crop for _, crop in sorted(ranked, key=lambda item: (-item[0], item[1]))]
@@ -181,7 +187,7 @@ def choose_panel_crop(image_path: Path | str) -> PanelChoice:
         if any(confidence < 0.55 and box_area >= 0.01 for _, confidence, box_area in rows):
             uncertain = True
             continue
-        return PanelChoice(candidate, "sharpest privacy-checked dense-structure 16:10 crop")
+        return PanelChoice(candidate, "privacy-checked dense-structure 16:10 crop, zoomed to fewer, larger elements")
     if private:
         return PanelChoice(None, "private text detected in every usable crop: not using the panel")
     if uncertain:

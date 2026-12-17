@@ -76,7 +76,7 @@ from ..pipeline import cancelled as run_cancelled
 from ..profiles import COARSE_MATTES
 from ..range_cache import DEFAULT_MAX_GB, RangeCache, default_root
 from ..timeline import Piece, load_pieces, output_fps, video_tail_clone_frames
-from ..util import log
+from ..util import link_into_place, log, remove_stale_temps
 
 DIR = "matte"
 # Mean luma difference per second (analyze activity, 0..1) above which the camera counts as moving. A seated talking
@@ -697,15 +697,7 @@ def matte_asset(
     return None, 0, "matte.json has no record"
 
 
-def _link(src: Path, dst: Path) -> None:
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    tmp = dst.with_name(f".{dst.name}.{os.getpid()}.tmp")
-    tmp.unlink(missing_ok=True)
-    try:
-        os.link(src, tmp)
-    except OSError:
-        shutil.copy2(src, tmp)
-    os.replace(tmp, dst)
+_link = link_into_place
 
 
 # ------------------------------------------------------------------------------------------------- refine
@@ -921,6 +913,8 @@ def matte(ctx: Ctx) -> None:
     if not face_track:
         log("matte: no face track for this rush (analyze skipped or no face engine); matting every covered piece")
     out_dir.mkdir(parents=True, exist_ok=True)
+    if stale := remove_stale_temps(out_dir):
+        log(f"matte: removed {stale} temporary file(s) an earlier run left in {DIR}/")
     recs: dict[str, dict] = {}
     scopes = _scope_ranges(ctx, role, placed, out_fps, rush)
     if not scopes:
