@@ -1,0 +1,189 @@
+{
+  "canvas": {
+    "height": 720,
+    "width": 1280
+  },
+  "headline": {
+    "lines": [
+      {
+        "depth": 4,
+        "extrude": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "glow": false,
+        "max_width": 620,
+        "start_size": 110,
+        "stroke": 3,
+        "style": "white",
+        "text": "YEAR OF",
+        "x": 38.4,
+        "y": 60
+      },
+      {
+        "depth": 5,
+        "extrude": [
+          0.47,
+          0.1,
+          0.0
+        ],
+        "glow": [
+          1.0,
+          0.43,
+          0.12
+        ],
+        "max_width": 620,
+        "start_size": 150,
+        "stroke": 3,
+        "style": "cyan",
+        "text": "FINDING OUT",
+        "x": 38.4,
+        "y": 205
+      }
+    ],
+    "order": "front",
+    "tuck": false
+  },
+  "output_sizes": [
+    320,
+    168
+  ],
+  "plate": {
+    "anchor": [
+      0.55,
+      0.45
+    ],
+    "contrast": 1.1,
+    "crop_inset": [
+      0.1366,
+      0.1278,
+      0.8634,
+      0.8667
+    ],
+    "darken_pools": [
+      {
+        "cx": 320.0,
+        "cy": 244.8,
+        "k": 0.5,
+        "rx": 371.2,
+        "ry": 345.59999999999997
+      },
+      {
+        "cx": 1066.6666666666667,
+        "cy": 298.33011147521694,
+        "k": 0.12,
+        "rx": 195.79914463040757,
+        "ry": 239.04000000000002
+      }
+    ],
+    "file": "plate.jpg",
+    "flip": false,
+    "saturation": 1.14,
+    "tone": 0.88,
+    "vignette": 0.24,
+    "zoom": 1.25
+  },
+  "schema": "rushes.thumb-brief/1",
+  "subject": {
+    "alpha": "subject-alpha.png",
+    "crop": [
+      0,
+      0,
+      1237,
+      1282
+    ],
+    "edge_cleanup": {
+      "band_darken": 0.06,
+      "band_width": 3.0,
+      "contact_shadow": 0.42,
+      "light_wrap": 0.08,
+      "shadow_blur": 15.84,
+      "shadow_offset": [
+        15.36,
+        8.64
+      ]
+    },
+    "flip": false,
+    "grade": {
+      "black_floor": 0.025,
+      "black_point": "auto",
+      "eye_mouth_radius": 2.0,
+      "eye_mouth_regions": [
+        {
+          "cx": 660.433740234375,
+          "cy": 246.60080566406248,
+          "rx": 19.636369094885964,
+          "ry": 9.818184547442982
+        },
+        {
+          "cx": 768.671484375,
+          "cy": 260.2178466796875,
+          "rx": 19.636369094885964,
+          "ry": 9.818184547442982
+        },
+        {
+          "cx": 708.6046142578125,
+          "cy": 378.2928131103516,
+          "rx": 29.454553642328946,
+          "ry": 10.800003002187282
+        }
+      ],
+      "eye_mouth_sharpen": 0.35,
+      "face": {
+        "cx": 693.7798828125,
+        "cy": 318.2931243896484,
+        "rx": 136.12386328124998,
+        "ry": 192.7755919189453
+      },
+      "face_local_sharpen": 0.08,
+      "face_shadow_lift": 0.085,
+      "face_sharpen_radius": 8.309292755126954,
+      "global_sharpen": 0.05,
+      "global_sharpen_radius": 1.4,
+      "local_contrast": 0.04,
+      "local_contrast_radius": 19.942302612304683,
+      "match_plate": {
+        "strength": 0.6
+      },
+      "s_curve": 0.12,
+      "skin_vibrance": 0.1
+    },
+    "head_anchor": [
+      693.7798828125,
+      318.2931243896484
+    ],
+    "placement": [
+      1066.6666666666667,
+      298.33011147521694
+    ],
+    "retouch": {
+      "enabled": false,
+      "strength": 0.0
+    },
+    "rgb": "subject.jpg",
+    "rims": {
+      "bounce": 0.035,
+      "bounce_direction": "right",
+      "cool": [
+        0.35,
+        0.8,
+        0.95
+      ],
+      "hot": [
+        1.0,
+        0.52,
+        0.18
+      ],
+      "opacity": [
+        0.52,
+        0.34
+      ],
+      "power": 3.0,
+      "side": 1.0,
+      "width": 4.0
+    },
+    "scale": 0.9439431527021899,
+    "squeeze": 0.96
+  }
+}

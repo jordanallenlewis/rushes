@@ -62,6 +62,19 @@
               }
             },
             "additionalProperties": false
+          },
+          "score": {
+            "description": "Feed-size scorer decision (rushes.thumb-score/1): measurements at 168 and 320 px, one gate per rule (also merged into gates), total 0-1 and rank among the candidates (1 = best).",
+            "type": "object",
+            "required": ["scheme", "metrics", "gates", "total", "rank"],
+            "properties": {
+              "scheme": {"const": "rushes.thumb-score/1"},
+              "metrics": {"type": "object"},
+              "gates": {"type": "object", "additionalProperties": {"type": "boolean"}},
+              "total": {"type": "number", "minimum": 0, "maximum": 1},
+              "rank": {"type": "integer", "minimum": 1}
+            },
+            "additionalProperties": false
           }
         },
         "additionalProperties": false

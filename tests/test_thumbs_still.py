@@ -116,6 +116,10 @@ def test_a_passing_still_leads_and_a_failing_one_leaves_the_take_frames(ctx_fact
     assert first["subject_source"]["kind"] == "still" and first["subject_source"]["path"] == str(good)
     assert first["source_t"] is None and first["layout"] == "subject"
     assert first["gates"]["face_present"] and first["gates"]["eyes_open"]
+    # the still card is scored at feed size and ranked with the take-frame cards (rushes.thumb-score/1, #289)
+    assert first["score"]["scheme"] == "rushes.thumb-score/1" and 0.0 <= first["score"]["total"] <= 1.0
+    assert sorted(item["score"]["rank"] for item in cards["items"]) == list(range(1, len(cards["items"]) + 1))
+    assert set(first["score"]["gates"]) <= set(first["gates"])  # its scorer gates count with the card's gates
     # the test take has one distinct frame, so the third slot repeats a candidate; the take frame still fills slot two
     assert cards["items"][1]["subject_source"]["kind"] == "frame" and cards["items"][1]["source_t"] is not None
     record = cards["subject_stills"][0]
