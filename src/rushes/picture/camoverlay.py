@@ -46,6 +46,7 @@ CIRCLE_SIZE = 0.7  # circle diameter / rounded width: about the rounded overlay'
 CIRCLE_FACE_Y = 0.46
 CUTOUT_WIDTH = 5.2  # crop width in face widths: the shoulders curve away inside the crop (no straight side cut)
 CUTOUT_HEAD = 1.15  # head room above the face centre, in face heights
+CUTOUT_FEATHER = 0.06  # share of the cut-out's width faded at each side edge so a cropped hand has no hard line
 CUTOUT_MAX_H = 0.5  # the cut-out stands at most half the frame tall
 
 # Look, at 1080p (scaled with the frame width).
@@ -490,6 +491,19 @@ def _radius(style: str, w: int, h: int) -> float:
     return min(w, h) / 2 if style == "circle" else RADIUS * w
 
 
+def _side_feather(w: int) -> np.ndarray:
+    """Horizontal ramp (1, w) that fades the cut-out's alpha to 0 over ``CUTOUT_FEATHER`` of its width at the left and
+    right crop edges. The crop is static and sized to the face, so a hand or arm that moves past it would otherwise end
+    in a hard vertical line (the crop box); fading the last few columns reads as the subject leaving the card."""
+    n = max(2, round(CUTOUT_FEATHER * w))
+    ramp = np.ones(w, np.float32)
+    if w >= 2 * n:
+        edge = (np.arange(n, dtype=np.float32) + 0.5) / n
+        ramp[:n] = edge
+        ramp[-n:] = edge[::-1]
+    return ramp[None, :]
+
+
 def shape_alpha(style: str, w: int, h: int, matte: np.ndarray | None = None) -> np.ndarray:
     """The overlay's coverage at w x h: the rounded rectangle or circle, or for ``cutout`` the matte (body carried to
     the bottom edge, so the person never floats)."""
@@ -500,7 +514,7 @@ def shape_alpha(style: str, w: int, h: int, matte: np.ndarray | None = None) -> 
         band = max(2, h // 60)
         above = a[-band - 1]
         np.maximum(a[-band:], above, out=a[-band:], where=above >= 0.95)
-        return a
+        return a * _side_feather(w)
     return _rrect(w, h, _radius(style, w, h))
 
 

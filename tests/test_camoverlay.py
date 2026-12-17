@@ -1301,4 +1301,14 @@ def test_shape_alpha_preserves_bottom_notch():
     matte[-3:] = 0.1
     shaped = C.shape_alpha("cutout", 120, 180, matte)
     assert np.all(shaped[-3:, 40:60] == 0.1)
-    assert np.all(shaped[-3:, :40] == 1)
+    assert np.all(shaped[-3:, 10:40] == 1)
+
+
+def test_cutout_alpha_fades_at_the_side_edges_so_a_cropped_hand_has_no_hard_line():
+    matte = np.ones((180, 120), np.float32)  # a hand reaching past both crop sides
+    shaped = C.shape_alpha("cutout", 120, 180, matte)
+    row = shaped[90]
+    assert row[0] < 0.2 and row[-1] < 0.2
+    assert np.all(np.diff(row[:8]) > 0) and np.all(np.diff(row[-8:]) < 0)  # a ramp, not a step
+    assert np.all(row[10:-10] == 1)  # the body inside the crop is untouched
+    assert row[0] == row[-1]
