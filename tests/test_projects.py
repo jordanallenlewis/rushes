@@ -134,6 +134,70 @@ def test_permanent_delete_and_two_deletes_in_one_second(tmp_path):
     assert projects.purge(take, days=0)["bytes"] > 0 and not (take / "_rushes" / ".trash").exists()
 
 
+@pytest.mark.skipif(os.name != "posix", reason="the run lock is held through the move on POSIX")
+def test_a_run_that_starts_after_the_check_is_never_deleted_permanently(tmp_path, monkeypatch):
+    """Review F1: a run that takes the lock right after the delete looked must keep its folder, the delete refused."""
+    take = make_take(tmp_path)
+    od = take / "_rushes" / "talking-head"
+    started = []
+
+    def run_starts_after_the_check(folder):  # the old probe: free when looked at, then a run takes the lock
+        lock = RunLock(folder)
+        lock.__enter__()
+        started.append(lock)
+        return False
+
+    monkeypatch.setattr(projects, "_live", run_starts_after_the_check, raising=False)
+    real = projects.RunLock
+
+    class LateRun(real):  # the same race, if the delete takes the lock itself: the run got there first
+        def __enter__(self):
+            if not started:
+                run_starts_after_the_check(self.path.parent)
+            return super().__enter__()
+
+    monkeypatch.setattr(projects, "RunLock", LateRun)
+    try:
+        with pytest.raises(RushesError) as e:
+            projects.delete(take, ["talking-head"], permanent=True)
+        assert e.value.kind == "locked"
+        assert (od / "out" / "master.mp4").is_file()  # the running project's files are all there
+    finally:
+        for lock in started:
+            lock.__exit__(None, None, None)
+
+
+def test_a_failed_move_puts_back_the_projects_already_moved(tmp_path, monkeypatch):
+    """Review F2: a delete of several projects is all or nothing even when a later move fails."""
+    take = make_take(tmp_path, profiles=("a", "b"))
+    real, calls = os.rename, []
+
+    def flaky(src, dst):
+        calls.append((src, dst))
+        if len(calls) == 2:
+            raise OSError("simulated second rename failure")
+        return real(src, dst)
+
+    monkeypatch.setattr(projects.os, "rename", flaky)
+    for permanent in (False, True):
+        calls.clear()
+        with pytest.raises(OSError):
+            projects.delete(take, ["a", "b"], permanent=permanent, now=0.0)
+        assert (take / "_rushes" / "a" / "out" / "master.mp4").is_file() and (take / "_rushes" / "b").is_dir()
+        assert projects.trash_list(take) == []
+        trash = take / "_rushes" / projects.TRASH_DIR
+        assert not trash.exists() or not any(trash.iterdir())
+
+
+def test_an_interrupted_permanent_delete_is_cleaned_by_purge(tmp_path):
+    take = make_take(tmp_path)
+    left = take / "_rushes" / projects.TRASH_DIR / ".deleting-talking-head~20260101T000000"
+    (left / "work").mkdir(parents=True)
+    assert projects.trash_list(take) == []  # never listed or restorable
+    projects.purge(take)
+    assert not (take / "_rushes" / projects.TRASH_DIR).exists()
+
+
 def test_a_linked_run_folder_is_refused(tmp_path):
     take = make_take(tmp_path, profiles=())
     other = tmp_path / "elsewhere"

@@ -9,17 +9,19 @@ Deleting moves the run folder into ``<take>/_rushes/.trash/<id>/`` (one rename, 
 restorable for ``TRASH_DAYS`` days; the trash is emptied by ``purge`` (``rushes project trash --empty`` and a job of
 ``rushes serve``). Only the run folder is touched: the take's footage, ``edits.json`` and ``feedback.json`` (shared by
 every profile of the take) are never moved or deleted, and a link in the run folder is removed as a link, never
-followed. A run that holds the folder's lock (``.lock``) cannot be deleted. Standard library only.
+followed. A run that holds the folder's lock (``.lock``) cannot be deleted; a delete holds every lock it moves under. Standard library only.
 """
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
 import shutil
 import stat
 import time
+from collections.abc import Iterator
 from pathlib import Path
 
 from .cache import RunLock
@@ -33,6 +35,7 @@ TRASH_DAYS = 7
 NAME_MAX = 120
 _PROFILE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")  # a run folder's name: a profile name (no dots)
 _TRASH_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}~\d{8}T\d{6}(-\d+)?")
+_GOING = ".deleting-"  # a permanent delete in progress (not a trash id: never listed or restored)
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 
@@ -175,47 +178,75 @@ def _stamp(t: float) -> str:
     return time.strftime("%Y%m%dT%H%M%S", time.gmtime(t))
 
 
+@contextlib.contextmanager
+def _held(take: Path, folders: list[Path]) -> Iterator[None]:
+    """Hold the run lock of every folder for the whole delete (POSIX), so no run can start in one between the check and
+    the move. Windows cannot rename a folder with an open file in it: there each lock is probed and released."""
+    with contextlib.ExitStack() as stack:
+        for od in folders:
+            try:
+                if os.name == "posix":
+                    stack.enter_context(RunLock(od))
+                elif _live(od):
+                    raise RushesError("locked", f"{od} is running")
+            except RushesError:
+                raise RushesError(
+                    "locked",
+                    f"{take.name}/{od.name} is running; it cannot be deleted until it stops",
+                    fix="stop the run (cancel it), then delete the project",
+                ) from None
+        yield
+
+
 def delete(take: Path, profiles: list[str], *, permanent: bool = False, dry_run: bool = False, now: float | None = None) -> dict:
-    """Move each project to the take's trash (``permanent``: delete it now, no undo). Every project is checked first:
-    a missing one or one that is running refuses the whole call, nothing is moved."""
+    """Move each project to the take's trash (``permanent``: delete it now, no undo). All or nothing: a missing project
+    or one that is running refuses the whole call, and every project is moved out under its held run lock, the moves
+    rolled back if one fails. A permanent delete moves the folders to a private place in the trash first and removes
+    them from there, so a run that starts afterwards gets a fresh folder and nothing it writes is deleted."""
     take = Path(take)
     if not profiles:
         raise RushesError("usage", "no project named", fix="pass -p <profile> (repeatable) or --all")
     folders = [run_folder(take, p) for p in dict.fromkeys(profiles)]
-    for od in folders:
-        if _live(od):
-            raise RushesError(
-                "locked",
-                f"{take.name}/{od.name} is running; it cannot be deleted until it stops",
-                fix="stop the run (cancel it), then delete the project",
-            )
     t = time.time() if now is None else now
-    rows = []
-    for od in folders:
-        row = {"profile": od.name, "name": display_name(take.name, od)["name"], "bytes": disk_bytes(od)}
-        if dry_run:
-            rows.append(row)
-            continue
-        if permanent:
-            _remove_tree(od)
-            rows.append({**row, "trash_id": None, "expires": None})
-            continue
-        trash = take / "_rushes" / TRASH_DIR
-        trash.mkdir(exist_ok=True)
-        if trash.is_symlink():
-            raise RushesError("usage", f"{trash} is a link", fix="remove it by hand")
-        tid = _free_id(trash, f"{od.name}~{_stamp(t)}")
-        _move(od, trash / tid)
+    trash = take / "_rushes" / TRASH_DIR
+    moved: list[tuple[Path, Path, dict]] = []
+    with _held(take, folders):
+        rows = [{"profile": od.name, "name": display_name(take.name, od)["name"], "bytes": disk_bytes(od)} for od in folders]
+        if not dry_run:
+            trash.mkdir(exist_ok=True)
+            if trash.is_symlink():
+                raise RushesError("usage", f"{trash} is a link", fix="remove it by hand")
+            try:
+                for od, row in zip(folders, rows):
+                    base = f"{od.name}~{_stamp(t)}"
+                    tid = _free_id(trash, f"{_GOING}{base}" if permanent else base)
+                    os.rename(od, trash / tid)
+                    moved.append((od, trash / tid, {**row, "trash_id": None if permanent else tid}))
+            except OSError:
+                for od, dst, _ in reversed(moved):  # put back what already moved: the call changes nothing
+                    os.rename(dst, od)
+                raise
+    if dry_run:
+        out = rows
+    else:
         from .util import jsave  # noqa: PLC0415
 
-        jsave(trash / tid / TRASH_FILE, {**row, "trashed_at": round(t, 3)})
-        rows.append({**row, "trash_id": tid, "expires": round(t + TRASH_DAYS * 86400, 3)})
+        out = []
+        for _od, dst, row in moved:
+            if permanent:
+                _remove_tree(dst)
+                out.append({**row, "expires": None})
+            else:
+                jsave(dst / TRASH_FILE, {k: row[k] for k in ("profile", "name", "bytes")} | {"trashed_at": round(t, 3)})
+                out.append({**row, "expires": round(t + TRASH_DAYS * 86400, 3)})
+        if permanent and trash.is_dir() and not trash.is_symlink() and not any(trash.iterdir()):
+            trash.rmdir()
     return {
         "take": take.name,
         "dry_run": dry_run,
         "permanent": permanent,
-        "bytes": sum(r["bytes"] for r in rows),
-        "projects": rows,
+        "bytes": sum(r["bytes"] for r in out),
+        "projects": out,
     }
 
 
@@ -225,18 +256,6 @@ def _free_id(trash: Path, base: str) -> str:
         n += 1
         tid = f"{base}-{n}"
     return tid
-
-
-def _move(src: Path, dst: Path) -> None:
-    """Rename ``src`` to ``dst``; on POSIX under the run lock, so no run can start in the folder while it moves."""
-    if os.name == "posix":
-        try:
-            with RunLock(src):
-                os.rename(src, dst)
-        except RushesError:
-            raise RushesError("locked", f"{src} started running", fix="stop the run, then delete the project") from None
-    else:  # Windows cannot rename a folder with an open file in it: checked above, renamed here
-        os.rename(src, dst)
 
 
 def _remove_tree(p: Path) -> None:
@@ -307,7 +326,11 @@ def purge(take: Path, *, days: float = TRASH_DAYS, now: float | None = None) -> 
             _remove_tree(Path(take) / "_rushes" / TRASH_DIR / e["trash_id"])
             gone.append(e)
     trash = Path(take) / "_rushes" / TRASH_DIR
-    if gone and trash.is_dir() and not trash.is_symlink() and not any(trash.iterdir()):
+    if trash.is_dir() and not trash.is_symlink():
+        for d in trash.iterdir():  # what an interrupted permanent delete left behind
+            if d.name.startswith(_GOING) and not d.is_symlink() and d.is_dir():
+                _remove_tree(d)
+    if trash.is_dir() and not trash.is_symlink() and not any(trash.iterdir()):
         trash.rmdir()
     return {"take": Path(take).name, "removed": gone, "bytes": sum(e["bytes"] for e in gone)}
 

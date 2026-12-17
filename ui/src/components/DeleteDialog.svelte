@@ -1,10 +1,11 @@
 <script lang="ts">
   // Confirm deleting projects (#257): names each one and the disk space they take (a dry run asks serve), says the
-  // footage stays and that the delete can be undone for a week. A running project is listed but left out.
+  // footage stays and that the delete can be undone for a week. A take with a running run is listed and left out whole:
+  // a project is deleted all or nothing, never only its idle runs.
   import { onMount } from 'svelte';
   import { app } from '../lib/app.svelte';
   import { fmtBytes, profileName } from '../lib/home';
-  import { freesText } from '../lib/projects';
+  import { freesText, splitDelete } from '../lib/projects';
   import { groupTargets, type DeleteItem, type DeleteTarget } from '../lib/projectActions';
 
   let { items, onconfirm, oncancel }: { items: DeleteItem[]; onconfirm: (targets: DeleteTarget[]) => void; oncancel: () => void } = $props();
@@ -12,8 +13,9 @@
   let sized = $state(false);
   let dialog: HTMLDivElement;
   let cancel: HTMLButtonElement;
-  const go = $derived(items.filter((i) => !i.running));
-  const busy = $derived(items.filter((i) => i.running));
+  const split = $derived(splitDelete(items));
+  const go = $derived(split.go);
+  const busy = $derived(split.held);
   const total = $derived(sized ? go.reduce((n, i) => n + (sizes[`${i.take}/${i.profile}`] ?? 0), 0) : null);
   const targets = $derived(groupTargets(go));
   const heading = $derived(go.length === 1 ? `Delete ${go[0].name}?` : `Delete ${go.length} projects?`);
@@ -49,7 +51,7 @@
       {#if go.length > 1 || busy.length}
         <ul class="list">
           {#each go as i (`${i.take}/${i.profile}`)}<li><span class="n">{i.name}<small>{profileName(i.profile)}</small></span><span class="size num">{sizes[`${i.take}/${i.profile}`] != null ? fmtBytes(sizes[`${i.take}/${i.profile}`]) : ''}</span></li>{/each}
-          {#each busy as i (`${i.take}/${i.profile}`)}<li class="busy"><span class="n">{i.name}<small>{profileName(i.profile)}</small></span><span class="size">Running: stop it first</span></li>{/each}
+          {#each busy as i (`${i.take}/${i.profile}`)}<li class="busy"><span class="n">{i.name}<small>{profileName(i.profile)}</small></span><span class="size">{i.running ? 'Running: stop it first' : 'Kept: a run of this take is running'}</span></li>{/each}
         </ul>
       {/if}
       {#if go.length}

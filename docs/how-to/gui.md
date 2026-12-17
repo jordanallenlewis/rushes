@@ -53,8 +53,8 @@ title** in the same dialog goes back. The take folder and profile stay visible u
 
 To delete a project, choose **Delete** in the same menu, or press **Select** on the project list, tick several and
 press **Delete**. The dialog names every project and the disk space its renders and working files take. Only the run
-folders (`<take>/_rushes/<profile>`) go; the footage stays, so the take can be run again. A running project cannot be
-deleted until it is stopped. Deleted projects wait in `<take>/_rushes/.trash/` for 7 days: press **Undo** on the
+folders (`<take>/_rushes/<profile>`) go; the footage stays, so the take can be run again. A take with a running run is
+left out whole until the run is stopped, and a delete of several projects is all or nothing. Deleted projects wait in `<take>/_rushes/.trash/` for 7 days: press **Undo** on the
 notice, or **Restore** under **Recently deleted** at the bottom of the list. `rushes serve` empties older entries when
 it starts and every hour.
 

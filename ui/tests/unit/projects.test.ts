@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { deletable, deletedText, expiresText, freesText, projectName, tabTitle } from '../../src/lib/projects';
+import { deletedText, splitDelete, expiresText, freesText, projectName, tabTitle } from '../../src/lib/projects';
 import type { RunRow } from '../../src/lib/runs';
 
 const row = (o: Partial<RunRow>): RunRow => ({ profile: 'talking-head', outdir: 'x', status: 'done', master: true, draft: false, running: null, ...o });
@@ -23,8 +23,16 @@ describe('project names (#256)', () => {
 });
 
 describe('deleting projects (#257)', () => {
-  it('leaves a running project out', () => {
-    expect(deletable({ runs: [row({}), row({ profile: 'screen-tutorial', running: 'r1' })] })).toEqual({ profiles: ['talking-head'], running: ['screen-tutorial'] });
+  it('holds back a whole take while any of its runs is running, never part of it', () => {
+    const items = [
+      { take: 'a', profile: 'talking-head' },
+      { take: 'a', profile: 'screen-tutorial', running: true },
+      { take: 'b', profile: 'talking-head' },
+    ];
+    const { go, held } = splitDelete(items);
+    expect(go.map((i) => `${i.take}/${i.profile}`)).toEqual(['b/talking-head']);
+    expect(held.map((i) => `${i.take}/${i.profile}`)).toEqual(['a/talking-head', 'a/screen-tutorial']);
+    expect(splitDelete([{ take: 'a', profile: 'x', running: true }]).go).toEqual([]);
   });
   it('words the dialog and the toast', () => {
     expect(freesText(5 * 1024 ** 3)).toBe('Frees 5.0 GB');

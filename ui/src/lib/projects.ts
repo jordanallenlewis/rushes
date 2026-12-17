@@ -24,9 +24,11 @@ export function tabTitle(name?: string | null): string {
   return name ? `${name} · Rushes` : 'Projects · Rushes';
 }
 
-/** The profiles of a take that can be deleted (every run folder) and those that cannot right now (running). */
-export function deletable(t: Pick<Take, 'runs'>): { profiles: string[]; running: string[] } {
-  return { profiles: t.runs.filter((r) => !r.running).map((r) => r.profile), running: t.runs.filter((r) => r.running).map((r) => r.profile) };
+/** Split what a delete dialog lists into what goes and what is held back: a delete is per take and all or nothing,
+ *  so a take with any run still running keeps every one of its projects (the server refuses such a take as well). */
+export function splitDelete<T extends { take: string; running?: boolean }>(items: T[]): { go: T[]; held: T[] } {
+  const busy = new Set(items.filter((i) => i.running).map((i) => i.take));
+  return { go: items.filter((i) => !busy.has(i.take)), held: items.filter((i) => busy.has(i.take)) };
 }
 
 /** "Frees 1.2 GB" for the confirm dialog; null while the size is not known. */
