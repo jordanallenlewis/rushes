@@ -22,6 +22,10 @@ CHROMA_STEP = 0.03
 BRIGHTNESS_STEP = 0.08
 MIN_CHROMA_SHIFT = 0.015
 NEAR_BLACK = 0.05
+EDGE_STEP = 0.25  # added_edge_steps: a jump between neighbouring soft-edge samples at least this big is a hard step
+EDGE_STEP_GAIN = 0.10  # ... counted only where it is this much steeper than the same neighbours in the matte given
+EDGE_STEP_MARGIN = 0.02  # ... soft edge: alpha inside (margin, 1 - margin), so a crisp anti-aliased line is not one
+ADDED_STEP_FRACTION_LIMIT = 0.001  # cutout_edge_steps gate: added steps per soft-edge sample in a drawn cut-out frame
 
 
 def _largest(mask: np.ndarray) -> int:
@@ -333,3 +337,24 @@ def fragment_residue(samples: list[np.ndarray]) -> dict[str, float | int]:
         "detached_pixels": detached,
         "subject_pixels": subject_pixels,
     }
+
+
+def added_edge_steps(before: np.ndarray, after: np.ndarray) -> dict[str, float | int]:
+    """Hard alpha steps ``after`` adds to the soft edge of ``before`` (both H x W, 0..1, the same frame): neighbouring
+    pairs (right and down) whose samples are both inside the soft edge of ``after`` and whose jump is over
+    `EDGE_STEP` and at least `EDGE_STEP_GAIN` more than the same pair's jump in ``before``. A smooth edge remap adds
+    none; a raise that stops at a contour (the 0.5 line of a motion-blurred fingertip) adds one per contour sample.
+    ``added_fraction`` is per soft-edge sample of ``after``."""
+    a0 = np.asarray(before, np.float32)
+    a1 = np.asarray(after, np.float32)
+    if a0.shape != a1.shape or a1.ndim != 2:
+        raise ValueError("added_edge_steps: before and after must be 2-D arrays of one shape")
+    soft = (a1 > EDGE_STEP_MARGIN) & (a1 < 1.0 - EDGE_STEP_MARGIN)
+    added = 0
+    for axis in (0, 1):
+        d1 = np.abs(np.diff(a1, axis=axis))
+        d0 = np.abs(np.diff(a0, axis=axis))
+        both = soft[1:] & soft[:-1] if axis == 0 else soft[:, 1:] & soft[:, :-1]
+        added += int((both & (d1 > EDGE_STEP) & (d1 > d0 + EDGE_STEP_GAIN)).sum())
+    band = int(soft.sum())
+    return {"added_steps": added, "soft_pixels": band, "added_fraction": round(added / band, 6) if band else 0.0}

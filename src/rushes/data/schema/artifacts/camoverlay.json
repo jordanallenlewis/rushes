@@ -237,6 +237,14 @@
           },
           "reason": {
             "type": "string"
+          },
+          "edge_steps": {
+            "type": "object",
+            "description": "Cut-out only: hard alpha steps the drawn edge added to the matte, over every drawn frame (frames) and the worst frame (worst: added_steps, soft_pixels, added_fraction).",
+            "required": [
+              "frames",
+              "worst"
+            ]
           }
         }
       }

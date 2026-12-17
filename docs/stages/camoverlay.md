@@ -36,8 +36,10 @@ the camera instead.
   straight colour would carry the room onto the screen: a bright window through motion-blurred fingertips, a pale rim
   round hair and shoulders. The room behind the edge is filled in from the room visible beside it and taken out, the
   edge colour kept physical and within the luma range of the person nearby, and a subject-side edge sample the matte
-  left too translucent for what the camera shows (a dark, blurred hand over a window) gets the least alpha that
-  explains it: the bokeh composite's edge physics. Opaque and clear samples are never changed. The camera picture is
+  left too translucent for what the camera shows (a dark, blurred hand over a window) is raised toward the least alpha
+  that explains it: the bokeh composite's edge physics. That raise is one smooth, monotonic remap of the matte (a
+  lift in log-odds, spread over the edge and fading in from alpha 0), so a motion blur keeps its gradient and gains no
+  hard step where the raise ends. Opaque and clear samples are never changed. The camera picture is
   otherwise only cropped and scaled; a face is never generated or altered (ADR 0010).
 - **Captions**: rounded and circle cards retain the reserved-band lift. A cut-out remains bottom-anchored; centred
   captions that miss it horizontally do not move, and colliding captions use one sideways or narrower layout for the
@@ -100,7 +102,8 @@ Clips are not range-cached; they are rendered again whenever the stage re-runs.
   whenever the matte stage's alpha files can.
 
 QA adds `overlay_geometry_stable` (one size and position except recorded eased changes), `cutout_bottom_edge` (every
-cut-out reaches the registered frame bottom) and, for a foreground-clamped cut-out, `overlay_alpha_stable`
+cut-out reaches the registered frame bottom), `cutout_edge_steps` (the drawn cut-out edge adds no hard alpha steps to
+its matte; measured on every drawn frame and recorded per overlay as `edge_steps`) and, for a foreground-clamped cut-out, `overlay_alpha_stable`
 (static-region frame-to-frame alpha change at most 0.002).
 
 ## How to drive it

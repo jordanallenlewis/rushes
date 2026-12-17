@@ -1355,7 +1355,7 @@ def test_cutout_edge_keeps_opaque_and_clear_samples_exactly():
 
 def test_cutout_edge_raises_a_too_translucent_dark_hand_but_never_the_room_side():
     """A dark hand blurred over a bright window that the matte gave 0.55 where it covers 0.85 of the sample keeps its
-    body; a sample the matte calls mostly room (below 0.5) is not promoted."""
+    body; a sample the matte calls mostly room (below 0.5) is not promoted, only eased so the raise has no cliff."""
     dark = np.array([40.0, 36.0, 34.0], np.float32)
     a = np.zeros((80, 80), np.float32)
     a[20:60, :30] = 1.0
@@ -1367,10 +1367,90 @@ def test_cutout_edge_raises_a_too_translucent_dark_hand_but_never_the_room_side(
     matte[20:60, 34:36] = 0.1
     rgb, alpha = C.cutout_edge(picture, matte)
     assert (alpha[20:60, 30:34] > 0.75).all() and (alpha[20:60, 30:34] < 1.0).all()
-    assert np.array_equal(alpha[20:60, 34:36], matte[20:60, 34:36])
+    assert (alpha[20:60, 34:36] < 0.15).all()  # the room side fades back into the matte's own alpha (#301)
     assert (alpha >= matte).all()
     over_black = rgb * alpha[..., None]  # what the screen shows over a black area: no bright window slivers
     assert over_black[20:60, 30:36].max() < 60
+
+
+DARK = np.array([40.0, 36.0, 34.0], np.float32)
+FINGERTIPS = Path(__file__).parent / "fixtures" / "nasa-fingertip" / "fingertips-blur.npz"
+
+
+def _blurred_dark_hand() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """A dark hand motion-blurred over a bright window (alpha 1 -> 0 over 24 px, the camera saw ``a F + (1 - a) B``)
+    and a matte that left the blur too translucent (``truth ** 2.5``: 0.5 where the hand covers 0.76): ``(picture,
+    matte, truth)``."""
+    truth = np.zeros((96, 120), np.float32)
+    truth[20:76, :40] = 1.0
+    truth[20:76, 40:64] = np.linspace(1.0, 0.0, 26, dtype=np.float32)[1:-1]
+    picture = truth[..., None] * DARK + (1 - truth[..., None]) * WINDOW
+    matte = (truth**2.5).astype(np.float32)
+    return picture.astype(np.float32), matte, truth
+
+
+def test_added_edge_steps_counts_a_cliff_but_not_a_ramp_or_a_crisp_line():
+    from rushes.picture.alpha_health import added_edge_steps
+
+    ramp = np.tile(np.linspace(0.0, 1.0, 40, dtype=np.float32), (20, 1))
+    assert added_edge_steps(ramp, ramp)["added_steps"] == 0
+    cliff = np.where(ramp >= 0.5, np.maximum(ramp, 0.9), ramp)  # raised only above the 0.5 contour
+    measure = added_edge_steps(ramp, cliff)
+    assert measure["added_steps"] == 20 and measure["added_fraction"] > 0.01  # one per row, on the contour
+    crisp = np.zeros((20, 40), np.float32)
+    crisp[:, 20:] = 1.0
+    crisp[:, 20] = 0.5  # an anti-aliased hard edge: its neighbours are not soft edge
+    assert added_edge_steps(crisp, crisp)["added_steps"] == 0
+    assert added_edge_steps(np.zeros_like(crisp), crisp)["added_steps"] == 0
+
+
+def test_cutout_edge_raise_adds_no_hard_steps_to_a_motion_blurred_fingertip():
+    """#301: the raise used to apply only where the matte said >= 0.5, so the blur ended in a cliff on that contour
+    (flat, block-edged fingertips). It is one smooth, monotonic remap now: raised, but as smooth as the matte."""
+    from rushes.picture.alpha_health import added_edge_steps
+
+    picture, matte, truth = _blurred_dark_hand()
+    rgb, alpha = C.cutout_edge(picture, matte)
+    assert added_edge_steps(matte, alpha)["added_steps"] == 0
+    blur = (matte > 0) & (matte < 1)
+    assert (alpha >= matte).all() and (alpha[blur] < 1.0).all()
+    raised = blur & (matte >= 0.5)
+    assert float((alpha - matte)[raised].mean()) > 0.1  # the hand keeps its body
+    row = alpha[48, 38:66]
+    assert np.all(np.diff(row) <= 1e-6)  # still one monotonic fall through the blur, in the matte's order
+    assert float(np.abs(np.diff(row)).max()) <= float(np.abs(np.diff(matte[48, 38:66])).max()) + 0.1
+
+
+def test_cutout_edge_keeps_the_nasa_fingertip_blur_free_of_hard_steps():
+    """#301 regression on real footage: a half-size crop of the NASA benchmark's motion-blurred hand over the window
+    and its stored matte (public domain, tests/fixtures/nasa-fingertip). The 0.5-contour raise added 159 hard steps
+    here (1.8 % of the edge); the gate's limit is 0.1 %."""
+    from rushes.picture.alpha_health import ADDED_STEP_FRACTION_LIMIT, added_edge_steps
+
+    data = np.load(FINGERTIPS)
+    matte = data["matte"].astype(np.float32) / 65535.0
+    _rgb, alpha = C.cutout_edge(data["picture"].astype(np.float32), matte)
+    measure = added_edge_steps(matte, alpha)
+    assert measure["added_fraction"] <= ADDED_STEP_FRACTION_LIMIT, measure
+    assert (alpha >= matte - 1e-6).all() and float((alpha - matte).max()) > 0.1  # still raised where it must be
+
+
+def test_cutout_edge_steps_gate_fails_on_an_overlay_that_adds_steps():
+    from rushes.stages.camoverlay import camoverlay_gates
+
+    def doc(fraction: float) -> dict:
+        worst = {"added_steps": round(fraction * 9000), "soft_pixels": 9000, "added_fraction": fraction}
+        overlay = {"id": "cam-0", "style": "cutout", "out0": 0.0, "box_px": [0, 0, 500, 380], "overlay_px": [20, 20, 460, 360]}
+        return {"reason": None, "consistent": False, "overlays": [overlay | {"edge_steps": {"frames": 30, "worst": worst}}]}
+
+    gates, info = camoverlay_gates(doc(0.0001))
+    assert gates["cutout_edge_steps"] is True and info["cutout_edge_steps"]["frames"] == 30
+    gates, info = camoverlay_gates(doc(0.0179))
+    assert gates["cutout_edge_steps"] is False and info["cutout_edge_steps"]["failures"][0]["id"] == "cam-0"
+    gates, _ = camoverlay_gates(
+        {"reason": None, "consistent": False, "overlays": [doc(0.0)["overlays"][0] | {"edge_steps": None}]}
+    )
+    assert "cutout_edge_steps" not in gates  # nothing measured (a box style, or an older artifact)
 
 
 def test_cutout_frame_over_the_screen_shows_the_hand_not_the_window():

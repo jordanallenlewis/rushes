@@ -535,6 +535,12 @@ GATE_HELP: dict[str, GateHelp] = {
         "A camera cut-out floats above the frame bottom, leaving the person's source crop ending in a visible horizontal cut.",
         "Re-run from camoverlay. If it still floats, lower camoverlay.size so the captions have room beside the cut-out.",
     ),
+    "cutout_edge_steps": GateHelp(
+        "A camera cut-out's drawn edge has hard alpha steps its matte did not have (a motion-blurred hand drawn as "
+        "flat, block-edged patches); qa.json info.cutout_edge_steps names the overlay and the share of edge samples.",
+        "Re-run from camoverlay on a build with the smooth edge raise; if it stays, set camoverlay.style = rounded "
+        "for this take and report the frame.",
+    ),
     # ---- thumbnails (out/thumbnails.json, per candidate)
     "face_present": GateHelp(
         "No analyzed face is available in the selected real frame.",
