@@ -1627,6 +1627,68 @@ SPEC: dict[str, dict[str, tuple]] = {
                 },
             },
         ),
+        "score": (
+            D,
+            "Feed-size scorer limits (rushes.thumbs.score): every candidate is measured at 168 px and 320 px wide and "
+            "each measurement is a gate in out/thumbnails.json (readable_at_168, readable_at_320, subject_contrast, "
+            "face_share, saliency_on_focus, headline_words).",
+            {
+                "additionalProperties": False,
+                "properties": {
+                    "ocr": {
+                        "type": S,
+                        "enum": ["auto", "off"],
+                        "description": "auto reads the headline back from each feed-size tile with Tesseract when it is "
+                        "installed (at least half the words must come back); off judges readability by glyph height "
+                        "and contrast only.",
+                    },
+                    "min_text_px_168": {
+                        "type": F,
+                        "minimum": 1,
+                        "description": "Smallest headline glyph height, in pixels of a 168 px wide tile (gate readable_at_168).",
+                    },
+                    "min_text_px_320": {
+                        "type": F,
+                        "minimum": 1,
+                        "description": "Smallest headline glyph height, in pixels of a 320 px wide tile (gate readable_at_320).",
+                    },
+                    "min_text_contrast": {
+                        "type": F,
+                        "minimum": 1,
+                        "maximum": 21,
+                        "description": "WCAG contrast ratio between the glyphs and the pixels right around them at "
+                        "each feed width (gates readable_at_168, readable_at_320).",
+                    },
+                    "min_subject_contrast": {
+                        "type": F,
+                        "minimum": 0,
+                        "description": "Median CIELAB delta E across the subject outline between subject and "
+                        "background at 320 px (gate subject_contrast).",
+                    },
+                    "min_face_share": {
+                        "type": F,
+                        "minimum": 0,
+                        "maximum": 1,
+                        "description": "Share of the frame height the face covers (gate face_share; skipped when the "
+                        "candidate has no face).",
+                    },
+                    "min_saliency_share": {
+                        "type": F,
+                        "minimum": 0,
+                        "maximum": 1,
+                        "description": "Share of the spectral-residual saliency at 320 px that falls on the designed "
+                        "elements: the face and focal panel (the object when there is no face) and the headline "
+                        "(gate saliency_on_focus).",
+                    },
+                    "max_words": {
+                        "type": I,
+                        "minimum": 1,
+                        "maximum": 12,
+                        "description": "Most headline words a candidate may carry (gate headline_words).",
+                    },
+                },
+            },
+        ),
         "count": (I, "Number of thumbnail candidates.", {"minimum": 0, "maximum": 12}),
         "style": (
             S,
