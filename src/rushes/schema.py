@@ -933,6 +933,13 @@ SPEC: dict[str, dict[str, tuple]] = {
                 "properties": {"template": {"type": S}, "title": {"type": S}, "subtitle": {"type": S}},
             },
         ),
+        "backdrop": (
+            S,
+            "Backdrop of a full-frame card (the end card): plain = the template's own surface; lumen = a looping LUMEN "
+            "shader backdrop in the brand colours behind a translucent surface (`rushes tools install lumen`; style, seed "
+            'and render_height in [generate.providers."local:lumen"]). Without LUMEN the card stays plain, with a notice.',
+            {"enum": ["plain", "lumen"]},
+        ),
         "min_gap": (F, "Seconds at least between two link cards (a mention too soon waits for the next one).", {"minimum": 0}),
         "hold": (F, "Seconds a card stays, clamped to its template's hold window.", {"minimum": 0.5, "maximum": 60}),
     },
@@ -957,14 +964,16 @@ SPEC: dict[str, dict[str, tuple]] = {
             "file: glob in the take folder (kept out of ingest.main and ingest.cam); phrases: spoken words that place "
             "it (case-insensitive, the last word a prefix); kind: data (a chart or map to read: stays up min_read_s, "
             "eased in and out) or footage; min_s / max_s: span length (default 4 / 14); min_read_s: a data span runs "
-            "on through the next sentences to at least this, or is left out (default 8 for data, -1 = default); "
+            "on through the next sentences to at least this fully visible (fades not counted), or is left out (default 8 for "
+            "data, capped at max_s, -1 = default); any insert whose picture is dense with text, axes or outlines is a "
+            "data visual too and stays up its measured read time (2.5-8 s), above max_s if need be; "
             "window: which part of the clip shows: auto (a time hint, a spoken year, the end of a cumulative "
             "animation, else the start), start or end; at_s: clip second the window starts at (-1 = none); years: "
             "[first, last] year the clip runs through, so a spoken year or decade picks the window; cumulative: the "
             "animation builds up to its end (auto shows the end); playback: restart (from the clip start each time) "
             "or continue; overrun: hold (freeze the last frame), slow (stretch the window down to half speed, then "
             "hold) or loop (crossfaded); layout: screen+cam (the speaker in the camoverlay card over it) or screen "
-            "(B-roll only); transition_s: this insert's crossfade (data: 1 s eased; -1 = default); generate: a prompt "
+            "(B-roll only); transition_s: this insert's crossfade (data: 0.2 s eased; -1 = default); generate: a prompt "
             "for a clip made by the generation provider (generate.enabled) when file matches nothing (or is unset), "
             "generate_s long (default 5 s): kind footage, always screen+cam, labelled generated in broll.json, left "
             "out when no provider can make it.",
@@ -1170,6 +1179,15 @@ SPEC: dict[str, dict[str, tuple]] = {
             "or two, eased), occasional slow pull-outs and gentle sideways drifts, so the frame is never still for "
             "longer than idle_s. Counted in max_per_min and min_gap_s; never carries an SFX.",
             {},
+        ),
+        "min_cut_step": (
+            F,
+            "moves: the smallest instant scale change at a face cut that reads as a deliberate new framing. A smaller "
+            "one (a 4-6% hard punch, a push-in's reset to wide) reads as an accident and becomes none: a held punch-in "
+            "or cut cover is left out, a move starts from the framing before the cut and eases on; a visible jump cut "
+            "nothing else covers then gets a morph cut (an 8-frame blend across the join, audio untouched). 0 = keep "
+            "the small hard punches.",
+            {"minimum": 0, "maximum": 0.5},
         ),
         "idle_s": (
             F,
@@ -1416,6 +1434,12 @@ SPEC: dict[str, dict[str, tuple]] = {
         "width": (I, "Master width in pixels.", {"minimum": 16, "maximum": 7680}),
         "height": (I, "Master height in pixels.", {"minimum": 16, "maximum": 4320}),
         "fps": (F, "Master frame rate; 0 = keep the source rate.", {"minimum": 0, "maximum": 240}),
+        "upscale": (
+            B,
+            "false = a source smaller than width x height in both directions renders at its own size (same aspect as "
+            "width x height, no side below the source's); true = always render at width x height.",
+            {},
+        ),
         "audio_bitrate": (S, "AAC bitrate of the master (stereo; YouTube recommends 384k).", {}),
         "intro": (S, "Path to an intro clip joined before the edit (empty = none).", {}),
         "outro": (S, "Path to an outro clip joined after the edit (empty = none).", {}),
@@ -1458,6 +1482,11 @@ SPEC: dict[str, dict[str, tuple]] = {
             F,
             "edges_clean gate: the master runs at least this long (s) after its last word, so it never ends on the word.",
             {"minimum": 0},
+        ),
+        "end_card_over_speech": (
+            B,
+            "end_card_clear_of_speech gate as a warning only: allow speech under the end card (a closing line read over it).",
+            {},
         ),
         "tail_max_jump": (
             F,
@@ -1626,7 +1655,100 @@ SPEC: dict[str, dict[str, tuple]] = {
                 },
             },
         ),
+        "score": (
+            D,
+            "Feed-size scorer limits (rushes.thumbs.score): every candidate is measured at 168 px and 320 px wide and "
+            "each measurement is a gate in out/thumbnails.json (readable_at_168, readable_at_320, subject_contrast, "
+            "face_share, saliency_on_focus, headline_words).",
+            {
+                "additionalProperties": False,
+                "properties": {
+                    "ocr": {
+                        "type": S,
+                        "enum": ["auto", "off"],
+                        "description": "auto reads the headline back from each feed-size tile with Tesseract when it is "
+                        "installed (at least half the words must come back); off judges readability by glyph height "
+                        "and contrast only.",
+                    },
+                    "min_text_px_168": {
+                        "type": F,
+                        "minimum": 1,
+                        "description": "Smallest headline glyph height, in pixels of a 168 px wide tile (gate readable_at_168).",
+                    },
+                    "min_text_px_320": {
+                        "type": F,
+                        "minimum": 1,
+                        "description": "Smallest headline glyph height, in pixels of a 320 px wide tile (gate readable_at_320).",
+                    },
+                    "min_text_contrast": {
+                        "type": F,
+                        "minimum": 1,
+                        "maximum": 21,
+                        "description": "WCAG contrast ratio between the glyphs and the pixels right around them at "
+                        "each feed width (gates readable_at_168, readable_at_320).",
+                    },
+                    "min_subject_contrast": {
+                        "type": F,
+                        "minimum": 0,
+                        "description": "Median CIELAB delta E across the subject outline between subject and "
+                        "background at 320 px (gate subject_contrast).",
+                    },
+                    "min_face_share": {
+                        "type": F,
+                        "minimum": 0,
+                        "maximum": 1,
+                        "description": "Share of the frame height the face covers (gate face_share; skipped when the "
+                        "candidate has no face).",
+                    },
+                    "min_saliency_share": {
+                        "type": F,
+                        "minimum": 0,
+                        "maximum": 1,
+                        "description": "Share of the spectral-residual saliency at 320 px that falls on the designed "
+                        "elements: the face and focal panel (the object when there is no face) and the headline "
+                        "(gate saliency_on_focus).",
+                    },
+                    "max_words": {
+                        "type": I,
+                        "minimum": 1,
+                        "maximum": 12,
+                        "description": "Most headline words a candidate may carry (gate headline_words).",
+                    },
+                },
+            },
+        ),
         "count": (I, "Number of thumbnail candidates.", {"minimum": 0, "maximum": 12}),
+        "style": (
+            S,
+            "Thumbnail style: face is the face-led design (the presenter cut out over a plate with a headline); band "
+            "is the headline band (one full-bleed real frame, one solid band, one line of condensed type with up to "
+            "two accent words), for commentary, news, reviews, tips lists and series; auto takes band when no "
+            "presenter frame passes the face gates, else face.",
+            {"enum": ["face", "band", "auto"]},
+        ),
+        "band": (
+            D,
+            "The headline-band style (thumbnails.style = band).",
+            {
+                "additionalProperties": False,
+                "properties": {
+                    "position": {
+                        "type": S,
+                        "enum": ["auto", "top", "bottom"],
+                        "description": "Where the band sits: auto takes the side that covers no face and the least detail.",
+                    },
+                    "series_text": {
+                        "type": S,
+                        "description": "A fixed headline for a recurring series (one line, up to six words); wrap the accent words in asterisks, e.g. 'THIS WEEK IN *CODE*'. Empty: the creative headline.",
+                    },
+                    "accent": {
+                        "type": S,
+                        "pattern": "^(auto|#[0-9a-fA-F]{6})$",
+                        "description": "Accent colour of the keywords: auto takes the frame's dominant saturated hue; #RRGGBB fixes it. Either is lifted towards white until it reaches 7:1 contrast on the band.",
+                    },
+                },
+            },
+        ),
         "width": (I, "Thumbnail width.", {"minimum": 64}),
         "height": (I, "Thumbnail height.", {"minimum": 64}),
         "presenter_source": (
@@ -1634,6 +1756,15 @@ SPEC: dict[str, dict[str, tuple]] = {
             "Presenter source for thumbnail cut-outs: auto prefers a dedicated camera rush with a usable face track, "
             "main uses the primary rush, and cam requests the camera but falls back to main when it is unavailable.",
             {"enum": ["auto", "main", "cam"]},
+        ),
+        "subject_still": (
+            L,
+            "One or more approved stills of the presenter (a deliberate thumbnail photo: good expression, even light). "
+            "Each is checked like a video frame (face found, eyes open and to camera, mouth closed or smiling, sharp face, "
+            "room for the whole head, size) and, when it passes, is used ahead of the take's frames; one that fails is "
+            "left out and the reason is recorded in out/thumbnails.json. Relative paths are read beside the profile, then "
+            "in the take folder. The face is never generated or reshaped.",
+            {"items": {"type": S, "minLength": 1}},
         ),
         "provider_plate": (
             B,
@@ -1684,6 +1815,12 @@ SPEC: dict[str, dict[str, tuple]] = {
             "Picked frames: face-crop focus (variance of the Laplacian) over the take's sharp-face level (90th "
             "percentile); softer faces rank below every sharp one and fail gate frame_flattering.",
             {"minimum": 0, "maximum": 1.5},
+        ),
+        "max_edge_halo": (
+            F,
+            "Largest mean brightness lift (luma 0-255) the composite may show in a 6 px ring just outside the cut-out "
+            "over the plate there: a bright fringe carried over from the source background (gate edge_halo).",
+            {"minimum": 0, "maximum": 255},
         ),
         "defringe_px": (
             F,

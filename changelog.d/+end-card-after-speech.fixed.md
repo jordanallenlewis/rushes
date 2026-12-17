@@ -1,0 +1,1 @@
+The end card now starts after the speaker's last word and its tail beat and holds over the last picture, instead of covering the final sentence; a new `end_card_clear_of_speech` QA gate fails when speech plays under it (`qa.end_card_over_speech = true` makes it a warning).

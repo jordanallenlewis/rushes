@@ -332,5 +332,8 @@ def install_builtin_providers() -> None:
     register(NoneProvider(), replace=True)
     register(DiffusersProvider(), replace=True)
     register(OpenAICompatibleProvider(), replace=True)
+    from .lumen import LumenProvider  # noqa: PLC0415 - imports lumen's helpers only, never a browser
+
+    register(LumenProvider(), replace=True)
     for manifest in _manifests():
         register(ManifestCliProvider(manifest), replace=True)

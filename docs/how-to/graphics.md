@@ -84,6 +84,41 @@ accent_color = "#F2C14E"    # kept off text where it would read under 4.5:1
 
 The same font is used by the thumbnails, so cards and thumbnails match.
 
+## 4. Optional: the Cinetic renderer
+
+[Cinetic](https://github.com/Leonxlnx/cinetic) by Leonxlnx (MIT) is a motion-design toolkit for coding agents. Its
+Studio's type tools shape a line with HarfBuzz, centre it optically and bring each word into its final slot. With it,
+`graphics/cinetic` draws the same cards (lower third, chapter, link, stat, title and end cards): words arrive 3 to 4
+frames apart with a short focus shift, one accent stroke opens under the title, and the card leaves in 0.3 s.
+
+Rushes does not include or copy any Cinetic code. Install it from its upstream, then the extra Rushes needs to call it:
+
+```bash
+npx skills add Leonxlnx/cinetic --skill cinetic-studio   # or copy skills/cinetic-studio from the Cinetic repository
+uv pip install 'rushes[cinetic]'                         # skia-python (BSD-3-Clause) and uharfbuzz (Apache-2.0)
+export RUSHES_CINETIC_DIR=/path/to/cinetic-studio         # only if it is not in an agent skills folder
+```
+
+```toml
+[graphics]
+engine = "graphics/cinetic"
+
+[graphics.params]
+palette = ["#ff3b30", "#ffc914", "#2e86ff"]   # the stroke's colours; empty: the brand accent, else a spectrum
+endscreen_layout = "video+subscribe"           # or "2videos+subscribe"
+```
+
+- **End screen.** An end card drawn on the whole frame becomes a YouTube end screen: the closing line sits in the band
+  above the end-screen elements, and the areas for the elements you add in YouTube Studio (watch-next videos,
+  subscribe) stay transparent, so the video (and your camera overlay) shows through. YouTube allows end screens of
+  5 to 20 s on videos of at least 25 s.
+- **Fonts.** Cinetic shapes TrueType or OpenType files: the brand's `font_dir` is used when it holds a `.ttf` or
+  `.otf`, else the system's sans-serif (fontconfig).
+- **Without Cinetic** the run says so (a `notice` with the install command) and draws the cards with the built-in
+  renderer. `graphics.engine = "auto"` never picks Cinetic: it is used only when the profile names it.
+
+Credit: Cinetic is MIT licensed, copyright Leonxlnx; see its LICENSE in your install.
+
 ## Where cards go
 
 Each card tries its template's anchors, best corner first, and takes the first title-safe box that overlaps neither

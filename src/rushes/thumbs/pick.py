@@ -101,6 +101,11 @@ SMILE_TEETH = 0.5  # mouthSmile at or above this, with a wide mouth (MAR <= SMIL
 SMILE_MAR_MAX = 0.18  # a smile spreads the lips: wider than ~5.5x the gap; a taller gap is speech
 SMILE_GRIN_MAR_MAX = 0.45  # with the jaw measured as nearly closed, a smile with teeth may have a tall lip gap
 SMILE_JAW_MAX = 0.12  # and the jaw stays nearly closed (jawOpen); a dropped jaw is mid-word
+# Lips parted past SMILE_MAR_MAX (teeth showing) are a grin only with a strong lip-corner lift and a jaw that stays up.
+# Speech parts the lips too, with a hint of a smile and the jaw dropping. Public NASA take: grins at 23.4 s (mouthSmile
+# 0.76, jawOpen 0.04) and 26.4 s (0.74, 0.07); mid-word at 45.4 s (0.56, 0.05) and 60.8 s (0.51, 0.12).
+SMILE_GRIN_LIFT = 0.65  # mouthSmile needed when the lips are parted past SMILE_MAR_MAX
+SMILE_GRIN_JAW_MAX = 0.10  # jawOpen allowed when the lips are parted past SMILE_MAR_MAX
 UNMEASURED = 0.1  # a frame whose eyes were not measured ranks below every measured one
 LIMITS = {
     "min_eye_open": MIN_EYE_OPEN,
@@ -131,11 +136,15 @@ def relax_steps(limits: dict | None = None) -> list[dict]:
 
 def real_smile(smile: float | None, mar: float | None, jaw: float | None = None) -> bool:
     """Lips apart in a smile (wide mouth, corners up), not mid-word: mouthSmile high, the mouth much wider than its
-    gap is tall, and the jaw nearly closed (when measured)."""
+    gap is tall, and the jaw nearly closed (when measured). Lips parted past ``SMILE_MAR_MAX`` need the stronger
+    corner lift ``SMILE_GRIN_LIFT`` and the jaw under ``SMILE_GRIN_JAW_MAX``, so a mid-word open mouth with a slight
+    smile is not taken for a grin."""
     if smile is None or mar is None or float(smile) < SMILE_TEETH:
         return False
     if jaw is not None:  # the jaw blendshape tells a grin from speech; a grin shows teeth, so its lip gap is tall
-        return float(jaw) <= SMILE_JAW_MAX and float(mar) <= SMILE_GRIN_MAR_MAX
+        if float(mar) <= SMILE_MAR_MAX:
+            return float(jaw) <= SMILE_JAW_MAX
+        return float(mar) <= SMILE_GRIN_MAR_MAX and float(smile) >= SMILE_GRIN_LIFT and float(jaw) <= SMILE_GRIN_JAW_MAX
     return float(mar) <= SMILE_MAR_MAX
 
 
@@ -1476,6 +1485,7 @@ def _pick_faces(
         # waits for the second pass (it cannot prove a distinct expression, and ranks below every measured frame).
         picks: list[tuple[float, dict, float]] = []
         picked_m: list[dict | None] = []
+        proven: list[bool] = []  # this pick's expression was measured apart from every earlier pick
         for _score, t, m, record, lk in ranked:
             if meas and not m:
                 continue
@@ -1485,6 +1495,7 @@ def _pick_faces(
             ):
                 picks.append((t, record, lk))
                 picked_m.append(m)
+                proven.append(bool(meas) and bool(m) and all(d is not None for d in distances))
             if len(picks) == n:
                 break
         if len(picks) < n:
@@ -1492,6 +1503,7 @@ def _pick_faces(
                 if all(t != old[0] for old in picks) and all(abs(t - old[0]) >= MIN_GAP_S for old in picks):
                     picks.append((t, record, lk))
                     picked_m.append(m)
+                    proven.append(False)  # apart in time only: the stage must still see a different picture
                 if len(picks) == n:
                     break
         if meas and ear:
@@ -1505,7 +1517,8 @@ def _pick_faces(
                 total, better, _m = scored(best, lk, closed_mouth_fallback=closed_fallback)
                 refined.append((best, better, lk) if total > 0 else (t, record, lk))
             picks = refined
-        for _t, record, _lk in picks:
+        for i, (_t, record, _lk) in enumerate(picks):
+            record["expression_distinct"] = proven[i]
             record["limits"] = dict(lim)
             record["relax_step"] = step_i
             if head_cropped:

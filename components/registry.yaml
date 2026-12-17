@@ -962,6 +962,54 @@ components:
   hardware_profiles:
   - cpu
   notes: 'Only CC0 audio may ship in the public repo. Sonniss GDC (royalty-free, no redistribution, no ML training), Mixkit and ZapSplat: point to, never ship.'
+- id: cinetic
+  stage: motion
+  name: Cinetic Studio (optional card renderer, graphics/cinetic)
+  repo: https://github.com/Leonxlnx/cinetic
+  homepage: https://github.com/Leonxlnx/cinetic
+  licence: MIT
+  licence_flags:
+  - attribution
+  licence_fit_for_core: core
+  pinned_version: v3.0.0
+  auto_bump: false
+  update_source:
+    type: github
+    id: Leonxlnx/cinetic
+  install: 'user-installed from upstream: npx skills add Leonxlnx/cinetic --skill cinetic-studio (or copy skills/cinetic-studio), then the rushes[cinetic] extra (skia-python, uharfbuzz)'
+  used_by:
+  - motion
+  fallback: HyperFrames (the built-in renderer)
+  format_coverage:
+  - all
+  hardware_profiles:
+  - cpu
+  notes: 'Never vendored: graphics/cinetic imports kinetic.py and lettering.py from the user''s install at run time ($RUSHES_CINETIC_DIR or an agent skills folder). Its Python tools make no network calls; its Remotion kit (not used) fetches sounds and logos only when asked. Credit Cinetic (MIT) when it draws your cards.'
+- id: lumen
+  stage: motion
+  name: LUMEN (generative shader backdrops)
+  repo: https://github.com/Leonxlnx/lumenshaders
+  homepage: https://lumenshaders.vercel.app
+  licence: MIT
+  licence_flags: []
+  licence_fit_for_core: core
+  pinned_version: 3c544000253721f4da8be28c70e85ddb7911cb3f
+  auto_bump: false
+  update_source:
+    type: manual
+    id: Leonxlnx/lumenshaders (no releases; bump PIN and TREE_DIGEST in rushes/generate/lumen.py)
+  install: rushes tools install lumen   (the upstream tree at the pinned commit, digest-checked; needs rushes[cards])
+  used_by:
+  - motion
+  - thumbnail
+  fallback: the template's plain surface (graphics.backdrop = plain) and the gradient plate (none provider)
+  format_coverage:
+  - all
+  hardware_profiles:
+  - cpu
+  - vulkan
+  notes: Optional local:lumen provider (docs/generate.md). Its own page is driven headless (Playwright Chromium, network
+    refused, seeded); SwiftShader on CPU, about 0.2 s per 960x540 frame. Nothing vendored.
 - id: hyperframes
   stage: motion
   name: HyperFrames

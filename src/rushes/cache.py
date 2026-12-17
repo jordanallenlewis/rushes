@@ -276,12 +276,52 @@ def file_lock(path: Path) -> Iterator[None]:
         os.close(fd)
 
 
+# A run started by ``rushes serve`` inherits the folder's lock, already taken by the server when it accepted the run
+# (so no delete or second run can get in between the acceptance and the run's own lock): the open descriptor's number
+# is in this variable, and the first ``RunLock`` of that same file adopts it instead of opening the file again.
+INHERITED_LOCK_ENV = "RUSHES_RUN_LOCK_FD"
+
+
+def _inherited_lock(path: Path) -> int | None:
+    """The inherited descriptor of ``path``'s lock file, or None (no variable, a bad number, another file)."""
+    raw = os.environ.get(INHERITED_LOCK_ENV)
+    if not raw:
+        return None
+    try:
+        fd = int(raw)
+        held, here = os.fstat(fd), os.stat(path)
+    except (ValueError, OSError):
+        return None
+    if (held.st_dev, held.st_ino) != (here.st_dev, here.st_ino):
+        return None
+    os.environ.pop(INHERITED_LOCK_ENV, None)  # adopted once; never handed on to this process's own children
+    os.set_inheritable(fd, False)
+    return fd
+
+
 class RunLock:
-    """Advisory exclusive lock on ``<outdir>/.lock``; a second holder gets ``RushesError("locked")``."""
+    """Advisory exclusive lock on ``<outdir>/.lock``; a second holder gets ``RushesError("locked")``.
+
+    ``transfer()`` (POSIX) hands a taken lock to a child process: the descriptor goes to the child (``pass_fds``) with
+    ``INHERITED_LOCK_ENV`` naming it, the child's own ``RunLock`` of the folder adopts it, and the parent closes its copy
+    without unlocking, so the folder is locked without a gap from the parent's ``__enter__`` until the child is done.
+    """
 
     def __init__(self, outdir: Path):
         self.path = Path(outdir) / ".lock"
         self._fd: int | None = None
+
+    def transfer(self) -> int:
+        """The held descriptor, for ``pass_fds``; this object no longer releases it (``disown`` closes the copy)."""
+        if self._fd is None:
+            raise RuntimeError("RunLock.transfer before __enter__")
+        return self._fd
+
+    def disown(self) -> None:
+        """Close this process's copy of a transferred lock without unlocking: the child's copy keeps it locked."""
+        if self._fd is not None:
+            os.close(self._fd)
+            self._fd = None
 
     def _holder(self) -> str:
         try:
@@ -293,9 +333,11 @@ class RunLock:
 
     def __enter__(self) -> RunLock:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o644)
+        fd = _inherited_lock(self.path) if fcntl is not None else None
+        if fd is None:
+            fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o644)
         try:
-            if fcntl is not None:
+            if fcntl is not None:  # on an inherited descriptor that holds the lock this succeeds at once
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             else:
                 msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)

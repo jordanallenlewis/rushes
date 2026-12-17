@@ -1,13 +1,24 @@
 name: CI
 # Required checks on main (the branch ruleset lists these job names): lint, test (3.11), test (3.13), ui, secrets,
-# coverage, workflow-lint, plus pr-title and changelog from pr-checks.yml. CONTRIBUTING.md, "How a PR gets merged".
+# coverage, workflow-lint, plus pr-review (pr-review.yml on a pull request, merge-queue.yml in the merge queue).
+# CONTRIBUTING.md, "How a PR gets merged".
 #
-# Where jobs run: on this repository, the maintainer's self-hosted runners (label box-public: one throwaway sandboxed
-# container per job, no secrets, internet-only network). On a fork, and when the repository variable CI_HOSTED is
-# "true" (break-glass), GitHub-hosted ubuntu-latest. The steps work on both.
+# Two tiers, same job names in both:
+# - fast (pull requests): every unit test, no video edit (pytest -m "not budget and not e2e and not smoke"); the
+#   coverage gate only reports. Meant to finish in minutes.
+# - full (the merge queue, pushes to main, "Run workflow", and a pull request with the label `full-ci`): the whole
+#   suite, the end-to-end edits of the sample take, the time/CPU budgets, and the coverage gate enforced.
+# Every pull request reaches main through the merge queue, so nothing lands without the full tier.
+#
+# Where jobs run: GitHub-hosted ubuntu-latest (the repository variable CI_HOSTED is "true", and always on a fork).
+# Deleting CI_HOSTED sends this repository's jobs back to the maintainer's self-hosted pool (label box-public). The
+# steps work on both.
 on:
   push: {branches: [main]}
   pull_request:
+    types: [opened, synchronize, reopened, labeled]  # labeled: adding `full-ci` starts a full run
+  merge_group:
+  workflow_dispatch:
 permissions: {}
 concurrency:
   group: ci-${{ github.ref }}
@@ -35,12 +46,15 @@ jobs:
     runs-on: ${{ (github.repository_id != '1489458432' || vars.CI_HOSTED == 'true') && 'ubuntu-latest' || fromJSON('["self-hosted","linux","x64","box-public"]') }}
     permissions: {contents: read}
     timeout-minutes: 60
+    env:
+      # The full tier everywhere but on a plain pull request (see the header).
+      FULL_CI: ${{ (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && 'true' || 'false' }}
     strategy:
       fail-fast: false
       matrix:
         python: ["3.11", "3.13"]
         include:
-          - {python: "3.11", extras: "--extra matte --extra face --extra audio", coverage: true}  # the cheap model/extra tests run here
+          - {python: "3.11", extras: "--extra matte --extra face --extra audio --extra cinetic", coverage: true}  # the cheap model/extra tests run here
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {persist-credentials: false, fetch-depth: 0}
@@ -50,6 +64,11 @@ jobs:
         run: |
           if command -v ffmpeg > /dev/null && grep -qi dejavu <<< "$(fc-list)"; then ffmpeg -hide_banner -version | head -1
           else sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core fontconfig; fi
+      - name: libEGL for skia-python (the cinetic extra)
+        if: ${{ contains(matrix.extras, 'cinetic') }}
+        run: |
+          if ldconfig -p | grep -q 'libEGL\.so\.1'; then echo "libEGL present"
+          else sudo apt-get update && sudo apt-get install -y --no-install-recommends libegl1; fi
       - name: Install
         env: {EXTRAS: "${{ matrix.extras }}"}
         run: |
@@ -60,20 +79,26 @@ jobs:
         continue-on-error: true
       - name: Licence check (the serve extra's Python dependencies)
         run: uv run python scripts/licence_check.py serve
-      - name: Tests (unit + end-to-end on the CC0 sample take, CPU)
+      - name: Which tests (fast tier = units; full tier = units + end-to-end on the CC0 sample take, CPU)
+        run: |
+          if [ "$FULL_CI" = true ]; then m="not budget"; else m="not budget and not e2e and not smoke"; fi
+          echo "PYTEST_MARKERS=$m" >> "$GITHUB_ENV"
+          echo "tier: $([ "$FULL_CI" = true ] && echo full || echo fast) (-m \"$m\")" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Tests
         if: ${{ !matrix.coverage }}
-        run: uv run pytest -q -n auto -m "not budget"
-      - name: Tests with coverage (unit + end-to-end on the CC0 sample take, CPU)
+        run: uv run pytest -q -n auto -m "$PYTEST_MARKERS" --durations=25
+      - name: Tests with coverage
         if: ${{ matrix.coverage }}
-        run: uv run --with 'pytest-cov==7.1.0' pytest -q -n auto -m "not budget" --cov=rushes --cov-report=xml:coverage.xml
-      - name: Time and CPU budgets (alone, after the parallel suite)
+        run: uv run --with 'pytest-cov==7.1.0' pytest -q -n auto -m "$PYTEST_MARKERS" --durations=25 --cov=rushes --cov-report=xml:coverage.xml
+      - name: Time and CPU budgets (full tier; alone, after the parallel suite)
+        if: ${{ env.FULL_CI == 'true' }}
         # The self-hosted pool shares its CPUs with heavier work at a lower priority, by design: there the budgets are looser.
         env:
           RUSHES_E2E_BUDGET_S: ${{ runner.environment == 'self-hosted' && '300' || '' }}
           RUSHES_DRAFT_CPU_RATIO: ${{ runner.environment == 'self-hosted' && '0.4' || '' }}
         run: uv run pytest -q -m budget
       - name: Keep the coverage report for the coverage job
-        if: ${{ matrix.coverage && github.event_name == 'pull_request' }}
+        if: ${{ matrix.coverage && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: {name: coverage-xml, path: coverage.xml, if-no-files-found: error, retention-days: 7}
       - name: Upload e2e artifacts on failure
@@ -85,9 +110,13 @@ jobs:
           if-no-files-found: ignore
 
   coverage:
-    # Lines a pull request adds or changes under src/ must be at least 80% covered by the tests (diff-cover against
-    # the PR's base). Lines outside src/ and unchanged lines do not count.
-    if: github.event_name == 'pull_request'
+    # Lines a change adds or modifies under src/ must be at least 80% covered by the tests (diff-cover; lines outside
+    # src/ and unchanged lines do not count). The gate is ENFORCED where the full suite ran: in the merge queue
+    # (against the queue's base, merge_group.base_sha, so it measures exactly what is about to land, with the
+    # end-to-end tests counted) and on a pull request labelled `full-ci`. On a plain pull request the fast tier ran
+    # units only, so lines only the end-to-end edit reaches would read as uncovered: there it only reports (job
+    # summary and a warning) and the merge queue decides.
+    if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
     needs: test
     runs-on: ${{ (github.repository_id != '1489458432' || vars.CI_HOSTED == 'true') && 'ubuntu-latest' || fromJSON('["self-hosted","linux","x64","box-public"]') }}
     permissions: {contents: read}
@@ -100,11 +129,19 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with: {python-version: "3.13", enable-cache: false}
       - name: Changed lines are covered (80%)
-        env: {BASE_SHA: "${{ github.event.pull_request.base.sha }}"}
+        env:
+          BASE_SHA: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
+          ENFORCE: ${{ (github.event_name == 'merge_group' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && 'true' || 'false' }}
         run: |
+          rc=0
           uvx --from 'diff-cover==12.0.0' diff-cover coverage.xml --compare-branch "$BASE_SHA" --include 'src/*' \
-            --fail-under 80 --markdown-report diff-cover.md
+            --fail-under 80 --markdown-report diff-cover.md || rc=$?
+          [ -s diff-cover.md ] || { echo "diff-cover wrote no report (exit $rc)"; exit 1; }
           cat diff-cover.md >> "$GITHUB_STEP_SUMMARY"
+          if [ "$rc" -ne 0 ]; then
+            if [ "$ENFORCE" = true ]; then exit "$rc"; fi
+            echo "::warning title=coverage (fast tier, not enforced)::Changed lines are under 80% covered by the unit tests alone. The merge queue enforces 80% with the end-to-end tests counted; add unit tests, or label the PR full-ci to check now."
+          fi
 
   ui:
     runs-on: ${{ (github.repository_id != '1489458432' || vars.CI_HOSTED == 'true') && 'ubuntu-latest' || fromJSON('["self-hosted","linux","x64","box-public"]') }}
@@ -147,6 +184,8 @@ jobs:
       - name: Scrub check
         run: scripts/scrub_check.sh
       - uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
+        # gitleaks-action does not support merge_group; the queued commits were scanned on their pull request.
+        if: github.event_name != 'merge_group'
         env: {GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}"}
 
   workflow-lint:

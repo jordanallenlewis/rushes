@@ -22,6 +22,8 @@ import type {
   ProfileQuestion,
   ProfileRow,
   TakeFiles,
+  DeleteResult,
+  TrashEntry,
 } from './types';
 
 export class ApiError extends Error {
@@ -134,6 +136,7 @@ export class Client {
       upload: caps.upload === true,
       example: caps.example === true,
       source_media: caps.source_media === true,
+      projects: caps.projects === true,
     };
   }
   takes(): Promise<Take[]> {
@@ -223,6 +226,14 @@ export class Client {
   profileSave(answers: Record<string, unknown>, overwrite = false): Promise<{ path: string; name: string }> { return this.post('api/profile/save', { answers, overwrite }); }
   newTake(name: string, existOk = false): Promise<NewTake> { return this.post<NewTake>('api/takes', existOk ? { name, exist_ok: true } : { name }); }
   example(): Promise<NewTake> { return this.post<NewTake>('api/takes/example'); }
+  /** Name a project; null drops the manual name (the video's title shows again). */
+  rename(take: string, profile: string, name: string | null): Promise<{ name: string; source: string }> { return this.post(`api/takes/${enc(take)}/name`, { profile, name }); }
+  /** Delete projects of a take to its trash (dry_run: only the names and the space they take). */
+  deleteProjects(take: string, profiles: string[], opts: { dry_run?: boolean; hide?: boolean } = {}): Promise<DeleteResult> { return this.post<DeleteResult>(`api/takes/${enc(take)}/delete`, { profiles, ...opts }); }
+  /** Remove a take's card from the project list (or bring it back); the footage and runs are never touched (#268). */
+  hideTake(take: string, hidden: boolean): Promise<{ take: string; hidden: boolean; changed: boolean }> { return this.post(`api/takes/${enc(take)}/hide`, { hidden }); }
+  restore(take: string, id: string): Promise<{ profile: string; name: string }> { return this.post(`api/takes/${enc(take)}/restore`, { id }); }
+  trash(): Promise<{ trash: TrashEntry[]; days: number }> { return this.get('api/trash'); }
   files(take: string): Promise<TakeFiles> { return this.get<TakeFiles>(`api/takes/${enc(take)}/files`); }
   source(take: string, name: string): string { return this.url(`media/${enc(take)}/source/${enc(name)}`, {}, true); }
   poster(take: string, name: string): string { return this.url(`media/${enc(take)}/source/${enc(name)}/poster.jpg`, {}, true); }

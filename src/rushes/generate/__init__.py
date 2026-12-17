@@ -245,6 +245,7 @@ def _public_settings(settings: dict[str, Any]) -> dict[str, Any]:
         "templates",
         "fps",
         "voice",
+        "style",
     )
     public = {k: settings[k] for k in keep if k in settings}
     if where := _endpoint_identity(settings):

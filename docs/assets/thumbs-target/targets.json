@@ -1,0 +1,11 @@
+{
+  "schema": "rushes.thumb-targets/1",
+  "targets": {
+    "nasa-2-degrees": {"take": "nasa-interview", "face": true, "source_t": 23.333, "concept": "expression and number"},
+    "nasa-ice-age": {"take": "nasa-interview", "face": true, "source_t": 60.8, "concept": "expression and object (the globe)"},
+    "nasa-finding-out": {"take": "nasa-interview", "face": true, "source_t": 31.4, "concept": "expression and curiosity line"},
+    "sample-cuts-on-words": {"take": "sample-take", "face": false, "source_t": 20.0, "concept": "object-led"},
+    "sample-raw-to-finished": {"take": "sample-take", "face": false, "source_t": 5.0, "concept": "object-led"},
+    "sample-quality-gates": {"take": "sample-take", "face": false, "source_t": 40.0, "concept": "object-led"}
+  }
+}

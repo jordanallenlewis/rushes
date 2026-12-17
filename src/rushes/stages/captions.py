@@ -689,6 +689,23 @@ def _phrase_split(
     return _phrase_split(c[:j], fits_one, cut_between) + _phrase_split(c[j:], fits_one, cut_between)
 
 
+def _absorb(
+    run: list[list],
+    frag: int,
+    fits_one: Callable[[list[list]], bool],
+    cut_between: Callable[[list, list], bool],
+    weak: Callable[[list[list]], bool],
+) -> list[list[list]] | None:
+    """``run`` (a weak fragment of ``frag`` words joined to its neighbour: at the start when ``frag`` > 0, at the end
+    when < 0) re-split into cues by ``_phrase_split``, or None when that leaves the fragment alone again, needs more
+    than two cues or strands another weak cue."""
+    parts = _phrase_split(run, fits_one, cut_between)
+    if len(parts) != 2 or any(weak(p) for p in parts):
+        return None
+    alone = len(parts[0]) <= frag if frag > 0 else len(parts[-1]) <= -frag
+    return None if alone else parts
+
+
 def fits(c: list[list], max_chars: int, lines: int) -> bool:
     """The chunk lays out in at most ``lines`` rows of at most ``max_chars`` (``split_lines``), or is one word."""
     if len(c) <= 1:
@@ -697,16 +714,19 @@ def fits(c: list[list], max_chars: int, lines: int) -> bool:
     return len(rows) <= lines and all(len(_txt(row)) <= max_chars for row in rows)
 
 
-def _speech_split(c: list[list], r: Reading, end: float | None) -> int | None:
-    """Prefer a breath or repeated phrase opener when a cue gives away later words."""
+def _speech_split(c: list[list], r: Reading, end_f: int | None) -> int | None:
+    """Prefer a breath or repeated phrase opener when a cue gives away later words. ``end_f`` is the frame the last part
+    must be shown by (the next cue's first word, or the edit's last frame)."""
     early = c[-1][0] - c[0][0] > 1.0 + EPS_T
 
     def pause(j: int) -> float:
         return c[j][0] - c[j - 1][1]
 
-    def readable(part: list[list], until: float | None) -> bool:
+    def readable(part: list[list], until_f: int | None) -> bool:
+        # whole frames, like ``cue_frames``: output times are stored to the millisecond, so a window of exactly the
+        # frames a cue needs, measured in seconds, tips on a shift of a frame (the grouping then moves far from the cut)
         frames = _need_f(len(_txt(part)), r) + r.gap_frames
-        return until is None or (until - part[0][0] + EPS_T) * r.fps >= frames
+        return until_f is None or until_f - round(part[0][0] * r.fps) >= frames
 
     def list_part(j: int) -> bool:
         return bool(_opener_rank(c[j])) and any(bare(w[2]) == bare(c[j][2]) for w in c[:j])
@@ -722,8 +742,8 @@ def _speech_split(c: list[list], r: Reading, end: float | None) -> int | None:
         if ((early and list_part(j)) or pause(j) > r.pause_s + EPS_T)  # never inside a phrase said in one go
         and _clean_break(c, j)
         and (j < len(c) - 1 or pause(j) > SOFT_PAUSE_S + EPS_T)
-        and readable(c[:j], c[j][0])
-        and readable(c[j:], end)
+        and readable(c[:j], round(c[j][0] * r.fps))
+        and readable(c[j:], end_f)
     )
     return max(choices, key=rank, default=None)
 
@@ -786,11 +806,15 @@ def fit_reading(
             continue
         i += 1
 
+    def free(a: int) -> bool:  # neither cue of the pair a, a + 1 meets a cut
+        return not across(a) and not spans(a) and not spans(a + 1)
+
     def short(i: int) -> bool:
         if i + 1 >= len(out) or across(i) or spans(i):
             return False  # the last cue extends freely; a cue before or over a cut gives way rather than merges
-        room = out[i + 1][0][0] - out[i][0][0] - r.gap_frames / r.fps
-        return room < max(r.min_s, len(_txt(out[i])) / r.max_cps) - EPS_T
+        # whole frames, like `_speech_split`'s readable(): a split it judged readable is never undone here as short
+        room_f = round(out[i + 1][0][0] * r.fps) - round(out[i][0][0] * r.fps) - r.gap_frames
+        return room_f < _need_f(len(_txt(out[i])), r)
 
     def can_merge(a: int) -> bool:
         m = out[a] + out[a + 1]
@@ -808,13 +832,49 @@ def fit_reading(
                 out[a : a + 2] = [out[a] + out[a + 1]]
                 i = max(a - 1, 0)  # the merged cue (and the one before it) are re-checked
                 continue
-        end = out[i + 1][0][0] if i + 1 < len(out) else runtime
-        if j := _speech_split(out[i], r, end):
+            if parts := _rebalance_short(out, i, max_chars, lines, r, opens, free):
+                out[parts[0] : parts[0] + 2] = parts[1]
+                i = max(parts[0] - 1, 0)
+                continue
+        if i + 1 < len(out):
+            end_f: int | None = round(out[i + 1][0][0] * r.fps)
+        else:
+            end_f = math.floor(runtime * r.fps + 1e-6) if runtime is not None else None
+        if j := _speech_split(out[i], r, end_f):
             out[i : i + 1] = [out[i][:j], out[i][j:]]
             continue
         i += 1
     _merge_unshowable(out, r, runtime, max_chars, wrap)  # last: every earlier step can change a cue's length
     return out
+
+
+def _rebalance_short(
+    out: list[list[list]],
+    i: int,
+    max_chars: int,
+    lines: int,
+    r: Reading,
+    opens: Collection[tuple],
+    free: Callable[[int], bool],
+) -> tuple[int, list[list[list]]] | None:
+    """For a single-word cue ``out[i]`` too short to read that cannot merge whole with a neighbour (the pair does not
+    fit the lines): ``(a, parts)``, the pair ``out[a]``, ``out[a + 1]`` re-split at its best phrase break so the word
+    reads with the phrase it belongs to (#197), or None. Same rules as a merge: one sentence, no pause over
+    ``MERGE_GAP``, and only a pair that is ``free`` (no cut between or inside the two cues: trimming a cut by a frame
+    must not regroup captions, #136)."""
+    if len(out[i]) != 1:
+        return None
+    fits_one = lambda c: fits(c, max_chars, lines) and not _too_long(c, r)  # noqa: E731
+    one = lambda c: len(c) == 1  # noqa: E731
+    for a, frag in ((i, 1), (i - 1, -1)):
+        if a < 0 or a + 1 >= len(out) or not free(a):
+            continue
+        first, second = out[a], out[a + 1]
+        if _ends_sentence(first[-1][2]) or _wk(second[0]) in opens or second[0][0] - first[-1][1] > MERGE_GAP + EPS_T:
+            continue
+        if parts := _absorb(first + second, frag, fits_one, lambda x, y: False, one):
+            return a, parts
+    return None
 
 
 def _violation(out: list[list[list]], r: Reading, runtime: float | None) -> int | None:
@@ -866,6 +926,7 @@ def cue_frames(
     chunks: list[list[list]],
     r: Reading = Reading(),  # noqa: B008
     runtime: float | None = None,
+    pictures: Sequence[float] = (),
 ) -> list[tuple[int, int, list[str]]]:
     """``(f0, f1, flags)`` per chunk in output frames of ``r.fps`` (the cue shows on frames f0 .. f1 - 1).
 
@@ -876,6 +937,8 @@ def cue_frames(
       before the next cue's first word and at ``f0 + max_s``; a gap under ``chain_s`` closes to ``gap_frames``.
     - With ``runtime`` (the edit's output length) every cue ends by it and starts before it: cues near the end move
       earlier (never later), keeping their gaps.
+    - ``pictures`` (output times where the picture changes: B-roll in and out, ``picture_changes``): a cue never shows
+      a sliver over the picture before or after its own (``align_to_pictures``).
     - Flags: ``fast`` (the shown reading speed still exceeds ``max_cps``: the speech outruns the limit), ``late`` (starts
       more than a frame after its first word), ``short`` (under ``min_s``: it gave way to the next cue or the end)."""
     fps, g = r.fps, r.gap_frames
@@ -908,6 +971,8 @@ def cue_frames(
             p[0] = max(0, min(p[0], p[1] - floor_f))
             p[1] = max(p[1], p[0] + 1)
             nxt = p[0]
+    if pictures:
+        align_to_pictures(fs, [fr(c[0][0]) for c in chunks], [fr(t) for t in pictures], r)
     out = []
     for (f0, f1), c in zip(fs, chunks):
         chars, w0 = len(_txt(c)), fr(c[0][0])
@@ -920,9 +985,65 @@ def cue_times(
     chunks: list[list[list]],
     r: Reading = Reading(),  # noqa: B008
     runtime: float | None = None,
+    pictures: Sequence[float] = (),
 ) -> list[tuple[float, float, list[str]]]:
     """``(t0, t1, flags)`` per chunk in output seconds (millisecond-rounded frame edges of ``cue_frames``)."""
-    return [(round(f0 / r.fps, 3), round(f1 / r.fps, 3), fl) for f0, f1, fl in cue_frames(chunks, r, runtime)]
+    return [(round(f0 / r.fps, 3), round(f1 / r.fps, 3), fl) for f0, f1, fl in cue_frames(chunks, r, runtime, pictures)]
+
+
+PICTURE_SLIVER_S = 0.35  # a cue showing this little of its time over another picture is moved off it
+
+
+def picture_changes(spans: Sequence[dict]) -> list[float]:
+    """Output times where the picture changes because of B-roll (``broll.json`` spans): each span's start and end, at
+    the middle of its crossfade (``fade_in`` / ``fade_out``, else ``fade``), once per instant."""
+    out: set[float] = set()
+    for b in spans:
+        fade = float(b.get("fade") or 0.0)
+        fin, fout = float(b.get("fade_in", fade) or 0.0), float(b.get("fade_out", fade) or 0.0)
+        out.add(round(float(b["out0"]) + fin / 2, 4))
+        out.add(round(float(b["out1"]) - fout / 2, 4))
+    return sorted(out)
+
+
+def picture_slivers(
+    cues: Sequence[tuple[float, float]], pictures: Sequence[float], tol: float = 0.02
+) -> list[tuple[int, float, float]]:
+    """``(cue, change, sliver)`` for every cue ``(t0, t1)`` that a picture change splits by more than ``tol`` (a frame
+    edge rounding: cue times are frame edges in whole milliseconds), ``sliver`` the shorter of its two parts (seconds):
+    the time the caption shows over a picture it does not belong to."""
+    out = []
+    for k, (t0, t1) in enumerate(cues):
+        for b in pictures:
+            if t0 + tol < b < t1 - tol:
+                out.append((k, b, round(min(b - t0, t1 - b), 4)))
+    return out
+
+
+def align_to_pictures(fs: list[list[int]], w0s: Sequence[int], changes: Sequence[int], r: Reading) -> None:
+    """Move cue edges (``fs``: ``[f0, f1]`` frames, in place) onto the picture changes they nearly meet, so a caption
+    never shows a few frames over the next or the previous picture (a phrase about the next B-roll over the last one).
+    A change at most ``PICTURE_SLIVER_S`` after a cue starts delays the cue to the change, when that keeps it within
+    ``max_late_s`` of its first word (``w0s``) and leaves it a flash or more; the cue before, when it ran back to back,
+    runs on to the change (less the gap). Otherwise a change at most ``PICTURE_SLIVER_S`` before a cue ends ends it
+    there, when it keeps a flash or more. A cue that spans a change with more than that on both sides stays: it covers
+    both pictures as a phrase. Order and gaps between cues are kept."""
+    fps, g = r.fps, r.gap_frames
+    sliver = math.floor(PICTURE_SLIVER_S * fps + 1e-6)
+    late_f = max(0, math.floor(r.max_late_s * fps + 1e-6))
+    flash_f = flash_frames(fps)
+    for b in changes:
+        for k, p in enumerate(fs):
+            if not p[0] < b < p[1]:
+                continue
+            head, tail = b - p[0], p[1] - b
+            if head <= sliver and b <= w0s[k] + late_f and tail >= flash_f:
+                if k and fs[k - 1][1] >= p[0] - g:  # back to back: the cue before keeps its picture to the change
+                    fs[k - 1][1] = max(fs[k - 1][1], b - g)
+                p[0] = b
+            elif tail <= sliver and head >= flash_f:
+                p[1] = b
+            break
 
 
 def cue_records(
@@ -934,6 +1055,7 @@ def cue_records(
     runtime: float | None = None,
     spans: list[tuple] | None = None,
     accent: dict | None = None,
+    pictures: Sequence[float] = (),
 ) -> list[dict]:
     """One record per cue for ``captions.json``: output ``t0``/``t1``, the shown ``text`` (rows joined by a newline),
     ``word_t0`` (the first word's output start, for qa's lateness check) and ``w0``/``w1``, the first and last source
@@ -943,7 +1065,7 @@ def cue_records(
     ``captions.accent_numbers`` / ``accent_words`` paint, when there are any."""
     spans = spans if spans is not None else chunk_spans(chunks, src_idx)
     out = []
-    for c, (t0, t1, flags), (w0, w1) in zip(chunks, cue_times(chunks, rules, runtime), spans):
+    for c, (t0, t1, flags), (w0, w1) in zip(chunks, cue_times(chunks, rules, runtime, pictures), spans):
         rows = split_lines(c, int(max_chars), int(lines))
         rec = {
             "t0": t0,
@@ -1148,25 +1270,36 @@ def chunk_words(
             flush(nxt)
     if cur:
         chunks.append(cur)
+    weak_chunk = lambda c: all(bare(x[2]) in STOP for x in c) or len(txt(c)) < 9  # noqa: E731
     k = 0
     while k < len(chunks):  # weak chunks ("And", "I have") join a neighbour when it still fits
         c = chunks[k]
-        t = txt(c)
-        weak = all(bare(x[2]) in STOP for x in c) or len(t) < 9
-        if (
+        weak = weak_chunk(c)
+        joins_next = (
             weak
             and not re.search(r"[.?!]$", c[-1][2])
             and k + 1 < len(chunks)
             and not opener(chunks[k + 1][0])
-            and ok(c + chunks[k + 1])
-            and chunks[k + 1][0][0] - c[-1][1] < 1.2
-        ):
+            and chunks[k + 1][0][0] - c[-1][1] < MERGE_GAP
+        )
+        if joins_next and ok(c + chunks[k + 1]):
             chunks[k + 1] = c + chunks[k + 1]
             chunks.pop(k)
             continue
-        if weak and k > 0 and not re.search(r"[.?!]$", chunks[k - 1][-1][2]) and not opener(c[0]) and ok(chunks[k - 1] + c):
+        joins_prev = weak and k > 0 and not re.search(r"[.?!]$", chunks[k - 1][-1][2]) and not opener(c[0])
+        if joins_prev and ok(chunks[k - 1] + c):
             chunks[k - 1] += c
             chunks.pop(k)
+            continue
+        # too long to join whole: the pair is re-split at its best phrase break, so the fragment ("We" before "have been
+        # juicing the climate, with our fossil fuel emissions,") reads with the words it belongs to instead of flashing
+        # alone (#197)
+        if joins_next and (parts := _absorb(c + chunks[k + 1], len(c), fits_one, cut_between, weak_chunk)):
+            chunks[k : k + 2] = parts
+            k += 1
+            continue
+        if joins_prev and (parts := _absorb(chunks[k - 1] + c, -len(c), fits_one, cut_between, weak_chunk)):
+            chunks[k - 1 : k + 1] = parts
             continue
         k += 1
     for k in range(len(chunks) - 1):  # hard rule: never end on a function word
@@ -1377,6 +1510,7 @@ def build_subs(
     rules: Reading | None = None,
     runtime: float | None = None,
     cx: int | None = None,
+    pictures: Sequence[float] = (),
 ) -> pysubs2.SSAFile:
     """ASS for the chunks. ``placed`` (one dict per chunk from ``captions_place.place_cues``) gives each cue its own
     baseline and style (``halo`` = wide soft dark glow); without it every cue sits at ``captions.position``. Cue times
@@ -1386,7 +1520,7 @@ def build_subs(
     block elsewhere than the middle (a Short keeps it clear of the right-hand platform buttons)."""
     C, B = ctx_cfg["captions"], ctx_cfg["brand"]
     rules = rules or reading_rules(C)
-    frs = cue_frames(chunks, rules, runtime)
+    frs = cue_frames(chunks, rules, runtime, pictures)
     touch = [frs[k + 1][0] - frs[k][1] <= rules.gap_frames for k in range(len(frs) - 1)]
     ms = lambda f: frame_ms(f, rules.fps)  # noqa: E731
     subs = pysubs2.SSAFile()
@@ -1689,6 +1823,31 @@ def _probe(ctx: Ctx, cues: list[dict], pieces: list, bspans: list[dict] | None =
     if frame_at is None:
         return None
     return scrim_mod.composite_activity(frame_at, [(float(b["out0"]), float(b["out1"])) for b in bspans])
+
+
+def _lift_for_broll_text(
+    placed: list[dict] | None, bspans: list[dict], ovs: list[dict], activity: Callable | None, C: dict, W: int, H: int
+) -> str:
+    """Raise the cues over a B-roll span whose own text (a year counter, an axis, a legend) sits under them
+    (``rushes.broll_text``), then re-measure the picture behind the moved boxes. Returns the text probe used:
+    ``"tesseract"``, or ``"none"`` (no OCR engine installed, no B-roll or no placed cues: nothing moves)."""
+    from ..broll_text import frame_reader, lift_for_text, span_text  # noqa: PLC0415
+    from ..captions_place import _overlay_boxes  # noqa: PLC0415
+    from ..screen import ocr_boxes, tesseract_available  # noqa: PLC0415
+
+    if not placed or not any(b.get("clip") for b in bspans) or not tesseract_available():
+        return "none"
+    text = span_text(bspans, frame_reader(), ocr_boxes)
+    n = lift_for_text(placed, bspans, text, lambda t0, t1: _overlay_boxes(ovs, t0, t1), C, W, H)
+    for p in placed:
+        if p.get("lifted") == "broll_text" and activity is not None:
+            info = activity(float(p["t0"]), float(p["t1"]), p["box"])
+            luma = info.get("luma")
+            p.update(luma=luma, busy=info.get("busy"))
+            p["style"] = "halo" if luma is not None and luma > float(C.get("halo_above", 150)) else "plain"
+    if n:
+        log(f"captions: {n} cues raised clear of text inside the B-roll")
+    return "tesseract"
 
 
 def _plain_tracks(ctx: Ctx, cues: list[dict], C: dict) -> None:
@@ -2000,8 +2159,10 @@ def captions(ctx: Ctx) -> None:
         spans=spans,
         legacy_spans=legacy_spans,
     )
-    frs = cue_frames(chunks, rules, runtime)
-    times = cue_times(chunks, rules, runtime)
+    bspans = load_spans(ctx)
+    pictures = picture_changes(bspans)  # a cue never shows a sliver over the B-roll before or after its own
+    frs = cue_frames(chunks, rules, runtime, pictures)
+    times = cue_times(chunks, rules, runtime, pictures)
     cue_list = [
         {
             "t0": times[ci][0],
@@ -2014,7 +2175,6 @@ def captions(ctx: Ctx) -> None:
     ovs = overlays_mod.floating(overlays_mod.load(ctx))  # a B-roll (base layer) is picture, not a box to avoid
     place = str(C.get("place", "band"))
     auto = place in ("auto", "band")  # band: one fixed baseline, only the style follows the picture
-    bspans = load_spans(ctx)
     activity = _probe(ctx, cue_list, pieces, bspans) if auto and cue_list else None
     lay = load_layout(ctx)
     pinned = [(float(b["out0"]), float(b["out1"])) for b in bspans]  # the B-roll is the content: captions stay low
@@ -2025,6 +2185,7 @@ def captions(ctx: Ctx) -> None:
     measure = text_measurer(str(brand.get("font") or "DejaVu Sans"), bool(C.get("bold", False)), str(brand.get("font_dir") or ""))
     placing = C | {"_measure": measure} if measure is not None else C
     placed = place_cues(cue_list, faces, ovs, activity, placing, W, H, pinned=pinned, rewrap=rewrap) if auto else None
+    text_probe = _lift_for_broll_text(placed, bspans, ovs, activity, placing, W, H)
     mode_, limit_, _op = scrim_mod.scrim_cfg(C)
     for p in placed or []:  # a soft dark box behind a cue over busy detail (B-roll graphics in the band)
         p["scrim"] = scrim_mod.scrim_for(p.get("busy"), C)
@@ -2036,7 +2197,7 @@ def captions(ctx: Ctx) -> None:
                 p["scrim_t0"], p["scrim_t1"] = round(w0, 4), round(w1, 4)
                 lead, tail = _span_fades(bspans, w0, w1)
                 p["scrim_fade"] = [lead, tail]
-    subs = build_subs(chunks, cfg, W, H, placed, rules, runtime)
+    subs = build_subs(chunks, cfg, W, H, placed, rules, runtime, pictures=pictures)
     subs.save(str(ctx.w("captions.ass")))
     plain = pysubs2.SSAFile()
     for ci, c in enumerate(chunks):
@@ -2090,6 +2251,7 @@ def captions(ctx: Ctx) -> None:
                 runtime,
                 spans=spans,
                 accent=C if C.get("style") == "clean" else None,
+                pictures=pictures,
             ),
             "reading": asdict(rules),
             "fast": sum("fast" in f for *_, f in times),
@@ -2106,6 +2268,8 @@ def captions(ctx: Ctx) -> None:
                 "halo": sum(1 for p in placed or [] if p["style"] == "halo"),
                 "scrim": sum(1 for p in placed or [] if p.get("scrim")),
                 "no_luma_probe": sum(1 for p in placed or [] if p.get("luma") is None),  # halo could not be decided
+                "text_probe": text_probe,  # how text inside the B-roll was read (broll_text), or "none"
+                "text_lifted": sum(1 for p in placed or [] if p.get("lifted") == "broll_text"),
                 "warnings": [p["warning"] for p in placed or [] if p.get("warning")],
                 "cues": [
                     {"t0": p["t0"], "t1": p["t1"], "baseline": p["baseline"], "style": p["style"], "box": list(p["box"])}
@@ -2114,6 +2278,8 @@ def captions(ctx: Ctx) -> None:
                     | ({"over_broll": True} if p.get("pinned") else {})
                     | ({"busy": round(float(p["busy"]), 4)} if p.get("busy") is not None else {})
                     | ({"scrim": p["scrim"]} if p.get("scrim") else {})
+                    | ({"lifted": p["lifted"]} if p.get("lifted") else {})
+                    | ({"text_overlap": p["text_overlap"]} if p.get("text_overlap") is not None else {})
                     | ({"scrim_t0": p["scrim_t0"], "scrim_t1": p["scrim_t1"]} if p.get("scrim_t0") is not None else {})
                     for p in placed or []
                 ],

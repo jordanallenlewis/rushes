@@ -448,9 +448,9 @@ def test_window_and_length_choices_keep_the_span_id():
     assert a["id"] == b["id"] and a["key"] == b["key"]
 
 
-def test_a_data_visual_eases_in_and_out_over_about_a_second():
+def test_a_data_visual_eases_in_and_out_over_a_few_frames():
     sp = _one({**DATA, "max_s": 8.0})
-    assert sp["transition_s"] == 1.0 and sp["ease"] == "smooth"
+    assert sp["transition_s"] == 0.2 and sp["ease"] == "smooth"  # a 1 s dissolve was a muddy double exposure
     foot = _one({**DATA, "kind": "footage", "max_s": 8.0})
     assert foot["transition_s"] is None and foot["ease"] == "linear"  # footage: broll.transition_s, linear
     assert _one({**DATA, "max_s": 8.0, "transition_s": 0.8})["transition_s"] == 0.8
