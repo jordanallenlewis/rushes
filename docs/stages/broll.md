@@ -57,8 +57,10 @@ with audio is muted (`muted = true`).
    kind, with a read time of 2.5 s plus 20 s per unit of detail over 0.06, at most 8 s (`read_time`;
    `broll.json` `inserts.<name>.detail`, `read_measured_s`). The read time counts only fully visible frames: the span
    is lengthened by its fades (and the two frames' margin `opaque_frames` keeps), and a measured read time wins over
-   a smaller `max_s` (the reason says "max_s raised to its read time"; a declared `min_read_s` stays capped at
-   `max_s`). Narration order is never changed to make room: a data visual that cannot stay up its read time before
+   a smaller `max_s` (the reason says "max_s raised to its read time"). A `min_read_s` the profile sets on the insert
+   (0 or more, capped at `max_s`) is the editor's call and wins over the measured read time, for a fast montage of busy
+   screens (`broll.json` `inserts.<name>.read_declared`; the span's `length` names both); unset or -1 keeps the
+   measured floor. Narration order is never changed to make room: a data visual that cannot stay up its read time before
    the next B-roll's phrase is spoken is left out ("too quick to read"), and the later one keeps its place. qa's
    `broll_readable` fails a data span fully visible for less than its read time (`info.broll_unreadable`).
 3. **Merge.** Spans of one insert that overlap, or sit within `broll.merge_gap_s` of each other, become one span (at

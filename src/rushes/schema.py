@@ -1031,7 +1031,7 @@ SPEC: dict[str, dict[str, tuple]] = {
             "eased in and out) or footage; min_s / max_s: span length (default 4 / 14); min_read_s: a data span runs "
             "on through the next sentences to at least this fully visible (fades not counted), or is left out (default 8 for "
             "data, capped at max_s, -1 = default); any insert whose picture is dense with text, axes or outlines is a "
-            "data visual too and stays up its measured read time (2.5-8 s), above max_s if need be; "
+            "data visual too and stays up its measured read time (2.5-8 s), above max_s if need be, unless min_read_s is set (0 or more: it wins, for a fast montage); "
             "window: which part of the clip shows: auto (a time hint, a spoken year, the end of a cumulative "
             "animation, else the start), start or end; at_s: clip second the window starts at (-1 = none); years: "
             "[first, last] year the clip runs through, so a spoken year or decade picks the window; cumulative: the "

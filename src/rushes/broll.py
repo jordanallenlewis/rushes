@@ -144,11 +144,17 @@ def insert_cfg(raw: dict | None, measured: float | None = None) -> dict:
     if c["max_s"] < c["min_s"]:
         c["max_s"] = c["min_s"]
     seen = float(measured or 0.0)
+    # a min_read_s the profile sets (0 or more) is the editor's call (a fast montage of busy screens): it wins over the
+    # measured read time; unset or -1 keeps the measured floor
+    declared = c["min_read_s"] is not None and float(c["min_read_s"]) >= 0
+    c["read_measured_s"] = round(seen, 3)
+    c["read_declared"] = declared
+    if declared:
+        seen = 0.0
     data = c["kind"] == "data" or seen > 0
-    if c["min_read_s"] is None or float(c["min_read_s"]) < 0:
+    if not declared:
         c["min_read_s"] = DATA_READ_S if c["kind"] == "data" else 0.0
     c["min_read_s"] = max(min(float(c["min_read_s"]), c["max_s"]), seen)
-    c["read_measured_s"] = round(seen, 3)
     c["max_s_set"] = c["max_s"]
     c["max_s"] = max(c["max_s"], c["min_read_s"])
     if c["at_s"] is not None and float(c["at_s"]) < 0:
@@ -375,9 +381,14 @@ def plan(
                 }
                 cand |= {"layout": ic["layout"], "playback": ic["playback"], "overrun": ic["overrun"], "kind": ic["kind"]}
                 cand |= {"transition_s": ic["transition_s"], "ease": ic["ease"], "length": length}
+                if ic["read_measured_s"] > 0 and ic["read_declared"]:
+                    cand["length"] += (
+                        f"; its picture measures a read time of {ic['read_measured_s']:g} s,"
+                        f" the profile's min_read_s {ic['min_read_s']:g} s wins"
+                    )
                 if read > 0:
                     cand |= {"read_s": round(read, 3), "need_f": round(need * fps)}
-                    if ic["read_measured_s"] > 0:
+                    if ic["read_measured_s"] > 0 and not ic["read_declared"]:
                         cand["length"] += f"; a data visual by its picture: read time {ic['read_measured_s']:g} s"
                     if ic["max_s"] > ic["max_s_set"] + 1e-9:
                         cand["length"] += f"; max_s {ic['max_s_set']:g} s raised to its read time"
