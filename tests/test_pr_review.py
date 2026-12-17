@@ -279,5 +279,8 @@ def test_funding_yml_owner_handle_passes_but_elsewhere_fails():
     handle = "jor" + "danallenlewis"
     ok = run(files=GOOD_FILES + [f(".github/FUNDING.yml", status="added", patch="@@ -0,0 +1 @@\n+github: [" + handle + "]\n")])
     assert "**Private data:**" not in joined(ok.must)
-    extra = run(files=GOOD_FILES + [f(".github/FUNDING.yml", status="added", patch="@@ -0,0 +1 @@\n+custom: https://" + handle + ".example\n")])
+    extra = run(
+        files=GOOD_FILES
+        + [f(".github/FUNDING.yml", status="added", patch="@@ -0,0 +1 @@\n+custom: https://" + handle + ".example\n")]
+    )
     assert "**Private data:**" in joined(extra.must)
