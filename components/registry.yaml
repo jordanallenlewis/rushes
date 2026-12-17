@@ -1845,7 +1845,7 @@ components:
   - podcast
   hardware_profiles:
   - cpu
-  notes: TRUE GAP. AutoPod/Descript are paid; podcli is AGPL; podomatic is a README. Diarization segments + min shot length + reaction/wide-shot rules -> EDL/OTIO.
+  notes: TRUE GAP. Existing options are paid, AGPL-licensed or only a README. Diarization segments + min shot length + reaction/wide-shot rules -> EDL/OTIO.
 - id: pyscenedetect
   stage: broll
   name: PySceneDetect
