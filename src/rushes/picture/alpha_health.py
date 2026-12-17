@@ -340,6 +340,14 @@ def fragment_residue(samples: list[np.ndarray]) -> dict[str, float | int]:
     }
 
 
+def edge_steps_fail(measure: dict) -> bool:
+    """One drawn frame's `added_edge_steps` measure fails the ``cutout_edge_steps`` gate: over
+    `ADDED_STEP_FRACTION_LIMIT` of its soft edge and at least `MIN_ADDED_STEPS` samples. A cliff on a contour adds one
+    step per contour sample (159 on the NASA fingertip crop); a single isolated step on a small edge (1 of 269 soft
+    samples is 0.37 %) is no block-edged patch. Judged per frame, never on a frame picked by one of the two."""
+    return float(measure["added_fraction"]) > ADDED_STEP_FRACTION_LIMIT and int(measure["added_steps"]) >= MIN_ADDED_STEPS
+
+
 def added_edge_steps(before: np.ndarray, after: np.ndarray) -> dict[str, float | int]:
     """Hard alpha steps ``after`` adds to the soft edge of ``before`` (both H x W, 0..1, the same frame): neighbouring
     pairs (right and down) whose samples are both inside the soft edge of ``after`` and whose jump is over

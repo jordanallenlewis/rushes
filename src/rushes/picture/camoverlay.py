@@ -672,13 +672,24 @@ class Styler:
         self._edge_lock = threading.Lock()
         self._edge_frames = 0
         self._edge_worst: dict | None = None
+        self._edge_failing = 0
+        self._edge_worst_failing: dict | None = None
 
     @property
     def edge_steps(self) -> dict | None:
-        """The cut-out's drawn edge against its matte (`added_edge_steps` on every frame drawn): the frame count and
-        the worst frame's measure; None for the box styles or before a matte frame was drawn."""
+        """The cut-out's drawn edge against its matte (`added_edge_steps` on every frame drawn): the frame count, the
+        frame with the largest added share (``worst``), how many frames fail `edge_steps_fail` (``failing``) and the
+        worst of those (``worst_failing``, None when none fails); None for the box styles or before a matte frame was
+        drawn. Each frame is judged on its own, so a tiny one-step frame with a large share never hides a real patch."""
         with self._edge_lock:
-            return {"frames": self._edge_frames, "worst": dict(self._edge_worst)} if self._edge_worst else None
+            if not self._edge_worst:
+                return None
+            return {
+                "frames": self._edge_frames,
+                "worst": dict(self._edge_worst),
+                "failing": self._edge_failing,
+                "worst_failing": dict(self._edge_worst_failing) if self._edge_worst_failing else None,
+            }
 
     def frame(
         self,
@@ -697,7 +708,7 @@ class Styler:
             raise ValueError(f"camera frame is {cam.shape[1]}x{cam.shape[0]}, the overlay is {w}x{h}")
         img = cam.astype(np.float32)
         if self.shape is None and matte is not None:
-            from .alpha_health import added_edge_steps  # noqa: PLC0415
+            from .alpha_health import added_edge_steps, edge_steps_fail  # noqa: PLC0415
 
             img, edged = cutout_edge(img, matte)
             measure = added_edge_steps(np.clip(np.asarray(matte, np.float32), 0.0, 1.0), edged)
@@ -705,6 +716,11 @@ class Styler:
                 self._edge_frames += 1
                 if self._edge_worst is None or measure["added_fraction"] > self._edge_worst["added_fraction"]:
                     self._edge_worst = measure
+                if edge_steps_fail(measure):
+                    self._edge_failing += 1
+                    worst = self._edge_worst_failing
+                    if worst is None or measure["added_fraction"] > worst["added_fraction"]:
+                        self._edge_worst_failing = measure
             matte = edged
         a = self.shape if self.shape is not None else shape_alpha("cutout", w, h, matte)
         ring = self.ring

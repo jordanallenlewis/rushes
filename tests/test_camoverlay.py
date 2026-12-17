@@ -1461,6 +1461,47 @@ def test_cutout_edge_steps_gate_fails_on_an_overlay_that_adds_steps():
     assert "cutout_edge_steps" not in gates  # nothing measured (a box style, or an older artifact)
 
 
+TINY_STEP = {"added_steps": 1, "soft_pixels": 120, "added_fraction": 0.008333}  # one isolated step, big share
+REAL_PATCH = {"added_steps": 40, "soft_pixels": 9000, "added_fraction": 0.004444}  # a block-edged patch
+
+
+def test_styler_judges_every_frame_so_a_tiny_one_step_frame_cannot_mask_a_real_patch(monkeypatch):
+    """#308 review: the floor was checked only on the frame with the largest share, so a tiny one-step frame (0.83 %)
+    hid a later frame over both limits (40 steps, 0.44 %). Every drawn frame is judged on both conditions now."""
+    from rushes.picture import alpha_health
+    from rushes.stages.camoverlay import camoverlay_gates
+
+    measures = iter([TINY_STEP, REAL_PATCH, {"added_steps": 0, "soft_pixels": 9000, "added_fraction": 0.0}])
+    monkeypatch.setattr(alpha_health, "added_edge_steps", lambda before, after: dict(next(measures)))
+    monkeypatch.setattr(C, "cutout_edge", lambda img, matte: (img, np.asarray(matte, np.float32)))
+    styler = C.Styler("cutout", (40, 30), (40, 30), (0, 0), 640, shadow=False)
+    matte = np.full((30, 40), 0.5, np.float32)
+    for _ in range(3):
+        styler.frame(np.full((30, 40, 3), 128, np.uint8), matte=matte)
+    es = styler.edge_steps
+    assert es["frames"] == 3 and es["worst"] == TINY_STEP  # the largest share is still the tiny frame
+    assert es["failing"] == 1 and es["worst_failing"] == REAL_PATCH
+    overlay = {"id": "cam-0", "style": "cutout", "out0": 0.0, "box_px": [0, 0, 40, 30], "overlay_px": [0, 0, 40, 30]}
+    gates, info = camoverlay_gates({"reason": None, "consistent": False, "overlays": [overlay | {"edge_steps": es}]})
+    assert gates["cutout_edge_steps"] is False
+    assert info["cutout_edge_steps"]["worst"] == {"id": "cam-0", "failing_frames": 1, **REAL_PATCH}
+
+
+def test_cutout_edge_steps_gate_reads_the_per_frame_judgement_not_the_largest_share():
+    from rushes.stages.camoverlay import camoverlay_gates
+
+    overlay = {"id": "cam-0", "style": "cutout", "out0": 0.0, "box_px": [0, 0, 40, 30], "overlay_px": [0, 0, 40, 30]}
+
+    def gate(es: dict) -> bool:
+        return camoverlay_gates({"reason": None, "consistent": False, "overlays": [overlay | {"edge_steps": es}]})[0][
+            "cutout_edge_steps"
+        ]
+
+    assert gate({"frames": 2, "worst": TINY_STEP, "failing": 1, "worst_failing": REAL_PATCH}) is False  # masked before
+    assert gate({"frames": 2, "worst": TINY_STEP, "failing": 0, "worst_failing": None}) is True
+    assert gate({"frames": 2, "worst": REAL_PATCH}) is False  # a record without per-frame judgement: its stored frame
+
+
 def test_cutout_frame_over_the_screen_shows_the_hand_not_the_window():
     picture, a = _blurred_hand()
     fr = C.render_frame(np.rint(picture).astype(np.uint8), "cutout", (100, 100), (0, 0), 1920, matte=a, shadow=False)
