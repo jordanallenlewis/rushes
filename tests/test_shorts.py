@@ -865,7 +865,8 @@ def _write_mezzanine(ctx) -> None:
 @ffmpeg_only
 def test_reframe_reads_the_mezzanine_and_falls_back_when_it_is_gone(tmp_path):
     from rushes import mezzanine
-    from rushes.stages.qa import cleanup_after_pass, shorts_need_mezzanine
+    from rushes.mezzanine import shorts_need_mezzanine
+    from rushes.stages.qa import cleanup_after_pass
 
     ctx = _take_ctx(tmp_path)
     ctx.profile.values["skin.enabled"] = True
@@ -911,7 +912,8 @@ def test_the_runner_releases_the_mezzanine_only_when_nothing_needs_it(ctx_factor
     a failed or ungated master keeps it for the re-render, and so does ``render.keep_mezzanine``."""
     from rushes import mezzanine
     from rushes.artifacts import write_artifact
-    from rushes.stages.qa import cleanup_after_pass, shorts_need_mezzanine
+    from rushes.mezzanine import shorts_need_mezzanine
+    from rushes.stages.qa import cleanup_after_pass
 
     reframe = {"shorts.count": 1, "shorts.fit": "reframe"}
     for values, verdict, states, need, gone in (

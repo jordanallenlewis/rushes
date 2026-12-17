@@ -3146,16 +3146,6 @@ def _inputs(ctx: Ctx) -> list[Path]:
     return inputs
 
 
-def shorts_need_mezzanine(ctx: Ctx) -> bool:
-    """A reframed Short (``shorts.fit = "reframe"``) is built from the mezzanine: keep it for the shorts stage."""
-    return (
-        ctx.p("shorts.enabled", True) is not False
-        and int(ctx.p("shorts.count", 0) or 0) > 0
-        and ctx.p("shorts.fit", "reframe") == "reframe"
-        and "shorts" not in (ctx.p("stages.skip") or [])
-    )
-
-
 def cleanup_after_pass(ctx: Ctx) -> None:
     """ADR 0006: the render's parts go once the master passed. The mezzanine is not qa's to remove: a reframed Short may
     be reading it beside the render, so the runner removes it at the end of the run (``mezzanine.release_after_run``)."""

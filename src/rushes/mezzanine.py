@@ -173,13 +173,21 @@ def resolve(ctx: "Ctx", writer: str, pieces: list, out_fps: float) -> dict[int, 
     return out
 
 
+def shorts_need_mezzanine(ctx: "Ctx") -> bool:
+    """A reframed Short (``shorts.fit = "reframe"``) is built from the mezzanine: keep it for the shorts stage."""
+    return (
+        ctx.p("shorts.enabled", True) is not False
+        and int(ctx.p("shorts.count", 0) or 0) > 0
+        and ctx.p("shorts.fit", "reframe") == "reframe"
+        and "shorts" not in (ctx.p("stages.skip") or [])
+    )
+
+
 def release_after_run(ctx: "Ctx", states: dict[str, str]) -> bool:
     """End of a run (``pipeline._run``): remove ``work/mezz`` when the master passed (``out/qa.json``), a reframed
     Short does not still need it (``shorts`` finished in this run, or no reframed Short is wanted) and
     ``render.keep_mezzanine`` is off. A failed or ungated master keeps it for the re-render. ``states``: this run's
     stage outcomes (``sched.Outcome.states``). Returns whether it was removed."""
-    from .stages.qa import shorts_need_mezzanine  # noqa: PLC0415
-
     d = ctx.w(DIR)
     if ctx.p("render.keep_mezzanine", False) or not d.is_dir():
         return False
