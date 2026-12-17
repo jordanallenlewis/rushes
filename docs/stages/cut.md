@@ -106,6 +106,14 @@ Rules first and deterministic (`src/rushes/trims.py`):
   impacts of those we're seeing those impacts" drops "we are seeing the impacts of those". Parallel phrases with new
   content ("we're seeing heat waves, we're seeing floods") are left alone.
 
+**What filler cuts need.** A transcript that holds the fillers and aligned word times: `transcribe.align = "auto"`
+with the aligner installed (`pip install "rushes[align]"`, `rushes models fetch --core`; `rushes doctor` says whether
+it can run), which also turns on the verbatim prompt that makes the recogniser write "um" down; the default
+`transcribe.model = "small"` or larger for real takes. Without
+alignment the run shows a `notice` whenever `cut.fillers`, `cut.repeats` or `cut.false_starts` is `remove`, even when
+it found no trim: an unaligned recogniser leaves most fillers out, so "no trims" there does not mean the take has none.
+See [transcribe](transcribe.md#verbatim-words-and-aligned-times-word-level-cuts).
+
 Trims are found only inside sentences the cut keeps. They are cut only on aligned (or JSON sidecar) word times
 (`transcribe.align`): whisper's own times can be a second off, and `.srt`/`.vtt` sidecar words are only spread over
 their cue. Alignment is judged per word: a trim is cut only when its words and the kept word on each side say
@@ -124,6 +132,22 @@ envelope, nearest the kept speech, with `min_gap` of quiet left when there is ro
 The planner follows the voiced run back from the first removed word and forward from the last, bounded by the
 neighbouring kept words when speech runs together. These limits take priority over padding. The cut rounds away
 from the removed voice and reserves half of `audio.crossfade_ms` on each side where space permits.
+
+Both sides of the removal are bounded by the deepest quiet frame between the kept word and the removed sound (at or
+under the voiced level): the removed sound's voiced run is walked from its aligned time only back to that valley, and
+the kept word's sound only forward to it. Sound within 0.2 s after a kept word's last letter, before the removed
+sound starts, is that word's release (a decay over the voiced level, or a final stop's burst after its closure, as in
+"climate") and stays in the piece; the next kept word's acoustic onset, often before its aligned letter onset, stays
+too. A cut never lands inside either kept word, and a filler whose neighbour's decay only looked continuous with it is
+removed instead of kept as `tight`.
+
+A repeat whose first copy has no clean cut (glued to the word before it: "and so, so these") moves the removal: to the
+first copy with the connector before it ("and so", when that is and, so or a filler sound), else to the second copy.
+The trim keeps its anchor and id, so a veto still names it, and `trims.json` records the words actually removed
+(`w0`..`w1`, `words`) with `moved: connector` or `moved: second`.
+
+A dangling "and" / "so" / filler suffix the cut drops before a section break ends its piece at the quiet frame before
+the suffix's sound, which can start well before its aligned time (an unwritten "uh" run into "and").
 
 Touching trims are one removal. Its cut points are put on frames (the removal widens to the next frame, so snapping
 leaves them be), and no removed word may stay half or more outside it, beyond a slack of two frames that is never
@@ -213,7 +237,7 @@ rushes deps bump auto-editor
 
 ### Held last picture and master time (PACE review round)
 
-- When speech the cut removes runs straight on after the last kept word (no silence to give `cut.tail`), the render holds the last picture over silence for the missing part of the tail beat (`edl.json` `tail_pad_s`, frames in `master.json` `tail_pad_frames`); `cut.lead_pad = false` turns this and the lead hold off.
+- When speech the cut removes runs straight on after the last kept word (no silence to give `cut.tail`), the render holds the last picture over silence for the missing part of the tail beat (`edl.json` `tail_pad_s`, frames in `master.json` `tail_pad_frames`); `cut.lead_pad = false` turns this and the lead hold off. It does not turn off the hold a configured end card needs: the card still gets `hold.min` after the tail beat (`end_card_at`).
 - Voice the transcript has no words for after the last kept word (a clip of a longer talk often ends on the first sound of the next word) is treated the same way: when the last 0.1 s of the planned tail holds 30 ms or more of it, the tail stops 0.07 s before that run of voice (again if the new last 0.1 s still holds some, never into the last word) and, when that leaves less than `cut.tail`, the render holds the last picture over silence for the rest of the beat (`edges.voice_follows`). The edit never ends on that voice, so `edges_clean`'s last-instant check on the finished voice passes without a re-run. When the last kept word ends its thought (a full stop, not a dangling word such as "in" or "to") and that voice starts after a sentence pause (0.4 s or more after the last word's voice ends), it is the next sentence the recogniser has no words for, not the rest of this one: it does not count as unaccounted voice (`edges.unaccounted_s`), its onset is recorded as `edges.next_voice`, and the tail stops 0.07 s before it (with the silent hold when that leaves less than `cut.tail`), however much of that sentence the source happens to hold.
 - Voice at the recording's first frame (the first 30 ms over the floor + 10 dB, with no quiet or ramp before it): the start is flagged whatever the recogniser wrote (a capital letter proves nothing, a recording can begin mid-word) as a vetoable review warning plus a QA notice; it never fails `edges_clean` (a whole word looks the same), and `edits.json` `keep` says the first sentence is whole. A start after a beat of quiet or a ramp is never flagged.
 - `no_voice` drops need digital silence (at most 2 % of the span over -80 dBFS and no aligned word); quiet speech is only reviewed.

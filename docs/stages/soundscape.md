@@ -20,6 +20,9 @@ reserved for a rare, meaningful graphic beat—not routine camera motion.
     starts.
   - **Section changes.** A change is an equal-power crossfade inside a word gap of at least 0.5 s (at most 2 s long,
     50 ms clear of the words). The head fade ends at the first word, and the tail fade starts after the last word.
+    The bed runs on past the edit through the held last picture under the end card (`edl.json` `tail_pad_s`) and
+    fades out over the master's last 3 s, starting no earlier than the last word, so the music resolves under the card
+    instead of stopping with the speech (`qa`'s `end_card_music` gate checks it).
   - **Bookends.** With `sound.music_where = "bookends"`, only the intro and the outro get music, and the body gets
     `none` (its decision says why). The intro and the outro last at most `sound.bookend_max_s` (20 s). The bed fades out
     with an equal-power fade in the word gap that ends the intro, and fades back in the same way in the gap before the

@@ -17,7 +17,7 @@
           "brief": {"type": "string"},
           "source_t": {"type": ["number", "null"]},
           "subject_role": {"enum": ["main", "cam", null]},
-          "layout": {"enum": ["subject", "plain"]},
+          "layout": {"enum": ["subject", "plain", "band"]},
           "text": {"type": "string"},
           "creative": {
             "type": "object",
@@ -41,12 +41,62 @@
           "pass": {"type": "boolean"},
           "needs_a_look": {"type": "boolean"},
           "needs_a_look_reasons": {"type": "array", "items": {"type": "string"}},
-          "frame_scores": {"type": "object"}
+          "frame_scores": {"type": "object"},
+          "subject_source": {
+            "type": "object",
+            "required": ["kind", "reason"],
+            "properties": {
+              "kind": {"enum": ["frame", "still"]},
+              "reason": {"type": "string"},
+              "path": {"type": "string"},
+              "sha256": {"type": ["string", "null"]},
+              "role": {"type": "string"},
+              "source_t": {"type": ["number", "null"]},
+              "stills_passed_over": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["path", "reason"],
+                  "properties": {"path": {"type": "string"}, "reason": {"type": ["string", "null"]}}
+                }
+              }
+            },
+            "additionalProperties": false
+          },
+          "score": {
+            "description": "Feed-size scorer decision (rushes.thumb-score/1): measurements at 168 and 320 px, one gate per rule (also merged into gates), total 0-1 and rank among the candidates (1 = best).",
+            "type": "object",
+            "required": ["scheme", "metrics", "gates", "total", "rank"],
+            "properties": {
+              "scheme": {"const": "rushes.thumb-score/1"},
+              "metrics": {"type": "object"},
+              "gates": {"type": "object", "additionalProperties": {"type": "boolean"}},
+              "total": {"type": "number", "minimum": 0, "maximum": 1},
+              "rank": {"type": "integer", "minimum": 1}
+            },
+            "additionalProperties": false
+          }
         },
         "additionalProperties": false
       }
     },
     "lane": {"type": "string"},
+    "subject_stills": {
+      "type": "array",
+      "description": "Every thumbnails.subject_still as written, with its verdict and why it was used or passed over.",
+      "items": {
+        "type": "object",
+        "required": ["path", "accepted", "reason"],
+        "properties": {
+          "path": {"type": "string"},
+          "accepted": {"type": "boolean"},
+          "reason": {"type": ["string", "null"]},
+          "sha256": {"type": "string"},
+          "scores": {"type": "object"}
+        },
+        "additionalProperties": false
+      }
+    },
     "timings": {
       "type": "object",
       "properties": {

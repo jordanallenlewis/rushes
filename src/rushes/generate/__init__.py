@@ -236,6 +236,7 @@ def _public_settings(settings: dict[str, Any]) -> dict[str, Any]:
         "sizes",
         "fields",
         "accent_colours",
+        "style",
     )
     return {k: settings[k] for k in keep if k in settings}
 

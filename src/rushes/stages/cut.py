@@ -22,10 +22,13 @@ import numpy as np
 from .. import edges as edgelib
 from .. import trims as trimlib
 from ..artifacts import read_artifact, write_artifact
+from ..contract import RushesError
 from ..intro import place_intro
 from ..lint import chapters as lint_chapters
 from ..media import conformed_frame_count, probe, video_stream
 from ..pipeline import Ctx, StageFailed, stage
+from ..templates import load_spec
+from ..templates import resolve as resolve_template
 from ..timeline import frame_pieces, from_dicts, master_offset_s, planned_bumpers, to_output
 from ..util import jload, log, run, stderr_of, which
 
@@ -200,7 +203,12 @@ def protect_joins(
                 raise StageFailed(f"Stranded hesitation at {suffix[0]['t0']:.2f}s", fix="Keep the complete phrase in edits.json.")
             removed.update(w["i"] for w in suffix)
             left = left[:i]
-            p["src1"] = math.floor(suffix[0]["t0"] * fps) / fps
+            # The suffix's sound can start well before its aligned letter onset (an unwritten "uh" run into "and"):
+            # the piece ends before that sound, at the quiet frame between it and the kept word, never inside it.
+            on = suffix[0]["t0"]
+            if i and (v := trimlib.valley(env, edgelib.HOP, left[-1]["t1"], on, floor + edgelib.VOICED_DB)) is not None:
+                on = min(on, edgelib.onset_back(env, on, floor, lo=v))
+            p["src1"] = math.floor(on * fps) / fps
         last = left[-1]
         end, start = last["t1"], right["t0"]
         between = words[last["i"] + 1 : right["i"]]
@@ -582,7 +590,10 @@ def unaligned_notice(ctx: Ctx, tr: dict) -> None:
         problem = "this transcript was made without alignment"
         fix = "rushes doctor names what filler cuts need here; then rushes run <take> --from transcribe"
     ctx.model_notices.add(trimlib.UNALIGNED_TOLD)
-    msg = f"cut: filler, repeat and false-start cuts stay in: word times are not aligned (timing {tr.get('timing') or 'asr'}"
+    msg = (
+        "cut: filler, repeat and false-start cuts stay in: word times are not aligned, and without alignment the "
+        f"recogniser leaves most fillers out (timing {tr.get('timing') or 'asr'}"
+    )
     msg += f"; {problem})" if problem else ")"
     log(f"{'WARNING' if level == 'warning' else 'note'}: {msg}; {fix}")
     missing = rec.get("missing") or ([rec["model"]] if rec.get("model") else [])
@@ -618,6 +629,10 @@ def word_trims(
             previous = []
     refs = [str(x) for x in ed.get("keep_trims", [])]
     unmatched = trimlib.annotate(found, "main", keep=refs, kinds=kinds, previous=previous)
+    if kinds and timing not in ("aligned", "sidecar"):
+        # also when nothing was found: an unaligned recogniser gets no verbatim prompt and drops most fillers, so "no
+        # trims" there means "not looked for", never "none in the take" (#75)
+        unaligned_notice(ctx, {**tr, "timing": timing})
     if not any(t["action"] == "cut" for t in found):
         return found, set(), timing, unmatched
     if timing == "aligned":  # per word: a trim is cut only when its words and both neighbours aligned
@@ -625,8 +640,7 @@ def word_trims(
             near = range(max(0, t["w0"] - 1), min(len(words), t["w1"] + 2))
             if t["action"] == "cut" and not all(words[k].get("aligned", True) for k in near):
                 t["action"], t["why"] = "keep", "unaligned"
-    if timing not in ("aligned", "sidecar"):
-        unaligned_notice(ctx, {**tr, "timing": timing})
+    if timing not in ("aligned", "sidecar"):  # told above
         for t in found:
             if t["action"] == "cut":
                 t["action"], t["why"] = "keep", "unaligned"
@@ -662,7 +676,23 @@ def write_trims(
     unmatched: list[str] | None = None,
     share: float | None = None,
 ) -> None:
-    keys = ("anchor", "id", "rush", "reason", "w0", "w1", "t0", "t1", "words", "action", "why", "vetoed_by", "cut0", "cut1")
+    keys = (
+        "anchor",
+        "id",
+        "rush",
+        "reason",
+        "w0",
+        "w1",
+        "t0",
+        "t1",
+        "words",
+        "action",
+        "why",
+        "vetoed_by",
+        "cut0",
+        "cut1",
+        "moved",
+    )
     items = [{k: t[k] for k in keys if k in t} for t in found]
     spans = sorted({(t["cut0"], t["cut1"]) for t in found if t["action"] == "cut"})
     doc = {
@@ -948,6 +978,16 @@ def build_edl(ctx: Ctx, extra_cut: set[int] | None = None, _degraded: tuple[str,
             )
             else 0.0
         )
+        card_s = end_card_hold(ctx)
+        if card_s:
+            # the end card starts after the last word's tail beat and holds at least hold.min. Its hold is reserved
+            # even when cut.lead_pad is off on a signed-off edit: that turns off holding the picture to stretch the
+            # edit's own beats, not the time a configured card needs (without it graphics would pull the card back
+            # over the speech to fit hold.min)
+            short = tail_beat + card_s - edge_info["tail_s"]
+            tail_pad = max(tail_pad, math.ceil(short * out_fps - 1e-6) / out_fps if short > 1e-6 else 0.0)
+        if card_s:
+            edl["end_card_at"] = round(total - edge_info["tail_s"] + tail_beat, 4)  # output time the end card may start
         edl["tail_pad_s"] = round(tail_pad, 4)  # the render holds the last picture this long after the edit
         edl["fade_out_s"] = fade if fade and short_tail and not tail_pad else 0.0  # a tail pad holds the picture
         edl["master_tail_s"] = round(outro_s + tail_pad, 4)  # everything the master carries after the edit
@@ -1027,6 +1067,19 @@ def _cut_inputs(ctx: Ctx) -> list[Path]:
     return files
 
 
+def end_card_hold(ctx: Ctx) -> float:
+    """Seconds a configured end card (``graphics.end_card``) needs after the speech: its template's ``hold.min``; 0 when
+    graphics are off or no end card is configured. The cut keeps that much master after the last word's tail beat."""
+    ec = ctx.p("graphics.end_card") or {}
+    if not ctx.p("graphics.enabled", False) or not (ec.get("template") and ec.get("title")):
+        return 0.0
+    try:
+        spec = load_spec(resolve_template(str(ec["template"])))
+    except RushesError:
+        return 0.0  # the graphics stage reports the bad template
+    return max(0.0, float((spec.get("hold") or {}).get("min", 1.0)))
+
+
 @stage(
     "cut",
     version=5,
@@ -1043,6 +1096,8 @@ def _cut_inputs(ctx: Ctx) -> list[Path]:
         "render.fps",
         "qa.min_lead_s",
         "qa.min_tail_s",
+        "graphics.enabled",
+        "graphics.end_card",
         "review.signoff",
         "transcribe.language",
     ],

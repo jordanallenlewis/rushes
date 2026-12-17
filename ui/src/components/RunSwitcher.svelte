@@ -43,8 +43,8 @@
         <button role="option" aria-selected={r.profile === profile} class:on={r.profile === profile} onclick={() => pick(r.profile)}>
           <i class="dot {r.running ? 'live' : r.status}"></i>
           <span class="txt">
-            <b>{r.profile}</b>
-            <small>{runStatusText(r)}{#if runs.times[r.profile]}{` · ${ago(runs.times[r.profile])}`}{/if}{#if r.master}{' · master'}{/if}</small>
+            <b>{r.name && r.name_source !== 'take' ? r.name : r.profile}</b>
+            <small>{#if r.name && r.name_source !== 'take'}<span class="id">{r.profile}</span>{' · '}{/if}{runStatusText(r)}{#if runs.times[r.profile]}{` · ${ago(runs.times[r.profile])}`}{/if}{#if r.master}{' · master'}{/if}</small>
           </span>
           {#if r.running}<span class="live-tag">Live</span>{/if}
         </button>
@@ -67,6 +67,8 @@
   .pop button:hover, .pop button.on { background: var(--c-raised); }
   .txt { display: grid; gap: 2px; flex: 1; min-width: 0; }
   .txt small { color: var(--c-muted); font-size: var(--fs-xs); }
+  .txt b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .id { font-family: 'JetBrains Mono Variable', monospace; }
   .live-tag { font-size: var(--fs-xs); font-weight: 600; color: var(--c-running); }
   @media (pointer: coarse) {
     .cur { min-height: 44px; }

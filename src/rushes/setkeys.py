@@ -131,6 +131,7 @@ SAFE_SET_KEYS: frozenset[str] = frozenset(
         "graphics.subscribe",
         "graphics.min_gap",
         "graphics.hold",
+        "graphics.backdrop",
         # presenter appearances (face / screen layout); the phrase lists are text the solver matches, never paths
         "layout.enabled",
         "layout.mode",
@@ -200,6 +201,7 @@ SAFE_SET_KEYS: frozenset[str] = frozenset(
         "render.width",
         "render.height",
         "render.fps",
+        "render.upscale",
         "render.bumper_transition_s",
         "render.export_timeline",
         "render.mezzanine",

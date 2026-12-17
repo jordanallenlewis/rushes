@@ -112,25 +112,35 @@ you verified yourself, and keep tool-generated trailers and session links out of
    so pull requests never conflict over it. A maintainer adds the label `no-changelog` when nothing user-visible changed.
 5. **Fill in the template**: what and why, how you verified it, the checklist.
 6. **CI must pass** (below). Pull requests from forks wait for a maintainer to approve the CI run; that is normal.
+   A pull request runs the **fast tier** (minutes): every check, with the unit tests only. The real video edit (the
+   end-to-end edits of the sample take, the smoke tests, the time/CPU budgets) runs in the **full tier**, in the merge
+   queue (step 8). To run the full tier on one PR before that, a maintainer adds the label `full-ci` (it starts a full
+   run at once and on every later push).
 7. **A maintainer reviews it** (a code owner's approval is required). Answer or resolve every conversation; a new push
    after an approval needs a fresh approval.
-8. **Squash merge with the PR title** as the commit subject (the only merge method on `main`). Linear history.
+8. **The merge queue merges it.** An approved, green PR is added to `main`'s merge queue. The queue waits up to about
+   five minutes to gather up to five PRs, builds each on top of `main` and the PRs ahead of it, and runs the **full
+   tier** once on that bundle (plus `Fresh install`, informational). When every required check is green there, each PR
+   lands as its own squash commit with the PR title as the subject (the only merge method on `main`; linear history).
+   A PR that fails in the queue is taken out and the rest are rebuilt without it; fix it and add it again. Nothing
+   reaches `main` without a green full tier.
 
 ### Required checks
 
-All of these must be green before a PR can merge into `main` (the branch ruleset enforces it):
+All of these must be green on the PR (fast tier) and again in the merge queue (full tier) before it reaches `main`
+(the branch ruleset enforces it). The job names are the same in both tiers:
 
 | Check | What it runs | Locally |
 |---|---|---|
 | `lint` | `ruff check` and `ruff format --check` on `src` and `tests` | `uv run ruff check src tests && uv run ruff format --check src tests` |
-| `test (3.11)`, `test (3.13)` | the full test suite incl. the end-to-end sample take (CPU), on Python 3.11 (with the model extras) and 3.13 | `uv run pytest -q -n auto -m "not budget" && uv run pytest -q -m budget` |
-| `coverage` | changed lines under `src/` at least 80% covered (diff-cover against the PR base) | `uv run --with pytest-cov pytest -q -n auto --cov=rushes --cov-report=xml && uvx diff-cover coverage.xml --compare-branch origin/main --include 'src/*'` |
+| `test (3.11)`, `test (3.13)` | on Python 3.11 (with the model extras) and 3.13. Fast tier: the unit tests. Full tier: the whole suite incl. the end-to-end sample take (CPU), then the time/CPU budgets | fast: `uv run pytest -q -n auto -m "not budget and not e2e and not smoke"`; full: `uv run pytest -q -n auto -m "not budget" && uv run pytest -q -m budget` |
+| `coverage` | changed lines under `src/` at least 80% covered (diff-cover). Enforced in the merge queue (against the queue's base, with the end-to-end tests counted) and with `full-ci`; on a plain PR it only reports, since lines only the end-to-end edit reaches look uncovered by units alone | `uv run --with pytest-cov pytest -q -n auto --cov=rushes --cov-report=xml && uvx diff-cover coverage.xml --compare-branch origin/main --include 'src/*'` |
 | `ui` | the web UI: licence check, `svelte-check`, Vitest, build, Playwright smoke tests | see `ui/README.md` |
 | `secrets` | `scripts/scrub_check.sh` and gitleaks | `scripts/scrub_check.sh` |
 | `workflow-lint` | actionlint and zizmor on `.github/workflows`, every action pinned by commit SHA | `uvx prek run workflow-lint --all-files` |
-| `pr-review` | the PR bot's rules, below | `GITHUB_TOKEN=... python3 scripts/pr_review.py --repo <owner>/rushes --pr N --dry-run` |
+| `pr-review` | the PR bot's rules, below (in the merge queue: the queued PR's own `pr-review` result, re-read) | `GITHUB_TOKEN=... python3 scripts/pr_review.py --repo <owner>/rushes --pr N --dry-run` |
 
-`Fresh install` (packaging, on changes to packaging files and nightly) and `Container image` (on `main` and tags) are
+`Fresh install` (packaging: on changes to packaging files, once per merge-queue bundle, and nightly) and `Container image` (on `main` and tags) are
 not required for a PR, but a maintainer looks at them before a release.
 
 ### What the PR bot checks

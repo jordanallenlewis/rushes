@@ -453,7 +453,11 @@ def test_smoke_screen_camera_whole_pipeline(tmp_path: Path, monkeypatch: pytest.
 
     sfx = read_artifact(out / "work" / "sfx.json", "sfx")
     kinds = {e["kind"] for e in sfx["events"]}
-    assert {"graphic", "transition"} <= kinds <= {"graphic", "transition"}
+    assert "transition" in kinds and kinds <= {"graphic", "transition"}
+    # Sounds never land on dialogue: the only graphic (a lower third at 0.2 s, inside speech that runs on from 0.1 s)
+    # has no pause within the slide, so its whoosh is left out with the reason instead of covering the first words.
+    assert {e["kind"] for e in sfx["skipped"]} == {"graphic"} and all(e["reason"] for e in sfx["skipped"])
+    assert qa["gates"]["sfx_clear_of_speech"]
 
     master = out / "out" / "master.mp4"
     master_doc = read_artifact(out / "out" / "master.json", "master")

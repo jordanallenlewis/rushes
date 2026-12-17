@@ -80,9 +80,55 @@ paths are relative to the run or cache directory. With a pipeline context, the s
 Every provider result, including the deterministic fallback, is centre cover-cropped to the requested aspect ratio and
 Lanczos-resized to the exact requested dimensions before caching.
 
+## Shader backdrops (LUMEN)
+
+[LUMEN](https://github.com/Leonxlnx/lumenshaders) by Leonxlnx is a generative WebGL2 shader studio whose animations are
+perfect loops. Rushes can use it for animated end-card backdrops and for abstract thumbnail plates. It is optional and
+nothing of it is in this repository: Rushes downloads the upstream tree at a pinned commit and drives LUMEN's own page.
+LUMEN is MIT licensed (copyright Leonxlnx); its licence file stays in the downloaded tree. Thanks to its author.
+
+```bash
+pip install 'rushes[cards]' && playwright install chromium   # the headless browser
+rushes tools install lumen                                    # upstream at the pinned commit, digest-checked
+rushes tools status lumen
+```
+
+`rushes tools install lumen` puts the tree in `<user cache>/lumen/lumenshaders@<pin>`. `RUSHES_LUMEN_DIR` moves it, or
+`path` in the provider table points at a checkout of your own (its version then goes into the cache key). Installing is
+a network use; rendering never is. The page runs in a headless Chromium child process with a deadline, every
+non-file request refused (the page asks for web fonts and analytics; the shader needs neither). `Math.random` is
+seeded, so LUMEN's own per-style randomizer picks the same form, texture and motion for the same seed. Without a GPU
+Chromium renders through SwiftShader on the CPU, about 0.2 s per 960x540 frame on a laptop-class CPU.
+
+```toml
+[graphics]
+backdrop = "lumen"           # the end card: a LUMEN loop behind a translucent surface; "plain" (default) = no backdrop
+
+[generate.providers."local:lumen"]
+style = "bloom"              # chrome, silk, bloom, aura, rays, halftone, glyphs, reeded or mosaic
+seed = 7                     # default: a number from brand_values.name, so one channel keeps one look
+render_height = 540          # loop frames are drawn this tall and scaled to the frame
+timeout_s = 600
+```
+
+- **End cards.** With `graphics.backdrop = "lumen"`, every full-frame card (`end-card/clean`) is composited over one
+  whole LUMEN loop period, rendered at the output frame rate and repeated as often as the card lasts (the loop is
+  seamless). The card's surface drops to 62% of its opacity so the shader shows while the text still reads. The colours
+  come from `brand_values.accent_color` and `outline_color`: both at full strength, their blend, a shade of the second,
+  and a deep shade of the blend as the background. The loop is cached in `work/generate/lumen/<key>.mkv` (lossless FFV1) with a `.mkv.json` sidecar. The key
+  covers the style, seed, colours, size, rate and LUMEN version. The cue in `work/graphics.json` records `backdrop`
+  (provider, version, style, seed, loop length, frames). Boxed cards (the chapter card, lower third) are never given a
+  backdrop. Without LUMEN, or if it cannot draw, the card keeps its plain surface and the run gets a `notice` naming
+  `rushes tools install lumen`.
+- **Plates.** When generation is enabled, `local:lumen` is an `image` provider ranked above the gradient fallback and
+  below any provider that follows the prompt. LUMEN draws no subjects, so it ignores the prompt: the request seed and the
+  brand colours choose the picture. Pin it with `provider = "local:lumen"` to get shader plates for thumbnails.
+
 ## Provider reference
 
 - `none`: always available, deterministic NumPy/Pillow plate.
+- `local:lumen`: the LUMEN shader studio (above); available once `rushes tools install lumen` has run and Playwright is
+  installed.
 - `local:diffusers`: optional `generate-local` extra; imports Diffusers and Torch only when used and selects the best
   detected local device.
 - `api:openai-compatible`: posts to `/v1/images/generations`; its base URL and optional key come from environment

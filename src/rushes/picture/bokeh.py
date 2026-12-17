@@ -225,7 +225,9 @@ def composite_yuv(
             av = ap[band]
             sv, nv, ov = (x[band].astype(np.float32) for x in (src, bn, bo))
             if i == 0:  # aF within a * the local subject luma range (codes relative to black; [0, a] without one)
-                f_lo, f_hi = subject_luma_range(src, ap, band, float(lo), float(hi), fallback=ov, fallback_mask=av < 0.5)
+                f_lo, f_hi = subject_luma_range(
+                    src, ap, band, float(lo), float(hi), fallback=ov, fallback_mask=av < 0.5, background=bo
+                )
                 fg = np.clip((sv - lo) - (1.0 - av) * (ov - lo), av * (f_lo - lo), av * (f_hi - lo))
                 physical = lo + fg + (1.0 - av) * (nv - lo)
             else:
@@ -288,7 +290,7 @@ def consistent_alpha_yuv(y: np.ndarray, alpha: np.ndarray, old_y: np.ndarray, bl
     env_lo = np.minimum(B, np.where(np.isfinite(v_lo), v_lo, B))
     env_hi = np.maximum(B, np.where(np.isfinite(v_hi), v_hi, B))
     tol = CLAMP_TOL * (white - black)
-    f_lo, f_hi = subject_luma_range(y, a, band, black, white)
+    f_lo, f_hi = subject_luma_range(y, a, band, black, white, background=old_y)
     den_dark = np.where(B - f_lo > tol, B - f_lo, B - black)
     den_bright = np.where(f_hi - B > tol, f_hi - B, white - B)
     need = np.where(
@@ -309,17 +311,26 @@ def subject_luma_range(
     white: float,
     fallback: np.ndarray | None = None,
     fallback_mask: np.ndarray | None = None,
+    background: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Per ``band`` sample of the luma plane ``y`` (stored codes): the min and max of definite subject samples
     (``alpha >= SUBJECT_ALPHA``) within `SUBJECT_REACH` px at 1920 wide (at least 12 px); ``(black, white)`` where no
     subject sample is in reach. Where ``fallback_mask`` is true, ``fallback`` supplies both bounds when no subject is
     in reach; the composite uses the old background there to keep a low-alpha gap blurred.
 
+    A definite sample below alpha 1 still holds ``1 - a`` of background: with the old background luma
+    ``background`` its foreground ``F = (I - (1 - a) B) / a`` is what bounds the edge, not the mixed ``I`` (at alpha
+    0.95 the mixture is off the subject's colour by up to 5 % of the subject-background contrast, a few codes).
+
     Measured on blocks of ``W // 960`` px (each block's min and max, so no sample is averaged away), the same scale
     as the ``bokeh_band_range`` window."""
     W = y.shape[1]
     reach = max(12, round(SUBJECT_REACH * W / 1920))
-    f_lo, f_hi = _masked_range(y, np.asarray(alpha) >= SUBJECT_ALPHA, band, reach)
+    a = np.asarray(alpha, np.float32)
+    definite = a >= SUBJECT_ALPHA
+    if background is not None:
+        y = unmixed_foreground(y, a, background, definite, black, white)
+    f_lo, f_hi = _masked_range(y, definite, band, reach)
     found = np.isfinite(f_lo)
     use_fallback = np.zeros_like(found) if fallback_mask is None else np.asarray(fallback_mask, bool)
     use_fallback &= fallback is not None
@@ -330,6 +341,22 @@ def subject_luma_range(
         np.where(found, f_lo, low_default).astype(np.float32),
         np.where(found, f_hi, high_default).astype(np.float32),
     )
+
+
+def unmixed_foreground(
+    y: np.ndarray, alpha: np.ndarray, background: np.ndarray, mask: np.ndarray, black: float, white: float
+) -> np.ndarray:
+    """``y`` with each ``mask`` sample below alpha 1 replaced by its foreground ``(I - (1 - a) B) / a`` (codes
+    relative to ``black``, clipped to ``[black, white]``); other samples unchanged."""
+    a = np.asarray(alpha, np.float32)
+    mixed = np.asarray(mask, bool) & (a < 1.0)
+    if not mixed.any():
+        return y
+    out = np.asarray(y, np.float32).copy()
+    av = a[mixed]
+    bg = np.asarray(background, np.float32)[mixed]
+    out[mixed] = np.clip(black + ((out[mixed] - black) - (1.0 - av) * (bg - black)) / av, black, white)
+    return out
 
 
 def _masked_range(y: np.ndarray, mask: np.ndarray, band: np.ndarray, reach: int) -> tuple[np.ndarray, np.ndarray]:

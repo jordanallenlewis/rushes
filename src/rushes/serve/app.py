@@ -28,6 +28,8 @@ from starlette.routing import Mount, Route, WebSocketRoute
 from starlette.staticfiles import StaticFiles
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
+from .. import hidden as hidden_mod
+from .. import projects
 from ..contract import RushesError, envelope
 from ..profiles import ProfileError
 from ..setkeys import is_safe_set_key
@@ -81,6 +83,7 @@ STATUS = {"usage": 400, "bad_input": 400, "profile_invalid": 400, "locked": 409,
 DEFAULT_PROFILE = "talking-head"
 FOLLOW_POLL_S = 0.15
 HEAVY_JOBS = 2
+TRASH_EVERY_S = 3600.0  # how often serve empties trashed projects past their undo window
 WS_PER_TAKE = 8  # event sockets per take and profile
 WS_TOTAL = 32  # event sockets in all
 WS_MAX_LINE = 1 << 20  # a partial events line longer than this is dropped (a broken writer must not grow memory)
@@ -662,6 +665,68 @@ def build_app(cfg: Config) -> Starlette:
     async def takes_ep(request: Request) -> Response:
         return _ok("serve takes", await anyio.to_thread.run_sync(_takes, root, runs))
 
+    # -------------------------------------------------------------------------------- projects: name, delete, restore
+
+    def project_profiles(body: dict) -> list[str]:
+        profiles = body.get("profiles", [body["profile"]] if "profile" in body else [])
+        if not isinstance(profiles, list) or not profiles or len(profiles) > 64:
+            raise RushesError("usage", "name the projects to delete", fix='send {"profiles": ["talking-head"]}')
+        if not all(isinstance(p, str) and p for p in profiles):
+            raise RushesError("usage", "each profile is a name", fix='send {"profiles": ["talking-head"]}')
+        return [profile_of(p) for p in profiles]
+
+    @handle("project rename")
+    async def project_name_ep(request: Request) -> Response:
+        t = take_dir(request.path_params["take"])
+        body = await _small_body(request)
+        name = body.get("name")
+        if name is not None and not isinstance(name, str):
+            raise RushesError("usage", "name must be text or null", fix='send {"profile": "...", "name": "..."}')
+        flag = ["--clear"] if name is None or not name.strip() else [f"--name={name}"]
+        return await cli(["project", "rename", str(t), "--profile", profile_of(body.get("profile")), *flag])
+
+    @handle("project delete")
+    async def project_delete_ep(request: Request) -> Response:
+        take = request.path_params["take"]
+        t = take_dir(take)
+        body = await _small_body(request)
+        unknown = sorted(set(body) - {"profile", "profiles", "dry_run", "permanent", "hide"})
+        if unknown:
+            raise RushesError("usage", f"unknown field {unknown[0]!r}", fix='send {"profiles": [...], "dry_run": false}')
+        profiles = project_profiles(body)
+        argv = ["project", "delete", str(t), *[x for prof in profiles for x in ("--profile", prof)]]
+        argv += ["--dry-run"] if body.get("dry_run") is True else []
+        argv += ["--permanent"] if body.get("permanent") is True else []
+        argv += ["--hide"] if body.get("hide") is True else []
+        # Lock order (Runs): the registry first, for the whole delete, so a run this server accepted (registered before
+        # its process runs) refuses the delete and no run of these folders starts until the delete is over; the CLI
+        # delete inside then takes the folders' run locks, which a run started by this server holds from acceptance on.
+        with runs.hold_folders([t / "_rushes" / prof for prof in profiles]):
+            return await cli(argv)
+
+    @handle("project hide")
+    async def project_hide_ep(request: Request) -> Response:
+        t = take_dir(request.path_params["take"])
+        body = await _small_body(request)
+        if set(body) - {"hidden"} or not isinstance(body.get("hidden", True), bool):
+            raise RushesError("usage", "send only hidden: true or false", fix='send {"hidden": true}')
+        return await cli(["project", "hide" if body.get("hidden", True) else "unhide", str(t)])
+
+    @handle("project restore")
+    async def project_restore_ep(request: Request) -> Response:
+        t = take_dir(request.path_params["take"])
+        body = await _small_body(request)
+        tid = body.get("id")
+        if not isinstance(tid, str) or not tid:
+            raise RushesError("usage", "restore needs the trash id", fix='send {"id": "<trash_id from the delete>"}')
+        # a restore recreates <take>/_rushes/<profile>: no run of it may start meanwhile (the id starts with the profile)
+        with runs.hold_folders([t / "_rushes" / tid.split("~", 1)[0]]):
+            return await cli(["project", "restore", str(t), f"--id={tid}"])
+
+    @handle("project trash")
+    async def trash_ep(request: Request) -> Response:
+        return await cli(["project", "trash", str(root)])
+
     @handle("serve qa")
     async def qa_ep(request: Request) -> Response:
         take = request.path_params["take"]
@@ -1060,6 +1125,11 @@ def build_app(cfg: Config) -> Starlette:
         Route("/api/takes/example", example_ep, methods=["POST"]),
         Route("/api/profiles", profiles_ep),
         Route("/api/takes/{take}/files", take_files_ep),
+        Route("/api/takes/{take}/name", project_name_ep, methods=["POST"]),
+        Route("/api/takes/{take}/delete", project_delete_ep, methods=["POST"]),
+        Route("/api/takes/{take}/restore", project_restore_ep, methods=["POST"]),
+        Route("/api/takes/{take}/hide", project_hide_ep, methods=["POST"]),
+        Route("/api/trash", trash_ep),
         Route("/api/takes/{take}/upload/{name}", upload_ep, methods=["PUT"]),
         Route("/api/takes/{take}/status", status_ep),
         Route("/api/takes/{take}/run", run_ep, methods=["POST"]),
@@ -1099,13 +1169,40 @@ def build_app(cfg: Config) -> Starlette:
 
     @contextlib.asynccontextmanager
     async def lifespan(app: Starlette):  # noqa: ANN202
-        yield
+        await anyio.to_thread.run_sync(empty_trash, root)  # trashed projects past their undo window go now ...
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(_empty_trash, root)  # ... and every hour
+            yield
+            tg.cancel_scope.cancel()
         runs.shutdown()  # no orphan run keeps a folder locked after the server stops
 
     app = Starlette(routes=routes, lifespan=lifespan)
     app.state.runs = runs
     app.add_middleware(Guard, cfg=cfg)
     return app
+
+
+def empty_trash(root: Path) -> int:
+    """Delete every trashed project under ``root`` past its undo window; the bytes freed. One bad take does not stop
+    the others."""
+    freed = 0
+    try:
+        takes = projects.takes_under(root)
+    except OSError as e:
+        print(f"rushes serve: could not look for trashed projects: {e}", file=sys.stderr)
+        return 0
+    for t in takes:
+        try:
+            freed += projects.purge(t)["bytes"]
+        except OSError as e:
+            print(f"rushes serve: could not empty the trash of {t.name}: {e}", file=sys.stderr)
+    return freed
+
+
+async def _empty_trash(root: Path, every_s: float = TRASH_EVERY_S) -> None:
+    while True:
+        await anyio.sleep(every_s)
+        await anyio.to_thread.run_sync(empty_trash, root)
 
 
 async def _follow(ws: WebSocket, path: Path) -> None:
@@ -1322,6 +1419,7 @@ def _inside(base: Path, *parts: str) -> Path | None:
 
 def _takes(root: Path, runs: Runs) -> list[dict]:
     out = []
+    hidden_paths = hidden_mod.hidden_set()
     for entry in sorted(root.iterdir()) if root.is_dir() else []:
         if not safe_name(entry.name, spaces=True):
             continue
@@ -1352,12 +1450,29 @@ def _takes(root: Path, runs: Runs) -> list[dict]:
                     "draft": bool((f := _inside(od, "work/draft/draft.mp4")) and f.is_file()),
                     "running": live.run_id if live else None,
                     "updated": _updated(od),
+                    **_named(entry.name, od),
                 }
             )
         ingest = next((f for od in runs_dirs.values() if (f := _inside(od, "work/ingest.json")) and f.is_file()), None)
         srcs = _sources(media, ingest)
-        out.append({"take": entry.name, "path": str(d), "videos": videos, "sources": srcs, "profiles": profiles, "runs": rows})
+        out.append(
+            {
+                "take": entry.name,
+                "path": str(d),
+                "videos": videos,
+                "sources": srcs,
+                "profiles": profiles,
+                "runs": rows,
+                "hidden": str(d.resolve()) in hidden_paths,
+            }
+        )
     return out
+
+
+def _named(take: str, od: Path) -> dict:
+    """The run's display name (#256): ``name``, ``name_source`` (manual, title or take), the video's ``title``."""
+    n = projects.display_name(take, od)
+    return {"name": n["name"], "name_source": n["source"], "title": n["title"]}
 
 
 _PROBES = media_mod._LRU(2048)  # (path, size, mtime) -> probe summary: listing many takes stays cheap, memory bounded

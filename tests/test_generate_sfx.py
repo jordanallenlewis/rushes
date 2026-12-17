@@ -231,7 +231,7 @@ def test_a_whoosh_for_a_04_s_pause_is_generated_at_035_s_and_lands_clear():
     native = len(soundpack.render("whoosh-soft")) / SR
     assert native > 0.4 and ss.sound_on_speech(11.0, soundpack.render("whoosh-soft"), SR, WORDS)
     length, gap = ss.fit_length(11.0, native, WORDS, 40.0)
-    assert length == pytest.approx(0.35) and gap == pytest.approx((10.825, 11.175))
+    assert length == pytest.approx(0.4 - 2 * ss.SFX_SPEECH_GUARD_S) and gap == pytest.approx((10.85, 11.15))
     y = np.zeros(round(length * SR), np.float32)
     y[-10] = 1.0  # a peak at the very end must still keep the start inside the pause
     t = ss.place_in(11.0, y, SR, gap)
@@ -241,7 +241,10 @@ def test_a_whoosh_for_a_04_s_pause_is_generated_at_035_s_and_lands_clear():
 def test_fit_length_keeps_the_pack_length_without_a_usable_pause():
     assert ss.fit_length(10.5, 0.45, WORDS, 40.0) == (0.45, None)  # inside a word
     assert ss.fit_length(11.0, 0.45, [(10.0, 10.95), (11.05, 12.0)], 40.0) == (0.45, None)  # pause too short
-    assert ss.fit_length(11.0, 0.3, WORDS, 40.0) == (0.3, pytest.approx((10.825, 11.175)))
+    assert ss.fit_length(11.0, 0.25, WORDS, 40.0) == (
+        0.25,
+        pytest.approx((10.8 + ss.SFX_SPEECH_GUARD_S, 11.2 - ss.SFX_SPEECH_GUARD_S)),
+    )
     assert ss.pause_at(5.0, [], 40.0) == (0.0, 40.0)
 
 
@@ -260,7 +263,7 @@ def test_stage_generates_a_sound_that_fits_the_pause_with_provenance(fake, ctx_f
     gen = event["generated"]
     assert event["asset"].startswith("whoosh-soft@") and gen["fit_to_pause"] is True
     assert gen.items() >= {"provider": FAKE_ID, "version": "1.0", "prompt": ss.SFX_PROMPTS["whoosh-soft"]}.items()
-    assert gen["length_s"] == pytest.approx(0.35)
+    assert gen["length_s"] == pytest.approx(0.4 - 2 * ss.SFX_SPEECH_GUARD_S)
     assert fake.calls[0].settings["character"] == "retro"
     y, _ = sf.read(str(next((ctx.work / "generate" / "sfx").rglob("*.wav"))), dtype="float32")
     assert _clear(event["t"], y, WORDS)
@@ -274,7 +277,9 @@ def test_stage_keeps_the_pack_sound_when_the_provider_fails(fake, ctx_factory):
     ctx = _speech_ctx(ctx_factory)
     assert run_stage(ctx, load_stages()["sfx"])
     doc = read_artifact(ctx.w("sfx.json"), "sfx")
-    assert [e["asset"] for e in doc["events"]] == ["whoosh-soft"] and "generated" not in doc["events"][0]
+    # the pack sound is longer than the pause, so main's speech guard (``clear_of_speech``) skips it, as without a provider
+    assert doc["events"] == [] and [e["asset"] for e in doc["skipped"]] == ["whoosh-soft"]
+    assert "generated" not in doc["skipped"][0] and "would land on speech" in doc["skipped"][0]["reason"]
 
 
 @pytest.mark.parametrize("source", ["pack", "auto"])
@@ -284,8 +289,10 @@ def test_stage_without_a_provider_or_with_pack_is_unchanged(fake, ctx_factory, s
     ctx = _speech_ctx(ctx_factory, **{"sound.sfx_source": source})
     assert run_stage(ctx, load_stages()["sfx"])
     doc = read_artifact(ctx.w("sfx.json"), "sfx")
-    assert [e["asset"] for e in doc["events"]] == ["whoosh-soft"] and doc["events"][0]["t"] == pytest.approx(11.0)
-    assert [a["id"] for a in doc["assets"]] == ["whoosh-soft"] and fake.calls == []
+    # exactly main's behaviour: the pack whoosh (over 0.4 s) has no room in the 0.4 s pause, so it is skipped, not mixed
+    assert doc["events"] == [] and [e["asset"] for e in doc["skipped"]] == ["whoosh-soft"]
+    assert doc["skipped"][0]["t"] == pytest.approx(11.0) and "would land on speech" in doc["skipped"][0]["reason"]
+    assert fake.calls == []
     assert not (ctx.work / "generate").exists()
 
 

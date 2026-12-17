@@ -128,6 +128,7 @@ class Manifest:
     overlap_s: float = 0.0
     mem_gb: float = 1.0
     terms: str = ""  # a plugin's licence terms in plain words: logged when it is loaded, copied into qa.json
+    explicit_only: bool = False  # never picked by `engine = "auto"`: used only when a profile names it
     first_frame_mask: bool = False  # matte: the engine is seeded with a first-frame subject mask (MatteReq.seed_mask)
 
     def check(self) -> None:
@@ -380,6 +381,7 @@ class Port(Generic[Req, Res]):
         weights: tuple[str, ...] = (),
         mem_gb: float = 1.0,
         version: str | None = None,
+        explicit_only: bool = False,
     ) -> Callable:
         """Decorator for an in-process engine; ``params`` maps parameter name -> JSON Schema.
 
@@ -402,6 +404,7 @@ class Port(Generic[Req, Res]):
                 unit="range" if unit == "range" else "whole",
                 overlap_s=overlap_s,
                 mem_gb=mem_gb,
+                explicit_only=explicit_only,
             )
             eng = FnEngine(m, fn)
             self.register(eng)

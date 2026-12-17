@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -221,6 +221,7 @@ BRIEF_SCHEMA: dict[str, Any] = {
                             },
                         },
                         "estimate_foreground": {"type": "boolean"},
+                        "edge_px": {"type": "number", "minimum": 0},
                         "recolor_cool_edge": {
                             "type": "object",
                             "additionalProperties": False,
@@ -308,6 +309,10 @@ BRIEF_SCHEMA: dict[str, Any] = {
 class RenderResult:
     image: Image.Image
     metrics: dict[str, Any]
+    # Canvas-sized float32 masks (0..1) of where things landed: ``subject`` (placed alpha), ``face`` (the graded face
+    # ellipse), ``text`` (union of the headline glyph masks) and ``panel`` (the focal panel's alpha, absent without
+    # one). The feed-size scorer (rushes.thumbs.score) reads them; they are not written to disk.
+    masks: dict[str, np.ndarray] = field(default_factory=dict)
 
 
 class BriefError(ValueError):
@@ -737,6 +742,63 @@ def _match_plate_grade(
     return matched, float(gain), [float(cast[0]), float(cast[1])], clipped, chroma_shift, hue_shift
 
 
+def harden_edge(alpha: np.ndarray, edge_px: float) -> np.ndarray:
+    """Re-centre a soft matte ramp on its 0.5 contour, ``edge_px`` wide at the output scale. A model matte computed at
+    ~1 MP and scaled to the subject carries a ramp tens of pixels wide whose translucent pixels still hold the old
+    (often bright) background: on a new plate that reads as a pale halo and a blurred, pasted-on edge. Only the ramp
+    changes; solid subject and clear background stay as they were."""
+    if edge_px <= 0:
+        return alpha
+    alpha = np.asarray(alpha, np.float32)
+    # signed distance (px) to the 0.5 contour, from the local slope of the ramp: (alpha - 0.5) / |grad alpha|
+    gx = cv2.Sobel(alpha, cv2.CV_32F, 1, 0, ksize=3) / 8.0
+    gy = cv2.Sobel(alpha, cv2.CV_32F, 0, 1, ksize=3) / 8.0
+    slope = np.maximum(np.hypot(gx, gy), 1e-3)
+    ramp = np.clip((alpha - 0.5) / slope / max(edge_px, 0.5) + 0.5, 0.0, 1.0)
+    ramp = ramp * ramp * (3.0 - 2.0 * ramp)
+    return np.where((alpha > 0.0) & (alpha < 1.0), ramp, alpha).astype(np.float32)
+
+
+HEAD_HALF_WIDTH = 1.5  # the head's half-width in face-oval radii (ears and hair), for the bleed gate
+
+
+def _head_bleeds(
+    alpha: np.ndarray,
+    origin: tuple[int, int],
+    size: tuple[int, int],
+    chin_y: float,
+    head_x: tuple[float, float] | None = None,
+) -> bool:
+    """Whether the head (subject above the chin line, within ``head_x`` canvas columns when given) leaves the canvas
+    at the top or a side. Shoulders running off the bottom or a side are the intended bust framing, not a bleed."""
+    ox, oy = origin
+    width, height = size
+    rows = max(0, min(alpha.shape[0], round(chin_y - oy)))
+    head = alpha[:rows] > 0.5
+    if head_x is not None:
+        columns = np.arange(alpha.shape[1]) + ox
+        head &= ((columns >= head_x[0]) & (columns <= head_x[1]))[None, :]
+    ys, xs = np.nonzero(head)
+    if not len(xs):
+        return False
+    return bool(oy + int(ys.min()) < 0 or ox + int(xs.min()) < 0 or ox + int(xs.max()) >= width)
+
+
+def edge_halo(canvas: np.ndarray, plate: np.ndarray, alpha: np.ndarray, ring_px: float = 6.0) -> float:
+    """Mean luma (0-255) by which the composite outside the subject's 0.5 contour, within ``ring_px``, is brighter
+    than the plate there: a bright fringe carried over from the source background (a halo). 0 when there is none."""
+    outside = alpha < 0.5
+    if outside.all() or not outside.any():
+        return 0.0
+    distance = cv2.distanceTransform(outside.astype(np.uint8), cv2.DIST_L2, 5)
+    ring = outside & (distance <= ring_px)
+    if not ring.any():
+        return 0.0
+    luma = np.asarray([0.2126, 0.7152, 0.0722], np.float32)
+    lift = (canvas[ring] @ luma - plate[ring] @ luma) * 255
+    return round(float(np.clip(lift, 0, None).mean()), 3)
+
+
 def _subject(
     spec: dict[str, Any], size: tuple[int, int], base: Path, background: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, bool, float, float, list[float], float, float, tuple[int, int, int, int]]:
@@ -769,7 +831,17 @@ def _subject(
     place_x, place_y = spec["placement"]
     ox = round(place_x - source_head_x * spec["scale"] * spec["squeeze"])
     oy = round(place_y - source_head_y * spec["scale"])
-    bleeds = ox < 0 or oy < 0 or ox + new_width > width or oy + new_height > height
+    grade = spec["grade"]
+    face_spec = _transform_region(grade["face"], spec["scale"] * spec["squeeze"], spec["scale"], ox, oy)
+    bleeds = _head_bleeds(
+        alpha,
+        (ox, oy),
+        (width, height),
+        face_spec["cy"] + face_spec["ry"],
+        (face_spec["cx"] - HEAD_HALF_WIDTH * face_spec["rx"], face_spec["cx"] + HEAD_HALF_WIDTH * face_spec["rx"]),
+    )
+    if edge_px := spec["edge_cleanup"].get("edge_px"):
+        alpha = harden_edge(alpha, float(edge_px))
     canvas_rgb = np.zeros((height, width, 3), np.float32)
     canvas_alpha = np.zeros((height, width), np.float32)
     x0, y0, x1, y1 = max(ox, 0), max(oy, 0), min(ox + new_width, width), min(oy + new_height, height)
@@ -783,8 +855,6 @@ def _subject(
         except ImportError as exc:
             raise RuntimeError("subject.edge_cleanup.estimate_foreground needs the Rushes thumbs extra (pymatting)") from exc
         canvas_rgb = estimate_foreground_ml(canvas_rgb.astype(np.float64), canvas_alpha.astype(np.float64)).astype(np.float32)
-    grade = spec["grade"]
-    face_spec = _transform_region(grade["face"], spec["scale"] * spec["squeeze"], spec["scale"], ox, oy)
     face = _ellipse((height, width), face_spec)
     face_radius = min(face_spec["rx"], face_spec["ry"])
     face_soft_2d = _soft_mask(face, face_radius) * canvas_alpha
@@ -899,12 +969,23 @@ def _subject(
         )
 
     opacity = rim["opacity"] if isinstance(rim["opacity"], list) else [rim["opacity"], rim["opacity"]]
-    # Coloured edge light is useful on clothes, but on a head it reads as purple/blue skin contamination.
+    # Coloured edge light is useful on clothes, but on a head it reads as purple/blue skin contamination, and on dark
+    # hair as a purple tint: the whole head (everything above the chin line, not only the face oval) is guarded.
+    chin_y = face_spec["cy"] + face_spec["ry"]
+    head_rows = np.clip((chin_y + face_radius * 0.5 - np.arange(height, dtype=np.float32)) / max(face_radius * 0.5, 1), 0, 1)
     face_edge_guard = 1 - 0.92 * face_soft_2d
+    head = (head_rows[:, None] * (canvas_alpha > 0.02))[..., None]
+
+    def rim_colour(colour: list[float]) -> np.ndarray:
+        # on the head the rim keeps its brightness but loses its hue: a neutral light, never a purple or blue tint
+        value = np.asarray(colour, np.float32)
+        neutral = np.full(3, float(value @ np.asarray([0.2126, 0.7152, 0.0722], np.float32)), np.float32)
+        return value * (1 - head) + neutral * head
+
     hot_mask = rim_mask((rim["side"], -0.2)) * face_edge_guard
     cool_mask = rim_mask((-rim["side"], -0.5)) * face_edge_guard
-    f += np.asarray(rim["hot"], np.float32) * hot_mask[..., None] * opacity[0] * (1 - 0.5 * f)
-    f += np.asarray(rim["cool"], np.float32) * cool_mask[..., None] * opacity[1] * (1 - 0.5 * f)
+    f += rim_colour(rim["hot"]) * hot_mask[..., None] * opacity[0] * (1 - 0.5 * f)
+    f += rim_colour(rim["cool"]) * cool_mask[..., None] * opacity[1] * (1 - 0.5 * f)
     if bounce := rim.get("bounce", 0):
         axis = np.linspace(0, 1, width, dtype=np.float32)
         if rim.get("bounce_direction", "right") == "left":
@@ -1077,19 +1158,20 @@ def _plate_for_type(
     return np.clip(out, 0, 1), measure(out)[2]
 
 
+PANEL_CLARITY = 0.35  # local-contrast gain on the screenshot panel; tones and colours are kept
+
+
 def _panel(spec: dict[str, Any], base: Path) -> np.ndarray:
     image = Image.open(_path(base, spec["file"])).convert("RGB").crop(tuple(spec["crop"]))
     value = np.asarray(image, np.float32) / 255
-    value = np.clip(value, 0, 1) ** 0.50
+    # The screenshot keeps its own tones and colours: a dark UI stays dark, a light one light. Only local clarity is
+    # added (detail over a 22 px surround), so its type and widgets stay crisp after the downscale. A global lift or
+    # contrast stretch around mid-grey turned dark interfaces pale grey-purple (#131).
     lab = cv2.cvtColor(value, cv2.COLOR_RGB2LAB)
     light = lab[..., 0] / 100
-    light = np.clip(light + 0.40 * (light - cv2.GaussianBlur(light, (0, 0), 22)), 0, 1)
-    light = np.clip(0.38 + (light - 0.38) * 1.45, 0, 1)
-    lab[..., 0] = np.clip(light * 100 * 1.30, 0, 100)
+    light = np.clip(light + PANEL_CLARITY * (light - cv2.GaussianBlur(light, (0, 0), 22)), 0, 1)
+    lab[..., 0] = light * 100
     value = np.clip(cv2.cvtColor(lab, cv2.COLOR_LAB2RGB), 0, 1)
-    hsv = cv2.cvtColor(value, cv2.COLOR_RGB2HSV)
-    hsv[..., 1] = np.clip(hsv[..., 1] * 1.4, 0, 1)
-    value = cv2.cvtColor(hsv, cv2.COLOR_HSV2RGB)
     width = spec["width"]
     height = round(width * value.shape[0] / value.shape[1])
     value = cv2.resize(value, (width, height), interpolation=cv2.INTER_AREA)
@@ -1126,7 +1208,8 @@ def _panel(spec: dict[str, Any], base: Path) -> np.ndarray:
     return rgba
 
 
-def _put_panel(canvas: np.ndarray, rgba: np.ndarray, spec: dict[str, Any]) -> None:
+def _put_panel(canvas: np.ndarray, rgba: np.ndarray, spec: dict[str, Any]) -> np.ndarray:
+    """Draw the panel onto ``canvas`` in place and return its canvas-sized alpha."""
     height, width = canvas.shape[:2]
     panel_height, panel_width = rgba.shape[:2]
     x, y = spec["x"], spec["y"]
@@ -1134,7 +1217,7 @@ def _put_panel(canvas: np.ndarray, rgba: np.ndarray, spec: dict[str, Any]) -> No
     color = np.zeros((height, width, 3), np.float32)
     x0, y0, x1, y1 = max(x, 0), max(y, 0), min(x + panel_width, width), min(y + panel_height, height)
     if x1 <= x0 or y1 <= y0:
-        return
+        return alpha
     alpha[y0:y1, x0:x1] = rgba[y0 - y : y1 - y, x0 - x : x1 - x, 3]
     color[y0:y1, x0:x1] = rgba[y0 - y : y1 - y, x0 - x : x1 - x, :3]
     glow = cv2.GaussianBlur(alpha, (0, 0), 45)[..., None] * np.asarray(spec["glow"], np.float32) * 0.55
@@ -1143,6 +1226,7 @@ def _put_panel(canvas: np.ndarray, rgba: np.ndarray, spec: dict[str, Any]) -> No
     shadow[:, :30] = 0
     canvas[:] = np.clip(canvas * (1 - 0.5 * shadow[..., None]) + glow, 0, 1)
     canvas[:] = canvas * (1 - alpha[..., None]) + color * alpha[..., None]
+    return alpha
 
 
 def render_brief(brief: dict, *, base_dir: Path | None = None, strict: bool = False) -> RenderResult:
@@ -1151,14 +1235,15 @@ def render_brief(brief: dict, *, base_dir: Path | None = None, strict: bool = Fa
     base = Path.cwd() if base_dir is None else Path(base_dir)
     size = (brief["canvas"]["width"], brief["canvas"]["height"])
     canvas = _plate(brief["plate"], size, base)
+    panel_alpha = None
     if panel := brief.get("panel"):
-        _put_panel(canvas, _panel(panel, base), panel)
+        panel_alpha = _put_panel(canvas, _panel(panel, base), panel)
     layers = [_text_layer(size, line) for line in brief["headline"]["lines"]]
     canvas, plate_text_contrast = _plate_for_type(canvas, layers, brief["headline"]["lines"])
     if brief["headline"]["order"] == "behind":
         for layer, _, _ in layers:
             _blend(canvas, layer)
-    subject, alpha, _face, bleeds, skin_clipped, match_gain, match_cast, face_chroma_shift, face_hue_shift, source_edges = (
+    subject, alpha, face, bleeds, skin_clipped, match_gain, match_cast, face_chroma_shift, face_hue_shift, source_edges = (
         _subject(brief["subject"], size, base, canvas)
     )
     edge = brief["subject"]["edge_cleanup"]
@@ -1172,7 +1257,9 @@ def render_brief(brief: dict, *, base_dir: Path | None = None, strict: bool = Fa
             if dx > 0:
                 shadow[:, :dx] = 0
         canvas *= 1 - edge["contact_shadow"] * shadow[..., None]
+    plate_only = canvas.copy()
     canvas[:] = canvas * (1 - alpha[..., None]) + subject * alpha[..., None]
+    halo = edge_halo(canvas, plate_only, alpha)
     if brief["headline"]["order"] == "front":
         for layer, _, _ in layers:
             _blend(canvas, layer)
@@ -1211,6 +1298,7 @@ def render_brief(brief: dict, *, base_dir: Path | None = None, strict: bool = Fa
         "text_clipped": any(info["clipped"] for _, _, info in layers),
         "min_text_height_px_at_320": min(info["glyph_height"] for _, _, info in layers) * scale_320,
         "subject_bleeds_off_frame": bleeds,
+        "edge_halo": halo,
     }
     failures = []
     if skin_clipped > 0.005:
@@ -1231,7 +1319,10 @@ def render_brief(brief: dict, *, base_dir: Path | None = None, strict: bool = Fa
         failures.append("text_clipped is true")
     if strict and failures:
         raise BriefError("thumbnail hard gate failed: " + "; ".join(failures))
-    return RenderResult(Image.fromarray(np.uint8(np.clip(canvas * 255, 0, 255)), "RGB"), metrics)
+    masks = {"subject": alpha, "face": face, "text": text_union}
+    if panel_alpha is not None:
+        masks["panel"] = panel_alpha
+    return RenderResult(Image.fromarray(np.uint8(np.clip(canvas * 255, 0, 255)), "RGB"), metrics, masks)
 
 
 def _main(argv: list[str] | None = None) -> int:

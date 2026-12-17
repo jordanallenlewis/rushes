@@ -31,8 +31,14 @@ the camera instead.
   and a two-layer soft shadow), `circle`, and `cutout` (the person without the room, from the matte stage's alpha,
   standing on the bottom edge). Under consistent geometry, one missing visible matte makes the whole take use the
   same rounded fallback rather than changing shape or size between groups. `keep_foreground = "auto"` unions the
-  matte stage's cached stationary attached-object mask (for example a desk microphone) into the cut-out alpha. The
-  camera picture is only cropped and scaled; a face is never generated or altered (ADR 0010).
+  matte stage's cached stationary attached-object mask (for example a desk microphone) into the cut-out alpha. On the
+  cut-out's soft edge the camera saw the person mixed with the room behind them (`I = a F + (1 - a) B`), so its
+  straight colour would carry the room onto the screen: a bright window through motion-blurred fingertips, a pale rim
+  round hair and shoulders. The room behind the edge is filled in from the room visible beside it and taken out, the
+  edge colour kept physical and within the luma range of the person nearby, and a subject-side edge sample the matte
+  left too translucent for what the camera shows (a dark, blurred hand over a window) gets the least alpha that
+  explains it: the bokeh composite's edge physics. Opaque and clear samples are never changed. The camera picture is
+  otherwise only cropped and scaled; a face is never generated or altered (ADR 0010).
 - **Captions**: rounded and circle cards retain the reserved-band lift. A cut-out remains bottom-anchored; centred
   captions that miss it horizontally do not move, and colliding captions use one sideways or narrower layout for the
   continuous cut-out span. Only when the configured size leaves no such lane is the cut-out scaled down, still on the
@@ -53,8 +59,9 @@ camera that is skipped is not shown at all: when fewer than half the pieces show
 `warning` and qa lists it under `notices` in `out/qa.json` (a notice, never a failed gate).
 
 **Cost.** Box styles are cheap: the shape, ring and shadow are made once per span and reused while it is fully shown.
-The cut-out reads the matte for every frame and recomputes its shadow every frame (about 0.03 s a frame at 1080p and
-roughly four times that at 4K, on top of the matte stage itself, which is the heavy part: see [matte](matte.md)).
+The cut-out reads the matte for every frame and recomputes its shadow and its edge every frame (about 0.25 s of CPU a
+frame for a 4K cut-out, drawn on up to six threads; on top of the matte stage itself, which is the heavy part: see
+[matte](matte.md)).
 Clips are not range-cached; they are rendered again whenever the stage re-runs.
 
 ## Profile keys it reads
