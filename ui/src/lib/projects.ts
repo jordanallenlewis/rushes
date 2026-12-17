@@ -47,3 +47,13 @@ export function expiresText(e: Pick<TrashEntry, 'expires'>, now = Date.now() / 1
   if (days < 1) return 'removed today';
   return `removed in ${days} day${days === 1 ? '' : 's'}`;
 }
+
+/** The takes the project list shows: the hidden ones only under the Hidden filter, which shows nothing else (#268). */
+export function visibleTakes<T extends { hidden?: boolean }>(takes: T[], showHidden: boolean): T[] {
+  return takes.filter((t) => !!t.hidden === showHidden);
+}
+
+/** "Removed Team demo from the list" / "Removed 2 projects from the list". */
+export function removedText(name: string): string {
+  return `Removed ${name} from the list`;
+}

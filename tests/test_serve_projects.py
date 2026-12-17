@@ -14,6 +14,11 @@ from rushes.serve.runs import Run  # noqa: E402
 from .test_serve_api import AUTH, make_client  # noqa: E402
 
 
+@pytest.fixture(autouse=True)
+def _config(tmp_path, monkeypatch):
+    monkeypatch.setenv("RUSHES_CONFIG_DIR", str(tmp_path / "cfg"))
+
+
 @pytest.fixture
 def root(tmp_path):
     r = tmp_path / "root"
@@ -109,3 +114,29 @@ def test_serve_empties_expired_trash_at_start(root):
     with make_client(root) as c:  # the lifespan runs the trash job
         trash = c.get("/api/trash", headers=AUTH).json()["data"]["trash"]
     assert [e["profile"] for e in trash] == ["talking-head"]
+
+
+def test_hide_a_take_keeps_it_listed_as_hidden_and_restores_it(root):
+    c = make_client(root)
+    before = {str(f): f.read_bytes() for f in root.rglob("*") if f.is_file()}
+    (t,) = c.get("/api/takes", headers=AUTH).json()["data"]
+    assert t["hidden"] is False
+    res = c.post("/api/takes/take1/hide", json={}, headers=AUTH)
+    assert res.status_code == 200 and res.json()["data"] == {"take": "take1", "hidden": True, "changed": True}, res.text
+    (t,) = c.get("/api/takes", headers=AUTH).json()["data"]
+    assert t["hidden"] is True and len(t["runs"]) == 2
+    assert {str(f): f.read_bytes() for f in root.rglob("*") if f.is_file()} == before  # nothing in the take changed
+    res = c.post("/api/takes/take1/hide", json={"hidden": False}, headers=AUTH)
+    assert res.json()["data"]["hidden"] is False
+    assert c.get("/api/takes", headers=AUTH).json()["data"][0]["hidden"] is False
+    for body in ({"hidden": "yes"}, {"x": 1}):
+        assert c.post("/api/takes/take1/hide", json=body, headers=AUTH).status_code == 400, body
+    assert c.post("/api/takes/nope/hide", json={}, headers=AUTH).status_code == 404
+
+
+def test_delete_with_hide_removes_the_card_and_keeps_the_footage(root):
+    c = make_client(root)
+    d = c.post("/api/takes/take1/delete", json={"profiles": ["talking-head", "screencast"], "hide": True}, headers=AUTH).json()
+    assert d["data"]["hidden"] is True
+    (t,) = c.get("/api/takes", headers=AUTH).json()["data"]
+    assert t["hidden"] is True and t["runs"] == [] and (root / "take1" / "take.mp4").is_file()

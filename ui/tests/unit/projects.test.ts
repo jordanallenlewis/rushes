@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { deletedText, splitDelete, expiresText, freesText, projectName, tabTitle } from '../../src/lib/projects';
+import { deletedText, removedText, visibleTakes, splitDelete, expiresText, freesText, projectName, tabTitle } from '../../src/lib/projects';
 import type { RunRow } from '../../src/lib/runs';
 
 const row = (o: Partial<RunRow>): RunRow => ({ profile: 'talking-head', outdir: 'x', status: 'done', master: true, draft: false, running: null, ...o });
@@ -42,5 +42,19 @@ describe('deleting projects (#257)', () => {
     expect(expiresText({ expires: 1000 + 6.5 * 86400 }, 1000)).toBe('removed in 6 days');
     expect(expiresText({ expires: 1000 + 1.2 * 86400 }, 1000)).toBe('removed in 1 day');
     expect(expiresText({ expires: 1000 + 3600 }, 1000)).toBe('removed today');
+  });
+});
+
+describe('hidden takes (#268)', () => {
+  const takes = [{ take: 'a', hidden: true }, { take: 'b' }, { take: 'c', hidden: false }];
+  it('the list leaves hidden takes out, the Hidden filter shows only them', () => {
+    expect(visibleTakes(takes, false).map((t) => t.take)).toEqual(['b', 'c']);
+    expect(visibleTakes(takes, true).map((t) => t.take)).toEqual(['a']);
+  });
+  it('an older serve (no hidden flag) shows everything in the list', () => {
+    expect(visibleTakes([{ take: 'a', hidden: undefined }], false)).toHaveLength(1);
+  });
+  it('says what was removed', () => {
+    expect(removedText('Team demo')).toBe('Removed Team demo from the list');
   });
 });

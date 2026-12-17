@@ -77,6 +77,35 @@ test('select several projects and delete them; restore from Recently deleted', a
   await expect(page.locator('[data-take="sample-take"]').getByRole('heading', { level: 2 })).toHaveText(TITLE);
 });
 
+test('remove a take from the list without deleting anything, filter Hidden, bring it back', async ({ page }) => {
+  await page.goto('');
+  const card = page.locator('[data-take="sample-take"]');
+  await card.getByRole('button', { name: `More for ${TITLE}` }).click();
+  await page.getByRole('menuitem', { name: 'Remove from list' }).click();
+  await expect(page.getByText(`Removed ${TITLE} from the list`)).toBeVisible();
+  await expect(card).toHaveCount(0);
+  await page.getByRole('button', { name: /^Hidden/ }).click();
+  await expect(card).toBeVisible();
+  await card.getByRole('button', { name: `More for ${TITLE}` }).click();
+  await page.getByRole('menuitem', { name: 'Show in list' }).click();
+  await expect(page.getByRole('button', { name: /^Hidden/ })).toHaveCount(0);
+  await expect(card).toBeVisible();
+});
+
+test('delete with "also remove from the list" hides the card; Undo brings runs and card back', async ({ page }) => {
+  await page.goto('');
+  const card = page.locator('[data-take="sample-take"]');
+  await card.getByRole('button', { name: `More for ${TITLE}` }).click();
+  await page.getByRole('menuitem', { name: /^Delete/ }).click();
+  const dialog = page.getByRole('alertdialog');
+  await dialog.getByRole('checkbox', { name: /Also remove from the project list/ }).check();
+  await dialog.getByRole('button', { name: 'Delete 2 projects' }).click();
+  await expect(card).toHaveCount(0);
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(page.getByText('Restored 2 projects')).toBeVisible();
+  await expect(card.getByRole('heading', { level: 2 })).toHaveText(TITLE);
+});
+
 test('delete from the studio goes back to the list; a running project cannot be deleted', async ({ page }) => {
   await page.goto('#/take/sample-take/screen-tutorial/run');
   await page.getByRole('button', { name: /^More/ }).click();

@@ -8,7 +8,8 @@
   import { freesText, splitDelete } from '../lib/projects';
   import { groupTargets, type DeleteItem, type DeleteTarget } from '../lib/projectActions';
 
-  let { items, onconfirm, oncancel }: { items: DeleteItem[]; onconfirm: (targets: DeleteTarget[]) => void; oncancel: () => void } = $props();
+  let { items, onconfirm, oncancel }: { items: DeleteItem[]; onconfirm: (targets: DeleteTarget[], hide: boolean) => void; oncancel: () => void } = $props();
+  let hide = $state(false);
   let sizes = $state<Record<string, number>>({});
   let sized = $state(false);
   let dialog: HTMLDivElement;
@@ -57,11 +58,12 @@
       {#if go.length}
         <p class="frees" data-testid="delete-frees">{#if total === null}Measuring the disk space…{:else}{freesText(total)} of renders and working files.{/if}</p>
         <p>The footage is kept. You can undo this for 7 days.</p>
+        <label class="also"><input type="checkbox" bind:checked={hide} />Also remove from the project list <small>(bring it back with the Hidden filter)</small></label>
       {:else}<p>Stop the running project first, then delete it.</p>{/if}
     </div>
     <div class="actions">
       <button class="btn" bind:this={cancel} onclick={oncancel}>Cancel</button>
-      <button class="btn danger" disabled={!go.length} onclick={() => onconfirm(targets)}>{go.length > 1 ? `Delete ${go.length} projects` : 'Delete project'}</button>
+      <button class="btn danger" disabled={!go.length} onclick={() => onconfirm(targets, hide)}>{go.length > 1 ? `Delete ${go.length} projects` : 'Delete project'}</button>
     </div>
   </div>
 </div>
@@ -78,6 +80,9 @@
   .n small { margin-left: var(--s-8); color: var(--c-faint); font-size: var(--fs-xs); }
   .n { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .size { flex: none; color: var(--c-muted); font-size: var(--fs-sm); }
+  .also { display: flex; align-items: baseline; gap: var(--s-8); margin-top: var(--s-16); color: var(--c-text); cursor: pointer; }
+  .also small { color: var(--c-muted); }
+  .also input { accent-color: var(--c-accent); }
   .busy .n { color: var(--c-muted); }
   .busy .size { color: var(--c-warning); }
   .actions { display: flex; justify-content: flex-end; gap: var(--s-8); margin-top: var(--s-24); }

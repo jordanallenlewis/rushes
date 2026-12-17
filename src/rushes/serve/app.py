@@ -28,6 +28,7 @@ from starlette.routing import Mount, Route, WebSocketRoute
 from starlette.staticfiles import StaticFiles
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
+from .. import hidden as hidden_mod
 from .. import projects
 from ..contract import RushesError, envelope
 from ..profiles import ProfileError
@@ -689,7 +690,7 @@ def build_app(cfg: Config) -> Starlette:
         take = request.path_params["take"]
         t = take_dir(take)
         body = await _small_body(request)
-        unknown = sorted(set(body) - {"profile", "profiles", "dry_run", "permanent"})
+        unknown = sorted(set(body) - {"profile", "profiles", "dry_run", "permanent", "hide"})
         if unknown:
             raise RushesError("usage", f"unknown field {unknown[0]!r}", fix='send {"profiles": [...], "dry_run": false}')
         profiles = project_profiles(body)
@@ -704,7 +705,16 @@ def build_app(cfg: Config) -> Starlette:
         argv = ["project", "delete", str(t), *[x for prof in profiles for x in ("--profile", prof)]]
         argv += ["--dry-run"] if body.get("dry_run") is True else []
         argv += ["--permanent"] if body.get("permanent") is True else []
+        argv += ["--hide"] if body.get("hide") is True else []
         return await cli(argv)
+
+    @handle("project hide")
+    async def project_hide_ep(request: Request) -> Response:
+        t = take_dir(request.path_params["take"])
+        body = await _small_body(request)
+        if set(body) - {"hidden"} or not isinstance(body.get("hidden", True), bool):
+            raise RushesError("usage", "send only hidden: true or false", fix='send {"hidden": true}')
+        return await cli(["project", "hide" if body.get("hidden", True) else "unhide", str(t)])
 
     @handle("project restore")
     async def project_restore_ep(request: Request) -> Response:
@@ -1120,6 +1130,7 @@ def build_app(cfg: Config) -> Starlette:
         Route("/api/takes/{take}/name", project_name_ep, methods=["POST"]),
         Route("/api/takes/{take}/delete", project_delete_ep, methods=["POST"]),
         Route("/api/takes/{take}/restore", project_restore_ep, methods=["POST"]),
+        Route("/api/takes/{take}/hide", project_hide_ep, methods=["POST"]),
         Route("/api/trash", trash_ep),
         Route("/api/takes/{take}/upload/{name}", upload_ep, methods=["PUT"]),
         Route("/api/takes/{take}/status", status_ep),
@@ -1410,6 +1421,7 @@ def _inside(base: Path, *parts: str) -> Path | None:
 
 def _takes(root: Path, runs: Runs) -> list[dict]:
     out = []
+    hidden_paths = hidden_mod.hidden_set()
     for entry in sorted(root.iterdir()) if root.is_dir() else []:
         if not safe_name(entry.name, spaces=True):
             continue
@@ -1445,7 +1457,17 @@ def _takes(root: Path, runs: Runs) -> list[dict]:
             )
         ingest = next((f for od in runs_dirs.values() if (f := _inside(od, "work/ingest.json")) and f.is_file()), None)
         srcs = _sources(media, ingest)
-        out.append({"take": entry.name, "path": str(d), "videos": videos, "sources": srcs, "profiles": profiles, "runs": rows})
+        out.append(
+            {
+                "take": entry.name,
+                "path": str(d),
+                "videos": videos,
+                "sources": srcs,
+                "profiles": profiles,
+                "runs": rows,
+                "hidden": str(d.resolve()) in hidden_paths,
+            }
+        )
     return out
 
 
