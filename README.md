@@ -5,10 +5,13 @@
   </picture>
 </h1>
 
-<p align="center"><b>Raw footage in, finished video out.</b><br>
-One profile file per video type. Driven from the command line or by your AI agent.<br>
-You steer every decision alongside the agent, or hand it the whole run.</p>
+<p align="center"><b>The open-source AI video editor that runs on your own machine.</b><br>
+Your GPU, your local models, no cloud upload. You sit in the pilot seat and steer every edit with the AI,
+or hand it the whole run.</p>
 
+<!-- HERO SLOT: the launch before/after loop goes here. Swap the src below for the new file (for example
+     docs/assets/demo/hero.gif, under 10 MB, 800 px wide, from the full-length NASA showcase run) and update the alt text
+     and the caption line. Until then it shows the 52-second before/after from the same public-domain interview. -->
 <p align="center">
   <a href="#example"><img src="docs/assets/demo/before-after.webp" width="800"
     alt="Before and after: a wipe moves between a raw interview take and the same moment edited by Rushes, with the pauses and fillers cut, captions, a blurred background and a temperature-map B-roll with the speaker in a corner card. A strip below marks the 10 cuts across the 52-second raw take."></a><br>
@@ -18,6 +21,7 @@ You steer every decision alongside the agent, or hand it the whole run.</p>
 </p>
 
 <p align="center">
+  <a href="https://pypi.org/project/rushes/"><img alt="PyPI" src="https://img.shields.io/pypi/v/rushes"></a>
   <img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-blue">
   <img alt="Python 3.11+" src="https://img.shields.io/badge/python-3.11%2B-blue">
   <img alt="Status: pre-alpha" src="https://img.shields.io/badge/status-pre--alpha-orange">
@@ -25,39 +29,133 @@ You steer every decision alongside the agent, or hand it the whole run.</p>
 </p>
 
 <p align="center">
-  <a href="#example">Example</a> ·
-  <a href="#quickstart">Quickstart</a> ·
-  <a href="#profiles">Profiles</a> ·
-  <a href="#tools-per-stage">Tools</a> ·
-  <a href="#for-ai-agents">Agents</a> ·
+  <a href="#quick-start-60-seconds">Quick start</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#faq">FAQ</a> ·
+  <a href="#contributing-in-5-minutes">Contribute</a> ·
   <a href="docs/README.md">Docs</a> ·
+  <a href="https://github.com/jordanallenlewis/rushes/discussions">Discussions</a> ·
   <a href="https://jordanallenlewis.github.io/rushes/">Website</a>
 </p>
 
-```bash
-pipx install "rushes[asr,align]"     # needs FFmpeg and Python 3.11+ (see Install)
-rushes models fetch --core           # one download, about 400 MB
-rushes run ./my-take --profile talking-head
-```
+Rushes is a self-hosted AI video editor: local AI video editing on your own hardware, with no cloud upload. Point
+it at a folder of raw footage (an interview, a talking-head take, a screen recording, a vlog, a podcast, gameplay) and
+it removes silences, retakes and filler words, adds captions, zooms, B-roll, motion graphics and sound, levels the
+audio, checks the result, and writes the title, description and chapters. For example, it turns a raw talking-head +
+screen recording into a finished YouTube video, Shorts and thumbnails, open source, on your own machine. You edit with
+the AI and stay in control: every decision is yours to change, or you let it run hands-off.
 
-Give it a folder with your recording. You get back:
+**What you get from one recording:**
 
-- **The finished video:** retakes, fillers and dead air cut, sound cleaned up and levelled, captions burned in.
-- **More from the same take:** vertical shorts, thumbnails, a title, a description with chapters, and caption files.
+- **The finished video:** dead air, retakes and fillers cut at word level, sound cleaned up and levelled, captions
+  burned in, B-roll and cards where they are spoken about.
+- **More from the same footage:** vertical Shorts, thumbnail candidates with a scorecard, a title, a description with
+  chapters, and caption files.
 - **The edit itself:** every cut has a reason you can read and overrule, and the timeline opens in Resolve, Premiere or
   Kdenlive.
 
-It runs on your own machine, on a plain CPU or any GPU. A language model is optional.
+## Why Rushes
 
-Rushes is young (v0.x, pre-alpha): expect rough edges and breaking changes between releases. Tell us what broke in
-[Issues](https://github.com/jordanallenlewis/rushes/issues), or ask in
-[Discussions](https://github.com/jordanallenlewis/rushes/discussions). If it saves you an edit, a star helps other
-people find it.
+1. **You're in the pilot seat, or hands-off.** Watch the run in the studio, change any decision (a cut, a
+   caption, a card) by clicking, by a note, from the command line or through your own AI agent, and only what changed
+   re-renders. Or hand it the whole run and come back to a checked master.
+2. **Local-first and vendor-neutral.** It runs on your CPU or your own GPU (NVIDIA, AMD, Intel, Apple), with open
+   models picked per stage. A language model is optional: any local server (llama.cpp, Ollama, vLLM) or any API you
+   choose. Nothing leaves your machine unless you point it somewhere, and nothing is locked to one vendor.
+3. **Real output, checked.** Cuts, captions, B-roll, motion graphics, sound, end screen, Shorts and thumbnails, with
+   quality gates (loudness, true peak, A/V sync, leftover pauses, caption reading speed, secrets on screen) before
+   anything is called done.
 
-> [!TIP]
-> **Try it in a minute:** in a clone of this repository, `examples/sample-take/` is a 51-second CC0 take with
-> deliberate retakes, filler and long pauses; `rushes run examples/sample-take --profile talking-head` turns it into a
-> 29-second captioned master, a vertical short and thumbnails in about a minute on a laptop CPU.
+## Quick start (60 seconds)
+
+Needs Python 3.11+ and [FFmpeg](https://ffmpeg.org/download.html) on your `PATH`. This edits the 51-second CC0 sample
+take that ships with the repository:
+
+```bash
+python3 -m venv .venv && . .venv/bin/activate          # or use pipx / uv
+pip install rushes
+mkdir my-take && cd my-take
+curl -fLO https://github.com/jordanallenlewis/rushes/raw/main/examples/sample-take/take.mp4
+curl -fLO https://github.com/jordanallenlewis/rushes/raw/main/examples/sample-take/transcript.json
+cd .. && rushes run my-take --profile talking-head
+```
+
+About a minute on a laptop CPU: the 51-second take with deliberate retakes, a filler and long pauses comes back as a
+32-second captioned master, a vertical short and thumbnails in `my-take/_rushes/talking-head/out/`. The sample ships
+its transcript, so the plain install is enough.
+
+For your own footage, add transcription, the filler aligner and face tracking, then run on any folder with your
+recording in it:
+
+```bash
+pip install "rushes[asr,align,face]"
+rushes models fetch --core          # one download, about 400 MB
+rushes doctor                       # FFmpeg, encoders that actually work, GPUs, optional tools
+rushes run ./my-footage --profile talking-head      # or screen-tutorial, vlog, podcast-2cam, ...
+```
+
+Prefer a window? `pip install "rushes[serve]"`, then `rushes serve --open` opens the studio in your browser: follow
+the run, steer every decision with the agent, and sign off ([docs/how-to/gui.md](docs/how-to/gui.md)).
+
+If Rushes saved you an edit, a star helps others find it.
+
+## Features
+
+| | What it does | Built on |
+|---|---|---|
+| **Cut** | Silences, retakes, false starts and filler words removed at word boundaries; you can keep or cut any sentence | whisper.cpp / faster-whisper, CTC alignment, auto-editor |
+| **Sound** | De-plosive, de-ess, compression, noise reduction, loudness to the platform's target | FFmpeg, DeepFilterNet, ffmpeg-normalize |
+| **Captions** | Burned-in captions placed clear of faces and cards, plus SRT and VTT files | pysubs2, libass |
+| **Picture** | Subject matte, background blur, subtle skin evening, push-ins and punch-ins driven by what is said, camera overlay on screen recordings | BiRefNet, MediaPipe, Video Depth Anything |
+| **B-roll and graphics** | Inserts cut in when they are spoken about; lower thirds, link, chapter, stat and end cards | HyperFrames or the built-in renderer |
+| **Shorts and packaging** | Vertical Shorts, thumbnail candidates with a scorecard, title, description, chapters | Rushes packager |
+| **Quality gates** | Loudness, true peak, A/V sync, black frames, leftover pauses, caption reading speed, platform limits, secrets on screen | FFmpeg, RapidOCR, gitleaks |
+| **Steering** | Web studio, `--set` overrides, `edits.json`, sign-off, an MCP server for your own agent; editable `.otio` / `.edl` timeline | Rushes |
+| **Publishing** | YouTube upload, private by default, privacy read back | google-api-python-client |
+
+**Optional add-ons**, each pulled from its upstream project when you install it (Rushes contains none of their code):
+
+| Add-on | What it adds | Install |
+|---|---|---|
+| [Cinetic Studio](https://github.com/Leonxlnx/cinetic) | Typographic motion cards: words arrive one by one, an accent stroke opens under the title ([guide](docs/how-to/graphics.md#4-optional-the-cinetic-renderer)) | pulled from upstream: `npx skills add Leonxlnx/cinetic --skill cinetic-studio`, then `pip install "rushes[cinetic]"` |
+| [LUMEN](https://github.com/Leonxlnx/lumenshaders) | Generative shader backdrops behind cards and end screens ([guide](docs/generate.md)) | pulled from upstream at a pinned commit: `rushes tools install lumen` (needs `rushes[cards]`) |
+| [earshot](https://github.com/Leonxlnx/earshot) | Sound effects made from plain words, on the CPU, timed to cuts and cards ([guide](docs/generate.md)) | pulled from upstream at a pinned release: `pip install "earshot @ git+https://github.com/Leonxlnx/earshot@v1.0.0"` |
+| [WanGP](https://github.com/deepbeepmeep/WanGP) | Generated B-roll clips, music beds, stills and voice lines from open models on your own GPU ([guide](docs/how-to/wangp.md)) | pulled from upstream: you install and run WanGP yourself, then point a profile at it |
+
+Heavy stages can also run on another machine's GPU over your LAN ([remote workers](docs/remote-workers.md)).
+
+<details>
+<summary><b>Every stage and the tool behind it</b></summary>
+
+| Stage | Default | Alternatives / plugins | Today |
+|---|---|---|---|
+| Transcribe | whisper.cpp, faster-whisper (MIT) | sidecar transcript; WhisperX, Parakeet (roadmap); CrisperWhisper (plugin, non-commercial weights) | full |
+| Retakes and filler | Rushes retake detector (deterministic) + optional LLM | | full |
+| Cut | word-boundary EDL; ffmpeg silencedetect; auto-editor (Unlicense) | | full |
+| Safety scan | built-in patterns, gitleaks (MIT), RapidOCR (Apache-2.0); on-screen secrets blurred | Presidio (roadmap) | full |
+| Audio | ffmpeg voice chain (de-plosive, expander, de-esser, compression, loudness), DeepFilterNet (MIT/Apache), ffmpeg-normalize (MIT) | LSP plugins (plugin) | full |
+| Matte | BiRefNet (MIT, ONNX Runtime; model picked for your hardware), MediaPipe selfie (Apache-2.0) | MatAnyone 2 (opt-in plugin in `plugins/rushes-matanyone2`, non-commercial) | full |
+| Skin | Rushes frequency separation on a MediaPipe face mesh (no generative model) | | full |
+| Background blur | Rushes bokeh: clean plate, disc blur in linear light, edge-aware composite; Video Depth Anything Small (Apache-2.0) for depth | | full |
+| Camera overlay | Rushes corner scorer + ffmpeg composite (rounded, circle, cut-out) | | full |
+| Motion graphics | HyperFrames (Apache-2.0, pinned): lower thirds, link, chapter and end cards | Remotion (plugin, source-available) | full |
+| Captions | pysubs2 (MIT) + libass (ISC), placed clear of faces and overlays | HyperFrames caption blocks (roadmap) | full |
+| Picture | ffmpeg (fit, denoise, LUT, grade) | auto-zoom (roadmap) | simple |
+| Render | ffmpeg, GPU encoder auto-pick with CPU fallback, lossless mezzanine for pixel stages | | full |
+| QA | ffmpeg ebur128 / blackdetect / freezedetect, Rushes gates (matte, skin, bokeh, overlays) | VMAF (informational), lip-sync check (roadmap) | full |
+| Thumbnails | real frames, matte cut-out, HTML templates, 320 px scorecard with RapidOCR | | full |
+| Package / shorts | Rushes packager, window finder | subject reframing with RF-DETR / MediaPipe (roadmap) | simple |
+| Publish | google-api-python-client (Apache-2.0), private by default | other platforms via the Publisher interface (roadmap) | full (YouTube) |
+
+Heavy engines can run on another machine's GPU over the LAN ([remote workers](docs/remote-workers.md)); `rushes bench
+matte` measures speed, memory, stability and halo per engine and backend
+([benchmark](docs/explanation/matting-benchmark.md)).
+
+The full registry (88 components with licence tier, hardware backends and update source) is
+[components/registry.yaml](components/registry.yaml), rendered as [docs/components/](docs/components/README.md).
+`rushes deps check` reports pinned vs latest for every one of them.
+
+</details>
 
 ## Example
 
@@ -101,98 +199,7 @@ examples registered with pinned hashes, `rushes examples fetch <slug>` and `rush
 the footage into your user cache and compare your run with the recorded result; see the
 [example reproduction guide](docs/how-to/reproduce-examples.md).
 
-## What it is
-
-Making a video from raw takes means a dozen separate jobs: sync, transcribe, cut silences and retakes, fix the sound,
-caption, grade, render, check, title, thumbnail, cut shorts, upload. Each kind of video wants different choices.
-Rushes runs a mature open-source tool at every stage, in a fixed, cached order, and reads all the choices from one
-**profile** file per video type. It is a Python CLI first and agent-drivable by design: every command is
-non-interactive, every result is a file, and every model output is checked by code before it is used.
-
-## Why Rushes
-
-- **One profile per video type.** Talking head, screen tutorial, podcast, vlog, gameplay, vertical short: one TOML file
-  holds the pacing, captions, sound, look and outputs. Polish that one file; re-run only what changed.
-- **Deterministic first.** Cuts, retake detection, captions, loudness, QA gates and metadata rules are code. A local or
-  hosted LLM is optional and only proposes; validators decide.
-- **The best open-source tool per stage**, swappable, with an **update tracker** (`rushes deps check`) and a nightly job
-  that bumps pins, re-runs the sample take through the QA gates and opens a PR.
-- **Quality gates before anything ships.** Loudness, true peak, A/V sync, black frames, leftover pauses, caption reading
-  speed, platform limits, secrets on screen. Nothing is derived from a master that fails.
-- **Safe publishing.** Uploads are private by default, privacy is always sent explicitly and read back, and public needs
-  an explicit flag.
-- **Runs on CPU, faster on any GPU.** NVIDIA (CUDA, NVENC), AMD (ROCm, Vulkan, VAAPI, AMF), Intel (QSV, VAAPI, OpenVINO)
-  and Apple (Metal, CoreML, VideoToolbox) are picked automatically per stage, with CPU fallback. See
-  [docs/hardware.md](docs/hardware.md).
-- **Inspectable.** Every stage writes its artifacts (transcript, flags, EDL, audio report, QA report) and an editable
-  timeline (`.otio` or `.edl`) you can open in Resolve, Premiere or Kdenlive.
-
-## Install
-
-Rushes needs Python 3.11 or newer (Debian 12, Ubuntu 24.04 and later ship it) and FFmpeg on your `PATH`. Install
-FFmpeg and pipx first, then open a new terminal:
-
-```bash
-sudo apt install ffmpeg pipx && pipx ensurepath   # Debian, Ubuntu
-```
-
-On macOS, Homebrew's plain `ffmpeg` has no subtitle renderer (libass) for burned-in captions; `ffmpeg-full` has it
-but is not on your `PATH` by itself:
-
-```bash
-brew install ffmpeg-full pipx && pipx ensurepath
-echo 'export PATH="$(brew --prefix ffmpeg-full)/bin:$PATH"' >> ~/.zprofile
-```
-
-```powershell
-winget install Gyan.FFmpeg
-winget install Python.Python.3.13
-# open a new PowerShell, then:
-py -m pip install --user pipx
-py -m pipx ensurepath
-```
-
-Then any one of:
-
-```bash
-pipx install "rushes[asr,align]"                        # its own environment, `rushes` on your PATH
-uvx rushes --help                                       # run it without installing (needs uv)
-docker run --rm ghcr.io/jordanallenlewis/rushes --help  # CPU image: FFmpeg and transcription included
-```
-
-To work on Rushes itself, install from a clone:
-
-```bash
-git clone https://github.com/jordanallenlewis/rushes && cd rushes
-pipx install --editable ".[asr,align]"
-```
-
-Want the latest `main` instead? A nightly pre-release wheel and container image are published every day ([docs/how-to/nightly.md](docs/how-to/nightly.md)); unstable, not for real work.
-
-Optional engines are extras: `pipx install "rushes[asr,align]"` (the Quickstart's set), or `matte`, `face`, `graphics`,
-`ocr`, `publish`, `serve`, `all` ([docs/hardware.md](docs/hardware.md)); with uv, `uvx --from "rushes[asr,align]" rushes`.
-The container keeps your footage under `/work` and downloaded models in `/cache`:
-
-```bash
-docker run --rm -v "$PWD/my-take:/work/my-take" -v rushes-cache:/cache \
-  ghcr.io/jordanallenlewis/rushes run my-take --profile talking-head
-```
-
-It runs as uid 1000; add `--user "$(id -u):$(id -g)"` if your files belong to another user.
-
-## Quickstart
-
-```bash
-pipx install "rushes[asr,align]"   # faster-whisper (or whisper.cpp, docs/stages/transcribe.md) + the filler aligner
-                                   # extras: matte, face, graphics, ocr, publish, or all (docs/hardware.md)
-rushes models fetch --core         # the core models (about 400 MB): face finding, the filler-cut aligner
-rushes doctor                      # ffmpeg, encoders that actually work, GPUs, optional tools
-rushes run ./my-take --profile talking-head
-```
-
-Prefer a window? `pipx install "rushes[asr,align,serve]"`, then `rushes serve --open` opens the studio in your browser: follow the
-run, steer every decision with the agent, and sign off ([docs/how-to/gui.md](docs/how-to/gui.md), including the
-trusted-LAN option).
+## How it works
 
 A take is a folder with your media (one video, optionally a camera file and a separate audio recorder). Output:
 
@@ -211,8 +218,6 @@ my-take/_rushes/talking-head/
 Change something and re-run: `rushes run ./my-take --set cut.max_pause=0.5` re-runs only the stages that read
 `cut.max_pause` and the ones downstream of them. Override a single decision without touching the profile by dropping an
 `edits.json` (`{"cut": [12], "keep": [7]}`, sentence ids from `work/transcript.txt`) into the take folder.
-
-## How it works
 
 ```mermaid
 flowchart LR
@@ -276,35 +281,100 @@ Platform profiles (`youtube`, `shorts`, `tiktok`, `reels`, `vimeo`, `linkedin`) 
 `intel`, `apple`) layer on top. Every key is documented in [docs/profile-reference.md](docs/profile-reference.md);
 the concept is in [docs/profiles.md](docs/profiles.md).
 
-## Tools per stage
+## Install
 
-| Stage | Default | Alternatives / plugins | Today |
-|---|---|---|---|
-| Transcribe | whisper.cpp, faster-whisper (MIT) | sidecar transcript; WhisperX, Parakeet (roadmap); CrisperWhisper (plugin, non-commercial weights) | full |
-| Retakes and filler | Rushes retake detector (deterministic) + optional LLM | | full |
-| Cut | word-boundary EDL; ffmpeg silencedetect; auto-editor (Unlicense) | | full |
-| Safety scan | built-in patterns, gitleaks (MIT), RapidOCR (Apache-2.0); on-screen secrets blurred | Presidio (roadmap) | full |
-| Audio | ffmpeg voice chain (de-plosive, expander, de-esser, compression, loudness), DeepFilterNet (MIT/Apache), ffmpeg-normalize (MIT) | LSP plugins (plugin) | full |
-| Matte | BiRefNet (MIT, ONNX Runtime; model picked for your hardware), MediaPipe selfie (Apache-2.0) | MatAnyone 2 (opt-in plugin in `plugins/rushes-matanyone2`, non-commercial) | full |
-| Skin | Rushes frequency separation on a MediaPipe face mesh (no generative model) | | full |
-| Background blur | Rushes bokeh: clean plate, disc blur in linear light, edge-aware composite; Video Depth Anything Small (Apache-2.0) for depth | | full |
-| Camera overlay | Rushes corner scorer + ffmpeg composite (rounded, circle, cut-out) | | full |
-| Motion graphics | HyperFrames (Apache-2.0, pinned): lower thirds, link, chapter and end cards | Remotion (plugin, source-available) | full |
-| Captions | pysubs2 (MIT) + libass (ISC), placed clear of faces and overlays | HyperFrames caption blocks (roadmap) | full |
-| Picture | ffmpeg (fit, denoise, LUT, grade) | auto-zoom (roadmap) | simple |
-| Render | ffmpeg, GPU encoder auto-pick with CPU fallback, lossless mezzanine for pixel stages | | full |
-| QA | ffmpeg ebur128 / blackdetect / freezedetect, Rushes gates (matte, skin, bokeh, overlays) | VMAF (informational), lip-sync check (roadmap) | full |
-| Thumbnails | real frames, matte cut-out, HTML templates, 320 px scorecard with RapidOCR | | full |
-| Package / shorts | Rushes packager, window finder | subject reframing with RF-DETR / MediaPipe (roadmap) | simple |
-| Publish | google-api-python-client (Apache-2.0), private by default | other platforms via the Publisher interface (roadmap) | full (YouTube) |
+Rushes needs Python 3.11 or newer (Debian 12, Ubuntu 24.04 and later ship it) and FFmpeg on your `PATH`. Install
+FFmpeg and pipx first, then open a new terminal:
 
-Heavy engines can run on another machine's GPU over the LAN ([remote workers](docs/remote-workers.md)); `rushes bench
-matte` measures speed, memory, stability and halo per engine and backend
-([benchmark](docs/explanation/matting-benchmark.md)).
+```bash
+sudo apt install ffmpeg pipx && pipx ensurepath   # Debian, Ubuntu
+```
 
-The full registry (88 components with licence tier, hardware backends and update source) is
-[components/registry.yaml](components/registry.yaml), rendered as [docs/components/](docs/components/README.md).
-`rushes deps check` reports pinned vs latest for every one of them.
+On macOS, Homebrew's plain `ffmpeg` has no subtitle renderer (libass) for burned-in captions; `ffmpeg-full` has it
+but is not on your `PATH` by itself:
+
+```bash
+brew install ffmpeg-full pipx && pipx ensurepath
+echo 'export PATH="$(brew --prefix ffmpeg-full)/bin:$PATH"' >> ~/.zprofile
+```
+
+```powershell
+winget install Gyan.FFmpeg
+winget install Python.Python.3.13
+# open a new PowerShell, then:
+py -m pip install --user pipx
+py -m pipx ensurepath
+```
+
+Then any one of:
+
+```bash
+pipx install "rushes[asr,align]"                        # its own environment, `rushes` on your PATH
+uvx rushes --help                                       # run it without installing (needs uv)
+docker run --rm ghcr.io/jordanallenlewis/rushes --help  # CPU image: FFmpeg and transcription included
+```
+
+To work on Rushes itself, install from a clone:
+
+```bash
+git clone https://github.com/jordanallenlewis/rushes && cd rushes
+pipx install --editable ".[asr,align]"
+```
+
+Want the latest `main` instead? A nightly pre-release wheel and container image are published every day ([docs/how-to/nightly.md](docs/how-to/nightly.md)); unstable, not for real work.
+
+Optional engines are extras: `pipx install "rushes[asr,align]"` (the Quickstart's set), or `matte`, `face`, `graphics`,
+`ocr`, `publish`, `serve`, `all` ([docs/hardware.md](docs/hardware.md)); with uv, `uvx --from "rushes[asr,align]" rushes`.
+The container keeps your footage under `/work` and downloaded models in `/cache`:
+
+```bash
+docker run --rm -v "$PWD/my-take:/work/my-take" -v rushes-cache:/cache \
+  ghcr.io/jordanallenlewis/rushes run my-take --profile talking-head
+```
+
+It runs as uid 1000; add `--user "$(id -u):$(id -g)"` if your files belong to another user.
+
+## FAQ
+
+### How is Rushes different from other ways to edit?
+
+- **Cloud AI editors** upload your footage to someone else's servers, usually on a subscription with export limits.
+  Rushes runs on your own computer and GPU, is free and Apache-2.0, and your footage stays with you.
+- **Manual timeline editors** give you full control, but every cut, caption and zoom is your time. Rushes does the
+  repetitive edit for you, explains each decision, and hands you an editable timeline when you want to finish by hand.
+- **Silence cutters** remove dead air, and that is all. Rushes also cuts retakes and filler words, adds captions,
+  graphics, B-roll and sound, checks the result, and makes Shorts and thumbnails from the same run.
+- **Clip generators** find short clips in a long video. Rushes edits the long video itself too, and you choose which
+  windows become Shorts.
+
+### Do I need a GPU?
+
+No. Every stage runs on a plain CPU; a GPU (NVIDIA, AMD, Intel or Apple) is picked up automatically and makes the
+picture stages much faster. See [docs/hardware.md](docs/hardware.md) and
+[Edit on your own GPU with local models](docs/use-cases/local-gpu.md).
+
+### Does my footage leave my computer?
+
+No. `rushes run` makes no network call except to a language model endpoint your profile names or a remote worker you
+set up yourself ([SECURITY.md](SECURITY.md)). Model weights are downloaded once, hash-checked, by
+`rushes models fetch`.
+
+### Do I need an AI model or an API key?
+
+No. Cuts, retake detection, captions, loudness and the quality gates are code. A language model is optional and only
+proposes (titles, some edit choices); code validates. Use a local server (llama.cpp, Ollama, vLLM, LM Studio) or any
+OpenAI-compatible API.
+
+### What kinds of video does it edit?
+
+One profile per video type: talking head, screen tutorial, vlog, vertical short, podcast, gameplay commentary, news
+explainer and voice-over essay are built in, and `rushes profile new` starts your own. Guides by task:
+[docs/use-cases/](docs/use-cases/README.md).
+
+### Can I edit by hand afterwards?
+
+Yes. Override any decision with `edits.json` or in the studio and re-run, or open the exported `.otio` / `.edl`
+timeline in DaVinci Resolve, Premiere Pro or Kdenlive.
 
 ## For AI agents
 
@@ -323,6 +393,62 @@ Rushes package or repository. Edit my take in ./footage with the talking-head pr
 never code, and stop when out/qa.json passes. Do not publish.
 ```
 
+## Contributing in 5 minutes
+
+Rushes is built in the open, and the easiest contributions are small and concrete: a profile for a kind of video you
+make, a graphics template, an adapter for a model you like, a sound pack, support for your language, a docs page.
+
+```bash
+git clone https://github.com/jordanallenlewis/rushes && cd rushes
+uv sync --group dev                         # Python 3.11+, uv and FFmpeg on your PATH
+uv run pytest -q -m "not budget and not e2e and not smoke"   # the unit tests: no GPU, no model downloads
+```
+
+1. Pick an issue: [good first issue](https://github.com/jordanallenlewis/rushes/issues?q=is%3Aopen+is%3Aissue+label%3A%22good+first+issue%22)
+   (about an hour), [help wanted](https://github.com/jordanallenlewis/rushes/issues?q=is%3Aopen+is%3Aissue+label%3A%22help+wanted%22)
+   (about a day) or [project](https://github.com/jordanallenlewis/rushes/issues?q=is%3Aopen+is%3Aissue+label%3Aproject)
+   (about a week, mentored). Each one names the files to touch and how to test it. Comment to claim it.
+2. Read [CONTRIBUTING.md](CONTRIBUTING.md): the map of where everything lives, and step-by-step guides for adding a
+   profile, a graphics template, a provider or a sound pack.
+3. Open a pull request. A maintainer answers quickly, and every contributor is credited below and in the release notes.
+
+Questions and ideas: [Start here](https://github.com/jordanallenlewis/rushes/discussions/322) and
+[Discussions](https://github.com/jordanallenlewis/rushes/discussions). Made something with Rushes? Post it in
+[Show and tell](https://github.com/jordanallenlewis/rushes/discussions/categories/show-and-tell). Coding agents start at
+[AGENTS.md](AGENTS.md); security issues go privately, see [SECURITY.md](SECURITY.md).
+
+## Contributors
+
+Thanks to everyone who has made Rushes better. Your first merged pull request adds you here (in the
+[all-contributors](https://allcontributors.org) style; add your own cell in the PR, or a maintainer will):
+
+<!-- ALL-CONTRIBUTORS-LIST:START - Do not remove or modify this section -->
+<!-- prettier-ignore-start -->
+<!-- markdownlint-disable -->
+<table>
+  <tbody>
+    <tr>
+      <td align="center" valign="top" width="20%"><a href="https://github.com/chenxiaokeng666-prog"><img src="https://github.com/chenxiaokeng666-prog.png?size=100" width="100px;" alt="chenxiaokeng666-prog"/><br /><sub><b>chenxiaokeng666-prog</b></sub></a><br /><a href="https://github.com/jordanallenlewis/rushes/pulls?q=is%3Apr+author%3Achenxiaokeng666-prog" title="Code">code</a></td>
+      <td align="center" valign="top" width="20%"><a href="https://github.com/Iamgs05"><img src="https://github.com/Iamgs05.png?size=100" width="100px;" alt="Iamgs05"/><br /><sub><b>Iamgs05</b></sub></a><br /><a href="https://github.com/jordanallenlewis/rushes/pulls?q=is%3Apr+author%3AIamgs05" title="Code">code</a> · <a href="https://github.com/jordanallenlewis/rushes/pulls?q=is%3Apr+author%3AIamgs05" title="Tests">tests</a></td>
+      <td align="center" valign="top" width="20%"><a href="https://github.com/mehmetalikaner"><img src="https://github.com/mehmetalikaner.png?size=100" width="100px;" alt="mehmetalikaner"/><br /><sub><b>Mehmet Ali Kaner</b></sub></a><br /><a href="https://github.com/jordanallenlewis/rushes/pulls?q=is%3Apr+author%3Amehmetalikaner" title="Tests">tests</a></td>
+      <td align="center" valign="top" width="20%"><a href="https://github.com/MRVirus007"><img src="https://github.com/MRVirus007.png?size=100" width="100px;" alt="MRVirus007"/><br /><sub><b>Mohammed Rokerya</b></sub></a><br /><a href="https://github.com/jordanallenlewis/rushes/pulls?q=is%3Apr+author%3AMRVirus007" title="Documentation">docs</a></td>
+      <td align="center" valign="top" width="20%"><a href="https://github.com/Numxhaux"><img src="https://github.com/Numxhaux.png?size=100" width="100px;" alt="Numxhaux"/><br /><sub><b>zkin</b></sub></a><br /><a href="https://github.com/jordanallenlewis/rushes/pulls?q=is%3Apr+author%3ANumxhaux" title="Documentation">docs</a></td>
+    </tr>
+  </tbody>
+</table>
+<!-- markdownlint-restore -->
+<!-- prettier-ignore-end -->
+<!-- ALL-CONTRIBUTORS-LIST:END -->
+
+## Open source, for good
+
+The Rushes core is Apache-2.0 and stays that way: nothing in it will be moved behind a paywall or taken out of the
+open-source project. No contributor licence agreement either; what you contribute stays under the same licence as
+everyone else's.
+
+No GPU of your own? There is a quiet [Rushes Cloud waitlist](https://github.com/jordanallenlewis/rushes/discussions/324)
+for when you don't have the hardware.
+
 ## Status
 
 Pre-alpha, under heavy development (v0.x). The CLI, the JSON contract (`rushes contract --json`), the profile format,
@@ -336,11 +462,6 @@ with the stronger tool on the roadmap (marked above and in each stage page). Wha
 ## About
 
 Rushes is created and maintained by [Jordan Allen Lewis](https://jordanallenlewis.com/?utm_source=github&utm_medium=readme&utm_campaign=rushes). How the project is run is in [GOVERNANCE.md](GOVERNANCE.md); the rules for the name and logo are in [TRADEMARKS.md](TRADEMARKS.md).
-
-## Contributing
-
-Good first contributions: a profile for a video type you make, a tool adapter behind an existing stage, a QA gate.
-Read [CONTRIBUTING.md](CONTRIBUTING.md); the ordered to-do list is [docs/TODO.md](docs/TODO.md), and coding agents start at [AGENTS.md](AGENTS.md). Please report security issues privately, see [SECURITY.md](SECURITY.md).
 
 ## Acknowledgements
 
