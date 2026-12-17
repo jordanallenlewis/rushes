@@ -50,6 +50,7 @@ from ..picture.skin import (
     FEATURES,
     SWS_FLAGS,
     Carry,
+    dither_round,
     face_box,
     face_width,
     luma,
@@ -63,11 +64,11 @@ from ..picture.skin import (
 from ..pipeline import MEZZANINE_KEYS, Ctx, StageFailed, stage, writes_mezzanine
 from ..range_cache import DEFAULT_MAX_GB, RangeCache, default_root, piece_range
 from ..timeline import load_pieces, output_fps, video_tail_clone_frames
-from ..util import fhash, log
+from ..util import fhash, link_into_place, log
 from .matte import _coverage, _has_face, rush_frames
 
 DIR = "skin"
-ALGO = "skin/8"  # track the current mouth and measure abrupt changes on locally flat skin
+ALGO = "skin/9"  # /9: sub-code changes are written with a fixed dither, not rounded into hard-edged plateaus
 LANDMARKER_MODEL = "mediapipe-face-landmarker"
 SEGMENTER_MODEL = "mediapipe-selfie-multiclass"
 _SHA = {LANDMARKER_MODEL: "64184e229b26", SEGMENTER_MODEL: "c6748b1253a9"}
@@ -436,7 +437,7 @@ def splice(
     dcb, dcr = (d[..., 2] - dy) / (2 * (1 - kb)), (d[..., 0] - dy) / (2 * (1 - kr))
     reach = ndi.binary_dilation(np.asarray(mask[y0:y1, x0:x1]).max(-1) > 0, np.ones((3, 3), bool))
     Y = yuv[0].copy()
-    Y[y0:y1, x0:x1] = np.where(reach, np.clip(np.rint(Y[y0:y1, x0:x1] + sY * dy), 0, one), Y[y0:y1, x0:x1])
+    Y[y0:y1, x0:x1] = np.where(reach, np.clip(dither_round(Y[y0:y1, x0:x1] + sY * dy, y0, x0), 0, one), Y[y0:y1, x0:x1])
     # chroma: whole cells covering the box; the change is the mean over the cell's pixels inside the frame
     cx0, cy0, cx1, cy1 = x0 // sx, y0 // sy, -(-x1 // sx), -(-y1 // sy)
     ph, pw = yuv[1].shape
@@ -459,7 +460,7 @@ def splice(
         c = plane.copy()
         reg = c[cy0:cy1, cx0:cx1]
         mean = cells(dc * valid, "sum") / count
-        c[cy0:cy1, cx0:cx1] = np.where(creach, np.clip(np.rint(reg + sC * mean), 0, one), reg)
+        c[cy0:cy1, cx0:cx1] = np.where(creach, np.clip(dither_round(reg + sC * mean, cy0, cx0), 0, one), reg)
         out.append(c)
     return out, (box, ~reach, (cx0, cy0, cx1, cy1), ~creach)
 
@@ -865,15 +866,7 @@ def skin_gates(doc: dict) -> tuple[dict[str, bool], dict]:
 
 
 # ------------------------------------------------------------------------------------------------- the stage
-def _link(src: Path, dst: Path) -> None:
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    tmp = dst.with_name(f".{dst.name}.{os.getpid()}.tmp")
-    tmp.unlink(missing_ok=True)
-    try:
-        os.link(src, tmp)
-    except OSError:
-        shutil.copy2(src, tmp)
-    os.replace(tmp, dst)
+_link = link_into_place
 
 
 @stage(

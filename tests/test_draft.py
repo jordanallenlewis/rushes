@@ -323,7 +323,15 @@ def test_draft_after_full_run_leaves_out_and_full_records_alone(sample_run):
 def test_downscaled_draft_matches_the_full_tiers_placements(sample_run, fake_graphics):
     """720p full tier, 480p draft: the real graphics stage (fake engine) and the real captions stage place the cards
     and cues in the run folder; the draft's placeholders and caption cues sit at the same normalised boxes."""
-    hd = ["render.width=1280", "render.height=720", "graphics.enabled=true", 'graphics.engine="graphics/fake"', LOWER_THIRD]
+    # render.upscale: the 640x360 sample take would otherwise cap the full tier at its own size (#76)
+    hd = [
+        "render.width=1280",
+        "render.height=720",
+        "render.upscale=true",
+        "graphics.enabled=true",
+        'graphics.engine="graphics/fake"',
+        LOWER_THIRD,
+    ]
     ctx = _ctx(sample_run.take, sample_run.out, hd)
     assert run(ctx, stop="captions")  # the full tier up to captions: real graphics placement, real caption placement
     full_ovs = json.loads((ctx.w("overlays") / "graphics.json").read_text())["overlays"]

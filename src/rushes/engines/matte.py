@@ -45,6 +45,7 @@ from ..ffpipe import Pipe
 from ..media import cfr_filter, fps_rational, probe, video_stream
 from ..picture.alpha import TEMPORAL_VERSION
 from ..picture.dropout import DROPOUT_VERSION, recovered
+from ..picture.strands import STRAND_VERSION, drop_strands
 from ..timeline import TAIL_CLONE
 from .face import display_size
 from .ports import EngineCtx, EngineError, FnEngine, Manifest, Port
@@ -96,6 +97,7 @@ class MatteReq:
         """Output-affecting temporal sampling, folded into local and remote engine fingerprints."""
         material = {"stride": int(self.stride), "tail_clone": int(self.tail_clone), "temporal": TEMPORAL_VERSION}
         material["dropout"] = DROPOUT_VERSION
+        material["strands"] = STRAND_VERSION
         if self.stride > 1:  # the in-between frames' reconstruction: bump when its guard or blend changes
             material["reconstruct"] = RECONSTRUCT_VERSION
         return material
@@ -874,10 +876,18 @@ def _finish(
 
         restored: list[int] = []
 
-        def frames() -> Iterator[tuple[np.ndarray, np.ndarray]]:
+        def pushed() -> Iterator[tuple[np.ndarray, np.ndarray]]:
             whole = recovered(lows(pool, t), lambda i, _found: restored.append(i))
             for i, (y, pre) in enumerate(omap(pool, prepared, whole, post_ahead)):
                 yield post.push(None, y, prepared=pre, reset=i == req.temporal_reset), y  # type: ignore[arg-type]
+
+        def unstranded(item: tuple) -> tuple:
+            q, y = item
+            with t.span("strands"):
+                return drop_strands(q, y), y  # ghost lines the picture shows as background (issue 179)
+
+        def frames() -> Iterator[tuple[np.ndarray, np.ndarray]]:
+            yield from omap(pool, unstranded, pushed(), post_ahead)
 
         def written() -> Iterator[np.ndarray]:
             it = prefetch(frames(), 2)

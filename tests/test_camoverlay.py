@@ -1302,3 +1302,70 @@ def test_shape_alpha_preserves_bottom_notch():
     shaped = C.shape_alpha("cutout", 120, 180, matte)
     assert np.all(shaped[-3:, 40:60] == 0.1)
     assert np.all(shaped[-3:, :40] == 1)
+
+
+# ------------------------------------------------------------------------------------------------- cut-out edge (#179)
+SKIN = np.array([182.0, 122.0, 92.0], np.float32)
+WINDOW = np.array([240.0, 244.0, 252.0], np.float32)
+
+
+def _blurred_hand(true_alpha: float = 1.0) -> tuple[np.ndarray, np.ndarray]:
+    """A skin-coloured hand (rows 30..69, columns 0..59) whose fingertips are motion-blurred over a bright window: the
+    alpha ramps 1 -> 0 over columns 40..59, and the camera saw exactly ``I = a F + (1 - a) B``. Returns (I, alpha)."""
+    a = np.zeros((100, 100), np.float32)
+    a[30:70, :40] = 1.0
+    a[30:70, 40:60] = np.linspace(1.0, 0.0, 22, dtype=np.float32)[1:-1] * true_alpha
+    picture = a[..., None] * SKIN + (1 - a[..., None]) * WINDOW
+    return picture.astype(np.float32), a
+
+
+def test_cutout_edge_takes_the_window_out_of_blurred_fingertips():
+    """#179: the straight camera colour at a soft fingertip is half window; drawn at its alpha over the screen the
+    window shows through. The edge colour is the hand's own."""
+    picture, a = _blurred_hand()
+    rgb, alpha = C.cutout_edge(picture, a)
+    ramp = (a > 0.05) & (a < 0.95)
+    assert np.abs(picture[ramp] - SKIN).max() > 30  # the camera's colour there is mostly window
+    assert np.abs(rgb[ramp] - SKIN).max() < 4.0
+    assert np.allclose(alpha, a, atol=2e-3)  # every edge sample is consistent with the picture: alpha kept
+
+
+def test_cutout_edge_keeps_opaque_and_clear_samples_exactly():
+    picture, a = _blurred_hand()
+    picture += np.random.default_rng(3).normal(0, 3, picture.shape).astype(np.float32)
+    rgb, alpha = C.cutout_edge(picture, a)
+    hard = (a == 0) | (a == 1)
+    assert np.array_equal(rgb[hard], picture[hard]) and np.array_equal(alpha[hard], a[hard])
+    flat = np.full((40, 40, 3), 90, np.uint8)
+    solid = np.zeros((40, 40), np.float32)
+    solid[10:, 10:30] = 1.0
+    rgb, alpha = C.cutout_edge(flat, solid)  # no soft edge: nothing to do
+    assert np.array_equal(rgb, flat) and np.array_equal(alpha, solid)
+
+
+def test_cutout_edge_raises_a_too_translucent_dark_hand_but_never_the_room_side():
+    """A dark hand blurred over a bright window that the matte gave 0.55 where it covers 0.85 of the sample keeps its
+    body; a sample the matte calls mostly room (below 0.5) is not promoted."""
+    dark = np.array([40.0, 36.0, 34.0], np.float32)
+    a = np.zeros((80, 80), np.float32)
+    a[20:60, :30] = 1.0
+    a[20:60, 30:34] = 0.85  # the truth
+    a[20:60, 34:36] = 0.3
+    picture = a[..., None] * dark + (1 - a[..., None]) * WINDOW
+    matte = a.copy()
+    matte[20:60, 30:34] = 0.55
+    matte[20:60, 34:36] = 0.1
+    rgb, alpha = C.cutout_edge(picture, matte)
+    assert (alpha[20:60, 30:34] > 0.75).all() and (alpha[20:60, 30:34] < 1.0).all()
+    assert np.array_equal(alpha[20:60, 34:36], matte[20:60, 34:36])
+    assert (alpha >= matte).all()
+    over_black = rgb * alpha[..., None]  # what the screen shows over a black area: no bright window slivers
+    assert over_black[20:60, 30:36].max() < 60
+
+
+def test_cutout_frame_over_the_screen_shows_the_hand_not_the_window():
+    picture, a = _blurred_hand()
+    fr = C.render_frame(np.rint(picture).astype(np.uint8), "cutout", (100, 100), (0, 0), 1920, matte=a, shadow=False)
+    ramp = (a > 0.05) & (a < 0.95)
+    straight = fr[..., :3].astype(np.float32)
+    assert np.abs(straight[ramp] - SKIN).max() < 6.0

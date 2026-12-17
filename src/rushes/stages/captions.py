@@ -1818,6 +1818,31 @@ def _probe(ctx: Ctx, cues: list[dict], pieces: list, bspans: list[dict] | None =
     return scrim_mod.composite_activity(frame_at, [(float(b["out0"]), float(b["out1"])) for b in bspans])
 
 
+def _lift_for_broll_text(
+    placed: list[dict] | None, bspans: list[dict], ovs: list[dict], activity: Callable | None, C: dict, W: int, H: int
+) -> str:
+    """Raise the cues over a B-roll span whose own text (a year counter, an axis, a legend) sits under them
+    (``rushes.broll_text``), then re-measure the picture behind the moved boxes. Returns the text probe used:
+    ``"tesseract"``, or ``"none"`` (no OCR engine installed, no B-roll or no placed cues: nothing moves)."""
+    from ..broll_text import frame_reader, lift_for_text, span_text  # noqa: PLC0415
+    from ..captions_place import _overlay_boxes  # noqa: PLC0415
+    from ..screen import ocr_boxes, tesseract_available  # noqa: PLC0415
+
+    if not placed or not any(b.get("clip") for b in bspans) or not tesseract_available():
+        return "none"
+    text = span_text(bspans, frame_reader(), ocr_boxes)
+    n = lift_for_text(placed, bspans, text, lambda t0, t1: _overlay_boxes(ovs, t0, t1), C, W, H)
+    for p in placed:
+        if p.get("lifted") == "broll_text" and activity is not None:
+            info = activity(float(p["t0"]), float(p["t1"]), p["box"])
+            luma = info.get("luma")
+            p.update(luma=luma, busy=info.get("busy"))
+            p["style"] = "halo" if luma is not None and luma > float(C.get("halo_above", 150)) else "plain"
+    if n:
+        log(f"captions: {n} cues raised clear of text inside the B-roll")
+    return "tesseract"
+
+
 def _plain_tracks(ctx: Ctx, cues: list[dict], C: dict) -> None:
     """Sparse emphasis cues (or none) as the optional platform subtitle tracks."""
     if not cues:
@@ -2153,6 +2178,7 @@ def captions(ctx: Ctx) -> None:
     measure = text_measurer(str(brand.get("font") or "DejaVu Sans"), bool(C.get("bold", False)), str(brand.get("font_dir") or ""))
     placing = C | {"_measure": measure} if measure is not None else C
     placed = place_cues(cue_list, faces, ovs, activity, placing, W, H, pinned=pinned, rewrap=rewrap) if auto else None
+    text_probe = _lift_for_broll_text(placed, bspans, ovs, activity, placing, W, H)
     mode_, limit_, _op = scrim_mod.scrim_cfg(C)
     for p in placed or []:  # a soft dark box behind a cue over busy detail (B-roll graphics in the band)
         p["scrim"] = scrim_mod.scrim_for(p.get("busy"), C)
@@ -2235,6 +2261,8 @@ def captions(ctx: Ctx) -> None:
                 "halo": sum(1 for p in placed or [] if p["style"] == "halo"),
                 "scrim": sum(1 for p in placed or [] if p.get("scrim")),
                 "no_luma_probe": sum(1 for p in placed or [] if p.get("luma") is None),  # halo could not be decided
+                "text_probe": text_probe,  # how text inside the B-roll was read (broll_text), or "none"
+                "text_lifted": sum(1 for p in placed or [] if p.get("lifted") == "broll_text"),
                 "warnings": [p["warning"] for p in placed or [] if p.get("warning")],
                 "cues": [
                     {"t0": p["t0"], "t1": p["t1"], "baseline": p["baseline"], "style": p["style"], "box": list(p["box"])}
@@ -2243,6 +2271,8 @@ def captions(ctx: Ctx) -> None:
                     | ({"over_broll": True} if p.get("pinned") else {})
                     | ({"busy": round(float(p["busy"]), 4)} if p.get("busy") is not None else {})
                     | ({"scrim": p["scrim"]} if p.get("scrim") else {})
+                    | ({"lifted": p["lifted"]} if p.get("lifted") else {})
+                    | ({"text_overlap": p["text_overlap"]} if p.get("text_overlap") is not None else {})
                     | ({"scrim_t0": p["scrim_t0"], "scrim_t1": p["scrim_t1"]} if p.get("scrim_t0") is not None else {})
                     for p in placed or []
                 ],

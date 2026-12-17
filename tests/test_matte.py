@@ -305,6 +305,7 @@ def test_remote_piece_failure_cancels_peers_and_restarts_every_piece_once_locall
 def test_stage_repairs_only_frames_that_lose_part_of_the_subject_after_raw_recovery(
     ctx_factory, tmp_path, fake_matte, monkeypatch
 ):
+    from rushes.engines import matte as engine_matte
     from rushes.picture import dropout
     from rushes.picture.alpha import MattePost
     from rushes.stages import matte
@@ -326,6 +327,9 @@ def test_stage_repairs_only_frames_that_lose_part_of_the_subject_after_raw_recov
 
     monkeypatch.setattr(MattePost, "push", lose_part)
     monkeypatch.setattr(matte, "log", logs.append)
+    # A uniform grey picture gives no colour evidence for the disc's soft rim; keep the strand drop out of this
+    # byte-for-byte check of the dropout repair (it is tested on its own in test_strands.py).
+    monkeypatch.setattr(engine_matte, "drop_strands", lambda q, _rgb: q)
     assert run_stage(ctx, load_stages()["matte"])
     assert any("repaired 2 dropout frame(s) after the finished-matte scan: [14, 15]" in line for line in logs)
     after = list(read_alpha(ctx.w("matte/0000.mkv"), raw=True))
@@ -1253,6 +1257,8 @@ def test_fast_run_matte_matches_the_old_path(tmp_path, monkeypatch, pattern):
     from rushes.engines.matte import luma
 
     monkeypatch.setenv("RUSHES_MATTE_THREADS", "3")
+    # The old loop predates the strand drop (tested on its own in test_strands.py); compare the post-processing alone.
+    monkeypatch.setattr(mt, "drop_strands", lambda q, _rgb: q)
     clip = tmp_path / "c.mp4"
     _ff("-f", "lavfi", "-i", "testsrc2=size=480x270:rate=30", "-t", 1, "-c:v", "libx264", "-preset", "ultrafast", clip)
     req = MatteReq(clip, 2, 26, FPS)
@@ -1362,7 +1368,7 @@ def test_stride_is_part_of_request_engine_fingerprint(ctx_factory, tmp_path):
     clip.write_bytes(b"fingerprint only")
     one = MatteReq(clip, 0, 3, FPS, stride=1)
     three = MatteReq(clip, 0, 3, FPS, stride=3)
-    assert one.engine_cache_material() == {"stride": 1, "tail_clone": 2, "temporal": 4, "dropout": 2}
+    assert one.engine_cache_material() == {"stride": 1, "tail_clone": 2, "temporal": 4, "dropout": 2, "strands": 1}
     assert bound.fingerprint(ctx=ctx, req=one) != bound.fingerprint(ctx=ctx, req=three)
 
 
@@ -1866,3 +1872,65 @@ def test_static_foreground_clamp_never_lowers_a_solid_subject(tmp_path):
     write_alpha(src, frames, (320, 180), FPS)
     assert _stabilize_foreground(src, dst, mask, (320, 180), FPS, [True] * 10, [True] * 10) is None
     assert not dst.exists()
+
+
+@ffmpeg_only
+def test_matte_rerun_from_the_range_cache_leaves_no_temporary_files(ctx_factory, tmp_path, fake_matte):
+    """#205: a forced re-run links each piece from the range cache onto the file that is already that entry; rename(2)
+    is a no-op between two links to one file, which used to leave ``.0000.mkv.<pid>.tmp`` behind on every run."""
+    fake_matte()
+    main = _ramp_clip(tmp_path / "take.mp4")
+    ctx, _ = _ctx(ctx_factory, main, 2.0, [(0.2, 0.8), (1.0, 1.9)])
+    st = load_stages()["matte"]
+    assert run_stage(ctx, st)
+    assert run_stage(ctx, st, force=True)
+    state = json.loads((ctx.outdir / "state.json").read_text())["stages"]["matte"]
+    assert state["range_cache"]["hits"] == 2
+    assert sorted(p.name for p in ctx.w("matte").iterdir() if p.name.startswith(".")) == []
+    assert (ctx.w("matte") / "0000.mkv").exists() and (ctx.w("matte") / "0001.mkv").exists()
+
+
+def test_link_leaves_no_temporary_file_on_a_same_file_hit_or_a_failure(tmp_path, monkeypatch):
+    from rushes import util
+
+    src = tmp_path / "entry.mkv"
+    src.write_bytes(b"alpha")
+    dst = tmp_path / "matte" / "0000.mkv"
+    util.link_into_place(src, dst)
+    util.link_into_place(src, dst)  # dst is already src's inode
+    assert dst.read_bytes() == b"alpha" and dst.samefile(src)
+    assert [p.name for p in dst.parent.iterdir()] == ["0000.mkv"]
+
+    other = tmp_path / "other.mkv"
+    other.write_bytes(b"new")
+
+    def boom(a, b):  # noqa: ANN001, ANN202
+        raise OSError("disk full")
+
+    monkeypatch.setattr(util.os, "replace", boom)
+    with pytest.raises(OSError, match="disk full"):
+        util.link_into_place(other, dst)
+    assert [p.name for p in dst.parent.iterdir()] == ["0000.mkv"] and dst.read_bytes() == b"alpha"
+
+
+def test_stale_temporary_files_of_dead_writers_are_removed(tmp_path):
+    import os
+    import subprocess
+    import sys
+
+    from rushes.util import remove_stale_temps
+
+    dead = subprocess.Popen([sys.executable, "-c", "pass"])
+    dead.wait()
+    live = os.getppid()  # a process that is certainly running
+    names = [
+        f".0000.mkv.{dead.pid}.tmp",
+        f".0001.{dead.pid}.repair.mkv",
+        f".0002.mkv.{live}.tmp",
+        "0000.mkv",
+        ".keep",
+    ]
+    for n in names:
+        (tmp_path / n).write_bytes(b"x")
+    assert remove_stale_temps(tmp_path) == 2
+    assert sorted(p.name for p in tmp_path.iterdir()) == sorted([f".0002.mkv.{live}.tmp", "0000.mkv", ".keep"])

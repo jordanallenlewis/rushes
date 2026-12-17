@@ -441,7 +441,7 @@ def planned_matte_ranges(ctx: Ctx, role: str, placed: list, fps: float) -> list[
 
 @stage(
     "camoverlay",
-    version=2,
+    version=3,
     reads=["camoverlay", "skin.enabled", "render.width", "render.height", "picture.fit", *BAND_KEYS],
     inputs=_inputs,
     outputs=["work/camoverlay.json"],

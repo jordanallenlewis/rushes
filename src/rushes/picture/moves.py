@@ -72,6 +72,7 @@ CUT_FLAGS = {"retake", "filler", "false_start", "fragment"}
 HARD_MAX = 0.06  # the largest instant scale step the planner makes at a cut: a hard punch is at most 1.06x
 SOFT_FROM = 0.055  # a cut that steps the scale this much or more is softened by a short dissolve
 SOFT_FRAMES = 4  # that dissolve's frames (2 when a piece beside the cut is too short)
+DELIBERATE_STEP = 0.12  # qa report: a scale step under this at a visible jump reads as an accident, not a new shot
 MAX_CUT_STEP = 0.07  # qa: a larger instant scale step at a cut reads as a jolt (the old 1.10x punch stepped 0.10)
 # flow (``moves.flow``): slow continuous push-ins, pull-outs and drifts on the face pieces no other move takes
 FLOW_STEP = 0.05  # the scale step a flow move makes at a visible jump cut (at least MIN_STEP, under SOFT_FROM)
@@ -1407,6 +1408,7 @@ def gates(doc: dict) -> tuple[dict[str, bool], dict]:
         and not {int(c["f"]) - 1, int(c["f"])} & screen_f
     ]
     jarring = [f for f, st in steps if st > MAX_CUT_STEP + 1e-9]
+    uncovered = uncovered_jumps(doc, sc)
     g = {
         "moves_smooth": smooth,
         "moves_softness": up <= max_up + 1e-9,
@@ -1425,15 +1427,42 @@ def gates(doc: dict) -> tuple[dict[str, bool], dict]:
             "max_cut_step": round(max((st for _f, st in steps), default=0.0), 4),
             "cut_step_limit": MAX_CUT_STEP,
             "jarring_cuts": jarring,
+            "uncovered_jumps": uncovered,
         }
     }
     return g, info
+
+
+def uncovered_jumps(doc: dict, sc: list[float] | None = None) -> list[dict]:
+    """The jump cuts a viewer still sees (#195): the face visibly jumps (``jump_px`` at least ``SEE_PX``) and nothing
+    covers it: no B-roll or card hides it, no dissolve mixes it, and the framing does not change by a deliberate size
+    (``DELIBERATE_STEP``; a smaller punch reads as an accident). Exempt cuts count too (a chapter start, a clean cut
+    kept to avoid mixing displaced faces, no room). ``{f, out, jump_px, step, why}``; qa reports them as notices."""
+    if sc is None:
+        total = max([int(doc.get("frames") or 0), *(g.f1 for m in doc.get("moves") or [] for g in segments([m]))])
+        sc = sample(segments(doc.get("moves") or []), total)[0] if total else []
+    drawn = {int(d["f"]) for d in doc.get("dissolves") or []}
+    out = []
+    for c in doc.get("cuts") or []:
+        f, jump, why = int(c["f"]), c.get("jump_px"), str(c.get("exempt") or "")
+        if jump is None or float(jump) < SEE_PX or c.get("screen") or why.startswith("hidden under") or c.get("card"):
+            continue
+        if f in drawn or c.get("soft"):
+            continue
+        step = abs(sc[f] - sc[f - 1]) if 0 < f < len(sc) else 0.0
+        if not why and step >= DELIBERATE_STEP - 1e-9:
+            continue
+        reason = why or f"the framing steps only {step * 100:.0f}%: reads as an accident, not a new shot"
+        out.append({"f": f, "out": c.get("out"), "jump_px": float(jump), "step": round(step, 4), "why": reason})
+    return out
 
 
 def notices(doc: dict) -> list[str]:
     """qa notices: an effective upscale above 1.0 (softer than the source) with its value, and planning warnings."""
     _g, info = gates(doc)
     out = [f"moves: {w}" for w in doc.get("warnings") or []]
+    for u in info["moves"]["uncovered_jumps"]:
+        out.append(f"moves: visible jump cut at {float(u['out'] or 0):.2f} s (the face moves {u['jump_px']:.0f} px): {u['why']}")
     if info["moves"]["upscaled"]:
         out.append(f"moves: effective upscale {info['moves']['max_upscale']:.3f}x past the source resolution")
     return out
