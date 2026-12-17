@@ -188,6 +188,15 @@ def _tail_pad(
     return parts
 
 
+def mix_covers_tail(mix: Path, fps: float, edit_frames: int, tail_n: int) -> bool:
+    """The finished mix runs on past the edit through the held tail: the audio stage extends it there when a bed (music,
+    ambience) carries on under the end card (``audio.json`` ``tail``); otherwise it ends with the edit."""
+    import soundfile as sf
+
+    info = sf.info(str(mix))
+    return info.frames / info.samplerate * fps >= edit_frames + tail_n - 0.5
+
+
 def tail_pad_frames(edl: dict, fps: float) -> int:
     """Frames of the held last picture the render puts after the edit (``edl.json`` ``tail_pad_s``)."""
     return max(0, round(float(edl.get("tail_pad_s") or 0.0) * fps))
@@ -347,7 +356,10 @@ def window_path(
         wl = windows[-1]
         parts += _tail_pad(wl, tail_n, sources, overlays, enc, one, hold)
         bumper_frames += tail_n
-        audio_segments.append((None, tail_n))
+        if mix_covers_tail(mix, fps, timeline_frames, tail_n):  # a music bed carries on under the hold (audio stage)
+            audio_segments[-1] = (mix, timeline_frames + tail_n)
+        else:  # silence, filled with room air (fill_tail)
+            audio_segments.append((None, tail_n))
     for role, clip in [] if selected else _bumpers(ctx):  # a selected edit range never includes delivery bumpers
         insert_part = rd / f"{role}.mkv"
         n = conform_bumper(clip, sources, enc, insert_part)

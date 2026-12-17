@@ -417,6 +417,14 @@ GATE_HELP: dict[str, GateHelp] = {
         "Re-run from the cut stage: it keeps the card's hold (the template's hold.min) of master after the last word; "
         "or allow a closing line read over the card with qa.end_card_over_speech = true, or drop graphics.end_card.",
     ),
+    "end_card_music": GateHelp(
+        "The music bed does not carry under the end card: the card plays over silence or room tone, or the music stops "
+        "abruptly at the end instead of fading out; qa.json info.end_card_music has the card's level, the speech's "
+        "level and the level of the last 50 ms.",
+        "Re-run from the audio stage: with a music bed (sound.music, or audio.music) it runs on under the held tail "
+        "(the cut's tail_pad_s) and fades out at the end. Raise the bed with a lower sound.music_gap_db, or drop the "
+        "music (sound.music = none) if the video should end without it.",
+    ),
     "sfx_clear_of_speech": GateHelp(
         "A placed sound effect overlaps a spoken word, so it can mask the voice; qa.json info.sfx_clear_of_speech lists "
         "the sounds, their spans and the word each one lands on.",

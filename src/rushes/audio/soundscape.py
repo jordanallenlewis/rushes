@@ -20,7 +20,7 @@ from pathlib import Path
 import numpy as np
 from scipy import signal
 
-from .dsp import STEP_S, ballistics, ctrl, integrated_loudness, momentary, rms_env_db, step_of, to_samples, undb
+from .dsp import STEP_S, ballistics, close_out, ctrl, integrated_loudness, momentary, rms_env_db, step_of, to_samples, undb
 
 SPEECH_PAD = 0.1  # s: chain.SPEECH_PAD, how far speech activity widens each word (chain imports this module's users)
 
@@ -521,13 +521,10 @@ def music_bed(
     # the head fade ends at the first word, the tail fade starts after the last (from the words themselves: an edit
     # that opens or closes on a word has no gap there)
     first = min((float(a) for a, _ in words), default=1.5)
-    last = max((float(b) for _, b in words), default=runtime - 1.5)
     head = (0.0, max(0.2, min(XFADE_MAX, first)))
-    tail0 = max(last, runtime - 3.0)
-    tail = (min(tail0, runtime - 0.2), runtime)
-    kh, kt = round(head[1] * sr), round((tail[1] - tail[0]) * sr)
+    kh = round(head[1] * sr)
     bed[:kh] *= _ramp(kh, True)[:, None] ** 2
-    bed[n - kt :] *= _ramp(kt, False)[:, None] ** 2
+    tail = close_out(bed, sr, words)
     info["fades"] = [  # the head and tail fades only where music plays
         *([{"kind": "in", "t0": head[0], "t1": round(head[1], 4)}] if runs and runs[0]["chosen"] else []),
         *info["fades"],
