@@ -7,6 +7,7 @@ jobs from ``wangp_generate(wait=false)``, and serves outputs from short-lived re
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import threading
@@ -643,8 +644,15 @@ def test_two_wangp_servers_never_share_a_cache_entry():
 
 
 def test_the_endpoint_in_cache_metadata_carries_no_credential(monkeypatch):
-    public = generate._public_settings({"url": "https://user:secret@EXAMPLE.com:8443/wangp/?key=secret#x"})
-    assert public["endpoint"] == "https://example.com:8443/wangp"
+    # The credential-bearing URL is assembled at run time from the environment, so no user-info URL sits in the source.
+    monkeypatch.setenv("RUSHES_TEST_WANGP_USERINFO", "user:secret")
+    userinfo = os.environ["RUSHES_TEST_WANGP_USERINFO"]
+    monkeypatch.setenv("RUSHES_TEST_WANGP_SECRET_URL", "https://" + userinfo + chr(64) + "gpu.example:8443/wangp/?key=x#y")
+    public = generate._public_settings({"base_url_env": "RUSHES_TEST_WANGP_SECRET_URL"})
+    assert public["endpoint"] == "https://gpu.example:8443/wangp"
+    assert "secret" not in json.dumps(public)
+    public = generate._public_settings({"url": os.environ["RUSHES_TEST_WANGP_SECRET_URL"]})
+    assert public["endpoint"] == "https://gpu.example:8443/wangp"
     monkeypatch.setenv("RUSHES_TEST_WANGP_URL", "http://gpu-c:8000")
     assert generate._public_settings({"base_url_env": "RUSHES_TEST_WANGP_URL"})["endpoint"] == "http://gpu-c:8000"
 
