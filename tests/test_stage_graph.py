@@ -54,9 +54,8 @@ def test_owner_examples_hold_on_the_derived_graph(stages):
         # package after the transcript and the plan, not the master
         assert _waits(g, "package", "transcribe") and _waits(g, "package", "plan")
         assert not _waits(g, "package", "render") and not _waits(g, "package", "captions"), name
-        # shorts reframe from the mezzanine qa keeps for them (0.3): they follow qa; splitting the selection out to
-        # run before the master is a follow-up (ADR 0020, streaming scope)
-        assert _waits(g, "shorts", "qa"), name
+        # shorts rebuild from the layers the master is made of, never the master: they run beside the render (#384)
+        assert not _waits(g, "shorts", "render") and not _waits(g, "shorts", "qa"), name
         # captions after cut + transcribe; never waits for bokeh. The camera card shows skin's retouched camera, so
         # captions (placed around the card) wait for skin only when both the card and skin are on
         assert _waits(g, "captions", "cut") and _waits(g, "captions", "transcribe")

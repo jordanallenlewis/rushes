@@ -3157,11 +3157,9 @@ def shorts_need_mezzanine(ctx: Ctx) -> bool:
 
 
 def cleanup_after_pass(ctx: Ctx) -> None:
-    """ADR 0006: the render's parts go once the master passed, and so does the mezzanine, unless
-    ``render.keep_mezzanine`` is set or a reframed Short still needs it (the shorts stage removes it at its end)."""
+    """ADR 0006: the render's parts go once the master passed. The mezzanine is not qa's to remove: a reframed Short may
+    be reading it beside the render, so the runner removes it at the end of the run (``mezzanine.release_after_run``)."""
     shutil.rmtree(ctx.w("render"), ignore_errors=True)
-    if not ctx.p("render.keep_mezzanine", False) and not shorts_need_mezzanine(ctx):
-        shutil.rmtree(ctx.w(MEZZ_DIR), ignore_errors=True)
 
 
 @stage(
@@ -3171,9 +3169,8 @@ def cleanup_after_pass(ctx: Ctx) -> None:
         *("qa", "audio.target_lufs", "render.width", "render.height", "captions.max_chars", "lint", "platforms"),
         *("captions.min_duration", "captions.max_duration", "captions.max_cps", "captions.min_gap_frames"),
         "captions.max_late",
-        "render.keep_mezzanine",
         "render.intro",
-        *("shorts.enabled", "shorts.count", "shorts.fit", "stages.skip"),
+        "stages.skip",
         "audio.chain",
         "picture.layout",
         *("broll.fit", "broll.max_static_s", "broll.static_motion"),
@@ -3184,7 +3181,7 @@ def cleanup_after_pass(ctx: Ctx) -> None:
     outputs=["out/qa.json"],
     tool="ffmpeg",
     needs=_needs,
-    # on a pass it also removes work/mezz/ and work/render/: a removal, not a write (nothing after qa reads them)
+    # on a pass it also removes work/render/: a removal, not a write (nothing after qa reads it)
     writes=["out/contact.jpg", "work/qa_audio.wav"],
 )
 def qa(ctx: Ctx) -> None:

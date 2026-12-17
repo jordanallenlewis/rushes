@@ -85,7 +85,7 @@ Alternatives:
 | `render.bumper_transition_s` | `0.3` | In-place picture dissolve and presenter-tail overlap at sting edges; `0` requests hard cuts. |
 | `render.export_timeline` | `true` | Read by `cut`, which writes the timeline. |
 | `render.mezzanine` | `"ffv1"` | Mezzanine and window-part codec: `ffv1` (lossless) or `prores` (ProRes 422 HQ, one more near-lossless generation). |
-| `render.keep_mezzanine` | `false` | Keep `work/mezz/` and `work/render/` after the master passes QA. With `false`, window parts go after every render and the mezzanine after a passed QA; a later render links the pieces back from the range cache (the writer does not run again unless its inputs changed), so only the window render is repeated. |
+| `render.keep_mezzanine` | `false` | Keep `work/mezz/` and `work/render/` after the master passes QA. With `false`, window parts go after every render and the mezzanine at the end of a run after a passed QA (once a reframed Short is done with it); a later render links the pieces back from the range cache (the writer does not run again unless its inputs changed), so only the window render is repeated. |
 | `hardware.accel` | `"auto"` | `auto`, `cpu`, `cuda`, `rocm`, `vulkan`, `vaapi`, `qsv`, `amf`, `metal`, `videotoolbox`, `directml`, `openvino`. |
 | `hardware.codec` | `"h264"` | `h264`, `hevc` or `av1`. |
 | `hardware.quality` | `20` | CRF, CQ or QP scale; lower is better. 18 to 22 is visually lossless for most footage. |

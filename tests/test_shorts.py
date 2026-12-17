@@ -863,66 +863,30 @@ def _write_mezzanine(ctx) -> None:
 
 
 @ffmpeg_only
-def test_reframe_reads_the_mezzanine_qa_kept_and_falls_back_when_it_is_gone(tmp_path):
+def test_reframe_reads_the_mezzanine_and_falls_back_when_it_is_gone(tmp_path):
     from rushes import mezzanine
     from rushes.stages.qa import cleanup_after_pass, shorts_need_mezzanine
 
     ctx = _take_ctx(tmp_path)
     ctx.profile.values["skin.enabled"] = True
     _write_mezzanine(ctx)
-    _qa_verdict(ctx, True)
+    assert not ctx.o("qa.json").exists()  # built beside the render: no verdict on the master yet (#384)
     assert shorts_need_mezzanine(ctx)
-    cleanup_after_pass(ctx)  # what qa does after a passed master
-    assert (ctx.w(mezzanine.DIR) / "0000.mkv").exists()  # kept: the reframed Short needs it
     it = _run_shorts(ctx)[0]
     assert it["mezzanine_writer"] == "skin" and "mezzanine_fallback" not in it
     fr = _frames(Path(it["file"]), SW, SH)
     corner = fr[60, 100:140, 40:80].reshape(-1, 3).mean(0)  # background above the face, left of it
     assert np.abs(corner - np.array(MZ)).max() < 20, corner  # the writer's picture, not the source
-    assert not ctx.w(mezzanine.DIR).exists()  # the Short removed it once done
+    assert (ctx.w(mezzanine.DIR) / "0000.mkv").exists()  # the Short never removes it: the runner does
+    _qa_verdict(ctx, True)
+    cleanup_after_pass(ctx)  # what qa does after a passed master: the mezzanine stays
+    assert (ctx.w(mezzanine.DIR) / "0000.mkv").exists()
+    assert mezzanine.release_after_run(ctx, {"qa": "done", "shorts": "done"})  # the end of the run
+    assert not ctx.w(mezzanine.DIR).exists()
     b = _run_shorts(ctx)[0]  # gone (and not in the range cache): the source pieces, with the reason
     assert "missing" in b["mezzanine_fallback"] and "skin" in b["mezzanine_fallback"]
     corner = _frames(Path(b["file"]), SW, SH)[60, 100:140, 40:80].reshape(-1, 3).mean(0)
     assert np.abs(corner - BG).max() < 12, corner
-
-
-@ffmpeg_only
-def test_the_shorts_stage_drops_the_mezzanine_on_a_cache_hit_and_on_skip(tmp_path):
-    from rushes import mezzanine
-    from rushes.pipeline import load_stages, run_stage
-
-    st_ = load_stages()["shorts"]
-    ctx = _take_ctx(tmp_path)
-    _qa_verdict(ctx, True)
-    ctx.profile.values["shorts.count"] = 0
-    assert run_stage(ctx, st_)  # a miss: the stage itself drops it
-    ctx.w(mezzanine.DIR).mkdir(parents=True, exist_ok=True)
-    assert run_stage(ctx, st_) and not ctx.w(mezzanine.DIR).exists()  # a cache hit
-    ctx.w(mezzanine.DIR).mkdir(parents=True, exist_ok=True)
-    ctx.profile.values["stages.skip"] = ["shorts"]
-    assert run_stage(ctx, st_) and not ctx.w(mezzanine.DIR).exists()  # stages.skip
-    ctx.w(mezzanine.DIR).mkdir(parents=True, exist_ok=True)
-    ctx.profile.values["render.keep_mezzanine"] = True
-    assert run_stage(ctx, st_) and ctx.w(mezzanine.DIR).exists()  # kept on request
-
-
-@ffmpeg_only
-def test_a_failed_or_ungated_master_keeps_its_mezzanine_for_the_re_render(tmp_path):
-    from rushes import mezzanine
-    from rushes.pipeline import load_stages, run_stage
-
-    st_ = load_stages()["shorts"]
-    ctx = _take_ctx(tmp_path)
-    ctx.profile.values["shorts.count"] = 0
-    _qa_verdict(ctx, False)
-    ctx.w(mezzanine.DIR).mkdir(parents=True, exist_ok=True)
-    assert run_stage(ctx, st_) and ctx.w(mezzanine.DIR).exists()  # a run after a failed master
-    assert run_stage(ctx, st_) and ctx.w(mezzanine.DIR).exists()  # a --only shorts cache hit
-    ctx.o("qa.json").unlink()
-    ctx.profile.values["stages.skip"] = ["shorts"]
-    assert run_stage(ctx, st_) and ctx.w(mezzanine.DIR).exists()  # no verdict yet (a new master)
-    _qa_verdict(ctx, True)
-    assert run_stage(ctx, st_) and not ctx.w(mezzanine.DIR).exists()  # passed: it goes
 
 
 @ffmpeg_only
@@ -942,22 +906,34 @@ def test_a_source_fallback_is_a_warning_event_and_a_review_pack_warning(tmp_path
     assert any(it["id"] in w and "mezzanine" in w for w in pk["warnings"]), pk["warnings"]
 
 
-def test_qa_drops_the_mezzanine_when_no_reframed_short_needs_it(ctx_factory):
+def test_the_runner_releases_the_mezzanine_only_when_nothing_needs_it(ctx_factory):
+    """End of run (#384): the mezzanine goes once the master passed and no reframed Short of this run still needs it;
+    a failed or ungated master keeps it for the re-render, and so does ``render.keep_mezzanine``."""
     from rushes import mezzanine
+    from rushes.artifacts import write_artifact
     from rushes.stages.qa import cleanup_after_pass, shorts_need_mezzanine
 
-    for values, keep in (
-        ({"shorts.count": 1, "shorts.fit": "reframe"}, True),
-        ({"shorts.count": 0, "shorts.fit": "reframe"}, False),
-        ({"shorts.count": 1, "shorts.fit": "blur"}, False),
-        ({"shorts.count": 1, "shorts.fit": "reframe", "stages.skip": ["shorts"]}, False),
-        ({"shorts.count": 0, "render.keep_mezzanine": True}, True),
-        ({"shorts.enabled": False, "shorts.count": 1, "shorts.fit": "reframe"}, False),
+    reframe = {"shorts.count": 1, "shorts.fit": "reframe"}
+    for values, verdict, states, need, gone in (
+        (reframe, True, {"shorts": "done"}, True, True),  # the Short is done: it goes
+        (reframe, True, {"shorts": "failed"}, True, False),  # its re-run needs it
+        (reframe, True, {}, True, False),  # --stop qa: a later --only shorts needs it
+        (reframe, False, {"shorts": "done"}, True, False),  # a failed master keeps it for the re-render
+        (reframe, None, {"shorts": "done"}, True, False),  # no verdict yet (a new, ungated master)
+        ({**reframe, "render.keep_mezzanine": True}, True, {"shorts": "done"}, True, False),
+        ({"shorts.count": 0}, True, {}, False, True),  # no Short wants it
+        ({**reframe, "shorts.fit": "blur"}, True, {}, False, True),
+        ({**reframe, "stages.skip": ["shorts"]}, True, {}, False, True),
+        ({**reframe, "shorts.enabled": False}, True, {}, False, True),
     ):
         ctx = ctx_factory(**values)
-        (ctx.w(mezzanine.DIR)).mkdir(parents=True, exist_ok=True)
-        (ctx.w("render")).mkdir(parents=True, exist_ok=True)
-        assert shorts_need_mezzanine(ctx) == (values.get("shorts.count") == 1 and keep), values
-        cleanup_after_pass(ctx)
-        assert ctx.w(mezzanine.DIR).exists() == keep, values
-        assert not ctx.w("render").exists()
+        ctx.w(mezzanine.DIR).mkdir(parents=True, exist_ok=True)
+        ctx.w("render").mkdir(parents=True, exist_ok=True)
+        if verdict is not None:
+            write_artifact(ctx.o("qa.json"), "qa", {"pass": verdict, "gates": {}, "failed": [] if verdict else ["frames"]})
+        if verdict:
+            cleanup_after_pass(ctx)  # what qa does after a passed master: the render parts go, the mezzanine stays
+            assert not ctx.w("render").exists() and ctx.w(mezzanine.DIR).exists(), values
+        assert shorts_need_mezzanine(ctx) == need, values
+        assert mezzanine.release_after_run(ctx, {"qa": "done", **states}) == gone, (values, verdict, states)
+        assert ctx.w(mezzanine.DIR).exists() != gone, (values, verdict, states)
