@@ -357,7 +357,7 @@ _SETUP = """(job) => {
 _FRAME = """(phase) => { Engine.renderAt(phase); return Engine.canvas().toDataURL("image/png"); }"""
 
 
-def _child(job: dict[str, Any]) -> dict[str, Any]:
+def _child(job: dict[str, Any]) -> dict[str, Any]:  # pragma: no cover - the child process; the real-LUMEN test runs it
     from playwright.sync_api import sync_playwright  # noqa: PLC0415 - the cards extra
 
     index = Path(job["checkout"]) / "index.html"
@@ -400,5 +400,5 @@ def _png(data_url: str) -> bytes:
     return base64.b64decode(body)
 
 
-if __name__ == "__main__":
+if __name__ == "__main__":  # pragma: no cover
     print(json.dumps(_child(json.loads(sys.argv[1]))))

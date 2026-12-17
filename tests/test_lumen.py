@@ -254,3 +254,85 @@ def test_real_lumen_draws_a_seamless_small_loop_headless(tmp_path):
     lumen.still(settings, (64, 36), 7, ["#e7c85b"], png)
     with Image.open(png) as im:
         assert im.size == (64, 36)
+
+
+# ------------------------------------------------------------------------------------------------- jobs, cache, deadline
+@pytest.fixture
+def fake_tree(tmp_path, monkeypatch):
+    monkeypatch.setenv("RUSHES_LUMEN_DIR", str(_tree(tmp_path / "lumen")))
+    monkeypatch.setattr(lumen, "_playwright", lambda: True)
+    return tmp_path / "lumen"
+
+
+def test_loop_job_is_drawn_once_at_render_height_and_cached_with_provenance(tmp_path, fake_tree, monkeypatch):
+    jobs = []
+
+    def run(job, timeout_s):  # noqa: ANN001
+        jobs.append((job, timeout_s))
+        Path(job["out"]).write_bytes(b"loop")
+        return {"frames": 195, "loop_s": 6.5, "renderer": "SwiftShader"}
+
+    monkeypatch.setattr(lumen, "_run", run)
+    settings = {"style": "aura", "render_height": 540, "timeout_s": 30}
+    clip, meta = lumen.loop(settings, (1920, 1080), 30.0, 7, ["#e7c85b"], tmp_path / "cache")
+    ((job, timeout_s),) = jobs
+    assert (job["width"], job["height"], job["fps"], job["style"], job["seed"]) == (960, 540, 30.0, "aura", 7)
+    assert job["colours"] == lumen.palette(["#e7c85b"]) and timeout_s == 30
+    assert job["version"].startswith("path:")  # not the pinned tree: its own digest goes into the key
+    assert clip.read_bytes() == b"loop" and clip.suffix == ".mkv"
+    assert meta["provider"] == lumen.PROVIDER_ID and meta["licence"] == "MIT" and meta["frames"] == 195
+    assert json.loads(clip.with_suffix(".mkv.json").read_text()) == meta
+    assert [p.name for p in clip.parent.iterdir() if p.name.startswith(".")] == []  # no partial file left
+    again, _ = lumen.loop(settings, (1920, 1080), 30.0, 7, ["#e7c85b"], tmp_path / "cache")
+    assert again == clip and len(jobs) == 1  # cached
+    lumen.loop(settings | {"style": "silk"}, (1920, 1080), 30.0, 7, ["#e7c85b"], tmp_path / "cache")
+    assert len(jobs) == 2  # another style is another loop
+
+
+def test_a_failed_render_keeps_nothing_and_raises(tmp_path, fake_tree, monkeypatch):
+    def run(job, timeout_s):  # noqa: ANN001
+        Path(job["out"]).write_bytes(b"half")
+        raise lumen.LumenError("LUMEN render failed: boom")
+
+    monkeypatch.setattr(lumen, "_run", run)
+    with pytest.raises(lumen.LumenError, match="boom"):
+        lumen.loop({}, (640, 360), 30.0, 1, [], tmp_path / "cache")
+    assert list((tmp_path / "cache").iterdir()) == []
+
+
+def test_still_job_asks_for_exactly_the_size(tmp_path, fake_tree, monkeypatch):
+    seen = []
+    monkeypatch.setattr(lumen, "_run", lambda job, timeout_s: seen.append(job) or {"frames": 1})
+    got = lumen.still({}, (1280, 720), 5, [], tmp_path / "plates" / "p.png")
+    assert (seen[0]["kind"], seen[0]["width"], seen[0]["height"]) == ("still", 1280, 720)
+    assert got["version"] == seen[0]["version"] and (tmp_path / "plates").is_dir()
+
+
+def test_jobs_refuse_to_start_without_lumen(tmp_path, no_lumen):
+    with pytest.raises(lumen.LumenError, match="not installed"):
+        lumen.still({}, (64, 36), 1, [], tmp_path / "p.png")
+
+
+def test_run_turns_a_hang_or_a_crash_into_a_lumen_error(monkeypatch):
+    def hang(cmd, **kw):  # noqa: ANN001, ANN003
+        assert cmd[1:3] == ["-m", "rushes.generate.lumen"] and kw["timeout"] == 5
+        raise subprocess.TimeoutExpired(cmd, 5)
+
+    monkeypatch.setattr(lumen.subprocess, "run", hang)
+    with pytest.raises(lumen.LumenError, match="longer than 5 s"):
+        lumen._run({}, 5)  # noqa: SLF001
+    monkeypatch.setattr(lumen.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 1, "", "no WebGL2"))
+    with pytest.raises(lumen.LumenError, match="no WebGL2"):
+        lumen._run({}, 5)  # noqa: SLF001
+    ok = subprocess.CompletedProcess([], 0, 'log line\n{"frames": 3}\n', "")
+    monkeypatch.setattr(lumen.subprocess, "run", lambda cmd, **kw: ok)
+    assert lumen._run({}, 5) == {"frames": 3}  # noqa: SLF001
+    monkeypatch.setattr(lumen.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, "", ""))
+    with pytest.raises(lumen.LumenError, match="no result"):
+        lumen._run({}, 5)  # noqa: SLF001
+
+
+def test_png_frames_must_be_png_data_urls():
+    assert lumen._png("data:image/png;base64,aGk=") == b"hi"  # noqa: SLF001
+    with pytest.raises(lumen.LumenError):
+        lumen._png("data:,")  # noqa: SLF001
