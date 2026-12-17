@@ -72,6 +72,7 @@ RADIUS = 0.045  # rounded corner radius, share of the overlay width
 RING_PX = 1.5  # inset ring width (the border gate allows 2 px)
 RING_ALPHA = 0.22  # white ring opacity
 SHADOW = 0.35  # shadow opacity
+GAP_CORE = 0.05  # an enclosed region of the cut-out whose alpha reaches below this is a real gap (alpha_health's hole rule)
 SHADOW_PAD = 60  # px of room round the overlay for its shadow (part of the registered box)
 POP_SCALE = 0.92  # box styles pop in from 92 % of their size
 
@@ -640,8 +641,26 @@ def _resize(a: np.ndarray, size: tuple[int, int]) -> np.ndarray:
     return np.stack(chans, -1).astype(np.float32)
 
 
+def real_gaps(A: np.ndarray) -> np.ndarray:
+    """The cut-out's real gaps: regions enclosed by the subject (``A > 0.5``) whose alpha reaches below `GAP_CORE`,
+    the room seen between arm and body (alpha_health's hole rule). Other enclosed regions are soft spots in the
+    matte."""
+    from scipy.ndimage import binary_fill_holes, label, minimum  # noqa: PLC0415
+
+    a = np.asarray(A, np.float32)
+    subject = a > 0.5
+    labels, count = label(binary_fill_holes(subject) & ~subject)
+    if not count:
+        return np.zeros(a.shape, bool)
+    cores = np.asarray(minimum(a, labels, np.arange(1, count + 1)))
+    return np.isin(labels, np.flatnonzero(cores < GAP_CORE) + 1)
+
+
 def _shadow(A: np.ndarray, W: int) -> np.ndarray:
-    """Two-layer soft shadow from the filled outer silhouette, never from variations inside the subject."""
+    """Two-layer soft shadow from the filled outer silhouette, never from variations inside the subject. Inside a real
+    gap (`real_gaps`) the shadow fades with the gap's own alpha (none where the room shows through, all of it at the
+    0.5 edge): cast as if the gap were solid it laid a dark, half-transparent patch inside the person, which qa
+    ``camoverlay_interior_alpha`` counts as a dip (a 0.3.0 benchmark take)."""
     from scipy.ndimage import binary_dilation, binary_fill_holes, gaussian_filter, shift  # noqa: PLC0415
 
     S = W / 1920
@@ -652,7 +671,11 @@ def _shadow(A: np.ndarray, W: int) -> np.ndarray:
     wide = gaussian_filter(shift(small, (3 * S, 0), order=1), 11 * S, truncate=3.0) * SHADOW
     tight = gaussian_filter(shift(small, (1 * S, 0), order=1), 2 * S, truncate=3.0) * SHADOW * 0.5
     sh = 1 - (1 - np.clip(wide, 0, 1)) * (1 - np.clip(tight, 0, 1))
-    return _resize(sh.astype(np.float32), (w, h))
+    sh = _resize(sh.astype(np.float32), (w, h))
+    gaps = real_gaps(A)
+    if gaps.any():
+        sh = np.where(gaps, sh * np.clip(np.asarray(A, np.float32) / 0.5, 0.0, 1.0), sh).astype(np.float32)
+    return sh
 
 
 class Styler:

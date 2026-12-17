@@ -477,6 +477,31 @@ def test_cutout_shadow_uses_only_the_filled_outer_silhouette():
     assert np.allclose(C._shadow(alpha, 1920), C._shadow(damaged, 1920))
 
 
+def test_cutout_shadow_stays_out_of_a_real_gap_between_arm_and_body():
+    """0.3.0 screen+cam benchmark (cut-out frames 81 and 141): the shadow was cast from the silhouette with every
+    enclosed region filled, so a real gap (the room seen between arm and body, alpha 0 in its core) got a 35 %
+    black patch inside the person and qa camoverlay_interior_alpha failed on it. The shadow now fades with the gap's
+    own alpha; a soft spot (core above GAP_CORE) still casts as solid."""
+    from rushes.picture.alpha_health import interior_dips
+
+    alpha = np.zeros((200, 180), np.float32)
+    alpha[20:190, 25:155] = 1.0
+    alpha[90:130, 60:110] = 0.0  # a real gap, enclosed by the body
+    gaps = C.real_gaps(alpha)
+    assert gaps[110, 85] and not gaps[50, 85] and int(gaps.sum()) == 40 * 50
+    sh = C._shadow(alpha, 1920)
+    assert float(sh[gaps].max()) == 0.0  # none where the room shows through
+    cam = np.full((200, 180, 3), 90, np.uint8)
+    fr = C.render_frame(cam, "cutout", (260, 260), (40, 20), 1920, matte=alpha)
+    drawn = fr[..., 3].astype(np.float32) / 255.0
+    dips = interior_dips(drawn)
+    assert dips["dip_pixels"] == 0 and dips["holes"] == 1, dips
+    soft = alpha.copy()
+    soft[90:130, 60:110] = 0.3  # a soft spot in the matte, not a gap: the shadow ignores it
+    assert not C.real_gaps(soft).any()
+    assert np.allclose(C._shadow(soft, 1920), C._shadow(np.where(soft > 0, 1.0, 0.0).astype(np.float32), 1920))
+
+
 def test_shadow_rgba_is_straight_alpha_with_premultiplied_picture_preserved():
     cam = np.full((80, 80, 3), (180, 90, 45), np.uint8)
     matte = np.zeros((80, 80), np.float32)

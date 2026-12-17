@@ -29,7 +29,8 @@ the camera instead.
   same area as the rounded frame.
 - **Styles**: `rounded` (default; an analytic anti-aliased rounded rectangle with a faint 1.5 px inset ring at 1080p
   and a two-layer soft shadow), `circle`, and `cutout` (the person without the room, from the matte stage's alpha,
-  standing on the bottom edge). Under consistent geometry, one missing visible matte makes the whole take use the
+  standing on the bottom edge; its shadow is cast from the filled silhouette but fades out inside a real gap between
+  arm and body, so the room seen there never turns into a dark patch). Under consistent geometry, one missing visible matte makes the whole take use the
   same rounded fallback rather than changing shape or size between groups. `keep_foreground = "auto"` unions the
   matte stage's cached stationary attached-object mask (for example a desk microphone) into the cut-out alpha. On the
   cut-out's soft edge the camera saw the person mixed with the room behind them (`I = a F + (1 - a) B`), so its
