@@ -241,6 +241,7 @@ def test_503_without_busy_signal_is_plain_unavailable(tmp_path):
             pass
 
         def do_POST(self) -> None:  # noqa: N802
+            self.rfile.read(int(self.headers.get("Content-Length") or 0))  # drain the body, so the close sends no reset
             out = b'{"error": "disabled"}'
             self.send_response(503)
             self.send_header("Content-Length", str(len(out)))
@@ -257,6 +258,23 @@ def test_503_without_busy_signal_is_plain_unavailable(tmp_path):
     finally:
         s.shutdown()
         s.server_close()
+
+
+def test_error_body_cut_by_a_connection_reset_is_still_classified():
+    """A worker that sends its status and then resets the connection (seen in CI as ConnectionResetError while reading the
+    503 body) must give an EngineError by status code, never a raw socket error that crashes the run."""
+
+    class Reset(io.RawIOBase):
+        def readable(self) -> bool:
+            return True
+
+        def readinto(self, b) -> int:  # noqa: ANN001
+            raise ConnectionResetError(104, "Connection reset by peer")
+
+    c = rm.Client(rm.RemoteConfig(url="http://127.0.0.1:9", token=TOKEN))
+    e = urllib.error.HTTPError("http://127.0.0.1:9/run", 503, "Service Unavailable", {}, io.BufferedReader(Reset()))
+    err = c._http_error(e, "POST", "/run")
+    assert isinstance(err, EngineError) and err.kind == "unavailable" and not isinstance(err, rm.WorkerBusy)
 
 
 def test_inband_worker_busy_is_worker_busy(setup, ft, tmp_path):
