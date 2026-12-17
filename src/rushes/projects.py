@@ -9,11 +9,14 @@ Deleting moves the run folder into ``<take>/_rushes/.trash/<id>/`` (one rename, 
 restorable for ``TRASH_DAYS`` days; the trash is emptied by ``purge`` (``rushes project trash --empty`` and a job of
 ``rushes serve``). Only the run folder is touched: the take's footage, ``edits.json`` and ``feedback.json`` (shared by
 every profile of the take) are never moved or deleted, and a link in the run folder is removed as a link, never
-followed. A run that holds the folder's lock (``.lock``) cannot be deleted; a delete holds every lock it moves under. Standard library only.
+followed. A run that holds the folder's lock (``.lock``) cannot be deleted; a delete holds every lock it moves under
+(in sorted path order, the lock order of ``serve.runs.Runs``, after the server's registry when it comes through the
+API), and writes each trash record under those locks too: any failure puts every project back. Standard library only.
 """
 
 from __future__ import annotations
 
+import calendar
 import contextlib
 import json
 import os
@@ -183,7 +186,7 @@ def _held(take: Path, folders: list[Path]) -> Iterator[None]:
     """Hold the run lock of every folder for the whole delete (POSIX), so no run can start in one between the check and
     the move. Windows cannot rename a folder with an open file in it: there each lock is probed and released."""
     with contextlib.ExitStack() as stack:
-        for od in folders:
+        for od in sorted(folders):  # the lock order of serve.runs.Runs: several run locks in sorted path order
             try:
                 if os.name == "posix":
                     stack.enter_context(RunLock(od))
@@ -216,28 +219,34 @@ def delete(take: Path, profiles: list[str], *, permanent: bool = False, dry_run:
             trash.mkdir(exist_ok=True)
             if trash.is_symlink():
                 raise RushesError("usage", f"{trash} is a link", fix="remove it by hand")
+            from .util import jsave  # noqa: PLC0415
+
+            # Every step that can fail (each move, each trash record) happens here, under the held run locks; a failure
+            # puts every project back where it was, so the call changes nothing. A trash entry never exists without
+            # its record (its undo window would otherwise start from the folder's old time).
             try:
                 for od, row in zip(folders, rows):
                     base = f"{od.name}~{_stamp(t)}"
                     tid = _free_id(trash, f"{_GOING}{base}" if permanent else base)
                     os.rename(od, trash / tid)
                     moved.append((od, trash / tid, {**row, "trash_id": None if permanent else tid}))
-            except OSError:
-                for od, dst, _ in reversed(moved):  # put back what already moved: the call changes nothing
-                    os.rename(dst, od)
+                    if not permanent:
+                        with contextlib.suppress(FileNotFoundError):  # the record's name is ours: never followed
+                            (trash / tid / TRASH_FILE).unlink()
+                        record = {k: row[k] for k in ("profile", "name", "bytes")} | {"trashed_at": round(t, 3)}
+                        jsave(trash / tid / TRASH_FILE, record)
+            except BaseException:
+                _put_back(moved)
                 raise
     if dry_run:
         out = rows
     else:
-        from .util import jsave  # noqa: PLC0415
-
         out = []
         for _od, dst, row in moved:
             if permanent:
                 _remove_tree(dst)
                 out.append({**row, "expires": None})
             else:
-                jsave(dst / TRASH_FILE, {k: row[k] for k in ("profile", "name", "bytes")} | {"trashed_at": round(t, 3)})
                 out.append({**row, "expires": round(t + TRASH_DAYS * 86400, 3)})
         if permanent and trash.is_dir() and not trash.is_symlink() and not any(trash.iterdir()):
             trash.rmdir()
@@ -248,6 +257,28 @@ def delete(take: Path, profiles: list[str], *, permanent: bool = False, dry_run:
         "bytes": sum(r["bytes"] for r in out),
         "projects": out,
     }
+
+
+def _put_back(moved: list[tuple[Path, Path, dict]]) -> None:
+    """Undo the moves of a failed delete (newest first), dropping any trash record written into a moved folder."""
+    for od, dst, _ in reversed(moved):
+        try:
+            with contextlib.suppress(FileNotFoundError):
+                (dst / TRASH_FILE).unlink()
+            os.rename(dst, od)
+        except OSError:  # put back the others; this one stays in the trash, its id dating it (see trash_list)
+            continue
+
+
+def _trashed_at(trash_id: str) -> float | None:
+    """The delete time in a trash id (``<profile>~YYYYmmddTHHMMSS``, UTC)."""
+    m = re.search(r"~(\d{8}T\d{6})", trash_id)
+    if not m:
+        return None
+    try:
+        return float(calendar.timegm(time.strptime(m.group(1), "%Y%m%dT%H%M%S")))
+    except ValueError:
+        return None
 
 
 def _free_id(trash: Path, base: str) -> str:
@@ -276,8 +307,10 @@ def trash_list(take: Path, now: float | None = None) -> list[dict]:
             continue
         m = _read_json(d / TRASH_FILE)
         at = m.get("trashed_at")
-        if not isinstance(at, (int, float)):
-            at = d.stat().st_mtime
+        if not isinstance(at, (int, float)) or isinstance(at, bool):
+            # no record (a delete from before records, or one lost by hand): never older than the delete itself, which
+            # the id carries; the folder's own time is the time of its last change before the delete
+            at = max(_trashed_at(d.name) or 0.0, d.stat().st_mtime)
         profile = m.get("profile") if isinstance(m.get("profile"), str) else d.name.split("~", 1)[0]
         expires = at + TRASH_DAYS * 86400
         out.append(

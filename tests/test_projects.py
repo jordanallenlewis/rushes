@@ -236,13 +236,124 @@ def test_cli_project_commands(tmp_path):
     assert rc == 0 and len(env["data"]["removed"]) == 2 and (take / "take.mp4").is_file()
 
 
-def test_trash_entry_without_a_manifest_uses_its_folder_time(tmp_path):
+def test_trash_entry_without_a_record_is_dated_by_its_id_not_its_old_folder_time(tmp_path):
+    """Review F2 (round 3): a folder last changed long ago is not past its undo window the moment it is trashed."""
     take = make_take(tmp_path)
     tid = projects.delete(take, ["talking-head"])["projects"][0]["trash_id"]
     entry = take / "_rushes" / ".trash" / tid
     (entry / projects.TRASH_FILE).unlink()
-    old = time.time() - 8 * 86400
+    old = time.time() - 30 * 86400
     os.utime(entry, (old, old))
     (e,) = projects.trash_list(take)
-    assert e["expired"] and e["profile"] == "talking-head"
-    assert projects.purge(take)["removed"]
+    assert not e["expired"] and e["profile"] == "talking-head"
+    assert not projects.purge(take)["removed"] and entry.is_dir()
+    (e,) = projects.trash_list(take, now=time.time() + 8 * 86400)  # its id dates it: gone after the window
+    assert e["expired"]
+    assert projects.purge(take, now=time.time() + 8 * 86400)["removed"]
+
+
+@pytest.mark.parametrize("fail_on", [1, 2])
+def test_a_failed_trash_record_puts_every_project_back(tmp_path, monkeypatch, fail_on):
+    """Review F2 (round 3): the trash record is written under the run locks; a failure there (disk full) rolls the
+    whole delete back, so no project sits in the trash dated by its folder's old time."""
+    from rushes import util
+
+    take = make_take(tmp_path, profiles=("a", "b"))
+    for prof in ("a", "b"):
+        od = take / "_rushes" / prof
+        (od / ".lock").write_text("")  # a lock file left by an earlier run
+        os.utime(od, (1_000_000_000, 1_000_000_000))
+    real, calls = util.jsave, []
+
+    def disk_full(p, d):
+        calls.append(p)
+        if len(calls) == fail_on:
+            raise OSError("disk full")
+        return real(p, d)
+
+    monkeypatch.setattr(util, "jsave", disk_full)
+    with pytest.raises(OSError, match="disk full"):
+        projects.delete(take, ["a", "b"], now=2_000_000_000)
+    for prof in ("a", "b"):
+        od = take / "_rushes" / prof
+        assert (od / "out" / "master.mp4").is_file() and not (od / projects.TRASH_FILE).exists()
+    assert projects.trash_list(take, now=2_000_000_001) == []
+    assert projects.purge(take, now=2_000_000_001)["removed"] == []
+    with RunLock(take / "_rushes" / "a"), RunLock(take / "_rushes" / "b"):  # every lock was released
+        pass
+
+
+def test_an_interrupt_during_a_delete_also_rolls_back(tmp_path, monkeypatch):
+    take = make_take(tmp_path, profiles=("a", "b"))
+    real, calls = os.rename, []
+
+    def interrupted(src, dst):
+        calls.append(src)
+        if len(calls) == 2:
+            raise KeyboardInterrupt
+        return real(src, dst)
+
+    monkeypatch.setattr(projects.os, "rename", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        projects.delete(take, ["a", "b"])
+    monkeypatch.setattr(projects.os, "rename", real)
+    assert (take / "_rushes" / "a" / "out" / "master.mp4").is_file() and (take / "_rushes" / "b").is_dir()
+    assert projects.trash_list(take) == []
+
+
+def test_run_locks_taken_in_sorted_order(tmp_path, monkeypatch):
+    take = make_take(tmp_path, profiles=("a", "b", "c"))
+    order = []
+    real = projects.RunLock
+
+    class Recorded(real):
+        def __enter__(self):
+            order.append(self.path.parent.name)
+            return super().__enter__()
+
+    monkeypatch.setattr(projects, "RunLock", Recorded)
+    projects.delete(take, ["c", "a", "b"], dry_run=True)
+    assert order == ["a", "b", "c"]
+
+
+@pytest.mark.skipif(os.name != "posix", reason="the lock is handed on with pass_fds (POSIX)")
+def test_a_transferred_run_lock_is_adopted_by_the_child_without_a_gap(tmp_path):
+    import subprocess
+    import sys
+
+    from rushes.cache import INHERITED_LOCK_ENV
+
+    od = tmp_path / "run"
+    go = tmp_path / "go"
+    child = (
+        "import os, sys, time\n"
+        "from rushes.cache import RunLock, INHERITED_LOCK_ENV\n"
+        "with RunLock(sys.argv[1]):\n"
+        "    assert INHERITED_LOCK_ENV not in os.environ\n"
+        "    print('adopted', flush=True)\n"
+        "    while not os.path.exists(sys.argv[2]): time.sleep(0.02)\n"
+    )
+    lock = RunLock(od)
+    lock.__enter__()
+    fd = lock.transfer()
+    p = subprocess.Popen(
+        [sys.executable, "-c", child, str(od), str(go)],
+        pass_fds=(fd,),
+        env={**os.environ, INHERITED_LOCK_ENV: str(fd)},
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    lock.disown()
+    try:
+        with pytest.raises(RushesError):  # the parent let go of its copy, the folder stays locked
+            with RunLock(od):
+                pass
+        assert p.stdout.readline().strip() == "adopted"
+        with pytest.raises(RushesError):
+            with RunLock(od):
+                pass
+    finally:
+        go.write_text("")
+        assert p.wait(20) == 0
+    with RunLock(od):  # freed when the child let go
+        pass

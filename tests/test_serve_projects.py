@@ -140,3 +140,129 @@ def test_delete_with_hide_removes_the_card_and_keeps_the_footage(root):
     assert d["data"]["hidden"] is True
     (t,) = c.get("/api/takes", headers=AUTH).json()["data"]
     assert t["hidden"] is True and t["runs"] == [] and (root / "take1" / "take.mp4").is_file()
+
+
+# ---------------------------------------------------------------- round 3: one lock order for start, API delete, CLI delete
+
+SLEEPER = "import sys, time\ntime.sleep(float(sys.argv[1]) if len(sys.argv) > 1 and sys.argv[1][0].isdigit() else 30)\n"
+
+
+def _runs(root, tmp_path):
+    import sys
+
+    from rushes.serve.runs import Runs
+
+    script = tmp_path / "sleeper.py"
+    script.write_text(SLEEPER)
+    runs = Runs(root)
+    runs.prefix = [sys.executable, str(script)]  # a run that never takes a lock itself: the server's must cover it
+    return runs
+
+
+def _stop(runs, run):
+    runs.cancel(run, grace_s=0.5)
+    assert run.done.wait(10)
+
+
+@pytest.mark.skipif(not hasattr(__import__("os"), "fork"), reason="the run lock is handed to the run's process on POSIX")
+def test_a_cli_delete_after_the_server_accepted_a_run_is_refused(root, tmp_path):
+    """Review F1 (round 3): between the server accepting a run and the run's process taking its lock there is no gap;
+    a delete from the CLI (no access to the server's registry) is refused for the whole life of the run."""
+    from rushes import projects
+    from rushes.contract import RushesError
+
+    runs = _runs(root, tmp_path)
+    take = root / "take1"
+    od = take / "_rushes" / "talking-head"
+    run = runs.start("take1", "talking-head", od, [])
+    try:
+        with pytest.raises(RushesError) as e:
+            projects.delete(take, ["talking-head"])
+        assert e.value.kind == "locked"
+        assert (od / "out" / "master.mp4").is_file()
+    finally:
+        _stop(runs, run)
+    assert projects.delete(take, ["talking-head"])["projects"]  # the run ended: its lock went with its process
+
+
+def test_a_held_folder_refuses_a_start_and_a_registered_run_refuses_the_hold(root, tmp_path):
+    from rushes.contract import RushesError
+
+    runs = _runs(root, tmp_path)
+    od = root / "take1" / "_rushes" / "talking-head"
+    with runs.hold_folders([od]):
+        with pytest.raises(RushesError, match="being deleted"):
+            runs.start("take1", "talking-head", od, [])
+    runs._runs["r1"] = Run("r1", "take1", "talking-head", od, [])  # accepted, its process not yet started
+    with pytest.raises(RushesError) as e:
+        with runs.hold_folders([root / "take1" / "_rushes" / "." / "talking-head"]):  # another spelling of it
+            pass
+    assert e.value.kind == "locked" and "/api/runs/r1/cancel" in e.value.fix
+    del runs._runs["r1"]
+    with runs.hold_folders([od]):  # holds nest and release
+        with runs.hold_folders([od]):
+            pass
+    assert runs._held_dirs == {}
+
+
+@pytest.mark.parametrize("permanent", [False, True])
+def test_start_and_api_delete_racing_at_a_barrier_never_both_win(root, tmp_path, permanent):
+    """Review F1 (round 3): ``Runs.start`` and the API delete (registry hold, then the CLI delete) released together
+    from a barrier, many times. Either the delete is refused and the run owns the folder, or the delete finished
+    first and the run got a fresh folder at the same path: an accepted run's lock is always on ``<take>/_rushes/<p>``,
+    never on a folder moved into the trash."""
+    import threading
+
+    from rushes import projects
+    from rushes.contract import RushesError
+    from rushes.serve.runs import _lock_held
+
+    runs = _runs(root, tmp_path)
+    take = root / "take1"
+    od = take / "_rushes" / "screencast"
+    wins = {"start": 0, "delete": 0, "both": 0}
+    for i in range(25):
+        od.mkdir(parents=True, exist_ok=True)
+        (od / "marker").write_text(str(i))
+        gate = threading.Barrier(2)
+        got: dict = {}
+
+        def start(gate=gate, got=got):
+            gate.wait()
+            try:
+                got["run"] = runs.start("take1", "screencast", od, [])
+            except RushesError as e:
+                got["start_err"] = e
+
+        def delete(gate=gate, got=got):
+            gate.wait()
+            try:
+                with runs.hold_folders([od]):  # what POST /api/takes/{take}/delete does around the CLI delete
+                    got["deleted"] = projects.delete(take, ["screencast"], permanent=permanent)
+            except RushesError as e:
+                got["delete_err"] = e
+
+        threads = [threading.Thread(target=start), threading.Thread(target=delete)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(20)
+        run = got.get("run")
+        try:
+            assert run or "deleted" in got, got
+            for k in ("start_err", "delete_err"):
+                assert k not in got or got[k].kind == "locked", got
+            if run:
+                assert _lock_held(od), f"iteration {i}: the accepted run's folder was moved away"
+                if "deleted" in got:  # the delete finished first: the run has a fresh folder, not the deleted one
+                    assert not (od / "marker").exists()
+                    wins["both"] += 1
+                else:
+                    assert (od / "marker").read_text() == str(i)
+                    wins["start"] += 1
+            else:
+                wins["delete"] += 1
+        finally:
+            if run:
+                _stop(runs, run)
+    assert sum(wins.values()) == 25

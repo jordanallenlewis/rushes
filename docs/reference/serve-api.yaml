@@ -270,8 +270,9 @@ paths:
         days (POST /restore); then it is deleted (rushes serve empties expired entries at start and hourly; also
         rushes project trash --empty). The take's footage, edits.json and feedback.json are never touched; links are
         removed, never followed. bytes is the disk space the projects take (freed for good once the trash empties, or
-        now with permanent). dry_run only reports. A running project (this server's run, or any process holding the
-        run lock) is 409 locked and nothing is moved.
+        now with permanent). dry_run only reports. A running project (this server's run, from the moment it is
+        accepted, or any process holding the run lock) is 409 locked and nothing is moved; a run of a project being
+        deleted is 409 locked until the delete ends. Any failure (a move, a trash record) puts every project back.
       parameters: [{$ref: "#/components/parameters/take"}]
       requestBody:
         required: true
@@ -319,7 +320,8 @@ paths:
     post:
       tags: [serve]
       summary: "Undo a delete: rushes project restore. {take, profile, trash_id, name, source, title, untitled}"
-      description: 409 locked when a run folder of that profile exists again.
+      description: 409 locked when a run folder of that profile exists again, or a run of it is live; no run of the
+        profile starts while the restore is under way.
       parameters: [{$ref: "#/components/parameters/take"}]
       requestBody:
         required: true

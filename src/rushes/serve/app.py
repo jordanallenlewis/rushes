@@ -694,19 +694,15 @@ def build_app(cfg: Config) -> Starlette:
         if unknown:
             raise RushesError("usage", f"unknown field {unknown[0]!r}", fix='send {"profiles": [...], "dry_run": false}')
         profiles = project_profiles(body)
-        for prof in profiles:  # a run this server accepted holds the folder before its process takes the lock
-            od = t / "_rushes" / prof
-            if (live := runs.live_for(od)) is not None:
-                raise RushesError(
-                    "locked",
-                    f"{take}/{prof} is running; it cannot be deleted until it stops",
-                    fix=f"POST /api/runs/{live.run_id}/cancel, then delete it",
-                )
         argv = ["project", "delete", str(t), *[x for prof in profiles for x in ("--profile", prof)]]
         argv += ["--dry-run"] if body.get("dry_run") is True else []
         argv += ["--permanent"] if body.get("permanent") is True else []
         argv += ["--hide"] if body.get("hide") is True else []
-        return await cli(argv)
+        # Lock order (Runs): the registry first, for the whole delete, so a run this server accepted (registered before
+        # its process runs) refuses the delete and no run of these folders starts until the delete is over; the CLI
+        # delete inside then takes the folders' run locks, which a run started by this server holds from acceptance on.
+        with runs.hold_folders([t / "_rushes" / prof for prof in profiles]):
+            return await cli(argv)
 
     @handle("project hide")
     async def project_hide_ep(request: Request) -> Response:
@@ -723,7 +719,9 @@ def build_app(cfg: Config) -> Starlette:
         tid = body.get("id")
         if not isinstance(tid, str) or not tid:
             raise RushesError("usage", "restore needs the trash id", fix='send {"id": "<trash_id from the delete>"}')
-        return await cli(["project", "restore", str(t), f"--id={tid}"])
+        # a restore recreates <take>/_rushes/<profile>: no run of it may start meanwhile (the id starts with the profile)
+        with runs.hold_folders([t / "_rushes" / tid.split("~", 1)[0]]):
+            return await cli(["project", "restore", str(t), f"--id={tid}"])
 
     @handle("project trash")
     async def trash_ep(request: Request) -> Response:
