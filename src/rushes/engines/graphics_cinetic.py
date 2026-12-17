@@ -85,18 +85,22 @@ def load_cinetic(d: str) -> Any:
     """Import Cinetic's ``kinetic`` module (and its ``lettering``) from the user's install, once per folder."""
     if d in _LOADED:
         return _LOADED[d]
-    sys.path.insert(0, d)
+    # Load both files by path: sys.path stays untouched, so nothing else in the user's folder can shadow a module.
+    # kinetic.py's own `import lettering` then finds the lettering loaded here.
     try:
         for name in ("lettering", "kinetic"):
-            mod = sys.modules.get(name)
-            if mod is not None and Path(getattr(mod, "__file__", "") or "").parent != Path(d):
-                del sys.modules[name]  # a different module of the same name: load the one from this install
-        kinetic = importlib.import_module("kinetic")
+            sys.modules.pop(name, None)
+            spec = importlib.util.spec_from_file_location(name, Path(d) / f"{name}.py")
+            if spec is None or spec.loader is None:
+                raise ImportError(f"no {name}.py")
+            mod = importlib.util.module_from_spec(spec)
+            sys.modules[name] = mod
+            spec.loader.exec_module(mod)
+        kinetic = sys.modules["kinetic"]
     except Exception as e:  # noqa: BLE001 - any import failure of a third-party install is "unavailable"
+        for name in ("lettering", "kinetic"):
+            sys.modules.pop(name, None)
         raise EngineError("unavailable", f"Cinetic Studio could not be loaded from {d}: {e}", fix=FIX) from e
-    finally:
-        if sys.path and sys.path[0] == d:
-            sys.path.pop(0)
     _LOADED[d] = kinetic
     return kinetic
 
