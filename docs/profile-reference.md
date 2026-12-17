@@ -317,6 +317,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `chapter_cards` | boolean |  | Show a chapter card at each chapter after the first. |
 | `subscribe` | boolean |  | Show one silent, subtle subscribe-and-bell click animation after value has landed, clear of B-roll and other graphics. |
 | `end_card` | object |  | End card over the last graphics.hold seconds: template ("" = none), title, subtitle. |
+| `backdrop` | string | `plain`, `lumen` | Backdrop of a full-frame card (the end card): plain = the template's own surface; lumen = a looping LUMEN shader backdrop in the brand colours behind a translucent surface (`rushes tools install lumen`; style, seed and render_height in [generate.providers."local:lumen"]). Without LUMEN the card stays plain, with a notice. |
 | `min_gap` | number | 0.. | Seconds at least between two link cards (a mention too soon waits for the next one). |
 | `hold` | number | 0.5..60 | Seconds a card stays, clamped to its template's hold window. |
 

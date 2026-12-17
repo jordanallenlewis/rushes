@@ -89,6 +89,7 @@
  "cut.pre_roll",
  "cut.silence_db",
  "cut.tail",
+ "graphics.backdrop",
  "graphics.chapter_cards",
  "graphics.enabled",
  "graphics.hold",

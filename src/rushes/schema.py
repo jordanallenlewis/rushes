@@ -915,6 +915,13 @@ SPEC: dict[str, dict[str, tuple]] = {
                 "properties": {"template": {"type": S}, "title": {"type": S}, "subtitle": {"type": S}},
             },
         ),
+        "backdrop": (
+            S,
+            "Backdrop of a full-frame card (the end card): plain = the template's own surface; lumen = a looping LUMEN "
+            "shader backdrop in the brand colours behind a translucent surface (`rushes tools install lumen`; style, seed "
+            'and render_height in [generate.providers."local:lumen"]). Without LUMEN the card stays plain, with a notice.',
+            {"enum": ["plain", "lumen"]},
+        ),
         "min_gap": (F, "Seconds at least between two link cards (a mention too soon waits for the next one).", {"minimum": 0}),
         "hold": (F, "Seconds a card stays, clamped to its template's hold window.", {"minimum": 0.5, "maximum": 60}),
     },

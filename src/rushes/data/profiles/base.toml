@@ -308,6 +308,7 @@ link_cards = true
 chapter_cards = true
 subscribe = false
 end_card = { template = "", title = "", subtitle = "" }
+backdrop = "plain"
 title_card = { template = "", title = "", subtitle = "", hold = 0.0 }
 min_gap = 20.0
 hold = 5.0

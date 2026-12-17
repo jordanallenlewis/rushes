@@ -57,8 +57,9 @@ from ..align import spell_number
 from ..artifacts import read_artifact, write_artifact
 from ..caption_band import KEYS as BAND_KEYS
 from ..caption_band import Band, clear_of, moved, reserved
-from ..engines.graphics import GraphicsReq
+from ..engines.graphics import GraphicsReq, fps_arg
 from ..engines.ports import EngineError
+from ..generate import lumen
 from ..media import count_frames
 from ..pipeline import TAKE_EDITS, Ctx, StageFailed, stage
 from ..render.camera import moved_box
@@ -79,6 +80,8 @@ SUBSCRIBE_DUR = 3.0
 SUBSCRIBE_EDGE_GUARD = 15.0
 SUBSCRIBE_SALIENCE_MIN = 0.7
 END_FADE_S = 0.5  # a full-frame end card fades in over the last shot for this long (smoothstep)
+BACKDROP_KEYS = ("provider", "model", "upstream", "licence", "style", "seed", "loop_s", "frames", "cache_key")
+BACKDROP_SURFACE_ALPHA = 0.62  # a full-frame card's surface over a LUMEN backdrop: the shader shows, the text still reads
 
 
 # ------------------------------------------------------------------------------------------------- cues
@@ -663,14 +666,58 @@ def _extra_for(c: dict, extra: dict) -> dict:
     return {k: v for k, v in extra.items() if k != "colors"}
 
 
+def _backdrop(ctx: Ctx, fps: float, W: int, H: int, memo: dict) -> tuple[Path, dict] | None:
+    """The LUMEN loop for full-frame cards (``graphics.backdrop = "lumen"``), drawn once per run in the brand colours
+    (``brand_values.accent_color``, ``outline_color``) and cached in ``work/generate/lumen``; None (plain surface) with
+    a ``notice`` when LUMEN is not installed or cannot draw."""
+    if "loop" in memo:
+        return memo["loop"]
+    settings = lumen.settings_from(ctx)
+    brand = ctx.profile.section("brand_values")
+    colours = [str(brand[k]) for k in ("accent_color", "outline_color") if brand.get(k)]
+    try:
+        seed = lumen.seed_of(settings, str(brand.get("name") or "rushes"))
+        memo["loop"] = lumen.loop(settings, (W, H), fps, seed, colours, ctx.w("generate") / "lumen")
+        log(f"graphics: LUMEN backdrop {memo['loop'][1]['model']} seed {seed}, {memo['loop'][1]['frames']} frames per loop")
+    except (lumen.LumenError, OSError, ValueError) as e:
+        memo["loop"] = None
+        msg = f"graphics: no LUMEN backdrop ({e}); full-frame cards keep their plain surface"
+        log(f"WARNING: {msg}")
+        ctx.events.notice("warning", msg, fix=lumen.INSTALL_CMD)
+    return memo["loop"]
+
+
+def _see_through(surface: str) -> str:
+    """The template's surface colour at `BACKDROP_SURFACE_ALPHA` of its own opacity, as ``#rrggbbaa``."""
+    m = re.fullmatch(r"#([0-9a-fA-F]{6})([0-9a-fA-F]{2})?", str(surface or ""))
+    rgb, alpha = (m.group(1), int(m.group(2) or "ff", 16)) if m else ("0f1216", 255)
+    return f"#{rgb.lower()}{round(alpha * BACKDROP_SURFACE_ALPHA):02x}"
+
+
+def _over_backdrop(clip: Path, loop: Path, frames: int, fps: float, W: int, H: int) -> None:
+    """Composite the card clip over the LUMEN loop (scaled to the frame, repeated from its first frame as often as the
+    cue needs: the loop is seamless) into the same ProRes 4444 clip, exactly ``frames`` long."""
+    tmp = clip.with_name(f"{clip.stem}.backdrop.mov")
+    graph = (
+        f"[0:v]scale={W}:{H}:flags=lanczos,setsar=1,format=yuva444p10le[b];"
+        "[1:v]setsar=1[c];[b][c]overlay=format=auto,format=yuva444p10le"
+    )
+    run(
+        ["ffmpeg", "-v", "error", "-y", "-stream_loop", "-1", "-r", fps_arg(fps), "-i", loop, "-i", clip]
+        + ["-filter_complex", graph, "-frames:v", str(frames), "-an", "-c:v", "prores_ks", "-profile:v", "4444"]
+        + ["-pix_fmt", "yuva444p10le", tmp]
+    )
+    tmp.replace(clip)
+
+
 def _record(ctx: Ctx, doc: dict) -> None:
     write_artifact(ctx.w("graphics.json"), "graphics", doc)
 
 
 @stage(
     "graphics",
-    version=4,
-    reads=["graphics", "brand_values", "render.width", "render.height", *BAND_KEYS],
+    version=5,
+    reads=["graphics", "brand_values", "render.width", "render.height", "generate.providers", *BAND_KEYS],
     inputs=_inputs,
     outputs=["work/graphics.json"],
     engine="graphics",
@@ -680,7 +727,7 @@ def _record(ctx: Ctx, doc: dict) -> None:
         "work/qa-heal.json",
         *(f"work/overlays/{o}.json" for o in sorted(_PRIOR_OVERLAY_OWNERS)),  # only the earlier owners (not chapterstrip)
     ],
-    writes=["work/graphics/**", "work/overlays/graphics.json"],
+    writes=["work/graphics/**", "work/overlays/graphics.json", "work/generate/lumen/**"],
 )
 def graphics(ctx: Ctx) -> None:
     """Designed cards (lower third, link, chapter, end) as alpha clips placed clear of the face and other overlays."""
@@ -733,6 +780,7 @@ def graphics(ctx: Ctx) -> None:
     heal = json.loads(ctx.w("qa-heal.json").read_text()).get("overlays", {}) if ctx.w("qa-heal.json").exists() else {}
     band = reserved(ctx, "graphics")  # the captions' fixed strip: cards keep out of it, the captions never move
     done = []
+    backdrops: dict = {}
     for c in todo:
         fix = heal.get(c["id"]) or {}
         if fix.get("drop"):
@@ -749,9 +797,14 @@ def graphics(ctx: Ctx) -> None:
             moved(ctx, f"{c['kind']} {c['id']} ({n['anchor']})", n["how"], n["from"], n["to"], band)
         n = c["f1"] - c["f0"]
         settled = c["f1"] >= edit_frames  # the last picture of the video: it holds, never exits mid-motion
+        params = {**c["params"], **_extra_for(c, extra)}
+        bd = _backdrop(ctx, fps, W, H, backdrops) if ctx.p("graphics.backdrop", "plain") == "lumen" and full_frame(c) else None
+        if bd is not None:
+            surface = (load_spec(Path(c["template_dir"])).get("colors") or {}).get("surface", "")
+            params["colors"] = {**(params.get("colors") or {}), "surface": _see_through(surface)}
         req = GraphicsReq(
             Path(c["template_dir"]),
-            {**c["params"], **_extra_for(c, extra)},
+            params,
             n / fps,
             fps,
             round(box[2] * W),
@@ -767,6 +820,8 @@ def graphics(ctx: Ctx) -> None:
         got = count_frames(clip)
         if got != n:
             raise StageFailed(f"{clip.name}: {got} frames, the cue needs {n}", kind="gate_failed", fix="report the engine bug")
+        if bd is not None:
+            _over_backdrop(clip, bd[0], n, fps, round(box[2] * W), round(box[3] * H))
         head, tail = int(fix.get("head_frames", 0)), int(fix.get("tail_frames", 0))
         if head or tail:
             trimmed = _trim_clip(clip, head, tail, n)
@@ -799,6 +854,7 @@ def graphics(ctx: Ctx) -> None:
                 **({"auto_trim": {"head_frames": head, "tail_frames": tail}} if head or tail else {}),
                 **({"text_px": tpx} if tpx is not None else {}),
                 **({"end_settled": True} if settled else {}),
+                **({"backdrop": {k: bd[1][k] for k in BACKDROP_KEYS}} if bd is not None else {}),
             }
         )
         log(f"graphics: {c['id']} {c['out0']:.2f}-{c['out1']:.2f}s at ({box[0]:.2f}, {box[1]:.2f})")
