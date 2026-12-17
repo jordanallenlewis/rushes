@@ -49,7 +49,7 @@ def test_filters_match_scipy(sigma):
     )
 
 
-@pytest.mark.parametrize("r", [0.3, 2.5, 7.9, 23.4])
+@pytest.mark.parametrize("r", [0.3, 2.5, 7.9, 23.4, 41.2])
 def test_grow_is_the_euclidean_distance_grow(r):
     m = np.zeros((90, 70), np.float32)
     m[30:50, 20:25] = 1

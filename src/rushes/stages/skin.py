@@ -932,7 +932,10 @@ def _retouch_piece_torch(
             items.put(e)
 
     reader = threading.Thread(target=read, name="rushes-skin-read", daemon=True)
-    with tempfile.TemporaryFile() as err:
+    # one CUDA stream per piece: the pieces retouched at once queue their kernels side by side, and a host read of one
+    # piece's result waits for that piece's work only
+    stream = torch_stream(device)
+    with tempfile.TemporaryFile() as err, stream_scope(stream):
         proc = _encoder(tmp, size, fps, colour, ypix, kind, err, encode_threads)
         assert proc.stdin is not None
         mask_prev = state = carry_prev = None
@@ -968,11 +971,9 @@ def _retouch_piece_torch(
                         yt = [eng.upload(pl) for pl in yuv]
                         pt, keep = eng.splice(yt, layer, resolved.box, mask, kr, kb, sY, sC, one, sx, sy)
                         planes = [t.cpu().numpy().astype(pl.dtype, copy=False) for t, pl in zip(pt, yuv, strict=True)]
-                        x0, y0, x1, y1 = resolved.box
-                        shown = frame.copy()
-                        shown[y0:y1, x0:x1] = out.permute(1, 2, 0).cpu().numpy().astype(frame.dtype)
+                        shown = (frame, out, resolved.box)
                     faces += 1
-                tick(i + 1, image=lambda s=shown: _as_rgb8(s, full))  # progress inside the piece (throttled)
+                tick(i + 1, image=lambda s=shown: _as_rgb8(_composed(s), full))  # live frame, built only when shown
                 keeps.append(keep)
                 try:
                     for pl in planes:
@@ -1006,6 +1007,31 @@ def _retouch_piece_torch(
     outside = _outside_changed(tmp, rush, s0, frames, fps, fmt, keeps, budget, tail_clone) if lossless else None
     os.replace(tmp, dst)
     return {"face_frames": faces, "matte": matte is not None, **meter.result(), "outside_changed": outside}
+
+
+def _composed(shown) -> np.ndarray:  # noqa: ANN001 - a frame, or (frame, retouched box tensor, box)
+    """The live preview frame of the torch path: the source frame with the retouched box copied in (on demand)."""
+    if isinstance(shown, np.ndarray):
+        return shown
+    frame, out, (x0, y0, x1, y1) = shown
+    composed = frame.copy()
+    composed[y0:y1, x0:x1] = out.permute(1, 2, 0).cpu().numpy().astype(frame.dtype)
+    return composed
+
+
+def torch_stream(device):  # noqa: ANN001, ANN201
+    """A new CUDA stream on ``device``, or None (other devices use their default queue)."""
+    import torch  # noqa: PLC0415
+
+    return torch.cuda.Stream(device) if device.type == "cuda" else None
+
+
+def stream_scope(stream):  # noqa: ANN001, ANN201
+    import contextlib  # noqa: PLC0415
+
+    import torch  # noqa: PLC0415
+
+    return torch.cuda.stream(stream) if stream is not None else contextlib.nullcontext()
 
 
 def _segment(segmenter, frame: np.ndarray, pts: np.ndarray, prev: np.ndarray | None) -> np.ndarray:  # noqa: ANN001

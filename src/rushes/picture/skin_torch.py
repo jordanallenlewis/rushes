@@ -70,14 +70,6 @@ def _pad(x: torch.Tensor, py: int, px: int, mode: str) -> torch.Tensor:
     return x
 
 
-@functools.lru_cache(maxsize=256)
-def _gauss_weights(sigma: float) -> np.ndarray:
-    r = int(4.0 * float(sigma) + 0.5)  # SciPy's truncate = 4.0
-    x = np.arange(-r, r + 1, dtype=np.float64)
-    k = np.exp(-0.5 / (float(sigma) * float(sigma)) * x * x)
-    return (k / k.sum()).astype(np.float32)
-
-
 def _sep(x: torch.Tensor, ky: torch.Tensor | None, kx: torch.Tensor | None, mode: str) -> torch.Tensor:
     """Separable correlation of every (H, W) plane of ``x`` (..., H, W) with 1-D kernels (odd length, centred)."""
     shape = x.shape
@@ -91,9 +83,22 @@ def _sep(x: torch.Tensor, ky: torch.Tensor | None, kx: torch.Tensor | None, mode
     return y.reshape(shape)
 
 
+def _wide(device: torch.device) -> torch.dtype:
+    """float64 where the device has it (the reference builds its kernels in float64), else float32 (Apple MPS)."""
+    return torch.float32 if device.type == "mps" else torch.float64
+
+
+def _gauss_kernel(sigma: float, device: torch.device) -> torch.Tensor:
+    """SciPy's Gaussian kernel, built on the device (no host copy, so no stall per filter)."""
+    r = int(4.0 * float(sigma) + 0.5)  # SciPy's truncate = 4.0
+    x = torch.arange(-r, r + 1, dtype=_wide(device), device=device)
+    k = torch.exp(-0.5 / (float(sigma) * float(sigma)) * x * x)
+    return (k / k.sum()).to(torch.float32)
+
+
 def gaussian(x: torch.Tensor, sigma: float, mode: str = "reflect") -> torch.Tensor:
     """``ndi.gaussian_filter`` over the last two axes (same sigma on both)."""
-    k = torch.as_tensor(_gauss_weights(float(sigma)), device=x.device)
+    k = _gauss_kernel(float(sigma), x.device)
     return _sep(x, k, k, mode)
 
 
@@ -103,9 +108,14 @@ def uniform(x: torch.Tensor, size: int) -> torch.Tensor:
     return _sep(x, k, k, "reflect")
 
 
+@functools.lru_cache(maxsize=8)
+def _laplace_kernel(device: torch.device) -> torch.Tensor:
+    return torch.tensor([1.0, -2.0, 1.0], dtype=torch.float32, device=device)
+
+
 def laplace(x: torch.Tensor) -> torch.Tensor:
     """``ndi.laplace`` (mode reflect) of an (H, W) plane."""
-    k = torch.tensor([1.0, -2.0, 1.0], dtype=x.dtype, device=x.device)
+    k = _laplace_kernel(x.device)
     return _sep(x, k, None, "reflect") + _sep(x, None, k, "reflect")
 
 
@@ -132,22 +142,27 @@ def blur(x: torch.Tensor, sigma: float) -> torch.Tensor:
 
 def _disc(r: float, device: torch.device) -> torch.Tensor:
     R = int(np.floor(r))
-    yy, xx = np.mgrid[-R : R + 1, -R : R + 1]
-    return torch.as_tensor((xx * xx + yy * yy <= r * r).astype(np.float32), device=device)
+    a = torch.arange(-R, R + 1, device=device, dtype=torch.float32)
+    return (a[:, None] ** 2 + a[None, :] ** 2 <= float(r) * float(r)).to(torch.float32)  # small integers: exact
+
+
+DIRECT_GROW_R = 32  # grows up to this radius run as one direct convolution; wider ones through the FFT
+FFT_BLOCK = 128
 
 
 def grow(m: torch.Tensor, r: float) -> torch.Tensor:
     """`rushes.picture.skin._grow`: ``m > 0.5`` dilated by the disc of radius ``r`` px, as float 0/1 (H, W)."""
     on = (m > 0.5).to(torch.float32)
-    if r < 0.5 or not bool(on.any()):
+    if r < 0.5:  # (an empty mask grows to an empty mask: no host check needed)
         return on
     k = _disc(r, m.device)
     R = k.shape[0] // 2
     h, w = on.shape
-    if R <= 8:
+    if R <= DIRECT_GROW_R:
         hit = F.conv2d(F.pad(on, (R, R, R, R))[None, None], k[None, None])[0, 0]
     else:  # wide grows (4K faces): the same correlation through the FFT; counts are whole numbers, so > 0.5 is exact
-        H, W = h + 2 * R, w + 2 * R
+        # (sizes rounded up to whole blocks, so the FFT plans are reused from frame to frame instead of rebuilt)
+        H, W = -(-(h + 2 * R) // FFT_BLOCK) * FFT_BLOCK, -(-(w + 2 * R) // FFT_BLOCK) * FFT_BLOCK
         a = torch.fft.rfft2(F.pad(on, (R, R, R, R)), s=(H, W))
         b = torch.fft.rfft2(k, s=(H, W))
         hit = torch.fft.irfft2(a * b, s=(H, W))[2 * R : 2 * R + h, 2 * R : 2 * R + w]
@@ -205,7 +220,8 @@ _D = ref._D
 def _lab(rgb: torch.Tensor) -> torch.Tensor:
     c = rgb.clamp(0, 1)
     lin = torch.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
-    t = _mix(lin, ref._M) / torch.as_tensor(_WHITE, device=rgb.device)[:, None, None]
+    xyz = _mix(lin, ref._M)
+    t = torch.stack([xyz[c] / float(_WHITE[c]) for c in range(3)])
     f = torch.where(t > _D**3, t.clamp_min(0) ** (1.0 / 3.0), t / (3 * _D * _D) + 4 / 29)
     return torch.stack([116 * f[1] - 16, 500 * (f[0] - f[1]), 200 * (f[1] - f[2])])
 
@@ -213,7 +229,8 @@ def _lab(rgb: torch.Tensor) -> torch.Tensor:
 def _rgb(lab: torch.Tensor) -> torch.Tensor:
     fy = (lab[0] + 16) / 116
     f = torch.stack([fy + lab[1] / 500, fy, fy - lab[2] / 200])
-    t = torch.where(f > _D, f**3, 3 * _D * _D * (f - 4 / 29)) * torch.as_tensor(_WHITE, device=lab.device)[:, None, None]
+    t = torch.where(f > _D, f**3, 3 * _D * _D * (f - 4 / 29))
+    t = torch.stack([t[c] * float(_WHITE[c]) for c in range(3)])
     lin = _mix(t, ref._M_INV).clamp(0, 1)
     return torch.where(lin <= 0.0031308, 12.92 * lin, 1.055 * lin ** (1 / 2.4) - 0.055)
 
@@ -232,6 +249,25 @@ def _floor(m: torch.Tensor) -> torch.Tensor:
 
 
 # ------------------------------------------------------------------------------------------------- geometry
+def _beard(shape: tuple[int, int], P: np.ndarray, device: torch.device) -> torch.Tensor:
+    """`rushes.picture.skin._beard` on the device."""
+    el, er = P[ref.FEATURES["eye_l"]].mean(0), P[ref.FEATURES["eye_r"]].mean(0)
+    ec, mc = (el + er) / 2, P[ref.FEATURES["lips"]].mean(0)
+    ux = el - er
+    iod = float(np.linalg.norm(ux))
+    ux = ux / max(iod, 1e-3)
+    dy = mc - ec
+    ly = float(np.linalg.norm(dy))
+    uy = dy / max(ly, 1e-3)
+    yy = torch.arange(shape[0], device=device, dtype=torch.float32)[:, None]
+    xx = torch.arange(shape[1], device=device, dtype=torch.float32)[None, :]
+    vx, vy = xx - float(ec[0]), yy - float(ec[1])
+    X = (vx * float(ux[0]) + vy * float(ux[1])).abs() / max(iod, 1e-3)
+    Y = (vx * float(uy[0]) + vy * float(uy[1])) / max(ly, 1e-3)
+    edge = 0.78 - 0.36 * (X - 0.3).clamp(0, 1.2)
+    return ((Y - edge) / 0.12 + 0.5).clamp(0, 1)
+
+
 def _affine(src_pts: np.ndarray, dst_pts: np.ndarray) -> np.ndarray:
     from ..stages.skin import STABLE  # noqa: PLC0415 - the stage owns the stable-landmark list
 
@@ -315,11 +351,13 @@ class SkinTorch:
             return out if prev is None else _floor(prev * 0.5)
         h, w = y1 - y0, x1 - x0
         P = lm - (x0, y0)
-        oval = grow(torch.as_tensor(ref._poly((h, w), P[ref.OVAL]), device=dev), ref.OVAL_GROW * fw)
-        hulls = np.zeros((h, w), np.float32)
+        polys = np.zeros((2, h, w), np.float32)  # the oval and the feature hulls, rasterised on the host, one upload
+        polys[0] = ref._poly((h, w), P[ref.OVAL])
         for idx in ref.FEATURES.values():
-            hulls = np.maximum(hulls, ref._poly((h, w), ref._hull(P[idx])))
-        cut = grow(torch.as_tensor(hulls, device=dev), ref.FEATURE_GROW * fw)
+            np.maximum(polys[1], ref._poly((h, w), ref._hull(P[idx])), out=polys[1])
+        polys_t = torch.from_numpy(polys).to(dev, non_blocking=True)
+        oval = grow(polys_t[0], ref.OVAL_GROW * fw)
+        cut = grow(polys_t[1], ref.FEATURE_GROW * fw)
         if seg is not None:
             sy, sx = seg.shape[0] / H, seg.shape[1] / W
             a0, a1 = int(np.floor(y0 * sy)), max(int(np.floor(y0 * sy)) + 1, int(np.ceil(y1 * sy)))
@@ -339,7 +377,7 @@ class SkinTorch:
         base = oval * (1 - cut) * skin
         tone = base * tex
         if protect_beard:
-            tone = tone * (1 - torch.as_tensor(ref._beard((h, w), P), device=dev))
+            tone = tone * (1 - _beard((h, w), P, dev))
         sigma = max(1.0, feather * fw)
         m = blur(torch.stack([tone, base * tex]), sigma)
         m = m * grow(oval, 4 * feather * fw)[None]
