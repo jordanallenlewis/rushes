@@ -312,6 +312,13 @@ GATE_HELP: dict[str, GateHelp] = {
         "Inspect the flagged master frames and re-render. For gaps under 1 s, re-run broll to join the shots "
         "or raise broll.min_gap_s to leave a longer pause.",
     ),
+    "broll_readable": GateHelp(
+        "A data visual (a chart, a map with a legend: by its declared kind or its measured picture detail) is fully "
+        "visible for less than its read time; qa.json info.broll_unreadable lists the spans, read and visible seconds.",
+        "Re-run from the broll stage: it extends a data visual through the following sentences or leaves it out. "
+        "Give the insert (broll.inserts.<name>) a shorter transition_s, a larger max_s or a smaller min_read_s, "
+        "or let the speaker say more over it.",
+    ),
     "broll_no_bars": GateHelp(
         "A B-roll shot shows black bars (a pillarbox or letterbox) around its picture; qa.json info.broll_picture "
         "lists the spans and the bars measured on the master.",
@@ -488,6 +495,10 @@ GATE_HELP: dict[str, GateHelp] = {
         "The compositor clipped headline glyphs at the canvas edge.",
         "Use shorter creative copy or inspect the saved brief before changing thumbnails.width.",
     ),
+    "subject_vertical_edge": GateHelp(
+        "The subject cut-out ends in a long straight vertical edge: the source frame cut the person off at its side.",
+        "Choose a frame where the whole head and shoulders are inside the camera frame, or check matte.engine's cut-out.",
+    ),
     "subject_not_bleeding": GateHelp(
         "The subject cut-out has an unintended straight edge inside the canvas.",
         "Choose another frame or inspect the matte before adjusting thumbnails.defringe_px.",
@@ -495,6 +506,10 @@ GATE_HELP: dict[str, GateHelp] = {
     "distinct_candidate": GateHelp(
         "This candidate is perceptually too close to an earlier thumbnail.",
         "Choose a different expression or source moment; thumbnails.min_phash_distance sets the threshold.",
+    ),
+    "edge_halo": GateHelp(
+        "A bright fringe from the source background rims the subject cut-out.",
+        "Raise thumbnails.defringe_px to pull the rim to the subject's colour (thumbnails.max_edge_halo sets the limit).",
     ),
 }
 

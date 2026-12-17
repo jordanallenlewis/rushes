@@ -678,6 +678,8 @@ def assemble(creative: dict[str, Any], inputs: AssembleInputs) -> AssembleResult
                 "bounce_direction": side,
             },
             "edge_cleanup": {
+                # a crisp ~1.5 px edge at any canvas size (2 px from 1440p up): no soft, haloed paste-on ramp
+                "edge_px": 1.5 if canvas_height < 1440 else 2.0,
                 "band_darken": 0.06,
                 "band_width": max(3.0, face.head_height * scale * 0.008),
                 "light_wrap": 0.08,
