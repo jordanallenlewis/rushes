@@ -273,3 +273,11 @@ def test_owner_name_and_tracked_site_links_pass_but_untracked_fail():
     for line in bad:
         r = run(files=GOOD_FILES + [f("docs/x.md", patch="@@ -0,0 +1 @@\n" + line + "\n")])
         assert "**Private data:**" in joined(r.must), line
+
+
+def test_funding_yml_owner_handle_passes_but_elsewhere_fails():
+    handle = "jor" + "danallenlewis"
+    ok = run(files=GOOD_FILES + [f(".github/FUNDING.yml", status="added", patch="@@ -0,0 +1 @@\n+github: [" + handle + "]\n")])
+    assert "**Private data:**" not in joined(ok.must)
+    extra = run(files=GOOD_FILES + [f(".github/FUNDING.yml", status="added", patch="@@ -0,0 +1 @@\n+custom: https://" + handle + ".example\n")])
+    assert "**Private data:**" in joined(extra.must)
