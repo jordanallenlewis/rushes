@@ -1301,7 +1301,17 @@ def test_shape_alpha_preserves_bottom_notch():
     matte[-3:] = 0.1
     shaped = C.shape_alpha("cutout", 120, 180, matte)
     assert np.all(shaped[-3:, 40:60] == 0.1)
-    assert np.all(shaped[-3:, :40] == 1)
+    assert np.all(shaped[-3:, 10:40] == 1)
+
+
+def test_cutout_alpha_fades_at_the_side_edges_so_a_cropped_hand_has_no_hard_line():
+    matte = np.ones((180, 120), np.float32)  # a hand reaching past both crop sides
+    shaped = C.shape_alpha("cutout", 120, 180, matte)
+    row = shaped[90]
+    assert row[0] < 0.2 and row[-1] < 0.2
+    assert np.all(np.diff(row[:8]) > 0) and np.all(np.diff(row[-8:]) < 0)  # a ramp, not a step
+    assert np.all(row[10:-10] == 1)  # the body inside the crop is untouched
+    assert row[0] == row[-1]
 
 
 # ------------------------------------------------------------------------------------------------- cut-out edge (#179)
@@ -1369,3 +1379,15 @@ def test_cutout_frame_over_the_screen_shows_the_hand_not_the_window():
     ramp = (a > 0.05) & (a < 0.95)
     straight = fr[..., :3].astype(np.float32)
     assert np.abs(straight[ramp] - SKIN).max() < 6.0
+
+
+def test_cutout_frame_keeps_the_clean_edge_and_the_side_fade_together():
+    """#179 + #264: the fingertip colour comes from `cutout_edge` and the crop's side columns still fade out, so a hand
+    past the crop has neither a window fringe nor a hard vertical line."""
+    picture, a = _blurred_hand()
+    fr = C.render_frame(np.rint(picture).astype(np.uint8), "cutout", (100, 100), (0, 0), 1920, matte=a, shadow=False)
+    alpha = fr[50, :, 3].astype(np.float32)
+    assert alpha[0] < 0.2 * 255 and np.all(np.diff(alpha[:5]) > 0)  # the side fade at the crop's left edge
+    assert alpha[20] > 250  # the body inside the crop is opaque
+    ramp = (a > 0.05) & (a < 0.95)
+    assert np.abs(fr[..., :3].astype(np.float32)[ramp] - SKIN).max() < 6.0  # the window is still out of the edge

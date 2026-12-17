@@ -89,14 +89,14 @@ Alternatives: Remotion 4.x (plugin only, source-available), Playwright stills (t
 | Key | Default | Meaning |
 |---|---|---|
 | `graphics.enabled` | `false` | Turn the stage on. |
-| `graphics.engine` | `"graphics/hyperframes"` | Graphics engine. |
+| `graphics.engine` | `"graphics/hyperframes"` | Graphics engine: `graphics/hyperframes` (built in) or `graphics/cinetic` (optional; [how-to](../how-to/graphics.md#4-optional-the-cinetic-renderer)). |
 | `graphics.style` | `"clean"` | Style for rule cues (`<kind>/<style>`). |
 | `graphics.lower_third` | `{ template = "lower-third/clean", at = "first_sentence", title = "", subtitle = "" }` | Empty title: the brand name; empty template or `at = "off"`: none; `at = "after_title"`: the first sentence that starts after the title card. |
 | `graphics.link_cards` | `true` | Link cards for phrases in `graphics.links`. |
 | `graphics.links` | `{}` | Spoken phrase -> `{ label, url }`. |
 | `graphics.chapter_cards` | `true` | A card at each chapter after the first. |
 | `graphics.subscribe` | `false` | One silent three-second subscribe-and-bell click after value has landed. |
-| `graphics.end_card` | `{ template = "", title = "", subtitle = "" }` | End card (off while template or title is empty): `end-card/clean` covers the whole frame for the last `graphics.hold` seconds (after the last word when at least its 3 s minimum fits), fading in over 0.5 s; the subtitle carries a credit line. |
+| `graphics.end_card` | `{ template = "", title = "", subtitle = "" }` | End card (off while template or title is empty): `end-card/clean` covers the whole frame for the last `graphics.hold` seconds, starting after the last word and the cut's tail beat (`cut.tail`); the cut holds the last picture so its 3 s minimum always fits there and the card runs on over that hold; it fades in over 0.5 s; the subtitle carries a credit line. |
 | `graphics.backdrop` | `"plain"` | `lumen`: full-frame cards over a looping LUMEN shader backdrop (`rushes tools install lumen`); `plain`: the template's own surface. |
 | `graphics.title_card` | `{ template = "", title = "", subtitle = "", hold = 0.0 }` | Title card from the first frame for `hold` seconds (0 = `graphics.hold`); off while template or title is empty. Built-in: `title-card/clean`. |
 | `graphics.callouts` | `{}` | Spoken phrase -> `{ title, subtitle, template, hold }`: a card (default `stat-card/<style>`, a big figure and a label) at the first mention that can be shown. |

@@ -13,10 +13,10 @@ Cues (`cues`), all in output time and snapped to the output frame grid:
   registered phrase is spoken, at most once per link and at least ``graphics.min_gap`` seconds after the previous
   link card (a mention too soon waits for the link's next mention); the address is shown without its scheme;
 - **chapter cards** (``graphics.chapter_cards``): at each chapter after the first, "Chapter N" and its title;
-- **end card** (``graphics.end_card``: ``template``, ``title``, ``subtitle``): over the last ``graphics.hold`` seconds,
-  starting no earlier than the end of the last spoken word while the template's ``hold.min`` still fits before the
-  end; ``end-card/clean`` is a full-frame card (title and credit line) that fades in over the last shot
-  (``END_FADE_S``);
+- **end card** (``graphics.end_card``: ``template``, ``title``, ``subtitle``): over the last ``graphics.hold`` seconds of
+  the master, starting no earlier than the last word plus the cut's tail beat (``edl.json`` ``end_card_at``; the cut
+  holds the last picture long enough for the template's ``hold.min`` after it, and the card runs on over that hold);
+  ``end-card/clean`` is a full-frame card (title and credit line) that fades in over the last shot (``END_FADE_S``);
 - **subscribe** (``graphics.subscribe``): one silent three-second subscribe-and-bell click after the first salient
   sentence, or near 30%, clear of B-roll and other graphics and outside the first/last 15 seconds;
 - the edits file's ``overlays`` (``{sid, kind, params}``): a card of that kind at sentence ``sid``.
@@ -59,6 +59,7 @@ from ..broll_text import card_blocks, clear_window, text_overlap
 from ..caption_band import KEYS as BAND_KEYS
 from ..caption_band import Band, clear_of, moved, reserved
 from ..engines.graphics import GraphicsReq, fps_arg
+from ..engines.graphics_cinetic import cinetic_status
 from ..engines.ports import EngineError
 from ..generate import lumen
 from ..media import count_frames
@@ -73,6 +74,7 @@ from .captions import NUMBER_WORDS
 from .cut import plan_sentence
 
 DIR = "graphics"
+CINETIC_CHOICES = ("cinetic", "graphics/cinetic")
 Z = 20  # above a camera picture-in-picture (camoverlay), below captions (burned last)
 MARGIN_X, MARGIN_Y = 0.04, 0.06  # title-safe margins, share of the frame
 FACE_PAD = 0.02  # a face box grows by this much on each side before the overlap test
@@ -276,6 +278,20 @@ def _subscribe_cue(
     return {"t": chosen["t"], "anchor": anchor}, reason
 
 
+END_RELEASE_S = 0.3  # without a cut tail beat (``edl.json`` ``end_card_at``) the end card waits this long after the last word
+
+
+def end_card_window(edl: dict, ow: list) -> tuple[float, float]:
+    """``(end, earliest start)`` of the end card in output time: it ends with the master's held last picture (the edit's
+    ``runtime`` plus ``tail_pad_s``) and starts no earlier than the cut's ``end_card_at`` (the last word plus its tail
+    beat), else ``END_RELEASE_S`` after the last word in ``ow`` (``[t0, t1, text]``)."""
+    end = float(edl["runtime"]) + float(edl.get("tail_pad_s") or 0.0)
+    last = max((float(w[1]) for w in ow), default=None)
+    at = edl.get("end_card_at")
+    start = float(at) if at is not None else (last + END_RELEASE_S if last is not None else end)
+    return end, min(start, end)
+
+
 def _cues(ctx: Ctx) -> tuple[list[dict], list[dict]]:
     edl = read_artifact(ctx.w("edl.json"), "edl")
     fps = output_fps(edl)
@@ -338,9 +354,9 @@ def _cues(ctx: Ctx) -> tuple[list[dict], list[dict]]:
         anchors = list(spec.get("anchors") or ["bottom-left"])
         if ov.get("place"):
             anchors = [ov["place"], *[a for a in anchors if a != ov["place"]]]
-        if end_at is not None:  # an end card ends with the video
+        if end_at is not None:  # an end card ends with the master (the held last picture after the edit included)
             t0 = max(0.0, end_at - dur)
-        f0, f1 = round(max(0.0, t0) * fps), min(round((t0 + dur) * fps), round(runtime * fps))
+        f0, f1 = round(max(0.0, t0) * fps), min(round((t0 + dur) * fps), round((runtime if end_at is None else end_at) * fps))
         if (f1 - f0) / fps < lo - 1e-6:
             skipped.append({"kind": kind, "reason": f"{why}: under {lo} s before the end", "t": round(t0, 3)})
             return False
@@ -464,17 +480,19 @@ def _cues(ctx: Ctx) -> tuple[list[dict], list[dict]]:
 
     ec = ctx.p("graphics.end_card") or {}
     if ec.get("template") and ec.get("title"):
-        last = max((float(w[1]) for w in ow), default=0.0)  # the card waits for the last word when it can
+        # the card waits for the last word's release (the cut's tail beat, ``end_card_at``) and runs on over the held
+        # last picture the cut reserved for it (``tail_pad_s``)
+        end_at, start_at = end_card_window(edl, ow)
         if (
             add(
                 "end-card",
                 ec["template"],
                 {"title": ec["title"], "subtitle": ec.get("subtitle", "")},
-                runtime,
+                start_at,
                 "end",
                 {"end": True},
-                end_at=runtime,
-                cue_hold=min(hold, max(0.0, runtime - last)),
+                end_at=end_at,
+                cue_hold=min(hold, max(0.0, end_at - start_at)),
             )
             and out
             and out[-1]["kind"] == "end-card"
@@ -755,21 +773,34 @@ def graphics(ctx: Ctx) -> None:
             raise StageFailed(
                 f"template {tdir} fails the lint: {'; '.join(errs[:5])}", kind="gate_failed", fix="fix the template"
             )
+    eng = None
     try:
         eng = ctx.engines.select("graphics")
     except EngineError as e:
         choice = ctx.p("graphics.engine", "auto") or "auto"
-        st = tools.hyperframes_status()
-        if e.kind != "unavailable" or st["ok"] or choice not in ("auto", "hyperframes", "graphics/hyperframes"):
-            raise  # another engine's problem: its own error, not HyperFrames'
+        if e.kind == "unavailable" and choice in CINETIC_CHOICES:
+            # The optional Cinetic renderer is not installed here: say so, then draw with the built-in renderer.
+            cst = cinetic_status()
+            msg = f"graphics: the Cinetic renderer is not ready ({cst['reason'] or e}); using the built-in renderer"
+            log(f"WARNING: {msg}; to use it: {cst['fix']}")
+            ctx.events.notice("warning", msg, fix=cst["fix"])
+            choice = "graphics/hyperframes"
+            try:
+                eng = ctx.engines.select("graphics", choice=choice)
+            except EngineError as e2:
+                e = e2
+        if eng is None:
+            st = tools.hyperframes_status()
+            if e.kind != "unavailable" or st["ok"] or choice not in ("auto", "hyperframes", "graphics/hyperframes"):
+                raise e from None  # another engine's problem: its own error, not HyperFrames'
 
-        g = tools.graphics_status(st)  # HyperFrames not ready (Node too old, not installed): loud, never silent
-        msg = f"graphics: off, {g['reason']}; {len(todo)} card(s) not drawn"
-        log(f"WARNING: {msg}; run: {g['fix']}")
-        ctx.events.notice("warning", msg, fix=g["fix"])
-        skipped += [{"kind": c["kind"], "reason": f"{c['why']}: {g['reason']}", "t": c["out0"]} for c in todo]
-        _record(ctx, {"engine": None, "reason": msg, "cues": [], "skipped": skipped})
-        return
+            g = tools.graphics_status(st)  # HyperFrames not ready (Node too old, not installed): loud, never silent
+            msg = f"graphics: off, {g['reason']}; {len(todo)} card(s) not drawn"
+            log(f"WARNING: {msg}; run: {g['fix']}")
+            ctx.events.notice("warning", msg, fix=g["fix"])
+            skipped += [{"kind": c["kind"], "reason": f"{c['why']}: {g['reason']}", "t": c["out0"]} for c in todo]
+            _record(ctx, {"engine": None, "reason": msg, "cues": [], "skipped": skipped})
+            return
     brand = ctx.profile.section("brand_values")
     extra: dict[str, Any] = {"scale": H / 1080}
     if brand.get("accent_color"):

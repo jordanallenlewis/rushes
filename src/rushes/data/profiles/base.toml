@@ -379,6 +379,7 @@ av_sync_ms = 100.0
 max_pause = 1.2
 min_lead_s = 0.1
 min_tail_s = 0.3
+end_card_over_speech = false  # true: speech under the end card is a warning, not a failure
 tail_max_jump = 3.0
 caption_min_contrast = 4.5
 caption_legible_contrast = 3.0  # caption_legibility: text vs the brightest detail under a busy cue, after its scrim
@@ -416,6 +417,7 @@ count = 3
 width = 1280
 height = 720
 presenter_source = "auto"
+subject_still = []
 provider_plate = true
 max_candidates = 120
 skin_finish = 0.18
@@ -437,6 +439,16 @@ accent = "auto"
 provider = "auto"
 send_frames = false
 timeout_s = 300.0
+
+[thumbnails.score]
+ocr = "auto"
+min_text_px_168 = 7.0
+min_text_px_320 = 12.0
+min_text_contrast = 3.0
+min_subject_contrast = 20.0
+min_face_share = 0.3
+min_saliency_share = 0.35
+max_words = 4
 
 [shorts]
 enabled = true

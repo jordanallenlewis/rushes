@@ -35,6 +35,8 @@ export interface Toast {
   kind: 'info' | 'ok' | 'error';
   text: string;
   fix?: string;
+  /** One follow-up action, such as Undo after a delete; the toast then stays longer. */
+  action?: { label: string; run: () => void };
 }
 
 class AppState {
@@ -71,10 +73,10 @@ class AppState {
     location.hash = hashFor({ ...this.route, ...r });
   }
 
-  toast(kind: Toast['kind'], text: string, fix?: string): void {
+  toast(kind: Toast['kind'], text: string, fix?: string, action?: Toast['action']): void {
     const id = ++this.n;
-    this.toasts = [...this.toasts, { id, kind, text, fix }];
-    setTimeout(() => this.dismiss(id), kind === 'error' ? 8000 : 3500);
+    this.toasts = [...this.toasts, { id, kind, text, fix, action }];
+    setTimeout(() => this.dismiss(id), action ? 12000 : kind === 'error' ? 8000 : 3500);
   }
   dismiss(id: number): void {
     this.toasts = this.toasts.filter((t) => t.id !== id);

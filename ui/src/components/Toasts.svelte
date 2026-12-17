@@ -9,6 +9,7 @@
         <p>{t.text}</p>
         {#if t.fix}<p class="fix">Fix: <span class="mono">{t.fix}</span></p>{/if}
       </div>
+      {#if t.action}{@const action = t.action}<button class="btn sm action" onclick={() => { app.dismiss(t.id); action.run(); }}>{action.label}</button>{/if}
       <button class="btn ghost icon sm" aria-label="Dismiss" onclick={() => app.dismiss(t.id)}>&#x2715;</button>
     </div>
   {/each}
@@ -19,5 +20,7 @@
   .toast { display: flex; gap: 10px; align-items: flex-start; padding: 12px 12px 12px 16px; border-radius: var(--r-lg); background: var(--c-raised); border: 1px solid var(--c-line); box-shadow: var(--e-3); }
   .toast.ok { border-color: var(--c-success); }
   .toast.error { border-color: var(--c-danger); }
+  .toast > div { flex: 1; min-width: 0; }
+  .action { flex: none; }
   .fix { color: var(--c-muted); font-size: var(--fs-sm); margin-top: 4px; }
 </style>

@@ -2,6 +2,18 @@
 
 Generated from `components/registry.yaml`. Licence tiers: **core** (may be a hard dependency or a called program), **plugin** (opt-in, user-installed, out of process), **reference** (ideas only), **exclude** (not used).
 
+## Cinetic Studio (optional card renderer, graphics/cinetic)
+
+- **Tier:** core (flags: attribution)
+- **Licence:** MIT
+- **Pinned:** `v3.0.0`  **Update source:** `github:Leonxlnx/cinetic`
+- **Repo:** https://github.com/Leonxlnx/cinetic  **Home:** https://github.com/Leonxlnx/cinetic
+- **Install:** `user-installed from upstream: npx skills add Leonxlnx/cinetic --skill cinetic-studio (or copy skills/cinetic-studio), then the rushes[cinetic] extra (skia-python, uharfbuzz)`
+- **Used by:** motion  **Formats:** all  **Hardware:** cpu
+- **Fallback:** HyperFrames (the built-in renderer)
+
+Never vendored: graphics/cinetic imports kinetic.py and lettering.py from the user's install at run time ($RUSHES_CINETIC_DIR or an agent skills folder). Its Python tools make no network calls; its Remotion kit (not used) fetches sounds and logos only when asked. Credit Cinetic (MIT) when it draws your cards.
+
 ## LUMEN (generative shader backdrops)
 
 - **Tier:** core

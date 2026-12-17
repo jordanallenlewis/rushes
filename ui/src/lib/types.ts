@@ -33,6 +33,8 @@ export interface Capabilities {
   upload?: boolean;
   example?: boolean;
   source_media?: boolean;
+  /** Rename, delete (to the trash) and restore projects (#256, #257). */
+  projects?: boolean;
 }
 
 export interface ProfileRow { name: string; description: string; }
@@ -51,6 +53,41 @@ export interface TakeRun {
   master: boolean;
   draft: boolean;
   running: string | null;
+  /** The project's display name (#256): the manual name, else the finished video's title, else the take's name. */
+  name?: string;
+  /** manual | title | take; take means no title yet (shown as untitled). Absent from older serves. */
+  name_source?: 'manual' | 'title' | 'take';
+  /** The finished video's title (out/meta.json), when the package stage wrote it. */
+  title?: string | null;
+}
+
+/** One project of a delete (POST /api/takes/{take}/delete, #257). */
+export interface DeletedProject {
+  profile: string;
+  name: string;
+  bytes: number;
+  trash_id?: string | null;
+  expires?: number | null;
+}
+export interface DeleteResult {
+  take: string;
+  dry_run: boolean;
+  permanent: boolean;
+  bytes: number;
+  projects: DeletedProject[];
+  /** The delete also removed the take's card from the list (#268). */
+  hidden?: boolean;
+}
+/** A deleted project still in the trash (GET /api/trash). */
+export interface TrashEntry {
+  take: string;
+  trash_id: string;
+  profile: string;
+  name: string;
+  bytes: number;
+  trashed_at: number;
+  expires: number;
+  expired: boolean;
 }
 
 export interface Take {
@@ -61,6 +98,8 @@ export interface Take {
   sources?: Source[];
   profiles: string[];
   runs: TakeRun[];
+  /** The card was removed from the project list (#268); the take itself is untouched. Absent from older serves. */
+  hidden?: boolean;
 }
 
 export type SourceRole = 'main' | 'cam' | 'screen' | 'program' | 'audio' | 'other';

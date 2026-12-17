@@ -55,6 +55,7 @@ from .dsp import (
     STEP_S,
     ballistics,
     band,
+    close_out,
     ctrl,
     highshelf_sos,
     integrated_loudness,
@@ -127,6 +128,7 @@ DEFAULTS: dict = {
     "duck_release": 0.5,
     "duck_hold": 1.2,
     "sfx": [],
+    "tail_s": 0.0,
 }
 
 Words = list[tuple[float, float]]
@@ -883,11 +885,14 @@ def _load_stereo(path: Path, sr: int) -> np.ndarray:
     return np.stack([m, m], 1)
 
 
-def music_bed(path: Path, voice: np.ndarray, sr: int, act: np.ndarray, C: dict, pad: float = 0.0) -> tuple[np.ndarray, dict]:
+def music_bed(
+    path: Path, voice: np.ndarray, sr: int, act: np.ndarray, C: dict, pad: float = 0.0, words: Words | None = None
+) -> tuple[np.ndarray, dict]:
     """The bed (stereo, ``(n, 2)``) looped to the voice's length, ``music_duck_db - duck_db`` under the voice, ducked
     ``duck_db`` while it speaks. Pauses shorter than ``duck_hold`` s keep it ducked (``hold_gaps``) before the
     ``duck_attack`` / ``duck_release`` ballistics, so it never swells in a breath. ``pad``: how far ``act`` was widened
-    on each side of the words (``speech_activity``), so ``duck_hold`` measures the real pause between words."""
+    on each side of the words (``speech_activity``), so ``duck_hold`` measures the real pause between words. The bed
+    fades out at its end, after the last word (``close_out``), never stopping mid-phrase."""
     y = _load_stereo(path, sr)
     y = np.tile(y, (-(-len(voice) // max(1, len(y))), 1))[: len(voice)]
     duck = float(C["duck_db"])
@@ -897,8 +902,11 @@ def music_bed(path: Path, voice: np.ndarray, sr: int, act: np.ndarray, C: dict, 
     held = hold_gaps(act, round(max(0.0, hold - 2 * pad) / STEP_S) - 1)
     env = ballistics(np.where(held, -duck, 0.0), STEP_S, float(C["duck_attack"]), float(C["duck_release"]))
     g = undb(to_samples(env, len(y), step_of(sr)))
-    return (y * np.float32(undb(g0)) * g[:, None]).astype(np.float32), {
+    bed = (y * np.float32(undb(g0)) * g[:, None]).astype(np.float32)
+    fade = close_out(bed, sr, list(words or []))
+    return bed, {
         "file": Path(path).name,
+        "fade_out": [fade[0], round(fade[1], 4)],
         "gain_db": round(g0, 2),
         "duck_db": duck,
         "duck_hold": hold,
@@ -1128,10 +1136,20 @@ def finish(voice: Path, words: Words, cfg: dict, work: Path, beds_fn: BedsFn | N
     vm = momentary(vbus, sr)
     vm95 = float(np.percentile(vm[vm > -70], 95)) if (vm > -70).any() else target
     S["voice_bus"] = {"gain_db": round(gv, 2), "M_p95": round(vm95, 1)}
+    # The master runs on past the edit (the held last picture under the end card, ``tail_s``): with a bed, the master
+    # bus covers it too, so the music carries under the end card and closes there (``close_out``); without one the
+    # mix stays the edit's length and the render fills the hold with room air.
+    tail_n = round(max(0.0, float(C.get("tail_s") or 0.0)) * sr) if (C["music"] or beds_fn is not None) else 0
+    if tail_n:
+        vbus = np.concatenate([vbus, np.zeros(tail_n, np.float32)])
+        S["tail"] = {"s": round(tail_n / sr, 4)}
+        steps.append(f"master runs {tail_n / sr:.2f} s past the edit (the held tail): the beds carry under it")
     beds = []
     if C["music"]:
         act = speech_activity(vbus, sr, words)
-        bed, S["music"] = music_bed(Path(C["music"]).expanduser(), vbus, sr, act, C, pad=SPEECH_PAD if words else 0.0)
+        bed, S["music"] = music_bed(
+            Path(C["music"]).expanduser(), vbus, sr, act, C, pad=SPEECH_PAD if words else 0.0, words=words
+        )
         beds.append(bed)
         steps.append(
             f"music bed {S['music']['file']} (stereo), ducked {S['music']['duck_db']:g} dB under speech, "
