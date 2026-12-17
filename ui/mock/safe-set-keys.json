@@ -149,6 +149,7 @@
  "render.height",
  "render.keep_mezzanine",
  "render.mezzanine",
+ "render.upscale",
  "render.width",
  "retakes.cut_fragments",
  "retakes.enabled",

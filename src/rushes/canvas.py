@@ -11,6 +11,7 @@ the cache keys see one size, and ``rushes explain`` names where it came from.
 from __future__ import annotations
 
 import math
+import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -31,8 +32,9 @@ def _even_up(v: float) -> int:
 
 def capped_size(width: int, height: int, src_w: int, src_h: int) -> tuple[int, int]:
     """``width x height``, scaled down when the source ``src_w x src_h`` is smaller in both directions: the scale is
-    the larger of the two side ratios, so no side of the frame drops below the source's. Both sides even. An unknown
-    or larger source keeps the frame."""
+    the larger of the two side ratios, so no side of the frame drops below the source's. A capped size has both sides
+    even and never exceeds the frame (an odd frame side caps at the even size below it, still at or above the
+    source's side, which is smaller). An unknown or larger source keeps the frame as the profile gives it."""
     if src_w <= 0 or src_h <= 0 or width <= 0 or height <= 0:
         return width, height
     s = max(src_w / width, src_h / height)
@@ -40,7 +42,7 @@ def capped_size(width: int, height: int, src_w: int, src_h: int) -> tuple[int, i
         return width, height
     h = _even_up(height * s)
     w = _even_up(h * width / height)
-    return min(w, width), min(h, height)
+    return min(w, width - width % 2), min(h, height - height % 2)
 
 
 def _display_size(path: Path) -> tuple[int, int]:
@@ -55,16 +57,21 @@ def _display_size(path: Path) -> tuple[int, int]:
 
 def source_size(ctx: Ctx) -> tuple[int, int] | None:
     """The main rush's display size (after rotation), chosen exactly as ingest chooses it; None when the take has no
-    usable main rush or it cannot be probed (ingest then fails with the reason)."""
+    usable main rush, it cannot be probed, or (agent sessions, RUSHES_AGENT_GUARD=1) any of its media resolves outside
+    the take: ingest then fails with the reason, and no file it would refuse is ever opened or probed here first."""
     from .contract import RushesError  # noqa: PLC0415
-    from .stages.ingest import choose_rushes, media_files  # noqa: PLC0415
+    from .stages.ingest import _outside, choose_rushes, media_files  # noqa: PLC0415
 
     try:
-        if not Path(ctx.take).is_dir():
+        take = Path(ctx.take)
+        if not take.is_dir():
             return None
-        main, _cam, _brolls = choose_rushes(ctx, media_files(Path(ctx.take)))
+        files = media_files(take)
+        if _outside(files, take):  # the same guard ingest applies first, applied before anything is chosen or probed
+            return None
+        main, _cam, _brolls = choose_rushes(ctx, files)
         w, h = _display_size(main)
-    except (OSError, ValueError, KeyError, RushesError):
+    except (OSError, ValueError, KeyError, RushesError, subprocess.SubprocessError):
         return None
     return (int(w), int(h)) if w and h else None
 

@@ -21,6 +21,10 @@ from rushes.canvas import SOURCE, capped_size
         ((1080, 1920), (540, 960), (540, 960)),
         ((1920, 1080), (641, 361), (644, 362)),  # both sides even, never below the source
         ((1920, 1080), (0, 0), (1920, 1080)),  # unknown size: keep the frame
+        ((17, 16), (16, 15), (16, 16)),  # an odd frame side caps at the even size below it, not the odd frame
+        ((1921, 1081), (1920, 1080), (1920, 1080)),
+        ((641, 481), (640, 480), (640, 480)),
+        ((1921, 1081), (1919, 1079), (1920, 1080)),  # still never below the (odd) source
     ],
 )
 def test_capped_size(frame, src, want):
@@ -28,6 +32,8 @@ def test_capped_size(frame, src, want):
     assert (w, h) == want
     assert w % 2 == 0 and h % 2 == 0
     assert w <= frame[0] and h <= frame[1]
+    if src[0] > 0 and src[1] > 0 and src[0] < frame[0] and src[1] < frame[1]:
+        assert w >= src[0] and h >= src[1]
 
 
 def _ctx(tmp_path, take, **values):
@@ -57,4 +63,39 @@ def test_ctx_caps_the_render_size_at_the_source(tmp_path):
 
 def test_ctx_without_media_keeps_the_profile(tmp_path):
     ctx = _ctx(tmp_path, tmp_path)
+    assert (ctx.p("render.width"), ctx.p("render.height")) == (1920, 1080)
+
+
+def test_an_unprobeable_rush_keeps_the_profile(tmp_path, monkeypatch):
+    """A corrupt or truncated video (ffprobe exits non-zero) is ingest's to report: making the run context never
+    raises the raw subprocess error, and the profile's size stands."""
+    from rushes import canvas
+
+    def broken(_path):
+        raise subprocess.CalledProcessError(1, ["ffprobe"])
+
+    monkeypatch.setattr(canvas, "_display_size", broken)
+    take = tmp_path / "take"
+    take.mkdir()
+    (take / "take.mp4").write_bytes(b"\0")
+    ctx = _ctx(tmp_path, take)
+    assert (ctx.p("render.width"), ctx.p("render.height")) == (1920, 1080)
+
+
+def test_agent_guard_never_probes_a_rush_outside_the_take(tmp_path, monkeypatch):
+    """RUSHES_AGENT_GUARD=1: a media link out of the take is refused by ingest, and the render-size cap applies the
+    same guard first, so the outside file is never probed, logged or used to size the render."""
+    from rushes import canvas
+
+    probed = []
+    monkeypatch.setattr(canvas, "_display_size", lambda path: probed.append(path) or (640, 360))
+    monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "private.mp4").write_bytes(b"\0")
+    take = tmp_path / "take"
+    take.mkdir()
+    (take / "main.mp4").symlink_to(outside / "private.mp4")
+    ctx = _ctx(tmp_path, take)
+    assert probed == []
     assert (ctx.p("render.width"), ctx.p("render.height")) == (1920, 1080)
