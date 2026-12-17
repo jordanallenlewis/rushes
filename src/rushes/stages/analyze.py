@@ -245,6 +245,15 @@ def _ffmpeg(
             slots.release()
 
 
+def cut_span(i: int, fps: float) -> tuple[float, float]:
+    """The source times a cut between samples ``i - 1`` and ``i`` can lie in. The proxy's ``fps`` filter rounds to the
+    nearest sample, so sample ``k`` holds a source frame from anywhere in ``[(k - 0.5) / fps, (k + 0.5) / fps)``: the
+    change lies between the earliest frame sample ``i - 1`` can hold and the latest sample ``i`` can. The plain
+    ``[(i - 1) / fps, i / fps]`` misses a cut in the last half sample, and the refine then picks a frame of the old shot
+    (the next shot's frames enter the pieces that end, or start, on that cut)."""
+    return max(0.0, (i - 1.5) / fps), (i + 0.5) / fps
+
+
 def refine_cut(
     rush: Path,
     t0: float,
@@ -664,9 +673,7 @@ def analyze_rush(
         s["t"] = round(s["t"] - offset, 4)
     stats = face_stats(rows, track)
     fr = [s for s in track if s["box"]]
-    refined = list(
-        refine_pool.map(lambda i: refine_cut(rush, (i - 1) / fps, i / fps, src_fps, disp, slots, ffmpeg_threads), cuts)
-    )
+    refined = list(refine_pool.map(lambda i: refine_cut(rush, *cut_span(i, fps), src_fps, disp, slots, ffmpeg_threads), cuts))
     scenes = []
     for i, (frame, score) in zip(cuts, refined):
         scenes.append({"t": round(frame / src_fps - offset, 4), "frame": frame, "score": round(max(score, float(diffs[i])), 4)})
