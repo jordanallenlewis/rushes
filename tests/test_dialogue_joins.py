@@ -268,6 +268,60 @@ def test_removed_filler_filling_the_pause_shortens_the_breath():
     assert len(notes) == 1 and notes[0]["word"] == "days." and 0 < notes[0]["breath_s"] < 0.15
 
 
-def test_trim_inside_the_post_roll_still_fails():
+def test_trim_inside_the_post_roll_keeps_the_removed_word():
+    # #420: the measured trim (1.06 s) sits inside the release floor (1.0 + TAIL). The ending stays whole: the removed
+    # "uh," is kept, the join runs on through it, and a note says so, instead of failing the run.
+    words = [
+        dict(i=0, w="climate,", t0=0.5, t1=1.0),
+        dict(i=1, w="uh,", t0=1.6, t1=1.7, gap_t0=1.0, gap_t1=2.9),
+        dict(i=2, w="with", t0=3.0, t1=3.5),
+    ]
+    pieces = [dict(src0=0, src1=1.06), dict(src0=3, src1=4)]
+    env = np.full(400, -60.0)
+    env[50:105] = -20
+    env[300:350] = -20
+    removed, notes = {1}, []
+    protect_joins(pieces, words, {0}, {0: 0, 1: 0, 2: 0}, removed, set(), env, 50, 0.15, notes=notes)
+    assert removed == set() and pieces[0]["src1"] == pieces[1]["src0"] == 3
+    assert notes == [{"kind": "untrim", "word": "climate,", "t": 1.0, "untrimmed": [1], "kept": "uh,"}]
+
+
+def _release_join(p_end, q_start, scenes=None, fps=50, end=1.0, onset=3.0):
+    words = [dict(i=0, w="impacts", t0=end - 0.42, t1=end), dict(i=1, w="in", t0=onset, t1=onset + 0.04)]
+    pieces = [dict(src0=0.0, src1=p_end), dict(src0=q_start, src1=onset + 1.0)]
+    env = np.full(round((onset + 2) * 100), -60.0)
+    env[round((end - 0.42) * 100) : round((end + 0.16) * 100)] = -20  # the word with a 160 ms decay
+    env[round(onset * 100) : round((onset + 0.5) * 100)] = -20
+    notes = []
+    protect_joins(pieces, words, {0}, {0: 0, 1: 0}, set(), set(), env, fps, 0.15, scenes, notes)
+    return pieces, notes
+
+
+def test_release_floor_on_a_rounded_piece_start_fits():
+    # #420 (a tighter-pacing profile on a one-minute interview take): the next piece starts right where the previous
+    # one ends, on the release floor's frame (46.52 + TAIL -> frame 1397 at 29.97 fps), stored to 0.1 ms just below
+    # it. That rounding is not a missing frame: the cut keeps the ending and the take runs on, with no note.
+    fps = 30000 / 1001
+    pieces, notes = _release_join(46.6132, 46.6132, fps=fps, end=46.52, onset=46.9)
+    assert pieces[0]["src1"] >= 46.52 + trims.TAIL - 0.0001 and pieces[0]["src1"] <= pieces[1]["src0"] + 0.0001
+    assert pieces[1]["src0"] <= 46.9 - trims.HEAD and notes == []
+
+
+def test_release_floor_moves_the_next_piece_start():
+    # The next piece starts 40 ms after the word ends, inside the floor; its first word starts much later, so the
+    # piece starts later instead and the release keeps the word's ending.
+    pieces, notes = _release_join(1.02, 1.04)
+    assert pieces[0]["src1"] >= 1.0 + trims.TAIL and pieces[1]["src0"] >= pieces[0]["src1"]
+    assert pieces[1]["src0"] <= 3.0 - trims.HEAD
+    assert [n["kind"] for n in notes] == ["start"] and notes[0]["release_s"] >= trims.TAIL
+
+
+def test_release_floor_never_moves_into_the_next_word():
+    # The next word starts inside the floor: its start can't move, nothing was removed, so the cut still fails.
     with pytest.raises(StageFailed, match="No room for the release"):
-        _filler_join(105, 1.06)
+        _release_join(1.02, 1.03, onset=1.06)
+
+
+def test_release_floor_across_a_scene_cut_still_fails():
+    with pytest.raises(StageFailed, match="No room for the release"):
+        _release_join(1.02, 1.04, scenes=[1.04])
