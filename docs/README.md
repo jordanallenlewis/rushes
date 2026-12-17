@@ -9,6 +9,15 @@ to look things up, explanations for the reasons.
 |---|---|
 | [tutorials/first-video.md](tutorials/first-video.md) | The sample take from raw footage to a checked master, then one change and a re-run |
 
+## Use cases
+
+| Page | What you get |
+|---|---|
+| [use-cases/local-gpu.md](use-cases/local-gpu.md) | Edit on your own GPU with local models; what runs where and what leaves the machine |
+| [use-cases/screen-recording-tutorial.md](use-cases/screen-recording-tutorial.md) | A screen recording turned into a captioned tutorial with your camera in a corner |
+| [use-cases/podcast-clip.md](use-cases/podcast-clip.md) | A podcast clip cleaned up, levelled and captioned (wide shot only today) |
+| [use-cases/shorts-from-long-video.md](use-cases/shorts-from-long-video.md) | Vertical Shorts cut from a long video, and how the windows are chosen |
+
 ## How-to guides
 
 | Page | What |

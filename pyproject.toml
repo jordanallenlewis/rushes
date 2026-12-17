@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "rushes"
 version = "0.3.1"
-description = "Raw footage in, finished video out: a deterministic-first, profile-driven video pipeline for any kind of video, driven by a CLI or an AI agent."
+description = "Open-source AI video editor that runs on your own machine and GPU: raw footage in; a finished video, Shorts and thumbnails out. You steer the edit alongside the AI, or let it run hands-off."
 # readme: README.md with repository-relative links and images made absolute for PyPI (hatch-fancy-pypi-readme, below)
 dynamic = ["readme"]
 requires-python = ">=3.11"
@@ -13,12 +13,17 @@ license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
 authors = [{ name = "Jordan Allen Lewis" }]
 maintainers = [{ name = "Jordan Allen Lewis" }]
-keywords = ["video", "editing", "ffmpeg", "auto-editor", "whisper", "captions", "youtube", "shorts", "ai-agents", "automation"]
+keywords = [
+  "video-editing", "video-editor", "ai-video-editor", "local-ai", "self-hosted", "local-first", "gpu", "ffmpeg", "whisper",
+  "captions", "subtitles", "silence-removal", "filler-words", "youtube", "shorts", "thumbnails", "screen-recording",
+  "podcast", "automation", "ai-agents", "mcp",
+]
 classifiers = [
   "Development Status :: 2 - Pre-Alpha",
   "Environment :: Console",
   "Intended Audience :: Developers",
   "Intended Audience :: End Users/Desktop",
+  "Natural Language :: English",
   "Operating System :: POSIX :: Linux",
   "Operating System :: MacOS",
   "Operating System :: Microsoft :: Windows",
@@ -30,7 +35,9 @@ classifiers = [
   "Programming Language :: Python :: 3.15",
   "Programming Language :: Python :: 3 :: Only",
   "Topic :: Multimedia :: Video",
+  "Topic :: Multimedia :: Video :: Conversion",
   "Topic :: Multimedia :: Video :: Non-Linear Editor",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
   "Topic :: Multimedia :: Sound/Audio :: Speech",
 ]
 # Core dependencies: MIT / BSD / Apache only. ffmpeg and every GPL tool are called as external programs.
@@ -71,8 +78,10 @@ all = ["rushes[asr,align,cut,audio,ocr,matte,face,thumbs,graphics,cards,publish]
 serve = ["starlette>=0.46", "uvicorn>=0.34", "websockets>=14", "segno>=1.6"]  # BSD-3 x3, BSD-3 (QR); scripts/licence_check.py
 
 [project.urls]
-Homepage = "https://github.com/jordanallenlewis/rushes"
+Homepage = "https://jordanallenlewis.github.io/rushes/"
 Documentation = "https://github.com/jordanallenlewis/rushes/tree/main/docs"
+Discussions = "https://github.com/jordanallenlewis/rushes/discussions"
+Roadmap = "https://github.com/jordanallenlewis/rushes/blob/main/ROADMAP.md"
 Changelog = "https://github.com/jordanallenlewis/rushes/blob/main/CHANGELOG.md"
 Issues = "https://github.com/jordanallenlewis/rushes/issues"
 Source = "https://github.com/jordanallenlewis/rushes"

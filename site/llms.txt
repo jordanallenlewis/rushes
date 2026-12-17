@@ -1,0 +1,51 @@
+# Rushes
+
+> Rushes is an open-source (Apache-2.0) AI video editor that runs on your own machine and your own GPU, with local
+> models and no cloud upload. Give it a folder of raw footage (an interview, a talking-head take, a screen recording, a
+> vlog, a podcast, gameplay) and it cuts silences, retakes and filler words at word boundaries, adds captions, zooms,
+> B-roll, motion graphics and sound, levels the audio, checks the result with quality gates, and makes vertical
+> Shorts, thumbnails, a title, a description and chapters. The person stays in control: every decision can be read
+> and changed in a web studio, from the command line or through their own AI agent (MCP), or the whole run can be
+> left hands-off. It is a Python command-line tool: `pip install rushes`.
+
+Key facts:
+
+- Runs on a plain CPU; uses NVIDIA, AMD, Intel or Apple GPUs automatically when present, with CPU fallback.
+- `rushes run` makes no network call except to a language model endpoint the user names or a remote GPU worker the
+  user sets up. A language model is optional (any local OpenAI-compatible server such as llama.cpp, Ollama, vLLM or
+  LM Studio, or a hosted API); cuts, captions, loudness and quality gates are deterministic code.
+- One TOML profile per video type (talking-head, screen-tutorial, vlog, short-vertical, podcast-2cam, gameplay,
+  news-explainer, voiceover-essay), plus platform presets (YouTube, Shorts, TikTok, Reels, Vimeo, LinkedIn).
+- Exports an editable timeline (OTIO or EDL) for DaVinci Resolve, Premiere Pro or Kdenlive.
+- Status: pre-alpha (0.x); breaking changes between minor releases are possible.
+
+## Start
+
+- [README](https://github.com/jordanallenlewis/rushes/blob/main/README.md): what Rushes does, a 60-second quick start, features, FAQ
+- [Install](https://github.com/jordanallenlewis/rushes/blob/main/README.md#install): Python 3.11+, FFmpeg, pip, pipx, uv or the container image
+- [First video tutorial](https://github.com/jordanallenlewis/rushes/blob/main/docs/tutorials/first-video.md): the CC0 sample take from raw footage to a checked master
+
+## Use cases
+
+- [Edit on your own GPU with local models](https://github.com/jordanallenlewis/rushes/blob/main/docs/use-cases/local-gpu.md)
+- [Turn a screen recording into a tutorial](https://github.com/jordanallenlewis/rushes/blob/main/docs/use-cases/screen-recording-tutorial.md)
+- [Edit a podcast clip](https://github.com/jordanallenlewis/rushes/blob/main/docs/use-cases/podcast-clip.md)
+- [Make Shorts from a long video](https://github.com/jordanallenlewis/rushes/blob/main/docs/use-cases/shorts-from-long-video.md)
+
+## Docs
+
+- [Documentation index](https://github.com/jordanallenlewis/rushes/blob/main/docs/README.md)
+- [Profiles](https://github.com/jordanallenlewis/rushes/blob/main/docs/profiles.md) and [every profile key](https://github.com/jordanallenlewis/rushes/blob/main/docs/profile-reference.md)
+- [Hardware and GPUs](https://github.com/jordanallenlewis/rushes/blob/main/docs/hardware.md)
+- [Architecture](https://github.com/jordanallenlewis/rushes/blob/main/docs/architecture.md)
+- [Driving Rushes from an AI agent](https://github.com/jordanallenlewis/rushes/blob/main/docs/agents.md) and [the agent skill](https://github.com/jordanallenlewis/rushes/blob/main/skills/rushes/SKILL.md)
+- [CLI reference](https://github.com/jordanallenlewis/rushes/blob/main/docs/reference/cli.md)
+
+## Project
+
+- [Contributing](https://github.com/jordanallenlewis/rushes/blob/main/CONTRIBUTING.md)
+- [Roadmap](https://github.com/jordanallenlewis/rushes/blob/main/ROADMAP.md)
+- [Changelog](https://github.com/jordanallenlewis/rushes/blob/main/CHANGELOG.md)
+- [Security and privacy](https://github.com/jordanallenlewis/rushes/blob/main/SECURITY.md)
+- [PyPI package](https://pypi.org/project/rushes/)
+- [Discussions](https://github.com/jordanallenlewis/rushes/discussions)
