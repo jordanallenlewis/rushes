@@ -179,6 +179,7 @@
  "sound.music_under_db",
  "sound.music_where",
  "sound.sfx",
+ "sound.sfx_character",
  "sound.sfx_max_per_min",
  "sound.sfx_mute",
  "sound.sfx_on",
