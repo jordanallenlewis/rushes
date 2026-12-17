@@ -67,6 +67,32 @@ def test_the_cut_reserves_the_end_cards_hold_after_the_tail_beat(tmp_path):
     assert edl["tail_pad_s"] > plain["tail_pad_s"] and edl["master_tail_s"] == pytest.approx(edl["tail_pad_s"])
 
 
+@pytest.mark.parametrize("lead_pad", [True, False])
+def test_a_signed_off_edit_without_lead_pad_still_holds_the_end_card_after_the_speech(tmp_path, lead_pad):
+    """Review F1 (#254): with review.signoff on and cut.lead_pad off the cut still reserves the end card's hold.min,
+    so graphics starts the 3 s card at end_card_at instead of moving it back over the last words."""
+    from rushes.stages.cut import build_edl
+    from rushes.stages.graphics import _cues
+
+    spec = [("Hello", 2.0, 2.4), ("there", 2.5, 2.9), ("everyone.", 3.0, 3.6), ("We're", 3.64, 3.9), ("seeing", 4.0, 4.4)]
+    ctx = _cut_ctx(tmp_path, spec, [(2.0, 4.4)], 10.0)
+    ctx.profile.values |= {
+        "graphics.enabled": True,
+        "graphics.end_card": {"template": "end-card/clean", "title": "Thanks", "subtitle": ""},
+        "review.signoff": True,
+        "cut.lead_pad": lead_pad,
+    }
+    edl = build_edl(ctx)
+    end, start = end_card_window(edl, [])
+    assert start == pytest.approx(edl["end_card_at"]) and end - start >= 3.0 - 1e-6, edl
+    cues, skipped = _cues(ctx)
+    [card] = [c for c in cues if c["kind"] == "end-card"]
+    assert card["out0"] >= edl["end_card_at"] - 1e-3 and card["out1"] - card["out0"] >= 3.0 - 1e-3, (card, skipped)
+    last_out = edl["runtime"] - edl["tail_s"]
+    ok, info = end_card_speech_check([card], [[last_out - 0.4, last_out, "seeing"]])
+    assert ok, info
+
+
 def test_split_range_covers_only_the_held_tail():
     card = {"id": "end", "out0": 9.5, "out1": 12.0, "z": 20}
     gone = {"id": "early", "out0": 1.0, "out1": 2.0}

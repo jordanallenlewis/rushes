@@ -979,7 +979,11 @@ def build_edl(ctx: Ctx, extra_cut: set[int] | None = None, _degraded: tuple[str,
             else 0.0
         )
         card_s = end_card_hold(ctx)
-        if card_s and allow_pad:  # the end card starts after the last word's tail beat and holds at least hold.min
+        if card_s:
+            # the end card starts after the last word's tail beat and holds at least hold.min. Its hold is reserved
+            # even when cut.lead_pad is off on a signed-off edit: that turns off holding the picture to stretch the
+            # edit's own beats, not the time a configured card needs (without it graphics would pull the card back
+            # over the speech to fit hold.min)
             short = tail_beat + card_s - edge_info["tail_s"]
             tail_pad = max(tail_pad, math.ceil(short * out_fps - 1e-6) / out_fps if short > 1e-6 else 0.0)
         if card_s:
