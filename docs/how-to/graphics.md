@@ -133,6 +133,9 @@ endscreen_layout = "video+subscribe"           # or "2videos+subscribe"
   5 to 20 s on videos of at least 25 s.
 - **Fonts.** Cinetic shapes TrueType or OpenType files: the brand's `font_dir` is used when it holds a `.ttf` or
   `.otf`, else the system's sans-serif (fontconfig).
+- **Cards Cinetic does not draw.** The subscribe click, the end-screen sign-off (`end-screen/clean`) and source cards
+  are drawn by the built-in renderer even when `graphics.engine = "graphics/cinetic"`; the run says so once per card
+  kind (a `notice`) and never fails because of it.
 - **Without Cinetic** the run says so (a `notice` with the install command) and draws the cards with the built-in
   renderer. `graphics.engine = "auto"` never picks Cinetic: it is used only when the profile names it.
 

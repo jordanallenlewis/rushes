@@ -33,7 +33,7 @@ import numpy as np
 from .. import endscreen
 from ..ffpipe import Pipe
 from ..templates import load_spec
-from .graphics import GRAPHICS, GraphicsReq, GraphicsRes, check_clip, expected_frames, fps_arg
+from .graphics import GRAPHICS, SUPPORTED_KINDS, GraphicsReq, GraphicsRes, check_clip, expected_frames, fps_arg
 from .ports import EngineCtx, EngineError, FnEngine
 
 # Module seam: tests patch this name, never importlib.util.find_spec itself (a global patch breaks coverage's tracer).
@@ -140,12 +140,19 @@ TEXT_KEYS = {
     "stat-card": ("", "title", "subtitle"),
 }
 
+# The template kinds this engine draws (the rest, e.g. the subscribe click, go to the built-in renderer in the stage).
+KINDS = frozenset(TEXT_KEYS)
+
 
 def brief_from_request(req: GraphicsReq, params: dict) -> Brief:
     """Map a graphics-stage request (template + params) onto a brief."""
     spec = load_spec(req.template)
     kind = str(spec.get("kind") or req.template.parent.name)
-    keys = TEXT_KEYS.get(kind, ("eyebrow", "title", "subtitle"))
+    if kind not in KINDS:
+        raise EngineError(
+            "bad_input", f"{kind}: the Cinetic renderer does not draw this card kind", fix="use the built-in renderer"
+        )
+    keys = TEXT_KEYS[kind]
     text = {k: str(req.params.get(k) or "") for k in keys if k}
     eyebrow, title, sub = (text.get(k, "") if k else "" for k in keys)
     if not title.strip():
@@ -398,6 +405,7 @@ cinetic: FnEngine = GRAPHICS.engine(
     explicit_only=True,  # opt-in: `auto` keeps the built-in renderer whether or not Cinetic is installed
 )(_render)
 cinetic.prober(_probe)
+SUPPORTED_KINDS["graphics/cinetic"] = KINDS
 
 __all__ = [
     "Brief",

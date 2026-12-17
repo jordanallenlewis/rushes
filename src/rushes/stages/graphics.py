@@ -73,7 +73,7 @@ from ..endscreen import MIN_VIDEO_S
 from ..endscreen_place import band as end_screen_band
 from ..endscreen_place import choose as end_screen_slots
 from ..endscreen_place import norm as slot_norm
-from ..engines.graphics import GraphicsReq, fps_arg
+from ..engines.graphics import SUPPORTED_KINDS, GraphicsReq, fps_arg
 from ..engines.graphics_cinetic import cinetic_status
 from ..engines.ports import EngineError
 from ..generate import lumen
@@ -948,6 +948,8 @@ def graphics(ctx: Ctx) -> None:
     band = reserved(ctx, "graphics")  # the captions' fixed strip: cards keep out of it, the captions never move
     done = []
     backdrops: dict = {}
+    builtin: Any = None  # the built-in renderer, picked on the first card the chosen engine does not draw
+    told: set[str] = set()
     text = _BrollText(ctx) if any(not full_frame(c) for c in todo) else None  # B-roll text under floating cards
     for c in todo:
         fix = heal.get(c["id"]) or {}
@@ -1003,7 +1005,31 @@ def graphics(ctx: Ctx) -> None:
             start_settled=c["kind"] == "title-card" and c["f0"] == 0,
             end_settled=settled,
         )
-        res, _backend, scratch = eng.attempt(req, ctx)
+        use = eng
+        kind = str(load_spec(Path(c["template_dir"])).get("kind") or "")
+        if eng.manifest.id in SUPPORTED_KINDS and kind not in SUPPORTED_KINDS[eng.manifest.id]:
+            # The chosen engine does not draw this card kind: the built-in renderer does, and the run goes on.
+            if builtin is None:
+                try:
+                    builtin = ctx.engines.select("graphics", choice="graphics/hyperframes")
+                except EngineError as e3:
+                    builtin = e3
+            if isinstance(builtin, EngineError):
+                skipped.append(
+                    {
+                        "kind": c["kind"],
+                        "reason": f"{c['why']}: {eng.manifest.id} does not draw {kind} and {builtin}",
+                        "t": c["out0"],
+                    }
+                )
+                continue
+            use = builtin
+            if kind not in told:
+                told.add(kind)
+                msg = f"graphics: {eng.manifest.id} does not draw {kind} cards; using the built-in renderer for them"
+                log(f"WARNING: {msg}")
+                ctx.events.notice("warning", msg)
+        res, _backend, scratch = use.attempt(req, ctx)
         clip = gdir / f"{c['id']}.mov"
         shutil.copyfile(res.clip, clip)
         if scratch is not None:
