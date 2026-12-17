@@ -101,7 +101,7 @@ run on a laptop, safe to publish from, and good enough to replace manual editing
 - Generating footage, voices, faces or music. Rushes edits what was recorded.
 - Hosting or a cloud service. Rushes is a local tool; nothing runs on a server Rushes operates.
 - Recording. Rushes reads what any recorder produced; an optional cursor logger is the only capture helper (v0.3).
-- Beating Resolve or Premiere at manual colour, VFX or multitrack music editing.
+- Beating desktop NLEs at manual colour, VFX or multitrack music editing.
 
 **Anti-goals** (would make it a failure even if it technically works)
 
