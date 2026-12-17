@@ -890,6 +890,10 @@ def _retouch_piece_torch(
     one = 2**depth - 1
     sY, sC = (219 * 2 ** (depth - 8), 224 * 2 ** (depth - 8)) if colour.src_range != "pc" else (one, one)
     eng = gt.SkinTorch(device, size, full)
+    # skin.work_height: landmarks, mask and retouch on a smaller copy; the change is applied at full resolution
+    small = work_shape(size, int(params.get("work_height") or 0))
+    up = np.array([size[0] / small[1], size[1] / small[0]], np.float32) if small else None
+    work_eng = gt.SkinTorch(device, (small[1], small[0]), full) if small else eng
     tmp = dst.with_name(f".{dst.stem}.part{dst.suffix}")
     meter = gt.Meter(full)
     keeps: list[Keep | None] = []
@@ -910,7 +914,8 @@ def _retouch_piece_torch(
             for i, ((frame, yuv), subject) in enumerate(zip(pictures, mattes)):
                 if stop.is_set():
                     break
-                pts = landmarker.detect(frame if pix == "rgb24" else (frame >> 8).astype(np.uint8), round(i * 1000 / fps))
+                work = frame if small is None else _downscale(frame, small)
+                pts = landmarker.detect(work if pix == "rgb24" else (work >> 8).astype(np.uint8), round(i * 1000 / fps))
                 reset, fw = pts is None, 0.0
                 if pts is None:
                     track_prev = None
@@ -924,9 +929,9 @@ def _retouch_piece_torch(
                         else:
                             reset = True
                     if segmenter is not None and (seg is None or i % SEG_EVERY == 0):
-                        seg = _segment(segmenter, frame, pts, seg)
+                        seg = _segment(segmenter, work, pts, seg)
                     track_prev = pts
-                items.put((i, frame, yuv, subject, pts, fw, reset, seg))
+                items.put((i, frame, work, yuv, subject, pts, fw, reset, seg))
             items.put(_END)
         except BaseException as e:  # noqa: BLE001 - handed to the device thread, which raises it
             items.put(e)
@@ -947,7 +952,7 @@ def _retouch_piece_torch(
                     break
                 if isinstance(item, BaseException):
                     raise item
-                i, frame, yuv, subject, pts, fw, reset, seg = item
+                i, frame, work, yuv, subject, pts, fw, reset, seg = item
                 planes, keep, shown = yuv, None, frame
                 if pts is None:
                     mask_prev = state = carry_prev = None
@@ -956,15 +961,22 @@ def _retouch_piece_torch(
                     if reset:
                         mask_prev = None  # the face moved fast: no lagging mask or carried change
                     ft = eng.upload(frame)
-                    mask = eng.mask(ft, pts, seg, mask_prev, protect_beard=params["protect_beard"], feather=params["feather"])
+                    wt = ft if small is None else work_eng.upload(work)
+                    mask = work_eng.mask(
+                        wt, pts, seg, mask_prev, protect_beard=params["protect_beard"], feather=params["feather"]
+                    )
                     if subject is not None:
-                        mask = mask * eng.upload(np.asarray(subject, np.float32))[None]
+                        sub = eng.upload(np.asarray(subject, np.float32))[None]
+                        mask = mask * (sub if small is None else gt.mask_resize(sub, small))
                     mask_prev = mask
-                    prepared = eng.prepare(ft, mask, fw, params["strength"], params["redness"])
+                    prepared = work_eng.prepare(wt, mask, fw, params["strength"], params["redness"])
                     if reset:
                         state = None
-                    resolved, state = eng.resolve(prepared, prev=eng.moved(state, pts, carry_prev), carry=CARRY)
+                    resolved, state = work_eng.resolve(prepared, prev=work_eng.moved(state, pts, carry_prev), carry=CARRY)
                     carry_prev = pts
+                    if small is not None:  # back to the source's size: landmarks for the meter, the mask, the change
+                        pts, mask = pts * up, gt.mask_resize(mask, (size[1], size[0]))
+                        resolved = eng.upscale(resolved, small, ft, mask)
                     out, layer = eng.render(resolved, params["strength"])
                     meter.add(ft, out, mask, layer, resolved.box, pts)
                     if layer is not None:

@@ -158,7 +158,8 @@ def test_device_choice():
 
 
 @pytest.mark.skipif(not __import__("shutil").which("ffmpeg"), reason="needs ffmpeg")
-def test_stage_on_torch_writes_the_numpy_frames_and_records(ctx_factory, tmp_path, monkeypatch):
+@pytest.mark.parametrize("work_height", [0, 160], ids=["source-size", "work-height"])
+def test_stage_on_torch_writes_the_numpy_frames_and_records(ctx_factory, tmp_path, monkeypatch, work_height):
     """The whole stage with skin.device = torch (here PyTorch's CPU) against skin.device = cpu: every written sample
     within one code (dither rounding), source bytes kept outside the mask, the same gate measurements."""
     import shutil
@@ -175,7 +176,7 @@ def test_stage_on_torch_writes_the_numpy_frames_and_records(ctx_factory, tmp_pat
     out = {}
     for device in ("cpu", "torch"):
         monkeypatch.setenv("RUSHES_CACHE", str(tmp_path / f"cache-{device}"))
-        ctx, _ = _ctx(ctx_factory, main, 1.0, spans, **{"skin.device": device})
+        ctx, _ = _ctx(ctx_factory, main, 1.0, spans, **{"skin.device": device, "skin.work_height": work_height})
         assert run_stage(ctx, load_stages()["skin"])
         doc = read_artifact(ctx.w("skin.json"), "skin")
         files = {f.name: _yuv(f, 0, count_frames(f)) for f in sorted(ctx.w("skin").glob("*.mkv"))}

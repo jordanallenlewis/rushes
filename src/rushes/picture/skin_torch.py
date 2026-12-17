@@ -248,6 +248,11 @@ def _floor(m: torch.Tensor) -> torch.Tensor:
     return m.masked_fill_(m < ref.MASK_FLOOR, 0.0)
 
 
+def mask_resize(mask: torch.Tensor, shape: tuple[int, int]) -> torch.Tensor:
+    """`rushes.picture.skin.mask_resize` of a (C, H, W) mask: bilinear (OpenCV's), clipped, the floor kept."""
+    return _floor(resize(mask, shape).clamp(0, 1))
+
+
 # ------------------------------------------------------------------------------------------------- geometry
 def _beard(shape: tuple[int, int], P: np.ndarray, device: torch.device) -> torch.Tensor:
     """`rushes.picture.skin._beard` on the device."""
@@ -442,6 +447,21 @@ class SkinTorch:
         else:
             d = self._deltas(I, mr, fw, redness)
         return Prepared(roi, mt, mr, d, (x0, y0, x1, y1))
+
+    def upscale(self, prepared: Prepared, small: tuple[int, int], frame: torch.Tensor, mask: torch.Tensor) -> Prepared:
+        """`rushes.picture.skin.retouch_layer_upscale`: a retouch prepared on a ``small`` (h, w) work copy, moved onto
+        this engine's full-resolution ``frame`` under its full-resolution ``mask``."""
+        if prepared.deltas is None:
+            return Prepared(None, None, None, None, (0, 0, 0, 0))
+        H, W = self.H, self.W
+        h, w = small
+        sx, sy = W / w, H / h
+        x0, y0, x1, y1 = prepared.box
+        X0, Y0 = int(np.floor(x0 * sx)), int(np.floor(y0 * sy))
+        X1, Y1 = min(W, int(np.ceil(x1 * sx))), min(H, int(np.ceil(y1 * sy)))
+        deltas = resize(prepared.deltas, (Y1 - Y0, X1 - X0))
+        roi = frame[:, Y0:Y1, X0:X1].to(torch.float32)
+        return Prepared(roi, mask[0:1, Y0:Y1, X0:X1], mask[1:2, Y0:Y1, X0:X1], deltas, (X0, Y0, X1, Y1))
 
     def moved(self, state, pts: np.ndarray, pts_prev: np.ndarray | None):  # noqa: ANN001, ANN201
         """`rushes.stages.skin._moved`: the carried change layer moved into this frame by the face's motion."""
