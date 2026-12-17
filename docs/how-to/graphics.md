@@ -73,7 +73,7 @@ end_card = { template = "end-card/clean", title = "Thanks for watching", subtitl
   cut holds the last picture for its `hold` (5-20 s); with less picture than 5 s after the speech, or on a video under 25 s (YouTube's minimum), there is none and a notice says why. The YouTube Data
   API cannot place end-screen elements, so `out/meta.json` `end_screen` lists each element's position and size (as a
   percentage of the frame) and the start and end time, and `rushes publish` prints them as a checklist for YouTube
-  Studio (Editor > End screen). qa's `end_screen_clear` gate checks the length, the text and the face (over a plain surface it measures the rendered
+  Studio (Editor > End screen). qa's `end_screen_clear` gate checks the length, that the title and subtitle show in full (they wrap to at most two lines each and step down a size to fit the band; nothing is shortened), the text and the face (over a plain surface it measures the rendered
   clip's opacity under the elements). The example channel profile `examples/profiles/example-tutorials.toml` turns it on.
 - **Title card**: `title_card = { template = "title-card/clean", title = "...", subtitle = "...", hold = 3.5 }` opens
   the video. With `lower_third.at = "after_title"` the lower third waits for the first sentence after it.

@@ -69,3 +69,65 @@ def overlaps(box: tuple[float, float, float, float], layout: str, width: int, he
         if x0 < a1 and a0 < x1 and y0 < b1 and b0 < y1:
             return True
     return False
+
+
+# ------------------------------------------------------------------------------------------------- the sign-off text
+SIGNOFF_TITLE_PX, SIGNOFF_SUB_PX = 64.0, 34.0  # the template's font sizes at 1080 lines (end-screen/clean index.html)
+SIGNOFF_TITLE_LH, SIGNOFF_SUB_LH = 1.12, 1.3
+SIGNOFF_RULE_PX, SIGNOFF_GAP_PX = 5.0 + 22.0, 14.0  # the accent rule with its margin; the gap above the subtitle
+SIGNOFF_MAX_LINES = 2  # the title and the subtitle each wrap to at most this many lines
+SIGNOFF_STEPS = (1.0, 0.95, 0.9)  # the font steps tried, largest first; smaller text is not legible on a phone
+SIGNOFF_WIDTH_SAFETY = 0.98  # the share of the band's width a line may use (the browser wraps a little differently)
+
+
+def _wrap_lines(text: str, font, width: float) -> tuple[int, bool]:
+    """``(lines, fits)``: greedy line count of ``text`` in ``width`` px; ``fits`` False when one word is wider than a line."""
+    lines, cur, fits = 1, "", True
+    for word in text.split():
+        trial = f"{cur} {word}".strip()
+        if cur and font.getlength(trial) > width:
+            lines, cur = lines + 1, word
+        else:
+            cur = trial
+        if font.getlength(word) > width:
+            fits = False
+    return lines, fits
+
+
+def fit_signoff(title: str, subtitle: str, band_px: tuple[float, float], scale: float) -> dict:
+    """How the end screen's sign-off text sits in its band (``band_px`` = width, height in output pixels; ``scale`` =
+    frame height / 1080): wrapped, never cut. The title (bold) and the subtitle wrap to at most two lines each; the type
+    steps down (``SIGNOFF_STEPS``) until the block is no taller than the band. ``fits`` is False when even the smallest
+    step leaves more than two lines, a word wider than the band, or a block taller than the band (qa's
+    ``end_screen_clear`` says so). Returns ``{"size", "title_lines", "subtitle_lines", "height_px", "band_px",
+    "fits"}``; ``size`` is the font step the template applies (its ``size`` param)."""
+    from PIL import ImageFont  # noqa: PLC0415
+
+    from .templates import FONTS_DIR  # noqa: PLC0415
+
+    title, subtitle = str(title or "").strip(), str(subtitle or "").strip()
+    width = float(band_px[0]) * SIGNOFF_WIDTH_SAFETY
+    out: dict = {}
+    for k in SIGNOFF_STEPS:
+        tpx, spx = SIGNOFF_TITLE_PX * scale * k, SIGNOFF_SUB_PX * scale * k
+        tl, tok = (0, True)
+        sl, sok = (0, True)
+        if title:
+            tl, tok = _wrap_lines(title, ImageFont.truetype(str(FONTS_DIR / "Inter-700.woff2"), max(6, round(tpx))), width)
+        if subtitle:
+            sl, sok = _wrap_lines(subtitle, ImageFont.truetype(str(FONTS_DIR / "Inter-400.woff2"), max(6, round(spx))), width)
+        height = 0.0
+        if title or subtitle:
+            height = SIGNOFF_RULE_PX * scale + tl * tpx * SIGNOFF_TITLE_LH + sl * spx * SIGNOFF_SUB_LH
+            height += SIGNOFF_GAP_PX * scale if sl else 0.0
+        out = {
+            "size": k,
+            "title_lines": tl,
+            "subtitle_lines": sl,
+            "height_px": round(height, 1),
+            "band_px": [round(float(band_px[0]), 1), round(float(band_px[1]), 1)],
+            "fits": bool(tok and sok and tl <= SIGNOFF_MAX_LINES and sl <= SIGNOFF_MAX_LINES and height <= band_px[1] + 1e-6),
+        }
+        if out["fits"]:
+            break
+    return out

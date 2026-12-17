@@ -431,10 +431,11 @@ GATE_HELP: dict[str, GateHelp] = {
     ),
     "end_screen_clear": GateHelp(
         "The YouTube end screen is not ready for YouTube Studio's elements: it is not 5-20 s long, its sign-off line "
-        "touches an element area, or the speaker's face sits under one; qa.json info.end_screen says which.",
+        "touches an element area, its sign-off title or credit line does not fit the band in full (more than two lines, or too tall), or the speaker's face sits under an element area; qa.json info.end_screen says which.",
         'Re-run from graphics with graphics.end_screen.side = "auto" (the video element goes to the side clear of the '
         'face) or graphics.end_screen.background = "lumen", keep graphics.end_screen.hold within 5-20 s, or set '
-        'graphics.end_screen.layout = "none".',
+        'graphics.end_screen.layout = "none". For long sign-off text shorten graphics.end_screen.subtitle (or '
+        "graphics.end_screen.title).",
     ),
     "end_card_full_frame": GateHelp(
         "The end card is not a full-frame closing card: it was skipped, drawn as a small card over the speaker, or its "
