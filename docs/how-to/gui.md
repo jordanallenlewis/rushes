@@ -58,6 +58,11 @@ left out whole until the run is stopped, and a delete of several projects is all
 notice, or **Restore** under **Recently deleted** at the bottom of the list. `rushes serve` empties older entries when
 it starts and every hour.
 
+To clear a take from the list altogether (a test or abandoned project), choose **Remove from list** in its menu, or tick
+**Also remove from the project list** in the delete dialog. Rushes records the take as hidden in its own file
+(`hidden-takes.json` in `~/.config/rushes`), never in the take folder, so the footage and runs are untouched. A **Hidden**
+button appears on the project list while any take is hidden; open it and choose **Show in list** to bring a card back.
+
 Agents and scripts do the same from the command line (or the matching API endpoints):
 
 ```bash
@@ -65,6 +70,9 @@ rushes project list my-take                               # names, sources and s
 rushes project rename my-take -p talking-head --name "Team demo"
 rushes project delete my-take -p talking-head --dry-run   # what would go and the space it frees
 rushes project delete my-take --all                       # to the trash; --permanent skips it (no undo)
+rushes project hide my-take                              # remove its card from the list; the footage and runs stay
+rushes project unhide my-take                            # bring the card back (`rushes project hidden .` lists them)
+rushes project delete my-take --all --hide               # delete the runs and remove the card
 rushes project trash .                                    # the trash of every take here
 rushes project restore my-take --id talking-head~20261216T101500
 rushes project trash . --empty                            # remove entries older than 7 days (--days 0: all)

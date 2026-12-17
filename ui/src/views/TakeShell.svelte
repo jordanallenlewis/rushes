@@ -48,9 +48,9 @@
     renaming = false;
     try { await app.client.rename(take, profile, name); await runs.refresh(); } catch (e) { app.error(e, 'Could not rename the project'); }
   }
-  async function confirmDelete() {
+  async function confirmDelete(_targets: unknown, hide = false) {
     deleting = false;
-    const done = await deleteProjects([{ take, profiles: [profile] }], () => void runs.refresh());
+    const done = await deleteProjects([{ take, profiles: [profile] }], () => void runs.refresh(), hide);
     if (done.length) app.go({ view: 'takes', take: null });
   }
   const run = $derived(withSchedStatus(s.run, s.status?.stages, s.status?.schedule?.deps, s.status?.schedule?.mode));

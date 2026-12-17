@@ -19,6 +19,7 @@ ENDPOINTS: list[tuple[str, str, str | None]] = [
     ("POST", "/api/takes/{take}/name", "project rename"),
     ("POST", "/api/takes/{take}/delete", "project delete"),
     ("POST", "/api/takes/{take}/restore", "project restore"),
+    ("POST", "/api/takes/{take}/hide", "project hide"),
     ("GET", "/api/trash", "project trash"),
     ("PUT", "/api/takes/{take}/upload/{name}", None),
     ("GET", "/api/takes/{take}/status", "status"),
@@ -76,7 +77,7 @@ def capabilities(parser) -> dict:  # noqa: ANN001
         "new_take": True,  # POST /api/takes and GET /api/takes/{take}/files
         "upload": True,  # PUT /api/takes/{take}/upload/{name}
         "source_media": True,  # GET /media/{take}/source/{name} (Range) and .../poster.jpg: the take before any run
-        "projects": True,  # POST /api/takes/{take}/name, /delete, /restore and GET /api/trash (#256, #257)
+        "projects": True,  # POST /api/takes/{take}/name, /delete, /restore, /hide and GET /api/trash (#256, #257, #268)
         "example": _example_bundled(),  # POST /api/takes/example: false in an install without the sample take
     }
 

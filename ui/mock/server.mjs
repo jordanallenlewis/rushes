@@ -49,6 +49,7 @@ const EMPTY = argv.includes('--empty');
 // Projects (#256, #257): rename, delete to the trash, restore. In memory only: the fixture folders are never changed.
 CAPS.projects = !argv.includes('--no-projects');
 const projectNames = new Map(); // take/profile -> manual name
+const hiddenTakes = new Set(); // takes whose card was removed from the list (#268); the take itself is untouched
 const trashed = new Map(); // take/profile -> trash entry (the run folder is hidden from the listing while trashed)
 const TRASH_DAYS = 7;
 function videoTitle(dir) {
@@ -157,7 +158,7 @@ function sendFile(req, res, file, extraHeaders = {}) {
 function listTakes() {
   const made = [...created.entries()].filter(([, c]) => c.files.size).map(([take, c]) => {
     const items = [...c.files.values()];
-    return { take, path: path.join(SHOWN, take), videos: items.filter((f) => f.kind === 'video').map((f) => f.name), sources: items.map((f) => ({ file: f.name, role: 'main', size: f.size, duration: 51, width: 1920, height: 1080, fps: 30, from: 'name' })), profiles: [], runs: [] };
+    return { take, path: path.join(SHOWN, take), videos: items.filter((f) => f.kind === 'video').map((f) => f.name), sources: items.map((f) => ({ file: f.name, role: 'main', size: f.size, duration: 51, width: 1920, height: 1080, fps: 30, from: 'name' })), profiles: [], runs: [], hidden: hiddenTakes.has(take) };
   });
   if (EMPTY || !exists(ROOT)) return made;
   return [...made, ...fs
@@ -174,6 +175,7 @@ function listTakes() {
       return {
         take: d.name,
         path: dir,
+        hidden: hiddenTakes.has(d.name),
         videos,
         ...(mock.sources ? { sources: mock.sources } : {}),
         profiles,
@@ -546,7 +548,17 @@ route('POST', '/api/takes/{take}/delete', async (req, res, p) => {
     r.expires = b.permanent === true ? null : now + TRASH_DAYS * 86400;
     trashed.set(`${p.take}/${r.profile}`, { take: p.take, trash_id: r.trash_id, profile: r.profile, name: r.name, bytes: r.bytes, trashed_at: now, expires: r.expires, expired: false, permanent: b.permanent === true });
   }
-  send(res, 200, env('project delete', { take: p.take, dry_run: b.dry_run === true, permanent: b.permanent === true, bytes: rows.reduce((n, r) => n + r.bytes, 0), projects: rows }));
+  if (b.hide === true && b.dry_run !== true) hiddenTakes.add(p.take);
+  send(res, 200, env('project delete', { take: p.take, dry_run: b.dry_run === true, permanent: b.permanent === true, bytes: rows.reduce((n, r) => n + r.bytes, 0), projects: rows, ...(b.hide === true && b.dry_run !== true ? { hidden: true } : {}) }));
+});
+route('POST', '/api/takes/{take}/hide', async (req, res, p) => {
+  const b = (await body(req)) ?? {};
+  if (!listTakes().some((t) => t.take === p.take)) return fail(res, 404, 'project hide', 'usage', `not found: take ${p.take}`, 'list takes with GET /api/takes');
+  const hidden = b.hidden ?? true;
+  if (typeof hidden !== 'boolean') return fail(res, 400, 'project hide', 'usage', 'send only hidden: true or false', 'send {"hidden": true}');
+  const changed = hiddenTakes.has(p.take) !== hidden;
+  if (hidden) hiddenTakes.add(p.take); else hiddenTakes.delete(p.take);
+  send(res, 200, env('project hide', { take: p.take, hidden, changed }));
 });
 route('POST', '/api/takes/{take}/restore', async (req, res, p) => {
   const b = (await body(req)) ?? {};

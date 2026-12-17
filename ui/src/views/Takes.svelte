@@ -4,8 +4,8 @@
   import type { Status, Take, TrashEntry } from '../lib/types';
   import { ago, leadRun, runTime, type RunRow } from '../lib/runs';
   import { DOCS_URL, FIRST_VIDEO_URL, fmtBytes, profileName, projectState, type ProjectState } from '../lib/home';
-  import { expiresText, projectName, tabTitle } from '../lib/projects';
-  import { deleteProjects, restoreProjects, type DeleteItem, type DeleteTarget } from '../lib/projectActions';
+  import { expiresText, projectName, tabTitle, visibleTakes } from '../lib/projects';
+  import { deleteProjects, hideTake, restoreProjects, type DeleteItem, type DeleteTarget } from '../lib/projectActions';
   import DeleteDialog from '../components/DeleteDialog.svelte';
   import ProjectMenu from '../components/ProjectMenu.svelte';
   import RenameDialog from '../components/RenameDialog.svelte';
@@ -34,7 +34,11 @@
   const itemsOf = (t: Take): DeleteItem[] => (t.runs as RunRow[]).map((r) => ({ take: t.take, profile: r.profile, name: projectName(t.take, r).name, running: !!r.running }));
   function toggle(take: string) { selected = selected.includes(take) ? selected.filter((x) => x !== take) : [...selected, take]; }
   function stopSelecting() { selecting = false; selected = []; }
-  async function confirmDelete(targets: DeleteTarget[]) { deleting = null; await deleteProjects(targets, refresh); stopSelecting(); }
+  async function confirmDelete(targets: DeleteTarget[], hide: boolean) { deleting = null; await deleteProjects(targets, refresh, hide); stopSelecting(); }
+  // Hidden filter (#268): a take removed from the list stays on disk and comes back from here.
+  let showHidden = $state(false);
+  const hiddenCount = $derived((takes ?? []).filter((t) => t.hidden).length);
+  $effect(() => { if (showHidden && !hiddenCount) showHidden = false; });
   async function saveName(name: string | null) {
     const r = renaming; renaming = null; if (!r) return;
     try { await app.client.rename(r.take, r.run.profile, name); refresh(); } catch (e) { app.error(e, 'Could not rename the project'); }
@@ -42,7 +46,7 @@
   async function restore(e: TrashEntry) { await restoreProjects([{ take: e.take, dry_run: false, permanent: false, bytes: e.bytes, projects: [{ profile: e.profile, name: e.name, bytes: e.bytes, trash_id: e.trash_id }] }], refresh); }
   const asked = new Set<string>();
   $effect(() => { for (const t of takes ?? []) for (const r of t.runs as RunRow[]) { const k = `${t.take}/${r.profile}`; if (t.runs.length < 2 || typeof r.updated === 'number' || asked.has(k)) continue; asked.add(k); app.client.status(t.take, r.profile).then((s) => (times[t.take] = { ...times[t.take], [r.profile]: runTime(r, s) })).catch(() => undefined); } });
-  const sorted = $derived([...(takes ?? [])].sort((a, b) => { const ar = leadRun(a.runs, times[a.take]); const br = leadRun(b.runs, times[b.take]); return Number(!!br?.running) - Number(!!ar?.running) || (runTime(br ?? {} as RunRow) ?? 0) - (runTime(ar ?? {} as RunRow) ?? 0) || a.take.localeCompare(b.take); }));
+  const sorted = $derived(visibleTakes([...(takes ?? [])], showHidden).sort((a, b) => { const ar = leadRun(a.runs, times[a.take]); const br = leadRun(b.runs, times[b.take]); return Number(!!br?.running) - Number(!!ar?.running) || (runTime(br ?? {} as RunRow) ?? 0) - (runTime(ar ?? {} as RunRow) ?? 0) || a.take.localeCompare(b.take); }));
   const hasSample = $derived(!!takes?.some((t) => t.take === 'sample-take'));
   async function start(take: string, profile: string) { starting = take; try { await app.client.run(take, { profile }); app.go({ view: 'run', take, profile }); } catch (e) { app.error(e, `Could not start ${take}`); } finally { starting = null; } }
   function act(t: Take, run: RunRow | undefined, state: ProjectState) {
@@ -80,7 +84,7 @@
       <p class="docs"><a href={FIRST_VIDEO_URL} target="_blank" rel="noopener noreferrer">Your first video</a> · <a href={DOCS_URL} target="_blank" rel="noopener noreferrer">Documentation</a></p>
     </section>
   {:else if takes}
-    <div class="intro"><div><h1>Projects <span class="count num">{takes.length}</span></h1><p>Each project is a folder of footage.</p></div><div class="top-actions">{#if app.caps.projects && takes.some((t) => t.runs.length)}<button class="btn" aria-pressed={selecting} onclick={() => (selecting ? stopSelecting() : (selecting = true))}>{selecting ? 'Done' : 'Select'}</button>{/if}{#if app.caps.example && !hasSample}<button class="btn" disabled={trying} onclick={tryExample}>Try the example</button>{/if}{#if app.caps.new_take}<button class="btn primary" onclick={() => app.go({ view: 'new', take: null })}><Icon name="plus" />New project</button>{/if}</div></div>
+    <div class="intro"><div><h1>Projects <span class="count num">{showHidden ? hiddenCount : takes.length - hiddenCount}</span></h1><p>Each project is a folder of footage.</p></div><div class="top-actions">{#if app.caps.projects && hiddenCount}<button class="btn" aria-pressed={showHidden} onclick={() => (showHidden = !showHidden)}><Icon name="eye" size={14} />Hidden <span class="num">{hiddenCount}</span></button>{/if}{#if app.caps.projects && takes.some((t) => t.runs.length)}<button class="btn" aria-pressed={selecting} onclick={() => (selecting ? stopSelecting() : (selecting = true))}>{selecting ? 'Done' : 'Select'}</button>{/if}{#if app.caps.example && !hasSample}<button class="btn" disabled={trying} onclick={tryExample}>Try the example</button>{/if}{#if app.caps.new_take}<button class="btn primary" onclick={() => app.go({ view: 'new', take: null })}><Icon name="plus" />New project</button>{/if}</div></div>
     {#if !app.caps.new_take}<p class="cap-note">Creating projects is not available on this server. Existing projects remain available.</p>{/if}
     <div class="grid">
       {#each sorted as t, i (t.take)}
@@ -92,7 +96,7 @@
             {#if run && run.status !== 'none'}<img src={thumb(t, run.profile)} alt="" loading="lazy" onerror={(e) => fallback(e, t, run.profile)} />{:else if app.caps.source_media && t.videos[0]}<img src={app.client.poster(t.take, t.videos[0])} alt="" loading="lazy" onerror={(e) => ((e.currentTarget as HTMLImageElement).style.visibility = 'hidden')} />{/if}
           </button>
           <div class="meta"><div class="head"><h2 id="take-{i}" title={named.name}>{named.name}</h2>{#if named.untitled && run}<span class="untitled" title="Rushes names the project after the video's title once it has one">Untitled</span>{/if}<span class="badge {state.kind}" data-testid="project-status">{state.label}</span></div><p>{#if !named.untitled}<span class="take-id">{t.take}</span>{' · '}{/if}{t.videos.length} file{t.videos.length === 1 ? '' : 's'}{#if t.profiles.length}{` · ${t.profiles.map(profileName).join(', ')}`}{/if}{#if run && runTime(run)}{` · ${ago(runTime(run))}`}{/if}</p>{#if state.kind === 'running'}<progress max="1" value={state.progress ?? undefined} aria-label="Progress of {t.take}"></progress>{/if}{#if t.videos.length > 1 || t.sources?.length}<div class="sources"><SourceList sources={takeSources(t)} compact /></div>{/if}</div>
-          <div class="actions"><button class="btn" disabled={starting === t.take || ((state.action.id === 'add' || state.action.id === 'start') && !app.caps.new_take)} onclick={() => act(t, run, state)}>{state.action.label}<Icon name="next" /></button>{#if state.kind === 'done'}<button class="btn ghost" onclick={() => app.go({ view: 'review', take: t.take, profile })}>Review</button>{/if}{#if app.caps.projects && run && !selecting}<ProjectMenu label="More for {named.name}" items={[{ label: 'Rename', icon: 'pencil', run: () => (renaming = { take: t.take, run }) }, { label: t.runs.length > 1 ? `Delete (${t.runs.length} runs)` : 'Delete', icon: 'trash', danger: true, run: () => (deleting = itemsOf(t)) }]} />{/if}</div>
+          <div class="actions"><button class="btn" disabled={starting === t.take || ((state.action.id === 'add' || state.action.id === 'start') && !app.caps.new_take)} onclick={() => act(t, run, state)}>{state.action.label}<Icon name="next" /></button>{#if state.kind === 'done'}<button class="btn ghost" onclick={() => app.go({ view: 'review', take: t.take, profile })}>Review</button>{/if}{#if app.caps.projects && !selecting}<ProjectMenu label="More for {named.name}" items={[...(run && !t.hidden ? [{ label: 'Rename', icon: 'pencil', run: () => (renaming = { take: t.take, run }) }] : []), ...(t.hidden ? [{ label: 'Show in list', icon: 'eye', run: () => void hideTake(t.take, named.name, false, refresh) }] : [{ label: 'Remove from list', icon: 'eye-off', run: () => void hideTake(t.take, named.name, true, refresh) }]), ...(run && !t.hidden ? [{ label: t.runs.length > 1 ? `Delete (${t.runs.length} runs)` : 'Delete', icon: 'trash', danger: true, run: () => (deleting = itemsOf(t)) }] : [])]} />{/if}</div>
         </article>
       {/each}
     </div>

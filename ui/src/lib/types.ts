@@ -75,6 +75,8 @@ export interface DeleteResult {
   permanent: boolean;
   bytes: number;
   projects: DeletedProject[];
+  /** The delete also removed the take's card from the list (#268). */
+  hidden?: boolean;
 }
 /** A deleted project still in the trash (GET /api/trash). */
 export interface TrashEntry {
@@ -96,6 +98,8 @@ export interface Take {
   sources?: Source[];
   profiles: string[];
   runs: TakeRun[];
+  /** The card was removed from the project list (#268); the take itself is untouched. Absent from older serves. */
+  hidden?: boolean;
 }
 
 export type SourceRole = 'main' | 'cam' | 'screen' | 'program' | 'audio' | 'other';
