@@ -466,6 +466,42 @@ def test_unaligned_trims_warn_with_a_notice_and_the_fix(tmp_path):
     assert "models" not in n  # no model is missing
 
 
+def test_unaligned_notice_also_when_the_recogniser_wrote_no_filler(tmp_path):
+    """#75: without alignment the recogniser gets no verbatim prompt and drops fillers (faster-whisper tiny wrote no
+    "uh"), so the take shows no trim at all. That is still the unaligned notice, never a silent "nothing to trim"."""
+    import io
+
+    from rushes.events import Events
+    from rushes.stages.cut import build_edl
+
+    ctx = make_ctx(tmp_path, timing="asr", **{"cut.fillers": "remove", "transcribe.align": "none"})
+    words = [{"i": i, "w": w, "t0": a, "t1": b} for i, (w, a, b) in enumerate(x for x in SPEECH if x[0] != "uh,")]
+    ctx.w("words.json").write_text(json.dumps({"schema": "rushes.words/1", "words": words}))
+    sents = [{"id": 0, "t0": 0.5, "t1": 3.7, "w0": 0, "w1": len(words) - 1, "text": " ".join(w["w"] for w in words)}]
+    ctx.w("sentences.json").write_text(json.dumps({"schema": "rushes.sentences/1", "sentences": sents}))
+    sink = io.StringIO()
+    ctx.events = Events(sinks=[sink], throttle_s=0.0, work_file=False)
+    ctx.events.start_run(ctx.outdir, ["cut"], take="take", profile="t")
+    ctx.events.stage_start("cut")
+    ctx.stage = "cut"
+    build_edl(ctx)
+    evs = [json.loads(x) for x in sink.getvalue().splitlines() if x.strip()]
+    (n,) = [e for e in evs if e["type"] == "notice"]
+    assert "not aligned" in n["message"] and "leaves most fillers out" in n["message"]
+    assert 'transcribe.align = "auto"' in n["fix"]
+    # aligned word times with no filler found: nothing to say
+    ctx = make_ctx(tmp_path / "b", **{"cut.fillers": "remove"})
+    ctx.w("words.json").write_text(json.dumps({"schema": "rushes.words/1", "words": words}))
+    ctx.w("sentences.json").write_text(json.dumps({"schema": "rushes.sentences/1", "sentences": sents}))
+    sink = io.StringIO()
+    ctx.events = Events(sinks=[sink], throttle_s=0.0, work_file=False)
+    ctx.events.start_run(ctx.outdir, ["cut"], take="take", profile="t")
+    ctx.events.stage_start("cut")
+    ctx.stage = "cut"
+    build_edl(ctx)
+    assert not [json.loads(x) for x in sink.getvalue().splitlines() if x.strip() and json.loads(x)["type"] == "notice"]
+
+
 def test_unaligned_trims_advice_follows_the_setting_without_a_record(tmp_path):
     """Review: an older cached transcript has no ``align`` record; the advice must fit transcribe.align and the
     language, not always say pip install."""

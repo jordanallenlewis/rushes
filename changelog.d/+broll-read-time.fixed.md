@@ -1,0 +1,1 @@
+B-roll charts and maps (judged by how much text and detail their picture holds, whatever their declared kind) now stay fully visible long enough to read or are left out, dissolves between the speaker and B-roll are about six frames instead of up to a second, and a span starts with its spoken clause ("in heat waves").

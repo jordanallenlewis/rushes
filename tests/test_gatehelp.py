@@ -51,6 +51,16 @@ def _gate_names_from_functions() -> set[str]:
     names |= set(bokeh_gates({"pieces": {"0": {**bp, "halo_p90": 0.0, "halo_p90_source": 0.0}}})[0])
     ov = [{"id": "a", "box": [0.1, 0.1, 0.2, 0.2], "out0": 0.0, "out1": 1.0}]
     names |= set(overlay_gates(ov, [], 1920, 1080, 0.02, [])[0])
+    from rushes.stages.thumbnails import _gate_results
+
+    thumb = {
+        "min_text_height_px_at_320": 40.0,
+        "skin_clipped_fraction": 0.0,
+        "text_clipped": False,
+        "subject_bleeds_off_frame": False,
+        "edge_halo": 0.0,
+    }
+    names |= set(_gate_results(thumb, {"eye_open": 1.0}, True, False, None, 10, 720))
     return names
 
 

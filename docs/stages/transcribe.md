@@ -61,7 +61,13 @@ If no engine is available the stage writes an empty transcript and logs a warnin
 Whisper drops most fillers and stretches the neighbouring words over them; on the README demo take (52.3 s, 11
 fillers, 2 false starts) whisper.cpp large-v3-turbo wrote 0 fillers and drifted up to 1.4 s from the audio. With
 `transcribe.verbatim` it wrote all 11, and the CTC alignment put every word back on its onset. Both are what
-`cut.fillers = "remove"` needs, so both switch on with it (`auto`). Alignment needs onnxruntime (the `align`
+`cut.fillers = "remove"` needs, so both switch on with it (`auto`). Filler cuts need **both**: aligned word times and the
+verbatim prompt, and `auto` sends the prompt only when the words will be aligned. So with `transcribe.align = "none"`
+(or no aligner installed) the recogniser drops the fillers and there is nothing to cut: on the sample take
+(`examples/sample-take`, one "Um."), faster-whisper `tiny`, `base` and `small` all wrote no filler without the prompt
+and all three wrote it with the prompt. The run then says so with a notice, even when no trim was found. The model
+size matters less than the prompt; the default `small` (or larger) is the safe choice for real takes, and `tiny` is
+for quick tests. Alignment needs onnxruntime (the `align`
 extra, also in `rushes[all]`) and the model, which is in the core set:
 
 ```

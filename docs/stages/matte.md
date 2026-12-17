@@ -34,6 +34,13 @@ When no object qualifies the mask is empty and the original matte files are not 
 cut-out clip and fails `camoverlay_fragments` when fixed edge scraps or small detached components exceed 0.5% of the
 subject area; QA checks for thick attached objects before narrowing the measurement to the edge band.
 
+Every finished frame drops **unsupported low-alpha strands** (`rushes.picture.strands`): thin lines of partial alpha
+away from the person that the camera shows as background, such as the ghost outlines a fast hand leaves over a bright
+window. A pixel below alpha 0.5 more than 3 px (at 1920 wide) from the person's core fades out over the next 8 px when
+its colour lies inside the range of the visible background within 12 px; the more its colour departs from that range
+(by up to 0.04 per channel), the more alpha it keeps, so the motion-blurred tail of a hand, a mix of skin and
+background, stays. The soft edge beside the core and the core itself are never changed. The work runs at 960 px wide.
+
 A piece must lie on the camera rush: one that starts before the rush does (a camera started after the main
 recording) or ends more than 2 frames after its last frame is **skipped** with a reason. Up to 2 frames past the end
 are clones of the last frame, as render clones them.
@@ -193,6 +200,8 @@ the reason. Foreground-clamped ranges also record `foreground_flicker` and `fore
   foreground and refinement steps; the rush is decoded only around frames whose subject shrank and grew back.
   `matte.json` lists them per piece as `dropouts`. Frames that cannot be judged because the camera moves are counted in
   `dropouts_unmeasured` and `info.matte.dropout_unmeasured`, and do not fail the gate.
+- `matte_strands`: sampled stored mattes keep no visible unsupported strand over 0.02 % of the frame (alpha-weighted;
+  see the qa stage page).
 - `overlay_alpha_stable` (through camoverlay): static attached-foreground alpha flicker at most 0.002 per frame.
 - `matte_refine_area`, `matte_refine_blocks` (only when `matte.refine` refined a piece): the refinement lost at most
   1 % of the coarse subject in its box, and added no tile-border structure (blockiness at most 1.5 over the coarse

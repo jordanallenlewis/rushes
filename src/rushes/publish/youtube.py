@@ -15,11 +15,31 @@ from pathlib import Path
 from typing import Any
 
 PRIVACY = ("private", "unlisted", "public")
+THUMB_MAX_BYTES = 2 * 1024 * 1024  # YouTube refuses a custom thumbnail over 2 MB
+THUMB_UPLOAD_SIZE = (1280, 720)  # YouTube's recommended size; a 4K thumbnail is shrunk to this for the upload
 SCOPES = ["https://www.googleapis.com/auth/youtube.upload", "https://www.googleapis.com/auth/youtube.readonly"]
 
 
 class PublishError(Exception):
     pass
+
+
+def thumbnail_for_upload(path: Path | str, scratch: Path | str) -> Path:
+    """The thumbnail file to send: ``path`` itself when it fits YouTube's 2 MB limit, else a 1280x720 JPEG copy in
+    ``scratch`` (a 3840x2160 thumbnail stays the archived original; only the upload is shrunk)."""
+    path = Path(path)
+    if path.stat().st_size <= THUMB_MAX_BYTES:
+        return path
+    from PIL import Image  # noqa: PLC0415
+
+    image = Image.open(path).convert("RGB")
+    image.thumbnail(THUMB_UPLOAD_SIZE, Image.Resampling.LANCZOS)
+    out = Path(scratch) / f"{path.stem}-upload.jpg"
+    for quality in (92, 85, 75, 60):
+        image.save(out, quality=quality, subsampling=0 if quality >= 85 else 2)
+        if out.stat().st_size <= THUMB_MAX_BYTES:
+            return out
+    raise PublishError(f"thumbnail {path} stays over 2 MB even at 1280x720")
 
 
 def build_body(meta: dict, privacy: str | None = None, confirm_public: bool = False) -> tuple[dict, str]:
@@ -99,7 +119,11 @@ def upload(meta: dict, privacy: str | None = None, confirm_public: bool = False,
         )
     thumb = meta.get("thumbnail")
     if thumb and Path(thumb).exists():
-        yt.thumbnails().set(videoId=vid, media_body=MediaFileUpload(thumb)).execute()
+        import tempfile  # noqa: PLC0415
+
+        with tempfile.TemporaryDirectory(prefix="rushes-thumb-") as scratch:
+            upload_thumb = thumbnail_for_upload(thumb, scratch)
+            yt.thumbnails().set(videoId=vid, media_body=MediaFileUpload(str(upload_thumb))).execute()
     cap = meta.get("captions")
     if cap and Path(cap).exists():
         yt.captions().insert(

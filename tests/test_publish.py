@@ -81,3 +81,21 @@ def test_upload_mismatch_raises(tmp_path):
     pytest.importorskip("googleapiclient")
     with pytest.raises(PublishError, match="mismatch"):
         upload(_meta(tmp_path), service=FakeYT("public"))
+
+
+def test_thumbnail_for_upload_shrinks_only_an_oversize_file(tmp_path):
+    np = pytest.importorskip("numpy")
+    from PIL import Image
+
+    from rushes.publish.youtube import THUMB_MAX_BYTES, thumbnail_for_upload
+
+    small = tmp_path / "small.jpg"
+    Image.new("RGB", (1280, 720), (20, 40, 60)).save(small)
+    assert thumbnail_for_upload(small, tmp_path) == small
+    noise = np.random.default_rng(0).integers(0, 255, (2160, 3840, 3), dtype=np.uint8)
+    big = tmp_path / "big.jpg"
+    Image.fromarray(noise).save(big, quality=98)
+    assert big.stat().st_size > THUMB_MAX_BYTES
+    out = thumbnail_for_upload(big, tmp_path)
+    assert out != big and out.stat().st_size <= THUMB_MAX_BYTES
+    assert Image.open(out).size == (1280, 720)

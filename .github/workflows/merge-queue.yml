@@ -1,0 +1,47 @@
+name: Merge queue
+# The `pr-review` check (required on main) for a merge-queue commit. On a pull request that check comes from
+# pr-review.yml (workflow_run), which never runs for the merge queue, so without this job every queued PR would wait
+# for it until the queue timed out. It is not a rubber stamp: it re-reads the queued PR's own `pr-review` verdict on
+# its head commit and passes only if that verdict is a success. It runs only for merge_group: on a pull request a
+# second (skipped) `pr-review` check here would shadow the real one.
+# No checkout: nothing from the queued code runs here; the token can only read checks and pull requests.
+on:
+  merge_group:
+permissions: {}
+jobs:
+  pr-review:
+    runs-on: ${{ (github.repository_id != '1489458432' || vars.CI_HOSTED == 'true') && 'ubuntu-latest' || fromJSON('["self-hosted","linux","x64","box-public"]') }}
+    permissions: {checks: read, pull-requests: read}
+    timeout-minutes: 5
+    steps:
+      - name: The queued pull request passed pr-review on its head commit
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          HEAD_REF: ${{ github.event.merge_group.head_ref }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re, sys, urllib.request
+
+          def get(path):
+              req = urllib.request.Request(
+                  f"https://api.github.com/repos/{os.environ['GITHUB_REPOSITORY']}/{path}",
+                  headers={"Authorization": f"Bearer {os.environ['GITHUB_TOKEN']}",
+                           "Accept": "application/vnd.github+json"})
+              with urllib.request.urlopen(req, timeout=30) as r:
+                  return json.load(r)
+
+          # refs/heads/gh-readonly-queue/<base>/pr-<number>-<base sha>
+          m = re.fullmatch(r"refs/heads/gh-readonly-queue/.+/pr-([0-9]+)-[0-9a-f]{40}", os.environ["HEAD_REF"])
+          if not m:
+              sys.exit(f"not a merge-queue ref: {os.environ['HEAD_REF']!r}")
+          pr = get(f"pulls/{m[1]}")
+          sha = pr["head"]["sha"]
+          runs = get(f"commits/{sha}/check-runs?check_name=pr-review&per_page=100")["check_runs"]
+          runs = [r for r in runs if r["app"]["slug"] == "github-actions"]
+          if not runs:
+              sys.exit(f"PR #{m[1]} has no pr-review check on its head {sha}")
+          last = max(runs, key=lambda r: (r["started_at"] or "", r["id"]))
+          print(f"PR #{m[1]} head {sha}: pr-review {last['status']}/{last['conclusion']} {last['html_url']}")
+          if last["status"] != "completed" or last["conclusion"] != "success":
+              sys.exit("pr-review is not green on the queued PR")
+          PY

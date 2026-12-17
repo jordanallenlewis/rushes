@@ -14,7 +14,7 @@ commit message on main (squash merge). The PR bot comments with anything to fix;
 - [ ] One change in this PR; the title is a Conventional Commit subject: `type(scope): subject`
 - [ ] Tests added or updated for behaviour changes (CI wants changed lines under `src/` at least 80% covered)
 - [ ] `uv run ruff check src tests` and `uv run ruff format --check src tests`
-- [ ] `uv run pytest -q -n auto` (including e2e; needs ffmpeg)
+- [ ] `uv run pytest -q -n auto` (including e2e; needs ffmpeg). PR CI runs units only; the merge queue runs e2e
 - [ ] `scripts/scrub_check.sh`
 - [ ] A changelog fragment `changelog.d/<PR number>.<type>.md` for a change under `src/` (not an edit to `CHANGELOG.md`)
 - [ ] Docs updated (stage page, CLI reference, profile reference regenerated if the schema changed, registry entry for a new tool)
