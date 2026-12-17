@@ -182,7 +182,8 @@ jobs:
         run: uv run pytest -q -n auto -m "not budget" -rfE --tb=line
       - name: Flag a failing non-blocking leg
         if: ${{ failure() || steps.tests.outcome != 'success' }}
-        run: echo "::warning title=Non-blocking leg failed::${{ matrix.os }} / Python ${{ matrix.python }} failed (does not block publishing; tracked in issue #101; see the log)"
+        run: |
+          echo "::warning title=Non-blocking leg failed::${{ matrix.os }} / Python ${{ matrix.python }} failed (does not block publishing; tracked in issue #101; see the log)"
 
   build:
     name: Build the sdist, wheel, checksums and SBOM
@@ -204,7 +205,8 @@ jobs:
       # Built exactly as release.yml builds it: hash-pinned build backend, and the wheel's build hook builds the web UI.
       - name: Build the sdist, then the wheel from it (the wheel's build hook builds and ships the web UI)
         run: |
-          export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          export SOURCE_DATE_EPOCH
           uv build -o dist --build-constraint scripts/build-constraints.txt --require-hashes
       - name: Check the dists
         env: {VERSION: "${{ needs.check.outputs.version }}"}
@@ -213,8 +215,8 @@ jobs:
           test -f "dist/rushes-$VERSION-py3-none-any.whl" && test -f "dist/rushes-$VERSION.tar.gz" \
             || { echo "wanted rushes $VERSION; built: $(ls dist)"; exit 1; }
           uvx --from 'twine==7.0.0' twine check --strict dist/*
-          unzip -l dist/*.whl | grep -q 'rushes/data/ui/index.html'
-          unzip -l dist/*.whl | grep -q 'rushes/data/registry.yaml'
+          grep -q 'rushes/data/ui/index.html' <<< "$(unzip -l ./dist/*.whl)"
+          grep -q 'rushes/data/registry.yaml' <<< "$(unzip -l ./dist/*.whl)"
           [ "$(uvx --from "dist/rushes-$VERSION-py3-none-any.whl" rushes --version)" = "rushes $VERSION" ]
       - name: CycloneDX SBOM of the locked runtime dependencies (uv export, no extra tool)
         env: {VERSION: "${{ needs.check.outputs.version }}"}
