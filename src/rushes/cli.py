@@ -18,7 +18,7 @@
   rushes publish <take-dir> --profile ...           upload (private by default, read back)
   rushes cache info|gc [--max-gb N]                 the per-piece range cache of heavy engines; gc prunes it
   rushes project list|rename|delete|restore|trash|hide|unhide|hidden   a take's projects: name, delete (7 days), restore, hide its card
-  rushes tools install|status hyperframes           pinned Node tools (install is a network use; run never is)
+  rushes tools install|status hyperframes|lumen     pinned outside tools (install is a network use; run never is)
   rushes showcase <run>                             deterministic layer-by-layer reel from a passed run
 
   rushes bench matte --clip PATH [--engines ...]    speed, memory, stability and halo per engine and backend
@@ -745,6 +745,17 @@ def _offer_private_node(args: argparse.Namespace, why: str) -> None:
 def cmd_tools(args: argparse.Namespace) -> int:
     from . import tools  # noqa: PLC0415
 
+    if args.tool == "lumen":
+        from .generate import lumen  # noqa: PLC0415
+
+        st = lumen.install(force=args.force) if args.action == "install" else lumen.status()
+        text = (
+            f"lumen {st['pin'][:12]} ({st['upstream']}, MIT): "
+            + ("ready" if st["ok"] else f"not ready: {st['reason']}")
+            + f"\n  folder: {st['dir']}"
+        )
+        _out(args, st, text)
+        return 0 if st["ok"] or args.action == "status" else EXIT["missing_tool"]
     if args.action == "install":
         node, why = tools.find_node(tools.install_dir())
         if node is None:
@@ -1473,9 +1484,11 @@ def build_parser() -> argparse.ArgumentParser:
     q.add_argument("--json", action="store_true")
     q.set_defaults(fn=cmd_examples)
 
-    p = sub.add_parser("tools", help="pinned Node tools: install (the only network use besides models fetch) or status")
+    p = sub.add_parser(
+        "tools", help="pinned outside tools (HyperFrames, LUMEN): install (the only network use besides models fetch) or status"
+    )
     p.add_argument("action", choices=["install", "status"])
-    p.add_argument("tool", nargs="?", default="hyperframes", choices=["hyperframes"], help="default: hyperframes")
+    p.add_argument("tool", nargs="?", default="hyperframes", choices=["hyperframes", "lumen"], help="default: hyperframes")
     p.add_argument("--force", action="store_true", help="install: reinstall even when the pinned install is complete")
     p.add_argument(
         "--yes",

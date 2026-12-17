@@ -641,12 +641,18 @@ def test_short_engine_name_resolves_to_the_family_id(ctx_factory, fake_matte):
 
 
 @ffmpeg_only
-def test_matte_pipeline_streams_frames(tmp_path):
+def test_matte_pipeline_streams_frames(tmp_path, monkeypatch):
     """Memory does not grow with the range: frames stream from the decoder into the FFV1 pipe, at most a bounded window
-    of them in flight (the pipeline's look-ahead), so both ranges are longer than the window."""
+    of them in flight (the pipeline's look-ahead, `Plan.frames`), so both ranges are longer than the window. How full
+    the window gets depends on thread timing (a slow runner can leave the short range's window part-empty), so the
+    growth is bounded by the window itself, which is far less than keeping the 96 extra frames would cost."""
     import tracemalloc
 
+    from rushes.compute import split
     from rushes.engines import EngineCtx
+    from rushes.engines.matte import _plan, threads
+
+    monkeypatch.setenv("RUSHES_MATTE_THREADS", "4")  # the same window on every machine
 
     graph = "testsrc2=size=480x270:rate=30"
     clip = tmp_path / "long.mp4"
@@ -662,7 +668,11 @@ def test_matte_pipeline_streams_frames(tmp_path):
         tracemalloc.stop()
         assert res.frames == n
     frame = 480 * 270 * 4  # one float32 alpha
-    assert peaks[1] < peaks[0] + 4 * frame, peaks  # 96 more frames would add 96 alphas (and lumas) if kept
+    window = _plan(480, 270, 1, split((3, 1, 1), total=threads(None))[0]).frames
+    in_flight = window * 480 * 270 * (3 + 4 + 4)  # each frame in flight: its RGB, alpha and luma
+    kept = 96 * 2 * frame  # 96 more frames would add 96 alphas and lumas if kept
+    assert in_flight < kept / 2, (window, in_flight, kept)  # the bound still tells streaming from keeping
+    assert peaks[1] < peaks[0] + in_flight, (peaks, window)
 
 
 @ffmpeg_only

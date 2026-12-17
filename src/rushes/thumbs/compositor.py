@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -309,6 +309,10 @@ BRIEF_SCHEMA: dict[str, Any] = {
 class RenderResult:
     image: Image.Image
     metrics: dict[str, Any]
+    # Canvas-sized float32 masks (0..1) of where things landed: ``subject`` (placed alpha), ``face`` (the graded face
+    # ellipse), ``text`` (union of the headline glyph masks) and ``panel`` (the focal panel's alpha, absent without
+    # one). The feed-size scorer (rushes.thumbs.score) reads them; they are not written to disk.
+    masks: dict[str, np.ndarray] = field(default_factory=dict)
 
 
 class BriefError(ValueError):
@@ -1204,7 +1208,8 @@ def _panel(spec: dict[str, Any], base: Path) -> np.ndarray:
     return rgba
 
 
-def _put_panel(canvas: np.ndarray, rgba: np.ndarray, spec: dict[str, Any]) -> None:
+def _put_panel(canvas: np.ndarray, rgba: np.ndarray, spec: dict[str, Any]) -> np.ndarray:
+    """Draw the panel onto ``canvas`` in place and return its canvas-sized alpha."""
     height, width = canvas.shape[:2]
     panel_height, panel_width = rgba.shape[:2]
     x, y = spec["x"], spec["y"]
@@ -1212,7 +1217,7 @@ def _put_panel(canvas: np.ndarray, rgba: np.ndarray, spec: dict[str, Any]) -> No
     color = np.zeros((height, width, 3), np.float32)
     x0, y0, x1, y1 = max(x, 0), max(y, 0), min(x + panel_width, width), min(y + panel_height, height)
     if x1 <= x0 or y1 <= y0:
-        return
+        return alpha
     alpha[y0:y1, x0:x1] = rgba[y0 - y : y1 - y, x0 - x : x1 - x, 3]
     color[y0:y1, x0:x1] = rgba[y0 - y : y1 - y, x0 - x : x1 - x, :3]
     glow = cv2.GaussianBlur(alpha, (0, 0), 45)[..., None] * np.asarray(spec["glow"], np.float32) * 0.55
@@ -1221,6 +1226,7 @@ def _put_panel(canvas: np.ndarray, rgba: np.ndarray, spec: dict[str, Any]) -> No
     shadow[:, :30] = 0
     canvas[:] = np.clip(canvas * (1 - 0.5 * shadow[..., None]) + glow, 0, 1)
     canvas[:] = canvas * (1 - alpha[..., None]) + color * alpha[..., None]
+    return alpha
 
 
 def render_brief(brief: dict, *, base_dir: Path | None = None, strict: bool = False) -> RenderResult:
@@ -1229,14 +1235,15 @@ def render_brief(brief: dict, *, base_dir: Path | None = None, strict: bool = Fa
     base = Path.cwd() if base_dir is None else Path(base_dir)
     size = (brief["canvas"]["width"], brief["canvas"]["height"])
     canvas = _plate(brief["plate"], size, base)
+    panel_alpha = None
     if panel := brief.get("panel"):
-        _put_panel(canvas, _panel(panel, base), panel)
+        panel_alpha = _put_panel(canvas, _panel(panel, base), panel)
     layers = [_text_layer(size, line) for line in brief["headline"]["lines"]]
     canvas, plate_text_contrast = _plate_for_type(canvas, layers, brief["headline"]["lines"])
     if brief["headline"]["order"] == "behind":
         for layer, _, _ in layers:
             _blend(canvas, layer)
-    subject, alpha, _face, bleeds, skin_clipped, match_gain, match_cast, face_chroma_shift, face_hue_shift, source_edges = (
+    subject, alpha, face, bleeds, skin_clipped, match_gain, match_cast, face_chroma_shift, face_hue_shift, source_edges = (
         _subject(brief["subject"], size, base, canvas)
     )
     edge = brief["subject"]["edge_cleanup"]
@@ -1312,7 +1319,10 @@ def render_brief(brief: dict, *, base_dir: Path | None = None, strict: bool = Fa
         failures.append("text_clipped is true")
     if strict and failures:
         raise BriefError("thumbnail hard gate failed: " + "; ".join(failures))
-    return RenderResult(Image.fromarray(np.uint8(np.clip(canvas * 255, 0, 255)), "RGB"), metrics)
+    masks = {"subject": alpha, "face": face, "text": text_union}
+    if panel_alpha is not None:
+        masks["panel"] = panel_alpha
+    return RenderResult(Image.fromarray(np.uint8(np.clip(canvas * 255, 0, 255)), "RGB"), metrics, masks)
 
 
 def _main(argv: list[str] | None = None) -> int:

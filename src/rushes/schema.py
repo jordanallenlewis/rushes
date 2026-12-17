@@ -915,6 +915,13 @@ SPEC: dict[str, dict[str, tuple]] = {
                 "properties": {"template": {"type": S}, "title": {"type": S}, "subtitle": {"type": S}},
             },
         ),
+        "backdrop": (
+            S,
+            "Backdrop of a full-frame card (the end card): plain = the template's own surface; lumen = a looping LUMEN "
+            "shader backdrop in the brand colours behind a translucent surface (`rushes tools install lumen`; style, seed "
+            'and render_height in [generate.providers."local:lumen"]). Without LUMEN the card stays plain, with a notice.',
+            {"enum": ["plain", "lumen"]},
+        ),
         "min_gap": (F, "Seconds at least between two link cards (a mention too soon waits for the next one).", {"minimum": 0}),
         "hold": (F, "Seconds a card stays, clamped to its template's hold window.", {"minimum": 0.5, "maximum": 60}),
     },
@@ -1149,6 +1156,15 @@ SPEC: dict[str, dict[str, tuple]] = {
             "or two, eased), occasional slow pull-outs and gentle sideways drifts, so the frame is never still for "
             "longer than idle_s. Counted in max_per_min and min_gap_s; never carries an SFX.",
             {},
+        ),
+        "min_cut_step": (
+            F,
+            "moves: the smallest instant scale change at a face cut that reads as a deliberate new framing. A smaller "
+            "one (a 4-6% hard punch, a push-in's reset to wide) reads as an accident and becomes none: a held punch-in "
+            "or cut cover is left out, a move starts from the framing before the cut and eases on; a visible jump cut "
+            "nothing else covers then gets a morph cut (an 8-frame blend across the join, audio untouched). 0 = keep "
+            "the small hard punches.",
+            {"minimum": 0, "maximum": 0.5},
         ),
         "idle_s": (
             F,
@@ -1607,6 +1623,68 @@ SPEC: dict[str, dict[str, tuple]] = {
                         "type": F,
                         "minimum": 1,
                         "description": "Seconds to wait for a creative model attempt before falling back.",
+                    },
+                },
+            },
+        ),
+        "score": (
+            D,
+            "Feed-size scorer limits (rushes.thumbs.score): every candidate is measured at 168 px and 320 px wide and "
+            "each measurement is a gate in out/thumbnails.json (readable_at_168, readable_at_320, subject_contrast, "
+            "face_share, saliency_on_focus, headline_words).",
+            {
+                "additionalProperties": False,
+                "properties": {
+                    "ocr": {
+                        "type": S,
+                        "enum": ["auto", "off"],
+                        "description": "auto reads the headline back from each feed-size tile with Tesseract when it is "
+                        "installed (at least half the words must come back); off judges readability by glyph height "
+                        "and contrast only.",
+                    },
+                    "min_text_px_168": {
+                        "type": F,
+                        "minimum": 1,
+                        "description": "Smallest headline glyph height, in pixels of a 168 px wide tile (gate readable_at_168).",
+                    },
+                    "min_text_px_320": {
+                        "type": F,
+                        "minimum": 1,
+                        "description": "Smallest headline glyph height, in pixels of a 320 px wide tile (gate readable_at_320).",
+                    },
+                    "min_text_contrast": {
+                        "type": F,
+                        "minimum": 1,
+                        "maximum": 21,
+                        "description": "WCAG contrast ratio between the glyphs and the pixels right around them at "
+                        "each feed width (gates readable_at_168, readable_at_320).",
+                    },
+                    "min_subject_contrast": {
+                        "type": F,
+                        "minimum": 0,
+                        "description": "Median CIELAB delta E across the subject outline between subject and "
+                        "background at 320 px (gate subject_contrast).",
+                    },
+                    "min_face_share": {
+                        "type": F,
+                        "minimum": 0,
+                        "maximum": 1,
+                        "description": "Share of the frame height the face covers (gate face_share; skipped when the "
+                        "candidate has no face).",
+                    },
+                    "min_saliency_share": {
+                        "type": F,
+                        "minimum": 0,
+                        "maximum": 1,
+                        "description": "Share of the spectral-residual saliency at 320 px that falls on the designed "
+                        "elements: the face and focal panel (the object when there is no face) and the headline "
+                        "(gate saliency_on_focus).",
+                    },
+                    "max_words": {
+                        "type": I,
+                        "minimum": 1,
+                        "maximum": 12,
+                        "description": "Most headline words a candidate may carry (gate headline_words).",
                     },
                 },
             },

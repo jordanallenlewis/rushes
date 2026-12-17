@@ -55,6 +55,16 @@
             },
             "description": "Blank edge frames removed by the one-pass overlays_not_blank repair."
           },
+          "backdrop": {
+            "type": "object",
+            "description": "A full-frame card drawn over a LUMEN shader loop (graphics.backdrop = \"lumen\"): provider, LUMEN version and style, seed, loop length and frames per loop, and the cache key of work/generate/lumen/<cache_key>.mkv.",
+            "properties": {
+              "provider": {"type": "string"}, "model": {"type": "string"}, "upstream": {"type": "string"},
+              "licence": {"type": "string"}, "style": {"type": "string"}, "seed": {"type": "integer"},
+              "loop_s": {"type": "number"}, "frames": {"type": "integer", "minimum": 1}, "cache_key": {"type": "string"}
+            },
+            "additionalProperties": false
+          },
           "anchor": {
             "description": "What the cue is tied to in take time: a sentence (sid: lower third, chapter card on the plan's sentence, an edits.json overlay with its ordinal k), the take time of a spoken word (t: link card) or the end of the video (end). Absent when the cue has nothing to tie it to. The review pack anchors the graphic's decision id on it.",
             "oneOf": [

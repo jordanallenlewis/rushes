@@ -81,6 +81,12 @@ def captions(
     return errs
 
 
+def _stranded(text: str) -> bool:
+    """One word that does not end a sentence (no . ? ! after it): a fragment of a phrase shown on its own."""
+    ws = text.split()
+    return len(ws) == 1 and not re.search(r"[.?!][\"')\]]*$", ws[0])
+
+
 def caption_timing(
     cues: list[dict],
     min_s: float,
@@ -97,7 +103,9 @@ def caption_timing(
     way to the next cue or the end), starts at least ``gap_s`` after the previous one ends, reads at most ``max_cps``
     characters per second unless flagged ``fast`` (the speech itself outruns the limit), starts at most ``max_late``
     (plus a frame) after its first word, and lies before ``runtime``. No cue lasts under ``min_flash_s``, flagged or not,
-    except one spanning the whole of an edit shorter than that."""
+    except one spanning the whole of an edit shorter than that. A single word that does not end a sentence never shows
+    under ``min_s``, flagged ``short`` or not: a stranded fragment ("We" before the rest of its phrase) reads as a
+    flicker."""
     errs, tol = [], 1.5e-3  # cue times are stored to the millisecond
     # an edit shorter than a flash shows its one cue for the whole edit: that cue is not a flash
     whole = lambda a, b: runtime is not None and a <= tol and b >= runtime - frame_s - tol  # noqa: E731
@@ -108,6 +116,8 @@ def caption_timing(
         dur = t1 - t0
         if dur < min_s - tol and "short" not in flags:
             errs.append(f"{t0:.2f}s: cue lasts {dur:.2f}s (min {min_s}s)")
+        elif dur < min_s - tol and _stranded(str(c["text"])):
+            errs.append(f"{t0:.2f}s: a lone word {str(c['text']).strip()!r} shows for {dur:.2f}s: a stranded fragment")
         if dur <= 0:
             errs.append(f"{t0:.2f}s: cue has no duration")
         elif dur < min_flash_s - tol and not whole(t0, t1):
