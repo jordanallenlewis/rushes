@@ -55,6 +55,7 @@ from typing import Any
 from .. import overlays, tools
 from ..align import spell_number
 from ..artifacts import read_artifact, write_artifact
+from ..broll_text import card_blocks, clear_window, text_overlap
 from ..caption_band import KEYS as BAND_KEYS
 from ..caption_band import Band, clear_of, moved, reserved
 from ..engines.graphics import GraphicsReq, fps_arg
@@ -716,7 +717,7 @@ def _record(ctx: Ctx, doc: dict) -> None:
 
 @stage(
     "graphics",
-    version=5,
+    version=6,
     reads=["graphics", "brand_values", "render.width", "render.height", "generate.providers", *BAND_KEYS],
     inputs=_inputs,
     outputs=["work/graphics.json"],
@@ -781,6 +782,7 @@ def graphics(ctx: Ctx) -> None:
     band = reserved(ctx, "graphics")  # the captions' fixed strip: cards keep out of it, the captions never move
     done = []
     backdrops: dict = {}
+    text = _BrollText(ctx) if any(not full_frame(c) for c in todo) else None  # B-roll text under floating cards
     for c in todo:
         fix = heal.get(c["id"]) or {}
         if fix.get("drop"):
@@ -788,9 +790,24 @@ def graphics(ctx: Ctx) -> None:
             continue
         others = _overlay_boxes(ctx, c["out0"], c["out1"])
         notes: list[dict] = []
-        box = place(c, _faces(ctx, pieces, c["out0"], c["out1"], segs), others, W, H, band, notes)
+        blocks = text.blocks(c["out0"], c["out1"]) if text is not None and not full_frame(c) else []
+        avoid = bool(ctx.p("graphics.avoid_text", True))
+        faces = _faces(ctx, pieces, c["out0"], c["out1"], segs)
+        box = place(c, faces, others + ([b for _, _, b in blocks] if avoid else []), W, H, band, notes)
+        if box is None and blocks and avoid:
+            # no corner is clear of the clip's text: show the card only while no text-carrying B-roll is on screen
+            lo = float(load_spec(Path(c["template_dir"])).get("hold", {}).get("min", 1.0))
+            win = clear_window(c["out0"], c["out1"], [(a, b) for a, b, _ in blocks], lo)
+            if win is not None:
+                c["f0"], c["f1"] = max(c["f0"], math.ceil(win[0] * fps - 1e-6)), min(c["f1"], math.floor(win[1] * fps + 1e-6))
+                c["out0"], c["out1"] = round(c["f0"] / fps, _NDIGITS), round(c["f1"] / fps, _NDIGITS)
+                c["text_trimmed"] = True
+                faces = _faces(ctx, pieces, c["out0"], c["out1"], segs)
+                box = place(c, faces, _overlay_boxes(ctx, c["out0"], c["out1"]), W, H, band, notes)
         if box is None:
             why = "no anchor clear of the face, overlays and caption band" if band else "no anchor clear of the face and overlays"
+            if blocks and avoid:
+                why += " and the text inside the B-roll"
             skipped.append({"kind": c["kind"], "reason": f"{c['why']}: {why}", "t": c["out0"]})
             continue
         for n in notes:
@@ -843,6 +860,7 @@ def graphics(ctx: Ctx) -> None:
         fade = (min(END_FADE_S, (c["out1"] - c["out0"]) / 3), 0.0) if full_frame(c) else None
         overlays.register(ctx, c["id"], "graphic", c["out0"], c["out1"], box, clip, Z, fade=fade, ease="smooth", text_px=tpx)
         bx = {"x": box[0], "y": box[1], "w": box[2], "h": box[3]}
+        overlap = text.overlap(box, c["out0"], c["out1"]) if text is not None and not full_frame(c) else None
         keep = ("id", "kind", "template", "params", "f0", "f1", "out0", "out1", "anchor", "want")
         done.append(
             {
@@ -853,19 +871,79 @@ def graphics(ctx: Ctx) -> None:
                 "clip": str(clip),
                 **({"auto_trim": {"head_frames": head, "tail_frames": tail}} if head or tail else {}),
                 **({"text_px": tpx} if tpx is not None else {}),
+                **({"text_overlap": round(overlap, 4)} if overlap is not None else {}),
+                **({"text_trimmed": True} if c.get("text_trimmed") else {}),
                 **({"end_settled": True} if settled else {}),
                 **({"backdrop": {k: bd[1][k] for k in BACKDROP_KEYS}} if bd is not None else {}),
             }
         )
         log(f"graphics: {c['id']} {c['out0']:.2f}-{c['out1']:.2f}s at ({box[0]:.2f}, {box[1]:.2f})")
-    _record(ctx, {"engine": eng.manifest.id, "reason": None, "cues": done, "skipped": skipped})
+    probe = text.probe if text is not None else "none"
+    _record(ctx, {"engine": eng.manifest.id, "reason": None, "cues": done, "skipped": skipped, "text_probe": probe})
     log(f"graphics: {len(done)} placed, {len(skipped)} skipped")
+
+
+class _BrollText:
+    """The text in the lower part of the B-roll clips, read (OCR, `rushes.broll_text`) only for the spans a floating card
+    would sit over, once per span. ``probe`` is ``"tesseract"`` once an engine read a clip, else ``"none"`` (no engine,
+    or no B-roll clip: nothing to avoid or check)."""
+
+    def __init__(self, ctx: Ctx) -> None:
+        from ..screen import tesseract_available  # noqa: PLC0415
+        from .broll import load_spans  # noqa: PLC0415
+
+        self.spans = [s for s in load_spans(ctx) if s.get("clip")] if tesseract_available() else []
+        self.read: dict[int, list] = {}
+        self.probe = "none"
+
+    def _boxes(self, k: int) -> list:
+        if k not in self.read:
+            from ..broll_text import frame_reader, span_text  # noqa: PLC0415
+            from ..screen import ocr_boxes  # noqa: PLC0415
+
+            self.read[k] = span_text([self.spans[k]], frame_reader(), ocr_boxes).get(0, [])
+            self.probe = "tesseract"
+        return self.read[k]
+
+    def _under(self, t0: float, t1: float) -> dict[int, list]:
+        return {
+            k: self._boxes(k)
+            for k, s in enumerate(self.spans)
+            if float(s["out0"]) < t1 and t0 < float(s["out1"]) and Path(str(s["clip"])).is_file()
+        }
+
+    def blocks(self, t0: float, t1: float) -> list[tuple[float, float, tuple]]:
+        """``(out0, out1, padded box)`` of the text under the window (`rushes.broll_text.card_blocks`)."""
+        return card_blocks(self.spans, self._under(t0, t1), t0, t1)
+
+    def overlap(self, box: tuple, t0: float, t1: float) -> float | None:
+        """Share of the card ``box`` on the clips' text while it shows; None without a B-roll text probe."""
+        under = self._under(t0, t1)
+        if not under:
+            return None
+        return max(text_overlap(box, b) for b in under.values())
 
 
 def graphics_gates(doc: dict) -> tuple[dict, dict]:
     """qa's gate on work/graphics.json: ``end_card_full_frame``, a configured end card is drawn (not skipped, unless a
     review hid it), covers the whole frame for its duration (not a corner card over the speaker) and shows its
-    configured title and credit line in full (``want``: not shortened, not lost). No end card configured: no gate."""
+    configured title and credit line in full (``want``: not shortened, not lost). No end card configured: no gate.
+    ``card_broll_text``: no floating card (a footage credit, a lower third) covers text read inside the B-roll under it
+    (``text_overlap`` per cue, `rushes.broll_text`); not judged when no OCR engine read a clip (``text_probe``)."""
+    on_text = [
+        {"id": c.get("id"), "overlap": c["text_overlap"], "t0": c.get("out0"), "t1": c.get("out1")}
+        for c in doc.get("cues") or []
+        if float(c.get("text_overlap") or 0) > 0
+    ]
+    gates, info = _end_card_gates(doc)
+    if doc.get("text_probe", "none") != "none":
+        gates["card_broll_text"] = not on_text
+        if on_text:
+            info["card_broll_text"] = {"covered": on_text[:20]}
+    return gates, info
+
+
+def _end_card_gates(doc: dict) -> tuple[dict, dict]:
     ends = [c for c in doc.get("cues") or [] if c.get("kind") == "end-card"]
     lost = [
         s for s in doc.get("skipped") or [] if s.get("kind") == "end-card" and "hidden by edits.json" not in str(s.get("reason"))

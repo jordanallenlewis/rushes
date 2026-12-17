@@ -1507,6 +1507,10 @@
       "lumen"
      ]
     },
+    "avoid_text": {
+     "type": "boolean",
+     "description": "Keep a floating card (a footage credit, a lower third) clear of text inside the B-roll under it (a chart's axis labels, a year counter, a legend; read by OCR when tesseract is installed): the card takes another corner, or shows only while no such clip is on screen. false = place it as before; qa's card_broll_text gate still reports."
+    },
     "min_gap": {
      "type": "number",
      "description": "Seconds at least between two link cards (a mention too soon waits for the next one).",

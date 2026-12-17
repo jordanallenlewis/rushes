@@ -288,6 +288,12 @@ GATE_HELP: dict[str, GateHelp] = {
         "Re-run from the captions stage (it raises the captions over such a clip just clear of its text); if no baseline "
         "is clear, pick a B-roll clip without text at the bottom or move the span in edits.json.",
     ),
+    "card_broll_text": GateHelp(
+        "A card (a footage credit, a lower third) covers text inside the B-roll under it (a chart's axis labels, a year "
+        "counter, a legend). qa.json info.card_broll_text lists the cards and how much of each box sits on the text.",
+        "Set graphics.avoid_text = true (the default) so the card takes a corner clear of the text, or shows only while no "
+        "such clip is on screen; then re-run from the graphics stage. Install tesseract so the text can be read.",
+    ),
     "caption_legibility": GateHelp(
         "A burned caption sits on busy detail it collides with (a B-roll clip's year counter, chart axis or labels in "
         "the caption band) with too little contrast to read. info.caption_legibility lists the cues and what was measured.",

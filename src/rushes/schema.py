@@ -922,6 +922,13 @@ SPEC: dict[str, dict[str, tuple]] = {
             'and render_height in [generate.providers."local:lumen"]). Without LUMEN the card stays plain, with a notice.',
             {"enum": ["plain", "lumen"]},
         ),
+        "avoid_text": (
+            B,
+            "Keep a floating card (a footage credit, a lower third) clear of text inside the B-roll under it (a chart's axis "
+            "labels, a year counter, a legend; read by OCR when tesseract is installed): the card takes another corner, or "
+            "shows only while no such clip is on screen. false = place it as before; qa's card_broll_text gate still reports.",
+            {},
+        ),
         "min_gap": (F, "Seconds at least between two link cards (a mention too soon waits for the next one).", {"minimum": 0}),
         "hold": (F, "Seconds a card stays, clamped to its template's hold window.", {"minimum": 0.5, "maximum": 60}),
     },

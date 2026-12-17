@@ -318,6 +318,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `subscribe` | boolean |  | Show one silent, subtle subscribe-and-bell click animation after value has landed, clear of B-roll and other graphics. |
 | `end_card` | object |  | End card over the last graphics.hold seconds: template ("" = none), title, subtitle. |
 | `backdrop` | string | `plain`, `lumen` | Backdrop of a full-frame card (the end card): plain = the template's own surface; lumen = a looping LUMEN shader backdrop in the brand colours behind a translucent surface (`rushes tools install lumen`; style, seed and render_height in [generate.providers."local:lumen"]). Without LUMEN the card stays plain, with a notice. |
+| `avoid_text` | boolean |  | Keep a floating card (a footage credit, a lower third) clear of text inside the B-roll under it (a chart's axis labels, a year counter, a legend; read by OCR when tesseract is installed): the card takes another corner, or shows only while no such clip is on screen. false = place it as before; qa's card_broll_text gate still reports. |
 | `min_gap` | number | 0.. | Seconds at least between two link cards (a mention too soon waits for the next one). |
 | `hold` | number | 0.5..60 | Seconds a card stays, clamped to its template's hold window. |
 
