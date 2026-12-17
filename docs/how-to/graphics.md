@@ -104,7 +104,7 @@ export RUSHES_CINETIC_DIR=/path/to/cinetic-studio         # only if it is not in
 engine = "graphics/cinetic"
 
 [graphics.params]
-palette = ["#ff3b30", "#ffc914", "#2e86ff"]   # the stroke's colours; empty: the brand accent, else a spectrum
+palette = ["#f2c14e", "#ededef", "#8b8b95"]   # the stroke's colours; empty: the brand accent, else the Rushes palette
 endscreen_layout = "video+subscribe"           # or "2videos+subscribe"
 ```
 

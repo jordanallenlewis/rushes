@@ -29,6 +29,25 @@ is custom lowercase lettering with the same lean. Use these files as they are.
 - **Do not** rotate, skew, stretch, recolour with other colours or gradients, outline, or add shadows, glows or other
   effects. Do not rearrange the mark and wordmark or set the name in another typeface next to the mark.
 
+## Identity tokens
+
+Official Rushes material (docs, site, studio UI, graphics defaults, promo videos, thumbnails) uses only these. It
+never carries a maintainer's or contributor's personal brand (their logo, intro sting, colours or fonts);
+`scripts/scrub_check.sh` fails CI on known maintainer personal-brand assets.
+
+| Token | Value | Use |
+| --- | --- | --- |
+| Ground | `#0b0b0c` | Backgrounds, video plates |
+| Surface | `#141416` | Panels, cards |
+| Line | `#2e2e33` | Borders, rules |
+| Ink | `#ededef` | Text, the accent (emphasis by weight or underline, not hue) |
+| Muted | `#8b8b95` | Secondary text |
+| Graphics palette | `#ededef`, `#a9a9b2`, `#6b6b75` | Default stroke colours for motion graphics (`graphics/cinetic`) |
+| Type | Inter; JetBrains Mono for code and figures | Both under the SIL Open Font License |
+
+A profile's own `[brand]` and `[graphics.params] palette` replace these for a user's videos; that is their brand, not
+Rushes'.
+
 ## Licence
 
 These files are part of the Rushes documentation and are licensed under Apache-2.0, like the rest of the repository.

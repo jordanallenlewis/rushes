@@ -45,7 +45,8 @@ FIX = (
 )
 NEEDED = ("kinetic.py", "lettering.py")
 PY_MODULES = ("skia", "uharfbuzz")
-DEFAULT_PALETTE = ("#ff3b30", "#ff8a00", "#ffc914", "#2ecc71", "#2e86ff", "#8e5cff")
+# Rushes' own graphics palette (docs/assets/brand/README.md): zinc ink, light and mid grey; emphasis by weight, not hue.
+DEFAULT_PALETTE = ("#ededef", "#a9a9b2", "#6b6b75")
 
 
 # ------------------------------------------------------------------------------------------------- finding Cinetic
@@ -355,7 +356,7 @@ PARAMS = {
         "type": "array",
         "items": {"type": "string", "pattern": "^#[0-9a-fA-F]{6}$"},
         "default": [],
-        "description": "Accent colours for the card's stroke, left to right; empty: the brand accent, else a spectrum.",
+        "description": "Accent colours for the card's stroke, left to right; empty: the brand accent, else the Rushes default palette.",
     },
     "endscreen_layout": {
         "type": "string",

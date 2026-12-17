@@ -1533,7 +1533,7 @@
         "pattern": "^#[0-9a-fA-F]{6}$"
        },
        "default": [],
-       "description": "Accent colours for the card's stroke, left to right; empty: the brand accent, else a spectrum."
+       "description": "Accent colours for the card's stroke, left to right; empty: the brand accent, else the Rushes default palette."
       },
       "endscreen_layout": {
        "type": "string",

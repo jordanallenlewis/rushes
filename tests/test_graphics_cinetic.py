@@ -229,8 +229,8 @@ def test_templates_map_onto_briefs(template, params, want):
 
 
 def test_brief_uses_the_brand_accent_and_profile_palette():
-    req = GraphicsReq(resolve("lower-third/clean"), {"title": "A", "colors": {"accent": "#2e86ff"}}, 3.0, 30.0, 640, 240)
-    assert gc.brief_from_request(req, {}).palette == ("#2e86ff",)
+    req = GraphicsReq(resolve("lower-third/clean"), {"title": "A", "colors": {"accent": "#5965f2"}}, 3.0, 30.0, 640, 240)
+    assert gc.brief_from_request(req, {}).palette == ("#5965f2",)
     assert gc.brief_from_request(req, {"palette": ["#ff0000", "#00ff00"]}).palette == ("#ff0000", "#00ff00")
 
 
