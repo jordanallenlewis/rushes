@@ -1,5 +1,6 @@
-"""Vendor-neutral media generation: image plates, and (with a provider that has them) B-roll clips, music beds and
-voice lines. Every result is provenance-labelled as generated; a provider failure is a notice, never a failed run."""
+"""Vendor-neutral media generation: image plates (``image``), sound effects (``sound``), and (with a provider that has
+them) B-roll clips, music beds and voice lines. Every result is provenance-labelled as generated; a provider failure is
+a notice, never a failed run."""
 
 from __future__ import annotations
 
@@ -16,6 +17,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable
 
+import numpy as np
+import soundfile as sf
 from PIL import Image, ImageOps, PngImagePlugin
 
 from ..cache import atomic_write
@@ -98,6 +101,11 @@ def _settings(ctx: Any) -> dict[str, Any]:
         if with_caps is not None:
             out["caps"] = with_caps
     return _nested_provider_settings(out)
+
+
+def profile_settings(ctx: Any) -> dict[str, Any]:
+    """The ``[generate]`` settings of a pipeline context, profile or flat dict (provider tables nested by id)."""
+    return _settings(ctx)
 
 
 def _nested_provider_settings(settings: dict[str, Any]) -> dict[str, Any]:
@@ -351,6 +359,7 @@ def _record_decision(ctx: Any, metadata: dict[str, Any]) -> None:
         "generated": True,
         "capability": metadata.get("capability", "image"),
         **{k: metadata.get(k) for k in ("provider", "model", "prompt", "seed", "asset", "generation_id")},
+        **{k: metadata[k] for k in ("version", "length_s") if k in metadata},
     }
     shared = getattr(ctx, "_shared", None)
     if isinstance(shared, dict):
@@ -742,6 +751,177 @@ def voice(
     )
 
 
+@dataclass
+class SoundResult:
+    path: Path | None
+    provider: str
+    model: str | None
+    cached: bool
+    notices: list[str]
+    prompt: str
+    seed: int | None
+    length_s: float
+    record: dict[str, Any] | None = None  # the provenance (sidecar) of a generated sound
+
+
+SOUND_FADE_IN_S = 0.005  # a window cut into a take ramps in this long, so the cut cannot click
+SOUND_FADE_OUT_S = 0.02  # and out this long (at most a quarter of the sound)
+
+
+def sound_providers(choice: str, settings: dict[str, Any] | None = None) -> list[Provider]:
+    """Who may make a sound effect: ``pack``/``none`` = nobody (the caller keeps its bundled sounds); a provider id =
+    that provider; ``auto`` = the ``generate.preference`` providers that make sounds, then local ones by quality rank.
+    No installed sound provider gives an empty list, so a run without one is unchanged."""
+    choice = str(choice or "auto")
+    if choice in ("pack", "none"):
+        return []
+    if choice != "auto":
+        pinned = get(choice)
+        return [pinned] if pinned is not None and pinned.supports(Capability.SFX) else []
+    result: list[Provider] = []
+    for provider_id in _normalise_preference((settings or {}).get("preference")):
+        provider = get(provider_id)
+        if provider is not None and provider.supports(Capability.SFX) and provider not in result:
+            result.append(provider)
+    result.extend(
+        sorted(
+            (p for p in all_providers() if p.kind == ProviderKind.LOCAL and p.supports(Capability.SFX) and p not in result),
+            key=lambda p: (-p.quality_rank, p.id),
+        )
+    )
+    return result
+
+
+def fit_sound(y: np.ndarray, n: int, sr: int) -> np.ndarray:
+    """A mono take made exactly ``n`` samples long: a longer one keeps the ``n``-sample window around its loudest
+    sample (short ramps at a cut edge), a shorter one ends in silence."""
+    y = np.asarray(y, np.float32)
+    y = y.mean(1) if y.ndim > 1 else y
+    if len(y) <= n:
+        return np.pad(y, (0, n - len(y)))
+    peak = int(np.argmax(np.abs(y)))
+    start = min(max(0, peak - n // 3), len(y) - n)
+    out = y[start : start + n].copy()
+    if start > 0:
+        a = min(round(SOUND_FADE_IN_S * sr), n // 4)
+        out[:a] *= np.linspace(0.0, 1.0, a, dtype=np.float32)
+    if start + n < len(y):
+        b = min(round(SOUND_FADE_OUT_S * sr), n // 4)
+        if b:
+            out[-b:] *= np.linspace(1.0, 0.0, b, dtype=np.float32)
+    return out
+
+
+def _sound_key(provider: Provider, version: str | None, prompt: str, seed: int | None, n: int, sr: int, settings: dict) -> str:
+    blob = {
+        "provider": provider.id,
+        "version": version,
+        "prompt": prompt,
+        "seed": seed,
+        "samples": n,
+        "sr": sr,
+        "settings": {k: settings[k] for k in ("model", "character", "axes", "theme") if k in settings},
+    }
+    return hashlib.sha256(json.dumps(blob, sort_keys=True, separators=(",", ":"), default=str).encode()).hexdigest()
+
+
+def _cached_sound(path: Path, n: int, ctx: Any) -> dict[str, Any] | None:
+    meta_path = _metadata_path(path)
+    if not path.is_file() or not meta_path.is_file():
+        return None
+    try:
+        metadata = json.loads(meta_path.read_text())
+        if sf.info(str(path)).frames != n:
+            return None
+    except (OSError, ValueError, RuntimeError):
+        return None
+    _record_decision(ctx, metadata)
+    return metadata
+
+
+def sound(
+    prompt: str,
+    length_s: float,
+    *,
+    ctx: Any = None,
+    seed: int | None = None,
+    provider: str = "auto",
+    character: str = "neutral",
+    sample_rate: int = 48000,
+    cache_dir: Path | str | None = None,
+) -> SoundResult:
+    """A sound effect from a request in plain words, exactly ``length_s`` long (mono WAV at ``sample_rate``).
+
+    Providers come from ``sound_providers(provider)``; each failure becomes a notice and the next is tried. With no
+    provider (none installed, or ``provider = "pack"``) the result has ``path = None`` and the caller uses its own sound.
+    The cache key is provider, provider version, prompt, seed, length, sample rate and character settings; a
+    ``.wav.json`` sidecar and ``work/decisions.json`` (with a pipeline context) record the provenance."""
+    prompt = " ".join(str(prompt).split())
+    if not prompt:
+        raise ValueError("generation prompt must not be empty")
+    sr = int(sample_rate)
+    n = round(float(length_s) * sr)
+    if n < 1:
+        raise ValueError("a sound effect needs a positive length")
+    settings = _settings(ctx)
+    notices: list[str] = []
+    root = _cache_root(ctx, cache_dir) / "sfx"
+    for chosen in sound_providers(provider, settings):
+        attempt = _provider_settings(settings, chosen) | {"character": str(character or "neutral")}
+        if not chosen.available(attempt):
+            continue
+        version = chosen.version()
+        digest = _sound_key(chosen, version, prompt, seed, n, sr, attempt)
+        output = root / chosen.id.replace(":", "-") / f"{digest}.wav"
+        if (hit := _cached_sound(output, n, ctx)) is not None:
+            return SoundResult(output, chosen.id, hit.get("model"), True, notices, prompt, seed, n / sr, hit)
+        output.parent.mkdir(parents=True, exist_ok=True)
+        scratch = Path(tempfile.mkdtemp(prefix=".take-", dir=output.parent))
+        try:
+            request = Request(Capability.SFX, prompt, (0, 0), scratch / "take.wav", None, seed, (), attempt, n / sr, sr)
+            generated: Generated = chosen.generate(request)
+            if not generated.path.is_file():
+                raise RuntimeError("provider returned no file")
+            y, native_sr = sf.read(str(generated.path), dtype="float32", always_2d=True)
+            if native_sr != sr:
+                from scipy.signal import resample_poly
+
+                g = np.gcd(int(native_sr), sr)
+                y = resample_poly(y, sr // g, int(native_sr) // g, axis=0).astype(np.float32)
+            native_s = len(y) / sr
+            with atomic_write(output) as temp:
+                sf.write(str(temp), fit_sound(y, n, sr), sr, subtype="FLOAT", format="WAV")
+            metadata = {
+                "schema": "rushes.generated-asset/1",
+                "generated": True,
+                "capability": "sfx",
+                "provider": chosen.id,
+                "model": generated.model,
+                "version": version,
+                "prompt": prompt,
+                "seed": seed,
+                "generation_id": generated.id,
+                "length_s": round(n / sr, 6),
+                "native_length_s": round(native_s, 6),
+                "sample_rate": sr,
+                "character": attempt["character"],
+                "licence": chosen.output_licence or f"the terms of {chosen.id}",
+                "cache_key": digest,
+                "asset": _relative_asset(output, root.parent),
+            }
+            with atomic_write(_metadata_path(output)) as temp:
+                temp.write_text(json.dumps(metadata, indent=2) + "\n")
+            _record_decision(ctx, metadata)
+            return SoundResult(
+                output, chosen.id, generated.model, False, notices + generated.notices, prompt, seed, n / sr, metadata
+            )
+        except Exception as e:  # noqa: BLE001 - a generator must never fail a run
+            notices.append(f"{chosen.id} failed: {type(e).__name__}: {e}")
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
+    return SoundResult(None, "none", None, False, notices, prompt, seed, n / sr)
+
+
 def provider_status(settings: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """Provider inventory for ``rushes doctor`` and diagnostics."""
     settings = settings or {}
@@ -765,6 +945,7 @@ __all__ = [
     "Capability",
     "Capabilities",
     "GenResult",
+    "SoundResult",
     "Limits",
     "Provider",
     "ProviderKind",
@@ -772,8 +953,11 @@ __all__ = [
     "image",
     "music",
     "plate_prompt",
+    "profile_settings",
     "provider_status",
     "register",
+    "sound",
+    "sound_providers",
     "unregister",
     "video_clip",
     "voice",

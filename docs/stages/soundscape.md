@@ -43,6 +43,12 @@ reserved for a rare, meaningful graphic beat—not routine camera motion.
     graphic, then transition, then punch-in, then move. A plain cut never gets a sound.
   - **Mix.** The sounds go in centred, then the master true-peak limiter runs again. The result is `work/mix_sfx.wav`,
     which the render muxes. With nothing placed, the render keeps `work/mix.wav` itself.
+  - **Generated sounds (optional).** With a sound-effect provider installed, such as the optional earshot provider
+    ([generate.md](../generate.md#sound-effects)), `sound.sfx_source = "auto"` generates each placed sound from a
+    plain-words prompt in the profile's `sound.sfx_character`. It is as long as the pack sound, or shorter to fit the
+    pause around its event, and it is placed inside that pause. The event and `assets` in `work/sfx.json` record the
+    provider, its version, prompt, seed and length. Without a provider, or with `sound.sfx_source = "pack"`, the pack
+    sounds are used exactly as before.
 
 The master stays at the platform's loudness: the beds are mixed before the gain solve and the true-peak limiter, so
 -14 LUFS / -1 dBTP holds with them in. With a bed on, the `pause_floor` gate measures the voice's own floor, because

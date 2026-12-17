@@ -808,6 +808,7 @@ def test_cut_fingerprint_leaves_out_the_review_pack():
         "rushes.decision_id",
         "rushes.intro",
         "rushes.templates",
+        "rushes.endscreen",  # the end screen's 5-20 s hold limits (end_card_hold)
     }, extra
     import rushes.decision_id as leaf
 

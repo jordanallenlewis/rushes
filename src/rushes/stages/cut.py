@@ -23,6 +23,8 @@ from .. import edges as edgelib
 from .. import trims as trimlib
 from ..artifacts import read_artifact, write_artifact
 from ..contract import RushesError
+from ..endscreen import MAX_S as END_SCREEN_MAX_S
+from ..endscreen import MIN_S as END_SCREEN_MIN_S
 from ..intro import place_intro
 from ..lint import chapters as lint_chapters
 from ..media import conformed_frame_count, probe, video_stream
@@ -1068,10 +1070,15 @@ def _cut_inputs(ctx: Ctx) -> list[Path]:
 
 
 def end_card_hold(ctx: Ctx) -> float:
-    """Seconds a configured end card (``graphics.end_card``) needs after the speech: its template's ``hold.min``; 0 when
-    graphics are off or no end card is configured. The cut keeps that much master after the last word's tail beat."""
+    """Seconds a configured end card (``graphics.end_card``) needs after the speech: its template's ``hold.min``, or a
+    YouTube end screen's ``hold`` (5-20 s, ``graphics.end_screen``); 0 when graphics are off or neither is configured. The cut keeps that much master after the last word's tail beat."""
+    if not ctx.p("graphics.enabled", False):
+        return 0.0
+    es = ctx.p("graphics.end_screen") or {}
+    if str(es.get("layout") or "none") != "none":  # a YouTube end screen (#273) takes the end card's place: its hold
+        return min(END_SCREEN_MAX_S, max(END_SCREEN_MIN_S, float(es.get("hold") or 12.0)))
     ec = ctx.p("graphics.end_card") or {}
-    if not ctx.p("graphics.enabled", False) or not (ec.get("template") and ec.get("title")):
+    if not (ec.get("template") and ec.get("title")):
         return 0.0
     try:
         spec = load_spec(resolve_template(str(ec["template"])))
@@ -1098,6 +1105,7 @@ def end_card_hold(ctx: Ctx) -> float:
         "qa.min_tail_s",
         "graphics.enabled",
         "graphics.end_card",
+        "graphics.end_screen",
         "review.signoff",
         "transcribe.language",
     ],

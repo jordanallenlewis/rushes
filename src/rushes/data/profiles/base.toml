@@ -204,6 +204,8 @@ sfx = "off"
 sfx_on = ["graphics"]
 sfx_max_per_min = 1
 sfx_mute = []
+sfx_source = "auto"
+sfx_character = "neutral"
 
 [matte]
 enabled = false
@@ -311,7 +313,9 @@ link_cards = true
 chapter_cards = true
 subscribe = false
 end_card = { template = "", title = "", subtitle = "" }
+end_screen = { layout = "none", side = "auto", hold = 12.0, title = "", subtitle = "", background = "auto" }
 backdrop = "plain"
+avoid_text = true
 title_card = { template = "", title = "", subtitle = "", hold = 0.0 }
 min_gap = 20.0
 hold = 5.0

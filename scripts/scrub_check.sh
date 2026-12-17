@@ -13,8 +13,17 @@ P=(
   'trin''ity'
   '\bhq''-'
   'utm''_'                     # tracking parameters
-  'JAL ''Display'              # private fonts
-  'Schib''sted'
+  'Schib''sted'                 # private fonts
+  # Maintainer personal-brand assets: official Rushes material uses only the Rushes identity
+  # (docs/assets/brand/README.md), never a maintainer's own logo, sting, palette or brand fonts.
+  '\bJ''AL\b'                   # personal brand name (also its fonts, e.g. its Display face)
+  'J-''mark'
+  'ja''l-(playground|site|mono)'  # personal logo files
+  'logo''-v3'
+  'J''ALSerif'
+  'headshot''-studio'
+  'intro''_jal'                 # personal intro sting
+  '\b(2e86''ff|ff5a''36|ffc9''14|1021''3f|a2b9''d5|3d5a''85|e2e9''f3|c4d3''e6|7038''3b|7064''2e|183d''75|f2a9''00|7db6''ff)\b'  # personal brand colours
   'BEGIN [A-Z ]*PRIVATE ''KEY'
   'gh[pousr]_[A-Za-z0-9]{3''0,}'
   'github_pat_[A-Za-z0-9_]{2''0,}'

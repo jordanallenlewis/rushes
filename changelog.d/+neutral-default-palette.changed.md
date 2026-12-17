@@ -1,0 +1,1 @@
+Cinetic graphics use the Rushes graphics palette (`#ededef`, `#a9a9b2`, `#6b6b75`) when neither the profile nor the brand sets colours, and `scripts/scrub_check.sh` also fails on known maintainer personal-brand assets (logo files, brand colours and names).

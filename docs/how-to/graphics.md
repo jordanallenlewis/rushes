@@ -56,6 +56,25 @@ end_card = { template = "end-card/clean", title = "Thanks for watching", subtitl
   It fades in over the last shot in 0.5 s and covers the whole frame; captions of any last words stay on top. Use the
   subtitle for a footage credit (`subtitle = "Footage: ..."`): qa's `end_card_full_frame` gate fails an end card that
   was skipped, drawn smaller than the frame, or had its title or credit cut short.
+- **YouTube end screen** (instead of an end card): most YouTube videos end on the channel's own end-screen elements
+  (a "watch next" video or playlist and the subscribe button) over the last seconds, with the music carrying under
+  them. `end_screen` draws the background for them and keeps their areas clear:
+
+  ```toml
+  end_screen = { layout = "video+subscribe", side = "auto", hold = 12.0, title = "", subtitle = "", background = "auto" }
+  ```
+
+  `layout` is `video+subscribe` or `2videos+subscribe` (YouTube Studio's templates; `none`, the default, ends the video
+  on its last shot). The last shot keeps playing under a soft grade with a slow drifting light; with
+  `graphics.backdrop = "lumen"` (or `background = "lumen"`) a LUMEN backdrop replaces it. `side = "auto"` puts the video
+  element on the side clear of the speaker's face; a face that would sit under the elements either way is hidden by the
+  LUMEN backdrop when it is installed, else by an opaque plain surface. An optional `title`/`subtitle` sign-off sits in the band
+  above the elements. The end screen starts after the last word and the cut's tail beat, like the end card, and the
+  cut holds the last picture for its `hold` (5-20 s); with less picture than 5 s after the speech, or on a video under 25 s (YouTube's minimum), there is none and a notice says why. The YouTube Data
+  API cannot place end-screen elements, so `out/meta.json` `end_screen` lists each element's position and size (as a
+  percentage of the frame) and the start and end time, and `rushes publish` prints them as a checklist for YouTube
+  Studio (Editor > End screen). qa's `end_screen_clear` gate checks the length, the text and the face (over a plain surface it measures the rendered
+  clip's opacity under the elements). The example channel profile `examples/profiles/example-tutorials.toml` turns it on.
 - **Title card**: `title_card = { template = "title-card/clean", title = "...", subtitle = "...", hold = 3.5 }` opens
   the video. With `lower_third.at = "after_title"` the lower third waits for the first sentence after it.
 - **Stat callouts**: a big figure and a label when a number is spoken, at its first mention that can be shown:
@@ -104,7 +123,7 @@ export RUSHES_CINETIC_DIR=/path/to/cinetic-studio         # only if it is not in
 engine = "graphics/cinetic"
 
 [graphics.params]
-palette = ["#ff3b30", "#ffc914", "#2e86ff"]   # the stroke's colours; empty: the brand accent, else a spectrum
+palette = ["#f2c14e", "#ededef", "#8b8b95"]   # the stroke's colours; empty: the brand accent, else the Rushes palette
 endscreen_layout = "video+subscribe"           # or "2videos+subscribe"
 ```
 

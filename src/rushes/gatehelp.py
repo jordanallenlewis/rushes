@@ -288,6 +288,12 @@ GATE_HELP: dict[str, GateHelp] = {
         "Re-run from the captions stage (it raises the captions over such a clip just clear of its text); if no baseline "
         "is clear, pick a B-roll clip without text at the bottom or move the span in edits.json.",
     ),
+    "card_broll_text": GateHelp(
+        "A card (a footage credit, a lower third) covers text inside the B-roll under it (a chart's axis labels, a year "
+        "counter, a legend). qa.json info.card_broll_text lists the cards and how much of each box sits on the text.",
+        "Set graphics.avoid_text = true (the default) so the card takes a corner clear of the text, or shows only while no "
+        "such clip is on screen; then re-run from the graphics stage. Install tesseract so the text can be read.",
+    ),
     "caption_legibility": GateHelp(
         "A burned caption sits on busy detail it collides with (a B-roll clip's year counter, chart axis or labels in "
         "the caption band) with too little contrast to read. info.caption_legibility lists the cues and what was measured.",
@@ -422,6 +428,13 @@ GATE_HELP: dict[str, GateHelp] = {
         "recorded (unmeasured).",
         "Use a template whose smallest font is at least qa.min_text_px at 1080 lines (calc(Npx * var(--s)) in its "
         "index.html), or lower qa.min_text_px only for a design meant to be small; re-run from graphics / chapterstrip.",
+    ),
+    "end_screen_clear": GateHelp(
+        "The YouTube end screen is not ready for YouTube Studio's elements: it is not 5-20 s long, its sign-off line "
+        "touches an element area, or the speaker's face sits under one; qa.json info.end_screen says which.",
+        'Re-run from graphics with graphics.end_screen.side = "auto" (the video element goes to the side clear of the '
+        'face) or graphics.end_screen.background = "lumen", keep graphics.end_screen.hold within 5-20 s, or set '
+        'graphics.end_screen.layout = "none".',
     ),
     "end_card_full_frame": GateHelp(
         "The end card is not a full-frame closing card: it was skipped, drawn as a small card over the speaker, or its "

@@ -100,6 +100,7 @@ SAFE_SET_KEYS: frozenset[str] = frozenset(
         "sound.sfx_on",
         "sound.sfx_max_per_min",
         "sound.sfx_mute",
+        "sound.sfx_character",
         # matte, skin, bokeh
         "matte.enabled",
         "skin.enabled",
@@ -131,6 +132,7 @@ SAFE_SET_KEYS: frozenset[str] = frozenset(
         "graphics.min_gap",
         "graphics.hold",
         "graphics.backdrop",
+        "graphics.avoid_text",
         # presenter appearances (face / screen layout); the phrase lists are text the solver matches, never paths
         "layout.enabled",
         "layout.mode",

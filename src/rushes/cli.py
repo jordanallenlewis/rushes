@@ -926,6 +926,7 @@ def cmd_bench(args: argparse.Namespace) -> int:
 
 def cmd_publish(args: argparse.Namespace) -> int:
     from .artifacts import read_artifact  # noqa: PLC0415
+    from .endscreen_place import checklist  # noqa: PLC0415
     from .publish.gate import check_publishable  # noqa: PLC0415
     from .publish.youtube import PublishError, build_body, upload  # noqa: PLC0415
     from .util import jload  # noqa: PLC0415
@@ -956,17 +957,22 @@ def cmd_publish(args: argparse.Namespace) -> int:
             snippet=dict(meta["snippet"], title=s["title"][:100] or meta["snippet"]["title"], description=s["text"][:4900]),
         )
     privacy = args.privacy or prof.get("publish.privacy", "private")
+    screen = None if args.short else meta.get("end_screen")  # YouTube Studio only: the API cannot place its elements
     try:
         body, part = build_body(meta, privacy, args.confirm_public)
         if args.dry_run or prof.get("publish.target") == "none":
-            _out(args, {"dry_run": True, "part": part, "body": body}, json.dumps({"part": part, "body": body}, indent=1))
+            dry = {"dry_run": True, "part": part, "body": body, **({"end_screen": screen} if screen else {})}
+            _out(args, dry, "\n".join([json.dumps({"part": part, "body": body}, indent=1), *checklist(screen)]))
             return 0
         res = upload(meta, privacy, args.confirm_public)
     except PublishError as e:
         raise RushesError(
             "publish_refused", str(e), fix="resolve the refusal (privacy, --confirm-public, credentials) and retry"
         ) from e
-    _out(args, res, f"uploaded {res['video_id']} privacy {res['read_back']} (requested {res['requested']})")
+    if screen:
+        res = {**res, "end_screen": screen}
+    lines = [f"uploaded {res['video_id']} privacy {res['read_back']} (requested {res['requested']})", *checklist(screen)]
+    _out(args, res, "\n".join(lines))
     return 0
 
 

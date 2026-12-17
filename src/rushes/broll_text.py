@@ -137,6 +137,35 @@ def lift_for_text(
     return lifted
 
 
+def card_blocks(spans: Sequence[dict], text: dict[int, list[Box]], t0: float, t1: float) -> list[tuple[float, float, Box]]:
+    """``(out0, out1, box)`` of every piece of text inside the B-roll spans that overlap ``[t0, t1)``, each box grown by
+    ``TEXT_MARGIN`` on every side: what a floating card (a footage credit, a lower third) must keep clear of while
+    that span shows."""
+    pad = TEXT_MARGIN
+    return [
+        (float(spans[k]["out0"]), float(spans[k]["out1"]), (b[0] - pad, b[1] - pad, b[2] + 2 * pad, b[3] + 2 * pad))
+        for k, boxes in text.items()
+        if float(spans[k]["out0"]) < t1 and t0 < float(spans[k]["out1"])
+        for b in boxes
+    ]
+
+
+def clear_window(t0: float, t1: float, busy: Sequence[tuple[float, float]], min_s: float) -> tuple[float, float] | None:
+    """The longest stretch of ``[t0, t1]`` (at least ``min_s``) outside every ``busy`` ``(start, end)`` interval: where a
+    card can show while no text-carrying B-roll is on screen. None when there is none."""
+    free, at = [], t0
+    for a, b in sorted(busy):
+        if a > at:
+            free.append((at, min(a, t1)))
+        at = max(at, b)
+        if at >= t1:
+            break
+    if at < t1:
+        free.append((at, t1))
+    free = [(a, b) for a, b in free if b - a >= min_s - EPS]
+    return max(free, key=lambda w: w[1] - w[0]) if free else None
+
+
 def frame_reader(width: int = OCR_WIDTH) -> Callable[[Path, list[float]], list]:
     """``read(clip, seconds) -> [PIL images]``: the clip's frames nearest those seconds, at ``width``, in gray."""
     from PIL import Image  # noqa: PLC0415

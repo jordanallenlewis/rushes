@@ -16,6 +16,7 @@ from dataclasses import dataclass
 LAYOUTS = ("video+subscribe", "2videos+subscribe")
 MIN_VIDEO_S = 25.0  # YouTube allows end screens only on videos at least this long
 MIN_S, MAX_S = 5.0, 20.0  # an end screen lasts 5-20 s
+MARGIN = 0.02  # each slot's safety margin around the element, a share of the frame height
 
 
 @dataclass(frozen=True)
@@ -35,7 +36,7 @@ def slots(layout: str, width: int, height: int) -> list[Slot]:
     if layout not in LAYOUTS:
         raise ValueError(f"end-screen layout must be one of {LAYOUTS}, got {layout!r}")
     W, H = float(width), float(height)
-    m = 0.02 * H
+    m = MARGIN * H
     vw = 0.40 * W
     vh = vw * 9 / 16
     sub = 0.20 * H

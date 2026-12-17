@@ -67,6 +67,28 @@ def test_the_cut_reserves_the_end_cards_hold_after_the_tail_beat(tmp_path):
     assert edl["tail_pad_s"] > plain["tail_pad_s"] and edl["master_tail_s"] == pytest.approx(edl["tail_pad_s"])
 
 
+def test_the_cut_reserves_the_end_screens_hold_and_graphics_uses_it(tmp_path):
+    """#273 on #254: a YouTube end screen gets the same reserved window as the end card, for its own ``hold`` (clamped
+    to YouTube's 5-20 s), so it starts after the tail beat and runs on over the held last picture."""
+    from rushes.stages.cut import build_edl, end_card_hold
+
+    spec = [("Hello", 2.0, 2.4), ("there", 2.5, 2.9), ("everyone.", 3.0, 3.6), ("We're", 3.64, 3.9), ("seeing", 4.0, 4.4)]
+    ctx = _cut_ctx(tmp_path, spec, [(2.0, 4.4)], 10.0)
+    ctx.profile.values["graphics.enabled"] = True
+    screen = {"layout": "video+subscribe", "side": "auto", "hold": 8.0, "title": "", "subtitle": "", "background": "auto"}
+    ctx.profile.values["graphics.end_screen"] = screen
+    assert end_card_hold(ctx) == 8.0
+    ctx.profile.values["graphics.end_screen"] = screen | {"hold": 30.0}
+    assert end_card_hold(ctx) == 20.0  # YouTube's longest end screen
+    ctx.profile.values["graphics.end_screen"] = screen | {"hold": 1.0}
+    assert end_card_hold(ctx) == 5.0  # and its shortest
+    ctx.profile.values["graphics.end_screen"] = screen
+    edl = build_edl(ctx)
+    last_out = edl["runtime"] - edl["tail_s"]
+    end, start = end_card_window(edl, [[last_out - 0.3, last_out, "everyone."]])
+    assert start == pytest.approx(edl["end_card_at"]) and end - start >= 8.0 - 1e-6
+
+
 @pytest.mark.parametrize("lead_pad", [True, False])
 def test_a_signed_off_edit_without_lead_pad_still_holds_the_end_card_after_the_speech(tmp_path, lead_pad):
     """Review F1 (#254): with review.signoff on and cut.lead_pad off the cut still reserves the end card's hold.min,

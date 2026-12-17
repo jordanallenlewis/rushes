@@ -146,6 +146,10 @@ markers = [
 
 [dependency-groups]
 dev = ["pytest>=8", "ruff>=0.6", "hypothesis>=6.100", "ty", "pytest-xdist>=3.8", "mcp>=2.3,<3", "httpx>=0.27"]  # pytest-xdist, execnet, mcp: MIT; httpx (BSD-3): the serve test client
+# The optional earshot sound-effect provider (MIT, docs/generate.md), installed from its upstream repository at the
+# v1.0.0 commit: `uv sync --group earshot`. A dependency group, not an extra: PyPI rejects a published package whose
+# metadata names a git URL, and the PyPI project called "earshot" is an unrelated library. Nothing of it is vendored.
+earshot = ["earshot @ git+https://github.com/Leonxlnx/earshot@7a7f7c5c70d4a763a1eca4b3666af7c77e313f97"]  # MIT; v1.0.0
 
 [tool.towncrier]
 # One file per change in changelog.d/ (no PR ever edits CHANGELOG.md, so PRs never conflict over it); the release

@@ -181,6 +181,7 @@ _DICT_KEYS = {
     "broll.inserts",
     "graphics.lower_third",
     "graphics.end_card",
+    "graphics.end_screen",
     "graphics.title_card",
     "graphics.callouts",
 }

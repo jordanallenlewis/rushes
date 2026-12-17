@@ -85,8 +85,9 @@ def test_sound_keys_are_safe_and_the_library_path_is_not():
     from rushes.schema import SPEC
     from rushes.setkeys import is_safe_set_key
 
+    # sfx_source picks a generation provider, like the [generate] section: never from a remote caller
     for name in SPEC["sound"]:
-        assert is_safe_set_key(f"sound.{name}") == (name != "library"), name
+        assert is_safe_set_key(f"sound.{name}") == (name not in ("library", "sfx_source")), name
 
 
 def test_sound_track_id_pattern_refuses_paths():
