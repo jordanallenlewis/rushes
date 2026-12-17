@@ -20,6 +20,7 @@ from ..artifacts import read_artifact, write_artifact
 from ..audio import chain as voice_chain
 from ..audio import soundrun
 from ..audio.chain import room_tone
+from ..audio.dsp import TAIL_FADE_S
 from ..audiolab import dynamics_gates, measure
 from ..edges import click_spans
 from ..gatehelp import explain, failure, track_hint
@@ -398,7 +399,7 @@ def _voice(ctx: Ctx, A: dict, edit: Path, words: list[tuple[float, float]], edl:
         rep = voice_chain.finish(
             edit,
             words,
-            {**A, "sfx": [], "max_pause_floor": max_floor, "max_boom": max_boom},
+            {**A, "sfx": [], "max_pause_floor": max_floor, "max_boom": max_boom, "tail_s": held_tail_s(edl)},
             ctx.work,
             beds_fn=beds_fn,
         )
@@ -407,6 +408,10 @@ def _voice(ctx: Ctx, A: dict, edit: Path, words: list[tuple[float, float]], edl:
         raise StageFailed(f"audio: {cause} ({e})", kind="gate_failed", fix=fix) from e
     check_buses(ctx)
     rep["sound"] = soundrun.finish_report(ctx, sound, rep["stages"].pop("sound", None))
+    if tail := rep["stages"].pop("tail", None):  # the mix runs on under the held tail: say whether music carries it
+        last = max((d for d in rep["sound"]["decisions"] if d.get("kind") == "music"), key=lambda d: d["t1"], default={})
+        music = bool(A.get("music")) or bool(last.get("chosen"))
+        rep["tail"] = tail | {"music": music}
     fin, target = rep["out"], float(A["target_lufs"])
     tol, tpmax = float(ctx.p("qa.loudness_tolerance", 1.0)), float(ctx.p("qa.max_true_peak", -1.0))
     lim = dict(
@@ -447,6 +452,13 @@ def _voice(ctx: Ctx, A: dict, edit: Path, words: list[tuple[float, float]], edl:
         raise _gate_failure(ctx, failed, facts, details)
 
 
+def held_tail_s(edl: dict) -> float:
+    """The held last picture the render puts after the edit (``edl.json`` ``tail_pad_s``, whole output frames): the
+    time under the end card that a music bed carries on into and closes in."""
+    fps = output_fps(edl)
+    return round(max(0.0, float(edl.get("tail_pad_s") or 0.0)) * fps) / fps
+
+
 def _inputs(ctx: Ctx) -> list[Path]:
     """The cut's files, and the sound library's files the beds may use (hashed: a changed track re-runs audio)."""
     files = [ctx.w(f) for f in ("voice.wav", "edl.json", "words.json")] + soundrun.library_files(ctx)
@@ -457,7 +469,7 @@ def _inputs(ctx: Ctx) -> list[Path]:
 
 @stage(
     "audio",
-    version=3,
+    version=4,
     reads=[
         *("audio", "cut.fade_ms", "qa.loudness_tolerance", "qa.max_true_peak"),
         *("qa.min_crest", "qa.max_limiter_share", "qa.max_pause_floor", "qa.max_boom", "qa.warn_only"),
@@ -569,11 +581,18 @@ def audio(ctx: Ctx) -> None:
     check_buses(ctx)
     mixed = voice
     if A["music"]:
+        import soundfile as sf  # noqa: PLC0415
+
         mp = Path(A["music"]).expanduser()
         if not mp.exists():
             raise StageFailed(f"music bed not found: {mp}")
         mixed = ctx.w("voice_music.wav")
         duck = float(A["music_duck_db"])
+        # the bed runs on under the held tail (the end card) and fades out at the master's end, after the last word
+        tail = held_tail_s(edl)
+        total = float(sf.info(str(voice)).duration) + tail
+        last = max((b for _a, b in words), default=total - 1.5)
+        f0 = min(max(last, total - TAIL_FADE_S), total - 0.2)
         run(
             [
                 "ffmpeg",
@@ -587,8 +606,10 @@ def audio(ctx: Ctx) -> None:
                 "-i",
                 mp,
                 "-filter_complex",
-                f"[1:a]aformat=sample_rates=48000:channel_layouts=mono,volume=-{duck}dB[m];[m][0:a]sidechaincompress=threshold=0.02:ratio=8:attack=50:release=600[md];"
-                f"[0:a][md]amix=inputs=2:duration=first:normalize=0[out]",
+                (f"[0:a]apad=pad_dur={tail:.6f},asplit[vs][vm];" if tail > 0 else "[0:a]asplit[vs][vm];")
+                + f"[1:a]aformat=sample_rates=48000:channel_layouts=mono,volume=-{duck}dB[m];[m][vs]sidechaincompress=threshold=0.02:ratio=8:attack=50:release=600,"
+                f"afade=t=out:st={f0:.4f}:d={total - f0:.4f}:curve=hsin[md];"
+                f"[vm][md]amix=inputs=2:duration=first:normalize=0[out]",
                 "-map",
                 "[out]",
                 "-c:a",
@@ -596,7 +617,9 @@ def audio(ctx: Ctx) -> None:
                 mixed,
             ]
         )
-        rep["steps"].append(f"music bed {mp.name}, ducked")
+        rep["steps"].append(f"music bed {mp.name}, ducked, fading out {f0:.2f}-{total:.2f} s under the held tail")
+        if tail > 0:
+            rep["tail"] = {"s": round(tail, 4), "music": True}
     target, tp = float(A["target_lufs"]), float(A["true_peak"])
     if which("ffmpeg-normalize"):
         run(

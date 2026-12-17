@@ -1,0 +1,1 @@
+With a music bed, the mix now runs on under the end card (the held last picture after the speech) and the music fades out at the end of the video, instead of stopping with the last word and leaving the card silent; a new `end_card_music` QA gate fails a silent end card or a bed that stops abruptly.

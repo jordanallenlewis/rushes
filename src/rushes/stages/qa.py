@@ -362,6 +362,7 @@ def delivery_audio_gates(r: QARun, wav: Path, env: np.ndarray) -> None:
         from .audio import _words_out
 
         words = _words_out(r.ctx, r.edl["pieces"], set(r.edl.get("trimmed_words") or []))
+    end_card_music_gate(r, env, offset, words)
     joins = [p["out1"] for p in r.edl["pieces"][:-1]]
     drops = word_end_drops(env[round(offset * 100) :], words, joins)
     if drops:
@@ -512,6 +513,67 @@ def end_card_clear_of_speech_gate(r: QARun) -> None:
     r.info["end_card_clear_of_speech"] = info
     if r.Q.get("end_card_over_speech", False):
         r.warn_only.add("end_card_clear_of_speech")
+
+
+END_CARD_BED_DB = 30.0  # dB: under the end card a music bed plays at most this far under the speech (else: silent)
+END_CARD_CLOSE_DB = 15.0  # dB: the bed's last 50 ms sit at least this far under its level on the card (a fade, not a stop)
+
+
+def music_at_end(aj: dict) -> bool:
+    """The audio stage's mix ends on a music bed (``work/audio.json``): an explicit ``audio.music`` bed in either
+    chain, or the soundscape's track for the last section (``sound.music_where`` may leave the outro without one)."""
+    if "music" in (aj.get("tail") or {}):
+        return bool(aj["tail"]["music"])
+    if (aj.get("stages") or {}).get("music") or any(str(s).startswith("music bed") for s in aj.get("steps") or []):
+        return True
+    music = [d for d in (aj.get("sound") or {}).get("decisions") or [] if d.get("kind") == "music"]
+    return bool(music) and bool(max(music, key=lambda d: float(d.get("t1") or 0.0)).get("chosen"))
+
+
+def end_card_music_check(env: np.ndarray, card: tuple[float, float], words: list, hop: float = 0.01) -> tuple[bool, dict]:
+    """``end_card_music``: with a music bed, the end card (``card``, master time) is not silent and the bed closes
+    cleanly. ``env``: the master's RMS level per ``hop`` (dBFS); ``words``: ``(t0, t1)`` in master time. The card's
+    first half (median, where the closing fade has barely begun) must sit within ``END_CARD_BED_DB`` of the speech's
+    median level, and its last 50 ms ``END_CARD_CLOSE_DB`` under that: the bed faded out instead of stopping."""
+    t0, t1 = card
+    n = len(env)
+
+    def span(a: float, b: float) -> np.ndarray:
+        i, j = max(0, min(n, round(a / hop))), max(0, min(n, round(b / hop)))
+        return env[i:j]
+
+    speech = np.concatenate([span(float(a), float(b)) for a, b in words] or [np.zeros(0)])
+    first = span(t0, t0 + max(0.3, (t1 - t0) / 2))
+    close = span(t1 - 0.05, t1)
+    if not speech.size or not first.size or not close.size:
+        return True, {"skipped": "no speech or no card in the master's audio"}
+    sp, lv, end = float(np.median(speech)), float(np.median(first)), float(np.max(close))
+    audible = lv >= sp - END_CARD_BED_DB
+    clean = end <= lv - END_CARD_CLOSE_DB
+    info = {
+        "card_s": [round(t0, 3), round(t1, 3)],
+        "speech_dbfs": round(sp, 1),
+        "card_dbfs": round(lv, 1),
+        "floor_dbfs": round(sp - END_CARD_BED_DB, 1),
+        "close_dbfs": round(end, 1),
+        "silent": not audible,
+        "abrupt": audible and not clean,
+    }
+    return audible and clean, info
+
+
+def end_card_music_gate(r: QARun, env: np.ndarray, offset: float, words: list) -> None:
+    """``end_card_music`` (`end_card_music_check`) on the delivered audio, when the run has a music bed
+    (``work/audio.json``) and an end card (``work/graphics.json``)."""
+    if not music_at_end(r.art("work/audio.json", "audio", {}) or {}):
+        return
+    cues = [c for c in (r.art("work/graphics.json", "graphics", {}) or {}).get("cues") or [] if c.get("kind") == "end-card"]
+    if not cues or not words:
+        return
+    card = (float(cues[-1]["out0"]) + offset, min(float(cues[-1]["out1"]) + offset, len(env) / 100))
+    ok, info = end_card_music_check(env, card, [(float(w[0]) + offset, float(w[1]) + offset) for w in words])
+    r.gates["end_card_music"] = ok
+    r.info["end_card_music"] = info
 
 
 def sfx_speech_check(events: list[dict], words: list, tol: float = 1e-3) -> tuple[bool | None, dict]:
