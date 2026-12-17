@@ -370,8 +370,74 @@ def test_measured_expressions_of_a_static_camera_count_as_distinct(tmp_path):
         + ["-pix_fmt", "yuv420p", still],
         check=True,
     )
-    rows = [_picked(1.0), _picked(3.5), _picked(6.0)]
+    rows = [_picked(t, expression_distinct=True) for t in (1.0, 3.5, 6.0)]
     picked = _distinct_frames(rows, still, tmp_path, 3, 10)
-    assert [row["t"] for row in picked] == [1.0, 3.5, 6.0]  # one locked-off shot, three measured expressions
+    assert [row["t"] for row in picked] == [1.0, 3.5, 6.0]  # one locked-off shot, three measured-apart expressions
     unmeasured = [{"t": 1.0}, {"t": 3.5}]
     assert len(_distinct_frames(unmeasured, still, tmp_path, 3, 10)) == 1  # unmeasured frames still need a new picture
+
+
+def _same_picture(monkeypatch):  # noqa: ANN001, ANN202
+    from rushes.stages import thumbnails as thumbnail_stage
+
+    def grab(_src, _at, dst, _exposure=""):  # noqa: ANN001, ANN202
+        Image.new("RGB", (64, 36), (128, 128, 128)).save(dst)
+        return dst
+
+    monkeypatch.setattr(thumbnail_stage, "_grab", grab)
+
+
+def test_measured_but_identical_expressions_still_need_a_new_picture(tmp_path, monkeypatch):
+    """Review F1: a measured face alone does not prove a different expression (the picker's fill pass keeps frames
+    apart only in time), so three identical expressions of one locked-off shot are one candidate, not three."""
+    from rushes.stages.thumbnails import _distinct_frames
+
+    _same_picture(monkeypatch)
+    same = {"mouth_open": False, "mar": 0.03, "smile": 0.0, "embedding": [0.1, 0.2]}
+    rows = [_picked(t, expression=dict(same)) for t in (1.0, 3.5, 6.0)]
+    assert [row["t"] for row in _distinct_frames(rows, tmp_path / "x.mp4", tmp_path, 3, 10)] == [1.0]
+    # the picker's fill-pass frames carry expression_distinct=False: still one picture
+    filled = [_picked(t, expression=dict(same), expression_distinct=t == 1.0) for t in (1.0, 3.5, 6.0)]
+    assert len(_distinct_frames(filled, tmp_path / "x.mp4", tmp_path, 3, 10)) == 1
+    # expression records measured apart count as distinct even when the whole-frame hash is the same
+    apart = [_picked(t, expression={**same, "embedding": [e, 0.2]}) for t, e in ((1.0, 0.1), (3.5, 0.5), (6.0, 0.9))]
+    assert [row["t"] for row in _distinct_frames(apart, tmp_path / "x.mp4", tmp_path, 3, 10)] == [1.0, 3.5, 6.0]
+
+
+def test_edge_halo_fails_its_gate_at_the_profile_limit():
+    """Review F2: the measured cut-out halo is enforced, not only reported."""
+    from rushes.stages.thumbnails import MAX_EDGE_HALO, _gate_results
+
+    metrics = {
+        "min_text_height_px_at_320": 40.0,
+        "skin_clipped_fraction": 0.0,
+        "text_clipped": False,
+        "subject_straight_vertical_edge_px": 0,
+        "subject_bleeds_off_frame": False,
+    }
+    row = _picked(1.0)
+    clean = _gate_results({**metrics, "edge_halo": MAX_EDGE_HALO}, row, True, False, None, 10, 720)
+    assert clean["edge_halo"] and all(clean.values())
+    halo = _gate_results({**metrics, "edge_halo": MAX_EDGE_HALO + 1}, row, True, False, None, 10, 720)
+    assert halo["edge_halo"] is False
+    assert _gate_results({**metrics, "edge_halo": 5.0}, row, True, False, None, 10, 720, max_edge_halo=6.0)["edge_halo"]
+
+
+@ffmpeg_only
+def test_thumbnails_stage_fails_a_card_with_an_edge_halo(ctx_factory, tmp_path, monkeypatch):
+    from rushes.pipeline import load_stages, run_stage
+    from rushes.stages import thumbnails as thumbnail_stage
+
+    original = thumbnail_stage.render_brief
+
+    def haloed(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
+        rendered = original(*args, **kwargs)
+        rendered.metrics["edge_halo"] = 12.0
+        return rendered
+
+    monkeypatch.setattr(thumbnail_stage, "render_brief", haloed)
+    ctx = _stage_ctx(ctx_factory, tmp_path, face=False)
+    assert run_stage(ctx, load_stages()["thumbnails"])
+    cards = read_artifact(ctx.o("thumbnails.json"), "thumbnails")
+    assert cards and all(card["gates"]["edge_halo"] is False and card["pass"] is False for card in cards)
+    assert all(any("halo" in reason for reason in card["needs_a_look_reasons"]) for card in cards)

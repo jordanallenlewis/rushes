@@ -1662,6 +1662,12 @@ SPEC: dict[str, dict[str, tuple]] = {
             "percentile); softer faces rank below every sharp one and fail gate frame_flattering.",
             {"minimum": 0, "maximum": 1.5},
         ),
+        "max_edge_halo": (
+            F,
+            "Largest mean brightness lift (luma 0-255) the composite may show in a 6 px ring just outside the cut-out "
+            "over the plate there: a bright fringe carried over from the source background (gate edge_halo).",
+            {"minimum": 0, "maximum": 255},
+        ),
         "defringe_px": (
             F,
             "Cut-out edge defringe band at 2160p (scaled with the frame): a light rim or wall spill inside the matte "

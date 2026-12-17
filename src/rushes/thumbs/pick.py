@@ -1476,6 +1476,7 @@ def _pick_faces(
         # waits for the second pass (it cannot prove a distinct expression, and ranks below every measured frame).
         picks: list[tuple[float, dict, float]] = []
         picked_m: list[dict | None] = []
+        proven: list[bool] = []  # this pick's expression was measured apart from every earlier pick
         for _score, t, m, record, lk in ranked:
             if meas and not m:
                 continue
@@ -1485,6 +1486,7 @@ def _pick_faces(
             ):
                 picks.append((t, record, lk))
                 picked_m.append(m)
+                proven.append(bool(meas) and bool(m) and all(d is not None for d in distances))
             if len(picks) == n:
                 break
         if len(picks) < n:
@@ -1492,6 +1494,7 @@ def _pick_faces(
                 if all(t != old[0] for old in picks) and all(abs(t - old[0]) >= MIN_GAP_S for old in picks):
                     picks.append((t, record, lk))
                     picked_m.append(m)
+                    proven.append(False)  # apart in time only: the stage must still see a different picture
                 if len(picks) == n:
                     break
         if meas and ear:
@@ -1505,7 +1508,8 @@ def _pick_faces(
                 total, better, _m = scored(best, lk, closed_mouth_fallback=closed_fallback)
                 refined.append((best, better, lk) if total > 0 else (t, record, lk))
             picks = refined
-        for _t, record, _lk in picks:
+        for i, (_t, record, _lk) in enumerate(picks):
+            record["expression_distinct"] = proven[i]
             record["limits"] = dict(lim)
             record["relax_step"] = step_i
             if head_cropped:

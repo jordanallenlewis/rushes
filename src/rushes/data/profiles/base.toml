@@ -420,6 +420,7 @@ min_eye_open = 0.92
 max_pucker = 0.15
 max_mouth_open = 0.08
 min_face_sharpness = 0.85
+max_edge_halo = 3.0
 defringe_px = 40.0
 
 [thumbnails.creative]

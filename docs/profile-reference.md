@@ -530,6 +530,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `max_pucker` | number | 0..1 | Picked frames: the most pursed or funnelled lips (Face Landmarker mouthPucker/mouthFunnel, 0-1) a frame may show (gate frame_flattering). |
 | `max_mouth_open` | number | 0..0.5 | Picked frames: the widest inner-lip gap over mouth width (MAR) a frame may show; above it the lips are apart mid-word, unless it is a real smile (mouthSmile >= 0.5, MAR <= 0.18, jawOpen <= 0.12) (gate frame_flattering). |
 | `min_face_sharpness` | number | 0..1.5 | Picked frames: face-crop focus (variance of the Laplacian) over the take's sharp-face level (90th percentile); softer faces rank below every sharp one and fail gate frame_flattering. |
+| `max_edge_halo` | number | 0..255 | Largest mean brightness lift (luma 0-255) the composite may show in a 6 px ring just outside the cut-out over the plate there: a bright fringe carried over from the source background (gate edge_halo). |
 | `defringe_px` | number | 0..160 | Cut-out edge defringe band at 2160p (scaled with the frame): a light rim or wall spill inside the matte edge is pulled to the subject's colour and its soft ramp tightened (0 = off; gate edge_halo). |
 
 ## [shorts]

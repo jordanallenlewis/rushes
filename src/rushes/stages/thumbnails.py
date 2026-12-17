@@ -26,7 +26,14 @@ from ..thumbs.compositor import render_brief
 from ..thumbs.context import broll_frames
 from ..thumbs.creative import CreativeRequest, plain_creative, write_creative
 from ..thumbs.cutout import cached_cutout
-from ..thumbs.pick import LIMITS, frame_flattering, pick_frame_scores, pick_frames
+from ..thumbs.pick import (
+    EXPRESSION_DISTANCE,
+    LIMITS,
+    expression_distance,
+    frame_flattering,
+    pick_frame_scores,
+    pick_frames,
+)
 from ..timeline import video_offset_s
 from ..util import log, run
 
@@ -238,6 +245,9 @@ def _grab(src: str, at: float, dst: Path, exposure: str = "") -> Path:
     return dst
 
 
+MAX_EDGE_HALO = 3.0  # mean luma lift (0-255) of a ring just outside the cut-out over the plate; thumbnails.max_edge_halo
+
+
 def _phash(image: Image.Image) -> int:
     gray = np.asarray(image.convert("L").resize((9, 8), Image.Resampling.LANCZOS), np.int16)
     return int("".join("1" if value else "0" for value in (gray[:, 1:] > gray[:, :-1]).ravel()), 2)
@@ -247,10 +257,15 @@ def _hash_distance(left: int, right: int) -> int:
     return (left ^ right).bit_count()
 
 
-def _expression_measured(row: dict) -> bool:
-    """The picker measured this frame's face (eyes and mouth), so it already kept it apart from the other picks by
-    time and by expression; a whole-frame hash cannot tell two expressions of one locked-off camera apart."""
-    return row.get("eye_open") is not None and (row.get("expression") or {}).get("mar") is not None
+def _expressions_distinct(row: dict, other: dict) -> bool:
+    """The two picked frames show measurably different expressions, so a whole-frame hash (which cannot tell two
+    expressions of one locked-off camera apart) need not also differ. True when the picker measured both apart in its
+    first pass (``expression_distinct``; its fill pass keeps frames apart only in time), or when their expression
+    records are at least `EXPRESSION_DISTANCE` apart. Merely having a measured face proves nothing."""
+    if row.get("expression_distinct") and other.get("expression_distinct"):
+        return True
+    distance = expression_distance(row.get("expression"), other.get("expression"))
+    return distance is not None and distance >= EXPRESSION_DISTANCE
 
 
 def flattering_first(rows: list[dict]) -> list[dict]:
@@ -268,13 +283,10 @@ def _distinct_frames(rows: list[dict], rush: Path, work: Path, count: int, minim
         at = float(row["t"])
         path = _grab(str(rush), at, work / f"candidate-{len(selected) + 1}-{at:.3f}.png", exposure)
         value = _phash(Image.open(path))
-        measured = _expression_measured(row)
         if selected and (
             any(abs(at - old["t"]) < 0.45 for old in selected)
             or any(
-                _hash_distance(value, old["phash"]) < minimum
-                for old in selected
-                if not (measured and _expression_measured(old["score"]))
+                _hash_distance(value, old["phash"]) < minimum for old in selected if not _expressions_distinct(row, old["score"])
             )
         ):
             path.unlink(missing_ok=True)
@@ -477,6 +489,7 @@ def _gate_results(
     duplicate_distance: int | None,
     minimum_distance: int,
     canvas_height: int,
+    max_edge_halo: float = MAX_EDGE_HALO,
 ) -> dict[str, bool]:
     eye = row.get("eye_open")
     return {
@@ -490,6 +503,7 @@ def _gate_results(
         "subject_vertical_edge": float(metrics.get("subject_straight_vertical_edge_px", 0)) < canvas_height * 0.12,
         "subject_not_bleeding": not bool(metrics["subject_bleeds_off_frame"]),
         "distinct_candidate": duplicate_distance is None or duplicate_distance >= minimum_distance,
+        "edge_halo": float(metrics.get("edge_halo", 0.0)) <= max_edge_halo,
     }
 
 
@@ -780,6 +794,7 @@ def thumbnails(ctx: Ctx) -> None:
             duplicate_distance,
             int(settings.get("min_phash_distance", 10)),
             height,
+            float(settings.get("max_edge_halo", MAX_EDGE_HALO)),
         )
         hard_failures = [name for name in ("skin_not_clipped", "subject_vertical_edge", "text_not_clipped") if not gates[name]]
         reasons: list[str] = []
@@ -798,6 +813,8 @@ def thumbnails(ctx: Ctx) -> None:
             reasons.append("the requested plate was unavailable; the procedural plate was used")
         if creative_brief.get("panel") is not None and "panel" not in assembled.assets:
             reasons.append("the requested panel was unavailable or failed its privacy check")
+        if not gates["edge_halo"]:
+            reasons.append(f"a bright halo rims the cut-out (edge_halo {float(rendered.metrics['edge_halo']):.1f})")
         if "source edge visible: needs a look" in assembled.notes:
             reasons.append("source edge visible: needs a look")
         reasons.extend(note for note in asset_notes if note.startswith("provider plate unavailable"))
