@@ -939,14 +939,16 @@ SPEC: dict[str, dict[str, tuple]] = {
             "file: glob in the take folder (kept out of ingest.main and ingest.cam); phrases: spoken words that place "
             "it (case-insensitive, the last word a prefix); kind: data (a chart or map to read: stays up min_read_s, "
             "eased in and out) or footage; min_s / max_s: span length (default 4 / 14); min_read_s: a data span runs "
-            "on through the next sentences to at least this, or is left out (default 8 for data, -1 = default); "
+            "on through the next sentences to at least this fully visible (fades not counted), or is left out (default 8 for "
+            "data, capped at max_s, -1 = default); any insert whose picture is dense with text, axes or outlines is a "
+            "data visual too and stays up its measured read time (2.5-8 s), above max_s if need be; "
             "window: which part of the clip shows: auto (a time hint, a spoken year, the end of a cumulative "
             "animation, else the start), start or end; at_s: clip second the window starts at (-1 = none); years: "
             "[first, last] year the clip runs through, so a spoken year or decade picks the window; cumulative: the "
             "animation builds up to its end (auto shows the end); playback: restart (from the clip start each time) "
             "or continue; overrun: hold (freeze the last frame), slow (stretch the window down to half speed, then "
             "hold) or loop (crossfaded); layout: screen+cam (the speaker in the camoverlay card over it) or screen "
-            "(B-roll only); transition_s: this insert's crossfade (data: 1 s eased; -1 = default).",
+            "(B-roll only); transition_s: this insert's crossfade (data: 0.2 s eased; -1 = default).",
             {
                 "additionalProperties": {
                     "type": "object",
@@ -1393,6 +1395,12 @@ SPEC: dict[str, dict[str, tuple]] = {
         "width": (I, "Master width in pixels.", {"minimum": 16, "maximum": 7680}),
         "height": (I, "Master height in pixels.", {"minimum": 16, "maximum": 4320}),
         "fps": (F, "Master frame rate; 0 = keep the source rate.", {"minimum": 0, "maximum": 240}),
+        "upscale": (
+            B,
+            "false = a source smaller than width x height in both directions renders at its own size (same aspect as "
+            "width x height, no side below the source's); true = always render at width x height.",
+            {},
+        ),
         "audio_bitrate": (S, "AAC bitrate of the master (stereo; YouTube recommends 384k).", {}),
         "intro": (S, "Path to an intro clip joined before the edit (empty = none).", {}),
         "outro": (S, "Path to an outro clip joined after the edit (empty = none).", {}),
@@ -1604,6 +1612,37 @@ SPEC: dict[str, dict[str, tuple]] = {
             },
         ),
         "count": (I, "Number of thumbnail candidates.", {"minimum": 0, "maximum": 12}),
+        "style": (
+            S,
+            "Thumbnail style: face is the face-led design (the presenter cut out over a plate with a headline); band "
+            "is the headline band (one full-bleed real frame, one solid band, one line of condensed type with up to "
+            "two accent words), for commentary, news, reviews, tips lists and series; auto takes band when no "
+            "presenter frame passes the face gates, else face.",
+            {"enum": ["face", "band", "auto"]},
+        ),
+        "band": (
+            D,
+            "The headline-band style (thumbnails.style = band).",
+            {
+                "additionalProperties": False,
+                "properties": {
+                    "position": {
+                        "type": S,
+                        "enum": ["auto", "top", "bottom"],
+                        "description": "Where the band sits: auto takes the side that covers no face and the least detail.",
+                    },
+                    "series_text": {
+                        "type": S,
+                        "description": "A fixed headline for a recurring series (one line, up to six words); wrap the accent words in asterisks, e.g. 'THIS WEEK IN *CODE*'. Empty: the creative headline.",
+                    },
+                    "accent": {
+                        "type": S,
+                        "pattern": "^(auto|#[0-9a-fA-F]{6})$",
+                        "description": "Accent colour of the keywords: auto takes the frame's dominant saturated hue; #RRGGBB fixes it. Either is lifted towards white until it reaches 7:1 contrast on the band.",
+                    },
+                },
+            },
+        ),
         "width": (I, "Thumbnail width.", {"minimum": 64}),
         "height": (I, "Thumbnail height.", {"minimum": 64}),
         "presenter_source": (
@@ -1661,6 +1700,12 @@ SPEC: dict[str, dict[str, tuple]] = {
             "Picked frames: face-crop focus (variance of the Laplacian) over the take's sharp-face level (90th "
             "percentile); softer faces rank below every sharp one and fail gate frame_flattering.",
             {"minimum": 0, "maximum": 1.5},
+        ),
+        "max_edge_halo": (
+            F,
+            "Largest mean brightness lift (luma 0-255) the composite may show in a 6 px ring just outside the cut-out "
+            "over the plate there: a bright fringe carried over from the source background (gate edge_halo).",
+            {"minimum": 0, "maximum": 255},
         ),
         "defringe_px": (
             F,

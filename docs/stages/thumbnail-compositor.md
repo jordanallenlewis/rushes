@@ -38,10 +38,13 @@ use floating-point values from 0 to 1.
   range. The delta applies to the whole subject and never targets an absolute face brightness; gain is reduced if needed to retain
   the skin-clipping limit.
 - `subject.rims` contains `side` (`-1` or `1`), `hot` and `cool` colours, one or two `opacity` values, and optional rim width,
-  power, colour bounce, and bounce direction.
+  power, colour bounce, and bounce direction. On the head (everything above the chin line) the rim keeps its brightness but
+  loses its hue, so a coloured rim never tints hair or skin purple or blue; clothes keep the coloured light.
 - `subject.edge_cleanup` controls optional guided alpha refinement, multilevel foreground colour estimation, cool-edge skin
   recolouring, inner edge-band darkening, plate light wrap, and the contact shadow. Foreground colour estimation needs the `thumbs`
-  extra.
+  extra. `edge_px` re-centres the matte's soft ramp on its 0.5 contour, that many pixels wide at the output scale (the assembler
+  sets 1.5 px below 1440p, 2 px above): a model matte scaled up to the subject carries a ramp tens of pixels wide that still holds
+  the source background, which reads as a pale halo and a pasted-on edge on a new plate.
 - `panel` is optional. It contains `file`, pixel `crop`, `tilt` in degrees, `perspective`, destination `x` and `y`, output `width`,
   and a `glow` colour. The compositor applies the reference UI lift, local contrast, saturation, rounded mask, gradient border,
   perspective, shadow, and glow.
@@ -54,7 +57,9 @@ The returned metrics include `skin_clipped_fraction` (inner-face pixels with a c
 `subject_match_gain`, `subject_match_cast` (Lab a/b delta), `subject_straight_vertical_edge_px`,
 `subject_straight_horizontal_edge_px`, `subject_bottom_gap`, `subject_bottom_contact_fraction`, `text_block_area_fraction`,
 `text_block_width_fraction`, `text_block_height_fraction`, `plate_text_contrast`, one `text_visible_fraction` per line,
-`text_clipped`, `min_text_height_px_at_320`, and `subject_bleeds_off_frame`. The vertical-edge metric is the longest run of
+`text_clipped`, `min_text_height_px_at_320`, `subject_bleeds_off_frame` (the head, everything above the chin line, leaves the
+canvas at the top or a side; shoulders running off the bottom are the intended bust framing), and `edge_halo` (mean luma, 0-255, by
+which the composite within 6 px outside the subject's contour is brighter than the plate). The vertical-edge metric is the longest run of
 full-canvas rows whose placed subject alpha crosses 0.5 at nearly the same x coordinate (within 3 px) along a placed source-frame
 side, excluding transitions within 1.5% of either canvas side. A run at least 12% of canvas height is the
 `subject_vertical_edge` hard-gate failure. The horizontal equivalent excludes the canvas top and fails at 12% of canvas width.
@@ -71,7 +76,9 @@ and writes crop-relative subject PNGs under the requested work directory. With n
 fallback and reports that fallback in `AssembleResult.notes`.
 
 Optional panels are fail-closed: `choose_panel_crop` requires OCR, rejects likely personal data or credentials and uncertain large
-text, and then selects a sharp, dense 16:10 source region at least 1200 pixels wide. A rejected panel is omitted from the brief and
+text, and then selects a sharp, dense 16:10 source region at least 1200 pixels wide, preferring tighter crops (40-75% of the
+widest) so the panel shows fewer, larger elements. The compositor keeps the panel's own tones and colours; it adds only
+local clarity. A rejected panel is omitted from the brief and
 the reason is returned in `notes`. `plate_usable(path)` rejects a plate when a dark corner wedge survives its safe inset.
 `plain_brief` provides the deterministic one-title, subject-right, first-plate fallback.
 

@@ -449,3 +449,26 @@ def test_public_nasa_face_tone_matches_v9a_without_clipping(tmp_path, public_ass
     assert reference_p90 - 18 <= auto_p90 <= reference_p90
     assert auto_chroma == pytest.approx(reference_chroma, rel=0.15)
     assert rendered.metrics["skin_clipped_fraction"] <= 0.005
+
+
+def test_panel_crop_zooms_to_fewer_larger_elements():
+    from rushes.thumbs.assemble import _ranked_panel_crops
+
+    # a 4K screen with the same dense widgets everywhere: the best crop is a tighter region (bigger in the panel)
+    image = Image.new("RGB", (3840, 2160), (20, 22, 28))
+    draw = ImageDraw.Draw(image)
+    for y in range(40, 2120, 60):
+        for x in range(40, 3800, 240):
+            draw.rounded_rectangle((x, y, x + 200, y + 36), radius=8, fill=(60 + (x // 40) % 140, 150, 220))
+    best = _ranked_panel_crops(image)[0]
+    widest = round(2160 * 16 / 10)
+    assert best[2] - best[0] < 0.6 * widest
+    assert best[2] - best[0] >= 1200
+
+    # a screen whose structure sits in one corner and is empty elsewhere: the crop follows the content
+    image = Image.new("RGB", (3840, 2160), (20, 22, 28))
+    draw = ImageDraw.Draw(image)
+    for y in range(1300, 2100, 50):
+        draw.rectangle((2400, y, 3760, y + 20), fill=(220, 220, 230))
+    x0, y0, x1, y1 = _ranked_panel_crops(image)[0]
+    assert x1 > 2400 and y1 > 1300

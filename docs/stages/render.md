@@ -78,6 +78,7 @@ Alternatives:
 | `render.width` | `1920` | Master width in pixels. |
 | `render.height` | `1080` | Master height in pixels. |
 | `render.fps` | `0.0` | Master frame rate; 0 keeps the source rate. |
+| `render.upscale` | `false` | `false`: a main rush smaller than `width` x `height` in both directions is rendered at its own size (see below). `true`: always `width` x `height`. |
 | `render.audio_bitrate` | `"320k"` | AAC bitrate. |
 | `render.intro` | `""` | Intro clip; joined before the edit unless `intro.place = "after_hook"`. |
 | `render.outro` | `""` | Outro clip joined after the edit. |
@@ -90,6 +91,14 @@ Alternatives:
 | `hardware.quality` | `20` | CRF, CQ or QP scale; lower is better. 18 to 22 is visually lossless for most footage. |
 | `captions.burn` | `true` | Burn captions in. |
 | `brand_values.font_dir` | from the brand file | Font folder passed to libass. |
+
+**No upscaling.** A 640x360 rush under the default 1920x1080 frame renders at 640x360: upscaling costs encode time
+and file size and adds no detail. The frame keeps the profile's aspect ratio, and its sides are the smallest even
+sizes not below the rush's (a 640x480 rush under 1920x1080 gives 854x480). The cap applies only when the main rush
+(after rotation) is smaller in both directions, so a landscape rush under a vertical profile keeps the profile's size.
+It is applied when the run starts, so every stage, the QA `resolution` gate and the cache keys use the same size, and
+`rushes explain` shows `render.width` from `source size (render.upscale = false)`. A profile or platform that needs a
+fixed size sets `render.upscale = true`.
 
 Intro and outro clips are conformed to the master size, frame rate and colour as lossless parts and go through the same single delivery encode.
 

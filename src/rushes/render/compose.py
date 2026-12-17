@@ -627,7 +627,8 @@ def encode_delivery(
 ) -> None:
     """The single lossy encode: the lossless picture (an ffconcat list of parts, or one file), re-stamped on the
     exact CFR grid, plus the finished audio padded or cut to the picture's duration; colour tags on the output.
-    ``fades``: ``edge_fades`` filters, applied on the re-stamped picture."""
+    ``fades``: ``edge_fades`` filters, applied on the re-stamped picture. Runs under the stall watchdog
+    (`rushes.render.ff.delivery_encode`): a stuck encode is retried or fails, it never hangs the run."""
     r = fps_rational(fps)
     rate = f"{r.numerator}/{r.denominator}"
     vf = [output_pts(rate, 0), *(fades or []), "format=yuv420p", *enc.vf_tail]
@@ -635,9 +636,12 @@ def encode_delivery(
     demux = ["-f", "concat", "-safe", "0"] if Path(src).suffix == ".ffconcat" else []
     cmd = ["ffmpeg", "-v", "error", "-y", *enc.pre, *demux, "-i", str(src), "-i", str(audio), "-map", "0:v", "-map", "1:a"]
     cmd += ["-vf", ",".join(vf), *enc.cargs, *(colour.args() if colour else []), "-r", rate, "-frames:v", str(frames)]
-    cmd += ["-af", "apad", "-c:a", "aac", "-b:a", audio_bitrate, "-ar", "48000", "-ac", "2", "-t", f"{frames / float(r):.6f}"]
-    cmd += ["-movflags", "+faststart", str(tmp)]
-    res = ff.ffmpeg(cmd)
+
+    def build(bitrate: str) -> list[str]:
+        aud = ["-af", "apad", "-c:a", "aac", "-b:a", bitrate, "-ar", "48000", "-ac", "2", "-t", f"{frames / float(r):.6f}"]
+        return [*cmd, *aud, "-movflags", "+faststart", str(tmp)]
+
+    res = ff.delivery_encode(build, audio_bitrate, f"delivery encode with {enc.encoder}")
     if res.returncode != 0:
         tmp.unlink(missing_ok=True)
         raise StageFailed(f"delivery encode with {enc.encoder} failed:\n{res.stderr[-1500:]}")
