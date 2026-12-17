@@ -36,6 +36,9 @@ from ..templates import load_spec
 from .graphics import GRAPHICS, GraphicsReq, GraphicsRes, check_clip, expected_frames, fps_arg
 from .ports import EngineCtx, EngineError, FnEngine
 
+# Module seam: tests patch this name, never importlib.util.find_spec itself (a global patch breaks coverage's tracer).
+_find_spec = importlib.util.find_spec
+
 ENV_DIR = "RUSHES_CINETIC_DIR"
 UPSTREAM = "https://github.com/Leonxlnx/cinetic"
 FIX = (
@@ -71,7 +74,7 @@ def cinetic_status() -> dict[str, Any]:
         st["reason"] = "Cinetic Studio is not installed (no cinetic-studio/scripts with kinetic.py and lettering.py)"
         return st
     st["dir"] = str(found)
-    missing = [m for m in PY_MODULES if importlib.util.find_spec(m) is None]
+    missing = [m for m in PY_MODULES if _find_spec(m) is None]
     if missing:
         st["reason"] = f"the cinetic extra is missing ({', '.join(missing)})"
         return st

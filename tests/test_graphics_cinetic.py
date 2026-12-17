@@ -175,14 +175,14 @@ def test_status_without_cinetic_is_unavailable_with_the_upstream_fix(tmp_path, m
 
 
 def test_status_names_the_missing_extra(stand_in, monkeypatch):
-    real = gc.importlib.util.find_spec
-    monkeypatch.setattr(gc.importlib.util, "find_spec", lambda m: None if m == "uharfbuzz" else real(m))
+    real = gc._find_spec
+    monkeypatch.setattr(gc, "_find_spec", lambda m: None if m == "uharfbuzz" else real(m))
     st = gc.cinetic_status()
     assert not st["ok"] and "uharfbuzz" in st["reason"] and st["dir"] == str(stand_in)
 
 
 def test_status_finds_an_install_by_env_and_loads_it(stand_in, monkeypatch):
-    monkeypatch.setattr(gc.importlib.util, "find_spec", lambda m: object())
+    monkeypatch.setattr(gc, "_find_spec", lambda m: object())
     st = gc.cinetic_status()
     assert st["ok"] and st["dir"] == str(stand_in)
     k = gc.load_cinetic(st["dir"])
@@ -282,7 +282,7 @@ def _ctx(tmp_path: Path, params: dict | None = None) -> EngineCtx:
     ],
 )
 def test_cards_render_exact_frames_with_alpha_and_exit(stand_in, monkeypatch, tmp_path, template, params, size):
-    monkeypatch.setattr(gc.importlib.util, "find_spec", lambda m: object())
+    monkeypatch.setattr(gc, "_find_spec", lambda m: object())
     _font()
     w, h = size
     req = GraphicsReq(resolve(template), params, 1.5, 30.0, w, h)
@@ -296,7 +296,7 @@ def test_cards_render_exact_frames_with_alpha_and_exit(stand_in, monkeypatch, tm
 
 @ffmpeg_only
 def test_settled_cards_open_drawn_and_hold_to_the_end(stand_in, monkeypatch, tmp_path):
-    monkeypatch.setattr(gc.importlib.util, "find_spec", lambda m: object())
+    monkeypatch.setattr(gc, "_find_spec", lambda m: object())
     _font()
     req = GraphicsReq(
         resolve("title-card/clean"), {"title": "Opening"}, 1.0, 30.0, 480, 200, start_settled=True, end_settled=True
@@ -307,7 +307,7 @@ def test_settled_cards_open_drawn_and_hold_to_the_end(stand_in, monkeypatch, tmp
 
 @ffmpeg_only
 def test_end_screen_keeps_every_slot_transparent(stand_in, monkeypatch, tmp_path):
-    monkeypatch.setattr(gc.importlib.util, "find_spec", lambda m: object())
+    monkeypatch.setattr(gc, "_find_spec", lambda m: object())
     _font()
     W, H = 640, 360
     req = GraphicsReq(resolve("end-card/clean"), {"title": "Thanks for watching", "subtitle": "More below"}, 1.0, 30.0, W, H)
