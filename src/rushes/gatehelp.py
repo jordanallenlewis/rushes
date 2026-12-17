@@ -563,6 +563,40 @@ GATE_HELP: dict[str, GateHelp] = {
         "A bright fringe from the source background rims the subject cut-out.",
         "Raise thumbnails.defringe_px to pull the rim to the subject's colour (thumbnails.max_edge_halo sets the limit).",
     ),
+    # ---- thumbnails feed-size scorer (out/thumbnails.json items[].score, rushes.thumbs.score)
+    "readable_at_168": GateHelp(
+        "At 168 px wide (the smallest feed tile) the headline is too small, too close in brightness to what is right "
+        "around it, or OCR could not read half of its words back.",
+        "Use fewer, bigger words or a stroke or darker plate behind the type; the limits are "
+        "thumbnails.score.min_text_px_168 and thumbnails.score.min_text_contrast (thumbnails.score.ocr turns the "
+        "read-back off).",
+    ),
+    "readable_at_320": GateHelp(
+        "At 320 px wide the headline is too small, too low in contrast against what is right around it, or OCR could "
+        "not read half of its words back.",
+        "Use fewer, bigger words or more contrast behind the type; the limits are thumbnails.score.min_text_px_320 and "
+        "thumbnails.score.min_text_contrast.",
+    ),
+    "subject_contrast": GateHelp(
+        "The subject does not stand out from the background along its outline: at feed size the two blend.",
+        "Use a darker or calmer plate, a rim light or a stronger subject grade; thumbnails.score.min_subject_contrast "
+        "sets the limit.",
+    ),
+    "face_share": GateHelp(
+        "The face covers too little of the frame height to read at feed size.",
+        "Place the subject larger or crop tighter; thumbnails.score.min_face_share sets the limit.",
+    ),
+    "saliency_on_focus": GateHelp(
+        "The eye is not drawn to the designed elements (face, focal panel or object, headline): the plate or "
+        "clutter takes too much of the saliency.",
+        "Simplify or darken the plate behind the subject and keep one focal panel; "
+        "thumbnails.score.min_saliency_share sets the limit.",
+    ),
+    "headline_words": GateHelp(
+        "The headline has more words than a feed tile can carry, or none at all.",
+        "Shorten the copy (2 to 4 words) or choose another thumbnails.creative.provider; thumbnails.score.max_words "
+        "sets the limit.",
+    ),
 }
 
 
