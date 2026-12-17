@@ -7,8 +7,8 @@
 The script also writes a 1280x784 H.264 MP4 of the same loop. It is not committed: large media stays out of git history
 (see `docs/design/demo-plan.md`, section 4); rebuild it with the steps below.
 
-Use: the README hero and the Example section, and the docs. Not the link-preview / social card or `og:image` (that
-stays `docs/assets/brand/og-image-1200x630.png`).
+Use: the README hero and the Example section, and the docs. Not as the link-preview / social card or `og:image` on its
+own, and never the speaker there (the card is `docs/assets/brand/og-image-1200x630.png`).
 
 ## Decision (maintainer, 2026-12-10)
 
@@ -21,7 +21,8 @@ interview as the hero, with these mitigations:
 - no NASA logo or insignia in any frame or caption (none is visible in the trim, and the profile adds no lower third
   or title card);
 - neutral wording that shows what the tool did, never that NASA or the speaker uses or endorses it;
-- not used as the social card or `og:image`.
+- not used as the social card or `og:image`, except one speaker-free B-roll frame (the globe) inside the studio
+  screenshot on the card (maintainer, 2026-12-16): no person, no NASA insignia, no endorsement wording.
 
 The footage is a US government work in the public domain, so it meets the repository's media rule (AGENTS.md rule 7).
 It is the one documented exception to the sample-take rule on identifiable people without a written release.
