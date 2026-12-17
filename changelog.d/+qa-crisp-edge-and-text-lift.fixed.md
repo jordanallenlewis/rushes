@@ -1,0 +1,1 @@
+QA no longer fails a run on two false alarms: `cutout_edge_steps` lets a cut-out's crisp edge get narrower in proportion when its body is raised (a real hard step still fails), and `caption_band` accepts captions the captions stage raised clear of text inside the B-roll, while still checking those raised captions for overlays.

@@ -1435,6 +1435,61 @@ def test_cutout_edge_keeps_the_nasa_fingertip_blur_free_of_hard_steps():
     assert (alpha >= matte - 1e-6).all() and float((alpha - matte).max()) > 0.1  # still raised where it must be
 
 
+HAND_RAISED = Path(__file__).parent / "fixtures" / "nasa-fingertip" / "hand-raised-edge.npz"
+
+
+def test_added_edge_steps_lets_a_crisp_edge_steepen_in_proportion_but_counts_a_cliff():
+    """A raise that lifts a hand's body steepens its 1-2 px matte edge in proportion (0.20 -> 0.45 a pixel): that is
+    the same edge, narrower, not a step the matte did not have. A cliff on a smooth blur still counts."""
+    from rushes.picture.alpha_health import EDGE_STEP_SLOPE, added_edge_steps
+
+    crisp = np.tile(np.array([0.0, 0.0, 0.1, 0.3, 0.5, 0.7, 0.9, 1.0, 1.0], np.float32), (20, 1))
+    lifted = np.tile(np.array([0.0, 0.0, 0.12, 0.45, 0.85, 0.95, 0.98, 1.0, 1.0], np.float32), (20, 1))
+    d0, d1 = np.diff(crisp[0]), np.diff(lifted[0])
+    assert ((d1 > 0.25) & (d1 > d0 + 0.1)).sum() == 2  # the old additive test called these steps
+    assert added_edge_steps(crisp, lifted)["added_steps"] == 0
+    ramp = np.tile(np.linspace(0.0, 1.0, 40, dtype=np.float32), (20, 1))
+    cliff = np.where(ramp >= 0.5, np.maximum(ramp, 0.9), ramp)
+    assert added_edge_steps(ramp, cliff)["added_steps"] == 20
+    stepped = crisp.copy()  # steeper than any smooth remap makes of the matte's 0.2 jump (0.3 -> 0.5): still a step
+    stepped[:, 4] = 0.96
+    assert 0.96 - 0.3 > EDGE_STEP_SLOPE * 0.2 + 0.1
+    assert added_edge_steps(crisp, stepped)["added_steps"] == 20
+
+
+def test_smooth_raise_remap_is_never_steeper_than_the_edge_step_measure_allows():
+    """`added_edge_steps` lets a pair steepen by `EDGE_STEP_SLOPE`: the steepest the remap makes any part of a fine
+    ramp at the full lift (``RAISE_MAX_LOGIT``). Every other row is judged edge (0.6), so the spread lift is the same
+    on every sample and only the remap's own slope shows. A remap that steepens more must revisit the measure."""
+    from rushes.picture.alpha_health import EDGE_STEP_SLOPE
+
+    a = np.tile(np.linspace(0.0, 1.0, 801, dtype=np.float32), (24, 1))
+    a[1::2] = 0.6
+    out = C.smooth_raise(a, np.full_like(a, 0.999))
+    ramp, raised = a[0::2], out[0::2]
+    assert float((raised - ramp).max()) > 0.3  # the raise is at full strength
+    slope = float((np.diff(raised, axis=1) / np.diff(ramp, axis=1)).max())
+    assert 2.0 < slope <= EDGE_STEP_SLOPE
+
+
+def test_cutout_edge_steps_pass_the_nasa_hand_whose_crisp_edge_the_raise_steepens():
+    """0.3.0 benchmark (run c68968b0130d, overlay cam-b0000): the camera-over-B-roll cut-out failed
+    cutout_edge_steps on 85 of 283 frames (worst 108 steps, 1.4 %). Drawn at 8x the edge had no block-edged patch:
+    the raise lifted the hand over the window and its already crisp 1-2 px matte edge got narrower in proportion,
+    which the additive test counted (121 steps on this crop of the worst frame). A cliff on the same matte still
+    fails the gate."""
+    from rushes.picture.alpha_health import added_edge_steps, edge_steps_fail
+
+    data = np.load(HAND_RAISED)
+    matte = data["matte"].astype(np.float32) / 65535.0
+    _rgb, alpha = C.cutout_edge(data["picture"].astype(np.float32), matte)
+    assert float((alpha - matte).max()) > 0.2  # the raise did lift the hand
+    measure = added_edge_steps(matte, alpha)
+    assert measure["added_steps"] == 0 and not edge_steps_fail(measure), measure
+    cliff = np.where(matte >= 0.5, np.maximum(matte, 0.9), matte).astype(np.float32)  # the #301 raise
+    assert edge_steps_fail(added_edge_steps(matte, cliff))
+
+
 def test_cutout_edge_steps_gate_fails_on_an_overlay_that_adds_steps():
     from rushes.stages.camoverlay import camoverlay_gates
 

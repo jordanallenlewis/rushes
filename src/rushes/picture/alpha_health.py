@@ -24,6 +24,12 @@ MIN_CHROMA_SHIFT = 0.015
 NEAR_BLACK = 0.05
 EDGE_STEP = 0.25  # added_edge_steps: a jump between neighbouring soft-edge samples at least this big is a hard step
 EDGE_STEP_GAIN = 0.10  # ... counted only where it is this much steeper than the same neighbours in the matte given
+# ... after scaling the matte's own jump by the steepest slope a smooth, monotonic alpha remap may have: the cut-out's
+# edge raise (`camoverlay.smooth_raise`) at its full lift (3 log-odds) is at most 2.65x as steep as the matte it remaps
+# (tests pin it), so a crisp 1-2 px matte edge whose body is raised steepens in proportion (0.20 -> 0.45 a pixel, the
+# same edge, narrower) and is no step. Only pairs the matte already moved more than 0.055 between are judged
+# differently from the plain +0.10 test: a cliff on a smooth blur (0.03 -> 0.45, #301) counts exactly as before.
+EDGE_STEP_SLOPE = 2.7
 EDGE_STEP_MARGIN = 0.02  # ... soft edge: alpha inside (margin, 1 - margin), so a crisp anti-aliased line is not one
 ADDED_STEP_FRACTION_LIMIT = 0.001  # cutout_edge_steps gate: added steps per soft-edge sample in a drawn cut-out frame
 MIN_ADDED_STEPS = 8  # ... and at least this many in that frame: one isolated step on a small edge is no visible patch
@@ -351,8 +357,10 @@ def edge_steps_fail(measure: dict) -> bool:
 def added_edge_steps(before: np.ndarray, after: np.ndarray) -> dict[str, float | int]:
     """Hard alpha steps ``after`` adds to the soft edge of ``before`` (both H x W, 0..1, the same frame): neighbouring
     pairs (right and down) whose samples are both inside the soft edge of ``after`` and whose jump is over
-    `EDGE_STEP` and at least `EDGE_STEP_GAIN` more than the same pair's jump in ``before``. A smooth edge remap adds
-    none; a raise that stops at a contour (the 0.5 line of a motion-blurred fingertip) adds one per contour sample.
+    `EDGE_STEP` and at least `EDGE_STEP_GAIN` more than `EDGE_STEP_SLOPE` times the same pair's jump in ``before``.
+    A smooth edge remap adds none, also where it steepens a crisp matte edge in proportion (raising a hand's body
+    over a window makes its 2 px edge narrower, never a step it did not have); a raise that stops at a contour (the
+    0.5 line of a motion-blurred fingertip, neighbours 0.03 apart pushed 0.4 apart) adds one per contour sample.
     ``added_fraction`` is per soft-edge sample of ``after``."""
     a0 = np.asarray(before, np.float32)
     a1 = np.asarray(after, np.float32)
@@ -364,6 +372,6 @@ def added_edge_steps(before: np.ndarray, after: np.ndarray) -> dict[str, float |
         d1 = np.abs(np.diff(a1, axis=axis))
         d0 = np.abs(np.diff(a0, axis=axis))
         both = soft[1:] & soft[:-1] if axis == 0 else soft[:, 1:] & soft[:, :-1]
-        added += int((both & (d1 > EDGE_STEP) & (d1 > d0 + EDGE_STEP_GAIN)).sum())
+        added += int((both & (d1 > EDGE_STEP) & (d1 > EDGE_STEP_SLOPE * d0 + EDGE_STEP_GAIN)).sum())
     band = int(soft.sum())
     return {"added_steps": added, "soft_pixels": band, "added_fraction": round(added / band, 6) if band else 0.0}

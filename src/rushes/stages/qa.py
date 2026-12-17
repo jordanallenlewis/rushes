@@ -2463,17 +2463,28 @@ def caption_band_gate(placement: dict, overlays: list[dict], H: int) -> tuple[bo
     """``caption_band``: with a reserved caption band (``placement["band"]``, ``captions.place = "band"``) every cue's
     baseline is the band's, within ``BAND_TOLERANCE_PX`` x ``H / 1080`` px, and no floating overlay box (full-frame
     pictures and caption-layer entries aside) enters the band while a caption is on screen. A cut-out is checked
-    against each actual cue box instead of the whole band. ``(None, {})`` when no band was reserved (no gate)."""
+    against each actual cue box instead of the whole band. ``(None, {})`` when no band was reserved (no gate).
+
+    One move is the captions stage's own and is not drift: a cue it raised clear of text inside the B-roll under it
+    (``lifted = "broll_text"``, `rushes.broll_text.lift_for_text`: a year counter, an axis, a legend the band would
+    hide), at most ``MAX_LIFT`` above the band's baseline, never lower. Those cues are listed in ``lifted`` and
+    their actual boxes are checked for overlays as well as the band (the room above the band is not reserved, so an
+    overlay placed there after the lift would cover them). ``caption_broll_text`` judges the lift itself."""
+    from ..broll_text import MAX_LIFT  # noqa: PLC0415
+
     if not placement.get("band"):
         return None, {}
     band = Band.from_dict(placement["band"])
     tol = BAND_TOLERANCE_PX * H / 1080
+
+    def text_lift(c: dict) -> bool:
+        rise = band.baseline - float(c["baseline"])
+        return c.get("lifted") == "broll_text" and bool(c.get("box")) and 0 < rise * H <= MAX_LIFT * H + tol
+
     cues = [c for c in placement.get("cues") or [] if "baseline" in c]
-    drift = [
-        {"t0": round(float(c["t0"]), 3), "baseline_px": round(float(c["baseline"]) * H, 1)}
-        for c in cues
-        if abs(float(c["baseline"]) - band.baseline) * H > tol + 1e-6
-    ]
+    off = [c for c in cues if abs(float(c["baseline"]) - band.baseline) * H > tol + 1e-6]
+    lifted = [{"t0": round(float(c["t0"]), 3), "baseline_px": round(float(c["baseline"]) * H, 1)} for c in off if text_lift(c)]
+    drift = [{"t0": round(float(c["t0"]), 3), "baseline_px": round(float(c["baseline"]) * H, 1)} for c in off if not text_lift(c)]
     intrusions = []
     for o in overlays:
         if not o.get("box") or o.get("layer") in {"base", "caption"} or _full_frame(_box(o["box"])):
@@ -2481,9 +2492,11 @@ def caption_band_gate(placement: dict, overlays: list[dict], H: int) -> tuple[bo
         for c in cues:
             t0, t1 = max(float(c["t0"]), float(o["out0"])), min(float(c["t1"]), float(o["out1"]))
             cutout = o.get("kind") == "camera" and o.get("style") == "cutout"
-            target = _box(c["box"]) if cutout and c.get("box") else band.box
-            overlay_box = o.get("content") if cutout and o.get("content") else o["box"]
-            if t1 > t0 and _inter(target, _box(overlay_box)) > EPS_AREA:
+            targets = [_box(c["box"])] if cutout and c.get("box") else [band.box]
+            if not cutout and c.get("box") and text_lift(c):
+                targets.append(_box(c["box"]))
+            overlay_box = _box(o.get("content") if cutout and o.get("content") else o["box"])
+            if t1 > t0 and any(_inter(target, overlay_box) > EPS_AREA for target in targets):
                 intrusions.append({"overlay": o["id"], "owner": o.get("owner"), "t0": round(t0, 3), "t1": round(t1, 3)})
                 break
     info = {
@@ -2492,6 +2505,7 @@ def caption_band_gate(placement: dict, overlays: list[dict], H: int) -> tuple[bo
         "tolerance_px": round(tol, 3),
         "cues": len(cues),
         "drift": drift[:50],
+        "lifted": lifted[:50],
         "intrusions": intrusions[:50],
     }
     return not drift and not intrusions, info
