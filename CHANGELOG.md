@@ -7,6 +7,14 @@ writes them in below.
 
 <!-- changelog fragments go below this line at release -->
 
+## [0.3.1] - 2026-12-17
+
+### Fixed
+
+- QA no longer fails a run on two false alarms: `cutout_edge_steps` lets a cut-out's crisp edge get narrower in proportion when its body is raised (a real hard step still fails), and `caption_band` accepts captions the captions stage raised clear of text inside the B-roll, while still checking those raised captions for overlays.
+- The camera cut-out's drop shadow no longer fills a real gap between arm and body with a dark, half-transparent patch.
+
+
 ## [0.3.0] - 2026-12-16
 
 Rushes 0.3 finishes the first formats: talking-head, screen tutorial and interview videos go from raw footage to a
