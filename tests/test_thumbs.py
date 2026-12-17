@@ -441,3 +441,46 @@ def test_thumbnails_stage_fails_a_card_with_an_edge_halo(ctx_factory, tmp_path, 
     cards = read_artifact(ctx.o("thumbnails.json"), "thumbnails")
     assert cards and all(card["gates"]["edge_halo"] is False and card["pass"] is False for card in cards)
     assert all(any("halo" in reason for reason in card["needs_a_look_reasons"]) for card in cards)
+
+
+# Public NASA take, measured by the face landmarker: (mouthSmile, MAR, jawOpen).
+NASA_GRIN_23 = (0.7832, 0.3014, 0.0595)  # a real grin, eyes and cheeks smiling
+NASA_GRIN_26 = (0.7394, 0.3370, 0.0671)
+NASA_MID_WORD_60 = (0.507, 0.2623, 0.1173)  # issue #265: wide-open mouth mid-word, scored as a smile before
+NASA_MID_WORD_60_RESAMPLED = (0.5345, 0.2547, 0.1331)
+NASA_MID_WORD_45 = (0.5630, 0.2180, 0.0484)  # lips parted, jaw up, only a hint of a smile
+
+
+@pytest.mark.parametrize("values", [NASA_GRIN_23, NASA_GRIN_26])
+def test_a_real_grin_with_teeth_counts_as_a_smile(values):
+    from rushes.thumbs.pick import real_smile
+
+    assert real_smile(*values)
+
+
+@pytest.mark.parametrize("values", [NASA_MID_WORD_60, NASA_MID_WORD_60_RESAMPLED, NASA_MID_WORD_45])
+def test_a_mid_word_open_mouth_with_a_slight_smile_is_not_a_grin(values):
+    from rushes.thumbs.pick import expression_score, frame_flattering, real_smile
+
+    smile, mar, jaw = values
+    assert not real_smile(smile, mar, jaw)
+    scored = expression_score({"ear": 0.3, "mar": mar, "smile": smile, "jaw_open": jaw}, (0.3, 0.02), (0.1, 0.05))
+    assert not scored["pass"] and scored["reason"] == "open_mouth"
+    record = {"t": 60.8, "eye_open": 1.0, "face_sharpness_rel": 1.0, "pucker": 0.0, "expression": scored}
+    assert not frame_flattering(record)[0]
+
+
+def test_a_closed_mouth_smile_still_passes():
+    from rushes.thumbs.pick import real_smile
+
+    assert real_smile(0.55, 0.15, 0.11)  # lips barely apart: the spread-mouth rule, not the grin rule
+
+
+def test_cards_say_when_the_take_has_no_engaged_expression():
+    from rushes.stages.thumbnails import expression_note
+
+    neutral = {"score": {"expression": {"expression": "neutral"}}}
+    smiling = {"score": {"expression": {"expression": "smile"}}}
+    assert "no engaged expression" in (expression_note([neutral, neutral]) or "")
+    assert expression_note([neutral, smiling]) is None
+    assert expression_note([{"score": {}}]) is None  # no face measured: the unflattering-frame flag covers it

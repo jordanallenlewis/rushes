@@ -277,6 +277,17 @@ def flattering_first(rows: list[dict]) -> list[dict]:
     return good or list(rows)
 
 
+def expression_note(candidates: list[dict]) -> str | None:
+    """Say when no picked frame shows an engaged expression. The picker ranks a smile (closed-mouth, or a grin that
+    passes `real_smile`) above every neutral face, so when every measured pick is neutral the take had no usable smile
+    and the cards say so instead of passing a flat face off as the best the take offers."""
+    labels = [((row.get("score") or {}).get("expression") or {}).get("expression") for row in candidates]
+    measured = [label for label in labels if label]
+    if not measured or "smile" in measured:
+        return None
+    return "no engaged expression: no smiling frame passed the flattering checks, so every pick is a neutral face"
+
+
 def _distinct_frames(rows: list[dict], rush: Path, work: Path, count: int, minimum: int, exposure: str = "") -> list[dict]:
     selected: list[dict] = []
     for row in flattering_first(rows):
@@ -616,6 +627,9 @@ def thumbnails(ctx: Ctx) -> None:
                 for index in range(count - distinct_count)
             )
     pick_seconds = time.monotonic() - pick_started
+    neutral_note = expression_note(candidates)
+    if neutral_note:
+        log(f"INFO: thumbnails: {neutral_note}")
     report(PICK_SHARE, f"picked {distinct_count} distinct candidate frames")
 
     context_analysis = candidate_analysis(ctx, edl, ingest, redacted, "main")
@@ -849,7 +863,7 @@ def thumbnails(ctx: Ctx) -> None:
                 for item in offered_plates
             ],
             "panels": offered_panels,
-            "notices": list(dict.fromkeys([*asset_notes, *assembled.notes])),
+            "notices": list(dict.fromkeys([*([neutral_note] if neutral_note else []), *asset_notes, *assembled.notes])),
             "compositor": rendered.metrics,
             "gate_results": {**rendered.metrics, "duplicate_distance": duplicate_distance},
             "gates": gates,

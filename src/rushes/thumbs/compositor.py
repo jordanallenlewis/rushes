@@ -1154,19 +1154,20 @@ def _plate_for_type(
     return np.clip(out, 0, 1), measure(out)[2]
 
 
+PANEL_CLARITY = 0.35  # local-contrast gain on the screenshot panel; tones and colours are kept
+
+
 def _panel(spec: dict[str, Any], base: Path) -> np.ndarray:
     image = Image.open(_path(base, spec["file"])).convert("RGB").crop(tuple(spec["crop"]))
     value = np.asarray(image, np.float32) / 255
-    value = np.clip(value, 0, 1) ** 0.50
+    # The screenshot keeps its own tones and colours: a dark UI stays dark, a light one light. Only local clarity is
+    # added (detail over a 22 px surround), so its type and widgets stay crisp after the downscale. A global lift or
+    # contrast stretch around mid-grey turned dark interfaces pale grey-purple (#131).
     lab = cv2.cvtColor(value, cv2.COLOR_RGB2LAB)
     light = lab[..., 0] / 100
-    light = np.clip(light + 0.40 * (light - cv2.GaussianBlur(light, (0, 0), 22)), 0, 1)
-    light = np.clip(0.38 + (light - 0.38) * 1.45, 0, 1)
-    lab[..., 0] = np.clip(light * 100 * 1.30, 0, 100)
+    light = np.clip(light + PANEL_CLARITY * (light - cv2.GaussianBlur(light, (0, 0), 22)), 0, 1)
+    lab[..., 0] = light * 100
     value = np.clip(cv2.cvtColor(lab, cv2.COLOR_LAB2RGB), 0, 1)
-    hsv = cv2.cvtColor(value, cv2.COLOR_RGB2HSV)
-    hsv[..., 1] = np.clip(hsv[..., 1] * 1.4, 0, 1)
-    value = cv2.cvtColor(hsv, cv2.COLOR_HSV2RGB)
     width = spec["width"]
     height = round(width * value.shape[0] / value.shape[1])
     value = cv2.resize(value, (width, height), interpolation=cv2.INTER_AREA)

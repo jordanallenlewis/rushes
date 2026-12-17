@@ -76,7 +76,9 @@ and writes crop-relative subject PNGs under the requested work directory. With n
 fallback and reports that fallback in `AssembleResult.notes`.
 
 Optional panels are fail-closed: `choose_panel_crop` requires OCR, rejects likely personal data or credentials and uncertain large
-text, and then selects a sharp, dense 16:10 source region at least 1200 pixels wide. A rejected panel is omitted from the brief and
+text, and then selects a sharp, dense 16:10 source region at least 1200 pixels wide, preferring tighter crops (40-75% of the
+widest) so the panel shows fewer, larger elements. The compositor keeps the panel's own tones and colours; it adds only
+local clarity. A rejected panel is omitted from the brief and
 the reason is returned in `notes`. `plate_usable(path)` rejects a plate when a dark corner wedge survives its safe inset.
 `plain_brief` provides the deterministic one-title, subject-right, first-plate fallback.
 
