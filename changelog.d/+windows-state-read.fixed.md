@@ -1,0 +1,1 @@
+On Windows a run no longer fails now and then with `PermissionError` on `state.json` while stages run at once; the web studio also rides out a run replacing `state.json`, `qa.json` or the transcript while it reads them.

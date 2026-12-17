@@ -675,9 +675,12 @@ def load_state(ctx: Ctx) -> dict:
         "notes": [],
         "files": {},
     }
-    if not p.exists():
-        return fresh
-    st = jload(p)
+    # Under the state lock: a stage thread reading while another one replaces the file would race it (and on Windows
+    # the open fails outright mid-replace); jload also rides out other processes (the UI server, a second CLI).
+    with STATE_LOCK:
+        if not p.exists():
+            return fresh
+        st = jload(p)
     # integer 2 was written by the first v0.2 builds (same layout); anything else: cache keys changed, every stage
     # re-runs (DESIGN 19, old run folders)
     if st.get("schema") not in (STATE_SCHEMA, 2):

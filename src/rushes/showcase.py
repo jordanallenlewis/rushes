@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import os
 import shutil
 import tempfile
@@ -13,7 +12,7 @@ from typing import Any
 from .contract import RushesError
 from .range_cache import DEFAULT_MAX_GB, RangeCache, default_root
 from .timeline import intro_frame_range, output_fps
-from .util import fhash, jsave
+from .util import fhash, jload, jsave
 
 LABEL_HOLD = 0.8
 TRANSITION = 0.25
@@ -137,7 +136,7 @@ def layers_for(profile_dict: dict[str, Any], requested: list[str] | tuple[str, .
 
 def _json(path: Path) -> Any:
     try:
-        return json.loads(path.read_text())
+        return jload(path)
     except (OSError, ValueError):
         return {}
 
