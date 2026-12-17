@@ -207,3 +207,44 @@ def test_references_read_back_with_tesseract_when_installed():
     for name, result in S.score_targets(TARGETS, {"ocr": "auto"}).items():
         assert result["metrics"]["ocr_engine"] == "tesseract", name
         assert result["gates"]["readable_at_168"] and result["gates"]["readable_at_320"], (name, result["metrics"])
+
+
+# ---- spectral-residual saliency without opencv-contrib: the scorer must run on any OpenCV build (rapidocr pulls
+# opencv-python-headless, mediapipe opencv-contrib-python, and whichever installs last owns `cv2`)
+
+# saliency_share that opencv-contrib's StaticSaliencySpectralResidual gave (4.12.0 and 5.1.0 alike) for the same
+# feed-size tile and focus mask of each candidate below
+CONTRIB_SHARES = [({}, 0.4148), ({"clutter": True}, 0.2958), ({"text_rgb": (40, 48, 84)}, 0.2341)]
+
+
+@pytest.mark.parametrize(("change", "contrib_share"), CONTRIB_SHARES)
+def test_saliency_share_matches_opencv_contrib(change, contrib_share):
+    image, layout = _candidate(**change)
+    assert S.score(image, layout, OFF)["metrics"]["saliency_share"] == pytest.approx(contrib_share, abs=0.002)
+
+
+def test_scorer_runs_without_cv2_saliency(monkeypatch):
+    monkeypatch.delattr(cv2, "saliency", raising=False)  # a core or headless build: no contrib modules
+    strong = S.score(*_candidate(), OFF)
+    assert all(strong["gates"].values()), strong["metrics"]
+    cluttered = S.score(*_candidate(clutter=True), OFF)
+    assert not cluttered["gates"]["saliency_on_focus"] and cluttered["metrics"]["saliency_share"] < 0.35
+
+
+def test_spectral_residual_is_a_normalised_map_at_tile_size():
+    image, _ = _candidate(clutter=True)
+    tile = cv2.resize(image, (320, 180), interpolation=cv2.INTER_AREA)
+    saliency = S.spectral_residual(tile)
+    assert saliency.shape == (180, 320) and saliency.dtype == np.float32
+    assert 0.0 <= float(saliency.min()) and float(saliency.max()) == pytest.approx(1.0, abs=0.02)
+    assert np.isfinite(S.spectral_residual(np.zeros((90, 160, 3), np.uint8))).all()  # a flat tile: no NaN
+
+
+def test_spectral_residual_matches_opencv_contrib_when_installed():
+    create = getattr(getattr(cv2, "saliency", None), "StaticSaliencySpectralResidual_create", None)
+    if create is None:
+        pytest.skip("this cv2 has no contrib saliency module")
+    tile = cv2.resize(_candidate(clutter=True)[0], (320, 180), interpolation=cv2.INTER_AREA)
+    ok, reference = create().computeSaliency(cv2.cvtColor(tile, cv2.COLOR_RGB2BGR))
+    assert ok
+    assert np.abs(S.spectral_residual(tile) - np.asarray(reference, np.float32)).max() < 5e-3

@@ -8,7 +8,7 @@ Deterministic and model-free. Every rendered candidate gets five measurements an
 - subject contrast: the median CIELAB distance across the subject's outline between the subject side and the
   background side (local means, so a busy plate is compared where it touches the subject);
 - face share: the share of the frame height the face covers;
-- saliency on focus: the share of OpenCV's spectral-residual saliency (no model) that falls on the designed elements,
+- saliency on focus: the share of spectral-residual saliency (Hou & Zhang 2007, no model) that falls on the designed elements,
   the face and the focal panel (the object itself when there is no face) plus the headline, so a busy plate, stray
   bright patches or a subject that melts into the background pull it down;
 - headline word count.
@@ -151,6 +151,29 @@ def face_share(face: np.ndarray | None) -> float | None:
     return float(rows.mean()) if rows.any() else None
 
 
+SALIENCY_SIDE = 64  # the spectral residual is taken on a 64 x 64 thumbnail of the tile (Hou & Zhang 2007)
+
+
+def spectral_residual(tile: np.ndarray) -> np.ndarray:
+    """Spectral-residual saliency (Hou & Zhang, CVPR 2007) of an RGB tile, in [0, 1] at the tile's size.
+
+    The log-amplitude spectrum of a 64 x 64 grey copy minus its 3 x 3 local average is the "residual"; transformed back
+    with the original phase, blurred, squared and scaled to its peak it marks what stands out (the same steps, in the
+    same order, as opencv-contrib's ``StaticSaliencySpectralResidual``). Core OpenCV and numpy
+    only, so it is the same on every OpenCV build (opencv-contrib's ``cv2.saliency`` is not always the ``cv2`` that
+    imports: rapidocr pulls opencv-python-headless, mediapipe opencv-contrib-python, and both install ``cv2``)."""
+    grey = cv2.cvtColor(tile, cv2.COLOR_RGB2GRAY) if tile.ndim == 3 else tile
+    small = cv2.resize(grey, (SALIENCY_SIDE, SALIENCY_SIDE), interpolation=cv2.INTER_LINEAR_EXACT).astype(np.float64)
+    spectrum = np.fft.fft2(small)
+    log_amplitude = np.log(np.maximum(np.abs(spectrum), 1e-300))
+    residual = log_amplitude - cv2.blur(log_amplitude, (3, 3))
+    back = np.abs(np.fft.ifft2(np.exp(residual) * np.exp(1j * np.angle(spectrum))))
+    energy = cv2.GaussianBlur(back, (5, 5), 8) ** 2
+    peak = float(energy.max())
+    energy = (energy / peak if peak > 0 else energy).astype(np.float32)
+    return cv2.resize(energy, (tile.shape[1], tile.shape[0]), interpolation=cv2.INTER_LINEAR)
+
+
 def saliency_share(tile: np.ndarray, focus: np.ndarray | None) -> float | None:
     """Share of the tile's spectral-residual saliency mass that lies on ``focus``."""
     if focus is None:
@@ -158,11 +181,7 @@ def saliency_share(tile: np.ndarray, focus: np.ndarray | None) -> float | None:
     region = focus > 0.5
     if not region.any() or region.all():
         return None
-    detector = cv2.saliency.StaticSaliencySpectralResidual_create()
-    ok, saliency = detector.computeSaliency(cv2.cvtColor(tile, cv2.COLOR_RGB2BGR))
-    if not ok:
-        return None
-    saliency = np.asarray(saliency, np.float64)
+    saliency = spectral_residual(tile).astype(np.float64)
     total = float(saliency.sum())
     if total <= 0:
         return None

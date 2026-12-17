@@ -10,7 +10,7 @@ Generated from `components/registry.yaml`. Licence tiers: **core** (may be a har
 - **Repo:** https://github.com/matthias-k/DeepGaze  **Home:** https://github.com/matthias-k/DeepGaze
 - **Install:** `optional plugin, user-installed`
 - **Used by:** thumbnail-qa  **Formats:** all  **Hardware:** cpu, cuda
-- **Fallback:** OpenCV spectral-residual saliency (Apache-2.0, opencv-contrib)
+- **Fallback:** spectral-residual saliency (Hou & Zhang 2007; numpy + core OpenCV, Apache-2.0)
 
 State of the art on MIT300 but unlicensed: plugin only until the authors add a licence.
 

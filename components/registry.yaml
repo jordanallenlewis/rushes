@@ -1515,7 +1515,7 @@ components:
   install: optional plugin, user-installed
   used_by:
   - thumbnail-qa
-  fallback: OpenCV spectral-residual saliency (Apache-2.0, opencv-contrib)
+  fallback: spectral-residual saliency (Hou & Zhang 2007; numpy + core OpenCV, Apache-2.0)
   format_coverage:
   - all
   hardware_profiles:
