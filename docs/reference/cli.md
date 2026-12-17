@@ -18,7 +18,7 @@ minor release.
 | `profile` | stable | `action` `name` `other` | `--answers` `--ask` `--description` `--dir` `--extends` `--hardware` `--json` `--keys` `--markdown` `--profile-path` `--set` | list, show, explain, diff, validate, create or suggest profiles |
 | `doctor` | stable | `run` `target` | `--accel` `--json` `--landmarker` `--profile` `--rush` `--wake-remote` | detect hardware, accelerators and tools |
 | `deps` | beta | `action` `ids` | `--dir` `--fail-outdated` `--json` `--tier` `--to` | component registry: check for updates, bump pins, generate docs |
-| `models` | beta | `action` `id` | `--accept-licence` `--core` `--json` | model weights: list, fetch (the only network use, hash-verified), path |
+| `models` | beta | `action` `id` | `--accept-licence` `--core` `--fp16` `--json` | model weights: list, fetch (the only network use, hash-verified), path |
 | `showcase` | beta | `run` | `--json` `--layers` `--length` `--out` | build a deterministic layer-by-layer reel from a passed run |
 | `examples` | beta | `action` `slug` `run` | `--json` | reproducible examples: list, fetch public media by hash, or check a run |
 | `tools` | beta | `action` `tool` | `--force` `--json` `--yes` | pinned outside tools (HyperFrames, LUMEN): install (the only network use besides models fetch) or status |

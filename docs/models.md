@@ -8,6 +8,7 @@ rushes models list                  # id, tier, licence, size, status (fetched |
 rushes models fetch --core          # every missing model of the core set (about 400 MB), with progress
 rushes models fetch <id>            # download, verify size and sha256, then atomically move into place
 rushes models fetch <id> --accept-licence   # plugin-tier (non-permissive) models only
+rushes models fetch <id> --fp16    # BiRefNet only: also build the fp16 copy CUDA runs load (GPU worker images)
 rushes models path <id>             # the verified local file; exit "missing_tool" with the fetch command if absent
 ```
 
@@ -29,6 +30,9 @@ the run logs one `WARNING` per run naming the command, and emits a `notice` even
 `models`) the GUI can show with a fix button. To fetch instead, set `models.auto_fetch_core = true` in the profile:
 the model is fetched on first need (verified as usual, with progress events), permissive models only. That covers the
 core set and the thumbnail cut-out's BiRefNet model (`birefnet-general-lite`, 224 MB, not in the core set).
+
+On CUDA, BiRefNet runs a cached fp16 copy of the model, converted from the fetched file on first use (about a minute
+of CPU). A GPU worker image or a remote worker should build it once with `--fp16`, so no job pays for the conversion.
 
 A wrong hash or size stores nothing (`stage_failed`). A plugin-tier model is refused without `--accept-licence`
 (`licence_blocked`). If upstream removes a file, the entry is marked `unavailable: true` and engines report

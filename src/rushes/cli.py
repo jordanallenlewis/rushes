@@ -785,6 +785,10 @@ def cmd_models(args: argparse.Namespace) -> int:
         )
         return 0
     if args.action == "fetch" and args.core:
+        if args.fp16:
+            raise RushesError(
+                "usage", "--fp16 goes with one BiRefNet model id, not --core", fix="rushes models fetch <id> --fp16"
+            )
         if args.id:
             raise RushesError(
                 "usage", f"models fetch takes a model id or --core, not both ({args.id} --core)", fix="drop one of them"
@@ -797,7 +801,22 @@ def cmd_models(args: argparse.Namespace) -> int:
         p = models.model_path(args.id)
         _out(args, {"id": args.id, "path": str(p)}, str(p))
         return 0
+    if args.fp16:
+        from .engines.matte_birefnet import MODELS as BIREFNET  # noqa: PLC0415
+
+        if args.action != "fetch" or args.id not in BIREFNET.values():
+            raise RushesError(
+                "usage",
+                f"--fp16 builds the fp16 copy of a fetched BiRefNet model; {args.id} has none",
+                fix=f"name one of: {', '.join(sorted(BIREFNET.values()))}",
+            )
     p = models.fetch(args.id, accept_licence=args.accept_licence)
+    if args.fp16:
+        from .engines.matte_birefnet import prepare_fp16  # noqa: PLC0415
+
+        fp16 = prepare_fp16(p)
+        _out(args, {"id": args.id, "path": str(p), "fp16": str(fp16)}, f"{p}\nfp16: {fp16}")
+        return 0
     _out(args, {"id": args.id, "path": str(p)}, str(p))
     return 0
 
@@ -1465,6 +1484,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("id", nargs="?")
     p.add_argument("--accept-licence", action="store_true", help="fetch: accept a non-permissive (plugin-tier) model licence")
     p.add_argument("--core", action="store_true", help="fetch: every missing model of the core set (small, permissive)")
+    p.add_argument(
+        "--fp16",
+        action="store_true",
+        help="fetch: also build the fp16 copy a CUDA run loads (BiRefNet models; for GPU worker images, so no job converts it)",
+    )
     p.add_argument("--json", action="store_true")
     p.set_defaults(fn=cmd_models)
 

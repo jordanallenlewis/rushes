@@ -458,3 +458,63 @@ def test_birefnet_repair_uses_each_frames_picture():
         solid, open_gap = map(model.post, results)
         assert solid[60, 60] == 1
         assert open_gap[60, 60] < 0.2
+
+
+def test_models_fetch_fp16_builds_the_cuda_copy_once_at_fetch_time(tmp_path, monkeypatch, capsys):
+    """Issue 61: `rushes models fetch <birefnet> --fp16` builds the fp16 copy a CUDA run loads, so a fresh GPU worker
+    image never spends its first job converting the model."""
+    import json
+
+    from rushes import models
+    from rushes.cli import main
+    from rushes.engines import matte_birefnet as mb
+
+    weights = tmp_path / "birefnet-portrait.onnx"
+    weights.write_bytes(b"model")
+    built = []
+    monkeypatch.setattr(models, "fetch", lambda mid, **kw: weights)
+    monkeypatch.setattr(mb, "_fp16_model", lambda path: (built.append(path) or path.with_suffix(".fp16.onnx"), "0" * 64))
+
+    rc = main(["models", "fetch", "birefnet-portrait", "--fp16", "--json"])
+    env = json.loads(capsys.readouterr().out)
+    assert rc == 0 and env["ok"] is True
+    assert env["data"] == {"id": "birefnet-portrait", "path": str(weights), "fp16": str(weights.with_suffix(".fp16.onnx"))}
+    assert built == [weights]
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [["models", "fetch", "mediapipe-face-landmarker", "--fp16"], ["models", "fetch", "--core", "--fp16"]],
+)
+def test_models_fetch_fp16_refuses_what_has_no_fp16_copy_before_any_download(argv, monkeypatch, capsys):
+    import json
+
+    from rushes import models
+    from rushes.cli import main
+
+    monkeypatch.setattr(models, "fetch", lambda *a, **kw: pytest.fail("no download for a usage error"))
+    monkeypatch.setattr(models, "fetch_core", lambda *a, **kw: pytest.fail("no download for a usage error"))
+    rc = main([*argv, "--json"])
+    env = json.loads(capsys.readouterr().out)
+    assert rc == 2 and env["error"]["kind"] == "usage"
+
+
+def test_prepare_fp16_is_the_cache_a_cuda_session_loads(tmp_path, monkeypatch):
+    onnx = pytest.importorskip("onnx")
+    pytest.importorskip("onnxconverter_common")
+    from onnx import TensorProto, helper, numpy_helper
+
+    from rushes.engines import matte_birefnet as mb
+
+    x = helper.make_tensor_value_info("x", TensorProto.FLOAT, ["n", 2])
+    y = helper.make_tensor_value_info("y", TensorProto.FLOAT, ["n", 2])
+    weight = numpy_helper.from_array(np.eye(2, dtype=np.float32), "weight")
+    graph = helper.make_graph([helper.make_node("MatMul", ["x", "weight"], ["y"])], "tiny", [x], [y], [weight])
+    source = tmp_path / "tiny.onnx"
+    onnx.save_model(helper.make_model(graph), source)
+    monkeypatch.setattr(mb, "_converter_version", lambda: "test.1")
+
+    prepared = mb.prepare_fp16(source)
+    stamp = prepared.stat().st_mtime_ns
+    assert prepared.is_file() and mb._fp16_model(source)[0] == prepared
+    assert prepared.stat().st_mtime_ns == stamp  # the job-time lookup reuses it, no second conversion
