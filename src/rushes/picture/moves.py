@@ -1019,6 +1019,9 @@ def _no_small_steps(out, pieces, info, moves, fps, frames, opaque, head, rev_of,
     their plan; under B-roll or a card only a held punch is left out (it would still step where the speaker returns)."""
     from ..review_pack import assign_ids  # noqa: PLC0415
 
+    def set_rev(m: dict) -> None:  # before assign_ids, which breaks a full tie on rev
+        m["rev"] = rev_of([m["scale0"], m["scale1"], m["ease"], m["f1"] - m["f0"], m["centre"], m.get("path")])
+
     moves = list(moves)
     for k in range(1, len(pieces)):
         if info[k]["kind"] != "face" or info[k - 1]["kind"] != "face":
@@ -1048,6 +1051,7 @@ def _no_small_steps(out, pieces, info, moves, fps, frames, opaque, head, rev_of,
                     m["kind"] = "push-in" if m["scale1"] > m["scale0"] else "pull-out"
                 m["upscale"] = _round(max(m["scale0"], m["scale1"]) / head)
                 m["reason"] += f"; starts at the framing before the cut ({why})"
+                set_rev(m)
             else:
                 p = pieces[k]
                 nxt = min([int(m["f0"]) for m in moves if f < int(m["f0"]) < int(p["f1"])] + [int(p["f1"])])
@@ -1059,10 +1063,10 @@ def _no_small_steps(out, pieces, info, moves, fps, frames, opaque, head, rev_of,
                           FLOW_SCORE, head)  # fmt: skip
                 _move_anchor(m, p, fps, ms)
                 m["_ord"] = [m["f0"]]
+                set_rev(m)
                 assign_ids([m], lambda _m: "move")
                 m.pop("_ord", None)
                 moves.append(m)
-            m["rev"] = rev_of([m["scale0"], m["scale1"], m["ease"], m["f1"] - m["f0"], m["centre"], m.get("path")])
     moves.sort(key=lambda m: m["f0"])
     return moves
 

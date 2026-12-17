@@ -53,3 +53,12 @@ def test_no_morph_without_a_visible_jump():
     pieces = make_pieces([3.0] * 5)
     plan = run(pieces, chapters=[{"t": pieces[3]["out0"], "title": "two"}], min_cut_step=0.12)
     assert not [d for d in plan.dissolves if d.get("morph")]
+
+
+def test_a_still_piece_after_a_push_in_reset_gets_the_slow_glide():
+    """Review F1: the glide synthesized for a still piece gets its id like every move (no KeyError on ``rev``)."""
+    pieces = make_pieces([6.0, 1.0])  # the push-in on the first piece resets at the cut; the second has no move
+    plan = plan_(pieces, words_for(pieces), face_track(pieces), FPS, cfg(min_cut_step=0.12), chapters=[])
+    glide = [m for m in plan.moves if m["piece"] == 1 and "back to the piece's framing" in m["reason"]]
+    assert len(glide) == 1 and glide[0]["id"] and glide[0]["rev"]
+    assert all(s < 1e-4 or s >= 0.12 for s in _steps(plan, pieces))
