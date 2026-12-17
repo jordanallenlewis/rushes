@@ -26,6 +26,7 @@ EDGE_STEP = 0.25  # added_edge_steps: a jump between neighbouring soft-edge samp
 EDGE_STEP_GAIN = 0.10  # ... counted only where it is this much steeper than the same neighbours in the matte given
 EDGE_STEP_MARGIN = 0.02  # ... soft edge: alpha inside (margin, 1 - margin), so a crisp anti-aliased line is not one
 ADDED_STEP_FRACTION_LIMIT = 0.001  # cutout_edge_steps gate: added steps per soft-edge sample in a drawn cut-out frame
+MIN_ADDED_STEPS = 8  # ... and at least this many in that frame: one isolated step on a small edge is no visible patch
 
 
 def _largest(mask: np.ndarray) -> int:

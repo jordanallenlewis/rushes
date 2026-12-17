@@ -1447,6 +1447,14 @@ def test_cutout_edge_steps_gate_fails_on_an_overlay_that_adds_steps():
     assert gates["cutout_edge_steps"] is True and info["cutout_edge_steps"]["frames"] == 30
     gates, info = camoverlay_gates(doc(0.0179))
     assert gates["cutout_edge_steps"] is False and info["cutout_edge_steps"]["failures"][0]["id"] == "cam-0"
+    lone = doc(0.0)["overlays"][0] | {
+        "edge_steps": {"frames": 30, "worst": {"added_steps": 1, "soft_pixels": 269, "added_fraction": 0.003717}}
+    }
+    gates, info = camoverlay_gates({"reason": None, "consistent": False, "overlays": [lone]})
+    assert gates["cutout_edge_steps"] is True and info["cutout_edge_steps"]["min_steps"] == 8  # one isolated step: no patch
+    few = lone | {"edge_steps": {"frames": 30, "worst": {"added_steps": 8, "soft_pixels": 269, "added_fraction": 0.02974}}}
+    gates, _ = camoverlay_gates({"reason": None, "consistent": False, "overlays": [few]})
+    assert gates["cutout_edge_steps"] is False
     gates, _ = camoverlay_gates(
         {"reason": None, "consistent": False, "overlays": [doc(0.0)["overlays"][0] | {"edge_steps": None}]}
     )

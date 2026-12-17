@@ -244,12 +244,16 @@ def camoverlay_gates(doc: dict) -> tuple[dict[str, bool], dict]:
         info["cutout_bottom_edge"] = {"checked": len(cutouts), "floating": floating[:50]}
         measured = [o for o in cutouts if o.get("edge_steps")]
         if measured:
-            from ..picture.alpha_health import ADDED_STEP_FRACTION_LIMIT  # noqa: PLC0415
+            from ..picture.alpha_health import ADDED_STEP_FRACTION_LIMIT, MIN_ADDED_STEPS  # noqa: PLC0415
 
+            # A cliff on a contour adds one step per contour sample (159 on the NASA fingertip crop), so a frame fails
+            # on both its share and its count: a single isolated step on a small cut-out's edge (1 of 269 soft samples
+            # is 0.37 %) is no block-edged patch.
             stepped = [
                 {"id": str(o["id"]), **o["edge_steps"]["worst"]}
                 for o in measured
                 if float(o["edge_steps"]["worst"]["added_fraction"]) > ADDED_STEP_FRACTION_LIMIT
+                and int(o["edge_steps"]["worst"]["added_steps"]) >= MIN_ADDED_STEPS
             ]
             worst = max(measured, key=lambda o: float(o["edge_steps"]["worst"]["added_fraction"]))
             gates["cutout_edge_steps"] = not stepped
@@ -257,6 +261,7 @@ def camoverlay_gates(doc: dict) -> tuple[dict[str, bool], dict]:
                 "checked": len(measured),
                 "frames": sum(int(o["edge_steps"]["frames"]) for o in measured),
                 "limit": ADDED_STEP_FRACTION_LIMIT,
+                "min_steps": MIN_ADDED_STEPS,
                 "worst": {"id": str(worst["id"]), **worst["edge_steps"]["worst"]},
                 "failures": stepped[:50],
             }
