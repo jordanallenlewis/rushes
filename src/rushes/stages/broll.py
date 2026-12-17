@@ -164,6 +164,29 @@ def window_frames(sp: dict, clip_frames: int, fps: float, width: int = MEASURE_W
     return np.frombuffer(raw[: k * width * h], np.uint8).reshape(k, h, width), (sw, sh)
 
 
+def sample_frames(path: str, duration: float, n: int = 6, width: int = B.DETAIL_W):  # noqa: ANN201
+    """``n`` gray frames spread evenly over a clip (at ``(k + 0.5) / n`` of it), ``width`` px wide: what ``B.detail``
+    measures."""
+    import numpy as np  # noqa: PLC0415
+
+    out = []
+    for k in range(n):
+        t = max(0.0, float(duration)) * (k + 0.5) / n
+        vf = f"scale={width}:-2:flags=area,format=gray"
+        raw = run(
+            ["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{t:.3f}", "-i", str(path), "-frames:v", "1", "-vf", vf]
+            + ["-f", "rawvideo", "-"],
+            capture_output=True,
+        ).stdout
+        h = len(raw) // width
+        if h >= 2:
+            out.append(np.frombuffer(raw[: h * width], np.uint8).reshape(h, width))
+    if not out:
+        return np.zeros((0, 2, 2), np.uint8)
+    h = min(f.shape[0] for f in out)
+    return np.stack([f[:h] for f in out])
+
+
 def render_clip(
     sp: dict, clip_frames: int, fps: float, fit: str, size: tuple[int, int], colour, xfade_s: float, dst: Path
 ) -> None:  # noqa: ANN001
@@ -228,7 +251,29 @@ def broll(ctx: Ctx) -> None:
     clip_frames = {k: round(float(found[k]["duration"]) * fps) for k in usable}
     cfg = {k: ctx.p(f"broll.{k}") for k in ("max_per_min", "min_gap_s", "lead_s", "merge_gap_s", "join_guard_s")}
     pieces = from_dicts(edl["pieces"], fps)
-    p = B.plan(words, sents, pieces, edl.get("chapters") or [], float(edl["runtime"]), fps, usable, cfg, vetoes, clip_frames)
+    xfade = float(ctx.p("broll.transition_s", 0.2) or 0.0)
+    # what each insert's picture holds to read: a dense chart or map is a data visual whatever its declared kind
+    dense = {k: B.detail(sample_frames(found[k]["file"], float(found[k]["duration"]))) for k in usable}
+    reads = {k: B.read_time(d) for k, d in dense.items()}
+    for k in sorted(usable):
+        log(
+            f"broll: insert {k!r} picture detail {dense[k]:.3f}"
+            + (f": a data visual, read time {reads[k]:g} s" if reads[k] else "")
+        )
+    p = B.plan(
+        words,
+        sents,
+        pieces,
+        edl.get("chapters") or [],
+        float(edl["runtime"]),
+        fps,
+        usable,
+        cfg,
+        vetoes,
+        clip_frames,
+        reads,
+        xfade,
+    )
     for k, c in enumerate(p.considered):  # agent mind: one considering + decided pair per span (placed or not)
         ctx.events.considering(c["subject"], c["candidates"], c["criteria"], c["scores"])
         ctx.events.decided(
@@ -242,7 +287,6 @@ def broll(ctx: Ctx) -> None:
         ctx.events.progress(piece=k, pieces=len(p.considered))
     W, H = int(ctx.p("render.width")), int(ctx.p("render.height"))
     fit = str(ctx.p("picture.fit") or "pad")
-    xfade = float(ctx.p("broll.transition_s", 0.4) or 0.0)
     colour = output_colour(video_stream(probe(ing["main"])))
     out_dir = ctx.w(DIR)
     shutil.rmtree(out_dir, ignore_errors=True)
@@ -270,6 +314,8 @@ def broll(ctx: Ctx) -> None:
             ctx, oid, "broll", sp["out0"], sp["out1"], (0.0, 0.0, 1.0, 1.0), dst, Z, layer="base", fade=(fin, fout), ease=ease
         )
         sp |= {"clip": str(dst), "overlay": oid, "fade": round(fade, 6), "fade_in": round(fin, 6), "fade_out": round(fout, 6)}
+        if sp.get("read_s"):
+            sp["opaque_s"] = opaque_s(sp, fps)
         end = min(clip_frames[sp["insert"]], int(sp.get("clip_f1") or clip_frames[sp["insert"]]))
         shown = round((end - int(sp["clip_f0"])) / float(sp.get("speed") or 1.0))
         sp["overrun_frames"] = max(0, int(sp["f1"]) - int(sp["f0"]) - shown)
@@ -281,7 +327,10 @@ def broll(ctx: Ctx) -> None:
         "reason": None if p.spans else "no phrase of any insert placed a span",
         "fps": fps,
         "transition_s": xfade,
-        "inserts": {k: B.insert_cfg(v) | {"file": found[k]["file"], "frames": clip_frames[k]} for k, v in usable.items()},
+        "inserts": {
+            k: B.insert_cfg(v, reads[k]) | {"file": found[k]["file"], "frames": clip_frames[k], "detail": dense[k]}
+            for k, v in usable.items()
+        },
         "spans": p.spans,
         "dropped": p.dropped,
     }
@@ -289,11 +338,37 @@ def broll(ctx: Ctx) -> None:
     log(f"broll: {len(p.spans)} span(s), {len(p.dropped)} candidate(s) dropped")
 
 
+def opaque_s(sp: dict, fps: float) -> float:
+    """Seconds span ``sp`` is fully visible as rendered (``B.opaque_frames``, its own fade in and out)."""
+    one = {**sp, "fade": float(sp.get("fade_in", sp.get("fade") or 0.0))}
+    a = B.opaque_frames(one, fps)
+    two = {**sp, "fade": float(sp.get("fade_out", sp.get("fade") or 0.0))}
+    b = B.opaque_frames(two, fps)
+    if not a or not b:
+        return 0.0
+    return round(max(0, min(a[1], b[1]) - max(a[0], b[0])) / fps, 3)
+
+
 def broll_gates(doc: dict) -> tuple[dict, dict]:
-    """qa's gate on work/broll.json: ``broll_no_flash``, no A-roll run under `FLASH_S` between two B-roll spans (nor a
-    butt join that fades to the A-roll), which flashes the speaker between two shots."""
+    """qa's gates on work/broll.json: ``broll_no_flash``, no A-roll run under `FLASH_S` between two B-roll spans (nor a
+    butt join that fades to the A-roll), which flashes the speaker between two shots; ``broll_readable``, every data
+    visual fully visible (fades not counted) for at least its read time."""
     spans = doc.get("spans") or []
-    if len(spans) < 2:
-        return {}, {}
-    bad = B.flashes(spans, float(doc.get("fps") or 30.0))
-    return {"broll_no_flash": not bad}, ({"broll_flashes": bad} if bad else {})
+    fps = float(doc.get("fps") or 30.0)
+    gates: dict = {}
+    info: dict = {}
+    short = [
+        {"id": s.get("id"), "read_s": s["read_s"], "opaque_s": opaque_s(s, fps)}
+        for s in spans
+        if s.get("read_s") and opaque_s(s, fps) < float(s["read_s"]) - 1.5 / fps
+    ]
+    if any(s.get("read_s") for s in spans):
+        gates["broll_readable"] = not short
+        if short:
+            info["broll_unreadable"] = short
+    if len(spans) >= 2:
+        bad = B.flashes(spans, fps)
+        gates["broll_no_flash"] = not bad
+        if bad:
+            info["broll_flashes"] = bad
+    return gates, info

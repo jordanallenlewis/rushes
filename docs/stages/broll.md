@@ -34,7 +34,9 @@ with audio is muted (`muted = true`).
 
 1. **Match.** A phrase matches a run of kept words, ignoring case. Every word of the phrase but the last must equal
    its word; the last must be a prefix of its word (`"temperature anomal"` matches "temperature anomalies").
-2. **Span.** A span starts `broll.lead_s` before the first matched word and runs to the end of that word's sentence
+2. **Span.** A span starts `broll.lead_s` before its spoken clause (the first matched word, or up to three function
+   words said just before it that belong to the phrase: "in heat waves" starts at "in", so the picture changes with
+   the spoken item and its caption, not mid-phrase) and runs to the end of that word's sentence
    (its last kept word). It is then clamped to the insert's `[min_s, max_s]`, to the chapter it starts in (an EDL
    chapter boundary) and to the runtime. If its start falls within `broll.join_guard_s` (0.3 s) of a cut join, it
    moves to just after the join. The edges snap to output frames. A span that ends up shorter than `min_s` is dropped
@@ -47,6 +49,18 @@ with audio is muted (`muted = true`).
    `min_read_s` (a chapter, such as a question card, or the video ends first) is left out: a visual too quick to read
    is worse than none. `kind = "footage"` keeps the sentence rule and `min_s`. The span's `length` says which rule set
    its end.
+
+   **Read time from the picture** (#196). Before placing, the stage samples six frames of each insert's clip and
+   measures its `detail` (`rushes.broll.detail`, pure, no OCR): the share of 8-pixel blocks that hold thin
+   high-contrast strokes, as text, axes, legends and outlines do (speaker footage and a smooth globe measure about
+   0.01-0.02, a chart 0.12 and up). From `DATA_DETAIL` (0.06) up, the insert is a data visual whatever its declared
+   kind, with a read time of 2.5 s plus 20 s per unit of detail over 0.06, at most 8 s (`read_time`;
+   `broll.json` `inserts.<name>.detail`, `read_measured_s`). The read time counts only fully visible frames: the span
+   is lengthened by its fades (and the two frames' margin `opaque_frames` keeps), and a measured read time wins over
+   a smaller `max_s` (the reason says "max_s raised to its read time"; a declared `min_read_s` stays capped at
+   `max_s`). Narration order is never changed to make room: a data visual that cannot stay up its read time before
+   the next B-roll's phrase is spoken is left out ("too quick to read"), and the later one keeps its place. qa's
+   `broll_readable` fails a data span fully visible for less than its read time (`info.broll_unreadable`).
 3. **Merge.** Spans of one insert that overlap, or sit within `broll.merge_gap_s` of each other, become one span (at
    most `max_s` long; a data span at most the clip's length or `min_read_s`, whichever is longer). A later mention
    extends the span to the end of its own sentence.
@@ -114,8 +128,10 @@ for 3.5 s.
 
 Each clip is registered as a **base-layer overlay** (`layer = "base"`, the full frame, z 5). The render composites it
 like any overlay (the window path), with an alpha crossfade at both ends (at most a third of the span). A data insert
-eases in and out over 1 s (`transition_s` per insert; a smoothstep curve, `fade.ease = "smooth"` in the overlay
-manifest, drawn as six linear alpha pieces). Footage uses `broll.transition_s` (0.4 s), linear. It sits under the camera card (z 10), the graphics and the captions. Captions, graphics placement and qa's
+eases in and out over 0.2 s, about six frames (`transition_s` per insert; a smoothstep curve, `fade.ease = "smooth"`
+in the overlay manifest, drawn as six linear alpha pieces). Footage uses `broll.transition_s` (0.2 s), linear. (Until
+0.3 these were 1 s and 0.4 s: a review found the long dissolves between the speaker and a saturated map read as
+muddy double exposures, the map's colours washing over his face.) It sits under the camera card (z 10), the graphics and the captions. Captions, graphics placement and qa's
 overlay gates ignore base-layer overlays, so they do not keep clear of the whole frame.
 
 What happens to the A-roll frames under a span. The opaque part is the same frames everywhere

@@ -10,8 +10,11 @@ Presenter source frames receive the same measured, take-wide camera exposure cur
 
 1. `pick_frame_scores` searches the whole non-redacted presenter take. Before expression ranking, it keeps only frames
    whose source face box leaves room for the whole head and hair plus side margins, and logs the passing count. Only
-   when none pass does it retain the best cropped-head frames and mark them `head_cropped`. The stage then keeps frames
-   with different times and a minimum perceptual-hash distance. If the take has fewer distinct frames than requested,
+   when none pass does it retain the best cropped-head frames and mark them `head_cropped`. The stage then offers only the
+   picks that pass `frame_flattering` (eyes open, mouth closed or smiling, face sharp; a frame whose face was not measured never
+   passes) whenever any does, so a mid-word frame is never chosen over repeating a good one, and flags any card whose frame
+   fails it. Picks whose expression was measured are already apart in time and expression; only unmeasured frames also
+   need a minimum perceptual-hash distance (a locked-off interview camera makes every frame hash alike). If the take has fewer distinct frames than requested,
    the better frames are reused so every requested slot is filled.
 2. Each selected frame goes through the configured matte engine once. The persistent cache stores its refined
    head-and-shoulders alpha and foreground, so creative or compositor work never repeats the matte.

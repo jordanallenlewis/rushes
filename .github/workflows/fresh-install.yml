@@ -10,7 +10,9 @@ name: Fresh install
 # fork or with the break-glass variable CI_HOSTED=true). macOS and Windows cannot run there: they are the separate job
 # wheel-macos-windows on GitHub-hosted runners, behind ONE switch, the repository variable FRESH_INSTALL_MACOS_WINDOWS
 # ("off" skips them). Not a required check.
-# Kept cheap: nightly, on tags, and on pull requests / main pushes that touch packaging.
+# Kept cheap: nightly, on tags, on pull requests / main pushes that touch packaging, and once per merge-queue group
+# (the full tier, CONTRIBUTING.md "How a PR gets merged"; path filters do not apply there). Not required, so a
+# broken upstream release shows up in the queue without blocking it.
 on:
   push:
     branches: [main]
@@ -53,6 +55,7 @@ on:
       - src/rushes/stages/audio.py
       - src/rushes/stages/qa.py
       - examples/sample-take/**
+  merge_group:
   schedule: [{cron: "41 5 * * *"}]
   workflow_dispatch:
 permissions: {}
