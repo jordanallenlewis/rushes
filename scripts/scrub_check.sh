@@ -56,9 +56,6 @@ for f in "${files[@]}"; do
   if [[ "$f" == .github/FUNDING.yml ]]; then  # the Sponsor button names the account's handle: allowed there, exact form only
     hits=$(grep -nIiE "$pat" "$f" | own | sed -E "s,^([0-9]+:github: \\[)${HANDLE}\\]$,\\1<owner>],I" | grep -iE "$pat" || true)
   fi
-  if [[ "$f" == README.md ]]; then  # the Sponsors link names the account's handle: allowed in that exact form only
-    hits=$(grep -nIiE "$pat" "$f" | own | sed -E "s,github\.com/sponsors/${HANDLE}([^[:alnum:]_-]|$),github.com/sponsors/<owner>\1,Ig" | grep -iE "$pat" || true)
-  fi
   if [[ "$f" == tests/test_lint_scan.py || "$f" == src/rushes/stages/scan.py ]]; then
     hits=$(grep -viE 'AKIA|BEGIN|gh\[|sk-ant|github_pat' <<<"$hits" || true)
   fi
