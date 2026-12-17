@@ -143,7 +143,9 @@ SPEC: dict[str, dict[str, tuple]] = {
             "Settings keyed by provider id. Each provider receives only its own model, endpoint environment names, "
             "request fields, supported sizes, and optional timeout override. local:wangp also takes url (the WanGP "
             "server, e.g. http://127.0.0.1:8000; or base_url_env), templates (capability -> WanGP template name; unset = the tested defaults), fps "
-            "(clip frame rate) and voice (a voice description for voice lines).",
+            "(clip frame rate) and voice (a voice description for voice lines). local:lumen takes style, seed, render_height and "
+            "path (a checkout of your own); local:earshot takes axes (bright, hard, ring, size, space, width, energy, motion, each "
+            "-1 to 1), character and theme.",
             {
                 "additionalProperties": {
                     "type": D,
@@ -159,6 +161,20 @@ SPEC: dict[str, dict[str, tuple]] = {
                         "templates": {"type": D, "additionalProperties": {"type": S}},
                         "fps": {"type": F, "minimum": 1, "maximum": 120},
                         "voice": {"type": S},
+                        "style": {"enum": ["chrome", "silk", "bloom", "aura", "rays", "halftone", "glyphs", "reeded", "mosaic"]},
+                        "seed": {"type": I},
+                        "render_height": {"type": I, "minimum": 16, "maximum": 4320},
+                        "path": {"type": S},
+                        "axes": {
+                            "type": D,
+                            "additionalProperties": False,
+                            "properties": {
+                                k: {"type": F, "minimum": -1, "maximum": 1}
+                                for k in ("bright", "hard", "ring", "size", "space", "width", "energy", "motion")
+                            },
+                        },
+                        "character": {"type": S},
+                        "theme": {"type": S},
                     },
                 }
             },

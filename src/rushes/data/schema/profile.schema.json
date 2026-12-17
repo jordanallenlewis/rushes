@@ -241,7 +241,7 @@
     },
     "providers": {
      "type": "object",
-     "description": "Settings keyed by provider id. Each provider receives only its own model, endpoint environment names, request fields, supported sizes, and optional timeout override. local:wangp also takes url (the WanGP server, e.g. http://127.0.0.1:8000; or base_url_env), templates (capability -> WanGP template name; unset = the tested defaults), fps (clip frame rate) and voice (a voice description for voice lines).",
+     "description": "Settings keyed by provider id. Each provider receives only its own model, endpoint environment names, request fields, supported sizes, and optional timeout override. local:wangp also takes url (the WanGP server, e.g. http://127.0.0.1:8000; or base_url_env), templates (capability -> WanGP template name; unset = the tested defaults), fps (clip frame rate) and voice (a voice description for voice lines). local:lumen takes style, seed, render_height and path (a checkout of your own); local:earshot takes axes (bright, hard, ring, size, space, width, energy, motion, each -1 to 1), character and theme.",
      "additionalProperties": {
       "type": "object",
       "additionalProperties": false,
@@ -287,6 +287,82 @@
         "maximum": 120
        },
        "voice": {
+        "type": "string"
+       },
+       "style": {
+        "enum": [
+         "chrome",
+         "silk",
+         "bloom",
+         "aura",
+         "rays",
+         "halftone",
+         "glyphs",
+         "reeded",
+         "mosaic"
+        ]
+       },
+       "seed": {
+        "type": "integer"
+       },
+       "render_height": {
+        "type": "integer",
+        "minimum": 16,
+        "maximum": 4320
+       },
+       "path": {
+        "type": "string"
+       },
+       "axes": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+         "bright": {
+          "type": "number",
+          "minimum": -1,
+          "maximum": 1
+         },
+         "hard": {
+          "type": "number",
+          "minimum": -1,
+          "maximum": 1
+         },
+         "ring": {
+          "type": "number",
+          "minimum": -1,
+          "maximum": 1
+         },
+         "size": {
+          "type": "number",
+          "minimum": -1,
+          "maximum": 1
+         },
+         "space": {
+          "type": "number",
+          "minimum": -1,
+          "maximum": 1
+         },
+         "width": {
+          "type": "number",
+          "minimum": -1,
+          "maximum": 1
+         },
+         "energy": {
+          "type": "number",
+          "minimum": -1,
+          "maximum": 1
+         },
+         "motion": {
+          "type": "number",
+          "minimum": -1,
+          "maximum": 1
+         }
+        }
+       },
+       "character": {
+        "type": "string"
+       },
+       "theme": {
         "type": "string"
        }
       }
