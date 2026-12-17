@@ -200,7 +200,12 @@ def protect_joins(
                 raise StageFailed(f"Stranded hesitation at {suffix[0]['t0']:.2f}s", fix="Keep the complete phrase in edits.json.")
             removed.update(w["i"] for w in suffix)
             left = left[:i]
-            p["src1"] = math.floor(suffix[0]["t0"] * fps) / fps
+            # The suffix's sound can start well before its aligned letter onset (an unwritten "uh" run into "and"):
+            # the piece ends before that sound, at the quiet frame between it and the kept word, never inside it.
+            on = suffix[0]["t0"]
+            if i and (v := trimlib.valley(env, edgelib.HOP, left[-1]["t1"], on, floor + edgelib.VOICED_DB)) is not None:
+                on = min(on, edgelib.onset_back(env, on, floor, lo=v))
+            p["src1"] = math.floor(on * fps) / fps
         last = left[-1]
         end, start = last["t1"], right["t0"]
         between = words[last["i"] + 1 : right["i"]]
@@ -582,7 +587,10 @@ def unaligned_notice(ctx: Ctx, tr: dict) -> None:
         problem = "this transcript was made without alignment"
         fix = "rushes doctor names what filler cuts need here; then rushes run <take> --from transcribe"
     ctx.model_notices.add(trimlib.UNALIGNED_TOLD)
-    msg = f"cut: filler, repeat and false-start cuts stay in: word times are not aligned (timing {tr.get('timing') or 'asr'}"
+    msg = (
+        "cut: filler, repeat and false-start cuts stay in: word times are not aligned, and without alignment the "
+        f"recogniser leaves most fillers out (timing {tr.get('timing') or 'asr'}"
+    )
     msg += f"; {problem})" if problem else ")"
     log(f"{'WARNING' if level == 'warning' else 'note'}: {msg}; {fix}")
     missing = rec.get("missing") or ([rec["model"]] if rec.get("model") else [])
@@ -618,6 +626,10 @@ def word_trims(
             previous = []
     refs = [str(x) for x in ed.get("keep_trims", [])]
     unmatched = trimlib.annotate(found, "main", keep=refs, kinds=kinds, previous=previous)
+    if kinds and timing not in ("aligned", "sidecar"):
+        # also when nothing was found: an unaligned recogniser gets no verbatim prompt and drops most fillers, so "no
+        # trims" there means "not looked for", never "none in the take" (#75)
+        unaligned_notice(ctx, {**tr, "timing": timing})
     if not any(t["action"] == "cut" for t in found):
         return found, set(), timing, unmatched
     if timing == "aligned":  # per word: a trim is cut only when its words and both neighbours aligned
@@ -625,8 +637,7 @@ def word_trims(
             near = range(max(0, t["w0"] - 1), min(len(words), t["w1"] + 2))
             if t["action"] == "cut" and not all(words[k].get("aligned", True) for k in near):
                 t["action"], t["why"] = "keep", "unaligned"
-    if timing not in ("aligned", "sidecar"):
-        unaligned_notice(ctx, {**tr, "timing": timing})
+    if timing not in ("aligned", "sidecar"):  # told above
         for t in found:
             if t["action"] == "cut":
                 t["action"], t["why"] = "keep", "unaligned"
@@ -662,7 +673,23 @@ def write_trims(
     unmatched: list[str] | None = None,
     share: float | None = None,
 ) -> None:
-    keys = ("anchor", "id", "rush", "reason", "w0", "w1", "t0", "t1", "words", "action", "why", "vetoed_by", "cut0", "cut1")
+    keys = (
+        "anchor",
+        "id",
+        "rush",
+        "reason",
+        "w0",
+        "w1",
+        "t0",
+        "t1",
+        "words",
+        "action",
+        "why",
+        "vetoed_by",
+        "cut0",
+        "cut1",
+        "moved",
+    )
     items = [{k: t[k] for k in keys if k in t} for t in found]
     spans = sorted({(t["cut0"], t["cut1"]) for t in found if t["action"] == "cut"})
     doc = {

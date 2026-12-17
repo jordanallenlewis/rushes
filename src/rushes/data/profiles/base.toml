@@ -284,6 +284,7 @@ crop_chrome = true
 style = "subtle"
 cover_screen_cuts = true
 flow = true
+min_cut_step = 0.12
 idle_s = 0.0
 max_per_min = 0.0
 min_gap_s = 0.0
@@ -308,6 +309,7 @@ link_cards = true
 chapter_cards = true
 subscribe = false
 end_card = { template = "", title = "", subtitle = "" }
+backdrop = "plain"
 title_card = { template = "", title = "", subtitle = "", hold = 0.0 }
 min_gap = 20.0
 hold = 5.0
@@ -358,6 +360,7 @@ place = "after_hook"
 width = 1920
 height = 1080
 fps = 0.0
+upscale = false     # a smaller source renders at its own size (no upscaling); true keeps width x height
 audio_bitrate = "384k"
 intro = ""
 outro = ""
@@ -423,6 +426,12 @@ max_mouth_open = 0.08
 min_face_sharpness = 0.85
 max_edge_halo = 3.0
 defringe_px = 40.0
+style = "face"
+
+[thumbnails.band]
+position = "auto"
+series_text = ""
+accent = "auto"
 
 [thumbnails.creative]
 provider = "auto"

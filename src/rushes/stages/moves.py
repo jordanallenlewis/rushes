@@ -582,6 +582,7 @@ def moves(ctx: Ctx) -> None:
         "max_per_min": float(ctx.p("moves.max_per_min", 0) or 0),
         "flow": bool(ctx.p("moves.flow", True)),
         "idle_s": float(ctx.p("moves.idle_s", 0) or 0),
+        "min_cut_step": float(ctx.p("moves.min_cut_step", 0.12) or 0),
         "max_upscale": float(ctx.p("moves.max_upscale", 0) or 0),
         "min_gap_s": float(ctx.p("moves.min_gap_s", 0) or 0) or None,  # 0 = the style's
         "min_salience": float(ctx.p("moves.min_salience", 0) or 0) or None,

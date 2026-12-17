@@ -1499,6 +1499,14 @@
       }
      }
     },
+    "backdrop": {
+     "type": "string",
+     "description": "Backdrop of a full-frame card (the end card): plain = the template's own surface; lumen = a looping LUMEN shader backdrop in the brand colours behind a translucent surface (`rushes tools install lumen`; style, seed and render_height in [generate.providers.\"local:lumen\"]). Without LUMEN the card stays plain, with a notice.",
+     "enum": [
+      "plain",
+      "lumen"
+     ]
+    },
     "min_gap": {
      "type": "number",
      "description": "Seconds at least between two link cards (a mention too soon waits for the next one).",
@@ -1877,6 +1885,12 @@
      "type": "boolean",
      "description": "moves: keep the camera alive on face pieces: slow continuous push-ins (1.00 -> 1.06-1.10x over a sentence or two, eased), occasional slow pull-outs and gentle sideways drifts, so the frame is never still for longer than idle_s. Counted in max_per_min and min_gap_s; never carries an SFX."
     },
+    "min_cut_step": {
+     "type": "number",
+     "description": "moves: the smallest instant scale change at a face cut that reads as a deliberate new framing. A smaller one (a 4-6% hard punch, a push-in's reset to wide) reads as an accident and becomes none: a held punch-in or cut cover is left out, a move starts from the framing before the cut and eases on; a visible jump cut nothing else covers then gets a morph cut (an 8-frame blend across the join, audio untouched). 0 = keep the small hard punches.",
+     "minimum": 0,
+     "maximum": 0.5
+    },
     "idle_s": {
      "type": "number",
      "description": "moves: with flow, the longest a face piece stays still, and the planned length of one flow move. 0 = the style's preset (subtle 8, energetic 6).",
@@ -2249,6 +2263,10 @@
      "minimum": 0,
      "maximum": 240
     },
+    "upscale": {
+     "type": "boolean",
+     "description": "false = a source smaller than width x height in both directions renders at its own size (same aspect as width x height, no side below the source's); true = always render at width x height."
+    },
     "audio_bitrate": {
      "type": "string",
      "description": "AAC bitrate of the master (stereo; YouTube recommends 384k)."
@@ -2534,6 +2552,40 @@
      "description": "Number of thumbnail candidates.",
      "minimum": 0,
      "maximum": 12
+    },
+    "style": {
+     "type": "string",
+     "description": "Thumbnail style: face is the face-led design (the presenter cut out over a plate with a headline); band is the headline band (one full-bleed real frame, one solid band, one line of condensed type with up to two accent words), for commentary, news, reviews, tips lists and series; auto takes band when no presenter frame passes the face gates, else face.",
+     "enum": [
+      "face",
+      "band",
+      "auto"
+     ]
+    },
+    "band": {
+     "type": "object",
+     "description": "The headline-band style (thumbnails.style = band).",
+     "additionalProperties": false,
+     "properties": {
+      "position": {
+       "type": "string",
+       "enum": [
+        "auto",
+        "top",
+        "bottom"
+       ],
+       "description": "Where the band sits: auto takes the side that covers no face and the least detail."
+      },
+      "series_text": {
+       "type": "string",
+       "description": "A fixed headline for a recurring series (one line, up to six words); wrap the accent words in asterisks, e.g. 'THIS WEEK IN *CODE*'. Empty: the creative headline."
+      },
+      "accent": {
+       "type": "string",
+       "pattern": "^(auto|#[0-9a-fA-F]{6})$",
+       "description": "Accent colour of the keywords: auto takes the frame's dominant saturated hue; #RRGGBB fixes it. Either is lifted towards white until it reaches 7:1 contrast on the band."
+      }
+     }
     },
     "width": {
      "type": "integer",

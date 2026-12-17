@@ -17,7 +17,7 @@
           "brief": {"type": "string"},
           "source_t": {"type": ["number", "null"]},
           "subject_role": {"enum": ["main", "cam", null]},
-          "layout": {"enum": ["subject", "plain"]},
+          "layout": {"enum": ["subject", "plain", "band"]},
           "text": {"type": "string"},
           "creative": {
             "type": "object",

@@ -64,7 +64,7 @@ from ..picture.skin import (
 from ..pipeline import MEZZANINE_KEYS, Ctx, StageFailed, stage, writes_mezzanine
 from ..range_cache import DEFAULT_MAX_GB, RangeCache, default_root, piece_range
 from ..timeline import load_pieces, output_fps, video_tail_clone_frames
-from ..util import fhash, log
+from ..util import fhash, link_into_place, log
 from .matte import _coverage, _has_face, rush_frames
 
 DIR = "skin"
@@ -866,15 +866,7 @@ def skin_gates(doc: dict) -> tuple[dict[str, bool], dict]:
 
 
 # ------------------------------------------------------------------------------------------------- the stage
-def _link(src: Path, dst: Path) -> None:
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    tmp = dst.with_name(f".{dst.name}.{os.getpid()}.tmp")
-    tmp.unlink(missing_ok=True)
-    try:
-        os.link(src, tmp)
-    except OSError:
-        shutil.copy2(src, tmp)
-    os.replace(tmp, dst)
+_link = link_into_place
 
 
 @stage(
