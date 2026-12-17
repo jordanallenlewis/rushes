@@ -206,7 +206,7 @@ jobs:
         # Every released minor nightly, on tags and on demand; the lowest and highest on push / PR / merge queue. Linux
         # (above) keeps all five on every run. A free account gets few concurrent macOS runners, shared with nightly.yml:
         # ten cells queued behind them and GitHub cancelled the ones still unassigned after ~15 min (#355).
-        python: ${{ fromJSON(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/') && '["3.11", "3.12", "3.13", "3.14", "3.15"]' || '["3.11", "3.15"]') }}   # requires-python >= 3.11
+        python: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')) && '["3.11", "3.12", "3.13", "3.14", "3.15"]' || '["3.11", "3.15"]') }}   # requires-python >= 3.11
     defaults: {run: {shell: bash}}
     env: {PYTHONUTF8: "1", PIP_DISABLE_PIP_VERSION_CHECK: "1"}
     steps:
