@@ -1,0 +1,36 @@
+name: Feature request
+description: Something Rushes should do that it does not do yet (not a new tool or profile; those have their own forms)
+labels: [enhancement, needs-triage]
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        Not sure yet, or want to talk it through first? Start in
+        [Ideas](https://github.com/jordanallenlewis/rushes/discussions/categories/ideas). Please search open issues
+        first; an upvote on an existing one counts.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: The video you are making and where Rushes gets in the way today. A concrete example helps most.
+    validations: {required: true}
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What would you like to happen?
+      description: What you would run or click, and what you would get. Profile keys or commands you imagine are welcome.
+    validations: {required: true}
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What do you do now instead?
+      description: Workarounds you use or other approaches you considered.
+  - type: dropdown
+    id: help
+    attributes:
+      label: Would you like to build it?
+      options:
+        - "Yes, I would like to open a pull request (a maintainer will help with the design)"
+        - "Maybe, with some guidance"
+        - "No, just suggesting it"
+    validations: {required: true}
