@@ -73,7 +73,8 @@ but the card continues to use skin's piece, so a cut-out never grows a synthetic
 |---|---|---|
 | MediaPipe face landmarker (`rushes models fetch mediapipe-face-landmarker`) | Apache-2.0 | Required: places the mask. Needs the `face` extra (`pip install 'rushes[face]'`). Not downloaded: every piece passes through with the fix (fetched first when `models.auto_fetch_core` is on). |
 | MediaPipe selfie multiclass (`rushes models fetch mediapipe-selfie-multiclass`) | Apache-2.0 | Optional: face-skin and hair classes sharpen the mask; without it the oval and the hair guard bound it (`skin.json` says so). |
-| NumPy, SciPy, Pillow | BSD, BSD, HPND | The filters. No OpenCV. |
+| NumPy, SciPy, Pillow | BSD, BSD, HPND | The filters (the reference path, on the CPU). No OpenCV. |
+| PyTorch (optional, `pip install 'rushes[gpu]'`) | BSD-3-Clause | The same filters on a GPU (CUDA, ROCm, Apple MPS): `skin.device`. |
 
 Every open retouch model found is generative (GFPGAN, CodeFormer), so none is used.
 
@@ -88,6 +89,8 @@ Every open retouch model found is generative (GFPGAN, CodeFormer), so none is us
 | `skin.redness` | `0.7` | Share of a red spot's excess a* removed at full strength. |
 | `skin.protect_beard` | `false` | Keep the jaw, chin and moustache region out of tone evening. |
 | `skin.work_height` | `0` | Work resolution in lines (0 = the source's own). On a taller source, landmarks, mask and retouch run on a copy this tall; the change and the mask are resized back and applied to the full-resolution frame (see Speed). |
+| `skin.device` | `"auto"` | Where the per-frame filters run: `auto` a GPU through PyTorch when installed and found, else the NumPy path; `torch` PyTorch on its best device; `cpu` always NumPy. |
+| `hardware.accel` | `"auto"` | `cpu` keeps `skin.device = auto` on the NumPy path. |
 | `stages.skip`, `bokeh.enabled` | | Whether skin writes the mezzanine. |
 | `render.mezzanine` | `ffv1` | Codec of the pieces written. |
 | `cache.range_max_gb` | `20` | Range cache cap. |
@@ -141,6 +144,15 @@ and bokeh without changing cache keys or pixels.
 smooth change fields and the mask are resized back up (bilinear) and applied to the full-resolution frame. Output size,
 the splice that keeps source samples outside the mask, and every `skin_*` gate stay at the source resolution. A source
 no taller than `work_height` takes exactly the path without the key (same pixels, same cache key).
+
+**On a GPU** (`skin.device`, issue 61): with PyTorch installed (the `gpu` extra) and a CUDA, ROCm or Apple MPS device,
+every per-frame filter (mask, hair guard, guided filter, redness pull, carry, dither, YUV splice and the gate
+measurements) runs on the device (`rushes.picture.skin_torch`), while a reader thread decodes the frames and finds the
+landmarks on the CPU. It mirrors the NumPy path operation by operation (SciPy's reflect padding and truncation, the
+Euclidean grow as an exact disc dilation, the same dither pattern), so the written samples match within one code on
+under 0.1 % of samples, and the measurements to float32 rounding (`tests/test_skin_torch.py` checks both, on
+PyTorch's CPU device in CI). `work/skin.json` records `device` (`cpu` or `torch:<device>`), and the range cache keys
+on it.
 
 Skin and bokeh remain separate cached stages. Bokeh needs its completed skin piece as a stable, hashed base and scans
 it once to build the clean plate before its composite pass. A fused decode would either retain an unbounded piece of

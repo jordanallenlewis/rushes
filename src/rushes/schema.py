@@ -813,6 +813,14 @@ SPEC: dict[str, dict[str, tuple]] = {
             "skin_* qa gates measure it there. 1080 makes a 4K take several times faster.",
             {"minimum": 0, "maximum": 4320},
         ),
+        "device": (
+            S,
+            "skin: where the per-frame filters run. auto = a GPU through PyTorch when the gpu extra is installed and "
+            "one is found (CUDA, ROCm, Apple MPS), else the NumPy CPU path (also when hardware.accel = cpu); torch = "
+            "PyTorch on its best device, its CPU included; cpu = always the NumPy path. Both give the same frames "
+            "to float32 rounding.",
+            {"enum": ["auto", "cpu", "torch"]},
+        ),
     },
     "bokeh": {
         "enabled": (

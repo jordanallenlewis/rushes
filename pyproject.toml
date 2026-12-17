@@ -73,6 +73,7 @@ cards = ["playwright>=1.65.3,<1.66", "h11>=0.14,<1"]  # Apache-2.0, MIT; browser
 publish = ["google-api-python-client>=2.100", "google-auth-oauthlib>=1.2"]  # Apache-2.0
 llm-anthropic = ["anthropic>=0.40"]                 # MIT
 generate-local = ["diffusers>=0.32", "torch>=2.2"] # Apache-2.0, BSD-3-Clause
+gpu = ["torch>=2.2"]                                 # BSD-3-Clause; skin evening on a GPU (CUDA, ROCm, Apple MPS)
 agent = ["mcp>=2.3,<3"]                             # MIT (tree: MIT/BSD/Apache-2.0); `rushes mcp`, agent adapters (spike)
 cuda = ["faster-whisper>=1.1", "onnxruntime-gpu>=1.18"]   # NVIDIA: CTranslate2 CUDA + ONNX Runtime CUDA EP
 rocm = ["onnxruntime-rocm>=1.18; platform_system == 'Linux'"]  # AMD ROCm EP (wheels from AMD's index; see docs/hardware.md)

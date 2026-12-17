@@ -1373,6 +1373,15 @@
      "description": "skin: work resolution in lines (0 = the source's own). On a taller source the landmarks, the mask and the retouch run on a copy at most this tall; the retouch's change (smooth by design) is scaled back up and applied to the full-resolution frame under the mask scaled to it. Output stays at the source size and the skin_* qa gates measure it there. 1080 makes a 4K take several times faster.",
      "minimum": 0,
      "maximum": 4320
+    },
+    "device": {
+     "type": "string",
+     "description": "skin: where the per-frame filters run. auto = a GPU through PyTorch when the gpu extra is installed and one is found (CUDA, ROCm, Apple MPS), else the NumPy CPU path (also when hardware.accel = cpu); torch = PyTorch on its best device, its CPU included; cpu = always the NumPy path. Both give the same frames to float32 rounding.",
+     "enum": [
+      "auto",
+      "cpu",
+      "torch"
+     ]
     }
    }
   },

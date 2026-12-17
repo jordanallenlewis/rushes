@@ -51,7 +51,7 @@ backend, not per device: the VAAPI encoder lane and a ROCm or Vulkan model lane 
 | transcribe | faster-whisper (CTranslate2), the `asr` engine family | a remote worker's CUDA, CUDA (float16), CPU (int8) |
 | render, shorts | ffmpeg encode | NVENC (`cuda`), VideoToolbox, QSV, VAAPI, AMF, then libx264 / libx265 / SVT-AV1 |
 | picture (plugins), thumbnails, scan OCR | ONNX Runtime execution providers | CUDA, ROCm/MIGraphX, DirectML, CoreML, OpenVINO, CPU |
-| picture plugins (roadmap) | PyTorch device | CUDA, ROCm (HIP), MPS, CPU |
+| skin; picture plugins (roadmap) | PyTorch device (the `gpu` extra) | CUDA, ROCm (HIP), MPS, then skin's NumPy CPU path |
 | audio | ffmpeg filters, DeepFilterNet | CPU (real-time on one core) |
 
 Encoders are probed with a 0.2 s test encode and the result is cached (`~/.cache/rushes/encoder_probe.json`): an

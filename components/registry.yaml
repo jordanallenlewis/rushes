@@ -617,6 +617,29 @@ components:
   hardware_profiles:
   - cuda
   notes: Builds a keep-IO-types fp16 copy of BiRefNet once; the source hash, converter version and converted hash guard its cache.
+- id: pytorch
+  stage: picture
+  name: PyTorch
+  repo: https://github.com/pytorch/pytorch
+  homepage: https://pytorch.org
+  licence: BSD-3-Clause
+  licence_flags: []
+  licence_fit_for_core: core
+  pinned_version: v2.9.1
+  update_source:
+    type: pypi
+    id: torch
+  install: pip install 'rushes[gpu]'
+  used_by:
+  - skin
+  fallback: the NumPy/SciPy skin path on the CPU
+  format_coverage:
+  - all
+  hardware_profiles:
+  - cuda
+  - rocm
+  - apple
+  notes: Optional (the gpu extra). Runs skin evening's per-frame filters on a GPU (CUDA, ROCm, Apple MPS); the same frames as the NumPy path to float32 rounding.
 - id: colour-science-ffmpeg-lut3d
   stage: picture
   name: colour-science + ffmpeg lut3d (+ OpenColorIO)

@@ -286,6 +286,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `redness` | number | 0..1 | skin: share of a red spot's excess a* (over the surrounding skin) removed at full strength. |
 | `protect_beard` | boolean |  | skin: keep the jaw, chin and moustache region out of tone evening (a generic full-beard prior); the hair guard already keeps stubble untouched. |
 | `work_height` | integer | 0..4320 | skin: work resolution in lines (0 = the source's own). On a taller source the landmarks, the mask and the retouch run on a copy at most this tall; the retouch's change (smooth by design) is scaled back up and applied to the full-resolution frame under the mask scaled to it. Output stays at the source size and the skin_* qa gates measure it there. 1080 makes a 4K take several times faster. |
+| `device` | string | `auto`, `cpu`, `torch` | skin: where the per-frame filters run. auto = a GPU through PyTorch when the gpu extra is installed and one is found (CUDA, ROCm, Apple MPS), else the NumPy CPU path (also when hardware.accel = cpu); torch = PyTorch on its best device, its CPU included; cpu = always the NumPy path. Both give the same frames to float32 rounding. |
 
 ## [bokeh]
 

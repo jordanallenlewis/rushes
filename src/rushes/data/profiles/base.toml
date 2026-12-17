@@ -228,6 +228,7 @@ feather = 0.015
 redness = 0.7
 protect_beard = false
 work_height = 0      # lines; 0 = the source size. 1080: a 4K source is retouched at 1080 lines, applied at 4K
+device = "auto"
 
 [bokeh]
 enabled = false
