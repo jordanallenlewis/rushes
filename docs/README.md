@@ -58,6 +58,7 @@ to look things up, explanations for the reasons.
 | Page | What |
 |---|---|
 | [architecture.md](architecture.md) | Layers, the stage contract, the files every stage writes |
+| [explanation/pipeline-order.md](explanation/pipeline-order.md) | Why the stages run in this order: a layered picture, derived outputs built from layers, the master as a leaf |
 | [explanation/caching.md](explanation/caching.md) | How Rushes decides what to re-run: stage keys, the range cache, remote workers |
 | [explanation/matting.md](explanation/matting.md) | Mattes on video: engines, temporal filtering, how stability and halo are judged |
 | [explanation/matting-benchmark.md](explanation/matting-benchmark.md) | A real `rushes bench matte` run: speed, memory, stability and halo per engine |

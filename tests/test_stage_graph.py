@@ -85,6 +85,27 @@ def test_render_waits_for_source_cards_when_enabled(stages):
     assert _waits(stage_graph(prof, stages), "render", "cards")
 
 
+# The final composite and its partial file (docs/explanation/pipeline-order.md): render writes it, qa gates it.
+COMPOSITE = ("out/master.mp4", "out/master.part.mp4")
+# Stages allowed to wait for the render: qa (the gate) and, until #384 moves the mezzanine cleanup out of qa, shorts.
+WAIT_FOR_RENDER = {"qa", "shorts"}
+
+
+def test_the_final_composite_is_a_leaf(stages):
+    """Derived outputs compose from the layers; no stage but qa reads the master, and only the gate (and shorts, #384)
+    waits for the render. A new output that needs the master needs a layer instead (pipeline-order.md)."""
+    for name, over in PROFILES.items():
+        prof = _profile(*over)
+        g = stage_graph(prof, stages)
+        for st in stages.values():
+            if st.name in ("render", "qa"):
+                continue
+            bad = [n for n in st.need_list(prof) for c in COMPOSITE if matches(n, c)]
+            assert not bad, f"{name}: {st.name} reads the final composite through {bad}"
+        waiting = {s for s in STAGE_NAMES if _waits(g, s, "render")}
+        assert waiting <= WAIT_FOR_RENDER, f"{name}: {sorted(waiting - WAIT_FOR_RENDER)} wait for the render"
+
+
 def test_concurrent_stages_never_write_the_same_file(stages):
     """Two stages may share a file in their footprints only when the graph orders them."""
     g = stage_graph(_profile(*PROFILES["picture"]), stages)
@@ -128,6 +149,16 @@ def test_recorded_access_matches_declarations(sample_run, stages):
         problems += [f"{name} read {r}" for r in acc["read"] if not any(matches(d, r) for d in allowed_read)]
         problems += [f"{name} wrote {w}" for w in acc["write"] if not any(matches(d, w) for d in allowed_write)]
     assert not problems, "\n".join(problems)
+
+
+@pytest.mark.e2e
+def test_no_stage_but_render_and_qa_opens_the_master(sample_run):
+    """The recorded file access of the sample-take run, independent of the declarations: only render (which writes it)
+    and qa (the gate) touch out/master.mp4."""
+    rec = json.loads((sample_run.base / "access.json").read_text())
+    assert "render" in rec and "qa" in rec, sorted(rec)
+    readers = sorted(n for n, acc in rec.items() if n not in ("render", "qa") and set(acc["read"]) & set(COMPOSITE))
+    assert not readers, f"{readers} read the final composite"
 
 
 @pytest.mark.e2e
