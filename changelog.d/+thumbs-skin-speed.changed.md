@@ -1,1 +1,0 @@
-Thumbnails and skin are much faster on 4K takes: the thumbnail picker reads its candidate frames in a few sequential decodes instead of one seek per frame, and skin retouches several pieces at once; the picks and the retouched pixels are unchanged.

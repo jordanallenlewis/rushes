@@ -1,1 +1,0 @@
-Optional LUMEN shader backdrops (`rushes tools install lumen`, MIT, pulled from upstream at a pinned commit, nothing vendored): `graphics.backdrop = "lumen"` draws full-frame end cards over a seamless shader loop in the brand colours, and `local:lumen` gives abstract thumbnail plates. Without LUMEN the plain surface and gradient plate stay, with a notice.

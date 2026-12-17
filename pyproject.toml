@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "rushes"
-version = "0.3.0rc1"
+version = "0.3.0"
 description = "Raw footage in, finished video out: a deterministic-first, profile-driven video pipeline for any kind of video, driven by a CLI or an AI agent."
 # readme: README.md with repository-relative links and images made absolute for PyPI (hatch-fancy-pypi-readme, below)
 dynamic = ["readme"]

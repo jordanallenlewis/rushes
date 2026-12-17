@@ -1,1 +1,0 @@
-A project's menu has **Remove from list** (and the delete dialog **Also remove from the project list**) to clear a take's card without touching its footage; a **Hidden** filter brings it back, and `rushes project hide|unhide|hidden` and `POST /api/takes/{take}/hide` do the same for scripts.

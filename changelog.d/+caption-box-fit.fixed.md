@@ -1,1 +1,0 @@
-Caption backing boxes now follow the measured width of the text in the font that draws it, appear only while a busy picture is behind the words (not over the presenter before a B-roll dissolves in), and numbers, "X of Y" and "degrees Fahrenheit" stay together in one caption.

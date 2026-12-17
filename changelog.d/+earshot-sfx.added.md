@@ -1,1 +1,0 @@
-Sound effects can be generated to fit the pause around their event by the optional earshot provider (`uv sync --group earshot`, `sound.sfx_source`, `sound.sfx_character`); without it runs are unchanged.

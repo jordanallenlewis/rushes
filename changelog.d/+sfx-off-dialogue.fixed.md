@@ -1,1 +1,0 @@
-Sound effects on graphics no longer land on dialogue: each moves into a nearby pause or is left out with the reason in `sfx.json`, and the `sfx_clear_of_speech` QA gate checks it; the sting gate now measures the word end in master time.

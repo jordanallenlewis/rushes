@@ -1,1 +1,0 @@
-The `cutout_edge_steps` QA gate no longer fails a run for one isolated hard alpha step on a small camera cut-out: a frame fails only when its edge gains over 0.1 % hard steps and at least 8 of them, as a block-edged patch does.

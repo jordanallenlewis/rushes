@@ -1,1 +1,0 @@
-Shorts lay graphics out again for the vertical frame: text cards keep a readable size, a full-screen insert fills the width of its own zone clear of the face, the small presenter cut-out is left out when the presenter is on screen, and the minimum text size and overlap checks now run on shorts (`layout_gates` in `shorts.json`).

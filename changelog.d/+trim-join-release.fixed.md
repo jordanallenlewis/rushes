@@ -1,1 +1,0 @@
-Word-level trims (fillers, repeats) no longer clip the kept words around them: a word's decay or final consonant and the next word's onset stay whole, more fillers are removed instead of kept as "tight", a repeat glued to its connector ("and so, so these") is removed with it, and a dropped "and so" before a cut ends before its sound starts.

@@ -1,1 +1,0 @@
-Interviews no longer get 4-6% hard punch-ins or a reset to wide at a cut (they read as accidents); framing changes are slow push-ins and pull-outs, and a visible jump cut nothing else covers gets an 8-frame morph cut (`moves.min_cut_step`, 0 = the old punches).

@@ -1,1 +1,0 @@
-Thumbnails no longer take a mid-word open mouth for a grin, say when a take offers no smiling frame, keep a screenshot panel's own dark colours and contrast instead of washing it out, crop the screen to fewer, larger elements, and never leave a number alone on a small headline line.

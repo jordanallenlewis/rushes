@@ -1,1 +1,0 @@
-Thumbnails accept a presenter-supplied still: `thumbnails.subject_still` names one or more approved photos that are checked with the same face, eye, mouth, sharpness and head-room gates as a video frame, used ahead of the take's frames when they pass, and recorded (with the reason for any that fail) in `out/thumbnails.json`.

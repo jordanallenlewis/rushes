@@ -1,1 +1,0 @@
-A footage credit or lower third no longer sits across text inside B-roll (a chart's axis labels, a year counter): it takes a clear corner or shows only while no such clip is on screen (`graphics.avoid_text`); new qa gate `card_broll_text`.
