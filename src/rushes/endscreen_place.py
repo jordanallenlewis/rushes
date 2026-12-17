@@ -15,10 +15,9 @@ Faces are ``(x, y, w, h)`` boxes normalised to the frame (the analyze face track
 
 from __future__ import annotations
 
-from .endscreen import LAYOUTS, MAX_S, MIN_S, MIN_VIDEO_S, Slot, free_band, slots
+from .endscreen import LAYOUTS, MARGIN, MAX_S, MIN_S, MIN_VIDEO_S, Slot, free_band, slots
 
 SIDES = ("auto", "left", "right")
-MARGIN_H = 0.02  # the slot's safety margin, a share of the frame height (``rushes.endscreen.slots``)
 
 
 def _native_side(layout: str) -> str:
@@ -89,8 +88,8 @@ def norm(s: Slot, width: int, height: int) -> dict:
 def studio_elements(ss: list[dict], width: int, height: int) -> list[dict]:
     """YouTube Studio elements from normalised slots: the element's own box (the slot less its margin), as
     percentages of the frame (``left``, ``top``, ``width``, ``height``), videos first, left to right."""
-    my = MARGIN_H
-    mx = MARGIN_H * height / width  # the same margin in pixels, as a share of the frame's width
+    my = MARGIN
+    mx = MARGIN * height / width  # the same margin in pixels, as a share of the frame's width
     return [
         {
             "type": s["kind"],

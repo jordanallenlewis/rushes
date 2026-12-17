@@ -13,16 +13,18 @@ Cues (`cues`), all in output time and snapped to the output frame grid:
   registered phrase is spoken, at most once per link and at least ``graphics.min_gap`` seconds after the previous
   link card (a mention too soon waits for the link's next mention); the address is shown without its scheme;
 - **chapter cards** (``graphics.chapter_cards``): at each chapter after the first, "Chapter N" and its title;
-- **end card** (``graphics.end_card``: ``template``, ``title``, ``subtitle``): over the last ``graphics.hold`` seconds,
-  starting no earlier than the end of the last spoken word while the template's ``hold.min`` still fits before the
-  end; ``end-card/clean`` is a full-frame card (title and credit line) that fades in over the last shot
-  (``END_FADE_S``);
+- **end card** (``graphics.end_card``: ``template``, ``title``, ``subtitle``): over the last ``graphics.hold`` seconds of
+  the master, starting no earlier than the last word plus the cut's tail beat (``edl.json`` ``end_card_at``; the cut
+  holds the last picture long enough for the template's ``hold.min`` after it, and the card runs on over that hold);
+  ``end-card/clean`` is a full-frame card (title and credit line) that fades in over the last shot (``END_FADE_S``);
 - **end screen** (``graphics.end_screen``, ``layout`` other than ``none``; #273): a YouTube end screen in the end
-  card's place (an end-card cue drawn with ``end-screen/clean`` and an ``end_screen`` record): ``hold`` (5-20 s) seconds
-  after the last word, never over it and never shorter than 5 s (else none, with a notice; none on a video under 25 s
-  either). The element areas of YouTube Studio's template (`rushes.endscreen`) stay clear, the video element on the
-  side clear of the face (`rushes.endscreen_place`), over the last shot under a soft grade, a LUMEN backdrop, or a
-  plain surface when a face would sit under the elements (`_end_screen`); an optional sign-off line sits above them;
+  card's place (an end-card cue drawn with ``end-screen/clean`` and an ``end_screen`` record) over the same window as
+  the end card (``end_card_window``: from the cut's ``end_card_at`` to the end of the held last picture the cut
+  reserved for it), at most ``hold`` (5-20 s) seconds, never over speech and never shorter than 5 s (else none, with a
+  notice; none on a video under 25 s either). The element areas of YouTube Studio's template (`rushes.endscreen`)
+  stay clear, the video element on the side clear of the face (`rushes.endscreen_place`), over the last shot under a
+  soft grade, a LUMEN backdrop, or an opaque plain surface when a face would sit under the elements (`_end_screen`);
+  an optional sign-off line sits above them;
 - **subscribe** (``graphics.subscribe``): one silent three-second subscribe-and-bell click after the first salient
   sentence, or near 30%, clear of B-roll and other graphics and outside the first/last 15 seconds;
 - the edits file's ``overlays`` (``{sid, kind, params}``): a card of that kind at sentence ``sid``.
@@ -55,6 +57,7 @@ import json
 import math
 import re
 import shutil
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -70,6 +73,7 @@ from ..endscreen_place import band as end_screen_band
 from ..endscreen_place import choose as end_screen_slots
 from ..endscreen_place import norm as slot_norm
 from ..engines.graphics import GraphicsReq, fps_arg
+from ..engines.graphics_cinetic import cinetic_status
 from ..engines.ports import EngineError
 from ..generate import lumen
 from ..media import count_frames
@@ -84,6 +88,7 @@ from .captions import NUMBER_WORDS
 from .cut import plan_sentence
 
 DIR = "graphics"
+CINETIC_CHOICES = ("cinetic", "graphics/cinetic")
 Z = 20  # above a camera picture-in-picture (camoverlay), below captions (burned last)
 MARGIN_X, MARGIN_Y = 0.04, 0.06  # title-safe margins, share of the frame
 FACE_PAD = 0.02  # a face box grows by this much on each side before the overlap test
@@ -97,7 +102,7 @@ END_SCREEN_TEMPLATE = "end-screen/clean"
 END_SCREEN_REPLACES = "replaced by the end screen (graphics.end_screen)"
 END_SCREEN_SHORT = f"YouTube allows end screens only on videos of at least {MIN_VIDEO_S:g} s"
 END_SCREEN_NO_ROOM = f"under {END_SCREEN_MIN_S:g} s of picture after the last word"
-END_SCREEN_RELEASE_S = 0.3  # an end screen starts at least this long after the last word
+END_SCREEN_OPAQUE = 0.98  # the plain-surface fallback hides the picture: the clip's alpha under the slots at least this
 END_SCREEN_VEIL = {"last_shot": 0.55, "lumen": 0.3, "surface": 1.0}  # the grade's opacity over each background
 END_SCREEN_FACE_MAX = 0.05  # share of the face that may sit under the element areas over the last shot
 BACKDROP_SURFACE_ALPHA = 0.62  # a full-frame card's surface over a LUMEN backdrop: the shader shows, the text still reads
@@ -294,6 +299,20 @@ def _subscribe_cue(
     return {"t": chosen["t"], "anchor": anchor}, reason
 
 
+END_RELEASE_S = 0.3  # without a cut tail beat (``edl.json`` ``end_card_at``) the end card waits this long after the last word
+
+
+def end_card_window(edl: dict, ow: list) -> tuple[float, float]:
+    """``(end, earliest start)`` of the end card in output time: it ends with the master's held last picture (the edit's
+    ``runtime`` plus ``tail_pad_s``) and starts no earlier than the cut's ``end_card_at`` (the last word plus its tail
+    beat), else ``END_RELEASE_S`` after the last word in ``ow`` (``[t0, t1, text]``)."""
+    end = float(edl["runtime"]) + float(edl.get("tail_pad_s") or 0.0)
+    last = max((float(w[1]) for w in ow), default=None)
+    at = edl.get("end_card_at")
+    start = float(at) if at is not None else (last + END_RELEASE_S if last is not None else end)
+    return end, min(start, end)
+
+
 def _cues(ctx: Ctx) -> tuple[list[dict], list[dict]]:
     edl = read_artifact(ctx.w("edl.json"), "edl")
     fps = output_fps(edl)
@@ -356,9 +375,9 @@ def _cues(ctx: Ctx) -> tuple[list[dict], list[dict]]:
         anchors = list(spec.get("anchors") or ["bottom-left"])
         if ov.get("place"):
             anchors = [ov["place"], *[a for a in anchors if a != ov["place"]]]
-        if end_at is not None:  # an end card ends with the video
+        if end_at is not None:  # an end card ends with the master (the held last picture after the edit included)
             t0 = max(0.0, end_at - dur)
-        f0, f1 = round(max(0.0, t0) * fps), min(round((t0 + dur) * fps), round(runtime * fps))
+        f0, f1 = round(max(0.0, t0) * fps), min(round((t0 + dur) * fps), round((runtime if end_at is None else end_at) * fps))
         if (f1 - f0) / fps < lo - 1e-6:
             skipped.append({"kind": kind, "reason": f"{why}: under {lo} s before the end", "t": round(t0, 3)})
             return False
@@ -492,8 +511,10 @@ def _cues(ctx: Ctx) -> tuple[list[dict], list[dict]]:
         if (length := master_runtime(edl)) < MIN_VIDEO_S:
             skipped.append({"kind": "end-card", "reason": f"end screen: {END_SCREEN_SHORT} ({length:.1f} s)"})
             ec = {}
-    last = max((float(w[1]) for w in ow), default=0.0)  # the card waits for the last word when it can
-    if screen and ec and (room := runtime - last - END_SCREEN_RELEASE_S) < END_SCREEN_MIN_S - 1e-6:
+    # the card (or end screen) waits for the last word's release (the cut's tail beat, ``end_card_at``) and runs on over
+    # the held last picture the cut reserved for it (``tail_pad_s``)
+    end_at, start_at = end_card_window(edl, ow)
+    if screen and ec and (room := end_at - start_at) < END_SCREEN_MIN_S - 1e-6:
         # never over speech: an end screen too short for YouTube's 5 s is no end screen, and the video ends cleanly
         skipped.append({"kind": "end-card", "reason": f"end screen: {END_SCREEN_NO_ROOM} ({max(0.0, room):.2f} s)"})
         ec = {}
@@ -503,11 +524,11 @@ def _cues(ctx: Ctx) -> tuple[list[dict], list[dict]]:
                 "end-card",
                 ec["template"],
                 {"title": ec["title"], "subtitle": ec.get("subtitle", "")},
-                runtime,
+                start_at,
                 "end screen" if screen else "end",
                 {"end": True},
-                end_at=runtime,
-                cue_hold=min(end_hold, max(0.0, runtime - last - (END_SCREEN_RELEASE_S if screen else 0.0))),
+                end_at=end_at,
+                cue_hold=min(end_hold, max(0.0, end_at - start_at)),
             )
             and out
             and out[-1]["kind"] == "end-card"
@@ -776,6 +797,50 @@ def _see_through(surface: str) -> str:
     return f"#{rgb.lower()}{round(alpha * BACKDROP_SURFACE_ALPHA):02x}"
 
 
+def _slot_alpha(clip: Path, frame: int, slots: list[dict], W: int, H: int) -> float:
+    """Lowest alpha (0-1) of ``clip``'s frame ``frame`` over the element areas ``slots`` (normalised boxes): how much of
+    the picture under them the end screen hides. 0.0 when the frame cannot be read."""
+    import numpy as np  # noqa: PLC0415
+
+    w, h = max(16, W // 8), max(9, H // 8)
+    try:
+        buf = run(
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-nostdin",
+                "-i",
+                clip,
+                "-map",
+                "0:v:0",
+                "-vf",
+                f"select=eq(n\\,{int(frame)}),alphaextract,scale={w}:{h}:flags=area",
+                "-frames:v",
+                "1",
+                "-f",
+                "rawvideo",
+                "-pix_fmt",
+                "gray",
+                "-",
+            ],
+            capture_output=True,
+        ).stdout
+    except (OSError, subprocess.CalledProcessError):
+        return 0.0
+    if len(buf) < w * h:
+        return 0.0
+    a = np.frombuffer(buf[: w * h], np.uint8).reshape(h, w)
+    low = 1.0
+    for s in slots:
+        x0, y0 = int(math.floor(s["x"] * w)), int(math.floor(s["y"] * h))
+        x1, y1 = int(math.ceil((s["x"] + s["w"]) * w)), int(math.ceil((s["y"] + s["h"]) * h))
+        cut = a[max(0, y0) : min(h, y1), max(0, x0) : min(w, x1)]
+        if cut.size:
+            low = min(low, float(cut.min()) / 255.0)
+    return low
+
+
 def _over_backdrop(clip: Path, loop: Path, frames: int, fps: float, W: int, H: int) -> None:
     """Composite the card clip over the LUMEN loop (scaled to the frame, repeated from its first frame as often as the
     cue needs: the loop is seamless) into the same ProRes 4444 clip, exactly ``frames`` long."""
@@ -842,21 +907,34 @@ def graphics(ctx: Ctx) -> None:
             raise StageFailed(
                 f"template {tdir} fails the lint: {'; '.join(errs[:5])}", kind="gate_failed", fix="fix the template"
             )
+    eng = None
     try:
         eng = ctx.engines.select("graphics")
     except EngineError as e:
         choice = ctx.p("graphics.engine", "auto") or "auto"
-        st = tools.hyperframes_status()
-        if e.kind != "unavailable" or st["ok"] or choice not in ("auto", "hyperframes", "graphics/hyperframes"):
-            raise  # another engine's problem: its own error, not HyperFrames'
+        if e.kind == "unavailable" and choice in CINETIC_CHOICES:
+            # The optional Cinetic renderer is not installed here: say so, then draw with the built-in renderer.
+            cst = cinetic_status()
+            msg = f"graphics: the Cinetic renderer is not ready ({cst['reason'] or e}); using the built-in renderer"
+            log(f"WARNING: {msg}; to use it: {cst['fix']}")
+            ctx.events.notice("warning", msg, fix=cst["fix"])
+            choice = "graphics/hyperframes"
+            try:
+                eng = ctx.engines.select("graphics", choice=choice)
+            except EngineError as e2:
+                e = e2
+        if eng is None:
+            st = tools.hyperframes_status()
+            if e.kind != "unavailable" or st["ok"] or choice not in ("auto", "hyperframes", "graphics/hyperframes"):
+                raise e from None  # another engine's problem: its own error, not HyperFrames'
 
-        g = tools.graphics_status(st)  # HyperFrames not ready (Node too old, not installed): loud, never silent
-        msg = f"graphics: off, {g['reason']}; {len(todo)} card(s) not drawn"
-        log(f"WARNING: {msg}; run: {g['fix']}")
-        ctx.events.notice("warning", msg, fix=g["fix"])
-        skipped += [{"kind": c["kind"], "reason": f"{c['why']}: {g['reason']}", "t": c["out0"]} for c in todo]
-        _record(ctx, {"engine": None, "reason": msg, "cues": [], "skipped": skipped})
-        return
+            g = tools.graphics_status(st)  # HyperFrames not ready (Node too old, not installed): loud, never silent
+            msg = f"graphics: off, {g['reason']}; {len(todo)} card(s) not drawn"
+            log(f"WARNING: {msg}; run: {g['fix']}")
+            ctx.events.notice("warning", msg, fix=g["fix"])
+            skipped += [{"kind": c["kind"], "reason": f"{c['why']}: {g['reason']}", "t": c["out0"]} for c in todo]
+            _record(ctx, {"engine": None, "reason": msg, "cues": [], "skipped": skipped})
+            return
     brand = ctx.profile.section("brand_values")
     extra: dict[str, Any] = {"scale": H / 1080}
     if brand.get("accent_color"):
@@ -918,6 +996,9 @@ def graphics(ctx: Ctx) -> None:
             raise StageFailed(f"{clip.name}: {got} frames, the cue needs {n}", kind="gate_failed", fix="report the engine bug")
         if bd is not None:
             _over_backdrop(clip, bd[0], n, fps, round(box[2] * W), round(box[3] * H))
+        if screen is not None and screen["background"] == "surface":
+            # the fallback must really hide the face: measure the rendered clip's alpha under the element areas
+            screen["surface_alpha"] = round(_slot_alpha(clip, n - 1, screen["slots"], W, H), 4)
         head, tail = int(fix.get("head_frames", 0)), int(fix.get("tail_frames", 0))
         if head or tail:
             trimmed = _trim_clip(clip, head, tail, n)
@@ -995,8 +1076,8 @@ def _boxes_touch(a: dict, b: dict) -> bool:
 def end_screen_gate(ends: list[dict]) -> tuple[dict, dict]:
     """``end_screen_clear`` on the end-card cues that are YouTube end screens (``end_screen`` record): it lasts
     5-20 s, its sign-off band touches no element area, and over the last shot no more than ``END_SCREEN_FACE_MAX`` of
-    the speaker's face sits under the element areas (a LUMEN or plain background hides the picture). No end screen: no
-    gate."""
+    the speaker's face sits under the element areas (a LUMEN backdrop hides the picture; the plain-surface fallback only
+    when the rendered clip is at least ``END_SCREEN_OPAQUE`` opaque there, ``surface_alpha``). No end screen: no gate."""
     screens = [c for c in ends if c.get("end_screen")]
     if not screens:
         return {}, {}
@@ -1012,6 +1093,16 @@ def end_screen_gate(ends: list[dict]) -> tuple[dict, dict]:
             if hit:
                 bad.append({"id": c.get("id"), "why": f"the sign-off band touches the {', '.join(hit)} element area"})
         cover = float(es.get("face_under_slots") or 0.0)
-        if es.get("background") == "last_shot" and cover > END_SCREEN_FACE_MAX + 1e-9:
-            bad.append({"id": c.get("id"), "why": f"{cover:.0%} of the face is under the element areas"})
+        if cover > END_SCREEN_FACE_MAX + 1e-9:
+            if es.get("background") == "last_shot":
+                bad.append({"id": c.get("id"), "why": f"{cover:.0%} of the face is under the element areas"})
+            elif es.get("background") == "surface" and float(es.get("surface_alpha", 0.0)) < END_SCREEN_OPAQUE:
+                alpha = float(es.get("surface_alpha", 0.0))
+                bad.append(
+                    {
+                        "id": c.get("id"),
+                        "why": f"{cover:.0%} of the face is under the element areas and the plain surface over it is "
+                        f"only {alpha:.0%} opaque",
+                    }
+                )
     return {"end_screen_clear": not bad}, ({"end_screen": {"bad": bad}} if bad else {})

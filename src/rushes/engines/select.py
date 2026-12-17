@@ -83,7 +83,7 @@ def _resolve(  # noqa: ANN202
             stage=stage,
         )
     if choice == "auto":
-        cands = list(engines.values())
+        cands = [e for e in engines.values() if not e.manifest.explicit_only]
     elif choice in engines:
         cands = [engines[choice]]
     elif "/" not in choice and f"{family}/{choice}" in engines:  # short name: matte.engine = "birefnet"
@@ -138,10 +138,10 @@ def plan_family(port: Port, profile, caps: dict | None = None, offered: Callable
     return eng.manifest.id, backends, eng.manifest
 
 
-def select(family: str, ctx: Ctx, *, remote: str | None = None, probe: bool = False) -> BoundEngine:
+def select(family: str, ctx: Ctx, *, remote: str | None = None, probe: bool = False, choice: str | None = None) -> BoundEngine:
     """The engine for ``family`` with its probed backends. ``remote`` overrides ``hardware.remote`` (``"off"`` never
     asks a remote worker). ``probe`` is for cache keys: a busy worker is neither waited for nor failed on, and stays
-    in front."""
+    in front. ``choice`` overrides ``<family>.engine`` (a stage's fallback from an optional engine to the built-in one)."""
     allow = set(ctx.p("plugins.allow") or [])
     if allow:
         from .subprocess_adapter import discover  # noqa: PLC0415
@@ -158,7 +158,7 @@ def select(family: str, ctx: Ctx, *, remote: str | None = None, probe: bool = Fa
             else "install the extra or plugin that provides one, or skip the stage",
             stage=ctx.stage,
         )
-    choice = ctx.p(f"{family}.engine", "auto") or "auto"
+    choice = choice or ctx.p(f"{family}.engine", "auto") or "auto"
     accel = ctx.p("hardware.accel", "auto") or "auto"
     # Transport code is loaded only when selection runs.  Keeping the import out of the static stage-code graph means
     # an HTTP/lease change does not invalidate cached stage pixels.
@@ -240,5 +240,5 @@ class Engines:
     def __init__(self, ctx: Ctx):
         self._ctx = ctx
 
-    def select(self, family: str, *, remote: str | None = None, probe: bool = False) -> BoundEngine:
-        return select(family, self._ctx, remote=remote, probe=probe)
+    def select(self, family: str, *, remote: str | None = None, probe: bool = False, choice: str | None = None) -> BoundEngine:
+        return select(family, self._ctx, remote=remote, probe=probe, choice=choice)

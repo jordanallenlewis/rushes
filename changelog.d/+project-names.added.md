@@ -1,0 +1,1 @@
+Projects in the studio are named after the title Rushes chose for the finished video (the take's name, marked untitled, until there is one), in the project list, the run switcher, the header and the browser tab; Rename sets a name that later titles never replace (`rushes project rename`).

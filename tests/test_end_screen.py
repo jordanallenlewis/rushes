@@ -140,7 +140,14 @@ def test_stage_keeps_the_speaker_clear_of_the_elements(ctx_factory, fake_graphic
     monkeypatch.setattr(lumen, "status", lambda *_a, **_k: {"ok": False, "reason": "not installed", "fix": None})
     sents = [{"id": 0, "t0": 1.0, "t1": 4.0, "text": "Hello there."}]
     screen = {**SCREEN, "title": "See you next week"}
-    ctx = _ctx(ctx_factory, sentences=sents, runtime=30.0, face=RIGHT_FACE, **{"graphics.end_screen": screen})
+    ctx = _ctx(
+        ctx_factory,
+        words=_said("hello there", 1.0),
+        sentences=sents,
+        runtime=30.0,
+        face=RIGHT_FACE,
+        **{"graphics.end_screen": screen},
+    )
     assert run_stage(ctx, load_stages()["graphics"])
     doc = read_artifact(ctx.w("graphics.json"), "graphics")
     (cue,) = [c for c in doc["cues"] if c["kind"] == "end-card"]
@@ -157,13 +164,88 @@ def test_stage_keeps_the_speaker_clear_of_the_elements(ctx_factory, fake_graphic
 @ffmpeg_only
 def test_stage_hides_a_face_it_cannot_keep_clear(ctx_factory, fake_graphics, monkeypatch):  # noqa: F811
     from rushes.generate import lumen
+    from rushes.stages.graphics import graphics_gates
 
     monkeypatch.setattr(lumen, "status", lambda *_a, **_k: {"ok": False, "reason": "not installed", "fix": None})
     sents = [{"id": 0, "t0": 1.0, "t1": 4.0, "text": "Hello there."}]
-    ctx = _ctx(ctx_factory, sentences=sents, runtime=30.0, face=CENTRE_FACE, **{"graphics.end_screen": SCREEN})
+    ctx = _ctx(
+        ctx_factory,
+        words=_said("hello there", 1.0),
+        sentences=sents,
+        runtime=30.0,
+        face=CENTRE_FACE,
+        **{"graphics.end_screen": SCREEN},
+    )
     assert run_stage(ctx, load_stages()["graphics"])
-    (cue,) = [c for c in read_artifact(ctx.w("graphics.json"), "graphics")["cues"] if c["kind"] == "end-card"]
+    doc = read_artifact(ctx.w("graphics.json"), "graphics")
+    (cue,) = [c for c in doc["cues"] if c["kind"] == "end-card"]
     assert cue["end_screen"]["background"] == "surface" and cue["params"]["veil"] == "1"
+    # measured on the rendered clip under the element areas: the fake engine's grey card covers only the middle half of
+    # the frame, so the face would show through and the gate refuses it (review F1 on #294)
+    assert 0.0 <= cue["end_screen"]["surface_alpha"] < 0.98
+    g, info = graphics_gates(doc)
+    assert g["end_screen_clear"] is False and "opaque" in info["end_screen"]["bad"][0]["why"]
+
+
+# ------------------------------------------------------------------------------------------------- F1: an opaque fallback
+@pytest.mark.parametrize("alpha", [None, 0.55, 0.9])
+def test_gate_fails_a_see_through_surface_over_a_face(alpha):
+    """The plain-surface fallback only passes when the rendered clip really hides the face under the elements: a
+    missing or partial ``surface_alpha`` (the old gradient grade at veil 1) fails ``end_screen_clear``."""
+    from rushes.stages.graphics import graphics_gates
+
+    es = {"face_under_slots": 0.2927, "background": "surface"} | ({} if alpha is None else {"surface_alpha": alpha})
+    g, info = graphics_gates({"cues": [_screen_cue(**es)], "skipped": []})
+    assert g["end_screen_clear"] is False and "opaque" in info["end_screen"]["bad"][0]["why"]
+    clear = _screen_cue(face_under_slots=0.0, background="surface")  # no face under the elements: nothing to hide
+    assert graphics_gates({"cues": [clear], "skipped": []})[0]["end_screen_clear"] is True
+
+
+def test_end_screen_template_draws_an_opaque_surface_at_veil_one():
+    """veil = 1 turns on a full-frame fill in the template's opaque surface colour, not only the gradient grade."""
+    import re
+
+    from rushes.templates import load_spec
+
+    html = (BUILTIN_DIR / "end-screen" / "clean" / "index.html").read_text()
+    assert re.search(r"\.solid \{ position: absolute; inset: 0; background: var\(--surface\);", html)
+    assert '<div class="solid"></div>' in html
+    assert 'if (veil >= 1) document.querySelector(".solid").style.display = "block";' in html
+    surface = load_spec(resolve("end-screen/clean"))["colors"]["surface"]
+    assert re.fullmatch(r"#[0-9a-fA-F]{6}", surface)  # no alpha channel: the fill is opaque
+
+
+@ffmpeg_only
+@pytest.mark.parametrize(("colour", "want"), [("0x0f1216ff", 1.0), ("0x0f121680", 0.5)])
+def test_slot_alpha_reads_the_rendered_clip(tmp_path, colour, want):
+    import subprocess
+
+    from rushes.stages.graphics import _slot_alpha
+
+    clip = tmp_path / "es.mov"
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            f"color=c={colour}:s=320x180:r=30:d=0.2,format=rgba",
+            "-c:v",
+            "prores_ks",
+            "-profile:v",
+            "4444",
+            "-pix_fmt",
+            "yuva444p10le",
+            str(clip),
+        ],
+        check=True,
+    )
+    _, ss, _ = choose("video+subscribe", "right", [], 320, 180)
+    slots_n = [{"x": s.x / 320, "y": s.y / 180, "w": s.w / 320, "h": s.h / 180} for s in ss]
+    assert _slot_alpha(clip, 5, slots_n, 320, 180) == pytest.approx(want, abs=0.02)
+    assert _slot_alpha(tmp_path / "missing.mov", 0, slots_n, 320, 180) == 0.0
 
 
 # ------------------------------------------------------------------------------------------------- the gate
@@ -187,7 +269,7 @@ def test_gate_fails_a_face_under_the_elements_a_wrong_length_or_text_in_a_slot()
     assert graphics_gates({"cues": [_screen_cue()], "skipped": []})[0]["end_screen_clear"] is True
     g, info = graphics_gates({"cues": [_screen_cue(face_under_slots=0.4)], "skipped": []})
     assert g["end_screen_clear"] is False and "face" in info["end_screen"]["bad"][0]["why"]
-    covered = _screen_cue(face_under_slots=0.4, background="surface")  # a plain surface hides the picture
+    covered = _screen_cue(face_under_slots=0.4, background="surface", surface_alpha=1.0)  # an opaque surface hides it
     assert graphics_gates({"cues": [covered], "skipped": []})[0]["end_screen_clear"] is True
     short = _screen_cue() | {"out0": 57.0}
     assert graphics_gates({"cues": [short], "skipped": []})[0]["end_screen_clear"] is False

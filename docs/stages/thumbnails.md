@@ -8,6 +8,16 @@ Presenter source frames receive the same measured, take-wide camera exposure cur
 
 ## Flow
 
+0. Optional: `thumbnails.subject_still` names one or more approved stills of the presenter (a deliberate thumbnail photo).
+   Each is looked up (a relative path is read beside the profile that set it, then in the take folder), must be an image
+   at least 540 px on its short edge, and is then scored with the picker's own gates: one face found, eyes to camera and
+   open, mouth closed or smiling, lips not pursed, a sharp face, no hand over the face, and room for the whole head.
+   Eye openness and face focus are taken against the take's own levels; without a usable take face, absolute levels
+   apply. A still that passes is used ahead of the take's frames (one candidate per passing still, the remaining
+   candidates from the take) and goes through the same matte, grade and compositor path; the face is the real face and
+   is never generated or reshaped. A still that fails is left out. Every still's verdict, hash and reason is in
+   `thumbnails.json` under `subject_stills`, and each item's `subject_source` says whether its face is a still or a take
+   frame and why.
 1. `pick_frame_scores` searches the whole non-redacted presenter take. Before expression ranking, it keeps only frames
    whose source face box leaves room for the whole head and hair plus side margins, and logs the passing count. Only
    when none pass does it retain the best cropped-head frames and mark them `head_cropped`. The stage then offers only the
@@ -85,6 +95,25 @@ The retained gates are independent of the deleted layout system:
 - no unintended subject bleed;
 - perceptual distance from earlier candidates.
 
+### Feed-size score
+
+Every rendered candidate is also scored the way a feed shows it (`rushes.thumbs.score`, deterministic, no model), and
+each measurement is a gate:
+
+| Gate | Measures | Limit key |
+| --- | --- | --- |
+| `readable_at_168`, `readable_at_320` | Smallest glyph height in tile pixels, WCAG contrast between the glyphs and the two pixels around them, and with Tesseract installed (`ocr` extra) the share of headline words read back from the tile's headline box (at least half) | `min_text_px_168`, `min_text_px_320`, `min_text_contrast`, `ocr` |
+| `subject_contrast` | Median CIELAB delta E across the subject outline, subject side against background side (local means) | `min_subject_contrast` |
+| `face_share` | Share of the frame height the face covers (not judged without a face) | `min_face_share` |
+| `saliency_on_focus` | Share of OpenCV spectral-residual saliency on the designed elements: face and focal panel (the object without a face) and headline | `min_saliency_share` |
+| `headline_words` | Headline word count | `max_words` |
+
+The keys live under `thumbnails.score`. Each item's `score` records the measurements, the rules, a `total` (0 to 1:
+each measurement counts as its value over 1.5 times its limit, capped at 1) and the candidate's `rank`. The scale is
+calibrated on the reference set in `docs/assets/thumbs-target/` (three hand-built targets for the NASA example and three
+for the CC0 sample take); a test fails when a deliberately weak candidate scores as high as any reference, and
+`python scripts/thumb_rank.py out/thumbnails.json` places a run's candidates among the references.
+
 The compositor's hard gates are clipped skin, clipped text, horizontal or vertical source-frame edges, and bottom contact. Any hard-gate failure, creative fallback, missing
 face/matte, or unavailable requested panel/plate makes `needs_a_look` true with readable reasons.
 
@@ -95,6 +124,7 @@ face/matte, or unavailable requested panel/plate makes `needs_a_look` true with 
 | `thumbnails.count` | `3` | Number of candidates; strong frames are reused when fewer distinct frames exist. |
 | `thumbnails.width`, `height` | `1280`, `720` | Output canvas. |
 | `thumbnails.presenter_source` | `auto` | Prefer a face-bearing camera rush, or explicitly select `main`/`cam`. |
+| `thumbnails.subject_still` | `[]` | Approved stills of the presenter, preferred over take frames when they pass the same gates. A still that passes keeps `style = "auto"` on the face-led design; `style = "band"` does not use them. |
 | `thumbnails.provider_plate` | `true` | With generation enabled, try one generated plate per distinct safe topic before real footage. |
 | `thumbnails.max_candidates` | `120` | Cheap frame pool considered by the picker. |
 | `thumbnails.min_phash_distance` | `10` | Minimum distance between selected source frames. |
@@ -106,6 +136,13 @@ face/matte, or unavailable requested panel/plate makes `needs_a_look` true with 
 | `thumbnails.creative.provider` | `auto` | `auto`, `none`, or `cli:codex`. |
 | `thumbnails.creative.send_frames` | `false` | Explicit opt-in for model frame input; text-only by default. |
 | `thumbnails.creative.timeout_s` | `300` | Creative attempt timeout. |
+| `thumbnails.score.min_text_px_168`, `min_text_px_320` | `7`, `12` | Smallest headline glyph height in feed-tile pixels. |
+| `thumbnails.score.min_text_contrast` | `3` | WCAG contrast between the glyphs and what is right around them. |
+| `thumbnails.score.ocr` | `auto` | `auto` reads the headline back with Tesseract when installed; `off` skips it. |
+| `thumbnails.score.min_subject_contrast` | `20` | Delta E across the subject outline. |
+| `thumbnails.score.min_face_share` | `0.3` | Share of the frame height the face covers. |
+| `thumbnails.score.min_saliency_share` | `0.35` | Saliency share on face, focal panel or object, and headline. |
+| `thumbnails.score.max_words` | `4` | Most headline words. |
 
 Image generation is configured under `[generate]`. The local procedural plate is always available as the final fallback.
 
@@ -117,4 +154,4 @@ once per key as warnings. Other unknown profile keys remain errors.
 - `out/thumbnail_N.jpg`: rendered candidates in picker order.
 - `work/thumbs/brief_N.json`: full compositor briefs.
 - `out/thumbnails.json` (`rushes.thumbnails/2`): items, creative tier/model/attempts, offered assets, matte evidence,
-  compositor metrics, gates, `needs_a_look` reasons, lane and timings.
+  compositor metrics, gates, the feed-size `score` and `rank`, `needs_a_look` reasons, lane and timings.

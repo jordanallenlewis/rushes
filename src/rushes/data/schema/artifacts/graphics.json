@@ -80,6 +80,7 @@
                 "properties": {"x": {"type": "number"}, "y": {"type": "number"}, "w": {"type": "number"}, "h": {"type": "number"}}
               },
               "face_under_slots": {"type": "number", "minimum": 0},
+              "surface_alpha": {"type": "number", "minimum": 0, "maximum": 1, "description": "background = surface: the rendered clip's lowest alpha over the element areas (end_screen_clear needs it opaque when a face is under them)."},
               "frame": {"type": "array", "items": {"type": "integer"}, "minItems": 2, "maxItems": 2}
             },
             "additionalProperties": false

@@ -436,6 +436,26 @@ GATE_HELP: dict[str, GateHelp] = {
         'Use a full-frame end card template (graphics.end_card.template = "end-card/clean") and keep its title and '
         "subtitle within the template's lengths; re-run from graphics.",
     ),
+    "end_card_clear_of_speech": GateHelp(
+        "The end card starts before the last spoken word has finished (or within a breath of it), so speech plays under "
+        "the card; qa.json info.end_card_clear_of_speech lists the card start, the last word and the words under it.",
+        "Re-run from the cut stage: it keeps the card's hold (the template's hold.min) of master after the last word; "
+        "or allow a closing line read over the card with qa.end_card_over_speech = true, or drop graphics.end_card.",
+    ),
+    "end_card_music": GateHelp(
+        "The music bed does not carry under the end card: the card plays over silence or room tone, or the music stops "
+        "abruptly at the end instead of fading out; qa.json info.end_card_music has the card's level, the speech's "
+        "level and the level of the last 50 ms.",
+        "Re-run from the audio stage: with a music bed (sound.music, or audio.music) it runs on under the held tail "
+        "(the cut's tail_pad_s) and fades out at the end. Raise the bed with a lower sound.music_gap_db, or drop the "
+        "music (sound.music = none) if the video should end without it.",
+    ),
+    "sfx_clear_of_speech": GateHelp(
+        "A placed sound effect overlaps a spoken word, so it can mask the voice; qa.json info.sfx_clear_of_speech lists "
+        "the sounds, their spans and the word each one lands on.",
+        'Re-run from the sfx stage (it places sounds in gaps), or set sound.sfx = "off", or narrow sound.sfx_on to the '
+        "picture-event groups that stay clear of speech.",
+    ),
     "one_line": GateHelp(
         "The headline band's text does not fit on one line; the band style shows its headline on a single line.",
         "Shorten the headline (up to six words), or set thumbnails.band.series_text to a shorter fixed headline; "
@@ -549,6 +569,40 @@ GATE_HELP: dict[str, GateHelp] = {
     "edge_halo": GateHelp(
         "A bright fringe from the source background rims the subject cut-out.",
         "Raise thumbnails.defringe_px to pull the rim to the subject's colour (thumbnails.max_edge_halo sets the limit).",
+    ),
+    # ---- thumbnails feed-size scorer (out/thumbnails.json items[].score, rushes.thumbs.score)
+    "readable_at_168": GateHelp(
+        "At 168 px wide (the smallest feed tile) the headline is too small, too close in brightness to what is right "
+        "around it, or OCR could not read half of its words back.",
+        "Use fewer, bigger words or a stroke or darker plate behind the type; the limits are "
+        "thumbnails.score.min_text_px_168 and thumbnails.score.min_text_contrast (thumbnails.score.ocr turns the "
+        "read-back off).",
+    ),
+    "readable_at_320": GateHelp(
+        "At 320 px wide the headline is too small, too low in contrast against what is right around it, or OCR could "
+        "not read half of its words back.",
+        "Use fewer, bigger words or more contrast behind the type; the limits are thumbnails.score.min_text_px_320 and "
+        "thumbnails.score.min_text_contrast.",
+    ),
+    "subject_contrast": GateHelp(
+        "The subject does not stand out from the background along its outline: at feed size the two blend.",
+        "Use a darker or calmer plate, a rim light or a stronger subject grade; thumbnails.score.min_subject_contrast "
+        "sets the limit.",
+    ),
+    "face_share": GateHelp(
+        "The face covers too little of the frame height to read at feed size.",
+        "Place the subject larger or crop tighter; thumbnails.score.min_face_share sets the limit.",
+    ),
+    "saliency_on_focus": GateHelp(
+        "The eye is not drawn to the designed elements (face, focal panel or object, headline): the plate or "
+        "clutter takes too much of the saliency.",
+        "Simplify or darken the plate behind the subject and keep one focal panel; "
+        "thumbnails.score.min_saliency_share sets the limit.",
+    ),
+    "headline_words": GateHelp(
+        "The headline has more words than a feed tile can carry, or none at all.",
+        "Shorten the copy (2 to 4 words) or choose another thumbnails.creative.provider; thumbnails.score.max_words "
+        "sets the limit.",
     ),
 }
 

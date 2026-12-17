@@ -21,6 +21,7 @@ from ..hardware import decoder_args
 from ..models import degraded
 from ..pipeline import TAKE_EDITS, Ctx, stage
 from ..thumbs import assemble as assemble_module
+from ..thumbs import still as subject_still
 from ..thumbs.assemble import AssembleInputs, assemble, choose_panel_crop, detect_landmarks, plain_brief
 from ..thumbs.compositor import render_brief
 from ..thumbs.context import broll_frames
@@ -30,11 +31,14 @@ from ..thumbs.pick import (
     EXPRESSION_DISTANCE,
     LIMITS,
     MIN_GAP_S,
+    default_measure,
     expression_distance,
     frame_flattering,
     pick_frame_scores,
     pick_frames,
 )
+from ..thumbs.score import layout_from_render, rank
+from ..thumbs.score import score as score_candidate
 from ..timeline import video_offset_s
 from ..util import log, run
 
@@ -136,6 +140,17 @@ def _matte_fp_file(ctx: Ctx) -> Path:
     return path
 
 
+def _still_bases(ctx: Ctx) -> list[Path]:
+    """Where a relative ``thumbnails.subject_still`` path is looked up: beside the profile that set it, then the take."""
+    where = Path(str(ctx.profile.source.get("thumbnails.subject_still") or ""))
+    bases = [where.parent] if where.is_file() else []
+    return [*bases, ctx.take]
+
+
+def _still_files(ctx: Ctx) -> list[Path]:
+    return [path for _written, path in subject_still.resolve(ctx.p("thumbnails.subject_still", []), _still_bases(ctx)) if path]
+
+
 def _inputs(ctx: Ctx) -> list[Path]:
     names = ("edl", "ingest", "analysis", "picture", "redact", "words")
     optional = [ctx.w(name) for name in ("graphics.json", "broll.json") if ctx.w(name).is_file()]
@@ -145,6 +160,7 @@ def _inputs(ctx: Ctx) -> list[Path]:
         + optional
         + [ctx.o("meta.json"), ctx.take / TAKE_EDITS.removeprefix("<take>/")]
         + extra
+        + _still_files(ctx)
     )
 
 
@@ -519,6 +535,91 @@ def _gate_results(
     }
 
 
+def _subject_stills(
+    ctx: Ctx, work: Path, rush: Path, faces: list[dict], offset: float, limits: dict[str, float]
+) -> tuple[list[dict], list[dict]]:
+    """Score every ``thumbnails.subject_still`` with the picker's gates: ``(candidates that passed, records of all)``.
+    A record names the still as written, its hash, the verdict and the reason, and is kept in ``thumbnails.json``."""
+    written_paths = subject_still.resolve(ctx.p("thumbnails.subject_still", []), _still_bases(ctx))
+    if not written_paths:
+        return [], []
+    records: list[dict] = []
+    todo: list[tuple[dict, Path]] = []
+    for position, (written, path) in enumerate(written_paths, 1):
+        record: dict[str, Any] = {"path": written, "accepted": False, "reason": None}
+        records.append(record)
+        if path is None:
+            record["reason"] = "file not found (a relative path is read beside the profile, then in the take folder)"
+            continue
+        ok, why = subject_still.validate(path)
+        record["sha256"] = subject_still.sha256_of(path)
+        if not ok:
+            record["reason"] = why
+            continue
+        todo.append((record, subject_still.working_copy(path, work / f"still-{position}.png")))
+    for record in records:
+        if record["reason"]:
+            log(f"WARNING: thumbnails: subject still {record['path']} not used: {record['reason']}")
+    if not todo:
+        return [], records
+    measure = default_measure()
+    try:
+        baseline = subject_still.take_baseline(rush, faces, offset, measure)
+        candidates: list[dict] = []
+        for record, copy in todo:
+            verdict = subject_still.score(copy, measure, baseline, limits)
+            record["accepted"] = bool(verdict["pass"])
+            record["reason"] = verdict["reason"]
+            record["scores"] = {k: v for k, v in verdict.items() if k not in ("pass", "reason", "limits")}
+            if not verdict["pass"]:
+                log(f"WARNING: thumbnails: subject still {record['path']} not used: {verdict['reason']}")
+                continue
+            image = Image.open(copy)
+            candidates.append(
+                {
+                    "t": None,
+                    "path": copy,
+                    "phash": _phash(image),
+                    "score": {**verdict, "total": verdict.get("total", 0.0)},
+                    "subject_still": record,
+                    "face_box": verdict["face_box_px"],
+                }
+            )
+        return candidates, records
+    finally:
+        close = getattr(measure, "close", None)
+        if close:
+            close()
+
+
+def _subject_source(candidate: dict, still_records: list[dict], role: str) -> dict[str, Any]:
+    """Where the card's face came from and why: the supplied still (it passed every gate and is preferred) or a take
+    frame (with the reason each supplied still was passed over, when there are any)."""
+    still = candidate.get("subject_still")
+    if still:
+        return {
+            "kind": "still",
+            "path": still["path"],
+            "sha256": still.get("sha256"),
+            "reason": "supplied still: it passed every subject check, so it is preferred over a take frame",
+        }
+    source: dict[str, Any] = {"kind": "frame", "role": role, "source_t": candidate["t"]}
+    if candidate["t"] is None:
+        source["reason"] = "no usable face frame in the take"
+    elif still_records:
+        source["reason"] = "take frame: " + (
+            "no supplied still passed the subject checks"
+            if not any(record["accepted"] for record in still_records)
+            else "every still that passed already has its own candidate"
+        )
+        source["stills_passed_over"] = [
+            {"path": record["path"], "reason": record["reason"]} for record in still_records if not record["accepted"]
+        ]
+    else:
+        source["reason"] = "best take frame"
+    return source
+
+
 def thumbnail_style(setting: str, rows: list[dict], has_face: bool) -> str:
     """``face`` or ``band``: ``auto`` takes the headline band when the take has no presenter frame that passes the
     face gates (no face, or none flattering), else the face-led design."""
@@ -767,24 +868,42 @@ def thumbnails(ctx: Ctx) -> None:
         eta = spent * (1 - fraction) / fraction if fraction > 0.02 else None
         ctx.events.progress(fraction=fraction, eta_s=None if eta is None else round(eta, 1), message=message)
 
+    style_setting = str(settings.get("style", "face") or "face")
+    still_candidates: list[dict] = []
+    still_records: list[dict] = []
+    if style_setting == "band":  # the headline band is a full-bleed real frame: it has no place for a cut-out still
+        if ctx.p("thumbnails.subject_still", []):
+            log("WARNING: thumbnails: thumbnails.subject_still is not used by the headline band style (style = band)")
+    else:
+        report(0.0, "checking the supplied subject stills")
+        face_samples = [sample for sample in presenter.get("faces") or [] if sample.get("box")]
+        still_candidates, still_records = _subject_stills(ctx, work, rush, face_samples, offset, limits)
+    still_candidates = still_candidates[:count]
+    frames_wanted = count - len(still_candidates)
+
     report(0.0, "picking candidate frames")
     pick_started = time.monotonic()
-    rows = pick_frame_scores(
-        analysis,
-        rush,
-        max(count * 8, 24),
-        words=words,
-        limits=limits,
-        need=count,
-        threads=threads,
-        on_progress=lambda fraction, message: report(PICK_SHARE * fraction, message),
-        max_candidates=int(settings.get("max_candidates", 120)),
-        decode_args=decoder_args(str(ctx.p("hardware.accel", "auto")), ctx.caps),
+    rows = (
+        []
+        if frames_wanted <= 0
+        else pick_frame_scores(
+            analysis,
+            rush,
+            max(frames_wanted * 8, 24),
+            words=words,
+            limits=limits,
+            need=frames_wanted,
+            threads=threads,
+            on_progress=lambda fraction, message: report(PICK_SHARE * fraction, message),
+            max_candidates=int(settings.get("max_candidates", 120)),
+            decode_args=decoder_args(str(ctx.p("hardware.accel", "auto")), ctx.caps),
+        )
     )
     manual = (ctx.edits().get("thumbnail") or {}).get("frame") if (ctx.take / "edits.json").exists() else None
-    if manual is not None and not any(start <= float(manual) <= end for start, end in redacted):
+    if manual is not None and frames_wanted > 0 and not any(start <= float(manual) <= end for start, end in redacted):
         rows.insert(0, {"t": float(manual) + offset, "manual": True, "limits": limits})
-    style = thumbnail_style(str(settings.get("style", "face") or "face"), rows, bool(presenter.get("faces")))
+    # A supplied still that passed is a flattering face, so auto keeps the face-led design.
+    style = "face" if still_candidates else thumbnail_style(style_setting, rows, bool(presenter.get("faces")))
     if style == "band":
         report(PICK_SHARE, "picked frames for the headline band")
         band_started = time.monotonic()
@@ -811,7 +930,14 @@ def thumbnails(ctx: Ctx) -> None:
         }
         write_artifact(ctx.o("thumbnails.json"), "thumbnails", {"items": cards, "lane": "cpu", "timings": timings})
         return
-    candidates = _distinct_frames(rows, rush, work, count, int(settings.get("min_phash_distance", 10)), exposure)
+    candidates = [
+        *still_candidates,
+        *(
+            _distinct_frames(rows, rush, work, frames_wanted, int(settings.get("min_phash_distance", 10)), exposure)
+            if rows
+            else []
+        ),
+    ]
     distinct_count = len(candidates)
     if len(candidates) < count:
         log(f"WARNING: thumbnails: only {len(candidates)} distinct usable frame(s) for {count} requested candidates")
@@ -844,7 +970,11 @@ def thumbnails(ctx: Ctx) -> None:
             log(f"INFO: thumbnails: skipped screen panel {path.name}: {choice.reason}")
     broll = broll_frames(broll_doc, ingest)
     face_track = [sample for sample in presenter.get("faces") or [] if sample.get("box")]
-    matte, matte_reason = _cutout_engine(ctx) if face_track and candidates else (None, presenter.get("face_reason") or "no face")
+    matte, matte_reason = (
+        _cutout_engine(ctx)
+        if (face_track or still_candidates) and candidates
+        else (None, presenter.get("face_reason") or "no face")
+    )
     matte_params = _thumbnail_matte_params(ctx, matte) if matte is not None else {}
     cutout_seconds = 0.0
     remote_cutout = False
@@ -860,15 +990,19 @@ def thumbnails(ctx: Ctx) -> None:
         candidate["cutout"] = None
         candidate["cutout_reason"] = matte_reason
         candidate["face_present"] = False
-        if matte is None or candidate["t"] is None:
+        if matte is None or (candidate["t"] is None and not candidate.get("subject_still")):
             continue
-        face = _face_at(face_track, float(candidate["t"]) - offset)
-        if face is None:
-            candidate["cutout_reason"] = "no face near the picked frame"
-            continue
-        candidate["face_present"] = True
-        image = Image.open(candidate["path"])
-        face_box = [face[0] * image.width, face[1] * image.height, face[2] * image.width, face[3] * image.height]
+        if candidate.get("subject_still"):
+            face_box = list(candidate["face_box"])  # measured on the still itself (x, y, w, h px)
+            candidate["face_present"] = True
+        else:
+            face = _face_at(face_track, float(candidate["t"]) - offset)
+            if face is None:
+                candidate["cutout_reason"] = "no face near the picked frame"
+                continue
+            candidate["face_present"] = True
+            image = Image.open(candidate["path"])
+            face_box = [face[0] * image.width, face[1] * image.height, face[2] * image.width, face[3] * image.height]
         cut_started = time.monotonic()
         try:
             candidate["cutout"] = cached_cutout(
@@ -899,6 +1033,7 @@ def thumbnails(ctx: Ctx) -> None:
     provider_cache: dict[str, Any] = {}
     output_hashes: list[int] = []
     render_started = time.monotonic()
+    score_seconds = 0.0
     cfg = ctx.profile.tree()
     for index, candidate in enumerate(candidates[:count], 1):
         report(PICK_SHARE + (1 - PICK_SHARE) * ((index - 1) / max(1, len(candidates[:count]))), f"thumbnail {index}: directing")
@@ -1008,6 +1143,14 @@ def thumbnails(ctx: Ctx) -> None:
             height,
             float(settings.get("max_edge_halo", MAX_EDGE_HALO)),
         )
+        scored_at = time.monotonic()
+        feed_score = score_candidate(
+            rendered.image,
+            layout_from_render(assembled.brief, rendered, face_present=bool(candidate["face_present"]) and has_matte),
+            settings.get("score"),
+        )
+        score_seconds += time.monotonic() - scored_at
+        gates.update(feed_score["gates"])
         hard_failures = [name for name in ("skin_not_clipped", "subject_vertical_edge", "text_not_clipped") if not gates[name]]
         reasons: list[str] = []
         if fallback_used:
@@ -1046,6 +1189,7 @@ def thumbnails(ctx: Ctx) -> None:
             "brief": str(brief_file),
             "source_t": candidate["t"],
             "subject_role": role if candidate["t"] is not None else None,
+            "subject_source": _subject_source(candidate, still_records, role),
             "layout": "subject" if has_matte else "plain",
             "text": headline or title,
             "creative": _creative_record(creative),
@@ -1069,11 +1213,18 @@ def thumbnails(ctx: Ctx) -> None:
             "needs_a_look": bool(reasons),
             "needs_a_look_reasons": list(dict.fromkeys(reasons)),
             "frame_scores": candidate["score"],
+            "score": feed_score,
         }
         cards.append(card)
         report(PICK_SHARE + (1 - PICK_SHARE) * (index / max(1, len(candidates[:count]))), f"thumbnail {index}: written")
 
+    for card, position in zip(cards, rank([card["score"] for card in cards]), strict=True):
+        card["score"]["rank"] = position
     lane = "cpu + remote GPU (cut-out)" if remote_cutout else "cpu"
-    render_seconds = time.monotonic() - render_started
-    timings = {"pick": pick_seconds, "score": 0.0, "cutout": cutout_seconds, "render": render_seconds}
-    write_artifact(ctx.o("thumbnails.json"), "thumbnails", {"items": cards, "lane": lane, "timings": timings})
+    render_seconds = time.monotonic() - render_started - score_seconds
+    timings = {"pick": pick_seconds, "score": score_seconds, "cutout": cutout_seconds, "render": render_seconds}
+    write_artifact(
+        ctx.o("thumbnails.json"),
+        "thumbnails",
+        {"items": cards, "lane": lane, "timings": timings, "subject_stills": still_records},
+    )

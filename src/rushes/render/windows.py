@@ -31,13 +31,20 @@ def overlay_frames(o: dict, fps: float, n: int) -> tuple[int, int]:
 
 def split_windows(runtime: float, fps: float, overlays: list[dict]) -> list[Window]:
     """Contiguous, non-overlapping windows covering the runtime; a new window starts only where the active set changes."""
-    n = round(runtime * fps)
-    if n <= 0:
+    return split_range(0, round(runtime * fps), fps, overlays)
+
+
+def split_range(f0: int, f1: int, fps: float, overlays: list[dict]) -> list[Window]:
+    """``split_windows`` over output frames ``[f0, f1)`` only (the held picture after the edit, where an end card that
+    waits for the last word runs on)."""
+    n = f1
+    if n <= f0:
         return []
     spans: dict[str, tuple[int, int, int]] = {}
-    edges = {0, n}
+    edges = {f0, n}
     for o in overlays:
         a, b = overlay_frames(o, fps, n)
+        a = max(a, f0)
         if b > a:
             spans[str(o["id"])] = (a, b, int(o.get("z", 0) or 0))
             edges |= {a, b}

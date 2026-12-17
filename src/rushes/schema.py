@@ -1480,6 +1480,11 @@ SPEC: dict[str, dict[str, tuple]] = {
             "edges_clean gate: the master runs at least this long (s) after its last word, so it never ends on the word.",
             {"minimum": 0},
         ),
+        "end_card_over_speech": (
+            B,
+            "end_card_clear_of_speech gate as a warning only: allow speech under the end card (a closing line read over it).",
+            {},
+        ),
         "tail_max_jump": (
             F,
             "tail_continuity gate: the largest step in mean luma (8-bit levels; chroma half of it) between two frames "
@@ -1647,6 +1652,68 @@ SPEC: dict[str, dict[str, tuple]] = {
                 },
             },
         ),
+        "score": (
+            D,
+            "Feed-size scorer limits (rushes.thumbs.score): every candidate is measured at 168 px and 320 px wide and "
+            "each measurement is a gate in out/thumbnails.json (readable_at_168, readable_at_320, subject_contrast, "
+            "face_share, saliency_on_focus, headline_words).",
+            {
+                "additionalProperties": False,
+                "properties": {
+                    "ocr": {
+                        "type": S,
+                        "enum": ["auto", "off"],
+                        "description": "auto reads the headline back from each feed-size tile with Tesseract when it is "
+                        "installed (at least half the words must come back); off judges readability by glyph height "
+                        "and contrast only.",
+                    },
+                    "min_text_px_168": {
+                        "type": F,
+                        "minimum": 1,
+                        "description": "Smallest headline glyph height, in pixels of a 168 px wide tile (gate readable_at_168).",
+                    },
+                    "min_text_px_320": {
+                        "type": F,
+                        "minimum": 1,
+                        "description": "Smallest headline glyph height, in pixels of a 320 px wide tile (gate readable_at_320).",
+                    },
+                    "min_text_contrast": {
+                        "type": F,
+                        "minimum": 1,
+                        "maximum": 21,
+                        "description": "WCAG contrast ratio between the glyphs and the pixels right around them at "
+                        "each feed width (gates readable_at_168, readable_at_320).",
+                    },
+                    "min_subject_contrast": {
+                        "type": F,
+                        "minimum": 0,
+                        "description": "Median CIELAB delta E across the subject outline between subject and "
+                        "background at 320 px (gate subject_contrast).",
+                    },
+                    "min_face_share": {
+                        "type": F,
+                        "minimum": 0,
+                        "maximum": 1,
+                        "description": "Share of the frame height the face covers (gate face_share; skipped when the "
+                        "candidate has no face).",
+                    },
+                    "min_saliency_share": {
+                        "type": F,
+                        "minimum": 0,
+                        "maximum": 1,
+                        "description": "Share of the spectral-residual saliency at 320 px that falls on the designed "
+                        "elements: the face and focal panel (the object when there is no face) and the headline "
+                        "(gate saliency_on_focus).",
+                    },
+                    "max_words": {
+                        "type": I,
+                        "minimum": 1,
+                        "maximum": 12,
+                        "description": "Most headline words a candidate may carry (gate headline_words).",
+                    },
+                },
+            },
+        ),
         "count": (I, "Number of thumbnail candidates.", {"minimum": 0, "maximum": 12}),
         "style": (
             S,
@@ -1686,6 +1753,15 @@ SPEC: dict[str, dict[str, tuple]] = {
             "Presenter source for thumbnail cut-outs: auto prefers a dedicated camera rush with a usable face track, "
             "main uses the primary rush, and cam requests the camera but falls back to main when it is unavailable.",
             {"enum": ["auto", "main", "cam"]},
+        ),
+        "subject_still": (
+            L,
+            "One or more approved stills of the presenter (a deliberate thumbnail photo: good expression, even light). "
+            "Each is checked like a video frame (face found, eyes open and to camera, mouth closed or smiling, sharp face, "
+            "room for the whole head, size) and, when it passes, is used ahead of the take's frames; one that fails is "
+            "left out and the reason is recorded in out/thumbnails.json. Relative paths are read beside the profile, then "
+            "in the take folder. The face is never generated or reshaped.",
+            {"items": {"type": S, "minLength": 1}},
         ),
         "provider_plate": (
             B,

@@ -17,6 +17,7 @@
   rushes feedback save <take-dir> --file F          check a feedback file against the pack and write it (show reads it)
   rushes publish <take-dir> --profile ...           upload (private by default, read back)
   rushes cache info|gc [--max-gb N]                 the per-piece range cache of heavy engines; gc prunes it
+  rushes project list|rename|delete|restore|trash|hide|unhide|hidden   a take's projects: name, delete (7 days), restore, hide its card
   rushes tools install|status hyperframes|lumen     pinned outside tools (install is a network use; run never is)
   rushes showcase <run>                             deterministic layer-by-layer reel from a passed run
 
@@ -979,6 +980,87 @@ def _gb(n: int) -> str:
     return f"{n / 1e9:.2f} GB"
 
 
+def cmd_project(args: argparse.Namespace) -> int:
+    """A take's projects (run folders): list, rename, delete (to the trash), restore, trash (list or empty)."""
+    from . import projects  # noqa: PLC0415
+
+    folder = Path(args.take).resolve()
+    if not folder.is_dir():
+        raise RushesError("usage", f"folder not found: {folder}", fix="pass a take folder (trash: or a folder of takes)")
+    profiles = list(args.profile or [])
+    if args.action == "trash":
+        takes = projects.takes_under(folder)
+        if args.empty:
+            if args.days < 0:
+                raise RushesError(
+                    "usage", f"--days must be >= 0, got {args.days}", fix="rushes project trash DIR --empty --days 7"
+                )
+            done = [projects.purge(t, days=args.days) for t in takes]
+            gone = [e for d in done for e in d["removed"]]
+            data = {"removed": gone, "bytes": sum(d["bytes"] for d in done)}
+            _out(args, data, f"emptied {len(gone)} project(s) from the trash, freed {_gb(data['bytes'])}")
+            return 0
+        items = [e for t in takes for e in projects.trash_list(t)]
+        lines = [
+            f"{e['take']}/{e['trash_id']}  {e['name']}  {_gb(e['bytes'])}{'  expired' if e['expired'] else ''}" for e in items
+        ]
+        _out(args, {"trash": items, "days": projects.TRASH_DAYS}, "\n".join(lines) or "the trash is empty")
+        return 0
+    if args.action in ("hide", "unhide"):
+        from . import hidden  # noqa: PLC0415
+
+        d = hidden.hide(folder) if args.action == "hide" else hidden.unhide(folder)
+        state = (
+            ("is now hidden from the project list" if d["changed"] else "was already hidden")
+            if d["hidden"]
+            else ("is back in the project list" if d["changed"] else "was not hidden")
+        )
+        _out(args, d, f"{d['take']} {state} (the footage and its runs are untouched)")
+        return 0
+    if args.action == "hidden":
+        from . import hidden  # noqa: PLC0415
+
+        paths = hidden.list_hidden(folder)
+        _out(args, {"hidden": paths}, "\n".join(paths) or "no hidden takes")
+        return 0
+    if args.action == "list":
+        rows = projects.list_projects(folder)
+        lines = [f"{r['profile']:<20} {r['name']}{' (untitled)' if r['untitled'] else ''}  {_gb(r['bytes'])}" for r in rows]
+        _out(args, {"take": folder.name, "projects": rows}, "\n".join(lines) or "no projects yet")
+        return 0
+    if args.action == "rename":
+        if len(profiles) != 1:
+            raise RushesError(
+                "usage", "rename takes one -p <profile>", fix='rushes project rename <take> -p talking-head --name "..."'
+            )
+        if (args.name is None) == (not args.clear):
+            raise RushesError(
+                "usage", "pass --name NAME or --clear", fix='rushes project rename <take> -p talking-head --name "..."'
+            )
+        d = projects.rename(folder, profiles[0], None if args.clear else args.name)
+        _out(args, d, f"{d['profile']}: {d['name']} ({d['source']})")
+        return 0
+    if args.action == "restore":
+        if not args.id:
+            raise RushesError("usage", "restore needs --id", fix="list the trash with `rushes project trash <take>`")
+        d = projects.restore(folder, args.id)
+        _out(args, d, f"restored {d['profile']}: {d['name']}")
+        return 0
+    if args.all:
+        profiles = [r["profile"] for r in projects.list_projects(folder, sizes=False)]
+        if not profiles:
+            raise RushesError("usage", f"{folder.name} has no projects", fix="list them with `rushes project list <take>`")
+    d = projects.delete(folder, profiles, permanent=args.permanent, dry_run=args.dry_run)
+    if args.hide and not args.dry_run:
+        from . import hidden  # noqa: PLC0415
+
+        d["hidden"] = hidden.hide(folder)["hidden"]
+    verb = "would free" if args.dry_run else ("deleted, freed" if args.permanent else "moved to the trash")
+    tail = "" if args.dry_run or args.permanent else f" (restorable for {projects.TRASH_DAYS} days: rushes project restore)"
+    _out(args, d, f"{verb} {_gb(d['bytes'])}: {', '.join(r['profile'] for r in d['projects'])}{tail}")
+    return 0
+
+
 def cmd_cache(args: argparse.Namespace) -> int:
     from .range_cache import DEFAULT_MAX_GB, RangeCache, default_root  # noqa: PLC0415
 
@@ -1477,6 +1559,25 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--dry-run", action="store_true", help="report what would change, write nothing")
     p.add_argument("--propose", action="store_true", help="ask the LLM port for proposals from notes and text (never applied)")
     p.set_defaults(fn=cmd_feedback)
+
+    p = sub.add_parser(
+        "project",
+        help="a take's projects (run folders): list, rename, delete to the trash, restore, empty the trash, hide the take's card",
+    )
+    p.add_argument("action", choices=["list", "rename", "delete", "restore", "trash", "hide", "unhide", "hidden"])
+    p.add_argument("take", help="the take folder (trash: a take folder or a folder of takes)")
+    p.add_argument("--profile", "-p", action="append", default=[], help="the project's profile (repeatable for delete)")
+    p.add_argument("--name", help="rename: the new name (wins over the video's title)")
+    p.add_argument("--clear", action="store_true", help="rename: drop the manual name; the video's title shows again")
+    p.add_argument("--all", action="store_true", help="delete: every project of the take")
+    p.add_argument("--dry-run", action="store_true", help="delete: only report what would go and the space it frees")
+    p.add_argument("--permanent", action="store_true", help="delete: remove now, no trash and no undo")
+    p.add_argument("--hide", action="store_true", help="delete: also remove the take's card from the project list")
+    p.add_argument("--id", help="restore: the trash id (from `rushes project trash`)")
+    p.add_argument("--empty", action="store_true", help="trash: delete entries older than --days")
+    p.add_argument("--days", type=float, default=7.0, help="trash --empty: age in days (default 7; 0 = everything)")
+    p.add_argument("--json", action="store_true", help="machine-readable output")
+    p.set_defaults(fn=cmd_project)
 
     p = sub.add_parser("cache", help="per-piece range cache of heavy engines: info, or gc (prune least recently used)")
     p.add_argument("action", choices=["info", "gc"])

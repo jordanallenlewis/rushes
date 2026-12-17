@@ -15,6 +15,11 @@ max_chars = 28
 [audio]
 target_lufs = -14.0
 
+[graphics]
+# a channel video ends on a YouTube end screen: the last shot under a soft grade with the element areas left clear
+# for the subscribe button and a "watch next" video placed in YouTube Studio (base keeps layout = "none")
+end_screen = { layout = "video+subscribe", side = "auto", hold = 12.0, title = "", subtitle = "", background = "auto" }
+
 [package]
 tags = ["tutorial"]
 hashtags = ["#tutorial"]
