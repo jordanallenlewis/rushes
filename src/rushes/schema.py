@@ -1614,6 +1614,15 @@ SPEC: dict[str, dict[str, tuple]] = {
             "main uses the primary rush, and cam requests the camera but falls back to main when it is unavailable.",
             {"enum": ["auto", "main", "cam"]},
         ),
+        "subject_still": (
+            L,
+            "One or more approved stills of the presenter (a deliberate thumbnail photo: good expression, even light). "
+            "Each is checked like a video frame (face found, eyes open and to camera, mouth closed or smiling, sharp face, "
+            "room for the whole head, size) and, when it passes, is used ahead of the take's frames; one that fails is "
+            "left out and the reason is recorded in out/thumbnails.json. Relative paths are read beside the profile, then "
+            "in the take folder. The face is never generated or reshaped.",
+            {"items": {"type": S, "minLength": 1}},
+        ),
         "provider_plate": (
             B,
             "Generate one background plate per validated generic topic when media generation is enabled; provider "

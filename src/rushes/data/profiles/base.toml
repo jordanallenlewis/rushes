@@ -412,6 +412,7 @@ count = 3
 width = 1280
 height = 720
 presenter_source = "auto"
+subject_still = []
 provider_plate = true
 max_candidates = 120
 skin_finish = 0.18

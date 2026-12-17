@@ -8,6 +8,16 @@ Presenter source frames receive the same measured, take-wide camera exposure cur
 
 ## Flow
 
+0. Optional: `thumbnails.subject_still` names one or more approved stills of the presenter (a deliberate thumbnail photo).
+   Each is looked up (a relative path is read beside the profile that set it, then in the take folder), must be an image
+   at least 540 px on its short edge, and is then scored with the picker's own gates: one face found, eyes to camera and
+   open, mouth closed or smiling, lips not pursed, a sharp face, no hand over the face, and room for the whole head.
+   Eye openness and face focus are taken against the take's own levels; without a usable take face, absolute levels
+   apply. A still that passes is used ahead of the take's frames (one candidate per passing still, the remaining
+   candidates from the take) and goes through the same matte, grade and compositor path; the face is the real face and
+   is never generated or reshaped. A still that fails is left out. Every still's verdict, hash and reason is in
+   `thumbnails.json` under `subject_stills`, and each item's `subject_source` says whether its face is a still or a take
+   frame and why.
 1. `pick_frame_scores` searches the whole non-redacted presenter take. Before expression ranking, it keeps only frames
    whose source face box leaves room for the whole head and hair plus side margins, and logs the passing count. Only
    when none pass does it retain the best cropped-head frames and mark them `head_cropped`. The stage then offers only the
@@ -68,6 +78,7 @@ face/matte, or unavailable requested panel/plate makes `needs_a_look` true with 
 | `thumbnails.count` | `3` | Number of candidates; strong frames are reused when fewer distinct frames exist. |
 | `thumbnails.width`, `height` | `1280`, `720` | Output canvas. |
 | `thumbnails.presenter_source` | `auto` | Prefer a face-bearing camera rush, or explicitly select `main`/`cam`. |
+| `thumbnails.subject_still` | `[]` | Approved stills of the presenter, preferred over take frames when they pass the same gates. |
 | `thumbnails.provider_plate` | `true` | With generation enabled, try one generated plate per distinct safe topic before real footage. |
 | `thumbnails.max_candidates` | `120` | Cheap frame pool considered by the picker. |
 | `thumbnails.min_phash_distance` | `10` | Minimum distance between selected source frames. |

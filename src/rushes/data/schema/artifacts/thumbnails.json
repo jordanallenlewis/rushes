@@ -41,12 +41,49 @@
           "pass": {"type": "boolean"},
           "needs_a_look": {"type": "boolean"},
           "needs_a_look_reasons": {"type": "array", "items": {"type": "string"}},
-          "frame_scores": {"type": "object"}
+          "frame_scores": {"type": "object"},
+          "subject_source": {
+            "type": "object",
+            "required": ["kind", "reason"],
+            "properties": {
+              "kind": {"enum": ["frame", "still"]},
+              "reason": {"type": "string"},
+              "path": {"type": "string"},
+              "sha256": {"type": ["string", "null"]},
+              "role": {"type": "string"},
+              "source_t": {"type": ["number", "null"]},
+              "stills_passed_over": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["path", "reason"],
+                  "properties": {"path": {"type": "string"}, "reason": {"type": ["string", "null"]}}
+                }
+              }
+            },
+            "additionalProperties": false
+          }
         },
         "additionalProperties": false
       }
     },
     "lane": {"type": "string"},
+    "subject_stills": {
+      "type": "array",
+      "description": "Every thumbnails.subject_still as written, with its verdict and why it was used or passed over.",
+      "items": {
+        "type": "object",
+        "required": ["path", "accepted", "reason"],
+        "properties": {
+          "path": {"type": "string"},
+          "accepted": {"type": "boolean"},
+          "reason": {"type": ["string", "null"]},
+          "sha256": {"type": "string"},
+          "scores": {"type": "object"}
+        },
+        "additionalProperties": false
+      }
+    },
     "timings": {
       "type": "object",
       "properties": {
