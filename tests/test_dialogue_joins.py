@@ -205,6 +205,27 @@ def test_decay_past_the_measured_trim_is_preferred_not_required():
     assert _filler_join(116, 1.12)[0]["src1"] == 1.12
 
 
+def test_removed_filler_filling_the_pause_shortens_the_breath():
+    # #358 (screen-tutorial, NASA citizen-science stream): "days." ends a sentence, a removed "Uh," whose sound span is
+    # the whole pause follows, then "you" opens the next sentence. The full breath does not fit; the cut keeps the
+    # phrase with the breath that fits and notes it, instead of failing the run.
+    words = [
+        dict(i=0, w="days.", t0=13.38, t1=13.64),
+        dict(i=1, w="Uh,", t0=14.0, t1=14.04, gap_t0=13.64, gap_t1=14.2),
+        dict(i=2, w="you", t0=14.2, t1=14.26),
+    ]
+    pieces = [dict(src0=12.0, src1=13.7471), dict(src0=14.1808, src1=15.0)]
+    env = np.full(1600, -60.0)
+    env[1338:1366] = -20
+    env[1420:1500] = -20
+    args = ({0, 1}, {0: 0, 1: 1, 2: 1}, {1}, set(), env, 30000 / 1001, 0.15)
+    protect_joins(pieces, words, *args)  # no StageFailed("No breath after ...")
+    assert pieces[1]["src0"] <= 14.1808 and pieces[0]["src1"] >= 13.64 + trims.TAIL
+    notes = []
+    protect_joins([dict(src0=12.0, src1=13.7471), dict(src0=14.1808, src1=15.0)], words, *args, notes=notes)
+    assert len(notes) == 1 and notes[0]["word"] == "days." and 0 < notes[0]["breath_s"] < 0.15
+
+
 def test_trim_inside_the_post_roll_still_fails():
     with pytest.raises(StageFailed, match="No room for the release"):
         _filler_join(105, 1.06)

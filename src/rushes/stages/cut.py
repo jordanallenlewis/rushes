@@ -173,8 +173,12 @@ def protect_joins(
     fps: float,
     gap: float,
     scenes: list[float] | None = None,
+    notes: list[dict] | None = None,
 ) -> None:
-    """Choose quiet source frames after the release. Never borrow time from discarded speech."""
+    """Choose quiet source frames after the release. Never borrow time from discarded speech.
+
+    The breath between two sentences (``gap``) is a preference: where discarded speech or a scene cut leaves less room
+    before the next phrase, the breath shrinks to what fits and a note goes to ``notes`` (#358); QA judges the join."""
     floor = edgelib.speech_relative_floor(env)
 
     def audible(w: dict) -> bool:
@@ -239,11 +243,26 @@ def protect_joins(
         first = min(hi, max(lo, math.ceil(max(need, p["src1"] - 0.03) * fps - 1e-6)))
         p["src1"] = round(min(range(first, hi + 1), key=level) / fps, 4)
         if start - q["src0"] + p["src1"] - end < breath - 0.0001:
-            earliest = trimlib.sound_span(between[-1])[1] + 0.005 if between else p["src1"]
+            if between and between[-1]["i"] in removed:
+                # As for the release above: the trim measured where the removed word ends (the piece start it chose);
+                # its sound span can be the whole surrounding gap, which would leave no room for any breath.
+                earliest = min(q["src0"], trimlib.sound_span(between[-1])[1] + 0.005)
+            else:
+                earliest = trimlib.sound_span(between[-1])[1] + 0.005 if between else p["src1"]
             earliest = max([earliest] + [s for s in scenes or [] if s <= start])
             target = math.floor((start - breath + p["src1"] - end) * fps + 1e-6) / fps
             if target < earliest - 0.0001:
-                raise StageFailed(f"No breath after '{last['w']}' at {end:.2f}s", fix="Keep the adjacent phrase in edits.json.")
+                # Never into the discarded sound or across a scene cut: the breath shrinks to what fits.
+                target = min(q["src0"], math.ceil(earliest * fps - 1e-6) / fps)
+                if notes is not None:
+                    notes.append(
+                        {
+                            "word": last["w"],
+                            "t": round(end, 2),
+                            "breath_s": round(start - target + p["src1"] - end, 3),
+                            "wanted_s": breath,
+                        }
+                    )
             q["src0"] = round(target, 4)
 
 
@@ -883,7 +902,15 @@ def build_edl(ctx: Ctx, extra_cut: set[int] | None = None, _degraded: tuple[str,
         protected = {i for i, sid in sent_of.items() if not english or sid in keep_ids}
         protected.update(i for t in found if t.get("why") == "veto" for i in range(t["w0"], t["w1"] + 1))
         gap = min(0.15, float(ctx.p("cut.min_gap", 0.2)))
-        protect_joins(pieces, words, kept, sent_of, removed, protected, env, ing["fps"], gap, scenes)
+        short_breaths: list[dict] = []
+        protect_joins(pieces, words, kept, sent_of, removed, protected, env, ing["fps"], gap, scenes, short_breaths)
+        for b in short_breaths:
+            why = (
+                f"after '{b['word']}' at {b['t']:.2f}s only {b['breath_s']:.2f}s of the {b['wanted_s']:.2f}s breath fits "
+                "before the next phrase (discarded speech or a scene cut fills the rest); kept the adjacent phrase"
+            )
+            warn_edges.append(f"short breath {why}")
+            ctx.events.decided("short breath", why, chosen=b["breath_s"], rejected=["fail the cut"], confidence=1.0)
     out_fps = float(ctx.p("render.fps", 0) or 0) or float(ing["fps"])  # frame indices at the output rate
     E["frame"] = 1.0 / max(float(ing["fps"]), out_fps)
     pieces = place(pieces, out_fps)  # no piece with zero output frames
