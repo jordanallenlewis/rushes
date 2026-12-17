@@ -368,6 +368,14 @@ def _fp16_model(model: Path) -> tuple[Path, str]:
             return dest, digest
 
 
+def prepare_fp16(model: Path) -> Path:
+    """Build (or verify) the cached fp16 copy of a fetched BiRefNet model that CUDA runs load, and return its path.
+
+    The conversion takes about a minute of CPU; done here (``rushes models fetch <id> --fp16``) it happens once when a
+    GPU worker image is built instead of on the first job of every fresh worker (issue 61)."""
+    return _fp16_model(Path(model))[0]
+
+
 def _trt_cache_dir(model: Path, source_sha: str) -> Path:
     from ..models import models_dir  # noqa: PLC0415
 

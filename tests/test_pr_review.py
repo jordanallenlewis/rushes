@@ -284,3 +284,18 @@ def test_funding_yml_owner_handle_passes_but_elsewhere_fails():
         + [f(".github/FUNDING.yml", status="added", patch="@@ -0,0 +1 @@\n+custom: https://" + handle + ".example\n")]
     )
     assert "**Private data:**" in joined(extra.must)
+
+
+def test_sponsors_url_owner_handle_passes_but_other_use_fails():
+    handle = "jor" + "danallenlewis"
+    ok = run(
+        files=GOOD_FILES + [f("README.md", patch="@@ -0,0 +1 @@\n+[Sponsors](https://github.com/sponsors/" + handle + ")\n")]
+    )
+    assert "**Private data:**" not in joined(ok.must)
+    for line in (
+        "[me](https://example.com/" + handle + ")",
+        "see https://github.com/" + handle + "/private-repo",
+        handle + " wrote this",
+    ):
+        bad = run(files=GOOD_FILES + [f("README.md", patch="@@ -0,0 +1 @@\n+" + line + "\n")])
+        assert "**Private data:**" in joined(bad.must), line

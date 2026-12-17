@@ -1,0 +1,1 @@
+`rushes models fetch <birefnet model> --fp16` also builds the fp16 copy of the model that CUDA runs load, so a GPU worker image does the one-minute conversion once instead of on the first thumbnail or matte job of every fresh worker (#61).

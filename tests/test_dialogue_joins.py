@@ -143,6 +143,48 @@ def test_clipped_word_at_join_fails(ctx_factory):
     assert not r.gates["word_endings"]
 
 
+def _source_join_run(ctx_factory, source, pieces):
+    """QA's word_endings on a master spliced from ``source`` (work/voice.wav) along ``pieces`` (source seconds)."""
+    ctx = ctx_factory()
+    ctx.work.mkdir(parents=True, exist_ok=True)
+    sf.write(ctx.w("voice.wav"), source, SR, subtype="FLOAT")
+    master, out, edl = [], 0.0, []
+    for a, b in pieces:
+        master.append(source[round(a * SR) : round(b * SR)])
+        edl.append({"src0": a, "src1": b, "out0": out, "out1": out + b - a})
+        out += b - a
+    audio = np.concatenate(master)
+    sf.write(ctx.w("qa_audio.wav"), audio, SR, subtype="FLOAT")
+    r = QARun(ctx, {}, ctx.o("master.mp4"), {})
+    r._arts = {"work/edl.json": {"pieces": edl}, "work/words_out.json": [[0.5, 1.0], [1.06, 1.5]]}
+    delivery_audio_gates(r, ctx.w("qa_audio.wav"), envelope(audio, SR))
+    return r
+
+
+def test_natural_release_into_a_quiet_join_passes(ctx_factory):
+    # #359: the word's own release decays about 24 dB in the 40 ms before the quiet frame the cut stage chose. The
+    # source does the same uncut, so nothing is lost at the join.
+    source = np.full(3 * SR, 0.0005, np.float32)
+    source[round(0.5 * SR) : SR] = 0.1
+    n = round(0.06 * SR)
+    source[SR : SR + n] = 0.1 * np.exp(-np.arange(n) / (0.006 * SR))
+    source[round(1.9 * SR) : round(2.4 * SR)] = 0.1
+    r = _source_join_run(ctx_factory, source, [(0.0, 1.06), (1.9, 2.5)])
+    assert r.gates["word_endings"], r.info["word_end_drops"]
+    d = r.info["word_end_drops"][0]
+    assert d["source_db"] > 15 and d["drop_db"] < 15
+
+
+def test_word_still_sounding_at_the_join_fails(ctx_factory):
+    # the source keeps the word going past the piece end: the join cuts it off
+    source = np.full(3 * SR, 0.0005, np.float32)
+    source[round(0.5 * SR) : round(1.3 * SR)] = 0.1
+    source[round(1.9 * SR) : round(2.4 * SR)] = 0.1
+    r = _source_join_run(ctx_factory, source, [(0.0, 1.06), (1.8, 2.5)])
+    assert r.info["word_end_drops"][0]["drop_db"] > 15
+    assert not r.gates["word_endings"]
+
+
 @pytest.mark.parametrize("bad", [True, False])
 def test_nasa_master_gates(ctx_factory, bad):
     ctx = ctx_factory()
@@ -203,6 +245,27 @@ def test_removed_filler_bounds_the_release_at_its_measured_trim():
 
 def test_decay_past_the_measured_trim_is_preferred_not_required():
     assert _filler_join(116, 1.12)[0]["src1"] == 1.12
+
+
+def test_removed_filler_filling_the_pause_shortens_the_breath():
+    # #358 (screen-tutorial, NASA citizen-science stream): "days." ends a sentence, a removed "Uh," whose sound span is
+    # the whole pause follows, then "you" opens the next sentence. The full breath does not fit; the cut keeps the
+    # phrase with the breath that fits and notes it, instead of failing the run.
+    words = [
+        dict(i=0, w="days.", t0=13.38, t1=13.64),
+        dict(i=1, w="Uh,", t0=14.0, t1=14.04, gap_t0=13.64, gap_t1=14.2),
+        dict(i=2, w="you", t0=14.2, t1=14.26),
+    ]
+    pieces = [dict(src0=12.0, src1=13.7471), dict(src0=14.1808, src1=15.0)]
+    env = np.full(1600, -60.0)
+    env[1338:1366] = -20
+    env[1420:1500] = -20
+    args = ({0, 1}, {0: 0, 1: 1, 2: 1}, {1}, set(), env, 30000 / 1001, 0.15)
+    protect_joins(pieces, words, *args)  # no StageFailed("No breath after ...")
+    assert pieces[1]["src0"] <= 14.1808 and pieces[0]["src1"] >= 13.64 + trims.TAIL
+    notes = []
+    protect_joins([dict(src0=12.0, src1=13.7471), dict(src0=14.1808, src1=15.0)], words, *args, notes=notes)
+    assert len(notes) == 1 and notes[0]["word"] == "days." and 0 < notes[0]["breath_s"] < 0.15
 
 
 def test_trim_inside_the_post_roll_still_fails():

@@ -1,0 +1,1 @@
+New `skin.work_height` and `thumbnails.work_height` profile keys (default `0`, off): on sources taller than the value, skin retouches and thumbnails picks candidates on a copy that tall, while the video and the final thumbnails stay at the source resolution. Set `1080` to speed up 4K takes.

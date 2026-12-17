@@ -9,8 +9,11 @@ separation, a self-guided filter on the low band and a Lab a* redness pull (`rus
 change layer carried over from the previous frame by ``CARRY``, moved with the face), blended at ``skin.strength``.
 The same frames are also decoded as YUV planes; the change layer goes through the matrix and is added to them, and
 the source's samples are kept exactly outside the mask grown by 1 px (and in chroma cells it does not reach)
-(`splice`). Writes ``work/skin/<piece>.mkv`` (exactly ``piece.frames`` frames at ``out_fps``, the rush's size, pixel
-format and colour tags; lossless FFV1 or ``render.mezzanine``) for downstream stages. A separate camera uses
+(`splice`). With ``skin.work_height`` set below the source's height, landmarks, segmenter, mask and retouch run on
+an area-averaged copy that tall; the change fields and the mask are resized back and applied to the full-resolution
+frame, so the output, the splice and the gate measurements stay at the source size. Writes ``work/skin/<piece>.mkv``
+(exactly ``piece.frames`` frames at ``out_fps``, the rush's size, pixel format and colour tags; lossless FFV1 or
+``render.mezzanine``) for downstream stages. A separate camera uses
 ``work/skin/cam/<piece>.mkv``; layout and camoverlay consume it while the main screen stays unchanged. A single-camera
 take writes the mezzanine through `rushes.mezzanine.write_piece` when skin is the writer (skin enabled, bokeh not), and ``work/skin.json``
 (``rushes.skin/1``) with measurements per piece that the qa gates read (`skin_gates`): mean change inside skin,
@@ -55,9 +58,11 @@ from ..picture.skin import (
     face_width,
     luma,
     mask_edge_width,
+    mask_resize,
     retouch_layer_prepare,
     retouch_layer_render,
     retouch_layer_resolve,
+    retouch_layer_upscale,
     rgb_in_filter,
     skin_mask,
 )
@@ -639,6 +644,32 @@ def _as_rgb8(a: np.ndarray, full: float) -> np.ndarray:
     return np.clip(np.asarray(a, np.float32) * (255.0 / full), 0, 255).astype(np.uint8)
 
 
+def work_shape(size: tuple[int, int], work_height: int) -> tuple[int, int] | None:
+    """(h, w) of the copy ``skin.work_height`` has skin work on for frames of ``size`` (w, h), or None when the frame
+    is no taller than that (or the key is 0): then the frame itself is used, exactly as without the key."""
+    w, h = size
+    if work_height <= 0 or h <= work_height:
+        return None
+    return int(work_height), max(2, round(w * work_height / h))
+
+
+def _downscale(frame: np.ndarray, shape: tuple[int, int]) -> np.ndarray:
+    """``frame`` (RGB uint8 or uint16) area-averaged to ``shape`` (h, w), same dtype."""
+    h, w = shape
+    try:
+        import cv2  # type: ignore[import-not-found]  # noqa: PLC0415
+
+        return cv2.resize(frame, (w, h), interpolation=cv2.INTER_AREA)
+    except ImportError:
+        from PIL import Image  # noqa: PLC0415
+
+        chans = [
+            np.asarray(Image.fromarray(np.ascontiguousarray(frame[..., c], np.float32), "F").resize((w, h), Image.BOX))
+            for c in range(frame.shape[2])
+        ]
+        return np.clip(np.rint(np.dstack(chans)), 0, np.iinfo(frame.dtype).max).astype(frame.dtype)
+
+
 def _smooth_landmarks(pts: np.ndarray, prev: np.ndarray) -> np.ndarray:
     # Speech can move the lips substantially while the median landmark motion stays near zero.
     smoothed = LANDMARK_EMA * prev + (1 - LANDMARK_EMA) * pts
@@ -667,6 +698,9 @@ def _retouch_piece(
     budget = frame_workers(workers, reserve=0)
     frame_threads, rgb_threads, yuv_threads, encode_threads = split((3, 1, 1, 1), total=budget)
     size, colour, pix, ypix, kind = fmt["size"], fmt["colour"], fmt["pix"], fmt["ypix"], fmt["kind"]
+    # skin.work_height: landmarks, mask and retouch on a smaller copy; the change is applied at full resolution
+    small = work_shape(size, int(params.get("work_height") or 0))
+    up = np.array([size[0] / small[1], size[1] / small[0]], np.float32) if small else None
     full = 65535.0 if pix == "rgb48le" else 255.0
     tmp = dst.with_name(f".{dst.stem}.part{dst.suffix}")
     meter = _Meter(full)
@@ -694,7 +728,8 @@ def _retouch_piece(
             def inputs():  # noqa: ANN202
                 nonlocal mask_prev, seg, track_prev
                 for i, ((frame, yuv), subject) in enumerate(frames_in):
-                    pts = landmarker.detect(frame if pix == "rgb24" else (frame >> 8).astype(np.uint8), round(i * 1000 / fps))
+                    work = frame if small is None else _downscale(frame, small)
+                    pts = landmarker.detect(work if pix == "rgb24" else (work >> 8).astype(np.uint8), round(i * 1000 / fps))
                     mask = None
                     fw = 0.0
                     reset = pts is None
@@ -711,20 +746,23 @@ def _retouch_piece(
                                 mask_prev = None  # the face moved fast: no lagging mask or carried change
                                 reset = True
                         if segmenter is not None and (seg is None or i % SEG_EVERY == 0):
-                            seg = _segment(segmenter, frame, pts, seg)
+                            seg = _segment(segmenter, work, pts, seg)
                         mask = skin_mask(
-                            frame, pts, seg, mask_prev, protect_beard=params["protect_beard"], feather=params["feather"]
+                            work, pts, seg, mask_prev, protect_beard=params["protect_beard"], feather=params["feather"]
                         )
                         if subject is not None:
-                            mask *= np.asarray(subject, np.float32)[..., None]
+                            sub = np.asarray(subject, np.float32)
+                            if small is not None:
+                                sub = mask_resize(sub[..., None], small)[..., 0]
+                            mask *= sub[..., None]
                         mask_prev = mask
                         track_prev = pts
-                    yield i, frame, yuv, pts, mask, fw, reset
+                    yield i, frame, work, yuv, pts, mask, fw, reset
 
             def prepare(item):  # noqa: ANN001, ANN202
-                i, frame, yuv, pts, mask, fw, reset = item
+                i, frame, work, yuv, pts, mask, fw, reset = item
                 prepared = (
-                    retouch_layer_prepare(frame, mask, fw, params["strength"], params["redness"]) if mask is not None else None
+                    retouch_layer_prepare(work, mask, fw, params["strength"], params["redness"]) if mask is not None else None
                 )
                 return i, frame, yuv, pts, mask, prepared, reset
 
@@ -742,6 +780,11 @@ def _retouch_piece(
 
             def finish(item):  # noqa: ANN001, ANN202
                 i, frame, yuv, pts, mask, resolved = item
+                if small is not None and pts is not None and mask is not None:
+                    # back to the source's size: landmarks for the meter, the mask, and the change on the full frame
+                    pts, mask = pts * up, mask_resize(mask, frame.shape[:2])
+                    if resolved is not None:
+                        resolved = retouch_layer_upscale(resolved, frame, mask)
                 rendered = retouch_layer_render(resolved) if resolved is not None else (frame.copy(), None, (0, 0, 0, 0))
                 return i, frame, yuv, pts, mask, rendered
 
@@ -931,6 +974,9 @@ def skin(ctx: Ctx) -> None:
         "protect_beard": bool(ctx.p("skin.protect_beard", False)),
         "feather": max(0.015, float(ctx.p("skin.feather", 0.015))),
     }
+    work_height = max(0, int(ctx.p("skin.work_height", 0) or 0))
+    if work_shape(fmt["size"], work_height) is not None:  # only when it changes the pixels (cache keys stay otherwise)
+        params["work_height"] = work_height
     writer = writes_mezzanine(ctx, "skin")
     shutil.rmtree(out_dir, ignore_errors=True)
     out_dir.mkdir(parents=True, exist_ok=True)

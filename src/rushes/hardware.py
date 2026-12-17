@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import contextvars
 import importlib
+import importlib.metadata
 import importlib.util
 import json
 import os
@@ -173,6 +174,37 @@ def detect(probe_encoders: bool = True) -> dict:
         "onnxruntime_providers": ort,
         "ctranslate2_cuda_devices": ct2_cuda,
     }
+
+
+# Every PyPI build of OpenCV installs the same top-level ``cv2`` package; with two of them the last one installed wins.
+OPENCV_DISTRIBUTIONS = (
+    "opencv-python",
+    "opencv-python-headless",
+    "opencv-contrib-python",
+    "opencv-contrib-python-headless",
+)
+
+
+def opencv_distributions(names: Iterator[str] | list[str] | None = None) -> list[str]:
+    """The OpenCV distributions installed in this environment (``names``: installed distribution names, for tests)."""
+    if names is None:
+        names = (dist.metadata["Name"] or "" for dist in importlib.metadata.distributions())
+    found = {re.sub(r"[-_.]+", "-", name).lower() for name in names}
+    return [name for name in OPENCV_DISTRIBUTIONS if name in found]
+
+
+def opencv_conflict(dists: list[str]) -> str | None:
+    """A doctor warning when more than one OpenCV distribution shares the ``cv2`` module, else None."""
+    if len(dists) < 2:
+        return None
+    keep = "opencv-python-headless" if "opencv-python-headless" in dists else dists[0]
+    return (
+        f"{len(dists)} OpenCV distributions are installed ({', '.join(dists)}) and all install the same cv2 module, so "
+        "the one installed last wins (here, typically: mediapipe pulls opencv-contrib-python, rapidocr "
+        "opencv-python-headless). Rushes uses core OpenCV only and works on any of them, but other code that needs a "
+        "contrib module may not, and uninstalling one of them breaks cv2 for the rest; to repair cv2, run: "
+        f"pip install --force-reinstall --no-deps {keep}"
+    )
 
 
 def decoder_args(accel: str, caps: dict) -> list[str]:

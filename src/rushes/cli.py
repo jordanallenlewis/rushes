@@ -493,6 +493,8 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         detect,
         max_memory_gb,
         memory_source,
+        opencv_conflict,
+        opencv_distributions,
         ort_providers,
         stage_plan,
         suggest_profile,
@@ -533,6 +535,8 @@ def cmd_doctor(args: argparse.Namespace) -> int:
             plan_warnings += [f"per-stage plan unavailable: profile {args.profile or 'talking-head'} is invalid: {e}"]
     core_missing = _missing_core_models()
     core_warn = [f"core models missing ({', '.join(core_missing)}): {CORE_CMD}"] if core_missing else []
+    opencv = opencv_distributions()
+    opencv_warn = [w] if (w := opencv_conflict(opencv)) else []
     fillers, fill_warn = _filler_alignment(prof)
     mem_gb, mem_from = memory_source()
     budget = max_memory_gb(prof.get("hardware.max_memory_gb", 0) if prof else 0, total_gb=mem_gb)
@@ -545,6 +549,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         "max_memory_gb": round(budget, 1),
         "memory_limit": {"gb": round(mem_gb, 1), "source": mem_from},
         "core_models": {"missing": core_missing, "fix": CORE_CMD},
+        "opencv": {"distributions": opencv, "conflict": bool(opencv_warn)},
         "filler_alignment": fillers,
         "hyperframes": _hyperframes_status(),
         "remote": remote.as_dict(),
@@ -562,7 +567,12 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         if not caps["tools"]["ffmpeg"]:
             err = RushesError("missing_tool", "ffmpeg not found", fix="install ffmpeg 6+ and put it on PATH")
             return emit(envelope("doctor", False, data, err))
-        _out(args, data, "", warnings=list(caps.get("device_hints") or []) + core_warn + fill_warn + plan_warnings)
+        _out(
+            args,
+            data,
+            "",
+            warnings=list(caps.get("device_hints") or []) + core_warn + opencv_warn + fill_warn + plan_warnings,
+        )
         return 0
     L = [f"rushes {__version__} on {caps['os']} {caps['machine']}, {caps['cpu_count']} CPUs"]
     L.append("GPUs: " + (", ".join(f"{k}: {'; '.join(v['devices'])}" for k, v in caps["gpus"].items()) or "none (CPU baseline)"))
@@ -599,6 +609,8 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     g = data["graphics"]
     L.append("graphics: on" if g["on"] else f"graphics: off, {g['reason']}; run `{g['fix']}`")
     L.extend(core_warn or ["core models: all fetched"])
+    L.append("opencv: " + (", ".join(opencv) or "not installed"))
+    L.extend(f"  warning: {w}" for w in opencv_warn)
     L.append(
         "filler cuts (word alignment): "
         + (
@@ -785,6 +797,10 @@ def cmd_models(args: argparse.Namespace) -> int:
         )
         return 0
     if args.action == "fetch" and args.core:
+        if args.fp16:
+            raise RushesError(
+                "usage", "--fp16 goes with one BiRefNet model id, not --core", fix="rushes models fetch <id> --fp16"
+            )
         if args.id:
             raise RushesError(
                 "usage", f"models fetch takes a model id or --core, not both ({args.id} --core)", fix="drop one of them"
@@ -797,7 +813,22 @@ def cmd_models(args: argparse.Namespace) -> int:
         p = models.model_path(args.id)
         _out(args, {"id": args.id, "path": str(p)}, str(p))
         return 0
+    if args.fp16:
+        from .engines.matte_birefnet import MODELS as BIREFNET  # noqa: PLC0415
+
+        if args.action != "fetch" or args.id not in BIREFNET.values():
+            raise RushesError(
+                "usage",
+                f"--fp16 builds the fp16 copy of a fetched BiRefNet model; {args.id} has none",
+                fix=f"name one of: {', '.join(sorted(BIREFNET.values()))}",
+            )
     p = models.fetch(args.id, accept_licence=args.accept_licence)
+    if args.fp16:
+        from .engines.matte_birefnet import prepare_fp16  # noqa: PLC0415
+
+        fp16 = prepare_fp16(p)
+        _out(args, {"id": args.id, "path": str(p), "fp16": str(fp16)}, f"{p}\nfp16: {fp16}")
+        return 0
     _out(args, {"id": args.id, "path": str(p)}, str(p))
     return 0
 
@@ -1465,6 +1496,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("id", nargs="?")
     p.add_argument("--accept-licence", action="store_true", help="fetch: accept a non-permissive (plugin-tier) model licence")
     p.add_argument("--core", action="store_true", help="fetch: every missing model of the core set (small, permissive)")
+    p.add_argument(
+        "--fp16",
+        action="store_true",
+        help="fetch: also build the fp16 copy a CUDA run loads (BiRefNet models; for GPU worker images, so no job converts it)",
+    )
     p.add_argument("--json", action="store_true")
     p.set_defaults(fn=cmd_models)
 

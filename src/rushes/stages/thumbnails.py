@@ -254,10 +254,14 @@ def _title(ctx: Ctx) -> str:
     return str((meta.get("snippet") or {}).get("title") or "Video")
 
 
-def _grab(src: str, at: float, dst: Path, exposure: str = "") -> Path:
+def _grab(src: str, at: float, dst: Path, exposure: str = "", work_height: int = 0) -> Path:
+    """The frame at ``at`` as a PNG; with ``work_height`` at most that many lines tall (aspect kept)."""
     cmd = ["ffmpeg", "-v", "error", "-nostdin", "-y", "-ss", f"{max(0.0, at):.3f}", "-i", src, "-frames:v", "1"]
-    if exposure:
-        cmd += ["-vf", f"scale=out_range=tv,setparams=range=tv,{exposure}"]
+    filters = [f"scale=out_range=tv,setparams=range=tv,{exposure}"] if exposure else []
+    if work_height > 0:
+        filters.append(f"scale=-2:'min({int(work_height)},ih)'")
+    if filters:
+        cmd += ["-vf", ",".join(filters)]
     run([*cmd, str(dst)])
     return dst
 
@@ -305,11 +309,16 @@ def expression_note(candidates: list[dict]) -> str | None:
     return "no engaged expression: no smiling frame passed the flattering checks, so every pick is a neutral face"
 
 
-def _distinct_frames(rows: list[dict], rush: Path, work: Path, count: int, minimum: int, exposure: str = "") -> list[dict]:
+def _distinct_frames(
+    rows: list[dict], rush: Path, work: Path, count: int, minimum: int, exposure: str = "", work_height: int = 0
+) -> list[dict]:
+    """Up to ``count`` picked frames that differ in time and picture. With ``work_height`` (``thumbnails.work_height``)
+    the distinctness check reads each frame at most that tall and only a kept frame is extracted again at the source's
+    full resolution (its cut-out and composite need every pixel)."""
     selected: list[dict] = []
     for row in flattering_first(rows):
         at = float(row["t"])
-        path = _grab(str(rush), at, work / f"candidate-{len(selected) + 1}-{at:.3f}.png", exposure)
+        path = _grab(str(rush), at, work / f"candidate-{len(selected) + 1}-{at:.3f}.png", exposure, work_height)
         value = _phash(Image.open(path))
         if selected and (
             any(abs(at - old["t"]) < 0.45 for old in selected)
@@ -319,6 +328,8 @@ def _distinct_frames(rows: list[dict], rush: Path, work: Path, count: int, minim
         ):
             path.unlink(missing_ok=True)
             continue
+        if work_height > 0:
+            _grab(str(rush), at, path, exposure)
         selected.append({"t": at, "path": path, "phash": value, "score": row})
         if len(selected) >= count:
             break
@@ -861,6 +872,7 @@ def thumbnails(ctx: Ctx) -> None:
     broll_doc = read_artifact(ctx.w("broll.json"), "broll") if ctx.w("broll.json").exists() else {}
     limits = {key: float(settings.get(key, value)) for key, value in LIMITS.items()}
     threads = ctx.compute_threads()
+    work_height = max(0, int(settings.get("work_height", 0) or 0))
 
     def report(fraction: float, message: str) -> None:
         fraction = min(1.0, max(0.0, fraction))
@@ -897,6 +909,7 @@ def thumbnails(ctx: Ctx) -> None:
             on_progress=lambda fraction, message: report(PICK_SHARE * fraction, message),
             max_candidates=int(settings.get("max_candidates", 120)),
             decode_args=decoder_args(str(ctx.p("hardware.accel", "auto")), ctx.caps),
+            work_height=work_height,
         )
     )
     manual = (ctx.edits().get("thumbnail") or {}).get("frame") if (ctx.take / "edits.json").exists() else None
@@ -933,7 +946,7 @@ def thumbnails(ctx: Ctx) -> None:
     candidates = [
         *still_candidates,
         *(
-            _distinct_frames(rows, rush, work, frames_wanted, int(settings.get("min_phash_distance", 10)), exposure)
+            _distinct_frames(rows, rush, work, frames_wanted, int(settings.get("min_phash_distance", 10)), exposure, work_height)
             if rows
             else []
         ),

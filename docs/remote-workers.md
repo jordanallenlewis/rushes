@@ -27,8 +27,8 @@ input files), and the token is sent over **plain HTTP** unless a TLS proxy is in
    protocol major, and matte engine outputs are not cross-version compatible. In particular, dynamic BiRefNet
    batching intentionally changes the source-derived `matte/birefnet` manifest version. `rushes doctor` reports
    `worker matte/birefnet version X, client Y: update the worker` and keeps that engine local until the worker matches.
-2. Fetch the models the engines need, on the worker: `rushes models fetch birefnet-portrait` (set `RUSHES_MODELS`
-   to choose where they go). The model registry ships inside the package, so this works from any folder.
+2. Fetch the models the engines need, on the worker: `rushes models fetch birefnet-portrait --fp16` (set `RUSHES_MODELS`
+   to choose where they go; `--fp16` builds the fp16 copy a CUDA worker loads now, not on its first job). The model registry ships inside the package, so this works from any folder.
 3. Create a token (at least 16 characters) in a file only the worker's user can read:
    `python -c "import secrets; print(secrets.token_hex(32))" > worker-token`.
 4. Start it, bound to the LAN and limited to the client:

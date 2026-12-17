@@ -127,6 +127,7 @@ face/matte, or unavailable requested panel/plate makes `needs_a_look` true with 
 | `thumbnails.subject_still` | `[]` | Approved stills of the presenter, preferred over take frames when they pass the same gates. A still that passes keeps `style = "auto"` on the face-led design; `style = "band"` does not use them. |
 | `thumbnails.provider_plate` | `true` | With generation enabled, try one generated plate per distinct safe topic before real footage. |
 | `thumbnails.max_candidates` | `120` | Cheap frame pool considered by the picker. |
+| `thumbnails.work_height` | `0` | Work resolution in lines (0 = no limit): frames decoded for picking and the distinctness check are at most this tall; a kept frame is extracted again at full resolution for the cut-out and composite. |
 | `thumbnails.min_phash_distance` | `10` | Minimum distance between selected source frames. |
 | `thumbnails.min_eye_open` | `0.92` | Relative open-eye floor used by the picker and item gate. |
 | `thumbnails.max_pucker`, `max_mouth_open` | `0.15`, `0.08` | Expression limits used by the picker. |

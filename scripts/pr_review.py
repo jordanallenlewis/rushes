@@ -278,6 +278,7 @@ def review(pr: dict, files: list[dict], commits: list[dict], *, behind_by: int =
             text = own.sub("<repo>", line) if own else line
             if n == ".github/CODEOWNERS":
                 text = re.sub(r"@[A-Za-z0-9-]+", "@owner", text)
+            text = re.sub(r"https://github\.com/sponsors/[A-Za-z0-9-]+(?![A-Za-z0-9_-])", "https://github.com/sponsors/owner", text)  # the Sponsors URL (same exact form scrub_check allows)
             if n == ".github/FUNDING.yml":  # the Sponsor button names the owner's handle (same exact form scrub_check allows)
                 text = re.sub(r"^(github: \[)[A-Za-z0-9-]+(\])$", r"\1owner\2", text)
             kinds = []

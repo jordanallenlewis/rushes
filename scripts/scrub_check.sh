@@ -39,7 +39,9 @@ pat=$(IFS='|'; echo "${P[*]}")
 # they are the only allowed forms of it. Exact-match only: any other use of the name still fails.
 OWN='(github\.com|raw\.githubusercontent\.com|ghcr\.io)/''jor''danallenlewis/rushes(\.git)?([/#:@"'"'"'`)>[:space:]]|$)|Jor''dan Allen( Lewis)?|jor''danallenlewis\.com/\?ut''m_source=[a-z0-9-]+&ut''m_medium=[a-z0-9-]+&ut''m_campaign=rushes|jor''danallenlewis\.github\.io/rushes(/[^[:space:]"'"'"'<>)]*)?([[:space:]"'"'"'<>)]|$)'
 HANDLE='jor''danallenlewis'
-own() { sed -E "s,${OWN},<repo>\\3,Ig"; }
+# The Sponsors page URL names the account's handle: allowed in that exact form (https://github.com/sponsors/<handle>) only.
+SPONSORS='https://github\.com/sponsors/'"${HANDLE}"'([^[:alnum:]_-]|$)'
+own() { sed -E "s,${SPONSORS},https://github.com/sponsors/<owner>\\1,Ig; s,${OWN},<repo>\\3,Ig"; }
 
 # Test fixtures that exist to exercise the secret scanner are allowed their fake keys only.
 mapfile -t files < <(git ls-files --cached --others --exclude-standard 2>/dev/null || find . -type f -not -path './.git/*')

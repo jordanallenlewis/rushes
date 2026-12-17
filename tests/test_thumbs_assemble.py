@@ -410,17 +410,9 @@ def test_public_nasa_face_tone_matches_v9a_without_clipping(tmp_path, public_ass
     rendered = render_brief(result.brief, base_dir=tmp_path, strict=True)
     automatic = np.asarray(rendered.image)
 
-    def face_metrics(image: np.ndarray, points: np.ndarray | None = None) -> tuple[float, float, float, float]:
-        points = detect_landmarks(image) if points is None else points
+    def face_metrics(image: np.ndarray, points: np.ndarray) -> tuple[float, float, float, float]:
         mask = np.zeros(image.shape[:2], np.uint8)
-        if points is not None:
-            cv2.fillConvexPoly(mask, cv2.convexHull(points.astype(np.int32)), 1)
-        else:
-            cascade = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
-            faces = cascade.detectMultiScale(cv2.cvtColor(image, cv2.COLOR_RGB2GRAY), 1.1, 5)
-            assert len(faces)
-            x, y, width, height = max(faces, key=lambda box: box[2] * box[3])
-            cv2.ellipse(mask, (x + width // 2, y + height // 2), (width // 2, height // 2), 0, 0, 360, 1, -1)
+        cv2.fillConvexPoly(mask, cv2.convexHull(points.astype(np.int32)), 1)
         values = cv2.cvtColor(image, cv2.COLOR_RGB2GRAY)[mask > 0]
         lab = cv2.cvtColor(image, cv2.COLOR_RGB2LAB).astype(np.float32)
         chroma = np.linalg.norm(lab[..., 1:3] - 128, axis=2)[mask > 0]

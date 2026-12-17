@@ -227,6 +227,7 @@ strength = 0.3
 feather = 0.015
 redness = 0.7
 protect_beard = false
+work_height = 0      # lines; 0 = the source size. 1080: a 4K source is retouched at 1080 lines, applied at 4K
 
 [bokeh]
 enabled = false
@@ -425,6 +426,7 @@ presenter_source = "auto"
 subject_still = []
 provider_plate = true
 max_candidates = 120
+work_height = 0                # lines; 0 = no limit. 1080: candidates scored at 1080 lines, the picks re-read at full size
 skin_finish = 0.18
 min_phash_distance = 10
 min_eye_open = 0.92

@@ -287,8 +287,14 @@ def harshness_check(r: QARun, wav: Path) -> None:
         r.gates["boom"] = out["sub150_ratio"] <= lim["max_boom"] or delta.get("sub150_ratio", 99.0) <= BOOM_SOURCE_RISE
 
 
-def word_end_drops(env: np.ndarray, words: list, joins: list[float]) -> list[dict]:
-    """Measure loss into the last retained 10 ms frame or across the join itself."""
+def word_end_drops(
+    env: np.ndarray, words: list, joins: list[float], source: Callable[[float, int], np.ndarray | None] | None = None
+) -> list[dict]:
+    """Measure loss into the last retained 10 ms frame or across the join itself.
+
+    ``source(t, n)``: the unedited voice's 10 ms levels for the ``n`` frames from edit time ``t`` on, as if the take
+    had run on past the join (``source_levels``). A release fading on its own into the quiet the cut stage chose
+    is not a loss the edit made: only the drop beyond the source's own (``source_db``) counts (#359)."""
     drops = []
     for join in joins:
         word = next((w for w in reversed(words) if w[0] < join), None)
@@ -301,10 +307,47 @@ def word_end_drops(env: np.ndarray, words: list, joins: list[float]) -> list[dic
             continue
         # A cut can fade the last 30 ms of speech or drop abruptly at the first incoming frame.
         drop = float(before.max() - before[-1])
-        if k < len(env):
-            drop = max(drop, float(before[-1] - env[k]))
-        drops.append({"join_s": join, "word_end_s": end, "drop_db": round(drop, 2)})
+        natural = 0.0
+        src = source((k - len(before)) / 100, len(before) + 1) if source else None
+        if src is not None and len(src) == len(before) + 1:
+            natural = float(src[:-1].max() - src[-2])
+        cross = float(before[-1] - env[k]) if k < len(env) else None
+        if cross is not None and src is not None and len(src) == len(before) + 1:
+            # what the next 10 ms would have lost in the source, uncut: a word the cut ends mid-sound keeps its level
+            cross -= max(0.0, float(src[-2] - src[-1]))
+        lost = max(drop - natural, cross if cross is not None else -math.inf)
+        d = {"join_s": join, "word_end_s": end, "drop_db": round(max(0.0, lost), 2)}
+        if src is not None:
+            d["source_db"] = round(natural, 2)
+        drops.append(d)
     return drops
+
+
+def source_levels(ctx: Ctx, pieces: list[dict]) -> Callable[[float, int], np.ndarray | None] | None:
+    """``word_end_drops``' view of the unedited voice (work/voice.wav): edit time ``t`` -> the 10 ms levels of the
+    ``n`` source frames from there, read through the piece that ends at or after ``t`` (past its end the source runs
+    on, which is what the cut took away). None when there is no source voice or the pieces carry no source times."""
+    import soundfile as sf  # noqa: PLC0415
+
+    voice = ctx.w("voice.wav")
+    if not voice.exists() or not pieces or any("src0" not in p or "out0" not in p for p in pieces):
+        return None
+    sr = sf.info(str(voice)).samplerate
+
+    def levels(t: float, n: int) -> np.ndarray | None:
+        p = next((p for p in pieces if float(p["out1"]) >= t), None)
+        if p is None:
+            return None
+        s = float(p["src0"]) + t - float(p["out0"])
+        a = round(s * sr)
+        if a < 0:
+            return None
+        x, _ = sf.read(str(voice), start=a, frames=round(n * 0.01 * sr), dtype="float32", always_2d=True)
+        if len(x) < round(n * 0.01 * sr):
+            return None
+        return trimlib.envelope(x, sr, 0.01)[:n]
+
+    return levels
 
 
 def dialogue_change(master: np.ndarray, voice: np.ndarray, sr: int, words: list) -> float | None:
@@ -364,7 +407,7 @@ def delivery_audio_gates(r: QARun, wav: Path, env: np.ndarray) -> None:
         words = _words_out(r.ctx, r.edl["pieces"], set(r.edl.get("trimmed_words") or []))
     end_card_music_gate(r, env, offset, words)
     joins = [p["out1"] for p in r.edl["pieces"][:-1]]
-    drops = word_end_drops(env[round(offset * 100) :], words, joins)
+    drops = word_end_drops(env[round(offset * 100) :], words, joins, source_levels(r.ctx, r.edl["pieces"]))
     if drops:
         r.info["word_end_drops"] = drops
         r.gates["word_endings"] = all(d["drop_db"] <= 15 for d in drops)

@@ -449,6 +449,11 @@ everyone else's.
 No GPU of your own? There is a quiet [Rushes Cloud waitlist](https://github.com/jordanallenlewis/rushes/discussions/324)
 for when you don't have the hardware.
 
+## Sponsors
+
+Rushes is free and stays that way. If it saves you time, you can support its development through
+[GitHub Sponsors](https://github.com/sponsors/jordanallenlewis). Sponsors at $25/mo and up are listed there.
+
 ## Status
 
 Pre-alpha, under heavy development (v0.x). The CLI, the JSON contract (`rushes contract --json`), the profile format,
