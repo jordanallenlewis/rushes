@@ -13,6 +13,7 @@
   rushes review <take-dir> --profile ...            review pack for agents: strips at each cut, gate table
   rushes signoff cut|look|package|status <take-dir>  staged sign-off before the final render (review.signoff)
   rushes review-pack <take-dir> --profile ...       every decision of the edit with a stable id (work/draft/review.json)
+  rushes style-match <take-dir> --profile ...       score the edit against the profile's style.targets
   rushes feedback apply <take-dir> --profile ...    map <take>/feedback.json (decisions by id) onto edits.json
   rushes feedback save <take-dir> --file F          check a feedback file against the pack and write it (show reads it)
   rushes publish <take-dir> --profile ...           upload (private by default, read back)
@@ -1309,6 +1310,30 @@ def cmd_review_pack(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_style_match(args: argparse.Namespace) -> int:
+    from . import review_pack, style_match  # noqa: PLC0415
+    from .overlays import live  # noqa: PLC0415
+    from .pipeline import Ctx  # noqa: PLC0415
+
+    take = Path(args.take).resolve()
+    prof = _load(args)
+    ctx = Ctx(take=take, outdir=_outdir(take, prof.name, args.out), profile=prof)
+    p = review_pack.build(
+        ctx.outdir,
+        take=take,
+        max_chars=int(prof.get("captions.max_chars", 32)),
+        lines=int(prof.get("captions.lines", 1)),
+        live=lambda owner: live(ctx, owner),
+    )
+    try:
+        r = style_match.score(p, prof.get("style.targets") or {})
+    except ValueError as e:
+        raise RushesError("usage", str(e), fix="see style.targets in docs/profile-reference.md") from None
+    r["profile"], r["pack"] = prof.name, p["path"]
+    _out(args, r, style_match.text_report(r), warnings=p["warnings"])
+    return 0
+
+
 def cmd_feedback(args: argparse.Namespace) -> int:
     from . import feedback  # noqa: PLC0415
     from .pipeline import Ctx  # noqa: PLC0415
@@ -1580,6 +1605,16 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--out", help="run folder (default <take>/_rushes/<profile>)")
     p.add_argument("--dest", help="folder for review.json and review.md (default <run>/work/draft)")
     p.set_defaults(fn=cmd_review_pack)
+
+    p = sub.add_parser(
+        "style-match",
+        help="score a run against the profile's style.targets (cuts per minute, zooms, B-roll, captions ...): each "
+        "target measured on the review pack, the keys that move it, 0-100 overall",
+    )
+    p.add_argument("take")
+    common(p)
+    p.add_argument("--out", help="run folder (default <take>/_rushes/<profile>)")
+    p.set_defaults(fn=cmd_style_match)
 
     p = sub.add_parser(
         "feedback",
