@@ -805,6 +805,14 @@ SPEC: dict[str, dict[str, tuple]] = {
             "already keeps stubble untouched.",
             {},
         ),
+        "work_height": (
+            I,
+            "skin: work resolution in lines (0 = the source's own). On a taller source the landmarks, the mask and the "
+            "retouch run on a copy at most this tall; the retouch's change (smooth by design) is scaled back up and "
+            "applied to the full-resolution frame under the mask scaled to it. Output stays at the source size and the "
+            "skin_* qa gates measure it there. 1080 makes a 4K take several times faster.",
+            {"minimum": 0, "maximum": 4320},
+        ),
     },
     "bokeh": {
         "enabled": (
@@ -1836,6 +1844,13 @@ SPEC: dict[str, dict[str, tuple]] = {
             "smile lasts a second or two), then fill by rank within a per-shot and per-sentence share; later relax "
             "steps may score more when the reduced set cannot satisfy the unchanged quality gates.",
             {"minimum": 3, "maximum": 240},
+        ),
+        "work_height": (
+            I,
+            "thumbnails: work resolution in lines (0 = no limit). Candidate frames are decoded and scored at most this "
+            "tall; the frames kept as candidates are extracted again at the source's full resolution for the cut-out "
+            "and the final composite.",
+            {"minimum": 0, "maximum": 4320},
         ),
         "skin_finish": (
             F,

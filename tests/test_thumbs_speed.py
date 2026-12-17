@@ -140,7 +140,9 @@ def test_picker_decodes_the_rush_in_a_few_passes_not_one_seek_per_frame(tmp_path
     monkeypatch.setattr(P, "grab_many", batched)
     fast = P.pick_frame_scores(_analysis(rows), rush, 3, words=words, measure=measure)
     assert calls["batch"] >= 1 and calls["seek"] <= 2, calls  # a seek only for what the batches did not cover
-    monkeypatch.setattr(P, "grab_many", lambda src, times, w=P.MEASURE_W, threads=0: ([[t], single(src, t, w)] for t in times))
+    monkeypatch.setattr(
+        P, "grab_many", lambda src, times, w=P.MEASURE_W, threads=0, **_k: ([[t], single(src, t, w)] for t in times)
+    )
     slow = P.pick_frame_scores(_analysis(rows), rush, 3, words=words, measure=measure)
     assert [r["t"] for r in fast] == [r["t"] for r in slow]
     assert [r["total"] for r in fast] == pytest.approx([r["total"] for r in slow])

@@ -87,6 +87,7 @@ Every open retouch model found is generative (GFPGAN, CodeFormer), so none is us
 | `skin.feather` | `0.015` | Gaussian mask feather as a share of face width; cannot be less than 1.5 %. |
 | `skin.redness` | `0.7` | Share of a red spot's excess a* removed at full strength. |
 | `skin.protect_beard` | `false` | Keep the jaw, chin and moustache region out of tone evening. |
+| `skin.work_height` | `0` | Work resolution in lines (0 = the source's own). On a taller source, landmarks, mask and retouch run on a copy this tall; the change and the mask are resized back and applied to the full-resolution frame (see Speed). |
 | `stages.skip`, `bokeh.enabled` | | Whether skin writes the mezzanine. |
 | `render.mezzanine` | `ffv1` | Codec of the pieces written. |
 | `cache.range_max_gb` | `20` | Range cache cap. |
@@ -134,6 +135,12 @@ same ordered six-worker implementation as bokeh, with at most two pending full-r
 Landmark tracking, mask history, change-layer carry, measurements, splice and encoding remain in frame order, so one
 worker and six workers produce the same stored samples. `RUSHES_FRAME_THREADS` changes the worker count for both skin
 and bokeh without changing cache keys or pixels.
+
+`skin.work_height` (default `0`, off) trades a little mask precision for speed on sources above 1080p: with
+`work_height = 1080` a 4K frame is area-averaged to 1080 lines for landmarks, segmenter, mask and retouch, and only the
+smooth change fields and the mask are resized back up (bilinear) and applied to the full-resolution frame. Output size,
+the splice that keeps source samples outside the mask, and every `skin_*` gate stay at the source resolution. A source
+no taller than `work_height` takes exactly the path without the key (same pixels, same cache key).
 
 Skin and bokeh remain separate cached stages. Bokeh needs its completed skin piece as a stable, hashed base and scans
 it once to build the clean plate before its composite pass. A fused decode would either retain an unbounded piece of

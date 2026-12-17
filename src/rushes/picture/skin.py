@@ -490,6 +490,35 @@ def retouch_layer_finish(
     return out, layer, box, state
 
 
+def retouch_layer_upscale(prepared: PreparedRetouch, frame: np.ndarray, mask: np.ndarray) -> PreparedRetouch:
+    """A retouch prepared (and carry-resolved) on a downscaled copy of ``frame``, moved onto ``frame`` itself.
+
+    The change fields are smooth by construction (evening, never detail), so they are resized to the box they cover at
+    full resolution; ``mask`` is the full-resolution mask (H, W, 2) that weights them there, as on a frame retouched
+    at its own size. Rendering, dither, splice and the gates then all work on full-resolution pixels."""
+    if prepared.deltas is None:
+        return PreparedRetouch(frame, None, None, None, None, (0, 0, 0, 0), prepared.full, prepared.strength)
+    H, W = frame.shape[:2]
+    h, w = prepared.frame.shape[:2]
+    sx, sy = W / w, H / h
+    x0, y0, x1, y1 = prepared.box
+    X0, Y0 = int(np.floor(x0 * sx)), int(np.floor(y0 * sy))
+    X1, Y1 = min(W, int(np.ceil(x1 * sx))), min(H, int(np.ceil(y1 * sy)))
+    deltas = _resize2_fast(prepared.deltas, (Y1 - Y0, X1 - X0))
+    m = np.asarray(mask, np.float32)
+    if m.ndim == 2:
+        m = np.dstack([m, m])
+    roi = frame[Y0:Y1, X0:X1].astype(np.float32)
+    mt, mr = m[Y0:Y1, X0:X1, 0:1], m[Y0:Y1, X0:X1, 1:2]
+    return PreparedRetouch(frame, roi, mt, mr, deltas, (X0, Y0, X1, Y1), prepared.full, prepared.strength)
+
+
+def mask_resize(mask: np.ndarray, shape: tuple[int, int]) -> np.ndarray:
+    """A mask (or matte) resized (bilinear) to ``shape`` (H, W), as between a frame and its work copy; values below
+    ``MASK_FLOOR`` stay exactly 0, so untouched is still exactly untouched."""
+    return _floor(np.clip(_resize2_fast(np.asarray(mask, np.float32), shape), 0, 1))
+
+
 def retouch_layer_prepare(frame: np.ndarray, mask: np.ndarray, face_w: float, strength: float, redness: float) -> PreparedRetouch:
     """Prepare the independent spatial part of skin/5 for an ordered frame pool."""
     return _retouch_layer_prepare(frame, mask, face_w, strength, redness, RETOUCH_WORK_FACE)

@@ -56,6 +56,10 @@
         "protect_beard": {
           "type": "boolean"
         },
+        "work_height": {
+          "type": "integer",
+          "minimum": 1
+        },
         "feather": {
           "type": "number",
           "minimum": 0.015,

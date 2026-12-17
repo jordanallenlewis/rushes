@@ -224,8 +224,8 @@ def test_stage_reuses_best_frame_to_fill_requested_candidate_count(ctx_factory, 
 
     original = thumbnail_stage._distinct_frames
 
-    def one_distinct(rows, rush, work, count, minimum, exposure=""):  # noqa: ANN001, ANN202
-        return original(rows, rush, work, 1, minimum, exposure)
+    def one_distinct(rows, rush, work, count, minimum, exposure="", work_height=0):  # noqa: ANN001, ANN202
+        return original(rows, rush, work, 1, minimum, exposure, work_height)
 
     monkeypatch.setattr(thumbnail_stage, "_distinct_frames", one_distinct)
     ctx = _stage_ctx(ctx_factory, tmp_path, face=False)
@@ -380,7 +380,7 @@ def test_measured_expressions_of_a_static_camera_count_as_distinct(tmp_path):
 def _same_picture(monkeypatch):  # noqa: ANN001, ANN202
     from rushes.stages import thumbnails as thumbnail_stage
 
-    def grab(_src, _at, dst, _exposure=""):  # noqa: ANN001, ANN202
+    def grab(_src, _at, dst, _exposure="", _work_height=0):  # noqa: ANN001, ANN202
         Image.new("RGB", (64, 36), (128, 128, 128)).save(dst)
         return dst
 
