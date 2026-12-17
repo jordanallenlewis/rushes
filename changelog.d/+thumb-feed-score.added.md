@@ -1,0 +1,1 @@
+Thumbnail candidates are now scored at feed size (168 and 320 px): headline readability, subject contrast, face share, saliency on the face and focal panel, and word count, each a gate under `thumbnails.score`, with a rank in `out/thumbnails.json`. A public reference set in `docs/assets/thumbs-target/` sets the bar, and a test checks it outranks deliberately weak thumbnails.

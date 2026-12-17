@@ -428,6 +428,16 @@ provider = "auto"
 send_frames = false
 timeout_s = 300.0
 
+[thumbnails.score]
+ocr = "auto"
+min_text_px_168 = 7.0
+min_text_px_320 = 12.0
+min_text_contrast = 3.0
+min_subject_contrast = 20.0
+min_face_share = 0.3
+min_saliency_share = 0.35
+max_words = 4
+
 [shorts]
 enabled = true
 count = 1

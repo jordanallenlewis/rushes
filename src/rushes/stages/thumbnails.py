@@ -34,6 +34,8 @@ from ..thumbs.pick import (
     pick_frame_scores,
     pick_frames,
 )
+from ..thumbs.score import layout_from_render, rank
+from ..thumbs.score import score as score_candidate
 from ..timeline import video_offset_s
 from ..util import log, run
 
@@ -509,7 +511,7 @@ def _gate_results(
 
 @stage(
     "thumbnails",
-    version=7,
+    version=8,
     reads=[
         "thumbnails",
         "generate",
@@ -687,6 +689,7 @@ def thumbnails(ctx: Ctx) -> None:
     provider_cache: dict[str, Any] = {}
     output_hashes: list[int] = []
     render_started = time.monotonic()
+    score_seconds = 0.0
     cfg = ctx.profile.tree()
     for index, candidate in enumerate(candidates[:count], 1):
         report(PICK_SHARE + (1 - PICK_SHARE) * ((index - 1) / max(1, len(candidates[:count]))), f"thumbnail {index}: directing")
@@ -796,6 +799,14 @@ def thumbnails(ctx: Ctx) -> None:
             height,
             float(settings.get("max_edge_halo", MAX_EDGE_HALO)),
         )
+        scored_at = time.monotonic()
+        feed_score = score_candidate(
+            rendered.image,
+            layout_from_render(assembled.brief, rendered, face_present=bool(candidate["face_present"]) and has_matte),
+            settings.get("score"),
+        )
+        score_seconds += time.monotonic() - scored_at
+        gates.update(feed_score["gates"])
         hard_failures = [name for name in ("skin_not_clipped", "subject_vertical_edge", "text_not_clipped") if not gates[name]]
         reasons: list[str] = []
         if fallback_used:
@@ -857,11 +868,14 @@ def thumbnails(ctx: Ctx) -> None:
             "needs_a_look": bool(reasons),
             "needs_a_look_reasons": list(dict.fromkeys(reasons)),
             "frame_scores": candidate["score"],
+            "score": feed_score,
         }
         cards.append(card)
         report(PICK_SHARE + (1 - PICK_SHARE) * (index / max(1, len(candidates[:count]))), f"thumbnail {index}: written")
 
+    for card, position in zip(cards, rank([card["score"] for card in cards]), strict=True):
+        card["score"]["rank"] = position
     lane = "cpu + remote GPU (cut-out)" if remote_cutout else "cpu"
-    render_seconds = time.monotonic() - render_started
-    timings = {"pick": pick_seconds, "score": 0.0, "cutout": cutout_seconds, "render": render_seconds}
+    render_seconds = time.monotonic() - render_started - score_seconds
+    timings = {"pick": pick_seconds, "score": score_seconds, "cutout": cutout_seconds, "render": render_seconds}
     write_artifact(ctx.o("thumbnails.json"), "thumbnails", {"items": cards, "lane": lane, "timings": timings})
