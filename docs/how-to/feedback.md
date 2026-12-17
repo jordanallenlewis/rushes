@@ -72,6 +72,7 @@ rushes run my-take --profile talking-head                         # re-runs only
 | `conflicts` | decisions whose `rev` is no longer the one you pinned: "changed since you reviewed it", not applied |
 | `for_agent` | `notes` (each with `near`: the decisions on screen at that time), `text`, and `unmapped` (decisions with nothing in take time to hold an edit, with the reason) |
 | `proposals` | only with `--propose` (below) |
+| `profile_proposal` | only with `--propose`: per-take profile values proposed from whole-video style notes (`{}` when none) |
 | `profile_changes`, `edits_changed`, `edits`, `log`, `next` | the per-take profile values set, whether `edits.json` changed, the two file paths, the `rushes run` command to run next |
 
 ## Rules
@@ -86,7 +87,10 @@ rushes run my-take --profile talking-head                         # re-runs only
 - **Notes and free text are never applied.** They are listed for whoever drives Rushes. With `--propose` and an LLM
   provider configured in the profile (`[llm]`; never from edits.json, which cannot set `llm.*`), the LLM port reads them and proposes decision entries in the same format; each
   proposal is checked like a feedback entry and returned under `proposals`, never applied (ADR 0002). Copy the ones
-  you want into `feedback.json`.
+  you want into `feedback.json`. A note about the whole video's style ("fewer zooms", "tighter pauses", "bigger
+  captions") becomes `profile_proposal`: values for the keys a take may set (`rushes.setkeys.SAFE_SET_KEYS`), checked
+  against the profile schema on top of the take's current values. Put the ones you want into `feedback.json`'s
+  `profile` and run `rushes feedback apply` again.
 - **Applying twice changes nothing.** Every mapping is a set operation, and `<run>/feedback_log.json`
   (`rushes.feedback_log/1`) records each applied entry (a hash of the entry, its id, action, the rev it was applied
   at, its changes, the time). An entry already in the log is reported under `already` and skipped, even when its

@@ -772,7 +772,7 @@ route('POST', '/api/takes/{take}/feedback/apply', (req, res, p, url) => {
   }
   for (const [k, v] of Object.entries(fb.profile ?? {})) changes.push({ path: `profile.${k}`, op: 'set', value: v, scope: 'this take', source: 'profile' });
   const changed = changes.length > 0;
-  send(res, 200, env('feedback apply', { applied, approved: (fb.decisions ?? []).filter((d) => d.action === 'approve').map((d) => ({ id: d.id })), already: [], conflicts: [], changes, profile_changes: Object.fromEntries(changes.filter((c) => c.path.startsWith('profile.')).map((c) => [c.path.slice(8), c.value])), for_agent: { notes: fb.notes ?? [], text: fb.text ?? null, unmapped: [] }, proposals: [], edits_changed: changed, edits: path.join(ROOT, p.take, 'edits.json'), dry_run: false, next: changed ? `rushes run ${p.take}` : null, warnings: [] }));
+  send(res, 200, env('feedback apply', { applied, approved: (fb.decisions ?? []).filter((d) => d.action === 'approve').map((d) => ({ id: d.id })), already: [], conflicts: [], changes, profile_changes: Object.fromEntries(changes.filter((c) => c.path.startsWith('profile.')).map((c) => [c.path.slice(8), c.value])), for_agent: { notes: fb.notes ?? [], text: fb.text ?? null, unmapped: [] }, proposals: [], profile_proposal: {}, edits_changed: changed, edits: path.join(ROOT, p.take, 'edits.json'), dry_run: false, next: changed ? `rushes run ${p.take}` : null, warnings: [] }));
 });
 route('GET', '/api/takes/{take}/signoff', (req, res, p, url) => takeOk(res, p.take, prof(url)) && send(res, 200, env('signoff status', signoffData(p.take, prof(url)))));
 route('POST', '/api/takes/{take}/signoff/{group}', async (req, res, p) => {

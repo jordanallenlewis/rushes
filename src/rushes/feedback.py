@@ -36,7 +36,8 @@ only the reviewed keys of ``rushes.setkeys.SAFE_SET_KEYS`` (the captions band dr
 
 Notes at output times and free text are never applied: they are listed for the agent driving Rushes (``for_agent``),
 each note with the decisions on screen at its time. ``propose`` (only on request, ``--propose``) asks the LLM port
-for decision entries from them; every proposal is validated like a feedback entry and returned, never applied
+for decision entries from them, and for per-take ``profile`` values from whole-video style notes; every proposal is
+validated like a feedback entry (profile values like a feedback file's ``profile``) and returned, never applied
 (ADR 0002). Every operation is a set operation, so applying the same feedback twice changes nothing. ``apply`` is
 pure; the CLI writes ``edits.json`` and the applied-log ``<run>/feedback_log.json`` (``rushes.feedback_log/1``).
 """
@@ -493,8 +494,9 @@ def apply(
 
 # ------------------------------------------------------------------------------------------------ the LLM port
 def proposal_schema() -> dict:
-    """The reply the LLM port must give: ``{"decisions": [...]}``, each item the feedback file's own decision schema
-    plus an optional ``why`` (a proposal is checked like a feedback entry)."""
+    """The reply the LLM port must give: ``{"decisions": [...], "profile": {...}}``, each decision item the feedback
+    file's own decision schema plus an optional ``why`` (a proposal is checked like a feedback entry), and an optional
+    ``profile``: per-take values for whole-video style notes, the feedback file's own ``profile`` object."""
     from .artifacts import _schema  # noqa: PLC0415
 
     item = copy.deepcopy(_schema("feedback")["properties"]["decisions"]["items"])
@@ -502,20 +504,34 @@ def proposal_schema() -> dict:
     return {
         "type": "object",
         "required": ["decisions"],
-        "properties": {"decisions": {"type": "array", "maxItems": 50, "items": item}},
+        "properties": {
+            "decisions": {"type": "array", "maxItems": 50, "items": item},
+            "profile": {"type": "object", "maxProperties": 20},
+        },
     }
 
 
-def propose(provider: Any, pack: dict, for_agent: dict) -> tuple[list[dict], list[str]]:
+def _short(v: object, n: int = 40) -> str:
+    import json  # noqa: PLC0415
+
+    s = json.dumps(v, default=str)
+    return s if len(s) <= n else s[: n - 3] + "..."
+
+
+def propose(provider: Any, pack: dict, for_agent: dict, profile: Any = None) -> tuple[list[dict], dict, list[str]]:
     """Proposals from the LLM port for the notes and free text (``--propose`` only): decision entries in the
-    feedback format, each validated against the pack like a feedback entry (``check_entry``); never applied. Returns
-    (proposals, warnings). Without a provider, or when no reply validates: no proposals and the reason."""
+    feedback format, each validated against the pack like a feedback entry (``check_entry``), and, given the take's
+    ``profile`` (the base profile with the take's own values layered), per-take profile values for whole-video style
+    notes ("fewer zooms", "bigger captions"): only ``SAFE_SET_KEYS`` (``profile_errors``) with values the profile schema
+    takes (``with_take_values``); values equal to the current ones are left out. Never applied. Returns (proposals,
+    profile proposal, warnings). Without a provider, or when no reply validates: nothing and the reason."""
     from .llm import LLMError, ask_json  # noqa: PLC0415
+    from .setkeys import SAFE_SET_KEYS  # noqa: PLC0415
 
     if not (for_agent.get("notes") or for_agent.get("text")):
-        return [], []
+        return [], {}, []
     if not getattr(provider, "enabled", False):
-        return [], ['--propose: no LLM provider configured ([llm] provider = "none"); notes and text are listed only']
+        return [], {}, ['--propose: no LLM provider configured ([llm] provider = "none"); notes and text are listed only']
     index = _index(pack)
     lines = []
     for sec in KINDS:
@@ -530,22 +546,47 @@ def propose(provider: Any, pack: dict, for_agent: dict) -> tuple[list[dict], lis
         "You turn a reviewer's notes on a video edit into structured decisions. Use only decision ids from the list. "
         "action is approve, reject or change; change takes text (captions), title (chapters), params/hold/place "
         "(graphics), params (overlays) or move {out0, out1} (face beats, layout: ids). Cuts, removed sentences, camera "
-        "moves, B-roll spans and source cards take only approve or reject. Reply with JSON only: "
-        '{"decisions": [{"id": "...", "action": "...", "why": "..."}]}'
+        "moves, B-roll spans and source cards take only approve or reject. "
     )
+    user = "Decisions:\n" + "\n".join(lines)
+    if profile is not None:
+        system += (
+            'A note about the whole video\'s style (fewer zooms, tighter pauses, no music, bigger captions) goes in "profile": '
+            "new values for profile keys from the list only, never for one decision. "
+        )
+        user += "\n\nProfile keys a take may set (key=current value):\n" + "\n".join(
+            f"{k}={_short(profile.get(k))}" for k in sorted(SAFE_SET_KEYS)
+        )
+    system += 'Reply with JSON only: {"decisions": [{"id": "...", "action": "...", "why": "..."}], "profile": {}}'
     schema = proposal_schema()
+
+    def profile_check(values: dict) -> list[str]:
+        if profile is None or not values:
+            return []
+        bad = profile_errors(values)
+        if bad:
+            return bad
+        from .profiles import with_take_values  # noqa: PLC0415
+
+        try:
+            with_take_values(profile, values, "proposal")
+        except RushesError as e:
+            return [e.message]
+        return []
 
     def check(d: dict) -> list[str]:
         errs = []
         for p in d["decisions"]:
             errs += check_entry({k: v for k, v in p.items() if k != "why"}, index)
-        return errs
+        return errs + profile_check(d.get("profile") or {})
 
     try:
-        r = ask_json(provider, system, "Decisions:\n" + "\n".join(lines) + "\n\nReviewer:\n" + "\n".join(asks), schema, check)
+        r = ask_json(provider, system, user + "\n\nReviewer:\n" + "\n".join(asks), schema, check)
     except LLMError as e:
-        return [], [f"--propose: no valid proposal ({e}); notes and text are listed only"]
-    return [{**p, "proposed": True} for p in r["decisions"]], []
+        return [], {}, [f"--propose: no valid proposal ({e}); notes and text are listed only"]
+    got = (r.get("profile") or {}) if profile is not None else {}
+    values = {k: v for k, v in sorted(got.items()) if profile.get(k) != v}
+    return [{**p, "proposed": True} for p in r["decisions"]], values, []
 
 
 # ------------------------------------------------------------------------------------------------ files
@@ -590,12 +631,14 @@ def apply_to_run(ctx: Any, base_profile: Any, *, force: bool = False, dry_run: b
         if changed:
             _check("edits", new, "edits.json")
             with_take_values(base_profile, new.get("profile") or {}, "edits.json")
-        proposals, pwarn = ([], [])
+        proposals, profile_proposal, pwarn = ([], {}, [])
         if llm:
             from .llm import Provider  # noqa: PLC0415
 
-            # the base profile's [llm], never the take layer: edits.json must not choose where notes are sent
-            proposals, pwarn = propose(Provider(base_profile.section("llm")), pack, res["for_agent"])
+            # the base profile's [llm], never the take layer: edits.json must not choose where notes are sent;
+            # style notes are proposed and checked on top of the take's values as they are after this apply
+            take_prof = with_take_values(base_profile, new.get("profile") or {}, "edits.json")
+            proposals, profile_proposal, pwarn = propose(Provider(base_profile.section("llm")), pack, res["for_agent"], take_prof)
         recs = [
             {k: r[k] for k in ("entry", "id", "action", "rev", "section", "changes")} | {"at": now()}
             for r in res["applied"] + res["approved"]
@@ -615,6 +658,7 @@ def apply_to_run(ctx: Any, base_profile: Any, *, force: bool = False, dry_run: b
         "profile_changes": res["profile_changes"],
         "for_agent": res["for_agent"],
         "proposals": proposals,
+        "profile_proposal": profile_proposal,
         "edits_changed": changed,
         "edits": str(ep),
         "log": str(lp),

@@ -1314,6 +1314,7 @@ def cmd_feedback(args: argparse.Namespace) -> int:
     lines += [f"  note at {n['t']} s ({', '.join(n['near']) or 'nothing on screen'}): {n['text']}" for n in fa["notes"]]
     lines += [f"  text: {fa['text']}"] if fa["text"] else []
     lines += [f"  proposed {p['id']}: {p['action']}" for p in d["proposals"]]
+    lines += [f"  proposed profile {k} = {json.dumps(v)}" for k, v in d["profile_proposal"].items()]
     if d["next"]:
         lines.append(f"next: {d['next']}")
     _out(args, d, "\n".join(lines), warnings=d["warnings"])
