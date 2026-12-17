@@ -404,6 +404,32 @@ GATE_HELP: dict[str, GateHelp] = {
         'Use a full-frame end card template (graphics.end_card.template = "end-card/clean") and keep its title and '
         "subtitle within the template's lengths; re-run from graphics.",
     ),
+    "one_line": GateHelp(
+        "The headline band's text does not fit on one line; the band style shows its headline on a single line.",
+        "Shorten the headline (up to six words), or set thumbnails.band.series_text to a shorter fixed headline; "
+        "re-run the thumbnails stage.",
+    ),
+    "accent_words_max_2": GateHelp(
+        "More than two words of the headline band are in the accent colour, so no word stands out.",
+        "Wrap at most two words in asterisks in thumbnails.band.series_text, or leave it empty so the creative "
+        "headline picks its own accents; re-run the thumbnails stage.",
+    ),
+    "band_clear_of_faces": GateHelp(
+        "The headline band covers a face in the frame; qa.json info shows how many faces are under it.",
+        "Set thumbnails.band.position to top or bottom (whichever covers no face), or auto to let it pick; "
+        "re-run the thumbnails stage.",
+    ),
+    "text_contrast_7": GateHelp(
+        "The headline band's text or accent colour has less than 7:1 contrast against the band's background.",
+        "Set thumbnails.band.accent to auto, or to a lighter #RRGGBB (it is lifted towards white until it reaches 7:1); "
+        "re-run the thumbnails stage.",
+    ),
+    "legible_at_168": GateHelp(
+        "The headline is too small to read when the thumbnail is shown 168 px wide in a feed (OCR does not read it, or "
+        "its capitals are under 9 px tall).",
+        "Use fewer or shorter words in thumbnails.band.series_text so the line sets larger, or set thumbnails.band.position "
+        "to the side with less detail; re-run the thumbnails stage.",
+    ),
     "final_picture_settled": GateHelp(
         "The video ends on a half-finished animation: a card that reaches the end of the edit exits mid-motion and the held "
         "last picture freezes it (a blurred, shifted title), or the last frame is blurred next to a second before; "
