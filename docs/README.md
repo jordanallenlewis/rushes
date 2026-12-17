@@ -64,6 +64,7 @@ to look things up, explanations for the reasons.
 | [explanation/agent-sessions.md](explanation/agent-sessions.md) | Spike: your own agent CLI driving Rushes through `rushes mcp` and the `agent` port |
 | [explanation/comparison.md](explanation/comparison.md) | Rushes next to cloud editors, desktop NLEs, AI shorts tools and cut-only CLI tools: what each kind does, and what each does better |
 | [profiles.md](profiles.md) | The profile concept: one file per video type, `extends`, brand, platform and hardware layers |
+| [explanation/house-style.md](explanation/house-style.md) | House style: a profile you refine until Rushes edits like you (settings, measurable targets, learning, locks) |
 
 ## Project
 
