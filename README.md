@@ -35,7 +35,7 @@ or hand it the whole run.</p>
   <a href="#contributing-in-5-minutes">Contribute</a> ·
   <a href="docs/README.md">Docs</a> ·
   <a href="https://github.com/jordanallenlewis/rushes/discussions">Discussions</a> ·
-  <a href="https://jordanallenlewis.github.io/rushes/">Website</a>
+  <a href="https://rushes.cloud">Website</a>
 </p>
 
 Rushes is a self-hosted AI video editor: local AI video editing on your own hardware, with no cloud upload. Point
