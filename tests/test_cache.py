@@ -175,6 +175,42 @@ def test_atomic_write_permissions(tmp_path):
     assert old.stat().st_mode & 0o777 == 0o640
 
 
+def test_atomic_write_survives_the_target_vanishing_mid_write(tmp_path, monkeypatch):
+    """#494: a concurrent cache GC deleted the old record between exists() and stat(); the writer must still land."""
+    import os
+
+    rec = tmp_path / "e.rec"
+    rec.write_text("old")
+    cls = type(rec)  # PosixPath or WindowsPath: may override Path.exists
+    target, real_exists, real_stat = str(rec), cls.exists, os.stat
+
+    inside_exists = []
+
+    def exists_then_gc(self, *a, **k):  # the GC unlinks the target right after the writer saw it
+        inside_exists.append(1)
+        try:
+            found = real_exists(self, *a, **k)
+        finally:
+            inside_exists.pop()
+        if found and str(self) == target:
+            os.unlink(target)
+        return found
+
+    def gc_then_stat(path, *a, **k):  # the same interleaving if the writer only stats
+        if not inside_exists and os.fspath(path) == target and os.path.lexists(target):
+            os.unlink(target)
+        return real_stat(path, *a, **k)
+
+    with atomic_write(rec) as tmp:
+        tmp.write_text("new")
+        monkeypatch.setattr(cls, "exists", exists_then_gc)
+        monkeypatch.setattr(os, "stat", gc_then_stat)
+    monkeypatch.undo()
+    umask = os.umask(0)
+    os.umask(umask)
+    assert rec.read_text() == "new" and rec.stat().st_mode & 0o777 == 0o666 & ~umask
+
+
 def test_multi_hop_relative_import_and_third_party_excluded(tmp_path, monkeypatch):
     pkg = tmp_path / "hoppkg"
     (pkg / "sub").mkdir(parents=True)
