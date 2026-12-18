@@ -170,6 +170,17 @@ def _sigterm_interrupts() -> None:
         signal.signal(signal.SIGTERM, interrupt)
 
 
+def cmd_eval(args: argparse.Namespace) -> int:
+    from . import eval as ev  # noqa: PLC0415
+
+    corpus = ev.load_corpus(Path(args.corpus))
+    out = Path(args.out).resolve() if args.out else ev.default_out(corpus)
+    replay = {None: "record", "on": "replay", "strict": "strict"}[args.replay]
+    doc = ev.evaluate(corpus, out, replay=replay, force=args.force, only=args.only)
+    _out(args, doc, ev.table(doc) + f"\nresult: {out / 'eval.json'}")
+    return 0
+
+
 def cmd_draft(args: argparse.Namespace) -> int:
     from .draft import DEFAULT_HEIGHT, run_draft  # noqa: PLC0415
     from .pipeline import Ctx  # noqa: PLC0415
@@ -1454,6 +1465,17 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--height", type=int, choices=[480, 720], default=480, help="proxy height (default 480)")
     p.add_argument("--force", action="store_true", help="ignore the cache")
     p.set_defaults(fn=cmd_draft)
+
+    p = sub.add_parser("eval", help="run a corpus of takes and report each clip's quality criteria (today: the QA gates)")
+    p.add_argument("corpus", help="a rushes.corpus/1 TOML file (examples/corpus/public.toml)")
+    common(p, profile=False)
+    p.add_argument("--out", help="results folder (default <corpus folder>/_eval/<corpus name>)")
+    p.add_argument("--only", nargs="+", metavar="CLIP", help="run only these clip ids")
+    p.add_argument("--force", action="store_true", help="ignore the stage cache")
+    p.add_argument(
+        "--replay", nargs="?", const="on", choices=["on", "strict"], help="answer model calls from each clip's reply cache"
+    )
+    p.set_defaults(fn=cmd_eval)
 
     p = sub.add_parser("status", help="stage table for a take")
     p.add_argument("take")
