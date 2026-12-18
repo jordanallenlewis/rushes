@@ -49,6 +49,13 @@
     "type": "string"
    }
   },
+  "locks": {
+   "type": "array",
+   "description": "Keys the creator settled for every video (an \"always\" note writes one); profile explain marks them [locked].",
+   "items": {
+    "type": "string"
+   }
+  },
   "provenance": {
    "type": "object",
    "description": "Where imported values came from: dotted key -> source (written by rushes style import; profile explain shows it).",
