@@ -242,8 +242,13 @@ MEMORY_SHARE = 0.75  # of the headroom the pieces may take together; the rest is
 
 
 def shared_memory_gpu(device) -> bool:  # noqa: ANN001 - torch.device | None
-    """Whether ``device`` is a GPU whose memory is host RAM (an integrated GPU, e.g. an AMD APU under ROCm)."""
-    if device is None or device.type != "cuda":
+    """Whether ``device`` is a GPU whose memory is host RAM: Apple's MPS (unified memory), or an integrated GPU (an
+    AMD APU under ROCm, an integrated CUDA device)."""
+    if device is None:
+        return False
+    if device.type == "mps":
+        return True
+    if device.type != "cuda":
         return False
     try:
         import torch  # noqa: PLC0415

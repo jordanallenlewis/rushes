@@ -824,6 +824,9 @@ def test_a_shared_memory_gpu_counts_its_buffers_against_host_ram(monkeypatch):
     monkeypatch.undo()
     assert mod.shared_memory_gpu(None) is False
     assert mod.shared_memory_gpu(types.SimpleNamespace(type="cpu")) is False
+    assert mod.shared_memory_gpu(types.SimpleNamespace(type="mps")) is True  # Apple: unified memory
+    mps = types.SimpleNamespace(type="mps")
+    assert mod.piece_memory_gb(k4, device=mps, processes=True) == mod.PIECE_GB_4K["process"] + mod.SHARED_GPU_GB_4K
 
 
 @ffmpeg_only
