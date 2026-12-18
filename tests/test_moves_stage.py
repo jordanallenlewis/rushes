@@ -123,7 +123,13 @@ def test_qa_runs_the_moves_gates_and_notices(tmp_path):
     ctx = _run_folder(tmp_path, src=(1920, 1080))  # 1080p on 1080p: punch-ins past the headroom, within max_upscale
     _events(ctx)
     gates, info = picture_layer_gates(ctx, ctx.profile.section("qa"))
-    assert gates == {"moves_smooth": True, "moves_softness": True, "moves_jump_cuts": True, "moves_cut_step": True}
+    assert gates == {
+        "moves_smooth": True,
+        "moves_softness": True,
+        "moves_jump_cuts": True,
+        "moves_cut_step": True,
+        "moves_soft_pose": True,
+    }
     assert 1.0 < info["moves"]["max_upscale"] <= 1.10
     assert any(e.artifact == "moves" for e in NOTICE_SOURCES)
     from rushes.stages.moves import notices

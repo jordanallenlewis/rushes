@@ -236,6 +236,11 @@ why.
   defaults pass with margin, and the old instant 1.10x punch (a 0.10 step) fails. Screen cuts, cuts into or out of a
   `screen-reframe` and cuts hidden under a B-roll span are not measured. `info.moves.max_cut_step`, `cut_step_limit`
   and `jarring_cuts` (the failing cut frames) are in `out/qa.json`.
+- `moves_soft_pose`: no soft-cut dissolve (`soften: true`) whose two sides' face boxes differ by more than 8 px at
+  1080p (`MATCH_PX`), which would show two faces for a few frames. The planner only softens a cut where the pose
+  matches (face box within 8 px, measured within 0.25 s of the join); otherwise the scale change lands as a clean
+  hard cut and `considered` says why. A kept soft cut records `pose_px`; `info.moves.mixed_pose_dissolves` lists
+  failures.
 - **No accidental steps, morph cuts** (`moves.min_cut_step`, default 0.12, #195). An instant scale change at a face cut
   smaller than this (the 4-6% hard punches, a push-in's reset to wide at the cut) reads as an accident, not a new
   shot, so the planner makes none: a held punch-in or static cut cover that would make one is left out (its decision

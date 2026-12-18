@@ -58,6 +58,7 @@ STATIC_PX = 30.0  # from this much a jump gets a static reframe when possible
 MATCH_PX = 8.0  # maximum displacement of any face box edge at 1080p for a dissolve
 DISSOLVE_FRAMES = 2  # the two frames around the cut are mixed (a morph cut): no frame is added or lost
 EDGE_S = 1.0  # the face is compared over this long before and after the cut
+SOFT_EDGE_S = 0.25  # a soft cut's dissolve mixes the frames at the join, so its poses are compared this close to the cut
 OPEN_S = 2.5  # a cut-in lands on a salient sentence that starts within this many seconds of the piece start
 PUSH_LEAD_S = 1.0  # a push-in starts at least this long before the salient sentence it builds toward
 STRONG = 0.75  # a moment at least this strong takes the larger punch-in scale
@@ -540,7 +541,7 @@ def plan(
     dis_at = {d["f"] for d in dissolves}
     screen_cuts = {int(pieces[k]["f0"]) for k in range(1, len(pieces)) if info[k]["kind"] == info[k - 1]["kind"] == "screen"}
     skip = {int(d["f"]) for d in dissolves} | screen_cuts | clean
-    soft = _soften(out, pieces, moves, skip, fps, frames, opaque, vetoed, rev_of, ms)
+    soft = _soften(out, pieces, info, faces, moves, skip, fps, frames, opaque, vetoed, rev_of, ms)
     soft_at = {d["f"]: d["frames"] for d in soft}
     dissolves += soft
 
@@ -929,12 +930,16 @@ def _stroke_moves(st, pieces, info, R, fps, head, idle, S_of) -> list[dict]:  # 
     return out
 
 
-def _soften(out, pieces, moves, skip, fps, frames, opaque, vetoed, rev_of, ms) -> list[dict]:  # noqa: ANN001
+def _soften(out, pieces, info, faces, moves, skip, fps, frames, opaque, vetoed, rev_of, ms) -> list[dict]:  # noqa: ANN001, PLR0913
     """Soft cuts: a cut whose framing steps ``SOFT_FROM`` or more (a hard punch in or back out, a static cut cover)
     gets a short dissolve (``SOFT_FRAMES``, 2 beside a short piece) so the scale change mixes over a few frames instead
     of landing on one. The framing change still covers the jump cut; the dissolve only softens it, so a review veto
     removes the dissolve and leaves the cut covered. Cuts in ``skip`` (a dissolve already, screen cuts) or hidden under
-    B-roll get none."""
+    B-roll get none (a face cut ``clean`` kept hard is in ``skip``). Only where the subject's pose matches across the
+    cut (#426): a dissolve mixes the frames either side, so where the face box differs by more than ``MATCH_PX``
+    (measured within ``SOFT_EDGE_S`` of the join, the way ``_morph_cuts`` gates on a match) the scale change lands as a
+    clean hard cut and the reason goes in ``considered``. A kept dissolve records ``pose_px`` (qa's ``moves_soft_pose``
+    re-checks it)."""
     total = max([frames, *(g.f1 for g in segments(moves))]) if moves else frames
     if not moves or not total:
         return []
@@ -952,11 +957,22 @@ def _soften(out, pieces, moves, skip, fps, frames, opaque, vetoed, rev_of, ms) -
         side = SOFT_FRAMES // 2 if room >= 3 * (SOFT_FRAMES // 2) else 1 if room >= 3 else 0
         if not side:
             continue
+        gap = _pose_gap(pieces, info, faces, k)
+        if gap is not None and gap > MATCH_PX:
+            out.considered.append(
+                _skip(pieces[k], "dissolve", f"clean cut: the pose differs across the cut (the face box moves {gap:.0f} px "
+                      f"at 1080p, over the {MATCH_PX:.0f} px a dissolve can hide), so the {step * 100:.0f}% scale change "
+                      "lands as a hard cut")
+            )  # fmt: skip
+            continue
         o = float(pieces[k]["out0"])
         d = {"kind": "dissolve", "piece": k, "f": f, "f0": f - side, "f1": f + side, "frames": 2 * side,
              "out0": _round(o - side / fps), "out1": _round(o + side / fps), "score": 1.0, "soften": True,
              "reason": f"{2 * side}-frame soft cut: the framing steps {step * 100:.0f}% at the cut (a hard punch), mixed "
              "over a few frames instead of one"}  # fmt: skip
+        if gap is not None:
+            d["pose_px"] = round(gap, 1)
+            d["reason"] += f"; the pose matches across the cut (face box within {gap:.0f} px)"
         _anchor(d, pieces[k], fps, rev_of, ms)
         soft.append(d)
     from ..review_pack import assign_ids  # noqa: PLC0415
@@ -975,11 +991,29 @@ def _soften(out, pieces, moves, skip, fps, frames, opaque, vetoed, rev_of, ms) -
 # ------------------------------------------------------------------------------------------------ cut covers
 
 
-def _boxes_match(a: list[float], b: list[float]) -> bool:
-    """All four edges must nearly coincide, including changes of height or width."""
+def _box_gap(a: list[float], b: list[float]) -> float:
+    """The largest displacement of any of the four edges of two face boxes, in pixels at 1080p."""
     x, y, w, h = a
     u, v, r, s = b
-    return max(abs(x - u) * 1920, abs(y - v) * 1080, abs(x + w - u - r) * 1920, abs(y + h - v - s) * 1080) <= MATCH_PX
+    return max(abs(x - u) * 1920, abs(y - v) * 1080, abs(x + w - u - r) * 1920, abs(y + h - v - s) * 1080)
+
+
+def _boxes_match(a: list[float], b: list[float]) -> bool:
+    """All four edges must nearly coincide, including changes of height or width."""
+    return _box_gap(a, b) <= MATCH_PX
+
+
+def _pose_gap(pieces, info, faces, k: int) -> float | None:  # noqa: ANN001
+    """How far the subject's face box differs across cut ``k`` (px at 1080p), measured within ``SOFT_EDGE_S`` of the join
+    where the dissolve mixes the frames (the second either side hides a head that moved at the cut); ``None`` where the
+    cut is not between two faces (or there is no face track), so there is no pose to compare. Across two rushes the
+    face track of the main rush is what the planner has (it also decides ``info[k]['kind']``)."""
+    if info[k]["kind"] != "face" or info[k - 1]["kind"] != "face" or not faces:
+        return None
+    a0, b0 = float(pieces[k - 1]["src1"]), float(pieces[k]["src0"])
+    left = _face(faces, max(float(pieces[k - 1]["src0"]), a0 - SOFT_EDGE_S), a0)[0] or info[k - 1]["edge1"]
+    right = _face(faces, b0, min(float(pieces[k]["src1"]), b0 + SOFT_EDGE_S))[0] or info[k]["edge0"]
+    return _box_gap(left, right)
 
 
 def _face_jump(a: list[float] | None, b: list[float] | None) -> float:
@@ -1479,7 +1513,8 @@ def gates(doc: dict) -> tuple[dict[str, bool], dict]:
     stepped), ``moves_softness`` (effective upscale at most ``max_upscale``; any upscale above 1.0 is reported in
     ``info``), ``moves_jump_cuts`` (PF1: every jump cut that is not exempt changes the scale by ``MIN_STEP``) and
     ``moves_cut_step`` (the instant scale step at every cut at most ``MAX_CUT_STEP``: a bigger one reads as a jolt;
-    screen cuts, screen-reframe frames and cuts hidden under B-roll are not measured)."""
+    screen cuts, screen-reframe frames and cuts hidden under B-roll are not measured) and ``moves_soft_pose`` (#426: no
+    soft-cut dissolve whose two sides' face boxes differ by more than ``MATCH_PX``, which would show two faces)."""
     moves = doc.get("moves") or []
     head = float(doc.get("headroom") or 1.0)
     max_up = float(doc.get("max_upscale") or 1.0)
@@ -1529,11 +1564,15 @@ def gates(doc: dict) -> tuple[dict[str, bool], dict]:
     ]
     jarring = [f for f, st in steps if st > MAX_CUT_STEP + 1e-9]
     uncovered = uncovered_jumps(doc, sc)
+    mixed = sorted(  # a soft cut's dissolve over a pose the face box says differs: two faces for a few frames
+        int(d["f"]) for d in doc.get("dissolves") or [] if d.get("soften") and float(d.get("pose_px", 0.0)) > MATCH_PX + 1e-9
+    )
     g = {
         "moves_smooth": smooth,
         "moves_softness": up <= max_up + 1e-9,
         "moves_jump_cuts": not same,
         "moves_cut_step": not jarring,
+        "moves_soft_pose": not mixed,
     }
     info = {
         "moves": {
@@ -1548,6 +1587,7 @@ def gates(doc: dict) -> tuple[dict[str, bool], dict]:
             "cut_step_limit": MAX_CUT_STEP,
             "jarring_cuts": jarring,
             "uncovered_jumps": uncovered,
+            "mixed_pose_dissolves": mixed,
         }
     }
     return g, info

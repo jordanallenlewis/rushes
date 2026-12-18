@@ -268,3 +268,60 @@ def test_flow_properties_on_random_edits(e, style, head, per_min, max_up, jumps)
 
 def fz_box(fz, p):
     return next(s["box"] for s in fz if p["src0"] <= s["t"] < p["src1"] and s["box"])
+
+
+# ------------------------------------------------------------------------------------------------ soft cuts and the pose (#426)
+
+
+SMALL = (0.49, 0.45, 0.03, 0.05)
+
+
+def _fine_track(pieces, boxes, late=None):
+    """A face track every 0.1 s: one box per piece, but the head of piece 0 settles into ``late`` for its last 0.3 s."""
+    out = []
+    for k, (p, b) in enumerate(zip(pieces, boxes, strict=True)):
+        t = p["src0"]
+        while t < p["src1"] - 1e-9:
+            at_end = late is not None and k == 0 and t >= p["src1"] - 0.3 - 1e-9
+            out.append({"t": round(t, 4), "box": list(late if at_end else b), "frontal": True})
+            t += 0.1
+    return out
+
+
+def _soft_plan(late=None):
+    """Hard punches (strong salience) at cuts into other material, which soften; only the pose decides the dissolve."""
+    pieces = make_pieces([3.0] * 5)
+    faces = _fine_track(pieces, [SMALL] * 5, late)
+    pieces[1]["rush"] = pieces[2]["rush"] = "other"  # a cut into other material is what the soft cut serves
+    plan = M.plan(pieces, words_for(pieces), faces, FPS, cfg(min_gap_s=0), chapters=[],
+                  sentences=sentences_for(pieces), salience=salience_for(pieces, [0.9] * 5))  # fmt: skip
+    return pieces, plan
+
+
+def test_a_soft_cut_between_matching_poses_keeps_its_dissolve_and_records_the_match():
+    pieces, plan = _soft_plan()
+    soft = [d for d in plan.dissolves if d.get("soften")]
+    assert soft, "a punch between the same pose gets its soft dissolve"
+    assert all(d["pose_px"] <= M.MATCH_PX and "pose matches" in d["reason"] for d in soft)
+    assert all(M.gates(plan.doc())[0].values())
+
+
+def test_a_soft_cut_between_different_poses_lands_as_a_clean_cut_with_the_reason():
+    late = (SMALL[0] + 0.012, *SMALL[1:])  # the head has moved 23 px in the last 0.3 s before the first cut (the median hides it)
+    pieces, plan = _soft_plan(late)
+    f = pieces[1]["f0"]
+    sc = scales(plan, pieces)
+    assert abs(sc[f] - sc[f - 1]) >= M.SOFT_FROM - 1e-9  # the framing still steps at the cut
+    assert f not in {d["f"] for d in plan.dissolves}  # no dissolve over the two poses
+    why = [c for c in plan.considered if c["subject"].startswith("dissolve") and "the pose differs across the cut" in str(c)]
+    assert why and "hard cut" in str(why)
+    assert all(M.gates(plan.doc())[0].values())
+
+
+def test_the_soft_pose_gate_flags_a_dissolve_over_a_different_pose():
+    pieces, plan = _soft_plan()
+    doc = plan.doc()
+    d = next(d for d in doc["dissolves"] if d.get("soften"))
+    d["pose_px"] = M.MATCH_PX + 5
+    gates, info = M.gates(doc)
+    assert not gates["moves_soft_pose"] and info["moves"]["mixed_pose_dissolves"] == [d["f"]]

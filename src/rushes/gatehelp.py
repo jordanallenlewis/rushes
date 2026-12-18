@@ -369,6 +369,14 @@ GATE_HELP: dict[str, GateHelp] = {
         "1.06x or less, softened by a short dissolve. A reviewer framing (edits.json moves) that sets a larger scale on "
         "a punch-in or cut cover makes the jolt again: lower or remove it.",
     ),
+    "moves_soft_pose": GateHelp(
+        "A soft-cut dissolve mixes two different poses (the subject's face box differs across the cut by more than the "
+        "match threshold), so two faces or sets of hands show for a few frames; qa.json info.moves.mixed_pose_dissolves "
+        "lists the cuts.",
+        "Re-run from the moves stage: it only softens a cut where the pose matches. A reviewer dissolve kept on such a "
+        "cut makes it: remove it, or set moves.flow = false and moves.min_cut_step = 0 to stop the framing steps that "
+        "get softened.",
+    ),
     "screen_readable": GateHelp(
         "Text in screen-layout segments renders below about 1.2% of the frame height, so normal UI copy is hard to read.",
         'Keep screen.reframe = "auto", raise screen.max_zoom, or use a higher-resolution screen capture; this gate is '

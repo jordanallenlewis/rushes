@@ -1,0 +1,1 @@
+A soft-cut dissolve no longer mixes two different poses (a double face or double hands): where the subject has moved across a cut that steps the framing, the scale change lands as a clean cut, and the QA check `moves_soft_pose` flags any dissolve that would mix them.
