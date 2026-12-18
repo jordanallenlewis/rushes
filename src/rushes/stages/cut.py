@@ -20,6 +20,7 @@ from pathlib import Path
 import numpy as np
 
 from .. import edges as edgelib
+from .. import selector
 from .. import trims as trimlib
 from ..artifacts import read_artifact, write_artifact
 from ..contract import RushesError
@@ -816,7 +817,7 @@ def edge_face_samples(ctx: Ctx) -> list[dict]:
 PARTLY_KEPT = re.compile(r"sentence (\d+) is only partly kept")
 
 
-def build_edl(ctx: Ctx, extra_cut: set[int] | None = None, _degraded: tuple[str, ...] = ()) -> dict:
+def build_edl(ctx: Ctx, extra_cut: set[int] | None = None, _degraded: tuple[str, ...] = (), _selector: bool = True) -> dict:
     ing = read_artifact(ctx.w("ingest.json"), "ingest")
     words = read_artifact(ctx.w("words.json"), "words")
     sents = read_artifact(ctx.w("sentences.json"), "sentences")
@@ -828,8 +829,6 @@ def build_edl(ctx: Ctx, extra_cut: set[int] | None = None, _degraded: tuple[str,
         log("cut: no transcript; using the silence engine")
         eng = "silence"
     ed = ctx.edits()
-    warn_edges: list[str] = []
-    cut = {k for k, v in flags.items() if CUT_FLAGS & set(v)} | {int(x) for x in ed.get("cut", [])} | set(extra_cut or ())
     keep_ids = {int(x) for x in ed.get("keep", [])}
     env, floor, frag, key_sids = None, edgelib.FLOOR_MIN, {"start": None, "end": None}, set()
     if eng == "words" and ctx.w("voice.wav").exists():
@@ -842,76 +841,92 @@ def build_edl(ctx: Ctx, extra_cut: set[int] | None = None, _degraded: tuple[str,
         float(ctx.p("cut.key_pause", E["max_pause"])),
         float(ctx.p("cut.key_post", E["post_roll"])),
     )
-    for side, sid in frag.items():
-        if sid is None:
-            continue
-        txt = next(x["text"] for x in sents if x["id"] == sid)
-        if side == "start":  # indeterminate: never dropped; edges_clean fails until keep says the first word is whole
-            warn_edges.append(
-                f"the voice already sounds at the first frame of the recording: sentence {sid} ({txt!r}) may begin mid-word; "
-                f"if it is whole, say so with edits.json keep: [{sid}]"
-            )
-        elif sid in keep_ids:
-            warn_edges.append(f"kept sentence {sid} ({txt!r}) although the recording cuts it off at its end (edits.json keep)")
-        else:
-            warn_edges.append(
-                f"dropped sentence {sid} ({txt!r}): the recording cuts it off at its end with the voice still sounding; "
-                f"keep it with edits.json keep: [{sid}]"
-            )
-            cut.add(sid)
-    if eng == "words":  # never end mid-sentence when a complete sentence is in reach
-        falls = None
-        voice = None
-        if ctx.w("voice.wav").exists():
-            import soundfile as sf  # noqa: PLC0415
+    falls = None
+    voice = None
+    if eng == "words" and ctx.w("voice.wav").exists():
+        import soundfile as sf  # noqa: PLC0415
 
-            y, rate = sf.read(ctx.w("voice.wav"), dtype="float32", always_2d=False)
-            y = y if y.ndim == 1 else y.mean(axis=1)
+        y, rate = sf.read(ctx.w("voice.wav"), dtype="float32", always_2d=False)
+        y = y if y.ndim == 1 else y.mean(axis=1)
 
-            voice = (y, rate)
+        voice = (y, rate)
 
-            def falls(w: dict) -> bool | None:
-                return edgelib.pitch_falls(y, rate, w["t0"], w["t1"])
+        def falls(w: dict) -> bool | None:
+            return edgelib.pitch_falls(y, rate, w["t0"], w["t1"])
 
-        trimmed = edgelib.incomplete_ending(
-            sents,
-            words,
-            within=float(ctx.p("cut.end_complete_within_s", 0)),
-            keep=keep_ids,
-            cut=cut,
-            end_t=ing["duration"],
-            falls=falls,
-        )
-        if trimmed:
-            last = next(x for x in sents if x["id"] == trimmed[-1])
-            warn_edges.append(
-                "ending trimmed to the last complete sentence: the source ends mid-sentence "
-                f"(dropped sentence{'s' if len(trimmed) > 1 else ''} {', '.join(map(str, trimmed))}, ending {last['text'][-40:]!r}); "
-                f"keep {'them' if len(trimmed) > 1 else 'it'} with edits.json keep: [{', '.join(map(str, trimmed))}]"
-            )
-            cut.update(trimmed)
-    if env is not None:
-        drop, review = edgelib.silent_sentences(words, sents, env, floor)
-        for sid in drop:  # no sound at all under words nothing aligned: the recogniser made them up (flag no_voice)
-            if sid not in keep_ids and sid not in cut:
-                cut.add(sid)
-                warn_edges.append(
-                    f"dropped sentence {sid} (no_voice): no sound under it and no word aligned; keep it with edits.json keep: [{sid}]"
-                )
-        for sid in review:  # only quiet next to the floor: may be real quiet speech the aligner missed; never dropped
-            warn_edges.append(
-                f"review sentence {sid}: no word aligned and its voice is very quiet (kept; cut it with edits.json cut if it is not speech)"
-            )
     english = str(ctx.p("transcribe.language", "en")).split("-")[0] == "en"
-    if eng == "words" and english:
-        for j, s in enumerate(sents):
-            adjacent = sents[max(0, j - 1) : j] + sents[j + 1 : j + 2]
-            if not any(other["id"] in cut for other in adjacent):
+
+    def decide(selected: set[int]) -> tuple[set[int], list[str]]:
+        """The cut sentences and edge warnings, with the selector's drops ``selected`` applied before user keeps."""
+        warn_edges: list[str] = []
+        cut = {k for k, v in flags.items() if CUT_FLAGS & set(v)} | {int(x) for x in ed.get("cut", [])}
+        cut |= set(extra_cut or ()) | selected
+        for side, sid in frag.items():
+            if sid is None:
                 continue
-            tokens = {trimlib.norm(w["w"]) for w in words[s["w0"] : s["w1"] + 1]}
-            if tokens and tokens <= {"uh", "um", "er", "and", "so"} and tokens != {"and"}:
-                cut.add(s["id"])
-    cut -= keep_ids
+            txt = next(x["text"] for x in sents if x["id"] == sid)
+            if side == "start":  # indeterminate: never dropped; edges_clean fails until keep says the first word is whole
+                warn_edges.append(
+                    f"the voice already sounds at the first frame of the recording: sentence {sid} ({txt!r}) may begin mid-word; "
+                    f"if it is whole, say so with edits.json keep: [{sid}]"
+                )
+            elif sid in keep_ids:
+                warn_edges.append(
+                    f"kept sentence {sid} ({txt!r}) although the recording cuts it off at its end (edits.json keep)"
+                )
+            else:
+                warn_edges.append(
+                    f"dropped sentence {sid} ({txt!r}): the recording cuts it off at its end with the voice still sounding; "
+                    f"keep it with edits.json keep: [{sid}]"
+                )
+                cut.add(sid)
+        if eng == "words":  # never end mid-sentence when a complete sentence is in reach
+            trimmed = edgelib.incomplete_ending(
+                sents,
+                words,
+                within=float(ctx.p("cut.end_complete_within_s", 0)),
+                keep=keep_ids,
+                cut=cut,
+                end_t=ing["duration"],
+                falls=falls,
+            )
+            if trimmed:
+                last = next(x for x in sents if x["id"] == trimmed[-1])
+                warn_edges.append(
+                    "ending trimmed to the last complete sentence: the source ends mid-sentence "
+                    f"(dropped sentence{'s' if len(trimmed) > 1 else ''} {', '.join(map(str, trimmed))}, ending {last['text'][-40:]!r}); "
+                    f"keep {'them' if len(trimmed) > 1 else 'it'} with edits.json keep: [{', '.join(map(str, trimmed))}]"
+                )
+                cut.update(trimmed)
+        if env is not None:
+            drop, review = edgelib.silent_sentences(words, sents, env, floor)
+            for sid in drop:  # no sound at all under words nothing aligned: the recogniser made them up (flag no_voice)
+                if sid not in keep_ids and sid not in cut:
+                    cut.add(sid)
+                    warn_edges.append(
+                        f"dropped sentence {sid} (no_voice): no sound under it and no word aligned; keep it with edits.json keep: [{sid}]"
+                    )
+            for sid in review:  # only quiet next to the floor: may be real quiet speech the aligner missed; never dropped
+                warn_edges.append(
+                    f"review sentence {sid}: no word aligned and its voice is very quiet (kept; cut it with edits.json cut if it is not speech)"
+                )
+        if eng == "words" and english:
+            for j, s in enumerate(sents):
+                adjacent = sents[max(0, j - 1) : j] + sents[j + 1 : j + 2]
+                if not any(other["id"] in cut for other in adjacent):
+                    continue
+                tokens = {trimlib.norm(w["w"]) for w in words[s["w0"] : s["w1"] + 1]}
+                if tokens and tokens <= {"uh", "um", "er", "and", "so"} and tokens != {"and"}:
+                    cut.add(s["id"])
+        cut -= keep_ids
+        return cut, warn_edges
+
+    cut, warn_edges = decide(set())
+    use_selector = _selector and selector.enabled(ctx, eng)
+    if use_selector:
+        cut, warn_edges = selector.apply(ctx, sents, cut, warn_edges, decide, keep_ids)
+    else:
+        ctx.w("selection.json").unlink(missing_ok=True)  # only a selection the cut applied is on disk
     kept = {s["id"] for s in sents if s["id"] not in cut}
     db = float(ctx.p("cut.silence_db", -35))
     sent_of = {i: s["id"] for s in sents for i in range(s["w0"], s["w1"] + 1)}
@@ -1141,7 +1156,11 @@ def build_edl(ctx: Ctx, extra_cut: set[int] | None = None, _degraded: tuple[str,
                 ctx,
                 (extra_cut or set()) | gone,
                 (*_degraded, f"dropped sentences {sorted(gone)}: no sound under them (only partly kept)"),
+                _selector,
             )
+    if rej and use_selector:  # INV-49: the selector never fails a cut; the baseline is restored and the reason kept
+        log("cut: the earned-value selection does not validate; restoring the baseline cut: " + "; ".join(rej[:3]))
+        return build_edl(ctx, extra_cut, (*_degraded, "earned-value selection rejected by the validator: baseline kept"), False)
     if rej:
         raise StageFailed(
             "EDL rejected by the validator:\n  " + "\n  ".join(rej),
@@ -1223,7 +1242,7 @@ def end_card_hold(ctx: Ctx) -> float:
         "work/qa-heal.json",
     ],
     tool="ffmpeg",
-    writes=["work/auto-editor.v3", "out/timeline.edl", "out/timeline.otio"],
+    writes=["work/auto-editor.v3", "work/selection.json", "out/timeline.edl", "out/timeline.otio"],
 )
 def cut(ctx: Ctx) -> None:
     """Build the EDL (word-boundary, silence or auto-editor engine), validate it, place chapters, export an editable timeline."""
