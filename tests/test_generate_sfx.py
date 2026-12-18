@@ -13,6 +13,8 @@ from typing import Any
 import numpy as np
 import pytest
 import soundfile as sf
+from hypothesis import given
+from hypothesis import strategies as st
 
 from rushes import generate
 from rushes.artifacts import read_artifact, write_artifact
@@ -307,3 +309,20 @@ def test_real_earshot_makes_a_035_s_whoosh_that_fits_a_04_s_pause(tmp_path: Path
     gap = ss.pause_at(11.0, WORDS, 40.0)
     assert gap is not None
     assert _clear(ss.place_in(11.0, y, sr, gap), y, WORDS)
+
+
+def test_sfx_seed_regression_old_value_above_int32() -> None:
+    from rushes.stages.sfx import _seed  # noqa: PLC0415
+
+    # sha256("sfx9")[:8] is 0x9CB5_E188 = 2627416584, which the sound-effect generator rejects (> 2**31 - 1)
+    assert _seed("sfx9") == 2627416584 & 0x7FFFFFFF
+    assert 0 <= _seed("sfx9") < 2**31
+    assert _seed("sfx9") == _seed("sfx9")  # stable
+    assert _seed("sfx0") != _seed("sfx9")
+
+
+@given(st.text())
+def test_sfx_seed_is_always_a_signed_int32(event_id: str) -> None:
+    from rushes.stages.sfx import _seed  # noqa: PLC0415
+
+    assert -(2**31) <= _seed(event_id) <= 2**31 - 1
