@@ -200,6 +200,15 @@ _UMASK_LOCK = threading.Lock()
 SHARING_ATTEMPTS = 12
 
 
+def _on_windows() -> bool:
+    return sys.platform == "win32"
+
+
+# The retry's clock and platform check are this module's own names, so a test can fake them here without replacing
+# time.sleep or sys.platform for every other thread in the process (a polling thread then spun on the faked sleep).
+_sleep = time.sleep
+
+
 def _sharing_retry(op: Callable[[], T], path: Path, what: str, attempts: int = SHARING_ATTEMPTS) -> T:
     """``op()``, retried on a Windows sharing violation (PermissionError) up to ``attempts`` times with backoff.
 
@@ -210,7 +219,7 @@ def _sharing_retry(op: Callable[[], T], path: Path, what: str, attempts: int = S
         try:
             return op()
         except PermissionError as e:
-            if sys.platform != "win32":
+            if not _on_windows():
                 raise
             if i == attempts - 1:
                 raise PermissionError(
@@ -219,7 +228,7 @@ def _sharing_retry(op: Callable[[], T], path: Path, what: str, attempts: int = S
                     f"(Windows sharing violation; {e.strerror or e})",
                     str(path),
                 ) from e
-            time.sleep(delay)
+            _sleep(delay)
             delay = min(delay * 2, 0.4)
     raise AssertionError("unreachable")  # pragma: no cover
 
