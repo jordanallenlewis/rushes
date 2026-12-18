@@ -181,3 +181,59 @@ def resolve(
     if not cands:
         return out | {"status": "no_target", "why": f"nothing in {sec} is on screen there"}
     return out | {"status": "needs_pick", "options": [{"reject": c["id"]} for c in cands]}
+
+
+# --------------------------------------------------------------------------------------------------- repeats
+
+PROPOSE_AFTER = 2  # earlier videos with the same note: the second repeat raises a proposal
+
+
+def signature(note: dict) -> str:
+    """What makes two notes "the same note" across videos: the phrasebook intent, else the normalized text."""
+    return intent(note["text"]) or "text:" + normal(note["text"])
+
+
+def record(
+    log: dict, video: str, notes: list[dict], at: str, locks: set[str] | frozenset[str] = frozenset()
+) -> tuple[dict, dict]:
+    """Record one video's notes in a profile's notes log (pure). Returns the new log and the repeat report: ``rate``
+    (the share of this video's notes that repeat a note from an earlier video), ``repeated`` and ``proposals`` (a
+    style note seen in at least ``PROPOSE_AFTER`` earlier videos and not yet locked: write it with scope always).
+    Recording the same video again replaces its entry; "earlier" is the order videos were first recorded in."""
+    videos = dict(log.get("videos") or {})
+    order = list(videos)
+    earlier_videos = order[: order.index(video)] if video in videos else order
+    seen: dict[str, list[str]] = {}
+    for v in earlier_videos:
+        for s in dict.fromkeys(n["sig"] for n in videos[v]["notes"]):
+            seen.setdefault(s, []).append(v)
+    rows = [{"t": float(n["t"]), "text": n["text"], "sig": signature(n), "scope": n.get("scope") or "video"} for n in notes]
+    repeated = [r for r in rows if r["sig"] in seen]
+    rate = round(len(repeated) / len(rows), 4) if rows else 0.0
+    proposals = []
+    for s in dict.fromkeys(r["sig"] for r in repeated):
+        key = STYLE[s][0] if s in STYLE else None
+        mine = [r for r in rows if r["sig"] == s]
+        if key is None or key in locks or len(seen[s]) < PROPOSE_AFTER or all(r["scope"] == "always" for r in mine):
+            continue
+        proposals.append(
+            {
+                "intent": s,
+                "key": key,
+                "videos": [*seen[s], video],
+                "note": {"t": mine[0]["t"], "text": mine[0]["text"], "scope": "always"},
+                "why": f"the same note in {len(seen[s]) + 1} videos: set scope always to lock {key} in the profile",
+            }
+        )
+    old = videos.get(video)
+    entry = {"notes": rows, "repeat_rate": rate, "at": at}
+    if old and {k: v for k, v in old.items() if k != "at"} == {k: v for k, v in entry.items() if k != "at"}:
+        entry["at"] = old["at"]  # nothing changed: the log stays byte-identical
+    videos[video] = entry
+    report = {
+        "video": order.index(video) + 1 if video in order else len(order) + 1,
+        "rate": rate,
+        "repeated": [{"t": r["t"], "text": r["text"], "earlier": seen[r["sig"]]} for r in repeated],
+        "proposals": proposals,
+    }
+    return {"videos": videos}, report
