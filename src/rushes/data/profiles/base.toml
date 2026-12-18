@@ -262,6 +262,11 @@ screen_max_tilt_deg = 8.0
 
 [broll.inserts]
 
+[transitions]
+style = "dissolve"
+min_match = 0.45
+match_frames = 12
+
 [layout]
 enabled = false
 mode = "auto"

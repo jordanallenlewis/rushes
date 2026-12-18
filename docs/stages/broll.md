@@ -183,6 +183,33 @@ in the overlay manifest, drawn as six linear alpha pieces). Footage uses `broll.
 muddy double exposures, the map's colours washing over his face.) It sits under the camera card (z 10), the graphics and the captions. Captions, graphics placement and qa's
 overlay gates ignore base-layer overlays, so they do not keep clear of the whole frame.
 
+**Matched seams** (`transitions.style = "material"`, rushes#297; the default `"dissolve"` is the fade above, `"cut"`
+has none). Instead of the same short opacity fade at every seam, each side of a span that joins the A-roll is chosen
+from the frames themselves (`rushes.picture.transitions`, pure functions of two frames and `t`):
+
+1. **Regions.** The A-roll frame at the seam (the last one before the span, or the first one after it, fitted like
+   the master) and the insert's first (or last) frame each give a key region: an author-given **focus box** when the
+   clip has a focus track (the same one the focus push reads, `rushes.broll_focus`: the insert's `focus` box, else
+   `<clip>.focus.json`; the main rush's `.focus.json` for the A-roll), mapped through the insert's crop, fit and the
+   push or focus move on that frame, else the **salient region**:
+   the strongest blob of colour contrast against the frame's median colour (70 %) plus spectral-residual saliency
+   (30 %, the same helper the thumbnail score uses), its box, mean colour and clarity (the blob holds the frame's
+   standout mass alone and is not most of the frame).
+2. **Match.** The score is the two clarities times shape (aspect), size and colour similarity, 0..1; a move that
+   would scale the insert by more than 4x is never matched. A side scoring below `transitions.min_match` (0.45)
+   keeps its dissolve. Two focus boxes always map box to box.
+3. **Move.** Over `transitions.match_frames` (12; 6-30, at most a third of the span, and a data visual keeps its
+   read time) the insert starts scaled and moved so its region sits on the A-roll region, its colour shifted to the
+   A-roll region's, and eases (ease-in-out, scale geometric) to rest; it is fully opaque after half the seam, so the
+   second half is the shape settling. The way out is the same move backwards onto the next A-roll frame's region.
+   The first frame of the seam is exactly the A-roll, the last exactly the insert (tests check pixel equality).
+
+The seams are baked into the span clip's alpha (lossless FFV1 `yuva420p`), so the overlay itself gets no fade on a
+matched side; broll.json records each one under the span's `seams` (`in` / `out`: frames, score, both regions) and its
+frames count as fade for the opaque part below. qa's `broll_seams` gate checks every matched seam lies in 6-30 frames
+and leaves its span a fully visible middle. Butt joins between two spans stay straight cuts. The audio is never
+moved.
+
 What happens to the A-roll frames under a span. The opaque part is the same frames everywhere
 (`rushes.broll.opaque_frames`): from two frames after the first frame at or after `out0 + fade` (ffmpeg's fade
 ramp can lag that long) through the last frame at or before `out1 - fade`. A test measures the rendered alpha at

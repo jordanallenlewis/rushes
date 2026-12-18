@@ -353,6 +353,14 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `screen` | string | `flat`, `tilt`, `fan` | broll: how an insert enters: flat (as it is), tilt (the recording plane eases flat from broll.screen_max_tilt_deg over 0.6 s) or fan (its top strip and content settle from apart in depth over 12-20 frames); both over a blurred fill of itself. An insert's own screen wins. |
 | `screen_max_tilt_deg` | number | 0..12 | broll: the tilt entry's starting angle (degrees). |
 
+## [transitions]
+
+| Key | Type | Allowed | What it does |
+|---|---|---|---|
+| `style` | string | `dissolve`, `cut`, `material` | How a B-roll insert joins the A-roll: dissolve (the opacity fade of broll.transition_s), cut (no fade), or material (a matched seam chosen from the frames: the insert's key region starts on the A-roll's key region, a focus box (the insert's focus, else <clip>.focus.json) or the most salient blob, in its colour, and eases to rest while it fades up; the way out is the same move backwards). A side whose frames do not match keeps the dissolve. |
+| `min_match` | number | 0..1 | material: the lowest match score (0..1: how clearly both regions stand out, times shape, size and colour similarity) that gets a matched seam; below it the side keeps the dissolve. Two focus boxes always match. |
+| `match_frames` | integer | 6..30 | material: frames a matched seam takes (6-30; at most a third of the span, and a data visual keeps its read time). |
+
 ## [layout]
 
 | Key | Type | Allowed | What it does |

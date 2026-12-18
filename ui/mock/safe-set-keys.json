@@ -190,5 +190,8 @@
  "sound.sfx_on",
  "thumbnails.count",
  "thumbnails.work_height",
- "transcribe.sentence_gap"
+ "transcribe.sentence_gap",
+ "transitions.match_frames",
+ "transitions.min_match",
+ "transitions.style"
 ]

@@ -331,6 +331,12 @@ GATE_HELP: dict[str, GateHelp] = {
         "Inspect the flagged master frames and re-render. For gaps under 1 s, re-run broll to join the shots "
         "or raise broll.min_gap_s to leave a longer pause.",
     ),
+    "broll_seams": GateHelp(
+        'A matched B-roll seam (transitions.style = "material") runs outside its documented frame range or leaves '
+        "its span no fully visible frame; qa.json info.broll_bad_seams lists the spans and sides.",
+        'Set transitions.match_frames within 6-30 frames, or transitions.style = "dissolve" for this video, and '
+        "re-run from the broll stage.",
+    ),
     "broll_readable": GateHelp(
         "A data visual (a chart, a map with a legend: by its declared kind or its measured picture detail) is fully "
         "visible for less than its read time; qa.json info.broll_unreadable lists the spans, read and visible seconds.",
