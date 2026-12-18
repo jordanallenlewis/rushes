@@ -130,7 +130,7 @@ def test_the_codex_cli_tier_is_refused_without_running(ctx_factory, monkeypatch)
 @settings(max_examples=25, deadline=None, suppress_health_check=[HealthCheck.too_slow, HealthCheck.function_scoped_fixture])
 @given(
     st.lists(
-        st.sampled_from(["a clean line", "we ship today", f"key {SECRET}", "mail me at a@b.example"]), min_size=1, max_size=6
+        st.sampled_from(["a clean line", "we ship today", f"key {SECRET}", "mail me at user@example.com"]), min_size=1, max_size=6
     )
 )
 def test_a_model_off_loopback_is_called_only_for_a_clean_covered_transcript(ctx_factory, fake, remote, texts):
