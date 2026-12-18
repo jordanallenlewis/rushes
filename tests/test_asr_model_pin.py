@@ -1,0 +1,85 @@
+"""faster-whisper model choice and pin (DESIGN P0.8, OSS-22): English takes load the .en model; every model name the
+built-in profiles can load is pinned to a Hugging Face commit."""
+
+from __future__ import annotations
+
+import sys
+import tomllib
+import types
+from pathlib import Path
+
+import numpy as np
+import pytest
+import soundfile as sf
+
+from rushes.engines import asr
+from rushes.engines.asr import ASR, MODEL_REVISIONS, AsrReq, model_for
+from rushes.engines.ports import EngineCtx
+
+PROFILES = Path(asr.__file__).resolve().parents[1] / "data" / "profiles"
+
+
+@pytest.mark.parametrize(
+    ("model", "language", "english_only", "want"),
+    [
+        ("small", "en", True, "small.en"),
+        ("small", "en-US", True, "small.en"),
+        ("medium", "en", True, "medium.en"),
+        ("small", "en", False, "small"),
+        ("small", "de", True, "small"),
+        ("small", "auto", True, "small"),  # detection needs the multilingual model
+        ("large-v3-turbo", "en", True, "large-v3-turbo"),  # no English-only turbo
+        ("small.en", "en", True, "small.en"),
+        ("distil-large-v3", "en", True, "distil-large-v3"),
+    ],
+)
+def test_model_for(model, language, english_only, want):
+    assert model_for(model, language, english_only) == want
+
+
+def _preset_models() -> set[str]:
+    names = set()
+    for f in PROFILES.rglob("*.toml"):
+        m = tomllib.loads(f.read_text()).get("transcribe", {}).get("model")
+        if m:
+            names |= {m, model_for(m, "en")}
+    return names
+
+
+def test_every_built_in_model_is_pinned():
+    names = _preset_models()
+    assert {"small", "small.en", "large-v3-turbo", "medium.en"} <= names
+    assert names <= set(MODEL_REVISIONS), names - set(MODEL_REVISIONS)
+    assert all(len(v) == 40 and int(v, 16) >= 0 for v in MODEL_REVISIONS.values())
+
+
+def test_pinned_names_are_ones_faster_whisper_knows():
+    fw_utils = pytest.importorskip("faster_whisper.utils")
+    assert set(MODEL_REVISIONS) <= set(fw_utils._MODELS)
+
+
+@pytest.mark.parametrize(("name", "pinned"), [("small.en", True), ("distil-large-v3", False)])
+def test_the_engine_loads_the_pinned_revision(monkeypatch, tmp_path, name, pinned):
+    wav = tmp_path / "v.wav"
+    sf.write(wav, np.zeros(1600, np.float32), 16000, subtype="PCM_16")
+    seen: dict = {}
+
+    class WhisperModel:
+        def __init__(self, model, **kw):
+            seen.update(kw, model=model)
+
+        def transcribe(self, audio, **kw):
+            return iter([]), types.SimpleNamespace(language="en")
+
+    monkeypatch.setitem(sys.modules, "faster_whisper", types.SimpleNamespace(WhisperModel=WhisperModel))
+    ASR.engines()["asr/faster-whisper"].fn(AsrReq(wav, name, "en"), EngineCtx("cpu", tmp_path, {}, lambda m: None))
+    assert seen["model"] == name
+    assert seen["revision"] == (MODEL_REVISIONS[name] if pinned else None)
+
+
+def test_the_stage_asks_for_the_english_model(ctx_factory):
+    from rushes.stages.transcribe import faster_whisper_model
+
+    assert faster_whisper_model(ctx_factory(**{"transcribe.model": "small", "transcribe.language": "en"})) == "small.en"
+    off = {"transcribe.model": "small", "transcribe.language": "en", "transcribe.english_only": False}
+    assert faster_whisper_model(ctx_factory(**off)) == "small"
