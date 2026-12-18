@@ -1,0 +1,11 @@
+# The public example corpus for `rushes eval` (docs/how-to/eval.md): CC0 media from this repository only.
+# Development corpora with real footage live outside the repository in the same format.
+schema = "rushes.corpus/1"
+name = "public"
+
+[[clip]]
+id = "sample"
+take = "../sample-take"
+profile = "talking-head"
+hardware = "cpu"
+sha256 = { "take.mp4" = "b919dab6173fe97364f5f4181c3e4c45c4fecc4789e26001471f78b11621ca4b" }
