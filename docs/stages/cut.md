@@ -218,6 +218,11 @@ the selector can only ever remove sentences. Privacy drops still apply after eve
 validation, the cut falls back to the baseline and says so in the warnings. `work/selection.json` lists the drops
 and the digests of what they were computed from. The screen-tutorial profile ignores the flag.
 
+`rushes select compare <take>` renders both cuts as cut-only proxies, A and B in random order, in
+`work/compare/` (`key.json` says which is which), so you can pick without knowing which one the selector made. Each
+cut goes through the scan stage exactly as the master does (`rushes.safe_output`): its scan drops apply, a
+`fail` policy hit stops the compare with the scan's fix, and its redaction boxes are blurred in its proxy.
+
 ## GPU and hardware
 
 CPU only.
