@@ -451,7 +451,7 @@ def window_path(
                         (edit_frames if selected else timeline_frames) / f,
                     ),
                 )
-                used = {"accel": choice.accel, "encoder": choice.encoder}
+                used = {"accel": choice.accel, "encoder": choice.encoder, "args": list(choice.cargs)}  # what ran
                 break
             except StageFailed as e:
                 last = e

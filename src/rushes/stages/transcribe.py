@@ -12,6 +12,7 @@ import threading
 import warnings
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import Any
 
 from ..artifacts import write_artifact
 from ..contract import RushesError
@@ -276,7 +277,13 @@ WHISPER_CPP_THREADS_MAX = 4
 
 
 def whisper_cpp(
-    ctx: Ctx, wav16: Path, prompt: str | None = None, *, language_out: dict[str, str] | None = None, context: str | None = None
+    ctx: Ctx,
+    wav16: Path,
+    prompt: str | None = None,
+    *,
+    language_out: dict[str, str] | None = None,
+    context: str | None = None,
+    ran_out: dict[str, Any] | None = None,
 ) -> list[dict]:
     """whisper-cli. ``context`` (primer + vocabulary) goes in as the initial prompt, carried into every window with
     ``--carry-initial-prompt`` (v1.9.6: kept ahead of the rolling context; ``-mc 0`` would drop it too, so the context
@@ -291,12 +298,15 @@ def whisper_cpp(
 
     lang = ctx.p("transcribe.language", "en")
     text = context or prompt
+    flags = ["-ojf", "-ml", "1", "-sow", "-l", lang]  # the invocation contract (tests/contracts/test_whisper_cpp.py)
     run(
-        [binp, "-m", Path(model).expanduser(), "-f", wav16, "-ojf", "-ml", "1", "-sow", "-l", lang, "-of", ctx.w("whisper")]
+        [binp, "-m", Path(model).expanduser(), "-f", wav16, *flags, "-of", ctx.w("whisper")]
         + ["-t", str(min(share(), WHISPER_CPP_THREADS_MAX))]
         + (["--prompt", text, "--carry-initial-prompt"] if text else []),
         capture_output=True,
     )
+    if ran_out is not None:  # what ran: the flags, the model file and whether a prompt went in (never its text)
+        ran_out |= {"component": "whisper-cpp", "model": Path(model).name, "flags": flags, "prompt": bool(text)}
     d = json.loads(ctx.w("whisper.json").read_text())
     detected = str((d.get("result") or {}).get("language") or d.get("language") or "").split("-")[0].lower()
     if language_out is not None and detected:
@@ -508,12 +518,13 @@ def transcribe(ctx: Ctx) -> None:
     context = asr_context(prompt, vocabulary)
     configured_language = str(ctx.p("transcribe.language", "en"))
     language_record: dict[str, str] = {}
+    ran: dict[str, Any] = {}
     if eng == "sidecar":
         if not side:
             raise StageFailed("engine sidecar: put transcript.json / transcript.srt / transcript.vtt in the take folder")
         words = read_sidecar(side)
     elif eng == "whisper.cpp":
-        words = whisper_cpp(ctx, wav16, prompt, language_out=language_record, context=context)
+        words = whisper_cpp(ctx, wav16, prompt, language_out=language_record, context=context, ran_out=ran)
     elif eng == "faster-whisper":
         words = faster_whisper(ctx, wav16, prompt, language_out=language_record, context=context)
     else:
@@ -556,6 +567,7 @@ def transcribe(ctx: Ctx) -> None:
             "unheard": unheard,
             **({"alignment": align_quality(words)} if timing == "aligned" else {}),
             **_align_record(ctx, why),
+            **({"ran": ran} if ran else {}),
             **(
                 {"language": language_record.get("language", "")}
                 if configured_language.split("-")[0].lower() == "auto"
