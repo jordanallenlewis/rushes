@@ -269,12 +269,18 @@ def read_sidecar(p: Path) -> list[dict]:
     return words
 
 
+# ggml's worker threads spin-wait at every barrier, so on a busy machine more threads than free cores make the
+# decode stall rather than slow down: small.en on 60 s at load ~65 on 24 cores took 167 s with -t 4 and did not
+# finish in 400 s with -t 8 or -t 15. 4 is whisper-cli's own default.
+WHISPER_CPP_THREADS_MAX = 4
+
+
 def whisper_cpp(
     ctx: Ctx, wav16: Path, prompt: str | None = None, *, language_out: dict[str, str] | None = None, context: str | None = None
 ) -> list[dict]:
     """whisper-cli. ``context`` (primer + vocabulary) goes in as the initial prompt, carried into every window with
     ``--carry-initial-prompt`` (v1.9.6: kept ahead of the rolling context; ``-mc 0`` would drop it too, so the context
-    budget is left alone); ``-t`` is this stage's CPU share (whisper-cli's own default is 4 threads)."""
+    budget is left alone); ``-t`` is this stage's CPU share capped at :data:`WHISPER_CPP_THREADS_MAX`."""
     model = os.environ.get("RUSHES_WHISPER_MODEL") or ctx.p("transcribe.whisper_cpp_model")
     binp = os.environ.get("RUSHES_WHISPER_BIN") or which("whisper-cli")
     if not binp or not model or not Path(model).expanduser().exists():
@@ -287,7 +293,7 @@ def whisper_cpp(
     text = context or prompt
     run(
         [binp, "-m", Path(model).expanduser(), "-f", wav16, "-ojf", "-ml", "1", "-sow", "-l", lang, "-of", ctx.w("whisper")]
-        + ["-t", str(share())]
+        + ["-t", str(min(share(), WHISPER_CPP_THREADS_MAX))]
         + (["--prompt", text, "--carry-initial-prompt"] if text else []),
         capture_output=True,
     )

@@ -110,6 +110,10 @@ def test_whisper_cli_carries_the_context_and_uses_the_stage_share(ctx_factory, m
     argv = calls[0]
     assert argv[argv.index("--prompt") + 1] == PRIMER + " GISTEMP." and "--carry-initial-prompt" in argv
     assert argv[argv.index("-t") + 1] == "3"
+    with compute.share(16):
+        tr.whisper_cpp(ctx, tmp_path / "v.wav")
+    assert calls[-1][calls[-1].index("-t") + 1] == str(tr.WHISPER_CPP_THREADS_MAX)  # ggml spin-waits when oversubscribed
+    calls.pop()
     assert "-mc" not in argv  # whisper.cpp v1.9.6: a zero text context drops the carried prompt as well
     tr.whisper_cpp(ctx, tmp_path / "v.wav")
     assert "--prompt" not in calls[1] and "--carry-initial-prompt" not in calls[1]

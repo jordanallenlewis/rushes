@@ -170,7 +170,7 @@ is read and its emissions kept), so about 2.8 GB for an hour; streaming the audi
 | whisper.cpp | cuda, vulkan, metal, rocm, cpu |
 | faster-whisper | cuda, cpu |
 
-whisper.cpp uses whatever backend the `whisper-cli` binary was built with; Rushes does not choose it. For faster-whisper, `hardware.accel = auto` or `cuda` uses a CUDA device when CTranslate2 can see one (float16), otherwise CPU int8. A GPU start-up failure falls back to CPU. Run `rushes doctor` to see what was detected.
+whisper.cpp uses whatever backend the `whisper-cli` binary was built with; Rushes does not choose it. For faster-whisper, `hardware.accel = auto` or `cuda` uses a CUDA device when CTranslate2 can see one (float16), otherwise CPU int8. A GPU start-up failure falls back to CPU. Run `rushes doctor` to see what was detected. whisper.cpp gets at most 4 CPU threads: its threads spin-wait, so on a busy machine more threads stall the decode instead of speeding it up.
 
 ## How to drive it
 
