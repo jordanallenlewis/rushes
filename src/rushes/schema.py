@@ -2139,6 +2139,11 @@ TOP: dict[str, tuple] = {
         {"items": {"type": S}},
     ),
     "changelog": (L, "One line per edit, newest last, so the format's evolution stays readable.", {"items": {"type": S}}),
+    "locks": (
+        L,
+        'Keys the creator settled for every video (an "always" note writes one); profile explain marks them [locked].',
+        {"items": {"type": S}},
+    ),
     "provenance": (
         D,
         "Where imported values came from: dotted key -> source (written by rushes style import; profile explain shows it).",
