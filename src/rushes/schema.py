@@ -277,6 +277,13 @@ SPEC: dict[str, dict[str, tuple]] = {
         "model": (S, "Model name for faster-whisper (tiny, base, small, medium, large-v3, large-v3-turbo, distil-*) .", {}),
         "whisper_cpp_model": (S, "Path to a ggml model for whisper.cpp (env RUSHES_WHISPER_MODEL overrides).", {}),
         "language": (S, "Spoken language code, or auto.", {}),
+        "vocabulary": (
+            L,
+            "Names and terms the recogniser should spell right (people, products, places). Sent to the recogniser with "
+            "the lint.proper spellings in every 30 s window (faster-whisper hotwords, whisper.cpp carried prompt); "
+            "at most 40 terms.",
+            {"items": {"type": S}},
+        ),
         "sentence_gap": (F, "A pause longer than this (s) also ends a sentence once it has 4+ words.", {"minimum": 0}),
         "verbatim": (
             S,
