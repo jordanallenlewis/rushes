@@ -125,6 +125,8 @@ secrets = true
 pii = true
 words = []
 ocr = false
+ocr_step = 3.0
+ocr_scene = 0.04
 redact = true
 redact_pad = 0.01
 on_hit = "fail"
@@ -420,6 +422,7 @@ matte_min_area = 0.02
 overlay_margin = 0.02
 overlay_min_variance = 20.0
 overlay_min_edge_density = 0.004
+reocr_step = 1.0                # privacy_reocr: with [scan] ocr on, re-read the master every N s (0 = off)
 min_text_px = 30.0              # overlay_text_size: smallest overlay text, px at 1080 lines (scaled)
 min_vmaf = 90.0
 min_align_coverage = 0.9

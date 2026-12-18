@@ -1,0 +1,1 @@
+A sentence the scan dropped is now also left out by the `silence`, `auto-editor` and `none` cut engines. It is never read for the presenter's tail under an after-hook intro, and it is never a thumbnail candidate.
