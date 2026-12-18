@@ -56,6 +56,7 @@ workers = 0
 [transcribe]
 engine = "auto"
 model = "small"
+english_only = true  # English takes load small.en (tiny/base/small/medium)
 whisper_cpp_model = ""
 language = "en"
 vocabulary = []  # names and terms sent to the recogniser (with lint.proper spellings)

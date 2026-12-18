@@ -166,6 +166,40 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: {name: coverage-xml, path: coverage.xml, if-no-files-found: error, retention-days: 7}
 
+  lowest:
+    # The declared floors, not the lock: each extra listed here installed at its lowest direct versions
+    # (uv --resolution lowest-direct) on the oldest Python, and the tests that load the real libraries run against them.
+    # The lock (every other job) cannot show that a floor in pyproject.toml is too low: faster-whisper>=1.1 allowed a
+    # version without WhisperModel(revision=...), and 1.2 imports requests, which no dependency of the asr extra brought.
+    # Not a required check yet; add an extra here with the tests that load it.
+    name: lowest (${{ matrix.extra }})
+    runs-on: ${{ (github.repository_id != '1489458432' || vars.CI_HOSTED == 'true') && 'ubuntu-latest' || fromJSON('["self-hosted","linux","x64","box-public"]') }}
+    permissions: {contents: read}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {extra: asr, tests: "tests/test_asr_model_pin.py tests/test_transcribe_audio.py"}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with: {python-version: "3.11", enable-cache: true, cache-dependency-glob: pyproject.toml}
+      - name: System tools (ffmpeg; preinstalled on the self-hosted image)
+        run: command -v ffmpeg > /dev/null || { sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg; }
+      - name: Install the extra at its declared floors
+        env: {EXTRA: "${{ matrix.extra }}"}
+        run: |
+          uv venv --python 3.11 .venv-lowest
+          uv pip install --python .venv-lowest --resolution lowest-direct -e ".[$EXTRA]" --group dev
+          uv pip list --python .venv-lowest | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Tests that load the real libraries
+        env: {TESTS: "${{ matrix.tests }}"}
+        run: |
+          read -ra files <<< "$TESTS"
+          .venv-lowest/bin/python -m pytest -q -n auto -m "not budget and not e2e and not smoke" "${files[@]}"
+
   coverage:
     # Lines a change adds or modifies under src/ must be at least 80% covered by the tests (diff-cover; lines outside
     # src/ and unchanged lines do not count). The gate is ENFORCED where the full suite ran: in the merge queue
