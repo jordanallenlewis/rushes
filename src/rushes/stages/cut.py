@@ -1134,7 +1134,8 @@ def build_edl(
             edl["master_offset_s"], edl["master_tail_s"] = intro_s, outro_s
     if intro is not None:
         edl["intro"] = intro
-    edl["scan_dropped"] = sorted(prohibit & {s["id"] for s in sents})  # the scan rebuilds when its drops differ
+    if scan_dropped := sorted(prohibit & {s["id"] for s in sents}):
+        edl["scan_dropped"] = scan_dropped  # the scan rebuilds when its drops differ from these
     if removed:
         edl["trimmed_words"] = sorted(removed)  # word-level trims (work/trims.json): captions leave these words out
     if dropped := trimlib.caption_only(found) - set(removed):

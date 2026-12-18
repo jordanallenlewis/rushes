@@ -82,4 +82,4 @@ def test_no_keep_or_cut_lets_a_scan_drop_into_the_edit(keep, drop, cut):
             assert "empty" in str(e) or "rejected" in str(e)
             return
         assert not set(edl["kept_sentences"]) & drop
-        assert set(edl["scan_dropped"]) == drop
+        assert set(edl.get("scan_dropped", [])) == drop
