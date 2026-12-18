@@ -152,6 +152,24 @@ def check_one(c: dict) -> dict:
     return row
 
 
+def bump_sets(rows: list[dict]) -> list[dict]:
+    """Split the outdated, auto-bumpable rows of ``deps check`` into the update branches the nightly workflow tests and
+    publishes, each in its own job: the routine updates together on ``deps/nightly`` (first, when there are any), then each
+    major update (``row["major"]``) alone on ``deps/major-<id>``. So a major upgrade that breaks the suite fails only its
+    own job, never the routine set or another major. Each set is ``{"branch", "pins": "<id>=<version> ...", "notes"}``."""
+    out = [r for r in rows if r.get("status") == "outdated" and r.get("auto_bump")]
+
+    def one(branch: str, rs: list[dict]) -> dict:
+        return {
+            "branch": branch,
+            "pins": " ".join(f"{r['id']}={r['latest']}" for r in rs),
+            "notes": "".join(f"- `{r['id']}`: {r['pinned']} -> {r['latest']}\n" for r in rs),
+        }
+
+    safe = [r for r in out if not r.get("major")]
+    return ([one("deps/nightly", safe)] if safe else []) + [one(f"deps/major-{r['id']}", [r]) for r in out if r.get("major")]
+
+
 def check(ids: list[str] | None = None, tiers: list[str] | None = None, workers: int | None = None) -> list[dict]:
     comps = [c for c in load() if (not ids or c["id"] in ids) and (not tiers or c.get("licence_fit_for_core") in tiers)]
     if workers is None:

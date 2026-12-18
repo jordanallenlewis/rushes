@@ -148,3 +148,54 @@ def test_check_marks_major_rows(monkeypatch):
     assert deps.check_one(c)["major"] is False
     monkeypatch.setattr(deps, "latest", lambda src: "2.9.1")
     assert deps.check_one(c)["major"] is False
+
+
+def _row(cid, pinned, latest, *, major=False, auto=True, status="outdated"):
+    return {"id": cid, "pinned": pinned, "latest": latest, "status": status, "auto_bump": auto, "major": major}
+
+
+def test_bump_sets_keep_each_major_alone():
+    """Routine updates travel together on deps/nightly; each major one is its own set (its own job and branch)."""
+    from rushes import deps
+
+    rows = [
+        _row("a", "1.0.0", "1.0.1"),
+        _row("torch", "2.9.1", "3.0.0", major=True),
+        _row("b", "2.1.0", "2.2.0"),
+        _row("np", "1.26.0", "2.0.0", major=True),
+        _row("vend", "1.0.0", "1.1.0", auto=False),  # reported, never bumped unattended
+        _row("cur", "1.0.0", "1.0.0", status="current"),
+    ]
+    sets = deps.bump_sets(rows)
+    assert [(s["branch"], s["pins"]) for s in sets] == [
+        ("deps/nightly", "a=1.0.1 b=2.2.0"),
+        ("deps/major-torch", "torch=3.0.0"),
+        ("deps/major-np", "np=2.0.0"),
+    ]
+    assert sets[0]["notes"] == "- `a`: 1.0.0 -> 1.0.1\n- `b`: 2.1.0 -> 2.2.0\n"
+    assert deps.bump_sets([_row("torch", "2.9.1", "3.0.0", major=True)])[0]["branch"] == "deps/major-torch"
+    assert deps.bump_sets([]) == []
+
+
+def test_nightly_workflow_tests_and_publishes_each_set_alone():
+    """A safe bump plus a major bump that breaks the suite: the safe set must still be tested and published. The workflow
+    runs every set from deps.bump_sets as its own matrix job (fail-fast off), and each job applies, tests and publishes
+    only its own set, so the failing major job cannot stop the deps/nightly job."""
+    import yaml
+
+    from rushes import deps
+
+    wf = yaml.safe_load((ROOT / ".github" / "workflows" / "deps-nightly.yml").read_text())
+    jobs = wf["jobs"]
+    assert jobs["check"]["permissions"] == {"contents": "read"}
+    bump = jobs["bump"]
+    assert bump["needs"] == "check" and bump["permissions"] == {"contents": "write"}
+    assert bump["strategy"]["fail-fast"] is False
+    assert bump["strategy"]["matrix"] == {"set": "${{ fromJSON(needs.check.outputs.sets) }}"}
+    assert bump["env"]["PINS"] == "${{ matrix.set.pins }}" and bump["env"]["BRANCH"] == "${{ matrix.set.branch }}"
+    runs = [s.get("run", "") for s in bump["steps"]]
+    # every step that applies pins or pushes reads only this job's set
+    assert all("steps.check" not in r and "SAFE" not in r and "MAJOR" not in r for r in runs)
+    assert sum('publish "$BRANCH"' in r for r in runs) == 1
+    sets = deps.bump_sets([_row("a", "1.0.0", "1.0.1"), _row("torch", "2.9.1", "3.0.0", major=True)])
+    assert len(sets) == 2 and sets[0]["branch"] == "deps/nightly" and "torch" not in sets[0]["pins"]

@@ -23,7 +23,9 @@ re-installs Python packages, so a bumped binary or npm pin is not actually exerc
   notes link and the comparison summary.
 - As built: routine updates go together on the branch `deps/nightly`; a major update (a new major version, a new minor
   version of a 0.x release, or a minor jump of three or more, `deps.is_major`) goes alone on `deps/major-<id>`, so one
-  risky upgrade never holds back the others. Each branch becomes its own pull request with the usual review and CI.
+  risky upgrade never holds back the others. Each set (`deps.bump_sets`) is applied on top of main, tested and pushed
+  in its own job (a matrix with fail-fast off), so a major update that breaks the suite fails only its own job. Each
+  branch becomes its own pull request with the usual review and CI.
 - Components with `auto_bump: false` (plugins, models, anything behind gated downloads) get an issue, not a PR.
 - `rushes deps check` gives users the same report locally.
 - A registry test fails CI if a core-tier component carries a plugin-tier licence flag, or a stage default names a

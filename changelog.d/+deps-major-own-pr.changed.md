@@ -1,1 +1,1 @@
-The nightly component update puts a major upgrade (a new major version, a new 0.x minor, or a minor jump of three or more) in its own pull request, so routine updates are no longer held back by it; `rushes deps check --json` rows carry a `major` field.
+The nightly component update puts a major upgrade (a new major version, a new 0.x minor, or a minor jump of three or more) in its own pull request, tested and pushed in its own job, so routine updates are no longer held back by it even when it breaks the suite; `rushes deps check --json` rows carry a `major` field.
