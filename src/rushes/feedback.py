@@ -638,7 +638,12 @@ def apply_to_run(ctx: Any, base_profile: Any, *, force: bool = False, dry_run: b
             # the base profile's [llm], never the take layer: edits.json must not choose where notes are sent;
             # style notes are proposed and checked on top of the take's values as they are after this apply
             take_prof = with_take_values(base_profile, new.get("profile") or {}, "edits.json")
-            proposals, profile_proposal, pwarn = propose(Provider(base_profile.section("llm")), pack, res["for_agent"], take_prof)
+            from .disclosure import bound  # noqa: PLC0415
+
+            with bound(ctx):  # the notes hold transcript text: a remote model gets them only after the take's check
+                proposals, profile_proposal, pwarn = propose(
+                    Provider(base_profile.section("llm")), pack, res["for_agent"], take_prof
+                )
         recs = [
             {k: r[k] for k in ("entry", "id", "action", "rev", "section", "changes")} | {"at": now()}
             for r in res["applied"] + res["approved"]

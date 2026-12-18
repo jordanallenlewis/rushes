@@ -9,7 +9,9 @@ screen is blurred by the render instead of failing the run: the stage writes ``w
 
 from __future__ import annotations
 
-from .. import privacy
+from pathlib import Path
+
+from .. import disclosure, privacy
 from .. import redact as redact_mod
 from ..artifacts import read_artifact, write_artifact
 from ..detect import PII, gitleaks, luhn, scan_text  # noqa: F401 - the text detectors, re-exported
@@ -195,6 +197,35 @@ def _rebuild(ctx: Ctx, edl: dict, drop: set[int]) -> bool:
     return True
 
 
+def _ocr_detector() -> str:
+    """The OCR engine and its version, and the sampling step: part of every OCR coverage record."""
+    from importlib.metadata import PackageNotFoundError, version  # noqa: PLC0415
+
+    try:
+        return f"rapidocr {version('rapidocr')}, a frame every {OCR_STEP:g} s"
+    except PackageNotFoundError:
+        return "rapidocr absent"
+
+
+def _records(ctx: Ctx, edl: dict, ocr_cov: dict[str, str]) -> list[dict]:
+    """Coverage records (INV-54): source digest, member, modality, interval, detector and version, policy revision,
+    state. The transcript's comes from ``rushes.privacy``; each picture rush gets one for OCR (``off`` / ``sampled``
+    / ``failed``) over the kept pieces it was sampled on."""
+    from ..cache import hashes_memo, rush_hash  # noqa: PLC0415
+
+    tr = {k: v for k, v in disclosure.transcript_coverage(ctx).items() if k != "hits"}
+    spans = [[float(p["src0"]), float(p["src1"])] for p in edl["pieces"]]
+    out = [tr]
+    for role, src, _ in members(ctx, edl):
+        state = ocr_cov.get(role, "off")
+        digest = rush_hash(Path(src), hashes_memo(ctx.outdir)) if Path(src).exists() else None
+        out.append(
+            {"source": digest, "member": role, "modality": "ocr", "interval": spans, "detector": _ocr_detector(),
+             "policy": disclosure.policy_revision(ctx), "state": state}
+        )  # fmt: skip
+    return out
+
+
 def _refuse_exports(ctx: Ctx) -> None:
     """A restricted project keeps no editable-timeline export (it references the original media)."""
     why = privacy.restricted(ctx)
@@ -232,7 +263,9 @@ def scan(ctx: Ctx) -> None:
     edl = read_artifact(ctx.w("edl.json"), "edl")
     all_sents = read_artifact(ctx.w("sentences.json"), "sentences")
     if not ctx.p("scan.enabled", True):
+        off = {role: "off" for role, _, _ in members(ctx, edl)}
         res = {"enabled": False, "hits": [], "review": [], "redacted": []}
+        res["coverage"] = {"transcript": "off", "ocr": off, "records": _records(ctx, edl, off)}
         write_artifact(ctx.w("scan.json"), "scan", dict(res, **_prohibited(ctx, all_sents, set(), [])))
         _rebuild(ctx, edl, set())
         edl = read_artifact(ctx.w("edl.json"), "edl")
@@ -280,7 +313,7 @@ def scan(ctx: Ctx) -> None:
     hits = [h if h not in redacted else dict(safe[redacted.index(h)], blurred=True) for h in hits]
     res = {"enabled": True, "policy": policy, "hits": hits, "review": review if policy != "warn" else [], "redacted": safe}
     res.update(_prohibited(ctx, all_sents, drop, redacted))
-    res["coverage"] = {"transcript": "complete", "ocr": ocr_cov}  # every sentence's text; OCR per member
+    res["coverage"] = {"transcript": "complete", "ocr": ocr_cov, "records": _records(ctx, edl, ocr_cov)}
     write_artifact(ctx.w("scan.json"), "scan", res)
     boxes = build_redactions(ctx, edl, boxes_from, blur)
     write_artifact(ctx.w("redact.json"), "redact", {"boxes": boxes})
