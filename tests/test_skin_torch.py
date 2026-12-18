@@ -471,3 +471,24 @@ def test_pieces_retouched_at_once_match_the_numpy_frames(ctx_factory, tmp_path, 
         assert got["face_frames"] == rec["face_frames"] and got["outside_changed"] == rec["outside_changed"] == 0
         for k in ("change_mean", "texture", "texture_kept", "mask_softness", "patch_gradient", "shimmer"):
             assert got[k] == pytest.approx(rec[k], rel=0.02, abs=2e-6), (key, k)
+
+
+@pytest.mark.parametrize("r", [2.5, 7.9, 23.4, 33.2])
+def test_rocm_grows_by_disc_rows_past_a_small_radius(monkeypatch, r):
+    """On ROCm a wide direct convolution asks MIOpen for an im2col workspace of many GB (6.8 GB for a 4K face): past
+    `ROCM_DIRECT_GROW_R` the grow takes the disc-row path, which needs none, with the same pixels as the reference."""
+    m = np.zeros((150, 130), np.float32)
+    m[60:80, 40:45] = 1
+    m[140, 120] = 1
+    rocm = torch.device("cuda")
+    monkeypatch.setattr(torch.version, "hip", "7.2", raising=False)
+    assert gt._direct_grow(rocm, 3) and not gt._direct_grow(rocm, 5)
+    assert gt._direct_grow(torch.device("cpu"), 30) and not gt._direct_grow(torch.device("cpu"), 33)
+    monkeypatch.setattr(gt, "_direct_grow", lambda device, R: R <= gt.ROCM_DIRECT_GROW_R)  # as on ROCm, on the CPU
+
+    def no_conv(*a, **k):  # noqa: ANN002, ANN003, ANN202
+        raise AssertionError("a wide grow ran as a direct convolution")
+
+    if int(np.floor(r)) > gt.ROCM_DIRECT_GROW_R:
+        monkeypatch.setattr(gt.F, "conv2d", no_conv)
+    assert np.array_equal(gt.grow(torch.from_numpy(m), r).numpy(), ref._grow(m, r))

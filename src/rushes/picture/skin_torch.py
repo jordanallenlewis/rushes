@@ -160,6 +160,17 @@ FFT_BLOCK = 128
 # devices whose torch builds have FFT kernels for every supported torch (>= 2.2): MPS gained them only in 2.3 and
 # other backends vary, so wide grows elsewhere run as disc rows (`_grow_rows`), which needs no FFT
 FFT_DEVICES = ("cpu", "cuda")
+# On ROCm, MIOpen runs a wide direct convolution through im2col: a 65 px disc over a 4K face box asked for a 6.8 GB
+# workspace in one allocation (on an integrated GPU that is host RAM). Past this radius ROCm grows by disc rows, which
+# needs no workspace and gives the same 0/1 plane.
+ROCM_DIRECT_GROW_R = 4
+
+
+def _direct_grow(device: torch.device, R: int) -> bool:
+    """Whether a grow of radius ``R`` runs as one direct convolution on ``device``."""
+    if R > DIRECT_GROW_R:
+        return False
+    return not (device.type == "cuda" and getattr(torch.version, "hip", None) and R > ROCM_DIRECT_GROW_R)
 
 
 @functools.lru_cache(maxsize=64)
@@ -194,10 +205,10 @@ def grow(m: torch.Tensor, r: float) -> torch.Tensor:
     k = _disc(r, m.device)
     R = k.shape[0] // 2
     h, w = on.shape
-    if R > DIRECT_GROW_R and m.device.type not in FFT_DEVICES:
-        hit = _grow_rows(on, r)
-    elif R <= DIRECT_GROW_R:
+    if _direct_grow(m.device, R):
         hit = F.conv2d(F.pad(on, (R, R, R, R))[None, None], k[None, None])[0, 0]
+    elif R <= DIRECT_GROW_R or m.device.type not in FFT_DEVICES:
+        hit = _grow_rows(on, r)
     else:  # wide grows (4K faces): the same correlation through the FFT; counts are whole numbers, so > 0.5 is exact
         # (sizes rounded up to whole blocks, so the FFT plans are reused from frame to frame instead of rebuilt)
         H, W = -(-(h + 2 * R) // FFT_BLOCK) * FFT_BLOCK, -(-(w + 2 * R) // FFT_BLOCK) * FFT_BLOCK
