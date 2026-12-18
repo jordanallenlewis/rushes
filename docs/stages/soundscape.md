@@ -78,6 +78,25 @@ Every audio file needs a licence file next to it, `<name>.licence.json`:
 `kind` is `music`, `ambience` or `sfx`. `mood` is one of calm, warm, upbeat and focus. `bpm` and `beat0` (the first
 beat, in seconds) are optional.
 
+### Import a library folder
+
+Writing a licence file per file is slow for a pack of hundreds of sounds. Instead, `rushes style audio <folder>` imports
+the whole folder:
+
+- **One licence declaration per folder.** A `licence.json` (`licence`, `source`, `author`, optional `terms`) covers
+  every audio file under its folder. A deeper `licence.json` or a file's own `<name>.licence.json` wins.
+- **Auto-tags.** The kind comes from the length (under 6 s: sfx), a beat or a changing level (music), or a steady level
+  (ambience). BPM and the first beat come from the beat tracker, refitted to the onset peaks, and the first downbeat
+  from the bar phase with the strongest onsets. The mood comes from the tempo: under 64 bpm focus, 64-85 calm,
+  85-100 warm, 100 and over upbeat. A tag the tagger is unsure of stays blank.
+- **`rushes-tags.csv`**, one row per file, in the folder. Edit a row to correct it. A row that differs from what the
+  tagger wrote is yours: it is marked `by = creator`, it wins over the tagger, and a re-import keeps it. Music uses
+  the first downbeat as its beat grid.
+- **Untagged and unlicensed files** are listed by the command. A file with no kind, or music with no mood, is untagged:
+  in a folder with a table, the soundscape treats it like an unlicensed file and never chooses it.
+
+Then set `sound.library` to the folder.
+
 Accepted licences are CC0, public domain, or any other licence with its `terms` written out (a purchased or written
 grant). A licence marked `NC` (non-commercial) is refused.
 
