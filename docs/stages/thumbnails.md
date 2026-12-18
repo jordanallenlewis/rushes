@@ -18,7 +18,7 @@ Presenter source frames receive the same measured, take-wide camera exposure cur
    is never generated or reshaped. A still that fails is left out. Every still's verdict, hash and reason is in
    `thumbnails.json` under `subject_stills`, and each item's `subject_source` says whether its face is a still or a take
    frame and why.
-1. `pick_frame_scores` searches the whole non-redacted presenter take. Before expression ranking, it keeps only frames
+1. `pick_frame_scores` searches the whole non-redacted presenter take, never a sentence the scan dropped (any prohibited span in `work/scan.json`). Before expression ranking, it keeps only frames
    whose source face box leaves room for the whole head and hair plus side margins, and logs the passing count. Only
    when none pass does it retain the best cropped-head frames and mark them `head_cropped`. The stage then offers only the
    picks that pass `frame_flattering` (eyes open, mouth closed or smiling, face sharp; a frame whose face was not measured never

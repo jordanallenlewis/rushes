@@ -1,0 +1,1 @@
+Rushes no longer sends rush media to a remote worker on a public address unless `RUSHES_REMOTE_TRUSTED=1` says it is your own machine. Workers on your own network, including Tailscale, are used as before.
