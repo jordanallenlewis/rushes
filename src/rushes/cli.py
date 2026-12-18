@@ -206,6 +206,21 @@ def cmd_draft(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_style(args: argparse.Namespace) -> int:
+    from .style import import_kit  # noqa: PLC0415
+    from .util import log  # noqa: PLC0415
+
+    out = Path(args.out).expanduser() if args.out else Path.home() / ".config" / "rushes" / "profiles"
+    name = args.name or Path(args.folder).resolve().name
+    data = import_kit(Path(args.folder).expanduser(), out, name=name, extends=args.extends, force=args.force)
+    for w in data["warnings"]:
+        log(f"style import: {w}")
+    for b in data["backups"]:
+        log(f"style import: kept the replaced file as {b}")
+    _out(args, data, f"PROFILE: {data['profile']} (brand: {data['brand']}); see it with: rushes profile explain {name}")
+    return 0
+
+
 def cmd_status(args: argparse.Namespace) -> int:
     from .pipeline import STAGE_NAMES, Ctx, load_schedule, load_state  # noqa: PLC0415
 
@@ -1501,6 +1516,17 @@ def build_parser() -> argparse.ArgumentParser:
         "--replay", nargs="?", const="on", choices=["on", "strict"], help="answer model calls from each clip's reply cache"
     )
     p.set_defaults(fn=cmd_eval)
+
+    p = sub.add_parser("style", help="import a brand kit folder (fonts, colours, logo, .cube LUT) as a profile")
+    style_commands = p.add_subparsers(dest="action", required=True)
+    q = style_commands.add_parser("import", help="write brand-<name>.toml, <name>.toml and <name>.tokens.json")
+    q.add_argument("folder")
+    q.add_argument("--name", help="profile name (default: the folder's name)")
+    q.add_argument("--extends", default="talking-head", help="profile the new one builds on (default talking-head)")
+    q.add_argument("--out", help="where to write (default ~/.config/rushes/profiles)")
+    q.add_argument("--force", action="store_true", help="replace a profile of that name (its files are kept as .bak-<time>)")
+    q.add_argument("--json", action="store_true")
+    q.set_defaults(fn=cmd_style)
 
     p = sub.add_parser("status", help="stage table for a take")
     p.add_argument("take")
