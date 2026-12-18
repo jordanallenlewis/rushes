@@ -49,6 +49,13 @@
     "type": "string"
    }
   },
+  "provenance": {
+   "type": "object",
+   "description": "Where imported values came from: dotted key -> source (written by rushes style import; profile explain shows it).",
+   "additionalProperties": {
+    "type": "string"
+   }
+  },
   "stages": {
    "type": "object",
    "additionalProperties": false,

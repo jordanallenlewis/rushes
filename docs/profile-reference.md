@@ -15,6 +15,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `brand` | string | Path to a brand.toml (fonts, colours, logo, links), relative to this profile file. |
 | `platforms` | array | Delivery targets checked by QA and used by package/shorts (youtube, shorts, tiktok, reels, vimeo, linkedin). |
 | `changelog` | array | One line per edit, newest last, so the format's evolution stays readable. |
+| `provenance` | object | Where imported values came from: dotted key -> source (written by rushes style import; profile explain shows it). |
 
 ## [stages]
 

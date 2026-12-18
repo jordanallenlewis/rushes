@@ -220,6 +220,7 @@ class Profile:
     values: dict[str, Any]  # flat dotted keys -> value
     source: dict[str, str] = field(default_factory=dict)  # flat key -> file it came from
     chain: list[Path] = field(default_factory=list)
+    provenance: dict[str, str] = field(default_factory=dict)  # flat key -> where an imported value came from
     platforms: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     def get(self, key: str, default: Any = None) -> Any:
@@ -243,7 +244,7 @@ class Profile:
 
 def _layer(flat: dict[str, Any], source: dict[str, str], data: dict[str, Any], label: str) -> None:
     for k, v in flatten(data).items():
-        if k in ("extends",):
+        if k in ("extends",) or k.startswith("provenance."):
             continue
         flat[k] = v
         source[k] = label
@@ -277,9 +278,11 @@ def load(
     _agent_guard(chain)
     flat: dict[str, Any] = {}
     source: dict[str, str] = {}
+    provenance: dict[str, tuple[str, str]] = {}  # `rushes style import`'s [provenance]: key -> (layer, where from)
     brand_file: Path | None = None
     for f in reversed(chain):
         data = _read(f)
+        provenance.update({str(k): (str(f), str(v)) for k, v in (data.get("provenance") or {}).items()})
         if "brand" in data:
             if not isinstance(data["brand"], str):
                 raise ProfileError(
@@ -291,7 +294,9 @@ def load(
     if brand_file is not None:
         if not brand_file.exists():
             raise ProfileError(f"brand file not found: {brand_file}")
-        b = _read(brand_file).get("brand", {})
+        bdata = _read(brand_file)
+        b = bdata.get("brand", {})
+        provenance.update({f"brand_values.{k}": (str(brand_file), str(v)) for k, v in (bdata.get("provenance") or {}).items()})
         for k, v in b.items():
             if k in ("font_dir", "logo") and v:
                 v = str((brand_file.parent / v).expanduser().resolve())
@@ -321,6 +326,7 @@ def load(
         flat["name"] = path.stem
         source["name"] = str(path)
     prof = Profile(name=path.stem, path=path, values=flat, source=source, chain=chain)
+    prof.provenance = {k: note for k, (layer, note) in provenance.items() if source.get(k) == layer}  # not if overridden
     if validate_it:
         errs = validate(prof)
         if errs:
@@ -489,6 +495,8 @@ def explain(prof: Profile) -> list[tuple[str, Any, str]]:
             if src == base
             else (src.replace(str(BUILTIN.resolve()) + os.sep, "built-in:") if src.startswith(str(BUILTIN.resolve())) else src)
         )
+        if k in prof.provenance:
+            label += f" (imported from {prof.provenance[k]})"
         rows.append((k, prof.values[k], label))
     return rows
 
