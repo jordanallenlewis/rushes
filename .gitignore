@@ -9,6 +9,7 @@ build/
 .ruff_cache/
 .coverage
 _rushes/
+_eval/
 *.local.toml
 .env
 client_secret*.json
