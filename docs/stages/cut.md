@@ -199,6 +199,25 @@ On the README demo take (NASA GSFC interview, 52.3 s; hand-labelled fixture in
 `tests/fixtures/disfluency/`): 13 candidates, every labelled filler and false start, all 13 cut, precision 1.0,
 recall 1.0; 52.3 s -> 43.7 s.
 
+## Earned-value selection (opt-in)
+
+With `cut.selector = "earned-value"`, the words engine first builds today's cut: the baseline, after every edge
+pass and privacy drop. It then asks the selector (`rushes.direct.select`) which of the baseline's sentences do not
+pay for their screen time. The selector solves this exactly, per chapter, with one unit per sentence.
+
+- **Value:** salience from `plan` (emotion for turns, emphasis and punchlines; information for numbers and key
+  points), plus story for every kept sentence, and almost nothing for a fragment. Screen time costs
+  `cut.selector_density` per second.
+- **Fixed sentences:** the first and last sentences and user keeps are never dropped.
+- **Linked sentences:** a sentence that starts with "this", "it" or "they" needs the one before it. A sentence
+  that starts with "but", "only" or "unless" stays with the claim before it.
+- **Repeats:** near-repeats in a chapter cost the weaker telling.
+
+The drops go in before user keeps, the edge passes run again, and the result is intersected with the baseline, so
+the selector can only ever remove sentences. Privacy drops still apply after every keep. If the result fails
+validation, the cut falls back to the baseline and says so in the warnings. `work/selection.json` lists the drops
+and the digests of what they were computed from. The screen-tutorial profile ignores the flag.
+
 ## GPU and hardware
 
 CPU only.
