@@ -45,6 +45,21 @@ never carries a maintainer's or contributor's personal brand (their logo, intro 
 | Graphics palette | `#ededef`, `#a9a9b2`, `#6b6b75` | Default stroke colours for motion graphics (`graphics/cinetic`) |
 | Type | Inter; JetBrains Mono for code and figures | Both under the SIL Open Font License |
 
+### Launch films: the Aurora palette
+
+Release and launch films may add the Aurora palette on top of the tokens above. Each colour carries one meaning and is
+never decoration:
+
+| Token | Value | Meaning |
+| --- | --- | --- |
+| Cut | `#FF3DCB` | Something Rushes removes or proposes to remove |
+| Built | `#7B61FF` | Something Rushes built or reasoned (layers, decision reasons) |
+| You | `#2EE6B6` | Something the person did (Undo, Keep, a config change, Star) |
+| Paper | `#f4f4f2` | Light ground for config and code panels |
+
+Colour fields, gradients and glows in these hues are allowed behind type and footage. The mark itself stays one solid
+colour as described above: no Aurora colours, gradients or glows on it.
+
 A profile's own `[brand]` and `[graphics.params] palette` replace these for a user's videos; that is their brand, not
 Rushes'.
 

@@ -25,7 +25,7 @@ import functools
 import importlib.util
 import os
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from .ports import EngineCtx, EngineError, Port
@@ -36,7 +36,15 @@ class AsrReq:
     audio: Path
     model: str = "small"
     language: str = "en"  # "auto": detect
-    prompt: str | None = None
+    prompt: str | None = None  # initial prompt: conditions the first 30 s window only (faster-whisper 1.2.1, see below)
+    # text that conditions EVERY window (faster-whisper ``hotwords``): the verbatim primer and the vocabulary pack.
+    # Optional on the wire: a worker on an older build ignores it and transcribes as before.
+    hotwords: str | None = field(default=None, metadata={"wire_optional": True})
+
+
+# Windows of silence longer than this (s) are checked for hallucinated words and skipped (faster-whisper; it needs
+# word_timestamps, which are always on here). Inventions in long pauses otherwise reach the cut and the captions.
+HALLUCINATION_SILENCE_S = 2.0
 
 
 @dataclass(frozen=True)
@@ -154,13 +162,18 @@ def faster_whisper(req: AsrReq, ctx: EngineCtx) -> AsrRes:
         # Decode here and hand over samples: given a path, faster-whisper decodes through PyAV, whose keyword API
         # changed under it (av 19 dropped metadata_errors) and broke clean installs.
         audio, _sr = sf.read(str(req.audio), dtype="float32", always_2d=True)
+        # With condition_on_previous_text off, faster-whisper 1.2.1 moves prompt_reset_since past every window, so
+        # initial_prompt reaches only the first 30 s; hotwords go into every window's prompt (WhisperModel.get_prompt).
+        # vad_filter stays off: VAD drops the short sounds (uh, um) the trims need.
         segs, info = model.transcribe(
             audio.mean(axis=1),
             language=None if req.language == "auto" else req.language,
             word_timestamps=True,
             vad_filter=False,
             condition_on_previous_text=False,
-            initial_prompt=req.prompt,
+            initial_prompt=None if req.hotwords else req.prompt,  # with hotwords the primer is already in them
+            hotwords=req.hotwords,
+            hallucination_silence_threshold=HALLUCINATION_SILENCE_S,
         )
         words = []
         for s in segs:

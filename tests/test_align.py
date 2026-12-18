@@ -124,7 +124,7 @@ def test_whisper_cpp_gets_the_prompt(ctx_factory, monkeypatch, tmp_path):
     monkeypatch.setattr(tr, "run", fake_run)
     language = {}
     tr.whisper_cpp(ctx, tmp_path / "v.wav", "So, uh, we", language_out=language)
-    assert seen["cmd"][-2:] == ["--prompt", "So, uh, we"]
+    assert seen["cmd"][-3:] == ["--prompt", "So, uh, we", "--carry-initial-prompt"]
     assert language == {"language": "en"}
     tr.whisper_cpp(ctx, tmp_path / "v.wav", None)
     assert "--prompt" not in seen["cmd"]

@@ -36,11 +36,12 @@ Whisper models tend to drop fillers and repeats, so filler handling does not rel
 | `transcribe.model` | `"small"` | faster-whisper model name (tiny, base, small, medium, large-v3, large-v3-turbo, distil-*). |
 | `transcribe.whisper_cpp_model` | `""` | Path to a ggml model for whisper.cpp. The environment variable `RUSHES_WHISPER_MODEL` overrides it. |
 | `transcribe.language` | `"en"` | Spoken language code, or `auto`. |
+| `transcribe.vocabulary` | `[]` | Names and terms the recogniser should spell right. Sent with the `lint.proper` spellings to every 30 s window (faster-whisper `hotwords`, whisper.cpp `--prompt` with `--carry-initial-prompt`); at most 40 terms. Listed in `transcribe.json` `vocabulary`. |
 | `transcribe.sentence_gap` | `1.6` | A pause longer than this (seconds) also ends a sentence once it has 4 or more words. |
 | `transcribe.verbatim` | `"auto"` | `on`: prime the recogniser with a disfluent prompt so it writes fillers ("uh", "um") down instead of dropping them and stretching the next word over them. `auto`: on when `cut.fillers`, `cut.repeats` or `cut.false_starts` is `remove`. `off`. No prompt for `transcribe.language = auto` (a prompt in one language would steer the detection). |
 | `transcribe.align` | `"auto"` | `ctc`: force-align the words on the audio (wav2vec2-base-960h, Apache-2.0, on onnxruntime; English), 20 ms word onsets. `none`: the recogniser's times. `auto`: `ctc` when word-level trims are on and the model is fetched (for a `.srt`/`.vtt` sidecar too; a JSON sidecar's times are taken as exact). |
 | `hardware.accel` | `"auto"` | Used to pick the faster-whisper device. |
-| `lint.proper` | `{}` | Spelling fixes applied to words: lower-case word to correct form. |
+| `lint.proper` | `{}` | Spelling fixes applied to words: lower-case word to correct form. The correct forms also go to the recogniser as vocabulary. |
 
 Environment: `RUSHES_WHISPER_BIN` (path to `whisper-cli`), `RUSHES_WHISPER_MODEL`, `RUSHES_MODELS` (faster-whisper model download folder).
 
@@ -67,7 +68,15 @@ verbatim prompt, and `auto` sends the prompt only when the words will be aligned
 (`examples/sample-take`, one "Um."), faster-whisper `tiny`, `base` and `small` all wrote no filler without the prompt
 and all three wrote it with the prompt. The run then says so with a notice, even when no trim was found. The model
 size matters less than the prompt; the default `small` (or larger) is the safe choice for real takes, and `tiny` is
-for quick tests. Alignment needs onnxruntime (the `align`
+for quick tests.
+
+The primer and the vocabulary reach **every** 30 s window, not only the first. faster-whisper (1.2.1) with
+`condition_on_previous_text` off resets the prompt after each window, so an initial prompt alone primes only the
+first 30 s; Rushes sends both as `hotwords`, which go into every window's prompt. whisper.cpp gets them as `--prompt`
+with `--carry-initial-prompt`. On a 5-minute public-domain NASA interview (faster-whisper `small`, CPU), the fillers
+written after 0:30 went from 0 of 44 with the initial prompt to 42 of 44; on a generated names-heavy clip the word
+error rate fell from 0.54 to 0.29 with the names as vocabulary. faster-whisper also skips likely hallucinations in
+silences over 2 s (`hallucination_silence_threshold`). Alignment needs onnxruntime (the `align`
 extra, also in `rushes[all]`) and the model, which is in the core set:
 
 ```
@@ -161,7 +170,7 @@ is read and its emissions kept), so about 2.8 GB for an hour; streaming the audi
 | whisper.cpp | cuda, vulkan, metal, rocm, cpu |
 | faster-whisper | cuda, cpu |
 
-whisper.cpp uses whatever backend the `whisper-cli` binary was built with; Rushes does not choose it. For faster-whisper, `hardware.accel = auto` or `cuda` uses a CUDA device when CTranslate2 can see one (float16), otherwise CPU int8. A GPU start-up failure falls back to CPU. Run `rushes doctor` to see what was detected.
+whisper.cpp uses whatever backend the `whisper-cli` binary was built with; Rushes does not choose it. For faster-whisper, `hardware.accel = auto` or `cuda` uses a CUDA device when CTranslate2 can see one (float16), otherwise CPU int8. A GPU start-up failure falls back to CPU. Run `rushes doctor` to see what was detected. whisper.cpp gets at most 4 CPU threads: its threads spin-wait, so on a busy machine more threads stall the decode instead of speeding it up.
 
 ## How to drive it
 

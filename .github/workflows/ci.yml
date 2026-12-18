@@ -10,18 +10,29 @@ name: CI
 #   suite, the end-to-end edits of the sample take, the time/CPU budgets, and the coverage gate enforced.
 # Every pull request reaches main through the merge queue, so nothing lands without the full tier.
 #
+# Labels: this workflow does NOT listen to `labeled`. Every label edit (priority, milestone, automerge, hold, ...)
+# would start a whole run and, through the concurrency group, cancel the one in flight; and a job skipped by an `if:`
+# still writes a check run under its name, so a skipped newer `lint` would hide a failed older `lint` on the same
+# commit (a skipped required check counts as passing). The label `full-ci` starts the full tier through
+# ci-full-label.yml, which calls this file (workflow_call) under the job name `full-ci`: its checks read
+# `full-ci / lint` etc., never the required names. Later pushes to a labelled PR run the full tier here directly
+# (FULL_CI below reads the PR's labels). tests/test_tooling.py keeps this rule.
+#
 # Where jobs run: GitHub-hosted ubuntu-latest (the repository variable CI_HOSTED is "true", and always on a fork).
 # Deleting CI_HOSTED sends this repository's jobs back to the maintainer's self-hosted pool (label box-public). The
 # steps work on both.
 on:
   push: {branches: [main]}
   pull_request:
-    types: [opened, synchronize, reopened, labeled]  # labeled: adding `full-ci` starts a full run
+    types: [opened, synchronize, reopened]  # never labeled/unlabeled/edited: see "Labels" above
   merge_group:
   workflow_dispatch:
+  workflow_call:  # from ci-full-label.yml only, when a PR gets the label `full-ci`
 permissions: {}
 concurrency:
-  group: ci-${{ github.ref }}
+  # A called run carries the caller's event (pull_request, action `labeled`): its own group, so it never cancels the
+  # PR's fast-tier run, whose checks are the required ones; re-adding `full-ci` cancels the older full run.
+  group: ci-${{ github.ref }}${{ github.event.action == 'labeled' && '-full-ci' || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   lint:
