@@ -54,6 +54,26 @@ def version_of(s: str) -> str:
     return m.group(1) if m else str(s).split()[0] if s else ""
 
 
+# A bump this far apart goes out on its own branch and pull request (deps/major-<id>), so one risky upgrade cannot hold
+# back the routine ones: a new major version, a new minor version of a 0.x release, or a minor jump of MINOR_JUMP or more
+# (e.g. a library that ships its breaking changes in minor releases, as PyTorch does).
+MINOR_JUMP = 3
+
+
+def is_major(pinned: str, latest: str) -> bool:
+    """True when moving the pin from ``pinned`` to ``latest`` is a major update (see MINOR_JUMP). Commit and model
+    revisions (no dotted version) are never major: they track a branch head."""
+    a, b = version_of(pinned), version_of(latest)
+    if not re.fullmatch(r"\d+(\.\d+)+", a) or not re.fullmatch(r"\d+(\.\d+)+", b):
+        return False
+    pa, pb = vkey(a) + (0, 0), vkey(b) + (0, 0)
+    if pb[0] != pa[0]:
+        return True
+    if pa[0] == 0:
+        return pb[1] != pa[1]
+    return pb[1] - pa[1] >= MINOR_JUMP
+
+
 def _get(url: str, timeout: int = 20) -> Any:
     req = urllib.request.Request(url, headers={"user-agent": "rushes-deps-check", "accept": "application/json"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
@@ -128,6 +148,7 @@ def check_one(c: dict) -> dict:
     # the pin without re-vendoring the files would record a revision that is not what ships
     allowed = c.get("auto_bump") is not False
     row["auto_bump"] = row["status"] == "outdated" and clean and row["tier"] in ("core", "plugin") and allowed
+    row["major"] = row["status"] == "outdated" and src["type"] not in ("github-commits", "hf") and is_major(pin, lv)
     return row
 
 

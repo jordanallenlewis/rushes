@@ -115,3 +115,36 @@ def test_vendored_components_are_never_auto_bumped(monkeypatch):
     assert row["status"] == "outdated" and row["auto_bump"] is False  # still reported, never bumped unattended
     free = dict(c, auto_bump=None)
     assert deps.check_one(free)["auto_bump"] is True  # the opt-out is what stops it, not the pin's shape
+
+
+def test_major_bumps_are_told_apart():
+    """A major update gets its own pull request; the routine ones travel together."""
+    from rushes import deps
+
+    assert deps.is_major("2.9.1", "3.0.0")  # new major
+    assert deps.is_major("0.4.2", "0.5.0")  # 0.x: a minor release may break
+    assert deps.is_major("2.9.1", "2.16.0")  # a long minor jump
+    assert not deps.is_major("2.28.0", "2.30.0")
+    assert not deps.is_major("1.46.6", "1.46.7")
+    assert not deps.is_major("0.1.1489", "0.1.1495")
+    assert not deps.is_major("v11.3.3", "11.3.4")
+    assert not deps.is_major("0123abc", "4567def")  # commits track a branch head
+
+
+def test_check_marks_major_rows(monkeypatch):
+    from rushes import deps
+
+    c = {
+        "id": "x",
+        "name": "X",
+        "licence_fit_for_core": "core",
+        "pinned_version": "2.9.1",
+        "update_source": {"type": "pypi", "id": "x"},
+    }
+    monkeypatch.setattr(deps, "latest", lambda src: "2.16.0")
+    row = deps.check_one(c)
+    assert row["status"] == "outdated" and row["auto_bump"] and row["major"]
+    monkeypatch.setattr(deps, "latest", lambda src: "2.9.2")
+    assert deps.check_one(c)["major"] is False
+    monkeypatch.setattr(deps, "latest", lambda src: "2.9.1")
+    assert deps.check_one(c)["major"] is False

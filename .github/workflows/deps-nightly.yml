@@ -30,15 +30,19 @@ jobs:
               raise SystemExit(f"rushes deps check --json gave no row list: {json.dumps(env)[:500]}")
           rows = env["data"]
           out = [r for r in rows if r.get("status") == "outdated" and r.get("auto_bump")]
-          lines = [f"- `{r['id']}`: {r['pinned']} -> {r['latest']}" for r in out]
+          # "<id>=<version>" so every branch below pins exactly what was checked and tested here
+          ver = lambda rs: " ".join(f"{r['id']}={r['latest']}" for r in rs)
           with open(os.environ["GITHUB_OUTPUT"], "a") as f:
               f.write("ids=" + " ".join(r["id"] for r in out) + "\n")
-          open("bump.md", "w").write("\n".join(lines) or "nothing to bump")
+              f.write("safe=" + ver([r for r in out if not r.get("major")]) + "\n")
+              f.write("major=" + ver([r for r in out if r.get("major")]) + "\n")
+          for r in out:
+              open(f"bump-{r['id']}.md", "w").write(f"- `{r['id']}`: {r['pinned']} -> {r['latest']}\n")
           PY
       - name: Bump pins
         if: steps.check.outputs.ids != ''
-        env: {IDS: "${{ steps.check.outputs.ids }}"}
-        run: for id in $IDS; do uv run rushes deps bump "$id"; done && uv run rushes deps docs
+        env: {BUMPS: "${{ steps.check.outputs.safe }} ${{ steps.check.outputs.major }}"}
+        run: for b in $BUMPS; do uv run rushes deps bump "${b%%=*}" --to "${b#*=}"; done && uv run rushes deps docs
       - name: Install bumped Python components and run the sample take through QA
         if: steps.check.outputs.ids != ''
         run: uv sync --group dev --upgrade && uv run pytest -q -n auto -m "not budget"
@@ -49,19 +53,40 @@ jobs:
           RUSHES_E2E_BUDGET_S: ${{ runner.environment == 'self-hosted' && '300' || '' }}
           RUSHES_DRAFT_CPU_RATIO: ${{ runner.environment == 'self-hosted' && '0.4' || '' }}
         run: uv run pytest -q -m budget
-      - name: Push the update branch (a box timer opens the PR)
+      - name: Push the update branches (a box timer opens the PRs)
         # Actions may not open PRs in this repo (that switch would also let workflows approve them), and a PR or push made with
-        # this token starts no CI. So the job only pushes deps/nightly; the box timer rushes-deps-pr opens the PR as the
+        # this token starts no CI. So the job only pushes branches; the box timer rushes-deps-pr opens a PR for each as the
         # maintainer, or reopens it so CI runs on a new head. Only the pins and their generated docs are committed, authored
         # as the maintainer like every commit in this repo.
+        # Routine updates go together on deps/nightly. A major update (deps.is_major: new major, 0.x minor, or a long minor
+        # jump) goes alone on deps/major-<id>, so one risky upgrade never holds back the others. All of them passed the suite
+        # above together. A branch whose pins already match what is pushed is left alone, so its head (and its review) stays.
         if: steps.check.outputs.ids != ''
-        env: {GH_TOKEN: "${{ github.token }}", REPO: "${{ github.repository }}"}
+        env:
+          GH_TOKEN: "${{ github.token }}"
+          REPO: "${{ github.repository }}"
+          SAFE: "${{ steps.check.outputs.safe }}"
+          MAJOR: "${{ steps.check.outputs.major }}"
         run: |
           # the maintainer's identity, read from main's last commit (every commit there is his), so no address is written here
           git config user.name "$(git log -1 --format=%an)"
           git config user.email "$(git log -1 --format=%ae)"
-          git switch -C deps/nightly
-          git add components/registry.yaml docs/components
-          git diff --cached --quiet && { echo "nothing to commit"; exit 0; }
-          printf 'deps: bump component pins\n\n%s\n' "$(cat bump.md)" | git commit -q -F -
-          git push --force "https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git" deps/nightly
+          base=$(git rev-parse HEAD)
+          url="https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git"
+          publish() {  # publish <branch> <id=version>...
+            local br=$1; shift
+            git reset -q --hard "$base" && git clean -qfd docs/components && git switch -q -C "$br" "$base"
+            for b in "$@"; do uv run rushes deps bump "${b%%=*}" --to "${b#*=}"; done
+            uv run rushes deps docs
+            git add components/registry.yaml docs/components
+            git diff --cached --quiet && { echo "$br: nothing to commit"; return 0; }
+            if git fetch -q "https://github.com/${REPO}.git" "$br" 2>/dev/null \
+               && git diff --cached --quiet FETCH_HEAD -- components/registry.yaml docs/components; then
+              echo "$br: already holds these pins; not pushed"; return 0
+            fi
+            printf 'deps: bump component pins\n\n%s\n' "$(for b in "$@"; do cat "bump-${b%%=*}.md"; done)" | git commit -q -F -
+            git push -q --force "$url" "$br"
+            echo "$br: pushed $(git rev-parse --short HEAD)"
+          }
+          [ -z "${SAFE// }" ] || publish deps/nightly $SAFE
+          for b in $MAJOR; do publish "deps/major-${b%%=*}" "$b"; done
