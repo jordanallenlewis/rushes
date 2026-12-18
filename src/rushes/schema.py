@@ -269,6 +269,12 @@ SPEC: dict[str, dict[str, tuple]] = {
             "at most 40 terms.",
             {"items": {"type": S}},
         ),
+        "batched": (
+            S,
+            "faster-whisper batched decoding over padded speech clips of at most 30 s: auto = on CUDA only (on a CPU it "
+            "is slower than one window after another), on, off.",
+            {"enum": ["auto", "on", "off"]},
+        ),
         "sentence_gap": (F, "A pause longer than this (s) also ends a sentence once it has 4+ words.", {"minimum": 0}),
         "verbatim": (
             S,
