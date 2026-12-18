@@ -541,7 +541,10 @@ def test_wedged_dns_worker_is_killed_by_deadline_without_leaking_a_thread_or_pro
     pid = int(pid_file.read_text())
     with pytest.raises(ProcessLookupError):
         os.kill(pid, 0)
-    assert set(threading.enumerate()) == threads_before
+    # The resolver runs in a child process and starts no thread, so nothing it started may still be alive. Compare
+    # only threads that are new since the snapshot: threads left by earlier tests in the same xdist worker (e.g. a
+    # server's daemon handler threads) can finish in the meantime and must not count (#492, #525).
+    assert [thread for thread in threading.enumerate() if thread not in threads_before] == []
 
 
 def test_capture_deadline_kills_a_wedged_browser_start_process_group(tmp_path, monkeypatch):
