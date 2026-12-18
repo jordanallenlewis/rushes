@@ -75,9 +75,28 @@ def _pad(x: torch.Tensor, py: int, px: int, mode: str) -> torch.Tensor:
     return x
 
 
+def _taps(p: torch.Tensor, k: torch.Tensor, n: int, dim: int) -> torch.Tensor:
+    """Correlation of padded ``p`` with the 1-D kernel ``k`` along ``dim``, as one multiply-add per tap: no
+    convolution library, no workspace and no host wait (the weights stay on the device)."""
+    acc = p.narrow(dim, 0, n) * k[0]
+    for i in range(1, k.numel()):
+        acc.addcmul_(p.narrow(dim, i, n), k[i])
+    return acc
+
+
 def _sep(x: torch.Tensor, ky: torch.Tensor | None, kx: torch.Tensor | None, mode: str) -> torch.Tensor:
-    """Separable correlation of every (H, W) plane of ``x`` (..., H, W) with 1-D kernels (odd length, centred)."""
+    """Separable correlation of every (H, W) plane of ``x`` (..., H, W) with 1-D kernels (odd length, centred).
+
+    On ROCm the kernels run as taps (`_taps`): MIOpen looks up a new algorithm for every input shape, and face boxes
+    change shape every frame, so a 1-D convolution there took 0.7-1.1 s per call on an AMD 890M; taps take 20-40 ms."""
     shape = x.shape
+    if _rocm(x.device):
+        y = x.reshape(-1, shape[-2], shape[-1])
+        if ky is not None:
+            y = _taps(_pad(y, ky.numel() // 2, 0, mode), ky, shape[-2], 1)
+        if kx is not None:
+            y = _taps(_pad(y, 0, kx.numel() // 2, mode), kx, shape[-1], 2)
+        return y.reshape(shape)
     y = x.reshape(-1, 1, shape[-2], shape[-1])
     if ky is not None:
         r = ky.numel() // 2

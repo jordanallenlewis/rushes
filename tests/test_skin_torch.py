@@ -495,3 +495,36 @@ def test_rocm_grows_by_disc_rows_past_a_small_radius(monkeypatch, r):
         monkeypatch.setattr(gt.F, "conv2d", no_conv)
         monkeypatch.setattr(torch.fft, "rfft2", no_conv)
     assert np.array_equal(gt.grow(torch.from_numpy(m), r).numpy(), ref._grow(m, r))
+
+
+@pytest.mark.parametrize("mode", ["reflect", "constant", "nearest"])
+def test_rocm_filters_by_taps_match_the_convolution(monkeypatch, mode):
+    """On ROCm the separable filters run as taps, not through MIOpen (a new algorithm search for every face-box shape):
+    the same planes as the convolution path, which is never called."""
+    rng = np.random.default_rng(3)
+    x = torch.from_numpy(rng.random((2, 3, 37, 29), dtype=np.float32))
+    k, k5 = gt._gauss_kernel(2.0, x.device), gt._gauss_kernel(5.0, x.device)
+    want = (
+        gt._sep(x, k, k, mode),
+        gt._sep(x, k5, None, mode),
+        gt._sep(x, None, k5, mode),
+        gt.uniform(x[0], 5),
+        gt.laplace(x[0, 0]),
+    )
+    monkeypatch.setattr(torch.version, "hip", "7.2", raising=False)
+    monkeypatch.setattr(gt, "_rocm", lambda device: True)
+
+    def no_conv(*a, **kw):  # noqa: ANN002, ANN003, ANN202
+        raise AssertionError("a separable filter ran through the convolution library on ROCm")
+
+    monkeypatch.setattr(gt.F, "conv2d", no_conv)
+    got = (
+        gt._sep(x, k, k, mode),
+        gt._sep(x, k5, None, mode),
+        gt._sep(x, None, k5, mode),
+        gt.uniform(x[0], 5),
+        gt.laplace(x[0, 0]),
+    )
+    for g, w in zip(got, want, strict=True):
+        assert g.shape == w.shape
+        torch.testing.assert_close(g, w, rtol=0, atol=2e-6)
