@@ -20,7 +20,7 @@ from pathlib import Path
 import numpy as np
 
 from .. import edges as edgelib
-from .. import selector
+from .. import privacy, selector
 from .. import trims as trimlib
 from ..artifacts import read_artifact, write_artifact
 from ..contract import RushesError
@@ -817,7 +817,16 @@ def edge_face_samples(ctx: Ctx) -> list[dict]:
 PARTLY_KEPT = re.compile(r"sentence (\d+) is only partly kept")
 
 
-def build_edl(ctx: Ctx, extra_cut: set[int] | None = None, _degraded: tuple[str, ...] = (), _selector: bool = True) -> dict:
+def build_edl(
+    ctx: Ctx,
+    extra_cut: set[int] | None = None,
+    _degraded: tuple[str, ...] = (),
+    _selector: bool = True,
+    prohibit: set[int] | None = None,
+) -> dict:
+    """The EDL. ``prohibit``: the scan's dropped sentences (default: the ones persisted in work/scan.json); they are
+    applied after every keep and after the selector, so neither edits.json nor a selection can bring them back
+    (``rushes.privacy``)."""
     ing = read_artifact(ctx.w("ingest.json"), "ingest")
     words = read_artifact(ctx.w("words.json"), "words")
     sents = read_artifact(ctx.w("sentences.json"), "sentences")
@@ -829,7 +838,8 @@ def build_edl(ctx: Ctx, extra_cut: set[int] | None = None, _degraded: tuple[str,
         log("cut: no transcript; using the silence engine")
         eng = "silence"
     ed = ctx.edits()
-    keep_ids = {int(x) for x in ed.get("keep", [])}
+    prohibit = privacy.scan_drops(ctx, sents) if prohibit is None else set(prohibit)
+    keep_ids = {int(x) for x in ed.get("keep", [])} - prohibit  # a keep never reaches a prohibited sentence
     env, floor, frag, key_sids = None, edgelib.FLOOR_MIN, {"start": None, "end": None}, set()
     if eng == "words" and ctx.w("voice.wav").exists():
         env = trimlib.envelope_file(ctx.w("voice.wav"), edgelib.HOP)
@@ -927,6 +937,7 @@ def build_edl(ctx: Ctx, extra_cut: set[int] | None = None, _degraded: tuple[str,
         cut, warn_edges = selector.apply(ctx, sents, cut, warn_edges, decide, keep_ids)
     else:
         ctx.w("selection.json").unlink(missing_ok=True)  # only a selection the cut applied is on disk
+    cut |= prohibit & {s["id"] for s in sents}  # privacy drops last: after every keep and the selector (INV-49)
     kept = {s["id"] for s in sents if s["id"] not in cut}
     db = float(ctx.p("cut.silence_db", -35))
     sent_of = {i: s["id"] for s in sents for i in range(s["w0"], s["w1"] + 1)}
@@ -1123,6 +1134,7 @@ def build_edl(ctx: Ctx, extra_cut: set[int] | None = None, _degraded: tuple[str,
             edl["master_offset_s"], edl["master_tail_s"] = intro_s, outro_s
     if intro is not None:
         edl["intro"] = intro
+    edl["scan_dropped"] = sorted(prohibit & {s["id"] for s in sents})  # the scan rebuilds when its drops differ
     if removed:
         edl["trimmed_words"] = sorted(removed)  # word-level trims (work/trims.json): captions leave these words out
     if dropped := trimlib.caption_only(found) - set(removed):
@@ -1157,10 +1169,13 @@ def build_edl(ctx: Ctx, extra_cut: set[int] | None = None, _degraded: tuple[str,
                 (extra_cut or set()) | gone,
                 (*_degraded, f"dropped sentences {sorted(gone)}: no sound under them (only partly kept)"),
                 _selector,
+                prohibit,
             )
     if rej and use_selector:  # INV-49: the selector never fails a cut; the baseline is restored and the reason kept
         log("cut: the earned-value selection does not validate; restoring the baseline cut: " + "; ".join(rej[:3]))
-        return build_edl(ctx, extra_cut, (*_degraded, "earned-value selection rejected by the validator: baseline kept"), False)
+        return build_edl(
+            ctx, extra_cut, (*_degraded, "earned-value selection rejected by the validator: baseline kept"), False, prohibit
+        )
     if rej:
         raise StageFailed(
             "EDL rejected by the validator:\n  " + "\n  ".join(rej),
