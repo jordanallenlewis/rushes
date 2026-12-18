@@ -75,9 +75,44 @@ def _pad(x: torch.Tensor, py: int, px: int, mode: str) -> torch.Tensor:
     return x
 
 
+def _band(n: int, k: torch.Tensor, mode: str) -> torch.Tensor:
+    """The (n, n) matrix ``M`` with ``M @ v`` the correlation of a length-``n`` vector ``v`` with the 1-D kernel ``k``
+    (odd length, centred) under padding ``mode``: each output row holds the kernel's weights at the input samples
+    its taps read, so the padding is folded in (reflect and nearest repeat edge samples; constant drops the taps
+    that fall outside). Built on the device, no host wait."""
+    r, taps = k.numel() // 2, k.numel()
+    dev = k.device
+    if mode == "constant":
+        src = torch.arange(-r, n + r, device=dev)
+        weight = (src >= 0) & (src < n)
+        src = src.clamp(0, n - 1)
+    elif mode == "nearest":
+        src, weight = torch.arange(-r, n + r, device=dev).clamp(0, n - 1), None
+    else:
+        src, weight = _reflect_index(n, r, dev), None
+    at = torch.arange(n, device=dev)[:, None] + torch.arange(taps, device=dev)[None, :]  # (out, tap) -> padded index
+    w = k[None, :].expand(n, taps)
+    if weight is not None:
+        w = w * weight[at]
+    m = torch.zeros((n, n), dtype=k.dtype, device=dev)
+    m.index_put_((torch.arange(n, device=dev)[:, None].expand(n, taps), src[at]), w, accumulate=True)
+    return m
+
+
 def _sep(x: torch.Tensor, ky: torch.Tensor | None, kx: torch.Tensor | None, mode: str) -> torch.Tensor:
-    """Separable correlation of every (H, W) plane of ``x`` (..., H, W) with 1-D kernels (odd length, centred)."""
+    """Separable correlation of every (H, W) plane of ``x`` (..., H, W) with 1-D kernels (odd length, centred).
+
+    On ROCm each kernel runs as one matrix product with its band matrix (`_band`). MIOpen looks up a new algorithm
+    for every input shape, and face boxes change shape every frame, so a 1-D convolution there took 0.7-1.1 s per
+    call on an AMD 890M. The products take about 11 ms, whatever the kernel's width."""
     shape = x.shape
+    if _rocm(x.device):
+        y = x.reshape(-1, shape[-2], shape[-1])
+        if ky is not None:
+            y = _band(shape[-2], ky.to(x.dtype), mode) @ y
+        if kx is not None:
+            y = y @ _band(shape[-1], kx.to(x.dtype), mode).T
+        return y.reshape(shape)
     y = x.reshape(-1, 1, shape[-2], shape[-1])
     if ky is not None:
         r = ky.numel() // 2
