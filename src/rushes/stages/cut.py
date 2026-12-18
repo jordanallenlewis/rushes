@@ -866,6 +866,8 @@ def build_edl(
 
     english = str(ctx.p("transcribe.language", "en")).split("-")[0] == "en"
 
+    sids = {s["id"] for s in sents}
+
     def decide(selected: set[int]) -> tuple[set[int], list[str]]:
         """The cut sentences and edge warnings, with the selector's drops ``selected`` applied before user keeps."""
         warn_edges: list[str] = []
@@ -929,6 +931,7 @@ def build_edl(
                 if tokens and tokens <= {"uh", "um", "er", "and", "so"} and tokens != {"and"}:
                     cut.add(s["id"])
         cut -= keep_ids
+        cut |= prohibit & sids  # privacy drops after every keep, so the selector already sees them gone (INV-49)
         return cut, warn_edges
 
     cut, warn_edges = decide(set())
@@ -937,7 +940,7 @@ def build_edl(
         cut, warn_edges = selector.apply(ctx, sents, cut, warn_edges, decide, keep_ids)
     else:
         ctx.w("selection.json").unlink(missing_ok=True)  # only a selection the cut applied is on disk
-    cut |= prohibit & {s["id"] for s in sents}  # privacy drops last: after every keep and the selector (INV-49)
+    cut |= prohibit & sids  # and after the selector: a selection never brings one back
     kept = {s["id"] for s in sents if s["id"] not in cut}
     db = float(ctx.p("cut.silence_db", -35))
     sent_of = {i: s["id"] for s in sents for i in range(s["w0"], s["w1"] + 1)}
