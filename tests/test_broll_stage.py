@@ -13,7 +13,9 @@ ffmpeg_only = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs f
 
 
 def _ff(*args) -> None:  # noqa: ANN002
-    subprocess.run(["ffmpeg", "-v", "error", "-y", *map(str, args)], check=True, capture_output=True)
+    from .conftest import atomic_ffmpeg
+
+    atomic_ffmpeg(Path(args[-1]), *args[:-1])  # the last argument is the output; written atomically
 
 
 def _aroll(path: Path, seconds: float, size: str = "320x180", colour: str = "blue") -> Path:
