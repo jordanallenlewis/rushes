@@ -60,12 +60,12 @@ def test_the_search_equals_brute_force(sec):
 @settings(max_examples=300, deadline=None, suppress_health_check=[HealthCheck.too_slow])
 @given(sections(), st.integers(1, 8))
 def test_every_returned_selection_keeps_every_relation(sec, max_labels):
-    """INV-48 on everything the search returns, also when the work budget cuts it short (then it is no better than
-    the reference, and never claims to be optimal unless it is)."""
+    """INV-48 on everything the search returns, also when the work budget cuts it short: then it is still feasible
+    whenever the reference is, no better than it, and never claims to be optimal unless it is."""
     ref = brute_force(sec)
     got = solve(sec, max_labels=max_labels)
+    assert (got.status == "infeasible") == (ref.status == "infeasible")
     if got.status == "infeasible":
-        assert ref.status == "infeasible" or "work budget" in got.reason
         return
     assert check(sec, got.keep) == []
     assert rank(sec, got.keep) <= rank(sec, ref.keep)
