@@ -89,6 +89,16 @@ the whole folder:
   (ambience). BPM and the first beat come from the beat tracker, refitted to the onset peaks, and the first downbeat
   from the bar phase with the strongest onsets. The mood comes from the tempo: under 64 bpm focus, 64-85 calm,
   85-100 warm, 100 and over upbeat. A tag the tagger is unsure of stays blank.
+- **Sound classes (optional).** With the `audiotag` extra (`pip install "rushes[audiotag]"`) and the model
+  (`rushes models fetch ced-base-onnx`), an audio tagger scores each file against AudioSet's 527 sound classes.
+  The tagger is CED-Base: Apache-2.0 weights, run locally with ONNX Runtime.
+  - A confident class vote sets the kind. Music labels, sound-effect labels such as Whoosh or Plop, and ambience
+    labels such as Rain, Inside or Pink noise each speak for one kind.
+  - For music it also sets the mood, from genre and mood labels: Happy and Exciting are upbeat, Tender and Ambient
+    are calm, Soul and Folk are warm, Electronic and Background are focus. This gives a beatless pad a mood.
+  - BPM and the beat grid still come from the beat tracker.
+  - The top three classes go in the `classes` column. `--classes off` skips the tagger, and without it the tags come
+    from DSP alone. The command says which.
 - **`rushes-tags.csv`**, one row per file, in the folder. Edit a row to correct it. A row that differs from what the
   tagger wrote is yours: it is marked `by = creator`, it wins over the tagger, and a re-import keeps it. Music uses
   the first downbeat as its beat grid.
