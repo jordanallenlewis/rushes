@@ -12,6 +12,7 @@ import threading
 import warnings
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import Any
 
 from ..artifacts import write_artifact
 from ..contract import RushesError
@@ -291,12 +292,15 @@ def whisper_cpp(
 
     lang = ctx.p("transcribe.language", "en")
     text = context or prompt
+    flags = ["-ojf", "-ml", "1", "-sow", "-l", lang]  # the invocation contract (tests/contracts/test_whisper_cpp.py)
     run(
-        [binp, "-m", Path(model).expanduser(), "-f", wav16, "-ojf", "-ml", "1", "-sow", "-l", lang, "-of", ctx.w("whisper")]
+        [binp, "-m", Path(model).expanduser(), "-f", wav16, *flags, "-of", ctx.w("whisper")]
         + ["-t", str(min(share(), WHISPER_CPP_THREADS_MAX))]
         + (["--prompt", text, "--carry-initial-prompt"] if text else []),
         capture_output=True,
     )
+    if language_out is not None:  # what ran: the flags, the model file and whether a prompt went in (never its text)
+        language_out["ran"] = {"component": "whisper-cpp", "model": Path(model).name, "flags": flags, "prompt": bool(text)}
     d = json.loads(ctx.w("whisper.json").read_text())
     detected = str((d.get("result") or {}).get("language") or d.get("language") or "").split("-")[0].lower()
     if language_out is not None and detected:
@@ -507,7 +511,7 @@ def transcribe(ctx: Ctx) -> None:
         log(f"transcribe: vocabulary has {vocab_dropped} more terms than the {VOCAB_MAX} sent to the recogniser")
     context = asr_context(prompt, vocabulary)
     configured_language = str(ctx.p("transcribe.language", "en"))
-    language_record: dict[str, str] = {}
+    language_record: dict[str, Any] = {}
     if eng == "sidecar":
         if not side:
             raise StageFailed("engine sidecar: put transcript.json / transcript.srt / transcript.vtt in the take folder")
@@ -556,6 +560,7 @@ def transcribe(ctx: Ctx) -> None:
             "unheard": unheard,
             **({"alignment": align_quality(words)} if timing == "aligned" else {}),
             **_align_record(ctx, why),
+            **({"ran": language_record["ran"]} if "ran" in language_record else {}),
             **(
                 {"language": language_record.get("language", "")}
                 if configured_language.split("-")[0].lower() == "auto"

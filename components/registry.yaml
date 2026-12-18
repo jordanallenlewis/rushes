@@ -53,6 +53,17 @@ components:
   - apple
   - vulkan
   notes: Call as an external binary only (never link), which keeps the core permissive whatever the build. No libvmaf filter in the Debian build.
+  invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_encoders.py; {q} is the quality, {q10} = q + 10, {vt} = 100 - 2q
+    entry: rushes.hardware:encoder_args
+    checked: "2026-12-18"
+    encoders:
+      cpu/libx264: {"-c:v": libx264, "-crf": "{q}", "-preset": medium, "-pix_fmt": yuv420p}
+      cpu/libsvtav1: {"-c:v": libsvtav1, "-crf": "{q10}", "-preset": "8"}
+      cuda/h264_nvenc: {"-c:v": h264_nvenc, "-preset": p5, "-rc": vbr, "-cq": "{q}", "-b:v": "0"}
+      vaapi/h264_vaapi: {"-c:v": h264_vaapi, "-qp": "{q}"}
+      qsv/h264_qsv: {"-c:v": h264_qsv, "-global_quality": "{q}"}
+      videotoolbox/h264_videotoolbox: {"-c:v": h264_videotoolbox, "-q:v": "{vt}"}
+      amf/h264_amf: {"-c:v": h264_amf, "-rc": cqp, "-qp_i": "{q}", "-qp_p": "{q}"}
 - id: typed-ffmpeg
   stage: foundation
   name: typed-ffmpeg
@@ -172,6 +183,11 @@ components:
   - cuda
   - apple
   notes: The one ASR runtime with first-class backends on all four hardware profiles. Model large-v3-turbo.
+  invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_whisper_cpp.py
+    entry: rushes.stages.transcribe:whisper_cpp
+    checked: "2026-12-18"
+    argv: {"-ojf": true, "-ml": "1", "-sow": true, "-l": "{language}"}
+    context: [--prompt (the verbatim primer, when there is one)]
 - id: faster-whisper
   stage: transcribe
   name: faster-whisper
@@ -194,6 +210,12 @@ components:
   - cpu
   - cuda
   notes: CTranslate2 backend; CUDA float16 or CPU int8. The Python-only ASR path (no compiler needed).
+  invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_faster_whisper.py
+    entry: rushes.engines.asr:faster_whisper
+    checked: "2026-12-18"
+    precision: {cuda: float16, cpu: int8}
+    flags: {word_timestamps: true, vad_filter: false, condition_on_previous_text: false}
+    context: [initial_prompt (the verbatim primer, when there is one)]
 - id: parakeet-tdt-0-6b-v3-via-onnx-asr
   stage: transcribe
   name: Parakeet TDT 0.6B v3 via onnx-asr
@@ -545,6 +567,14 @@ components:
   - rocm
   - apple
   notes: Never use rembg's default bria-rmbg (CC BY-NC). Use -m birefnet-portrait / birefnet-hr-matting and -dc decontamination. No temporal variant, so video needs a deterministic alpha filter (home code).
+  invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_birefnet.py
+    entry: rushes.engines.matte_birefnet:_new_session
+    checked: "2026-12-18"
+    session:
+      cpu: {low_memory: true}
+      cuda: {low_memory: false, graph_optimization: all}
+    provider_options:
+      CUDAExecutionProvider: {cudnn_conv_use_max_workspace: "0", arena_extend_strategy: kSameAsRequested}
 - id: video-depth-anything
   stage: picture
   name: Video Depth Anything (Small)

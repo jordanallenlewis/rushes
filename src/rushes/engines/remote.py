@@ -1226,13 +1226,16 @@ class RemoteEngine:
         self._cancelled = threading.Event()
 
     def _on_diagnostics(self, found: dict) -> None:
+        if isinstance(found.get("ran"), dict):
+            self._ran = dict(found["ran"])
         batches = found.get("inference_batches")
         if isinstance(batches, list):
             self._batches.update(b for b in batches if isinstance(b, int) and not isinstance(b, bool) and 0 < b <= 32)
 
     def run_diagnostics(self) -> dict[str, Any]:
         """For the stage's engine record (`BoundEngine.note_engine`): the worker's inference batch widths so far."""
-        return {"worker_inference_batches": sorted(self._batches, reverse=True)} if self._batches else {}
+        out: dict[str, Any] = {"ran": self._ran} if getattr(self, "_ran", None) else {}
+        return {**out, "worker_inference_batches": sorted(self._batches, reverse=True)} if self._batches else out
 
     def cancel_all(self, reason: str = "the run was cancelled") -> None:
         """Stop this wrapper's current and not-yet-posted jobs, including a call still uploading its blobs."""
