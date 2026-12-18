@@ -223,7 +223,8 @@ you verified yourself, and keep tool-generated trailers and session links out of
    A pull request runs the **fast tier** (minutes): every check, with the unit tests only. The real video edit (the
    end-to-end edits of the sample take, the smoke tests, the time/CPU budgets) runs in the **full tier**, in the merge
    queue (step 8). To run the full tier on one PR before that, a maintainer adds the label `full-ci` (it starts a full
-   run at once and on every later push).
+   run at once, with checks named `full-ci / <job>` beside the PR's own, and every later push runs the full tier).
+   Other labels start and cancel nothing.
 7. **A maintainer reviews it** (a code owner's approval is required). Answer or resolve every conversation; a new push
    after an approval needs a fresh approval.
 8. **The merge queue merges it.** An approved, green PR is added to `main`'s merge queue. The queue waits up to about
