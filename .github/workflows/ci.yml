@@ -116,7 +116,6 @@ jobs:
         env:
           RUSHES_TEST_SHARD: ""  # all budget tests, not one slice
           RUSHES_E2E_BUDGET_S: ${{ runner.environment == 'self-hosted' && '300' || '' }}
-          RUSHES_DRAFT_CPU_RATIO: ${{ runner.environment == 'self-hosted' && '0.4' || '' }}
         run: uv run pytest -q -m budget
       - name: Keep this slice's coverage data for the aggregator
         if: ${{ matrix.coverage && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
