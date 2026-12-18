@@ -192,6 +192,7 @@ class _Segmenter:
             base_options=BaseOptions(model_asset_path=str(path)), output_confidence_masks=True, output_category_mask=False
         )
         self.seg = vision.ImageSegmenter.create_from_options(opts)
+        self.path = path
 
     def segment(self, rgb: np.ndarray) -> np.ndarray:
         from PIL import Image  # noqa: PLC0415
@@ -264,6 +265,16 @@ def piece_concurrency(budget: int, pieces: int) -> int:
     return max(1, min(pieces, PIECES_AT_ONCE, budget // PIECE_THREADS))
 
 
+class _NewLandmarker:
+    """A landmarker factory that pickles (a piece retouched in a process of its own opens its models there)."""
+
+    def __init__(self, path: Path):
+        self.path = path
+
+    def __call__(self) -> _Landmarker:
+        return _Landmarker(self.path)
+
+
 def open_models(ctx: Ctx):  # noqa: ANN201
     """(landmarker factory, segmenter or None, info). A fresh landmarker is made per piece (VIDEO mode tracks across
     frames: a piece's landmarks must not depend on the pieces before it). The landmarker is required (the stage was asked to run); the segmenter
@@ -283,7 +294,7 @@ def open_models(ctx: Ctx):  # noqa: ANN201
         log(f"skin: {SEGMENTER_MODEL} is not downloaded; the mask uses the face oval and the hair guard only")
     info = {"landmarker": f"{LANDMARKER_MODEL}:{_SHA[LANDMARKER_MODEL]}"}
     info["segmenter"] = f"{SEGMENTER_MODEL}:{_SHA[SEGMENTER_MODEL]}" if seg_path else None
-    return (lambda: _Landmarker(lm_path)), (_Segmenter(seg_path) if seg_path else None), info
+    return _NewLandmarker(lm_path), (_Segmenter(seg_path) if seg_path else None), info
 
 
 # ------------------------------------------------------------------------------------------------- io
@@ -358,17 +369,21 @@ def _decode(
     threads_: int = 1,
     *,
     tail_clone: int = TAIL_CLONE,
+    hwdec: list[str] | None = None,
 ):  # noqa: ANN001, ANN202
     """RGB frames ``[f0, f1)`` of the rush conformed to ``fps``, converted with the source's matrix and range and the
-    accurate flags (what the mask and the retouch see)."""
+    accurate flags (what the mask and the retouch see). ``hwdec``: hardware decoder arguments (`_hw_decode`)."""
     w, h = size
     seek, vf = _vf(fps, f0, f1, rgb_in_filter(colour.matrix, colour.src_range, pix), tail_clone=tail_clone)
     from ..compute import split  # noqa: PLC0415
 
-    dec, filt, enc = split((1, 1, 1), total=threads_)
-    cmd = ["ffmpeg", "-v", "error", "-nostdin", "-threads", str(dec), *seek, "-i", str(rush), "-map", "0:v:0", "-an"]
-    cmd += ["-filter_threads", str(filt), "-vf", vf, "-fps_mode", "passthrough", "-frames:v", str(f1 - f0)]
-    cmd += ["-threads", str(enc), "-f", "rawvideo", "-"]
+    # the accurate RGB conversion, not the decode, is the slow part: it gets most of the threads (slice-threaded,
+    # byte-identical to one thread)
+    dec, filt = split((1, 3), total=threads_)
+    cmd = ["ffmpeg", "-v", "error", "-nostdin", *(hwdec or []), "-threads", str(dec), *seek, "-i", str(rush)]
+    cmd += ["-map", "0:v:0", "-an", "-filter_threads", str(filt), "-vf", vf, "-fps_mode", "passthrough"]
+    cmd += ["-frames:v", str(f1 - f0)]
+    cmd += ["-threads", "1", "-f", "rawvideo", "-"]
     dt = np.uint16 if pix == "rgb48le" else np.uint8
     for buf in _read(cmd, w * h * 3 * np.dtype(dt).itemsize, rush.name):
         yield np.frombuffer(buf, dt).reshape(h, w, 3)
@@ -401,6 +416,7 @@ def _decode_yuv(
     threads_: int = 1,
     *,
     tail_clone: int = TAIL_CLONE,
+    hwdec: list[str] | None = None,
 ):  # noqa: ANN001, ANN202
     """YUV planes of frames ``[f0, f1)``: of the rush through the same conform as `_decode` (``fps`` given), or of a
     written piece as stored (``fps`` None). Planar ``yuv_layout(ypix)``, range kept (no matrix step)."""
@@ -415,7 +431,7 @@ def _decode_yuv(
         cmd += ["-f", "rawvideo", "-pix_fmt", planar, "-"]
     else:
         seek, vf = _vf(fps, f0, f1, keep, tail_clone=tail_clone)
-        cmd = ["ffmpeg", "-v", "error", "-nostdin", "-threads", str(dec), *seek, "-i", str(src)]
+        cmd = ["ffmpeg", "-v", "error", "-nostdin", *(hwdec or []), "-threads", str(dec), *seek, "-i", str(src)]
         cmd += ["-map", "0:v:0", "-an", "-filter_threads", str(filt), "-vf", vf, "-fps_mode", "passthrough"]
         cmd += ["-frames:v", str(f1 - f0), "-threads", str(enc), "-f", "rawvideo", "-"]
     for buf in _read(cmd, _frame_bytes(ypix, size), src.name):
@@ -869,20 +885,27 @@ def _retouch_piece_torch(
     workers: int | None = None,
     matte: Path | None = None,
     tail_clone: int = TAIL_CLONE,
+    hwdec: list[str] | None = None,
 ) -> dict:  # noqa: ANN001
     """`_retouch_piece` with every per-frame filter on a torch device (`rushes.picture.skin_torch`, issue 61): the same
     landmarks, tracking, mask, carry, splice and measurements, so the record and the written piece match the NumPy
-    path to float32 rounding. A reader thread decodes and finds the landmarks (CPU) while this one runs the device."""
-    import queue  # noqa: PLC0415
-    import threading  # noqa: PLC0415
+    path to float32 rounding.
 
+    The work is a pipeline of threads, each a few frames ahead of the next, so no step waits on another: the RGB and
+    the YUV decode (``hwdec``: the decoder's hardware arguments, from `_hw_decode`), the landmarks and tracking, the
+    segmenter, this thread queueing the device work, and a writer that takes the retouched boxes back to the host and
+    feeds the encoder. The device work of a frame waits for nothing on the host: the mask's box is read a frame later
+    (`SkinTorch.box_stats`), the gate sums stay on the device, uploads go through pinned memory, and only the changed
+    boxes come back. The lossless-outside check fingerprints the planes on the device as they are written and
+    compares the decoded file against them (`_outside_changed_torch`), so the source is not decoded a second time."""
     from ..picture import skin_torch as gt  # noqa: PLC0415
 
     new_landmarker, segmenter = models
     from ..compute import split  # noqa: PLC0415
 
     budget = frame_workers(workers, reserve=0)
-    rgb_threads, yuv_threads, encode_threads = split((1, 1, 1), total=budget)
+    # the RGB decode's colour conversion is the costliest CPU step per frame, then the lossless encode
+    rgb_threads, yuv_threads, encode_threads = split((3, 1, 2), total=budget)
     size, colour, pix, ypix, kind = fmt["size"], fmt["colour"], fmt["pix"], fmt["ypix"], fmt["kind"]
     full = 65535.0 if pix == "rgb48le" else 255.0
     _, depth, sx, sy = yuv_layout(ypix)
@@ -895,130 +918,473 @@ def _retouch_piece_torch(
     up = np.array([size[0] / small[1], size[1] / small[0]], np.float32) if small else None
     work_eng = gt.SkinTorch(device, (small[1], small[0]), full) if small else eng
     tmp = dst.with_name(f".{dst.stem}.part{dst.suffix}")
+    lossless = mezzanine_encoder(kind, ypix).lossless
     meter = gt.Meter(full)
-    keeps: list[Keep | None] = []
-    n = faces = 0
+    keeps: list = []
+    digests: list = []
+    pipe = _Pipe()
     landmarker = new_landmarker()
-    items: queue.Queue = queue.Queue(maxsize=4)
-    stop = threading.Event()
-    _END = object()
 
-    def read() -> None:  # decode, landmarks, tracking and the segmenter map: CPU, in frame order
-        seg = track_prev = None
+    def decoded():  # noqa: ANN202 - (i, (RGB frame, YUV planes, matte or None)), each decode on its own thread
+        rgb = pipe.ahead(
+            _decode(rush, s0, s0 + frames, fps, colour, pix, size, rgb_threads, tail_clone=tail_clone, hwdec=hwdec),
+            "rushes-skin-rgb",
+        )
+        yuv = pipe.ahead(
+            _decode_yuv(rush, s0, s0 + frames, fps, colour, ypix, size, yuv_threads, tail_clone=tail_clone, hwdec=hwdec),
+            "rushes-skin-yuv",
+        )
+        mattes = read_alpha(matte, threads_=rgb_threads) if matte is not None else (None for _ in range(frames))
         try:
-            pictures = zip(
-                _decode(rush, s0, s0 + frames, fps, colour, pix, size, rgb_threads, tail_clone=tail_clone),
-                _decode_yuv(rush, s0, s0 + frames, fps, colour, ypix, size, yuv_threads, tail_clone=tail_clone),
-            )
-            mattes = read_alpha(matte, threads_=rgb_threads) if matte is not None else (None for _ in range(frames))
-            for i, ((frame, yuv), subject) in enumerate(zip(pictures, mattes)):
-                if stop.is_set():
-                    break
-                work = frame if small is None else _downscale(frame, small)
-                pts = landmarker.detect(work if pix == "rgb24" else (work >> 8).astype(np.uint8), round(i * 1000 / fps))
-                reset, fw = pts is None, 0.0
-                if pts is None:
-                    track_prev = None
-                else:
-                    fw = face_width(pts)
-                    if track_prev is not None:
-                        jump = float(np.median(np.linalg.norm(pts - track_prev, axis=1))) / max(fw, 1.0)
-                        if jump < JUMP:
-                            pts = _smooth_landmarks(pts, track_prev)
-                            reset = False
-                        else:
-                            reset = True
-                    if segmenter is not None and (seg is None or i % SEG_EVERY == 0):
-                        seg = _segment(segmenter, work, pts, seg)
-                    track_prev = pts
-                items.put((i, frame, work, yuv, subject, pts, fw, reset, seg))
-            items.put(_END)
-        except BaseException as e:  # noqa: BLE001 - handed to the device thread, which raises it
-            items.put(e)
+            yield from enumerate(zip(rgb, yuv, mattes))
+        finally:
+            rgb.close()
+            yuv.close()
 
-    reader = threading.Thread(target=read, name="rushes-skin-read", daemon=True)
+    def landmarks(items):  # noqa: ANN001, ANN202 - landmarks and tracking: CPU, in frame order
+        track_prev = None
+        for i, (frame, yuv, subject) in items:
+            work = frame if small is None else _downscale(frame, small)
+            pts = landmarker.detect(work if pix == "rgb24" else (work >> 8).astype(np.uint8), round(i * 1000 / fps))
+            reset, fw = pts is None, 0.0
+            if pts is None:
+                track_prev = None
+            else:
+                fw = face_width(pts)
+                if track_prev is not None:
+                    jump = float(np.median(np.linalg.norm(pts - track_prev, axis=1))) / max(fw, 1.0)
+                    if jump < JUMP:
+                        pts = _smooth_landmarks(pts, track_prev)
+                        reset = False
+                    else:
+                        reset = True
+                track_prev = pts
+            yield i, frame, work, yuv, subject, pts, fw, reset
+
+    def segments(items):  # noqa: ANN001, ANN202 - the segmenter map, every SEG_EVERY-th frame with a face
+        seg = None
+        for i, frame, work, yuv, subject, pts, fw, reset in items:
+            if pts is not None and segmenter is not None and (seg is None or i % SEG_EVERY == 0):
+                seg = _segment(segmenter, work, pts, seg)
+            yield i, frame, work, yuv, subject, pts, fw, reset, seg
+
+    mask_prev = state = carry_prev = None
+    faces = 0
+
+    def queue_mask(item):  # noqa: ANN001, ANN202 - frame N: upload, the mask, and its box asked for (no wait)
+        nonlocal mask_prev
+        i, frame, work, yuv, subject, pts, fw, reset, seg = item
+        yt = [eng.upload(pl) for pl in yuv]
+        if pts is None:
+            mask_prev = None
+            return item, yt, None, None, None, None
+        if reset:
+            mask_prev = None  # the face moved fast: no lagging mask or carried change
+        ft = eng.upload(frame)
+        wt = ft if small is None else work_eng.upload(work)
+        mask = work_eng.mask(wt, pts, seg, mask_prev, protect_beard=params["protect_beard"], feather=params["feather"])
+        if subject is not None:
+            sub = eng.upload(np.asarray(subject, np.float32))[None]
+            mask = mask * (sub if small is None else gt.mask_resize(sub, small))
+        mask_prev = mask
+        return item, yt, ft, wt, mask, work_eng.box_stats(mask)
+
+    def queue_retouch(masked):  # noqa: ANN001, ANN202 - frame N-1: retouch, meter, splice, fingerprint, download
+        nonlocal state, carry_prev, faces
+        (i, frame, _work, yuv, _subject, pts, fw, reset, _seg), yt, ft, wt, mask, stats = masked
+        planes, boxes, down, shown = yt, None, None, frame
+        if pts is None:
+            state = carry_prev = None
+            meter.add(None, None, None, None, (0, 0, 0, 0))
+        else:
+            prepared = work_eng.prepare(wt, mask, fw, params["strength"], params["redness"], stats=stats)
+            if reset:
+                state = None
+            resolved, state = work_eng.resolve(prepared, prev=work_eng.moved(state, pts, carry_prev), carry=CARRY)
+            carry_prev = pts
+            if small is not None:  # back to the source's size: landmarks for the meter, the mask, the change
+                pts, mask = pts * up, gt.mask_resize(mask, (size[1], size[0]))
+                resolved = eng.upscale(resolved, small, ft, mask)
+            out, layer = eng.render(resolved, params["strength"])
+            meter.add(ft, out, mask, layer, resolved.box, pts)
+            if layer is not None:
+                planes, (box, keep_y, cbox, keep_c) = eng.splice(yt, layer, resolved.box, mask, kr, kb, sY, sC, one, sx, sy)
+                (x0, y0, x1, y1), (cx0, cy0, cx1, cy1) = box, cbox
+                boxes = (box, cbox)
+                down = gt.Download(
+                    [planes[0][y0:y1, x0:x1], planes[1][cy0:cy1, cx0:cx1], planes[2][cy0:cy1, cx0:cx1],
+                     gt.pack_bits(keep_y), gt.pack_bits(keep_c)]
+                )  # fmt: skip
+                shown = (frame, out, resolved.box)
+            faces += 1
+        if lossless:
+            digests.append(eng.digest(planes))
+        return i, yuv, boxes, down, shown
+
+    broken: list[bool] = []
+
+    def write(job, stdin) -> None:  # noqa: ANN001 - the writer thread: the changed boxes into the source's planes
+        i, yuv, boxes, down, shown = job
+        planes, keep = yuv, None
+        if down is not None:
+            (x0, y0, x1, y1), (cx0, cy0, cx1, cy1) = boxes
+            ry, rb, rr, ky, kc = down.get()
+            planes = [pl.copy() for pl in yuv]
+            planes[0][y0:y1, x0:x1] = ry
+            planes[1][cy0:cy1, cx0:cx1] = rb
+            planes[2][cy0:cy1, cx0:cx1] = rr
+            keep = (boxes[0], ky, boxes[1], kc)  # packed: unpacked only if the outside check has to count
+        tick(i + 1, image=lambda s=shown: _as_rgb8(_composed(s), full))  # live frame, built only when shown
+        keeps.append(keep)
+        if broken:
+            return
+        try:
+            for pl in planes:
+                stdin.write(np.ascontiguousarray(pl).data)
+        except BrokenPipeError:  # the encoder stopped: its own error is reported below
+            broken.append(True)
+
     # one CUDA stream per piece: the pieces retouched at once queue their kernels side by side, and a host read of one
     # piece's result waits for that piece's work only
     stream = torch_stream(device)
+    n = 0
     with tempfile.TemporaryFile() as err, stream_scope(stream):
         proc = _encoder(tmp, size, fps, colour, ypix, kind, err, encode_threads)
         assert proc.stdin is not None
-        mask_prev = state = carry_prev = None
-        reader.start()
+        writer = _Writer(write, proc.stdin, pipe.stop)
+        items = pipe.ahead(segments(pipe.ahead(landmarks(decoded()), "rushes-skin-landmarks")), "rushes-skin-segment")
         try:
-            while True:
-                item = items.get()
-                if item is _END:
-                    break
-                if isinstance(item, BaseException):
-                    raise item
-                i, frame, work, yuv, subject, pts, fw, reset, seg = item
-                planes, keep, shown = yuv, None, frame
-                if pts is None:
-                    mask_prev = state = carry_prev = None
-                    meter.add(None, None, None, None, (0, 0, 0, 0))
-                else:
-                    if reset:
-                        mask_prev = None  # the face moved fast: no lagging mask or carried change
-                    ft = eng.upload(frame)
-                    wt = ft if small is None else work_eng.upload(work)
-                    mask = work_eng.mask(
-                        wt, pts, seg, mask_prev, protect_beard=params["protect_beard"], feather=params["feather"]
-                    )
-                    if subject is not None:
-                        sub = eng.upload(np.asarray(subject, np.float32))[None]
-                        mask = mask * (sub if small is None else gt.mask_resize(sub, small))
-                    mask_prev = mask
-                    prepared = work_eng.prepare(wt, mask, fw, params["strength"], params["redness"])
-                    if reset:
-                        state = None
-                    resolved, state = work_eng.resolve(prepared, prev=work_eng.moved(state, pts, carry_prev), carry=CARRY)
-                    carry_prev = pts
-                    if small is not None:  # back to the source's size: landmarks for the meter, the mask, the change
-                        pts, mask = pts * up, gt.mask_resize(mask, (size[1], size[0]))
-                        resolved = eng.upscale(resolved, small, ft, mask)
-                    out, layer = eng.render(resolved, params["strength"])
-                    meter.add(ft, out, mask, layer, resolved.box, pts)
-                    if layer is not None:
-                        yt = [eng.upload(pl) for pl in yuv]
-                        pt, keep = eng.splice(yt, layer, resolved.box, mask, kr, kb, sY, sC, one, sx, sy)
-                        planes = [t.cpu().numpy().astype(pl.dtype, copy=False) for t, pl in zip(pt, yuv, strict=True)]
-                        shown = (frame, out, resolved.box)
-                    faces += 1
-                tick(i + 1, image=lambda s=shown: _as_rgb8(_composed(s), full))  # live frame, built only when shown
-                keeps.append(keep)
-                try:
-                    for pl in planes:
-                        proc.stdin.write(np.ascontiguousarray(pl).tobytes())
-                except BrokenPipeError:
-                    break
+            pending = None
+            for item in items:
+                masked = queue_mask(item)
+                if pending is not None:
+                    writer.put(queue_retouch(pending))
+                    n += 1
+                pending = masked
+            if pending is not None:
+                writer.put(queue_retouch(pending))
                 n += 1
+            writer.finish()
         except BaseException:
-            stop.set()
+            writer.abandon()
             proc.kill()
             proc.wait()
             tmp.unlink(missing_ok=True)
             raise
         finally:
-            stop.set()
-            while reader.is_alive():  # unblock a reader waiting on a full queue
-                try:
-                    items.get(timeout=0.1)
-                except queue.Empty:
-                    pass
+            items.close()
+            pipe.close()  # every thread has ended before the landmarker is closed
             landmarker.close()
         proc.stdin.close()
         if proc.wait() != 0:
             err.seek(0)
             tmp.unlink(missing_ok=True)
             raise StageFailed(f"skin: encoding {dst.name} failed: {err.read().decode(errors='replace').strip()[-400:]}")
-    if n != frames:
-        tmp.unlink(missing_ok=True)
-        raise StageFailed(f"skin: piece {dst.stem} decoded {n} frames; the piece has {frames}", kind="gate_failed")
-    lossless = mezzanine_encoder(kind, ypix).lossless
-    outside = _outside_changed(tmp, rush, s0, frames, fps, fmt, keeps, budget, tail_clone) if lossless else None
+        if n != frames:
+            tmp.unlink(missing_ok=True)
+            raise StageFailed(f"skin: piece {dst.stem} decoded {n} frames; the piece has {frames}", kind="gate_failed")
+        outside = None
+        if lossless:
+            outside = _outside_changed_torch(eng, tmp, fmt, digests, budget)
+            if outside:  # a fingerprint differs: count the differing samples exactly, against a fresh source decode
+                exact = [None if k is None else (k[0], _unpack(k[1], k[0]), k[2], _unpack(k[3], k[2])) for k in keeps]
+                outside = _outside_changed(tmp, rush, s0, frames, fps, fmt, exact, budget, tail_clone)
     os.replace(tmp, dst)
     return {"face_frames": faces, "matte": matte is not None, **meter.result(), "outside_changed": outside}
+
+
+PROCESS_DEVICES = ("cuda", "mps")  # devices whose pieces run in processes of their own when several run at once
+
+
+def piece_processes(device, conc: int, models) -> bool:  # noqa: ANN001
+    """Whether the torch path retouches each piece in a process of its own: on a GPU, with several pieces at once and
+    models that can be reopened there. A piece's device work is thousands of small kernel launches per frame, queued
+    from Python: pieces sharing one interpreter take turns on its lock (four of them ran no faster than one on an L4),
+    while processes queue in parallel. The pixels are the same; a piece's segmenter is then its own (it keeps no
+    state between frames), and live preview frames show the source."""
+    seg = models[1]
+    return (
+        conc > 1
+        and device is not None
+        and device.type in PROCESS_DEVICES
+        and (seg is None or isinstance(getattr(seg, "inner", None), _Segmenter))
+    )
+
+
+def _piece_main(conn, args: dict, quiet: bool) -> None:  # noqa: ANN001
+    """`_retouch_piece_proc`'s process: open the models, run the piece with its progress relayed, send the result."""
+    import traceback  # noqa: PLC0415
+
+    import torch  # noqa: PLC0415
+
+    from .. import events, util  # noqa: PLC0415
+
+    util.QUIET = quiet
+    seg = None
+    try:
+        seg_path = args.pop("seg")
+        seg = _Segmenter(seg_path) if seg_path else None
+        args["models"] = (args.pop("new_landmarker"), seg)
+        args["device"] = torch.device(args["device"])
+        with events.relay(lambda m: conn.send(("tick", m["frames"]))):
+            out = _retouch_piece_torch(**args)
+        conn.send(("ok", out))
+    except BaseException as e:  # noqa: BLE001 - every failure goes back to the stage
+        conn.send(("err", (type(e).__name__, str(getattr(e, "message", e)), getattr(e, "fix", ""), traceback.format_exc())))
+    finally:
+        if seg is not None:
+            seg.close()
+        conn.close()
+
+
+def _retouch_piece_proc(models, device, **args) -> dict:  # noqa: ANN001, ANN003
+    """`_retouch_piece_torch` in a spawned process of its own (`piece_processes`): the same arguments and result; its
+    progress ticks come back to the open piece. A failure there fails the stage here, with its traceback logged."""
+    import multiprocessing  # noqa: PLC0415
+
+    from .. import util  # noqa: PLC0415
+
+    mp = multiprocessing.get_context("spawn")
+    recv, send = mp.Pipe(duplex=False)
+    seg = models[1]
+    args |= {"new_landmarker": models[0], "seg": seg.inner.path if seg is not None else None, "device": str(device)}
+    proc = mp.Process(target=_piece_main, args=(send, args, util.QUIET), name="rushes-skin-piece", daemon=True)
+    proc.start()
+    send.close()
+    try:
+        while True:
+            try:
+                kind, val = recv.recv()
+            except EOFError:
+                break
+            if kind == "tick":
+                tick(val)
+            elif kind == "ok":
+                return val
+            else:
+                name, message, fix, tb = val
+                log(f"skin: the piece's process failed:\n{tb}")
+                raise StageFailed(f"skin: {name}: {message}", fix=fix or "")
+        proc.join()
+        raise StageFailed(f"skin: the process retouching a piece ended without a result (exit code {proc.exitcode})")
+    finally:
+        recv.close()
+        if proc.is_alive():
+            proc.terminate()
+        proc.join()
+
+
+HWDEC_CHECK_FRAMES = 3
+
+
+def _hw_decode(ctx: Ctx, rush: Path, fmt: dict, fps: float) -> list[str]:
+    """FFmpeg's CUDA decoder (NVDEC) arguments for the torch path's decodes, or ``[]`` for the software decoder.
+
+    Used only when ``hardware.accel`` allows it and the first frames, decoded both ways through the same conform and
+    conversion, are byte-identical (H.264 / HEVC decoding is exact by the standard, and FFmpeg falls back to software
+    for profiles NVDEC lacks; the check also covers the NV12 hand-over before the conversion). The pixels, the range
+    cache key and the outside check are the same either way; the CPU is left to the landmarks and the encoder."""
+    from concurrent.futures import ThreadPoolExecutor  # noqa: PLC0415
+
+    from ..hardware import decoder_args  # noqa: PLC0415
+
+    args = decoder_args(str(ctx.p("hardware.accel", "auto")), ctx.caps)
+    if args[:2] != ["-hwaccel", "cuda"]:
+        return []
+    size, colour, pix, ypix = fmt["size"], fmt["colour"], fmt["pix"], fmt["ypix"]
+    n = HWDEC_CHECK_FRAMES
+
+    def grab(job: tuple[bool, list[str]]) -> bytes:
+        yuv, hw = job
+        if yuv:
+            frames = _decode_yuv(rush, 0, n, fps, colour, ypix, size, 1, hwdec=hw)
+            return b"".join(np.ascontiguousarray(p).tobytes() for planes in frames for p in planes)
+        return b"".join(np.ascontiguousarray(f).tobytes() for f in _decode(rush, 0, n, fps, colour, pix, size, 1, hwdec=hw))
+
+    jobs = [(yuv, hw) for yuv in (False, True) for hw in ([], args)]
+    with ThreadPoolExecutor(len(jobs)) as pool:
+        sw_rgb, hw_rgb, sw_yuv, hw_yuv = pool.map(grab, jobs)
+    if sw_rgb and sw_yuv and sw_rgb == hw_rgb and sw_yuv == hw_yuv:
+        log("skin: decoding on the GPU (NVDEC; the first frames match the software decode byte for byte)")
+        return args
+    log("skin: software decode (the GPU decoder is unavailable here or its frames differ)")
+    return []
+
+
+def _unpack(bits: np.ndarray, box) -> np.ndarray:  # noqa: ANN001
+    """`skin_torch.pack_bits` undone for a keep map over ``box`` (x0, y0, x1, y1)."""
+    x0, _y0, x1, _y1 = box
+    return np.unpackbits(bits, axis=1, bitorder="little")[:, : x1 - x0].astype(bool)
+
+
+def _outside_changed_torch(eng, written: Path, fmt: dict, digests: list, threads_: int = 1) -> int:  # noqa: ANN001
+    """Frames of the written piece whose decoded planes differ from what was written (`SkinTorch.digest` of each,
+    computed on the device as the frame was queued): 0 when the file decodes to exactly those planes, so it holds the
+    source's samples wherever the splice kept them. The written planes are the source's planes outside the splice's
+    reach by construction, so this proves what `_outside_changed` counts without decoding the source again; when a
+    frame differs (or the count is off), the caller counts the differing samples exactly with `_outside_changed`."""
+    import torch  # noqa: PLC0415
+
+    bad = torch.zeros((), dtype=torch.int64, device=eng.device)
+    n = 0
+    pipe = _Pipe()
+    decode = _decode_yuv(written, 0, len(digests), None, fmt["colour"], fmt["ypix"], fmt["size"], threads_)
+    planes = pipe.ahead(decode, "rushes-skin-check")
+    try:
+        for got, want in zip(planes, digests, strict=False):
+            bad += (eng.digest([eng.upload(p) for p in got]) != want).any()
+            n += 1
+    finally:
+        planes.close()
+        pipe.close()
+    return int(bad) + abs(len(digests) - n)
+
+
+class _Failed:
+    def __init__(self, error: BaseException):
+        self.error = error
+
+
+_END = object()
+
+
+class _Pipe:
+    """The threads of one piece's pipeline (`ahead`) and the event that stops them all (`close`)."""
+
+    def __init__(self) -> None:
+        import threading  # noqa: PLC0415
+
+        self.stop = threading.Event()
+        self.threads: list = []
+
+    def ahead(self, items, name: str, depth: int = 3):  # noqa: ANN001, ANN201
+        """Iterate ``items`` on a thread of its own, up to ``depth`` items ahead of the caller (with the caller's
+        context variables, so progress ticks reach the open piece). Its exceptions are raised in the caller; the
+        caller closing this early (its thread only) or `close` (all of them) ends the thread and closes ``items`` (a
+        decode's ffmpeg is stopped there)."""
+        import contextvars  # noqa: PLC0415
+        import queue  # noqa: PLC0415
+        import threading  # noqa: PLC0415
+
+        q: queue.Queue = queue.Queue(depth)
+        closed = threading.Event()
+        stop = self.stop
+
+        def put(x) -> bool:  # noqa: ANN001
+            while not stop.is_set() and not closed.is_set():
+                try:
+                    q.put(x, timeout=0.1)
+                    return True
+                except queue.Full:
+                    pass
+            return False
+
+        def run() -> None:
+            try:
+                for x in items:
+                    if not put(x):
+                        break
+                else:
+                    put(_END)
+            except BaseException as e:  # noqa: BLE001 - handed to the caller, which raises it
+                put(_Failed(e))
+            finally:
+                close = getattr(items, "close", None)
+                if close is not None:
+                    close()
+
+        t = threading.Thread(target=contextvars.copy_context().run, args=(run,), name=name, daemon=True)
+        self.threads.append(t)
+        t.start()
+
+        def consume():  # noqa: ANN202
+            try:
+                while True:
+                    try:
+                        x = q.get(timeout=0.2)
+                    except queue.Empty:
+                        if t.is_alive() or not q.empty():
+                            continue
+                        return  # stopped by `close`
+                    if x is _END:
+                        return
+                    if isinstance(x, _Failed):
+                        raise x.error
+                    yield x
+            finally:
+                closed.set()
+
+        return consume()
+
+    def close(self, timeout: float = 30.0) -> None:
+        """Stop every thread and wait for them (so nothing still uses the landmarker when it is closed)."""
+        self.stop.set()
+        for t in self.threads:
+            t.join(timeout)
+
+
+class _Writer:
+    """A thread that runs ``write(job, stdin)`` for each job in order (the encoder's pipe and the host copies off the
+    device thread). Its error is raised in the caller at the next `put` or at `finish`."""
+
+    def __init__(self, write, stdin, stop, depth: int = 4):  # noqa: ANN001
+        import contextvars  # noqa: PLC0415
+        import queue  # noqa: PLC0415
+        import threading  # noqa: PLC0415
+
+        self.q: queue.Queue = queue.Queue(depth)
+        self.error: BaseException | None = None
+        self.stop = stop
+        self.write, self.stdin = write, stdin
+        self.thread = threading.Thread(
+            target=contextvars.copy_context().run, args=(self._run,), name="rushes-skin-write", daemon=True
+        )
+        self.thread.start()
+
+    def _run(self) -> None:
+        import queue  # noqa: PLC0415
+
+        while True:
+            try:
+                job = self.q.get(timeout=0.2)
+            except queue.Empty:
+                if self.stop.is_set():
+                    return
+                continue
+            if job is _END:
+                return
+            try:
+                self.write(job, self.stdin)
+            except BaseException as e:  # noqa: BLE001 - raised in the device thread
+                self.error = e
+                self.stop.set()
+                return
+
+    def _check(self) -> None:
+        if self.error is not None:
+            raise self.error
+
+    def put(self, job) -> None:  # noqa: ANN001
+        import queue  # noqa: PLC0415
+
+        while True:
+            self._check()
+            if not self.thread.is_alive():
+                raise StageFailed("skin: the frame writer stopped early")
+            try:
+                self.q.put(job, timeout=0.2)
+                return
+            except queue.Full:
+                pass
+
+    def finish(self) -> None:
+        self.put(_END)
+        self.thread.join()
+        self._check()
+
+    def abandon(self) -> None:
+        self.stop.set()
+        self.thread.join(timeout=5)
 
 
 def _composed(shown) -> np.ndarray:  # noqa: ANN001 - a frame, or (frame, retouched box tensor, box)
@@ -1274,6 +1640,8 @@ def skin(ctx: Ctx) -> None:
     todo = [j for j in plan if j["reason"] is None and not j.get("cached")]
     budget = ctx.compute_threads()
     conc = piece_concurrency(budget, len(todo))
+    hwdec = _hw_decode(ctx, rush_path, fmt, out_fps) if todo and device is not None and device.type == "cuda" else []
+    procs = models is not None and piece_processes(device, conc, models)
     starts = {j["k"]: sum(q.frames for q, _, _ in placed[: j["k"]]) for j in todo}
 
     def retouch(job: dict) -> dict:
@@ -1282,10 +1650,16 @@ def skin(ctx: Ctx) -> None:
             piece=job["k"], pieces=len(placed), before=starts[job["k"]], frames=p.frames, total=total, t_out0=p.out0,
             fps=out_fps,
         ):  # fmt: skip
+            if procs:
+                return _retouch_piece_proc(
+                    models, device, rush=rush_path, s0=job["s0"], frames=p.frames, fps=out_fps, dst=job["dst"],
+                    params=params, fmt=fmt, workers=max(1, budget // conc), matte=job["matte"], tail_clone=tail_clone,
+                    hwdec=hwdec,
+                )  # fmt: skip
             if device is not None:
                 return _retouch_piece_torch(
                     rush_path, job["s0"], p.frames, out_fps, job["dst"], models, params, fmt, device,
-                    max(1, budget // conc), job["matte"], tail_clone,
+                    max(1, budget // conc), job["matte"], tail_clone, hwdec,
                 )  # fmt: skip
             return _retouch_piece(
                 rush_path,
@@ -1309,7 +1683,7 @@ def skin(ctx: Ctx) -> None:
         else:
             from concurrent.futures import ThreadPoolExecutor  # noqa: PLC0415
 
-            log(f"skin: {len(todo)} pieces to retouch, {conc} at a time")
+            log(f"skin: {len(todo)} pieces to retouch, {conc} at a time" + (" (a process each)" if procs else ""))
             with ThreadPoolExecutor(conc, thread_name_prefix="rushes-skin-piece") as pool:
                 # the longest pieces first, so the last one to finish is a short one
                 futures = {j["k"]: pool.submit(retouch, j) for j in sorted(todo, key=lambda j: -j["p"].frames)}

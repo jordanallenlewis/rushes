@@ -24,7 +24,7 @@ import torch.nn.functional as F
 
 from . import skin as ref
 
-__all__ = ["Meter", "Prepared", "SkinTorch", "pick_device"]
+__all__ = ["Download", "Meter", "Prepared", "SkinTorch", "pick_device", "to_device"]
 
 
 def pick_device(setting: str = "auto") -> torch.device | None:
@@ -44,25 +44,18 @@ def pick_device(setting: str = "auto") -> torch.device | None:
 
 # ------------------------------------------------------------------------------------------------- filters
 def _queue(device: torch.device) -> int:
-    """The queue work on ``device`` goes to now: the current CUDA stream's handle, 0 elsewhere. The small tensors
-    cached below are kept per queue: pieces retouched at once each queue on a CUDA stream of their own, and a tensor
+    """The queue work on ``device`` goes to now: the current CUDA stream's handle, 0 elsewhere. Small tensors
+    cached across frames are kept per queue: pieces retouched at once each queue on a CUDA stream of their own, and a tensor
     made on one stream is not safe to read on another without a wait (streams do not order each other), nor to free
     while another stream may still read it."""
     return torch.cuda.current_stream(device).cuda_stream if device.type == "cuda" else 0
 
 
 def _reflect_index(n: int, p: int, device: torch.device) -> torch.Tensor:
-    """Indices of a length-``n`` axis padded by ``p`` on both sides, SciPy "reflect" (d c b a | a b c d | d c b a)."""
-    return _reflect_index_on(n, p, device, _queue(device))
-
-
-@functools.lru_cache(maxsize=64)
-def _reflect_index_on(n: int, p: int, device: torch.device, queue: int) -> torch.Tensor:  # noqa: ARG001 - cache key
-    i = np.arange(-p, n + p)
-    period = 2 * n
-    i = np.mod(i, period)
-    i = np.where(i >= n, period - 1 - i, i)
-    return torch.as_tensor(i, dtype=torch.long, device=device)
+    """Indices of a length-``n`` axis padded by ``p`` on both sides, SciPy "reflect" (d c b a | a b c d | d c b a).
+    Made on the device (a host copy would wait for the device: face boxes change size every frame)."""
+    i = torch.remainder(torch.arange(-p, n + p, device=device), 2 * n)
+    return torch.where(i >= n, 2 * n - 1 - i, i)
 
 
 def _pad(x: torch.Tensor, py: int, px: int, mode: str) -> torch.Tensor:
@@ -225,6 +218,18 @@ def _quantile(x: torch.Tensor, q: float) -> float:
     return a + (b - a) * (pos - lo)
 
 
+def _masked_median(x: torch.Tensor, keep: torch.Tensor) -> torch.Tensor:
+    """``np.median(x[keep])`` as a 0-d tensor on the device, without a host sync (NaN when nothing is kept): the
+    kept values sorted first (the rest set to +inf), the two middle ones picked by index and averaged."""
+    v = torch.where(keep, x, torch.full((), float("inf"), dtype=x.dtype, device=x.device)).reshape(-1)
+    s = torch.sort(v).values
+    n = keep.sum()
+    lo = ((n - 1).clamp_min(0)) // 2
+    hi = torch.minimum(n // 2, (n - 1).clamp_min(0))
+    a, b = s[lo].to(_wide(x.device)), s[hi].to(_wide(x.device))
+    return torch.where(n > 0, a + (b - a) * 0.5, torch.full((), float("nan"), dtype=a.dtype, device=x.device))
+
+
 def _gradient(x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
     """``np.gradient`` of an (H, W) plane: (d/dy, d/dx), central inside, one-sided at the edges (H, W >= 2)."""
 
@@ -371,13 +376,25 @@ class SkinTorch:
 
     # ----------------------------------------------------------------------------------------- io
     def upload(self, a: np.ndarray) -> torch.Tensor:
-        """An (H, W, C) or (H, W) array as a (C, H, W) / (H, W) tensor on the device (integers stay integers)."""
-        a = np.ascontiguousarray(a)
-        t = torch.from_numpy(a if a.flags.writeable else a.copy())  # decoded frames arrive as read-only buffers
-        if t.dtype == torch.uint16:
-            t = t.to(torch.int32)
-        t = t.to(self.device, non_blocking=True)
-        return t.permute(2, 0, 1) if t.ndim == 3 else t
+        """An (H, W, C) or (H, W) array as a (C, H, W) / (H, W) tensor on the device (integers stay integers;
+        16-bit samples become int32). On CUDA the array is staged in pinned memory, so the copy is queued on the
+        stream instead of synchronising it (a copy from pageable memory waits for all the work queued before it)."""
+        return to_device(a, self.device)
+
+    def box_stats(self, mask: torch.Tensor) -> Download:
+        """Where ``mask`` (2, H, W) is above 0, for `prepare`: [any, first row, last row, first column, last column],
+        queued to the host (`Download.get` waits for it). Asked one frame ahead, so the device never idles on it."""
+        on = torch.maximum(mask[0], mask[1]) > 0
+        rows, cols = on.any(1), on.any(0)
+
+        def first(v: torch.Tensor) -> torch.Tensor:  # argmax returns the first maximum
+            return torch.argmax(v.to(torch.int32))
+
+        def last(v: torch.Tensor) -> torch.Tensor:
+            return v.numel() - 1 - torch.argmax(v.flip(0).to(torch.int32))
+
+        stats = torch.stack([rows.any().to(torch.int64), first(rows), last(rows), first(cols), last(cols)])
+        return Download(stats)
 
     # ----------------------------------------------------------------------------------------- the mask
     def mask(
@@ -405,14 +422,14 @@ class SkinTorch:
         polys[0] = ref._poly((h, w), P[ref.OVAL])
         for idx in ref.FEATURES.values():
             np.maximum(polys[1], ref._poly((h, w), ref._hull(P[idx])), out=polys[1])
-        polys_t = torch.from_numpy(polys).to(dev, non_blocking=True)
+        polys_t = to_device(polys, dev, hwc=False)
         oval = grow(polys_t[0], ref.OVAL_GROW * fw)
         cut = grow(polys_t[1], ref.FEATURE_GROW * fw)
         if seg is not None:
             sy, sx = seg.shape[0] / H, seg.shape[1] / W
             a0, a1 = int(np.floor(y0 * sy)), max(int(np.floor(y0 * sy)) + 1, int(np.ceil(y1 * sy)))
             b0, b1 = int(np.floor(x0 * sx)), max(int(np.floor(x0 * sx)) + 1, int(np.ceil(x1 * sx)))
-            crop = torch.as_tensor(np.ascontiguousarray(seg[a0:a1, b0:b1], np.float32), device=dev).permute(2, 0, 1)
+            crop = to_device(np.asarray(seg[a0:a1, b0:b1], np.float32), dev)
             s = resize(crop, (h, w), antialias=True)
             skin = ((s[0] - 0.35) / 0.4).clamp(0, 1) * (1 - (s[1] - 0.25) / 0.35).clamp(0, 1)
         else:
@@ -421,8 +438,9 @@ class SkinTorch:
         hp = L - gaussian(L, max(ref.SPLIT_MIN, ref.TEXTURE_SPLIT * fw))
         en = torch.sqrt(blur((hp * hp)[None], max(1.0, ref.GUARD_WINDOW * fw))[0])
         cand = (oval > 0) & (cut == 0)
-        vals = en[cand]
-        lo = max(ref.GUARD_FLOOR, ref.GUARD_RATIO * _quantile(vals, 0.5)) if vals.numel() else ref.GUARD_FLOOR
+        # max(GUARD_FLOOR, GUARD_RATIO * median) over the candidates, GUARD_FLOOR without any: on the device (no sync)
+        med = _masked_median(en, cand)
+        lo = torch.nan_to_num(ref.GUARD_RATIO * med, nan=ref.GUARD_FLOOR).clamp_min(ref.GUARD_FLOOR).to(torch.float32)
         tex = (1 - (en - lo) / lo).clamp(0, 1)
         base = oval * (1 - cut) * skin
         tone = base * tex
@@ -466,20 +484,18 @@ class SkinTorch:
 
     def prepare(
         self, frame: torch.Tensor, mask: torch.Tensor, face_w: float, strength: float, redness: float,
-        work_face: int | None = ref.RETOUCH_WORK_FACE,
+        work_face: int | None = ref.RETOUCH_WORK_FACE, stats: Download | None = None,
     ) -> Prepared:  # fmt: skip
-        """`rushes.picture.skin.retouch_layer_prepare`: the expensive spatial correction of one frame."""
-        on = torch.maximum(mask[0], mask[1]) > 0
-        if strength == 0 or not bool(on.any()):
+        """`rushes.picture.skin.retouch_layer_prepare`: the expensive spatial correction of one frame. ``stats``:
+        `box_stats` of ``mask`` asked earlier (else it is computed here, waiting for the device)."""
+        anything, r0, r1, c0, c1 = (int(v) for v in (stats or self.box_stats(mask)).get())
+        if strength == 0 or not anything:
             return Prepared(None, None, None, None, (0, 0, 0, 0))
         fw = max(float(face_w), 1.0)
         st = max(ref.SPLIT_MIN, ref.TEXTURE_SPLIT * fw)
         r = max(2, int(ref.GUIDED_R * fw))
         pad = 2 * r + int(np.ceil(4 * st)) + 2
-        rows = torch.nonzero(on.any(1)).flatten()
-        cols = torch.nonzero(on.any(0)).flatten()
         H, W = self.H, self.W
-        r0, r1, c0, c1 = (int(v) for v in torch.stack([rows[0], rows[-1], cols[0], cols[-1]]).tolist())
         y0, y1 = max(0, r0 - pad), min(H, r1 + 1 + pad)
         x0, x1 = max(0, c0 - pad), min(W, c1 + 1 + pad)
         roi = frame[:, y0:y1, x0:x1].to(torch.float32)
@@ -544,7 +560,8 @@ class SkinTorch:
     # ----------------------------------------------------------------------------------------- the splice
     def splice(self, yuv: list[torch.Tensor], layer: torch.Tensor, box, mask: torch.Tensor, kr: float, kb: float,
                sY: float, sC: float, one: int, sx: int, sy: int):  # noqa: ANN001, ANN201  # fmt: skip
-        """`rushes.stages.skin.splice` on the device: (planes as tensors, keep record with NumPy keep maps)."""
+        """`rushes.stages.skin.splice` on the device: (planes as tensors, keep record with the keep maps as device
+        tensors). Nothing waits for the device here."""
         x0, y0, x1, y1 = box
         d = layer / float(np.float32(self.full))
         dy = kr * d[0] + (1 - kr - kb) * d[1] + kb * d[2]
@@ -580,8 +597,92 @@ class SkinTorch:
             new = torch.floor(reg.to(torch.float32) + sC * mean + cd).clamp_(0, one).to(c.dtype)
             c[cy0:cy1, cx0:cx1] = torch.where(creach, new, reg)
             out.append(c)
-        keep = (box, (~reach).cpu().numpy(), (cx0, cy0, cx1, cy1), (~creach).cpu().numpy())
-        return out, keep
+        return out, (box, ~reach, (cx0, cy0, cx1, cy1), ~creach)
+
+    # ----------------------------------------------------------------------------------------- the outside check
+    def digest(self, planes: list[torch.Tensor]) -> torch.Tensor:
+        """Per-row fingerprints of YUV planes, (2, rows of all planes) int64: each row's samples dotted with two
+        fixed random weight vectors (1 .. 2^20), in exact integer arithmetic (a 16-bit sample times a weight, summed
+        over a row, stays far below 2^63). Two frames' fingerprints differ whenever one sample of a row differs;
+        several differences in a row cancel in both only with odds of about 2^-40."""
+        rows = []
+        for p in planes:
+            w = _digest_weights(int(p.shape[1]), p.device)
+            x = p.to(torch.int64)
+            rows.append(torch.stack([(x * w[k]).sum(1) for k in range(2)]))
+        return torch.cat(rows, 1)
+
+
+@functools.lru_cache(maxsize=16)
+def _digest_weights(width: int, device: torch.device) -> torch.Tensor:
+    # fixed seeds: a frame's fingerprints are the same in every run and for every plane width
+    w = np.stack([np.random.default_rng(61 + k).integers(1, 2**20, width) for k in range(2)])
+    return torch.as_tensor(w, dtype=torch.int64, device=device)
+
+
+def to_device(a: np.ndarray, device: torch.device, *, hwc: bool = True) -> torch.Tensor:
+    """`SkinTorch.upload` for any array: (H, W, C) -> (C, H, W) (``hwc``; else kept as it is), (H, W) kept;
+    uint16 -> int32."""
+    a = np.ascontiguousarray(a)
+    u16 = a.dtype == np.uint16
+    if u16:
+        a = a.view(np.int16)  # torch moves int16, then widens on the device and drops the sign extension
+    if device.type == "cuda":
+        host = torch.empty(a.shape, dtype=_TORCH[a.dtype], pin_memory=True)  # cached by torch's pinned allocator
+        host.numpy()[...] = a
+        t = host.to(device, non_blocking=True)
+    else:
+        t = torch.from_numpy(a if a.flags.writeable else a.copy()).to(device)  # decoded frames are read-only
+    if u16:
+        t = t.to(torch.int32) & 0xFFFF
+    return t.permute(2, 0, 1) if t.ndim == 3 and hwc else t
+
+
+_TORCH = {
+    np.dtype(k): v
+    for k, v in (
+        (np.uint8, torch.uint8),
+        (np.int16, torch.int16),
+        (np.int32, torch.int32),
+        (np.int64, torch.int64),
+        (np.float32, torch.float32),
+        (np.bool_, torch.bool),
+    )
+}
+
+
+class Download:
+    """Device tensors queued to host memory without waiting: `get` waits for this copy alone (a CUDA event) and
+    returns NumPy arrays (one, or a list for a list). On other devices the copy is made at once."""
+
+    def __init__(self, t: torch.Tensor | list[torch.Tensor]):
+        self.many = isinstance(t, list)
+        ts = t if self.many else [t]
+        self.event = None
+        if ts and ts[0].device.type == "cuda":
+            self.host = []
+            for x in ts:
+                h = torch.empty(x.shape, dtype=x.dtype, pin_memory=True)
+                h.copy_(x, non_blocking=True)
+                self.host.append(h)
+            self.event = torch.cuda.Event()
+            self.event.record()
+        else:
+            self.host = [x.cpu() for x in ts]
+
+    def get(self):  # noqa: ANN201 - np.ndarray, or a list of them
+        if self.event is not None:
+            self.event.synchronize()
+            self.event = None
+        out = [h.numpy() for h in self.host]
+        return out if self.many else out[0]
+
+
+def pack_bits(m: torch.Tensor) -> torch.Tensor:
+    """An (h, w) bool map as (h, ceil(w / 8)) uint8 on the device (NumPy's ``packbits(bitorder="little")``)."""
+    h, w = m.shape
+    x = F.pad(m.to(torch.uint8), (0, -w % 8)).reshape(h, -1, 8).to(torch.int32)
+    return (x << torch.arange(8, device=m.device, dtype=torch.int32)).sum(-1).to(torch.uint8)
 
 
 @functools.lru_cache(maxsize=4)
@@ -600,7 +701,19 @@ def _meter_base():  # noqa: ANN202 - the stage's meter, imported late (the stage
 
 
 class Meter(_meter_base()):
-    """`rushes.stages.skin._Meter` on the device: the same running sums and `result`, one host sync per quantity."""
+    """`rushes.stages.skin._Meter` on the device: the same running sums and `result`. The sums stay on the device
+    (float64 where it has it), so a frame adds to them without waiting for it; only the first frames with skin, which
+    feed the quality samples, read their skin count on the host (the reference skips frames without skin there)."""
+
+    def __init__(self, full: float):
+        super().__init__(full)
+        self.sums: dict[str, torch.Tensor] | None = None
+
+    def _sums(self, device: torch.device) -> dict[str, torch.Tensor]:
+        if self.sums is None:
+            keys = ("n_skin", "change", "var_in", "var_out", "shim", "shim_static", "n_shim")
+            self.sums = {k: torch.zeros((), dtype=_wide(device), device=device) for k in keys}
+        return self.sums
 
     def add(self, src: torch.Tensor, out: torch.Tensor | None, mask: torch.Tensor | None, layer: torch.Tensor | None,
             box, pts=None) -> None:  # noqa: ANN001  # fmt: skip
@@ -611,19 +724,24 @@ class Meter(_meter_base()):
         x0, y0, x1, y1 = box
         m = mask[:, y0:y1, x0:x1]
         skin = m.amax(0) >= 0.5
-        ns = int(skin.sum())
-        if not ns:
+        if self.quality_samples < 12 and not int(skin.sum()):
             self.prev = None
             return
         full = self.full
+        acc = self._sums(src.device)
+        wide = acc["change"].dtype
+        skinf = skin.to(wide)
+        ns = skinf.sum()
+        has = (ns > 0).to(wide)  # a frame without skin adds nothing and ends the shimmer chain (as the reference)
         a = src[:, y0:y1, x0:x1].to(torch.float32)
         b = out
-        self.n_skin += ns
-        self.change += float((b - a).abs()[:, skin].sum()) / (3 * full)
+        acc["n_skin"] += ns
+        acc["change"] += ((b - a).abs().sum(0).to(wide) * skinf).sum() / (3 * full)
         ya, yb = luma(a, full), luma(b, full)
-        la, lb = laplace(ya), laplace(yb)
-        self.var_in += float(la[skin].var(unbiased=False)) * ns
-        self.var_out += float(lb[skin].var(unbiased=False)) * ns
+        for key, lap in (("var_in", laplace(ya)), ("var_out", laplace(yb))):
+            x = lap.to(wide)
+            mean = (x * skinf).sum() / ns.clamp_min(1)
+            acc[key] += ((x - mean).square() * skinf).sum()  # var * ns, two-pass like NumPy's var
         if self.quality_samples < 12:
             fw = ref.face_width(pts) if pts is not None else max(x1 - x0, 1)
             self.softness = min(self.softness, _edge_width(m) / max(fw, 1.0))
@@ -634,9 +752,9 @@ class Meter(_meter_base()):
             self.hf_out += float(hb[skin].square().sum())
             patch_sigma = float(np.clip(1.5 * fw / 480.0, 1.0, 2.0))
             diff = (yb - ya) / 255.0
-            skinf = skin.to(torch.float32)
-            support = gaussian(skinf, patch_sigma, "constant")
-            smooth = gaussian(diff * skinf, patch_sigma, "constant") / support.clamp_min(1e-4)
+            skinf32 = skin.to(torch.float32)
+            support = gaussian(skinf32, patch_sigma, "constant")
+            smooth = gaussian(diff * skinf32, patch_sigma, "constant") / support.clamp_min(1e-4)
             dy, dx = _gradient(smooth)
             measured = skin & (support >= 0.5)
             sgy, sgx = _gradient(gaussian(ya, patch_sigma) / 255.0)
@@ -648,18 +766,26 @@ class Meter(_meter_base()):
                 self.patch_gradient = max(self.patch_gradient, _quantile(gradients, 0.99))
             self.quality_samples += 1
         if self.prev is not None:
-            pl, pbox, ppts = self.prev
+            pl, pbox, ppts, phas = self.prev
             px0, py0, px1, py1 = pbox
             ix0, iy0, ix1, iy1 = max(x0, px0), max(y0, py0), min(x1, px1), min(y1, py1)
             here = torch.zeros_like(layer)
             if ix1 > ix0 and iy1 > iy0:
                 here[:, iy0 - y0 : iy1 - y0, ix0 - x0 : ix1 - x0] = pl[:, iy0 - py0 : iy1 - py0, ix0 - px0 : ix1 - px0]
-            static = float((layer - here).abs()[:, skin].sum()) / (3 * full)
             moved = warp_prev(pl, pbox, ppts, box, pts) if pts is not None and ppts is not None else here
-            self.shim += float((layer - moved).abs()[:, skin].sum()) / (3 * full)
-            self.shim_static += static
-            self.n_shim += ns
-        self.prev = (layer, box, None if pts is None else np.asarray(pts, np.float32))
+            acc["shim_static"] += phas * ((layer - here).abs().sum(0).to(wide) * skinf).sum() / (3 * full)
+            acc["shim"] += phas * ((layer - moved).abs().sum(0).to(wide) * skinf).sum() / (3 * full)
+            acc["n_shim"] += phas * ns
+        self.prev = (layer, box, None if pts is None else np.asarray(pts, np.float32), has)
+
+    def result(self) -> dict:
+        if self.sums is not None:  # one read of the device sums, at the end of the piece
+            vals = torch.stack(list(self.sums.values())).cpu().tolist()
+            got = dict(zip(self.sums, vals))
+            self.n_skin, self.n_shim = round(got.pop("n_skin")), round(got.pop("n_shim"))
+            for k, v in got.items():
+                setattr(self, k, v)
+        return super().result()
 
 
 def _edge_width(mask: torch.Tensor) -> float:

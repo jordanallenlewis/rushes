@@ -10,6 +10,8 @@ from scipy import ndimage as ndi
 
 torch = pytest.importorskip("torch")
 
+from pathlib import Path  # noqa: E402
+
 from rushes.picture import skin as ref  # noqa: E402
 from rushes.picture import skin_torch as gt  # noqa: E402
 from rushes.stages import skin as stage  # noqa: E402
@@ -144,7 +146,7 @@ def test_mask_and_retouch_match_the_numpy_reference_over_frames(scale, beard):
             d = np.abs(a.numpy().astype(np.int32) - b.astype(np.int32))
             assert d.max() <= 1 and (d > 0).mean() < 0.001
         assert keep_t[0] == keep_r[0] and keep_t[2] == keep_r[2]
-        assert (keep_t[1] != keep_r[1]).mean() < 1e-3 and (keep_t[3] != keep_r[3]).mean() < 1e-3
+        assert (keep_t[1].numpy() != keep_r[1]).mean() < 1e-3 and (keep_t[3].numpy() != keep_r[3]).mean() < 1e-3
 
         meter_ref.add(frame, out_r, m_r, layer_r, box, pts)
         meter_t.add(ft, out_t, m_t, layer_t, box, pts)
@@ -230,28 +232,206 @@ def test_skin_device_setting(monkeypatch):
         stage.skin_device("torch")
 
 
+# ------------------------------------------------------------------------------------------------- issue 61: no waits
+def test_device_helpers_match_numpy():
+    """The sync-free pieces of the pipelined path: the hair guard's median, the mask box, the keep-map packing."""
+    rng = np.random.default_rng(3)
+    x = rng.random((37, 53)).astype(np.float32)
+    for keep in (rng.random((37, 53)) < 0.3, np.zeros((37, 53), bool), np.eye(37, 53, dtype=bool)):
+        got = float(gt._masked_median(torch.from_numpy(x), torch.from_numpy(keep)))
+        want = float(np.median(x[keep])) if keep.any() else float("nan")
+        assert got == pytest.approx(want, abs=1e-6, nan_ok=True)
+    eng = gt.SkinTorch(CPU, (53, 37), 255.0)
+    m = np.zeros((2, 37, 53), np.float32)
+    assert eng.box_stats(torch.from_numpy(m)).get().tolist()[0] == 0
+    m[1, 5:9, 40:44] = 0.2
+    m[0, 30, 2] = 0.1
+    assert eng.box_stats(torch.from_numpy(m)).get().tolist() == [1, 5, 30, 2, 43]
+    bits = rng.random((9, 21)) < 0.5
+    assert np.array_equal(gt.pack_bits(torch.from_numpy(bits)).numpy(), np.packbits(bits, axis=1, bitorder="little"))
+    assert np.array_equal(stage._unpack(np.packbits(bits, axis=1, bitorder="little"), (0, 0, 21, 9)), bits)
+
+
+def test_digest_tells_any_changed_sample():
+    """The outside check's fingerprints: equal planes give equal rows; one sample off by one changes its row."""
+    eng = gt.SkinTorch(CPU, (64, 32), 255.0)
+    rng = np.random.default_rng(4)
+    planes = [
+        rng.integers(0, 256, (32, 64), np.uint8),
+        rng.integers(0, 256, (16, 32), np.uint8),
+        rng.integers(0, 256, (16, 32), np.uint8),
+    ]
+    want = eng.digest([eng.upload(p) for p in planes])
+    assert torch.equal(eng.digest([eng.upload(p.copy()) for p in planes]), want)
+    for plane, (y, x) in ((0, (31, 63)), (2, (0, 0)), (1, (7, 20))):
+        changed = [p.copy() for p in planes]
+        changed[plane][y, x] ^= 1
+        diff = (eng.digest([eng.upload(p) for p in changed]) != want).any(0)
+        assert int(diff.sum()) == 1
+    deep = [rng.integers(0, 1024, (32, 64)).astype(np.uint16), *(rng.integers(0, 1024, (16, 32)).astype(np.uint16),) * 2]
+    assert eng.digest([eng.upload(p) for p in deep]).dtype == torch.int64
+
+
+def test_ahead_runs_ahead_raises_and_stops():
+    import time
+
+    pipe = stage._Pipe()
+    assert list(pipe.ahead(iter(range(10)), "t")) == list(range(10))
+
+    def boom():  # noqa: ANN202
+        yield 1
+        raise ValueError("decode failed")
+
+    got = []
+    with pytest.raises(ValueError, match="decode failed"):
+        for x in pipe.ahead(boom(), "t"):
+            got.append(x)
+    assert got == [1]
+
+    closed = []
+
+    def endless():  # noqa: ANN202
+        try:
+            i = 0
+            while True:
+                yield i
+                i += 1
+        finally:
+            closed.append(True)
+
+    it = pipe.ahead(endless(), "t")
+    assert next(it) == 0
+    it.close()  # the caller stops early: the thread ends and closes its source, the piece's stop stays clear
+    for _ in range(50):
+        if closed:
+            break
+        time.sleep(0.05)
+    assert closed and not pipe.stop.is_set()
+    it = pipe.ahead(endless(), "t")
+    assert next(it) == 0
+    pipe.close()  # the whole piece stops: every thread has ended when close returns
+    assert not any(t.is_alive() for t in pipe.threads) and len(closed) == 2
+
+
+@pytest.mark.skipif(not __import__("shutil").which("ffmpeg"), reason="needs ffmpeg")
+def test_torch_piece_decodes_the_source_once(ctx_factory, tmp_path, monkeypatch):
+    """The outside check compares the written file with fingerprints taken on the device, so the source is decoded
+    once per piece (it used to be decoded again for the check); a file that does not decode to what was written is
+    still counted sample by sample against a fresh source decode."""
+    from rushes.artifacts import read_artifact
+    from rushes.pipeline import load_stages, run_stage
+
+    from .test_skin import FakeLandmarker, _ctx, _face_clip
+
+    monkeypatch.setattr(stage, "open_models", lambda ctx: (FakeLandmarker, None, {"landmarker": "fake", "segmenter": None}))
+    main = _face_clip(tmp_path / "take.mkv", 20)
+    calls: list[str] = []
+    real = stage._decode_yuv
+
+    def counted(src, *a, **k):  # noqa: ANN001, ANN002, ANN003, ANN202
+        calls.append(Path(src).name)
+        return real(src, *a, **k)
+
+    monkeypatch.setattr(stage, "_decode_yuv", counted)
+    ctx, _ = _ctx(ctx_factory, main, 0.67, [(0.0, 0.6)], **{"skin.device": "torch"})
+    assert run_stage(ctx, load_stages()["skin"])
+    rec = read_artifact(ctx.w("skin.json"), "skin")["pieces"]["0000"]
+    assert rec["outside_changed"] == 0 and rec["face_frames"] == 18
+    assert calls.count(main.name) == 1 and len(calls) == 2  # the source once, the written piece once
+
+    # a written file that differs from what was fingerprinted: the exact count runs and finds the changed samples
+    eng = gt.SkinTorch(CPU, (SIZE, SIZE), 255.0)
+    fmt = {"size": (SIZE, SIZE), "colour": type("C", (), {"src_range": "tv"})(), "ypix": "yuv420p"}
+    written = ctx.w("skin") / "0000.mkv"
+    digests = [
+        eng.digest([eng.upload(p) for p in planes])
+        for planes in real(written, 0, 18, None, fmt["colour"], "yuv420p", (SIZE, SIZE))
+    ]
+    assert stage._outside_changed_torch(eng, written, fmt, digests) == 0
+    digests[3] = digests[3] + 1
+    assert stage._outside_changed_torch(eng, written, fmt, digests) == 1
+    assert stage._outside_changed_torch(eng, written, fmt, digests[:-2]) >= 1  # the file has more frames: counted
+
+
+def test_hw_decode_needs_cuda_and_identical_frames(monkeypatch, tmp_path):
+    import rushes.hardware as hw
+
+    ctx = type("Ctx", (), {"caps": {}, "p": lambda self, k, d=None: "auto"})()
+    fmt = {"size": (SIZE, SIZE), "colour": None, "pix": "rgb24", "ypix": "yuv420p"}
+    monkeypatch.setattr(hw, "decoder_args", lambda accel, caps: [])
+    assert stage._hw_decode(ctx, tmp_path / "x.mkv", fmt, 30.0) == []
+    monkeypatch.setattr(hw, "decoder_args", lambda accel, caps: ["-hwaccel", "cuda"])
+    # the GPU's RGB frames match the software decode's, its YUV frames do not
+    monkeypatch.setattr(stage, "_decode", lambda *a, hwdec=None, **k: [np.zeros(4, np.uint8)])
+    monkeypatch.setattr(stage, "_decode_yuv", lambda *a, hwdec=None, **k: [[np.full(4, 1 if hwdec else 0, np.uint8)]])
+    assert stage._hw_decode(ctx, tmp_path / "x.mkv", fmt, 30.0) == []
+    monkeypatch.setattr(stage, "_decode_yuv", lambda *a, hwdec=None, **k: [[np.zeros(4, np.uint8)]])
+    assert stage._hw_decode(ctx, tmp_path / "x.mkv", fmt, 30.0) == ["-hwaccel", "cuda"]
+
+
+@pytest.mark.skipif(not __import__("shutil").which("ffmpeg"), reason="needs ffmpeg")
+def test_pieces_in_processes_write_the_thread_path_bytes(ctx_factory, tmp_path, monkeypatch):
+    """Several pieces on a GPU run a process each (`piece_processes`, here forced on PyTorch's CPU): the written pieces
+    and the records are the ones the in-process path makes, and a failure in a piece's process fails the stage."""
+    import shutil
+
+    from rushes.artifacts import read_artifact
+    from rushes.media import count_frames
+    from rushes.pipeline import load_stages, run_stage
+
+    from .test_skin import FakeLandmarker, _ctx, _face_clip, _yuv
+
+    monkeypatch.setattr(stage, "open_models", lambda ctx: (FakeLandmarker, None, {"landmarker": "fake", "segmenter": None}))
+    monkeypatch.setattr(stage, "piece_concurrency", lambda budget, pieces: min(2, pieces))
+    main = _face_clip(tmp_path / "take.mkv", 30)
+    spans = [(0.1, 0.5), (0.6, 1.0)]
+    out = {}
+    for mode, devices in (("threads", ()), ("procs", ("cpu",))):
+        monkeypatch.setattr(stage, "PROCESS_DEVICES", devices)
+        monkeypatch.setenv("RUSHES_CACHE", str(tmp_path / f"cache-{mode}"))
+        ctx, _ = _ctx(ctx_factory, main, 1.0, spans, **{"skin.device": "torch"})
+        assert stage.piece_processes(CPU, 2, (FakeLandmarker, None)) == (mode == "procs")
+        assert run_stage(ctx, load_stages()["skin"])
+        doc = read_artifact(ctx.w("skin.json"), "skin")
+        out[mode] = (doc["pieces"], {f.name: _yuv(f, 0, count_frames(f)) for f in sorted(ctx.w("skin").glob("*.mkv"))})
+        shutil.rmtree(ctx.outdir)
+    (rec_t, files_t), (rec_p, files_p) = out["threads"], out["procs"]
+    assert rec_t == rec_p and files_t.keys() == files_p.keys() and len(files_p) == 2
+    assert all(np.array_equal(files_t[k], files_p[k]) for k in files_t)
+
+    # the process's failure reaches the stage as its own (a landmarker that cannot open)
+    monkeypatch.setattr(stage, "open_models", lambda ctx: (BrokenLandmarker, None, {"landmarker": "x", "segmenter": None}))
+    monkeypatch.setenv("RUSHES_CACHE", str(tmp_path / "cache-broken"))
+    ctx, _ = _ctx(ctx_factory, main, 1.0, spans, **{"skin.device": "torch"})
+    with pytest.raises(stage.StageFailed, match="RuntimeError: no model here"):
+        stage.skin(ctx)
+
+
+class BrokenLandmarker:
+    def __init__(self):
+        raise RuntimeError("no model here")
+
+
 def test_cached_device_tensors_are_kept_per_queue(monkeypatch):
-    """The small cached tensors (reflect indices, the Laplace kernel) are made per queue: pieces on CUDA streams of
-    their own never read one made on another stream (streams do not order each other)."""
+    """The cached Laplace kernel is made per queue: pieces on CUDA streams of their own never read one made on another
+    stream (streams do not order each other). Reflect indices are made on the device per call, on the caller's queue."""
     import threading
 
     local = threading.local()
     monkeypatch.setattr(gt, "_queue", lambda device: getattr(local, "q", 0))
-    gt._reflect_index_on.cache_clear()
     gt._laplace_kernel_on.cache_clear()
-    a = gt._reflect_index(17, 4, CPU)
-    assert gt._reflect_index(17, 4, CPU) is a and gt._laplace_kernel(CPU) is gt._laplace_kernel(CPU)
+    a = gt._laplace_kernel(CPU)
+    assert gt._laplace_kernel(CPU) is a
     got = {}
 
     def other() -> None:
         local.q = 7
-        got["idx"], got["lap"] = gt._reflect_index(17, 4, CPU), gt._laplace_kernel(CPU)
+        got["lap"] = gt._laplace_kernel(CPU)
 
     t = threading.Thread(target=other)
     t.start()
     t.join()
-    assert got["idx"] is not a and torch.equal(got["idx"], a)
-    assert got["lap"] is not gt._laplace_kernel(CPU) and torch.equal(got["lap"], gt._laplace_kernel(CPU))
+    assert got["lap"] is not a and torch.equal(got["lap"], a)
 
 
 @pytest.mark.skipif(not __import__("shutil").which("ffmpeg"), reason="needs ffmpeg")

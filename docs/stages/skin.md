@@ -154,8 +154,23 @@ under 0.1 % of samples, and the measurements to float32 rounding (`tests/test_sk
 PyTorch's CPU device in CI). `work/skin.json` records `device` (`cpu` or `torch:<device>`), and the range cache keys
 on it.
 
+The GPU path is a pipeline, so neither side waits for the other: the RGB decode, the YUV decode, the landmarks, the
+segmenter, the device work and the encoder each run on their own thread a few frames apart. The device work of a frame
+never stops for the host: uploads go through pinned memory, the mask's box is read one frame later, the gate sums stay
+on the device, and only the changed boxes of the YUV planes come back. The lossless-outside check fingerprints each
+frame's planes on the device as they are written (two exact integer dot products per row) and compares the decoded
+piece against them, so the source is not decoded a second time; when a fingerprint differs, the differing samples are
+counted exactly against a fresh source decode, as on the CPU path. On NVIDIA GPUs the decodes use NVDEC when
+`hardware.accel` allows it and the first frames decode byte-identically both ways; the accurate RGB conversion, the
+slow part of the decode, gets most of the decode's threads.
+
+When several pieces are retouched at once on a GPU (CUDA, MPS), each runs in a process of its own. A frame's device
+work is about a thousand small kernel launches queued from Python, so pieces sharing one interpreter take turns on its
+lock; in processes they queue in parallel. The written pixels and records are the same; each process opens its own
+landmarker and segmenter, and live preview frames show the source.
+
 Skin and bokeh remain separate cached stages. Bokeh needs its completed skin piece as a stable, hashed base and scans
 it once to build the clean plate before its composite pass. A fused decode would either retain an unbounded piece of
 4K frames, still need a second decode, or make bokeh own skin's output/cache and blur the review boundary; none is a
-one-pass win that preserves the present stage contracts. Pieces still run one after another, and skin's outside check
-decodes each written piece and its source range once more.
+one-pass win that preserves the present stage contracts. Skin's outside check decodes each written piece once more
+(on the CPU path also its source range).
