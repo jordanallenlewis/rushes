@@ -11,6 +11,7 @@ pytest.importorskip("starlette")
 pytest.importorskip("httpx")
 
 from rushes.artifacts import read_artifact  # noqa: E402
+from rushes.profiles import load  # noqa: E402
 from rushes.setkeys import is_safe_set_key  # noqa: E402
 
 from .test_feedback import _fixed_edit  # noqa: E402
@@ -55,9 +56,12 @@ def test_feedback_show_save_apply(reviewed):
     assert r.status_code == 200, r.text
     d = r.json()["data"]
     assert r.json()["command"] == "feedback apply" and d["edits_changed"]
-    assert d["profile_changes"] == {"captions.position": 0.8}
+    # the plain-words note "tighter" is applied too: cut.max_pause x0.8 of the profile's value
+    tight = round(load("talking-head").get("cut.max_pause") * 0.8, 4)
+    assert d["profile_changes"] == {"captions.position": 0.8, "cut.max_pause": tight}
+    assert [(n["intent"], n["status"]) for n in d["notes"]] == [("tighter", "applied")]
     ed = read_artifact(root / "take1" / "edits.json", "edits")
-    assert ed["profile"] == {"captions.position": 0.8}
+    assert ed["profile"] == {"captions.position": 0.8, "cut.max_pause": tight}
     assert ed["captions"] == [{"t": cap["src"], "text": "Hello there"}]
 
 
