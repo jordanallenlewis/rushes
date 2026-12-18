@@ -30,11 +30,13 @@ from .model import (
     setup,
     ticks,
 )
+from .search import MAX_LABELS, fallback, select, solve
 from .takes import take_group, take_groups
 
 __all__ = [
     "EMOTION_FIRST",
     "INFORMATION_FIRST",
+    "MAX_LABELS",
     "SCALE",
     "Choice",
     "Evidence",
@@ -49,13 +51,16 @@ __all__ = [
     "Weights",
     "check",
     "distance",
+    "fallback",
     "kept_ticks",
     "net_value",
     "objective",
     "qualification",
     "rank",
+    "select",
     "selection",
     "setup",
+    "solve",
     "take_group",
     "take_groups",
     "ticks",
