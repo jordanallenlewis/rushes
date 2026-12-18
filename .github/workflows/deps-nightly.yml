@@ -42,7 +42,7 @@ jobs:
       - name: Bump pins
         if: steps.check.outputs.ids != ''
         env: {BUMPS: "${{ steps.check.outputs.safe }} ${{ steps.check.outputs.major }}"}
-        run: for b in $BUMPS; do uv run rushes deps bump "${b%%=*}" --to "${b#*=}"; done && uv run rushes deps docs
+        run: read -ra bumps <<< "$BUMPS" && for b in "${bumps[@]}"; do uv run rushes deps bump "${b%%=*}" --to "${b#*=}"; done && uv run rushes deps docs
       - name: Install bumped Python components and run the sample take through QA
         if: steps.check.outputs.ids != ''
         run: uv sync --group dev --upgrade && uv run pytest -q -n auto -m "not budget"
@@ -88,5 +88,7 @@ jobs:
             git push -q --force "$url" "$br"
             echo "$br: pushed $(git rev-parse --short HEAD)"
           }
-          [ -z "${SAFE// }" ] || publish deps/nightly $SAFE
-          for b in $MAJOR; do publish "deps/major-${b%%=*}" "$b"; done
+          read -ra safe <<< "$SAFE"
+          read -ra major <<< "$MAJOR"
+          [ "${#safe[@]}" -eq 0 ] || publish deps/nightly "${safe[@]}"
+          for b in "${major[@]}"; do publish "deps/major-${b%%=*}" "$b"; done
