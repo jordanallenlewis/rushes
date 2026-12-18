@@ -31,6 +31,7 @@ class Piece:
     out1: float
     f0: int
     f1: int
+    hold: tuple[tuple[int, int], ...] = ()  # [k0, k1) frame offsets shown as a still (``rushes.holds``)
 
     @property
     def frames(self) -> int:
@@ -172,6 +173,7 @@ def from_dicts(pieces: list[dict], fps: float = 30.0) -> list[Piece]:
             float(p["out1"]),
             int(p["f0"]) if "f0" in p else round(float(p["out0"]) * fps),
             int(p["f1"]) if "f1" in p else round(float(p["out1"]) * fps),
+            tuple((int(a), int(b)) for a, b in p.get("hold") or ()),
         )
         for p in pieces
     ]

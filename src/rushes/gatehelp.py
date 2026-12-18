@@ -407,6 +407,12 @@ GATE_HELP: dict[str, GateHelp] = {
         "Re-run from captions; raise contrast (qa.caption_min_contrast is the floor) or shorten the phrase; check the "
         "card's text in work/captions.json.",
     ),
+    "scene_cut_in_piece": GateHelp(
+        "A kept piece runs across a hard picture cut in the source into another shot (a transition or a card) with no "
+        "picture hold over it, so the master shows that shot; qa.json info.scene_cut_in_piece lists the pieces and cuts.",
+        "Re-run from cut (it holds the presenter's picture over speech that runs on past the cut), cut the sentence in "
+        "edits.json, or cover the span with B-roll (broll.fit).",
+    ),
     "no_blank_frames": GateHelp(
         "The master has a flat, empty frame (a blank or black picture) outside the edit's own fade-up and fade-down.",
         "Check render.intro / render.outro and the sting slot (render.bumper_transition_s); re-run from render.",
