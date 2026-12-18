@@ -1,8 +1,11 @@
 """INV-44: privacy over the media-read graph. No output sample depends on a prohibited source interval (a sentence the
 scan dropped, or a redaction span), whatever reads it. One property per read path, closed as each path is fixed:
-crossfade handles (join fallback), room-tone donors."""
+crossfade handles (join fallback), room-tone donors, export references."""
 
 from __future__ import annotations
+
+import tempfile
+from pathlib import Path
 
 import numpy as np
 from hypothesis import HealthCheck, given, settings
@@ -10,6 +13,9 @@ from hypothesis import strategies as st
 
 from rushes.audio.chain import room_tone
 from rushes.stages.audio import splice_pcm
+from rushes.stages.cut import build_edl
+
+from .test_edges import TAKE, VOICE, _cut_ctx
 
 SR = 48000
 
@@ -67,3 +73,16 @@ def test_a_room_tone_donor_inside_a_prohibited_span_is_never_used():
 def test_room_tone_with_every_frame_excluded_is_silence():
     x = (np.random.default_rng(4).standard_normal(SR) * 0.01).astype(np.float32)
     assert not room_tone(x, SR, None, seconds=0.5, exclude=[(0.0, 1.0)]).any()
+
+
+@settings(max_examples=12, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+@given(st.sets(st.sampled_from([0, 1]), max_size=1), st.booleans())  # both dropped: an empty edit
+def test_an_export_never_references_the_media_of_a_restricted_project(drops, redact):
+    """Export references: the editable timeline points at the original media, so it exists only when nothing is
+    prohibited."""
+    box = {"rush": "main", "t0": 2.0, "t1": 3.0, "x": 0, "y": 0, "w": 0.5, "h": 0.5}
+    with tempfile.TemporaryDirectory() as d:
+        ctx = _cut_ctx(Path(d), TAKE, VOICE, 12.0, edits={"redact": [box]} if redact else {})
+        build_edl(ctx, prohibit=drops)
+        exported = ctx.o("timeline.otio").exists() or ctx.o("timeline.edl").exists()
+        assert exported == (not drops and not redact)

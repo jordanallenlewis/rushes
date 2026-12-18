@@ -50,3 +50,30 @@ def prohibited_spans(ctx: Ctx) -> list[tuple[float, float]]:
         else:
             out.append((a, b))
     return out
+
+
+EXPORTS = ("timeline.otio", "timeline.edl")
+EXPORT_FIX = (
+    "an editable timeline points at the original media, which still holds what was dropped or blurred; "
+    "export the rendered master instead, or remove the redaction and the scan hit and re-run the cut"
+)
+
+
+def restricted(ctx: Ctx, drops: set[int] | frozenset[int] = frozenset()) -> str | None:
+    """Why the project is restricted (no export may reference its original media), or None: a sentence the scan
+    dropped, a redaction box in edits.json, or a prohibited span in work/scan.json."""
+    if drops:
+        return f"the scan dropped sentence{'s' if len(drops) > 1 else ''} {', '.join(map(str, sorted(drops)))}"
+    if ctx.edits().get("redact"):
+        return "edits.json has redaction boxes"
+    if prohibited_spans(ctx):
+        return "work/scan.json lists prohibited spans"
+    return None
+
+
+def remove_exports(ctx: Ctx) -> list[str]:
+    """Delete the editable-timeline exports; the names removed."""
+    gone = [n for n in EXPORTS if ctx.o(n).exists()]
+    for n in gone:
+        ctx.o(n).unlink()
+    return gone
