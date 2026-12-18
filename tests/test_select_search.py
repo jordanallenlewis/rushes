@@ -4,6 +4,8 @@ import random
 import time
 
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 from rushes.direct.select import (
     Evidence,
@@ -16,6 +18,7 @@ from rushes.direct.select import (
     check,
     net_value,
     qualification,
+    rank,
     select,
     setup,
     solve,
@@ -100,12 +103,47 @@ def test_the_work_budget_returns_a_valid_selection_marked_exhausted():
         solve(sec, max_labels=0)
 
 
-def test_a_budget_that_strands_every_label_is_reported_as_the_budget_not_the_constraints():
-    # with one label per unit the search keeps "a" (the higher value), and "c" can then neither be kept nor dropped
+def test_a_budget_that_strands_every_label_still_returns_a_feasible_selection():
+    # with one label per unit the search keeps "a" (the higher value), and "c" can then neither be kept nor dropped;
+    # the old fallback returned all-kept, which breaks the take group although (False, True, True) is feasible
     sec = Section((u("a", v=9), u("b", v=1), u("c", v=0, fixed="keep")), (Requires("c", "b"), TakeGroup((("a",), ("b",)))))
     assert solve(sec).keep == (False, True, True)
     ch = solve(sec, max_labels=1)
-    assert ch.status == "infeasible" and "work budget" in ch.reason
+    assert ch.status == "exhausted" and ch.keep == (False, True, True) and check(sec, ch.keep) == []
+
+
+@st.composite
+def _sections(draw):
+    n = draw(st.integers(2, 9))
+    units = [
+        u(f"u{i}", draw(st.integers(0, 5)), draw(st.integers(-9, 9)), draw(st.sampled_from([None] * 5 + ["keep", "drop"])))
+        for i in range(n)
+    ]
+    ids = [x.id for x in units]
+    rels = []
+    for _ in range(draw(st.integers(0, 5))):
+        a, b = draw(st.lists(st.sampled_from(ids), min_size=2, max_size=2, unique=True))
+        rels.append(draw(st.sampled_from([Requires(a, b), Redundant(a, b, 5), Evidence(a, b, draw(st.integers(0, 6)))])))
+    if draw(st.booleans()):
+        m = draw(st.lists(st.sampled_from(ids), min_size=2, max_size=4, unique=True))
+        rels.append(TakeGroup((tuple(m[:1]), tuple(m[1:]))))
+    total = sum(x.ticks for x in units)
+    lo = draw(st.none() | st.integers(0, total))
+    hi = draw(st.none() | st.integers(lo or 0, total + 2))
+    return Section(tuple(units), tuple(rels), lo, hi)
+
+
+@settings(max_examples=500, deadline=None)
+@given(_sections(), st.integers(1, 6))
+def test_any_budget_returns_a_feasible_selection_whenever_one_exists(sec, max_labels):
+    exact = solve(sec)  # the default budget is never reached on these sizes: exact
+    assert exact.status in ("optimal", "infeasible")
+    got = solve(sec, max_labels=max_labels)
+    if exact.status == "infeasible":
+        assert got.status == "infeasible"
+    else:
+        assert got.status != "infeasible" and check(sec, got.keep) == []
+        assert rank(sec, got.keep) <= rank(sec, exact.keep)
 
 
 def test_select_builds_the_drop_set_across_sections():

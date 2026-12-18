@@ -8,14 +8,29 @@ a merge on duration alone does. Of two merged labels the one with the higher obj
 earlier units, the same order ``model.rank`` defines, so the result equals exhaustive enumeration.
 
 Work is bounded by ``max_labels`` per unit. Past it the search keeps the best labels by objective (deterministic),
-still returns a valid selection, and reports ``exhausted``, never ``optimal``.
+then also explores the relation state alone (no duration), which finds a feasible selection whenever one exists, and
+returns the better of the two by rank, reported ``exhausted``, never ``optimal``. The budget bounds the duration
+dimension; the relation state is always explored in full, because no smaller search can promise feasibility.
 """
 
 from __future__ import annotations
 
 from collections.abc import Sequence
 
-from .model import Choice, Evidence, Redundant, Requires, Section, Selection, TakeGroup, check, kept_ticks, objective, selection
+from .model import (
+    Choice,
+    Evidence,
+    Redundant,
+    Requires,
+    Section,
+    Selection,
+    TakeGroup,
+    check,
+    kept_ticks,
+    objective,
+    rank,
+    selection,
+)
 from .model import distance as window_distance
 
 MAX_LABELS = 200_000
@@ -38,8 +53,16 @@ def solve(section: Section, *, max_labels: int = MAX_LABELS) -> Choice:
             return _choice(section, found, work)
     found, n = _run(plan, max_labels, prune_over=None)
     work += n
-    if found is False:
-        return fallback(section, work, "the work budget ran out before any selection met the hard constraints")
+    if found is False or (found and found[3]):
+        # the budget cut labels, so the search may have lost every feasible completion. The relation state alone
+        # (signature and evidence gaps, no duration) decides feasibility; explored in full it finds a feasible
+        # selection whenever one exists. The better of the two by rank is the incumbent, never claimed optimal.
+        inc, n = _run(plan, None, prune_over=None, track_duration=False)
+        work += n
+        if inc is not None:
+            best = max((f for f in (found, inc) if f), key=lambda f: rank(section, _keep(len(section.units), f[2])))
+            return _choice(section, (*best[:3], True), work)
+        found = None
     if found is None:
         return fallback(
             section, work, "no selection meets the hard constraints: " + "; ".join(check(section, _all_kept(section)))
@@ -65,10 +88,13 @@ def _all_kept(section: Section) -> tuple[bool, ...]:
     return tuple(u.fixed != "drop" for u in section.units)
 
 
+def _keep(n: int, mask: int) -> tuple[bool, ...]:
+    return tuple(bool(mask >> (n - 1 - i) & 1) for i in range(n))
+
+
 def _choice(section: Section, found: tuple, work: int) -> Choice:
     _dist, obj, mask, exhausted = found
-    n = len(section.units)
-    keep = tuple(bool(mask >> (n - 1 - i) & 1) for i in range(n))
+    keep = _keep(len(section.units), mask)
     return Choice(
         keep,
         "exhausted" if exhausted else "optimal",
@@ -123,10 +149,12 @@ class _Plan:
         self.open_after = [sum(1 << (n - 1 - e) for e in range(p + 1) if last_partner[e] > p) for p in range(n)]
 
 
-def _run(plan: _Plan, max_labels: int, prune_over: int | None) -> tuple[tuple | bool | None, int]:
+def _run(
+    plan: _Plan, max_labels: int | None, prune_over: int | None, track_duration: bool = True
+) -> tuple[tuple | bool | None, int]:
     """Best (distance, objective, mask, exhausted) over complete selections, and the number of labels made."""
     n, lo, hi = plan.n, plan.lo, plan.hi
-    windowed = lo is not None or hi is not None
+    windowed = track_duration and (lo is not None or hi is not None)
     # above the minimum (and with no maximum) more duration changes nothing: cap it so those labels merge
     cap = lo if (lo is not None and hi is None) else None
     layer: dict[tuple, tuple[int, int]] = {(0, 0, ()): (0, 0)}  # (signature, duration, gaps) -> (objective, mask)
@@ -175,7 +203,7 @@ def _run(plan: _Plan, max_labels: int, prune_over: int | None) -> tuple[tuple | 
                 if best is None or (o, m) > best:
                     nxt[key] = (o, m)
         made += len(nxt)
-        if len(nxt) > max_labels:
+        if max_labels is not None and len(nxt) > max_labels:
             exhausted = True
             nxt = dict(sorted(nxt.items(), key=lambda kv: kv[1], reverse=True)[:max_labels])
         layer = nxt
