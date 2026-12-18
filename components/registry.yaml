@@ -1015,10 +1015,10 @@ components:
   licence_flags: []
   licence_fit_for_core: core
   pinned_version: 3c544000253721f4da8be28c70e85ddb7911cb3f
-  auto_bump: false
+  auto_bump: false   # a new commit needs PIN and TREE_DIGEST in rushes/generate/lumen.py moved with it
   update_source:
-    type: manual
-    id: Leonxlnx/lumenshaders (no releases; bump PIN and TREE_DIGEST in rushes/generate/lumen.py)
+    type: github-commits
+    id: Leonxlnx/lumenshaders
   install: rushes tools install lumen   (the upstream tree at the pinned commit, digest-checked; needs rushes[cards])
   used_by:
   - motion
@@ -1041,7 +1041,8 @@ components:
   - node22
   - telemetry
   licence_fit_for_core: core
-  pinned_version: "0.10.46"
+  pinned_version: "0.10.25"
+  auto_bump: false   # the version ships in rushes/data/node/hyperframes (package.json + lock) and sets the Chrome pin in rushes/tools.py
   update_source:
     type: npm
     id: hyperframes
@@ -1066,10 +1067,11 @@ components:
   licence: MIT
   licence_fit_for_core: core
   pinned_version: v22.23.5
-  auto_bump: false
+  auto_bump: false   # the pinned build's checksums live in rushes/tools.py
   update_source:
-    type: manual
-    id: nodejs/node (the 22.x LTS line; https://nodejs.org/dist/index.json)
+    type: github
+    id: nodejs/node
+    track: "22"   # the 22.x LTS line only
   install: rushes tools install hyperframes --yes   (fetches the pinned build below only when no Node >= 22.19 is found)
   used_by:
   - motion
@@ -2336,11 +2338,174 @@ components:
 # core_set: true = the small permissive models a default run uses; `rushes models fetch --core` fetches them all.
 # unavailable: true marks an entry whose upstream file has disappeared. Verified by download 2026-12-09.
 # Not registered on purpose: rembg's default u2net and bria-rmbg (CC BY-NC), Video Depth Anything Base/Large (CC-BY-NC).
+- id: onnxruntime
+  stage: foundation
+  name: ONNX Runtime (CPU; -gpu, -rocm, -directml builds per extra)
+  repo: https://github.com/microsoft/onnxruntime
+  homepage: https://onnxruntime.ai
+  licence: MIT
+  licence_flags: []
+  licence_fit_for_core: core
+  pinned_version: "1.32.0"
+  update_source:
+    type: pypi
+    id: onnxruntime
+  install: pip install 'rushes[matte]' (also the ocr, align, face, cuda, rocm, directml and apple extras)
+  used_by:
+  - matte
+  - face
+  - transcribe
+  - depth
+  - screen
+  fallback: the stage's CPU heuristic or its off switch
+  format_coverage:
+  - all
+  hardware_profiles:
+  - cpu
+  - cuda
+  - rocm
+  - apple
+  notes: Runs every ONNX model in the models list (BiRefNet, YuNet, wav2vec2, depth). The lock file pins the installed version; this entry tracks it for the component pages.
+- id: opencv-python-headless
+  stage: foundation
+  name: OpenCV (headless wheel)
+  repo: https://github.com/opencv/opencv-python
+  homepage: https://opencv.org
+  licence: Apache-2.0
+  licence_flags: []
+  licence_fit_for_core: core
+  pinned_version: "5.1.0.95"
+  update_source:
+    type: pypi
+    id: opencv-python-headless
+  install: pip install rushes (a core dependency)
+  used_by:
+  - picture
+  - thumbnails
+  - screen
+  fallback: none (core)
+  format_coverage:
+  - all
+  hardware_profiles:
+  - cpu
+  notes: Extras may pull opencv-contrib-python (mediapipe) instead; they all install the same cv2 module.
+- id: ctranslate2
+  stage: transcribe
+  name: CTranslate2 (the faster-whisper inference engine)
+  repo: https://github.com/OpenNMT/CTranslate2
+  homepage: https://opennmt.net/CTranslate2/
+  licence: MIT
+  licence_flags: []
+  licence_fit_for_core: core
+  pinned_version: "4.9.2"
+  update_source:
+    type: pypi
+    id: ctranslate2
+  install: pip install 'rushes[asr]' (a dependency of faster-whisper)
+  used_by:
+  - transcribe
+  fallback: faster-whisper on CPU int8
+  format_coverage:
+  - all
+  hardware_profiles:
+  - cpu
+  - cuda
+  notes: Rushes probes it directly for the CUDA libraries it was built for before it offers ASR on a GPU.
+- id: tesseract
+  stage: screen
+  name: Tesseract OCR (the executable)
+  repo: https://github.com/tesseract-ocr/tesseract
+  homepage: https://tesseract-ocr.github.io
+  licence: Apache-2.0
+  licence_flags: []
+  licence_fit_for_core: core
+  pinned_version: "5.5.0"
+  update_source:
+    type: debian
+    id: tesseract
+  install: apt install tesseract-ocr   (or the operating system's package)
+  used_by:
+  - screen
+  - thumbnails
+  fallback: RapidOCR
+  format_coverage:
+  - all
+  hardware_profiles:
+  - cpu
+  notes: Called as an external program (through pytesseract); never vendored.
+- id: libass
+  stage: captions
+  name: libass (subtitle renderer inside FFmpeg)
+  repo: https://github.com/libass/libass
+  homepage: https://github.com/libass/libass
+  licence: ISC
+  licence_flags: []
+  licence_fit_for_core: core
+  pinned_version: "0.17.3"
+  update_source:
+    type: debian
+    id: libass
+  install: comes with the FFmpeg build (apt install ffmpeg)
+  used_by:
+  - captions
+  fallback: FFmpeg drawtext
+  format_coverage:
+  - all
+  hardware_profiles:
+  - cpu
+  notes: Burns the ASS captions pysubs2 writes; used through FFmpeg's subtitles filter.
+- id: codex-cli
+  stage: thumbnails
+  name: Codex CLI (optional generate and creative-thumbnail provider)
+  repo: https://github.com/openai/codex
+  homepage: https://github.com/openai/codex
+  licence: Apache-2.0
+  licence_flags:
+  - cloud-key
+  licence_fit_for_core: plugin
+  pinned_version: "0.179.0"
+  update_source:
+    type: npm
+    id: '@openai/codex'
+  install: npm i -g @openai/codex   (user-installed; Rushes only calls the `codex` executable)
+  used_by:
+  - thumbnails
+  - generate
+  fallback: the local providers
+  format_coverage:
+  - all
+  hardware_profiles:
+  - cpu
+  notes: Opt-in provider (data/generate/cli.toml); needs the user's own account. Never required.
+- id: claude-code-cli
+  stage: plan
+  name: Claude Code CLI (optional agent adapter)
+  repo: https://github.com/anthropics/claude-code
+  homepage: https://docs.anthropic.com/en/docs/claude-code
+  licence: Proprietary (Anthropic commercial terms); called as an external program
+  licence_flags:
+  - cloud-key
+  licence_fit_for_core: plugin
+  pinned_version: "2.1.352"
+  update_source:
+    type: npm
+    id: '@anthropic-ai/claude-code'
+  install: user-installed; Rushes only calls the `claude` executable
+  used_by:
+  - plan
+  fallback: rushes mcp with any MCP client, or the other agent adapters
+  format_coverage:
+  - all
+  hardware_profiles:
+  - cpu
+  notes: Opt-in agent adapter (rushes/agent/claude_code.py), one of several; needs the user's own account.
 models:
 - id: mediapipe-selfie-multiclass
   name: MediaPipe selfie multiclass segmenter (256x256, float32)
   licence: Apache-2.0
   tier: core
+  update_source:
+    type: url-size   # the files[0] URL; its size differs once the file behind it changes
   core_set: true
   used_by: matte; hair/face/body/clothes classes
   files:
@@ -2353,6 +2518,8 @@ models:
   name: MediaPipe selfie segmenter (float16)
   licence: Apache-2.0
   tier: core
+  update_source:
+    type: url-size   # the files[0] URL; its size differs once the file behind it changes
   core_set: true
   used_by: matte; the light CPU fallback
   files:
@@ -2365,6 +2532,10 @@ models:
   name: wav2vec2-base-960h CTC (ONNX export, fp32) for word alignment
   licence: Apache-2.0
   tier: core
+  pinned_version: a19f851b3d42865797e410752b4c570c871e4825
+  update_source:
+    type: hf
+    id: Xenova/wav2vec2-base-960h
   core_set: true
   used_by: transcribe (transcribe.align = ctc), word-level trims in cut
   files:
@@ -2380,6 +2551,10 @@ models:
   name: YuNet face detector 2023mar (OpenCV Zoo)
   licence: MIT
   tier: core
+  pinned_version: f12e12798e8314f7c074a6656816c048dcc95b7a
+  update_source:
+    type: github-commits
+    id: opencv/opencv_zoo
   core_set: true
   used_by: face finding, framing, skip-without-face
   files:
@@ -2392,6 +2567,8 @@ models:
   name: MediaPipe face detector (BlazeFace short range, float16)
   licence: Apache-2.0
   tier: core
+  update_source:
+    type: url-size   # the files[0] URL; its size differs once the file behind it changes
   core_set: true
   used_by: face finding (face/mediapipe engine)
   files:
@@ -2404,6 +2581,8 @@ models:
   name: MediaPipe face landmarker (478-point mesh with iris, float16)
   licence: Apache-2.0
   tier: core
+  update_source:
+    type: url-size   # the files[0] URL; its size differs once the file behind it changes
   core_set: true
   used_by: skin masks; thumbnail EAR, expression, pose and distinct-expression scoring
   files:
@@ -2416,6 +2595,8 @@ models:
   name: MediaPipe face landmarker (jawOpen lip-sync signal, float16)
   licence: Apache-2.0
   tier: core
+  update_source:
+    type: url-size   # the files[0] URL; its size differs once the file behind it changes
   core_set: true
   used_by: per-rush picture/audio sync measurement and master lip-sync QA
   files:
@@ -2428,6 +2609,8 @@ models:
   name: BiRefNet portrait ONNX (rembg release v0.0.0, epoch 150)
   licence: MIT
   tier: core
+  update_source:
+    type: url-size   # the files[0] URL; its size differs once the file behind it changes
   used_by: matte, thumbnail cut-outs
   files:
   - name: BiRefNet-portrait-epoch_150.onnx
@@ -2439,6 +2622,8 @@ models:
   name: BiRefNet general lite (swin-tiny) ONNX (rembg release v0.0.0)
   licence: MIT
   tier: core
+  update_source:
+    type: url-size   # the files[0] URL; its size differs once the file behind it changes
   used_by: matte on CPU budgets
   files:
   - name: BiRefNet-general-bb_swin_v1_tiny-epoch_232.onnx
@@ -2450,6 +2635,8 @@ models:
   name: BiRefNet HR-matting ONNX (rembg release v0.0.0, epoch 135)
   licence: MIT
   tier: core
+  update_source:
+    type: url-size   # the files[0] URL; its size differs once the file behind it changes
   used_by: matte, highest quality (hair edges)
   files:
   - name: BiRefNet_HR-matting-epoch_135.onnx
@@ -2461,6 +2648,10 @@ models:
   name: Video Depth Anything Small (PyTorch weights)
   licence: Apache-2.0
   tier: core
+  pinned_version: 256875362cff76724b920335dfb4b29dd611f66e
+  update_source:
+    type: hf
+    id: depth-anything/Video-Depth-Anything-Small
   used_by: reference only (the depth/vda-small engine runs the ONNX export, video-depth-anything-small-onnx)
   files:
   - name: video_depth_anything_vits.pth
@@ -2472,6 +2663,10 @@ models:
   name: Video Depth Anything Small ONNX (community export of the upstream Small checkpoint, dynamic size, fp32)
   licence: Apache-2.0
   tier: core
+  pinned_version: ff810849333df46d37ea18a885fc11689661fe96
+  update_source:
+    type: hf
+    id: looplj/video-depth-anything-small-onnx
   used_by: bokeh depth (depth/vda-small engine)
   files:
   - name: video-depth-anything-small-dynamic-fp32.onnx
@@ -2486,6 +2681,10 @@ models:
   name: Depth Anything V2 Small ONNX (onnx-community export)
   licence: Apache-2.0
   tier: core
+  pinned_version: 4472b7362082ad9968fee890ca0f1e5aca36b93d
+  update_source:
+    type: hf
+    id: onnx-community/depth-anything-v2-small
   used_by: bokeh depth (per-frame fallback when torch is absent)
   files:
   - name: model.onnx
