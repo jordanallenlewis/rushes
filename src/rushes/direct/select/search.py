@@ -34,10 +34,12 @@ def solve(section: Section, *, max_labels: int = MAX_LABELS) -> Choice:
         # first only selections that fit under the maximum; any that is inside the window beats everything else
         found, n = _run(plan, max_labels, prune_over=section.max_ticks)
         work += n
-        if found is not None and found[0] == 0:
+        if found and found[0] == 0:
             return _choice(section, found, work)
     found, n = _run(plan, max_labels, prune_over=None)
     work += n
+    if found is False:
+        return fallback(section, work, "the work budget ran out before any selection met the hard constraints")
     if found is None:
         return fallback(
             section, work, "no selection meets the hard constraints: " + "; ".join(check(section, _all_kept(section)))
@@ -46,7 +48,7 @@ def solve(section: Section, *, max_labels: int = MAX_LABELS) -> Choice:
 
 
 def fallback(section: Section, labels: int, reason: str) -> Choice:
-    """What an infeasible section returns: drop nothing but the units that must be cut, and say why."""
+    """What a section with no selection returns: drop nothing but the units that must be cut, and say why."""
     keep = _all_kept(section)
     return Choice(
         keep,
@@ -121,7 +123,7 @@ class _Plan:
         self.open_after = [sum(1 << (n - 1 - e) for e in range(p + 1) if last_partner[e] > p) for p in range(n)]
 
 
-def _run(plan: _Plan, max_labels: int, prune_over: int | None) -> tuple[tuple | None, int]:
+def _run(plan: _Plan, max_labels: int, prune_over: int | None) -> tuple[tuple | bool | None, int]:
     """Best (distance, objective, mask, exhausted) over complete selections, and the number of labels made."""
     n, lo, hi = plan.n, plan.lo, plan.hi
     windowed = lo is not None or hi is not None
@@ -178,7 +180,7 @@ def _run(plan: _Plan, max_labels: int, prune_over: int | None) -> tuple[tuple | 
             nxt = dict(sorted(nxt.items(), key=lambda kv: kv[1], reverse=True)[:max_labels])
         layer = nxt
         if not layer:
-            return None, made
+            return (False if exhausted else None), made  # False: the budget, not the constraints, emptied it
     best = None
     for (_, dur, _), (obj, mask) in layer.items():
         dist = max(0, (lo - dur) if lo is not None else 0, (dur - hi) if hi is not None else 0)

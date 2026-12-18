@@ -9,6 +9,7 @@ from rushes.direct.select import (
     Evidence,
     Facts,
     Redundant,
+    Requires,
     Section,
     TakeGroup,
     Unit,
@@ -97,6 +98,14 @@ def test_the_work_budget_returns_a_valid_selection_marked_exhausted():
     assert solve(sec).status == "optimal" and solve(sec).objective >= ch.objective
     with pytest.raises(ValueError):
         solve(sec, max_labels=0)
+
+
+def test_a_budget_that_strands_every_label_is_reported_as_the_budget_not_the_constraints():
+    # with one label per unit the search keeps "a" (the higher value), and "c" can then neither be kept nor dropped
+    sec = Section((u("a", v=9), u("b", v=1), u("c", v=0, fixed="keep")), (Requires("c", "b"), TakeGroup((("a",), ("b",)))))
+    assert solve(sec).keep == (False, True, True)
+    ch = solve(sec, max_labels=1)
+    assert ch.status == "infeasible" and "work budget" in ch.reason
 
 
 def test_select_builds_the_drop_set_across_sections():
