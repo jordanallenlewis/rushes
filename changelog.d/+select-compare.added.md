@@ -1,0 +1,1 @@
+`rushes select compare <take>` writes a blinded A/B pair of cut-only proxies, today's cut and the earned-value cut in random order, to `work/compare/`, with `key.json` saying which is which. That lets a person choose the better cut without knowing which one the selector made. The run itself is never touched.
