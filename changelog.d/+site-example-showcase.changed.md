@@ -1,0 +1,1 @@
+The website's example becomes a package showcase built from one run's real output folder (before/after, ranked thumbnails at feed size, scored titles, description with chapters, captions, vertical short and gate results); `scripts/make_site_example.py` refreshes it from a run in one command.
