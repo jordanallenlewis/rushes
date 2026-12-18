@@ -698,3 +698,59 @@ def test_broll_gate_flags_a_sliver_of_a_roll_or_a_faded_butt_join():
     faded, info = broll_gates({"fps": 30.0, "spans": [sp(1, 0, 30, fade=0.2), sp(2, 30, 60, fade=0.2)]})
     assert faded == {"broll_no_flash": False} and info["broll_flashes"][0]["frames"] == 0
     assert broll_gates({"fps": 30.0, "spans": [sp(1, 0, 30)]}) == ({}, {})
+
+
+def fade_filters_(o: dict) -> str:
+    from rushes.render.compose import fade_filters
+
+    return fade_filters(o)
+
+
+def _fade_args(o: dict) -> list[tuple[str, float, float]]:
+    import re
+
+    return [(k, float(st), float(d)) for k, st, d in re.findall(r"fade=t=(\w+):st=([-\d.]+):d=([\d.]+)", fade_filters_(o))]
+
+
+@pytest.mark.parametrize("ease", [None, "smooth"])
+def test_fade_of_a_span_that_starts_before_the_window_has_no_fade_in(ease):
+    """A Short shifts spans into its own time, so ``out0`` can be negative; ffmpeg rejects a negative fade start."""
+    o = {"out0": -1.066667, "out1": 0.533333, "fade": {"in": 0.12, "out": 0.12, **({"ease": ease} if ease else {})}}
+    f = fade_filters_(o)
+    assert "t=in" not in f
+    assert "t=out" in f
+    assert all(st >= 0 for _k, st, _d in _fade_args(o))
+    if not ease:
+        assert _fade_args(o) == [("out", pytest.approx(0.413333), pytest.approx(0.12))]
+
+
+def test_fade_clips_to_the_visible_extent_and_skips_empty_fades():
+    # a span ending 0.05 s into the window: the fade-out shrinks to what is shown and starts at 0
+    ((k, st, d),) = _fade_args({"out0": -3.0, "out1": 0.05, "fade": {"in": 0.12, "out": 0.12}})
+    assert (k, st) == ("out", pytest.approx(0.0)) and d == pytest.approx(0.05)
+    # a span that ended before the window has nothing to fade
+    assert fade_filters_({"out0": -3.0, "out1": -1.0, "fade": {"in": 0.12, "out": 0.12}}) == ""
+    # a span starting inside the window: both fades stay as asked
+    assert [x[0] for x in _fade_args({"out0": 1.0, "out1": 3.0, "fade": {"in": 0.12, "out": 0.12}})] == ["in", "out"]
+
+
+def test_fade_of_a_span_that_ends_after_the_window_is_valid():
+    """The span runs on past the Short's end: its fade-in stays, and every fade starts at or after zero."""
+    args = _fade_args({"out0": 4.0, "out1": 90.0, "fade": {"in": 0.12, "out": 0.12}})
+    assert args[0] == ("in", pytest.approx(4.0), pytest.approx(0.12))
+    assert all(st >= 0 and d > 0 for _k, st, d in args)
+
+
+@pytest.mark.parametrize(("out0", "out1"), [(-1.066667, 0.533333), (-2.0, 0.05), (3.0, 40.0)])
+def test_ffmpeg_accepts_fades_of_a_clipped_span(out0, out1):
+    import shutil
+    import subprocess
+
+    if not shutil.which("ffmpeg"):
+        pytest.skip("no ffmpeg")
+    f = fade_filters_({"out0": out0, "out1": out1, "fade": {"in": 0.12, "out": 0.12}})
+    src = f"color=c=white:s=32x18:r=60,format=yuva420p{f}"
+    r = subprocess.run(
+        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", src, "-frames:v", "8", "-f", "null", "-"], capture_output=True, text=True
+    )
+    assert r.returncode == 0, r.stderr

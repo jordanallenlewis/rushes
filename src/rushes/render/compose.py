@@ -200,6 +200,8 @@ def output_pts(rate: str, f0: int) -> str:
     return f"settb=1/{r.numerator},setpts=(N+{f0})*{r.denominator}"
 
 
+MIN_FADE_S = 1e-6  # a shorter fade is no fade
+
 EASE_STEPS = 6  # an eased fade is this many linear pieces through the smoothstep curve
 
 
@@ -247,13 +249,18 @@ def fade_filters(o: dict) -> str:
     fd = o.get("fade") or {}
     a, b = float(fd.get("in") or 0), float(fd.get("out") or 0)
     smooth = fd.get("ease") == "smooth"
+    out0, out1 = float(o["out0"]), float(o["out1"])
+    shown = out1 - max(out0, 0.0)  # the stretch of the span that lies on the timeline (a Short starts mid-span)
     out = ""
-    if a > 0:
-        t0 = float(o["out0"])
-        out += _eased(t0, a, "in") if smooth else f",fade=t=in:st={t0:.6f}:d={a:.6f}:alpha=1"
-    if b > 0:
-        t0 = float(o["out1"]) - b
-        out += _eased(t0, b, "out") if smooth else f",fade=t=out:st={t0:.6f}:d={b:.6f}:alpha=1"
+    if a > 0 and out0 >= 0:  # a span that began before the timeline is already on screen at frame 0: no fade-in
+        d = min(a, shown)
+        if d > MIN_FADE_S:
+            out += _eased(out0, d, "in") if smooth else f",fade=t=in:st={out0:.6f}:d={d:.6f}:alpha=1"
+    if b > 0 and out1 > 0:
+        d = min(b, shown)
+        if d > MIN_FADE_S:
+            t0 = out1 - d
+            out += _eased(t0, d, "out") if smooth else f",fade=t=out:st={t0:.6f}:d={d:.6f}:alpha=1"
     return out
 
 
