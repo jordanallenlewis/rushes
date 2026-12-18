@@ -1,0 +1,1 @@
+whisper.cpp word times come from DTW on the alignment heads (`-dtw <preset>`, `-nfa`) when the words will not be CTC-aligned; word-start error against CTC onsets fell from a median 320 ms to 160 ms (p90 965 to 370 ms). `transcribe.json` records the preset as `dtw`.
