@@ -18,7 +18,7 @@ As of Nov 2026 privacyStatus defaults to PUBLIC if omitted and unverified projec
 
 - **Tier:** plugin (flags: agpl)
 - **Licence:** AGPL-3.0
-- **Pinned:** `2.28.0`  **Update source:** `github:gitroomhq/postiz-app`
+- **Pinned:** `2.30.0`  **Update source:** `github:gitroomhq/postiz-app`
 - **Repo:** https://github.com/gitroomhq/postiz-app  **Home:** https://postiz.com
 - **Install:** `optional plugin, self-hosted Docker bound to 127.0.0.1, talked to over HTTP only`
 - **Used by:** publish, repurpose  **Formats:** vertical, all  **Hardware:** cpu

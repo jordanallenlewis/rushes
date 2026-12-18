@@ -805,7 +805,7 @@ components:
   licence: MIT
   licence_flags: []
   licence_fit_for_core: core
-  pinned_version: "1.46.6"
+  pinned_version: "1.46.7"
   update_source:
     type: pypi
     id: ffmpeg-normalize
@@ -1641,7 +1641,7 @@ components:
   licence_flags:
   - agpl
   licence_fit_for_core: plugin
-  pinned_version: "2.28.0"
+  pinned_version: "2.30.0"
   update_source:
     type: github
     id: gitroomhq/postiz-app
@@ -2125,7 +2125,7 @@ components:
   licence_flags:
   - telemetry
   licence_fit_for_core: core
-  pinned_version: "0.1.1489"
+  pinned_version: "0.1.1495"
   update_source:
     type: github
     id: Forward-Future/scarlet
@@ -2289,7 +2289,7 @@ components:
   licence: MIT (Resolve itself proprietary, Studio-only scripting)
   licence_flags: []
   licence_fit_for_core: plugin
-  pinned_version: "11.3.3"
+  pinned_version: "11.3.4"
   update_source:
     type: github
     id: samuelgursky/davinci-resolve-mcp
