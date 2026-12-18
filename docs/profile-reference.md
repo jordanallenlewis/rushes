@@ -159,6 +159,8 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | Key | Type | Allowed | What it does |
 |---|---|---|---|
 | `engine` | string | `words`, `silence`, `auto-editor`, `none` | words = cut on word boundaries from the transcript; silence = ffmpeg silencedetect; auto-editor = auto-editor's audio analysis; none = keep everything. |
+| `selector` | string | `off`, `earned-value` | earned-value = after today's cut, drop the sentences whose value (salience, story, a fragment's emptiness) does not pay for their screen time; it only ever removes sentences from today's cut, user keeps and privacy drops win, and a cut that fails validation falls back to today's (work/selection.json lists the drops). Words engine only; ignored by screen-tutorial. off = today's cut. |
+| `selector_density` | number | 0..1 | With cut.selector = earned-value: the price of one second of screen time in value points. Higher drops more; at 0.015 an ordinary on-topic sentence pays for about 8 s, a fragment for about 1.5 s. |
 | `max_pause` | number | 0.1.. | Pauses longer than this (s) are tightened. |
 | `pre_roll` | number | 0.. | Seconds kept before speech starts (breath). |
 | `post_roll` | number | 0.. | Seconds kept after speech ends (beat). |
