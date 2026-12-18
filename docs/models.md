@@ -77,6 +77,14 @@ propose, tier by tier, and code validates every proposal:
 3. **Hosted.** `openai` or `anthropic`, only when `llm.provider` names one (the key comes from the environment
    variable named in `llm.api_key_env`, or the SDK's own login). A detected local server is still asked first.
 
+**Privacy check before anything leaves the machine.** A hosted model, an `openai-compatible` server off loopback, and
+the `codex` CLI tier are disclosures. Before each request, Rushes runs its local text detectors (the scan's secret and
+personal-data patterns, `scan.words`, gitleaks when installed) over every sentence of the transcript. The request is
+refused, with no outbound call, while there is no transcript yet, when a detector finds something, or when the take
+has prohibited spans (a scan drop or a redaction in `work/scan.json`). The stage then keeps its local or rules result,
+and the attempt record says why. A model on loopback is not a disclosure and is not checked. The scan also writes
+coverage records (source digest, member, modality, interval, detector, policy revision, state) to `work/scan.json`.
+
 A proposal that fails its checks (schema, ids, phrase and length rules, lint) gets one repair round, then the next
 tier is asked; with no valid proposal the rules result stands. A local endpoint is probed before each request, so a
 server that is down costs at most `llm.detect_timeout`, not `llm.timeout`. `plan.json` `text_tier` and `copy.json`

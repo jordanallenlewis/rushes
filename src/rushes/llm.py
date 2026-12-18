@@ -101,6 +101,11 @@ class Provider:
         """The reply text. With ``schema`` the reply is constrained to it when the provider can (see
         ``structured_mode``); ``self.constraint`` records the mode used and why."""
         p = self.cfg.get("provider", "none")
+        if p in ("openai", "anthropic") or (p == "openai-compatible" and not is_loopback(self.cfg.get("base_url") or "")):
+            from .privacy import refusal  # noqa: PLC0415
+
+            if why := refusal("hosted model" if p != "openai-compatible" else "model endpoint off loopback"):
+                raise LLMError(f"refused before any outbound call: {why}")
         if p == "none":
             raise LLMError('no LLM provider configured ([llm] provider = "none")')
         if p == "auto":

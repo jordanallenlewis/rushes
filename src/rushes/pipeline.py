@@ -792,7 +792,10 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
     )
     heartbeat.start()
     try:
-        st.fn(ctx)
+        from .privacy import bound  # noqa: PLC0415
+
+        with bound(ctx):  # disclosure checks (rushes.llm) are made against this run
+            st.fn(ctx)
         ok, err, info = True, None, {}
     except RushesError as e:  # StageFailed, EngineError, licence_blocked, ...
         ok, err, info = False, str(e), {"kind": e.envelope_kind, "fix": e.fix}

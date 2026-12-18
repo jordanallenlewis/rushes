@@ -619,6 +619,10 @@ def _ask_codex(
     executable = shutil.which("codex")
     if not executable:
         return None, [{"tier": "cli:codex", "ok": False, "error": "codex executable not found"}]
+    from ..privacy import refusal  # noqa: PLC0415
+
+    if why := refusal("hosted model (codex CLI)"):  # the CLI sends the prompt to a hosted model (INV-54)
+        return None, [{"tier": "cli:codex", "ok": False, "error": f"refused before any outbound call: {why}"}]
     attempts: list[dict[str, Any]] = []
     message = user
     for attempt in range(2):
