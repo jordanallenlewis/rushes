@@ -1466,13 +1466,23 @@ def test_stream_disconnect_cancels_its_client_job(tmp_path, monkeypatch):
         return real_cancel(jid, reason)
 
     w.cancel_job = cancel  # type: ignore[method-assign]
-    t0 = time.monotonic()
+    finished = threading.Event()
+    ended = []
+    real_finish = w._finish_job
+
+    def finish(control):  # noqa: ANN001
+        real_finish(control)
+        ended.append(control.reason)
+        finished.set()
+
+    w._finish_job = finish  # type: ignore[method-assign]
     worker_module._stream_run(w, msg, lambda item: (_ for _ in ()).throw(OSError("gone")))
-    deadline = time.monotonic() + 1
-    while w.active and time.monotonic() < deadline:
-        time.sleep(0.01)
-    assert not w.active and time.monotonic() - t0 < 1
     assert len(cancelled) == 1 and cancelled[0][1] == "client disconnected"
+    # Wait for the job to end on an event with a generous timeout instead of a wall-clock bound a loaded CI runner can
+    # miss (#525). Its reason proves the client cancel stopped it, not its lease running out; a cancel that beat the
+    # run thread's job registration is applied from pending_cancel as "client request".
+    assert finished.wait(30)
+    assert len(ended) == 1 and ended[0] in {"client disconnected", "client request"} and not w.active
 
 
 def test_cancel_during_upload_starts_no_later_run_and_deletes_every_registered_job(tmp_path):
