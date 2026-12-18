@@ -850,8 +850,19 @@ def test_a_shared_memory_gpu_gets_a_hard_cap(monkeypatch):
     dev = types.SimpleNamespace(type="cuda", index=None)  # torch.device("cuda"): the setter needs an index
     assert hw.cap_shared_gpu_memory(dev, 8.0) == 0.25 and calls == [(0.25, 0)]
     assert hw.cap_shared_gpu_memory(None, 8.0) is None
+    big = types.SimpleNamespace(  # a large unified-memory machine: the cap is the requested size, not a floor above it
+        get_device_properties=lambda d: types.SimpleNamespace(total_memory=512 * 1024**3, is_integrated=True),
+        set_per_process_memory_fraction=lambda frac, d: calls.append((frac, d)),
+        current_device=lambda: 0,
+    )
+    monkeypatch.setitem(sys.modules, "torch", types.SimpleNamespace(cuda=big, version=types.SimpleNamespace(hip=None)))
+    assert hw.cap_shared_gpu_memory(dev, 1.0) == 1 / 512
+    mps_calls = []
+    mps = types.SimpleNamespace(recommended_max_memory=lambda: 64 * 1024**3, set_per_process_memory_fraction=mps_calls.append)
+    monkeypatch.setitem(sys.modules, "torch", types.SimpleNamespace(mps=mps))
+    assert hw.cap_shared_gpu_memory(types.SimpleNamespace(type="mps"), 16.0) == 0.25 and mps_calls == [0.25]
     monkeypatch.setattr(hw, "shared_memory_gpu", lambda device: False)  # a dedicated GPU: untouched
-    assert hw.cap_shared_gpu_memory(dev, 8.0) is None and calls == [(0.25, 0)]
+    assert hw.cap_shared_gpu_memory(dev, 8.0) is None and len(calls) == 2
 
 
 @ffmpeg_only

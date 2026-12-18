@@ -1213,12 +1213,12 @@ def cap_shared_gpu_memory(device, gb: float) -> float | None:  # noqa: ANN001 - 
 
         if device.type == "mps":
             total = float(torch.mps.recommended_max_memory())
-            frac = min(1.0, max(0.02, gb * 1024**3 / total))
+            frac = min(1.0, max(1e-6, gb * 1024**3 / total))  # exactly ``gb``: no floor above it
             torch.mps.set_per_process_memory_fraction(frac)
             return frac
         index = device.index if device.index is not None else torch.cuda.current_device()  # the setter needs one
         total = float(torch.cuda.get_device_properties(index).total_memory)
-        frac = min(1.0, max(0.02, gb * 1024**3 / total))
+        frac = min(1.0, max(1e-6, gb * 1024**3 / total))  # exactly ``gb``: no floor above it
         torch.cuda.set_per_process_memory_fraction(frac, index)
         return frac
     except Exception:  # noqa: BLE001 - the cap is a guard; the memory headroom check still bounds the pieces
