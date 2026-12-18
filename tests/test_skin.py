@@ -861,6 +861,15 @@ def test_a_shared_memory_gpu_gets_a_hard_cap(monkeypatch):
     mps = types.SimpleNamespace(recommended_max_memory=lambda: 64 * 1024**3, set_per_process_memory_fraction=mps_calls.append)
     monkeypatch.setitem(sys.modules, "torch", types.SimpleNamespace(mps=mps))
     assert hw.cap_shared_gpu_memory(types.SimpleNamespace(type="mps"), 16.0) == 0.25 and mps_calls == [0.25]
+    discrete = types.SimpleNamespace(  # a 24 GB discrete AMD GPU on a 32 GB host: the driver says not integrated
+        get_device_properties=lambda d: types.SimpleNamespace(total_memory=24 * 1024**3, is_integrated=0),
+        set_per_process_memory_fraction=lambda frac, d: calls.append((frac, d)),
+        current_device=lambda: 0,
+    )
+    monkeypatch.setitem(sys.modules, "torch", types.SimpleNamespace(cuda=discrete, version=types.SimpleNamespace(hip="7.2")))
+    monkeypatch.setattr(hw, "total_ram_gb", lambda *a: 32.0)
+    n = len(calls)
+    assert hw.shared_memory_gpu(dev) is False and hw.cap_shared_gpu_memory(dev, 8.0) is None and len(calls) == n
     monkeypatch.setattr(hw, "shared_memory_gpu", lambda device: False)  # a dedicated GPU: untouched
     assert hw.cap_shared_gpu_memory(dev, 8.0) is None and len(calls) == 2
 

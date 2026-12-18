@@ -1196,9 +1196,9 @@ def shared_memory_gpu(device) -> bool:  # noqa: ANN001 - torch.device | None
         props = torch.cuda.get_device_properties(device)
     except Exception:  # noqa: BLE001 - unknown: count it as dedicated, the RSS check still applies
         return False
-    if getattr(props, "is_integrated", False):
-        return True
-    # ROCm reports an APU's memory as the share of system RAM it may map (GTT), about half or more of the RAM
+    if hasattr(props, "is_integrated"):  # the driver's own answer (an AMD APU under ROCm reports 1); a discrete GPU 0
+        return bool(props.is_integrated)
+    # an older PyTorch without the field: ROCm reports an APU's memory as the share of system RAM it may map (GTT)
     return bool(getattr(torch.version, "hip", None)) and props.total_memory / 1024**3 >= 0.4 * total_ram_gb()
 
 
