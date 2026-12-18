@@ -18,6 +18,7 @@ from typing import Any
 
 from jsonschema import Draft202012Validator
 
+from ..disclosure import FRAMES_KEY
 from ..llm import LLMError, ask_tiers
 from ..procs import run_group
 from ..util import extract_json, log
@@ -319,7 +320,7 @@ def build_prompt(request: CreativeRequest, *, include_frames: bool = False) -> t
         "canvas": request.canvas,
     }
     if include_frames:
-        data["frames_base64"] = [base64.b64encode(frame).decode("ascii") for frame in request.frames]
+        data[FRAMES_KEY] = [base64.b64encode(frame).decode("ascii") for frame in request.frames]
     user = (
         f"The data block is delimited by {delimiter}_BEGIN and {delimiter}_END.\n"
         f"{delimiter}_BEGIN\n{json.dumps(data, ensure_ascii=True, separators=(',', ':'))}\n{delimiter}_END\n"
@@ -619,9 +620,11 @@ def _ask_codex(
     executable = shutil.which("codex")
     if not executable:
         return None, [{"tier": "cli:codex", "ok": False, "error": "codex executable not found"}]
-    from ..privacy import refusal  # noqa: PLC0415
+    from ..disclosure import refusal  # noqa: PLC0415
 
-    if why := refusal("hosted model (codex CLI)"):  # the CLI sends the prompt to a hosted model (INV-54)
+    if why := refusal(
+        "hosted model (codex CLI)", text=f"{system}\n{user}"
+    ):  # the CLI sends the prompt to a hosted model (INV-54)
         return None, [{"tier": "cli:codex", "ok": False, "error": f"refused before any outbound call: {why}"}]
     attempts: list[dict[str, Any]] = []
     message = user

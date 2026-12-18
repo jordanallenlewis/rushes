@@ -102,9 +102,10 @@ class Provider:
         ``structured_mode``); ``self.constraint`` records the mode used and why."""
         p = self.cfg.get("provider", "none")
         if p in ("openai", "anthropic") or (p == "openai-compatible" and not is_loopback(self.cfg.get("base_url") or "")):
-            from .privacy import refusal  # noqa: PLC0415
+            from .disclosure import refusal  # noqa: PLC0415
 
-            if why := refusal("hosted model" if p != "openai-compatible" else "model endpoint off loopback"):
+            target = "hosted model" if p != "openai-compatible" else "model endpoint off loopback"
+            if why := refusal(target, text=f"{system}\n{user}"):
                 raise LLMError(f"refused before any outbound call: {why}")
         if p == "none":
             raise LLMError('no LLM provider configured ([llm] provider = "none")')
