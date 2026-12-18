@@ -2096,6 +2096,14 @@ SPEC: dict[str, dict[str, tuple]] = {
         "api_key_env": (S, "Environment variable holding the API key (never put keys in profiles).", {}),
         "timeout": (I, "Request timeout in seconds.", {"minimum": 1}),
         "max_tokens": (I, "Maximum tokens per reply.", {"minimum": 64}),
+        "structured_output": (
+            S,
+            "How a structured call constrains the reply to its JSON Schema: auto = by provider (openai-compatible and "
+            "openai: json_schema, anthropic: tool); json_schema = OpenAI response_format (llama.cpp, vLLM, LM Studio, "
+            "Ollama /v1); grammar = llama.cpp's json_schema field (GBNF); tool = a forced tool call; none = free text, "
+            "validated after. A server that refuses the constraint gets free text, with the reason in the stage record.",
+            {"enum": ["auto", "json_schema", "grammar", "tool", "none"]},
+        ),
     },
 }
 

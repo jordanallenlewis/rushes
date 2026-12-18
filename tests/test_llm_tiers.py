@@ -81,7 +81,9 @@ def test_local_proposal_accepted_without_any_key(detect_on, fake, monkeypatch):
 def test_bad_local_proposal_is_rejected_then_next_tier(detect_on, fake, monkeypatch):
     fake.replies = [json.dumps({"topic": "have what"})]
     hosted = []
-    monkeypatch.setattr(llm.Provider, "_anthropic", lambda self, s, u: hosted.append(u) or '{"topic": "A real topic line"}')
+    monkeypatch.setattr(
+        llm.Provider, "_anthropic", lambda self, s, u, schema=None: hosted.append(u) or '{"topic": "A real topic line"}'
+    )
     cfg = {"provider": "anthropic", "model": "claude-x", "base_url": fake.url, "local_urls": []}
     ans = llm.ask_tiers(cfg, "sys", "user", SCHEMA, _check)
     assert len(fake.completions) == 2  # one repair round with the validator's reasons
