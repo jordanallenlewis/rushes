@@ -182,3 +182,76 @@ def test_an_always_note_never_edits_a_built_in_profile(tmp_path, capsys):
     (take / "feedback.json").write_text(json.dumps(_doc(notes=[{"t": 1.0, "text": "bigger captions", "scope": "always"}])))
     rc, env = _cli(capsys, "feedback", "apply", str(take), "--out", str(run), "-p", "talking-head")
     assert rc == 2 and env["error"]["kind"] == "usage" and "rushes profile new" in env["error"]["fix"]
+
+
+# --------------------------------------------------------------------------------------------------- repeats
+
+
+def _n(text, t=1.0, scope="video"):
+    return {"t": t, "text": text, "scope": scope}
+
+
+def test_the_second_repeat_raises_a_proposal_and_the_rate_is_per_video():
+    log = {"videos": {}}
+    log, r1 = notes.record(log, "v1", [_n("captions too big"), _n("cut this", 3)], "d1")
+    assert r1 == {"video": 1, "rate": 0.0, "repeated": [], "proposals": []}
+    log, r2 = notes.record(log, "v2", [_n("Captions are too BIG"), _n("great bit", 2)], "d2")
+    assert r2["video"] == 2 and r2["rate"] == 0.5 and r2["repeated"][0]["earlier"] == ["v1"] and r2["proposals"] == []
+    log, r3 = notes.record(log, "v3", [_n("the captions are too big here", 4), _n("cut this"), _n("x"), _n("y")], "d3")
+    assert r3["rate"] == 0.5  # captions + cut this repeat; x, y are new
+    assert [(p["key"], p["videos"]) for p in r3["proposals"]] == [
+        ("captions.size", ["v1", "v2", "v3"])
+    ]  # local notes: no proposal
+    assert r3["proposals"][0]["note"] == {"t": 4.0, "text": "the captions are too big here", "scope": "always"}
+    assert [v["repeat_rate"] for v in log["videos"].values()] == [0.0, 0.5, 0.5]
+
+
+def test_no_proposal_for_a_locked_key_or_a_note_already_always():
+    log = {"videos": {}}
+    for v in ("v1", "v2"):
+        log, _ = notes.record(log, v, [_n("pauses are too long")], "d")
+    assert notes.record(log, "v3", [_n("pauses are too long")], "d", locks={"cut.max_pause"})[1]["proposals"] == []
+    assert notes.record(log, "v3", [_n("pauses are too long", scope="always")], "d")[1]["proposals"] == []
+    assert len(notes.record(log, "v3", [_n("pauses are too long")], "d")[1]["proposals"]) == 1
+
+
+@settings(max_examples=100)
+@given(
+    st.lists(
+        st.tuples(
+            st.sampled_from(["a", "b", "c", "d"]),
+            st.lists(st.sampled_from(["captions too big", "cut this", "hmm", "no music"]), max_size=4),
+        ),
+        max_size=8,
+    )
+)
+def test_recording_again_is_idempotent_and_the_rate_counts_only_earlier_videos(runs):
+    log = {"videos": {}}
+    for video, texts in runs:
+        ns = [_n(t, i) for i, t in enumerate(texts)]
+        log, rep = notes.record(log, video, ns, "now")
+        again, rep2 = notes.record(log, video, ns, "later")
+        assert again == log and rep2 == rep  # same notes again: same log, same "at"
+        order = list(log["videos"])
+        earlier = {n["sig"] for v in order[: order.index(video)] for n in log["videos"][v]["notes"]}
+        want = sum(notes.signature(n) in earlier for n in ns) / len(ns) if ns else 0.0
+        assert rep["rate"] == round(want, 4) and 0 <= rep["rate"] <= 1
+
+
+def test_feedback_apply_logs_notes_per_profile_and_proposes_on_the_third_video(tmp_path, capsys):
+    pdir = tmp_path / "profiles"
+    pdir.mkdir()
+    (pdir / "mine.toml").write_text(PROFILE)
+    args = ["-p", "mine", "--profile-path", str(pdir)]
+    for i in range(3):
+        (tmp_path / f"v{i}").mkdir()
+        take, run, _p = _synthetic_run(tmp_path / f"v{i}")
+        (take / "feedback.json").write_text(json.dumps(_doc(notes=[{"t": 1.0, "text": "music is too loud"}])))
+        rc, env = _cli(capsys, "feedback", "apply", str(take), "--out", str(run), *args)
+        assert rc == 0
+    rep = env["data"]["repeats"]
+    assert rep["video"] == 3 and rep["rate"] == 1.0 and [p["key"] for p in rep["proposals"]] == ["sound.music_under_db"]
+    log = read_artifact(fb.notes_log_path("mine"), "notes_log")
+    assert [v["repeat_rate"] for v in log["videos"].values()] == [0.0, 1.0, 1.0]
+    rc, env = _cli(capsys, "feedback", "apply", str(take), "--out", str(run), *args, "--dry-run")
+    assert env["data"]["repeats"] == rep and read_artifact(fb.notes_log_path("mine"), "notes_log") == log

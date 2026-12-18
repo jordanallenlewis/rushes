@@ -705,7 +705,6 @@ def apply_to_run(ctx: Any, base_profile: Any, *, force: bool = False, dry_run: b
             pack, doc, edits, graphics_anchors=anchors, log=log, force=force, where=str(path(take)),
             sentences=sentences, base=base_profile.get, bounds=_bounds, locks=locks,
         )  # fmt: skip
-        written = [] if dry_run else write_always(base_profile, res["always"], take)
         new = {"schema": schema_id("edits"), **{k: v for k, v in res["edits"].items() if k != "schema"}}
         changed = {k: v for k, v in new.items() if k != "schema"} != {k: v for k, v in edits.items() if k != "schema"}
         if changed:
@@ -729,11 +728,19 @@ def apply_to_run(ctx: Any, base_profile: Any, *, force: bool = False, dry_run: b
             for n in res["notes"]
             if n["status"] == "applied"
         ]
+        np_ = notes_log_path(base_profile.name)
+        nlog = read_artifact(np_, "notes_log") if np_.exists() else {"videos": {}}
+        nlog_new, repeats = notes.record(nlog, str(take.resolve()), doc.get("notes") or [], now(), locks)
+        written = res["always"]
         if not dry_run:
+            written = write_always(base_profile, res["always"], take)  # after every check above: nothing half-written
             if changed:
                 write_artifact(ep, "edits", new)
             if recs:
                 write_artifact(lp, "feedback_log", {"applied": [*(log.get("applied") or []), *recs]})
+            if doc.get("notes") and nlog_new["videos"] != nlog["videos"]:
+                np_.parent.mkdir(parents=True, exist_ok=True)
+                write_artifact(np_, "notes_log", nlog_new)
     conflicts = [f"{c['id']}: {c['message']} (rev {c['pinned']} -> {c['now']}); not applied" for c in res["conflicts"]]
     return {
         "applied": res["applied"],
@@ -745,6 +752,7 @@ def apply_to_run(ctx: Any, base_profile: Any, *, force: bool = False, dry_run: b
         "for_agent": res["for_agent"],
         "notes": res["notes"],
         "always": written,
+        "repeats": repeats,
         "proposals": proposals,
         "profile_proposal": profile_proposal,
         "edits_changed": changed,
@@ -754,6 +762,13 @@ def apply_to_run(ctx: Any, base_profile: Any, *, force: bool = False, dry_run: b
         "next": f"rushes run {where(ctx)}" if changed else None,
         "warnings": res["warnings"] + conflicts + pwarn,
     }
+
+
+def notes_log_path(profile_name: str) -> Path:
+    """The profile's notes log: ``<user data>/notes/<profile>.json`` (``rushes.notes_log/1``)."""
+    from .util import user_data_dir  # noqa: PLC0415
+
+    return user_data_dir() / "notes" / f"{profile_name}.json"
 
 
 def _bounds(key: str) -> tuple[float | None, float | None]:
