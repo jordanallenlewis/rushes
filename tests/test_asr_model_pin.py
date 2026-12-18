@@ -3,6 +3,7 @@ built-in profiles can load is pinned to a Hugging Face commit."""
 
 from __future__ import annotations
 
+import inspect
 import sys
 import tomllib
 import types
@@ -64,11 +65,12 @@ def test_the_engine_loads_the_pinned_revision(monkeypatch, tmp_path, name, pinne
     sf.write(wav, np.zeros(1600, np.float32), 16000, subtype="PCM_16")
     seen: dict = {}
 
-    class WhisperModel:
-        def __init__(self, model, **kw):
-            seen.update(kw, model=model)
+    class WhisperModel:  # strict: an argument faster-whisper does not take fails here (and below, on the real one)
+        def __init__(self, model_size_or_path, device="auto", compute_type="default", download_root=None, revision=None):
+            seen.update(model=model_size_or_path, device=device, compute_type=compute_type, revision=revision)
 
         def transcribe(self, audio, **kw):
+            seen["transcribe"] = kw
             return iter([]), types.SimpleNamespace(language="en")
 
     monkeypatch.setitem(sys.modules, "faster_whisper", types.SimpleNamespace(WhisperModel=WhisperModel))
@@ -83,3 +85,27 @@ def test_the_stage_asks_for_the_english_model(ctx_factory):
     assert faster_whisper_model(ctx_factory(**{"transcribe.model": "small", "transcribe.language": "en"})) == "small.en"
     off = {"transcribe.model": "small", "transcribe.language": "en", "transcribe.english_only": False}
     assert faster_whisper_model(ctx_factory(**off)) == "small"
+
+
+def test_the_engine_passes_only_arguments_the_installed_faster_whisper_takes(monkeypatch, tmp_path):
+    """faster-whisper 1.1 has no ``revision`` (WhisperModel's ``**model_kwargs`` hands it to CTranslate2, which fails),
+    so the floor is 1.2. Checked against the installed library's real signatures, so the lowest-direct CI job (the
+    declared floor) and the locked one both prove every argument exists."""
+    real = pytest.importorskip("faster_whisper").WhisperModel
+    wav = tmp_path / "v.wav"
+    sf.write(wav, np.zeros(1600, np.float32), 16000, subtype="PCM_16")
+    calls: dict = {}
+
+    class Recorder:
+        def __init__(self, *a, **kw):
+            calls["init"] = kw
+
+        def transcribe(self, audio, **kw):
+            calls["transcribe"] = kw
+            return iter([]), types.SimpleNamespace(language="en")
+
+    monkeypatch.setitem(sys.modules, "faster_whisper", types.SimpleNamespace(WhisperModel=Recorder))
+    ASR.engines()["asr/faster-whisper"].fn(AsrReq(wav, "small.en", "en"), EngineCtx("cpu", tmp_path, {}, lambda m: None))
+    for method, kw in (("__init__", calls["init"]), ("transcribe", calls["transcribe"])):
+        named = {n for n, p in inspect.signature(getattr(real, method)).parameters.items() if p.kind is not p.VAR_KEYWORD}
+        assert set(kw) <= named, (method, set(kw) - named)
