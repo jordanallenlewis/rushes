@@ -524,3 +524,4 @@ detect_timeout = 0.5
 api_key_env = ""
 timeout = 300
 max_tokens = 1500
+structured_output = "auto"  # constrain structured replies to their JSON Schema (json_schema / grammar / tool / none)

@@ -625,6 +625,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `api_key_env` | string |  | Environment variable holding the API key (never put keys in profiles). |
 | `timeout` | integer | 1.. | Request timeout in seconds. |
 | `max_tokens` | integer | 64.. | Maximum tokens per reply. |
+| `structured_output` | string | `auto`, `json_schema`, `grammar`, `tool`, `none` | How a structured call constrains the reply to its JSON Schema: auto = by provider (openai-compatible and openai: json_schema, anthropic: tool); json_schema = OpenAI response_format (llama.cpp, vLLM, LM Studio, Ollama /v1); grammar = llama.cpp's json_schema field (GBNF); tool = a forced tool call; none = free text, validated after. A server that refuses the constraint gets free text, with the reason in the stage record. |
 
 ## [depth.params]
 
