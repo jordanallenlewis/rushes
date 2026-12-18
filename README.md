@@ -9,9 +9,8 @@
 Your GPU, your local models, no cloud upload. You sit in the pilot seat and steer every edit with the AI,
 or hand it the whole run.</p>
 
-<!-- HERO SLOT: the launch before/after loop goes here. Swap the src below for the new file (for example
-     docs/assets/demo/hero.gif, under 10 MB, 800 px wide, from the full-length NASA showcase run) and update the alt text
-     and the caption line. Until then it shows the 52-second before/after from the same public-domain interview. -->
+<!-- HERO: when the launch film is final, the <img> below becomes docs/assets/demo/hero.gif (under 10 MB, 800 px) linking
+     to the MP4 release asset, and the caption becomes: Watch with sound · <length> · Captions · Made with Rushes. -->
 <p align="center">
   <a href="#example"><img src="docs/assets/demo/before-after.webp" width="800"
     alt="Before and after: a wipe moves between a raw interview take and the same moment edited by Rushes, with the pauses and fillers cut, captions, a blurred background and a temperature-map B-roll with the speaker in a corner card. A strip below marks the 10 cuts across the 52-second raw take."></a><br>
@@ -20,13 +19,13 @@ or hand it the whole run.</p>
   Footage: NASA / Goddard Scientific Visualization Studio (public domain). NASA does not endorse this project.</sub>
 </p>
 
-<p align="center">
-  <a href="https://pypi.org/project/rushes/"><img alt="PyPI" src="https://img.shields.io/pypi/v/rushes"></a>
-  <img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-blue">
-  <img alt="Python 3.11+" src="https://img.shields.io/badge/python-3.11%2B-blue">
-  <img alt="Status: pre-alpha" src="https://img.shields.io/badge/status-pre--alpha-orange">
-  <img alt="Runs on CPU, faster on any GPU" src="https://img.shields.io/badge/runs%20on-CPU%20%7C%20NVIDIA%20%7C%20AMD%20%7C%20Intel%20%7C%20Apple-555">
-</p>
+```bash
+pip install rushes
+rushes run ./my-footage --profile talking-head
+```
+
+Needs Python 3.11+ and FFmpeg. Try it on the [bundled 51-second sample](#quick-start-60-seconds) first, or run
+`pip install "rushes[serve]"` and `rushes serve --open` for the studio in your browser.
 
 <p align="center">
   <a href="#quick-start-60-seconds">Quick start</a> ·
@@ -35,36 +34,17 @@ or hand it the whole run.</p>
   <a href="#contributing-in-5-minutes">Contribute</a> ·
   <a href="docs/README.md">Docs</a> ·
   <a href="https://github.com/jordanallenlewis/rushes/discussions">Discussions</a> ·
-  <a href="https://jordanallenlewis.github.io/rushes/">Website</a>
+  <a href="https://rushes.cloud">Website</a>
 </p>
 
-Rushes is a self-hosted AI video editor: local AI video editing on your own hardware, with no cloud upload. Point
-it at a folder of raw footage (an interview, a talking-head take, a screen recording, a vlog, a podcast, gameplay) and
-it removes silences, retakes and filler words, adds captions, zooms, B-roll, motion graphics and sound, levels the
-audio, checks the result, and writes the title, description and chapters. For example, it turns a raw talking-head +
-screen recording into a finished YouTube video, Shorts and thumbnails, open source, on your own machine. You edit with
-the AI and stay in control: every decision is yours to change, or you let it run hands-off.
-
-**What you get from one recording:**
-
-- **The finished video:** dead air, retakes and fillers cut at word level, sound cleaned up and levelled, captions
-  burned in, B-roll and cards where they are spoken about.
-- **More from the same footage:** vertical Shorts, thumbnail candidates with a scorecard, a title, a description with
-  chapters, and caption files.
-- **The edit itself:** every cut has a reason you can read and overrule, and the timeline opens in Resolve, Premiere or
-  Kdenlive.
-
-## Why Rushes
-
-1. **You're in the pilot seat, or hands-off.** Watch the run in the studio, change any decision (a cut, a
-   caption, a card) by clicking, by a note, from the command line or through your own AI agent, and only what changed
-   re-renders. Or hand it the whole run and come back to a checked master.
-2. **Local-first and vendor-neutral.** It runs on your CPU or your own GPU (NVIDIA, AMD, Intel, Apple), with open
-   models picked per stage. A language model is optional: any local server (llama.cpp, Ollama, vLLM) or any API you
-   choose. Nothing leaves your machine unless you point it somewhere, and nothing is locked to one vendor.
-3. **Real output, checked.** Cuts, captions, B-roll, motion graphics, sound, end screen, Shorts and thumbnails, with
-   quality gates (loudness, true peak, A/V sync, leftover pauses, caption reading speed, secrets on screen) before
-   anything is called done.
+<p align="center">
+  <a href="https://rushes.cloud"><img alt="Website: rushes.cloud" src="https://img.shields.io/badge/website-rushes.cloud-555"></a>
+  <a href="https://github.com/jordanallenlewis/rushes/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/jordanallenlewis/rushes/actions/workflows/ci.yml/badge.svg?branch=main"></a>
+  <a href="https://pypi.org/project/rushes/"><img alt="PyPI" src="https://img.shields.io/pypi/v/rushes"></a>
+  <img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-blue">
+  <img alt="Status: pre-alpha" src="https://img.shields.io/badge/status-pre--alpha-orange">
+  <img alt="Runs on CPU, faster on any GPU" src="https://img.shields.io/badge/runs%20on-CPU%20%7C%20NVIDIA%20%7C%20AMD%20%7C%20Intel%20%7C%20Apple-555">
+</p>
 
 ## Quick start (60 seconds)
 
@@ -98,6 +78,36 @@ Prefer a window? `pip install "rushes[serve]"`, then `rushes serve --open` opens
 the run, steer every decision with the agent, and sign off ([docs/how-to/gui.md](docs/how-to/gui.md)).
 
 If Rushes saved you an edit, a star helps others find it.
+
+## What it does
+
+Rushes is a self-hosted AI video editor: local AI video editing on your own hardware, with no cloud upload. Point
+it at a folder of raw footage (an interview, a talking-head take, a screen recording, a vlog, a podcast, gameplay) and
+it removes silences, retakes and filler words, adds captions, zooms, B-roll, motion graphics and sound, levels the
+audio, checks the result, and writes the title, description and chapters. For example, it turns a raw talking-head +
+screen recording into a finished YouTube video, Shorts and thumbnails, open source, on your own machine. You edit with
+the AI and stay in control: every decision is yours to change, or you let it run hands-off.
+
+**What you get from one recording:**
+
+- **The finished video:** dead air, retakes and fillers cut at word level, sound cleaned up and levelled, captions
+  burned in, B-roll and cards where they are spoken about.
+- **More from the same footage:** vertical Shorts, thumbnail candidates with a scorecard, a title, a description with
+  chapters, and caption files.
+- **The edit itself:** every cut has a reason you can read and overrule, and the timeline opens in Resolve, Premiere or
+  Kdenlive.
+
+### Why Rushes
+
+1. **You're in the pilot seat, or hands-off.** Watch the run in the studio, change any decision (a cut, a
+   caption, a card) by clicking, by a note, from the command line or through your own AI agent, and only what changed
+   re-renders. Or hand it the whole run and come back to a checked master.
+2. **Local-first and vendor-neutral.** It runs on your CPU or your own GPU (NVIDIA, AMD, Intel, Apple), with open
+   models picked per stage. A language model is optional: any local server (llama.cpp, Ollama, vLLM) or any API you
+   choose. Nothing leaves your machine unless you point it somewhere, and nothing is locked to one vendor.
+3. **Real output, checked.** Cuts, captions, B-roll, motion graphics, sound, end screen, Shorts and thumbnails, with
+   quality gates (loudness, true peak, A/V sync, leftover pauses, caption reading speed, secrets on screen) before
+   anything is called done.
 
 ## Features
 
@@ -451,8 +461,12 @@ for when you don't have the hardware.
 
 ## Sponsors
 
-Rushes is free and stays that way. If it saves you time, you can support its development through
-[GitHub Sponsors](https://github.com/sponsors/jordanallenlewis). Sponsors at $25/mo and up are listed there.
+Rushes is free and open source. Sponsors pay for the GPU time that tests every release on real hardware.
+[Sponsor on GitHub](https://github.com/sponsors/jordanallenlewis)
+
+<!-- Company sponsors ($100+): one row each, 52 px logo + one line, "while the sponsorship is active".
+     Keep a comment per paid placement: login, start date, paid through. -->
+<!-- Supporters: 40 px avatars, one row. -->
 
 ## Status
 
