@@ -1,7 +1,8 @@
 """``rushes select compare <take>``: a blinded A/B pair of cut-only proxies, today's cut against the earned-value cut.
 
 Both cuts are built from the run's own transcript and analysis (a run that has reached ``cut`` at least), each in its
-own folder under ``work/compare/``, so the run itself is never touched. The two proxies get the same treatment (cut
+own folder under ``work/compare/``, so the run itself is never touched. Each goes through the scan stage like the
+master (``rushes.safe_output``): its scan drops apply and its redaction boxes are blurred in its proxy. The two proxies get the same treatment (cut
 only, no graphics, a 10 ms audio fade at every join, the same size and encoder) and are named A and B in a random
 order; which is which is written only to ``key.json``, to be opened after the choice.
 """
@@ -39,8 +40,9 @@ def _seed(ctx: Ctx, sub: Ctx) -> None:
 
 
 def build_cuts(ctx: Ctx) -> dict[str, dict]:
-    """The two EDLs, built side by side in ``work/compare/<variant>/``."""
-    from .stages.cut import build_edl  # noqa: PLC0415
+    """The two EDLs, built side by side in ``work/compare/<variant>/`` and scanned like the master's; each carries
+    its redaction boxes under ``redact``."""
+    from .safe_output import safe_edl  # noqa: PLC0415
 
     missing = [n for n in ("ingest.json", "words.json", "sentences.json") if not ctx.w(n).exists()]
     if missing:
@@ -57,23 +59,34 @@ def build_cuts(ctx: Ctx) -> dict[str, dict]:
         values = {**sub.profile.values, "cut.selector": value, "render.export_timeline": False}
         sub.profile = replace(sub.profile, values=values)
         _seed(ctx, sub)
-        edls[name] = build_edl(sub)
+        edl, boxes = safe_edl(sub, f"the {name} cut")
+        edls[name] = {**edl, "redact": boxes}
     return edls
 
 
-def render_proxy(src: str, pieces: list[dict], dst: Path, height: int) -> None:
-    """A cut-only proxy: each piece encoded alone (bounded memory on any take length), then joined without re-encoding."""
+def render_proxy(src: str, edl: dict, dst: Path, height: int, boxes: list[dict] | None = None) -> None:
+    """A cut-only proxy: each piece encoded alone (bounded memory on any take length), then joined without
+    re-encoding. ``boxes`` (the cut's redaction) are blurred on the source picture before the scale, as in the master."""
+    from .redact import frame_size  # noqa: PLC0415
+    from .safe_output import blur_lines  # noqa: PLC0415
+    from .timeline import from_dicts  # noqa: PLC0415
+
+    fps = float(edl.get("out_fps") or edl.get("fps") or 30.0)
+    sw, sh = frame_size(src) if boxes else (0, 0)
     seg = dst.with_suffix("")
     seg.mkdir(parents=True, exist_ok=True)
     listing = []
-    for i, p in enumerate(pieces):
-        a, b = float(p["src0"]), float(p["src1"])
+    for i, p in enumerate(from_dicts(edl["pieces"], fps)):
+        a, b = p.src0, p.src1
         f = seg / f"{i:04d}.mp4"
         fade = f"afade=t=in:d={FADE_S},afade=t=out:st={max(0.0, b - a - FADE_S):.3f}:d={FADE_S}"
+        blur = blur_lines(boxes or [], p, sw, sh, fps, "0:v", "bl")
+        graph = ";".join([*blur, f"[{'bl' if blur else '0:v'}]scale=-2:{height},format=yuv420p[v]"])
         run(
             ["ffmpeg", "-v", "error", "-nostdin", "-y", "-ss", f"{a:.3f}", "-to", f"{b:.3f}", "-i", src,
-             "-vf", f"scale=-2:{height},format=yuv420p", "-af", f"{fade},aresample=48000", "-c:v", "libx264",
-             "-preset", "veryfast", "-crf", "28", "-r", "30", "-c:a", "aac", "-b:a", "128k", "-ac", "2", str(f)]
+             "-filter_complex", graph, "-map", "[v]", "-map", "0:a?", "-af", f"{fade},aresample=48000",
+             "-c:v", "libx264", "-preset", "veryfast", "-crf", "28", "-r", "30", "-c:a", "aac", "-b:a", "128k",
+             "-ac", "2", str(f)]
         )  # fmt: skip
         listing.append(f"file '{f.name}'")
     (seg / "list.txt").write_text("\n".join(listing) + "\n")
@@ -95,7 +108,7 @@ def compare(ctx: Ctx, height: int = 360, rng: random.Random | None = None) -> di
     files = {}
     for label, name in zip("AB", order):
         files[label] = root / f"{label}.mp4"
-        render_proxy(src, edls[name]["pieces"], files[label], height)
+        render_proxy(src, edls[name], files[label], height, edls[name]["redact"])
     key = {
         "created": now(),
         "A": order[0],

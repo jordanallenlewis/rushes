@@ -78,3 +78,57 @@ def test_the_cli_names_a_and_b_and_the_key(tmp_path, capsys, monkeypatch):
     assert main([*args, "--height", "480"]) == 0
     out = capsys.readouterr().out
     assert "A: a.mp4" in out and "key.json" in out and seen["height"] == 480 and seen["density"] == 0.05
+
+
+# ------------------------------------------------------------------------------- privacy: same scan as the master
+
+EMAIL_TAKE = [w if w[0] != "twice" else ("alice@example.com", 9.1, 9.4) for w in TAKE]  # sentence 2 shows an address
+CENTRE = {"rush": "main", "t0": 0.0, "t1": 14.0, "x": 0.25, "y": 0.25, "w": 0.5, "h": 0.5}
+
+
+def _private_take(tmp_path):
+    ctx = _cut_ctx(tmp_path, EMAIL_TAKE, VOICE, 14.0, edits={"redact": [CENTRE]})
+    ctx.profile.values.update(
+        {"cut.selector_density": 0.05, "scan.pii": True, "scan.on_hit": "cut", "scan.ocr": False, "scan.enabled": True}
+    )
+    return ctx
+
+
+def test_both_cuts_drop_what_the_scan_drops_and_carry_the_redaction(tmp_path):
+    edls = build_cuts(_private_take(tmp_path))
+    for name in ("baseline", "selector"):
+        assert 2 not in edls[name]["kept_sentences"], name  # the address never comes back in a compare proxy
+        assert edls[name]["redact"] and all(b["origin"] == "edits" for b in edls[name]["redact"]), name
+
+
+def test_a_scan_failure_stops_the_compare_with_the_scans_fix(tmp_path):
+    ctx = _private_take(tmp_path)
+    ctx.profile.values["scan.on_hit"] = "fail"
+    with pytest.raises(RushesError) as e:
+        build_cuts(ctx)
+    assert e.value.kind == "usage" and e.value.stage == "scan" and "edits.json" in e.value.fix
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+def test_the_redacted_region_is_blurred_in_both_proxies(tmp_path):
+    import numpy as np
+
+    ctx = _private_take(tmp_path)
+    checker = "geq=lum='if(mod(floor(X/4)+floor(Y/4)\\,2)\\,235\\,16)':cb=128:cr=128"
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"nullsrc=s=320x180:r=30:d=14,format=yuv420p,{checker}",
+         "-f", "lavfi", "-i", "sine=frequency=220:duration=14", "-shortest", "-c:v", "libx264", "-crf", "10",
+         "-preset", "ultrafast", "-c:a", "aac", str(tmp_path / "take.mp4")], check=True,
+    )  # fmt: skip
+    data = compare(ctx, height=180, rng=random.Random(1))
+    for label in "AB":
+        for t in (0.5, 4.0):  # inside the first piece and a later one
+            raw = subprocess.run(
+                ["ffmpeg", "-v", "error", "-ss", str(t), "-i", data[label], "-frames:v", "1", "-f", "rawvideo",
+                 "-pix_fmt", "gray", "-"], capture_output=True, check=True,
+            ).stdout  # fmt: skip
+            img = np.frombuffer(raw, np.uint8).reshape(180, -1).astype(float)
+            h, w = img.shape
+            inside = img[int(h * 0.35) : int(h * 0.65), int(w * 0.35) : int(w * 0.65)]
+            outside = img[: int(h * 0.2), :]
+            assert inside.std() < 0.2 * outside.std(), (label, t, inside.std(), outside.std())
