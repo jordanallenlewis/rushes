@@ -340,7 +340,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `lead_s` | number | 0..2 | broll: a span starts this long before its phrase. |
 | `merge_gap_s` | number | 0.. | broll: spans of one insert this close (or overlapping) become one. |
 | `join_guard_s` | number | 0..2 | broll: a span never starts within this many seconds of a cut join (it moves to just after it). |
-| `min_on_screen_s` | number | 0..10 | broll: every span stays on screen at least this long (seconds; 0 = no floor), up to 1.5 s longer for a busy or detailed picture, or the insert's min_s when larger. A short span runs on to the next phrase boundary or is left out; the broll_min_on_screen gate flags any shorter. |
+| `min_on_screen_s` | number | 0..10 | broll: every span stays on screen at least this long (seconds; 0 = no floor), up to 1.5 s longer for a busy or detailed picture, or the insert's min_s when larger. A short span runs on to the next phrase boundary or is left out; the broll_min_on_screen gate flags any shorter. With min_gap_s 0, a span that runs into the next insert instead cuts straight to it (a montage shot, no floor). |
 | `transition_s` | number | 0..2 | broll: crossfade in and out of each span (seconds, inside the span). |
 | `fit` | string | `auto`, `cover`, `blur`, `contain` | broll: a clip with black bars (a pillarbox or letterbox) is cropped to its picture, then fills the frame: auto (cropped to fill when that loses at most 12%, else over a blurred fill of itself), cover, blur, or contain (picture.fit as it is, bars kept). |
 | `push_in` | number | 1..1.2 | broll: a still insert (motion under broll.static_motion) eases in from 1.0 to this scale over its span, at most 0.02 per second (1 = no push-in). |

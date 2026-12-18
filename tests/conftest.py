@@ -31,6 +31,42 @@ def sample_take(tmp_path: Path) -> Path:
     return d
 
 
+def _part_name(dst: Path) -> Path:
+    """A scratch name beside ``dst`` (same directory, so os.replace is atomic) that keeps its extension for ffmpeg."""
+    return dst.with_name(f".{dst.stem}.{os.getpid()}.part{dst.suffix}")
+
+
+def atomic_copy(src: Path, dst: Path) -> Path:
+    """Copy ``src`` to ``dst`` so a reader sees either nothing or the whole file, never a prefix."""
+    part = _part_name(dst)
+    try:
+        shutil.copy(src, part)
+        os.replace(part, dst)
+    finally:
+        part.unlink(missing_ok=True)
+    return dst
+
+
+def atomic_ffmpeg(dst: Path, *args, input: bytes | None = None) -> Path:  # noqa: A002
+    """Run ffmpeg writing ``dst`` through a temp name in the same directory, then os.replace() it into place, so no
+    test (or ingest) ever probes a half-written container. ``args`` are the ffmpeg arguments up to the output file;
+    ``input`` is fed to ffmpeg's stdin."""
+    import subprocess
+
+    part = _part_name(Path(dst))
+    try:
+        subprocess.run(
+            ["ffmpeg", "-v", "error", "-y", *map(str, args), str(part)],
+            check=True,
+            capture_output=True,
+            input=input,
+        )
+        os.replace(part, dst)
+    finally:
+        part.unlink(missing_ok=True)
+    return Path(dst)
+
+
 def has_ffmpeg() -> bool:
     return shutil.which("ffmpeg") is not None and shutil.which("ffprobe") is not None
 
@@ -146,7 +182,7 @@ def _build_sample_run(base: Path) -> None:
     take = base / "take"
     take.mkdir(parents=True)
     for f in ("take.mp4", "transcript.json"):
-        shutil.copy(SAMPLE / f, take / f)
+        atomic_copy(SAMPLE / f, take / f)
     calls: list[str] = []
     refuse = _blocked(calls)
     buf = io.StringIO()

@@ -209,7 +209,11 @@
           "min_on_screen_s": {
             "type": "number",
             "minimum": 0,
-            "description": "this span's on-screen floor: the larger of the insert's min_s and broll.min_on_screen_s scaled by picture detail"
+            "description": "this span's on-screen floor: the larger of the insert's min_s and broll.min_on_screen_s scaled by picture detail (0 for a montage shot)"
+          },
+          "montage": {
+            "type": "boolean",
+            "description": "only on a montage shot: with broll.min_gap_s 0, a span whose floor would run into the next insert's phrase cuts straight to that picture (it ends where the next starts), with no floor"
           }
         },
         "additionalProperties": true
