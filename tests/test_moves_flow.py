@@ -273,17 +273,18 @@ def _fine_track(pieces, boxes, late=None):
     return out
 
 
-def _soften(late=None, rushes=None, veto=False):
-    """``_soften`` on hard punches (strong salience) with the face track given. The planner keeps same-rush face cuts clean
-    unless the zoomed boxes line up, so the soft candidates are asked for directly."""
+def _soften(late=None, rushes=None, veto=False, tracks=None):
+    """``_soften`` on hard punches (strong salience) with the face tracks given by rush id (the main rush's by default).
+    The planner keeps same-rush face cuts clean unless the zoomed boxes line up, so the soft candidates are asked for
+    directly."""
     pieces = make_pieces([3.0] * 5)
     for p, r in zip(pieces, rushes or [], strict=False):
         p["rush"] = r
     faces = _fine_track(pieces, [SMALL] * 5, late)
     plan = M.plan(pieces, words_for(pieces), faces, FPS, cfg(min_gap_s=0), chapters=[],
                   sentences=sentences_for(pieces), salience=salience_for(pieces, [0.9] * 5))  # fmt: skip
-    info = [{"kind": "face", "edge0": list(SMALL), "edge1": list(SMALL)} for _ in pieces]
-    got = M._soften(plan, pieces, info, faces, plan.moves, set(), FPS, pieces[-1]["f1"], [], lambda *_: veto,
+    tr = {"main": faces} if tracks is None else tracks(faces)
+    got = M._soften(plan, pieces, tr, plan.moves, set(), FPS, pieces[-1]["f1"], [], lambda *_: veto,
                     lambda x: "r", lambda t: int(t * 1000))  # fmt: skip
     return pieces, plan, got
 
@@ -302,11 +303,39 @@ def test_a_soft_cut_between_different_poses_lands_as_a_clean_cut_with_the_reason
     assert why and "hard cut" in str(why)
 
 
-def test_a_soft_cut_across_a_change_of_rush_is_a_clean_cut_not_a_dissolve():
-    """The face track is the main rush's, so the pose across another rush is unmeasured (#426 review F1)."""
-    pieces, plan, got = _soften(rushes=["main", "other", "other", "main", "main"])
-    assert not {pieces[1]["f0"], pieces[3]["f0"]} & {d["f"] for d in got}
-    assert any("unmeasured" in str(c) for c in plan.considered)
+# the join matrix: a side is measured only against the face track of its own rush; anything else is a hard cut
+ROWS = [
+    # name, rushes, tracks (given the main track), measured?
+    ("main/main", None, None, True),
+    ("main/other, other has no track", ["main", "other", "other", "main", "main"], None, False),
+    ("other/other same rush, no track", ["other"] * 5, None, False),
+    ("other/other different rushes, no tracks", ["a", "b", "a", "b", "a"], None, False),
+    ("a rush with no track beside one with", ["main", "main", "cam2", "cam2", "main"], None, False),
+    ("other/other same rush, own track", ["other"] * 5, lambda f: {"main": [], "other": f}, True),
+    ("two rushes, both tracks", ["a", "b", "a", "b", "a"], lambda f: {"a": f, "b": f}, True),
+    ("other rush track given, main only on one side", ["main", "other", "other", "main", "main"],
+     lambda f: {"main": f, "other": []}, False),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(("name", "rushes", "tracks", "measured"), ROWS, ids=[r[0] for r in ROWS])
+def test_the_soft_join_matrix(name, rushes, tracks, measured):
+    pieces, plan, got = _soften(rushes=rushes, tracks=tracks)
+    cuts = {d["f"] for d in got}
+    if measured:
+        assert cuts and all(d["pose_px"] <= M.MATCH_PX for d in got)
+    else:
+        # a join with an unmeasured side is a hard cut, logged; joins fully measured elsewhere still soften
+        bad = [
+            k
+            for k in range(1, 5)
+            if M._join_gap(
+                pieces, tracks(_fine_track(pieces, [SMALL] * 5)) if tracks else {"main": _fine_track(pieces, [SMALL] * 5)}, k
+            )
+            is None
+        ]
+        assert bad and not {pieces[k]["f0"] for k in bad} & cuts
+        assert any("unmeasured" in str(c) for c in plan.considered)
 
 
 def test_the_soft_pose_gate_flags_a_dissolve_over_a_different_pose_and_an_unmeasured_one():
@@ -317,27 +346,23 @@ def test_the_soft_pose_gate_flags_a_dissolve_over_a_different_pose_and_an_unmeas
     doc["dissolves"][0]["pose_px"] = M.MATCH_PX + 5
     gates, info = M.gates(doc)
     assert not gates["moves_soft_pose"] and info["moves"]["mixed_pose_dissolves"] == [got[0]["f"]]
-    doc["dissolves"][0].pop("pose_px")  # no measurement is no proof: it must not pass silently (review F2)
-    gates, info = M.gates(doc)
-    assert not gates["moves_soft_pose"] and info["moves"]["unmeasured_pose_dissolves"] == [got[0]["f"]]
+    for bad in (None, "0", True, float("nan")):  # absent or not a number is never 0 px (review F2)
+        doc["dissolves"][0]["pose_px"] = bad
+        gates, info = M.gates(doc)
+        assert not gates["moves_soft_pose"] and info["moves"]["unmeasured_pose_dissolves"] == [got[0]["f"]], bad
+    doc["dissolves"][0].pop("pose_px")
+    assert not M.gates(doc)[0]["moves_soft_pose"]
+    doc["dissolves"][0]["pose_na"] = "free text is not proof"
+    assert not M.gates(doc)[0]["moves_soft_pose"]
+
+
+def test_a_soft_cut_with_no_face_to_measure_is_a_clean_cut_not_a_dissolve():
+    pieces, plan, _ = _soften()
+    got = M._soften(plan, pieces, {}, plan.moves, set(), FPS, pieces[-1]["f1"], [], lambda *_: False,
+                    lambda x: "r", lambda t: int(t * 1000))  # fmt: skip
+    assert not got and any("unmeasured" in str(c) for c in plan.considered)
 
 
 def test_a_vetoed_soft_dissolve_is_dropped_and_logged():
     _, plan, got = _soften(veto=True)
     assert not got and any("vetoed in review" in str(c) for c in plan.considered)
-
-
-def test_a_soft_cut_with_no_face_to_measure_is_a_clean_cut_not_a_dissolve():
-    """No measured pose, no dissolve (#426 review): the gate has nothing to pass on either."""
-    pieces, plan, _ = _soften()
-    info = [{"kind": "screen", "edge0": None, "edge1": None} for _ in pieces]
-    got = M._soften(plan, pieces, info, [], plan.moves, set(), FPS, pieces[-1]["f1"], [], lambda *_: False,
-                    lambda x: "r", lambda t: int(t * 1000))  # fmt: skip
-    assert not got and any("unmeasured" in str(c) for c in plan.considered)
-
-
-def test_a_soft_cut_between_two_pieces_of_the_same_other_rush_is_a_clean_cut():
-    """The face track is the main rush's: two adjacent pieces of one non-main rush are not measured against it (#426)."""
-    pieces, plan, got = _soften(rushes=["main", "cam2", "cam2", "main", "main"])
-    assert pieces[2]["f0"] not in {d["f"] for d in got}
-    assert any("unmeasured" in str(c) for c in plan.considered)

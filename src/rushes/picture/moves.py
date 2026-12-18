@@ -264,6 +264,9 @@ def plan(
             "no face track (no face engine): decorative subject moves were skipped; screen cuts are still covered"
         )
         faces = []
+    # face tracks by rush id: a join is measured only where both sides have a track of their own (cfg ``rush_faces``
+    # adds the other rushes' tracks; today the stage supplies the main rush's only)
+    tracks = {r: t for r, t in {"main": faces, **(cfg.get("rush_faces") or {})}.items() if t}
     if salience is None:
         out.warnings.append(
             "no salience (work/salience.json): moves follow what is said, so none were placed"
@@ -538,12 +541,12 @@ def plan(
     dissolves = kept_d
     if min_step > 0:
         dissolves += _morph_cuts(
-            out, pieces, info, faces, moves, dissolves, fps, frames, opaque, vetoed, vetoed_dissolve, rev_of, ms, min_step
+            out, pieces, info, tracks, moves, dissolves, fps, frames, opaque, vetoed, vetoed_dissolve, rev_of, ms, min_step
         )
     dis_at = {d["f"] for d in dissolves}
     screen_cuts = {int(pieces[k]["f0"]) for k in range(1, len(pieces)) if info[k]["kind"] == info[k - 1]["kind"] == "screen"}
     skip = {int(d["f"]) for d in dissolves} | screen_cuts | clean
-    soft = _soften(out, pieces, info, faces, moves, skip, fps, frames, opaque, vetoed, rev_of, ms)
+    soft = _soften(out, pieces, tracks, moves, skip, fps, frames, opaque, vetoed, rev_of, ms)
     soft_at = {d["f"]: d["frames"] for d in soft}
     dissolves += soft
 
@@ -932,7 +935,7 @@ def _stroke_moves(st, pieces, info, R, fps, head, idle, S_of) -> list[dict]:  # 
     return out
 
 
-def _soften(out, pieces, info, faces, moves, skip, fps, frames, opaque, vetoed, rev_of, ms) -> list[dict]:  # noqa: ANN001, PLR0913
+def _soften(out, pieces, tracks, moves, skip, fps, frames, opaque, vetoed, rev_of, ms) -> list[dict]:  # noqa: ANN001, PLR0913
     """Soft cuts: a cut whose framing steps ``SOFT_FROM`` or more (a hard punch in or back out, a static cut cover)
     gets a short dissolve (``SOFT_FRAMES``, 2 beside a short piece) so the scale change mixes over a few frames instead
     of landing on one. The framing change still covers the jump cut; the dissolve only softens it, so a review veto
@@ -959,7 +962,7 @@ def _soften(out, pieces, info, faces, moves, skip, fps, frames, opaque, vetoed, 
         side = SOFT_FRAMES // 2 if room >= 3 * (SOFT_FRAMES // 2) else 1 if room >= 3 else 0
         if not side:
             continue
-        gap = _pose_gap(pieces, info, faces, k)
+        gap = _join_gap(pieces, tracks, k)
         if gap is None or gap > MATCH_PX:
             why = (
                 "the pose across the cut is unmeasured (no face on a side, or a piece of another rush)" if gap is None
@@ -1007,19 +1010,20 @@ def _boxes_match(a: list[float], b: list[float]) -> bool:
     return _box_gap(a, b) <= MATCH_PX
 
 
-def _pose_gap(pieces, info, faces, k: int) -> float | None:  # noqa: ANN001
-    """How far the subject's face box differs across cut ``k`` (px at 1080p), measured within ``SOFT_EDGE_S`` of the join
-    where the dissolve mixes the frames (the second either side hides a head that moved at the cut); ``None`` where the
-    cut is not between two faces (or there is no face track), so there is no pose to compare. The face track is the
-    main rush's, so a cut with a piece of any other rush is unmeasured too. Every dissolve needs this measure: none, no dissolve."""
-    if info[k]["kind"] != "face" or info[k - 1]["kind"] != "face" or not faces:
+def _join_gap(pieces, tracks: dict[str, list[dict]], k: int) -> float | None:  # noqa: ANN001
+    """The one place that decides whether the join at cut ``k`` is measurable, and how far the subject's face box
+    differs across it (px at 1080p, the largest move of any of the four edges), within ``SOFT_EDGE_S`` of the join where
+    a dissolve mixes the frames. ``tracks`` maps a rush id to that rush's own face track. Each side is looked up in the
+    track of ITS OWN rush; a side whose rush has no track, or has no face at that moment, makes the join unmeasured
+    (``None``). Every dissolve needs this measure: unmeasured means no dissolve (a clean cut), never 0 px."""
+    p0, p1 = pieces[k - 1], pieces[k]
+    left_t, right_t = tracks.get(str(p0.get("rush", "main"))), tracks.get(str(p1.get("rush", "main")))
+    if not left_t or not right_t:
         return None
-    if any(pieces[j].get("rush", "main") != "main" for j in (k - 1, k)):
-        return None  # the face track is the main rush's: a piece of any other rush has no face data to compare
-    a0, b0 = float(pieces[k - 1]["src1"]), float(pieces[k]["src0"])
-    left = _face(faces, max(float(pieces[k - 1]["src0"]), a0 - SOFT_EDGE_S), a0)[0] or info[k - 1]["edge1"]
-    right = _face(faces, b0, min(float(pieces[k]["src1"]), b0 + SOFT_EDGE_S))[0] or info[k]["edge0"]
-    return _box_gap(left, right)
+    a0, b0 = float(p0["src1"]), float(p1["src0"])
+    left = _face(left_t, max(float(p0["src0"]), a0 - SOFT_EDGE_S), a0)[0]
+    right = _face(right_t, b0, min(float(p1["src1"]), b0 + SOFT_EDGE_S))[0]
+    return None if left is None or right is None else _box_gap(left, right)
 
 
 def _face_jump(a: list[float] | None, b: list[float] | None) -> float:
@@ -1112,7 +1116,7 @@ def _no_small_steps(out, pieces, info, moves, fps, frames, opaque, head, rev_of,
 
 
 def _morph_cuts(
-    out, pieces, info, faces, moves, dissolves, fps, frames, opaque, vetoed, vetoed_dissolve, rev_of, ms, min_step
+    out, pieces, info, tracks, moves, dissolves, fps, frames, opaque, vetoed, vetoed_dissolve, rev_of, ms, min_step
 ) -> list[dict]:  # noqa: ANN001, PLR0913
     """Morph cuts (#195): a same-angle cut where the face visibly jumps (at least ``SEE_PX``, or a retake / filler /
     false start was cut there) and nothing else covers it (no B-roll or card hides it, no dissolve already, the framing
@@ -1135,7 +1139,7 @@ def _morph_cuts(
         delta = _face_jump(prev["edge1"], i["edge0"])
         if delta < SEE_PX and not i["after"]:
             continue
-        gap = _pose_gap(pieces, info, faces, k)  # the largest move of any face-box edge, as the soft cuts measure it
+        gap = _join_gap(pieces, tracks, k)  # the largest move of any face-box edge, as the soft cuts measure it
         if gap is None or gap > MORPH_MAX_PX:
             why = (
                 "the pose across the cut is unmeasured" if gap is None
@@ -1592,9 +1596,9 @@ def gates(doc: dict) -> tuple[dict[str, bool], dict]:
         if not (d.get("soften") or d.get("morph")):
             continue
         px = d.get("pose_px")
-        if px is None:
-            unmeasured.append(int(d["f"]))  # no measurement is no proof: it must not pass silently
-        elif float(px) > MATCH_PX + 1e-9:
+        if isinstance(px, bool) or not isinstance(px, int | float) or not math.isfinite(px):
+            unmeasured.append(int(d["f"]))  # absent or not a number: no proof, it must not pass silently
+        elif px > MATCH_PX + 1e-9:
             mixed.append(int(d["f"]))
     mixed, unmeasured = sorted(mixed), sorted(unmeasured)
     g = {

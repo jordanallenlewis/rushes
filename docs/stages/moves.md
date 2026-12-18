@@ -239,8 +239,8 @@ why.
 - `moves_soft_pose`: no dissolve (soft cut or morph cut) whose two sides' face boxes differ by more than 8 px at
   1080p (`MATCH_PX`: the largest move of any of the four box edges, measured within 0.25 s of the join), which would
   show two faces for a few frames. Every planned soft or morph dissolve records that measure as `pose_px`; the
-  planner makes no dissolve where it cannot measure it (no face on a side, or a piece of any rush but main, since the
-  face track is the main rush's): the cut stays clean and `considered` says why. The gate fails a dissolve above 8 px
+  planner makes no dissolve where it cannot measure it: each side of the join is looked up in the face track of its own
+  rush, and a side whose rush has no track (today only the main rush has one) or no face there is unmeasured: the cut stays clean and `considered` says why. The gate fails a dissolve above 8 px
   (`info.moves.mixed_pose_dissolves`) and one with no `pose_px` (`unmeasured_pose_dissolves`).
 - **No accidental steps, morph cuts** (`moves.min_cut_step`, default 0.12, #195). An instant scale change at a face cut
   smaller than this (the 4-6% hard punches, a push-in's reset to wide at the cut) reads as an accident, not a new

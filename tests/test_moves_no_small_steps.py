@@ -1,5 +1,7 @@
 """No framing step too small to read as deliberate, and morph cuts over bare jumps (#195)."""
 
+import pytest
+
 from rushes.picture import moves as M
 
 from .test_moves import FPS, cfg, face_track, make_pieces, plan_, run, scale_track, words_for
@@ -62,13 +64,34 @@ def test_a_morph_cut_at_a_40_px_jump_is_left_clean_with_the_reason_and_a_6_px_on
     assert all(M.gates(near.doc())[0].values())
 
 
-def test_no_morph_cut_across_a_change_of_rush():
-    """The face track is the main rush's: the jump across another rush is unmeasured, so the cut stays clean (#426)."""
+MORPH_ROWS = [
+    # name, rush of piece 2, rush of piece 3 (the cut under test), extra face tracks by rush, measured?
+    ("main/main", "main", "main", None, True),
+    ("main/other, no track", "main", "other", None, False),
+    ("other/other same rush, no track", "other", "other", None, False),
+    ("other/other different rushes, no tracks", "a", "b", None, False),
+    ("other/other same rush, own track", "other", "other", "own", True),
+    ("two rushes, both tracks", "a", "b", "both", True),
+]
+
+
+@pytest.mark.parametrize(("name", "r2", "r3", "extra", "measured"), MORPH_ROWS, ids=[r[0] for r in MORPH_ROWS])
+def test_the_morph_join_matrix(name, r2, r3, extra, measured):
+    """A morph cut is made only where both sides are measured against the face track of their own rush."""
     pieces = make_pieces([3.0] * 5)
-    pieces[3]["rush"] = "other"
+    pieces[2]["rush"], pieces[3]["rush"] = r2, r3
+    faces = _jumping_track(pieces, 3, 0.0035)
+    rush_faces = {"own": {"other": faces}, "both": {"a": faces, "b": faces}}.get(extra)
     chapters = [{"t": pieces[3]["out0"], "title": "two"}]
-    plan = plan_(pieces, words_for(pieces), _jumping_track(pieces, 3, 0.0035), FPS, cfg(min_cut_step=0.12), chapters=chapters)
-    assert not [d for d in plan.dissolves if d.get("morph")]
+    plan = plan_(pieces, words_for(pieces), faces, FPS, cfg(min_cut_step=0.12, **({"rush_faces": rush_faces} if rush_faces else {})),
+                 chapters=chapters)  # fmt: skip
+    morph = [d for d in plan.dissolves if d.get("morph")]
+    if measured:
+        assert [d["f"] for d in morph] == [pieces[3]["f0"]] and morph[0]["pose_px"] <= M.MORPH_MAX_PX
+    else:
+        assert not morph
+        assert any("no morph cut: the pose across the cut is unmeasured" in c["reason"] for c in plan.considered)
+    assert all(M.gates(plan.doc())[0].values())
 
 
 def test_morph_cuts_are_capped_per_minute():
@@ -124,12 +147,3 @@ def test_a_big_height_change_blocks_the_morph_though_the_eye_line_barely_moves()
                  chapters=[{"t": pieces[3]["out0"], "title": "two"}])  # fmt: skip
     assert not [d for d in plan.dissolves if d.get("morph")]
     assert any("no morph cut: the face box moves" in c["reason"] for c in plan.considered)
-
-
-def test_no_morph_cut_between_two_pieces_of_the_same_other_rush():
-    pieces = make_pieces([3.0] * 5)
-    pieces[2]["rush"] = pieces[3]["rush"] = "cam2"
-    chapters = [{"t": pieces[3]["out0"], "title": "two"}]
-    plan = plan_(pieces, words_for(pieces), _jumping_track(pieces, 3, 0.0035), FPS, cfg(min_cut_step=0.12), chapters=chapters)
-    assert not [d for d in plan.dissolves if d.get("morph")]
-    assert any("no morph cut: the pose across the cut is unmeasured" in c["reason"] for c in plan.considered)
