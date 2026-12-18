@@ -144,6 +144,10 @@ frame, mixes it in and drops it, so the windows together equal one window. QA fa
 and a `no visible jump` cut with no measured `jump_px`. B-roll hides a cut only in a span's opaque frames
 (`rushes.broll.opaque_frames`); a `screen+cam` span, whose presenter card shows the A-roll without the moves, hides no cut while `camoverlay.enabled` is on (that setting is part of the moves key). A covered cut eligible for a dissolve inside such a card is tagged `cuts[].card`; camoverlay then mixes the 2-frame dissolve into the card's own pieces (the styled RGBA frames: picture, cut-out silhouette and shadow alike) (same frame count, `camoverlay.json` `dissolves`), and `moves_jump_cuts` counts the cut as covered only when that record exists.
 
+Moves never run on a B-roll insert's own picture. A screen recording's push toward the UI that matters (its focus
+box or `.focus.json` track) and its optional tilt or fan entry are planned by the broll stage on the same renderer
+(`rushes.render.camera`): see [broll](broll.md) "Focus push for screen recordings".
+
 With `moves.cover_screen_cuts = true` (the default), every visible cut between screen pieces gets deterministic
 coverage even though the main rush has no face. The planner alternates wide screen framing with a subtle zoom toward
 the known salient region (centred when none is known), capped by `moves.max_upscale`. When the camera overlay is
@@ -236,6 +240,12 @@ why.
   defaults pass with margin, and the old instant 1.10x punch (a 0.10 step) fails. Screen cuts, cuts into or out of a
   `screen-reframe` and cuts hidden under a B-roll span are not measured. `info.moves.max_cut_step`, `cut_step_limit`
   and `jarring_cuts` (the failing cut frames) are in `out/qa.json`.
+- `moves_soft_pose`: no dissolve (soft cut or morph cut) whose two sides' face boxes differ by more than 8 px at
+  1080p (`MATCH_PX`: the largest move of any of the four box edges, measured within 0.25 s of the join), which would
+  show two faces for a few frames. Every planned soft or morph dissolve records that measure as `pose_px`; the
+  planner makes no dissolve where it cannot measure it: each side of the join is looked up in the face track of its own
+  rush, and a side whose rush has no track (today only the main rush has one) or no face sample within 0.5 s of the join (`JOIN_REACH_S`; no distant sample stands in) is unmeasured: the cut stays clean and `considered` says why. The gate fails a dissolve above 8 px
+  (`info.moves.mixed_pose_dissolves`) and one with no `pose_px` (`unmeasured_pose_dissolves`).
 - **No accidental steps, morph cuts** (`moves.min_cut_step`, default 0.12, #195). An instant scale change at a face cut
   smaller than this (the 4-6% hard punches, a push-in's reset to wide at the cut) reads as an accident, not a new
   shot, so the planner makes none: a held punch-in or static cut cover that would make one is left out (its decision
@@ -244,7 +254,9 @@ why.
   stay the way framing varies. A same-angle cut where the face still visibly jumps (`SEE_PX`, or a retake / filler /
   false start was cut there) and nothing covers it (no B-roll or card, no dissolve, a chapter start or a clean cut
   included) gets a **morph cut**: the 8 frames around the join are blended (`dissolves`, `morph: true`, a `cover:`
-  id; no frame added or lost, audio untouched; 4-6 beside a short piece, none under 4). qa counts it as covered.
+  id; no frame added or lost, audio untouched; 4-6 beside a short piece, none under 4). qa counts it as covered. A face-box
+  move over 8 px (`MORPH_MAX_PX`, the largest edge move; a crossfade would show two faces) gets no morph and stays a clean cut, and at most 6
+  morph cuts fall in any 60 s (`MORPH_PER_MIN`); `considered` says why (#426).
   `0` keeps the old small hard punches.
 - Uncovered jump cuts (a notice, never a failure; `info.moves.uncovered_jumps`, #195): every cut where the face
   visibly jumps (`jump_px` at least 6 px at 1080p) and nothing covers it is listed with its time, the jump and why:

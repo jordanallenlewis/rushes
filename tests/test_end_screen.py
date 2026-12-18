@@ -295,3 +295,63 @@ def test_package_writes_the_element_positions_in_master_time(ctx_factory):
     assert meta["ends_before_video_end_s"] == 0.0 and meta["min_video_s"] == 25.0
     assert [e["type"] for e in meta["elements"]] == ["video", "subscribe"]
     assert meta["elements"] == studio_elements(cue["end_screen"]["slots"], W, H)
+
+
+# ------------------------------------------------------------------------------------------------- the sign-off text (#375)
+CREDIT = "Footage: Example Archive (public domain). Example does not endorse this video."  # 75+ characters
+
+
+def test_signoff_wraps_and_steps_down_instead_of_being_cut():
+    from rushes.endscreen import fit_signoff
+
+    b = band("video+subscribe", 3840, 2160)
+    one = fit_signoff("Thanks for watching", CREDIT, (b[2] * 3840, b[3] * 2160), 2.0)
+    assert one["fits"] and one["size"] == 1.0 and one["subtitle_lines"] == 1
+    narrow = fit_signoff("Thanks for watching", CREDIT * 2, (b[2] * 3840 * 0.5, b[3] * 2160), 2.0)
+    assert narrow["subtitle_lines"] == 2 or not narrow["fits"]  # wrapped; never one cut line
+    short_band = fit_signoff("A title that is long enough to take two lines of the band", CREDIT, (900, 265), 1.0)
+    assert short_band["title_lines"] == 2 and short_band["size"] < 1.0 and short_band["fits"]
+    hopeless = fit_signoff("Thanks", CREDIT * 4, (b[2] * 1920, b[3] * 1080), 1.0)
+    assert hopeless["fits"] is False and hopeless["subtitle_lines"] > 2
+    assert fit_signoff("", "", (1000, 100), 1.0)["fits"]
+
+
+def test_template_wraps_and_never_draws_an_ellipsis():
+    d = BUILTIN_DIR / "end-screen" / "clean"
+    html = (d / "index.html").read_text()
+    assert "ellipsis" not in html and "nowrap" not in html and "text-wrap: balance" in html
+    spec = __import__("json").loads((d / "params.json").read_text())["params"]
+    assert spec["subtitle"]["maxLength"] >= 200 and spec["title"]["maxLength"] >= 100
+
+
+def test_gate_fails_a_sign_off_that_does_not_fit_its_band():
+    from rushes.stages.graphics import graphics_gates
+
+    ok = {"size": 0.9, "title_lines": 1, "subtitle_lines": 2, "height_px": 200.0, "band_px": [1700.0, 250.0], "fits": True}
+    assert graphics_gates({"cues": [_screen_cue(text_fit=ok)], "skipped": []})[0]["end_screen_clear"] is True
+    g, info = graphics_gates({"cues": [_screen_cue(text_fit=ok | {"fits": False, "subtitle_lines": 3})], "skipped": []})
+    assert g["end_screen_clear"] is False and "does not fit its band in full" in info["end_screen"]["bad"][0]["why"]
+
+
+@ffmpeg_only
+def test_stage_keeps_a_long_credit_whole_and_records_how_it_fits(ctx_factory, fake_graphics, monkeypatch):  # noqa: F811
+    from rushes.generate import lumen
+    from rushes.stages.graphics import graphics_gates
+
+    monkeypatch.setattr(lumen, "status", lambda *_a, **_k: {"ok": False, "reason": "not installed", "fix": None})
+    sents = [{"id": 0, "t0": 1.0, "t1": 4.0, "text": "Hello there."}]
+    screen = {**SCREEN, "title": "See you next week", "subtitle": CREDIT}
+    ctx = _ctx(
+        ctx_factory,
+        words=_said("hello there", 1.0),
+        sentences=sents,
+        runtime=30.0,
+        **{"graphics.end_screen": screen},
+    )
+    assert run_stage(ctx, load_stages()["graphics"])
+    doc = read_artifact(ctx.w("graphics.json"), "graphics")
+    (cue,) = [c for c in doc["cues"] if c["kind"] == "end-card"]
+    assert cue["params"]["subtitle"] == CREDIT and "…" not in cue["params"]["title"]
+    assert cue["end_screen"]["text_fit"]["fits"] and cue["params"]["size"] == "1"
+    g, _ = graphics_gates(doc)
+    assert g == {"end_card_full_frame": True, "end_screen_clear": True}

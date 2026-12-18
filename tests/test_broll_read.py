@@ -15,10 +15,10 @@ def _words(text: str, step: float = 0.4) -> list[dict]:
     return [{"w": w, "t0": k * step, "t1": k * step + 0.3, "i": k} for k, w in enumerate(text.split())]
 
 
-def _plan(words, inserts, reads=None, runtime=30.0):  # noqa: ANN001
+def _plan(words, inserts, reads=None, runtime=30.0, **cfg):  # noqa: ANN001, ANN003
     sents = [{"id": 0, "w0": 0, "w1": len(words) - 1}]
     pieces = frame_pieces([(0.0, runtime)], FPS)
-    return B.plan(words, sents, pieces, [], runtime, FPS, inserts, {"max_per_min": 10, "min_gap_s": 0}, reads=reads)
+    return B.plan(words, sents, pieces, [], runtime, FPS, inserts, {"max_per_min": 10, "min_gap_s": 0} | cfg, reads=reads)
 
 
 def chart(h: int = 180, w: int = 320) -> np.ndarray:
@@ -85,3 +85,36 @@ def test_qa_fails_a_data_span_shown_shorter_than_its_read_time():
     assert gates["broll_readable"] is False and info["broll_unreadable"][0]["read_s"] == 3.0
     ok = {**sp, "f1": 120, "out1": 4.0}
     assert broll_gates({"fps": FPS, "spans": [ok]})[0]["broll_readable"] is True
+
+
+def test_declared_min_read_s_wins_over_the_measured_read_time() -> None:
+    """A profile that sets min_read_s (a fast montage of busy screens) keeps its short spans; unset keeps #196's floor."""
+    words = _words("it cuts the pauses then adds captions to every line and then some more words here")
+    busy = {"phrases": ["cuts the"], "kind": "footage", "min_s": 0.9, "max_s": 1.4, "layout": "screen"}
+    nxt = {"phrases": ["adds captions"], "kind": "footage", "min_s": 0.9, "max_s": 1.4, "layout": "screen"}
+    reads = {"a": 6.8, "b": 6.8}
+    auto = _plan(words, {"a": busy, "b": nxt}, reads=reads)
+    assert any(d["insert"] == "a" and "too quick to read" in d["reason"] for d in auto.dropped)
+    # a fast montage also turns off the on-screen floor (broll.min_on_screen_s, #407), or it would hold 'a' into 'b'
+    set_ = _plan(words, {"a": {**busy, "min_read_s": 0}, "b": {**nxt, "min_read_s": 0}}, reads=reads, min_on_screen_s=0.0)
+    assert {s["insert"] for s in set_.spans} >= {"a", "b"}
+    assert not any("too quick to read" in d.get("reason", "") for d in set_.dropped)
+    a = next(s for s in set_.spans if s["insert"] == "a")
+    assert "min_read_s 0 s wins" in a["length"]
+    assert B.insert_cfg({**busy, "min_read_s": -1}, 6.8)["min_read_s"] == 6.8
+    assert B.insert_cfg({**busy, "min_read_s": 1.0}, 6.8)["min_read_s"] == 1.0
+
+
+def test_a_dropped_insert_leaves_the_base_layer_playing() -> None:
+    """A dropped insert takes no time from the base layer: no span of it remains, and every output second outside the
+    kept spans is still covered by the base pieces (the speaker or the previous shot), never bare background."""
+    words = _words("it cuts the pauses then adds captions to every line and then some more words here")
+    busy = {"phrases": ["cuts the"], "kind": "footage", "min_s": 0.9, "max_s": 1.4, "layout": "screen"}
+    nxt = {"phrases": ["adds captions"], "kind": "footage", "min_s": 0.9, "max_s": 1.4, "layout": "screen"}
+    runtime = 30.0
+    p = _plan(words, {"a": busy, "b": nxt}, reads={"a": 6.8, "b": 6.8}, runtime=runtime)
+    dropped = {d["insert"] for d in p.dropped if "too quick to read" in d["reason"]}
+    assert dropped
+    assert not any(s["insert"] in dropped for s in p.spans)
+    pieces = frame_pieces([(0.0, runtime)], FPS)
+    assert sum(pc.f1 - pc.f0 for pc in pieces) == round(runtime * FPS)

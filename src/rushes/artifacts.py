@@ -18,6 +18,7 @@ from typing import Any
 
 import jsonschema
 
+from .cache import read_text_shared
 from .contract import RushesError
 from .util import jsave, jsonable, log
 
@@ -151,7 +152,7 @@ def read_artifact(path: Path, name: str) -> Any:
     path = Path(path)
     user = name in USER_FILES
     try:
-        doc = json.loads(path.read_text())
+        doc = json.loads(read_text_shared(path))  # a run may be replacing it right now (Windows)
     except json.JSONDecodeError as e:
         raise RushesError(
             "usage" if user else "internal",

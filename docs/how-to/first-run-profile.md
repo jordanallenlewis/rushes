@@ -34,6 +34,7 @@ For a repeatable or non-interactive setup, put the answers in a JSON object:
   "accent_colour": "#ff8800",
   "caption_position": "bottom",
   "caption_style": "clean",
+  "caption_highlight": "auto",
   "camoverlay_style": "rounded",
   "camoverlay_corner": "auto",
   "audio_track": "auto",

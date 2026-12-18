@@ -1,0 +1,154 @@
+"""bokeh's torch frame path (#318) against the numpy reference: same composite, same QA proxies, subject bit-exact.
+
+Runs torch on the CPU device, so it needs only ``torch`` installed (skipped otherwise); a GPU runs the same code."""
+
+from __future__ import annotations
+
+import io
+import json
+
+import numpy as np
+import pytest
+
+torch = pytest.importorskip("torch")
+
+from rushes.picture.bokeh import composite_yuv, composite_yuv_backgrounds, layered_blur  # noqa: E402
+from rushes.picture.bokeh_torch import TorchFrames, device_label, torch_device  # noqa: E402
+from rushes.picture.plate import resize  # noqa: E402
+from rushes.picture.yuv import layout, rgb_to_yuv  # noqa: E402
+
+W, H = 1920, 1080  # k = W // 960 = 2: the block ranges are exercised
+WORK = (960, 540)
+
+
+def _scene(seed: int = 0, bits: int = 8):
+    """A textured background, a subject ellipse with a wide soft edge and a darker 'sleeve' inside the band."""
+    rng = np.random.default_rng(seed)
+    yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
+    bg = np.stack([0.55 + 0.25 * np.sin(xx / 7.0), 0.5 + 0.2 * np.cos(yy / 5.0), 0.45 + 0.1 * ((xx // 4 + yy // 4) % 2)], -1)
+    bg += rng.normal(0, 0.01, bg.shape).astype(np.float32)
+    d = np.sqrt(((xx - W * 0.5) / (W * 0.18)) ** 2 + ((yy - H * 0.6) / (H * 0.45)) ** 2)
+    a = np.clip((1.04 - d) / 0.04, 0.0, 1.0).astype(np.float32)
+    a[a > 0.999] = 1.0
+    fg = np.stack([0.8 + 0 * xx, 0.35 + 0.1 * np.sin(yy / 9.0), 0.3 + 0 * xx], -1)
+    fg[(d > 0.97) & (xx < W * 0.45)] *= 0.3  # a dark edge the matte half-misses
+    frame = np.clip(a[..., None] * fg + (1 - a[..., None]) * bg, 0, 1).astype(np.float32)
+    lay = layout("yuv420p" if bits == 8 else "yuv420p10le")
+    assert lay is not None
+    return rgb_to_yuv(frame, "bt709", "tv", lay), a, resize(bg, WORK), lay
+
+
+def _numpy_frame(planes, a, plate, blurred, lay, backgrounds):
+    from rushes.stages.bokeh import _qa_luma_planes
+
+    out, clipped, _ = composite_yuv(
+        planes, a, blurred, plate, (W, H), "bt709", "tv", lay, keep=a >= 1.0, backgrounds=backgrounds,
+        return_clipped=True, return_alpha=True,
+    )  # fmt: skip
+    qa = _qa_luma_planes(out[0], planes[0], backgrounds[0][0], a, clipped, WORK, "tv", lay)
+    return out, qa
+
+
+@pytest.mark.parametrize("bits", [8, 10])
+def test_torch_composite_matches_numpy(bits):
+    """Stored codes within one of the numpy path's (rounding), nearly all exact; alpha-1 samples bit-exact; the QA
+    proxies the gates read agree to float precision."""
+    planes, a, plate, lay = _scene(bits=bits)
+    blurred = layered_blur(plate, None, 0.8 * 0.025 * WORK[0] / 2)
+    backgrounds = composite_yuv_backgrounds(blurred, plate, (W, H), "bt709", "tv", lay)
+    ref, (q_out, q_src, q_blur, _, q_clip) = _numpy_frame(planes, a, plate, blurred, lay, backgrounds)
+    gpu = TorchFrames(torch.device("cpu"), lay, "bt709", "tv", (W, H), WORK, backgrounds, sigma=0.0)
+    got, (t_out, t_src, t_blur, t_clip) = gpu.frame(planes, a, seed=0)
+    for r, g in zip(ref, got):
+        assert g.dtype == r.dtype and g.shape == r.shape
+        delta = np.abs(r.astype(np.int32) - g.astype(np.int32))
+        assert delta.max() <= 1
+        assert (delta > 0).mean() < 1e-3
+    one = a >= 1.0
+    assert np.array_equal(got[0][one], planes[0][one])
+    block = one.reshape(H // 2, 2, W // 2, 2).any(axis=(1, 3))
+    assert np.array_equal(got[1][block], planes[1][block]) and np.array_equal(got[2][block], planes[2][block])
+    span = 219.0 * (1 << (bits - 8))
+    for r, g in ((q_out, t_out), (q_src, t_src), (q_blur, t_blur)):
+        assert np.abs(r - g).max() <= 1.0 / span + 1e-5
+    assert (q_clip != t_clip).mean() < 1e-3
+
+
+def test_torch_recovered_background_expands_like_numpy():
+    """A frame whose background was rebuilt: the device expansion matches `composite_yuv_backgrounds`."""
+    planes, a, plate, lay = _scene(seed=3)
+    blurred = layered_blur(plate, None, 9.6)
+    static = composite_yuv_backgrounds(plate, plate, (W, H), "bt709", "tv", lay)  # deliberately not this frame's
+    backgrounds = composite_yuv_backgrounds(blurred, plate, (W, H), "bt709", "tv", lay)
+    ref, _ = _numpy_frame(planes, a, plate, blurred, lay, backgrounds)
+    gpu = TorchFrames(torch.device("cpu"), lay, "bt709", "tv", (W, H), WORK, static, sigma=0.0)
+    got, _ = gpu.frame(planes, a, seed=0, recovered=(blurred, plate))
+    for r, g in zip(ref, got):
+        assert np.abs(r.astype(np.int32) - g.astype(np.int32)).max() <= 1
+
+
+def test_torch_grain_is_seeded_and_spares_the_subject():
+    """Grain: the same seed gives the same frame, another seed another; alpha-1 samples never change; the added noise
+    on flat background has the measured strength."""
+    planes, a, plate, lay = _scene(seed=5)
+    blurred = layered_blur(plate, None, 9.6)
+    backgrounds = composite_yuv_backgrounds(blurred, plate, (W, H), "bt709", "tv", lay)
+    clean = TorchFrames(torch.device("cpu"), lay, "bt709", "tv", (W, H), WORK, backgrounds, sigma=0.0)
+    grainy = TorchFrames(torch.device("cpu"), lay, "bt709", "tv", (W, H), WORK, backgrounds, sigma=2.0)
+    y0 = clean.frame(planes, a, seed=11)[0][0].astype(np.float32)
+    y1 = grainy.frame(planes, a, seed=11)[0][0]
+    assert np.array_equal(y1, grainy.frame(planes, a, seed=11)[0][0])
+    assert not np.array_equal(y1, grainy.frame(planes, a, seed=12)[0][0])
+    one = a >= 1.0
+    assert np.array_equal(y1[one], planes[0][one])
+    bg = a == 0
+    noise = (y1.astype(np.float32) - y0)[bg]
+    assert noise.std() == pytest.approx(2.0 * 219 / 255, rel=0.1)
+
+
+def test_torch_device_follows_hardware_accel(monkeypatch):
+    """``cpu`` and encoder-only accels never pick torch; ``auto`` takes the first available GPU kind."""
+    assert torch_device("cpu") is None
+    assert torch_device("vaapi") is None
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    if hasattr(torch, "mps"):
+        monkeypatch.setattr(torch.mps, "is_available", lambda: True, raising=False)
+        dev = torch_device("auto")
+        assert dev is not None and dev.type == "mps"
+        monkeypatch.setattr(torch.mps, "is_available", lambda: False, raising=False)
+    if hasattr(torch, "xpu"):
+        monkeypatch.setattr(torch.xpu, "is_available", lambda: False, raising=False)
+    assert torch_device("auto") is None
+    assert torch_device("cuda") is None
+    assert device_label(torch.device("cpu")) == "torch:cpu"
+
+
+@pytest.mark.skipif(not __import__("shutil").which("ffmpeg"), reason="needs ffmpeg")
+def test_stage_on_the_torch_path_passes_every_gate(ctx_factory, tmp_path, monkeypatch):
+    """The whole stage with frames composited by torch (the CPU device stands in for a GPU): every gate passes, the
+    subject is bit-exact in the delivered file, the record names the device, and the cache key differs from numpy's."""
+    import rushes.picture.bokeh_torch as bt
+    from rushes.artifacts import read_artifact
+    from rushes.events import Events
+    from rushes.pipeline import load_stages, run_stage
+    from rushes.stages.bokeh import bokeh_gates
+
+    from .test_bokeh import _clip, _ctx
+
+    monkeypatch.setattr(bt, "torch_device", lambda accel="auto": torch.device("cpu"))
+    main = _clip(tmp_path / "take.mkv", 30)
+    ctx, _ = _ctx(ctx_factory, main, 1.0, [(0.1, 0.5), (0.6, 0.9)])
+    buf = io.StringIO()
+    ctx.events = Events(sinks=[buf], throttle_s=0.0, work_file=False)
+    ctx.events.start_run(ctx.outdir, ["bokeh"], take=str(ctx.take), profile="t")
+    assert run_stage(ctx, load_stages()["bokeh"])
+    ctx.events.end_run(True, None)
+    doc = read_artifact(ctx.w("bokeh.json"), "bokeh")
+    for rec in doc["pieces"].values():
+        assert rec["frames_on"] == "torch:cpu"
+        assert rec["subject_changed"] == 0
+        assert rec["band_bad_share"] <= 1e-4 and rec["band_clipped"] == 0
+    gates, _ = bokeh_gates(doc)
+    assert gates and all(gates.values())
+    done = [e for e in map(json.loads, buf.getvalue().splitlines()) if e.get("type") == "done"]
+    assert [e["lane"] for e in done if e["stage"] == "bokeh"] == ["cpu + gpu:torch:cpu"]  # the run's lane names the device

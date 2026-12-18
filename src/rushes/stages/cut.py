@@ -162,6 +162,9 @@ def snap(pieces: list[dict], fps: float, duration: float) -> None:
         p["src0"], p["src1"] = round(p["src0"], 4), round(p["src1"], 4)
 
 
+SRC_ROUND = 0.00005  # piece times are stored rounded to 0.1 ms
+
+
 def protect_joins(
     pieces: list[dict],
     words: list[dict],
@@ -178,7 +181,14 @@ def protect_joins(
     """Choose quiet source frames after the release. Never borrow time from discarded speech.
 
     The breath between two sentences (``gap``) is a preference: where discarded speech or a scene cut leaves less room
-    before the next phrase, the breath shrinks to what fits and a note goes to ``notes`` (#358); QA judges the join."""
+    before the next phrase, the breath shrinks to what fits and a note goes to ``notes`` (#358); QA judges the join.
+
+    The release after the last kept word shrinks the same way, down to its floor: the word's aligned end plus
+    ``rushes.trims.TAIL``, the post-roll that keeps the 40 ms the ``word_endings`` gate measures inside the word's own
+    sound. Where even the floor does not fit, the next piece starts later if that stays clear of its first word's
+    onset (``kind: "start"``); else the removed words in between are kept (``kind: "untrim"``, their indices in
+    ``untrimmed``, taken out of ``removed``); only a scene cut or discarded speech of a dropped sentence still fails.
+    Each fallback, and a release shorter than the one measured, leaves a note (``kind: "release"``)."""
     floor = edgelib.speech_relative_floor(env)
 
     def audible(w: dict) -> bool:
@@ -232,16 +242,65 @@ def protect_joins(
         breath = gap if sent_of[last["i"]] != sent_of[right["i"]] else 0.0
         # Preserve the requested post-roll where possible, with up to 80 ms to find a quieter frame.
         release = max(end + trimlib.TAIL, edgelib.voice_end(env, end, floor, hi=limit, max_fwd=0.16))
+        # The ending's floor: never cut before the word's aligned end plus the post-roll (see the docstring).
+        floor_f = math.ceil((end + trimlib.TAIL) * fps - 1e-6)
+        want_f = math.ceil(release * fps - 1e-6)
+        # Piece times are stored to 0.1 ms: a bound on frame k may read up to 50 us below it, not a frame less (#420).
+        if math.floor(limit * fps + SRC_ROUND * fps + 1e-6) < floor_f:
+            # Bounds other than the next piece's own start: the discarded word's measured trim or sound, a scene cut.
+            other = min(limit if limit < q["src0"] - SRC_ROUND else start, scene if scene is not None else start)
+            onset_f = min(math.floor((start - trimlib.HEAD) * fps + 1e-6), math.floor(other * fps + 1e-6))
+            if q["src0"] - SRC_ROUND <= limit and floor_f <= onset_f:
+                # 1. The next piece starts later, never into its first word's onset.
+                q["src0"] = round(min(want_f, onset_f) / fps, 4)
+                limit = q["src0"]
+                kind = "start"
+            elif (
+                between
+                and scene is None
+                and all(w["i"] in removed and sent_of.get(w["i"]) in kept for w in between)
+                and q["src0"] >= (end + trimlib.TAIL) - SRC_ROUND
+            ):
+                # 2. Keep the removed words in between: the join runs on through them to the next piece's start.
+                removed.difference_update(w["i"] for w in between)
+                p["src1"] = q["src0"]
+                if notes is not None:
+                    notes.append(
+                        {
+                            "kind": "untrim",
+                            "word": last["w"],
+                            "t": round(end, 2),
+                            "untrimmed": [w["i"] for w in between],
+                            "kept": " ".join(w["w"] for w in between),
+                        }
+                    )
+                continue
+            else:
+                # 3. A scene cut, or speech of a dropped sentence, sits inside the word's ending: nothing to give.
+                raise StageFailed(
+                    f"No room for the release of '{last['w']}' at {end:.2f}s",
+                    fix="Keep the adjacent phrase in edits.json.",
+                )
+        else:
+            kind = "release"
         need = max(release, end + breath - (start - q["src0"]))
-        hi = math.floor(min(limit, max(p["src1"], need) + 0.08) * fps + 1e-6)
+        hi = math.floor(min(limit, max(p["src1"], need) + 0.08) * fps + SRC_ROUND * fps + 1e-6)
         # The post-roll is required; the decay past it is preferred but may not run into a measured bound.
-        lo = max(math.ceil((end + trimlib.TAIL) * fps - 1e-6), min(math.ceil(release * fps - 1e-6), hi))
-        if hi < lo:
-            raise StageFailed(
-                f"No room for the release of '{last['w']}' at {end:.2f}s", fix="Keep the adjacent phrase in edits.json."
-            )
+        lo = max(floor_f, min(want_f, hi))
         first = min(hi, max(lo, math.ceil(max(need, p["src1"] - 0.03) * fps - 1e-6)))
         p["src1"] = round(min(range(first, hi + 1), key=level) / fps, 4)
+        # A join that runs on in the source (the next piece starts where this one ends) loses no release.
+        cut_short = hi < want_f and q["src0"] - p["src1"] > 0.5 / fps
+        if notes is not None and (kind == "start" or cut_short):
+            notes.append(
+                {
+                    "kind": kind,
+                    "word": last["w"],
+                    "t": round(end, 2),
+                    "release_s": round(p["src1"] - end, 3),
+                    "wanted_s": round(release - end, 3),
+                }
+            )
         if start - q["src0"] + p["src1"] - end < breath - 0.0001:
             if between and between[-1]["i"] in removed:
                 # As for the release above: the trim measured where the removed word ends (the piece start it chose);
@@ -905,12 +964,32 @@ def build_edl(ctx: Ctx, extra_cut: set[int] | None = None, _degraded: tuple[str,
         short_breaths: list[dict] = []
         protect_joins(pieces, words, kept, sent_of, removed, protected, env, ing["fps"], gap, scenes, short_breaths)
         for b in short_breaths:
-            why = (
-                f"after '{b['word']}' at {b['t']:.2f}s only {b['breath_s']:.2f}s of the {b['wanted_s']:.2f}s breath fits "
-                "before the next phrase (discarded speech or a scene cut fills the rest); kept the adjacent phrase"
-            )
-            warn_edges.append(f"short breath {why}")
-            ctx.events.decided("short breath", why, chosen=b["breath_s"], rejected=["fail the cut"], confidence=1.0)
+            kind = b.get("kind", "breath")
+            if kind == "breath":
+                what, chosen = "short breath", b["breath_s"]
+                why = (
+                    f"after '{b['word']}' at {b['t']:.2f}s only {b['breath_s']:.2f}s of the {b['wanted_s']:.2f}s breath "
+                    "fits before the next phrase (discarded speech or a scene cut fills the rest); kept the adjacent phrase"
+                )
+            elif kind == "untrim":
+                what, chosen = "kept trim", b["kept"]
+                why = (
+                    f"the release of '{b['word']}' at {b['t']:.2f}s has no room before the removed '{b['kept']}': "
+                    "kept those words so the ending stays whole"
+                )
+                for t in found:
+                    if t["action"] == "cut" and any(t["w0"] <= k <= t["w1"] for k in b["untrimmed"]):
+                        t["action"], t["why"] = "keep", "tight"
+            else:
+                what, chosen = "short release", b["release_s"]
+                why = f"the release of '{b['word']}' at {b['t']:.2f}s keeps {b['release_s']:.2f}s of {b['wanted_s']:.2f}s"
+                why += (
+                    "; the next piece starts later to make room for the word's ending"
+                    if kind == "start"
+                    else " (discarded speech or a scene cut follows)"
+                )
+            warn_edges.append(f"{what} {why}")
+            ctx.events.decided(what, why, chosen=chosen, rejected=["fail the cut"], confidence=1.0)
     out_fps = float(ctx.p("render.fps", 0) or 0) or float(ing["fps"])  # frame indices at the output rate
     E["frame"] = 1.0 / max(float(ing["fps"]), out_fps)
     pieces = place(pieces, out_fps)  # no piece with zero output frames

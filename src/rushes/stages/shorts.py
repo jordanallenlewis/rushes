@@ -66,6 +66,13 @@ PIP_DROPPED = (
 )
 
 
+def short_highlight(ctx: Ctx) -> str:
+    """A Short always follows the speech word by word: ``captions.highlight = both`` keeps its keyword marks there too
+    and an explicit ``spoken`` stays explicit; anything else is ``auto`` (the highlight style)."""
+    h = str(ctx.p("captions.highlight", "auto") or "auto")
+    return h if h in ("spoken", "both") else "auto"
+
+
 def find_windows(spans: list[dict], min_s: float, max_s: float, count: int) -> list[dict]:
     """spans: [{id, t0, t1, text}] in output time, in order. Returns non-overlapping best windows."""
     cands = []
@@ -195,21 +202,7 @@ def _inputs(ctx: Ctx) -> list[Path]:
     except Exception:  # noqa: BLE001 - a broken manifest is reported by the stage itself
         clips = []
     intro = [Path(str(ctx.p("render.intro"))).expanduser()] if ctx.p("render.intro") else []
-    return [ctx.w(f) for f in fixed] + overlays_mod.files(ctx) + clips + intro + [ctx.o("qa.json"), ctx.take / "edits.json"]
-
-
-def drop_mezzanine(ctx: Ctx) -> None:
-    """The mezzanine qa kept for the reframe (``qa.shorts_need_mezzanine``) goes once the shorts stage is through
-    with it: after a run, and on a cache hit or ``stages.skip`` (``idle``), unless ``render.keep_mezzanine``. Only
-    after a passed master: a failed or ungated one keeps it for the re-render (``--only shorts`` hits included)."""
-    if ctx.p("render.keep_mezzanine", False):
-        return
-    try:
-        passed = read_artifact(ctx.o("qa.json"), "qa").get("pass") is True
-    except (OSError, ValueError, RushesError):  # no verdict (yet), or an unreadable one: keep it
-        passed = False
-    if passed:
-        shutil.rmtree(ctx.w(mezzanine.DIR), ignore_errors=True)
+    return [ctx.w(f) for f in fixed] + overlays_mod.files(ctx) + clips + intro + [ctx.take / "edits.json"]
 
 
 @stage(
@@ -223,22 +216,21 @@ def drop_mezzanine(ctx: Ctx) -> None:
             "camoverlay.enabled",
             "graphics.enabled",
             "render.intro",
-            "render.keep_mezzanine",
             *MEZZANINE_KEYS,
         ),
     ],
     inputs=_inputs,
     outputs=["out/shorts.json"],
     tool="ffmpeg",
-    idle=drop_mezzanine,
-    # the reframe reads the mezzanine qa keeps for it and qa's verdict, so shorts follow qa (ADR 0020)
+    # the reframe reads the layers the master is built from (mezzanine, overlays), never the master: Shorts run beside
+    # the render (docs/explanation/pipeline-order.md); the runner removes the mezzanine after the run
     needs=[
         *(
             f"work/{f}"
             for f in ("edl.json", "ingest.json", "words_out.json", "captions.json", "mix.wav", "picture.json", "sentences.json")
         ),
         *("work/redact.json", "work/analysis.json", "work/mezz.json", "work/mezz/**", "work/overlays/*.json"),
-        *("work/camoverlay/**", "work/graphics/**", "work/broll/**", "work/layout/**", "out/qa.json"),
+        *("work/camoverlay/**", "work/graphics/**", "work/broll/**", "work/layout/**"),
     ],
     writes=[
         "work/short*.ass",
@@ -256,7 +248,6 @@ def shorts(ctx: Ctx) -> None:
     n = int(S["count"]) if S.get("enabled", True) is not False else 0
     if n <= 0:
         write_artifact(ctx.o("shorts.json"), "shorts", [])
-        drop_mezzanine(ctx)
         return
     edl, ing = read_artifact(ctx.w("edl.json"), "edl"), read_artifact(ctx.w("ingest.json"), "ingest")
     sents = read_artifact(ctx.w("sentences.json"), "sentences")
@@ -289,7 +280,6 @@ def shorts(ctx: Ctx) -> None:
     if not wins:
         log(f"shorts: no window of whole sentences between {S['min_s']} and {S['max_s']} s")
     write_artifact(ctx.o("shorts.json"), "shorts", res)
-    drop_mezzanine(ctx)
 
 
 def _face_band(samples: list[dict], sh: int, ch: int, H: int, y0: int = 0) -> tuple[int, int] | None:
@@ -426,6 +416,7 @@ def render_fit(ctx: Ctx, k: int, T0: float, T1: float, aud: Path) -> dict:
         H,
         {
             "style": "highlight",
+            "highlight": short_highlight(ctx),
             "max_chars": min(int(ctx.p("captions.max_chars")), 18),
             "lines": 2,
             "size": 0.05,
@@ -611,7 +602,13 @@ def render_reframe(ctx: Ctx, k: int, win: dict, S0: int, S1: int, spans: list[di
         ctx,
         W,
         H,
-        {"style": "highlight", "max_chars": min(int(ctx.p("captions.max_chars")), CAP_CHARS), "lines": 2, "size": CAP_SIZE},
+        {
+            "style": "highlight",
+            "highlight": short_highlight(ctx),
+            "max_chars": min(int(ctx.p("captions.max_chars")), CAP_CHARS),
+            "lines": 2,
+            "size": CAP_SIZE,
+        },
     )
     cfg["captions"]["position"] = band["baseline"]
     ass = ctx.w(f"short{k}.ass")

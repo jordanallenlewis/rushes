@@ -166,6 +166,8 @@ Alternatives:
 | `captions.mode` | `"running"` | `running`: full readable captions; `emphasis`: sparse exact-word cards; `off`: no captions. |
 | `captions.burn` | `true` | Burn captions into the master (read by `render`). |
 | `captions.style` | `"clean"` | `clean`: the phrase appears. `highlight`: the active word is emphasised. |
+| `captions.highlight` | `"auto"` | What the running captions emphasise. `spoken`: the active word follows the speech word by word (it changes on each word's onset frame and stays lit through a pause until the next word or the cue end). `keywords`: the `accent_numbers` / `accent_words` marks. `both`: the active word plus the keywords in `keyword_colour` (an active keyword shows the active colour). Colour only, so the centred line never reflows. `auto` follows `style` (highlight = spoken, clean = keywords). |
+| `captions.keyword_colour` | `""` | `highlight = both`: the keywords' colour (`#RRGGBB`); empty = a light tint opposite the accent colour. |
 | `captions.max_chars` | `32` | Maximum characters per caption line. |
 | `captions.lines` | `1` | Lines per caption (1 or 2). |
 | `captions.size` | `0.05` | Font size as a share of the frame height. |
@@ -189,8 +191,8 @@ Alternatives:
 | `captions.min_gap_frames` | `2` | Smallest gap between consecutive cues, in output frames. |
 | `captions.pause_split` | `0.5` | A pause longer than this (s) ends a caption phrase. |
 | `captions.max_late` | `0.25` | Longest a cue may start after its first word (s). |
-| `captions.accent_numbers` | `false` | Running captions, clean style: numbers (a digit or a number word) in the accent colour. |
-| `captions.accent_words` | `[]` | Running captions, clean style: phrases in the accent colour wherever a cue holds them whole. |
+| `captions.accent_numbers` | `false` | Running captions, highlight = keywords or both: numbers (a digit or a number word) in the accent colour. |
+| `captions.accent_words` | `[]` | Running captions, highlight = keywords or both: phrases in the accent colour wherever a cue holds them whole. |
 | `captions.emphasis_build` | `false` | Reveal an emphasis phrase one spoken word at a time. |
 | `captions.emphasis_overlays` | `false` | Allow emphasis cards during graphics cards or B-roll. |
 | `captions.emphasis_max_per_min` | `2.0` | Maximum emphasis cards per edited minute. |

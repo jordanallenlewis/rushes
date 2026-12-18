@@ -370,6 +370,10 @@
           "soften": {
             "type": "boolean",
             "description": "A soft cut: the dissolve mixes a hard punch's scale step over a few frames; the framing change still covers the cut."
+          },
+          "pose_px": {
+            "type": "number",
+            "description": "A soft cut or morph cut: the largest move of any face-box edge across the cut (px at 1080p, within 0.25 s of the join); at most 8, or the cut stays clean; a dissolve without it fails qa moves_soft_pose."
           }
         },
         "additionalProperties": true

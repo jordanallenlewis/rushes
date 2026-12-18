@@ -69,7 +69,7 @@ from ..caption_band import KEYS as BAND_KEYS
 from ..caption_band import Band, clear_of, moved, reserved
 from ..endscreen import MAX_S as END_SCREEN_MAX_S
 from ..endscreen import MIN_S as END_SCREEN_MIN_S
-from ..endscreen import MIN_VIDEO_S
+from ..endscreen import MIN_VIDEO_S, fit_signoff
 from ..endscreen_place import band as end_screen_band
 from ..endscreen_place import choose as end_screen_slots
 from ..endscreen_place import norm as slot_norm
@@ -986,8 +986,20 @@ def graphics(ctx: Ctx) -> None:
         screen = None
         if c.get("end_screen"):
             screen, bd = _end_screen(ctx, c, _faces(ctx, pieces, c["out0"], c["out1"], segs), fps, W, H, backdrops)
-            c["params"] = {**c["params"], "band": screen["band_param"], "veil": f"{END_SCREEN_VEIL[screen['background']]:g}"}
-            params |= {k: c["params"][k] for k in ("band", "veil")}
+            # the sign-off wraps (two lines each, balanced) and steps its type down to fit the band; never cut short
+            tb = screen["text_band"]
+            screen["text_fit"] = fit_signoff(
+                c["params"].get("title", ""), c["params"].get("subtitle", ""), (tb["w"] * W, tb["h"] * H), H / 1080
+            )
+            c["params"] = {
+                **c["params"],
+                "band": screen["band_param"],
+                "veil": f"{END_SCREEN_VEIL[screen['background']]:g}",
+                "size": f"{screen['text_fit']['size']:g}",
+            }
+            params |= {k: c["params"][k] for k in ("band", "veil", "size")}
+            if c.get("text_px") is not None:
+                c["text_px"] = float(c["text_px"]) * screen["text_fit"]["size"]
         elif ctx.p("graphics.backdrop", "plain") == "lumen" and full_frame(c):
             bd = _backdrop(ctx, fps, W, H, backdrops)
         else:
@@ -1179,7 +1191,8 @@ def _boxes_touch(a: dict, b: dict) -> bool:
 
 def end_screen_gate(ends: list[dict]) -> tuple[dict, dict]:
     """``end_screen_clear`` on the end-card cues that are YouTube end screens (``end_screen`` record): it lasts
-    5-20 s, its sign-off band touches no element area, and over the last shot no more than ``END_SCREEN_FACE_MAX`` of
+    5-20 s, its sign-off text fits its band in full (wrapped to at most two lines each, ``text_fit``; never cut), the
+    band touches no element area, and over the last shot no more than ``END_SCREEN_FACE_MAX`` of
     the speaker's face sits under the element areas (a LUMEN backdrop hides the picture; the plain-surface fallback only
     when the rendered clip is at least ``END_SCREEN_OPAQUE`` opaque there, ``surface_alpha``). No end screen: no gate."""
     screens = [c for c in ends if c.get("end_screen")]
@@ -1192,6 +1205,15 @@ def end_screen_gate(ends: list[dict]) -> tuple[dict, dict]:
         if not END_SCREEN_MIN_S - 1e-6 <= dur <= END_SCREEN_MAX_S + 1e-6:
             bad.append({"id": c.get("id"), "why": f"{dur:.2f} s long, YouTube end screens last 5-20 s"})
         band, params = es.get("text_band"), c.get("params") or {}
+        if (fit := es.get("text_fit")) is not None and not fit.get("fits"):
+            bad.append(
+                {
+                    "id": c.get("id"),
+                    "why": f"the sign-off text does not fit its band in full: {fit.get('title_lines')} title and "
+                    f"{fit.get('subtitle_lines')} subtitle lines at font step {fit.get('size')}, "
+                    f"{fit.get('height_px')} px tall in {fit.get('band_px')} px",
+                }
+            )
         if band and (params.get("title") or params.get("subtitle")):
             hit = [s["kind"] for s in es.get("slots") or [] if _boxes_touch(band, s)]
             if hit:

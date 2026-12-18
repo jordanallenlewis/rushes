@@ -89,7 +89,10 @@ def which(name: str) -> str | None:
 
 
 def jload(p: str | Path) -> Any:
-    return json.loads(Path(p).read_text())
+    """Parse the JSON file ``p``; safe against a concurrent atomic replace (``cache.read_text_shared``)."""
+    from .cache import read_text_shared  # noqa: PLC0415
+
+    return json.loads(read_text_shared(p))
 
 
 def jsonable(v: Any) -> Any:
@@ -126,6 +129,15 @@ def now() -> str:
 
 def norm_words(t: str) -> list[str]:
     return re.findall(r"[a-z0-9']+", t.lower())
+
+
+def restarts(w: list[str], b: list[str], min_shared: int = 3) -> bool:
+    """Does sentence ``b`` restart sentence ``w`` (normalised words): >= min_shared identical opening words, covering
+    half of ``w`` or with ``b`` at least as long. ``w`` is then the dropped take of the same line."""
+    k = 0
+    while k < min(len(w), len(b)) and w[k] == b[k]:
+        k += 1
+    return k >= min_shared and (k >= 0.5 * len(w) or len(w) <= len(b))
 
 
 def fhash(paths: Iterable[str | Path]) -> str:

@@ -25,7 +25,7 @@ family function there, or, for a picture-layer stage with its own ``<stage>_gate
 - ``align_family``: ``align_coverage``: the words aligned on the audio (no stretch spread evenly; a warning under
   ``qa.min_align_coverage``).
 - ``picture_layer_gates``: each picture stage's own gate function on its artifact when that stage ran (matte, skin,
-  bokeh, moves: ``moves_smooth``, ``moves_softness``, ``moves_jump_cuts``, ``moves_cut_step``); never re-implemented here.
+  bokeh, moves: ``moves_smooth``, ``moves_softness``, ``moves_jump_cuts``, ``moves_cut_step``, ``moves_soft_pose``); never re-implemented here.
 - ``notice_family``: notices a stage reports (camoverlay; layout: the face share, stretch and close beat; skin and bokeh when on but nothing was processed), listed
   under ``notices``, never a failure.
 - ``overlay_text_family``: ``overlay_text_size``, every card and chapter label at least ``qa.min_text_px`` (px at 1080
@@ -951,6 +951,7 @@ def broll_picture_gate(r: QARun) -> None:
             "motion": mot,
             "still": bool(pic["still"]) if "still" in pic else mot < still_below,
             "push": pic.get("push"),
+            "focus": bool((pic.get("focus") or {}).get("moves")),
             "bars": bars,
         }
         shown.append(row)
@@ -3146,22 +3147,10 @@ def _inputs(ctx: Ctx) -> list[Path]:
     return inputs
 
 
-def shorts_need_mezzanine(ctx: Ctx) -> bool:
-    """A reframed Short (``shorts.fit = "reframe"``) is built from the mezzanine: keep it for the shorts stage."""
-    return (
-        ctx.p("shorts.enabled", True) is not False
-        and int(ctx.p("shorts.count", 0) or 0) > 0
-        and ctx.p("shorts.fit", "reframe") == "reframe"
-        and "shorts" not in (ctx.p("stages.skip") or [])
-    )
-
-
 def cleanup_after_pass(ctx: Ctx) -> None:
-    """ADR 0006: the render's parts go once the master passed, and so does the mezzanine, unless
-    ``render.keep_mezzanine`` is set or a reframed Short still needs it (the shorts stage removes it at its end)."""
+    """ADR 0006: the render's parts go once the master passed. The mezzanine is not qa's to remove: a reframed Short may
+    be reading it beside the render, so the runner removes it at the end of the run (``mezzanine.release_after_run``)."""
     shutil.rmtree(ctx.w("render"), ignore_errors=True)
-    if not ctx.p("render.keep_mezzanine", False) and not shorts_need_mezzanine(ctx):
-        shutil.rmtree(ctx.w(MEZZ_DIR), ignore_errors=True)
 
 
 @stage(
@@ -3171,9 +3160,8 @@ def cleanup_after_pass(ctx: Ctx) -> None:
         *("qa", "audio.target_lufs", "render.width", "render.height", "captions.max_chars", "lint", "platforms"),
         *("captions.min_duration", "captions.max_duration", "captions.max_cps", "captions.min_gap_frames"),
         "captions.max_late",
-        "render.keep_mezzanine",
         "render.intro",
-        *("shorts.enabled", "shorts.count", "shorts.fit", "stages.skip"),
+        "stages.skip",
         "audio.chain",
         "picture.layout",
         *("broll.fit", "broll.max_static_s", "broll.static_motion"),
@@ -3184,7 +3172,7 @@ def cleanup_after_pass(ctx: Ctx) -> None:
     outputs=["out/qa.json"],
     tool="ffmpeg",
     needs=_needs,
-    # on a pass it also removes work/mezz/ and work/render/: a removal, not a write (nothing after qa reads them)
+    # on a pass it also removes work/render/: a removal, not a write (nothing after qa reads it)
     writes=["out/contact.jpg", "work/qa_audio.wav"],
 )
 def qa(ctx: Ctx) -> None:

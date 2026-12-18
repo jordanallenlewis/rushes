@@ -81,10 +81,10 @@ def cmd_run(args: argparse.Namespace) -> int:
     from .pipeline import STAGE_NAMES, Ctx, load_state, run  # noqa: PLC0415
 
     if getattr(args, "tier", "full") == "draft":
-        if args.from_ or args.to or args.only or args.events or args.no_signoff:
+        if args.from_ or args.to or args.only or args.events or args.no_signoff or getattr(args, "replay", None):
             raise RushesError(
                 "usage",
-                "--tier draft runs its own stage set; --from, --to, --only, --events and --no-signoff are for the full tier",
+                "--tier draft runs its own stage set; --from, --to, --only, --events, --no-signoff and --replay are for the full tier",
                 fix="drop them",
             )
         return cmd_draft(args)
@@ -98,6 +98,10 @@ def cmd_run(args: argparse.Namespace) -> int:
         if s and s not in STAGE_NAMES:
             raise RushesError("usage", f"unknown stage {s}; stages: {' '.join(STAGE_NAMES)}", fix="use one of `rushes stages`")
     ctx = Ctx(take=take, outdir=_outdir(take, prof.name, args.out), profile=prof, no_signoff=args.no_signoff, serial=args.serial)
+    from .reply_cache import ReplyStore  # noqa: PLC0415
+
+    replay = {None: "record", "on": "replay", "strict": "strict"}[getattr(args, "replay", None)]
+    ctx._shared["reply_cache"] = store = ReplyStore(ctx.work / "reply-cache", replay)
     from .profiles import warnings as profile_warnings  # noqa: PLC0415
     from .util import log  # noqa: PLC0415
 
@@ -127,6 +131,9 @@ def cmd_run(args: argparse.Namespace) -> int:
         "stages": {k: v.get("status") for k, v in st["stages"].items()},
         "master": str(ctx.outdir / "out" / "master.mp4") if (ctx.outdir / "out" / "master.mp4").exists() else None,
     }
+    if replay != "record":
+        summary["replay"] = store.summary()
+        log(f"replay: {summary['replay']['hits']} recorded model replies used, {summary['replay']['misses']} misses")
     util = ctx._shared.get("utilization")
     if util is not None:
         summary["utilization"] = util
@@ -1447,6 +1454,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--tier", choices=["full", "draft"], default="full", help="full (default) or draft: the same as `rushes draft`"
     )
     p.add_argument("--height", type=int, choices=[480, 720], help="--tier draft: proxy height (default 480)")
+    p.add_argument(
+        "--replay",
+        nargs="?",
+        const="on",
+        choices=["on", "strict"],
+        help="answer model calls from work/reply-cache (a miss asks the model and is recorded; =strict fails instead)",
+    )
     p.set_defaults(fn=cmd_run)
 
     p = sub.add_parser(

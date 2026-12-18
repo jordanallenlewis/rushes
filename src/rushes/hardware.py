@@ -1179,3 +1179,47 @@ def _entry(engine_id: str, backend: str, mem_gb: float, cap_mem: float, cpus: in
     if backend in UNTESTED_BACKENDS:
         warnings.append(f"{engine_id} on {backend}: implemented, untested (no runner has confirmed this backend yet)")
     return {"engine": engine_id, "backend": backend, "workers": workers_for(mem_gb, cap_mem, cpus), "warnings": warnings}
+
+
+def shared_memory_gpu(device) -> bool:  # noqa: ANN001 - torch.device | None
+    """Whether ``device`` is a GPU whose memory is host RAM: Apple's MPS (unified memory), or an integrated GPU (an
+    AMD APU under ROCm, an integrated CUDA device)."""
+    if device is None:
+        return False
+    if device.type == "mps":
+        return True
+    if device.type != "cuda":
+        return False
+    try:
+        import torch  # noqa: PLC0415
+
+        props = torch.cuda.get_device_properties(device)
+    except Exception:  # noqa: BLE001 - unknown: count it as dedicated, the RSS check still applies
+        return False
+    if hasattr(props, "is_integrated"):  # the driver's own answer (an AMD APU under ROCm reports 1); a discrete GPU 0
+        return bool(props.is_integrated)
+    # an older PyTorch without the field: ROCm reports an APU's memory as the share of system RAM it may map (GTT)
+    return bool(getattr(torch.version, "hip", None)) and props.total_memory / 1024**3 >= 0.4 * total_ram_gb()
+
+
+def cap_shared_gpu_memory(device, gb: float) -> float | None:  # noqa: ANN001 - torch.device | None
+    """On a GPU that shares host RAM (`shared_memory_gpu`), cap this process's PyTorch allocations at ``gb`` (past it
+    PyTorch raises an out-of-memory error instead of taking RAM the host needs: those pages are not charged to the
+    process's cgroup). Returns the fraction set, or None (a dedicated GPU, no GPU, or a backend without the setting)."""
+    if not shared_memory_gpu(device):
+        return None
+    try:
+        import torch  # noqa: PLC0415
+
+        if device.type == "mps":
+            total = float(torch.mps.recommended_max_memory())
+            frac = min(1.0, max(1e-6, gb * 1024**3 / total))  # exactly ``gb``: no floor above it
+            torch.mps.set_per_process_memory_fraction(frac)
+            return frac
+        index = device.index if device.index is not None else torch.cuda.current_device()  # the setter needs one
+        total = float(torch.cuda.get_device_properties(index).total_memory)
+        frac = min(1.0, max(1e-6, gb * 1024**3 / total))  # exactly ``gb``: no floor above it
+        torch.cuda.set_per_process_memory_fraction(frac, index)
+        return frac
+    except Exception:  # noqa: BLE001 - the cap is a guard; the memory headroom check still bounds the pieces
+        return None

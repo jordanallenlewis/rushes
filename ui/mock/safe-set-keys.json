@@ -54,6 +54,7 @@
  "captions.emphasis_min_gap",
  "captions.emphasis_overlays",
  "captions.halo_above",
+ "captions.highlight",
  "captions.lines",
  "captions.max_chars",
  "captions.max_cps",
@@ -189,5 +190,8 @@
  "sound.sfx_on",
  "thumbnails.count",
  "thumbnails.work_height",
- "transcribe.sentence_gap"
+ "transcribe.sentence_gap",
+ "transitions.match_frames",
+ "transitions.min_match",
+ "transitions.style"
 ]

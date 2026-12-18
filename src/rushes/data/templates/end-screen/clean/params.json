@@ -7,20 +7,26 @@
     "title": {
       "type": "string",
       "default": "",
-      "maxLength": 40,
-      "description": "Sign-off line above the end-screen elements; empty shows none."
+      "maxLength": 120,
+      "description": "Sign-off line above the end-screen elements, wrapped to at most two lines; empty shows none."
     },
     "subtitle": {
       "type": "string",
       "default": "",
-      "maxLength": 64,
-      "description": "A second, smaller line; empty hides it."
+      "maxLength": 240,
+      "description": "A second, smaller line (a footage credit, a disclaimer), wrapped to at most two lines; empty hides it."
     },
     "band": {
       "type": "string",
       "default": "0.05,0.05,0.9,0.23",
       "pattern": "^[0-9.]+,[0-9.]+,[0-9.]+,[0-9.]+$",
       "description": "The text band x,y,w,h as shares of the frame (graphics computes it from the slot geometry)."
+    },
+    "size": {
+      "type": "string",
+      "default": "1",
+      "pattern": "^(0\\.[5-9][0-9]*|1(\\.0+)?)$",
+      "description": "Font step of the sign-off, 1 or a little smaller when the text does not fit its band (graphics measures it and picks)."
     },
     "veil": {
       "type": "string",

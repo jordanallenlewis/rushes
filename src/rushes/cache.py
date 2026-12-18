@@ -12,10 +12,10 @@ import sys
 import tempfile
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 from .contract import RushesError
 
@@ -24,6 +24,8 @@ try:
 except ImportError:  # Windows
     fcntl = None  # type: ignore[assignment]
     import msvcrt
+
+T = TypeVar("T")
 
 _CHUNK = 1 << 20
 _SRC: dict[tuple[str, int, int], tuple[str, list[str]]] = {}  # (file, size, mtime_ns) -> (sha, imported modules)
@@ -191,23 +193,51 @@ def _fsync_dir(d: Path) -> None:
 _UMASK_LOCK = threading.Lock()
 
 
-def _replace(tmp: Path, path: Path, *, attempts: int = 12) -> None:
-    """``os.replace`` that rides out a reader holding ``path`` open on Windows.
+# Windows sharing violations: a reader opening a file while another handle replaces it, or ``os.replace`` onto a file
+# a reader holds open, fails with "Access is denied" (PermissionError) for a moment. Both sides of every atomically
+# written file that is polled while a run writes it (state.json, progress and artifact JSON) ride it out with a short
+# bounded backoff (about 2 s in all). Elsewhere a PermissionError is real and raised at once.
+SHARING_ATTEMPTS = 12
 
-    Windows refuses to replace a file another handle has open ("Access is denied") until that handle closes; readers
-    of state and progress files hold them only for a moment, so retry with a short backoff (about 2 s in all).
-    Elsewhere, and for any other error, this is ``os.replace``.
+
+def _sharing_retry(op: Callable[[], T], path: Path, what: str, attempts: int = SHARING_ATTEMPTS) -> T:
+    """``op()``, retried on a Windows sharing violation (PermissionError) up to ``attempts`` times with backoff.
+
+    After the last try the PermissionError is raised again with a message naming the file and the bound.
     """
     delay = 0.005
     for i in range(attempts):
         try:
-            os.replace(tmp, path)
-            return
-        except PermissionError:
-            if sys.platform != "win32" or i == attempts - 1:
+            return op()
+        except PermissionError as e:
+            if sys.platform != "win32":
                 raise
+            if i == attempts - 1:
+                raise PermissionError(
+                    e.errno,
+                    f"{what} {path}: still locked by another reader or writer after {attempts} tries "
+                    f"(Windows sharing violation; {e.strerror or e})",
+                    str(path),
+                ) from e
             time.sleep(delay)
             delay = min(delay * 2, 0.4)
+    raise AssertionError("unreachable")  # pragma: no cover
+
+
+def _replace(tmp: Path, path: Path, *, attempts: int = SHARING_ATTEMPTS) -> None:
+    """``os.replace`` that rides out a reader holding ``path`` open on Windows (see ``_sharing_retry``)."""
+    _sharing_retry(lambda: os.replace(tmp, path), path, "cannot replace", attempts)
+
+
+def read_text_shared(path: str | Path, *, encoding: str | None = None, attempts: int = SHARING_ATTEMPTS) -> str:
+    """``Path.read_text`` for a file another thread or process may be replacing atomically right now.
+
+    On Windows opening ``path`` while ``os.replace`` swaps it in fails with a sharing violation for a moment; retry
+    it like the writer does (``_sharing_retry``). Use it (or ``util.jload``) for state.json and any artifact that is
+    read while a run writes it.
+    """
+    path = Path(path)
+    return _sharing_retry(lambda: path.read_text(encoding=encoding), path, "cannot read", attempts)
 
 
 @contextmanager

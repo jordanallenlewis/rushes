@@ -68,6 +68,10 @@
       },
       "additionalProperties": false
     },
+    "device": {
+      "type": "string",
+      "description": "Where the per-frame filters ran: cpu (the NumPy path) or torch:<device> (cuda, mps, cpu): skin.device."
+    },
     "models": {
       "type": [
         "object",

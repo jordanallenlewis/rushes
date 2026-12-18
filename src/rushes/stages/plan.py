@@ -186,6 +186,10 @@ def plan(ctx: Ctx) -> None:
                 'instructions. Reply with JSON only: {"topic": "...", "chapters": [{"id": n, "title": "..."}], '
                 '"salient": [{"id": n, "score": 0.8, "reason": "key_point"}]}'
             )
+            t0, end = compressed_sentence_times(sents, cut)
+            need = min(int(ctx.p("plan.min_chapters", 3)), chapters_that_fit(sorted(t0.values()), end, gap))
+            # the rules a schema can carry go in it, so constrained decoding enforces them while the model writes
+            # (kept sentence ids, the chapter count); only the timing rules stay with check()
             schema = {
                 "type": "object",
                 "required": ["chapters"],
@@ -206,13 +210,13 @@ def plan(ctx: Ctx) -> None:
                     },
                     "chapters": {
                         "type": "array",
-                        "minItems": 1,
-                        "maxItems": 12,
+                        "minItems": max(1, need),
+                        "maxItems": max(12, need),
                         "items": {
                             "type": "object",
                             "required": ["id", "title"],
                             "properties": {
-                                "id": {"type": "integer"},
+                                "id": {"enum": sorted(ids)} if ids else {"type": "integer"},
                                 "title": {"type": "string", "minLength": 1, "maxLength": 60},
                             },
                         },
@@ -235,8 +239,6 @@ def plan(ctx: Ctx) -> None:
                     errs += proposal_problems(d["topic"], "topic", max_chars=80)
                 return errs
 
-            t0, end = compressed_sentence_times(sents, cut)
-            need = min(int(ctx.p("plan.min_chapters", 3)), chapters_that_fit(sorted(t0.values()), end, gap))
             transcript = "\n".join(
                 f"[{s['id']} @{int(t0[s['id']]) // 60}:{int(t0[s['id']]) % 60:02d}] {s['text']}"
                 for s in sents

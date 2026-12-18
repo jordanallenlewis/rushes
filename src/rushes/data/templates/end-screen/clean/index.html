@@ -21,7 +21,7 @@
   .stack { position: absolute; display: flex; align-items: center; justify-content: center; }
   .inner { position: relative; max-width: 100%; text-align: center; }
   .rule { display: block; width: calc(56px * var(--s)); height: calc(5px * var(--s)); background: var(--accent); margin: 0 auto calc(22px * var(--s)); }
-  .title, .subtitle { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text); }
+  .title, .subtitle { display: block; white-space: normal; overflow-wrap: break-word; text-wrap: balance; color: var(--text); }
   .title { font-weight: 700; font-size: calc(64px * var(--s)); line-height: 1.12; letter-spacing: -0.01em; }
   .subtitle { font-weight: 400; font-size: calc(34px * var(--s)); line-height: 1.3; margin-top: calc(14px * var(--s)); opacity: 0.86; }
 </style>
@@ -54,6 +54,12 @@
     stack.style.top = 100 * b[1] + "%";
     stack.style.width = 100 * b[2] + "%";
     stack.style.height = 100 * b[3] + "%";
+    // the sign-off wraps, never truncates: graphics measures the text against the band and picks the font step (size)
+    var size = Number(V.size);
+    if (size > 0 && size < 1) {
+      document.querySelector(".title").style.fontSize = "calc(" + (64 * size).toFixed(2) + "px * var(--s))";
+      document.querySelector(".subtitle").style.fontSize = "calc(" + (34 * size).toFixed(2) + "px * var(--s))";
+    }
     if (!V.title && !V.subtitle) document.querySelector(".rule").style.display = "none";
     // a slow light drifting across the frame, a function of time only (each frame is seeked on its own)
     var glow = document.querySelector(".glow");
