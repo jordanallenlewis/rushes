@@ -32,7 +32,7 @@ keep an eval fast; never use long recordings as an eval corpus.
 Each clip runs the normal pipeline into `<out>/<clip id>/` (default out: `<corpus folder>/_eval/<corpus name>`). The
 stage cache applies, so a second eval with no change re-uses every stage; `--force` re-runs them, `--only` picks clips.
 Clips run one at a time. As with `rushes run`, the take's media are never changed, but the run keeps its lock file
-(`.edits.lock`) in the take folder, so the take folder must be writable.
+(`.edits.lock`) and the shared stage store (`_rushes/.stages`) in the take folder, so it must be writable.
 
 The criteria are today's QA gates (`out/qa.json`, see [qa](../stages/qa.md)). Each has one state:
 
