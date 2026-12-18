@@ -731,11 +731,12 @@ def apply(
         if opener["action"] == "cut":
             opener["explanation"] = "isolated connector under one second before a removed restart"
             opener["cut0"], opener["cut1"] = piece["src0"], restart["cut1"]
-    # The connector can bridge two removals. All decisions then share the outer bounds.
-    for group in _groups(found):
-        for t in group:
-            t["cut0"], t["cut1"] = group[0]["cut0"], group[-1]["cut1"]
     while True:
+        # The connector can bridge two removals. All decisions then share the outer bounds (again after a narrowing
+        # made a repeat touch its neighbour).
+        for group in _groups(found):
+            for t in group:
+                t["cut0"], t["cut1"] = group[0]["cut0"], group[-1]["cut1"]
         groups = [g for g in _groups(found) if "cut0" in g[0]]
         spans = [(g[0]["cut0"], g[0]["cut1"]) for g in groups]
         pieces = subtract(base, spans)
