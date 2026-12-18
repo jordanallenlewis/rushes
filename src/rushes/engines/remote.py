@@ -48,6 +48,7 @@ Configuration (environment; the token never goes in a profile):
                                  run once when the health check fails, then health is retried until
     RUSHES_REMOTE_WAKE_TIMEOUT   seconds (default 180). A machine that does not come up means local backends.
     RUSHES_REMOTE_TINY_FRAMES    proxy-frame threshold for one-job tiny matte batches (default 48; 0 disables)
+    RUSHES_REMOTE_TRUSTED        1 when a worker on a public address is your own machine (see `worker_refusal`)
 
 ``hardware.accel = "auto"`` (the default) uses a configured, healthy worker whenever it helps: for a model stage
 whose engine the worker advertises with a GPU backend that ranks at least as high as this machine's best one (the
@@ -73,11 +74,13 @@ import dataclasses
 import hashlib
 import http.client
 import importlib
+import ipaddress
 import json
 import math
 import os
 import re
 import shutil
+import socket
 import threading
 import time
 import urllib.error
@@ -262,6 +265,7 @@ class RemoteConfig:
     heartbeat_s: float = HEARTBEAT_S
     wake_cmd: str = ""
     wake_timeout: float = 180.0
+    trusted: bool = False  # RUSHES_REMOTE_TRUSTED: the user says a worker on a public address is their own machine
 
 
 def config_from_env(env: Mapping[str, str] = os.environ) -> RemoteConfig | None:
@@ -285,6 +289,58 @@ def config_from_env(env: Mapping[str, str] = os.environ) -> RemoteConfig | None:
         probe_timeout=timeout,
         wake_cmd=(env.get("RUSHES_REMOTE_WAKE") or "").strip(),
         wake_timeout=float(env.get("RUSHES_REMOTE_WAKE_TIMEOUT") or 180.0),
+        trusted=(env.get("RUSHES_REMOTE_TRUSTED") or "").strip().lower() in ("1", "true", "yes"),
+    )
+
+
+# Addresses on the user's own network: loopback, private (RFC 1918, IPv6 unique local), link-local and the shared
+# address space Tailscale and other overlay VPNs hand out (100.64.0.0/10, which ``is_private`` leaves out).
+_OWN_NETS = (ipaddress.ip_network("100.64.0.0/10"),)
+
+
+def own_network(addr: str) -> bool:
+    """True when ``addr`` (an IP address) is on the user's own network, not the public internet."""
+    ip = ipaddress.ip_address(addr.split("%")[0])
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
+        ip = ip.ipv4_mapped
+    return ip.is_loopback or ip.is_private or ip.is_link_local or any(ip in n for n in _OWN_NETS)
+
+
+_RESOLVED: dict[str, tuple[float, frozenset[str]]] = {}
+RESOLVE_TTL_S = 60.0  # every request is checked; a run makes thousands (upload chunks), so a lookup is reused a while
+
+
+def _addresses(host: str) -> frozenset[str]:
+    """The addresses ``host`` resolves to now (empty when it does not resolve; that answer is not reused)."""
+    hit = _RESOLVED.get(host)
+    if hit and time.monotonic() - hit[0] < RESOLVE_TTL_S:
+        return hit[1]
+    try:
+        addrs = frozenset(str(a[4][0]) for a in socket.getaddrinfo(host, None, proto=socket.IPPROTO_TCP))
+    except (OSError, UnicodeError):
+        return frozenset()
+    _RESOLVED[host] = (time.monotonic(), addrs)
+    return addrs
+
+
+def worker_refusal(cfg: RemoteConfig) -> str | None:
+    """Why nothing may be sent to ``cfg``'s worker, or None.
+
+    Rush files and proxies go to the worker whole: they can hold scan-dropped sentences and redacted frames. A worker
+    on the user's own network (every address its host name resolves to is loopback, private, link-local or overlay
+    VPN) is the user's own compute, like a local GPU: not a disclosure. A worker on a public address is one, and no
+    scan coverage clears pictures (OCR is only ever sampled), so it is refused unless the user declares it their own
+    machine with ``RUSHES_REMOTE_TRUSTED=1``. A host name that does not resolve is not refused here: nothing can reach
+    it, and the request fails as unreachable."""
+    if cfg.trusted:
+        return None
+    addrs = _addresses(urllib.parse.urlsplit(cfg.url).hostname or "")
+    public = sorted(a for a in addrs if not own_network(a))
+    if not public:
+        return None
+    return (
+        f"remote worker {display_url(cfg.url)} is on a public address ({public[0]}): rush media sent there would leave "
+        "your network, and no scan coverage clears pictures; set RUSHES_REMOTE_TRUSTED=1 if it is your own machine"
     )
 
 
@@ -477,6 +533,8 @@ class Client:
             headers["Authorization"] = f"Bearer {self.cfg.token}"
         if body is not None:
             headers["Content-Type"] = "application/octet-stream"
+        if why := worker_refusal(self.cfg):
+            raise EngineError("unavailable", why, fix="use a worker on your own network, or set RUSHES_REMOTE_TRUSTED=1")
         req = urllib.request.Request(self.cfg.url + path, data=body, method=method, headers=headers)
         try:
             return self._open(req, method, path, timeout)
@@ -1713,7 +1771,8 @@ class RemoteStatus:
     """What `rushes doctor` found about the configured worker (`doctor_probe`).
 
     ``state``: ``none`` (no RUSHES_REMOTE_URL), ``off`` (``hardware.remote = "off"``), ``invalid`` (a bad URL or token
-    file), ``unreachable``, ``refused`` (the token), ``protocol`` (not a Rushes worker of this protocol), ``busy`` or
+    file), ``public`` (a worker on a public address, not declared the user's own: `worker_refusal`), ``unreachable``,
+    ``refused`` (the token), ``protocol`` (not a Rushes worker of this protocol), ``busy`` or
     ``ok``. ``client`` is the client the plan asks (not part of `as_dict`)."""
 
     state: str
@@ -1757,6 +1816,8 @@ def doctor_probe(env: Mapping[str, str] = os.environ, *, remote: str = "auto", w
         return RemoteStatus("invalid", redact_url(f"cannot read RUSHES_REMOTE_TOKEN_FILE ({e.strerror or e})"), worker=shown)
     if cfg is None:
         return RemoteStatus("none")
+    if why := worker_refusal(cfg):
+        return RemoteStatus("public", printable(redact_url(why)), worker=shown)
     if not wake:
         cfg = dataclasses.replace(cfg, probe_timeout=min(cfg.probe_timeout, DOCTOR_PROBE_S), wake_cmd="")
     client = Client(cfg)

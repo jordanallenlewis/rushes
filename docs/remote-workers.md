@@ -94,6 +94,7 @@ doctor` reports the planned lane/model without starting a run and explains a wor
 | `RUSHES_REMOTE_WAKE` | A command that wakes the worker's machine and starts the worker (Wake-on-LAN, a supervisor call). Run once when the worker does not answer; health is then retried. |
 | `RUSHES_REMOTE_WAKE_TIMEOUT` | Seconds to keep retrying after the wake command (default 180). |
 | `RUSHES_REMOTE_TINY_FRAMES` | Remote proxy-frame threshold for coalescing concurrently prepared short matte pieces into one job (default 48; `0` disables). |
+| `RUSHES_REMOTE_TRUSTED` | `1` when a worker on a public address is your own machine. Without it such a worker is refused (see Security notes); workers on your own network never need it. |
 
 With `hardware.accel = "auto"` (the default) a configured, healthy worker is used whenever it helps, also on a
 machine without any GPU:
@@ -374,6 +375,13 @@ Rows prefixed `worker` are the worker's own timings. `wall` is the elapsed time 
 number that counts; the other rows are CPU seconds summed over threads.
 
 ## Security notes
+
+- Rush files and proxies go to the worker whole, so they can hold sentences the scan dropped and frames it redacts.
+  Rushes sends them only to a worker on your own network: every address the worker's host name resolves to must be
+  loopback, private (192.168.x, 10.x, 172.16-31.x, IPv6 unique local), link-local or an overlay VPN address
+  (100.64.0.0/10, as Tailscale uses). A worker on a public address is refused before any request, the run stays on
+  this machine and says why, and `rushes doctor` shows `public`. No scan coverage clears pictures (OCR is only
+  sampled), so if a worker on a public address is your own machine, say so with `RUSHES_REMOTE_TRUSTED=1`.
 
 - The token is compared in constant time, and every request except `/v1/ping` needs it.
 - The worker checks a request's parameters against the engine's own params schema before it runs anything (an unknown
