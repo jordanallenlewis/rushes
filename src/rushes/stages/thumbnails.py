@@ -11,7 +11,7 @@ from typing import Any
 import numpy as np
 from PIL import Image, ImageDraw
 
-from .. import redact
+from .. import privacy, redact
 from ..artifacts import read_artifact, write_artifact
 from ..contract import RushesError
 from ..engines.ports import BoundEngine
@@ -152,7 +152,7 @@ def _still_files(ctx: Ctx) -> list[Path]:
 
 
 def _inputs(ctx: Ctx) -> list[Path]:
-    names = ("edl", "ingest", "analysis", "picture", "redact", "words")
+    names = ("edl", "ingest", "analysis", "picture", "redact", "scan", "words")
     optional = [ctx.w(name) for name in ("graphics.json", "broll.json") if ctx.w(name).is_file()]
     extra = [_matte_fp_file(ctx)] if int(ctx.p("thumbnails.count", 0) or 0) > 0 else []
     return (
@@ -177,7 +177,9 @@ def _out_windows_to_src(pieces: list[dict], t0: float, t1: float) -> list[tuple[
 
 
 def redaction_windows(ctx: Ctx, pieces: list[dict]) -> list[tuple[float, float]]:
-    out: list[tuple[float, float]] = []
+    """Source spans no candidate may come from: the blurred moments, and every prohibited span (a sentence the scan
+    dropped, a redaction), which the whole-take search would otherwise reach (INV-44)."""
+    out: list[tuple[float, float]] = list(privacy.prohibited_spans(ctx))
     for box in redact.load(ctx):
         out += _out_windows_to_src(pieces, float(box["t0"]), float(box["t1"]))
     return out
@@ -824,7 +826,7 @@ def _band_thumbnails(
     outputs=["out/thumbnails.json"],
     tool="ffmpeg",
     needs=[
-        *(f"work/{name}.json" for name in ("edl", "ingest", "analysis", "picture", "redact", "words")),
+        *(f"work/{name}.json" for name in ("edl", "ingest", "analysis", "picture", "redact", "scan", "words")),
         "work/graphics.json",
         "work/broll.json",
         "out/meta.json",
