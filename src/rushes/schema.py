@@ -1761,6 +1761,11 @@ SPEC: dict[str, dict[str, tuple]] = {
             "overlays_not_blank gate: minimum greyscale variance inside a visible graphics box at its sampled frames.",
             {"minimum": 0},
         ),
+        "reocr_step": (
+            F,
+            "privacy_reocr gate: with [scan] ocr on, seconds between re-reads of the master; no secret or personal datum may be readable in it. 0 = off.",
+            {"minimum": 0, "maximum": 30},
+        ),
         "min_text_px": (
             F,
             "overlay_text_size gate: the smallest text any overlay may draw (cards, chapter strip), as a font size in px at "

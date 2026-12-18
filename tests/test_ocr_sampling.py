@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import pytest
 from hypothesis import assume, given
 from hypothesis import strategies as st
 
-from rushes.artifacts import read_artifact
+from rushes.artifacts import read_artifact, write_artifact
 from rushes.stages import scan as scan_mod
 from tests.test_redact import TimedOCR, ff, has_ffmpeg, make_scan_inputs
 
@@ -108,3 +111,80 @@ def test_text_in_the_first_half_second_of_a_piece_is_blurred(ctx_factory, monkey
     assert boxes and min(b["t0"] for b in boxes) <= 0.0 and max(b["t1"] for b in boxes) >= 0.4
     det = [r for r in read_artifact(ctx.w("scan.json"), "scan")["coverage"]["records"] if r["modality"] == "ocr"]
     assert "first and last frame" in det[0]["detector"] or det[0]["detector"] == "rapidocr absent"
+
+
+# ---------------------------------------------------------------------------------------------- qa: privacy_reocr
+
+
+class MasterOCR:
+    """Reads the fake key on the frames whose index is in ``on`` (from the qa frame file name ``rNNNNNN.png``)."""
+
+    def __init__(self, on=(), last=False):
+        self.on, self.last = set(on), last
+
+    def __call__(self, path):
+        from types import SimpleNamespace
+
+        from tests.test_redact import FAKE_KEY
+
+        stem = Path(path).stem
+        hit = (stem == "last" and self.last) or (stem.startswith("r") and int(stem[1:]) in self.on)
+        return SimpleNamespace(txts=["Settings", f"key {FAKE_KEY}"] if hit else ["Settings"])
+
+
+def _qa_run(ctx_factory, tmp_path, **values):
+    from rushes.stages import qa
+
+    ctx = ctx_factory(**{"scan.ocr": True, "scan.secrets": True, "scan.pii": True, **values})
+    ctx.work.mkdir(parents=True, exist_ok=True)
+    master = tmp_path / "master.mkv"
+    ff("-f", "lavfi", "-i", "color=c=gray:s=320x180:r=30:d=4", "-c:v", "ffv1", master)
+    return qa, qa.QARun(ctx=ctx, Q={}, master=master, probe={"format": {"duration": "4.0"}})
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+def test_reocr_gate_fails_on_text_readable_in_the_master(ctx_factory, tmp_path, monkeypatch):
+    qa, r = _qa_run(ctx_factory, tmp_path, **{"qa.reocr_step": 1.0})
+    monkeypatch.setattr(qa, "_reocr_engine", lambda: MasterOCR(on={2}))
+    qa.privacy_reocr_gate(r)
+    info = r.info["privacy_reocr"]
+    assert r.gates["privacy_reocr"] is False and info["frames"] >= 5
+    assert [h["t"] for h in info["hits"]] == [2.0] and info["hits"][0]["masked"] == "[masked]"
+    assert "ABCDEFGHIJ" not in json.dumps(info)
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+def test_reocr_gate_reads_the_last_frame_and_passes_a_clean_master(ctx_factory, tmp_path, monkeypatch):
+    qa, r = _qa_run(ctx_factory, tmp_path)
+    monkeypatch.setattr(qa, "_reocr_engine", lambda: MasterOCR(last=True))
+    qa.privacy_reocr_gate(r)
+    assert r.gates["privacy_reocr"] is False and r.info["privacy_reocr"]["hits"][0]["t"] == 4.0
+    monkeypatch.setattr(qa, "_reocr_engine", lambda: MasterOCR())
+    qa.privacy_reocr_gate(r)
+    assert r.gates["privacy_reocr"] is True
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+def test_reocr_gate_lets_through_what_the_scan_warned_about(ctx_factory, tmp_path, monkeypatch):
+    from tests.test_redact import FAKE_KEY
+
+    qa, r = _qa_run(ctx_factory, tmp_path)
+    found = [h for h in scan_mod.scan_text(f"key {FAKE_KEY}", True, True, []) if h]
+    write_artifact(r.ctx.w("scan.json"), "scan", {"enabled": True, "policy": "warn", "hits": found, "review": [], "redacted": []})
+    monkeypatch.setattr(qa, "_reocr_engine", lambda: MasterOCR(on={1}))
+    qa.privacy_reocr_gate(r)
+    assert r.gates["privacy_reocr"] is True
+
+
+def test_reocr_gate_fails_closed_without_ocr_and_stays_off_without_scan_ocr(ctx_factory, monkeypatch):
+    from rushes.stages import qa
+
+    ctx = ctx_factory(**{"scan.ocr": True})
+    r = qa.QARun(ctx=ctx, Q={}, master=Path("unused.mp4"), probe={})
+    monkeypatch.setattr(qa, "_reocr_engine", lambda: None)
+    qa.privacy_reocr_gate(r)
+    assert r.gates["privacy_reocr"] is False and r.info["privacy_reocr"]["state"] == "failed"
+    r = qa.QARun(ctx=ctx_factory(**{"scan.ocr": False}), Q={}, master=Path("unused.mp4"), probe={})
+    qa.privacy_reocr_gate(r)
+    assert "privacy_reocr" not in r.gates
+    assert qa.privacy_reocr_gate in qa.GATE_FAMILIES

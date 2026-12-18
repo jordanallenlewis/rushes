@@ -2786,6 +2786,12 @@
      "description": "overlays_not_blank gate: minimum greyscale variance inside a visible graphics box at its sampled frames.",
      "minimum": 0
     },
+    "reocr_step": {
+     "type": "number",
+     "description": "privacy_reocr gate: with [scan] ocr on, seconds between re-reads of the master; no secret or personal datum may be readable in it. 0 = off.",
+     "minimum": 0,
+     "maximum": 30
+    },
     "min_text_px": {
      "type": "number",
      "description": "overlay_text_size gate: the smallest text any overlay may draw (cards, chapter strip), as a font size in px at 1080 lines, scaled with the master height (30 = the lower third's second line).",
