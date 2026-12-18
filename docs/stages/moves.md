@@ -231,7 +231,10 @@ why.
 ## Gates (qa)
 
 - `moves_smooth`: per move the sampled scale and centre are monotonic, and the largest frame-to-frame second
-  difference is at most half the largest first difference (a stepped, zoompan-like path fails).
+  difference is at most half the largest first difference (a stepped, zoompan-like path fails); a camera move (not a
+  screen reframe) also changes the scale and the crop centre by at most 0.005 per frame (`MAX_RATE`), so a move squeezed
+  into a few frames fails as the step it is. The planner checks every move it makes against the same rule
+  (`smoothness`): a slow glide that would be too short where the next move starts is left out and the cut stays clean.
 - `moves_softness`: effective upscale at most `max_upscale`.
 - `moves_jump_cuts`: every jump cut that is not exempt has a verified framing change or crossfade; this includes
   visible cuts on screen-main takes.
