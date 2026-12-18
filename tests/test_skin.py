@@ -796,6 +796,69 @@ def test_piece_concurrency_follows_the_cpu_share():
     assert piece_concurrency(64, 2) == 2 and piece_concurrency(64, 0) == 1
 
 
+def test_pieces_at_once_fit_the_memory_left():
+    """A 4K piece is several GB (an out-of-memory took the host down when four ran at once with the GPU path): the
+    pieces in flight are bounded by the memory this process may still take, not only by its cores."""
+    from rushes.stages.skin import MEMORY_SHARE, PIECE_GB_4K, memory_concurrency, piece_memory_gb
+
+    k4 = (3840, 2160)
+    assert piece_memory_gb(k4) == PIECE_GB_4K["numpy"]
+    assert piece_memory_gb(k4, processes=True) == PIECE_GB_4K["process"]
+    assert piece_memory_gb((1920, 1080), processes=True) == PIECE_GB_4K["process"] / 4  # scales with the pixels
+    per = piece_memory_gb(k4, processes=True)
+    assert memory_concurrency(4, per, headroom_gb=64.0) == 4  # plenty left: the cores decide
+    assert memory_concurrency(4, per, headroom_gb=per * 2 / MEMORY_SHARE) == 2
+    assert memory_concurrency(4, per, headroom_gb=1.0) == 1  # never below one piece
+
+
+def test_a_shared_memory_gpu_counts_its_buffers_against_host_ram(monkeypatch):
+    """An integrated GPU (an APU under ROCm) allocates from host RAM outside the process's RSS: its buffers are added."""
+    import types
+
+    import rushes.stages.skin as mod
+
+    dev = types.SimpleNamespace(type="cuda")
+    monkeypatch.setattr(mod, "shared_memory_gpu", lambda device: device is dev)
+    k4 = (3840, 2160)
+    assert mod.piece_memory_gb(k4, device=dev, processes=True) == mod.PIECE_GB_4K["process"] + mod.SHARED_GPU_GB_4K
+    monkeypatch.undo()
+    assert mod.shared_memory_gpu(None) is False
+    assert mod.shared_memory_gpu(types.SimpleNamespace(type="cpu")) is False
+
+
+@ffmpeg_only
+def test_low_memory_retouches_one_piece_at_a_time(ctx_factory, tmp_path, fake_models, monkeypatch):
+    """With little memory left the stage runs the pieces one at a time even when the cores allow more."""
+    import threading
+    import time
+
+    import rushes.hardware as hw
+    import rushes.stages.skin as mod
+
+    main = _face_clip(tmp_path / "take.mkv", 40)
+    spans = [(0.0, 0.3), (0.35, 0.6), (0.65, 1.0), (1.05, 1.3)]
+    monkeypatch.setattr(mod, "piece_concurrency", lambda budget, pieces: min(3, pieces))
+    monkeypatch.setattr(hw, "mem_headroom_bytes", lambda *a, **k: 64 * 1024**2)  # 64 MB left
+    live, peak, lock = [0], [0], threading.Lock()
+    real = mod._retouch_piece
+
+    def counted(*a, **k):  # noqa: ANN002, ANN003, ANN202
+        with lock:
+            live[0] += 1
+            peak[0] = max(peak[0], live[0])
+        try:
+            time.sleep(0.2)
+            return real(*a, **k)
+        finally:
+            with lock:
+                live[0] -= 1
+
+    monkeypatch.setattr(mod, "_retouch_piece", counted)
+    ctx, _ = _ctx(ctx_factory, main, 1.33, spans)
+    assert run_stage(ctx, load_stages()["skin"])
+    assert peak[0] == 1
+
+
 @ffmpeg_only
 def test_second_run_serves_every_piece_from_the_range_cache(ctx_factory, tmp_path, fake_models):
     """Retouched pieces and pieces where the landmarker found no face are both cached: a forced re-run reads no

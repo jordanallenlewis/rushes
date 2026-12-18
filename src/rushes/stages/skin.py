@@ -231,6 +231,53 @@ class _Shared:
 
 PIECE_THREADS = 5  # threads per piece when several pieces are retouched at once
 PIECES_AT_ONCE = 4
+# Host memory one piece in flight takes at 3840x2160, in GB, scaled by pixel count for other sizes. Measured on a 4K
+# interview (ROCm, AMD 890M): a piece's own process held about 2.5 GB (PyTorch, the models, its frames in flight) and
+# its decode/encode pipes about 1.3 GB more; the NumPy path holds its frames and the same pipes in the stage's process.
+PIECE_GB_4K = {"numpy": 1.6, "torch": 2.2, "process": 3.8}
+# Extra for a GPU that shares host RAM (an integrated GPU: its allocations do not show in the process's RSS and may not
+# be charged to its cgroup, so the headroom check would not see them): the piece's frames and filter buffers there.
+SHARED_GPU_GB_4K = 1.5
+MEMORY_SHARE = 0.75  # of the headroom the pieces may take together; the rest is for the stages running beside this one
+
+
+def shared_memory_gpu(device) -> bool:  # noqa: ANN001 - torch.device | None
+    """Whether ``device`` is a GPU whose memory is host RAM (an integrated GPU, e.g. an AMD APU under ROCm)."""
+    if device is None or device.type != "cuda":
+        return False
+    try:
+        import torch  # noqa: PLC0415
+
+        props = torch.cuda.get_device_properties(device)
+    except Exception:  # noqa: BLE001 - unknown: count it as dedicated, the RSS check still applies
+        return False
+    if getattr(props, "is_integrated", False):
+        return True
+    from ..hardware import total_ram_gb  # noqa: PLC0415
+
+    # ROCm reports an APU's memory as the share of system RAM it may map (GTT), about half or more of the RAM
+    return bool(getattr(torch.version, "hip", None)) and props.total_memory / 1024**3 >= 0.4 * total_ram_gb()
+
+
+def piece_memory_gb(size: tuple[int, int], *, device=None, processes: bool = False) -> float:  # noqa: ANN001
+    """Host memory one piece in flight takes (`PIECE_GB_4K`), plus its device buffers on a shared-memory GPU."""
+    scale = max(0.1, size[0] * size[1] / (3840 * 2160))
+    kind = "process" if processes else "torch" if device is not None else "numpy"
+    gb = PIECE_GB_4K[kind] * scale
+    if shared_memory_gpu(device):
+        gb += SHARED_GPU_GB_4K * scale
+    return gb
+
+
+def memory_concurrency(conc: int, per_piece_gb: float, headroom_gb: float | None = None) -> int:
+    """``conc`` lowered so the pieces in flight fit `MEMORY_SHARE` of the memory this process may still take
+    (`rushes.hardware.mem_headroom_bytes`: free RAM, or its cgroup's headroom when lower). At least one."""
+    if headroom_gb is None:
+        from ..hardware import mem_headroom_bytes  # noqa: PLC0415
+
+        headroom_gb = mem_headroom_bytes() / 1024**3
+    fits = int(MEMORY_SHARE * headroom_gb // max(0.1, per_piece_gb))
+    return max(1, min(conc, fits))
 
 
 def skin_device(setting: str = "auto", accel: str = "auto"):  # noqa: ANN201 - (torch.device | None, name)
@@ -1642,6 +1689,13 @@ def skin(ctx: Ctx) -> None:
     conc = piece_concurrency(budget, len(todo))
     hwdec = _hw_decode(ctx, rush_path, fmt, out_fps) if todo and device is not None and device.type == "cuda" else []
     procs = models is not None and piece_processes(device, conc, models)
+    if conc > 1:  # as many pieces as the memory left holds, not only as the cores allow (a 4K piece is several GB)
+        per_piece = piece_memory_gb(fmt["size"], device=device, processes=procs)
+        fits = memory_concurrency(conc, per_piece)
+        if fits < conc:
+            log(f"skin: {fits} piece(s) at a time instead of {conc}: about {per_piece:.1f} GB each, memory left for them")
+            conc = fits
+            procs = models is not None and piece_processes(device, conc, models)
     starts = {j["k"]: sum(q.frames for q, _, _ in placed[: j["k"]]) for j in todo}
 
     def retouch(job: dict) -> dict:
