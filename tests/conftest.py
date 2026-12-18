@@ -22,6 +22,19 @@ os.environ.pop("RUSHES_SERIAL", None)
 os.environ["RUSHES_LLM_DETECT"] = "0"
 
 
+def _import_every_stage() -> None:
+    """Stage modules bind media helpers by name when first imported (``from ..media import probe``). Import them all
+    before any test runs: a stage imported for the first time inside a test that monkeypatches ``rushes.media`` would
+    keep that fake for the rest of the worker's session (a profile-builder test's fake probe, with no duration, once
+    made the shared sample run fail at ingest for every later test on its worker)."""
+    from rushes.pipeline import load_stages
+
+    load_stages()
+
+
+_import_every_stage()
+
+
 @pytest.fixture
 def sample_take(tmp_path: Path) -> Path:
     d = tmp_path / "take"
