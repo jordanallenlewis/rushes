@@ -1159,14 +1159,24 @@ def test_min_piece_repeat_removes_one_copy_not_nothing():
         assert p["src1"] - p["src0"] >= 0.6 - 1e-9, pieces
 
 
-def test_min_piece_repeat_keeps_everything_only_when_no_single_word_fits():
+def test_min_piece_repeat_with_no_room_to_cut_a_single_word_is_left_alone():
     from rushes.trims import _narrow_repeat
 
-    words, duration = _doubled_connector_take([("Okay.", 1.0, 1.1)])
-    t = {"reason": "repeat", "w0": 1, "w1": 2, "words": ["and", "so"], "action": "cut"}
-    # a window where every removal would leave a sliver: nothing fits, so the trim is left as it was
+    words, _ = _doubled_connector_take([("Okay.", 1.0, 1.1)])
+    for w in words:
+        w["aligned"] = False  # no aligned times: nothing to cut at
+    t = {"reason": "repeat", "w0": 1, "w1": 2, "words": ["and", "so"], "action": "cut", "moved": "connector"}
     assert not _narrow_repeat(t, words, [{"src0": 1.2, "src1": 1.8, "sids": [0]}], [(1.3, 1.7)], 0, {"min_piece": 0.6})
-    assert t["w0"] == 1 and t["w1"] == 2 and "moved" not in t
+    assert t["w0"] == 1 and t["w1"] == 2 and t["moved"] == "connector"
+
+
+def test_min_piece_short_removal_is_marked_and_not_kept_again():
+    from rushes.trims import _narrow_repeat
+
+    words, _ = _doubled_connector_take([("Okay.", 1.0, 1.1)])
+    t = {"reason": "repeat", "w0": 1, "w1": 2, "words": ["and", "so"], "action": "cut", "moved": "connector"}
+    assert _narrow_repeat(t, words, [{"src0": 1.2, "src1": 1.8, "sids": [0]}], [(1.3, 1.7)], 0, {"min_piece": 0.6})
+    assert t["moved"] == "min_piece_short" and t["w0"] == t["w1"] and t["words"] == ["so"]
 
 
 def test_min_piece_narrowed_repeat_next_to_another_trim_shares_the_cut():
@@ -1197,6 +1207,35 @@ def test_min_piece_narrowed_repeat_next_to_another_trim_shares_the_cut():
     pieces, removed = trims.apply(words, {s["id"] for s in sents}, sents, E, found, duration)
     cuts = [t for t in found if t["action"] == "cut"]
     assert len({(t["cut0"], t["cut1"]) for t in cuts}) <= 1 or not any(t.get("moved") == "min_piece" for t in cuts), cuts
+    for w in words:
+        if w["i"] in removed:
+            assert not any(p["src0"] + 1e-6 < w["t1"] and w["t0"] < p["src1"] - 1e-6 for p in pieces), (w, pieces)
+
+
+def test_min_piece_repeat_is_removed_even_when_every_single_so_leaves_a_short_piece():
+    """Real word times of nasa-gavin-60 w88-w98 ("... other direction. And so so these are really large"), min_piece 0.8:
+    neither "so" can go without a piece under 0.8 s, and the doubled "so" in the master is worse (#430)."""
+    spec = [("in", 35.92, 35.96), ("the", 36.02, 36.1), ("other", 36.18, 36.34), ("direction.", 36.4, 36.82),
+            ("And", 37.56, 37.70), ("so", 37.68, 37.78), ("so", 38.0, 38.06), ("these", 38.16, 38.34), ("are", 38.42, 38.48),
+            ("really", 39.6, 39.9), ("large", 40.0, 40.4)]  # fmt: skip
+    words, duration = words_of(spec), 41.5
+    from rushes.stages.transcribe import sentences_from_words
+
+    E = {"max_pause": 0.9, "pre_roll": 0.35, "post_roll": 0.1, "min_piece": 0.8, "max_cuts_per_min": 99}
+    sents = sentences_from_words(words)
+    env = np.full(round(duration / 0.01) + 1, -60.0)
+    for w in words:
+        env[round(w["t0"] / 0.01) : round(w["t1"] / 0.01) + 1] = -20.0
+    env[round(37.56 / 0.01) : round(37.78 / 0.01) + 1] = -20.0  # and + the first so run together
+    found = trims.detect(words, "en", fillers=False, repeats=True, false_starts=False)
+    trims.annotate(found, "main")
+    trims.refine(found, words, env, 0.01, min_gap=0.12, max_pause=0.75)
+    pieces, removed = trims.apply(words, {s["id"] for s in sents}, sents, E, found, duration)
+    reps = [t for t in found if t["reason"] == "repeat"]
+    assert reps and reps[0]["action"] == "cut", reps
+    assert len(removed) >= 1
+    left = " ".join(w["w"].lower().strip(".") for w in words if w["i"] not in removed)
+    assert "so so" not in left, left
     for w in words:
         if w["i"] in removed:
             assert not any(p["src0"] + 1e-6 < w["t1"] and w["t0"] < p["src1"] - 1e-6 for p in pieces), (w, pieces)

@@ -652,43 +652,58 @@ def subtract(pieces: list[dict], spans: list[tuple[float, float]]) -> list[dict]
     return out
 
 
-def _piece_ok(pieces: list[dict], words: list[dict], spans: list[tuple[float, float]], E: dict) -> bool:
-    """Whether no piece with speech in it that touches a removal is shorter than ``min_piece``."""
-    for p in pieces:
-        if p["src1"] - p["src0"] >= E["min_piece"] - 1e-9:
-            continue
-        touching = any(abs(b - p["src0"]) < 1e-9 or abs(a - p["src1"]) < 1e-9 for a, b in spans)
-        if touching and any(p["src0"] <= w["t0"] and w["t1"] <= p["src1"] for w in words):
-            return False
-    return True
+def _shortest(pieces: list[dict], words: list[dict], spans: list[tuple[float, float]]) -> float | None:
+    """Length of the shortest piece with speech in it that touches a removal (None when there is none)."""
+    short = [
+        p["src1"] - p["src0"]
+        for p in pieces
+        if any(abs(b - p["src0"]) < 1e-9 or abs(a - p["src1"]) < 1e-9 for a, b in spans)
+        and any(p["src0"] <= w["t0"] and w["t1"] <= p["src1"] for w in words)
+    ]
+    return min(short) if short else None
 
 
 def _narrow_repeat(t: dict, words: list[dict], base: list[dict], spans: list[tuple[float, float]], at: int, E: dict) -> bool:
-    """A repeat removal that ``min_piece`` refuses ("and so" before "so these") falls back to the smallest removal that
+    """A repeat removal that ``min_piece`` refuses ("so" before "so these", or "and so" with its connector) falls back to the smallest removal that
     still clears the doubling: one of the two copies of the doubled word, the first, then the second. The trim then
-    names that word (``moved: min_piece``); it is kept whole (``why: min_piece``) only when neither fits. Returns
-    whether the trim was narrowed."""
+    names that word (``moved: min_piece``). When every one of them leaves a piece under ``min_piece`` too, the one
+    leaving the longest piece is still removed (``moved: min_piece_short``): a short piece is better than the same word
+    twice in the edit. Returns whether the trim was narrowed (False: no aligned word with room to cut)."""
     w0, w1 = t["w0"], t["w1"]
-    if t["reason"] != "repeat" or w1 <= w0 or w1 + 1 >= len(words) or t.get("moved") == "min_piece":
+    if (
+        t["reason"] != "repeat"
+        or (w1 > w0 and t.get("moved") != "connector")
+        or w1 + 1 >= len(words)
+        or t.get("moved") in ("min_piece", "min_piece_short")
+    ):
         return False
     if norm(words[w1]["w"]) != norm(words[w1 + 1]["w"]):
         return False
+    best: tuple[float, int, float, float] | None = None
     for k in (w1, w1 + 1):
-        if not all(w.get("aligned", True) for w in words[k - 1 : k + 2]):
+        if k < 1 or k + 1 >= len(words) or not all(w.get("aligned", True) for w in words[k - 1 : k + 2]):
             continue
         c0 = (words[k - 1]["t1"] + words[k]["t0"]) / 2
-        c1 = (words[k]["t1"] + words[k + 1]["t0"]) / 2 if k + 1 < len(words) else words[k]["t1"]
+        c1 = (words[k]["t1"] + words[k + 1]["t0"]) / 2
         if not (words[k - 1]["t1"] <= c0 <= words[k]["t0"] and words[k]["t1"] <= c1 <= words[k + 1]["t0"]):
             continue
         trial = list(spans)
         trial[at] = (c0, c1)
-        if _piece_ok(subtract(base, trial), words, trial, E):
-            t["w0"], t["w1"], t["moved"] = k, k, "min_piece"
-            t["words"] = [words[k]["w"]]
-            t["t0"], t["t1"] = float(words[k]["t0"]), float(words[k]["t1"])
-            t["cut0"], t["cut1"] = c0, c1
-            return True
-    return False
+        shortest = _shortest(subtract(base, trial), words, trial)
+        if shortest is None or shortest >= E["min_piece"] - 1e-9:
+            best = (E["min_piece"], k, c0, c1)
+            break
+        if best is None or shortest > best[0]:
+            best = (shortest, k, c0, c1)
+    if best is None:
+        return False
+    shortest, k, c0, c1 = best
+    t["w0"], t["w1"] = k, k
+    t["moved"] = "min_piece" if shortest >= E["min_piece"] - 1e-9 else "min_piece_short"
+    t["words"] = [words[k]["w"]]
+    t["t0"], t["t1"] = float(words[k]["t0"]), float(words[k]["t1"])
+    t["cut0"], t["cut1"] = c0, c1
+    return True
 
 
 def apply(
@@ -744,7 +759,11 @@ def apply(
         for p in pieces:
             if p["src1"] - p["src0"] >= E["min_piece"] - 1e-9:
                 continue
-            touching = [k for k, (a, b) in enumerate(spans) if abs(b - p["src0"]) < 1e-9 or abs(a - p["src1"]) < 1e-9]
+            touching = [
+                k
+                for k, (a, b) in enumerate(spans)
+                if (abs(b - p["src0"]) < 1e-9 or abs(a - p["src1"]) < 1e-9) and groups[k][0].get("moved") != "min_piece_short"
+            ]  # a narrowed repeat that no word fits is removed anyway (``_narrow_repeat``)
             has_speech = any(p["src0"] <= w["t0"] and w["t1"] <= p["src1"] for w in words)
             if touching and has_speech:
                 bad = max(touching)
