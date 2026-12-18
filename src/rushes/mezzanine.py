@@ -15,8 +15,8 @@ converts: a file at the output rate with exactly the piece's frames is linked; a
 
 **Range cache.** ``write_piece`` also stores the piece content-addressed in the range cache (``range/mezz-<writer>/``),
 keyed by the material the writer passes (it must cover everything that changes the pixels: rush hash, source range,
-engine fingerprint, params, output rate). The runner removes ``work/mezz`` at the end of a run once the master passed
-and no reframed Short still needs it (``release_after_run``; ``render.keep_mezzanine = false``); a later render that
+engine fingerprint, params, output rate). The runner removes ``work/mezz`` at the end of a run once this run's qa passed
+the master and no reframed Short still needs it (``release_after_run``; ``render.keep_mezzanine = false``); a later render that
 needs a piece links it back from the cache, so the cleanup never forces the writer to run again. A piece pruned from
 the cache meanwhile is an error with the fix (re-run the writer).
 
@@ -183,11 +183,15 @@ def shorts_need_mezzanine(ctx: "Ctx") -> bool:
     )
 
 
-def release_after_run(ctx: "Ctx", states: dict[str, str]) -> bool:
-    """End of a run (``pipeline._run``): remove ``work/mezz`` when the master passed (``out/qa.json``), a reframed
-    Short does not still need it (``shorts`` finished in this run, or no reframed Short is wanted) and
-    ``render.keep_mezzanine`` is off. A failed or ungated master keeps it for the re-render. ``states``: this run's
-    stage outcomes (``sched.Outcome.states``). Returns whether it was removed."""
+def release_after_run(ctx: "Ctx", states: dict[str, str], ok: bool) -> bool:
+    """End of a run (``pipeline._run``): remove ``work/mezz`` only when this run is ok, its ``qa`` stage finished
+    (``done``) and its verdict passed, a reframed Short does not still need it (``shorts`` finished in this run, or no
+    reframed Short is wanted) and ``render.keep_mezzanine`` is off. A passed ``out/qa.json`` left by an earlier run
+    proves nothing about this run's master, so a failed, stopped or ungated run keeps it for the re-render.
+    ``states``: this run's stage outcomes (``sched.Outcome.states``); ``ok``: ``Outcome.ok``. Returns whether it was
+    removed."""
+    if not ok or states.get("qa") != "done":
+        return False
     d = ctx.w(DIR)
     if ctx.p("render.keep_mezzanine", False) or not d.is_dir():
         return False

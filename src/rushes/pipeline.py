@@ -1415,7 +1415,7 @@ def _run(
             write_features(ctx)
         # the mezzanine goes once nothing in this run reads it any more (render, qa, a reframed Short): the runner owns
         # its lifetime, so no derived output waits for the master (docs/explanation/pipeline-order.md)
-        importlib.import_module(".mezzanine", __package__).release_after_run(ctx, out.states)
+        importlib.import_module(".mezzanine", __package__).release_after_run(ctx, out.states, ok)
         return ok
     except BaseException as e:  # the open stages get their error events; the exception goes on to the CLI
         if mode == "dag":

@@ -882,7 +882,7 @@ def test_reframe_reads_the_mezzanine_and_falls_back_when_it_is_gone(tmp_path):
     _qa_verdict(ctx, True)
     cleanup_after_pass(ctx)  # what qa does after a passed master: the mezzanine stays
     assert (ctx.w(mezzanine.DIR) / "0000.mkv").exists()
-    assert mezzanine.release_after_run(ctx, {"qa": "done", "shorts": "done"})  # the end of the run
+    assert mezzanine.release_after_run(ctx, {"qa": "done", "shorts": "done"}, True)  # the end of the run
     assert not ctx.w(mezzanine.DIR).exists()
     b = _run_shorts(ctx)[0]  # gone (and not in the range cache): the source pieces, with the reason
     assert "missing" in b["mezzanine_fallback"] and "skin" in b["mezzanine_fallback"]
@@ -937,5 +937,26 @@ def test_the_runner_releases_the_mezzanine_only_when_nothing_needs_it(ctx_factor
             cleanup_after_pass(ctx)  # what qa does after a passed master: the render parts go, the mezzanine stays
             assert not ctx.w("render").exists() and ctx.w(mezzanine.DIR).exists(), values
         assert shorts_need_mezzanine(ctx) == need, values
-        assert mezzanine.release_after_run(ctx, {"qa": "done", **states}) == gone, (values, verdict, states)
+        ok = all(v == "done" for v in states.values())
+        assert mezzanine.release_after_run(ctx, {"qa": "done", **states}, ok) == gone, (values, verdict, states)
         assert ctx.w(mezzanine.DIR).exists() != gone, (values, verdict, states)
+
+
+def test_a_stale_passed_verdict_never_releases_the_mezzanine(ctx_factory):
+    """A passed ``out/qa.json`` from an earlier run says nothing about this run's master (#406 review): a run whose
+    render failed, or that stopped before qa, or that was not ok, keeps the mezzanine for the re-render."""
+    from rushes import mezzanine
+    from rushes.artifacts import write_artifact
+
+    for values, states, ok in (
+        ({}, {"render": "failed", "qa": "cancelled", "shorts": "done"}, False),  # the review's repro
+        ({}, {"render": "done", "shorts": "done"}, True),  # --stop render / --only shorts: no qa in this run
+        ({"shorts.count": 0}, {"render": "done"}, True),  # stopped before qa, no Short wanted
+        ({}, {"render": "done", "qa": "failed", "shorts": "done"}, False),
+        ({}, {"render": "done", "qa": "done", "shorts": "done", "package": "failed"}, False),  # the run is not ok
+    ):
+        ctx = ctx_factory(**{"shorts.count": 1, "shorts.fit": "reframe", **values})
+        ctx.w(mezzanine.DIR).mkdir(parents=True, exist_ok=True)
+        write_artifact(ctx.o("qa.json"), "qa", {"pass": True, "gates": {}, "failed": []})  # stale: an earlier run's
+        assert not mezzanine.release_after_run(ctx, states, ok), (values, states, ok)
+        assert ctx.w(mezzanine.DIR).is_dir(), (values, states, ok)
