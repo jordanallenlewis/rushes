@@ -91,7 +91,8 @@ def splice_pcm(
     (quarter-sine) gains: the room tone of both sides is uncorrelated, so its power stays constant and the join never
     drops to silence. Handles clamp to the source and to a third of each piece. Pieces that touch are passed through.
     A join whose handle would read a ``prohibited`` source interval (seconds: scan-dropped sentences and redaction
-    spans, ``rushes.privacy``) falls back to short in-piece fades, so no output sample comes from it (INV-44).
+    spans, ``rushes.privacy``) falls back to short in-piece fades, and no room-tone donor comes from one, so no output
+    sample comes from it (INV-44).
     ``roomtone``: the v0.1 fades (``fade_ms``) with the take's own room tone (``chain.room_tone``) under each fade at the
     complementary power. ``fade``: the v0.1 fades to and from silence. The closing fade is limited to the available
     pause after the last timed word."""
@@ -122,7 +123,7 @@ def splice_pcm(
                 start = max(end + round(0.08 * sr), b - round(0.35 * sr))
                 cover_clicks(y[offs[i] + start - a : offs[i + 1]], sr)
     if mode in ("fade", "roomtone"):
-        rt = room_tone(x, sr, words, seconds=2.0) if mode == "roomtone" else None
+        rt = room_tone(x, sr, words, seconds=2.0, exclude=prohibited) if mode == "roomtone" else None
         rp = 0
         for i, (L, o) in enumerate(zip(lens, offs[:-1], strict=True)):
             fd = min(round(fade_ms / 1000 * sr), L // 3)
