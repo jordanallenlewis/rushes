@@ -73,6 +73,8 @@ CUT_FLAGS = {"retake", "filler", "false_start", "fragment"}
 HARD_MAX = 0.06  # the largest instant scale step the planner makes at a cut: a hard punch is at most 1.06x
 SOFT_FROM = 0.055  # a cut that steps the scale this much or more is softened by a short dissolve
 SOFT_FRAMES = 4  # that dissolve's frames (2 when a piece beside the cut is too short)
+MORPH_MAX_PX = MATCH_PX  # above this face jump a plain crossfade ghosts two faces: no morph (a cover or a clean cut instead)
+MORPH_PER_MIN = 6  # at most this many morph cuts in any 60 s of the edit, so a minute of A-roll never shimmers throughout
 MORPH_FRAMES = 8  # a morph cut: the frames around a visible jump nothing else covers are blended over this many
 MIN_GLIDE_S = 1.5  # a framing change that is not deliberate is a slow move over at least this long, never a step
 DELIBERATE_STEP = 0.12  # qa report: a scale step under this at a visible jump reads as an accident, not a new shot
@@ -1112,7 +1114,8 @@ def _morph_cuts(
     false start was cut there) and nothing else covers it (no B-roll or card hides it, no dissolve already, the framing
     does not change by ``DELIBERATE_STEP``: a chapter start or a clean cut kept to avoid mixing displaced faces
     included) blends the ``MORPH_FRAMES`` frames around the join, so the pose change reads as one motion instead of a
-    jump. No frame is added or lost and the audio is untouched; a piece too short for it gets a shorter one (at least 4
+    jump. A jump over ``MORPH_MAX_PX`` (a crossfade would show two faces) or a minute already holding ``MORPH_PER_MIN``
+    morph cuts leaves the cut clean, with the reason in ``considered`` (#426). No frame is added or lost and the audio is untouched; a piece too short for it gets a shorter one (at least 4
     frames) or none. A review veto removes it like any dissolve."""
     total = max([frames, *(g.f1 for g in segments(moves))]) if moves else frames
     sc = sample(segments(moves), total)[0] if moves and total else [1.0] * max(1, total)
@@ -1128,9 +1131,22 @@ def _morph_cuts(
         delta = _face_jump(prev["edge1"], i["edge0"])
         if delta < SEE_PX and not i["after"]:
             continue
+        if delta > MORPH_MAX_PX:
+            out.considered.append(
+                _skip(pieces[k], "dissolve", f"no morph cut: the face jumps {delta:.0f} px, over the {MORPH_MAX_PX:.0f} px "
+                      "a crossfade can hide without showing two faces; the cut stays clean")
+            )  # fmt: skip
+            continue
         room = min(f - int(pieces[k - 1]["f0"]), int(pieces[k]["f1"]) - f)
         side = min(MORPH_FRAMES // 2, room // 3)
         if side < 2:
+            continue
+        o_now = float(pieces[k]["out0"])
+        if sum(1 for g in got if o_now - 60.0 < float(g["out0"]) + 1e-9) >= MORPH_PER_MIN:
+            out.considered.append(
+                _skip(pieces[k], "dissolve", f"no morph cut: {MORPH_PER_MIN} morph cuts already in the last 60 s, more "
+                      "would read as a constant shimmer; the cut stays clean")
+            )  # fmt: skip
             continue
         o = float(pieces[k]["out0"])
         d = {"kind": "dissolve", "piece": k, "f": f, "f0": f - side, "f1": f + side, "frames": 2 * side,
@@ -1514,7 +1530,7 @@ def gates(doc: dict) -> tuple[dict[str, bool], dict]:
     ``info``), ``moves_jump_cuts`` (PF1: every jump cut that is not exempt changes the scale by ``MIN_STEP``) and
     ``moves_cut_step`` (the instant scale step at every cut at most ``MAX_CUT_STEP``: a bigger one reads as a jolt;
     screen cuts, screen-reframe frames and cuts hidden under B-roll are not measured) and ``moves_soft_pose`` (#426: no
-    soft-cut dissolve whose two sides' face boxes differ by more than ``MATCH_PX``, which would show two faces)."""
+    dissolve, soft or morph, whose two sides' face boxes differ by more than ``MATCH_PX``: two faces)."""
     moves = doc.get("moves") or []
     head = float(doc.get("headroom") or 1.0)
     max_up = float(doc.get("max_upscale") or 1.0)
@@ -1564,8 +1580,11 @@ def gates(doc: dict) -> tuple[dict[str, bool], dict]:
     ]
     jarring = [f for f, st in steps if st > MAX_CUT_STEP + 1e-9]
     uncovered = uncovered_jumps(doc, sc)
-    mixed = sorted(  # a soft cut's dissolve over a pose the face box says differs: two faces for a few frames
-        int(d["f"]) for d in doc.get("dissolves") or [] if d.get("soften") and float(d.get("pose_px", 0.0)) > MATCH_PX + 1e-9
+    mixed = sorted(  # a dissolve (soft or morph) over a pose the face box says differs: two faces for a few frames
+        int(d["f"])
+        for d in doc.get("dissolves") or []
+        if float(d.get("pose_px" if d.get("soften") else "jump_px", 0.0) if d.get("soften") or d.get("morph") else 0.0)
+        > MATCH_PX + 1e-9
     )
     g = {
         "moves_smooth": smooth,

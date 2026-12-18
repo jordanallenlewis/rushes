@@ -1,1 +1,1 @@
-A soft-cut dissolve no longer mixes two different poses (a double face or double hands): where the subject has moved across a cut that steps the framing, the scale change lands as a clean cut, and the QA check `moves_soft_pose` flags any dissolve that would mix them.
+A dissolve no longer mixes two different poses (a double face or double hands): soft cuts and morph cuts are left as clean cuts where the subject has moved more than a few pixels, morph cuts are capped at 6 a minute, and the QA check `moves_soft_pose` flags any dissolve that would mix them.

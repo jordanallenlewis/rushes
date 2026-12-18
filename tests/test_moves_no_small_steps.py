@@ -34,7 +34,7 @@ def _jumping_track(pieces, k, dx=0.04):
 def test_a_bare_jump_at_a_chapter_start_gets_a_morph_cut():
     pieces = make_pieces([3.0] * 5)
     chapters = [{"t": pieces[3]["out0"], "title": "two"}]
-    faces = _jumping_track(pieces, 3)
+    faces = _jumping_track(pieces, 3, 0.0035)  # 6.7 px: a jump a crossfade can hide
     f = pieces[3]["f0"]
     old = plan_(pieces, words_for(pieces), faces, FPS, cfg(), chapters=chapters)
     assert {c["f"]: c["exempt"] for c in old.cuts}[f] == "chapter start"
@@ -47,6 +47,43 @@ def test_a_bare_jump_at_a_chapter_start_gets_a_morph_cut():
     doc = new.doc()
     assert f not in {u["f"] for u in M.uncovered_jumps(doc)}
     assert M.gates(doc)[0]["moves_jump_cuts"]
+
+
+def test_a_morph_cut_at_a_40_px_jump_is_left_clean_with_the_reason_and_a_6_px_one_is_kept():
+    pieces = make_pieces([3.0] * 5)
+    chapters = [{"t": pieces[3]["out0"], "title": "two"}]
+    far = plan_(pieces, words_for(pieces), _jumping_track(pieces, 3, 0.0208), FPS, cfg(min_cut_step=0.12), chapters=chapters)
+    assert not [d for d in far.dissolves if d.get("morph")]  # 40 px: a crossfade would show two faces
+    assert any("no morph cut: the face jumps 40 px" in c["reason"] for c in far.considered)
+    assert all(M.gates(far.doc())[0].values())
+    near = plan_(pieces, words_for(pieces), _jumping_track(pieces, 3, 0.0033), FPS, cfg(min_cut_step=0.12), chapters=chapters)
+    kept = [d for d in near.dissolves if d.get("morph")]
+    assert len(kept) == 1 and kept[0]["jump_px"] <= M.MORPH_MAX_PX  # 6 px: kept
+    assert all(M.gates(near.doc())[0].values())
+
+
+def test_morph_cuts_are_capped_per_minute():
+    pieces = make_pieces([2.0] * 30)  # a 6 px jump at every cut
+    track = face_track(pieces)
+    for k in range(1, len(pieces)):
+        for x in track:
+            if x["t"] >= pieces[k]["src0"]:
+                x["box"] = [x["box"][0] + (0.0035 if k % 2 else -0.0035), *x["box"][1:]]
+    plan = plan_(pieces, words_for(pieces), track, FPS, cfg(min_cut_step=0.12), chapters=[])
+    morph = sorted(float(d["out0"]) for d in plan.dissolves if d.get("morph"))
+    assert morph and all(sum(1 for t in morph if t0 <= t < t0 + 60) <= M.MORPH_PER_MIN for t0 in morph)
+    assert any("morph cuts already in the last 60 s" in c["reason"] for c in plan.considered)
+
+
+def test_the_soft_pose_gate_measures_morph_cuts_too():
+    pieces = make_pieces([3.0] * 5)
+    plan = plan_(pieces, words_for(pieces), _jumping_track(pieces, 3, 0.0035), FPS, cfg(min_cut_step=0.12),
+                 chapters=[{"t": pieces[3]["out0"], "title": "two"}])  # fmt: skip
+    doc = plan.doc()
+    d = next(d for d in doc["dissolves"] if d.get("morph"))
+    d["jump_px"] = 40.0
+    gates, info = M.gates(doc)
+    assert not gates["moves_soft_pose"] and info["moves"]["mixed_pose_dissolves"] == [d["f"]]
 
 
 def test_no_morph_without_a_visible_jump():
