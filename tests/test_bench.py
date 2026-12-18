@@ -70,7 +70,9 @@ def test_bench_with_fake_engines_reports_all_fields(clip, fakes, tmp_path):
         assert r["rtf"] == pytest.approx(r["wall_s"] / res["clip"]["seconds"], rel=1e-3)
         assert 0.0 <= r["halo"] <= 1.0
     assert rows[("matte/fake-steady", "cpu")]["stability"] == 0.0
-    assert rows[("matte/fake-flicker", "cpu")]["stability"] > 0.0005  # the flicker pattern flips pixels
+    # The flicker pattern flips 5 % of pixels on odd frames; the temporal filter damps it (about 0.0005 with the
+    # bounded static hold), but the bench must still report it clearly above a steady engine's 0.
+    assert rows[("matte/fake-flicker", "cpu")]["stability"] >= 0.0003
     g = rows[("matte/fake-gpu", "gpu")]  # a row that cannot run is reported "not run", never dropped
     assert g["status"] == "not_run" and "no GPU execution provider" in g["reason"] and g["fps"] is None
     # the placeholder does not know which GPU class it stands for: no iGPU or dGPU budget is pinned on it
@@ -183,7 +185,9 @@ class FakeClient(Client):
     def put_blob(self, sha, path):  # pragma: no cover - has_blob is always True
         raise AssertionError
 
-    def run(self, msg, on_log, *, wait_s=0, cancelled=None):
+    # on_warning / on_diagnostics: the worker stream's warning and diagnostics lines (added with the VRAM lease
+    # work); this in-memory worker sends neither, but RemoteEngine always passes the callbacks
+    def run(self, msg, on_log, *, wait_s=0, cancelled=None, on_warning=None, on_diagnostics=None):
         from rushes.engines import EngineCtx
         from rushes.engines.matte import MATTE
         from rushes.engines.remote import decode_value, encode_value

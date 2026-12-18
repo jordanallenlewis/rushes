@@ -79,7 +79,7 @@
           },
           "content": {
             "type": "object",
-            "description": "The visible element inside box when box also holds transparent room (a camera card's shadow); qa's safe zone holds this one.",
+            "description": "The visible element inside box when box also holds transparent room (a camera card's shadow); qa's safe zone holds this one, and captions avoid this boundary for a camera cutout.",
             "required": [
               "x",
               "y",
@@ -186,6 +186,30 @@
           "params": {
             "type": "object",
             "description": "Safe owner profile values that can override this review decision."
+          },
+          "broll": {
+            "type": "string",
+            "description": "The B-roll overlay (layer base) this overlay belongs to, e.g. the camera card over a screen+cam span: qa's broll_overlays_fade gate holds it to that B-roll's opacity while the B-roll fades."
+          },
+          "pop": {
+            "type": "object",
+            "description": "The clip's own eased entrance and exit (seconds, each at most a third of the overlay), so its opacity is known from the plan.",
+            "properties": {
+              "in": {
+                "type": "number",
+                "minimum": 0
+              },
+              "out": {
+                "type": "number",
+                "minimum": 0
+              }
+            },
+            "additionalProperties": false
+          },
+          "text_px": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "description": "The smallest text the overlay draws (font size in output pixels): qa's overlay_text_size gate holds it against qa.min_text_px x height / 1080."
           }
         },
         "required": [

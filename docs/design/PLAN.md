@@ -87,7 +87,7 @@ Until task F0 lands, use `.venv/bin/pytest` and `.venv/bin/ruff` instead of `uv 
 - A matte comparison report (`docs/explanation/matting-benchmark.md`) lists mediapipe, birefnet and (if installed)
   matanyone2 on the benchmark clip: stability, halo score, fps and peak memory per backend.
 - The screen-tutorial sample (synthetic screen + camera) produces a rounded camera overlay that never covers captions or
-  graphics, and thumbnails whose scorecards pass.
+  graphics, and distinct thumbnails whose compositor and privacy gates pass.
 - `rushes --json` outputs use the v1 envelope; `rushes contract --json` exists and docs reference it.
 - README, ROADMAP, CHANGELOG, stage pages and the profile reference updated; scrub check passes; no new dependency
   outside the licence rules.
@@ -434,7 +434,7 @@ list[tuple]`.
 def guided_upsample(alpha_lo: np.ndarray, guide_hi: np.ndarray, r: int, eps: float) -> np.ndarray
     # result clamped between erode3x3(alpha_lo) and dilate3x3(alpha_lo), upsampled
 def temporal_filter(alphas: Iterable[np.ndarray], lumas: Iterable[np.ndarray], strength: float) -> Iterator[np.ndarray]
-    # motion-adaptive EMA: w = clip(0.4 + 8 * d, 0.4, 1) scaled by strength; d = blurred |luma_t - luma_t-1|
+    # motion-adaptive EMA: w = clip(0.5 + 8 * d, 0.5, 1) scaled by strength; d = blurred |luma_t - luma_t-1|
 def feather(alpha: np.ndarray, px: float) -> np.ndarray
 ```
 
@@ -459,9 +459,9 @@ def test_guided_upsample_respects_clamp(): ...
 (`birefnet` model files with sha256; `mediapipe-selfie` model), schema/`base.toml` (`[matte] enabled = false`,
 `engine = "birefnet"`, `[matte.params] model = "hr-matting"`, `temporal = 0.6`), `qa.py` gates.
 
-**Interfaces:** `MatteReq(rush: Path, f0: int, f1: int, fps: float, seed_mask: Path | None)`;
-`MatteRes(alpha: Path, frames: int)` (FFV1 gray16le); stage writes `work/matte/<piece>.mkv` and
-`work/matte.json` (`{piece: {engine, backend, frames, stability, area}}`).
+**Interfaces:** `MatteReq(rush: Path, f0: int, f1: int, fps: float, seed_mask: Path | None, stride: int = 1)`;
+`MatteRes(alpha: Path, frames: int)` (FFV1 gray16le); stage writes consumer-scoped `work/matte/<range>.mkv` files and
+`work/matte.json` (`{range: {piece, out, consumers, stride, engine, backend, frames, stability, area}}`).
 
 **Gates (in qa):** `matte_stability` (default max 0.010), `matte_empty` (subject area >= 0.02 where the face track has a
 face).
@@ -616,24 +616,11 @@ Laplacian variance in the box drops >= 90 %); `test_manual_redact_box_applied`.
 
 - [ ] Steps as standard. Commit: `feat(scan): blur on-screen secrets instead of only failing`.
 
-#### Task V11: thumbnails v2 (picker, cut-out, HTML templates, scorecard)
+#### Task V11: thumbnails v2
 
-**Files:** create `src/rushes/thumbs/pick.py`, `cutout.py`, `score.py`, `src/rushes/engines/thumbnail_render.py`
-(port, `hyperframes-still`, `playwright`, `pillow` engines, fake), `src/rushes/data/templates/thumbnail/{split,
-text-behind,screen-callout}/`, modify `stages/thumbnails.py`, schema (`thumbnails.templates`, `thumbnails.engine`,
-`thumbnails.face_range = [0.20, 0.55]`, `thumbnails.min_contrast = 4.5`); `tests/test_thumbs.py`.
-
-**Interfaces:** `def pick_frames(analysis: dict, rush: Path, n: int) -> list[float]` (eye contact relative to the take's
-median pose); `def cutout(frame: Path, matte: BoundEngine) -> tuple[Path, dict]` (RGBA + face box);
-`def scorecard(png: Path, words: list[dict], spec: dict) -> dict` (ocr_320, contrast_min, words, face_h, corner_clear,
-greyscale_ok, clutter, pass, score).
-
-**Tests:** `test_scorecard_fails_unreadable_small_text` (synthetic 12 px text -> ocr_320 < 1);
-`test_contrast_measured_behind_glyphs`; `test_corner_text_fails`; `test_thumbnails_without_face_use_text_layout`
-(Review focus 2); `test_never_calls_generative_or_upscale_on_face` (engines list contains no such engine; the upscale
-helper refuses an input with a detected face).
-
-- [ ] Steps as standard. Commit: `feat(thumbnails): real-frame cut-outs, HTML templates, feed-size scorecard`.
+Superseded by the single thumbnail director path documented in `docs/stages/thumbnails.md`: distinct real-frame
+picks, one cached matte per candidate, schema-checked creative direction, deterministic assembly, and the native
+thumbnail compositor with feed-size and clipping gates.
 
 #### Task V12: QA additions and `rushes review`
 

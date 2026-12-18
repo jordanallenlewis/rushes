@@ -6,7 +6,9 @@
 
 Only stage names, timings, plain-language decisions and counts are kept; no file paths and no host names.
 """
-import argparse, json, sys
+import argparse
+import json
+import sys
 from pathlib import Path
 
 PHASES = {

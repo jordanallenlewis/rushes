@@ -1,247 +1,817 @@
-"""thumbnails: real frames, real cut-outs, HTML templates, a feed-size scorecard (DESIGN 10.17, ADR 0010).
-
-1. **Pick** (`rushes.thumbs.pick`): frames inside the kept pieces with eye contact relative to the take's median pose,
-   a good face size and sharpness, from the analyze stage's face track; frames inside a redaction window
-   (``work/redact.json``, when present) are never candidates. With no face in the take, sharp, well-exposed frames.
-2. **Cut out** (`rushes.thumbs.cutout`): the subject of each picked frame through the ``matte`` port on one still,
-   when the frame has a face and a matte engine can run; otherwise the candidate is a text layout (the reason is
-   recorded).
-3. **Compose** (`rushes.thumbs.layout`) one candidate per template in ``thumbnails.templates`` (different templates
-   for different candidates), rendered by the ``thumbnails`` port (``thumbnails.engine``: HyperFrames still, else
-   Pillow) with a mask pass that locates every glyph.
-4. **Score** (`rushes.thumbs.score`) at full size and at 320 px; candidates are ranked (passing first, then score) and
-   written as ``out/thumbnail_1.jpg`` (the best) ... with ``out/thumbnails.json``. Faces are never generated,
-   restored, relit or upscaled.
-"""
+"""Thumbnail direction: distinct real frames, one matte each, validated creative briefs, and one compositor."""
 
 from __future__ import annotations
 
 import json
 import shutil
+import time
 from pathlib import Path
+from typing import Any
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from .. import redact
 from ..artifacts import read_artifact, write_artifact
 from ..contract import RushesError
 from ..engines.ports import BoundEngine
-from ..engines.thumbnail_render import ThumbReq, font_file
+from ..exposure import filter_for
+from ..generate import image as generate_image
+from ..hardware import decoder_args
 from ..models import degraded
-from ..phrases import NEUTRAL_TITLE
 from ..pipeline import TAKE_EDITS, Ctx, stage
-from ..templates import BUILTIN_DIR, FONTS_DIR, load_spec, resolve
-from ..templates.lint import lint_template
-from ..thumbs.cutout import cutout
-from ..thumbs.layout import build, decode_words, occlusion, public_words
-from ..thumbs.pick import pick_frames
-from ..thumbs.score import FEED_W, plain, scorecard
+from ..thumbs import assemble as assemble_module
+from ..thumbs import still as subject_still
+from ..thumbs.assemble import AssembleInputs, assemble, choose_panel_crop, detect_landmarks, plain_brief
+from ..thumbs.compositor import render_brief
+from ..thumbs.context import broll_frames
+from ..thumbs.creative import CreativeRequest, plain_creative, write_creative
+from ..thumbs.cutout import cached_cutout
+from ..thumbs.pick import (
+    EXPRESSION_DISTANCE,
+    LIMITS,
+    MIN_GAP_S,
+    default_measure,
+    expression_distance,
+    frame_flattering,
+    pick_frame_scores,
+    pick_frames,
+)
+from ..thumbs.score import layout_from_render, rank
+from ..thumbs.score import score as score_candidate
+from ..timeline import video_offset_s
 from ..util import log, run
 
 DIR = "thumbs"
-FACE_NEAR_S = 0.6  # a pick uses the face track sample at most this far away
-
-
-MATTE_FP = "thumbs_matte.fp"  # the cut-out's matte engine fingerprint, as a key input (see `_matte_fp_file`)
-
-
-def _cutout_local_gap(ctx: Ctx) -> str:
-    """Why this machine cannot cut out a subject itself with the profile's matte engine (BiRefNet without onnxruntime
-    or without its model), or "" when it can (or the engine is not BiRefNet: its own probe decides)."""
-    choice = ctx.p("matte.engine", "auto") or "auto"
-    if choice not in ("auto", "birefnet", "matte/birefnet"):
-        return ""
-    from ..engines.matte_birefnet import unavailable_reason  # noqa: PLC0415
-
-    return unavailable_reason(str(ctx.p("matte.params.model", "auto") or "auto"), "cpu")
+PICK_SHARE = 0.35
+FACE_NEAR_S = 0.6
+MATTE_FP = "thumbs_matte.fp"
+MIN_TEXT_HEIGHT_320 = 12.0
 
 
 def _cutout_matte(ctx: Ctx) -> BoundEngine:
-    """The matte engine for the cut-out. With ``matte.enabled = false`` the profile never asked for matting, so a
-    remote worker is consulted only when it helps: when this machine cannot run the cut-out itself (`_cutout_local_gap`:
-    BiRefNet's runtime or model missing), the profile's remote settings apply; otherwise one still per candidate is
-    cheap here (``hardware.remote`` off for this selection). With matte on, the profile's own remote settings apply,
-    as for the matte stage."""
-    helps = ctx.p("matte.enabled", False) or bool(_cutout_local_gap(ctx))
-    return ctx.engines.select("matte", remote=None if helps else "off")
+    return ctx.engines.select("matte", remote=None)
 
 
-def _cutout_missing(ctx: Ctx, matte: BoundEngine) -> str | None:
-    """The model id the cut-out's local BiRefNet run needs and does not have (a download fixes it), else None."""
+def _worker_models(matte: BoundEngine) -> set[str]:
+    client = getattr(matte.engine, "client", None)
+    if client is None:
+        return set()
+    try:
+        info = (client.health_or_known().get("engines") or {}).get(matte.manifest.id) or {}
+    except (AttributeError, RushesError):
+        return set()
+    return {str(x) for x in info.get("models") or []}
+
+
+def _quality_matte_model(matte: BoundEngine, backend: str) -> str | None:
+    if matte.manifest.id != "matte/birefnet":
+        return None
+    if backend.startswith("remote:") and "birefnet-hr-matting" in _worker_models(matte):
+        return "hr-matting"
+    return "portrait"
+
+
+def _thumbnail_matte_params(ctx: Ctx, matte: BoundEngine) -> dict[str, dict]:
+    out = {}
+    for bound in (matte, matte.local):
+        if bound is None:
+            continue
+        for backend in bound.backends:
+            params = bound.params(ctx, backend)
+            model = _quality_matte_model(bound, backend)
+            out[backend] = {**params, **({"model": model} if model else {})}
+    return out
+
+
+def _cutout_missing(ctx: Ctx, matte: BoundEngine, model: str | None = None) -> str | None:
     if matte.manifest.id != "matte/birefnet":
         return None
     from ..engines.matte_birefnet import missing_model  # noqa: PLC0415
 
-    local = next((b for b in matte.backends if not b.startswith("remote:")), "cpu")
-    return missing_model(str(matte.params(ctx, local, record=False).get("model") or "auto"), local)
+    local = next((backend for backend in matte.backends if not backend.startswith("remote:")), "cpu")
+    chosen = model or str(matte.params(ctx, local, record=False).get("model") or "auto")
+    return missing_model(chosen, local)
 
 
 def _cutout_engine(ctx: Ctx) -> tuple[BoundEngine | None, str | None]:
-    """``(matte engine, None)`` for the cut-out, or ``(None, reason)``. A configured worker that offers the engine
-    goes first (`_cutout_matte`). When the work stays here and BiRefNet's model is missing, `models.degraded` fetches
-    it (``models.auto_fetch_core``) or warns once with the fix and a ``notice`` event, and the cut-out is skipped."""
     try:
         matte = _cutout_matte(ctx)
-    except RushesError as e:
-        return None, f"no matte engine: {e.message}"
+    except RushesError as error:
+        return None, f"no matte engine: {error.message}"
     if matte.backend.startswith("remote:"):
         return matte, None
-    mid = _cutout_missing(ctx, matte)
-    if mid and not degraded(ctx, [mid], "thumbnails: no subject cut-out (text layouts only)"):
-        return None, f"model {mid} is not downloaded"
+    model = _cutout_missing(ctx, matte, _quality_matte_model(matte, matte.backend))
+    if model and not degraded(ctx, [model], "thumbnails: no subject cut-out"):
+        return None, f"model {model} is not downloaded"
     return matte, None
 
 
 def _cutout_unused(ctx: Ctx) -> str | None:
-    """Why no cut-out can run for this take (no face anywhere in the main rush's analysis track), else None. Read
-    leniently: an analysis that cannot be read counts as possibly having a face."""
-    f = ctx.w("analysis.json")
+    path = ctx.w("analysis.json")
     try:
-        main = (json.loads(f.read_text()).get("rushes") or {}).get("main") or {}
+        rushes = json.loads(path.read_text()).get("rushes") or {}
     except (OSError, ValueError, AttributeError):
-        return None if f.exists() else "no analysis"
-    return None if any(s.get("box") for s in main.get("faces") or [] if isinstance(s, dict)) else "no face in the take"
+        return None if path.exists() else "no analysis"
+    source = str(ctx.p("thumbnails.presenter_source", "auto") or "auto")
+    roles = ("cam", "main") if source in ("auto", "cam") else ("main",)
+    return (
+        None
+        if any(sample.get("box") for role in roles for sample in (rushes.get(role) or {}).get("faces") or [])
+        else "no face in the take"
+    )
 
 
 def _matte_fp_file(ctx: Ctx) -> Path:
-    """``work/thumbs_matte.fp`` (one text line, not an artifact): the fingerprint of the matte engine the cut-out
-    would use (id, version, weights, backend class) and the params its resolver changed (the concrete model behind
-    ``"auto"``). The stage key holds one engine family's fingerprint (``thumbnails``); the cut-out is a second engine,
-    so its fingerprint enters the key as this small input file, rewritten only when it changes. When no cut-out can
-    run (no face in the take) no matte engine is selected at all."""
+    path = ctx.w(MATTE_FP)
     why = _cutout_unused(ctx)
     if why:
         body = f"matte unused: {why}\n"
     else:
         try:
             bound = _cutout_matte(ctx)
-            changed = bound.resolved_changes(ctx)
-            body = f"matte {bound.fingerprint()} {json.dumps(changed, sort_keys=True)}\n"
-        except RushesError as e:
-            body = f"matte unavailable:{e.kind}\n"
-    f = ctx.w(MATTE_FP)
-    if not f.is_file() or f.read_text() != body:
-        f.parent.mkdir(parents=True, exist_ok=True)
-        f.write_text(body)
-    return f
+            params = _thumbnail_matte_params(ctx, bound)
+            body = json.dumps({"fingerprint": bound.fingerprint(), "params": params}, sort_keys=True) + "\n"
+        except RushesError as error:
+            body = f"matte unavailable: {error.message}\n"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if not path.exists() or path.read_text() != body:
+        path.write_text(body)
+    return path
+
+
+def _still_bases(ctx: Ctx) -> list[Path]:
+    """Where a relative ``thumbnails.subject_still`` path is looked up: beside the profile that set it, then the take."""
+    where = Path(str(ctx.profile.source.get("thumbnails.subject_still") or ""))
+    bases = [where.parent] if where.is_file() else []
+    return [*bases, ctx.take]
+
+
+def _still_files(ctx: Ctx) -> list[Path]:
+    return [path for _written, path in subject_still.resolve(ctx.p("thumbnails.subject_still", []), _still_bases(ctx)) if path]
 
 
 def _inputs(ctx: Ctx) -> list[Path]:
-    names = ("edl", "ingest", "analysis", "thumb_text", "redact", "words")
-    tpl = sorted(p for p in (BUILTIN_DIR / "thumbnail").rglob("*") if p.is_file())
-    tpl += sorted(p for p in (BUILTIN_DIR / "_runtime").iterdir() if p.is_file())
-    tpl += sorted(p for p in FONTS_DIR.iterdir() if p.is_file())
-    fd = ctx.p("brand_values.font_dir")
-    tpl += sorted(p for p in Path(fd).iterdir() if p.is_file()) if fd and Path(fd).is_dir() else []
+    names = ("edl", "ingest", "analysis", "picture", "redact", "words")
+    optional = [ctx.w(name) for name in ("graphics.json", "broll.json") if ctx.w(name).is_file()]
     extra = [_matte_fp_file(ctx)] if int(ctx.p("thumbnails.count", 0) or 0) > 0 else []
-    return [ctx.w(f"{n}.json") for n in names] + [ctx.o("meta.json"), ctx.take / TAKE_EDITS.removeprefix("<take>/")] + tpl + extra
+    return (
+        [ctx.w(f"{name}.json") for name in names]
+        + optional
+        + [ctx.o("meta.json"), ctx.take / TAKE_EDITS.removeprefix("<take>/")]
+        + extra
+        + _still_files(ctx)
+    )
 
 
-# ------------------------------------------------------------------------------------------------- which times
 def _out_windows_to_src(pieces: list[dict], t0: float, t1: float) -> list[tuple[float, float]]:
-    """Output seconds [t0, t1) -> source (take) second windows, through the EDL pieces."""
     out, at = [], 0.0
-    for p in pieces:
-        o0 = float(p.get("out0", at))
-        o1 = float(p.get("out1", o0 + p["src1"] - p["src0"]))
-        at = o1
-        a, b = max(t0, o0), min(t1, o1)
-        if b > a:
-            out.append((p["src0"] + a - o0, p["src0"] + b - o0))
+    for piece in pieces:
+        out0 = float(piece.get("out0", at))
+        out1 = float(piece.get("out1", out0 + piece["src1"] - piece["src0"]))
+        at = out1
+        start, end = max(t0, out0), min(t1, out1)
+        if end > start:
+            out.append((piece["src0"] + start - out0, piece["src0"] + end - out0))
     return out
 
 
 def redaction_windows(ctx: Ctx, pieces: list[dict]) -> list[tuple[float, float]]:
-    """Take-time windows that show something redacted: the boxes of ``work/redact.json`` (``rushes.redact/1``, output
-    seconds, `rushes.redact.load`; none when the file is missing) mapped back through the EDL pieces.
-
-    Deliberately over-excludes: a box carries the rush it was found on, but the window is applied to every rush's
-    frames at that time (a secret on the screen recording also keeps the camera frame of that moment out)."""
     out: list[tuple[float, float]] = []
-    for b in redact.load(ctx):
-        out += _out_windows_to_src(pieces, float(b["t0"]), float(b["t1"]))
+    for box in redact.load(ctx):
+        out += _out_windows_to_src(pieces, float(box["t0"]), float(box["t1"]))
     return out
 
 
 def usable(t: float, pieces: list[dict], redacted: list[tuple[float, float]], margin: float = 0.2) -> bool:
-    kept = any(p["src0"] + margin <= t <= p["src1"] - margin for p in pieces)
-    return kept and not any(a - margin <= t <= b + margin for a, b in redacted)
+    return any(piece["src0"] + margin <= t <= piece["src1"] - margin for piece in pieces) and not any(
+        start - margin <= t <= end + margin for start, end in redacted
+    )
 
 
-def candidate_analysis(ctx: Ctx, edl: dict, ing: dict, redacted: list[tuple[float, float]]) -> dict:
-    """The main rush's analysis limited to usable times (kept, not redacted); a 1 s grid when there is no analysis."""
-    ana = read_artifact(ctx.w("analysis.json"), "analysis") if ctx.w("analysis.json").exists() else {}
-    main = dict(((ana.get("rushes") or {}).get("main")) or {})
-    off = float((ing.get("offsets") or {}).get("main", main.get("offset", 0.0)) or 0.0)
+def candidate_analysis(
+    ctx: Ctx,
+    edl: dict,
+    ingest: dict,
+    redacted: list[tuple[float, float]],
+    role: str = "main",
+    *,
+    whole_take: bool = False,
+) -> dict:
+    analysis = read_artifact(ctx.w("analysis.json"), "analysis") if ctx.w("analysis.json").exists() else {}
+    rush = dict(((analysis.get("rushes") or {}).get(role)) or {})
+    offset = video_offset_s(ingest, role) if ingest.get(role) else float(rush.get("offset", 0.0) or 0.0)
     pieces = edl["pieces"]
-    if not main:
-        grid = [{"t": round(t, 3), "value": 0.0} for p in pieces for t in np.arange(p["src0"] + 0.5, p["src1"], 1.0)]
-        main = {"rush": Path(ing["main"]).name, "offset": off, "faces": [], "activity": grid, "face_reason": "no analysis"}
-    main["faces"] = [s for s in main.get("faces") or [] if usable(float(s["t"]), pieces, redacted)]
-    main["activity"] = [a for a in main.get("activity") or [] if usable(float(a["t"]), pieces, redacted)]
-    return {"fps": ana.get("fps", 1.0), "rushes": {"main": main}}
+    if not rush:
+        activity = [
+            {"t": round(t, 3), "value": 0.0} for piece in pieces for t in np.arange(piece["src0"] + 0.5, piece["src1"], 1.0)
+        ]
+        rush = {
+            "rush": Path(ingest[role]).name,
+            "offset": offset,
+            "faces": [],
+            "activity": activity,
+            "face_reason": "no analysis",
+        }
+    allowed = (
+        (lambda t: not any(start - 0.2 <= t <= end + 0.2 for start, end in redacted))
+        if whole_take
+        else (lambda t: usable(t, pieces, redacted))
+    )
+    rush["faces"] = [sample for sample in rush.get("faces") or [] if allowed(float(sample["t"]))]
+    rush["activity"] = [sample for sample in rush.get("activity") or [] if allowed(float(sample["t"]))]
+    return {"fps": analysis.get("fps", 1.0), "rushes": {role: rush}}
+
+
+def presenter_role(ctx: Ctx, ingest: dict, analysis: dict) -> str:
+    source = str(ctx.p("thumbnails.presenter_source", "auto") or "auto")
+    camera = (analysis.get("rushes") or {}).get("cam") or {}
+    camera_ok = bool(ingest.get("cam")) and any(sample.get("box") for sample in camera.get("faces") or [])
+    return "cam" if camera_ok and source in ("auto", "cam") else "main"
+
+
+def context_frames(analysis: dict, rush: Path, count: int, words: list[dict] | None = None) -> list[float]:
+    main = (analysis.get("rushes") or {}).get("main") or {}
+    offset = float(main.get("offset") or 0.0)
+    ranked = sorted(main.get("activity") or [], key=lambda row: (-float(row.get("value") or 0.0), float(row["t"])))
+    picks: list[float] = []
+    for row in ranked:
+        value = round(float(row["t"]) + offset, 3)
+        if all(abs(value - previous) >= 2.0 for previous in picks):
+            picks.append(value)
+        if len(picks) >= count:
+            break
+    return picks or pick_frames(analysis, rush, count, words=words)
 
 
 def _face_at(track: list[dict], take_t: float) -> list[float] | None:
-    near = [s for s in track if s.get("box") and abs(float(s["t"]) - take_t) <= FACE_NEAR_S]
-    return min(near, key=lambda s: abs(float(s["t"]) - take_t))["box"] if near else None
+    near = [sample for sample in track if sample.get("box") and abs(float(sample["t"]) - take_t) <= FACE_NEAR_S]
+    return min(near, key=lambda sample: abs(float(sample["t"]) - take_t))["box"] if near else None
 
 
-def _text(ctx: Ctx, T: dict) -> str:
-    text = str(T["text"])
-    ed = (ctx.edits().get("thumbnail") or {}) if (ctx.take / "edits.json").exists() else {}
-    if ed.get("text"):
-        text = str(ed["text"])
-    elif text == "auto":
-        tt = read_artifact(ctx.w("thumb_text.json"), "thumb_text") if ctx.w("thumb_text.json").exists() else []
-        if tt:
-            text = tt[0]
-        else:  # no text from package: the title, if short enough to read at feed size (never the neutral title)
-            meta = read_artifact(ctx.o("meta.json"), "meta") if ctx.o("meta.json").exists() else {}
-            title = (meta.get("snippet") or {}).get("title", "")
-            text = title if len(title.split()) <= int(T["max_words"]) and title != NEUTRAL_TITLE else ""
-    return " ".join(text.split()[: int(T["max_words"])])
+def _title(ctx: Ctx) -> str:
+    meta = read_artifact(ctx.o("meta.json"), "meta") if ctx.o("meta.json").exists() else {}
+    return str((meta.get("snippet") or {}).get("title") or "Video")
 
 
-def assign_frames(specs: list[dict], picks: list[float], track: list[dict], off: float) -> list[float | None]:
-    """The frame (rush time) of each candidate. Text-behind templates (``layout.depth = behind``) take the pick with
-    the most headroom (the highest face-box top in the frame, so the crown has room for the tucked words); the others
-    take the remaining picks in rank order. Picks are reused only when there are fewer picks than candidates."""
-    if not picks:
-        return [None] * len(specs)
-
-    def headroom(t: float) -> float:
-        box = _face_at(track, t - off)
-        return float(box[1]) if box else -1.0
-
-    out: list[float | None] = [None] * len(specs)
-    free = list(picks)
-    for i, sp in enumerate(specs):
-        if (sp.get("layout") or {}).get("depth") == "behind":
-            pool = free or list(picks)
-            best = max(pool, key=headroom)
-            out[i] = best
-            if best in free:
-                free.remove(best)
-    for i in range(len(specs)):
-        if out[i] is None:
-            out[i] = free.pop(0) if free else picks[i % len(picks)]
-    return out
-
-
-def _grab(src: str, t: float, dst: Path) -> Path:
-    run(["ffmpeg", "-v", "error", "-nostdin", "-y", "-ss", f"{max(0.0, t):.3f}", "-i", src, "-frames:v", "1", str(dst)])
+def _grab(src: str, at: float, dst: Path, exposure: str = "", work_height: int = 0) -> Path:
+    """The frame at ``at`` as a PNG; with ``work_height`` at most that many lines tall (aspect kept)."""
+    cmd = ["ffmpeg", "-v", "error", "-nostdin", "-y", "-ss", f"{max(0.0, at):.3f}", "-i", src, "-frames:v", "1"]
+    filters = [f"scale=out_range=tv,setparams=range=tv,{exposure}"] if exposure else []
+    if work_height > 0:
+        filters.append(f"scale=-2:'min({int(work_height)},ih)'")
+    if filters:
+        cmd += ["-vf", ",".join(filters)]
+    run([*cmd, str(dst)])
     return dst
 
 
-# ------------------------------------------------------------------------------------------------- the stage
+MAX_EDGE_HALO = 3.0  # mean luma lift (0-255) of a ring just outside the cut-out over the plate; thumbnails.max_edge_halo
+
+
+def _phash(image: Image.Image) -> int:
+    gray = np.asarray(image.convert("L").resize((9, 8), Image.Resampling.LANCZOS), np.int16)
+    return int("".join("1" if value else "0" for value in (gray[:, 1:] > gray[:, :-1]).ravel()), 2)
+
+
+def _hash_distance(left: int, right: int) -> int:
+    return (left ^ right).bit_count()
+
+
+def _expressions_distinct(row: dict, other: dict) -> bool:
+    """The two picked frames show measurably different expressions, so a whole-frame hash (which cannot tell two
+    expressions of one locked-off camera apart) need not also differ. True when the picker measured both apart in its
+    first pass (``expression_distinct``; its fill pass keeps frames apart only in time), or when their expression
+    records are at least `EXPRESSION_DISTANCE` apart. Merely having a measured face proves nothing."""
+    if row.get("expression_distinct") and other.get("expression_distinct"):
+        return True
+    distance = expression_distance(row.get("expression"), other.get("expression"))
+    return distance is not None and distance >= EXPRESSION_DISTANCE
+
+
+def flattering_first(rows: list[dict]) -> list[dict]:
+    """The picked rows a thumbnail may use, best first: when any frame passes `frame_flattering` (eyes open, mouth
+    closed or smiling, face sharp; a manual pick always passes), only those; an unflattering frame (mid-word, eyes
+    narrowed, face not measured) is never chosen over repeating a flattering one. With no flattering frame at all (no
+    face measure), every row stays, in the picker's order, and the stage flags each card."""
+    good = [row for row in rows if frame_flattering(row)[0]]
+    return good or list(rows)
+
+
+def expression_note(candidates: list[dict]) -> str | None:
+    """Say when no picked frame shows an engaged expression. The picker ranks a smile (closed-mouth, or a grin that
+    passes `real_smile`) above every neutral face, so when every measured pick is neutral the take had no usable smile
+    and the cards say so instead of passing a flat face off as the best the take offers."""
+    labels = [((row.get("score") or {}).get("expression") or {}).get("expression") for row in candidates]
+    measured = [label for label in labels if label]
+    if not measured or "smile" in measured:
+        return None
+    return "no engaged expression: no smiling frame passed the flattering checks, so every pick is a neutral face"
+
+
+def _distinct_frames(
+    rows: list[dict], rush: Path, work: Path, count: int, minimum: int, exposure: str = "", work_height: int = 0
+) -> list[dict]:
+    """Up to ``count`` picked frames that differ in time and picture. With ``work_height`` (``thumbnails.work_height``)
+    the distinctness check reads each frame at most that tall and only a kept frame is extracted again at the source's
+    full resolution (its cut-out and composite need every pixel)."""
+    selected: list[dict] = []
+    for row in flattering_first(rows):
+        at = float(row["t"])
+        path = _grab(str(rush), at, work / f"candidate-{len(selected) + 1}-{at:.3f}.png", exposure, work_height)
+        value = _phash(Image.open(path))
+        if selected and (
+            any(abs(at - old["t"]) < 0.45 for old in selected)
+            or any(
+                _hash_distance(value, old["phash"]) < minimum for old in selected if not _expressions_distinct(row, old["score"])
+            )
+        ):
+            path.unlink(missing_ok=True)
+            continue
+        if work_height > 0:
+            _grab(str(rush), at, path, exposure)
+        selected.append({"t": at, "path": path, "phash": value, "score": row})
+        if len(selected) >= count:
+            break
+    return selected
+
+
+def _rough_colour(path: Path) -> str:
+    rgb = np.asarray(Image.open(path).convert("RGB").resize((1, 1)), np.uint8)[0, 0]
+    names = ("red", "green", "blue")
+    if int(rgb.max()) - int(rgb.min()) < 24:
+        return "dark neutral" if rgb.mean() < 100 else "light neutral"
+    return f"mostly {names[int(np.argmax(rgb))]}"
+
+
+def _plate_description(kind: str, path: Path, what: str) -> str:
+    return f"{kind}, {_rough_colour(path)}, {what}"
+
+
+def _transcript_excerpt(words: list[dict], at: float, limit: int = 2400) -> str:
+    nearby = [str(row.get("w") or "") for row in words if at - 12 <= float(row.get("t0") or 0) <= at + 12]
+    return " ".join(nearby)[:limit]
+
+
+def _onscreen_text(graphics: dict) -> list[str]:
+    out = []
+    for cue in graphics.get("cues") or []:
+        params = cue.get("params") or {}
+        text = " | ".join(str(params.get(key) or "").strip() for key in ("title", "subtitle", "text", "value") if params.get(key))
+        if text:
+            out.append(text[:500])
+    return out[:20]
+
+
+def _frame_notes(row: dict, earlier: list[str]) -> str:
+    expression = row.get("expression") or {}
+    parts = [
+        f"picked at {float(row.get('t') or 0):.2f}s",
+        f"eye openness {row.get('eye_open')}",
+        f"smile {expression.get('smile')}",
+    ]
+    if earlier:
+        parts.append("earlier candidate headlines (choose different wording, plate, or side): " + "; ".join(earlier))
+    return "; ".join(parts)
+
+
+def _plain_alpha(frame: np.ndarray) -> np.ndarray:
+    height, width = frame.shape[:2]
+    mask = Image.new("L", (width, height), 0)
+    margin = max(2, round(min(width, height) * 0.025))
+    ImageDraw.Draw(mask).rounded_rectangle(
+        (margin, margin, width - margin, height - margin), radius=max(8, height // 24), fill=255
+    )
+    return np.asarray(mask, np.float32) / 255.0
+
+
+def _creative_record(result: Any) -> dict[str, Any]:
+    successful = next((attempt for attempt in reversed(result.attempts) if attempt.get("ok")), {})
+    return {
+        "tier": result.source,
+        "model": successful.get("model"),
+        "attempts": result.attempts,
+        "flags": result.flags,
+    }
+
+
+def _provider_enabled(ctx: Ctx) -> bool:
+    settings = ctx.profile.section("generate")
+    return (
+        bool(ctx.p("thumbnails.provider_plate", True))
+        and bool(settings.get("enabled"))
+        and str(settings.get("provider") or "auto") != "none"
+    )
+
+
+def _plate_usable(path: Path, *, footage: bool) -> tuple[bool, str]:
+    gate = getattr(assemble_module, "plate_usable", None)
+    if not callable(gate):
+        return True, "plate edge gate unavailable"
+    try:
+        result = gate(path, footage=footage)
+    except (AttributeError, OSError, TypeError, ValueError) as error:
+        return False, str(error)
+    if isinstance(result, tuple) and len(result) >= 2:
+        return bool(result[0]), str(result[1])
+    return bool(result), "plate edge gate"
+
+
+def _procedural_plate(ctx: Ctx, title: str, size: tuple[int, int], work: Path, index: int) -> Path:
+    result = generate_image(
+        f"abstract background plate for {title}",
+        size,
+        ctx={"generate": {"enabled": False}, "brand_values.accent_color": ctx.p("brand_values.accent_color", "#5965f2")},
+        seed=index,
+        cache_dir=work / "generated",
+    )
+    if result.path is None:
+        raise RushesError("stage_failed", "the deterministic thumbnail plate could not be written")
+    return result.path
+
+
+def _offered_assets(
+    ctx: Ctx,
+    title: str,
+    size: tuple[int, int],
+    work: Path,
+    index: int,
+    broll: list[dict],
+    context: list[Path],
+    panel_choices: dict[Path, Any],
+) -> tuple[dict[str, dict[str, Any]], dict[str, Path], list[dict], list[dict], list[str]]:
+    notes: list[str] = []
+    plates: dict[str, dict[str, Any]] = {}
+    panels: dict[str, Path] = {}
+    offered_plates: list[dict] = []
+    offered_panels: list[dict] = []
+
+    procedural = _procedural_plate(ctx, title, size, work, index)
+    plates["procedural"] = {"path": procedural, "kind": "procedural"}
+    offered_plates.append(
+        {
+            "id": "procedural",
+            "kind": "procedural",
+            "description": _plate_description("procedural plate", procedural, "abstract local background"),
+        }
+    )
+
+    for position, row in enumerate(broll[:3], 1):
+        path = _grab(str(row["file"]), float(row["t"]), work / f"broll-{index}-{position}.png")
+        asset_id = f"broll-{position}"
+        usable_plate, reason = _plate_usable(path, footage=True)
+        if not usable_plate:
+            notes.append(f"{asset_id}: skipped unusable plate: {reason}")
+            path.unlink(missing_ok=True)
+            continue
+        plates[asset_id] = {"path": path, "kind": "broll"}
+        offered_plates.append(
+            {
+                "id": asset_id,
+                "kind": "broll",
+                "description": _plate_description("edit B-roll", path, "a frame already used by the edit"),
+            }
+        )
+
+    for position, path in enumerate(context[:3], 1):
+        asset_id = f"screen-{position}"
+        choice = panel_choices[path]
+        if choice.crop is None:
+            notes.append(f"{asset_id}: {choice.reason}")
+            continue
+        cropped_path = work / f"screen-{index}-{position}-panel-crop.png"
+        Image.open(path).convert("RGB").crop(choice.crop).save(cropped_path)
+        usable_plate, reason = _plate_usable(cropped_path, footage=True)
+        if usable_plate:
+            plates[asset_id] = {"path": cropped_path, "kind": "screen"}
+            offered_plates.append(
+                {
+                    "id": asset_id,
+                    "kind": "screen",
+                    "description": _plate_description(
+                        "screen panel crop", cropped_path, "privacy-checked content from the video's own screen recording"
+                    ),
+                }
+            )
+        else:
+            notes.append(f"{asset_id}: skipped unusable plate: {reason}")
+        panel_id = f"panel-{position}"
+        panels[panel_id] = path
+        offered_panels.append(
+            {
+                "id": panel_id,
+                "description": _plate_description("screen panel", cropped_path, "privacy-checked main-source detail"),
+            }
+        )
+
+    return plates, panels, offered_plates, offered_panels, notes
+
+
+def _provider_plate(
+    ctx: Ctx,
+    topic: str,
+    size: tuple[int, int],
+    work: Path,
+    cache: dict[str, Any],
+) -> Any:
+    if topic not in cache:
+        log(f"INFO: thumbnails: plate prompt: {topic}")
+        cache[topic] = generate_image(topic, size, ctx=ctx, seed=0, cache_dir=work / "generated-provider")
+    return cache[topic]
+
+
+def _gate_results(
+    metrics: dict[str, Any],
+    row: dict,
+    face: bool,
+    redacted: bool,
+    duplicate_distance: int | None,
+    minimum_distance: int,
+    canvas_height: int,
+    max_edge_halo: float = MAX_EDGE_HALO,
+) -> dict[str, bool]:
+    eye = row.get("eye_open")
+    return {
+        "face_present": face,
+        "eyes_open": eye is not None
+        and float(eye) >= float((row.get("limits") or {}).get("min_eye_open", LIMITS["min_eye_open"])),
+        "redaction_privacy": not redacted,
+        "legible_at_320": float(metrics["min_text_height_px_at_320"]) >= MIN_TEXT_HEIGHT_320,
+        "skin_not_clipped": float(metrics["skin_clipped_fraction"]) <= 0.005,
+        "text_not_clipped": not bool(metrics["text_clipped"]),
+        "subject_vertical_edge": float(metrics.get("subject_straight_vertical_edge_px", 0)) < canvas_height * 0.12,
+        "subject_not_bleeding": not bool(metrics["subject_bleeds_off_frame"]),
+        "distinct_candidate": duplicate_distance is None or duplicate_distance >= minimum_distance,
+        "edge_halo": float(metrics.get("edge_halo", 0.0)) <= max_edge_halo,
+    }
+
+
+def _subject_stills(
+    ctx: Ctx, work: Path, rush: Path, faces: list[dict], offset: float, limits: dict[str, float]
+) -> tuple[list[dict], list[dict]]:
+    """Score every ``thumbnails.subject_still`` with the picker's gates: ``(candidates that passed, records of all)``.
+    A record names the still as written, its hash, the verdict and the reason, and is kept in ``thumbnails.json``."""
+    written_paths = subject_still.resolve(ctx.p("thumbnails.subject_still", []), _still_bases(ctx))
+    if not written_paths:
+        return [], []
+    records: list[dict] = []
+    todo: list[tuple[dict, Path]] = []
+    for position, (written, path) in enumerate(written_paths, 1):
+        record: dict[str, Any] = {"path": written, "accepted": False, "reason": None}
+        records.append(record)
+        if path is None:
+            record["reason"] = "file not found (a relative path is read beside the profile, then in the take folder)"
+            continue
+        ok, why = subject_still.validate(path)
+        record["sha256"] = subject_still.sha256_of(path)
+        if not ok:
+            record["reason"] = why
+            continue
+        todo.append((record, subject_still.working_copy(path, work / f"still-{position}.png")))
+    for record in records:
+        if record["reason"]:
+            log(f"WARNING: thumbnails: subject still {record['path']} not used: {record['reason']}")
+    if not todo:
+        return [], records
+    measure = default_measure()
+    try:
+        baseline = subject_still.take_baseline(rush, faces, offset, measure)
+        candidates: list[dict] = []
+        for record, copy in todo:
+            verdict = subject_still.score(copy, measure, baseline, limits)
+            record["accepted"] = bool(verdict["pass"])
+            record["reason"] = verdict["reason"]
+            record["scores"] = {k: v for k, v in verdict.items() if k not in ("pass", "reason", "limits")}
+            if not verdict["pass"]:
+                log(f"WARNING: thumbnails: subject still {record['path']} not used: {verdict['reason']}")
+                continue
+            image = Image.open(copy)
+            candidates.append(
+                {
+                    "t": None,
+                    "path": copy,
+                    "phash": _phash(image),
+                    "score": {**verdict, "total": verdict.get("total", 0.0)},
+                    "subject_still": record,
+                    "face_box": verdict["face_box_px"],
+                }
+            )
+        return candidates, records
+    finally:
+        close = getattr(measure, "close", None)
+        if close:
+            close()
+
+
+def _subject_source(candidate: dict, still_records: list[dict], role: str) -> dict[str, Any]:
+    """Where the card's face came from and why: the supplied still (it passed every gate and is preferred) or a take
+    frame (with the reason each supplied still was passed over, when there are any)."""
+    still = candidate.get("subject_still")
+    if still:
+        return {
+            "kind": "still",
+            "path": still["path"],
+            "sha256": still.get("sha256"),
+            "reason": "supplied still: it passed every subject check, so it is preferred over a take frame",
+        }
+    source: dict[str, Any] = {"kind": "frame", "role": role, "source_t": candidate["t"]}
+    if candidate["t"] is None:
+        source["reason"] = "no usable face frame in the take"
+    elif still_records:
+        source["reason"] = "take frame: " + (
+            "no supplied still passed the subject checks"
+            if not any(record["accepted"] for record in still_records)
+            else "every still that passed already has its own candidate"
+        )
+        source["stills_passed_over"] = [
+            {"path": record["path"], "reason": record["reason"]} for record in still_records if not record["accepted"]
+        ]
+    else:
+        source["reason"] = "best take frame"
+    return source
+
+
+def thumbnail_style(setting: str, rows: list[dict], has_face: bool) -> str:
+    """``face`` or ``band``: ``auto`` takes the headline band when the take has no presenter frame that passes the
+    face gates (no face, or none flattering), else the face-led design."""
+    if setting in ("face", "band"):
+        return setting
+    flattering = has_face and any(frame_flattering(row)[0] for row in rows)
+    return "face" if flattering else "band"
+
+
+def _band_frames(
+    rows: list[dict],
+    rush: Path,
+    exposure: str,
+    broll: list[dict],
+    work: Path,
+    count: int,
+    minimum: int,
+) -> list[dict]:
+    """Up to ``count`` real frames for band thumbnails, presenter and footage alternating (presenter first) so the
+    candidates differ in idea: flattering presenter picks at least ``MIN_GAP_S`` apart, then the edit's strongest
+    B-roll frames that pass the plate gate, kept apart by perceptual hash."""
+    presenter: list[dict] = []
+    flattering = [row for row in rows if frame_flattering(row)[0]]
+    for row in flattering or ([] if any(row.get("eye_open") is not None for row in rows) else rows):
+        at = float(row["t"])
+        if all(abs(at - old["t"]) >= MIN_GAP_S for old in presenter):
+            presenter.append({"t": at, "row": row, "kind": "presenter"})
+        if len(presenter) >= count:
+            break
+    footage: list[dict] = []
+    hashes: list[int] = []
+    for position, row in enumerate(broll, 1):
+        path = _grab(str(row["file"]), float(row["t"]), work / f"band-broll-{position}.png")
+        usable_frame, _reason = _plate_usable(path, footage=True)
+        value = _phash(Image.open(path))
+        if not usable_frame or any(_hash_distance(value, old) < minimum for old in hashes):
+            path.unlink(missing_ok=True)
+            continue
+        hashes.append(value)
+        footage.append({"t": None, "path": path, "kind": "broll", "insert": row.get("insert")})
+    picked: list[dict] = []
+    for index in range(max(len(presenter), len(footage))):
+        picked += [pool[index] for pool in (presenter, footage) if index < len(pool)]
+    picked = picked[:count]
+    for index, item in enumerate(picked, 1):
+        if item["kind"] == "presenter":
+            item["path"] = _grab(str(rush), item["t"], work / f"band-{index}-{item['t']:.3f}.png", exposure)
+    return picked
+
+
+def _band_thumbnails(
+    ctx: Ctx,
+    *,
+    rows: list[dict],
+    rush: Path,
+    exposure: str,
+    presenter: dict,
+    offset: float,
+    words: list[dict],
+    graphics: dict,
+    broll: list[dict],
+    title: str,
+    canvas: tuple[int, int],
+    work: Path,
+    count: int,
+) -> tuple[list[dict], float]:
+    """The headline-band style (`rushes.thumbs.band`): one real frame per candidate, one band, one line."""
+    from ..thumbs.band import fallback_headlines, headline_words, render_band  # noqa: PLC0415
+    from ..thumbs.cutout import detect_faces  # noqa: PLC0415
+
+    settings = ctx.profile.section("thumbnails")
+    band = dict(settings.get("band") or {})
+    frames = _band_frames(rows, rush, exposure, broll, work, count, int(settings.get("min_phash_distance", 10)))
+    notes: list[str] = []
+    if not frames:
+        notes.append("no usable real frame: the procedural plate was used")
+        plate = _procedural_plate(ctx, title, canvas, work, 0)
+        frames = [{"t": None, "path": plate, "kind": "procedural"}]
+    if len(frames) < count:
+        notes.append(f"only {len(frames)} distinct real frame(s) for {count} candidates: frames repeat with new headlines")
+        frames = [frames[index % len(frames)] for index in range(count)]
+    face_track = [sample for sample in presenter.get("faces") or [] if sample.get("box")]
+    cfg = ctx.profile.tree()
+    fallbacks = fallback_headlines(list(graphics.get("cues") or []), title)
+    render_seconds = 0.0
+    cards: list[dict] = []
+    prior_headlines: list[str] = []
+    prior_directions: list[dict[str, Any]] = []
+    for index, item in enumerate(frames, 1):
+        image = Image.open(item["path"]).convert("RGB")
+        detected = detect_faces(image)
+        faces = [
+            [box[0] * image.width, box[1] * image.height, box[2] * image.width, box[3] * image.height] for box in detected or []
+        ]
+        if item["kind"] == "presenter" and not faces and (track := _face_at(face_track, float(item["t"]) - offset)):
+            faces = [[track[0] * image.width, track[1] * image.height, track[2] * image.width, track[3] * image.height]]
+        request = CreativeRequest(
+            title=title,
+            transcript_excerpt=_transcript_excerpt(words, float(item["t"] or 0.0)),
+            onscreen_text=_onscreen_text(graphics),
+            frame_notes=_frame_notes(item.get("row") or {}, prior_headlines),
+            canvas={"width": canvas[0], "height": canvas[1]},
+            send_frames=False,
+            frames=[],
+            earlier_candidates=prior_directions,
+            frame_repeated=any(frame is item for frame in frames[: index - 1]),
+        )
+        creative = write_creative(cfg, request)
+        series = str(band.get("series_text") or "")
+        if series or (creative.brief and creative.source != "fallback"):
+            lines = list((creative.brief or {}).get("lines") or [])
+            line_words, accent = headline_words(lines, series, title)
+        else:
+            line_words, accent = fallbacks[(index - 1) % len(fallbacks)]
+        render_started = time.monotonic()
+        result = render_band(
+            np.asarray(image, np.uint8),
+            canvas,
+            line_words,
+            accent,
+            faces=faces,
+            position=str(band.get("position") or "auto"),
+            accent=str(band.get("accent") or "auto"),
+        )
+        render_seconds += time.monotonic() - render_started
+        output = ctx.o(f"thumbnail_{index}.jpg")
+        output.parent.mkdir(parents=True, exist_ok=True)
+        result.image.save(output, quality=94, subsampling=0)
+        brief_file = work / f"brief_{index}.json"
+        brief_file.write_text(json.dumps({**result.brief, "frame": str(item["path"])}, indent=2, sort_keys=True) + "\n")
+        headline = " ".join(line_words)
+        prior_headlines.append(headline)
+        prior_directions.append({"headline": headline, "plate": item["kind"], "subject_side": None, "mood": None})
+        reasons = [f"band gate failed: {name.replace('_', ' ')}" for name, ok in result.gates.items() if not ok]
+        if creative.source == "fallback" and not series:
+            reasons.append("no creative model answered: the headline comes from the edit's own cards or title")
+        if item["kind"] == "procedural":
+            reasons.append("no real frame: the procedural plate was used")
+        cards.append(
+            {
+                "file": str(output),
+                "brief": str(brief_file),
+                "source_t": item["t"],
+                "subject_role": None,
+                "layout": "band",
+                "text": headline,
+                "creative": _creative_record(creative),
+                "cutout": None,
+                "face_reason": None,
+                "plates": [
+                    {
+                        "id": item["kind"],
+                        "kind": item["kind"],
+                        "description": _plate_description(item["kind"], Path(item["path"]), "the full-bleed frame"),
+                    }
+                ],
+                "panels": [],
+                "notices": list(notes),
+                "compositor": result.metrics,
+                "gate_results": result.metrics,
+                "gates": result.gates,
+                "pass": all(result.gates.values()),
+                "needs_a_look": bool(reasons),
+                "needs_a_look_reasons": reasons,
+                "frame_scores": dict(item.get("row") or {}),
+            }
+        )
+    return cards, render_seconds
+
+
 @stage(
     "thumbnails",
+    version=8,
     reads=[
         "thumbnails",
+        "generate",
+        "llm",
         "brand_values",
-        "matte.enabled",  # the cut-out's engine: not matte.refine, which the cut-out never uses
+        "skin.enabled",
+        "skin.strength",
+        "matte.enabled",
         "matte.engine",
         "matte.params",
         "plugins.allow",
@@ -253,146 +823,421 @@ def _grab(src: str, t: float, dst: Path) -> Path:
     inputs=_inputs,
     outputs=["out/thumbnails.json"],
     tool="ffmpeg",
-    engine="thumbnails",
     needs=[
-        *(f"work/{n}.json" for n in ("edl", "ingest", "analysis", "thumb_text", "redact", "words")),
+        *(f"work/{name}.json" for name in ("edl", "ingest", "analysis", "picture", "redact", "words")),
+        "work/graphics.json",
+        "work/broll.json",
         "out/meta.json",
     ],
     writes=["work/thumbs/**", f"work/{MATTE_FP}", "out/thumbnail_*.jpg"],
 )
 def thumbnails(ctx: Ctx) -> None:
-    """Real frames, real cut-outs, HTML templates; every candidate scored at feed size and ranked."""
-    T = ctx.profile.section("thumbnails")
-    n = int(T["count"])
+    """Write distinct compositor-directed candidates and their complete briefs."""
+    ctx.events.set_lane("cpu")
+    settings = ctx.profile.section("thumbnails")
+    count = int(settings["count"])
     work = ctx.w(DIR)
-    shutil.rmtree(work, ignore_errors=True)
+    if work.is_dir():
+        for stale in work.glob("candidate-*"):
+            if stale.is_dir():
+                shutil.rmtree(stale, ignore_errors=True)
+    work.mkdir(parents=True, exist_ok=True)
+    ctx.o("thumbnails.json").unlink(missing_ok=True)
     for old in ctx.o("thumbnails.json").parent.glob("thumbnail_*.jpg"):
         old.unlink()
-    if n <= 0:
-        write_artifact(ctx.o("thumbnails.json"), "thumbnails", [])
-        return
-    work.mkdir(parents=True)
-    W, H = int(T["width"]), int(T["height"])
-    edl, ing = read_artifact(ctx.w("edl.json"), "edl"), read_artifact(ctx.w("ingest.json"), "ingest")
-    redacted = redaction_windows(ctx, edl["pieces"])
-    ana = candidate_analysis(ctx, edl, ing, redacted)
-    main = ana["rushes"]["main"]
-    off = float(main.get("offset") or 0.0)
-    rush = Path(ing["main"])
-    words = read_artifact(ctx.w("words.json"), "words") if ctx.w("words.json").exists() else None
-    picks = pick_frames(ana, rush, n, words=words)
-    ed = (ctx.edits().get("thumbnail") or {}) if (ctx.take / "edits.json").exists() else {}
-    if ed.get("frame") is not None and usable(float(ed["frame"]), edl["pieces"], redacted):
-        picks = [float(ed["frame"]) + off, *[p for p in picks if abs(p - float(ed["frame"]) - off) > 0.5]][:n]
-    no_frame_reason = None
-    if not picks:
-        no_frame_reason = "every candidate frame is inside a redaction window" if redacted else "no usable frame"
-        log(f"thumbnails: {no_frame_reason}; text layouts on a plain surface")
-    text = _text(ctx, T)
-    B = ctx.profile.section("brand_values")
-    family, fdir = str(B.get("font") or ""), str(B.get("font_dir") or "")
-    font = font_file(family, fdir)
-    accent = B.get("accent_color") or None
-    names = list(T["templates"])
-    if not names:
-        raise RushesError("profile_invalid", "thumbnails.templates is empty", fix='e.g. ["thumbnail/split"]')
-    tdirs = []
-    for name in names:
-        d = resolve(name)
-        errs = lint_template(d)
-        if errs:
-            raise RushesError("stage_failed", f"template {name} fails the lint: {errs[0]}", fix="fix the template")
-        tdirs.append((name, d, load_spec(d)))
-    engine = ctx.engines.select("thumbnails")
-    face_track = [s for s in main.get("faces") or [] if s.get("box")]
-    matte, matte_reason = None, None
-    if face_track and picks:
-        matte, matte_reason = _cutout_engine(ctx)
-    base_reason = main.get("face_reason") or ("no face in the kept footage" if not face_track else None)
-    cuts: dict[float, tuple[Path, dict] | None] = {}
-    cards = []
-    order = assign_frames([tdirs[i % len(tdirs)][2] for i in range(n)], picks, face_track, off)
-    for i in range(n):
-        name, tdir, spec = tdirs[i % len(tdirs)]
-        t = order[i]
-        cdir = work / f"cand_{i + 1}"
-        frame_img, subject, face_px, cut_info, reason = None, None, None, None, no_frame_reason or base_reason
-        if t is not None:
-            fpath = _grab(str(rush), t, work / f"frame_{t:.3f}.png")
-            frame_img = Image.open(fpath).convert("RGB")
-            fw, fh = frame_img.size
-            box = _face_at(face_track, t - off)
-            if box is not None:
-                face_px = [box[0] * fw, box[1] * fh, box[2] * fw, box[3] * fh]
-                if matte is None:
-                    reason = matte_reason or "no matte engine"
-                else:
-                    if t not in cuts:
-                        try:
-                            cuts[t] = cutout(fpath, matte)
-                        except RushesError as e:
-                            cuts[t] = None
-                            log(f"thumbnails: cut-out at {t:.2f} s failed: {e.message}")
-                            mid = _cutout_missing(ctx, matte)  # the worker fell back here, where the model is missing
-                            if mid:
-                                degraded(ctx, [mid], "thumbnails: no subject cut-out (text layouts only)")
-                    got = cuts[t]
-                    if got is None or got[1].get("reason"):
-                        reason = (got[1].get("reason") if got else None) or "the cut-out failed"
-                    else:
-                        subject = Image.open(got[0])
-                        cut_info = {k: v for k, v in got[1].items() if k != "file"} | {"file": str(got[0])}
-                        if got[1].get("face"):
-                            face_px = got[1]["face"]
-                        reason = None
-            elif not reason:
-                reason = "no face at this frame"
-        face_max = float(T["face_range"][1])
-        scene, assets = build(spec, frame_img, subject, face_px, text, cdir, W, H, font=font, accent=accent, face_max=face_max)
-        if scene["reasons"].get("layout"):
-            reason = scene["reasons"]["layout"]
-        res = engine.run(ThumbReq(tdir, scene, assets, W, H, family, fdir), ctx)
-        words = decode_words(res.mask, scene)
-        png = cdir / "thumb.png"
-        shutil.copyfile(res.png, png)
-        shutil.rmtree(Path(res.png).parent, ignore_errors=True)
-        spec_s = {"text": text, "max_words": T["max_words"], "min_contrast": T["min_contrast"], "face_range": T["face_range"]}
-        card = scorecard(png, words, spec_s | {"face_box": scene["face_box"]})
-        sub_a = np.asarray(Image.open(assets["subject.png"]))[..., 3] / 255.0 if scene.get("subject") else None
-        occ = occlusion(words, sub_a) if scene["depth"] == "behind" else scene["occlusion"]
-        if occ["max_letter_hidden"] > 0.30 or occ["first_letter_hidden"] > 0:
-            card["pass"] = False
-            card["fails"].append("occlusion")
-        feed = cdir / "feed_320.jpg"
-        im = Image.open(png)
-        im.resize((FEED_W, round(H * FEED_W / W)), Image.LANCZOS).save(feed, quality=92)
-        card.update(
-            template=name,
-            layout=scene["layout"],
-            depth=scene["depth"],
-            depth_reason=scene["reasons"].get("depth"),
-            occlusion=occ,
-            engine=engine.manifest.id,
-            text=text,
-            source_t=round(t, 3) if t is not None else None,
-            cutout=cut_info,
-            face_reason=reason if scene["layout"] == "text" else None,
-            callout=scene.get("callout"),
-            word_boxes=public_words(words),
-            _png=str(png),
-            _feed=str(feed),
+    if count <= 0:
+        write_artifact(
+            ctx.o("thumbnails.json"),
+            "thumbnails",
+            {"items": [], "lane": "cpu", "timings": {key: 0.0 for key in ("pick", "score", "cutout", "render")}},
         )
+        return
+
+    started = time.monotonic()
+    width, height = int(settings["width"]), int(settings["height"])
+    edl = read_artifact(ctx.w("edl.json"), "edl")
+    ingest = read_artifact(ctx.w("ingest.json"), "ingest")
+    raw_analysis = read_artifact(ctx.w("analysis.json"), "analysis") if ctx.w("analysis.json").exists() else {}
+    redacted = redaction_windows(ctx, edl["pieces"])
+    role = presenter_role(ctx, ingest, raw_analysis)
+    analysis = candidate_analysis(ctx, edl, ingest, redacted, role, whole_take=True)
+    presenter = analysis["rushes"][role]
+    offset = float(presenter.get("offset") or 0.0)
+    rush = Path(ingest[role])
+    plan = read_artifact(ctx.w("picture.json"), "picture") if ctx.w("picture.json").exists() else {}
+    exposure = filter_for(((plan.get("exposure") or {}).get("roles") or {}).get(role))
+    words = read_artifact(ctx.w("words.json"), "words") if ctx.w("words.json").exists() else []
+    title = _title(ctx)
+    graphics = read_artifact(ctx.w("graphics.json"), "graphics") if ctx.w("graphics.json").exists() else {}
+    broll_doc = read_artifact(ctx.w("broll.json"), "broll") if ctx.w("broll.json").exists() else {}
+    limits = {key: float(settings.get(key, value)) for key, value in LIMITS.items()}
+    threads = ctx.compute_threads()
+    work_height = max(0, int(settings.get("work_height", 0) or 0))
+
+    def report(fraction: float, message: str) -> None:
+        fraction = min(1.0, max(0.0, fraction))
+        spent = time.monotonic() - started
+        eta = spent * (1 - fraction) / fraction if fraction > 0.02 else None
+        ctx.events.progress(fraction=fraction, eta_s=None if eta is None else round(eta, 1), message=message)
+
+    style_setting = str(settings.get("style", "face") or "face")
+    still_candidates: list[dict] = []
+    still_records: list[dict] = []
+    if style_setting == "band":  # the headline band is a full-bleed real frame: it has no place for a cut-out still
+        if ctx.p("thumbnails.subject_still", []):
+            log("WARNING: thumbnails: thumbnails.subject_still is not used by the headline band style (style = band)")
+    else:
+        report(0.0, "checking the supplied subject stills")
+        face_samples = [sample for sample in presenter.get("faces") or [] if sample.get("box")]
+        still_candidates, still_records = _subject_stills(ctx, work, rush, face_samples, offset, limits)
+    still_candidates = still_candidates[:count]
+    frames_wanted = count - len(still_candidates)
+
+    report(0.0, "picking candidate frames")
+    pick_started = time.monotonic()
+    rows = (
+        []
+        if frames_wanted <= 0
+        else pick_frame_scores(
+            analysis,
+            rush,
+            max(frames_wanted * 8, 24),
+            words=words,
+            limits=limits,
+            need=frames_wanted,
+            threads=threads,
+            on_progress=lambda fraction, message: report(PICK_SHARE * fraction, message),
+            max_candidates=int(settings.get("max_candidates", 120)),
+            decode_args=decoder_args(str(ctx.p("hardware.accel", "auto")), ctx.caps),
+            work_height=work_height,
+        )
+    )
+    manual = (ctx.edits().get("thumbnail") or {}).get("frame") if (ctx.take / "edits.json").exists() else None
+    if manual is not None and frames_wanted > 0 and not any(start <= float(manual) <= end for start, end in redacted):
+        rows.insert(0, {"t": float(manual) + offset, "manual": True, "limits": limits})
+    # A supplied still that passed is a flattering face, so auto keeps the face-led design.
+    style = "face" if still_candidates else thumbnail_style(style_setting, rows, bool(presenter.get("faces")))
+    if style == "band":
+        report(PICK_SHARE, "picked frames for the headline band")
+        band_started = time.monotonic()
+        cards, render_seconds = _band_thumbnails(
+            ctx,
+            rows=rows,
+            rush=rush,
+            exposure=exposure,
+            presenter=presenter,
+            offset=offset,
+            words=words,
+            graphics=graphics,
+            broll=broll_frames(broll_doc, ingest),
+            title=title,
+            canvas=(width, height),
+            work=work,
+            count=count,
+        )
+        timings = {
+            "pick": band_started - pick_started + (time.monotonic() - band_started - render_seconds),
+            "score": 0.0,
+            "cutout": 0.0,
+            "render": render_seconds,
+        }
+        write_artifact(ctx.o("thumbnails.json"), "thumbnails", {"items": cards, "lane": "cpu", "timings": timings})
+        return
+    candidates = [
+        *still_candidates,
+        *(
+            _distinct_frames(rows, rush, work, frames_wanted, int(settings.get("min_phash_distance", 10)), exposure, work_height)
+            if rows
+            else []
+        ),
+    ]
+    distinct_count = len(candidates)
+    if len(candidates) < count:
+        log(f"WARNING: thumbnails: only {len(candidates)} distinct usable frame(s) for {count} requested candidates")
+        if distinct_count:
+            candidates.extend(
+                {
+                    **candidates[index % distinct_count],
+                    "score": dict(candidates[index % distinct_count]["score"]),
+                    "repeated_frame": True,
+                }
+                for index in range(count - distinct_count)
+            )
+    pick_seconds = time.monotonic() - pick_started
+    neutral_note = expression_note(candidates)
+    if neutral_note:
+        log(f"INFO: thumbnails: {neutral_note}")
+    report(PICK_SHARE, f"picked {distinct_count} distinct candidate frames")
+
+    context_analysis = candidate_analysis(ctx, edl, ingest, redacted, "main")
+    # the main source is only a plate/panel source when it is NOT the presenter's own camera (a second copy of the face behind
+    # the cut-out is a defect, and a talking-head frame is not a screen to show)
+    own_camera = Path(ingest["main"]) == Path(rush) and bool(presenter.get("faces"))
+    context_times = [] if own_camera else context_frames(context_analysis, Path(ingest["main"]), max(3, count), words=words)
+    context_paths = [
+        _grab(str(ingest["main"]), at, work / f"context-{position}-{at:.3f}.png") for position, at in enumerate(context_times, 1)
+    ]
+    panel_choices = {path: choose_panel_crop(path) for path in context_paths}
+    for path, choice in panel_choices.items():
+        if choice.crop is None:
+            log(f"INFO: thumbnails: skipped screen panel {path.name}: {choice.reason}")
+    broll = broll_frames(broll_doc, ingest)
+    face_track = [sample for sample in presenter.get("faces") or [] if sample.get("box")]
+    matte, matte_reason = (
+        _cutout_engine(ctx)
+        if (face_track or still_candidates) and candidates
+        else (None, presenter.get("face_reason") or "no face")
+    )
+    matte_params = _thumbnail_matte_params(ctx, matte) if matte is not None else {}
+    cutout_seconds = 0.0
+    remote_cutout = False
+
+    if not candidates:
+        procedural = _procedural_plate(ctx, title, (width, height), work, 0)
+        candidates = [{"t": None, "path": procedural, "phash": _phash(Image.open(procedural)), "score": {"limits": limits}}]
+        candidates.extend(
+            {**candidates[0], "score": dict(candidates[0]["score"]), "repeated_frame": True} for _ in range(count - 1)
+        )
+
+    for candidate in candidates:
+        candidate["cutout"] = None
+        candidate["cutout_reason"] = matte_reason
+        candidate["face_present"] = False
+        if matte is None or (candidate["t"] is None and not candidate.get("subject_still")):
+            continue
+        if candidate.get("subject_still"):
+            face_box = list(candidate["face_box"])  # measured on the still itself (x, y, w, h px)
+            candidate["face_present"] = True
+        else:
+            face = _face_at(face_track, float(candidate["t"]) - offset)
+            if face is None:
+                candidate["cutout_reason"] = "no face near the picked frame"
+                continue
+            candidate["face_present"] = True
+            image = Image.open(candidate["path"])
+            face_box = [face[0] * image.width, face[1] * image.height, face[2] * image.width, face[3] * image.height]
+        cut_started = time.monotonic()
+        try:
+            candidate["cutout"] = cached_cutout(
+                candidate["path"],
+                matte,
+                work / "matte-cache",
+                face_box=face_box,
+                # The compositor owns thumbnail retouch so the profile setting
+                # is applied once, after assembly has established the face zone.
+                skin_strength=0.0,
+                accent=ctx.p("brand_values.accent_color", "#5965f2"),
+                engine_params=matte_params,
+                defringe_px=float(settings.get("defringe_px", 40.0)),
+                threads=threads,
+                head_crop=True,
+            )
+            candidate["cutout_reason"] = candidate["cutout"][1].get("reason")
+            remote_cutout |= str(candidate["cutout"][1].get("backend") or "").startswith("remote:")
+        except (RushesError, OSError, ValueError) as error:
+            candidate["cutout_reason"] = str(getattr(error, "message", error))
+        cutout_seconds += time.monotonic() - cut_started
+    if remote_cutout:
+        ctx.events.set_lane("cpu + remote GPU (cut-out)")
+
+    cards: list[dict[str, Any]] = []
+    prior_headlines: list[str] = []
+    prior_directions: list[dict[str, Any]] = []
+    provider_cache: dict[str, Any] = {}
+    output_hashes: list[int] = []
+    render_started = time.monotonic()
+    score_seconds = 0.0
+    cfg = ctx.profile.tree()
+    for index, candidate in enumerate(candidates[:count], 1):
+        report(PICK_SHARE + (1 - PICK_SHARE) * ((index - 1) / max(1, len(candidates[:count]))), f"thumbnail {index}: directing")
+        candidate_work = work / f"candidate-{index}"
+        candidate_work.mkdir(parents=True, exist_ok=True)
+        original = np.asarray(Image.open(candidate["path"]).convert("RGB"), np.uint8)
+        cutout_info = None
+        has_matte = candidate["cutout"] is not None and not candidate["cutout_reason"]
+        if has_matte:
+            cutout_path, cutout_info = candidate["cutout"]
+            rgba = np.asarray(Image.open(cutout_path).convert("RGBA"), np.uint8)
+            frame_rgb, alpha = rgba[..., :3], rgba[..., 3].astype(np.float32) / 255.0
+        else:
+            frame_rgb, alpha = original, _plain_alpha(original)
+
+        plates, panels, offered_plates, offered_panels, asset_notes = _offered_assets(
+            ctx, title, (width, height), candidate_work, index, broll, context_paths, panel_choices
+        )
+        send_frames = bool(ctx.p("thumbnails.creative.send_frames", False))
+        request = CreativeRequest(
+            title=title,
+            transcript_excerpt=_transcript_excerpt(words, float(candidate["t"] or 0.0)),
+            onscreen_text=_onscreen_text(graphics),
+            frame_notes=_frame_notes(candidate["score"], prior_headlines),
+            canvas={"width": width, "height": height},
+            send_frames=send_frames,
+            frames=[Path(candidate["path"]).read_bytes()] if send_frames else [],
+            earlier_candidates=prior_directions,
+            frame_repeated=bool(candidate.get("repeated_frame")),
+        )
+        creative = write_creative(cfg, request)
+        creative_brief = dict(creative.brief or plain_creative(request))
+        provider_id = None
+        topic = creative_brief.get("plate_topic")
+        if _provider_enabled(ctx) and isinstance(topic, str) and topic:
+            generated = _provider_plate(ctx, topic, (width, height), work, provider_cache)
+            asset_notes.extend(generated.notices)
+            if generated.path is not None and generated.provider != "none":
+                usable_plate, reason = _plate_usable(generated.path, footage=False)
+                if usable_plate:
+                    provider_id = "provider"
+                    plates[provider_id] = {"path": generated.path, "kind": "provider", "prompt": topic}
+                    offered_plates.insert(
+                        0,
+                        {
+                            "id": provider_id,
+                            "kind": "provider",
+                            "description": _plate_description(
+                                "generated provider plate", generated.path, "generic-topic background with no supplied frames"
+                            ),
+                            "prompt": topic,
+                        },
+                    )
+                else:
+                    asset_notes.append(f"provider plate skipped as unusable: {reason}")
+            else:
+                asset_notes.append("provider plate unavailable; real footage or the procedural plate was used")
+
+        real_plate_ids = [asset_id for asset_id, asset in plates.items() if str(asset.get("kind")) in {"broll", "screen"}]
+        if provider_id is not None:
+            plate_id = provider_id
+        elif real_plate_ids:
+            plate_id = real_plate_ids[(index - 1) % len(real_plate_ids)]
+        else:
+            plate_id = "procedural"
+        panel_ids = list(panels) if not own_camera else []
+        panel_id = panel_ids[(index - 1) % len(panel_ids)] if panel_ids else None
+        creative_brief["plate"] = plate_id
+        creative_brief["panel"] = panel_id
+        if candidate["score"].get("head_cropped"):
+            creative_brief["head_cropped"] = True
+        inputs = AssembleInputs(
+            frame_rgb=frame_rgb,
+            alpha=alpha,
+            landmarks=detect_landmarks(frame_rgb) if has_matte else None,
+            plates=plates,
+            panels=panels,
+            canvas=(width, height),
+            workdir=candidate_work,
+            skin_enabled=bool(ctx.p("skin.enabled", False)),
+            skin_strength=float(ctx.p("skin.strength", 0.0)),
+        )
+        fallback_used = creative.source == "fallback"
+        try:
+            assembled = assemble(creative_brief, inputs)
+        except (ValueError, OSError) as error:
+            fallback_used = True
+            asset_notes.append(f"creative assembly fell back: {error}")
+            assembled = plain_brief(title, inputs)
+        rendered = render_brief(assembled.brief, base_dir=candidate_work, strict=False)
+        brief_file = work / f"brief_{index}.json"
+        brief_file.write_text(json.dumps(assembled.brief, indent=2, sort_keys=True) + "\n")
+        output = ctx.o(f"thumbnail_{index}.jpg")
+        output.parent.mkdir(parents=True, exist_ok=True)
+        rendered.image.save(output, quality=94, subsampling=0)
+        output_hash = _phash(rendered.image)
+        duplicate_distance = min((_hash_distance(output_hash, old) for old in output_hashes), default=None)
+        output_hashes.append(output_hash)
+        picked_redacted = candidate["t"] is not None and any(start <= float(candidate["t"]) <= end for start, end in redacted)
+        gates = _gate_results(
+            rendered.metrics,
+            candidate["score"],
+            bool(candidate["face_present"]),
+            picked_redacted,
+            duplicate_distance,
+            int(settings.get("min_phash_distance", 10)),
+            height,
+            float(settings.get("max_edge_halo", MAX_EDGE_HALO)),
+        )
+        scored_at = time.monotonic()
+        feed_score = score_candidate(
+            rendered.image,
+            layout_from_render(assembled.brief, rendered, face_present=bool(candidate["face_present"]) and has_matte),
+            settings.get("score"),
+        )
+        score_seconds += time.monotonic() - scored_at
+        gates.update(feed_score["gates"])
+        hard_failures = [name for name in ("skin_not_clipped", "subject_vertical_edge", "text_not_clipped") if not gates[name]]
+        reasons: list[str] = []
+        if fallback_used:
+            reasons.append("the creative tier used the honest plain fallback")
+        reasons.extend(f"compositor hard gate failed: {name.replace('_', ' ')}" for name in hard_failures)
+        if not candidate["face_present"]:
+            reasons.append("no face was detected for the chosen frame")
+        elif candidate["t"] is not None:
+            flattering, why = frame_flattering(candidate["score"])
+            if not flattering:
+                reasons.append(f"unflattering frame: {why}")
+        if not has_matte:
+            reasons.append(f"no subject matte: {candidate['cutout_reason'] or 'matte unavailable'}")
+        if str(creative_brief.get("plate")) not in plates:
+            reasons.append("the requested plate was unavailable; the procedural plate was used")
+        if creative_brief.get("panel") is not None and "panel" not in assembled.assets:
+            reasons.append("the requested panel was unavailable or failed its privacy check")
+        if not gates["edge_halo"]:
+            reasons.append(f"a bright halo rims the cut-out (edge_halo {float(rendered.metrics['edge_halo']):.1f})")
+        if "source edge visible: needs a look" in assembled.notes:
+            reasons.append("source edge visible: needs a look")
+        reasons.extend(note for note in asset_notes if note.startswith("provider plate unavailable"))
+        headline = " ".join(str(line.get("text") or "") for line in creative_brief.get("lines") or []).strip()
+        if headline:
+            prior_headlines.append(headline)
+            prior_directions.append(
+                {
+                    "headline": headline,
+                    "plate": creative_brief.get("plate"),
+                    "subject_side": creative_brief.get("subject_side"),
+                    "mood": creative_brief.get("mood"),
+                }
+            )
+        card = {
+            "file": str(output),
+            "brief": str(brief_file),
+            "source_t": candidate["t"],
+            "subject_role": role if candidate["t"] is not None else None,
+            "subject_source": _subject_source(candidate, still_records, role),
+            "layout": "subject" if has_matte else "plain",
+            "text": headline or title,
+            "creative": _creative_record(creative),
+            "cutout": cutout_info,
+            "face_reason": candidate["cutout_reason"],
+            "plates": [
+                {
+                    "id": item["id"],
+                    "kind": item["kind"],
+                    "description": item["description"],
+                    **({"prompt": item["prompt"]} if item.get("prompt") else {}),
+                }
+                for item in offered_plates
+            ],
+            "panels": offered_panels,
+            "notices": list(dict.fromkeys([*([neutral_note] if neutral_note else []), *asset_notes, *assembled.notes])),
+            "compositor": rendered.metrics,
+            "gate_results": {**rendered.metrics, "duplicate_distance": duplicate_distance},
+            "gates": gates,
+            "pass": all(gates.values()),
+            "needs_a_look": bool(reasons),
+            "needs_a_look_reasons": list(dict.fromkeys(reasons)),
+            "frame_scores": candidate["score"],
+            "score": feed_score,
+        }
         cards.append(card)
-    cards.sort(key=lambda c: (c["pass"], c["score"]), reverse=True)
-    for k, c in enumerate(cards, 1):
-        dst = ctx.o(f"thumbnail_{k}.jpg")
-        Image.open(c.pop("_png")).convert("RGB").save(dst, quality=92)
-        feed = ctx.w(DIR) / f"thumbnail_{k}_320.jpg"
-        shutil.move(c.pop("_feed"), feed)
-        c["file"], c["feed"] = str(dst), str(feed)
-        ctx.events.preview(dst)
-    write_artifact(ctx.o("thumbnails.json"), "thumbnails", plain(cards))
-    passed = sum(c["pass"] for c in cards)
-    log(
-        f"thumbnails: {len(cards)} candidates ({passed} pass), engine {engine.manifest.id}" + (f", text '{text}'" if text else "")
+        report(PICK_SHARE + (1 - PICK_SHARE) * (index / max(1, len(candidates[:count]))), f"thumbnail {index}: written")
+
+    for card, position in zip(cards, rank([card["score"] for card in cards]), strict=True):
+        card["score"]["rank"] = position
+    lane = "cpu + remote GPU (cut-out)" if remote_cutout else "cpu"
+    render_seconds = time.monotonic() - render_started - score_seconds
+    timings = {"pick": pick_seconds, "score": score_seconds, "cutout": cutout_seconds, "render": render_seconds}
+    write_artifact(
+        ctx.o("thumbnails.json"),
+        "thumbnails",
+        {"items": cards, "lane": lane, "timings": timings, "subject_stills": still_records},
     )

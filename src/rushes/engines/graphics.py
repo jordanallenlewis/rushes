@@ -48,6 +48,8 @@ class GraphicsReq:
     width: int
     height: int
     assets: dict[str, Path] = field(default_factory=dict, hash=False)
+    start_settled: bool = False
+    end_settled: bool = False  # the clip is the last picture of the video: it holds to its final frame, never exits
 
 
 @dataclass(frozen=True)
@@ -57,6 +59,10 @@ class GraphicsRes:
 
 
 GRAPHICS: Port[GraphicsReq, GraphicsRes] = Port("graphics")
+
+# Engines that draw only some template kinds register them here (engine id -> kinds). An engine absent from the map
+# draws every kind. The graphics stage renders any other kind with the built-in renderer instead of failing the run.
+SUPPORTED_KINDS: dict[str, frozenset[str]] = {}
 
 
 def expected_frames(duration: float, fps: float) -> int:
@@ -125,6 +131,8 @@ def prepare_project(req: GraphicsReq, dst: Path) -> dict[str, Any]:
         "scale": float(req.params.get("scale") or req.height / max(1.0, float((spec.get("box") or {}).get("h", 0.2)) * 1080)),
         "colors": colors,
         "motion": spec.get("motion") or {},
+        "startSettled": req.start_settled,
+        "endSettled": req.end_settled,
     }
     (dst / "fonts.css").write_text(_font_css(req.params, dst))
     js = json.dumps(vars_, ensure_ascii=True).replace("</", "<\\/")
@@ -230,7 +238,7 @@ hyperframes: FnEngine = GRAPHICS.engine(
     backends=("cpu",),
     params={},
     mem_gb=1.0,
-    version=f"hyperframes-{tools.HYPERFRAMES_PIN}+chrome-{tools.CHROME_PIN}",
+    version=f"hyperframes-{tools.HYPERFRAMES_PIN}+chrome-{tools.CHROME_PIN}+motion2",
 )(_render_hyperframes)
 hyperframes.prober(_hf_probe)
 
@@ -240,19 +248,16 @@ def schedule(spec: dict, weights: list[str], fps: float) -> list[tuple[float, fl
     """``(start, duration)`` of each part's arrival, as ``rushes-motion.js`` computes it."""
     m = spec.get("motion") or {}
     arrive, ws = m.get("arrive") or {}, m.get("weights") or {}
-    overlap = int(arrive.get("overlap_frames", 1)) / fps
-    t, out = float(arrive.get("delay", 0.0)), []
+    delay, out = float(arrive.get("delay", 0.0)), []
     for w in weights:
         dur = float((ws.get(w) or ws.get("normal") or {"duration": 0.15})["duration"])
-        start = max(0.0, t - overlap) if out else t
-        out.append((start, dur))
-        t = start + dur
+        out.append((delay, dur))
     return out
 
 
 def fake_engine(id: str = "graphics/fake") -> FnEngine:  # noqa: A002
-    """A weightless engine for tests: one opaque grey card (the middle half of the clip's height) that arrives,
-    holds and exits on the template's own motion schedule (binary opacity, power4 eases, travel in px at ``scale``)."""
+    """A weightless engine for tests: one opaque grey card with text-like detail that arrives, holds and exits on the
+    template's own motion schedule (binary opacity, power4 eases, travel in px at ``scale``)."""
 
     def run(req: GraphicsReq, ctx: EngineCtx) -> GraphicsRes:
         spec = load_spec(req.template)
@@ -263,8 +268,10 @@ def fake_engine(id: str = "graphics/fake") -> FnEngine:  # noqa: A002
         heavy = (m.get("weights") or {}).get("heavy") or {"travel": 0.065, "duration": 0.18}
         travel = float(heavy["travel"]) * 1080 * scale
         ((start, dur),) = schedule(spec, ["heavy"], req.fps)
+        if req.start_settled:
+            start = -dur
         exit_d = float((m.get("exit") or {}).get("duration", 0.3))
-        exit_at = req.duration - exit_d
+        exit_at = float("inf") if req.end_settled else req.duration - exit_d
         out = ctx.scratch / "clip.mov"
         cmd = ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", f"{W}x{H}"]
         cmd += ["-r", fps_arg(req.fps), "-i", "-", "-frames:v", str(n), "-c:v", "prores_ks", "-profile:v", "4444"]
@@ -287,6 +294,9 @@ def fake_engine(id: str = "graphics/fake") -> FnEngine:  # noqa: A002
                     a, b = max(0, a), min(H, b)
                     if b > a:
                         frame[a:b, W // 16 : W - W // 16] = (160, 160, 160, 255)
+                        bar_h = max(1, H // 32)
+                        for yy, x1 in ((a + (b - a) // 3, W * 3 // 4), (a + (b - a) * 2 // 3, W * 5 // 8)):
+                            frame[max(a, yy) : min(b, yy + bar_h), W // 4 : x1] = (238, 238, 238, 255)
                 p.stdin.write(frame.tobytes())
         except BaseException:
             p.abort()
@@ -300,7 +310,7 @@ def fake_engine(id: str = "graphics/fake") -> FnEngine:  # noqa: A002
     m = Manifest(
         id=id,
         family="graphics",
-        version="1",
+        version="2",
         licence="MIT",
         isolation="inproc",
         backends=("cpu",),

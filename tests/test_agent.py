@@ -778,6 +778,11 @@ def _normalise(p: Path, subs: dict[str, str]) -> bytes:
             if "notes" in st_:
                 st_["notes"] = sorted(st_["notes"])
             t = json.dumps(st_, sort_keys=True)
+        if p.name == "thumbnails.json":
+            # the stage's phase timings (pick/score/cutout/render seconds) are wall-clock observations, like utilization
+            th = json.loads(t)
+            th.pop("timings", None)
+            t = json.dumps(th, sort_keys=True)
         if p.name == "utilization.json":
             # Host load and elapsed time are observations of the run, not rendered results. Keep the report shape,
             # stage names and allotted cores in the parity check while normalising its sampled measurements.

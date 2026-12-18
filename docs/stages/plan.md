@@ -56,7 +56,7 @@ English function words only: other languages still get transcript spans, with we
 
 ## Why this tool
 
-Deterministic code first, because a model that sets timestamps will sometimes get them wrong. A model answer must match a JSON schema, use only kept sentence ids, each once and in order, and every chapter title (1 to 6 words) and the topic (3 to 8 words) must end on a content word, or it is rejected after one repair round and the next tier, or the rules result, is used. The `cut` stage then maps chapters to output time and checks them against the platform's rules (first chapter at 0:00, at least 3 chapters, each at least 10 seconds).
+Deterministic code first, because a model that sets timestamps will sometimes get them wrong. A model answer must match a JSON schema, use only kept sentence ids, each once and in order, propose at least `plan.min_chapters` chapters whenever the kept sentences can hold that many `plan.chapter_min_gap` apart (fewer would make `cut` drop every chapter, and with them the chapter strip), and every chapter title (1 to 6 words) and the topic (3 to 8 words) must end on a content word, or it is rejected after one repair round and the next tier, or the rules result, is used. The `cut` stage then maps chapters to output time and checks them against the platform's rules (first chapter at 0:00, at least 3 chapters, each at least 10 seconds).
 
 Alternatives:
 
@@ -75,7 +75,7 @@ Alternatives:
 | `plan.chapters` | `true` | Build chapters. |
 | `plan.chapter_every` | `120.0` | Rule-based chapters: target spacing in seconds. |
 | `plan.chapter_min_gap` | `10.0` | Minimum seconds between chapters (YouTube needs 10). Also read by `cut`. |
-| `plan.min_chapters` | `3` | Fewer chapters than this means none are published (YouTube needs 3). Also read by `cut`. |
+| `plan.min_chapters` | `3` | Fewer chapters than this means none are published (YouTube needs 3). Also read by `cut`; a model proposal with fewer is re-asked when the take holds that many. |
 | `plan.llm` | `true` | Let the model tier propose 3 to 8 chapters and a topic. With nothing detected or configured, the rules result is used. |
 | `llm.*` | see [models](../models.md#text-model-tier) | Tier settings: `provider` (`auto` by default), `base_url`, `detect`, `local_urls`, `local_model`, `detect_timeout`. |
 

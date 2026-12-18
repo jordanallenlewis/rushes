@@ -34,6 +34,36 @@ class ProfileError(Exception):
 
 SEARCH_KINDS = ("extra", "env", "cwd", "user", "builtin")
 
+DEPRECATED_THUMBNAIL_KEYS = frozenset(
+    {
+        "thumbnails.attempts",
+        "thumbnails.banned_words",
+        "thumbnails.broll_backgrounds",
+        "thumbnails.broll_backgrounds_max",
+        "thumbnails.concepts",
+        "thumbnails.context_zoom",
+        "thumbnails.dim_room_detail",
+        "thumbnails.dim_room_luma",
+        "thumbnails.engine",
+        "thumbnails.face_range",
+        "thumbnails.hook_words",
+        "thumbnails.max_words",
+        "thumbnails.min_background_detail",
+        "thumbnails.min_background_luma",
+        "thumbnails.min_contrast",
+        "thumbnails.min_face_detail",
+        "thumbnails.templates",
+        "thumbnails.text",
+        "thumbnails.weights.expression",
+        "thumbnails.weights.focal_clarity",
+        "thumbnails.weights.framing",
+        "thumbnails.weights.layout_cleanliness",
+        "thumbnails.weights.subject_contrast",
+        "thumbnails.weights.text_legibility",
+    }
+)
+_WARNED_DEPRECATED: set[str] = set()  # keys already warned about in this process
+
 
 def _search_kinds() -> set[str]:
     """RUSHES_PROFILE_SEARCH (comma-separated kinds) narrows the search path; agent tool children set builtin,user."""
@@ -61,7 +91,7 @@ def search_path(extra: list[str] | None = None) -> list[Path]:
 # local files into the video and stay allowed, so the user's own profiles keep working.
 # hardware.remote = "off" only keeps work on this machine, so it stays allowed. publish.* is not guarded: publishing
 # needs its own command, which no agent tool offers.
-AGENT_GUARDED_SECTIONS = ("llm", "cards")
+AGENT_GUARDED_SECTIONS = ("llm", "cards", "generate")
 AGENT_GUARDED_KEYS = ("hardware.remote", "hardware.remote_families")
 AGENT_ALLOWED_VALUES = {"hardware.remote": "off"}
 
@@ -144,7 +174,17 @@ def flatten(d: dict[str, Any], prefix: str = "") -> dict[str, Any]:
     return out
 
 
-_DICT_KEYS = {"lint.proper", "brand_values.links", "graphics.links", "broll.inserts", "graphics.lower_third", "graphics.end_card"}
+_DICT_KEYS = {
+    "lint.proper",
+    "brand_values.links",
+    "graphics.links",
+    "broll.inserts",
+    "graphics.lower_third",
+    "graphics.end_card",
+    "graphics.end_screen",
+    "graphics.title_card",
+    "graphics.callouts",
+}
 
 # Resource and cache-capacity settings alter how work runs, never the bytes a stage produces. Keep this one central
 # list so a stage that reads a whole section cannot accidentally put a worker count into its cache key.
@@ -241,6 +281,11 @@ def load(
     for f in reversed(chain):
         data = _read(f)
         if "brand" in data:
+            if not isinstance(data["brand"], str):
+                raise ProfileError(
+                    f"{f.name} has a [brand] table, so it is a brand file, not a profile: point a profile at it with "
+                    f'brand = "{f.name}" and validate that profile (rushes profile validate <profile>)'
+                )
             brand_file = (f.parent / data["brand"]).expanduser().resolve()
         _layer(flat, source, data, str(f))
     if brand_file is not None:
@@ -266,6 +311,12 @@ def load(
             val = v
         flat[k.strip()] = val
         source[k.strip()] = "--set"
+    for key in sorted(DEPRECATED_THUMBNAIL_KEYS & flat.keys()):
+        flat.pop(key)
+        source.pop(key, None)
+        if key not in _WARNED_DEPRECATED:  # a long-lived process (the studio) loads profiles many times a second
+            _WARNED_DEPRECATED.add(key)
+            log(f"WARNING: profile key {key} is no longer used and is ignored")
     if source.get("name") != str(path):
         flat["name"] = path.stem
         source["name"] = str(path)
@@ -392,12 +443,6 @@ def validate(prof: Profile) -> list[str]:
         if s not in STAGE_NAMES:
             hint = difflib.get_close_matches(s, STAGE_NAMES, n=1)
             errs.append(f"stages.skip: unknown stage '{s}'" + (f"; did you mean '{hint[0]}'?" if hint else ""))
-    if prof.get("bokeh.enabled") and not prof.get("matte.enabled"):
-        src = prof.source.get("bokeh.enabled", "?")
-        errs.append(
-            f"bokeh.enabled = true needs matte.enabled = true (in {src}): bokeh blurs behind the subject matte, and "
-            "without it every piece would pass through unchanged; set matte.enabled = true or bokeh.enabled = false"
-        )
     if prof.get("shorts.min_s", 0) > prof.get("shorts.max_s", 1e9):
         errs.append("shorts.min_s is larger than shorts.max_s")
     if prof.get("cards.min_s", 0) > prof.get("cards.max_s", 1e9):
@@ -482,7 +527,16 @@ changelog = ["created from {extends}"]
 def known_keys() -> set[str]:
     ks = set(TOP)
     for sec, keys in SPEC.items():
-        ks |= {f"{sec}.{k}" for k in keys}
+        for key, (typ, _desc, extra) in keys.items():
+            # Most object-valued keys are intentional leaf dictionaries (graphics.lower_third,
+            # broll.inserts, ...). A schema object with fixed properties and no dictionary-key
+            # marker is instead a nested profile namespace, such as rushes.main.video_delay_ms.
+            properties = extra.get("properties") if typ == "object" else None
+            dotted = f"{sec}.{key}"
+            if properties and dotted not in _DICT_KEYS:
+                ks |= {f"{dotted}.{child}" for child in properties}
+            else:
+                ks.add(dotted)
     ks |= {f"brand_values.{k}" for k in BRAND}
     return ks
 

@@ -20,7 +20,17 @@ from collections.abc import Iterable
 import numpy as np
 from scipy import ndimage as ndi
 
-__all__ = ["HOLE_ALPHA", "clean_plate", "edge_background", "fill_background", "grow_for", "hole_mask", "push_pull", "resize"]
+__all__ = [
+    "HOLE_ALPHA",
+    "clean_plate",
+    "edge_background",
+    "fill_background",
+    "grow_for",
+    "hole_mask",
+    "push_pull",
+    "recover_unseen_background",
+    "resize",
+]
 
 HOLE_ALPHA = 0.02  # alpha above this is subject (its colour would show in the plate)
 GROW_SHARE = 0.004  # the hole grows by this share of the frame width (4 px at 960 wide), at least 2 px
@@ -90,7 +100,13 @@ def push_pull(img: np.ndarray, weight: np.ndarray, levels: int = 12, confidence:
     return out.astype(np.float32)
 
 
-def clean_plate(frames: Iterable[np.ndarray], alphas: Iterable[np.ndarray], grow_px: int | None = None) -> np.ndarray:
+def clean_plate(
+    frames: Iterable[np.ndarray],
+    alphas: Iterable[np.ndarray],
+    grow_px: int | None = None,
+    *,
+    return_unseen: bool = False,
+):  # noqa: ANN201
     """The shot's background without the subject (H, W, C), from frames and their alphas (same size).
 
     Temporal median where the subject moved (each pixel over the frames on which it was outside the subject's hole;
@@ -110,7 +126,53 @@ def clean_plate(frames: Iterable[np.ndarray], alphas: Iterable[np.ndarray], grow
     med = np.nanmedian(np.where(hide[..., None], np.nan, F), axis=0)
     valid = seen >= need
     med = np.where(valid[..., None], med, 0.0).astype(np.float32)
-    return push_pull(med, valid.astype(np.float32))
+    plate = push_pull(med, valid.astype(np.float32))
+    return (plate, ~valid) if return_unseen else plate
+
+
+def recover_unseen_background(
+    frame: np.ndarray,
+    alpha: np.ndarray,
+    plate: np.ndarray,
+    unseen: np.ndarray,
+    grow_px: int | None = None,
+) -> tuple[np.ndarray, bool]:
+    """Put visible background back into an unseen part of a clean plate.
+
+    A plate pixel hidden by the subject in every sample is a push-pull guess. Sometimes a narrow real background gap
+    carries a soft matte lobe on every sample, so the plate calls it hidden and the guess has the wrong brightness.
+    Recover only soft-band pixels below alpha 0.5 whose RGB colour occurs in definite visible background nearby.
+    A Gaussian transition followed by the lens blur avoids exposing the hard edge of the plate's seen/unseen map.
+    A subject-coloured edge does not match that background envelope and keeps the clean plate, so it cannot make a
+    halo; a narrow real gap remains recoverable even when it is close to solid subject on both sides.
+    """
+    I = np.asarray(frame, np.float32)
+    a = np.asarray(alpha, np.float32)
+    p = np.asarray(plate, np.float32)
+    missing = np.asarray(unseen, bool)
+    if a.shape != missing.shape or I.shape[:2] != a.shape or p.shape != I.shape:
+        raise ValueError("recover_unseen_background needs matching frame, alpha, plate and unseen shapes")
+    grow = grow_for(I.shape[1]) if grow_px is None else int(grow_px)
+    candidate = missing & (a >= HOLE_ALPHA) & (a < 0.5)
+    if not candidate.any():
+        return p, False
+    visible = a < HOLE_ALPHA
+    reach = max(6, round(24 * I.shape[1] / 1920))
+    size = (2 * reach + 1, 2 * reach + 1, 1)
+    lo = ndi.minimum_filter(np.where(visible[..., None], I, np.inf), size)
+    hi = ndi.maximum_filter(np.where(visible[..., None], I, -np.inf), size)
+    colour_matches = np.all((I >= lo - 0.05) & (I <= hi + 0.05), axis=-1)
+    safe = candidate & colour_matches
+    if not safe.any():
+        return p, False
+    sigma = max(1.0, grow / 2.0)
+    weight = ndi.gaussian_filter(safe.astype(np.float32), sigma, mode="nearest")
+    support = ndi.gaussian_filter(missing.astype(np.float32), sigma, mode="nearest")
+    # Normalise at the hard seen/unseen boundary: when every missing pixel in the kernel is safe, use the current
+    # background fully instead of mixing the bad fill back into the edge. The lens blur supplies the visible seam.
+    weight = np.divide(weight, support, out=np.zeros_like(weight), where=support > 1e-4)
+    weight = np.clip(weight, 0.0, 1.0)[..., None]
+    return (weight * I + (1.0 - weight) * p).astype(np.float32), True
 
 
 def fill_background(

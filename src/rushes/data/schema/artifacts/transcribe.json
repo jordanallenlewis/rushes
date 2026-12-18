@@ -21,6 +21,17 @@
     "sentences": {
       "type": "integer"
     },
+    "alignment": {
+      "type": "object",
+      "description": "Aligned transcripts: words (with letters, unheard aside), aligned, coverage (share aligned), unaligned_s (seconds on recogniser times), spread_s (seconds placed in equal parts).",
+      "properties": {
+        "words": {"type": "integer"},
+        "aligned": {"type": "integer"},
+        "coverage": {"type": "number"},
+        "unaligned_s": {"type": "number"},
+        "spread_s": {"type": "number"}
+      }
+    },
     "language": {
       "type": "string",
       "description": "Resolved transcript language. For auto, the recogniser's detected language; empty when unavailable."

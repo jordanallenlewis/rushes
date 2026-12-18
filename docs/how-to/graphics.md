@@ -51,7 +51,38 @@ end_card = { template = "end-card/clean", title = "Thanks for watching", subtitl
   the first salient sentence after 20% when `work/salience.json` is available, or a sentence end or pause near 30%,
   and moves later to avoid B-roll and other graphics. It is skipped with a recorded reason if it cannot stay outside
   the first and last 15 seconds. It never triggers a sound effect.
-- **End card**: over the last seconds while its template and title are set.
+- **End card**: a full-frame closing card (`end-card/clean`: the title and, below it, a credit or next-step line on
+  a dark card) over the last `graphics.hold` seconds, starting after the last spoken word when at least 3 s remain.
+  It fades in over the last shot in 0.5 s and covers the whole frame; captions of any last words stay on top. Use the
+  subtitle for a footage credit (`subtitle = "Footage: ..."`): qa's `end_card_full_frame` gate fails an end card that
+  was skipped, drawn smaller than the frame, or had its title or credit cut short.
+- **YouTube end screen** (instead of an end card): most YouTube videos end on the channel's own end-screen elements
+  (a "watch next" video or playlist and the subscribe button) over the last seconds, with the music carrying under
+  them. `end_screen` draws the background for them and keeps their areas clear:
+
+  ```toml
+  end_screen = { layout = "video+subscribe", side = "auto", hold = 12.0, title = "", subtitle = "", background = "auto" }
+  ```
+
+  `layout` is `video+subscribe` or `2videos+subscribe` (YouTube Studio's templates; `none`, the default, ends the video
+  on its last shot). The last shot keeps playing under a soft grade with a slow drifting light; with
+  `graphics.backdrop = "lumen"` (or `background = "lumen"`) a LUMEN backdrop replaces it. `side = "auto"` puts the video
+  element on the side clear of the speaker's face; a face that would sit under the elements either way is hidden by the
+  LUMEN backdrop when it is installed, else by an opaque plain surface. An optional `title`/`subtitle` sign-off sits in the band
+  above the elements. The end screen starts after the last word and the cut's tail beat, like the end card, and the
+  cut holds the last picture for its `hold` (5-20 s); with less picture than 5 s after the speech, or on a video under 25 s (YouTube's minimum), there is none and a notice says why. The YouTube Data
+  API cannot place end-screen elements, so `out/meta.json` `end_screen` lists each element's position and size (as a
+  percentage of the frame) and the start and end time, and `rushes publish` prints them as a checklist for YouTube
+  Studio (Editor > End screen). qa's `end_screen_clear` gate checks the length, that the title and subtitle show in full (they wrap to at most two lines each and step down a size to fit the band; nothing is shortened), the text and the face (over a plain surface it measures the rendered
+  clip's opacity under the elements). The example channel profile `examples/profiles/example-tutorials.toml` turns it on.
+- **Title card**: `title_card = { template = "title-card/clean", title = "...", subtitle = "...", hold = 3.5 }` opens
+  the video. With `lower_third.at = "after_title"` the lower third waits for the first sentence after it.
+- **Stat callouts**: a big figure and a label when a number is spoken, at its first mention that can be shown:
+
+  ```toml
+  [graphics.callouts]
+  "two degrees fahrenheit" = { title = "+2°F", subtitle = "since the 1800s", hold = 4.5 }
+  ```
 
 Add a card at a specific sentence without touching the profile with `edits.json`:
 
@@ -72,12 +103,53 @@ accent_color = "#F2C14E"    # kept off text where it would read under 4.5:1
 
 The same font is used by the thumbnails, so cards and thumbnails match.
 
+## 4. Optional: the Cinetic renderer
+
+[Cinetic](https://github.com/Leonxlnx/cinetic) by Leonxlnx (MIT) is a motion-design toolkit for coding agents. Its
+Studio's type tools shape a line with HarfBuzz, centre it optically and bring each word into its final slot. With it,
+`graphics/cinetic` draws the same cards (lower third, chapter, link, stat, title and end cards): words arrive 3 to 4
+frames apart with a short focus shift, one accent stroke opens under the title, and the card leaves in 0.3 s.
+
+Rushes does not include or copy any Cinetic code. Install it from its upstream, then the extra Rushes needs to call it:
+
+```bash
+npx skills add Leonxlnx/cinetic --skill cinetic-studio   # or copy skills/cinetic-studio from the Cinetic repository
+uv pip install 'rushes[cinetic]'                         # skia-python (BSD-3-Clause) and uharfbuzz (Apache-2.0)
+export RUSHES_CINETIC_DIR=/path/to/cinetic-studio         # only if it is not in an agent skills folder
+```
+
+```toml
+[graphics]
+engine = "graphics/cinetic"
+
+[graphics.params]
+palette = ["#f2c14e", "#ededef", "#8b8b95"]   # the stroke's colours; empty: the brand accent, else the Rushes palette
+endscreen_layout = "video+subscribe"           # or "2videos+subscribe"
+```
+
+- **End screen.** An end card drawn on the whole frame becomes a YouTube end screen: the closing line sits in the band
+  above the end-screen elements, and the areas for the elements you add in YouTube Studio (watch-next videos,
+  subscribe) stay transparent, so the video (and your camera overlay) shows through. YouTube allows end screens of
+  5 to 20 s on videos of at least 25 s.
+- **Fonts.** Cinetic shapes TrueType or OpenType files: the brand's `font_dir` is used when it holds a `.ttf` or
+  `.otf`, else the system's sans-serif (fontconfig).
+- **Cards Cinetic does not draw.** The subscribe click, the end-screen sign-off (`end-screen/clean`) and source cards
+  are drawn by the built-in renderer even when `graphics.engine = "graphics/cinetic"`; the run says so once per card
+  kind (a `notice`) and never fails because of it.
+- **Without Cinetic** the run says so (a `notice` with the install command) and draws the cards with the built-in
+  renderer. `graphics.engine = "auto"` never picks Cinetic: it is used only when the profile names it.
+
+Credit: Cinetic is MIT licensed, copyright Leonxlnx; see its LICENSE in your install.
+
 ## Where cards go
 
 Each card tries its template's anchors, best corner first, and takes the first title-safe box that overlaps neither
 a face (from the analyze face track during the card's window) nor any box another stage registered (the camera
-overlay, earlier cards). A card with no clear box is skipped with the reason in `work/graphics.json`. Captions then
-choose a baseline clear of the cards, and qa's `overlay_captions` and `overlay_overlap` gates check the master.
+overlay, earlier cards). A bottom anchor whose box would reach into the caption band (the fixed strip the
+captions keep for the whole video, `captions.place = "band"`) is lifted to sit just above it, or slid beside it when
+it fits there; the move is a `decided` event. A card with no clear box is skipped with the reason in
+`work/graphics.json`. Captions never move for a card; qa's `caption_band`, `overlay_captions` and `overlay_overlap`
+gates check the master.
 Every placed card, including the subscribe cue, is a vetoable review-pack decision with its placement reason. Graphic
 feedback can change `time` (output seconds) to move it while retaining the original decision anchor.
 

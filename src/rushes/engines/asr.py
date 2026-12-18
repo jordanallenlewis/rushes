@@ -9,15 +9,22 @@ matting.
 Engines (``asr.engine``, default ``auto``):
 
 - ``asr/faster-whisper`` (MIT; Whisper weights MIT): CTranslate2 on CUDA (float16) or CPU (int8). The model size is
-  ``transcribe.model`` and travels in the request, so a worker runs the model the profile names.
+  ``transcribe.model`` and travels in the request, so a worker runs the model the profile names. CUDA counts only when
+  CTranslate2 can also load the CUDA libraries it was built against (CTranslate2 4.x: cuBLAS 12 and cuDNN 9), from the
+  NVIDIA pip wheels (``nvidia-cublas-cu12``, ``nvidia-cudnn-cu12`` or ``-cu13``) or the system: a driver alone passes
+  CTranslate2's device count and then fails the first transcription, so a worker without them offers CPU only.
 
 whisper.cpp and sidecar transcripts are not engines: they stay local programs of the transcribe stage.
 """
 
 from __future__ import annotations
 
+import contextlib
+import ctypes
+import functools
 import importlib.util
 import os
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -50,6 +57,83 @@ def cuda_devices() -> int:
         return 0
 
 
+# The CUDA libraries CTranslate2 4.x (built for CUDA 12 and cuDNN 9) loads by name on first use, not at import: a
+# machine with only a driver counts devices and then fails the first transcription. cuDNN 9 keeps its file names across
+# its CUDA 12 and CUDA 13 builds, so the cu13 wheel onnxruntime-gpu brings serves CTranslate2 as well.
+CT2_CUDA_LIBS: dict[str, tuple[str, ...]] = {
+    "win32": ("cublas64_12.dll", "cublasLt64_12.dll", "cudnn_ops64_9.dll", "cudnn_cnn64_9.dll"),
+    "linux": ("libcublas.so.12", "libcublasLt.so.12", "libcudnn_ops.so.9", "libcudnn_cnn.so.9"),
+}
+CT2_CUDA_FIX = 'pip install "nvidia-cublas-cu12" "nvidia-cudnn-cu12" (or keep the cu13 cuDNN of onnxruntime-gpu)'
+_platform = sys.platform
+
+
+def _ct2_major() -> int:
+    from importlib.metadata import version  # noqa: PLC0415
+
+    try:
+        return int(version("ctranslate2").split(".")[0])
+    except Exception:  # noqa: BLE001 - not installed or an odd version string
+        return 0
+
+
+def _nvidia_roots() -> list[Path]:
+    """The ``nvidia`` namespace folders of this environment (where the NVIDIA pip wheels put their libraries)."""
+    spec = importlib.util.find_spec("nvidia")
+    return [Path(p) for p in (spec.submodule_search_locations or ())] if spec else []
+
+
+def _add_dll_dir(d: str) -> None:
+    os.add_dll_directory(d)  # type: ignore[attr-defined]  # Windows only; called only there
+
+
+def _load_library(name: str) -> None:
+    if _platform == "win32" and not os.path.isabs(name):
+        ctypes.CDLL(name, winmode=0)  # the search CTranslate2's own load uses (PATH included), for a system CUDA
+    else:
+        ctypes.CDLL(name, mode=getattr(ctypes, "RTLD_GLOBAL", 0))
+
+
+@functools.cache
+def cuda_libs_missing() -> tuple[str, ...]:
+    """The CUDA libraries CTranslate2 needs that this process cannot load (empty: all there, or a CTranslate2 build
+    this list does not describe). Each is loaded by full path from the NVIDIA wheels first, so CTranslate2's own
+    by-name loads find it already in the process; on Windows every NVIDIA wheel folder also goes on the DLL search
+    path and PATH, for the libraries those load later (cuDNN's engine libraries, the cu13 cuBLASLt it links). Cached: the answer holds for the process."""
+    names = CT2_CUDA_LIBS.get("win32" if _platform == "win32" else "linux", ())
+    if _ct2_major() != 4 or not names:
+        return ()
+    found: dict[str, Path] = {}
+    for root in _nvidia_roots():
+        for name in names:
+            if name not in found:
+                hit = next(iter(sorted(root.rglob(name))), None)
+                if hit is not None:
+                    found[name] = hit
+    if _platform == "win32":  # every NVIDIA wheel folder: cuDNN's own dependencies (cu13 cuBLASLt) live in another
+        dirs = sorted({str(p.parent) for root in _nvidia_roots() for p in root.rglob("*.dll")})
+        for d in dirs:
+            try:
+                _add_dll_dir(d)
+            except OSError:
+                pass
+        path = os.environ.get("PATH", "").split(os.pathsep)
+        os.environ["PATH"] = os.pathsep.join([d for d in dirs if d not in path] + path)
+    missing = []
+    for name in names:
+        try:
+            _load_library(str(found[name]) if name in found else name)
+        except OSError:
+            missing.append(name)
+    if missing:
+        print(
+            f"asr/faster-whisper: a CUDA device is present but CTranslate2 cannot load {', '.join(missing)}; "
+            f"transcribing on the CPU here. Fix: {CT2_CUDA_FIX}",
+            file=sys.stderr,
+        )
+    return tuple(missing)
+
+
 @ASR.engine("asr/faster-whisper", licence="MIT", backends=("cuda", "cpu"), params={}, mem_gb=2.0)
 def faster_whisper(req: AsrReq, ctx: EngineCtx) -> AsrRes:
     try:
@@ -63,29 +147,70 @@ def faster_whisper(req: AsrReq, ctx: EngineCtx) -> AsrRes:
     from ..stages.transcribe import _quiet_hub  # noqa: PLC0415  (no HF_TOKEN nag while the model loads)
 
     with _quiet_hub():
-        model = WhisperModel(req.model, device=device, compute_type=ctype, download_root=os.environ.get("RUSHES_MODELS"))
-    # Decode here and hand over samples: given a path, faster-whisper decodes through PyAV, whose keyword API changed
-    # under it (av 19 dropped metadata_errors) and broke clean installs.
-    audio, _sr = sf.read(str(req.audio), dtype="float32", always_2d=True)
-    segs, info = model.transcribe(
-        audio.mean(axis=1),
-        language=None if req.language == "auto" else req.language,
-        word_timestamps=True,
-        vad_filter=False,
-        condition_on_previous_text=False,
-        initial_prompt=req.prompt,
-    )
-    words = []
-    for s in segs:
-        for w in s.words or []:
-            if w.word.strip():
-                words.append({"w": w.word.strip(), "t0": round(float(w.start), 3), "t1": round(float(w.end), 3)})
-    language = str(getattr(info, "language", "") or "").split("-")[0].lower()
-    return AsrRes(words, language)
+        model = _aligned_model_class(WhisperModel)(
+            req.model, device=device, compute_type=ctype, download_root=os.environ.get("RUSHES_MODELS")
+        )
+    try:
+        # Decode here and hand over samples: given a path, faster-whisper decodes through PyAV, whose keyword API
+        # changed under it (av 19 dropped metadata_errors) and broke clean installs.
+        audio, _sr = sf.read(str(req.audio), dtype="float32", always_2d=True)
+        segs, info = model.transcribe(
+            audio.mean(axis=1),
+            language=None if req.language == "auto" else req.language,
+            word_timestamps=True,
+            vad_filter=False,
+            condition_on_previous_text=False,
+            initial_prompt=req.prompt,
+        )
+        words = []
+        for s in segs:
+            for w in s.words or []:
+                if w.word.strip():
+                    words.append({"w": w.word.strip(), "t0": round(float(w.start), 3), "t1": round(float(w.end), 3)})
+        language = str(getattr(info, "language", "") or "").split("-")[0].lower()
+        return AsrRes(words, language)
+    finally:
+        release_model(model)
+
+
+def release_model(model: object) -> None:
+    """Free a WhisperModel's device memory now, not whenever the collector gets to it: drop its CTranslate2 model (which
+    frees on deletion; a remote worker must hand the GPU straight back to the next engine) and collect."""
+    import gc  # noqa: PLC0415
+
+    with contextlib.suppress(Exception):
+        inner = getattr(model, "model", None)
+        if inner is not None and hasattr(inner, "unload_model"):
+            inner.unload_model()  # CTranslate2: frees the weights even if a stray reference keeps the wrapper alive
+        model.model = None  # type: ignore[attr-defined]
+    del model
+    gc.collect()
+
+
+# Whisper's encoder halves the mel frames, so a window under 2 frames has no encoder frame to align a token to.
+MIN_ALIGN_FRAMES = 2
+
+
+@functools.cache
+def _aligned_model_class(base: type) -> type:
+    """``base`` (faster-whisper's ``WhisperModel``) with word alignment guarded against a window too short to align.
+
+    When a segment ends a frame or two before the end of the audio, faster-whisper decodes the remainder as one more
+    window (``num_frames`` 1). The model can still emit a token there, CTranslate2's ``align`` returns no alignment
+    pairs for it, and faster-whisper 1.2 indexes that empty array (``IndexError: boolean index did not match``),
+    failing the whole transcript. Such a window holds no word that could be timed, so it gets no words."""
+
+    class AlignedWhisperModel(base):
+        def find_alignment(self, tokenizer, text_tokens, encoder_output, num_frames, *args, **kwargs):
+            if num_frames < MIN_ALIGN_FRAMES:
+                return [[] for _ in text_tokens]
+            return super().find_alignment(tokenizer, text_tokens, encoder_output, num_frames, *args, **kwargs)
+
+    return AlignedWhisperModel
 
 
 @faster_whisper.prober
 def _probe(backend: str) -> bool:
     if importlib.util.find_spec("faster_whisper") is None:
         return False
-    return backend == "cpu" or (backend == "cuda" and cuda_devices() > 0)
+    return backend == "cpu" or (backend == "cuda" and cuda_devices() > 0 and not cuda_libs_missing())

@@ -54,6 +54,14 @@
       "type": "boolean",
       "description": "Whether the framing came from a face track (false: the whole picture)."
     },
+    "consistent": {
+      "type": "boolean",
+      "description": "Whether take-wide geometry stability planning was enabled."
+    },
+    "fps": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
     "framing": {
       "type": "object",
       "description": "Static crop [x, y, w, h] in camera pixels per style used.",
@@ -217,11 +225,37 @@
               "type": "integer"
             }
           },
+          "move_px": {
+            "type": "object",
+            "description": "A deliberate eased position change inside this clip's canvas.",
+            "required": [
+              "from",
+              "to",
+              "frames",
+              "ease"
+            ]
+          },
           "reason": {
             "type": "string"
+          },
+          "edge_steps": {
+            "type": "object",
+            "description": "Cut-out only: hard alpha steps the drawn edge added to the matte, over every drawn frame (frames), the frame with the largest added share (worst: added_steps, soft_pixels, added_fraction), the number of frames that fail the cutout_edge_steps gate on their own (failing) and the worst of them (worst_failing, null when none).",
+            "required": [
+              "frames",
+              "worst"
+            ]
           }
         }
       }
+    },
+    "geometry_changes": {
+      "type": "array",
+      "description": "Rare deliberate corner changes, each with its start, duration and easing."
+    },
+    "alpha_stability": {
+      "type": "object",
+      "description": "Worst measured flicker in the static foreground region of consumed cut-out mattes."
     },
     "warning": {
       "type": "string",

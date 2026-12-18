@@ -22,6 +22,19 @@ os.environ.pop("RUSHES_SERIAL", None)
 os.environ["RUSHES_LLM_DETECT"] = "0"
 
 
+def _import_every_stage() -> None:
+    """Stage modules bind media helpers by name when first imported (``from ..media import probe``). Import them all
+    before any test runs: a stage imported for the first time inside a test that monkeypatches ``rushes.media`` would
+    keep that fake for the rest of the worker's session (a profile-builder test's fake probe, with no duration, once
+    made the shared sample run fail at ingest for every later test on its worker)."""
+    from rushes.pipeline import load_stages
+
+    load_stages()
+
+
+_import_every_stage()
+
+
 @pytest.fixture
 def sample_take(tmp_path: Path) -> Path:
     d = tmp_path / "take"
@@ -29,6 +42,42 @@ def sample_take(tmp_path: Path) -> Path:
     for f in ("take.mp4", "transcript.json"):
         shutil.copy(SAMPLE / f, d / f)
     return d
+
+
+def _part_name(dst: Path) -> Path:
+    """A scratch name beside ``dst`` (same directory, so os.replace is atomic) that keeps its extension for ffmpeg."""
+    return dst.with_name(f".{dst.stem}.{os.getpid()}.part{dst.suffix}")
+
+
+def atomic_copy(src: Path, dst: Path) -> Path:
+    """Copy ``src`` to ``dst`` so a reader sees either nothing or the whole file, never a prefix."""
+    part = _part_name(dst)
+    try:
+        shutil.copy(src, part)
+        os.replace(part, dst)
+    finally:
+        part.unlink(missing_ok=True)
+    return dst
+
+
+def atomic_ffmpeg(dst: Path, *args, input: bytes | None = None) -> Path:  # noqa: A002
+    """Run ffmpeg writing ``dst`` through a temp name in the same directory, then os.replace() it into place, so no
+    test (or ingest) ever probes a half-written container. ``args`` are the ffmpeg arguments up to the output file;
+    ``input`` is fed to ffmpeg's stdin."""
+    import subprocess
+
+    part = _part_name(Path(dst))
+    try:
+        subprocess.run(
+            ["ffmpeg", "-v", "error", "-y", *map(str, args), str(part)],
+            check=True,
+            capture_output=True,
+            input=input,
+        )
+        os.replace(part, dst)
+    finally:
+        part.unlink(missing_ok=True)
+    return Path(dst)
 
 
 def has_ffmpeg() -> bool:
@@ -94,7 +143,26 @@ def ctx_factory(tmp_path: Path):
 # builds it under a file lock, the others reuse it). Tests get a private copy of the take and its run folder, so they
 # may re-run, corrupt or re-gate it freely. The run happens with the network blocked (every socket connect is recorded)
 # and an empty model store, so it also proves `rushes run` never downloads.
-SAMPLE_ARGS = ["--profile", "talking-head", "--hardware", "cpu", "--set", "render.width=640", "--set", "render.height=360"]
+SAMPLE_ARGS = [
+    "--profile",
+    "talking-head",
+    "--hardware",
+    "cpu",
+    "--set",
+    "render.width=640",
+    "--set",
+    "render.height=360",
+    # The shared empty-model fixture exercises the classic fast path; presenter-finish stages have their own model tests.
+    "--set",
+    "matte.enabled=false",
+    "--set",
+    "skin.enabled=false",
+    "--set",
+    "bokeh.enabled=false",
+]
+# SAMPLE_ARGS' --set values, for `load(..., overrides=SAMPLE_SET)`: tests that rebuild the sample run's profile in process
+# (a second, cached run; a draft beside it) must use these, or their stage keys differ from the session run's.
+SAMPLE_SET = [v for k, v in zip(SAMPLE_ARGS, SAMPLE_ARGS[1:]) if k == "--set"]
 
 
 @dataclass
@@ -127,7 +195,7 @@ def _build_sample_run(base: Path) -> None:
     take = base / "take"
     take.mkdir(parents=True)
     for f in ("take.mp4", "transcript.json"):
-        shutil.copy(SAMPLE / f, take / f)
+        atomic_copy(SAMPLE / f, take / f)
     calls: list[str] = []
     refuse = _blocked(calls)
     buf = io.StringIO()
@@ -196,3 +264,29 @@ def sample_run(_sample_run_base, tmp_path, monkeypatch) -> SampleRun:
     monkeypatch.setenv("RUSHES_CACHE", str(dst / "usercache"))
     info = json.loads((dst / "session.json").read_text())
     return SampleRun(dst / "take", dst / "out", info["rc"], info["envelope"], info["network"], info["seconds"], dst)
+
+
+def pytest_collection_modifyitems(config, items):
+    """CI sharding without a plugin: RUSHES_TEST_SHARD="2/3" keeps only the second of three deterministic slices.
+
+    Whole files go to the lightest shard first (largest file first, weight = number of tests), so module fixtures stay
+    together and every shard computes the same split. Every test lands in exactly one shard; unset = run everything.
+    """
+    spec = os.environ.get("RUSHES_TEST_SHARD", "")
+    if not spec:
+        return
+    index, count = (int(x) for x in spec.split("/"))
+    assert 1 <= index <= count, f"RUSHES_TEST_SHARD={spec!r}"
+    files: dict[str, list] = {}
+    for item in items:
+        files.setdefault(item.nodeid.split("::")[0], []).append(item)
+    load = [0] * count
+    owner: dict[str, int] = {}
+    for name, its in sorted(files.items(), key=lambda kv: (-len(kv[1]), kv[0])):
+        k = load.index(min(load))
+        owner[name] = k
+        load[k] += len(its)
+    keep = [i for i in items if owner[i.nodeid.split("::")[0]] == index - 1]
+    deselected = [i for i in items if owner[i.nodeid.split("::")[0]] != index - 1]
+    config.hook.pytest_deselected(items=deselected)
+    items[:] = keep

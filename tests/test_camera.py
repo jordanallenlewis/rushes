@@ -44,8 +44,12 @@ def test_eases_stay_in_unit_range(u, e):
 
 
 def test_ease_ends():
-    for e in ("linear", "ease-in-out", "ease-out"):
+    for e in ("linear", "ease-in-out", "ease-in", "ease-out"):
         assert ease(e, 0) == 0 and ease(e, 1) == pytest.approx(1)
+    # the flow splits one move at a cut into ease-in, linear, ease-out: the speeds meet (2x the mean, half the length)
+    d = 1e-6
+    assert (ease("ease-in", 1) - ease("ease-in", 1 - d)) / d == pytest.approx(2, rel=1e-3)
+    assert (ease("ease-out", d) - ease("ease-out", 0)) / d == pytest.approx(2, rel=1e-3)
     assert ease("hold", 0.7) == 0
 
 
@@ -73,6 +77,7 @@ def test_move_filter_is_perspective_per_frame_never_zoompan():
         # two segments with skipped frames between them: the filter's frame counter runs through disabled frames
         [Seg(1, 5, 1.0, 1.4, (0.5, 0.5), clamp_centre((0.6, 0.35), 1.4), "linear"),
          Seg(8, 12, 1.2, 1.6, clamp_centre((0.55, 0.4), 1.2), clamp_centre((0.6, 0.35), 1.2), "ease-out")],
+        [Seg(0, 12, 1.0, 1.5, (0.5, 0.5), clamp_centre((0.4, 0.4), 1.5), "ease-in")],  # the flow's first part at a cut
     ],
 )  # fmt: skip
 def test_move_filter_matches_reference_path(tmp_path, segs):
@@ -129,3 +134,21 @@ def test_move_filter_runs_only_on_the_frames_a_segment_touches():
     """Timeline ``enable``: frames outside every segment pass through the filter untouched (no resample, no cost)."""
     f = move_filter([Seg(10, 20, 1.0, 1.1), Seg(40, 45, 1.1, 1.1, ease="hold")], 5, 100)
     assert ":enable='between(n,5,14)+between(n,35,39)'" in f
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmpeg")
+def test_move_ending_at_scale_one_renders_its_last_frame(tmp_path):
+    """1.035505 + -0.035505 is 0.9999999999999999 in floating point, so ``1-1/s`` dips below 0 on the move's last
+    frame. ffmpeg's clip() is NaN when min > max, which made perspective fail the whole window (EINVAL)."""
+    from rushes.render.camera import Seg, move_filter
+
+    segs = [Seg(0, 5, 1.035505, 1.0, (0.517142, 0.482858), (0.5, 0.5), "ease-out")]
+    n = 5
+    vf = f"format=yuv444p,{move_filter(segs, 0, n)}"
+    r = subprocess.run(
+        ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"testsrc2=s=320x180:r=10:d={n / 10}", "-vf", vf,
+         "-frames:v", str(n), "-f", "framemd5", "-"],
+        capture_output=True, text=True,
+    )  # fmt: skip
+    assert r.returncode == 0, r.stderr
+    assert sum(1 for line in r.stdout.splitlines() if line and not line.startswith("#")) == n

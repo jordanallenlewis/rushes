@@ -218,7 +218,7 @@ def takes(draw):
     return words_of(spec), round(t + 0.5, 3)
 
 
-def run_cut(words, duration, fps=30.0):
+def run_cut(words, duration, fps=30.0, unmatched=None):
     from rushes.stages.cut import drop_slivers, merge_small, place, snap
     from rushes.stages.transcribe import sentences_from_words
 
@@ -232,7 +232,7 @@ def run_cut(words, duration, fps=30.0):
     found = trims.detect(words, "en", fillers=True, repeats=True, false_starts=True)
     trims.annotate(found, "main")
     trims.refine(found, words, env, 0.01, min_gap=0.12, max_pause=0.75)
-    pieces, removed = trims.apply(words, kept, sents, E, found, duration)
+    pieces, removed = trims.apply(words, kept, sents, E, found, duration, unmatched=unmatched)
     forbidden = [(t["cut0"], t["cut1"]) for t in found if t["action"] == "cut"]
     pieces = merge_small(pieces, E, forbidden)
     snap(pieces, fps, duration)
@@ -464,6 +464,42 @@ def test_unaligned_trims_warn_with_a_notice_and_the_fix(tmp_path):
     (n,) = notices(ctx)
     assert n["kind"] == "notice" and n["fix"] == rec["fix"]  # nothing to re-run: the fix as recorded
     assert "models" not in n  # no model is missing
+
+
+def test_unaligned_notice_also_when_the_recogniser_wrote_no_filler(tmp_path):
+    """#75: without alignment the recogniser gets no verbatim prompt and drops fillers (faster-whisper tiny wrote no
+    "uh"), so the take shows no trim at all. That is still the unaligned notice, never a silent "nothing to trim"."""
+    import io
+
+    from rushes.events import Events
+    from rushes.stages.cut import build_edl
+
+    ctx = make_ctx(tmp_path, timing="asr", **{"cut.fillers": "remove", "transcribe.align": "none"})
+    words = [{"i": i, "w": w, "t0": a, "t1": b} for i, (w, a, b) in enumerate(x for x in SPEECH if x[0] != "uh,")]
+    ctx.w("words.json").write_text(json.dumps({"schema": "rushes.words/1", "words": words}))
+    sents = [{"id": 0, "t0": 0.5, "t1": 3.7, "w0": 0, "w1": len(words) - 1, "text": " ".join(w["w"] for w in words)}]
+    ctx.w("sentences.json").write_text(json.dumps({"schema": "rushes.sentences/1", "sentences": sents}))
+    sink = io.StringIO()
+    ctx.events = Events(sinks=[sink], throttle_s=0.0, work_file=False)
+    ctx.events.start_run(ctx.outdir, ["cut"], take="take", profile="t")
+    ctx.events.stage_start("cut")
+    ctx.stage = "cut"
+    build_edl(ctx)
+    evs = [json.loads(x) for x in sink.getvalue().splitlines() if x.strip()]
+    (n,) = [e for e in evs if e["type"] == "notice"]
+    assert "not aligned" in n["message"] and "leaves most fillers out" in n["message"]
+    assert 'transcribe.align = "auto"' in n["fix"]
+    # aligned word times with no filler found: nothing to say
+    ctx = make_ctx(tmp_path / "b", **{"cut.fillers": "remove"})
+    ctx.w("words.json").write_text(json.dumps({"schema": "rushes.words/1", "words": words}))
+    ctx.w("sentences.json").write_text(json.dumps({"schema": "rushes.sentences/1", "sentences": sents}))
+    sink = io.StringIO()
+    ctx.events = Events(sinks=[sink], throttle_s=0.0, work_file=False)
+    ctx.events.start_run(ctx.outdir, ["cut"], take="take", profile="t")
+    ctx.events.stage_start("cut")
+    ctx.stage = "cut"
+    build_edl(ctx)
+    assert not [json.loads(x) for x in sink.getvalue().splitlines() if x.strip() and json.loads(x)["type"] == "notice"]
 
 
 def test_unaligned_trims_advice_follows_the_setting_without_a_record(tmp_path):
@@ -762,10 +798,18 @@ def test_cut_fingerprint_leaves_out_the_review_pack():
     assert "rushes.review_pack" not in mods and "rushes.decision_id" in mods
     # what cut fingerprints beyond the common core every stage has (ingest's set): its own module, the lint it
     # always used, and W1's two leaves; an absolute count breaks whenever main grows the core
+    # rushes.templates: cut reads the end card template's hold.min (end_card_hold), so a template change must refingerprint cut
     extra = set(mods) - set(fingerprint_modules("rushes.stages.ingest"))
-    assert extra <= {"rushes.stages.cut", "rushes.lint", "rushes.trims", "rushes.edges", "rushes.decision_id", "rushes.intro"}, (
-        extra
-    )
+    assert extra <= {
+        "rushes.stages.cut",
+        "rushes.lint",
+        "rushes.trims",
+        "rushes.edges",
+        "rushes.decision_id",
+        "rushes.intro",
+        "rushes.templates",
+        "rushes.endscreen",  # the end screen's 5-20 s hold limits (end_card_hold)
+    }, extra
     import rushes.decision_id as leaf
 
     assert "from ." not in Path(leaf.__file__).read_text()  # a leaf: standard library only
@@ -848,3 +892,350 @@ def test_the_guard_judges_a_filler_by_its_gap():
     assert not trims.outside_too_much(w, 1.30, 2.25)
     assert trims.outside_too_much(w, 1.80, 1.95)  # covers the letters, not the sound
     assert trims.sound_span({"w": "so", "t0": 0.5, "t1": 0.7}) == (0.5, 0.7)
+
+
+# --- review: fillers and repeats that survived the 60 s interview -------------------------------------------------
+
+
+def test_contractions_expand_for_matching():
+    assert trims.tokens("we're") == ["we", "are"]
+    assert trims.tokens("Can't,") == ["can", "not"]
+    assert trims.tokens("it's") == ["it", "is"]
+    assert trims.tokens("NASA's") == ["nasa's"]  # a possessive stays one token
+    assert trims.tokens("we're", "de") == ["we're"]
+
+
+def test_restart_with_contraction_and_no_break_is_a_false_start():
+    """The reviewed render kept "and we are seeing the impacts of those we're seeing those impacts": no comma, no
+    pause, seven abandoned words, and the restart contracted. The repeated content after the restart is the evidence."""
+    w = seq("and we are seeing the impacts of those we're seeing those impacts in heat waves")
+    found = detect(w)
+    assert [(t["reason"], " ".join(t["words"])) for t in found] == [("false_start", "we are seeing the impacts of those")]
+
+
+def test_parallel_phrases_are_not_restarts():
+    assert detect(seq("we're seeing heat waves we're seeing floods and we're seeing fires")) == []
+    assert detect(seq("it's cold and it's wet and at those points at all those places")) == []
+
+
+def test_restart_respects_max_restart_words():
+    w = seq("we are seeing the impacts of those big changes we're seeing those impacts")
+    assert detect(w, max_restart_words=8) == [] or detect(w, max_restart_words=8)[0]["reason"] != "false_start"
+    assert detect(w, max_restart_words=9)[0]["reason"] == "false_start"
+
+
+def test_marker_double_before_a_function_word_is_a_repeat():
+    """ "and so so these are really large changes": the doubled marker is a stutter; "so-so" stays a word."""
+    found = detect(seq("and so so these are really large changes"))
+    assert [(t["reason"], t["words"]) for t in found] == [("repeat", ["so"])]
+    assert detect(seq("the food was so so")) == []
+    assert detect(seq("it was so so good")) == []
+
+
+def _qa(ctx, caption_words, trims_doc=None):
+    """The disfluency gates on ``caption_words`` (the final words_out text, 0.4 s apart)."""
+    from pathlib import Path as _P
+
+    from rushes.stages import qa
+
+    ow = [[round(0.4 * k, 3), round(0.4 * k + 0.3, 3), w] for k, w in enumerate(caption_words.split())]
+    ctx.w("words_out.json").write_text(json.dumps({"schema": "rushes.words_out/1", "words": ow}))
+    ctx.w("edl.json").write_text(json.dumps({"schema": "rushes.edl/2", "pieces": [], "runtime": 1.0}))
+    if trims_doc is not None:
+        ctx.w("trims.json").write_text(json.dumps({"schema": "rushes.trims/1", **trims_doc}))
+    r = qa.QARun(ctx=ctx, Q={}, master=_P("unused.mp4"), probe={})
+    qa.disfluency_family(r)
+    return r
+
+
+REVIEWED = (
+    "when you compare it to other temperature changes, uh, that the planet has seen. and so so these are really large "
+    "changes for the planet and we are seeing the impacts of those we're seeing those impacts in heat waves"
+)
+
+
+def test_disfluency_gates_fail_the_reviewed_captions(tmp_path):
+    """The reviewed 60 s render's captions: a filler, a doubled "so" and a false start all survived; QA passed."""
+    on = {"cut.fillers": "remove", "cut.false_starts": "remove", "cut.repeats": "remove"}
+    r = _qa(make_ctx(tmp_path, **on), REVIEWED)
+    assert r.gates == {"captions_no_fillers": False, "edit_no_repeats": False, "edit_no_doubles": False}
+    d = r.info["disfluency"]
+    assert [x["words"] for x in d["fillers"]] == ["uh,"]
+    assert [x["words"] for x in d["false_starts"]] == ["we are seeing the impacts of those"]
+    assert [x["words"] for x in d["doubles"]] == ["so"]
+    clean = "when you compare it to other temperature changes, that the planet has seen. and so these are really large "
+    clean += "changes for the planet and we're seeing those impacts in heat waves"
+    r = _qa(make_ctx(tmp_path / "clean", **on), clean)
+    assert all(r.gates.values()) and r.gates
+
+
+def test_disfluency_gates_follow_the_profile_keys(tmp_path):
+    r = _qa(make_ctx(tmp_path), REVIEWED)  # every trim key keep: verbatim captions are what the profile asks for
+    assert r.gates == {}
+    r = _qa(make_ctx(tmp_path / "f", **{"cut.fillers": "remove"}), REVIEWED)
+    assert r.gates["captions_no_fillers"] is False
+    assert r.gates["edit_no_repeats"] is True  # false starts kept by the profile: no failure for them
+    assert r.gates["edit_no_doubles"] is False and "edit_no_doubles" in r.warn_only  # a warning while repeats are kept
+
+
+def test_disfluency_gates_catch_a_repeated_phrase_case_and_punct_insensitive(tmp_path):
+    r = _qa(make_ctx(tmp_path, **{"cut.fillers": "remove"}), "We need to, we need to go now. Um.")
+    assert r.gates["edit_no_repeats"] is False and r.gates["captions_no_fillers"] is False
+    assert trims.repeated_ngrams(["We", "need", "to,", "we", "need", "to"]) == [
+        {"w0": 0, "w1": 2, "words": ["We", "need", "to,"]}
+    ]
+
+
+def test_filler_the_cut_must_keep_leaves_the_captions(tmp_path):
+    """A filler with no room to cut (the aligner squeezed it against the next word: why tight) stays in the picture and
+    the sound, but never in the captions: the EDL lists it in caption_dropped_words."""
+    from rushes.artifacts import read_artifact
+    from rushes.stages.captions import caption_skip, output_words
+    from rushes.stages.cut import build_edl
+
+    ctx = make_ctx(tmp_path, **{"cut.fillers": "remove"})
+    words = json.loads(ctx.w("words.json").read_text())["words"]
+    words[3].update(t0=2.26, t1=2.30)  # "uh," jammed against "we" (2.30): no room between the kept words
+    words[2].update(t1=2.20)
+    ctx.w("words.json").write_text(json.dumps({"schema": "rushes.words/1", "words": words}))
+    edl = build_edl(ctx)
+    (item,) = read_artifact(ctx.w("trims.json"), "trims")["items"]
+    assert (item["action"], item["why"]) == ("keep", "tight")
+    assert edl.get("caption_dropped_words") == [3] and not edl.get("trimmed_words")
+    text = [w[2] for w in output_words(words, edl["pieces"], caption_skip(edl))]
+    assert "uh," not in text and "uh" not in " ".join(text).lower().split()
+
+
+def test_caption_only_skips_false_starts():
+    found = [
+        {"reason": "filler", "w0": 1, "w1": 1, "action": "keep", "why": "tight"},
+        {"reason": "repeat", "w0": 4, "w1": 4, "action": "keep", "why": "unaligned"},
+        {"reason": "false_start", "w0": 6, "w1": 9, "action": "keep", "why": "unaligned"},
+        {"reason": "filler", "w0": 12, "w1": 12, "action": "keep", "why": "veto"},
+        {"reason": "filler", "w0": 14, "w1": 14, "action": "keep", "why": "profile"},
+    ]
+    assert trims.caption_only(found) == {1, 4}
+
+
+def test_vetoed_filler_passes_the_gate(tmp_path):
+    """A filler kept on purpose (edits.json keep_trims: trims.json why veto) is allowed in the captions."""
+    from pathlib import Path as _P
+
+    from rushes.stages import qa
+    from rushes.stages.captions import output_words
+    from rushes.stages.cut import build_edl, write_trims
+
+    ctx = make_ctx(tmp_path)  # every trim key keep: the filler stays in the edit
+    edl = build_edl(ctx)
+    words = json.loads(ctx.w("words.json").read_text())["words"]
+    ow = output_words(words, edl["pieces"])
+    assert "uh," in [w[2] for w in ow]
+    ctx.w("words_out.json").write_text(json.dumps({"schema": "rushes.words_out/1", "words": ow}))
+    ctx.profile.values["cut.fillers"] = "remove"
+    found = trims.detect(words, "en")
+    trims.annotate(found, "main")
+    for why, ok in (("veto", True), ("tight", False)):
+        found[0]["action"], found[0]["why"] = "keep", why
+        write_trims(ctx, found, "aligned")
+        r = qa.QARun(ctx=ctx, Q={}, master=_P("unused.mp4"), probe={})
+        qa.disfluency_family(r)
+        assert r.gates["captions_no_fillers"] is ok, why
+
+
+@pytest.mark.parametrize("continuous", [False, True])
+def test_trim_snap_excludes_both_ends_of_removed_voice(continuous):
+    words = words_of([("go", 0.4, 1.01), ("go", 1.05, 1.21), ("go", 1.37, 2.0)])
+    env = envelope(3, [(0.4, 2)] if continuous else [(1.03, 1.28)])
+    found = [trims._cand(words, "repeat", 1, 1)]
+    trims.annotate(found, "main")
+    trims.refine(found, words, env, 0.01, fps=30, handle=0.005)
+    assert found[0]["cut0"] == pytest.approx(1.0)
+    assert found[0]["cut1"] == pytest.approx(1.4 if continuous else 1.3)
+
+
+def test_continuous_repeat_has_no_samples_in_the_crossfade():
+    from rushes.stages.audio import splice_pcm
+
+    words = words_of([("try", 0.2, 1.0), ("the", 1.0, 1.2), ("the", 1.2, 2)])
+    found = trims.detect(words)
+    trims.annotate(found, "main")
+    trims.refine(found, words, envelope(3, [(0.2, 2)]), 0.01, fps=50, handle=0.005)
+    pieces = trims.subtract([{"src0": 0, "src1": 2, "sids": [0]}], [(found[0]["cut0"], found[0]["cut1"])])
+    removed = np.zeros(2000)
+    removed[1000:1200] = 1
+    assert not splice_pcm(removed, 1000, pieces, crossfade_ms=10).any()
+
+
+@pytest.mark.parametrize(
+    "opener,drop", [("and", True), ("So,", True), ("uh", True), ("Yes.", False), ("but", False), ("And?", False)]
+)
+def test_short_piece_before_restart(opener, drop):
+    words = words_of(
+        [("Done.", 0.2, 1.0), (opener, 2.5, 2.81), ("we", 3, 3.2), ("can,", 3.3, 3.6), ("we", 4, 4.2), ("will.", 4.3, 5)]
+    )
+    found, pieces, removed = run_cut(words, 5.5)
+    assert (1 in removed) == drop
+    assert {2, 3} <= removed
+    assert len(pieces) == (2 if drop else 3)
+    if drop:
+        assert found[0]["words"] == [opener]
+        if opener == "uh":
+            assert found[0]["reason"] == "filler" and found[0]["cut0"] == found[1]["cut0"]
+            return
+        assert found[0]["reason"] == "false_start"
+        assert found[0]["cut0"] == found[1]["cut0"]
+        vetoes = [found[0]["id"]]
+        again, _, removed = run_cut(words, 5.5, unmatched=vetoes)
+        assert not vetoes and again[0]["why"] == "veto" and removed == {2, 3}
+
+
+def test_short_sentence_opener_without_restart_stays():
+    words = words_of([("Done.", 0.2, 1), ("and", 2.5, 2.7), ("continue.", 2.8, 3.5)])
+    assert not run_cut(words, 4)[2]
+
+
+def test_chapter_survives_the_trim_of_its_first_word(tmp_path):
+    from rushes.stages.cut import chapters_out
+
+    ctx = make_ctx(tmp_path, **{"plan.min_chapters": 2})
+    pieces = [{"src0": 0, "src1": 12, "out0": 0, "out1": 12}, {"src0": 16, "src1": 30, "out0": 12, "out1": 26}]
+    sents = [{"id": 0, "t0": 1, "t1": 11}, {"id": 1, "t0": 13, "t1": 29}]
+    plan = {"chapters": [{"id": 0, "title": "First"}, {"id": 1, "title": "Second"}]}
+    chapters, problems = chapters_out(plan, pieces, sents, {0, 1}, 26, ctx)
+    assert not problems and chapters[1]["t"] == 12
+
+
+def test_connector_between_two_restarts_combines_both_removals():
+    starts = [0.02, 0.54, 1.94, 2.46, 2.98, 3.5, 4.02, 4.54]
+    words = words_of([(w, t, t + 0.5) for w, t in zip("and we and use we we, use we".split(), starts, strict=True)])
+    found, pieces, removed = run_cut(words, 5.54)
+    assert removed == set(range(6))
+    assert len({(t["cut0"], t["cut1"]) for t in found}) == 1
+    assert pieces[0]["src0"] >= words[5]["t1"]
+
+
+def _doubled_connector_take(prefix):
+    """A short opener, then "and so so these are really good": the repeat span "and so" is refused by min_piece."""
+    spec = list(prefix) + [
+        ("and", 1.30, 1.50),
+        ("so", 1.45, 1.70),
+        ("so", 1.72, 1.95),
+        ("these", 1.95, 2.30),
+        ("are", 2.30, 2.45),
+        ("really", 2.45, 2.80),
+        ("good.", 2.80, 3.20),
+    ]
+    return words_of(spec), 3.8
+
+
+def _apply_doubled(words, duration):
+    from rushes.stages.transcribe import sentences_from_words
+
+    E = {"max_pause": 0.75, "pre_roll": 0.25, "post_roll": 0.32, "min_piece": 0.6, "max_cuts_per_min": 99}
+    sents = sentences_from_words(words)
+    env = np.full(round(duration / 0.01) + 1, -60.0)
+    for w in words:
+        env[round(w["t0"] / 0.01) : round(w["t1"] / 0.01) + 1] = -20.0
+    env[round(1.30 / 0.01) : round(3.2 / 0.01) + 1] = -20.0  # the copies run together: no quiet frame between them
+    found = trims.detect(words, "en", fillers=False, repeats=True, false_starts=False)
+    trims.annotate(found, "main")
+    trims.refine(found, words, env, 0.01, min_gap=0.12, max_pause=0.75)
+    pieces, removed = trims.apply(words, {s["id"] for s in sents}, sents, E, found, duration)
+    return found, pieces, removed
+
+
+def test_min_piece_repeat_removes_one_copy_not_nothing():
+    """The connector span is refused by min_piece: one "so" goes instead of keeping both (#430)."""
+    words, duration = _doubled_connector_take([("Okay.", 1.0, 1.1)])
+    found, pieces, removed = _apply_doubled(words, duration)
+    reps = [t for t in found if t["reason"] == "repeat"]
+    assert len(reps) == 1, reps
+    t = reps[0]
+    assert t["action"] == "cut" and t["moved"] == "min_piece" and t["words"] == ["so"], t
+    assert len(removed) == 1 and removed <= {2, 3}
+    left = [w["w"] for w in words if w["i"] not in removed]
+    assert " ".join(left).count("so so") == 0 and "and so" in " ".join(left)
+    for p in pieces:
+        assert p["src1"] - p["src0"] >= 0.6 - 1e-9, pieces
+
+
+def test_min_piece_repeat_with_no_room_to_cut_a_single_word_is_left_alone():
+    from rushes.trims import _narrow_repeat
+
+    words, _ = _doubled_connector_take([("Okay.", 1.0, 1.1)])
+    for w in words:
+        w["aligned"] = False  # no aligned times: nothing to cut at
+    t = {"reason": "repeat", "w0": 1, "w1": 2, "words": ["and", "so"], "action": "cut", "moved": "connector"}
+    assert not _narrow_repeat(t, words, [{"src0": 1.2, "src1": 1.8, "sids": [0]}], [(1.3, 1.7)], 0, {"min_piece": 0.6})
+    assert t["w0"] == 1 and t["w1"] == 2 and t["moved"] == "connector"
+
+
+def test_min_piece_short_removal_is_marked_and_not_kept_again():
+    from rushes.trims import _narrow_repeat
+
+    words, _ = _doubled_connector_take([("Okay.", 1.0, 1.1)])
+    t = {"reason": "repeat", "w0": 1, "w1": 2, "words": ["and", "so"], "action": "cut", "moved": "connector"}
+    assert _narrow_repeat(t, words, [{"src0": 1.2, "src1": 1.8, "sids": [0]}], [(1.3, 1.7)], 0, {"min_piece": 0.6})
+    assert t["moved"] == "min_piece_short" and t["w0"] == t["w1"] and t["words"] == ["so"]
+
+
+def test_min_piece_narrowed_repeat_next_to_another_trim_shares_the_cut():
+    """The narrowed copy ends up touching a filler's removal: both are one removal with the same bounds, so no removed
+    word stays inside a kept piece."""
+    spec = [
+        ("Okay.", 1.0, 1.1),
+        ("and", 1.30, 1.50),
+        ("so", 1.45, 1.70),
+        ("so", 1.72, 1.95),
+        ("um", 1.97, 2.15),
+        ("these", 2.20, 2.50),
+        ("are", 2.52, 2.7),
+        ("good.", 2.72, 3.2),
+    ]
+    words, duration = words_of(spec), 3.8
+    from rushes.stages.transcribe import sentences_from_words
+
+    E = {"max_pause": 0.75, "pre_roll": 0.25, "post_roll": 0.32, "min_piece": 0.6, "max_cuts_per_min": 99}
+    sents = sentences_from_words(words)
+    env = np.full(round(duration / 0.01) + 1, -60.0)
+    for w in words:
+        env[round(w["t0"] / 0.01) : round(w["t1"] / 0.01) + 1] = -20.0
+    env[round(1.30 / 0.01) : round(1.70 / 0.01) + 1] = -20.0
+    found = trims.detect(words, "en", fillers=True, repeats=True, false_starts=False)
+    trims.annotate(found, "main")
+    trims.refine(found, words, env, 0.01, min_gap=0.12, max_pause=0.75)
+    pieces, removed = trims.apply(words, {s["id"] for s in sents}, sents, E, found, duration)
+    cuts = [t for t in found if t["action"] == "cut"]
+    assert len({(t["cut0"], t["cut1"]) for t in cuts}) <= 1 or not any(t.get("moved") == "min_piece" for t in cuts), cuts
+    for w in words:
+        if w["i"] in removed:
+            assert not any(p["src0"] + 1e-6 < w["t1"] and w["t0"] < p["src1"] - 1e-6 for p in pieces), (w, pieces)
+
+
+def test_min_piece_repeat_is_removed_even_when_every_single_so_leaves_a_short_piece():
+    """Real word times of nasa-gavin-60 w88-w98 ("... other direction. And so so these are really large"), min_piece 0.8:
+    neither "so" can go without a piece under 0.8 s, and the doubled "so" in the master is worse (#430)."""
+    spec = [("in", 35.92, 35.96), ("the", 36.02, 36.1), ("other", 36.18, 36.34), ("direction.", 36.4, 36.82),
+            ("And", 37.56, 37.70), ("so", 37.68, 37.78), ("so", 38.0, 38.06), ("these", 38.16, 38.34), ("are", 38.42, 38.48),
+            ("really", 39.6, 39.9), ("large", 40.0, 40.4)]  # fmt: skip
+    words, duration = words_of(spec), 41.5
+    from rushes.stages.transcribe import sentences_from_words
+
+    E = {"max_pause": 0.9, "pre_roll": 0.35, "post_roll": 0.1, "min_piece": 0.8, "max_cuts_per_min": 99}
+    sents = sentences_from_words(words)
+    env = np.full(round(duration / 0.01) + 1, -60.0)
+    for w in words:
+        env[round(w["t0"] / 0.01) : round(w["t1"] / 0.01) + 1] = -20.0
+    env[round(37.56 / 0.01) : round(37.78 / 0.01) + 1] = -20.0  # and + the first so run together
+    found = trims.detect(words, "en", fillers=False, repeats=True, false_starts=False)
+    trims.annotate(found, "main")
+    trims.refine(found, words, env, 0.01, min_gap=0.12, max_pause=0.75)
+    pieces, removed = trims.apply(words, {s["id"] for s in sents}, sents, E, found, duration)
+    reps = [t for t in found if t["reason"] == "repeat"]
+    assert reps and reps[0]["action"] == "cut", reps
+    assert len(removed) >= 1
+    left = " ".join(w["w"].lower().strip(".") for w in words if w["i"] not in removed)
+    assert "so so" not in left, left
+    for w in words:
+        if w["i"] in removed:
+            assert not any(p["src0"] + 1e-6 < w["t1"] and w["t0"] < p["src1"] - 1e-6 for p in pieces), (w, pieces)

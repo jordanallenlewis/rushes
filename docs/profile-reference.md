@@ -13,7 +13,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `description` | string | One line: what kind of video this profile is for. |
 | `extends` | string | Profile this one builds on; only differences need to be written. |
 | `brand` | string | Path to a brand.toml (fonts, colours, logo, links), relative to this profile file. |
-| `platforms` | array | Delivery targets checked by QA and used by package/shorts (youtube, shorts, tiktok, reels, vimeo). |
+| `platforms` | array | Delivery targets checked by QA and used by package/shorts (youtube, shorts, tiktok, reels, vimeo, linkedin). |
 | `changelog` | array | One line per edit, newest last, so the format's evolution stays readable. |
 
 ## [stages]
@@ -54,6 +54,18 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 |---|---|---|---|
 | `range_max_gb` | number | 0.. | Size cap, in GB, of the per-piece range cache that heavy engines (matte, depth, ...) share in the user cache folder; least-recently-used entries are pruned past it. `rushes cache gc` prunes on demand. |
 
+## [generate]
+
+| Key | Type | Allowed | What it does |
+|---|---|---|---|
+| `enabled` | boolean |  | Allow configured media generators. Off uses only the deterministic local plate. |
+| `provider` | string |  | Generation provider: auto follows generate.preference then available local providers; a kind:name value pins one; none uses the deterministic plate. |
+| `preference` | array |  | Provider ids allowed and preferred by auto, in order. Cloud API and CLI providers are considered only when listed here. |
+| `send_frames` | boolean |  | Allow reference frames to be sent to a configured generator. Off by default. |
+| `timeout_s` | number | 1.. | Seconds to wait for one generation provider attempt before falling back. |
+| `max_per_run` | integer | 0.. | Maximum non-fallback generations in one run; 0 means unlimited. |
+| `providers` | object |  | Settings keyed by provider id. Each provider receives only its own model, endpoint environment names, request fields, supported sizes, and optional timeout override. local:wangp also takes url (the WanGP server, e.g. http://127.0.0.1:8000; or base_url_env), templates (capability -> WanGP template name; unset = the tested defaults), fps (clip frame rate) and voice (a voice description for voice lines). local:lumen takes style, seed, render_height and path (a checkout of your own); local:earshot takes axes (bright, hard, ring, size, space, width, energy, motion, each -1 to 1), character and theme. |
+
 ## [models]
 
 | Key | Type | Allowed | What it does |
@@ -70,6 +82,25 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `audio` | string |  | Glob for a separate audio recorder file to use as the master audio; empty = the main file's audio. |
 | `audio_track` | integer or string | 0.. | Which audio stream of the main file (or of the ingest.audio file) is the voice: auto reads the stream titles and takes the one marked edit, raw, mic or voice (in that order), never one marked mix, desktop, game or music, else the first; a number is the stream index (0 = first); other text picks the first stream whose title contains it. ingest.json records the choice and why. |
 | `sync` | string | `xcorr`, `none` | How extra files are synced to the main file: xcorr (audio cross-correlation) or none. |
+
+## [rushes]
+
+| Key | Type | Allowed | What it does |
+|---|---|---|---|
+| `main` | object |  | Per-main-rush picture timing. Audio sync stays in ingest.offsets and is never changed here. |
+| `cam` | object |  | Per-cam-rush picture timing. Audio sync stays in ingest.offsets and is never changed here. |
+
+### [rushes.main]
+
+| Key | Type | Allowed | What it does |
+|---|---|---|---|
+| `video_delay_ms` | number or string | `auto` | Picture-only delay in milliseconds. auto measures jawOpen against the rush's own voice at ingest; a number overrides measurement. Positive reads a later picture frame. Audio, transcript and cut times never move. |
+
+### [rushes.cam]
+
+| Key | Type | Allowed | What it does |
+|---|---|---|---|
+| `video_delay_ms` | number or string | `auto` | Picture-only delay in milliseconds. auto measures jawOpen against the rush's own voice at ingest; a number overrides measurement. Positive reads a later picture frame. Audio, transcript and cut times never move. |
 
 ## [analyze]
 
@@ -116,8 +147,10 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 
 | Key | Type | Allowed | What it does |
 |---|---|---|---|
-| `strip` | boolean |  | Show the current chapter as a small, always-on corner label after the opening hook. |
-| `strip_corner` | string | `top-left`, `top-right`, `bottom-left`, `bottom-right` | Corner for the chapter strip. |
+| `strip` | boolean |  | Show a short chapter label at each chapter start. |
+| `strip_duration` | number | 0.25..30 | Seconds each chapter label remains visible from its chapter start. |
+| `strip_corner` | string | `top-left`, `top-right`, `bottom-left`, `bottom-right` | Corner for the chapter strip on camera-first layouts. |
+| `strip_screen_corner` | string | `bottom-left`, `bottom-right` | Preferred corner on screen layouts; bottom corners avoid browser and application chrome. |
 | `strip_style` | string | `pill`, `plain` | Chapter strip appearance: a translucent pill or plain text with a soft shadow. |
 
 ## [cut]
@@ -144,6 +177,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `false_starts` | string | `keep`, `remove` | False starts (an abandoned phrase restarted: "if you are, if you have"): keep or remove. |
 | `filler_words` | array |  | Extra words that count as fillers for this speaker (e.g. "basically"); the built-in lists hold sounds only. |
 | `max_false_start_words` | integer | 1..12 | Longest abandoned run (words) that counts as a false start. |
+| `max_restart_words` | integer | 2..16 | Longest abandoned run (words) that counts as a false start without a break, when the restart repeats its first words and its content ("we are seeing the impacts of those we're seeing those impacts"). |
 | `min_trim` | number | 0.. | Word-level removals shorter than this (s) are not worth a cut and stay. |
 | `min_gap` | number | 0..1 | Quiet (s) left at a word-level join, half on each side, so the words do not run together. |
 
@@ -172,6 +206,8 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `denoise` | string | `off`, `light`, `medium` | Video denoise (ffmpeg hqdn3d). |
 | `lut` | string |  | Path to a .cube LUT applied to the main video (empty = none). |
 | `eq` | string |  | Extra ffmpeg eq filter arguments for a simple grade, e.g. "contrast=1.03:saturation=1.05". |
+| `exposure` | string | `auto`, `off` | Measured camera exposure: auto applies one bounded take-wide luma curve; off preserves the previous output. |
+| `exposure_strength` | number | 0..1 | Share of the automatic exposure lift (0 to 1; the full lift is capped at 1.2 stops). |
 | `plugins` | array |  | Reserved, keep empty. The former bgblur and skin entries are the bokeh and skin stages now (bokeh.enabled, skin.enabled); listing them fails the picture stage with that fix. |
 
 ## [audio]
@@ -186,6 +222,8 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `deess` | boolean |  | ffmpeg deesser on the voice. |
 | `music` | string |  | Path to a music bed (licence recorded in the take's manifest); empty = none. |
 | `music_duck_db` | number | 0..40 | Music level under speech, in dB below the voice. |
+| `music_generate` | string |  | When music is empty: the style of an instrumental bed for the generation provider to make (genre, instruments, mood, tempo; needs generate.enabled and a provider with music, e.g. local:wangp). Labelled generated in audio.json; no bed when no provider can make it. Empty = none. |
+| `music_generate_s` | number | 5..600 | Length of the generated bed in seconds (it loops under longer videos). |
 | `joins` | string | `crossfade`, `roomtone`, `fade` | How the kept pieces join: crossfade = equal-power crossfade over the pieces' own handles (room tone never drops at a cut); roomtone = the cut.fade_ms fades with the take's own room tone under them; fade = the v0.1 fades to silence. |
 | `crossfade_ms` | number | 2..30 | Length of the equal-power crossfade at each join (ms), audio.joins = crossfade. |
 | `duck_hold` | number | 0..10 | voice chain: pauses in the speech shorter than this (s) keep the music ducked, so the bed does not swell in every breath; 0 = release in every gap. |
@@ -226,12 +264,15 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `sfx_on` | array |  | Picture-event groups allowed to carry SFX: graphics, transitions (camera-overlay entrances), or moves (punch-ins, push-ins and Ken Burns). The default is graphics only; camera moves stay silent. |
 | `sfx_max_per_min` | integer | 0..30 | At most this many SFX in any 60 s (base defaults to 1; 0 = the style's: subtle 4, energetic 8). |
 | `sfx_mute` | array |  | SFX decision ids to leave out (from the review pack, e.g. "sfx:0123456789"). |
+| `sfx_source` | string |  | Where each SFX comes from: auto = generated by an installed local sound-effect provider (the optional earshot provider, docs/generate.md), sized to fit the pause around its event, else the pack sound; pack = always the pack or library sound; or a provider id such as local:earshot. Without a provider installed auto is the same as pack. |
+| `sfx_character` | string | `neutral`, `calm`, `crisp`, `retro` | The character of generated SFX: neutral, calm (softer, darker), crisp (brighter, harder) or retro (narrow, dry, a little lo-fi). The pack sounds do not change with it. |
 
 ## [matte]
 
 | Key | Type | Allowed | What it does |
 |---|---|---|---|
-| `enabled` | boolean |  | Make a soft subject alpha for every kept piece that shows a face (work/matte/<piece>.mkv). Needed by skin, bokeh and cut-out camera overlays; heavy (see matte.engine). |
+| `enabled` | boolean |  | Make soft subject alpha only for the output ranges consumed by bokeh or cut-out camera overlays (work/matte/<range>.mkv); heavy (see matte.engine). |
+| `stride` | string or integer | `auto`, `1`, `2`, `3` | Matte inference spacing: 1 = every frame; 2 or 3 = infer keyframes and reconstruct intervening low-resolution alpha with OpenCV DIS optical flow before the existing temporal filter. A reconstructed frame where more than 10 % of the subject, or one solid region over 0.4 % of the frame, disagrees by more than 0.12 between its two warped neighbours is inferred exactly. auto uses 1 when analyze activity is at least 0.08 or normalized face-track speed is at least 0.08/s; 3 when available measures are at most 0.012 and 0.015/s respectively; otherwise 2. |
 | `refine` | string | `auto`, `off`, `colour` | Experimental, off by default: on the benchmark clip it does not lower bokeh_band_range (worse on the benchmark windows) and leaves visible seams and carved holes on the head, hands and shoulders. Alpha refinement before the matte is stored: colour = re-estimate the soft band from the local subject and background colours of the frame (for coarse, low-resolution mattes); off = the engine's alpha as it is; auto = colour over a coarse engine (matte/mediapipe), off over every other (BiRefNet's alphas and cache keys stay as they were). |
 
 ## [skin]
@@ -239,15 +280,19 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | Key | Type | Allowed | What it does |
 |---|---|---|---|
 | `enabled` | boolean |  | Very faint deterministic skin evening on the camera's face (frequency separation, guided filter, redness pull; never generative). Writes the mezzanine unless bokeh is also on. Needs the face extra and rushes models fetch mediapipe-face-landmarker (mediapipe-selfie-multiclass sharpens the mask). |
-| `strength` | number | 0..0.8 | skin: blend of the retouch (0 = untouched; 0.5 faint, 0.8 the most). Pores and the high-frequency band are never changed at any strength. Capped at 0.8: above it the evening's frame-to-frame shimmer on talking footage exceeds the 0.25/255 qa limit. |
+| `rushes` | string | `auto`, `main`, `cam` | Which ingest role carries the presenter face: auto = the separate cam rush when present, otherwise the main talking-head rush; main or cam pins that role. Layout and camera overlays consume the matching retouched pieces. |
+| `strength` | number | 0..0.8 | skin: blend of the retouch (0 = untouched; 0.3 very faint, 0.8 the most). Pores and the high-frequency band are never changed at any strength. Capped at 0.8: above it the evening's frame-to-frame shimmer on talking footage exceeds the 0.25/255 qa limit. |
+| `feather` | number | 0.015..0.05 | skin: Gaussian mask-edge feather as a share of face width. At least 0.015 prevents visible patch borders. |
 | `redness` | number | 0..1 | skin: share of a red spot's excess a* (over the surrounding skin) removed at full strength. |
 | `protect_beard` | boolean |  | skin: keep the jaw, chin and moustache region out of tone evening (a generic full-beard prior); the hair guard already keeps stubble untouched. |
+| `work_height` | integer | 0..4320 | skin: work resolution in lines (0 = the source's own). On a taller source the landmarks, the mask and the retouch run on a copy at most this tall; the retouch's change (smooth by design) is scaled back up and applied to the full-resolution frame under the mask scaled to it. Output stays at the source size and the skin_* qa gates measure it there. 1080 makes a 4K take several times faster. |
+| `device` | string | `auto`, `cpu`, `torch` | skin: where the per-frame filters run. auto = a GPU through PyTorch when the gpu extra is installed and one is found (CUDA, ROCm, Apple MPS), else the NumPy CPU path (also when hardware.accel = cpu); torch = PyTorch on its best device, its CPU included; cpu = always the NumPy path. Both give the same frames to float32 rounding. |
 
 ## [bokeh]
 
 | Key | Type | Allowed | What it does |
 |---|---|---|---|
-| `enabled` | boolean |  | Blur the background behind the subject like a fast lens (clean plate, disc kernels in linear light, edge decontamination; the subject's pixels are never changed). Needs matte.enabled (on without it is a profile error); writes the mezzanine (over skin's retouch when skin is on). Depth comes from depth.engine (flat by default). |
+| `enabled` | boolean |  | Blur the background behind the subject like a fast lens (clean plate, disc kernels in linear light, edge decontamination; the subject's pixels are never changed). Uses full-frame presenter spans only when a take has a separate camera; camera overlays keep their recorded background. Needs matte.enabled; without a matte it reports needs matte and skips without failing. Depth comes from depth.engine (flat by default). |
 | `strength` | number | 0..1.5 | bokeh: the largest blur disc's diameter as a share of 2.5 % of the frame width (0 = no blur, 0.8 a fast lens at about a metre, 1.0 stronger). |
 | `keep_sharp` | number | 0..1 | bokeh with a depth engine: objects nearer than the subject by more than this share of the subject-to-background depth span stay sharp (a microphone, a desk edge); unused with depth.engine = flat. |
 | `grain` | boolean |  | bokeh: add the camera's own noise (measured on flat background) back where the blur removed it, so the background does not look plastic next to the face. |
@@ -270,12 +315,17 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 |---|---|---|---|
 | `enabled` | boolean |  | Designed cards (lower third, link cards, chapter cards, subscribe, end card) rendered as alpha clips by the graphics engine (HyperFrames: Node >= 22.19 and `rushes tools install hyperframes`) and placed clear of the face. |
 | `style` | string |  | Template style used for rule cues: <kind>/<style> (built-in: clean). |
-| `lower_third` | object |  | Lower third: template ("" = none), at = "first_sentence" or "off", title (empty = the brand name), subtitle. |
+| `lower_third` | object |  | Lower third: template ("" = none), at = "first_sentence", "after_title" (the first sentence that starts after the title card) or "off", title (empty = the brand name), subtitle. |
+| `title_card` | object |  | Title card as the video opens: template ("" = none, built-in: title-card/clean), title (empty = none), subtitle, hold (seconds; 0 = graphics.hold). |
+| `callouts` | object |  | Spoken phrase -> { title, subtitle, template, hold }: a card at the first mention of the phrase that can be shown, e.g. "two degrees fahrenheit" = { title = "+2°F", subtitle = "since the 1800s" }. template: default stat-card/<graphics.style> (a big figure and a label); hold: seconds (0 = graphics.hold). Not spaced by graphics.min_gap: placement keeps cards that overlap in time apart. |
 | `link_cards` | boolean |  | Show a link card when a phrase in graphics.links is spoken (once per link). |
 | `links` | object |  | Spoken phrase -> {label, url}, e.g. "the docs" = { label = "Docs", url = "https://example.org/docs" }; the card shows the label and the address without its scheme. |
 | `chapter_cards` | boolean |  | Show a chapter card at each chapter after the first. |
 | `subscribe` | boolean |  | Show one silent, subtle subscribe-and-bell click animation after value has landed, clear of B-roll and other graphics. |
 | `end_card` | object |  | End card over the last graphics.hold seconds: template ("" = none), title, subtitle. |
+| `end_screen` | object |  | YouTube end screen over the last seconds, in place of the end card: layout (none = the video ends on its last shot; video+subscribe or 2videos+subscribe = the areas YouTube Studio's end-screen elements cover stay clear), side (where the video element goes in video+subscribe: auto keeps faces out of the element areas), hold (5-20 s), title and subtitle (an optional sign-off line above the elements), background (auto = the LUMEN backdrop when graphics.backdrop is lumen, else the last shot under a soft grade; last_shot; lumen). The element positions and times go to out/meta.json end_screen for placing in YouTube Studio. |
+| `backdrop` | string | `plain`, `lumen` | Backdrop of a full-frame card (the end card): plain = the template's own surface; lumen = a looping LUMEN shader backdrop in the brand colours behind a translucent surface (`rushes tools install lumen`; style, seed and render_height in [generate.providers."local:lumen"]). Without LUMEN the card stays plain, with a notice. |
+| `avoid_text` | boolean |  | Keep a floating card (a footage credit, a lower third) clear of text inside the B-roll under it (a chart's axis labels, a year counter, a legend; read by OCR when tesseract is installed): the card takes another corner, or shows only while no such clip is on screen. false = place it as before; qa's card_broll_text gate still reports. |
 | `min_gap` | number | 0.. | Seconds at least between two link cards (a mention too soon waits for the next one). |
 | `hold` | number | 0.5..60 | Seconds a card stays, clamped to its template's hold window. |
 
@@ -284,13 +334,33 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | Key | Type | Allowed | What it does |
 |---|---|---|---|
 | `enabled` | boolean |  | broll: lay the inserts of broll.inserts over the A-roll where their phrases are spoken (the voice goes on). Nothing happens without inserts. |
-| `inserts` | object |  | Insert name -> { file, phrases, kind, min_s, max_s, min_read_s, window, at_s, years, cumulative, playback, overrun, layout, transition_s }, e.g. "map" = { file = "screen-*", phrases = ["the map"] }. file: glob in the take folder (kept out of ingest.main and ingest.cam); phrases: spoken words that place it (case-insensitive, the last word a prefix); kind: data (a chart or map to read: stays up min_read_s, eased in and out) or footage; min_s / max_s: span length (default 4 / 14); min_read_s: a data span runs on through the next sentences to at least this, or is left out (default 8 for data, -1 = default); window: which part of the clip shows: auto (a time hint, a spoken year, the end of a cumulative animation, else the start), start or end; at_s: clip second the window starts at (-1 = none); years: [first, last] year the clip runs through, so a spoken year or decade picks the window; cumulative: the animation builds up to its end (auto shows the end); playback: restart (from the clip start each time) or continue; overrun: hold (freeze the last frame), slow (stretch the window down to half speed, then hold) or loop (crossfaded); layout: screen+cam (the speaker in the camoverlay card over it) or screen (B-roll only); transition_s: this insert's crossfade (data: 1 s eased; -1 = default). |
+| `library` | string |  | broll: a folder of B-roll clips shared by many takes (not searched recursively; a relative path is relative to the take folder). An insert whose file glob matches nothing in the take is looked up here; the take's own file always wins. Empty = the take folder only. |
+| `inserts` | object |  | Insert name -> { file, phrases, kind, min_s, max_s, min_read_s, window, at_s, years, cumulative, playback, overrun, layout, transition_s, focus, screen }, e.g. "map" = { file = "screen-*", phrases = ["the map"] }. file: glob in the take folder (kept out of ingest.main and ingest.cam); phrases: spoken words that place it (case-insensitive, the last word a prefix); kind: data (a chart or map to read: stays up min_read_s, eased in and out) or footage; min_s / max_s: span length (default 4 / 14); min_read_s: a data span runs on through the next sentences to at least this fully visible (fades not counted), or is left out (default 8 for data, capped at max_s, -1 = default); any insert whose picture is dense with text, axes or outlines is a data visual too and stays up its measured read time (2.5-8 s), above max_s if need be, unless min_read_s is set (0 or more: it wins, for a fast montage); window: which part of the clip shows: auto (a time hint, a spoken year, the end of a cumulative animation, else the start), start or end; at_s: clip second the window starts at (-1 = none); years: [first, last] year the clip runs through, so a spoken year or decade picks the window; cumulative: the animation builds up to its end (auto shows the end); playback: restart (from the clip start each time) or continue; overrun: hold (freeze the last frame), slow (stretch the window down to half speed, then hold) or loop (crossfaded); layout: screen+cam (the speaker in the camoverlay card over it) or screen (B-roll only); transition_s: this insert's crossfade (data: 0.2 s eased; -1 = default); generate: a prompt for a clip made by the generation provider (generate.enabled) when file matches nothing (or is unset), generate_s long (default 5 s): kind footage, always screen+cam, labelled generated in broll.json, left out when no provider can make it. focus: [x, y, w, h] in clip pixels, the part of a screen recording that matters; the picture pushes in on it (broll.focus_fill) clear of the caption band (a <clip>.focus.json sidecar of {t, x, y, w, h} entries gives a track instead; this box wins); screen: flat, tilt or fan, this insert's entry (default broll.screen). |
 | `max_per_min` | number | 0..30 | broll: at most this many spans start in any 60 s (0 = no cap). |
 | `min_gap_s` | number | 0.. | broll: seconds at least between the end of one span and the start of the next. |
 | `lead_s` | number | 0..2 | broll: a span starts this long before its phrase. |
 | `merge_gap_s` | number | 0.. | broll: spans of one insert this close (or overlapping) become one. |
 | `join_guard_s` | number | 0..2 | broll: a span never starts within this many seconds of a cut join (it moves to just after it). |
+| `min_on_screen_s` | number | 0..10 | broll: every span stays on screen at least this long (seconds; 0 = no floor), up to 1.5 s longer for a busy or detailed picture, or the insert's min_s when larger. A short span runs on to the next phrase boundary or is left out; the broll_min_on_screen gate flags any shorter. With min_gap_s 0, a span that runs into the next insert instead cuts straight to it (a montage shot, no floor). |
 | `transition_s` | number | 0..2 | broll: crossfade in and out of each span (seconds, inside the span). |
+| `fit` | string | `auto`, `cover`, `blur`, `contain` | broll: a clip with black bars (a pillarbox or letterbox) is cropped to its picture, then fills the frame: auto (cropped to fill when that loses at most 12%, else over a blurred fill of itself), cover, blur, or contain (picture.fit as it is, bars kept). |
+| `push_in` | number | 1..1.2 | broll: a still insert (motion under broll.static_motion) eases in from 1.0 to this scale over its span, at most 0.02 per second (1 = no push-in). |
+| `static_motion` | number | 0..255 | broll: an insert whose mean luma change over one second (0..255, measured at 320 px) is under this is a still picture (a slow globe, a held chart). |
+| `max_static_s` | number | 0.. | broll_not_static gate: the longest a still B-roll picture may stay on screen without a push-in (seconds). |
+| `focus_fill` | number | 0.2..0.95 | broll: a focus box (an insert's focus or its clip's .focus.json) is pushed in on until it fills this share of the frame on its binding axis, centred above the caption band, the crop kept inside the clip. |
+| `focus_max_scale` | number | 1..6 | broll: a focus push never scales the picture past this (a tiny box stays small: the broll_focus_legible gate says so). |
+| `focus_speed` | number | 0.05..4 | broll: the fastest a focus move may pan (frame widths per second) or zoom (natural-log scale per second) on any frame; every move eases in and out. |
+| `focus_min_phone_px` | number | 0..390 | broll_focus_legible gate: a focus box the push settles on must be at least this wide on a 390 px wide phone (0 = off). |
+| `screen` | string | `flat`, `tilt`, `fan` | broll: how an insert enters: flat (as it is), tilt (the recording plane eases flat from broll.screen_max_tilt_deg over 0.6 s) or fan (its top strip and content settle from apart in depth over 12-20 frames); both over a blurred fill of itself. An insert's own screen wins. |
+| `screen_max_tilt_deg` | number | 0..12 | broll: the tilt entry's starting angle (degrees). |
+
+## [transitions]
+
+| Key | Type | Allowed | What it does |
+|---|---|---|---|
+| `style` | string | `dissolve`, `cut`, `material` | How a B-roll insert joins the A-roll: dissolve (the opacity fade of broll.transition_s), cut (no fade), or material (a matched seam chosen from the frames: the insert's key region starts on the A-roll's key region, a focus box (the insert's focus, else <clip>.focus.json) or the most salient blob, in its colour, and eases to rest while it fades up; the way out is the same move backwards). A side whose frames do not match keeps the dissolve. |
+| `min_match` | number | 0..1 | material: the lowest match score (0..1: how clearly both regions stand out, times shape, size and colour similarity) that gets a matched seam; below it the side keeps the dissolve. Two focus boxes always match. |
+| `match_frames` | integer | 6..30 | material: frames a matched seam takes (6-30; at most a third of the span, and a data visual keeps its read time). |
 
 ## [layout]
 
@@ -320,13 +390,25 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `cta` | array |  | layout: call-to-action phrases (face cue). |
 | `visual` | array |  | layout: phrases that need the picture (a quote, a list, a figure); numbers and quotation marks count too. |
 
+## [screen]
+
+| Key | Type | Allowed | What it does |
+|---|---|---|---|
+| `reframe` | string | `auto`, `off` | Screen layouts: auto removes stable browser/OS chrome and follows readable cursor, changed-region, OCR and transcript salience with held framings and eased pans; off leaves screen framing unchanged. |
+| `max_zoom` | number | 1..4 | Largest absolute screen zoom. Auto also clamps this for source resolution; 2.5 is intended for 4K screen captures, which tolerate more upscale than camera footage. |
+| `crop_chrome` | boolean |  | Crop stable browser tab/address/bookmark bars, window title bars and OS taskbars before choosing the salient screen region. The crop keeps the source/output aspect inside the detected content rectangle. |
+
 ## [moves]
 
 | Key | Type | Allowed | What it does |
 |---|---|---|---|
-| `style` | string | `subtle`, `energetic`, `off` | moves: camera moves on the base picture (never on overlays or captions), placed only on what the speaker stresses (key points, numbers, turns, punchlines): subtle (slow push-ins, gentle punch-ins), energetic (bigger, more often) or off. Each style is a preset of scale ranges, durations, max_per_min, min_gap_s, min_salience and max_upscale. |
-| `max_per_min` | number | 0..30 | moves: at most this many moves (punch-ins, push-ins, Ken Burns) in any 60 s. 0 = the style's preset (subtle 3, energetic 6). |
-| `min_gap_s` | number | 0..120 | moves: least seconds between the starts of two moves. 0 = the style's preset (subtle 12, energetic 6). |
+| `style` | string | `subtle`, `energetic`, `off` | moves: camera moves on the base picture (never on overlays or captions), placed only on what the speaker stresses (key points, numbers, turns, punchlines), plus the flow (moves.flow): subtle (slow push-ins, punch-ins of at most 1.06x softened by a short dissolve), energetic (bigger pushes, more often) or off. Each style is a preset of scale ranges, durations, max_per_min, min_gap_s, min_salience, idle_s and max_upscale. |
+| `cover_screen_cuts` | boolean |  | moves: cover every edit cut between screen shots, outside max_per_min and min_gap_s: alternate a small screen reframe (plus a camera-card pop when the card is present), or crossfade when no safe reframe fits. |
+| `flow` | boolean |  | moves: keep the camera alive on face pieces: slow continuous push-ins (1.00 -> 1.06-1.10x over a sentence or two, eased), occasional slow pull-outs and gentle sideways drifts, so the frame is never still for longer than idle_s. Counted in max_per_min and min_gap_s; never carries an SFX. |
+| `min_cut_step` | number | 0..0.5 | moves: the smallest instant scale change at a face cut that reads as a deliberate new framing. A smaller one (a 4-6% hard punch, a push-in's reset to wide) reads as an accident and becomes none: a held punch-in or cut cover is left out, a move starts from the framing before the cut and eases on; a visible jump cut nothing else covers then gets a morph cut (an 8-frame blend across the join, audio untouched). 0 = keep the small hard punches. |
+| `idle_s` | number | 0..60 | moves: with flow, the longest a face piece stays still, and the planned length of one flow move. 0 = the style's preset (subtle 8, energetic 6). |
+| `max_per_min` | number | 0..30 | moves: at most this many moves (punch-ins, push-ins, Ken Burns, flow moves) in any 60 s. 0 = the style's preset (subtle 8, energetic 10). |
+| `min_gap_s` | number | 0..120 | moves: least seconds between the starts of two moves. 0 = the style's preset (subtle 6, energetic 4). |
 | `min_salience` | number | 0..1 | moves: the least salience (work/salience.json score, plus up to 0.15 for a pause, loudness or pitch peak) a sentence needs to get a move. Higher = fewer, stronger moments. 0 = the style's preset (subtle 0.5, energetic 0.4). |
 | `max_upscale` | number | 0..2 | moves: the largest effective upscale (scale / source pixels per output pixel) a move may add past the source resolution; qa fails above it. 0 = the style's preset (subtle 1.10, energetic 1.15). A 4K source on a 1080p master has 2x headroom, so its moves stay lossless. |
 | `over_headroom` | string | `cap`, `warn` | moves: cap (scale at most headroom x max_upscale) or warn (keep the planned scale; qa reports the upscale and fails above max_upscale). |
@@ -336,8 +418,9 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | Key | Type | Allowed | What it does |
 |---|---|---|---|
 | `enabled` | boolean |  | Place the camera over the screen in a bottom corner that keeps clear of the action (screen formats); registered as overlays so graphics and captions avoid it. Replaces picture.layout = pip when on. |
+| `consistent` | boolean |  | Choose one face-relative crop, size and corner for the take. Automatic placement changes only after at least 20 seconds of sustained obstruction, through a recorded eased transition. |
 | `style` | string | `rounded`, `circle`, `cutout` | camoverlay: rounded (rounded frame), circle, or cutout (the person without the room; needs the matte stage, falls back to rounded per sentence group without one). |
-| `corner` | string | `auto`, `bottom-left`, `bottom-right`, `top-left`, `top-right`, `left`, `right` | camoverlay: auto follows the speaker's face yaw per sentence group, with screen busyness only as the frontal tie-break; an explicit corner pins the overlay so busyness never moves or hides it. left and right mean the corresponding bottom corner. |
+| `corner` | string | `auto`, `bottom-left`, `bottom-right`, `top-left`, `top-right`, `left`, `right` | camoverlay: auto chooses the duration-weighted calmer take-wide corner when consistent is true; with consistent false it follows face yaw per sentence group and uses screen busyness as the frontal tie-break; an explicit corner pins the overlay so busyness never moves or hides it. left and right mean the corresponding bottom corner. |
 | `size` | number | 0.05..0.6 | camoverlay: overlay width as a share of the frame width (a circle is 0.7 x this across). |
 | `margin` | number | 0..0.2 | camoverlay: gap to the frame edges as a share of the frame width. |
 | `face_share` | number | 0.1..0.9 | camoverlay: face height as a share of the rounded frame's height (the framing is relative to the face). |
@@ -347,6 +430,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `hide_busy` | number | 0.. | camoverlay: when both corners score above this, the overlay ducks out for that sentence group. |
 | `morph_s` | number | 0..2 | camoverlay: seconds of the eased pop in and out. |
 | `shadow` | boolean |  | camoverlay: soft two-layer drop shadow under the overlay. |
+| `keep_foreground` | string | `auto`, `off` | cutout: auto builds a rush-cached static mask from consistently segmented foreground attached to the presenter (for example a desk microphone), unions it into every scoped overlay alpha and clamps that region over time; off uses the matte unchanged. |
 
 ## [captions]
 
@@ -356,6 +440,8 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `burn` | boolean |  | Burn captions into the master. |
 | `clean_repeats` | boolean |  | Conservative stutter cleanup: only for resolved English (configured English, or the detected language when transcribe.language is auto), collapse an immediate case-insensitive repeat of a, an, the, and, but, or, I, we, he, she, they, our or your (never prepositions, so, it, you or my, which can legitimately double: sign in in Chrome). Both tokens must be punctuation-free, in the same cue and sentence, no more than 0.3 s apart, with no edit cut between them. Every other word is kept. Caption text overrides stay verbatim. |
 | `style` | string | `clean`, `highlight` | clean = phrase appears; highlight = active word emphasised (vertical formats). |
+| `highlight` | string | `auto`, `spoken`, `keywords`, `both` | What running captions emphasise: spoken = the active word follows the speech word by word (from the aligned word times); keywords = the accent_numbers / accent_words marks; both = the active word plus the keywords in keyword_colour (an active keyword shows the active colour). Colour only, so the centred line never reflows. auto follows style (highlight = spoken, clean = keywords). Shorts always show the active word (both keeps the keywords there too). |
+| `keyword_colour` | string |  | highlight = both: the keywords' colour, "#RRGGBB"; empty = a light tint opposite the accent colour, distinct from the active word. |
 | `max_chars` | integer | 8..80 | Maximum characters per caption line. |
 | `lines` | integer | 1..2 | Lines per caption (1 or 2). |
 | `size` | number | 0.01..0.2 | Font size as a share of the frame height. |
@@ -372,10 +458,15 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `min_gap_frames` | integer | 0..30 | Smallest gap between consecutive cues, in output frames. |
 | `pause_split` | number | 0.1..5 | A pause longer than this (s) ends a caption phrase. |
 | `max_late` | number | 0..2 | Longest a cue may start after its first word (s); past it the previous cue gives way (ends early, flagged short). qa gate caption_timing. |
-| `place` | string | `auto`, `off` | auto = each cue takes the first baseline clear of faces, registered overlays and busy UI (position, then candidates); off = every cue at position. |
-| `candidates` | array |  | Alternative baselines (shares of the frame height) tried after position, in order. |
+| `place` | string | `band`, `auto`, `off` | band = every cue at position for the whole video and the caption band is reserved: lower thirds, callouts, the chapter strip, the camera card and cards keep out of it (they move, captions never do; qa gate caption_band); auto = each cue takes the first baseline clear of faces, registered overlays and busy UI (position, then candidates), nothing reserved; off = every cue at position, nothing reserved. |
+| `candidates` | array |  | Alternative baselines (shares of the frame height) tried after position, in order (place = auto only). |
 | `busy` | number | 0..1 | Share of strong-edge pixels behind the caption above which the spot counts as busy UI (screen content only). |
 | `halo_above` | number | 0..255 | Mean background luma (0-255) behind the caption above which it gets a soft dark halo instead of the plain outline. |
+| `scrim` | string | `auto`, `always`, `off` | A soft, rounded, low-alpha dark box behind a cue so it stays legible over detail: auto = only where the picture under the cue's box is busy (scrim_busy; B-roll graphics such as a year counter or a chart axis in the band), always = behind every cue, off = never (qa gate caption_legibility). The baseline never moves. |
+| `scrim_busy` | number | 0..1 | Share of strong-edge pixels in a cue's box (the composited picture: the B-roll clip while one shows) above which scrim = auto draws the scrim, and above which qa gate caption_legibility checks the cue's contrast. |
+| `scrim_opacity` | number | 0..1 | The scrim's opacity (0..1). |
+| `accent_numbers` | boolean |  | Running captions, highlight = keywords or both (the clean style): paint every number (a word with a digit, or a number word such as two or ten) in the brand accent colour (#FFD34D without one; keyword_colour with highlight = both). The weight never changes, so the line never reflows. |
+| `accent_words` | array |  | Running captions, highlight = keywords or both (the clean style): phrases painted in the accent colour (keyword_colour with highlight = both) wherever a cue holds them whole, e.g. ["a fifth", "sea level rise"]. |
 | `emphasis_build` | boolean |  | Emphasis mode: reveal the exact phrase one spoken word at a time. |
 | `emphasis_overlays` | boolean |  | Emphasis mode: allow a card during graphics cards or B-roll; false keeps those picture moments clear. |
 | `emphasis_max_per_min` | number | 0..12 | Emphasis mode: maximum cards per minute of edited runtime (the total is rounded down, with one allowed in a short edit). |
@@ -394,9 +485,11 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `width` | integer | 16..7680 | Master width in pixels. |
 | `height` | integer | 16..4320 | Master height in pixels. |
 | `fps` | number | 0..240 | Master frame rate; 0 = keep the source rate. |
+| `upscale` | boolean |  | false = a source smaller than width x height in both directions renders at its own size (same aspect as width x height, no side below the source's); true = always render at width x height. |
 | `audio_bitrate` | string |  | AAC bitrate of the master (stereo; YouTube recommends 384k). |
 | `intro` | string |  | Path to an intro clip joined before the edit (empty = none). |
 | `outro` | string |  | Path to an outro clip joined after the edit (empty = none). |
+| `bumper_transition_s` | number | 0..1 | Picture dissolve and presenter-tail overlap at intro/outro sting edges (s); 0 explicitly asks for hard cuts. |
 | `export_timeline` | boolean |  | Also write an editable timeline (OpenTimelineIO .otio when installed, else an EDL) next to the master. |
 | `mezzanine` | string | `ffv1`, `prores` | Codec of the per-piece mezzanine and the composite window parts: ffv1 (lossless, in Matroska) or prores (ProRes 422 HQ, near-lossless, adds one generation). The delivery encode is the only lossy one with ffv1. |
 | `keep_mezzanine` | boolean |  | Keep work/mezz/ and work/render/ (mezzanine pieces, window parts, joined picture) after the master passes QA; false deletes them to bound disk use (the range cache still serves heavy stages on a re-run). |
@@ -412,8 +505,14 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `av_sync_ms` | number | 0.. | Maximum audio/video duration difference (ms). |
 | `max_pause` | number | 0.. | Longest pause left between words in the master (s). |
 | `min_tail_s` | number | 0.. | edges_clean gate: the master runs at least this long (s) after its last word, so it never ends on the word. |
+| `end_card_over_speech` | boolean |  | end_card_clear_of_speech gate as a warning only: allow speech under the end card (a closing line read over it). |
+| `tail_max_jump` | number | 0.. | tail_continuity gate: the largest step in mean luma (8-bit levels; chroma half of it) between two frames of the master's last second that no planned cut, fade or overlay edge explains. |
+| `min_lead_s` | number | 0..5 | edges_clean gate and cut planner: minimum seconds before the first word; the planner pads when the source has less room. |
+| `caption_min_contrast` | number | 1..21 | captions_render gate: minimum measured contrast of an emphasis card's glyphs against its backing plate. |
+| `caption_legible_contrast` | number | 1..21 | caption_legibility gate: minimum contrast of the caption text against the brightest detail under a busy cue's box, after its scrim (captions.scrim). |
 | `contact_sheet` | boolean |  | Write out/contact.jpg (one frame every few seconds) for a quick human or model glance. |
 | `warn_only` | array |  | Gate names that warn instead of failing. |
+| `expect_features` | array |  | Features this video type should use, checked against out/features.json: a section (broll, music, sfx, cards, intro, thumbnails, ...) or a dotted path into one (moves.push-in, graphics.lower-third, picture.bokeh, captions.emphasis). A missing one is a warning (warn-only gate expect_features, a notice event, qa.json notices), never a failure. Empty = no check. |
 | `min_crest` | number | 0.. | Voice chain crest gate: the voice's crest (sample peak and 400 ms window median over speech RMS) must be at least this (dB). Natural speech is 13-16; limiter-flattened speech 8-10. |
 | `max_limiter_share` | number | 0..1 | Voice chain limiter gate: the master limiter may be in gain reduction (> 0.5 dB) at most this share of the time (0.05 = 5 %). |
 | `max_harshness` | number | 0.. | Harshness gate: the finished voice (work/voice_bus.wav) may be at most this many dB brighter than its source voice (speech energy above 5 kHz relative to the whole band). |
@@ -423,13 +522,18 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `matte_stability` | number | 0..1 | matte_stability gate: the most a piece's matte may flicker, as the mean share of pixels whose alpha crosses 0.5 per frame on static-camera frames (0.010 = 1 %). |
 | `matte_min_area` | number | 0..1 | matte_empty gate: the least share of the frame the subject must cover (alpha >= 0.5) on frames where the face track has a face. |
 | `overlay_margin` | number | 0..0.25 | overlay_safe gate: every overlay (camera picture-in-picture, graphics) keeps at least this share of the frame clear on each side, measured on its visible part (a camera card's shadow room may reach the edge); vertical masters also keep clear of each vertical platform's UI bands. |
+| `overlay_min_variance` | number | 0.. | overlays_not_blank gate: minimum greyscale variance inside a visible graphics box at its sampled frames. |
+| `min_text_px` | number | 0.. | overlay_text_size gate: the smallest text any overlay may draw (cards, chapter strip), as a font size in px at 1080 lines, scaled with the master height (30 = the lower third's second line). |
+| `overlay_min_edge_density` | number | 0..1 | overlays_not_blank gate: minimum share of strong horizontal or vertical detail edges inside a visible graphics box. |
 | `min_vmaf` | number | 0..100 | VMAF (only when ffmpeg has libvmaf; informational, never a gate): qa.json info.vmaf flags below_threshold when the lowest VMAF of any mezzanine piece against the same master frames is under this. Not measured when the fit gives the master another shape than the mezzanine. |
+| `min_align_coverage` | number | 0..1 | align_coverage gate: a warning when less than this share of the words aligned on the audio (the rest keep the recogniser's times, so word-level trims there stay in). |
+| `max_align_spread` | number | 0.. | align_coverage gate: fails when more than this many seconds of words were placed in equal parts with no timing (a stretch the aligner lost). |
 
 ## [package]
 
 | Key | Type | Allowed | What it does |
 |---|---|---|---|
-| `llm` | boolean |  | Let the model tier (llm.provider: a detected local server first, then a configured hosted one) propose title variants, a description lead, tags and thumbnail text (all validated by code; rules otherwise). |
+| `llm` | boolean |  | Let the model tier (llm.provider: a detected local server first, then a configured hosted one) propose title variants, a description lead and tags (all validated by code; rules otherwise). |
 | `title` | string |  | Fixed title (overrides generated titles). {topic} and {take} are substituted. |
 | `description` | string |  | Description template. Fields: {lead} {chapters} {links} {hashtags} {credits}. |
 | `tags` | array |  | Tags always added. |
@@ -442,14 +546,26 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 
 | Key | Type | Allowed | What it does |
 |---|---|---|---|
+| `creative` | object |  | Small, strictly validated thumbnail creative brief proposed before deterministic assembly. |
+| `score` | object |  | Feed-size scorer limits (rushes.thumbs.score): every candidate is measured at 168 px and 320 px wide and each measurement is a gate in out/thumbnails.json (readable_at_168, readable_at_320, subject_contrast, face_share, saliency_on_focus, headline_words). |
 | `count` | integer | 0..12 | Number of thumbnail candidates. |
+| `style` | string | `face`, `band`, `auto` | Thumbnail style: face is the face-led design (the presenter cut out over a plate with a headline); band is the headline band (one full-bleed real frame, one solid band, one line of condensed type with up to two accent words), for commentary, news, reviews, tips lists and series; auto takes band when no presenter frame passes the face gates, else face. |
+| `band` | object |  | The headline-band style (thumbnails.style = band). |
 | `width` | integer | 64.. | Thumbnail width. |
 | `height` | integer | 64.. | Thumbnail height. |
-| `text` | string |  | Text on the thumbnail: a fixed string, "auto" (from the package stage) or "" for none. |
-| `max_words` | integer | 0.. | Scorecard: maximum words of text. |
-| `templates` | array |  | Thumbnail templates, one per candidate in turn (<kind>/<style>; built-in: thumbnail/split, thumbnail/text-behind, thumbnail/screen-callout). |
-| `face_range` | array |  | Scorecard: face height as a share of the thumbnail height, [min, max], when a face is shown. |
-| `min_contrast` | number | 1..21 | Scorecard: minimum WCAG contrast of the text against the pixels behind its glyphs. |
+| `presenter_source` | string | `auto`, `main`, `cam` | Presenter source for thumbnail cut-outs: auto prefers a dedicated camera rush with a usable face track, main uses the primary rush, and cam requests the camera but falls back to main when it is unavailable. |
+| `subject_still` | array |  | One or more approved stills of the presenter (a deliberate thumbnail photo: good expression, even light). Each is checked like a video frame (face found, eyes open and to camera, mouth closed or smiling, sharp face, room for the whole head, size) and, when it passes, is used ahead of the take's frames; one that fails is left out and the reason is recorded in out/thumbnails.json. Relative paths are read beside the profile, then in the take folder. The face is never generated or reshaped. |
+| `provider_plate` | boolean |  | Generate one background plate per validated generic topic when media generation is enabled; provider plates are tried before usable real footage and the deterministic procedural fallback. |
+| `max_candidates` | integer | 3..240 | Maximum low-resolution candidates sent to face, expression and pose scoring on the first pass. Cheap sharpness, neighbour motion and luma metrics keep the sharpest frame of every equal slice of the take (a smile lasts a second or two), then fill by rank within a per-shot and per-sentence share; later relax steps may score more when the reduced set cannot satisfy the unchanged quality gates. |
+| `work_height` | integer | 0..4320 | thumbnails: work resolution in lines (0 = no limit). Candidate frames are decoded and scored at most this tall; the frames kept as candidates are extracted again at the source's full resolution for the cut-out and the final composite. |
+| `skin_finish` | number | 0..0.2 | Subtle thumbnail-only frequency-separated skin finish with local Lab tone evening (0 = off; capped at 0.2, pores retained, beard/eyes/brows/lips protected, never generative). |
+| `min_phash_distance` | integer | 1..64 | Minimum 64-bit perceptual-hash Hamming distance from an earlier candidate; lower refuses near-identical patterns. |
+| `min_eye_open` | number | 0..1.5 | Picked frames: eye aspect ratio over the take's open-eye level (75th percentile); below it the lids are heavy or the eyes squint and the frame is not used (gate frame_flattering). A take with too few frames at the face limits relaxes them step by step, with a notice. |
+| `max_pucker` | number | 0..1 | Picked frames: the most pursed or funnelled lips (Face Landmarker mouthPucker/mouthFunnel, 0-1) a frame may show (gate frame_flattering). |
+| `max_mouth_open` | number | 0..0.5 | Picked frames: the widest inner-lip gap over mouth width (MAR) a frame may show; above it the lips are apart mid-word, unless it is a real smile (mouthSmile >= 0.5, MAR <= 0.18, jawOpen <= 0.12) (gate frame_flattering). |
+| `min_face_sharpness` | number | 0..1.5 | Picked frames: face-crop focus (variance of the Laplacian) over the take's sharp-face level (90th percentile); softer faces rank below every sharp one and fail gate frame_flattering. |
+| `max_edge_halo` | number | 0..255 | Largest mean brightness lift (luma 0-255) the composite may show in a 6 px ring just outside the cut-out over the plate there: a bright fringe carried over from the source background (gate edge_halo). |
+| `defringe_px` | number | 0..160 | Cut-out edge defringe band at 2160p (scaled with the frame): a light rim or wall spill inside the matte edge is pulled to the subject's colour and its soft ramp tightened (0 = off; gate edge_halo). |
 
 ## [shorts]
 
@@ -509,6 +625,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `api_key_env` | string |  | Environment variable holding the API key (never put keys in profiles). |
 | `timeout` | integer | 1.. | Request timeout in seconds. |
 | `max_tokens` | integer | 64.. | Maximum tokens per reply. |
+| `structured_output` | string | `auto`, `json_schema`, `grammar`, `tool`, `none` | How a structured call constrains the reply to its JSON Schema: auto = by provider (openai-compatible and openai: json_schema, anthropic: tool); json_schema = OpenAI response_format (llama.cpp, vLLM, LM Studio, Ollama /v1); grammar = llama.cpp's json_schema field (GBNF); tool = a forced tool call; none = free text, validated after. A server that refuses the constraint gets free text, with the reason in the stage record. |
 
 ## [depth.params]
 
@@ -523,11 +640,21 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `min_score` | number | Detection confidence below which a face is ignored. |
 | `nms` | number | Overlap (IoU) above which two detections count as the same face. |
 
+## [graphics.params]
+
+| Key | Type | What it does |
+|---|---|---|
+| `palette` | array | Accent colours for the card's stroke, left to right; empty: the brand accent, else the Rushes default palette. |
+| `endscreen_layout` | string | YouTube end-screen elements an end card given the whole frame keeps clear (#273). |
+
 ## [matte.params]
 
 | Key | Type | What it does |
 |---|---|---|
 | `model` | string | BiRefNet model: auto (CPU or a GPU with under 10 GB of memory -> general-lite; 10 GB or more -> portrait; 24 GB or more -> hr-matting), or one named explicitly (always wins): hr-matting (2048 px input, best hair), portrait (1024 px) or general-lite (1024 px, fastest). Fetch it first: rushes models fetch birefnet-<model>. |
+| `precision` | string | ONNX precision. auto uses fp16 on CUDA when onnxconverter-common is installed, otherwise fp32. FP16 is never used on non-CUDA backends; the first remote-worker frame is checked against fp32. |
+| `cuda_algo` | string | CUDA EP cuDNN convolution search. exhaustive gives the fastest steady state; heuristic starts faster. |
+| `trt` | boolean | Use TensorRT EP ahead of CUDA when ONNX Runtime exposes it. Off by default because engine build is slow. |
 | `temporal` | number | Strength of the motion-adaptive temporal alpha filter: 0 = per-frame mattes, 1 = strongest smoothing on still pixels (moving pixels always follow the new frame). |
 | `mediapipe_model` | string | matte/mediapipe segmenter: multiclass (hair is its own class; person = 1 - background) or selfie (smaller, single class). |
 

@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
+from scipy.ndimage import distance_transform_edt, gaussian_filter
 
 from rushes.artifacts import read_artifact, write_artifact
 from rushes.engines.matte import MATTE, MatteReq, fake_engine, read_alpha, write_alpha
@@ -39,9 +40,9 @@ def _ff(*args) -> None:
     subprocess.run(["ffmpeg", "-v", "error", "-y", *map(str, args)], check=True, capture_output=True)
 
 
-def _ramp_clip(path: Path, seconds: float = 2.0) -> Path:
+def _ramp_clip(path: Path, seconds: float = 2.0, rate: str = "30") -> Path:
     """Luma rises 3 video levels per frame (lossless), so a frame's brightness tells its source index."""
-    graph = f"nullsrc=s=160x90:r={int(FPS)},geq=lum='min(16+N*3\\,250)':cb=128:cr=128"
+    graph = f"nullsrc=s=160x90:r={rate},geq=lum='min(16+N*3\\,250)':cb=128:cr=128"
     _ff(
         "-f",
         "lavfi",
@@ -81,17 +82,24 @@ def _face_rows(duration: float, present) -> list[dict]:  # noqa: ANN001
     return rows
 
 
-def _ctx(ctx_factory, main: Path, duration: float, spans, present=lambda t: True, **values):  # noqa: ANN001
+def _ctx(ctx_factory, main: Path, duration: float, spans, present=lambda t: True, fps: float = FPS, **values):  # noqa: ANN001
     from rushes.stages.cut import timeline
 
-    vals = {"matte.enabled": True, "matte.engine": "matte/fake", "matte.params.temporal": 0.0, "stages.skip": []}
+    vals = {
+        "matte.enabled": True,
+        "matte.engine": "matte/fake",
+        "matte.stride": 1,
+        "matte.params.temporal": 0.0,
+        "bokeh.enabled": True,
+        "stages.skip": [],
+    }
     ctx = ctx_factory(**{**vals, **values})
     ing = {"main": str(main), "cam": None, "audio_file": None, "duration": duration, "width": 160, "height": 90}
-    ing |= {"fps": FPS, "codec": "h264", "rotation": 0, "audio_streams": 0, "offsets": {}, "warnings": []}
+    ing |= {"fps": fps, "codec": "h264", "rotation": 0, "audio_streams": 0, "offsets": {}, "warnings": []}
     write_artifact(ctx.w("ingest.json"), "ingest", ing)
     pieces = [{"src0": a, "src1": b, "sids": [i]} for i, (a, b) in enumerate(spans)]
-    runtime = timeline(pieces, FPS)
-    edl = {"engine": "words", "fps": FPS, "out_fps": FPS, "source": str(main), "pieces": pieces, "runtime": runtime}
+    runtime = timeline(pieces, fps)
+    edl = {"engine": "words", "fps": fps, "out_fps": fps, "source": str(main), "pieces": pieces, "runtime": runtime}
     edl |= {"source_duration": duration, "cut_sentences": [], "kept_sentences": list(range(len(spans))), "chapters": []}
     edl |= {"reject": [], "warnings": []}
     write_artifact(ctx.w("edl.json"), "edl", edl)
@@ -133,9 +141,32 @@ def fake_matte():
 
 def test_stage_is_registered_in_the_picture_layer():
     assert LAYERS["matte"] == "picture"
-    assert STAGE_NAMES.index("audio") < STAGE_NAMES.index("matte") < STAGE_NAMES.index("render")
+    assert STAGE_NAMES.index("audio") < STAGE_NAMES.index("moves") < STAGE_NAMES.index("matte") < STAGE_NAMES.index("render")
     st = load_stages()["matte"]
     assert st.engine == "matte" and "matte" in st.reads and st.outputs == ["work/matte.json"]
+
+
+def test_scoped_matte_consumers_cannot_read_outside_the_plan(ctx_factory):
+    from rushes.stages.matte import matte_asset
+
+    ctx = ctx_factory()
+    path = ctx.w("matte/0000-000010-000020.mkv")
+    path.parent.mkdir(parents=True)
+    path.touch()
+    doc = {
+        "role": "main",
+        "scope_version": 1,
+        "pieces": {
+            "0000-000010-000020": {
+                "piece": 0,
+                "out": [10, 20],
+                "frames": 10,
+            }
+        },
+    }
+    assert matte_asset(ctx, doc, "main", 0, 12, 18, 0, 30) == (path, 2, None)
+    with pytest.raises(AssertionError, match="outside the planned ranges"):
+        matte_asset(ctx, doc, "main", 0, 9, 18, 0, 30)
 
 
 @ffmpeg_only
@@ -271,6 +302,50 @@ def test_remote_piece_failure_cancels_peers_and_restarts_every_piece_once_locall
 
 
 @ffmpeg_only
+def test_stage_repairs_only_frames_that_lose_part_of_the_subject_after_raw_recovery(
+    ctx_factory, tmp_path, fake_matte, monkeypatch
+):
+    from rushes.engines import matte as engine_matte
+    from rushes.picture import dropout
+    from rushes.picture.alpha import MattePost
+    from rushes.stages import matte
+
+    fake_matte(pattern="disc")  # constant raw subject, so recovered() sees no loss
+    main = tmp_path / "still.mp4"
+    _ff("-f", "lavfi", "-i", "color=gray:s=160x90:r=30", "-t", "1", main)
+    ctx, _ = _ctx(ctx_factory, main, 1.0, [(0.0, 1.0)])
+    monkeypatch.setattr(dropout, "WIDTH", 80)  # exercise lifting the part from the measuring grid
+    before, logs = [], []
+    push = MattePost.push
+
+    def lose_part(self, *args, **kwargs):
+        alpha = push(self, *args, **kwargs).copy()
+        if len(before) in (14, 15):
+            alpha[:, 98:] = 0
+        before.append(alpha.copy())
+        return alpha
+
+    monkeypatch.setattr(MattePost, "push", lose_part)
+    monkeypatch.setattr(matte, "log", logs.append)
+    # A uniform grey picture gives no colour evidence for the disc's soft rim; keep the strand drop out of this
+    # byte-for-byte check of the dropout repair (it is tested on its own in test_strands.py).
+    monkeypatch.setattr(engine_matte, "drop_strands", lambda q, _rgb: q)
+    assert run_stage(ctx, load_stages()["matte"])
+    assert any("repaired 2 dropout frame(s) after the finished-matte scan: [14, 15]" in line for line in logs)
+    after = list(read_alpha(ctx.w("matte/0000.mkv"), raw=True))
+    assert len(before) >= len(after) == 30  # the engine also processes trailing context outside the piece
+    for i, (old, new) in enumerate(zip(before, after)):
+        if i in (14, 15):
+            assert old[45, 104] == 0 and new[45, 104] >= 32768
+            assert np.all(new >= old)
+        else:
+            assert new.tobytes() == old.tobytes()
+    rec = read_artifact(ctx.w("matte.json"), "matte")["pieces"]["0000"]
+    assert rec["dropouts"] == []
+    assert rec["repaired_dropouts"] == [14, 15]
+
+
+@ffmpeg_only
 def test_matte_with_fake_engine_writes_exact_frames(ctx_factory, tmp_path, fake_matte):
     fake_matte(pattern="luma")  # alpha = the frame's luma: frame k of the piece shows its source index
     main = _ramp_clip(tmp_path / "take.mp4")
@@ -322,6 +397,17 @@ def test_matte_disabled_writes_an_empty_record(ctx_factory, tmp_path, fake_matte
     assert doc["pieces"] == {} and doc["reason"] == "matte.enabled = false"
 
 
+@ffmpeg_only
+def test_matte_with_no_alpha_consumer_selects_no_engine(ctx_factory, tmp_path, fake_matte):
+    fake_matte()
+    main = _ramp_clip(tmp_path / "take.mp4")
+    ctx, _ = _ctx(ctx_factory, main, 2.0, [(0.2, 0.8)], **{"bokeh.enabled": False})
+    assert run_stage(ctx, load_stages()["matte"])
+    doc = read_artifact(ctx.w("matte.json"), "matte")
+    assert doc["pieces"] == {} and doc["reason"] == "no planned picture range consumes the matte"
+    assert "engines" not in ctx.state["stages"].get("matte", {})
+
+
 def test_birefnet_never_uses_rembg_default_model():
     from rushes.engines import EngineCtx, EngineError
     from rushes.engines.matte_birefnet import birefnet
@@ -371,6 +457,136 @@ def test_stability_gate_fails_on_flicker(tmp_path):
     assert faceless["area"] is None
     empty = {"pieces": {"0000": {"engine": "matte/fake", "backend": "cpu", "frames": 20, "stability": 0.0, "area": 0.005}}}
     assert matte_gates(empty, max_flicker=0.010, min_area=0.02)[0]["matte_empty"] is False
+
+
+def _studio_samples(sway=5, microphone=False):
+    y, x = np.mgrid[:360, :640]
+    # A 44 x 120 foam cover, rounded at the top and flush with the bottom edge.
+    mic = np.maximum(abs(x - 448.5) - 7, 0) ** 2 + np.maximum(254 - y, 0) ** 2 <= 14.5**2
+    samples = []
+    for i, dx in enumerate(np.rint(sway * np.sin(np.linspace(0, 2 * np.pi, 13)))):
+        body = ((x - 320 - dx) / 115) ** 2 + (np.maximum(278 - y, 0) / 205) ** 2 <= 1
+        if microphone:
+            body |= mic & ((i != 0) | (y >= 290))
+        samples.append(body.astype(np.float32))
+    return samples, mic
+
+
+@pytest.mark.parametrize("sway", [1, 5])
+def test_static_foreground_no_ring_on_studio_presenter(sway):
+    from rushes.stages.matte import static_foreground_mask
+
+    samples, _ = _studio_samples(sway)
+    assert not static_foreground_mask(samples).any()
+
+
+def _studio_pictures(samples, mic=None):
+    """Camera pixels for the samples: a light room, a gray shirt where the person is, the foam cover always in view."""
+    frames = []
+    for alpha in samples:
+        frame = np.full((*alpha.shape, 3), 200, np.uint8)
+        frame[alpha >= 0.5] = 90
+        if mic is not None:
+            frame[mic] = 25
+        frames.append(frame)
+    return frames
+
+
+def test_static_foreground_does_not_hold_an_elbow_that_rests_and_then_moves_away():
+    """An elbow is as still as a microphone until it lifts; where it was, the picture then shows the room."""
+    from rushes.stages.matte import static_foreground_mask
+
+    samples, elbow = _studio_samples(microphone=True)
+    frames = _studio_pictures(samples)
+    assert not static_foreground_mask(samples, frames).any()
+    assert not static_foreground_mask(samples).any()  # no pictures: no evidence that the object is still there
+    assert static_foreground_mask(samples, _studio_pictures(samples, elbow)).any()
+
+
+def test_static_foreground_holds_whole_foam_microphone_and_passes_fragment_qa():
+    from rushes.picture.alpha_health import FRAGMENT_FRACTION_LIMIT, fragment_residue
+    from rushes.stages.matte import static_foreground_mask
+
+    samples, mic = _studio_samples(microphone=True)
+    samples = [gaussian_filter(a, 1.5) for a in samples]  # a matte edge is soft, never a step
+    mask = static_foreground_mask(samples, _studio_pictures(samples, mic))
+    held = mask >= 0.5
+    assert held[distance_transform_edt(mic) > 3].all()  # all of it inside the soft edge
+    assert not any(np.any(held & ~mic & (a < 0.5)) for a in samples)  # beside the microphone it adds nothing
+    mask[held] = 1
+    result = fragment_residue([np.maximum(a, mask) for a in samples])
+    assert result["fragment_fraction"] <= FRAGMENT_FRACTION_LIMIT
+
+
+def _swaying_person(with_arm: bool = False) -> list[np.ndarray]:
+    yy, xx = np.mgrid[:90, :160]
+    samples = []
+    for i, dx in enumerate((-2, -1, 0, 1, 2, 1, 0, -1)):
+        distance = np.sqrt(((xx - (80 + dx)) / 30) ** 2 + ((yy - 50) / 38) ** 2)
+        alpha = np.clip((1.08 - distance) / 0.18, 0.0, 1.0).astype(np.float32)
+        if with_arm:
+            alpha[57:61, 100:145] = 0.18 if i % 2 else 0.72
+        samples.append(alpha)
+    return samples
+
+
+def test_static_foreground_mask_rejects_a_swaying_person_and_keeps_only_a_microphone_arm():
+    from rushes.stages.matte import static_foreground_mask
+
+    assert not np.any(static_foreground_mask(_swaying_person()) >= 0.5)
+    mask = static_foreground_mask(_swaying_person(with_arm=True))
+    assert mask[59, 135] > 0.5
+    assert mask[30, 80] < 0.1  # neither the person core nor its recurring soft edge is held
+
+
+def test_static_foreground_mask_rejects_textured_chair_fragments_touching_the_person():
+    from rushes.stages.matte import static_foreground_mask
+
+    samples = _swaying_person()
+    for i, alpha in enumerate(samples):
+        texture = (np.indices((24, 28)).sum(axis=0) + i % 2) % 3 != 0
+        alpha[48:72, 105:133][texture] = 0.62
+    assert not np.any(static_foreground_mask(samples) >= 0.5)
+
+
+@ffmpeg_only
+def test_static_foreground_region_is_clamped_without_alpha_flicker(tmp_path):
+    from rushes.stages.matte import _stabilize_foreground, static_foreground_mask
+
+    frames = []
+    for i in range(10):
+        alpha = np.zeros((90, 160), np.float32)
+        alpha[18:86, 55:105] = 1.0
+        alpha[57:61, 100:145] = 0.15 if i % 2 else 0.75
+        frames.append(alpha)
+    mask = static_foreground_mask(frames)
+    src, dst = tmp_path / "raw.mkv", tmp_path / "stable.mkv"
+    write_alpha(src, frames, (160, 90), FPS)
+    stats = _stabilize_foreground(src, dst, mask, (160, 90), FPS, [True] * 10, [True] * 10)
+    arm = [float(a[59, 135]) for a in read_alpha(dst)]
+    assert stats["frames"] == 10 and stats["foreground_flicker"] == 0.0
+    assert stats["foreground_coverage"] == 1.0 and stats["foreground_dropout"] == 0.0
+    assert min(arm) > 0.5 and max(arm) - min(arm) < 1e-6
+
+    empty_path = tmp_path / "empty.mkv"
+    assert _stabilize_foreground(src, empty_path, np.zeros_like(mask), (160, 90), FPS, [True] * 10, [True] * 10) is None
+    assert not empty_path.exists()  # an empty object solve leaves the engine alpha file untouched
+
+
+def test_detached_fragment_cleanup_keeps_a_briefly_detached_hand():
+    from rushes.stages.matte import _detached_fragment_mask
+
+    body = np.zeros((90, 160), np.float32)
+    body[18:86, 55:105] = 1.0
+    current = body.copy()
+    current[48:55, 108:116] = 1.0  # hand separated for this frame by a motion-blurred gap
+    current[65:68, 107:110] = 1.0  # persistent nearby chair speck
+    adjacent = body.copy()
+    adjacent[48:55, 100:116] = 1.0
+    adjacent[65:68, 107:110] = 1.0
+    remove = _detached_fragment_mask(adjacent, current, adjacent, np.zeros_like(current, bool))
+    assert not np.any(remove[48:55, 108:116])
+    assert np.any(remove[65:68, 107:110])
 
 
 def _sample_clip(tmp_path: Path) -> Path:
@@ -425,12 +641,18 @@ def test_short_engine_name_resolves_to_the_family_id(ctx_factory, fake_matte):
 
 
 @ffmpeg_only
-def test_matte_pipeline_streams_frames(tmp_path):
+def test_matte_pipeline_streams_frames(tmp_path, monkeypatch):
     """Memory does not grow with the range: frames stream from the decoder into the FFV1 pipe, at most a bounded window
-    of them in flight (the pipeline's look-ahead), so both ranges are longer than the window."""
+    of them in flight (the pipeline's look-ahead, `Plan.frames`), so both ranges are longer than the window. How full
+    the window gets depends on thread timing (a slow runner can leave the short range's window part-empty), so the
+    growth is bounded by the window itself, which is far less than keeping the 96 extra frames would cost."""
     import tracemalloc
 
+    from rushes.compute import split
     from rushes.engines import EngineCtx
+    from rushes.engines.matte import _plan, threads
+
+    monkeypatch.setenv("RUSHES_MATTE_THREADS", "4")  # the same window on every machine
 
     graph = "testsrc2=size=480x270:rate=30"
     clip = tmp_path / "long.mp4"
@@ -446,7 +668,11 @@ def test_matte_pipeline_streams_frames(tmp_path):
         tracemalloc.stop()
         assert res.frames == n
     frame = 480 * 270 * 4  # one float32 alpha
-    assert peaks[1] < peaks[0] + 4 * frame, peaks  # 96 more frames would add 96 alphas (and lumas) if kept
+    window = _plan(480, 270, 1, split((3, 1, 1), total=threads(None))[0]).frames
+    in_flight = window * 480 * 270 * (3 + 4 + 4)  # each frame in flight: its RGB, alpha and luma
+    kept = 96 * 2 * frame  # 96 more frames would add 96 alphas and lumas if kept
+    assert in_flight < kept / 2, (window, in_flight, kept)  # the bound still tells streaming from keeping
+    assert peaks[1] < peaks[0] + in_flight, (peaks, window)
 
 
 @ffmpeg_only
@@ -559,7 +785,7 @@ def test_doctor_plan_shows_resolved_matte_model(tmp_path):
     m = hardware.stage_plan(prof, caps).get("matte")
     if m is None or m["engine"] is None:
         pytest.skip("onnxruntime is not installed")
-    assert m["params"] == {"model": "general-lite"} and "auto on CPU" in m["why"]
+    assert m["params"] == {"model": "general-lite", "precision": "fp32"} and "auto on CPU" in m["why"]
 
 
 def test_auto_model_is_resolved_once_per_backend_and_again_on_fallback(ctx_factory, monkeypatch):
@@ -604,7 +830,7 @@ def test_key_time_resolution_writes_no_record(ctx_factory, monkeypatch):
     record appears when the engine runs, with the same choice."""
     from rushes import hardware
     from rushes.engines import BoundEngine, FnEngine, builtin_ports
-    from rushes.engines.matte_birefnet import _resolve, birefnet
+    from rushes.engines.matte_birefnet import _effective_precision, _resolve, birefnet
     from rushes.engines.ports import PORTS
     from rushes.engines.select import check_params
 
@@ -615,7 +841,7 @@ def test_key_time_resolution_writes_no_record(ctx_factory, monkeypatch):
     ctx = ctx_factory(**{"matte.params.model": "auto"})
     ctx.stage = "matte"
     bound = BoundEngine(eng, ("cuda", "cpu"))
-    assert bound.resolved_changes(ctx) == {"model": "portrait"}
+    assert bound.resolved_changes(ctx) == {"model": "portrait", "precision": _effective_precision("auto", "cuda")}
     check_params(PORTS["matte"], bound, ctx)
     assert "resolved" not in ctx.state.get("stages", {}).get("matte", {})
     bound.attempt(0, ctx)
@@ -637,6 +863,20 @@ def test_static_flags_use_activity_without_a_face_track():
     assert all(static[:30]) and not any(static[30:60]) and all(static[60:])
 
 
+def test_auto_stride_uses_analyze_motion_and_face_speed_thresholds():
+    pytest.importorskip("cv2", reason="auto stride needs OpenCV optical flow; without it every frame is matted")
+    from rushes.stages.matte import resolve_stride
+
+    base = {"activity": [{"t": 0.0, "value": 0.02}], "faces": [{"t": 0.0, "box": BOX}, {"t": 1.0, "box": BOX}]}
+    assert resolve_stride("auto", base, 0.0, 2.0) == 2
+    assert resolve_stride("auto", base | {"activity": [{"t": 0.0, "value": 0.005}]}, 0.0, 2.0) == 3
+    assert resolve_stride("auto", base | {"activity": [{"t": 0.0, "value": 0.2}]}, 0.0, 2.0) == 1
+    moving = dict(base, faces=[{"t": 0.0, "box": BOX}, {"t": 1.0, "box": [0.6, 0.2, 0.2, 0.3]}])
+    assert resolve_stride("auto", moving, 0.0, 2.0) == 1
+    assert resolve_stride("auto", None, 0.0, 2.0) == 2
+    assert resolve_stride(3, base, 0.0, 2.0) == 3
+
+
 def _ramp(path: Path, seconds: float, rate: int, vfr: bool = False) -> Path:
     """Like _ramp_clip at ``rate`` (2 levels a frame); ``vfr`` drops every fourth frame and keeps the timestamps (gaps:
     a VFR file)."""
@@ -648,16 +888,59 @@ def _ramp(path: Path, seconds: float, rate: int, vfr: bool = False) -> Path:
     return path
 
 
-def _render_means(rush: Path, start: int, frames: int, fps: float) -> list[float]:
+def _render_means(rush: Path, start: int, frames: int, fps: float, tail_clone: int = 2) -> list[float]:
     """Mean luma per frame of exactly what render's run_chain cuts for ``frames`` from index ``start`` (no seek)."""
     from rushes.engines.matte import luma
     from rushes.render.compose import run_chain
 
-    graph = run_chain("0:v", start, frames, fps, "o")
+    graph = run_chain("0:v", start, frames, fps, "o", tail_clone=tail_clone)
     cmd = ["ffmpeg", "-v", "error", "-i", str(rush), "-filter_complex", graph, "-map", "[o]", "-fps_mode", "passthrough"]
     raw = subprocess.run([*cmd, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True, check=True).stdout
     n = len(raw) // (160 * 90 * 3)
     return [float(luma(np.frombuffer(raw, np.uint8)[i * 43200 : (i + 1) * 43200].reshape(90, 160, 3)).mean()) for i in range(n)]
+
+
+@ffmpeg_only
+@pytest.mark.parametrize(("fps", "rate"), [(30.0, "30"), (30000 / 1001, "30000/1001")])
+@pytest.mark.parametrize("delay_ms", [300, -300])
+def test_end_of_rush_decoders_hold_for_picture_delay(tmp_path, fps, rate, delay_ms):
+    from rushes.engines.matte import decode_range
+    from rushes.picture.yuv import layout, planar_fmt
+    from rushes.stages.bokeh import _planes
+    from rushes.stages.skin import _vf
+    from rushes.timeline import video_tail_clone_frames
+
+    rush = _ramp_clip(tmp_path / "take.mp4", seconds=2.0, rate=rate)
+    ing = {"video_delays": {"main": {"video_delay_ms": delay_ms, "source": "override"}}}
+    tail_clone = video_tail_clone_frames(ing, "main", fps)
+    frames = round(0.1 * fps)  # shorter than the positive shift: its first requested frame is already past EOF
+    start = round((1.9 + delay_ms / 1000.0) * fps)
+
+    assert len(_render_means(rush, start, frames, fps, tail_clone)) == frames
+    assert len(list(decode_range(rush, start, start + frames, fps, tail_clone=tail_clone))) == frames
+    assert f"tpad=stop_mode=clone:stop={tail_clone}" in _vf(fps, start, start + frames, "null", tail_clone=tail_clone)[1]
+    vs = video_stream(probe(rush))
+    lay = layout(planar_fmt(str(vs["pix_fmt"])))
+    size = (int(vs["width"]), int(vs["height"]))
+    assert len(list(_planes(rush, start, start + frames, fps, lay, size, tail_clone=tail_clone))) == frames
+
+
+@ffmpeg_only
+@pytest.mark.parametrize(("fps", "rate"), [(30.0, "30"), (30000 / 1001, "30000/1001")])
+@pytest.mark.parametrize("delay_ms", [300, -300])
+def test_matte_last_piece_at_rush_end_survives_picture_delay(ctx_factory, tmp_path, fake_matte, fps, rate, delay_ms):
+    rush = _ramp_clip(tmp_path / "take.mp4", seconds=2.0, rate=rate)
+    ctx, edl = _ctx(ctx_factory, rush, 2.0, [(1.9, 2.0)], fps=fps)
+    ing = read_artifact(ctx.w("ingest.json"), "ingest")
+    ing["video_delays"] = {"main": {"video_delay_ms": delay_ms, "source": "override"}}
+    write_artifact(ctx.w("ingest.json"), "ingest", ing)
+    fake_matte(pattern="luma")
+
+    assert run_stage(ctx, load_stages()["matte"])
+    rec = read_artifact(ctx.w("matte.json"), "matte")["pieces"]["0000"]
+    want = from_dicts(edl["pieces"], fps)[0].frames
+    assert "skipped" not in rec
+    assert rec["frames"] == want == count_frames(ctx.w("matte/0000.mkv"))
 
 
 def _set_rates(ctx, rush_fps: float, out_fps: float, spans) -> list:  # noqa: ANN001
@@ -719,18 +1002,23 @@ def test_last_piece_ending_on_the_final_frame_clones_the_tail(ctx_factory, tmp_p
 
 @ffmpeg_only
 def test_camera_that_starts_late_skips_the_pieces_before_it(ctx_factory, tmp_path, fake_matte):
-    """A cam rush that starts 1 s into the Take (offset -1): a piece before that is outside its coverage; a later piece
-    is matted from the cam's own frames (Take 1.2 s = cam frame 6)."""
+    """A cam rush that starts 1 s into the Take: only its usable overlay piece is planned and matted."""
     fake_matte(pattern="luma")
     main = _ramp_clip(tmp_path / "take.mp4", 3.0)
     cam = _ramp_clip(tmp_path / "cam.mp4", 2.0)
-    ctx, edl = _ctx(ctx_factory, main, 3.0, [(0.2, 0.8), (1.2, 1.8)])
+    ctx, edl = _ctx(
+        ctx_factory,
+        main,
+        3.0,
+        [(0.2, 0.8), (1.2, 1.8)],
+        **{"camoverlay.enabled": True, "camoverlay.style": "cutout", "camoverlay.corner": "left"},
+    )
     ing = read_artifact(ctx.w("ingest.json"), "ingest") | {"cam": str(cam), "offsets": {"cam": -1.0}}
     write_artifact(ctx.w("ingest.json"), "ingest", ing)
     assert run_stage(ctx, load_stages()["matte"])
     doc = read_artifact(ctx.w("matte.json"), "matte")
     assert doc["role"] == "cam" and doc["rush"] == "cam.mp4"
-    assert "before the cam rush starts" in doc["pieces"]["0000"]["skipped"]
+    assert "0000" not in doc["pieces"]
     rec = doc["pieces"]["0001"]
     p = from_dicts(edl["pieces"], FPS)[1]
     assert "skipped" not in rec and rec["src"] == [6, 6 + p.frames]
@@ -820,7 +1108,7 @@ def test_matte_stage_key_holds_the_resolved_refine(ctx_factory, fake_matte):
 
     fake_matte()
     st = load_stages()["matte"]
-    base = {"matte.enabled": True, "matte.engine": "matte/fake"}
+    base = {"matte.enabled": True, "matte.engine": "matte/fake", "bokeh.enabled": True}
     k_auto = cache_key(ctx_factory(**base, **{"matte.refine": "auto"}), st)
     k_off = cache_key(ctx_factory(**base, **{"matte.refine": "off"}), st)
     bare = ctx_factory(**base)
@@ -979,6 +1267,8 @@ def test_fast_run_matte_matches_the_old_path(tmp_path, monkeypatch, pattern):
     from rushes.engines.matte import luma
 
     monkeypatch.setenv("RUSHES_MATTE_THREADS", "3")
+    # The old loop predates the strand drop (tested on its own in test_strands.py); compare the post-processing alone.
+    monkeypatch.setattr(mt, "drop_strands", lambda q, _rgb: q)
     clip = tmp_path / "c.mp4"
     _ff("-f", "lavfi", "-i", "testsrc2=size=480x270:rate=30", "-t", 1, "-c:v", "libx264", "-preset", "ultrafast", clip)
     req = MatteReq(clip, 2, 26, FPS)
@@ -1012,6 +1302,84 @@ def test_fast_run_matte_matches_the_old_path(tmp_path, monkeypatch, pattern):
         (tmp_path / "b").mkdir()
         _, exact_pct = run("b")
         assert pct < exact_pct, (pct, exact_pct)
+
+
+@ffmpeg_only
+def test_stride_three_reconstructs_slow_synthetic_motion_close_to_stride_one(tmp_path):
+    pytest.importorskip("cv2")
+    from rushes.engines import EngineCtx
+    from rushes.engines import matte as mt
+
+    frames = []
+    yy, xx = np.mgrid[:90, :160]
+    for i in range(12):
+        disc = (xx - (55 + i)) ** 2 + (yy - 45) ** 2 <= 22**2
+        frames.append(np.repeat(np.where(disc[..., None], 220, 20).astype(np.uint8), 3, axis=2))
+    clip = tmp_path / "slow.mkv"
+    mt.write_rgb(clip, frames, FPS)
+
+    def run(stride: int, name: str):
+        scratch = tmp_path / name
+        scratch.mkdir()
+        calls = []
+
+        def infer(rgb):
+            calls.append(1)
+            return (mt.luma(rgb) > 0.5).astype(np.float32)
+
+        req = MatteReq(clip, 0, len(frames), FPS, stride=stride)
+        result = mt.run_matte(req, EngineCtx("cpu", scratch, {"temporal": 0.0}, lambda s: None), infer, work_width=80)
+        return result, calls
+
+    exact, exact_calls = run(1, "exact")
+    reconstructed, stride_calls = run(3, "stride")
+    errors = [float(np.abs(a - b).mean()) for a, b in zip(read_alpha(exact.alpha), read_alpha(reconstructed.alpha), strict=True)]
+    assert max(errors) < 0.03
+    assert len(stride_calls) < len(exact_calls) == len(frames)
+
+
+@ffmpeg_only
+def test_stride_adaptively_infers_frames_when_warped_neighbours_disagree(tmp_path):
+    pytest.importorskip("cv2")
+    from rushes.engines import EngineCtx
+    from rushes.engines import matte as mt
+
+    frames = [np.full((90, 160, 3), value, np.uint8) for value in (0, 0, 255, 255, 255)]
+    clip = tmp_path / "fast.mkv"
+    mt.write_rgb(clip, frames, FPS)
+
+    def run(stride: int, name: str):
+        scratch = tmp_path / name
+        scratch.mkdir()
+        calls = []
+
+        def infer(rgb):
+            calls.append(1)
+            return np.full(rgb.shape[:2], float(rgb[0, 0, 0] > 127), np.float32)
+
+        req = MatteReq(clip, 0, len(frames), FPS, stride=stride)
+        result = mt.run_matte(req, EngineCtx("cpu", scratch, {"temporal": 0.0}, lambda s: None), infer, work_width=80)
+        return result, calls
+
+    exact, _ = run(1, "exact")
+    adaptive, calls = run(3, "adaptive")
+    assert len(calls) > len(mt._keyframes(len(frames), 3))
+    for a, b in zip(read_alpha(exact.alpha, raw=True), read_alpha(adaptive.alpha, raw=True), strict=True):
+        assert np.array_equal(a, b)
+
+
+def test_stride_is_part_of_request_engine_fingerprint(ctx_factory, tmp_path):
+    from rushes.engines import BoundEngine
+
+    engine = fake_engine()
+    bound = BoundEngine(engine, ("cpu",))
+    ctx = ctx_factory(**{"matte.engine": engine.manifest.id})
+    clip = tmp_path / "clip.mkv"
+    clip.write_bytes(b"fingerprint only")
+    one = MatteReq(clip, 0, 3, FPS, stride=1)
+    three = MatteReq(clip, 0, 3, FPS, stride=3)
+    assert one.engine_cache_material() == {"stride": 1, "tail_clone": 2, "temporal": 4, "dropout": 2, "strands": 1}
+    assert bound.fingerprint(ctx=ctx, req=one) != bound.fingerprint(ctx=ctx, req=three)
 
 
 @pytest.mark.parametrize(
@@ -1243,7 +1611,9 @@ def test_real_birefnet_portrait_batch_four_is_reproducible_and_drift_is_within_o
     assert mean_drift <= 0.05, f"mean drift was {mean_drift:.6f} 8-bit code values"
 
 
-def test_remote_birefnet_batch_size_is_in_fingerprint_and_run_record(ctx_factory):
+def test_remote_birefnet_batch_size_is_not_in_fingerprint_but_is_in_run_record(ctx_factory):
+    """The inference batch is a performance setting (review 12-10): batch widths may move alpha by at most about one
+    8-bit code (test_real_birefnet_portrait_batch_four...), and the cache treats them as one result."""
     from rushes.engines import BoundEngine
     from rushes.engines import remote as rm
     from rushes.engines.matte_birefnet import birefnet
@@ -1266,7 +1636,7 @@ def test_remote_birefnet_batch_size_is_in_fingerprint_and_run_record(ctx_factory
 
     four = BoundEngine(rm.RemoteEngine(birefnet, BatchClient(4)), ("remote:cuda",))
     eight = BoundEngine(rm.RemoteEngine(birefnet, BatchClient(8)), ("remote:cuda",))
-    assert four.fingerprint() != eight.fingerprint()
+    assert four.fingerprint() == eight.fingerprint()
     ctx = ctx_factory()
     ctx.stage = "matte"
     four.note_engine(ctx, "remote:cuda")
@@ -1274,7 +1644,7 @@ def test_remote_birefnet_batch_size_is_in_fingerprint_and_run_record(ctx_factory
 
 
 @ffmpeg_only
-def test_remote_birefnet_effective_batch_budget_changes_range_fingerprint_and_record(ctx_factory, tmp_path):
+def test_remote_birefnet_effective_batch_is_recorded_but_keeps_the_range_fingerprint(ctx_factory, tmp_path):
     from rushes.engines import BoundEngine
     from rushes.engines import remote as rm
     from rushes.engines.matte import MATTE_FRAME_BUDGET, MatteReq
@@ -1303,11 +1673,15 @@ def test_remote_birefnet_effective_batch_budget_changes_range_fingerprint_and_re
     ctx.stage = "matte"
     small = BoundEngine(rm.RemoteEngine(birefnet, BatchClient(64 * 2**20)), ("remote:cuda",))
     normal = BoundEngine(rm.RemoteEngine(birefnet, BatchClient(MATTE_FRAME_BUDGET)), ("remote:cuda",))
-    assert engine_cache_material(small.engine, "remote:cuda", params=small.params(ctx), req=req) == {"inference_batch": 1}
-    assert engine_cache_material(normal.engine, "remote:cuda", params=normal.params(ctx), req=req) == {"inference_batch": 4}
-    assert small.fingerprint(ctx=ctx, req=req) != normal.fingerprint(ctx=ctx, req=req)
+    small_material = engine_cache_material(small.engine, "remote:cuda", params=small.params(ctx), req=req)
+    normal_material = engine_cache_material(normal.engine, "remote:cuda", params=normal.params(ctx), req=req)
+    assert small_material["inference_batch"] == 1 and normal_material["inference_batch"] == 4
+    assert small_material["stride"] == normal_material["stride"] == 1
+    assert small_material["precision"] in ("fp16", "fp32") and normal_material["precision"] == small_material["precision"]
+    assert small.fingerprint(ctx=ctx, req=req) == normal.fingerprint(ctx=ctx, req=req)  # batch 1 and 4: one key
     normal.note_engine(ctx, "remote:cuda", req)
-    assert ctx.state["stages"]["matte"]["engines"][0]["cache_material"] == {"inference_batch": 4}
+    recorded = ctx.state["stages"]["matte"]["engines"][0]["cache_material"]
+    assert recorded["inference_batch"] == 4 and recorded["stride"] == 1 and recorded["precision"] in ("fp16", "fp32")
 
 
 def test_worker_plan_takes_the_smallest_pipeline_when_memory_allows(monkeypatch):
@@ -1364,3 +1738,209 @@ def test_worker_half_memory_at_the_largest_accepted_geometry(tmp_path, monkeypat
         tracemalloc.stop()
     assert res.frames == 10
     assert peak <= mt.matte_budget() + mt._low_bytes(S, lo[0] * lo[1]).frame, peak / 2**20
+
+
+def test_scope_counts_camera_bokeh_full_frame_bodies(monkeypatch):
+    from types import SimpleNamespace
+
+    from rushes.stages import bokeh as B
+    from rushes.stages import matte as M
+
+    values = {"stages.skip": [], "bokeh.enabled": True, "camoverlay.enabled": False}
+    ctx = SimpleNamespace(p=lambda k, d=None: values.get(k, d))
+    placed = [(SimpleNamespace(f0=0, f1=30), None, 0.0), (SimpleNamespace(f0=30, f1=60), None, 0.0)]
+    monkeypatch.setattr(B, "output_ranges", lambda ctx: [(35, 50)])
+
+    ranges = M._scope_ranges(ctx, "cam", placed, 30.0, None)
+
+    assert [(r["piece"], r["f0"], r["f1"], r["consumers"]) for r in ranges] == [(1, 30, 60, ["bokeh"])]
+
+
+def test_precision_stays_in_the_remote_fingerprint_while_batch_does_not(ctx_factory):
+    from rushes.engines import BoundEngine
+    from rushes.engines import remote as rm
+    from rushes.engines.matte_birefnet import birefnet
+
+    class Client(rm.Client):
+        def __init__(self, material):
+            super().__init__(rm.RemoteConfig("http://worker.invalid"))
+            self.material = material
+
+        def health(self, max_age=float("inf"), *, wait_s=0):
+            m = birefnet.manifest
+            return {"engines": {m.id: {"version": m.version, "backends": ["cuda"], "cache_material": {"cuda": self.material}}}}
+
+    def fp(material):
+        return BoundEngine(rm.RemoteEngine(birefnet, Client(material)), ("remote:cuda",)).fingerprint()
+
+    assert fp({"precision": "fp16", "inference_batch_limit": 1}) == fp({"precision": "fp16", "inference_batch_limit": 4})
+    assert fp({"precision": "fp16", "inference_batch": 1}) == fp({"precision": "fp16", "inference_batch": 4})
+    assert fp({"precision": "fp16", "frame_budget": 1}) == fp({"precision": "fp16", "frame_budget": 2})
+    assert fp({"precision": "fp16"}) != fp({"precision": "fp32"})
+
+
+def test_the_stage_engine_record_keeps_the_worker_batches_used(ctx_factory):
+    from rushes.engines import BoundEngine
+
+    class Eng:
+        class manifest:  # noqa: N801
+            family, id, version, licence, isolation, terms = "matte", "matte/diag", "1", "MIT", "inproc", None
+
+        def __init__(self):
+            self.used = {4}
+
+        def run_diagnostics(self):
+            return {"worker_inference_batches": sorted(self.used, reverse=True)}
+
+    eng = Eng()
+    b = BoundEngine.__new__(BoundEngine)
+    b.engine, b.manifest = eng, Eng.manifest
+    ctx = ctx_factory()
+    ctx.stage = "matte"
+    b.note_engine(ctx, "remote:cuda")
+    eng.used |= {2, 1}
+    b.note_engine(ctx, "remote:cuda")
+    (entry,) = ctx.state["stages"]["matte"]["engines"]
+    assert entry["worker_inference_batches"] == [4, 2, 1]
+
+
+def test_auto_stride_without_opencv_runs_every_frame(monkeypatch):
+    """The in-between frames of a stride need OpenCV DIS (the matte extra): without it auto is stride 1, never a failed
+    stage; an explicit stride is kept (and fails loudly at reconstruction)."""
+    import importlib.util
+
+    from rushes.stages.matte import resolve_stride
+
+    real = importlib.util.find_spec
+    monkeypatch.setattr(importlib.util, "find_spec", lambda name, *a: None if name == "cv2" else real(name, *a))
+    assert resolve_stride("auto", None, 0.0, 10.0) == 1
+    assert resolve_stride(2, None, 0.0, 10.0) == 2
+
+
+def test_flow_reconstruct_disagreement_is_a_share_of_the_subject_not_the_frame():
+    """A hand that appears between two keyframes covers a small share of the frame but a large share of the subject:
+    the blend of the two warped keys would draw it at half opacity (a ghost hand the bokeh composite cuts out of the
+    sharp source), so the frame must be inferred. Disagreement counts against the subject's area (either key's
+    alpha >= 0.5), not the whole frame."""
+    pytest.importorskip("cv2")
+    from rushes.engines import matte as mt
+
+    h, w = 90, 160
+    left = np.zeros((h, w), np.float32)
+    left[20:, 40:100] = 1.0  # the body: 70 x 60 px, 29 % of the frame
+    right = left.copy()
+    right[30:54, 110:134] = 1.0  # a hand: 24 x 24 px, 4 % of the frame
+    luma_ = np.full((h, w), 0.5, np.float32)
+    q = lambda x: mt._quant_lo(x)  # noqa: E731
+    alpha, disagreement = mt._flow_reconstruct(q(left), q(right), luma_, luma_, luma_, 0.5)
+    assert float(np.count_nonzero(np.abs(left - right) > 0) / left.size) < mt.WARP_DISAGREEMENT_SHARE
+    assert disagreement > 1.0  # the score is in units of the refine limit
+    same, still = mt._flow_reconstruct(q(left), q(left), luma_, luma_, luma_, 0.5)
+    assert still == 0.0
+
+
+def test_flow_reconstruct_infers_a_frame_where_one_region_disagrees_even_on_a_large_subject():
+    """The nasa-60 0007 ghost: a hand present in only one of two keyframes was a few % of a large subject, under the
+    10 %-of-subject guard, and the 50/50 blend drew it at alpha 0.5 with the keyframe's sharp outline (the bokeh
+    composite then cut a hand-shaped window out of the motion-blurred source). Any one coherent region of
+    disagreement bigger than `WARP_BLOB_SHARE` of the frame now forces inference too; a thin moving edge does not."""
+    pytest.importorskip("cv2")
+    from rushes.engines import matte as mt
+
+    h, w = 144, 256
+    left = np.zeros((h, w), np.float32)
+    left[10:, 30:200] = 1.0  # a large subject: 73 % of the frame
+    right = left.copy()
+    right[30:52, 210:232] = 1.0  # a hand: 22 x 22 px, 1.3 % of the frame, 1.8 % of the subject
+    luma_ = np.full((h, w), 0.5, np.float32)
+    q = lambda x: mt._quant_lo(x)  # noqa: E731
+    _, score = mt._flow_reconstruct(q(left), q(right), luma_, luma_, luma_, 0.5)
+    assert score > 1.0
+    edge = left.copy()
+    edge[10:, 200:202] = 1.0  # the body's edge moved 2 px: thin disagreement only
+    _, thin = mt._flow_reconstruct(q(left), q(edge), luma_, luma_, luma_, 0.5)
+    assert thin <= 1.0
+
+
+@ffmpeg_only
+def test_static_foreground_clamp_never_lowers_a_solid_subject(tmp_path):
+    """A hole in the recurring set inside a solid subject (a moving mouth or eye) is smeared soft by the mask's feather;
+    the clamp must not print that soft value over the subject as a constant dip in every frame (#88)."""
+    from rushes.stages.matte import _stabilize_foreground, static_foreground_mask
+
+    frames = []
+    for _ in range(10):
+        alpha = np.zeros((180, 320), np.float32)
+        alpha[20:175, 90:230] = 1.0
+        frames.append(alpha)
+    samples = [f.copy() for f in frames]
+    for i, s in enumerate(samples):
+        s[80:95, 140:170] = 0.0 if i % 2 else 0.05  # not recurring at 0.08: a hole in the candidate set
+    mask = static_foreground_mask(samples)
+    assert not np.any(mask >= 0.5)
+    src, dst = tmp_path / "raw.mkv", tmp_path / "stable.mkv"
+    write_alpha(src, frames, (320, 180), FPS)
+    assert _stabilize_foreground(src, dst, mask, (320, 180), FPS, [True] * 10, [True] * 10) is None
+    assert not dst.exists()
+
+
+@ffmpeg_only
+def test_matte_rerun_from_the_range_cache_leaves_no_temporary_files(ctx_factory, tmp_path, fake_matte):
+    """#205: a forced re-run links each piece from the range cache onto the file that is already that entry; rename(2)
+    is a no-op between two links to one file, which used to leave ``.0000.mkv.<pid>.tmp`` behind on every run."""
+    fake_matte()
+    main = _ramp_clip(tmp_path / "take.mp4")
+    ctx, _ = _ctx(ctx_factory, main, 2.0, [(0.2, 0.8), (1.0, 1.9)])
+    st = load_stages()["matte"]
+    assert run_stage(ctx, st)
+    assert run_stage(ctx, st, force=True)
+    state = json.loads((ctx.outdir / "state.json").read_text())["stages"]["matte"]
+    assert state["range_cache"]["hits"] == 2
+    assert sorted(p.name for p in ctx.w("matte").iterdir() if p.name.startswith(".")) == []
+    assert (ctx.w("matte") / "0000.mkv").exists() and (ctx.w("matte") / "0001.mkv").exists()
+
+
+def test_link_leaves_no_temporary_file_on_a_same_file_hit_or_a_failure(tmp_path, monkeypatch):
+    from rushes import util
+
+    src = tmp_path / "entry.mkv"
+    src.write_bytes(b"alpha")
+    dst = tmp_path / "matte" / "0000.mkv"
+    util.link_into_place(src, dst)
+    util.link_into_place(src, dst)  # dst is already src's inode
+    assert dst.read_bytes() == b"alpha" and dst.samefile(src)
+    assert [p.name for p in dst.parent.iterdir()] == ["0000.mkv"]
+
+    other = tmp_path / "other.mkv"
+    other.write_bytes(b"new")
+
+    def boom(a, b):  # noqa: ANN001, ANN202
+        raise OSError("disk full")
+
+    monkeypatch.setattr(util.os, "replace", boom)
+    with pytest.raises(OSError, match="disk full"):
+        util.link_into_place(other, dst)
+    assert [p.name for p in dst.parent.iterdir()] == ["0000.mkv"] and dst.read_bytes() == b"alpha"
+
+
+def test_stale_temporary_files_of_dead_writers_are_removed(tmp_path):
+    import os
+    import subprocess
+    import sys
+
+    from rushes.util import remove_stale_temps
+
+    dead = subprocess.Popen([sys.executable, "-c", "pass"])
+    dead.wait()
+    live = os.getppid()  # a process that is certainly running
+    names = [
+        f".0000.mkv.{dead.pid}.tmp",
+        f".0001.{dead.pid}.repair.mkv",
+        f".0002.mkv.{live}.tmp",
+        "0000.mkv",
+        ".keep",
+    ]
+    for n in names:
+        (tmp_path / n).write_bytes(b"x")
+    assert remove_stale_temps(tmp_path) == 2
+    assert sorted(p.name for p in tmp_path.iterdir()) == sorted([f".0002.mkv.{live}.tmp", "0000.mkv", ".keep"])

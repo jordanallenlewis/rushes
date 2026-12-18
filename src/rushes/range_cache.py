@@ -11,7 +11,8 @@ range changed.
 Contract for range engines:
 
 * the request is a dataclass with ``rush`` (a file), ``f0``/``f1`` (**source** frame indices, end exclusive) and
-  ``fps``; other fields are part of the key (``Path`` fields by a cheap content fingerprint);
+  ``fps``; other fields, including a delay-aware ``tail_clone``, survive overlap padding and are part of the key
+  (``Path`` fields by a cheap content fingerprint);
 * the engine clamps ``f1`` to the end of the rush and reports the frames it produced in ``res.frames``;
 * the result is a dataclass holding its frames in one file (or folder) named by the class variable ``range_field``,
   with ``trim(lead, keep, dst) -> result`` writing frames ``[lead, lead + keep)`` to ``dst``; its other fields are
@@ -65,8 +66,8 @@ def default_root() -> Path:
 def piece_range(piece: Piece, fps: float, out_fps: float | None = None, offset: float = 0.0) -> tuple[int, int]:
     """A piece's **source** frame range at the rush's ``fps``: what a range engine is asked for and keyed on.
 
-    ``offset`` is the rush's sync offset (rush time = Take time + offset; ingest ``offsets[role]``, 0 for main), the
-    same shift render applies to a camera rush.
+    ``offset`` is the rush's VIDEO offset from :func:`rushes.timeline.video_offset_s` (rush picture time = Take time +
+    audio sync offset + picture delay), the same shift render applies.
 
     Output frame indices (``piece.f0``/``f1``) shift whenever an earlier piece changes; source frames do not, so an
     edit elsewhere leaves this piece's cache entry valid. At the output rate the count is exactly ``piece.frames``
@@ -264,7 +265,7 @@ def _req_extras(req: Any) -> dict[str, Any]:
     """Request fields other than the range itself, as key material (existing files by content fingerprint)."""
     out: dict[str, Any] = {}
     for f in dataclasses.fields(req):
-        if f.name in ("rush", "f0", "f1"):
+        if f.name in ("rush", "f0", "f1") or f.metadata.get("range_cache") is False:
             continue
         v = getattr(req, f.name)
         if isinstance(v, Path):
@@ -393,7 +394,10 @@ def run_range(bound: BoundEngine, req: Any, ctx: Ctx) -> Any:
         bound.note_engine(ctx, str(meta.get("backend", backend)), req)
         return dataclasses.replace(res, **{type(res).range_field: mine})
 
-    res, backend, scratch = bound.attempt(dataclasses.replace(req, f0=p0, f1=p1), ctx, lookup=lookup)
+    padded = {"f0": p0, "f1": p1}
+    if "temporal_reset" in getattr(req, "__dataclass_fields__", {}):
+        padded["temporal_reset"] = lead
+    res, backend, scratch = bound.attempt(dataclasses.replace(req, **padded), ctx, lookup=lookup)
     if scratch is None:
         return res
     try:

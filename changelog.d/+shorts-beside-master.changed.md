@@ -1,0 +1,1 @@
+Shorts are built beside the master render instead of after it and its QA: they never read the master, so a master that fails a QA gate no longer holds them back, and on a long take they no longer add a serial tail. The mezzanine is now removed by the runner at the end of the run.

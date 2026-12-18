@@ -100,7 +100,7 @@ test('live scrub: scrub back through rendered frames, then go live; lanes show w
   await expect(slider).toBeVisible({ timeout: 30_000 });
   await expect.poll(() => slider.locator('i.tick').count(), { timeout: 20_000 }).toBeGreaterThan(1);
   await page.getByRole('button', { name: 'Pause', exact: true }).click();
-  await expect(page.getByText('Paused', { exact: true })).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'Paused' })).toBeVisible();
   // Lanes hold while paused: a stage runs on one of them.
   await expect(lanes.locator('.run').first()).toBeVisible();
   // Close Details so the transport is back on screen for the drag below.

@@ -362,3 +362,34 @@ def test_install_with_a_good_node_never_fetches(no_node, monkeypatch, capsys):
     monkeypatch.setattr(tools, "find_node", lambda d=None: ("/usr/bin/node", ""))
     assert main(["tools", "install", "hyperframes", "--json"]) == 0
     assert no_node == ["install"]
+
+
+# ------------------------------------------------------------------------- the tool name defaults to hyperframes
+def test_tools_tool_name_defaults_to_hyperframes(monkeypatch):
+    from rushes.cli import _Parser, build_parser  # noqa: PLC0415
+
+    monkeypatch.setattr(_Parser, "json_mode", False)  # an earlier --json call may have left it on
+
+    for action in ("status", "install"):
+        assert build_parser().parse_args(["tools", action]).tool == "hyperframes"
+        assert build_parser().parse_args(["tools", action, "hyperframes"]).tool == "hyperframes"
+    with pytest.raises(SystemExit):
+        build_parser().parse_args(["tools", "status", "nope"])
+
+
+def test_tools_status_without_the_tool_name(monkeypatch, capsys):
+    st = {"ok": False, "reason": "not installed", "dir": "/hf", "node": None, "chrome": None, "pin": tools.HYPERFRAMES_PIN}
+    monkeypatch.setattr(tools, "hyperframes_status", lambda: dict(st))
+    assert main(["tools", "status", "--json"]) == 0
+    short = json.loads(capsys.readouterr().out)
+    assert main(["tools", "status", "hyperframes", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out) == short and short["data"] == st
+    assert main(["tools", "status"]) == 0
+    assert f"hyperframes {tools.HYPERFRAMES_PIN}: not ready: not installed" in capsys.readouterr().out
+
+
+def test_tools_install_without_the_tool_name(no_node, monkeypatch, capsys):
+    monkeypatch.setattr(tools, "find_node", lambda d=None: ("/usr/bin/node", ""))
+    assert main(["tools", "install", "--json"]) == 0
+    assert no_node == ["install"]
+    assert json.loads(capsys.readouterr().out)["data"]["dir"] == "/hf"

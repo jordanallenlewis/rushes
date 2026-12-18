@@ -1,0 +1,377 @@
+"""Health measurements for subject alpha mattes."""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+from scipy.ndimage import (
+    binary_dilation,
+    binary_fill_holes,
+    binary_opening,
+    distance_transform_edt,
+    find_objects,
+    label,
+    minimum,
+    uniform_filter,
+)
+
+DIP_FRACTION_LIMIT = 0.0005
+FRAGMENT_FRACTION_LIMIT = 0.005
+CHROMA_STEP = 0.03
+BRIGHTNESS_STEP = 0.08
+MIN_CHROMA_SHIFT = 0.015
+NEAR_BLACK = 0.05
+EDGE_STEP = 0.25  # added_edge_steps: a jump between neighbouring soft-edge samples at least this big is a hard step
+EDGE_STEP_GAIN = 0.10  # ... counted only where it is this much steeper than the same neighbours in the matte given
+# ... after scaling the matte's own jump by the steepest slope a smooth, monotonic alpha remap may have: the cut-out's
+# edge raise (`camoverlay.smooth_raise`) at its full lift (3 log-odds) is at most 2.65x as steep as the matte it remaps
+# (tests pin it), so a crisp 1-2 px matte edge whose body is raised steepens in proportion (0.20 -> 0.45 a pixel, the
+# same edge, narrower) and is no step. Only pairs the matte already moved more than 0.055 between are judged
+# differently from the plain +0.10 test: a cliff on a smooth blur (0.03 -> 0.45, #301) counts exactly as before.
+EDGE_STEP_SLOPE = 2.7
+EDGE_STEP_MARGIN = 0.02  # ... soft edge: alpha inside (margin, 1 - margin), so a crisp anti-aliased line is not one
+ADDED_STEP_FRACTION_LIMIT = 0.001  # cutout_edge_steps gate: added steps per soft-edge sample in a drawn cut-out frame
+MIN_ADDED_STEPS = 8  # ... and at least this many in that frame: one isolated step on a small edge is no visible patch
+
+
+def _largest(mask: np.ndarray) -> int:
+    labels, count = label(mask)
+    if not count:
+        return 0
+    return int(np.bincount(labels.ravel())[1:].max(initial=0))
+
+
+def solidify_shallow_interior(alpha: np.ndarray, solid: float = 0.99, core: float = 0.6) -> np.ndarray:
+    """Lift enclosed shallow uncertainty to solid subject without closing a real opening.
+
+    Components below ``solid`` are lifted only when every sample stays at or above ``core``.  Thus a shallow region
+    surrounded by solid subject (or by solid subject and the image border) is repaired, while the outer background,
+    a limb gap and an ordinary soft edge all keep their low-alpha core.  The component solve is linear in the number
+    of pixels and has no frame history or random state.
+    """
+    a = np.asarray(alpha, np.float32)
+    if a.ndim != 2:
+        raise ValueError("solidify_shallow_interior: alpha must be a 2-D array")
+    if not a.size:
+        return a.copy()
+    labels, count = label(a < solid)
+    if not count:
+        return a.copy()
+    minima = minimum(a, labels, np.arange(1, count + 1))
+    repair = np.zeros(count + 1, bool)
+    repair[1:] = minima >= core
+    out = a.copy()
+    out[repair[labels]] = 1.0
+    return out
+
+
+def _picture_array(picture: np.ndarray, shape: tuple[int, int]) -> np.ndarray:
+    """RGB float picture at ``shape``; health callers already have matching frames, so never resample evidence."""
+    p = np.asarray(picture)
+    if p.ndim == 2:
+        p = np.repeat(p[..., None], 3, axis=2)
+    if p.ndim != 3 or p.shape[:2] != shape or p.shape[2] < 3:
+        raise ValueError("interior_dips: picture must be an HxW, HxWx3, or HxWx4 array matching alpha")
+    p = p[..., :3].astype(np.float32)
+    if np.issubdtype(np.asarray(picture).dtype, np.integer):
+        p /= np.float32(np.iinfo(np.asarray(picture).dtype).max)
+    elif p.size and float(np.nanmax(p)) > 1.5:
+        p /= np.float32(255)
+    return np.clip(p, 0.0, 1.0)
+
+
+def _soft_components(a: np.ndarray, margin: float) -> tuple[np.ndarray, np.ndarray]:
+    """Mark openings by label, including notches whose soft lip reaches a cut frame edge."""
+    labels, count = label(a < 0.9)
+    opening = np.zeros(count + 1, bool)
+    band = int(margin) + 1
+    for edge, values in ((labels, a), (labels[::-1], a[::-1]), (labels.T, a.T), (labels.T[::-1], a.T[::-1])):
+        # Require the same component to touch this edge and have a low core nearby.
+        near = edge[:band][values[:band] < 0.5]
+        opening[np.intersect1d(edge[0], near)] = True
+    return labels, opening
+
+
+def _texture(picture: np.ndarray) -> np.ndarray:
+    grey = picture @ np.array([0.299, 0.587, 0.114], np.float32)
+    mean = uniform_filter(grey, size=7, mode="nearest")
+    variance = uniform_filter(grey * grey, size=7, mode="nearest") - mean * mean
+    return np.sqrt(np.maximum(variance, 0.0))
+
+
+def _colour_distance(colour: np.ndarray, reference: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Combined distance and its chroma and brightness differences, for either cloth or background."""
+    chroma = colour / np.maximum(colour.sum(axis=-1, keepdims=True), 1e-6)
+    reference_chroma = reference / np.maximum(reference.sum(axis=-1, keepdims=True), 1e-6)
+    chroma_difference = np.linalg.norm(chroma - reference_chroma, axis=-1)
+    brightness, reference_brightness = colour.mean(axis=-1), reference.mean(axis=-1)
+    # Normalising nearly black RGB amplifies single-code-value noise into large hue shifts.
+    chroma_difference = np.where(np.maximum(brightness, reference_brightness) < NEAR_BLACK, 0.0, chroma_difference)
+    brightness_difference = np.abs(brightness - reference_brightness)
+    distance = np.hypot(chroma_difference / CHROMA_STEP, brightness_difference / BRIGHTNESS_STEP)
+    return distance, chroma_difference, brightness_difference
+
+
+def _different_material(
+    colour: np.ndarray,
+    texture: np.ndarray,
+    subject_colour: np.ndarray,
+    subject_texture: np.ndarray | float,
+    background: np.ndarray | None = None,
+) -> np.ndarray:
+    """Compare individual pixels or a component median with the solid ring."""
+    distance, chroma_difference, brightness_difference = _colour_distance(colour, subject_colour)
+    texture_difference = np.abs(texture - subject_texture)
+    # Chroma and brightness add up as one distance. Two separate cliffs rejected a dark gap whose chroma differed by
+    # 0.02 (limit 0.03) although it was half as bright as the subject, and a pale wall whose brightness differed by 0.02
+    # (limit 0.03) although its chroma was five times the limit. A hue shift is still required for a brightness-only
+    # difference: a shadowed fold in the same cloth has the cloth's chroma and must stay a fault.
+    colour_difference = (distance >= math.sqrt(2.0)) & (
+        (chroma_difference >= MIN_CHROMA_SHIFT) | (brightness_difference < BRIGHTNESS_STEP)
+    )
+    different = colour_difference | (texture_difference >= 0.02)
+    if background is not None:
+        different |= _colour_distance(colour, background)[0] < distance
+    return different
+
+
+def repair_interior(alpha: np.ndarray, picture: np.ndarray) -> np.ndarray:
+    """Solidify only subject material inside soft pockets, preserving openings and visible background."""
+    a = np.asarray(alpha, np.float32)
+    out = a.copy()
+    labels, opening = _soft_components(a, max(1.0, 0.015 * min(a.shape)))
+    radius = max(2, round(0.006 * min(a.shape)))
+    p = texture = background = None
+    for k, bounds in enumerate(find_objects(labels), 1):
+        if opening[k]:
+            continue
+        # Bound each dilation to the pocket and its ring, even on a noisy high-resolution matte.
+        box = tuple(slice(max(0, b.start - radius), b.stop + radius) for b in bounds)
+        component = labels[box] == k
+        ring = binary_dilation(component, iterations=radius) & (a[box] >= 0.95)
+        if np.count_nonzero(ring) < max(9, round(a.size * 0.00001)):
+            continue
+        if p is None:
+            p = _picture_array(picture, a.shape)
+            texture = _texture(p)
+            exterior = opening[labels] & (a <= 0.05)
+            if exterior.any():
+                background = np.median(p[exterior], axis=0)
+        assert texture is not None
+        # A pocket can span multiple fabrics. Use the spatially closest solid sample for each pixel.
+        indices = distance_transform_edt(~ring, return_distances=False, return_indices=True)
+        nearest = tuple(indices[:, component])
+        colour = p[box][component]
+        solid = p[box][nearest]
+        different = _different_material(colour, texture[box][component], solid, texture[box][nearest], background)
+        out[box][component] = np.where(different, a[box][component], 1.0)
+    return out
+
+
+def _looks_like_gap(component: np.ndarray, alpha: np.ndarray, picture: np.ndarray, texture: np.ndarray) -> bool:
+    """Whether one enclosed soft region contains a coherent, visibly non-subject opening.
+
+    The component's deepest half must be thick enough not to be a contour or scattered model noise. Its camera pixels
+    must then differ from the nearby solid subject in chroma and brightness, or in texture. The caller excludes the
+    component as a whole, including its antialiased edge. This deliberately uses no learned labels: the alpha proposes
+    a region and the picture only answers whether that region really shows different material.
+    """
+    minimum = float(alpha[component].min(initial=1.0))
+    core = component & (alpha < (minimum + 1.0) / 2.0)
+    core_pixels = int(np.count_nonzero(core))
+    minimum_pixels = max(9, round(alpha.size * 0.00001))
+    if core_pixels < minimum_pixels:
+        return False
+    depth = distance_transform_edt(core)
+    minimum_radius = max(2.0, 0.0032 * min(alpha.shape))
+    thickest = float(depth.max(initial=0.0))
+    if thickest < minimum_radius:
+        return False
+
+    radius = max(2, round(0.006 * min(alpha.shape)))
+    ring = binary_dilation(component, iterations=radius) & ~component & (alpha >= 0.95)
+    if np.count_nonzero(ring) < minimum_pixels:
+        return False
+    core_sample = core & (depth >= max(1.0, min(3.0, thickest / 2.0)))
+    if not core_sample.any():
+        core_sample = core
+
+    return bool(
+        _different_material(
+            np.median(picture[core_sample], axis=0),
+            np.median(texture[core_sample]),
+            np.median(picture[ring], axis=0),
+            np.median(texture[ring]),
+        )
+    )
+
+
+def interior_dips(
+    alpha: np.ndarray, picture: np.ndarray | None = None, *, visible: np.ndarray | None = None
+) -> dict[str, float | int]:
+    """Measure suspicious low alpha well inside a subject silhouette.
+
+    The silhouette is ``alpha > 0.5`` with enclosed holes filled, then eroded by 1.5% of the short image side so an
+    ordinary soft subject edge cannot count. A region below 0.9 that reaches the real exterior and has a core below
+    0.5 is an opening between body parts, not an interior dip.
+
+    With alpha alone, an enclosed component with a core below 0.05 is treated as a real hole. With a matching optional
+    camera ``picture``, every enclosed component instead needs a coherent deepest half whose colour or texture differs
+    from the surrounding solid subject. Its whole connected soft region then counts as a gap. Thin contours, scattered
+    low samples and a low-alpha patch whose picture still contains the surrounding clothing remain dips.
+    """
+    a = np.asarray(alpha, np.float32)
+    if a.ndim != 2:
+        raise ValueError("interior_dips: alpha must be a 2-D array")
+    if not a.size:
+        return {
+            "dip_fraction": 0.0,
+            "dip_pixels": 0,
+            "largest_dip_component": 0,
+            "interior_pixels": 0,
+            "hole_pixels": 0,
+            "largest_hole_component": 0,
+            "holes": 0,
+        }
+    p = _picture_array(picture, a.shape) if picture is not None else None
+    subject = a > 0.5
+    filled = binary_fill_holes(subject)
+    margin = max(1.0, 0.015 * min(a.shape))
+    interior = distance_transform_edt(filled) > margin
+    low_labels, opening = _soft_components(a, margin)
+    opening[low_labels[~filled & (a < 0.5)]] = True
+    openings_mask = interior & opening[low_labels]
+    texture = _texture(p) if p is not None else None
+    gap_labels: list[int] = []
+    candidate_labels = np.unique(low_labels[interior])
+    for k in candidate_labels[candidate_labels > 0]:
+        if opening[k]:
+            continue
+        component = low_labels == k
+        if p is not None:
+            assert texture is not None
+            is_gap = _looks_like_gap(component, a, p, texture)
+        else:
+            is_gap = bool(np.any(component & (a < 0.05)))
+        if is_gap:
+            gap_labels.append(int(k))
+    holes_mask = interior & np.isin(low_labels, gap_labels)
+    _, holes = label(holes_mask)
+    exempt = holes_mask | openings_mask
+    dips = interior & (a < 0.9) & ~exempt
+    measured_interior = interior & ~exempt
+    # Classify openings using the full silhouette so cropping cannot turn an enclosed dip into a gap.
+    outside = {}
+    if visible is not None:
+        outside = {"outside_pixels": int(np.count_nonzero(dips & ~visible))}
+        dips &= visible
+        measured_interior &= visible
+    interior_pixels = int(np.count_nonzero(measured_interior))
+    dip_pixels = int(np.count_nonzero(dips))
+    return {
+        **outside,
+        "dip_fraction": float(dip_pixels / interior_pixels) if interior_pixels else 0.0,
+        "dip_pixels": dip_pixels,
+        "largest_dip_component": _largest(dips),
+        "interior_pixels": interior_pixels,
+        "hole_pixels": int(np.count_nonzero(holes_mask)),
+        "largest_hole_component": _largest(holes_mask),
+        "holes": int(holes),
+    }
+
+
+def fragment_residue(samples: list[np.ndarray]) -> dict[str, float | int]:
+    """Area of suspicious fixed edge scraps or small detached components near the main subject.
+
+    Fixed pixels must stay solid to within the 16-bit storage quantum across all samples and lie in the silhouette's
+    narrow outer band. Exclude the solid interior of an attached object before measuring this band, then allow
+    elongated arms too. Detached components are counted only when small next to the largest subject component.
+    """
+    if not samples:
+        return {"fragment_fraction": 0.0, "fragment_pixels": 0, "fixed_pixels": 0, "detached_pixels": 0, "subject_pixels": 0}
+    arrays = [np.asarray(a, np.float32) for a in samples]
+    if any(a.ndim != 2 or a.shape != arrays[0].shape for a in arrays):
+        raise ValueError("fragment_residue: samples must be equally sized 2-D arrays")
+    stack = np.stack(arrays)
+    h, w = stack.shape[1:]
+    subject = np.median(stack, axis=0) >= 0.5
+    edge = subject & (distance_transform_edt(subject) <= max(2.0, 0.02 * min(h, w)))
+    fixed = np.max(stack, axis=0) - np.min(stack, axis=0) <= 2.0 / 65535.0
+    fixed &= np.min(stack, axis=0) >= 0.98
+    # Measure thickness before clipping to the edge. Keep detached scraps in the measurement.
+    components, _ = label(subject)
+    main_id = np.argmax(np.bincount(components.ravel())[1:]) + 1 if subject.any() else 0
+    thick = binary_opening(fixed & (components == main_id), iterations=max(2, round(w / 100)))
+    fixed &= edge & ~thick
+    fixed_labels, fixed_count = label(fixed)
+    suspicious_fixed = fixed.copy()
+    for component in range(1, fixed_count + 1):
+        region = fixed_labels == component
+        ys, xs = np.where(region)
+        if len(xs) < max(6, round(h * w * 0.00035)):
+            continue
+        coords = np.column_stack((xs, ys)).astype(np.float64)
+        covariance = np.cov(coords, rowvar=False) if len(coords) > 1 else np.zeros((2, 2))
+        eigenvalues = np.linalg.eigvalsh(covariance)
+        elongation = np.sqrt(float(eigenvalues[-1]) / max(0.25, float(eigenvalues[0])))
+        extent = max(int(np.ptp(xs)) + 1, int(np.ptp(ys)) + 1)
+        if elongation >= 3.0 and extent >= max(8, round(w / 32)) and distance_transform_edt(region).max() >= 1.5:
+            suspicious_fixed[region] = False
+
+    detached = 0
+    for alpha in stack:
+        labels, count = label(alpha >= 0.5)
+        if count < 2:
+            continue
+        sizes = np.bincount(labels.ravel())
+        main_label = int(np.argmax(sizes[1:]) + 1)
+        main = labels == main_label
+        near = binary_dilation(main, iterations=max(2, round(min(h, w) * 0.03)))
+        frame_detached = sum(
+            int(sizes[component])
+            for component in range(1, count + 1)
+            if component != main_label and sizes[component] <= 0.03 * sizes[main_label] and np.any((labels == component) & near)
+        )
+        detached = max(detached, frame_detached)
+    fixed_pixels = int(np.count_nonzero(suspicious_fixed))
+    subject_pixels = int(np.count_nonzero(subject))
+    pixels = fixed_pixels + detached
+    return {
+        "fragment_fraction": float(pixels / subject_pixels) if subject_pixels else 0.0,
+        "fragment_pixels": pixels,
+        "fixed_pixels": fixed_pixels,
+        "detached_pixels": detached,
+        "subject_pixels": subject_pixels,
+    }
+
+
+def edge_steps_fail(measure: dict) -> bool:
+    """One drawn frame's `added_edge_steps` measure fails the ``cutout_edge_steps`` gate: over
+    `ADDED_STEP_FRACTION_LIMIT` of its soft edge and at least `MIN_ADDED_STEPS` samples. A cliff on a contour adds one
+    step per contour sample (159 on the NASA fingertip crop); a single isolated step on a small edge (1 of 269 soft
+    samples is 0.37 %) is no block-edged patch. Judged per frame, never on a frame picked by one of the two."""
+    return float(measure["added_fraction"]) > ADDED_STEP_FRACTION_LIMIT and int(measure["added_steps"]) >= MIN_ADDED_STEPS
+
+
+def added_edge_steps(before: np.ndarray, after: np.ndarray) -> dict[str, float | int]:
+    """Hard alpha steps ``after`` adds to the soft edge of ``before`` (both H x W, 0..1, the same frame): neighbouring
+    pairs (right and down) whose samples are both inside the soft edge of ``after`` and whose jump is over
+    `EDGE_STEP` and at least `EDGE_STEP_GAIN` more than `EDGE_STEP_SLOPE` times the same pair's jump in ``before``.
+    A smooth edge remap adds none, also where it steepens a crisp matte edge in proportion (raising a hand's body
+    over a window makes its 2 px edge narrower, never a step it did not have); a raise that stops at a contour (the
+    0.5 line of a motion-blurred fingertip, neighbours 0.03 apart pushed 0.4 apart) adds one per contour sample.
+    ``added_fraction`` is per soft-edge sample of ``after``."""
+    a0 = np.asarray(before, np.float32)
+    a1 = np.asarray(after, np.float32)
+    if a0.shape != a1.shape or a1.ndim != 2:
+        raise ValueError("added_edge_steps: before and after must be 2-D arrays of one shape")
+    soft = (a1 > EDGE_STEP_MARGIN) & (a1 < 1.0 - EDGE_STEP_MARGIN)
+    added = 0
+    for axis in (0, 1):
+        d1 = np.abs(np.diff(a1, axis=axis))
+        d0 = np.abs(np.diff(a0, axis=axis))
+        both = soft[1:] & soft[:-1] if axis == 0 else soft[:, 1:] & soft[:, :-1]
+        added += int((both & (d1 > EDGE_STEP) & (d1 > EDGE_STEP_SLOPE * d0 + EDGE_STEP_GAIN)).sum())
+    band = int(soft.sum())
+    return {"added_steps": added, "soft_pixels": band, "added_fraction": round(added / band, 6) if band else 0.0}

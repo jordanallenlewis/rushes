@@ -342,7 +342,7 @@ def test_cut_change_stales_look_through_real_key_cascade(sample_run, capsys):
     rows = {r["group"]: r for r in json.loads(capsys.readouterr().out)["data"]["groups"]}
     assert rows["cut"]["state"] == "stale" and "cut" in rows["cut"]["changed"]
     assert rows["look"]["state"] == "stale" and "audio" in rows["look"]["changed"]
-    assert "picture" not in rows["look"]["changed"]  # picture reads only ingest.json: untouched by the cut
+    assert "picture" not in rows["look"]["changed"]  # picture never reads the EDL: untouched by the cut
     assert rows["package"]["state"] == "signed"
 
 

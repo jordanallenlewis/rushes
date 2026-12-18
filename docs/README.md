@@ -9,15 +9,26 @@ to look things up, explanations for the reasons.
 |---|---|
 | [tutorials/first-video.md](tutorials/first-video.md) | The sample take from raw footage to a checked master, then one change and a re-run |
 
+## Use cases
+
+| Page | What you get |
+|---|---|
+| [use-cases/local-gpu.md](use-cases/local-gpu.md) | Edit on your own GPU with local models; what runs where and what leaves the machine |
+| [use-cases/screen-recording-tutorial.md](use-cases/screen-recording-tutorial.md) | A screen recording turned into a captioned tutorial with your camera in a corner |
+| [use-cases/podcast-clip.md](use-cases/podcast-clip.md) | A podcast clip cleaned up, levelled and captioned (wide shot only today) |
+| [use-cases/shorts-from-long-video.md](use-cases/shorts-from-long-video.md) | Vertical Shorts cut from a long video, and how the windows are chosen |
+
 ## How-to guides
 
 | Page | What |
 |---|---|
+| [how-to/install.md](how-to/install.md) | Install Rushes and check it with `rushes doctor` |
 | [how-to/gui.md](how-to/gui.md) | Open the studio in your browser (`rushes serve`), also from another computer on your LAN |
 | [how-to/first-run-profile.md](how-to/first-run-profile.md) | Build a first profile by answering questions or inspecting a local reference video |
 | [how-to/background-blur.md](how-to/background-blur.md) | Blur the room behind a speaker and even out skin (matte, skin, bokeh) |
 | [how-to/camera-overlay.md](how-to/camera-overlay.md) | Put your camera over a screen recording, clear of the action, captions and cards |
 | [how-to/broll-interview.md](how-to/broll-interview.md) | Keep the interview audio while B-roll fills the frame and the speaker moves to a corner |
+| [how-to/wangp.md](how-to/wangp.md) | Generated B-roll clips, music beds, stills and voice lines from a WanGP you run yourself |
 | [how-to/graphics.md](how-to/graphics.md) | Lower third, link cards, chapter and end cards, in your brand |
 | [how-to/draft.md](how-to/draft.md) | Review a fast 480p/720p draft (placeholder graphics, final captions) before the full render |
 | [how-to/write-an-engine.md](how-to/write-an-engine.md) | Add an engine: in process (permissive) or as an opt-in plugin executable |
@@ -47,12 +58,14 @@ to look things up, explanations for the reasons.
 | Page | What |
 |---|---|
 | [architecture.md](architecture.md) | Layers, the stage contract, the files every stage writes |
+| [explanation/pipeline-order.md](explanation/pipeline-order.md) | Why the stages run in this order: a layered picture, derived outputs built from layers, the master as a leaf |
 | [explanation/caching.md](explanation/caching.md) | How Rushes decides what to re-run: stage keys, the range cache, remote workers |
 | [explanation/matting.md](explanation/matting.md) | Mattes on video: engines, temporal filtering, how stability and halo are judged |
 | [explanation/matting-benchmark.md](explanation/matting-benchmark.md) | A real `rushes bench matte` run: speed, memory, stability and halo per engine |
 | [explanation/agent-sessions.md](explanation/agent-sessions.md) | Spike: your own agent CLI driving Rushes through `rushes mcp` and the `agent` port |
-| [explanation/comparison.md](explanation/comparison.md) | Rushes next to Descript, CapCut, OpusClip and auto-editor: what each does, and what each does better |
+| [explanation/comparison.md](explanation/comparison.md) | Rushes next to cloud editors, desktop NLEs, AI shorts tools and cut-only CLI tools: what each kind does, and what each does better |
 | [profiles.md](profiles.md) | The profile concept: one file per video type, `extends`, brand, platform and hardware layers |
+| [explanation/house-style.md](explanation/house-style.md) | House style: a profile you refine until Rushes edits like you (settings, measurable targets, learning, locks) |
 
 ## Project
 

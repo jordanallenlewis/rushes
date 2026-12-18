@@ -118,7 +118,7 @@ def test_every_move_has_a_decision_with_the_moment():
     p = plan(pieces, [0, 0.9, 0, 0, 0.7, 0], min_gap_s=0, reasons={1: "emphasis", 4: "turn"})
     assert len(p.moves) == 2
     dec = {c["decision_id"]: c for c in p.considered if c.get("decision_id")}
-    assert set(dec) == {m["id"] for m in p.moves}
+    assert set(dec) == {m["id"] for m in p.moves} | {d["id"] for d in p.dissolves}  # and each soft cut
     assert "an emphasis line" in p.moves[0]["reason"] and "a turn in the argument" in p.moves[1]["reason"]
 
 
@@ -136,7 +136,8 @@ def test_a_push_in_next_to_a_wide_piece_is_not_blocked():
     sents[1]["t0"] = pieces[1]["src0"] + 5.0  # said mid-piece, so the cut does not land on it
     p = M.plan(pieces, words_for(pieces), face_track(pieces), FPS, cfg(), chapters=[], sentences=sents,
                salience=salience_for(pieces, [0, 0.8, 0], {1: "number"}))  # fmt: skip
-    assert [m["kind"] for m in p.moves] == ["push-in"] and 1.03 <= p.moves[0]["scale1"] <= 1.05
+    S = M.STYLES["subtle"]
+    assert [m["kind"] for m in p.moves] == ["push-in"] and S.push[0] <= p.moves[0]["scale1"] <= 1.0 + M.HARD_MAX + 1e-9
 
 
 def test_one_moment_gets_one_move():

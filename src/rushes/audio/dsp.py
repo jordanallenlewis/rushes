@@ -183,6 +183,17 @@ def highshelf_sos(f: float, gain_db: float, sr: int, s: float = 1.0) -> np.ndarr
     return np.array([[b0 / a0, b1 / a0, b2 / a0, 1.0, a1 / a0, a2 / a0]])
 
 
+def lowshelf_sos(f: float, gain_db: float, sr: int, s: float = 1.0) -> np.ndarray:
+    """RBJ low shelf (slope ``s`` = 1: the steepest without overshoot), ``gain_db`` below ``f``."""
+    a = 10 ** (gain_db / 40)
+    w = 2 * np.pi * f / sr
+    al = np.sin(w) / 2 * np.sqrt((a + 1 / a) * (1 / s - 1) + 2)
+    c, r = np.cos(w), 2 * np.sqrt(a) * al
+    b0, b1, b2 = a * ((a + 1) - (a - 1) * c + r), 2 * a * ((a - 1) - (a + 1) * c), a * ((a + 1) - (a - 1) * c - r)
+    a0, a1, a2 = (a + 1) + (a - 1) * c + r, -2 * ((a - 1) + (a + 1) * c), (a + 1) + (a - 1) * c - r
+    return np.array([[b0 / a0, b1 / a0, b2 / a0, 1.0, a1 / a0, a2 / a0]])
+
+
 # ---- limiter ----------------------------------------------------------------------------------------------------------
 
 
@@ -215,3 +226,22 @@ def limit(
     y = minimum_filter1d(y, 3, mode="nearest")
     g = undb(to_samples(y, len(x), step))
     return (x * (g[:, None] if x.ndim > 1 else g)).astype(np.float32), -y
+
+
+TAIL_FADE_S = 3.0  # s: the longest closing fade of a bed
+
+
+def close_out(bed: np.ndarray, sr: int, words: list[tuple[float, float]]) -> tuple[float, float]:
+    """Fade ``bed`` (``(n, ch)``, in place) to silence at its end: over its last ``TAIL_FADE_S`` seconds, starting no
+    earlier than the last word ends (an edit that closes on a word fades from the word's end; at least 0.2 s). The bed
+    runs on past the last word under the held tail and the end card (``edl.json`` ``tail_pad_s``), so the music
+    resolves there instead of stopping with the speech. Returns the fade's ``(t0, t1)``."""
+    n = len(bed)
+    runtime = n / sr
+    last = max((float(b) for _, b in words), default=runtime - 1.5)
+    t0 = min(max(last, runtime - TAIL_FADE_S), runtime - 0.2)
+    k = min(n, round((runtime - t0) * sr))
+    bed[n - k :] *= (
+        (np.cos((np.arange(k) + 0.5) / max(k, 1) * (np.pi / 2)) ** 2).reshape(-1, *([1] * (bed.ndim - 1))).astype(bed.dtype)
+    )
+    return (round(t0, 4), runtime)

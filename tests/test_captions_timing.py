@@ -30,9 +30,9 @@ def test_defaults_follow_reading_standards():
 
 
 def test_pause_split_is_half_a_second():
-    near = mk("We went out", step=0.3) + mk("and came back.", start=1.2, step=0.3)  # 0.35 s pause: one phrase
+    near = mk("Go", dur=0.55) + mk("home.", start=0.9)  # 0.35 s pause: one phrase
     assert len(chunk_words(near, 40, 1)) == 1
-    far = mk("We went out", step=0.3) + mk("and came back.", start=1.5, step=0.3)  # 0.65 s pause: two
+    far = mk("Go", dur=0.25) + mk("home.", start=0.9)  # 0.65 s pause: two
     assert len(chunk_words(far, 40, 1)) == 2
 
 
@@ -45,11 +45,15 @@ def test_flash_cue_extends_into_the_gap():
     assert t1 - t0 >= 0.83 - 1e-3 and not flags
 
 
-def test_flash_cue_between_close_neighbours_merges():
+def test_short_sentence_between_close_neighbours_is_no_flash_and_stays_its_own_cue():
+    """A one-word sentence with too little room: shown for the minimum duration, the next cue starting a little late
+    (within captions.max_late), rather than merged into a neighbouring sentence."""
     ws = mk("This is the first part.", step=0.3) + [[1.75, 1.8, "Yes."]] + mk("Then more.", start=2.4)
     chunks = chunk_words(ws, 32, 1)
-    assert all(t1 - t0 >= 0.83 - 1e-3 for t0, t1, _ in cue_times(chunks))
-    assert not any(text(c) == "Yes." for c in chunks)  # merged with a neighbour, not a flash
+    times = cue_times(chunks)
+    assert all(t1 - t0 >= 0.83 - 1e-3 for t0, t1, _ in times)
+    assert [text(c) for c in chunks] == ["This is the first part.", "Yes.", "Then more."]
+    assert all(t0 - c[0][0] <= 0.25 + 1e-3 for (t0, _, _), c in zip(times, chunks))
 
 
 def test_long_cue_splits_under_max_duration():
@@ -505,3 +509,166 @@ def test_a_word_squeezed_between_cuts_never_flashes():
     chunks = chunk_words(ws, 32, 1, rules=rules, cuts=cuts, runtime=22.0)
     for t0, t1, _ in cue_times(chunks, rules, 22.0):
         assert round((t1 - t0) * 25) >= flash_frames(25.0)
+
+
+def test_spoken_list_breaks_at_each_repeated_opener():
+    ws = mk("in red boots", step=0.4) + mk("in blue hats", 1.4, 0.4) + mk("in green coats", 2.8, 0.4)
+    chunks = chunk_words(ws, 32, 2, R, runtime=4.2)
+    assert [text(c) for c in chunks] == ["in red boots", "in blue hats", "in green coats"]
+    times = cue_times(chunks, R, 4.2)
+    assert all(c[-1][0] - a <= 1 and not flags for c, (a, _, flags) in zip(chunks, times))
+    _check_bounds(ws, chunks, times, R, 4.2)
+
+
+def test_speech_break_needs_reading_time_on_both_sides():
+    ws = mk("Blue sky", step=0.4) + mk("red sun", 1.2, 0.4)
+    assert len(chunk_words(ws, 32, 2, R, runtime=2.4)) == 2
+    assert len(chunk_words(ws, 32, 2, R, runtime=1.9)) == 1
+    assert len(chunk_words(ws, 32, 2, Reading(max_cps=6), runtime=3)) == 1
+
+
+def test_a_last_cue_one_frame_from_readable_is_decided_in_whole_frames():
+    """Found by the randomised cut-trim test (#136): trimming a cut a frame earlier moves every later word, and their
+    times are re-rounded to the millisecond. The last word "now" has exactly the 27 frames a cue needs before the edit
+    ends (0.9009 s at 29.97 fps); in seconds the shifted take measured 0.9006 s and the cue was no longer split off,
+    which regrouped the cue before it, far from the cut. The window is now counted in whole frames."""
+    fps = 30000 / 1001
+    words = [
+        [12.928, 13.39, "then", 24],
+        [13.676, 14.273, "okay", 25],
+        [14.373, 14.752, "click", 26],
+        [14.852, 15.361, "so", 27],
+        [15.381, 15.829, "here", 28],
+        [16.391, 16.942, "now", 29],
+    ]
+    d = 1 / fps
+    moved = [[round(a - d, 3), round(b - d, 3), t, i] for a, b, t, i in words]
+    rules = Reading(fps=fps)
+    a = chunk_words(words, 32, 1, rules=rules, runtime=17.292)
+    b = chunk_words(moved, 32, 1, rules=rules, runtime=17.292 - d)
+    assert [c[0][3] for c in a] == [c[0][3] for c in b] == [24, 29]
+
+
+# --- #197: a lone word never flashes on its own; caption edges follow B-roll picture changes
+
+# The shape of the NASA example's second sentence (output word times): "right?" ends a sentence, then "We have been"
+# before a 0.64 s breath, so "have been" (dangling auxiliaries) moved on and stranded "We" alone for 0.37 s.
+STRANDED = [
+    [3.159, 3.259, "out,"],
+    [4.166, 4.346, "right?"],
+    [4.566, 4.666, "We"],
+    [4.766, 4.886, "have"],
+    [5.006, 5.206, "been"],
+    [5.846, 6.306, "juicing"],
+    [6.426, 6.506, "the"],
+    [6.546, 6.946, "climate,"],
+    [7.04, 7.278, "with"],
+    [7.578, 7.718, "our"],
+    [7.838, 8.098, "fossil"],
+    [8.118, 8.318, "fuel"],
+    [8.378, 8.878, "emissions,"],
+    [9.558, 9.838, "for"],
+    [10.518, 10.978, "centuries"],
+    [11.098, 11.298, "now."],
+]
+
+
+def test_a_stranded_word_reads_with_its_phrase():
+    chunks = chunk_words([list(w) for w in STRANDED], 32, 2, Reading(fps=30000 / 1001), cuts=[7.04], runtime=12.0)
+    got = [text(c) for c in chunks]
+    assert "We" not in got
+    assert "We have been juicing the climate," in got
+    assert "with our fossil fuel emissions," in got
+    times = cue_times(chunks, Reading(fps=30000 / 1001), 12.0)
+    assert all(t1 - t0 >= R.min_s - 1e-3 for (t0, t1, _), c in zip(times, chunks) if len(c) == 1)
+
+
+def test_a_short_single_word_cue_rebalances_with_its_neighbour():
+    from rushes.stages.captions import fit_reading
+
+    a = mk("We", start=0.0, dur=0.1)
+    b = mk("have been juicing the climate, with our fossil fuel emissions,", start=0.25, step=0.3)
+    out = fit_reading([a, b], 32, 2, R, runtime=6.0)
+    assert [text(c) for c in out] == ["We have been juicing the climate,", "with our fossil fuel emissions,"]
+    # a cut between the two is a hard edge: no regrouping there (review-pack ids stay put, #136)
+    assert len(fit_reading([a, b], 32, 2, R, cuts=[0.2], runtime=6.0)[0]) == 1
+
+
+def test_lint_rejects_a_stranded_word_even_when_flagged_short():
+    from rushes.lint import caption_timing
+
+    cue = lambda t0, t1, txt, fl=(): {"t0": t0, "t1": t1, "text": txt, "word_t0": t0, "flags": list(fl)}  # noqa: E731
+    errs = caption_timing([cue(0.0, 0.37, "We", ["short"]), cue(0.5, 3.0, "have been juicing the climate")], 0.83, 7, 17, 0.06)
+    assert any("lone word" in e for e in errs)
+    ok = caption_timing([cue(0.0, 0.4, "Yes.", ["short"]), cue(0.5, 3.0, "have been juicing the climate")], 0.83, 7, 17, 0.06)
+    assert not any("lone word" in e for e in ok)
+
+
+def test_picture_changes_sit_mid_crossfade():
+    from rushes.stages.captions import picture_changes
+
+    spans = [{"out0": 10.0, "out1": 12.0, "fade_in": 0.2, "fade_out": 0.0}, {"out0": 12.0, "out1": 14.0, "fade": 0.4}]
+    assert picture_changes(spans) == [10.1, 12.0, 12.2, 13.8]
+
+
+def test_cue_edges_snap_to_a_nearby_picture_change():
+    """The NASA example's list ("in heat waves / in intense rainfall / in sea level rise", one B-roll per item): the
+    pictures changed 0.2 s and 0.1 s after the cues, so each phrase showed for a few frames over the previous clip."""
+    from rushes.stages.captions import picture_slivers
+
+    fps = 30000 / 1001
+    r = Reading(fps=fps)
+    ws = (
+        mk("in heat waves", 39.392, 0.4, 0.3)
+        + mk("in intense rainfall", 40.872, 0.5, 0.4)
+        + mk("in sea level rise", 42.592, 0.3, 0.25)
+    )
+    chunks = chunk_words(ws, 32, 2, r, runtime=45.0)
+    assert [text(c) for c in chunks] == ["in heat waves", "in intense rainfall", "in sea level rise"]
+    pics = [41.0744, 42.676]
+    before = cue_times(chunks, r, 45.0)
+    assert {k for k, _, _ in picture_slivers([(a, b) for a, b, _ in before], pics)} == {1, 2}
+    after = cue_times(chunks, r, 45.0, pics)
+    assert picture_slivers([(a, b) for a, b, _ in after], pics, 0.5 / fps) == []
+    assert abs(after[1][0] - 41.0744) < 1 / fps and abs(after[2][0] - 42.676) < 1 / fps
+    assert after[1][0] - ws[3][0] <= r.max_late_s + 1 / fps  # still within the lateness cap
+    assert after[0][1] <= after[1][0] - r.gap_frames / fps + 1e-3  # the gap before the change is kept
+
+
+def test_a_cue_spanning_a_change_as_a_phrase_stays():
+    from rushes.stages.captions import picture_slivers
+
+    chunks = [mk("this whole phrase runs across the change", 0.0, 0.4, 0.3)]
+    plain, aligned = cue_times(chunks, R, 10.0), cue_times(chunks, R, 10.0, [1.5])
+    assert plain == aligned and picture_slivers([(a, b) for a, b, _ in aligned], [1.5])
+
+
+def test_a_cue_ending_just_after_a_change_ends_on_it():
+    chunks = [mk("a phrase that ends", 0.0, 0.4, 0.3), mk("Next one.", 5.0)]
+    t = cue_times(chunks, R, 10.0, [1.4])
+    assert abs(t[0][1] - 1.4) < 1 / R.fps and t[1][0] >= 5.0 - 1e-3
+
+
+class _QA:
+    def __init__(self, broll):
+        self.fps, self.info, self.gates, self._broll = 30.0, {}, {}, broll
+
+    def art(self, rel, name, default=None):
+        return self._broll if rel == "work/broll.json" else default
+
+
+def test_qa_caption_picture_gate():
+    from rushes.stages.qa import caption_picture_gate
+
+    spans = {"spans": [{"out0": 41.0, "out1": 42.6, "fade": 0.0}]}
+    bad = {"cues": [{"t0": 40.8, "t1": 42.5, "text": "in intense\nrainfall"}]}
+    r = _QA(spans)
+    caption_picture_gate(r, bad)
+    assert r.gates["caption_picture"] is False and r.info["caption_picture"][0]["sliver"] == 0.2
+    good = {"cues": [{"t0": 41.0, "t1": 42.5, "text": "in intense rainfall"}]}
+    r = _QA(spans)
+    caption_picture_gate(r, good)
+    assert r.gates["caption_picture"] is True and r.info["caption_picture"] == []
+    r = _QA({})
+    caption_picture_gate(r, good)
+    assert "caption_picture" not in r.gates  # no B-roll: nothing to check

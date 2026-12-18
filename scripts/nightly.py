@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Helpers for .github/workflows/nightly.yml (stdlib only, so the workflow needs no install).
 
-  nightly.py version [YYYYMMDD]       the nightly's PEP 440 version, from the version in pyproject.toml
+  nightly.py version [YYYYMMDD] [--sha S]   the nightly's PEP 440 version, from the version in pyproject.toml
   nightly.py patch VERSION            write VERSION into pyproject.toml and src/rushes/__init__.py (build jobs only; never committed)
   nightly.py ci-green < check-runs    exit 0 when every required CI job has a successful run (one check-run JSON object per line on stdin)
   nightly.py notes --version V --sha S --date D --repo O/R [--since-tag T]   the release notes (markdown) on stdout
@@ -41,8 +41,14 @@ def next_dev_version(current: str, date: str) -> str:
     return f"{major}.{int(minor) + 1}.0.dev{date}"
 
 
-def current_version(root: Path = ROOT) -> str:
-    text = (root / "pyproject.toml").read_text(encoding="utf-8")
+def current_version(root: Path = ROOT, sha: str | None = None) -> str:
+    """The static version in pyproject.toml (as of commit ``sha`` when given, else the working tree)."""
+    if sha:
+        text = subprocess.run(
+            ["git", "show", f"{sha}:pyproject.toml"], cwd=root, check=True, capture_output=True, text=True
+        ).stdout
+    else:
+        text = (root / "pyproject.toml").read_text(encoding="utf-8")
     m = re.search(r'^version\s*=\s*"([^"]+)"', text, re.M)
     if not m:
         raise ValueError("pyproject.toml has no static version")
@@ -148,6 +154,7 @@ def main(argv: list[str] | None = None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("version")
     p.add_argument("date", nargs="?", default=dt.datetime.now(dt.timezone.utc).strftime("%Y%m%d"))
+    p.add_argument("--sha", help="read the version as of this commit (default: the working tree)")
     p = sub.add_parser("patch")
     p.add_argument("version")
     sub.add_parser("ci-green")
@@ -161,7 +168,7 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
     try:
         if a.cmd == "version":
-            print(next_dev_version(current_version(), a.date))
+            print(next_dev_version(current_version(sha=a.sha), a.date))
         elif a.cmd == "patch":
             patch_version(a.version)
         elif a.cmd == "ci-green":

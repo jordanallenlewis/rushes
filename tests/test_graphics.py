@@ -24,7 +24,7 @@ from .conftest import has_ffmpeg
 ffmpeg_only = pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
 GOLDEN = Path(__file__).parent / "golden"
 FPS = 30.0
-KINDS = ("lower-third", "link-card", "chapter-card", "end-card", "source-card", "subscribe")
+KINDS = ("lower-third", "link-card", "chapter-card", "end-card", "source-card", "subscribe", "title-card", "stat-card")
 
 
 @pytest.fixture
@@ -45,6 +45,33 @@ def _copy(name: str, tmp_path: Path) -> Path:
 @pytest.mark.parametrize("kind", KINDS)
 def test_builtin_templates_lint_clean(kind):
     assert lint_template(BUILTIN_DIR / kind / "clean") == []
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs node")
+@pytest.mark.parametrize("opening", [True, False])
+def test_card_motion_starts_with_text(tmp_path, opening):
+    from rushes.engines.graphics import prepare_project
+
+    template = resolve("title-card/clean" if opening else "stat-card/clean")
+    req = GraphicsReq(template, {"title": "Test"}, 3, 30000 / 1001, 640, 240, start_settled=opening)
+    project = tmp_path / "card"
+    prepare_project(req, project)
+    # Run the shipped seek handler with a surface, rule and title.
+    script = """
+    global.window = {addEventListener() {}};
+    const parts = ["heavy", "light", "heavy"].map((weight, i) => ({
+        style: {}, querySelector: () => null, getAttribute: () => weight,
+        hasAttribute: key => key === "data-surface" && i === 0
+    }));
+    global.document = {documentElement: {style: {setProperty() {}}}, querySelector: () => null,
+        querySelectorAll: selector => selector === "[data-part]" ? parts : []};
+    require("./vars.js");
+    require("./rushes-motion.js");
+    console.log(JSON.stringify(parts.map(p => p.style)));
+    """
+    parts = json.loads(subprocess.check_output(["node", "-e", script], cwd=project))
+    assert all(p["visibility"] == "visible" for p in parts)
+    assert all((p["filter"] == "none") == opening for p in parts)
 
 
 def test_template_lint_rejects_remote_url(tmp_path):
@@ -380,6 +407,78 @@ def test_graphic_avoids_face_and_camoverlay(ctx_factory, fake_graphics):
     assert any(o["owner"] == "camoverlay" for o in overlays.load(ctx))  # the other stage's file is untouched
 
 
+CAPTION_KEYS = {"captions.position": 0.915, "captions.size": 0.05, "captions.lines": 2, "captions.max_chars": 32}
+CAPTION_KEYS |= {"captions.bold": True, "captions.outline": 0.05, "captions.shadow": 0.06, "captions.box": 0.0}
+
+
+def test_a_lower_third_goes_above_the_caption_band_never_into_it():
+    from rushes.caption_band import GAP, Band
+    from rushes.stages.graphics import place
+
+    band = Band(0.18, 0.79, 0.64, 0.155, 0.915)
+    cue = {"kind": "lower-third", "size": (0.4, 0.2), "anchors": ["bottom-left", "top-left"]}
+    notes = []
+    box = place(cue, [], [], 1920, 1080, band, notes)
+    assert box is not None and not band.hits(box)
+    assert box[0] == pytest.approx(0.04, abs=1e-3) and box[1] + box[3] <= band.y - GAP + 1e-9  # same side, just above
+    assert notes == [{"anchor": "bottom-left", "how": "lift", "from": notes[0]["from"], "to": box}]
+    assert place(cue, [], [], 1920, 1080, None) != box  # without a band it sits at the bottom
+
+
+@pytest.mark.parametrize("size", [(0.3, 0.12), (0.5, 0.3), (0.9, 0.5), (0.12, 0.08)])
+@pytest.mark.parametrize("anchor", ["bottom-left", "bottom-right", "bottom-center", "center", "top-right"])
+def test_no_anchor_places_a_card_in_the_caption_band(size, anchor):
+    from rushes.caption_band import Band
+    from rushes.stages.graphics import place
+
+    band = Band(0.18, 0.79, 0.64, 0.155, 0.915)
+    box = place({"kind": "x", "size": size, "anchors": [anchor]}, [], [], 1920, 1080, band)
+    assert box is None or not band.hits(box)
+
+
+@pytest.mark.parametrize("template", ["lower-third/clean", "stat-card/clean", "title-card/clean"])
+def test_every_builtin_card_template_stays_out_of_the_default_caption_band(template):
+    from rushes.caption_band import band_for
+    from rushes.stages.graphics import place
+    from rushes.templates import load_spec
+
+    spec = load_spec(resolve(template))
+    C = {"position": 0.915, "size": 0.05, "lines": 2, "max_chars": 32, "bold": True, "outline": 0.05, "shadow": 0.06}
+    for W, H in ((1920, 1080), (3840, 2160), (1080, 1920)):
+        band = band_for(C, W, H)
+        size = (float(spec["box"]["w"]), float(spec["box"]["h"]))
+        # every anchor on its own, so no fallback hides a box that would enter the band
+        for a in spec["anchors"]:
+            box = place({"kind": "x", "size": size, "anchors": [a]}, [], [], W, H, band)
+            assert box is None or not band.hits(box), (template, a, W, H)
+
+
+def test_graphics_stage_keeps_the_band_and_records_the_move(ctx_factory, fake_graphics):
+    from rushes.caption_band import reserved
+
+    if not has_ffmpeg():
+        pytest.skip("needs ffmpeg")
+
+    class Recorder:
+        def __init__(self) -> None:
+            self.calls: list = []
+
+        def __getattr__(self, name: str):  # noqa: ANN204
+            return lambda *a, **k: self.calls.append((name, a, k))
+
+    sents = [{"id": 0, "t0": 1.0, "t1": 4.0, "text": "Hello there."}]
+    lt = {"template": "lower-third/clean", "at": "first_sentence", "title": "Lower third title", "subtitle": "Subtitle"}
+    ctx = _ctx(ctx_factory, sentences=sents, runtime=12.0, **{"graphics.lower_third": lt}, **CAPTION_KEYS)
+    ctx.events = Recorder()  # type: ignore[assignment]
+    ctx.stage = "graphics"
+    load_stages()["graphics"].fn(ctx)
+    band = reserved(ctx)
+    [mine] = [o for o in overlays.load(ctx) if o["owner"] == "graphics"]
+    assert band is not None and not band.hits(tuple(mine["box"][k] for k in ("x", "y", "w", "h")))
+    [dec] = [c for c in ctx.events.calls if c[0] == "decided"]
+    assert "lifted above the caption band" in dec[1][0] and "captions" in dec[1][1]
+
+
 def _overlap(a, b) -> bool:  # noqa: ANN001
     return a[0] < b[0] + b[2] and b[0] < a[0] + a[2] and a[1] < b[1] + b[3] and b[1] < a[1] + a[3]
 
@@ -661,3 +760,344 @@ def test_graphics_other_engine_unavailable_is_not_blamed_on_hyperframes(ctx_fact
         assert "graphics/nope" in str(e.value) and "Node" not in str(e.value)
     finally:
         GRAPHICS._engines.pop("graphics/nope", None)  # noqa: SLF001
+
+
+# ------------------------------------------------------------------------------------------------- title card, callouts
+def test_title_card_opens_the_video_for_its_own_hold(ctx_factory):
+    from rushes.stages.graphics import cues
+
+    tc = {"template": "title-card/clean", "title": "The year of finding out", "subtitle": "Climate, 2023", "hold": 3.5}
+    ctx = _ctx(ctx_factory, runtime=60.0, **{"graphics.title_card": tc})
+    got = [c for c in cues(ctx) if c["kind"] == "title-card"]
+    assert len(got) == 1
+    assert got[0]["out0"] == 0.0 and got[0]["out1"] == pytest.approx(3.5)
+    assert got[0]["params"] == {"title": "The year of finding out", "subtitle": "Climate, 2023"}
+    assert got[0]["anchor"] == {"t": 0.0}  # the take time the edit opens on: a review veto finds it
+
+
+@ffmpeg_only
+def test_opening_title_is_settled_from_frame_zero(ctx_factory, fake_graphics):
+    tc = {"template": "title-card/clean", "title": "Opening", "subtitle": "First line", "hold": 3.5}
+    ctx = _ctx(ctx_factory, runtime=10.0, **{"graphics.title_card": tc})
+    assert run_stage(ctx, load_stages()["graphics"])
+    (cue,) = read_artifact(ctx.w("graphics.json"), "graphics")["cues"]
+    clip = Path(cue["clip"])
+    first = _rgba(clip, 0)
+    assert first[..., 3].max() == 255
+    np.testing.assert_array_equal(first, _rgba(clip, 20))
+
+
+def test_no_title_card_without_template_or_title(ctx_factory):
+    from rushes.stages.graphics import cues
+
+    for tc in ({"template": "", "title": "T"}, {"template": "title-card/clean", "title": ""}):
+        assert not [c for c in cues(_ctx(ctx_factory, **{"graphics.title_card": tc})) if c["kind"] == "title-card"]
+
+
+def test_lower_third_after_title_waits_for_the_title_card(ctx_factory):
+    from rushes.stages.graphics import cues
+
+    sents = [
+        {"id": 0, "t0": 0.8, "t1": 4.0, "text": "First."},
+        {"id": 1, "t0": 5.0, "t1": 9.0, "text": "Second."},
+    ]
+    tc = {"template": "title-card/clean", "title": "Title", "subtitle": "", "hold": 3.5}
+    lt = {"template": "lower-third/clean", "at": "after_title", "title": "Climate scientist", "subtitle": ""}
+    ctx = _ctx(ctx_factory, sentences=sents, **{"graphics.title_card": tc, "graphics.lower_third": lt})
+    got = {c["kind"]: c for c in cues(ctx)}
+    assert got["lower-third"]["out0"] == pytest.approx(5.0) and got["lower-third"]["anchor"] == {"sid": 1}
+    # without a title card it is the first sentence, as before
+    ctx2 = _ctx(ctx_factory, sentences=sents, **{"graphics.lower_third": lt})
+    assert [c["out0"] for c in cues(ctx2) if c["kind"] == "lower-third"] == [pytest.approx(0.8)]
+
+
+def test_callout_shows_a_stat_card_at_the_first_mention(ctx_factory):
+    from rushes.stages.graphics import cues
+
+    words = (
+        _said("over two degrees fahrenheit since the 19th century", 10.0)
+        + _said("about 10 degrees fahrenheit colder", 20.0)
+        + _said("again two degrees fahrenheit since then", 40.0)
+    )
+    callouts = {
+        "two degrees fahrenheit since": {"title": "+2°F", "subtitle": "since the 1800s"},
+        "10 degrees fahrenheit colder": {"title": "~10°F", "subtitle": "colder: the last ice age", "hold": 3.0},
+        "never said at all": {"title": "x", "subtitle": ""},
+    }
+    ctx = _ctx(ctx_factory, words=words, runtime=60.0, **{"graphics.callouts": callouts})
+    got = [
+        (c["kind"], c["template"], c["params"]["title"], round(c["out0"], 2), round(c["out1"] - c["out0"], 2)) for c in cues(ctx)
+    ]
+    assert got == [
+        ("stat-card", "stat-card/clean", "+2°F", 10.3, 5.0),  # graphics.hold
+        ("stat-card", "stat-card/clean", "~10°F", 20.3, 3.0),  # its own hold
+    ]
+    from rushes.stages.graphics import _cues
+
+    skipped = _cues(ctx)[1]
+    assert any(s["kind"] == "stat-card" and "never said" in s["reason"] for s in skipped)
+
+
+def test_callout_template_names_its_kind(ctx_factory):
+    from rushes.stages.graphics import cues
+
+    words = _said("see the example docs page", 5.0)
+    callouts = {"example docs": {"title": "Docs", "subtitle": "read them", "template": "title-card/clean"}}
+    ctx = _ctx(ctx_factory, words=words, **{"graphics.callouts": callouts})
+    got = [c for c in cues(ctx)]
+    assert [(c["kind"], c["anchor"]) for c in got] == [("title-card", {"t": pytest.approx(5.6)})]
+
+
+# ------------------------------------------------------------------------------------------------- end card, text size
+END = {"template": "end-card/clean", "title": "Warming is already here", "subtitle": "Footage: public domain archive"}
+
+
+def test_end_card_is_a_full_frame_card_over_the_face():
+    """A full-frame template takes the whole frame: the face, the other overlays and the caption band do not move it."""
+    from rushes.caption_band import Band
+    from rushes.stages.graphics import place
+    from rushes.templates import load_spec
+
+    spec = load_spec(resolve("end-card/clean"))
+    assert (spec["box"]["w"], spec["box"]["h"]) == (1.0, 1.0)
+    cue = {"kind": "end-card", "size": (1.0, 1.0), "anchors": spec["anchors"]}
+    band = Band(x=0.1, y=0.82, w=0.8, h=0.15, baseline=0.95)
+    assert place(cue, [(0.3, 0.1, 0.4, 0.6)], [(0.7, 0.7, 0.25, 0.25)], 1920, 1080, band) == (0.0, 0.0, 1.0, 1.0)
+
+
+def test_end_card_starts_after_the_last_word_when_it_can(ctx_factory):
+    from rushes.stages.graphics import cues
+
+    words = _said("and that is the end", 40.0)  # the last word ends at 41.45 s
+    ctx = _ctx(ctx_factory, words=words, runtime=50.0, **{"graphics.end_card": END})
+    (ec,) = [c for c in cues(ctx) if c["kind"] == "end-card"]
+    assert ec["out1"] == pytest.approx(50.0) and ec["out0"] == pytest.approx(45.0)  # graphics.hold before the end
+    late = _said("and that is the end", 46.0)  # ends at 47.45: the card waits for it (3 s template minimum)
+    ctx2 = _ctx(ctx_factory, words=late, runtime=50.0, **{"graphics.end_card": END})
+    (ec2,) = [c for c in cues(ctx2) if c["kind"] == "end-card"]
+    assert ec2["out0"] == pytest.approx(47.0) and ec2["out1"] == pytest.approx(50.0)
+
+
+@ffmpeg_only
+def test_end_card_stage_registers_a_full_frame_card_that_fades_in(ctx_factory, fake_graphics):
+    from rushes.stages.graphics import END_FADE_S, graphics_gates
+
+    sents = [{"id": 0, "t0": 1.0, "t1": 4.0, "text": "Hello there."}]
+    ctx = _ctx(ctx_factory, sentences=sents, runtime=12.0, face=[0.35, 0.1, 0.3, 0.5], **{"graphics.end_card": END})
+    assert run_stage(ctx, load_stages()["graphics"])
+    doc = read_artifact(ctx.w("graphics.json"), "graphics")
+    (cue,) = [c for c in doc["cues"] if c["kind"] == "end-card"]
+    assert cue["box"] == {"x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0}
+    assert cue["params"]["subtitle"] == END["subtitle"] and cue["want"] == {k: END[k] for k in ("title", "subtitle")}
+    (ov,) = [o for o in overlays.load(ctx) if o["id"] == cue["id"]]
+    assert ov["box"] == cue["box"] and ov["fade"] == {"in": END_FADE_S, "out": 0.0, "ease": "smooth"}
+    g, _ = graphics_gates(doc)
+    assert g["end_card_full_frame"] is True
+
+
+def test_end_card_gate_fails_a_lower_third_sized_end_card_or_a_lost_credit():
+    from rushes.stages.graphics import graphics_gates
+
+    want = {"title": "Warming is already here", "subtitle": "Footage: public domain archive"}
+    cue = {"id": "gfx-004-end-card", "kind": "end-card", "params": dict(want), "want": want, "out0": 55.0, "out1": 60.0}
+    full = {"x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0}
+    small = {"x": 0.04, "y": 0.06, "w": 0.46, "h": 0.28}  # the reviewed render: a lower third over the speaker
+    assert graphics_gates({"cues": [cue | {"box": full}], "skipped": []})[0] == {"end_card_full_frame": True}
+    g, info = graphics_gates({"cues": [cue | {"box": small}], "skipped": []})
+    assert g == {"end_card_full_frame": False} and info["end_card"]["bad"][0]["id"] == "gfx-004-end-card"
+    cut = cue | {"box": full, "params": {**want, "subtitle": "Footage: public…"}}
+    assert graphics_gates({"cues": [cut], "skipped": []})[0] == {"end_card_full_frame": False}
+    lost = {"cues": [], "skipped": [{"kind": "end-card", "reason": "end: no anchor clear of the face and overlays"}]}
+    assert graphics_gates(lost)[0] == {"end_card_full_frame": False}
+    hidden = {"cues": [], "skipped": [{"kind": "end-card", "reason": "end: hidden by edits.json"}]}
+    assert graphics_gates(hidden)[0] == {}  # a review veto is not a failure
+    assert graphics_gates({"cues": [], "skipped": []})[0] == {}  # no end card configured: no gate
+
+
+@pytest.mark.parametrize("kind", [k for k in KINDS if k != "source-card"])
+def test_every_card_template_meets_the_minimum_text_size(kind):
+    """Every graphics card's smallest text is at least the lower third's second line (30 px at 1080 lines)."""
+    from rushes.stages.qa import MIN_TEXT_PX
+    from rushes.templates import text_px
+
+    lt = text_px(resolve("lower-third/clean"), 1.0)
+    assert lt == 30.0 and MIN_TEXT_PX == lt
+    assert text_px(resolve(f"{kind}/clean"), 1.0) >= MIN_TEXT_PX
+    assert text_px(resolve(f"{kind}/clean"), 2.0) == 2 * text_px(resolve(f"{kind}/clean"), 1.0)  # scales with height
+
+
+def test_text_px_reads_scaled_and_plain_font_sizes(tmp_path):
+    from rushes.templates import text_px
+
+    d = _copy("lower-third/clean", tmp_path)
+    html = d / "index.html"
+    html.write_text(html.read_text().replace("</style>", ".tiny { font-size: 14px; }</style>"))
+    assert text_px(d, 2.0) == 14.0  # a plain px size is drawn as is at any scale
+    (d / "index.html").write_text("<html><body>no css</body></html>")
+    assert text_px(d, 1.0) is None
+
+
+@ffmpeg_only
+def test_graphics_stage_records_each_cards_text_size(ctx_factory, fake_graphics):
+    sents = [{"id": 0, "t0": 1.0, "t1": 4.0, "text": "Hello there."}]
+    lt = {"template": "lower-third/clean", "at": "first_sentence", "title": "Lower third title", "subtitle": "Subtitle"}
+    ctx = _ctx(ctx_factory, sentences=sents, runtime=12.0, **{"graphics.lower_third": lt})
+    assert run_stage(ctx, load_stages()["graphics"])
+    (ov,) = [o for o in overlays.load(ctx) if o["owner"] == "graphics"]
+    assert ov["text_px"] == pytest.approx(30.0 * 720 / 1080)  # the lower third's second line at 720 lines
+
+
+@pytest.mark.parametrize(
+    ("next_word", "at", "end", "reason"),
+    [
+        ("three", 4.025, 4, "ended before"),
+        ("3", 2.5, 3, "kept minimum 2s despite"),
+        ("a fifth", 4.5, 4.5, "ended before"),
+        ("ten", 4.5, 6, "callout '10 miles'"),
+    ],
+)
+def test_stat_card_ends_at_a_different_number(ctx_factory, next_word, at, end, reason):
+    from rushes.stages.graphics import cues
+
+    words = _said("10 miles", 1) + _said("ten again", 2) + _said(next_word, at)
+    ctx = _ctx(ctx_factory, words=words, **{"graphics.callouts": {"10 miles": {"title": "10"}}})
+    (card,) = cues(ctx)
+    assert card["f1"] == end * FPS
+    assert reason in card["why"]
+    if end < 6:
+        assert f"{at:.3f}s" in card["why"]
+
+
+# ------------------------------------------------------------------------------------------------- the last picture holds
+@ffmpeg_only
+def test_end_card_holds_settled_to_its_last_frame(ctx_factory, fake_graphics):
+    """The clip of a card that is the last picture of the video never exits: the master holds its final frame after the
+    edit, so an exit animation would freeze mid-motion (a half-blurred title)."""
+    sents = [{"id": 0, "t0": 1.0, "t1": 4.0, "text": "Hello there."}]
+    ctx = _ctx(ctx_factory, sentences=sents, runtime=12.0, face=[0.35, 0.1, 0.3, 0.5], **{"graphics.end_card": END})
+    assert run_stage(ctx, load_stages()["graphics"])
+    doc = read_artifact(ctx.w("graphics.json"), "graphics")
+    (end,) = [c for c in doc["cues"] if c["kind"] == "end-card"]
+    assert end["end_settled"] is True and end["f1"] == 12 * 30
+    clip = Path(end["clip"])
+    last, held = _rgba(clip, end["frames"] - 1), _rgba(clip, end["frames"] - 20)
+    np.testing.assert_array_equal(last, held)  # the final frame is the settled card
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs node")
+@pytest.mark.parametrize("last", [True, False])
+def test_card_motion_exits_only_when_something_follows(tmp_path, last):
+    from rushes.engines.graphics import prepare_project
+
+    req = GraphicsReq(resolve("end-card/clean"), {"title": "Done"}, 3, 30000 / 1001, 640, 240, end_settled=last)
+    project = tmp_path / "card"
+    prepare_project(req, project)
+    script = """
+    global.window = {addEventListener() {}};
+    const group = {style: {}};
+    const parts = ["light", "heavy", "normal"].map(w => ({style: {}, querySelector: () => null, getAttribute: () => w,
+        hasAttribute: () => false}));
+    global.document = {documentElement: {style: {setProperty() {}}}, querySelector: s => s === "[data-exit]" ? group : null,
+        querySelectorAll: s => s === "[data-part]" ? parts : []};
+    require("./vars.js");
+    require("./rushes-motion.js");
+    window.__rushesRenderAt(3 - 1 / 29.97);
+    console.log(JSON.stringify({group: group.style, parts: parts.map(p => p.style)}));
+    """
+    got = json.loads(subprocess.check_output(["node", "-e", script], cwd=project))
+    held = got["group"].get("filter") in (None, "none") and "-" not in str(got["group"].get("transform", "translate3d(0,0px,0)"))
+    assert held is last, got
+    assert all(p["visibility"] == "visible" for p in got["parts"])
+
+
+# ------------------------------------------------------------------------------------------------- cards avoid B-roll text (#290)
+def _broll_with_text(ctx, monkeypatch, tmp_path, boxes, out0=0.0, out1=12.0):  # noqa: ANN001
+    """A B-roll span over ``[out0, out1]`` whose clip reads as ``boxes`` of text (no OCR engine needed)."""
+    from rushes.stages.graphics import _BrollText
+
+    clip = tmp_path / "chart.mp4"
+    clip.write_bytes(b"")
+    span = {"id": "broll:0123456789", "key": ["insert", 1000], "insert": "insert", "phrase": "chart", "src": 1.0}
+    span |= {"f0": round(out0 * FPS), "f1": round(out1 * FPS), "out0": out0, "out1": out1, "layout": "screen"}
+    span |= {"playback": "restart", "overrun": "hold", "reason": "test span", "clip": str(clip), "kind": "data"}
+    write_artifact(ctx.w("broll.json"), "broll", {"spans": [span], "dropped": []})
+    monkeypatch.setattr("rushes.screen.tesseract_available", lambda: True)
+
+    def read(self, k):  # noqa: ANN001, ANN202
+        self.probe = "tesseract"
+        return self.read.setdefault(k, list(boxes))
+
+    monkeypatch.setattr(_BrollText, "_boxes", read)
+
+
+def _credit_ctx(ctx_factory, **extra):  # noqa: ANN001, ANN202
+    sents = [{"id": 0, "t0": 1.0, "t1": 4.0, "text": "Hello there."}]
+    lt = {"template": "lower-third/clean", "at": "first_sentence", "title": "Footage", "subtitle": "NASA, public domain"}
+    return _ctx(ctx_factory, sentences=sents, runtime=12.0, **{"graphics.lower_third": lt, **extra})
+
+
+AXIS = [(0.05, 0.9, 0.4, 0.03), (0.55, 0.9, 0.4, 0.03)]  # year labels along the bottom of a line chart
+
+
+@ffmpeg_only
+def test_credit_moves_off_the_axis_labels_of_a_chart(ctx_factory, fake_graphics, monkeypatch, tmp_path):
+    ctx = _credit_ctx(ctx_factory)
+    _broll_with_text(ctx, monkeypatch, tmp_path, AXIS)
+    assert run_stage(ctx, load_stages()["graphics"])
+    doc = read_artifact(ctx.w("graphics.json"), "graphics")
+    [cue] = doc["cues"]
+    box = (cue["box"]["x"], cue["box"]["y"], cue["box"]["w"], cue["box"]["h"])
+    assert not any(_overlap(box, t) for t in AXIS) and cue["text_overlap"] == 0 and doc["text_probe"] == "tesseract"
+    from rushes.stages.graphics import graphics_gates
+
+    assert graphics_gates(doc)[0]["card_broll_text"] is True
+
+
+@ffmpeg_only
+def test_credit_shows_only_while_no_chart_is_on_screen(ctx_factory, fake_graphics, monkeypatch, tmp_path):
+    ctx = _credit_ctx(ctx_factory)  # cue 1.0-6.0 s; text everywhere from 4 s: no corner is clear then
+    _broll_with_text(ctx, monkeypatch, tmp_path, [(0.0, 0.0, 1.0, 1.0)], out0=4.0)
+    assert run_stage(ctx, load_stages()["graphics"])
+    [cue] = read_artifact(ctx.w("graphics.json"), "graphics")["cues"]
+    assert cue["out0"] == pytest.approx(1.0) and cue["out1"] == pytest.approx(4.0) and cue["text_trimmed"] is True
+    assert "text_overlap" not in cue  # no clip with text is on screen while it shows
+
+
+@ffmpeg_only
+def test_credit_is_skipped_when_no_clear_stretch_is_long_enough(ctx_factory, fake_graphics, monkeypatch, tmp_path):
+    ctx = _credit_ctx(ctx_factory)
+    _broll_with_text(ctx, monkeypatch, tmp_path, [(0.0, 0.0, 1.0, 1.0)], out0=2.0)  # 1 s clear, the template needs 2.5
+    assert run_stage(ctx, load_stages()["graphics"])
+    doc = read_artifact(ctx.w("graphics.json"), "graphics")
+    assert doc["cues"] == [] and "text inside the B-roll" in doc["skipped"][0]["reason"]
+
+
+@ffmpeg_only
+def test_card_broll_text_gate_fails_when_avoiding_is_off(ctx_factory, fake_graphics, monkeypatch, tmp_path):
+    from rushes.stages.graphics import graphics_gates
+
+    ctx = _credit_ctx(ctx_factory, **{"graphics.avoid_text": False})
+    _broll_with_text(ctx, monkeypatch, tmp_path, [(0.0, 0.5, 1.0, 0.5)])  # the lower half is text
+    assert run_stage(ctx, load_stages()["graphics"])
+    doc = read_artifact(ctx.w("graphics.json"), "graphics")
+    assert doc["cues"][0]["text_overlap"] > 0
+    gates, info = graphics_gates(doc)
+    assert gates["card_broll_text"] is False and info["card_broll_text"]["covered"][0]["overlap"] > 0
+
+
+def test_card_broll_text_gate_is_not_judged_without_a_probe():
+    from rushes.stages.graphics import graphics_gates
+
+    assert graphics_gates({"cues": [], "skipped": [], "text_probe": "none"}) == ({}, {})
+    assert graphics_gates({"cues": [], "skipped": []}) == ({}, {})
+
+
+def test_clear_window_and_card_blocks():
+    from rushes.broll_text import TEXT_MARGIN, card_blocks, clear_window
+
+    assert clear_window(1.0, 6.0, [(4.0, 12.0)], 2.5) == (1.0, 4.0)
+    assert clear_window(1.0, 6.0, [(2.0, 12.0)], 2.5) is None
+    assert clear_window(1.0, 9.0, [(3.0, 4.0), (5.0, 6.0)], 1.0) == (6.0, 9.0)
+    spans = [{"out0": 0.0, "out1": 3.0}, {"out0": 8.0, "out1": 9.0}]
+    [(a, b, box)] = card_blocks(spans, {0: [(0.1, 0.9, 0.2, 0.03)], 1: [(0.0, 0.0, 0.1, 0.1)]}, 1.0, 6.0)
+    assert (a, b) == (0.0, 3.0) and box[0] == pytest.approx(0.1 - TEXT_MARGIN) and box[2] == pytest.approx(0.2 + 2 * TEXT_MARGIN)

@@ -3,23 +3,37 @@
 Thanks for helping. Rushes is glue and judgement on top of mature open-source tools, so the most valuable
 contributions are usually small and concrete.
 
-## Where to start
+## Start in 5 minutes
 
-- **Pick from the queue.** Work is ordered by priority, then milestone ([ROADMAP.md](ROADMAP.md)): see
+1. **Set up** (below): clone, `uv sync --group dev`, run the unit tests. No GPU, no model downloads.
+2. **Pick an issue** in one of three sizes. Each names the files to touch, how to test it and when it is done:
+
+   | Size | Label | Roughly |
+   |---|---|---|
+   | Small | [good first issue](https://github.com/jordanallenlewis/rushes/issues?q=is%3Aopen+is%3Aissue+label%3A%22good+first+issue%22) | about an hour, self-contained |
+   | Medium | [help wanted](https://github.com/jordanallenlewis/rushes/issues?q=is%3Aopen+is%3Aissue+label%3A%22help+wanted%22) | about a day |
+   | Large | [project](https://github.com/jordanallenlewis/rushes/issues?q=is%3Aopen+is%3Aissue+label%3Aproject) | about a week, with a maintainer mentoring you |
+
+   Comment on the issue to claim it; anything labelled `status: in progress` is taken. The
+   [Start here](https://github.com/jordanallenlewis/rushes/discussions/322) discussion is the map.
+3. **Open a pull request** (rules under [How a PR gets merged](#how-a-pr-gets-merged)). Your first merged PR adds you
+   to the README's contributors table and the release notes thank you by name.
+
+Other ways in:
+
+- **Pick from the queue.** All work is ordered by priority, then milestone ([ROADMAP.md](ROADMAP.md)): see
   [docs/TODO.md](docs/TODO.md) (regenerated daily; `python3 scripts/gen_todo.py --stdout` prints the live list), or
-  filter issues by `priority: P0`, `P1`, `P2`, `P3`. Take the first item not labelled `status: in progress`, and
-  comment on the issue to claim it.
-- **Priorities.** P0 broken or blocking, fix now; P1 current milestone, next up; P2 planned; P3 later or nice to have.
-  A P0 found mid-milestone jumps the queue; maintainers set priorities and mark P0.
-- Browse issues labelled **good first issue**; each one names the files and says how to test it.
+  filter issues by `priority: P0` to `P3`. P0 broken or blocking, fix now; P1 current milestone, next up; P2 planned;
+  P3 later or nice to have. A P0 found mid-milestone jumps the queue; maintainers set priorities and mark P0.
+- **Extend Rushes where it is built to be extended:** a profile, a graphics template, a provider, a sound pack or a
+  language ([Plug-in surfaces](#plug-in-surfaces), below). These need no change to the pipeline.
+- **A QA gate** that turns a review comment into code, and **docs** for a stage you know well.
 - Using an AI coding agent? Point it at [AGENTS.md](AGENTS.md): it says how to pick work and what the PR rules are.
-- Questions, ideas and "is this a bug?" go to the repository's **Discussions** tab
+- Questions, ideas and "is this a bug?" go to [Discussions](https://github.com/jordanallenlewis/rushes/discussions)
   first. Open an issue with a template once it is a concrete bug or request.
-- Other welcome contributions: **a profile** for a video type you make (`src/rushes/data/profiles/`, with a line in its
-  `changelog`), **a tool adapter** behind an existing stage (a new `engine` value, with a registry entry and a test),
-  **a QA gate** that turns a review comment into code, and **docs** for a stage you know well.
 - Please read the [Code of Conduct](CODE_OF_CONDUCT.md). Report security problems privately, see
-  [SECURITY.md](SECURITY.md). How the project is run is in [GOVERNANCE.md](GOVERNANCE.md), and the rules for the name and logo are in [TRADEMARKS.md](TRADEMARKS.md).
+  [SECURITY.md](SECURITY.md). How the project is run is in [GOVERNANCE.md](GOVERNANCE.md), and the rules for the name
+  and logo are in [TRADEMARKS.md](TRADEMARKS.md).
 
 ## Ground rules
 
@@ -37,7 +51,7 @@ contributions are usually small and concrete.
 
 To try what has merged without cloning, install the nightly wheel or pull `ghcr.io/jordanallenlewis/rushes:nightly` ([docs/how-to/nightly.md](docs/how-to/nightly.md)); it is built from `main` every night after the suite passes on Linux (macOS and Windows are tested too, reported only for now).
 
-## Development setup (about 10 minutes)
+## Development setup (about 5 minutes)
 
 You need Git, Python 3.11 or newer, [uv](https://docs.astral.sh/uv/getting-started/installation/) and `ffmpeg` (with
 `ffprobe`) on your `PATH`. Install ffmpeg with `sudo apt install ffmpeg` (Debian/Ubuntu), `brew install ffmpeg-full`
@@ -45,13 +59,22 @@ You need Git, Python 3.11 or newer, [uv](https://docs.astral.sh/uv/getting-start
 `winget install Gyan.FFmpeg` (Windows).
 
 ```bash
-git clone <this repository or your fork> && cd rushes
-uv sync --group dev --extra asr    # dev tools live in a dependency group, not an extra; asr is optional
+git clone https://github.com/<you>/rushes && cd rushes    # your fork
+uv sync --group dev                # about 40 s with an empty uv cache; dev tools are a dependency group, not an extra
 uv run rushes --version            # prints "rushes <version>"
-uv run rushes doctor               # what ffmpeg, GPUs and optional tools were found
+uv run pytest -q -n auto -m "not budget and not e2e and not smoke"   # the unit tests: what a PR's CI runs
 ```
 
-`rushes doctor` reporting some optional tools as missing is normal; the tests do not need them.
+The unit tests need no GPU, no model downloads and no network: media they need is generated in the test or comes from
+small public fixtures in `tests/fixtures/` and the 51-second CC0 sample take in `examples/sample-take/`. Tests that
+need a real model or Node are marked (`slow`, `node`) and skip themselves when it is missing. Add `--extra asr` to
+`uv sync` if you work on transcription. `uv run rushes doctor` shows what ffmpeg, GPUs and optional tools were found;
+optional tools reported as missing are normal.
+
+**Run `scripts/check-fast.sh` before every push** (about 30 s to a minute): ruff check and format, `uv lock --check`, the
+scrub check, the changelog build, the CI-policy tests, action pinning, actionlint and zizmor. These are the gates that
+fail most pull requests; `--fix` formats first. CI shards the test suite 3 ways (`RUSHES_TEST_SHARD=2/3 uv run pytest`
+runs one slice).
 
 Run the checks CI runs (the same commands, in the order CI runs them):
 
@@ -59,7 +82,7 @@ Run the checks CI runs (the same commands, in the order CI runs them):
 uv run ruff check src tests
 uv run ruff format --check src tests     # `uv run ruff format src tests` to fix
 uv run ty check src                      # type check; non-blocking in CI for now
-uv run pytest -q -n auto                 # parallel; one end-to-end run on the CC0 sample take per session (needs ffmpeg)
+uv run pytest -q -n auto                 # everything, incl. one end-to-end edit of the sample take (needs ffmpeg)
 scripts/scrub_check.sh
 uvx prek install                         # optional: the fast checks on every commit (.pre-commit-config.yaml)
 ```
@@ -69,11 +92,11 @@ While you work, run only what you touched, for example `uv run pytest -q tests/t
 Tests that assert a time or CPU budget carry `@pytest.mark.budget`; CI runs them alone after the parallel suite
 (`pytest -m "not budget" -n auto`, then `pytest -m budget`), so a test that only measures speed never shares the CPU.
 The self-hosted runners share their machine with heavier work at a lower priority, so there the budgets are looser
-(`RUSHES_E2E_BUDGET_S`, `RUSHES_SMOKE_BUDGET_S`, `RUSHES_DRAFT_CPU_RATIO`); GitHub-hosted runs keep the defaults.
+(`RUSHES_E2E_BUDGET_S`, `RUSHES_SMOKE_CPU_BUDGET_S`, `RUSHES_DRAFT_CPU_RATIO`); GitHub-hosted runs keep the defaults.
 
-To see the tool work end to end, run the 51-second CC0 sample take (renders a video, about a minute on a laptop CPU;
-use `rushes run ... --profile talking-head`, the result lands in `examples/sample-take/_rushes/talking-head/`, see
-[the tutorial](docs/tutorials/first-video.md)).
+To see the tool work end to end, run the sample take (renders a video, about a minute on a laptop CPU):
+`uv run rushes run examples/sample-take --profile talking-head`; the result lands in
+`examples/sample-take/_rushes/talking-head/` ([the tutorial](docs/tutorials/first-video.md)).
 
 After changing `src/rushes/schema.py`, regenerate the schema and reference:
 
@@ -83,6 +106,91 @@ uv run rushes profile schema --markdown > docs/profile-reference.md
 ```
 
 After changing `components/registry.yaml`: `uv run rushes deps docs`.
+
+## Where does X live
+
+| You want to change | Look in |
+|---|---|
+| A command or flag | `src/rushes/cli.py`; the JSON contract in `src/rushes/contract.py`; docs in `docs/reference/cli.md` |
+| The order stages run in, caching | `src/rushes/pipeline.py` (stage registry, layers, cache keys), `src/rushes/sched.py` (scheduler, lanes) |
+| One step of the edit | `src/rushes/stages/<stage>.py`, documented in `docs/stages/<stage>.md` (ingest, transcribe, retakes, plan, cut, scan, picture, audio, matte, skin, bokeh, camoverlay, graphics, captions, sfx, render, qa, package, thumbnails, shorts, ...) |
+| A profile key (name, default, description) | `src/rushes/schema.py` (the single source of truth), defaults in `src/rushes/data/profiles/base.toml` |
+| A built-in editing style | `src/rushes/data/profiles/<name>.toml`; platform presets in `platforms/`, hardware presets in `hardware/` |
+| How profiles load and merge | `src/rushes/profiles.py` |
+| A model or tool behind a stage (an engine) | `src/rushes/engines/` (ports, `select.py`, one module per engine); guide: [docs/how-to/write-an-engine.md](docs/how-to/write-an-engine.md) |
+| Generated images, clips, music, voice, sound effects | `src/rushes/generate/` (providers), CLI provider manifests in `src/rushes/data/generate/`; guide: [docs/generate.md](docs/generate.md) |
+| Card templates (lower third, chapter, end card, ...) | `src/rushes/data/templates/<kind>/<style>/`, lint in `src/rushes/templates/lint.py`; the stage in `src/rushes/stages/graphics.py` |
+| Music beds, room tone, the starter sound pack | `src/rushes/audio/` (`soundpack.py`, `soundscape.py`, `chain.py`) |
+| Words, fillers, phrase rules | `src/rushes/phrases.py`, `src/rushes/lint.py`, `src/rushes/trims.py` |
+| GPU detection and encoder choice | `src/rushes/hardware.py` |
+| The optional language model | `src/rushes/llm.py` |
+| The web studio | backend `src/rushes/serve/`, frontend `ui/` (Svelte; `ui/src/views/`, `ui/src/lib/`; see `ui/README.md`) |
+| Driving Rushes from an agent | `src/rushes/agent/` (MCP server and tools), `skills/rushes/SKILL.md` |
+| Uploading | `src/rushes/publish/` |
+| Third-party components and pins | `components/registry.yaml` (rendered to `docs/components/`) |
+| Tests | `tests/test_<module>.py`; fixtures in `tests/fixtures/` |
+| Why it is built this way | [docs/architecture.md](docs/architecture.md), the decision records in `docs/design/adr/` |
+
+## Plug-in surfaces
+
+These are the places Rushes is built to be extended. Each is a small, self-contained change with its own tests.
+
+### Add a profile (an editing style)
+
+1. Copy the closest built-in from `src/rushes/data/profiles/` (or run `uv run rushes profile new my-style --extends
+   talking-head`) and write only what differs: `description`, `extends`, a `changelog` line, then the sections you
+   change (`[cut]`, `[captions]`, `[audio]`, ...). Every key is in [docs/profile-reference.md](docs/profile-reference.md).
+2. Check it: `uv run rushes profile validate my-style` and `uv run rushes profile explain my-style` (every effective
+   value and where it came from).
+3. Run it on the sample take: `uv run rushes run examples/sample-take --profile my-style`, and look at `out/qa.json`.
+4. Add it to the built-in profile table in `README.md` and [docs/profiles.md](docs/profiles.md);
+   `uv run pytest -q tests/test_profiles.py` checks every built-in loads and validates.
+
+### Add a graphics template (a card style)
+
+1. A template is a folder `src/rushes/data/templates/<kind>/<style>/` with `index.html` (the card, animated with the
+   shared runtime in `_runtime/rushes-motion.js`) and `params.json` (name, kind, licence, the text params with limits,
+   box size, anchors, hold). Start from the `clean` style of the same kind.
+2. No remote URLs, fonts or scripts, eased motion only, text contrast of at least 4.5:1: the linter in
+   `src/rushes/templates/lint.py` enforces it and fails the stage otherwise.
+3. Test: `uv run pytest -q tests/test_graphics.py` (lints every built-in template). To see it, set it in a profile
+   (`graphics.lower_third = { template = "lower-third/my-style", at = "first_sentence", title = "", subtitle = "" }`) and run the sample take; rendering needs
+   `rushes tools install hyperframes` (Node 22.19+) or falls back to the built-in renderer.
+4. Rules for motion, placement and sizes: [docs/stages/graphics.md](docs/stages/graphics.md),
+   [docs/how-to/graphics.md](docs/how-to/graphics.md).
+
+### Add a provider (any transcription, voice, matte or generation model)
+
+- **A model behind a stage** (matte, face, depth, transcription, card renderer) is an engine: one decorated function
+  with a manifest, a probe and a run, checked by `rushes.engines.testing.engine_contract` on CPU without weights. In
+  process for permissive code and weights; as a separate program for anything else. Step by step:
+  [docs/how-to/write-an-engine.md](docs/how-to/write-an-engine.md).
+- **A generator** (images, clips, music, voice, sound effects) is a provider in `src/rushes/generate/`: a `Provider`
+  subclass that declares its capabilities, `available()` and `version()`, registered in `builtin.py`. A command-line
+  tool can be added with a manifest entry in `src/rushes/data/generate/` instead of code. See
+  [docs/generate.md](docs/generate.md); tests in `tests/test_generate_providers.py` show the pattern with a fake.
+- Providers stay vendor-neutral and optional: Rushes never vendors a tool's code, installs it from its upstream, and
+  every run works without it. Add the component to `components/registry.yaml` with its licence.
+
+### Add a sound pack
+
+- **Your own sounds, no code:** a folder with each audio file next to a `<name>.licence.json` (CC0, public domain or
+  written terms; non-commercial is refused), named by `sound.library`. A file with a pack sound's id replaces it.
+  Format and rules: [docs/stages/soundscape.md](docs/stages/soundscape.md).
+- **A character for generated sound effects:** with the optional [earshot](https://github.com/Leonxlnx/earshot)
+  provider installed (`uv sync --group earshot`), `sound.sfx_character` picks a preset of earshot's axes in
+  `src/rushes/generate/earshot_sfx.py` (`CHARACTERS`); the plain-words prompt per sound is in
+  `src/rushes/audio/soundscape.py` (`SFX_PROMPTS`). A new preset is a dict entry, the enum in `schema.py`, and a test
+  in `tests/test_generate_sfx.py`.
+- **A sound in the built-in starter pack:** the pack is synthesised in code (`src/rushes/audio/soundpack.py`, CC0, no
+  recordings in the repository); add a recipe and bump `PACK_VERSION`. Tests: `tests/test_soundscape.py`.
+
+### Add a language
+
+Transcription is multilingual already (`transcribe.language`). The word rules around it are mostly English today:
+fillers and phrase rules in `src/rushes/phrases.py`, caption line breaks in `src/rushes/stages/captions.py`, repeat
+cleanup in `src/rushes/trims.py`. Issues labelled `area:captions` list the open language work; a native speaker's
+word lists and test cases are the most valuable part.
 
 ## Commits and pull requests
 
@@ -112,25 +220,35 @@ you verified yourself, and keep tool-generated trailers and session links out of
    so pull requests never conflict over it. A maintainer adds the label `no-changelog` when nothing user-visible changed.
 5. **Fill in the template**: what and why, how you verified it, the checklist.
 6. **CI must pass** (below). Pull requests from forks wait for a maintainer to approve the CI run; that is normal.
+   A pull request runs the **fast tier** (minutes): every check, with the unit tests only. The real video edit (the
+   end-to-end edits of the sample take, the smoke tests, the time/CPU budgets) runs in the **full tier**, in the merge
+   queue (step 8). To run the full tier on one PR before that, a maintainer adds the label `full-ci` (it starts a full
+   run at once and on every later push).
 7. **A maintainer reviews it** (a code owner's approval is required). Answer or resolve every conversation; a new push
    after an approval needs a fresh approval.
-8. **Squash merge with the PR title** as the commit subject (the only merge method on `main`). Linear history.
+8. **The merge queue merges it.** An approved, green PR is added to `main`'s merge queue. The queue waits up to about
+   five minutes to gather up to five PRs, builds each on top of `main` and the PRs ahead of it, and runs the **full
+   tier** once on that bundle (plus `Fresh install`, informational). When every required check is green there, each PR
+   lands as its own squash commit with the PR title as the subject (the only merge method on `main`; linear history).
+   A PR that fails in the queue is taken out and the rest are rebuilt without it; fix it and add it again. Nothing
+   reaches `main` without a green full tier.
 
 ### Required checks
 
-All of these must be green before a PR can merge into `main` (the branch ruleset enforces it):
+All of these must be green on the PR (fast tier) and again in the merge queue (full tier) before it reaches `main`
+(the branch ruleset enforces it). The job names are the same in both tiers:
 
 | Check | What it runs | Locally |
 |---|---|---|
 | `lint` | `ruff check` and `ruff format --check` on `src` and `tests` | `uv run ruff check src tests && uv run ruff format --check src tests` |
-| `test (3.11)`, `test (3.13)` | the full test suite incl. the end-to-end sample take (CPU), on Python 3.11 (with the model extras) and 3.13 | `uv run pytest -q -n auto -m "not budget" && uv run pytest -q -m budget` |
-| `coverage` | changed lines under `src/` at least 80% covered (diff-cover against the PR base) | `uv run --with pytest-cov pytest -q -n auto --cov=rushes --cov-report=xml && uvx diff-cover coverage.xml --compare-branch origin/main --include 'src/*'` |
+| `test (3.11)`, `test (3.13)` | on Python 3.11 (with the model extras) and 3.13. Fast tier: the unit tests. Full tier: the whole suite incl. the end-to-end sample take (CPU), then the time/CPU budgets | fast: `uv run pytest -q -n auto -m "not budget and not e2e and not smoke"`; full: `uv run pytest -q -n auto -m "not budget" && uv run pytest -q -m budget` |
+| `coverage` | changed lines under `src/` at least 80% covered (diff-cover). Enforced in the merge queue (against the queue's base, with the end-to-end tests counted) and with `full-ci`; on a plain PR it only reports, since lines only the end-to-end edit reaches look uncovered by units alone | `uv run --with pytest-cov pytest -q -n auto --cov=rushes --cov-report=xml && uvx diff-cover coverage.xml --compare-branch origin/main --include 'src/*'` |
 | `ui` | the web UI: licence check, `svelte-check`, Vitest, build, Playwright smoke tests | see `ui/README.md` |
 | `secrets` | `scripts/scrub_check.sh` and gitleaks | `scripts/scrub_check.sh` |
 | `workflow-lint` | actionlint and zizmor on `.github/workflows`, every action pinned by commit SHA | `uvx prek run workflow-lint --all-files` |
-| `pr-review` | the PR bot's rules, below | `GITHUB_TOKEN=... python3 scripts/pr_review.py --repo <owner>/rushes --pr N --dry-run` |
+| `pr-review` | the PR bot's rules, below (in the merge queue: the queued PR's own `pr-review` result, re-read) | `GITHUB_TOKEN=... python3 scripts/pr_review.py --repo <owner>/rushes --pr N --dry-run` |
 
-`Fresh install` (packaging, on changes to packaging files and nightly) and `Container image` (on `main` and tags) are
+`Fresh install` (packaging: on changes to packaging files, once per merge-queue bundle, and nightly) and `Container image` (on `main` and tags) are
 not required for a PR, but a maintainer looks at them before a release.
 
 ### What the PR bot checks

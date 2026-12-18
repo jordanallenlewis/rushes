@@ -124,7 +124,10 @@ def check_one(c: dict) -> dict:
     # only pins that are a bare version or commit are bumped unattended; annotated pins need a person
     pin = row["pinned"].strip().lstrip("v")
     clean = bool(re.fullmatch(r"\d+(\.\d+)*", pin) or re.fullmatch(r"[0-9a-f]{7,40}", pin))
-    row["auto_bump"] = row["status"] == "outdated" and clean and row["tier"] in ("core", "plugin")
+    # a component can opt out (auto_bump: false), e.g. a vendored copy: its pin names the revision in the repo, so moving
+    # the pin without re-vendoring the files would record a revision that is not what ships
+    allowed = c.get("auto_bump") is not False
+    row["auto_bump"] = row["status"] == "outdated" and clean and row["tier"] in ("core", "plugin") and allowed
     return row
 
 

@@ -4,14 +4,15 @@
 // from params.json, duration, fps, scale (frame height / 1080) and colours. Fills [data-var] elements, then moves
 // every [data-part] element as a function of time only (HyperFrames seeks each frame on its own, "hf-seek"):
 //
-//   arrival  waterfall entry (cut-the-curve 6): binary visibility, each part starts overlap_frames before the
-//            previous one settles, travels from below by its weight's share of the frame, eased power4.out, its blur
+//   arrival  grouped entry: the surface and text start together (already settled on an opening title), so a card
+//            is never presented as an empty box; each part travels from below by its weight's share, eased power4.out, its blur
 //            falling from the peak (10 px text, up to 20 px surfaces) to 0.
 //   exit     the mirror, on the shared wrapper ([data-exit]) so the parts leave as one group: every part settled,
 //            the wrapper moves the heavy travel onward in the same direction with power4.in over exit.duration, its
 //            blur rising to the text peak. The clip's last frame is mid-exit (near peak velocity); the cut to the
 //            picture after it is the end of the clip. No opacity tween: blur and opacity on one element break
-//            headless compositing.
+//            headless compositing. A clip that is the last picture of the video (V.endSettled) never exits: nothing
+//            follows it but a held copy of its final frame, so it holds, settled and sharp, to that frame.
 (function () {
   "use strict";
   var V = window.RUSHES_VARS || {};
@@ -36,7 +37,6 @@
     if (!s) el.setAttribute("data-empty", "1");
   });
 
-  var fps = Number(V.fps) || 30;
   var duration = Number(V.duration) || 1;
   var arrive = M.arrive || {};
   var exit = M.exit || {};
@@ -46,21 +46,18 @@
   var dir = arrive.from === "above" ? -1 : 1; // from below: starts lower (+y) and moves up
   var easeIn = EASES[arrive.ease] || EASES["power4.out"];
   var easeOut = EASES[exit.ease] || EASES["power4.in"];
-  var overlap = (Number(arrive.overlap_frames) || 1) / fps;
-
   var parts = [];
   var t = Number(arrive.delay) || 0;
   Array.prototype.forEach.call(document.querySelectorAll("[data-part]"), function (el) {
     var holder = el.querySelector("[data-var]") || (el.hasAttribute("data-var") ? el : null);
     if (holder && holder.getAttribute("data-empty")) { el.style.visibility = "hidden"; return; }
     var w = weights[el.getAttribute("data-part")] || weights.normal || { travel: 0.04, duration: 0.15 };
-    var start = parts.length ? Math.max(0, t - overlap) : t;
+    var start = V.startSettled ? -Number(w.duration) : t;
     var peak = el.hasAttribute("data-surface") ? Number(blur.surface) || 0 : Number(blur.text) || 0;
     parts.push({ el: el, start: start, dur: Number(w.duration), travel: Number(w.travel) * unit, peak: peak });
-    t = start + Number(w.duration);
   });
   var exitDur = Number(exit.duration) || 0.3;
-  var exitAt = duration - exitDur;
+  var exitAt = V.endSettled ? Infinity : duration - exitDur;
   var group = document.querySelector("[data-exit]");
   var groupBase = ""; // the wrapper carries no transform of its own (templates centre it with flex)
   var groupTravel = Number((weights.heavy || weights.normal || { travel: 0.065 }).travel) * unit;

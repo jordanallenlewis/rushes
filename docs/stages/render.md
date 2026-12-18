@@ -22,18 +22,25 @@ frames, so the master always has `sum(f1 - f0) = round(runtime x fps)` frames (c
   frames**: exactly `f1 - f0` frames at the EDL's `out_fps`. Like matte, a writer decodes on the output grid
   (`range_cache.piece_range(p, out_fps, out_fps, offset)` through `media.cfr_filter(out_fps)`, so a 25 fps camera in a
   30 fps edit is converted once, at that decode). `rushes.mezzanine.write_piece` never converts: another rate or count
-  is `gate_failed`, and render checks every piece's count again. The output is split into windows wherever the set of active overlays changes. Each window reads
+  is `gate_failed`, and render checks every piece's count again. The output is split into windows wherever the set of active overlays changes.
+  Picture and overlays share integer timestamps (1001 ticks per frame at 30000/1001 fps) so the last frame
+  before a window boundary keeps all its overlays. Each window reads
   its pieces through the picture plan, adds the camera picture-in-picture, blurs the redaction boxes of `work/redact.json` active in the window on each source piece before the picture plan and fit (24x down, up, Gaussian; windows also split where a box starts or ends), composites only its own overlays bottom to
   top (each shifted so its own frame 0 lands on its start), burns the captions last in output time, and is written as
   a lossless FFV1 part (always FFV1; `render.mezzanine` only sets what the pixel stages write). Intro and outro clips
   are conformed to FFV1 parts (plan size, exact rate, the master's colour). The intro is at the head by default or in
   the EDL's frame-exact gap after the hook; the outro remains at the tail. Their audio is
-  joined to the mix as PCM. The parts are read as one ffconcat list with explicit durations and encoded once for
+  joined to the mix as PCM. Each sting part is trimmed to its counted CFR frame span and its joins dissolve in place
+  for `render.bumper_transition_s` (0.3 s by default), changing no part or master frame count; 0 explicitly requests
+  hard cuts. An after-hook sting also lets the presenter's natural post-word tail finish under its opening audio. The
+  parts are read as one ffconcat list with explicit durations and encoded once for
   delivery; audio and picture must end within one frame of each other.
 
 **Colour** is decided once per render: the source's tags when it has a known matrix, otherwise BT.709 for HD (720 lines
 and up) and BT.601 (smpte170m) for SD, always limited range. Every picture run is tagged with it, RGB(A) overlays are
 converted into it, and the master carries `colorspace`, `color_primaries`, `color_trc` and `color_range`.
+
+The picture plan's measured exposure curve is role-aware: the main camera and a separate camera picture-in-picture use their own recorded constant curve. Camera overlays and presenter clips consume that same record before render, while a screen base remains unchanged.
 
 **Render gates:** the master has exactly the planned frames (edit plus bumpers) and A/V durations within one frame.
 Render deletes `out/qa.json` when it starts and writes a failing one (`render.frame_count` or `render.av_duration`)
@@ -71,17 +78,27 @@ Alternatives:
 | `render.width` | `1920` | Master width in pixels. |
 | `render.height` | `1080` | Master height in pixels. |
 | `render.fps` | `0.0` | Master frame rate; 0 keeps the source rate. |
+| `render.upscale` | `false` | `false`: a main rush smaller than `width` x `height` in both directions is rendered at its own size (see below). `true`: always `width` x `height`. |
 | `render.audio_bitrate` | `"320k"` | AAC bitrate. |
 | `render.intro` | `""` | Intro clip; joined before the edit unless `intro.place = "after_hook"`. |
 | `render.outro` | `""` | Outro clip joined after the edit. |
+| `render.bumper_transition_s` | `0.3` | In-place picture dissolve and presenter-tail overlap at sting edges; `0` requests hard cuts. |
 | `render.export_timeline` | `true` | Read by `cut`, which writes the timeline. |
 | `render.mezzanine` | `"ffv1"` | Mezzanine and window-part codec: `ffv1` (lossless) or `prores` (ProRes 422 HQ, one more near-lossless generation). |
-| `render.keep_mezzanine` | `false` | Keep `work/mezz/` and `work/render/` after the master passes QA. With `false`, window parts go after every render and the mezzanine after a passed QA; a later render links the pieces back from the range cache (the writer does not run again unless its inputs changed), so only the window render is repeated. |
+| `render.keep_mezzanine` | `false` | Keep `work/mezz/` and `work/render/` after the master passes QA. With `false`, window parts go after every render and the mezzanine at the end of a run whose own QA passed and that succeeded (once a reframed Short is done with it); a later render links the pieces back from the range cache (the writer does not run again unless its inputs changed), so only the window render is repeated. |
 | `hardware.accel` | `"auto"` | `auto`, `cpu`, `cuda`, `rocm`, `vulkan`, `vaapi`, `qsv`, `amf`, `metal`, `videotoolbox`, `directml`, `openvino`. |
 | `hardware.codec` | `"h264"` | `h264`, `hevc` or `av1`. |
 | `hardware.quality` | `20` | CRF, CQ or QP scale; lower is better. 18 to 22 is visually lossless for most footage. |
 | `captions.burn` | `true` | Burn captions in. |
 | `brand_values.font_dir` | from the brand file | Font folder passed to libass. |
+
+**No upscaling.** A 640x360 rush under the default 1920x1080 frame renders at 640x360: upscaling costs encode time
+and file size and adds no detail. The frame keeps the profile's aspect ratio, and its sides are the smallest even
+sizes not below the rush's (a 640x480 rush under 1920x1080 gives 854x480). The cap applies only when the main rush
+(after rotation) is smaller in both directions, so a landscape rush under a vertical profile keeps the profile's size.
+It is applied when the run starts, so every stage, the QA `resolution` gate and the cache keys use the same size, and
+`rushes explain` shows `render.width` from `source size (render.upscale = false)`. A profile or platform that needs a
+fixed size sets `render.upscale = true`.
 
 Intro and outro clips are conformed to the master size, frame rate and colour as lossless parts and go through the same single delivery encode.
 

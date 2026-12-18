@@ -93,3 +93,49 @@ def test_default_style_keeps_a_dark_edge_over_a_white_frame(tmp_path):
     ys, xs = np.nonzero(img < 250)
     x, _y, w, _h = cue_box({"lines": ["But it turns out."]}, cap["position"], cap, 1920, 1080)
     assert xs.min() >= x * 1920 - 8 and xs.max() <= (x + w) * 1920 + 8  # the estimate covers the rendered text
+
+
+# ------------------------------------------------------------------------------------------------- accent words
+ACC = "{\\1c&H004DD3FF&}"  # the emphasis yellow #FFD34D in ASS (BGR) when no brand accent is set
+
+
+def _said(text: str) -> list[list]:
+    return [[i * 0.4, i * 0.4 + 0.3, w] for i, w in enumerate(text.split())]
+
+
+def _accent_text(text: str, **kw) -> str:
+    cap = _base_captions() | {"place": "off", "max_chars": 60} | kw
+    return build_subs([_said(text)], {"captions": cap, "brand": {}}, 1920, 1080).events[0].text
+
+
+def test_accent_off_by_default_keeps_captions_white():
+    assert "\\1c" not in _accent_text("over 2 degrees since the 19th century")
+
+
+def test_accent_numbers_colours_digits_and_number_words():
+    t = _accent_text("over two degrees, about 10 more", accent_numbers=True)
+    assert f"{ACC}two" in t and f"{ACC}10" in t
+    assert f"{ACC}over" not in t and f"{ACC}degrees," not in t and f"{ACC}more" not in t
+
+
+def test_accent_words_colour_whole_phrases_case_insensitively():
+    t = _accent_text("a fifth of an Ice Age, in reverse", accent_words=["a fifth", "ice age"])
+    for w in ("a", "fifth", "Ice", "Age,"):
+        assert f"{ACC}{w}" in t
+    assert f"{ACC}of" not in t and f"{ACC}reverse" not in t
+
+
+def test_accent_uses_the_brand_accent_and_one_event_per_cue():
+    cap = _base_captions() | {"place": "off", "accent_numbers": True}
+    subs = build_subs([_said("about 10 degrees")], {"captions": cap, "brand": {"accent_color": "#00FF00"}}, 1920, 1080)
+    assert len(subs.events) == 1 and "{\\1c&H0000FF00&}10" in subs.events[0].text
+
+
+def test_cue_records_name_the_accented_words():
+    from rushes.stages.captions import cue_records
+
+    chunks = [_said("about 10 degrees"), _said("in reverse")]
+    cap = {"accent_numbers": True, "accent_words": []}
+    recs = cue_records(chunks, [], 60, 2, accent=cap)
+    assert recs[0]["accents"] == [1] and "accents" not in recs[1]
+    assert all("accents" not in r for r in cue_records(chunks, [], 60, 2))  # off: the records are as before

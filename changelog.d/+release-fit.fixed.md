@@ -1,0 +1,1 @@
+The cut no longer fails a run with "No room for the release" when the next piece starts right where the word's ending needs room: the release shrinks to what fits, the next piece starts later, or a removed filler is kept, and the cut report notes which.

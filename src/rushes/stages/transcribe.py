@@ -374,6 +374,13 @@ def faster_whisper(ctx: Ctx, wav16: Path, prompt: str | None = None, *, language
     return list(result.words)
 
 
+def align_quality(words: list[dict]) -> dict:
+    """``rushes.align.quality`` of the aligned words, for transcribe.json ``alignment`` (qa gate ``align_coverage``)."""
+    from .. import align  # noqa: PLC0415
+
+    return align.quality(words)
+
+
 def align_ctc(ctx: Ctx, wav16: Path, words: list[dict]) -> list[dict]:
     """Force-align the recogniser's words on the 16 kHz voice (``rushes.align``)."""
     import soundfile as sf  # noqa: PLC0415
@@ -387,7 +394,11 @@ def align_ctc(ctx: Ctx, wav16: Path, words: list[dict]) -> list[dict]:
     if x.ndim > 1:
         x = x.mean(axis=1)
     out, n = align.align_words(x, words, align.onnx_emitter(model_path(align.MODEL_ID)), rate)
-    log(f"transcribe: aligned {n} of {len(words)} words ({align.MODEL_ID})")
+    q = align.quality(out)
+    log(
+        f"transcribe: aligned {n} of {len(words)} words ({align.MODEL_ID}); {q['unaligned_s']:.1f} s on recogniser "
+        f"times, {q['spread_s']:.1f} s spread"
+    )
     return out  # in the recogniser's order: align_words keeps the times monotonic
 
 
@@ -497,6 +508,7 @@ def transcribe(ctx: Ctx) -> None:
             "timing": timing,
             "verbatim": bool(prompt),
             "unheard": unheard,
+            **({"alignment": align_quality(words)} if timing == "aligned" else {}),
             **_align_record(ctx, why),
             **(
                 {"language": language_record.get("language", "")}

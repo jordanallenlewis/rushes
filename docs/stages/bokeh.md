@@ -1,23 +1,27 @@
 # bokeh
 
-**Layer:** picture (after matte and skin, before captions). Off by default (`[bokeh] enabled = false`).
+**Layer:** picture (after matte and skin, before captions). Off in `base`; on in `talking-head` and `screen-tutorial`.
 
 ## What it does
 
 Blurs the background behind the person on camera the way a fast lens would, after the recording: the subject stays
-exactly as it was, the room behind goes soft. It needs the subject matte (`matte.enabled = true`; `bokeh.enabled = true` without it is a profile error) and
-writes the
-**mezzanine** (it is the last pixel stage), on top of skin's retouch when skin is on.
+exactly as it was, the room behind goes soft. It needs the subject matte. When `bokeh.enabled = true` but
+`matte.enabled = false`, the profile remains valid: bokeh records `needs matte`, passes every piece through and does
+not fail the run. On a single-camera take it writes the **mezzanine** (the last pixel stage), on top of skin's retouch.
 
 Blurring a frame that still holds the person smears their colours into the background around them (the glow around
 every webcam blur) and leaves the old background in the hair as a rim. Bokeh avoids both by construction (ADR 0009):
 
-1. **Base.** Per kept piece of the main rush, at the output rate on the grid render cuts on (as [matte](matte.md)):
-   `work/skin/<piece>.mkv` when skin retouched the piece, else the rush. It is decoded as its stored YUV planes.
+1. **Base.** Per kept piece of the presenter rush, at the output rate on the grid render cuts on (as
+   [matte](matte.md)): skin's piece when skin retouched it, else the rush. It is decoded as its stored YUV planes.
 2. **Clean plate.** Up to 48 frames spread over the piece, at most 960 px wide: each pixel is the temporal median of
    the frames on which it was background (outside the subject's alpha, grown by 0.4 % of the width), so wherever the
    subject moved, the real background behind them comes back; the rest is filled by push-pull interpolation from
-   the background around it. A piece whose camera moves (analyze activity) fills each frame's hole from that frame.
+   the background around it. The plate keeps that seen/unseen map. If a soft matte lobe hid a real narrow gap in
+   every plate sample, pixels below alpha 0.5 whose colour matches definite visible background nearby restore the
+   current background into only that unseen region before blur. The transition is filtered, so the guessed fill
+   cannot make a straight seam and subject colour cannot make a halo. A piece whose camera moves (analyze activity)
+   fills each frame's hole from that frame.
 3. **Depth** (`depth.engine`): `flat` (default) blurs the whole background at one strength. `vda-small` (Video Depth
    Anything Small) gives relative depth: the blur grows with distance behind the subject's plane, and objects nearer
    than the subject by more than `bokeh.keep_sharp` of the depth span (a microphone) stay sharp.
@@ -33,7 +37,21 @@ every webcam blur) and leaves the old background in the hair as a rim. Bokeh avo
    `B_old` the background under the edge (a full-resolution push-pull of the frame weighted by `(1 - a)^4`: no
    threshold, no erosion), faded in over `B_new` with `smoothstep(0.02, 0.10, a)`. Bounded: no pixel can go below
    `(1 - a) B_new` or above `a + (1 - a) B_new`, so a wrong `B_old` gives no black rim and nothing clips, which is `a F + (1 - a) B_new`: no rim of the old background,
-   no division by alpha. Where alpha is 1 the frame is untouched.
+   no division by alpha. Where alpha is 1 the frame is untouched. The default flat-depth path composites in the
+   stored YUV planes, where the per-channel RGB clamp and the guided filter do not commute. It keeps the
+   refinement's consistency step on luma (bokeh/7): a subject-side band sample (alpha >= 0.5) outside the envelope of
+   the old background and the visible background within 12 px at 1920 wide by more than 0.05 of the code span gets the least alpha that explains
+   it, with the subject's local luma range as the foreground (black or white without one). Without it a dark,
+   motion-blurred hand the matte gave alpha 0.5 over a bright wall had its foreground clamped to black and came out a
+   translucent grey ghost; no clamp can repair an alpha that is too low. It keeps the luma form of the clamp (`aF`
+   within `[0, a]` in normalised luma, bokeh/5), so a black chair arm seen through a band at alpha 0.1 is blurred like
+   the rest of the background instead of staying a sharp dark rim, and a lit shirt edge the matte left mostly
+   background does not stay a bright notch. Tighter still (bokeh/6), an edge's foreground colour is
+   the subject's own nearby colour: `aF` stays within `a` times the luma range of definite subject samples (alpha >=
+   0.95) within 24 px at 1920 wide (at least 12 px). With no definite subject in reach, a target below alpha 0.5 uses
+   the old background as both bounds: a gap stays background rather than becoming a black/white foreground patch.
+   A thin bright gap of wall between a chair arm and a shirt, which the low-resolution plate under-reads, is then
+   blurred with the background instead of staying a sharp sliver brighter than both sides.
 6. **Grain.** The camera's noise (robust temporal and spatial estimates on flat background, the smaller one) is added
    back where the blur removed it (`bokeh.grain`), seeded per source frame so a re-run is identical.
 7. **Face sharpen** (`bokeh.face_sharpen`, default 0): a very gentle unsharp mask inside an ellipse on the analyze face
@@ -47,10 +65,11 @@ retouched is delivered as skin's file, so the retouch is never lost. When no pie
 (`bokeh: enabled but no piece was blurred (<reasons>)`) in `qa.json` `notices`: the master has no bokeh although it
 was asked for.
 
-**Screen plus camera takes.** Bokeh works on the main rush only. When the main rush is a screen recording and the
-person is on a separate camera rush (`screen-tutorial`, the camera shown by [camoverlay](camoverlay.md) or the pip
-layout), bokeh does not touch the camera picture: its pieces pass through (the matte is of the camera rush, or there
-is none), and the overlay shows the camera's background unblurred. Nothing else blurs it either.
+**Screen plus camera takes.** `output_ranges()` reports the frame-exact bodies of layout's full-frame face
+appearances. Those ranges consume camera bokeh; screen ranges and the rounded/circle/cut-out camera card consume skin
+or the raw camera instead. Bokeh may cache a whole intersecting EDL camera piece, but only the reported full-frame
+spans read it. The explicit range report also lets matte range scoping count bokeh as a consumer without treating the
+cut-out card as blurred.
 
 ## Tools
 
@@ -70,7 +89,7 @@ each one's scale and shift is fitted to the previous one, so a piece has one rel
 | Key | Default | Meaning |
 |---|---|---|
 | `bokeh.enabled` | `false` | Run the stage. |
-| `bokeh.strength` | `0.8` | Largest blur disc's diameter as a share of 2.5 % of the frame width. |
+| `bokeh.strength` | `0.8` | Largest blur disc's diameter as a share of 2.5 % of the frame width (`0.45` in the two presenter built-ins). |
 | `bokeh.keep_sharp` | `0.1` | With a depth engine: what is nearer than the subject by this share of the depth span stays sharp. |
 | `bokeh.grain` | `true` | Add the camera's noise back where the blur removed it. |
 | `bokeh.face_sharpen` | `0.0` | Gentle unsharp mask on the face (0.35 is a typical gentle value). |
@@ -83,9 +102,10 @@ each one's scale and shift is fitted to the previous one, so a piece has one rel
 
 ## Reads and writes
 
-- Reads `work/matte.json` and `work/matte/<piece>.mkv`, `work/skin.json` and `work/skin/<piece>.mkv`,
-  `work/analysis.json` (face track, camera activity), the EDL and the main rush.
-- `work/bokeh/<piece>.mkv`: exactly the piece's frames at the output rate, the rush's size, pixel format and colour tags.
+- Reads `work/layout.json`, `work/matte.json` and `work/matte/<piece>.mkv`, `work/skin.json` and skin's piece,
+  `work/analysis.json` (face track, camera activity), the EDL and the presenter rush.
+- `work/bokeh/<piece>.mkv`: exactly the piece's frames at the output rate, the rush's size, pixel format and colour tags
+  (`work/bokeh/cam/<piece>.mkv` for a separate camera).
 - `work/bokeh.json` (`rushes.bokeh/1`): per piece the base (`skin` or `source`), depth engine and backend, plate kind,
   grain, and the gate measurements; or `skipped` with the reason.
 - `work/mezz/<piece>.mkv` and `work/mezz.json` (a passed-through skin piece is listed with `passthrough: "skin"`).
@@ -94,9 +114,11 @@ each one's scale and shift is fitted to the previous one, so a piece has one rel
 
 `bokeh_halo` (halo score of the composite at most 0.05 above the source's on the same alpha), `bokeh_halo_p90` (the
 90th percentile of the per-pixel halo deviation at most 0.10 above the source's; the 99th saturates at the cap of 1
-even in the source), `bokeh_band_range` (on every frame, measured on an at-most-960 px proxy of the stored luma: the
-output, source and background use the same source colour matrix; at most 1e-4 of the soft band's pixel-frames may lie
-outside the local [min, max] by more than 0.05 plus one stored luma code of rounding uncertainty, or be clipped),
+even in the source), `bokeh_band_range` (on every frame, measured on an at-most-960 px proxy of the stored luma against the alpha the
+composite used, after the consistency step: the output, source and background use the same source colour matrix; at most 1e-4 of the soft band's pixel-frames may lie
+outside the local [min, max] by more than 0.05 plus one stored luma code of rounding uncertainty, or be clipped:
+pushed out of the legal range further than the source sample itself, beyond the half code rounding absorbs; camera
+footroom, luma stored below code 16 that the limited-range clamp sets to black, is the source's and is not counted),
 `bokeh_plate_flicker`
 (the blurred background flickers no more than the source's on static frames), `bokeh_subject` (0 alpha-1 samples
 changed in the delivered piece; left out when the mezzanine is ProRes, which is not checked bit-exact:
@@ -105,12 +127,36 @@ changed in the delivered piece; left out when the mezzanine is ProRes, which is 
 ## Speed
 
 The default flat-depth path builds its plate and blur at 960 px, converts that static result straight to full-size
-planar YUV once, then composites six ordered frames in parallel. It avoids full-size float RGB and keeps solid
+planar YUV once, then composites ordered frames in parallel. It avoids full-size float RGB and keeps solid
 subject samples exact. On the synthetic 3840x2160 benchmark (`scripts/bench_bokeh.py --frames 6`, 24-thread CPU),
 the bokeh/2 reference steps total 0.45 fps; bokeh/3's serial steps total 4.62 fps and its six-worker frame pool runs
 at 15.24 fps. Dynamic depth and opt-in face sharpen retain their more expensive paths. The render-graph alternative
 was rejected: it would duplicate the cached plate, matte-edge QA, deterministic per-frame grain and
-subject-preservation logic in an ffmpeg graph and make previews and range-cache reuse harder. The pool normally holds
-at most two pending full-resolution frames per worker, but also caps their conservative byte estimate to the smaller
-of 1 GiB and one quarter of current memory headroom (with one frame as the minimum); 4K/8K and 4:4:4 inputs therefore
-retain fewer frames. `RUSHES_FRAME_THREADS` controls its worker count and skin's together.
+subject-preservation logic in an ffmpeg graph and make previews and range-cache reuse harder. Both passes (the plate
+scan and the composite) and the delivered-file subject check run on the frame pool; only the in-order sums stay on the
+feeding thread, and the flicker pairs are measured on a small executor beside it. The pool gets the stage's whole CPU
+share, each ffmpeg pipe a slice beside it (a quarter, at most 8 threads; the 16-bit FFV1 alpha, the slowest stream to
+decode, three times that), with the decoder taking most of a pipe's threads. Frames in flight are at most two per
+worker and their conservative byte estimate at most 40 % of the memory headroom at the piece's start (cgroup-aware;
+one frame minimum, and fewer workers when fewer frames fit). Before #318 a fixed 1 GiB cap held a 4K piece to about 7
+frames in flight, so about 6 of 24 cores worked. `RUSHES_FRAME_THREADS` controls its worker count and skin's together.
+
+### On a GPU
+
+With PyTorch installed (`pip install "rushes[gpu]"`, or the torch build for your GPU from pytorch.org) and a GPU it
+can use, the static-plate path composites its frames on the GPU (`rushes.picture.bokeh_torch`): the edge-consistent
+alpha, the local subject and background ranges, the band composite, the grain and the QA proxies. The plate, the
+working-size background and the QA gates stay on the CPU frame pool, which now feeds the GPU. `hardware.accel` picks the
+device: `auto` takes CUDA (ROCm builds of torch included), Apple MPS or Intel XPU, in that order; `cpu` keeps the numpy
+path, which stays the reference. The record says what composited each piece (`frames_on`: `cpu` or, for example,
+`cuda:NVIDIA L4`). The equations are the numpy path's. Stored codes are within one of it, hard subject samples stay
+bit-exact (`bokeh_subject`), and the grain is the same strength, drawn by torch's generator on the device. A cached
+piece is keyed by the device type, because the grain samples differ. Moving-camera pieces, depth maps and face
+sharpen keep their CPU paths.
+
+Measured on the public NASA benchmark (the first 30 s of the take, 3840x2160, 900 frames, BiRefNet alpha): the
+CPU path before #318 ran at 2.31 frames/s on a 28-thread machine. The GPU path on an NVIDIA L4 with 24 threads runs at
+6.0 frames/s, with the same halo, flicker, band and subject numbers. Its composite pass runs at about 14 frames/s,
+GPU busy at a 75 % median; the CPU-only plate scan and the delivered-file subject check (decoding three 4K streams) take
+the rest. FFV1 (the lossless mezzanine) has no GPU encoder. NVDEC decoded the 4K H.264 more slowly than eight CPU
+threads, so decoding stays on the CPU.

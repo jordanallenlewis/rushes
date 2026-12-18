@@ -7,42 +7,111 @@ milestone ([ROADMAP.md](../ROADMAP.md)), then issue number.
 
 ## P0: Broken or blocking. Fix now.
 
-- [#59](https://github.com/jordanallenlewis/rushes/issues/59) **in progress, do not start** Remote GPU worker: GPU memory grows per job until matte slows to a crawl  
-  _0.3: Finish the first formats; bug; area:workers_  
-  On a long session against a remote GPU worker, each job leaves a little more GPU memory in use.
-- [#60](https://github.com/jordanallenlewis/rushes/issues/60) **in progress, do not start** QA gate `bokeh_band_range` fails on the interview example  
-  _0.3: Finish the first formats; bug; area:ci_  
-  A talking-head interview render fails the bokeh_band_range QA gate: the blur band is too wide in some shots and too narrow in others, so a…
+- [#88](https://github.com/jordanallenlewis/rushes/issues/88) **in progress, do not start** camera overlay: thin dark contour lines appear inside the cut-out subject  
+  _0.3: Finish the first formats; bug; area:ui_  
+  In screen segments that show the presenter as a cut-out camera overlay, thin dark wiggly outlines appear on skin (forehead, cheeks, neck, h…
+- [#92](https://github.com/jordanallenlewis/rushes/issues/92) feat(thumbnails): design-led thumbnails with a reference bar (expression, subject grade, focal object, curiosity text)  
+  _0.3: Finish the first formats; enhancement_  
+  Context.
 
 ## P1: Current milestone, next up. Pick these first.
 
 - [#11](https://github.com/jordanallenlewis/rushes/issues/11) Render hangs in the AAC encode with FFmpeg 9.1 (macOS and Windows installs)  
   _0.3: Finish the first formats; bug; help wanted; platform:windows; platform:macos_  
   With FFmpeg 9.1 (current Homebrew and the Windows builds), rushes run examples/sample-take --profile talking-head stops making progress at…
-- [#16](https://github.com/jordanallenlewis/rushes/issues/16) **in progress, do not start** `rushes profile explain --keys <typo>` prints nothing and exits 0  
-  _0.3: Finish the first formats; help wanted; good first issue; area:profiles; area:cli_  
-  rushes profile explain talking-head --keys cutt prints an empty line and succeeds.
-- [#17](https://github.com/jordanallenlewis/rushes/issues/17) `rushes tools status` should not need the tool name  
-  _0.3: Finish the first formats; enhancement; help wanted; good first issue; area:cli_  
-  rushes tools status fails with "the following arguments are required: tool" because the second positional is required, although hyperframes…
-- [#62](https://github.com/jordanallenlewis/rushes/issues/62) **in progress, do not start** Every stage reports progress at least once a minute  
-  _0.3: Finish the first formats; enhancement; area:cli_  
-  Long CPU stages go silent, so the studio and any supervising script cannot tell a working run from a stuck one.
 - [#63](https://github.com/jordanallenlewis/rushes/issues/63) **in progress, do not start** Interview edit quality: captions, fillers, cues, end card, grade, dissolves, B-roll  
   _0.3: Finish the first formats; bug; area:captions_  
   The talking-head interview example renders, but several details look unfinished:
-- [#64](https://github.com/jordanallenlewis/rushes/issues/64) **in progress, do not start** Thumbnail quality: hook text, frame choice, 4K source, no halo, B-roll background  
+- [#64](https://github.com/jordanallenlewis/rushes/issues/64) Thumbnail quality: hook text, frame choice, 4K source, no halo, B-roll background  
   _0.3: Finish the first formats; enhancement; area:captions_  
   Generated thumbnails are readable but not yet good enough to post.
-- [#65](https://github.com/jordanallenlewis/rushes/issues/65) **in progress, do not start** Run page redesign, stage 1: status strip, semantic colours, failed and needs-you states, phone layout  
-  _0.4: Steer the edit; enhancement; area:ui_  
-  The run page shows a lot but does not tell you at a glance what is happening or what you need to do.
-- [#61](https://github.com/jordanallenlewis/rushes/issues/61) **in progress, do not start** Speed: thumbnails, skin evening and background blur dominate a CPU run  
-  _0.6: Formats proven on a public benchmark; enhancement; area:workers_  
+- [#86](https://github.com/jordanallenlewis/rushes/issues/86) feat(generate): vendor-neutral media generation (local models first, any API or subscription CLI opt-in)  
+  _0.3: Finish the first formats; enhancement_  
+  Context.
+- [#89](https://github.com/jordanallenlewis/rushes/issues/89) skin: the retouch leaves visible patches with hard borders  
+  _0.3: Finish the first formats; bug_  
+  In full-screen camera segments the complexion smoothing leaves visible patches with hard borders (a smoothed patch next to facial hair on a…
+- [#90](https://github.com/jordanallenlewis/rushes/issues/90) edit: a sting or transition can start before the preceding word has fully ended  
+  _0.3: Finish the first formats; bug_  
+  The intro sting after a cold open can start before the last word of the preceding line has completely finished.
+- [#181](https://github.com/jordanallenlewis/rushes/issues/181) thumbnails: headline-band style (full-bleed frame, one bold band, accent keywords) as an opt-in second style  
+  _0.3: Finish the first formats; enhancement_  
+  A second thumbnail style alongside the face-led design (#92): a full-bleed frame with one bold headline band.
+- [#194](https://github.com/jordanallenlewis/rushes/issues/194) Captions cover text inside B-roll (timelines, chart axes)  
+  _0.3: Finish the first formats; bug_  
+  On a passing benchmark master, the two-line captions sat on top of text that belongs to the B-roll: an animated map's year indicator for ab…
+- [#195](https://github.com/jordanallenlewis/rushes/issues/195) Visible jump cuts are left uncovered  
+  _0.3: Finish the first formats; bug_  
+  A passing benchmark master has two obvious jump cuts in the interview shot.
+- [#84](https://github.com/jordanallenlewis/rushes/issues/84) compute: never fall back silently to a multi-hour CPU crawl when a remote worker is unavailable (part of #56)  
+  _0.4: Steer the edit; enhancement; area:workers_  
+  A remote GPU worker can be off, busy with the owner's game (a busy guard refuses the job), or stop mid-run.
+- [#219](https://github.com/jordanallenlewis/rushes/issues/219) Action-footage ingest and telemetry extraction  
+  _0.5: Short-form action reels; enhancement; area:reels_  
+  Part of the 0.5: Short-form action reels milestone: action footage (riding, sports, POV cameras) in, a vertical reel out.
+- [#220](https://github.com/jordanallenlewis/rushes/issues/220) Signals-first highlight scoring  
+  _0.5: Short-form action reels; enhancement; area:reels_  
+  Part of the 0.5: Short-form action reels milestone: action footage (riding, sports, POV cameras) in, a vertical reel out.
+- [#221](https://github.com/jordanallenlewis/rushes/issues/221) Airtime and jump detection from accelerometer  
+  _0.5: Short-form action reels; enhancement; area:reels_  
+  Part of the 0.5: Short-form action reels milestone: action footage (riding, sports, POV cameras) in, a vertical reel out.
+- [#222](https://github.com/jordanallenlewis/rushes/issues/222) Beat, downbeat and section analysis of the music track  
+  _0.5: Short-form action reels; enhancement; area:reels_  
+  Part of the 0.5: Short-form action reels milestone: action footage (riding, sports, POV cameras) in, a vertical reel out.
+- [#223](https://github.com/jordanallenlewis/rushes/issues/223) Beat-synced reel planner and cutter  
+  _0.5: Short-form action reels; enhancement; area:reels_  
+  Part of the 0.5: Short-form action reels milestone: action footage (riding, sports, POV cameras) in, a vertical reel out.
+- [#224](https://github.com/jordanallenlewis/rushes/issues/224) 9:16 subject-following reframe with smooth virtual camera  
+  _0.5: Short-form action reels; enhancement; area:reels_  
+  Part of the 0.5: Short-form action reels milestone: action footage (riding, sports, POV cameras) in, a vertical reel out.
+- [#225](https://github.com/jordanallenlewis/rushes/issues/225) Per-platform export presets and safe-zone masks  
+  _0.5: Short-form action reels; enhancement; area:reels_  
+  Part of the 0.5: Short-form action reels milestone: action footage (riding, sports, POV cameras) in, a vertical reel out.
+- [#226](https://github.com/jordanallenlewis/rushes/issues/226) 30-second benchmark clip and QA gates for action reels  
+  _0.5: Short-form action reels; enhancement; area:reels_  
+  Part of the 0.5: Short-form action reels milestone: action footage (riding, sports, POV cameras) in, a vertical reel out.
+- [#160](https://github.com/jordanallenlewis/rushes/issues/160) Understand the video before editing it: one context timeline that every edit decision follows  
+  _0.6: Edit anything; enhancement_  
+  Why
+- [#61](https://github.com/jordanallenlewis/rushes/issues/61) Speed: thumbnails, skin evening and background blur dominate a CPU run  
+  _0.7: Formats proven on a public benchmark; enhancement; area:workers_  
   On a CPU-only machine the thumbnails stage takes about 20 minutes; skin evening takes about 13 and background blur about 9 on a 60 second i…
+- [#91](https://github.com/jordanallenlewis/rushes/issues/91) thumbnails: pick candidates cheaply, batch the cut-outs, and show the real compute lanes (part of #61)  
+  _0.7: Formats proven on a public benchmark; enhancement_  
+  The thumbnails stage measures hundreds of candidate frames on the CPU and then sends each cut-out to the remote worker as its own job; the…
+- [#101](https://github.com/jordanallenlewis/rushes/issues/101) macOS and Windows test suites must pass (nightly gate)  
+  _0.9: Stable contract and trust; tests; platform:windows; platform:macos; ci_  
+  The nightly build (#85, .github/workflows/nightly.yml) runs the full suite on ubuntu, macOS and Windows x Python 3.11 and 3.13.
 
 ## P2: Planned for an upcoming milestone.
 
+- [#75](https://github.com/jordanallenlewis/rushes/issues/75) Docs: word-level filler trims need word alignment; the tiny model hides them  
+  _0.3: Finish the first formats; documentation; area:profiles_  
+  With faster-whisper tiny and transcribe.align = "none", the recogniser drops fillers such as "um", so cut.fillers = "remove" finds nothing…
+- [#76](https://github.com/jordanallenlewis/rushes/issues/76) Render at the source resolution when it is smaller than the profile's size  
+  _0.3: Finish the first formats; enhancement; area:cli_  
+  A 640x360 source is rendered at 1920x1080 with the default profile.
+- [#120](https://github.com/jordanallenlewis/rushes/issues/120) tests: test_planar_composite_edge_band_recovers_the_premultiplied_foreground fails on a fixed counterexample (flaky on main)  
+  _0.3: Finish the first formats; bug_  
+  The hypothesis test allows a maximum 8-bit difference of 2 between the YUV fast path and the RGB reference.
+- [#131](https://github.com/jordanallenlewis/rushes/issues/131) thumbnails: picked frames look flat, purple light tints dark hair, and the screenshot looks washed out  
+  _0.3: Finish the first formats; enhancement_  
+  Seen on a screen-and-camera take where the backgrounds, type and cut-out were good:
+- [#136](https://github.com/jordanallenlewis/rushes/issues/136) captions: trimming one cut can regroup a cue far from it  
+  _0.3: Finish the first formats; bug_  
+  tests/test_review_pack.py::test_trimming_a_cut_regroups_captions_only_at_that_cut (a randomised test) found a case where trimming the piece…
+- [#179](https://github.com/jordanallenlewis/rushes/issues/179) Matte: ghost outlines after a fast hand and window showing at blurred fingertips  
+  _0.3: Finish the first formats; bug_  
+  Follow-up to #169 / #178.
+- [#196](https://github.com/jordanallenlewis/rushes/issues/196) Data B-roll (charts) is on screen too briefly to read  
+  _0.3: Finish the first formats; bug_  
+  A chart cut in as B-roll was fully visible for about 1.1 s before the next clip, which is too short to read.
+- [#197](https://github.com/jordanallenlewis/rushes/issues/197) Single-word caption cues flash for a fraction of a second  
+  _0.3: Finish the first formats; bug_  
+  A cue containing only one short word was on screen for 0.37 s before the next cue.
+- [#198](https://github.com/jordanallenlewis/rushes/issues/198) Last words play under the end card and fade early  
+  _0.3: Finish the first formats; bug_  
+  On a passing benchmark master, the speaker's final sentence carries on after the cut to the end card, and the voice fades through its last…
 - [#40](https://github.com/jordanallenlewis/rushes/issues/40) Web studio: steer the edit by conversation or notes  
   _0.4: Steer the edit; enhancement; area:ui; area:agents_  
   A thread per take in the web studio where you describe a change in plain language or leave notes, and the agent applies it as a normal edit.
@@ -61,73 +130,168 @@ milestone ([ROADMAP.md](../ROADMAP.md)), then issue number.
 - [#56](https://github.com/jordanallenlewis/rushes/issues/56) Compute choice: see and pick where each heavy stage runs  
   _0.4: Steer the edit; enhancement; area:ui; area:workers_  
   Local GPU, remote GPU worker or CPU, chosen by the user.
-- [#66](https://github.com/jordanallenlewis/rushes/issues/66) Run page redesign, stage 2: agent rail, grouped decisions, compute line  
+- [#93](https://github.com/jordanallenlewis/rushes/issues/93) Per-stage device override: let the run API and scheduler honour a chosen device  
+  _0.4: Steer the edit; enhancement; area:ui; area:workers_  
+  Part of #56 (compute choice).
+- [#115](https://github.com/jordanallenlewis/rushes/issues/115) thumbnails: headlines can still be fragments (for example a bare date range or a number plus half a phrase)  
+  _0.4: Steer the edit; enhancement_  
+  The creative tier validates every headline word against the transcript, but a grounded option can still be a fragment that is not a complet…
+- [#116](https://github.com/jordanallenlewis/rushes/issues/116) thumbnails: hair edge reads soft next to the hand-made reference  
+  _0.4: Steer the edit; enhancement_  
+  The matte edge around hair is slightly softer than the hand-made reference at 100 percent.
+- [#117](https://github.com/jordanallenlewis/rushes/issues/117) thumbnails: pairwise judge to choose between candidates (milestone 3 of the thumbnail work)  
+  _0.4: Steer the edit; enhancement_  
+  Add a judge that compares candidates pairwise against the reference bar (expression, light, type legibility, focal subject) and picks or fl…
+- [#132](https://github.com/jordanallenlewis/rushes/issues/132) ui: a failed final check shows one long technical paragraph instead of a short list  
   _0.4: Steer the edit; enhancement; area:ui_  
-  Builds on run page stage 1.
+  When several checks fail, the run page joins all their explanations into one paragraph.
+- [#227](https://github.com/jordanallenlewis/rushes/issues/227) Gyro-based stabilisation and horizon lock  
+  _0.5: Short-form action reels; enhancement; area:reels_  
+  Part of the 0.5: Short-form action reels milestone: action footage (riding, sports, POV cameras) in, a vertical reel out.
+- [#228](https://github.com/jordanallenlewis/rushes/issues/228) Speed ramps and slow motion  
+  _0.5: Short-form action reels; enhancement; area:reels_  
+  Part of the 0.5: Short-form action reels milestone: action footage (riding, sports, POV cameras) in, a vertical reel out.
+- [#229](https://github.com/jordanallenlewis/rushes/issues/229) Action-friendly transitions and colour looks  
+  _0.5: Short-form action reels; enhancement; area:reels_  
+  Part of the 0.5: Short-form action reels milestone: action footage (riding, sports, POV cameras) in, a vertical reel out.
+- [#230](https://github.com/jordanallenlewis/rushes/issues/230) Telemetry overlays, hook text and cover frame  
+  _0.5: Short-form action reels; enhancement; area:reels_  
+  Part of the 0.5: Short-form action reels milestone: action footage (riding, sports, POV cameras) in, a vertical reel out.
+- [#231](https://github.com/jordanallenlewis/rushes/issues/231) Mobile audio mix: music bed, ride sound, wind control  
+  _0.5: Short-form action reels; enhancement; area:reels_  
+  Part of the 0.5: Short-form action reels milestone: action footage (riding, sports, POV cameras) in, a vertical reel out.
+- [#232](https://github.com/jordanallenlewis/rushes/issues/232) Batch reels from a folder and seeded variants  
+  _0.5: Short-form action reels; enhancement; area:reels_  
+  Part of the 0.5: Short-form action reels milestone: action footage (riding, sports, POV cameras) in, a vertical reel out.
 - [#57](https://github.com/jordanallenlewis/rushes/issues/57) Timeline editor: every AI decision is an editable object  
-  _0.5: Edit anything; enhancement; area:ui_  
+  _0.6: Edit anything; enhancement; area:ui_  
   Show the cut as a timeline in the studio, like a classic editor.
 - [#58](https://github.com/jordanallenlewis/rushes/issues/58) Manual edits are locked and survive re-runs  
-  _0.5: Edit anything; enhancement; area:cli; area:agents_  
+  _0.6: Edit anything; enhancement; area:cli; area:agents_  
   A user's manual edit is stored with the edit and respected by every later run.
+- [#159](https://github.com/jordanallenlewis/rushes/issues/159) J-cuts and L-cuts: let the sound lead or trail the picture at a cut  
+  _0.6: Edit anything; enhancement_  
+  What
+- [#161](https://github.com/jordanallenlewis/rushes/issues/161) Scene behind the presenter: show the topic without losing the face  
+  _0.6: Edit anything; enhancement_  
+  Why
+- [#162](https://github.com/jordanallenlewis/rushes/issues/162) Text and cards between the presenter and the background  
+  _0.6: Edit anything; enhancement_  
+  Why
+- [#163](https://github.com/jordanallenlewis/rushes/issues/163) Colour as a signal: grey for an aside, colour for the active speaker  
+  _0.6: Edit anything; enhancement_  
+  Why
+- [#167](https://github.com/jordanallenlewis/rushes/issues/167) Old television and tape look for the presenter, for one phrase at a time  
+  _0.6: Edit anything; enhancement_  
+  Why
+- [#174](https://github.com/jordanallenlewis/rushes/issues/174) shorts: split the frame for a wide insert instead of floating it on the presenter  
+  _0.6: Edit anything; enhancement_  
+  Why
 - [#45](https://github.com/jordanallenlewis/rushes/issues/45) Public benchmark set and a QA gate per default format  
-  _0.6: Formats proven on a public benchmark; enhancement; help wanted; tests; area:ci_  
+  _0.7: Formats proven on a public benchmark; enhancement; help wanted; tests; area:ci_  
   Assemble a public benchmark set (public-domain or openly licensed footage with a SOURCES file) and run every built-in profile on it.
 - [#46](https://github.com/jordanallenlewis/rushes/issues/46) Performance budgets in `rushes bench`  
-  _0.6: Formats proven on a public benchmark; enhancement; help wanted; area:workers_  
+  _0.7: Formats proven on a public benchmark; enhancement; help wanted; area:workers_  
   Publish and enforce time and memory budgets per stage and per profile, with and without a GPU worker.
+- [#74](https://github.com/jordanallenlewis/rushes/issues/74) A CPU-safe demo hardware preset and profile  
+  _0.7: Formats proven on a public benchmark; enhancement; area:profiles_  
+  A hosted or low-power demo needs a profile that finishes a 60 s take in a few minutes on 2 vCPUs: word-level cuts, captions, a simple grade…
+- [#83](https://github.com/jordanallenlewis/rushes/issues/83) feat(profiles): product launch video profile  
+  _0.7: Formats proven on a public benchmark; enhancement_  
+  Context.
+- [#147](https://github.com/jordanallenlewis/rushes/issues/147) Background blur should use a free GPU worker instead of only the local CPU  
+  _0.7: Formats proven on a public benchmark; enhancement_  
+  What happens
+- [#201](https://github.com/jordanallenlewis/rushes/issues/201) tests: test_python_fetch_watchdog_interrupts_a_close_delimited_slow_body is flaky under CPU load  
+  _0.9: Stable contract and trust; bug_  
+  On a loaded sandboxed CI runner (PR #200, run attempt 2, test (3.11)), tests/test_cards.py::test_python_fetch_watchdog_interrupts_a_close_d…
+- [#215](https://github.com/jordanallenlewis/rushes/issues/215) tests: test_cross_process_infer_lock_serializes_split_style_inference is flaky under coverage on 3.11 (thread dies in settrace)  
+  _0.9: Stable contract and trust; bug_  
+  On main (2bf7573a, run 49588746834, test (3.11)), tests/test_worker_isolation.py::test_cross_process_infer_lock_serializes_split_style_infe…
+- [#81](https://github.com/jordanallenlewis/rushes/issues/81) Launch: product-release video for 1.0  
+  _1.0: Launch; documentation_  
+  Context.
 
 ## P3: Later, or nice to have.
 
+- [#205](https://github.com/jordanallenlewis/rushes/issues/205) matte: temporary .mkv.<pid>.tmp files are left in work/matte  
+  _0.3: Finish the first formats; bug_  
+  The matte stage leaves its temporary output files behind in work/matte/ when a write is replaced through the range cache.
+- [#77](https://github.com/jordanallenlewis/rushes/issues/77) rushes run --events: mark stages the profile leaves off  
+  _0.4: Steer the edit; enhancement; area:cli_  
+  In the event stream a stage that is turned off in the profile (matte, skin, bokeh, broll, cards, camoverlay) emits the same start and done…
+- [#99](https://github.com/jordanallenlewis/rushes/issues/99) Frame events should say whether captions are burned in  
+  _0.4: Steer the edit; enhancement; area:ui_  
+  The Run page draws a live caption layer over pre-render frames and hides it when the picture already has captions.
+- [#118](https://github.com/jordanallenlewis/rushes/issues/118) thumbnails: frame picker uses hand-tuned scores, learn the ranking from labelled frames  
+  _0.4: Steer the edit; enhancement_  
+  The picker ranks frames by a validated hand-tuned order (contact, open eyes, expression, sharpness, penalties).
+- [#206](https://github.com/jordanallenlewis/rushes/issues/206) ui(phone): finished run shows two Review buttons in the bottom bar  
+  _0.4: Steer the edit; ui_  
+  : on a phone-width screen, a finished run shows Run · Review · Outputs · Review in the bottom bar.
 - [#22](https://github.com/jordanallenlewis/rushes/issues/22) Verify and cite the Instagram Reels and TikTok platform limits  
-  _0.7: Publish and accessible outputs; documentation; help wanted; good first issue; area:profiles_  
+  _0.5: Short-form action reels; documentation; help wanted; good first issue; area:profiles_  
   The platform presets say they are unverified: src/rushes/data/profiles/platforms/reels.toml ("max length unverified, 2026-12-08") and tikto…
-- [#23](https://github.com/jordanallenlewis/rushes/issues/23) **in progress, do not start** New built-in platform preset: LinkedIn  
-  _0.7: Publish and accessible outputs; enhancement; help wanted; good first issue; area:profiles_  
-  The roadmap lists LinkedIn among platforms to support later; a preset (only the delivery limits, not a publisher) lets platforms = ["linked…
+- [#87](https://github.com/jordanallenlewis/rushes/issues/87) feat(ui): right-click context menus in the studio  
+  _0.6: Edit anything; enhancement_  
+  Context.
+- [#164](https://github.com/jordanallenlewis/rushes/issues/164) Object showcase: cut-out objects on a brand backdrop, one per spoken name  
+  _0.6: Edit anything; enhancement_  
+  Why
+- [#165](https://github.com/jordanallenlewis/rushes/issues/165) Conversation scene: rebuild a chat and follow it message by message  
+  _0.6: Edit anything; enhancement_  
+  Why
+- [#73](https://github.com/jordanallenlewis/rushes/issues/73) Torch-based matte, depth and speech engines for ZeroGPU-style hosts  
+  _0.7: Formats proven on a public benchmark; enhancement; hardware:nvidia_  
+  Matte and depth run on ONNX Runtime and transcription on CTranslate2 (faster-whisper).
 - [#47](https://github.com/jordanallenlewis/rushes/issues/47) Publishing: idempotent, private-by-default uploads with read-back  
-  _0.7: Publish and accessible outputs; enhancement; area:cli_  
+  _0.8: Publish and accessible outputs; enhancement; area:cli_  
   Finish YouTube publishing (thumbnail, caption track, playlist, scheduled publish) and add draft-first publishers for the other main platfor…
 - [#48](https://github.com/jordanallenlewis/rushes/issues/48) Accessibility of outputs: caption files and caption QA  
-  _0.7: Publish and accessible outputs; accessibility; enhancement; area:captions_  
+  _0.8: Publish and accessible outputs; accessibility; enhancement; area:captions_  
   Deliver captions as files, not only burned in.
-- [#19](https://github.com/jordanallenlewis/rushes/issues/19) Write an install how-to with expected rushes doctor output per OS  
-  _0.8: Stable contract and trust; documentation; help wanted; good first issue; platform:windows; platform:macos_  
+- [#19](https://github.com/jordanallenlewis/rushes/issues/19) **in progress, do not start** Write an install how-to with expected rushes doctor output per OS  
+  _0.9: Stable contract and trust; documentation; help wanted; good first issue; platform:windows_  
   The README's Install section lists the commands for Debian/Ubuntu, macOS and Windows, but stops there.
-- [#20](https://github.com/jordanallenlewis/rushes/issues/20) Unit tests for `util.extract_json`, `mmss` and `srt_time`  
-  _0.8: Stable contract and trust; help wanted; good first issue; tests_  
+- [#20](https://github.com/jordanallenlewis/rushes/issues/20) **in progress, do not start** Unit tests for `util.extract_json`, `mmss` and `srt_time`  
+  _0.9: Stable contract and trust; help wanted; good first issue; tests_  
   extract_json parses every LLM reply (fenced, prose-wrapped, or bare JSON), and mmss and srt_time format chapter timestamps and caption time…
-- [#21](https://github.com/jordanallenlewis/rushes/issues/21) Unit test for `redact.pad_box` clamping at the frame edge  
-  _0.8: Stable contract and trust; help wanted; good first issue; tests; area:captions_  
+- [#21](https://github.com/jordanallenlewis/rushes/issues/21) **in progress, do not start** Unit test for `redact.pad_box` clamping at the frame edge  
+  _0.9: Stable contract and trust; help wanted; good first issue; tests; area:captions_  
   On-screen redaction grows each OCR box by a padding share and must keep it inside the frame (pad_box in src/rushes/redact.py, lines 27-31:…
-- [#24](https://github.com/jordanallenlewis/rushes/issues/24) Make `test_docs_generated` fail when the committed component pages are stale  
-  _0.8: Stable contract and trust; help wanted; good first issue; tests; area:tools_  
-  The docs index says tests fail when a generated page drifts from the code, but for the component pages tests/test_deps.py::test_docs_genera…
 - [#49](https://github.com/jordanallenlewis/rushes/issues/49) Stability contract and deprecation policy  
-  _0.8: Stable contract and trust; documentation; area:cli_  
+  _0.9: Stable contract and trust; documentation; area:cli_  
   Write down what 1.0 promises and enforce it.
 - [#50](https://github.com/jordanallenlewis/rushes/issues/50) Profile schema version and `rushes profile migrate`  
-  _0.8: Stable contract and trust; enhancement; area:profiles_  
+  _0.9: Stable contract and trust; enhancement; area:profiles_  
   Add profile_version and a migration command for renamed or removed keys.
 - [#51](https://github.com/jordanallenlewis/rushes/issues/51) Install and run on Linux, macOS and Windows in CI  
-  _0.8: Stable contract and trust; help wanted; area:ci; platform:windows; platform:macos; platform:linux_  
+  _0.9: Stable contract and trust; help wanted; area:ci; platform:windows; platform:macos; platform:linux_  
   Done when:
 - [#52](https://github.com/jordanallenlewis/rushes/issues/52) Docs complete per Diataxis, with a drift check  
-  _0.8: Stable contract and trust; documentation; help wanted_  
+  _0.9: Stable contract and trust; documentation; help wanted_  
   Done when:
 - [#53](https://github.com/jordanallenlewis/rushes/issues/53) Security and privacy guarantees, documented and tested  
-  _0.8: Stable contract and trust; documentation; help wanted; area:ci_  
+  _0.9: Stable contract and trust; documentation; help wanted; area:ci_  
   State what Rushes does and does not do with your footage, and test it.
+- [#68](https://github.com/jordanallenlewis/rushes/issues/68) docs: Debian/Ubuntu section of the install how-to  
+  _0.9: Stable contract and trust; documentation; help wanted; good first issue; platform:linux_  
+  Context.
 - [#54](https://github.com/jordanallenlewis/rushes/issues/54) Launch assets: repo card and README hero  
   _1.0: Launch; documentation_  
   Done when:
+- [#233](https://github.com/jordanallenlewis/rushes/issues/233) 360 footage: auto-reframe to flat  
+  _no milestone; enhancement; area:reels_  
+  Part of the 0.5: Short-form action reels milestone: action footage (riding, sports, POV cameras) in, a vertical reel out.
+- [#234](https://github.com/jordanallenlewis/rushes/issues/234) Semantic highlight scoring and learned feedback  
+  _no milestone; enhancement; area:reels_  
+  Part of the 0.5: Short-form action reels milestone: action footage (riding, sports, POV cameras) in, a vertical reel out.
 
 ## Open pull requests
 
 Review these or build on them before starting overlapping work.
 
-- [#13](https://github.com/jordanallenlewis/rushes/pull/13) feat: v0.3 finish (remote matte robustness, interview polish, eased motion, caption band)
-- [#25](https://github.com/jordanallenlewis/rushes/pull/25) fix(profiles): report unknown --keys values as usage errors
-- [#27](https://github.com/jordanallenlewis/rushes/pull/27) feat(profiles): add LinkedIn platform preset
-- [#39](https://github.com/jordanallenlewis/rushes/pull/39) feat(pipeline): heartbeat progress events keep long silent stages alive
-- [#55](https://github.com/jordanallenlewis/rushes/pull/55) docs: roadmap to 1.0 by feature set and polish
+- [#102](https://github.com/jordanallenlewis/rushes/pull/102) feat(site): package showcase built from one run's output folder
+- [#119](https://github.com/jordanallenlewis/rushes/pull/119) docs(windows): add install guide
+- [#209](https://github.com/jordanallenlewis/rushes/pull/209) deps: component updates
+- [#214](https://github.com/jordanallenlewis/rushes/pull/214) fix(remote): classify an error whose body read is cut by a connection reset

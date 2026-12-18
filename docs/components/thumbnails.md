@@ -1,0 +1,28 @@
+# thumbnails
+
+Generated from `components/registry.yaml`. Licence tiers: **core** (may be a hard dependency or a called program), **plugin** (opt-in, user-installed, out of process), **reference** (ideas only), **exclude** (not used).
+
+## pytesseract (Tesseract Python adapter)
+
+- **Tier:** core
+- **Licence:** Apache-2.0
+- **Pinned:** `pytesseract 0.3.13`  **Update source:** `pypi:pytesseract`
+- **Repo:** https://github.com/madmaze/pytesseract  **Home:** https://github.com/madmaze/pytesseract
+- **Install:** `pip install 'rushes[ocr]'; install the tesseract executable with the operating system`
+- **Used by:** thumbnail screen chrome removal  **Formats:** all  **Hardware:** cpu
+- **Fallback:** deterministic horizontal-strip and UI-density heuristics
+
+The Apache-2.0 Python adapter calls the Apache-2.0 Tesseract program as a subprocess; neither is vendored.
+
+## ImageHash
+
+- **Tier:** core
+- **Licence:** BSD-2-Clause
+- **Pinned:** `ImageHash 4.3.2`  **Update source:** `pypi:ImageHash`
+- **Repo:** https://github.com/JohannesBuchner/imagehash  **Home:** https://github.com/JohannesBuchner/imagehash
+- **Install:** `pip install ImageHash`
+- **Used by:** thumbnail near-duplicate gate  **Formats:** all  **Hardware:** cpu
+- **Fallback:** built-in scipy DCT pHash with the same 64-bit Hamming-distance gate
+
+Optional convenience implementation; scipy is already a core dependency.
+

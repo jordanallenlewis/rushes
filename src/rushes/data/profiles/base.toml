@@ -42,6 +42,12 @@ audio = ""
 audio_track = "auto"
 sync = "xcorr"
 
+[rushes.main]
+video_delay_ms = "auto"
+
+[rushes.cam]
+video_delay_ms = "auto"
+
 [analyze]
 fps = 5
 width = 960
@@ -82,6 +88,8 @@ llm = true  # the model tier proposes when one exists (llm.provider = auto: a lo
 [chapters]
 strip = false
 strip_corner = "top-left"
+strip_screen_corner = "bottom-left"
+strip_duration = 3.5
 strip_style = "pill"
 
 [cut]
@@ -89,7 +97,7 @@ engine = "words"
 max_pause = 0.9              # a natural rhythm, not maximum tightness: shorter pauses stay as spoken
 pre_roll = 0.35
 post_roll = 0.45
-lead_in = 0.8                # a beat of room before the first word; the video never starts on the first breath
+lead_in = 0.25               # a beat of room before the first word; the video never starts on the first breath
 tail = 0.7                   # and after the last word
 lead_pad = true              # no room before the first word in the source: hold its first picture for the rest of the beat
 key_pause = 1.1              # after a key point a pause up to this stays whole
@@ -105,6 +113,7 @@ repeats = "keep"
 false_starts = "keep"
 filler_words = []
 max_false_start_words = 5
+max_restart_words = 8
 min_trim = 0.12
 min_gap = 0.2
 
@@ -127,10 +136,13 @@ fit = "pad"
 denoise = "off"
 lut = ""
 eq = ""
+exposure = "auto"
+exposure_strength = 1.0
 plugins = []
 
 [camoverlay]
 enabled = false
+consistent = true
 style = "rounded"
 corner = "auto"
 size = 0.22
@@ -142,6 +154,7 @@ min_dwell = 4.0
 hide_busy = 0.25
 morph_s = 0.35
 shadow = true
+keep_foreground = "auto"
 
 [audio]
 target_lufs = "platform"     # the first listed platform's loudness_reference_lufs (youtube: -14)
@@ -152,6 +165,8 @@ compress = true
 deess = false
 music = ""
 music_duck_db = 18.0
+music_generate = ""
+music_generate_s = 60.0
 chain = "voice"
 eq = []
 deplosive = true
@@ -189,21 +204,31 @@ sfx = "off"
 sfx_on = ["graphics"]
 sfx_max_per_min = 1
 sfx_mute = []
+sfx_source = "auto"
+sfx_character = "neutral"
 
 [matte]
 enabled = false
 engine = "matte/birefnet"
+stride = "auto"
 refine = "off"
 
 [matte.params]
 model = "auto"
+precision = "auto"
+cuda_algo = "exhaustive"
+trt = false
 temporal = 0.6
 
 [skin]
 enabled = false
-strength = 0.5
+rushes = "auto"
+strength = 0.3
+feather = 0.015
 redness = 0.7
 protect_beard = false
+work_height = 0      # lines; 0 = the source size. 1080: a 4K source is retouched at 1080 lines, applied at 4K
+device = "auto"
 
 [bokeh]
 enabled = false
@@ -217,14 +242,31 @@ engine = "depth/flat"
 
 [broll]
 enabled = true
+library = ""
 max_per_min = 2.0
 min_gap_s = 15.0
 lead_s = 0.2
 merge_gap_s = 2.0
 join_guard_s = 0.3
-transition_s = 0.4
+min_on_screen_s = 2.5
+transition_s = 0.2
+fit = "auto"
+push_in = 1.06
+static_motion = 10.0
+max_static_s = 3.0
+focus_fill = 0.7
+focus_max_scale = 3.0
+focus_speed = 0.8
+focus_min_phone_px = 180.0
+screen = "flat"
+screen_max_tilt_deg = 8.0
 
 [broll.inserts]
+
+[transitions]
+style = "dissolve"
+min_match = 0.45
+match_frames = 12
 
 [layout]
 enabled = false
@@ -251,8 +293,17 @@ demo = ["here", "click", "you can see", "as you can see", "over here", "right he
 cta = ["subscribe", "thanks for watching", "thank you for watching", "let me know", "in the comments", "see you", "next video", "in the description", "hit the bell", "leave a comment"]
 visual = ["according to", "quote", "for example", "step one", "number one", "percent", "the chart", "the graph"]
 
+[screen]
+reframe = "auto"
+max_zoom = 2.5
+crop_chrome = true
+
 [moves]
 style = "subtle"
+cover_screen_cuts = true
+flow = true
+min_cut_step = 0.12
+idle_s = 0.0
 max_per_min = 0.0
 min_gap_s = 0.0
 min_salience = 0.0
@@ -276,18 +327,26 @@ link_cards = true
 chapter_cards = true
 subscribe = false
 end_card = { template = "", title = "", subtitle = "" }
+end_screen = { layout = "none", side = "auto", hold = 12.0, title = "", subtitle = "", background = "auto" }
+backdrop = "plain"
+avoid_text = true
+title_card = { template = "", title = "", subtitle = "", hold = 0.0 }
 min_gap = 20.0
 hold = 5.0
 
 [graphics.links]
+
+[graphics.callouts]
 
 [captions]
 mode = "running"
 burn = true
 clean_repeats = true
 style = "clean"
+highlight = "auto"   # spoken / keywords / both; auto follows style (highlight = spoken, clean = keywords)
+keyword_colour = ""  # highlight = both: the keywords' colour; empty = a light tint opposite the accent
 max_chars = 32
-lines = 1
+lines = 2
 size = 0.05          # v0.3: heavier and a touch larger, readable over bright windows (was 0.045, regular weight)
 position = 0.915
 outline = 0.05       # soft (blurred) dark outline, a share of the font size (was 0.035)
@@ -302,10 +361,15 @@ max_duration = 7.0
 min_gap_frames = 2
 pause_split = 0.5
 max_late = 0.25
-place = "auto"
+place = "band"       # captions keep one position; everything else keeps out of the caption band
 candidates = [0.82, 0.7, 0.16]
 busy = 0.06
 halo_above = 150
+scrim = "auto"       # a soft dark box behind a cue over busy detail (B-roll graphics in the band); always / off
+scrim_busy = 0.12    # strong-edge share in the cue box above which auto draws the scrim (a speaker band: ~0.05)
+scrim_opacity = 0.55
+accent_numbers = false
+accent_words = []
 emphasis_build = false
 emphasis_overlays = false
 emphasis_max_per_min = 2.0
@@ -318,9 +382,11 @@ place = "after_hook"
 width = 1920
 height = 1080
 fps = 0.0
+upscale = false     # a smaller source renders at its own size (no upscaling); true keeps width x height
 audio_bitrate = "384k"
 intro = ""
 outro = ""
+bumper_transition_s = 0.3
 export_timeline = true
 mezzanine = "ffv1"
 keep_mezzanine = false
@@ -332,9 +398,15 @@ max_black = 0.5
 max_freeze = 0.0
 av_sync_ms = 100.0
 max_pause = 1.2
+min_lead_s = 0.1
 min_tail_s = 0.3
+end_card_over_speech = false  # true: speech under the end card is a warning, not a failure
+tail_max_jump = 3.0
+caption_min_contrast = 4.5
+caption_legible_contrast = 3.0  # caption_legibility: text vs the brightest detail under a busy cue, after its scrim
 contact_sheet = true
-warn_only = ["pause_floor"]  # pause_floor: until real-take evidence (VMAF is informational, not a gate)
+warn_only = ["pause_floor", "screen_readable"]  # readability warns; visible OS/browser chrome still fails
+expect_features = []  # e.g. ["broll", "music", "moves.push-in"]: a missing one is a qa warning
 min_crest = 9.0
 max_limiter_share = 0.05
 max_pause_floor = -55.0
@@ -344,7 +416,12 @@ max_boom = -6.0
 matte_stability = 0.010
 matte_min_area = 0.02
 overlay_margin = 0.02
+overlay_min_variance = 20.0
+overlay_min_edge_density = 0.004
+min_text_px = 30.0              # overlay_text_size: smallest overlay text, px at 1080 lines (scaled)
 min_vmaf = 90.0
+min_align_coverage = 0.9
+max_align_spread = 1.0
 
 [package]
 llm = true
@@ -360,12 +437,40 @@ title_max = 100
 count = 3
 width = 1280
 height = 720
-text = "auto"
+presenter_source = "auto"
+subject_still = []
+provider_plate = true
+max_candidates = 120
+work_height = 0                # lines; 0 = no limit. 1080: candidates scored at 1080 lines, the picks re-read at full size
+skin_finish = 0.18
+min_phash_distance = 10
+min_eye_open = 0.92
+max_pucker = 0.15
+max_mouth_open = 0.08
+min_face_sharpness = 0.85
+max_edge_halo = 3.0
+defringe_px = 40.0
+style = "face"
+
+[thumbnails.band]
+position = "auto"
+series_text = ""
+accent = "auto"
+
+[thumbnails.creative]
+provider = "auto"
+send_frames = false
+timeout_s = 300.0
+
+[thumbnails.score]
+ocr = "auto"
+min_text_px_168 = 7.0
+min_text_px_320 = 12.0
+min_text_contrast = 3.0
+min_subject_contrast = 20.0
+min_face_share = 0.3
+min_saliency_share = 0.35
 max_words = 4
-engine = "auto"
-templates = ["thumbnail/split", "thumbnail/text-behind", "thumbnail/screen-callout"]
-face_range = [0.20, 0.55]
-min_contrast = 4.5
 
 [shorts]
 enabled = true
@@ -398,6 +503,15 @@ proper = {}
 [review]
 signoff = false  # opt-in: hold the render until cut, look and package are signed off (rushes signoff)
 
+[generate]
+enabled = false
+provider = "auto"
+preference = []
+send_frames = false
+timeout_s = 300.0
+max_per_run = 0
+providers = {}
+
 [llm]
 provider = "auto"  # local OpenAI-compatible server on loopback if one answers, else deterministic; "none" to opt out
 base_url = "http://127.0.0.1:8080/v1"
@@ -410,3 +524,4 @@ detect_timeout = 0.5
 api_key_env = ""
 timeout = 300
 max_tokens = 1500
+structured_output = "auto"  # constrain structured replies to their JSON Schema (json_schema / grammar / tool / none)

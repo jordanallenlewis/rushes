@@ -1,0 +1,47 @@
+<script lang="ts">
+  import { app } from '../lib/app.svelte';
+  import { DOCS_URL } from '../lib/home';
+  import Icon from './Icon.svelte';
+  import Logo from './Logo.svelte';
+  import MobileSheet from './MobileSheet.svelte';
+  let { current = 'projects' }: { current?: 'projects' | 'new' } = $props();
+  let menu = $state(false);
+</script>
+
+<header class="app-header">
+  <a href="#/" class="brand" aria-label="Rushes, all projects"><Logo /><span>Rushes</span></a>
+  <nav aria-label="Main">
+    <a class="nav-link" class:current={current === 'projects'} href="#/">Projects</a>
+    {#if app.caps.new_take}<a class="nav-link" class:current={current === 'new'} href="#/new">New project</a>{/if}
+  </nav>
+  <span class="sp"></span>
+  <a class="btn ghost docs" href={DOCS_URL} target="_blank" rel="noopener noreferrer"><Icon name="note" />Docs</a>
+  <button class="btn icon ghost shortcuts" onclick={() => (app.sheet = true)} aria-label="Keyboard shortcuts"><Icon name="keyboard" /></button>
+  <button class="btn icon ghost mobile-menu" onclick={() => (menu = true)} aria-label="Open navigation"><Icon name="more" /></button>
+</header>
+
+<MobileSheet bind:open={menu} title="Navigation">
+  <nav class="sheet-nav" aria-label="Mobile">
+    <a class="btn" href="#/" onclick={() => (menu = false)}>Projects</a>
+    {#if app.caps.new_take}<a class="btn" href="#/new" onclick={() => (menu = false)}>New project</a>{/if}
+    <a class="btn" href={DOCS_URL} target="_blank" rel="noopener noreferrer">Docs</a>
+    <button class="btn" onclick={() => { menu = false; app.sheet = true; }}>Keyboard shortcuts</button>
+  </nav>
+</MobileSheet>
+
+<style>
+  .app-header { min-height: 68px; display: flex; align-items: center; gap: var(--s-16); padding: var(--s-16) var(--s-32); border-bottom: 1px solid var(--c-line); }
+  .brand { display: inline-flex; align-items: center; gap: var(--s-8); color: var(--c-text); text-decoration: none; font-weight: 650; font-size: var(--fs-lg); }
+  nav { display: flex; align-items: center; gap: var(--s-8); }
+  .nav-link { min-height: 36px; display: inline-flex; align-items: center; padding: 0 var(--s-8); border-radius: var(--r-md); color: var(--c-muted); text-decoration: none; }
+  .nav-link:hover, .nav-link.current { color: var(--c-text); background: var(--c-raised); }
+  .sp { flex: 1; }
+  .mobile-menu { display: none; }
+  .sheet-nav { display: grid; gap: var(--s-8); }
+  @media (max-width: 600px) {
+    .app-header { min-height: 60px; padding: max(var(--s-8), env(safe-area-inset-top)) max(var(--s-16), env(safe-area-inset-right)) var(--s-8) max(var(--s-16), env(safe-area-inset-left)); }
+    .brand span, .app-header > nav, .docs, .shortcuts { display: none; }
+    .mobile-menu { display: inline-flex; }
+  }
+  @media (pointer: coarse) { .nav-link { min-height: 44px; } }
+</style>

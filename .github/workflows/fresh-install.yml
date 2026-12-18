@@ -10,7 +10,9 @@ name: Fresh install
 # fork or with the break-glass variable CI_HOSTED=true). macOS and Windows cannot run there: they are the separate job
 # wheel-macos-windows on GitHub-hosted runners, behind ONE switch, the repository variable FRESH_INSTALL_MACOS_WINDOWS
 # ("off" skips them). Not a required check.
-# Kept cheap: nightly, on tags, and on pull requests / main pushes that touch packaging.
+# Kept cheap: nightly, on tags, on pull requests / main pushes that touch packaging, and once per merge-queue group
+# (the full tier, CONTRIBUTING.md "How a PR gets merged"; path filters do not apply there). Not required, so a
+# broken upstream release shows up in the queue without blocking it.
 on:
   push:
     branches: [main]
@@ -27,6 +29,12 @@ on:
       - .dockerignore
       - .github/workflows/fresh-install.yml
       - .github/workflows/release.yml
+      # as under pull_request: an audio-chain change that reaches main also runs the fresh-asr sample take (#211)
+      - src/rushes/audio/**
+      - src/rushes/audiolab.py
+      - src/rushes/stages/audio.py
+      - src/rushes/stages/qa.py
+      - examples/sample-take/**
   pull_request:
     paths:
       - pyproject.toml
@@ -40,6 +48,14 @@ on:
       - .dockerignore
       - .github/workflows/fresh-install.yml
       - .github/workflows/release.yml
+      # the wheel (3.13) cell renders the sample take from a fresh asr transcript: run it on changes to the audio chain and
+      # its QA too, not only on packaging (#211 went red on main for a day because no PR ran this path)
+      - src/rushes/audio/**
+      - src/rushes/audiolab.py
+      - src/rushes/stages/audio.py
+      - src/rushes/stages/qa.py
+      - examples/sample-take/**
+  merge_group:
   schedule: [{cron: "41 5 * * *"}]
   workflow_dispatch:
 permissions: {}
@@ -57,7 +73,7 @@ jobs:
         with: {python-version: "3.13", enable-cache: false}  # a fresh install: nothing from a cache
       - name: System tools (ffmpeg, fonts; preinstalled on the self-hosted image)
         run: |
-          if command -v ffmpeg > /dev/null && fc-list | grep -qi dejavu; then ffmpeg -hide_banner -version | head -1
+          if command -v ffmpeg > /dev/null && grep -qi dejavu <<< "$(fc-list)"; then ffmpeg -hide_banner -version | head -1
           else sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core fontconfig; fi
       - name: Install with a fresh resolve (newest allowed versions, no lock)
         run: uv sync --group dev --extra asr --extra serve --upgrade
@@ -70,7 +86,6 @@ jobs:
         # The self-hosted pool shares its CPUs with heavier work at a lower priority, by design: there the budgets are looser.
         env:
           RUSHES_E2E_BUDGET_S: ${{ runner.environment == 'self-hosted' && '300' || '' }}
-          RUSHES_SMOKE_BUDGET_S: ${{ runner.environment == 'self-hosted' && '300' || '' }}
           RUSHES_DRAFT_CPU_RATIO: ${{ runner.environment == 'self-hosted' && '0.4' || '' }}
         run: uv run pytest -q -m budget
 
@@ -88,7 +103,7 @@ jobs:
       - name: Build the sdist and the wheel from it (with the web UI); check both
         run: |
           uv build -o dist --build-constraint scripts/build-constraints.txt --require-hashes
-          unzip -l dist/*.whl | grep -q 'rushes/data/ui/index.html'
+          grep -q 'rushes/data/ui/index.html' <<< "$(unzip -l ./dist/*.whl)"
           uvx --from 'twine==7.0.0' twine check --strict dist/*
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: {name: wheel, path: dist/*.whl, if-no-files-found: error, retention-days: 7}
@@ -153,8 +168,7 @@ jobs:
       - name: rushes doctor
         run: '"$VENV_BIN/rushes" doctor'
       - name: First run on the CC0 sample take (README), CPU only
-        # FFmpeg 9.1 (Homebrew, Windows builds) hangs in the AAC encode: issue #11. Non-blocking there until fixed.
-        continue-on-error: ${{ runner.os != 'Linux' }}
+        # Blocking on every OS: a stuck delivery encode is stopped and retried or fails clearly (#11), never hangs.
         timeout-minutes: 10
         run: |
           cp -R examples/sample-take "$RUNNER_TEMP/sample-take"
@@ -189,7 +203,10 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-latest, windows-latest]  # macos-latest is arm64
-        python: ["3.11", "3.12", "3.13", "3.14", "3.15"]   # requires-python >= 3.11, every released minor
+        # Every released minor nightly, on tags and on demand; the lowest and highest on push / PR / merge queue. Linux
+        # (above) keeps all five on every run. A free account gets few concurrent macOS runners, shared with nightly.yml:
+        # ten cells queued behind them and GitHub cancelled the ones still unassigned after ~15 min (#355).
+        python: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')) && '["3.11", "3.12", "3.13", "3.14", "3.15"]' || '["3.11", "3.15"]') }}   # requires-python >= 3.11
     defaults: {run: {shell: bash}}
     env: {PYTHONUTF8: "1", PIP_DISABLE_PIP_VERSION_CHECK: "1"}
     steps:
@@ -241,8 +258,7 @@ jobs:
       - name: rushes doctor
         run: '"$VENV_BIN/rushes" doctor'
       - name: First run on the CC0 sample take (README), CPU only
-        # FFmpeg 9.1 (Homebrew, Windows builds) hangs in the AAC encode: issue #11. Non-blocking there until fixed.
-        continue-on-error: true
+        # Blocking: a stuck delivery encode is stopped and retried or fails clearly (#11), it never hangs.
         timeout-minutes: 10
         run: |
           cp -R examples/sample-take "$RUNNER_TEMP/sample-take"

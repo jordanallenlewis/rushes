@@ -85,11 +85,11 @@ def test_legacy_profile_with_only_subtle_sfx_uses_safe_defaults(tmp_path):
     assert prof.get("sound.sfx_max_per_min") == 1
 
 
-@pytest.mark.parametrize("name", ["example-tutorials", "nasa-interview"])
-def test_shipped_example_profiles_inherit_silent_camera_moves(name):
+@pytest.mark.parametrize(("name", "cap"), [("example-tutorials", 1), ("nasa-interview", 6)])
+def test_shipped_example_profiles_inherit_silent_camera_moves(name, cap):
     prof = P.load(name, [str(ROOT / "examples" / "profiles")])
-    assert prof.get("sound.sfx_on") == ["graphics"]
-    assert prof.get("sound.sfx_max_per_min") == 1
+    assert prof.get("sound.sfx_on") == ["graphics"]  # moves stay silent; nasa-interview sounds each of its six cards
+    assert prof.get("sound.sfx_max_per_min") == cap
 
 
 def test_intro_defaults_after_the_hook_but_remains_disabled_without_a_clip():
@@ -130,6 +130,37 @@ def test_extends_chain_and_provenance():
     assert prof.source["audio.true_peak"].endswith("base.toml")
 
 
+@pytest.mark.parametrize(
+    ("keys", "unknown", "hint"),
+    [
+        (["cutt"], "cutt", "did you mean 'cut'?"),
+        (["zzzqqq"], "zzzqqq", "see docs/profile-reference.md"),
+        (["cut", "cut.max_paus", "zzzqqq"], "cut.max_paus", "did you mean 'cut.max_pause'?"),
+    ],
+)
+def test_profile_explain_rejects_unknown_keys(keys, unknown, hint, capsys):
+    from rushes.cli import main
+
+    with pytest.raises(SystemExit) as exc:
+        raise SystemExit(main(["profile", "explain", "talking-head", "--keys", *keys]))
+    assert exc.value.code == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert f"'{unknown}'" in captured.err
+    assert hint in captured.err
+
+
+@pytest.mark.parametrize("key", ["cut", "cut.max_pause"])
+def test_profile_explain_filters_valid_keys(key, capsys):
+    from rushes.cli import main
+
+    assert main(["profile", "explain", "talking-head", "--keys", key]) == 0
+    rows = capsys.readouterr().out.splitlines()
+    assert rows
+    expected = [name for name, _, _ in P.explain(P.load("talking-head")) if name == key or name.startswith(key + ".")]
+    assert [row.split()[0] for row in rows] == expected
+
+
 def test_unknown_key_did_you_mean(tmp_path):
     (tmp_path / "typo.toml").write_text('extends = "talking-head"\n[cut]\nmax_paus = 0.5\n')
     with pytest.raises(P.ProfileError) as e:
@@ -137,10 +168,48 @@ def test_unknown_key_did_you_mean(tmp_path):
     assert "cut.max_paus" in str(e.value) and "max_pause" in str(e.value)
 
 
+def test_removed_thumbnail_keys_load_ignored_with_one_warning_each(tmp_path, capsys, monkeypatch):
+    from rushes import util
+
+    monkeypatch.setattr(util, "QUIET", False)
+    monkeypatch.setattr(P, "_WARNED_DEPRECATED", set())
+    (tmp_path / "legacy-thumbs.toml").write_text(
+        '[thumbnails]\ntext = "auto"\nmax_words = 4\ntemplates = ["thumbnail/split"]\nface_range = [0.5, 0.65]\n'
+    )
+    profile = P.load("legacy-thumbs", [str(tmp_path)])
+    warnings = capsys.readouterr().err
+    for key in ("text", "max_words", "templates", "face_range"):
+        message = f"WARNING: profile key thumbnails.{key} is no longer used and is ignored"
+        assert warnings.count(message) == 1
+        assert profile.get(f"thumbnails.{key}") is None
+    P.load("legacy-thumbs", [str(tmp_path)])  # the studio loads profiles many times a second: warned once per key and process
+    assert capsys.readouterr().err == ""
+
+
+def test_removed_thumbnail_shim_does_not_allow_other_unknown_keys(tmp_path):
+    (tmp_path / "bad-legacy-thumbs.toml").write_text('[thumbnails]\ntext = "auto"\nunknown_legacy_key = true\n')
+    with pytest.raises(P.ProfileError, match="thumbnails.unknown_legacy_key: unknown key"):
+        P.load("bad-legacy-thumbs", [str(tmp_path)])
+
+
 def test_bad_enum_and_type(tmp_path):
     (tmp_path / "bad.toml").write_text('[publish]\nprivacy = "everyone"\n[cut]\nmax_pause = "long"\n')
     errs = P.validate(P.load("bad", [str(tmp_path)], validate_it=False))
     assert any("publish.privacy" in e for e in errs) and any("cut.max_pause" in e for e in errs)
+
+
+def test_generate_provider_tables_validate_and_remain_separate(tmp_path):
+    (tmp_path / "generators.toml").write_text(
+        '[generate]\nenabled = true\nprovider = "api:openai-compatible"\n'
+        '[generate.providers."api:openai-compatible"]\nmodel = "api-model"\nbase_url_env = "IMAGE_URL"\n'
+        'api_key_env = "IMAGE_KEY"\nsizes = ["1024x1024"]\nfields = ["model", "prompt", "n", "size"]\n'
+        '[generate.providers."local:diffusers"]\nmodel = "local-model"\ntimeout_s = 90.0\n'
+    )
+    profile = P.load("generators", [str(tmp_path)])
+    assert profile.get("generate.providers.api:openai-compatible.model") == "api-model"
+    assert profile.get("generate.providers.api:openai-compatible.base_url_env") == "IMAGE_URL"
+    assert profile.get("generate.providers.local:diffusers.model") == "local-model"
+    assert profile.get("generate.providers.local:diffusers.timeout_s") == 90.0
 
 
 def test_set_override_and_hardware():
@@ -173,6 +242,12 @@ def test_brand_file(tmp_path):
     prof = P.load("show", [str(tmp_path)])
     assert prof.get("brand_values.accent_color") == "#ff8800"
     assert prof.get("brand_values.links") == {"Site": "https://example.org"}
+
+
+def test_loading_a_brand_file_as_a_profile_explains_instead_of_crashing(tmp_path):
+    (tmp_path / "brand.toml").write_text('[brand]\nname = "Example Show"\n')
+    with pytest.raises(P.ProfileError, match="brand file, not a profile"):
+        P.load("brand", [str(tmp_path)])
 
 
 def test_diff_and_new(tmp_path):
@@ -210,12 +285,20 @@ def test_reference_doc_independent_of_port_registration_order():
     assert list(json_schema()["properties"]) == list(schema_before["properties"])
 
 
-def test_bokeh_without_matte_is_a_profile_error():
-    """bokeh blurs behind the subject matte: on without matte it would pass every piece through, so refuse it."""
-    with pytest.raises(P.ProfileError) as e:
-        P.load("talking-head", overrides=["bokeh.enabled=true", "matte.enabled=false"])
-    assert "bokeh.enabled" in str(e.value) and "matte.enabled = true" in str(e.value)
+def test_bokeh_without_matte_is_valid_and_skips_at_runtime():
+    """A profile may switch matte off without also finding and switching off bokeh; the stage reports the skip."""
+    prof = P.load("talking-head", overrides=["bokeh.enabled=true", "matte.enabled=false"])
+    assert not P.validate(prof)
     assert not P.validate(P.load("talking-head", overrides=["bokeh.enabled=true", "matte.enabled=true"]))
+
+
+@pytest.mark.parametrize("name", ["talking-head", "screen-tutorial"])
+def test_presenter_finish_defaults(name):
+    prof = P.load(name)
+    assert prof.get("matte.enabled") is False  # opt-in (model download, slow on CPU); bokeh waits for it
+    assert prof.get("skin.enabled") is True and prof.get("skin.rushes") == "auto"
+    assert prof.get("skin.strength") == 0.21 and prof.get("skin.protect_beard") is True
+    assert prof.get("bokeh.enabled") is True and prof.get("bokeh.strength") == 0.45
 
 
 MEDIAPIPE_BOKEH = ["bokeh.enabled=true", "matte.enabled=true", 'matte.engine="matte/mediapipe"']
@@ -271,6 +354,24 @@ def test_loudness_target_from_the_platform_file():
     assert tomllib.loads((P.BUILTIN / "base.toml").read_text())["audio"]["target_lufs"] == "platform"
 
 
+def test_linkedin_platform_preset_loads_and_validates(tmp_path):
+    """platforms = ["linkedin"] loads the built-in preset: LinkedIn's own help page caps a feed video at
+    15 minutes and 4096x2304, 10 fps floor. Nothing LinkedIn does not publish (title/description caps,
+    loudness) is guessed into the file."""
+    (tmp_path / "li.toml").write_text('platforms = ["linkedin"]\n')
+    prof = P.load("li", [str(tmp_path)])
+    assert not P.validate(prof)
+    li = prof.platforms["linkedin"]
+    assert li["max_duration_s"] == 900
+    assert (li["max_width"], li["max_height"]) == (4096, 2304)
+    assert li["min_fps"] == 10 and li["container"] == "mp4"
+    assert "title_max" not in li and "description_max" not in li
+    assert "loudness_reference_lufs" not in li
+    raw = (P.BUILTIN / "platforms" / "linkedin.toml").read_text()
+    assert "linkedin.com/help/linkedin/answer/a548372" in raw
+    assert 'verified = "2026-12-11"' in raw
+
+
 def test_explicit_loudness_wins_over_the_platform(tmp_path):
     assert P.load("short-vertical").get("audio.target_lufs") == -14.0
     prof = P.load("base", overrides=["audio.target_lufs=-16"])
@@ -316,3 +417,14 @@ def test_turning_refine_on_warns():
     assert any("matte.refine = colour" in w and "experimental" in w for w in warnings(prof))
     off = load("talking-head", overrides=["matte.enabled=true"])
     assert not any("matte.refine" in w for w in warnings(off))
+
+
+def test_documented_lumen_and_earshot_provider_keys_validate(tmp_path):
+    (tmp_path / "prov.toml").write_text(
+        '[generate.providers."local:lumen"]\nstyle = "bloom"\nseed = 7\nrender_height = 540\npath = "/opt/lumen"\n'
+        '[generate.providers."local:earshot"]\ncharacter = "calm"\ntheme = "ui"\n'
+        "axes = { bright = 0.5, hard = -0.2, ring = 0, size = 0, space = 0.1, width = 1, energy = -1, motion = 0 }\n"
+    )
+    assert not P.validate(P.load("prov", [str(tmp_path)], validate_it=False))
+    (tmp_path / "bad.toml").write_text('[generate.providers."local:lumen"]\nstyle = "nope"\n')
+    assert P.validate(P.load("bad", [str(tmp_path)], validate_it=False))

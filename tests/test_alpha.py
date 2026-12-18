@@ -119,6 +119,18 @@ def test_feather_blurs_and_preserves_range():
     assert np.array_equal(feather(a, 0), a)
 
 
+def test_mattepost_reset_starts_the_kept_first_frame_at_steady_state():
+    from rushes.picture.alpha import MattePost
+
+    shape = (32, 48)
+    post = MattePost(shape, shape, 2, 1e-3, 0.6, 0.0, tile=16)
+    luma = np.zeros(shape, np.float32)
+    post.push(np.zeros(shape, np.float32), luma)  # discarded range-cache lead context
+    first = post.push(np.ones(shape, np.float32), luma, reset=True)
+    steady = post.push(np.ones(shape, np.float32), luma)
+    assert np.array_equal(first, steady) and np.all(first == 65535)
+
+
 # ---------------------------------------------------------------------------------------- MattePost (tiled, W43)
 def _reference(alphas, lumas, r, eps, s, px):
     """The whole-frame path `run_matte` used before 0.3.0rc2: guided_upsample -> temporal_filter -> feather -> uint16."""
@@ -214,8 +226,7 @@ def test_mattepost_skips_constant_tiles_exactly():
 @given(matte_clips(), st.floats(0, 1), st.sampled_from([0.0, 1.6]), st.integers(1, 8), st.integers(0, 2**31 - 1))
 def test_mattepost_near_fill_stays_within_its_tolerance(clip, s, px, levels, seed):
     """Near-constant tiles (values spanning at most ``near``) are filled with their midpoint: every output sample stays
-    within 2 x near + 1 16-bit levels of the exact path (the temporal blend contracts any carried error by at least
-    0.4 per frame)."""
+    within 2 x near + 1 16-bit levels of the exact path on these changing frames."""
     from rushes.picture.alpha import MattePost
 
     alphas, lumas = clip
@@ -242,3 +253,39 @@ def test_mattepost_near_fill_takes_every_span_of_at_most_near_levels(lo, span):
     if lo + 5 <= 65535:
         mx5 = np.full((8, 8), np.float32(lo + 5) / np.float32(65535), np.float32)
         assert all(v is None for v in p._flat(mn, mx5).values())
+
+
+def test_static_luma_hysteresis():
+    from rushes.picture.alpha import MattePost
+
+    shape = (32, 32)
+    frames = [np.full(shape, v, np.float32) for v in np.linspace(0.96, 1, 14)]
+    lumas = [np.zeros(shape, np.float32) for _ in frames]
+    lumas[-1][:, 16:] = 1
+    post = MattePost(shape, shape, 2, 1e-3, 0.6, 0, tile=16)
+    for a, y, filtered in zip(frames, lumas, temporal_filter(frames, lumas, 0.6)):
+        assert np.all(filtered[:, :16] == frames[0][:, :16])
+        np.testing.assert_allclose(post.push(a, y) / 65535, filtered, atol=1 / 65535)
+    assert np.all(filtered[:, 16:] == 1)
+    assert np.all(list(temporal_filter(frames, lumas, 0))[-1] == 1)
+
+
+def test_static_near_black_recovers_from_model_dip():
+    from rushes.picture.alpha import MattePost
+
+    shape = (32, 32)
+    luma = np.full(shape, 2 / 255, np.float32)
+    frames = [np.full(shape, v, np.float32) for v in (1, 0.2, 1, 1, 1, 1)]
+    post = MattePost(shape, shape, 2, 1e-3, 1, 0, tile=16)
+    expected = (1, 0.6, 0.8, 0.9, 0.95, 0.975)
+    for a, filtered, target in zip(frames, temporal_filter(frames, [luma] * len(frames), 1), expected):
+        np.testing.assert_allclose(filtered, target, atol=1e-6)
+        np.testing.assert_allclose(post.push(a, luma) / 65535, target, atol=1 / 65535)
+
+
+def test_isolated_luma_change_uses_local_mean_motion():
+    dark = np.zeros((32, 32), np.float32)
+    flash = dark.copy()
+    flash[16, 16] = 1
+    out = list(temporal_filter([dark, np.ones_like(dark)], [dark, flash], 1))
+    np.testing.assert_allclose(out[1][16, 16], 0.5 + 8 / 81)

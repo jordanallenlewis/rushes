@@ -281,6 +281,10 @@
               },
               "top": {
                 "type": "integer"
+              },
+              "band_clear": {
+                "type": "boolean",
+                "description": "No re-placed overlay reaches into the caption band (below top)."
               }
             },
             "additionalProperties": false

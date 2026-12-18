@@ -12,5 +12,5 @@ Generated from `components/registry.yaml`. Licence tiers: **core** (may be a har
 - **Used by:** multicam  **Formats:** podcast  **Hardware:** cpu
 - **Fallback:** active-speaker models LR-ASD / Light-ASD / TalkNet-ASD (MIT code, weights unlicensed, research-grade) as optional
 
-TRUE GAP. AutoPod/Descript are paid; podcli is AGPL; podomatic is a README. Diarization segments + min shot length + reaction/wide-shot rules -> EDL/OTIO.
+TRUE GAP. Existing options are paid, AGPL-licensed or only a README. Diarization segments + min shot length + reaction/wide-shot rules -> EDL/OTIO.
 

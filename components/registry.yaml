@@ -17,7 +17,7 @@
 #   used_by: the Rushes stage that calls it.
 
 schema_version: 1
-as_of: '2026-12-08'
+as_of: '2026-12-10'
 components:
 - id: ffmpeg
   stage: foundation
@@ -204,7 +204,7 @@ components:
   - weights-separate
   - attribution
   licence_fit_for_core: core
-  pinned_version: v0.12.0
+  pinned_version: "0.13.0"
   update_source:
     type: pypi
     id: onnx-asr
@@ -256,7 +256,7 @@ components:
   - nc
   - weights-separate
   licence_fit_for_core: plugin
-  pinned_version: v2.1.0
+  pinned_version: "2.2.0"
   update_source:
     type: github
     id: nyrahealth/CrisperWhisper
@@ -579,7 +579,7 @@ components:
   licence: Apache-2.0
   licence_flags: []
   licence_fit_for_core: core
-  pinned_version: v1.3.0
+  pinned_version: "1.4.0"
   update_source:
     type: pypi
     id: mediapipe
@@ -596,6 +596,27 @@ components:
   - cpu
   - apple
   notes: Face landmarks + blendshapes for skin masks, expression picking and reframing.
+- id: onnxconverter-common
+  stage: picture
+  name: ONNX Converter Common
+  repo: https://github.com/microsoft/onnxconverter-common
+  homepage: https://github.com/microsoft/onnxconverter-common
+  licence: MIT
+  licence_flags: []
+  licence_fit_for_core: core
+  pinned_version: v1.16.0
+  update_source:
+    type: pypi
+    id: onnxconverter-common
+  install: pip install onnxconverter-common
+  used_by:
+  - matte
+  fallback: fp32 ONNX inference
+  format_coverage:
+  - all
+  hardware_profiles:
+  - cuda
+  notes: Builds a keep-IO-types fp16 copy of BiRefNet once; the source hash, converter version and converted hash guard its cache.
 - id: colour-science-ffmpeg-lut3d
   stage: picture
   name: colour-science + ffmpeg lut3d (+ OpenColorIO)
@@ -690,6 +711,27 @@ components:
   - cpu
   - cuda
   notes: ~22x real time on one desktop core. No permissive CPU successor beats it (DPDFNet is NC-ND).
+- id: earshot
+  stage: sfx
+  name: earshot (sound effects from words)
+  repo: https://github.com/Leonxlnx/earshot
+  homepage: https://leonxlnx.github.io/earshot-site/
+  licence: MIT (code); rendered sounds free for any use; learned sounds from CC0 / public-domain recordings
+  licence_flags: []
+  licence_fit_for_core: core
+  pinned_version: v1.0.0
+  update_source:
+    type: github
+    id: Leonxlnx/earshot
+  install: uv sync --group earshot (git dependency at the v1.0.0 commit; the PyPI name earshot is another project)
+  used_by:
+  - sfx
+  fallback: the starter pack's synthesised sounds (sound.sfx_source = pack)
+  format_coverage:
+  - all
+  hardware_profiles:
+  - cpu
+  notes: Optional local:earshot provider for the sfx capability (docs/generate.md). CPU only, no model download for make.
 - id: ffmpeg-voice-chain
   stage: audio
   name: ffmpeg voice chain (highpass, adeclick, deesser, acompressor, alimiter)
@@ -763,7 +805,7 @@ components:
   licence: MIT
   licence_flags: []
   licence_fit_for_core: core
-  pinned_version: v1.46.2
+  pinned_version: "1.46.6"
   update_source:
     type: pypi
     id: ffmpeg-normalize
@@ -893,6 +935,33 @@ components:
   - apple
   - cpu
   notes: 'Only commercially plausible local generator (MusicGen and YuE weights are NC). Provenance unproven: optional.'
+- id: wangp
+  stage: broll
+  name: WanGP (user-run generation server for B-roll, stills, music and voice)
+  repo: https://github.com/deepbeepmeep/WanGP
+  homepage: https://github.com/deepbeepmeep/WanGP
+  licence: WanGP Community License 2.0 (free use incl. companies; no embedding in a paid product, no paid hosted access); each model has its own licence
+  licence_flags:
+  - source-available
+  - weights-separate
+  licence_fit_for_core: plugin
+  pinned_version: MCP API 2.1 (server 1.30.0, 2026-12)
+  update_source:
+    type: github-commits
+    id: deepbeepmeep/WanGP
+  install: optional, user-installed and user-run; Rushes talks to its MCP server over HTTP (generate provider local:wangp)
+  used_by:
+  - broll
+  - audio
+  - thumbnails
+  fallback: inserts without a clip are left out; no generated bed; next image provider
+  format_coverage:
+  - all
+  hardware_profiles:
+  - cuda
+  - rocm
+  notes: Never bundled or redistributed (its licence forbids embedding in paid products). docs/how-to/wangp.md. Issue
+    259.
 - id: kenney-audio-packs
   stage: sfx
   name: Kenney audio packs
@@ -914,6 +983,54 @@ components:
   hardware_profiles:
   - cpu
   notes: 'Only CC0 audio may ship in the public repo. Sonniss GDC (royalty-free, no redistribution, no ML training), Mixkit and ZapSplat: point to, never ship.'
+- id: cinetic
+  stage: motion
+  name: Cinetic Studio (optional card renderer, graphics/cinetic)
+  repo: https://github.com/Leonxlnx/cinetic
+  homepage: https://github.com/Leonxlnx/cinetic
+  licence: MIT
+  licence_flags:
+  - attribution
+  licence_fit_for_core: core
+  pinned_version: v3.0.0
+  auto_bump: false
+  update_source:
+    type: github
+    id: Leonxlnx/cinetic
+  install: 'user-installed from upstream: npx skills add Leonxlnx/cinetic --skill cinetic-studio (or copy skills/cinetic-studio), then the rushes[cinetic] extra (skia-python, uharfbuzz)'
+  used_by:
+  - motion
+  fallback: HyperFrames (the built-in renderer)
+  format_coverage:
+  - all
+  hardware_profiles:
+  - cpu
+  notes: 'Never vendored: graphics/cinetic imports kinetic.py and lettering.py from the user''s install at run time ($RUSHES_CINETIC_DIR or an agent skills folder). Its Python tools make no network calls; its Remotion kit (not used) fetches sounds and logos only when asked. Credit Cinetic (MIT) when it draws your cards.'
+- id: lumen
+  stage: motion
+  name: LUMEN (generative shader backdrops)
+  repo: https://github.com/Leonxlnx/lumenshaders
+  homepage: https://lumenshaders.vercel.app
+  licence: MIT
+  licence_flags: []
+  licence_fit_for_core: core
+  pinned_version: 3c544000253721f4da8be28c70e85ddb7911cb3f
+  auto_bump: false
+  update_source:
+    type: manual
+    id: Leonxlnx/lumenshaders (no releases; bump PIN and TREE_DIGEST in rushes/generate/lumen.py)
+  install: rushes tools install lumen   (the upstream tree at the pinned commit, digest-checked; needs rushes[cards])
+  used_by:
+  - motion
+  - thumbnail
+  fallback: the template's plain surface (graphics.backdrop = plain) and the gradient plate (none provider)
+  format_coverage:
+  - all
+  hardware_profiles:
+  - cpu
+  - vulkan
+  notes: Optional local:lumen provider (docs/generate.md). Its own page is driven headless (Playwright Chromium, network
+    refused, seeded); SwiftShader on CPU, about 0.2 s per 960x540 frame. Nothing vendored.
 - id: hyperframes
   stage: motion
   name: HyperFrames
@@ -924,7 +1041,7 @@ components:
   - node22
   - telemetry
   licence_fit_for_core: core
-  pinned_version: v0.10.25
+  pinned_version: "0.10.46"
   update_source:
     type: npm
     id: hyperframes
@@ -1081,7 +1198,7 @@ components:
   licence: MIT
   licence_flags: []
   licence_fit_for_core: core
-  pinned_version: 0.83.2
+  pinned_version: "0.84.0"
   update_source:
     type: npm
     id: '@lottiefiles/dotlottie-web'
@@ -1297,6 +1414,48 @@ components:
   - cuda
   - apple
   notes: ONNX, light. PaddleOCR 3.8 (Apache) more accurate but heavy.
+- id: pytesseract
+  stage: thumbnails
+  name: pytesseract (Tesseract Python adapter)
+  repo: https://github.com/madmaze/pytesseract
+  homepage: https://github.com/madmaze/pytesseract
+  licence: Apache-2.0
+  licence_flags: []
+  licence_fit_for_core: core
+  pinned_version: pytesseract 0.3.13
+  update_source:
+    type: pypi
+    id: pytesseract
+  install: pip install 'rushes[ocr]'; install the tesseract executable with the operating system
+  used_by:
+  - thumbnail screen chrome removal
+  fallback: deterministic horizontal-strip and UI-density heuristics
+  format_coverage:
+  - all
+  hardware_profiles:
+  - cpu
+  notes: The Apache-2.0 Python adapter calls the Apache-2.0 Tesseract program as a subprocess; neither is vendored.
+- id: imagehash
+  stage: thumbnails
+  name: ImageHash
+  repo: https://github.com/JohannesBuchner/imagehash
+  homepage: https://github.com/JohannesBuchner/imagehash
+  licence: BSD-2-Clause
+  licence_flags: []
+  licence_fit_for_core: core
+  pinned_version: ImageHash 4.3.2
+  update_source:
+    type: pypi
+    id: ImageHash
+  install: pip install ImageHash
+  used_by:
+  - thumbnail near-duplicate gate
+  fallback: built-in scipy DCT pHash with the same 64-bit Hamming-distance gate
+  format_coverage:
+  - all
+  hardware_profiles:
+  - cpu
+  notes: Optional convenience implementation; scipy is already a core dependency.
 - id: caption-metadata-lint
   stage: qa
   name: Caption / metadata lint (home)
@@ -1327,7 +1486,7 @@ components:
   licence: Apache-2.0
   licence_flags: []
   licence_fit_for_core: core
-  pinned_version: v1.65.2
+  pinned_version: "1.66.0"
   update_source:
     type: pypi
     id: playwright
@@ -1356,7 +1515,7 @@ components:
   install: optional plugin, user-installed
   used_by:
   - thumbnail-qa
-  fallback: OpenCV spectral-residual saliency (Apache-2.0, opencv-contrib)
+  fallback: spectral-residual saliency (Hou & Zhang 2007; numpy + core OpenCV, Apache-2.0)
   format_coverage:
   - all
   hardware_profiles:
@@ -1482,7 +1641,7 @@ components:
   licence_flags:
   - agpl
   licence_fit_for_core: plugin
-  pinned_version: v2.26.2
+  pinned_version: "2.28.0"
   update_source:
     type: github
     id: gitroomhq/postiz-app
@@ -1532,7 +1691,7 @@ components:
   licence: MIT
   licence_flags: []
   licence_fit_for_core: core
-  pinned_version: v1.7.1
+  pinned_version: "1.7.8"
   update_source:
     type: github
     id: Zhouxiaoka/autoclip
@@ -1686,7 +1845,7 @@ components:
   - podcast
   hardware_profiles:
   - cpu
-  notes: TRUE GAP. AutoPod/Descript are paid; podcli is AGPL; podomatic is a README. Diarization segments + min shot length + reaction/wide-shot rules -> EDL/OTIO.
+  notes: TRUE GAP. Existing options are paid, AGPL-licensed or only a README. Diarization segments + min shot length + reaction/wide-shot rules -> EDL/OTIO.
 - id: pyscenedetect
   stage: broll
   name: PySceneDetect
@@ -1876,6 +2035,7 @@ components:
     type: github-commits
     id: WyattBlue/auto-editor
   install: "vendored in skills/auto-editor (commit 9974393)"
+  auto_bump: false  # vendored: re-vendor the files and move the pin together, by hand
   used_by:
   - cut
   fallback: n/a
@@ -1899,6 +2059,7 @@ components:
     type: github-commits
     id: heygen-com/hyperframes
   install: "vendored in skills/hyperframes without media-use, reverse-any-video, cloud/feedback references (commit ac281ee)"
+  auto_bump: false  # vendored: re-vendor the files and move the pin together, by hand
   used_by:
   - motion
   - captions
@@ -1945,6 +2106,7 @@ components:
     type: github-commits
     id: browser-use/video-use
   install: "vendored in skills/video-use (RULES.md + helpers/timeline_view.py) and src/rushes/vendor/video_use (timeline_view.py for rushes review), commit 43cfc56"
+  auto_bump: false  # vendored: re-vendor the files and move the pin together, by hand
   used_by:
   - plan
   - qa
@@ -1963,7 +2125,7 @@ components:
   licence_flags:
   - telemetry
   licence_fit_for_core: core
-  pinned_version: v0.1.1237
+  pinned_version: "0.1.1489"
   update_source:
     type: github
     id: Forward-Future/scarlet
@@ -1994,6 +2156,7 @@ components:
     type: github-commits
     id: thecraighewitt/skills
   install: "vendored in skills/packaging (8 skills, commit fdbf39b)"
+  auto_bump: false  # vendored: re-vendor the files and move the pin together, by hand
   used_by:
   - package
   - plan
@@ -2126,7 +2289,7 @@ components:
   licence: MIT (Resolve itself proprietary, Studio-only scripting)
   licence_flags: []
   licence_fit_for_core: plugin
-  pinned_version: v5.14.30
+  pinned_version: "11.3.3"
   update_source:
     type: github
     id: samuelgursky/davinci-resolve-mcp
@@ -2140,6 +2303,33 @@ components:
   - cuda
   - apple
   notes: Authors .drt timelines offline; hero-video finishing path only.
+- id: pytorch
+  stage: bokeh
+  name: PyTorch
+  repo: https://github.com/pytorch/pytorch
+  homepage: https://pytorch.org
+  licence: BSD-3-Clause
+  licence_flags: []
+  licence_fit_for_core: core
+  pinned_version: 2.9.1
+  update_source:
+    type: pypi
+    id: torch
+  install: pip install "rushes[gpu]" (or the torch build for your GPU from pytorch.org)
+  used_by:
+  - bokeh
+  - skin
+  fallback: each stage's numpy frame path on the CPU (same equations, the reference)
+  format_coverage:
+  - all
+  hardware_profiles:
+  - cuda
+  - rocm
+  - mps
+  notes: Optional. Runs bokeh's static-plate frame work (composite, grain, QA proxies) on any torch GPU device (CUDA,
+    ROCm, Apple MPS, Intel XPU); `hardware.accel = "cpu"` or no GPU keeps the numpy path. Runs skin evening's
+    per-frame filters on CUDA, ROCm or Apple MPS (`skin.device`), the same frames as the numpy path to float32 rounding.
+    Also used by generate-local.
 
 # Model weights fetched by `rushes models fetch <id>` (never hosted by Rushes; every file is an upstream release with a
 # sha256 and size pin; a wrong hash stores nothing). tier: core = permissive licence; plugin = needs --accept-licence.
@@ -2215,13 +2405,25 @@ models:
   licence: Apache-2.0
   tier: core
   core_set: true
-  used_by: skin; places the skin mask (eyes, brows, lips, nostrils cut out)
+  used_by: skin masks; thumbnail EAR, expression, pose and distinct-expression scoring
   files:
   - name: face_landmarker.task
     url: https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task
     sha256: 64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff
     size: 3758596
   notes: Versioned path (float16/1); 'latest' served the same bytes on 2026-12-09.
+- id: face-landmarker
+  name: MediaPipe face landmarker (jawOpen lip-sync signal, float16)
+  licence: Apache-2.0
+  tier: core
+  core_set: true
+  used_by: per-rush picture/audio sync measurement and master lip-sync QA
+  files:
+  - name: face_landmarker.task
+    url: https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task
+    sha256: 64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff
+    size: 3758596
+  notes: Versioned path (float16/1); the sync probe keeps this separate from the general face-landmark model id.
 - id: birefnet-portrait
   name: BiRefNet portrait ONNX (rembg release v0.0.0, epoch 150)
   licence: MIT

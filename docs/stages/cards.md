@@ -37,7 +37,9 @@ Profile paths are relative to the profile file; paths in `edits.json` are relati
 objects may be placed under `cards` in `edits.json`. Local material paths are not GUI safe-set keys.
 
 Each match is sentence-bounded and clamped to `min_s`--`max_s`. The take's own screen recording is never turned into a
-source card. The registered card box makes captions, later graphics, and camera moves avoid it.
+source card. The registered card box makes later graphics and camera moves avoid it. The card itself keeps out of the
+caption band (`captions.place = "band"`): it moves up, or shrinks into the room above the band, with a `decided`
+event; the captions never move for it.
 
 ## Local capture
 

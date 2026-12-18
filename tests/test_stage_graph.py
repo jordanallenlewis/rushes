@@ -54,15 +54,18 @@ def test_owner_examples_hold_on_the_derived_graph(stages):
         # package after the transcript and the plan, not the master
         assert _waits(g, "package", "transcribe") and _waits(g, "package", "plan")
         assert not _waits(g, "package", "render") and not _waits(g, "package", "captions"), name
-        # shorts reframe from the mezzanine qa keeps for them (0.3): they follow qa; splitting the selection out to
-        # run before the master is a follow-up (ADR 0020, streaming scope)
-        assert _waits(g, "shorts", "qa"), name
-        # captions after cut + transcribe; never waits for skin or bokeh
+        # shorts rebuild from the layers the master is made of, never the master: they run beside the render (#384)
+        assert not _waits(g, "shorts", "render") and not _waits(g, "shorts", "qa"), name
+        # captions after cut + transcribe; never waits for bokeh. The camera card shows skin's retouched camera, so
+        # captions (placed around the card) wait for skin only when both the card and skin are on
         assert _waits(g, "captions", "cut") and _waits(g, "captions", "transcribe")
-        assert not _waits(g, "captions", "skin") and not _waits(g, "captions", "bokeh"), name
+        prof = _profile(*over)
+        card_skin = bool(prof.get("camoverlay.enabled")) and bool(prof.get("skin.enabled"))
+        assert _waits(g, "captions", "skin") == card_skin and not _waits(g, "captions", "bokeh"), name
         # audio and captions never wait for the matte unless the cut-out needs it
         assert not _waits(g, "audio", "matte"), name
-        assert _waits(g, "captions", "matte") == (name == "cutout"), name
+        # (or when the card shows skin's camera and skin bounds its mask by the matte)
+        assert _waits(g, "captions", "matte") == (name == "cutout" or (card_skin and bool(prof.get("matte.enabled")))), name
         # everything that reads the EDL waits for scan, which may rewrite it
         for s in ("audio", "captions", "matte", "render", "thumbnails", "shorts", "package"):
             assert _waits(g, s, "scan"), (name, s)
@@ -79,6 +82,27 @@ def test_render_waits_for_source_cards_when_enabled(stages):
     prof = _profile("cards.enabled=true")
     assert "work/cards/**" in stages["render"].need_list(prof)
     assert _waits(stage_graph(prof, stages), "render", "cards")
+
+
+# The final composite and its partial file (docs/explanation/pipeline-order.md): render writes it, qa gates it.
+COMPOSITE = ("out/master.mp4", "out/master.part.mp4")
+# Stages allowed to wait for the render: qa (the gate) and, until #384 moves the mezzanine cleanup out of qa, shorts.
+WAIT_FOR_RENDER = {"qa", "shorts"}
+
+
+def test_the_final_composite_is_a_leaf(stages):
+    """Derived outputs compose from the layers; no stage but qa reads the master, and only the gate (and shorts, #384)
+    waits for the render. A new output that needs the master needs a layer instead (pipeline-order.md)."""
+    for name, over in PROFILES.items():
+        prof = _profile(*over)
+        g = stage_graph(prof, stages)
+        for st in stages.values():
+            if st.name in ("render", "qa"):
+                continue
+            bad = [n for n in st.need_list(prof) for c in COMPOSITE if matches(n, c)]
+            assert not bad, f"{name}: {st.name} reads the final composite through {bad}"
+        waiting = {s for s in STAGE_NAMES if _waits(g, s, "render")}
+        assert waiting <= WAIT_FOR_RENDER, f"{name}: {sorted(waiting - WAIT_FOR_RENDER)} wait for the render"
 
 
 def test_concurrent_stages_never_write_the_same_file(stages):
@@ -127,6 +151,16 @@ def test_recorded_access_matches_declarations(sample_run, stages):
 
 
 @pytest.mark.e2e
+def test_no_stage_but_render_and_qa_opens_the_master(sample_run):
+    """The recorded file access of the sample-take run, independent of the declarations: only render (which writes it)
+    and qa (the gate) touch out/master.mp4."""
+    rec = json.loads((sample_run.base / "access.json").read_text())
+    assert "render" in rec and "qa" in rec, sorted(rec)
+    readers = sorted(n for n, acc in rec.items() if n not in ("render", "qa") and set(acc["read"]) & set(COMPOSITE))
+    assert not readers, f"{readers} read the final composite"
+
+
+@pytest.mark.e2e
 def test_qa_provenance_lists_only_what_the_master_came_from(sample_run):
     """Review: out/qa.json is the same in a serial and a DAG run, whichever stages happened to finish before qa: its
     engines, programs and notices cover qa and the stages qa depends on, never a derivative that ran beside it."""
@@ -146,3 +180,13 @@ def test_qa_reads_only_the_records_of_the_stages_it_depends_on(ctx_factory):
     done = {"status": "done", "engines": [{"engine": "x/y", "backend": "cpu"}], "notices": [{"message": "m"}]}
     state = {"stages": {n: dict(done) for n in ("thumbnails", "render", "package", "ingest", "shorts", "qa")}}
     assert list(master_records(ctx, state)) == ["ingest", "render", "qa"]
+
+
+def test_every_stage_is_imported_before_any_test_can_patch_media():
+    """conftest imports every stage module up front, so none is first imported (binding ``rushes.media`` names such as
+    ``probe``) while a test has those names monkeypatched."""
+    import sys
+
+    from rushes.pipeline import MODULES
+
+    assert [m for m in MODULES.values() if f"rushes.stages.{m}" not in sys.modules] == []

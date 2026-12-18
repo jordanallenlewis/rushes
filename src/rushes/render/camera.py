@@ -18,17 +18,20 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
-EASES = ("linear", "ease-in-out", "ease-out", "hold")
+EASES = ("linear", "ease-in-out", "ease-in", "ease-out", "hold")
 IDENTITY = (1.0, 0.5, 0.5)
 
 
 def ease(name: str, u: float) -> float:
-    """Eased progress 0..1 at ``u`` (0..1). ``hold`` stays at the start (a punch-in holds its scale)."""
+    """Eased progress 0..1 at ``u`` (0..1). ``hold`` stays at the start (a punch-in holds its scale). ``ease-in`` and
+    ``ease-out`` are the two halves of one move that runs across a cut (the flow): their speeds meet the linear middle."""
     u = min(1.0, max(0.0, float(u)))
     if name == "linear":
         return u
     if name == "ease-in-out":
         return 0.5 - 0.5 * math.cos(math.pi * u)
+    if name == "ease-in":
+        return u * u
     if name == "ease-out":
         return 1.0 - (1.0 - u) ** 2
     if name == "hold":
@@ -41,6 +44,8 @@ def _ease_expr(name: str, u: str) -> str:
         return f"({u})"
     if name == "ease-in-out":
         return f"(0.5-0.5*cos(PI*{u}))"
+    if name == "ease-in":
+        return f"pow({u},2)"
     if name == "ease-out":
         return f"(1-pow(1-{u},2))"
     if name == "hold":
@@ -189,7 +194,8 @@ def _param_expr(segs: list[Seg], at: int, which: str) -> str:
         c0, c1 = (g.c0[0], g.c1[0]) if axis == "x" else (g.c0[1], g.c1[1])
         c = f"({_num(c0)}+{_num(c1 - c0)}*{v})"
         size = "W" if axis == "x" else "H"
-        lo = f"clip({c}-0.5/{s},0,1-1/{s})"
+        # max(0, ...): at s == 1 rounding can leave 1-1/s at -2e-16, and ffmpeg clip() is NaN when min > max
+        lo = f"clip({c}-0.5/{s},0,max(0,1-1/{s}))"
         far = which in ("x1", "x3") if axis == "x" else which in ("y2", "y3")
         val = f"{size}*({lo}+1/{s})" if far else f"{size}*{lo}"
         expr = f"if(between(in-1,{g.f0 - at},{g.f1 - 1 - at}),{val},{expr})"

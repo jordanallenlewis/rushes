@@ -16,7 +16,7 @@ fake adapters.
 
 ## Decision
 A hybrid of A and C:
-- **One port per stage family** (`matte`, `transcribe`, `depth`, `graphics`, `thumbnail_render`, ...): a frozen typed
+- **One port per stage family** (`matte`, `transcribe`, `depth`, `graphics`, ...): a frozen typed
   request, a typed result, and `run(req, ctx) -> result`. Stages call only `engines.select(family, profile)` and
   `run_cached(req)`. Families are rare; engines are common, so the engine author's case is the easy one: a decorator on
   a function plus a params schema.

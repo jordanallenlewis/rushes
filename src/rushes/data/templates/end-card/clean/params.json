@@ -2,7 +2,7 @@
   "name": "end-card/clean",
   "kind": "end-card",
   "licence": "Apache-2.0",
-  "description": "A closing line and a next step, over the last seconds.",
+  "description": "A full-frame closing card (a closing line and a credit or next step) over the last seconds; it fades in over the last shot.",
   "params": {
     "title": {
       "type": "string",
@@ -14,18 +14,14 @@
       "type": "string",
       "default": "End card subtitle",
       "maxLength": 64,
-      "description": "A next step; empty hides it."
+      "description": "A credit line or a next step; empty hides it."
     }
   },
   "box": {
-    "w": 0.46,
-    "h": 0.28
+    "w": 1.0,
+    "h": 1.0
   },
   "anchors": [
-    "top-left",
-    "top-right",
-    "bottom-left",
-    "bottom-right",
     "center"
   ],
   "hold": {
@@ -34,7 +30,7 @@
   },
   "colors": {
     "text": "#ffffff",
-    "surface": "#15181de6",
+    "surface": "#0f1216",
     "accent": "#d9dde3"
   },
   "motion": {

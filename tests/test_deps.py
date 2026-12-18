@@ -48,8 +48,18 @@ def test_bump_preserves_comments(tmp_path):
 
 
 def test_docs_generated():
+    """docs/components/ is generated from the registry: every page matches and nothing extra is committed."""
     pages = deps.docs_markdown(deps.load(REG))
     assert "README.md" in pages and len(pages) > 10
+    docs = ROOT / "docs" / "components"
+    fix = "run: rushes deps docs"
+    committed = {p.name for p in docs.iterdir() if p.is_file()}
+    assert not (missing := sorted(set(pages) - committed)), f"pages not committed: {missing}; {fix}"
+    assert not (extra := sorted(committed - set(pages))), (
+        f"committed pages with no generated counterpart: {extra}; delete them, then {fix}"
+    )
+    stale = sorted(name for name, md in pages.items() if (docs / name).read_text() != md)
+    assert not stale, f"stale pages in docs/components: {stale}; {fix}"
 
 
 def _reg(p, tag: str):
@@ -89,3 +99,19 @@ def test_registry_path_last_resort_is_the_working_folder_then_a_clear_error(tmp_
         raise AssertionError("expected FileNotFoundError")
     cwd = _reg(tmp_path / "components" / "registry.yaml", "cwd")
     assert deps.registry_path(pkg_dir=pkg) == cwd
+
+
+def test_vendored_components_are_never_auto_bumped(monkeypatch):
+    """A vendored copy's pin is the revision in the repo; the nightly job must not move it without the files."""
+    from rushes import deps
+
+    vendored = [c for c in deps.load() if str(c.get("install", "")).startswith("vendored")]
+    assert len(vendored) >= 4
+    for c in vendored:
+        assert c.get("auto_bump") is False, c["id"]
+    (c,) = [c for c in vendored if c["id"] == "auto-editor-official-skills"]
+    monkeypatch.setattr(deps, "latest", lambda src: "0123456789abcdef")
+    row = deps.check_one(c)
+    assert row["status"] == "outdated" and row["auto_bump"] is False  # still reported, never bumped unattended
+    free = dict(c, auto_bump=None)
+    assert deps.check_one(free)["auto_bump"] is True  # the opt-out is what stops it, not the pin's shape

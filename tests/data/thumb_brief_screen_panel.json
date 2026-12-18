@@ -1,0 +1,50 @@
+{
+  "schema": "rushes.thumb-brief/1",
+  "canvas": {"width": 640, "height": 360},
+  "plate": {
+    "file": "plate.png", "flip": false, "anchor": [0.5, 0.5], "zoom": 1.0,
+    "tone": 0.9, "saturation": 1.15, "contrast": 1.1, "brightness": 0.0,
+    "vignette": 0.2, "darken_pools": [{"cx": 470, "cy": 130, "rx": 180, "ry": 170, "k": 0.35}]
+  },
+  "subject": {
+    "rgb": "subject.png", "alpha": "subject-alpha.png", "crop": [0, 0, 220, 300],
+    "scale": 1.0, "squeeze": 0.96, "placement": [490, 105], "head_anchor": [110, 75], "flip": false,
+    "retouch": {
+      "enabled": true, "strength": 1.0
+    },
+    "grade": {
+      "black_point": 0.02, "black_floor": 0.04, "s_curve": 0.38, "skin_vibrance": 0.12,
+      "face": {"cx": 110, "cy": 75, "rx": 62, "ry": 68},
+      "local_contrast": 0.12, "contrast": 1.05, "warmth": [2, 3], "warmth_end_y": 150,
+      "face_local_sharpen": 0.22, "face_sharpen_radius": 16,
+      "eye_mouth_sharpen": 0.8, "eye_mouth_radius": 2,
+      "eye_mouth_regions": [
+        {"cx": 88, "cy": 65, "rx": 14, "ry": 7}, {"cx": 132, "cy": 65, "rx": 14, "ry": 7},
+        {"cx": 110, "cy": 105, "rx": 24, "ry": 8}
+      ],
+      "global_sharpen": 0.2, "body_start_y": 145, "body_end_y": 290,
+      "body_darken": 0.2, "body_saturation": 0.35, "body_s_curve": 0.35, "body_cast": [-0.02, 0, 0.03]
+    },
+    "rims": {
+      "side": -1, "hot": [1, 0.5, 0.2], "cool": [0.35, 0.8, 1], "opacity": [0.45, 0.3],
+      "width": 6, "power": 3, "bounce": 0.0
+    },
+    "edge_cleanup": {
+      "estimate_foreground": false, "band_darken": 0.08, "band_width": 5, "light_wrap": 0.0,
+      "contact_shadow": 0.5, "shadow_blur": 24, "shadow_offset": [16, 12]
+    }
+  },
+  "panel": {
+    "file": "panel.png", "crop": [0, 0, 300, 180], "tilt": -3, "perspective": 0.06,
+    "x": 8, "y": 165, "width": 330, "glow": [0.2, 0.85, 1]
+  },
+  "headline": {
+    "order": "behind", "tuck": true,
+    "lines": [
+      {"text": "BUILD", "x": 20, "y": 8, "max_width": 270, "start_size": 92, "style": "white", "glow": false, "extrude": [0, 0, 0], "depth": 8, "stroke": 6},
+      {"text": "THE", "x": 280, "y": 8, "max_width": 120, "start_size": 92, "style": "cyan", "glow": [0.2, 0.9, 1], "extrude": [0, 0.2, 0.3], "depth": 9, "stroke": 6},
+      {"text": "THING", "x": 20, "y": 90, "max_width": 370, "start_size": 112, "style": {"top": [1, 0.84, 0.3], "bottom": [1, 0.2, 0.05]}, "glow": [1, 0.35, 0.08], "extrude": [0.45, 0.08, 0], "depth": 12, "stroke": 7}
+    ]
+  },
+  "output_sizes": [320]
+}

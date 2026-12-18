@@ -20,7 +20,9 @@ serves the same schema under `data.events.json_schema`.
 `"schema": "rushes.event/1"`, and the envelope is the line with `rushes_json`. Logs and the human `OK` / `FAILED`
 lines go to stderr.
 
-`work/events.ndjson` holds the **current or latest run**. It is truncated when a run starts, under the run lock. A
+`work/events.ndjson` holds the **current or latest run**. It starts empty when a run starts, under the run lock; the
+previous run's stream first moves to `work/events/<run id>.ndjson` (the newest 20 are kept), so an earlier pass, such
+as the one before a qa auto-fix re-run, can still be reviewed. A
 reader that attaches late, such as a UI opened in the middle of a run or an agent resuming a session, reads the file
 from the top and then follows it. Each line is flushed as it is written. The run is over when a `run_end` line
 appears. Earlier runs are summarised in `state.json`, and their events are not kept.
@@ -65,7 +67,7 @@ Every event has `schema`, `type`, `seq`, `t` (Unix seconds), `run` and `stage` (
 | `run_start` | `stages` (this run's stages, in order), `take`, `outdir`, `profile`, `mode` (`serial` or `dag`), `deps` (stage -> the stages it waits for), `stage_plan` (heavy stage -> preflight engine, concrete model, lane, candidates, decision and remote cold-start wait) |
 | `waiting` | before a stage starts: `waits_on` (missing inputs, or `slot:<lane>` / `memory` / `placement`), `lane` once placed |
 | `start` | `layer` (source, words, safety, picture, gate, derived), `index` of `of`, `lane` (`cpu`, `gpu:<backend>`, `remote:<machine>`) |
-| `progress` | each when known: `fraction` (0-1), `piece` of `pieces` (0-based: the piece just finished; absent on progress inside a piece), `frames` (done so far), `fps`, `eta_s`, `message` |
+| `progress` | each when known: `fraction` (0-1), `piece` of `pieces` (0-based: the piece just finished; absent on progress inside a piece), `frames` (done so far), `fps`, `eta_s`, `message`; `heartbeat: true` marks a runner-generated update for an otherwise silent stage |
 | `preview` | `path` (relative to the run folder), `kind` (`image` / `video`), `piece` |
 | `gate` | `gate` (the name in `out/qa.json`, or `render.frame_count` / `render.av_duration`), `ok`, `warn_only` |
 | `frame` | a live frame: `path` (`work/live/<stage>.jpg`, run-relative), `kind` (`frame`, `matte`: the source with the mask laid over it, `overlay`), and when known `t_out` (output seconds) and `piece` |

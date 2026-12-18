@@ -283,3 +283,141 @@ def test_warmth_guard_accounts_for_boom_headroom_used_by_eq(ctx_factory, tmp_pat
     assert 0 <= info["bell_db"] < 1.45
     assert finished_rise <= BOOM_SOURCE_RISE
     assert _qa(ctx_factory, tmp_path, voice, source).gates["boom"]
+
+
+def test_low_shelf_response():
+    from rushes.audio.dsp import lowshelf_sos
+
+    _, h = signal.sosfreqz(lowshelf_sos(150, -3.0, SR), worN=[0, 150, 3000], fs=SR)
+    assert 20 * np.log10(abs(h)) == pytest.approx([-3.0, -1.5, 0.0], abs=0.01)
+
+
+def test_boom_match_corrects_leveler_rise_on_voice_bus(tmp_path):
+    from rushes.audio.chain import BOOM_MATCH_MAX, finish
+    from rushes.audiolab import BOOM_SOURCE_RISE, tone_ratios
+
+    # The compressor pulls down loud mid-band syllables more than the quiet low notes.
+    t = np.arange(6 * SR) / SR
+    x = np.where(t % 3 < 2.25, 0.1 * np.sin(2 * np.pi * 100 * t), 0.325 * np.sin(2 * np.pi * 900 * t))
+    src = tmp_path / "voice.wav"
+    sf.write(src, x, SR, subtype="FLOAT")
+    cfg = {"highpass": 0, "denoise": "off", "deplosive": False, "expander": False, "warmth": False, "deesser": False}
+    rep = finish(src, [], cfg, tmp_path)
+    info = rep["stages"]["boom_match"]
+    source = tone_ratios(x, SR)["sub150_ratio"]
+    assert info["before_sub150_ratio"] > max(-6.0, source + BOOM_SOURCE_RISE)
+    assert -BOOM_MATCH_MAX <= info["shelf_db"] < 0
+    voice, sr = sf.read(tmp_path / "voice_bus.wav", dtype="float32")
+    after = tone_ratios(voice, sr)["sub150_ratio"]
+    assert after == info["after_sub150_ratio"]
+    assert round(after - source, 2) <= BOOM_SOURCE_RISE - 0.1
+
+
+def test_boom_match_leaves_a_bassy_source_unchanged():
+    from rushes.audio.chain import boom_match
+
+    x = _voiced(100.0)
+    y, info = boom_match(x, SR, x)
+    assert info["before_sub150_ratio"] > -6.0
+    assert info["shelf_db"] == 0
+    assert np.array_equal(x, y)
+
+
+def test_boom_match_leaves_audio_just_under_limit_unchanged():
+    from rushes.audio.chain import boom_match
+
+    t = np.arange(3 * SR) / SR
+    ref = 0.1 * np.sin(2 * np.pi * 1000 * t)
+    x = (ref + 0.0575 * np.sin(2 * np.pi * 100 * t)).astype(np.float32)
+    y, info = boom_match(x, SR, ref)
+    assert info["before_sub150_ratio"] == -6.04
+    assert info["limit_db"] == -6.0
+    assert info["shelf_db"] == 0
+    assert np.array_equal(x, y)
+
+
+def _bass_with_transients(burst_gain: float) -> np.ndarray:
+    t = np.arange(4 * SR) / SR
+    bursts = np.sin(2 * np.pi * 3000 * t) * (t % 0.5 < 0.002)
+    return (0.05 * (np.sin(2 * np.pi * 100 * t) + burst_gain * bursts)).astype(np.float32)
+
+
+def test_boom_match_skips_unreachable_cut():
+    from rushes.audio.chain import boom_match
+
+    x = _bass_with_transients(3)
+    ref = 0.1 * np.sin(2 * np.pi * 1000 * np.arange(len(x)) / SR)
+    y, info = boom_match(x, SR, ref)
+    assert info["unreachable"]
+    assert info["after_sub150_ratio"] == info["before_sub150_ratio"] > info["limit_db"]
+    assert info["shelf_db"] == 0
+    assert np.array_equal(x, y)
+
+
+def test_boom_match_preserves_centred_peak_headroom(tmp_path):
+    from rushes.audio.chain import CENTRE_DB, finish
+    from rushes.audio.dsp import integrated_loudness, true_peak_db
+    from rushes.audiolab import tone_ratios
+
+    src = tmp_path / "voice.wav"
+    sf.write(src, _bass_with_transients(9.25), SR, subtype="FLOAT")
+    cfg = {
+        "target_lufs": -14.0,
+        "true_peak": -1.5,
+        "highpass": 0,
+        "denoise": "off",
+        "deplosive": False,
+        "expander": False,
+        "warmth": False,
+        "compress": False,
+        "deesser": False,
+        "tone_match": False,
+    }
+
+    def centred_peak(work: Path) -> float:
+        voice, sr = sf.read(work / "voice_bus.wav", dtype="float32")
+        return true_peak_db(voice, sr) + cfg["target_lufs"] - integrated_loudness(voice, sr) - CENTRE_DB
+
+    baseline = tmp_path / "baseline"
+    # Disable matching for the comparison only.
+    finish(src, [], cfg | {"max_boom": 0.0}, baseline)
+    rep = finish(src, [], cfg, tmp_path)
+    boom = rep["stages"]["boom_match"]
+    assert 1 <= len(boom["rounds"]) <= 2
+    assert boom["rounds"][0]["peak_catcher"]["gr_max_db"] > 0
+    voice, sr = sf.read(tmp_path / "voice_bus.wav", dtype="float32")
+    assert boom["after_sub150_ratio"] == tone_ratios(voice, sr)["sub150_ratio"]
+    peak = centred_peak(tmp_path)
+    assert peak <= centred_peak(baseline) + 0.1
+    assert peak <= cfg["true_peak"] - 0.1
+    assert rep["limiter_share"] <= 0.05
+
+    # Stronger bursts make the target unreachable after the initial catch. The
+    # warning must survive finish(), and no shelf or extra catch may touch the bus.
+    sf.write(src, _bass_with_transients(16), SR, subtype="FLOAT")
+    finish(src, [], cfg | {"max_boom": 0.0}, baseline)
+    skipped = finish(src, [], cfg, tmp_path)
+    info = skipped["stages"]["boom_match"]
+    assert info["unreachable"] and not info["rounds"]
+    assert any("unreachable" in step for step in skipped["steps"])
+    assert np.array_equal(sf.read(tmp_path / "voice_bus.wav")[0], sf.read(baseline / "voice_bus.wav")[0])
+
+
+def test_boom_match_warns_when_two_rounds_do_not_reach_the_limit(tmp_path, monkeypatch):
+    from rushes.audio import chain
+
+    # every round cuts, and peak catching always puts the share back over the limit
+    monkeypatch.setattr(
+        chain,
+        "boom_match",
+        lambda x, sr, ref, max_boom=chain.BOOM_MAX: (x, {"shelf_db": -0.1, "limit_db": -6.0, "before_sub150_ratio": -5.0}),
+    )
+    monkeypatch.setattr(chain, "tone_ratios", lambda x, sr: {"sub150_ratio": -5.0})
+    t = np.arange(3 * SR) / SR
+    src = tmp_path / "voice.wav"
+    sf.write(src, 0.2 * np.sin(2 * np.pi * 900 * t), SR, subtype="FLOAT")
+    cfg = {"highpass": 0, "denoise": "off", "deplosive": False, "expander": False, "warmth": False, "deesser": False}
+    rep = chain.finish(src, [], cfg, tmp_path)
+    boom = rep["stages"]["boom_match"]
+    assert len(boom["rounds"]) == 2 and boom["round_limit_reached"]
+    assert any("still over the limit after two rounds" in w for w in rep["warnings"])

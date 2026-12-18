@@ -5,11 +5,24 @@ from __future__ import annotations
 import math
 from copy import deepcopy
 
+import numpy as np
+
 from .decision_id import decision_key, ms
 from .timeline import from_dicts, to_output
 
 MIN_HOOK_S = 4.0
 MAX_HOOK_S = 20.0
+ENERGY_HOP_S = 0.01
+MIN_STING_TAIL_S = 0.16
+
+
+def speech_floor_db(envelope: np.ndarray) -> float:
+    """Relative speech floor for a 10 ms dBFS envelope."""
+    levels = np.asarray(envelope, dtype=float)
+    levels = levels[np.isfinite(levels)]
+    if not levels.size:
+        return math.inf
+    return max(float(np.percentile(levels, 20)) + 8.0, float(np.percentile(levels, 95)) - 35.0)
 
 
 def _salience_sid(salience: object) -> int | None:
@@ -37,8 +50,10 @@ def _salience_sid(salience: object) -> int | None:
     return None
 
 
-def _sentence_boundary(sentence: dict, words: list[dict], pieces: list[dict], fps: float) -> tuple[int, float, float] | None:
-    """Return ``(output frame, take time, spoken end in output time)`` in the clean word gap after ``sentence``."""
+def _sentence_boundary(
+    sentence: dict, words: list[dict], pieces: list[dict], fps: float, energy: np.ndarray | None = None
+) -> tuple[int, float, float, float, float | None, bool] | None:
+    """Return the frame and energy-backed tail in the clean word gap after ``sentence``."""
     ps = from_dicts(pieces, fps)
     w1 = int(sentence["w1"])
     if w1 >= len(words):
@@ -49,23 +64,39 @@ def _sentence_boundary(sentence: dict, words: list[dict], pieces: list[dict], fp
         return None
     nxt = words[w1 + 1] if w1 + 1 < len(words) else None
     lo = float(last["t1"])
-    hi = float(nxt["t0"]) if nxt is not None else lo
-    take = lo
+    hi = float(nxt["t0"]) if nxt is not None else lo + 0.6
+    cap = hi - 0.02
+    speech_end = None
+    if energy is not None and len(energy):
+        floor = speech_floor_db(energy)
+        a = max(0, math.floor((lo - 0.05) / ENERGY_HOP_S))
+        b = min(len(energy), math.ceil(cap / ENERGY_HOP_S))
+        voiced = np.flatnonzero(np.asarray(energy[a:b]) > floor)
+        if voiced.size:
+            speech_end = min(cap, (a + int(voiced[-1]) + 1) * ENERGY_HOP_S)
+    wanted = max(lo + MIN_STING_TAIL_S, (speech_end + 0.06) if speech_end is not None else -math.inf)
+    tight = wanted > cap + 1e-9
+    take = min(wanted, cap)
+    if take < lo - 1e-9:
+        return None
     p = next((p for p in ps if p.src0 - 1e-6 <= take <= p.src1 + 1e-6), None)
     if p is None:
         # A cut already exists in this gap: use its output edge. It is safe by the cut validator.
-        p = next((p for p in ps if p.src1 + 1e-6 >= lo), None)
+        p = next((p for p in reversed(ps) if lo - 1e-6 <= p.src1 <= cap + 1e-6), None)
         if p is None:
             return None
-        return p.f1, p.src1, float(spoken_end)
+        chosen = float(p.src1)
+        return p.f1, chosen, float(spoken_end), max(0.0, chosen - lo), speech_end, tight or chosen < wanted - 1e-9
     f = math.ceil((p.out0 + take - p.src0) * fps - 1e-9)
+    cap_f = math.floor((p.out0 + cap - p.src0) * fps + 1e-9)
+    f = min(f, cap_f)
     f = min(p.f1, max(p.f0, f))
     take = p.src0 + (f - p.f0) / fps
-    if nxt is not None and take > hi + 1e-6:
+    if take > cap + 1e-6:
         return None
     if any(float(w["t0"]) + 1e-6 < take < float(w["t1"]) - 1e-6 for w in words):
         return None
-    return f, take, float(spoken_end)
+    return f, take, float(spoken_end), max(0.0, take - lo), speech_end, tight
 
 
 def _split_and_shift(
@@ -105,6 +136,7 @@ def place_intro(
     *,
     requested: str,
     salience: object = None,
+    energy: np.ndarray | None = None,
 ) -> tuple[list[dict], dict | None]:
     """Place a sting after a complete kept sentence, or record why ``after_hook`` fell back to the start.
 
@@ -113,11 +145,11 @@ def place_intro(
     if requested != "after_hook" or intro_frames <= 0:
         return deepcopy(pieces), None
     kept = {int(s) for p in pieces for s in p.get("sids", [])}
-    candidates: list[tuple[dict, tuple[int, float, float]]] = []
+    candidates: list[tuple[dict, tuple[int, float, float, float, float | None, bool]]] = []
     for s in sentences:
         if int(s["id"]) not in kept:
             continue
-        b = _sentence_boundary(s, words, pieces, fps)
+        b = _sentence_boundary(s, words, pieces, fps, energy)
         if b is not None and b[2] <= MAX_HOOK_S + 1e-6:
             candidates.append((s, b))
     sal_sid = _salience_sid(salience)
@@ -139,7 +171,7 @@ def place_intro(
             "frames": int(intro_frames),
             "duration": round(intro_frames / fps, 6),
         }
-    sentence, (at_frame, at_take, spoken_end) = chosen
+    sentence, (at_frame, at_take, spoken_end, tail_s, speech_end, tight) = chosen
     sid = int(sentence["id"])
     reason = (
         f"salience picked sentence {sid}; sting at its clean sentence boundary {at_frame / fps:.2f} s"
@@ -159,6 +191,9 @@ def place_intro(
         "at_frame": int(at_frame),
         "at": round(at_frame / fps, 6),
         "at_take": round(at_take, 6),
+        "tail_s": round(tail_s, 6),
+        "speech_end": round(speech_end, 6) if speech_end is not None else None,
+        "tight": tight,
         "frames": int(intro_frames),
         "duration": round(intro_frames / fps, 6),
         "reason": reason,

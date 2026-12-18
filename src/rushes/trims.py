@@ -18,6 +18,7 @@ import re
 
 import numpy as np
 
+from . import edges
 from .decision_id import decision_key, digest, ms
 
 KINDS = ("filler", "repeat", "false_start")
@@ -38,10 +39,27 @@ _LEX = {
 }
 # Grammatical doubles that are not stutters ("what it is is", "I had had enough").
 _DOUBLES = {"en": {"had", "that", "is", "very", "really", "so", "no", "yes", "bye", "ha", "now", "many", "far", "long", "well"}}
+# English function words: shared ones are no evidence of a restart, and one after "so so" makes the double a stutter.
+# (Kept here, not imported from rushes.phrases, so the cut stage's code fingerprint stays its own.)
+FUNCTION_WORDS = frozenset(
+    """a an the this that these those some any each every no all both other such
+    i me my we us our you your he him his she her it its they them their one who what which when where how
+    and or but nor so yet if then than because as of to in on at by for with from into about over after before
+    is am are was were be been being have has had do does did will would shall should can could may might must not
+    there here just very really also too""".split()
+)
+# Discourse markers whose double is a stutter when the sentence goes on with a function word ("and so so these are"),
+# but a real word otherwise ("it was so-so", "so so good" is left alone).
+_MARKER_DOUBLES = {"en": {"so", "well", "now"}}
+# English contractions, expanded so a restart matches its abandoned run ("we are seeing ... we're seeing").
+_CONTRACT = {"can't": ["can", "not"], "won't": ["will", "not"], "shan't": ["shall", "not"], "let's": ["let", "us"]}
+_SUFFIX = (("n't", ["not"]), ("'re", ["are"]), ("'ve", ["have"]), ("'ll", ["will"]), ("'m", ["am"]), ("'d", ["would"]))
+_S_IS = {"it", "that", "there", "what", "here", "he", "she", "who", "where", "how", "this", "everything", "nothing"}
 _BREAK = re.compile(r"[,;:\-–—…]$|\.\.\.$")
 BREAK_PAUSE = 0.15  # s: a pause this long before a restart counts as a break
 TAIL = 0.08  # s kept after a kept word's last letter onset (CTC spike), at least
 HEAD = 0.03  # s kept before a kept word's first letter onset, at least
+RELEASE_S = 0.2  # sound this soon after a kept word's last letter is its release (a decay, a stop's burst): kept
 
 
 def norm(w: str) -> str:
@@ -51,6 +69,21 @@ def norm(w: str) -> str:
 
 def _collapse(s: str) -> str:
     return re.sub(r"(.)\1+", r"\1", s)
+
+
+def tokens(w: str, lang: str = "en") -> list[str]:
+    """A word's normalized tokens, English contractions expanded ("we're" -> ["we", "are"]); other languages: one token."""
+    n = norm(w)
+    if not n or (lang or "en").split("-")[0].lower() != "en" or "'" not in n:
+        return [n] if n else []
+    if n in _CONTRACT:
+        return list(_CONTRACT[n])
+    for suf, rest in _SUFFIX:
+        if n.endswith(suf) and len(n) > len(suf):
+            return [n[: -len(suf)], *rest]
+    if n.endswith("'s") and n[:-2] in _S_IS:
+        return [n[:-2], "is"]
+    return [n]
 
 
 def is_filler(word: str, lang: str = "en", extra: tuple[str, ...] | list[str] = ()) -> bool:
@@ -70,6 +103,7 @@ def detect(
     false_starts: bool = True,
     extra_fillers: tuple[str, ...] | list[str] = (),
     max_fs_words: int = 5,
+    max_restart_words: int = 8,
     sent_of: dict[int, int] | None = None,
 ) -> list[dict]:
     """Candidates in word order: ``{reason, w0, w1, t0, t1, words}`` (word indices are positions in ``words``).
@@ -78,6 +112,12 @@ def detect(
     on a break (comma or dash, a pause of ``BREAK_PAUSE``, or a filler). With one restarted word the run is at most two
     words ("it's the, it's basically"). A repeat is the same word (or phrase) twice in a row ("the the"). A run of
     filler words is one candidate. Nothing crosses a sentence boundary when ``sent_of`` (word index -> sentence) is given.
+
+    A restart needs no break when the evidence is in the words: an abandoned run of at most ``max_restart_words`` words,
+    restarted with the same first 2 or more words (contractions expanded: "we are seeing" = "we're seeing"), whose content words
+    come back just after the restart ("we are seeing the impacts of those, we're seeing those impacts"). Parallel
+    phrases with new content ("we're seeing heat waves, we're seeing floods") are not restarts. A discourse marker
+    doubled before a function word ("and so so these are") is a repeat; "so-so" elsewhere is a word.
     """
     lng = (lang or "en").split("-")[0].lower()
     fil = [is_filler(w["w"], lang, extra_fillers) for w in words]
@@ -111,7 +151,7 @@ def detect(
                 if not all(nw[content[a + m]] for m in range(k)):
                     continue
                 if L == k:  # the same word(s) twice in a row
-                    if k == 1 and nw[ia] in doubles:
+                    if k == 1 and nw[ia] in doubles and not _marker_stutter(nw, content, j, lng, same_sent):
                         continue
                     kind = "repeat"
                 else:
@@ -132,6 +172,10 @@ def detect(
             a = j  # go on from the restart
             continue
         a += 1
+    if false_starts:
+        for w0, w1 in _restarts(words, nw, content, covered, lang, max_restart_words, same_sent):
+            found.append(_cand(words, "false_start", w0, w1))
+            covered.update(range(w0, w1 + 1))
     if fillers:
         k = 0
         while k < len(words):
@@ -147,6 +191,62 @@ def detect(
     return found
 
 
+def _marker_stutter(nw: list[str], content: list[int], j: int, lng: str, same_sent) -> bool:  # noqa: ANN001
+    """The double at ``content[j-1], content[j]`` is a marker ("so", "well", "now") followed, in the same sentence, by a
+    function word: a stutter ("and so so these are"), not the word "so-so"."""
+    if nw[content[j]] not in _MARKER_DOUBLES.get(lng, set()) or j + 1 >= len(content):
+        return False
+    nxt = content[j + 1]
+    return same_sent(content[j], nxt) and nw[nxt] in FUNCTION_WORDS
+
+
+def _restarts(
+    words: list[dict],
+    nw: list[str],
+    content: list[int],
+    covered: set[int],
+    lang: str,
+    max_words: int,
+    same_sent,  # noqa: ANN001
+) -> list[tuple[int, int]]:
+    """Abandoned runs (word ranges) that a restart repeats with the same first 2+ tokens and whose content words come back
+    right after the restart (``detect``). No break needed: the shared content is the evidence."""
+    toks: list[str] = []
+    owner: list[int] = []
+    start: list[bool] = []
+    for k in content:
+        for m, t in enumerate(tokens(words[k]["w"], lang)):
+            toks.append(t)
+            owner.append(k)
+            start.append(m == 0)
+    out: list[tuple[int, int]] = []
+    p = 0
+    while p < len(toks):
+        hit = None
+        if start[p] and owner[p] not in covered and nw[owner[p]]:
+            for q in range(p + 3, len(toks) - 1):
+                if owner[q] - owner[p] > max_words or not same_sent(owner[p], owner[q + 1]):
+                    break
+                if not start[q] or toks[p : p + 2] != toks[q : q + 2]:
+                    continue
+                m = 2  # the whole shared prefix: what follows it on each side is what differs
+                while m < q - p and q + m < len(toks) and toks[p + m] == toks[q + m] and same_sent(owner[p], owner[q + m]):
+                    m += 1
+                if m >= q - p or any(owner[x] in covered for x in range(p, q)):
+                    break
+                tail = set(toks[p + m : q]) - FUNCTION_WORDS
+                after = toks[q + m : q + m + (q - p) + 2]
+                if tail & set(after):
+                    hit = (owner[p], owner[q] - 1, q)
+                break  # the nearest restart of this prefix decides
+        if hit:
+            out.append(hit[:2])
+            p = hit[2]
+            continue
+        p += 1
+    return out
+
+
 def _cand(words: list[dict], reason: str, w0: int, w1: int) -> dict:
     return {
         "reason": reason,
@@ -156,6 +256,76 @@ def _cand(words: list[dict], reason: str, w0: int, w1: int) -> dict:
         "t1": float(words[w1]["t1"]),
         "words": [words[k]["w"] for k in range(w0, w1 + 1)],
     }
+
+
+# Why an active trim stayed in the edit although the profile removes its kind: no room, too short, no aligned times.
+NO_ROOM = ("tight", "unaligned", "min_trim", "min_piece")
+
+
+def caption_only(found: list[dict]) -> set[int]:
+    """Word indices of fillers and single-word repeats the profile removes but the cut kept (``NO_ROOM``): the
+    captions leave them out even though the picture and sound keep them. A longer kept run (a false start) stays in
+    the captions: text that left out seconds of speech would leave a gap the viewer hears filled."""
+    return {
+        k
+        for t in found
+        if t.get("action") == "keep" and t.get("why") in NO_ROOM
+        and (t["reason"] == "filler" or (t["reason"] == "repeat" and t["w0"] == t["w1"]))
+        for k in range(t["w0"], t["w1"] + 1)
+    }  # fmt: skip
+
+
+def repeated_ngrams(texts: list[str], lang: str = "en", n_min: int = 3) -> list[dict]:
+    """Phrases of at least ``n_min`` tokens said twice in a row in ``texts`` (contractions expanded, case and
+    punctuation ignored: "we need to, we need to") -> ``{w0, w1, words}`` of the first copy (positions in ``texts``)."""
+    toks: list[str] = []
+    owner: list[int] = []
+    for k, w in enumerate(texts):
+        for t in tokens(w, lang):
+            toks.append(t)
+            owner.append(k)
+    out: list[dict] = []
+    i = 0
+    while i < len(toks):
+        hit = 0
+        for n in range(max(n_min, 1), (len(toks) - i) // 2 + 1):
+            if toks[i : i + n] == toks[i + n : i + 2 * n]:
+                hit = n
+                break
+        if hit:
+            w0, w1 = owner[i], owner[i + hit - 1]
+            out.append({"w0": w0, "w1": w1, "words": texts[w0 : w1 + 1]})
+            i += hit
+            continue
+        i += 1
+    return out
+
+
+def leftovers(
+    words: list[dict],
+    lang: str = "en",
+    *,
+    extra_fillers: tuple[str, ...] | list[str] = (),
+    max_fs_words: int = 5,
+    max_restart_words: int = 8,
+    allowed: set[int] | frozenset[int] = frozenset(),
+) -> dict[str, list[dict]]:
+    """Disfluencies still in the final caption words (``{w, t0, t1}`` in output order), for the QA gates: ``fillers``,
+    ``repeated`` (a phrase of 3+ words twice in a row), ``false_starts`` and ``repeats`` as ``detect`` finds them
+    (single-word doubles under ``doubles``). Anything whose words are all in ``allowed`` (positions: an edits.json
+    ``keep_trims`` veto) is left out."""
+    found = detect(words, lang, extra_fillers=extra_fillers, max_fs_words=max_fs_words, max_restart_words=max_restart_words)
+    found += [dict(t, reason="repeated") for t in repeated_ngrams([w["w"] for w in words], lang)]
+    out: dict[str, list[dict]] = {"fillers": [], "repeated": [], "false_starts": [], "repeats": [], "doubles": []}
+    for t in found:
+        if all(k in allowed for k in range(t["w0"], t["w1"] + 1)):
+            continue
+        item = {"t": round(float(words[t["w0"]]["t0"]), 3), "words": " ".join(w["w"] for w in words[t["w0"] : t["w1"] + 1])}
+        if t["reason"] == "repeat":
+            out["doubles" if t["w0"] == t["w1"] else "repeats"].append(item)
+        else:
+            out[{"filler": "fillers", "false_start": "false_starts", "repeated": "repeated"}[t["reason"]]].append(item)
+    return out
 
 
 # --- anchors and ids ------------------------------------------------------------------------------------------------
@@ -289,6 +459,27 @@ def _quietest(env: np.ndarray, hop: float, lo: float, hi: float, prefer_late: bo
     return round((a + k) * hop, 4)
 
 
+def valley(env: np.ndarray, hop: float, a: float, b: float, thr: float) -> float | None:
+    """The deepest frame in ``[a, b]`` when it is quiet (at or under ``thr``): where one sound ends and the next starts.
+    None when nothing between them is quiet (continuous speech)."""
+    i0, i1 = max(0, math.ceil(a / hop)), min(len(env) - 1, math.floor(b / hop))
+    if i1 < i0:
+        return None
+    k = i0 + int(np.argmin(env[i0 : i1 + 1]))
+    return round(k * hop, 4) if env[k] <= thr else None
+
+
+def _release_end(env: np.ndarray, hop: float, t: float, until: float, thr: float) -> float | None:
+    """The end of kept word ``t``'s release: one frame past its last sounding frame (over ``thr``) within ``RELEASE_S``
+    after ``t`` and before ``until`` (the removed sound's onset). A final stop's burst after its closure ("climate"),
+    or a long decay, is part of the word: a cut inside it clips the word. None when nothing sounds there."""
+    i0, i1 = max(0, math.ceil(t / hop)), min(len(env) - 1, math.floor(min(until, t + RELEASE_S) / hop) - 1)
+    if i1 < i0:
+        return None
+    hot = np.flatnonzero(env[i0 : i1 + 1] > thr)
+    return round((i0 + int(hot[-1]) + 1) * hop, 4) if len(hot) else None
+
+
 def refine(
     found: list[dict],
     words: list[dict],
@@ -299,6 +490,8 @@ def refine(
     max_pause: float = 0.75,
     min_trim: float = 0.12,
     fps: float | None = None,
+    handle: float = 0.0,
+    protect_release: bool = False,
 ) -> None:
     """Set ``cut0``/``cut1`` of every active trim (touching trims are one removal and share them).
 
@@ -311,10 +504,12 @@ def refine(
     word may stay half or more (beyond ``removed_slack``) outside its removal; with ``fps`` the cut points are put on
     frames first. No room (or a word would): ``why: tight``; a removal shorter than ``min_trim``: ``why: min_trim``. The words a removal takes out are listed in
     the EDL (``trimmed_words``), so captions never show them whatever their aligned times say."""
+    floor = edges.speech_relative_floor(env)
+    thr = floor + edges.VOICED_DB
     loud = _loud_level(env)
     end = len(env) * hop
-    for g in _groups(found):
-        w0, w1 = g[0]["w0"], g[-1]["w1"]
+
+    def span(w0: int, w1: int) -> tuple[str | None, float, float]:
         first, last = words[w0], words[w1]
         prev = words[w0 - 1] if w0 > 0 else None
         nxt = words[w1 + 1] if w1 + 1 < len(words) else None
@@ -323,7 +518,25 @@ def refine(
         n_start = sound_span(nxt)[0] if nxt else end
         lo = p_end + TAIL if prev else max(0.0, first["t0"] - 0.5)
         hi = n_start - HEAD if nxt else min(end, last["t1"] + 0.5)
-        why = None
+        # Where the removed sound starts and ends, and where the kept words' own sound ends and starts: each voiced run
+        # is walked from the aligned time only as far as the deepest quiet frame between the two words, so a kept
+        # word's decay that stays a little over the voiced level never joins the removed filler's run (which made the
+        # cut land inside the kept word, or gave up as "tight").
+        r_on = r_off = k_on = None
+        if prev and (v := valley(env, hop, p_end, first["t0"], thr)) is not None:
+            r_on = edges.onset_back(env, first["t0"], floor, lo=v, hop=hop)
+        if nxt and (v := valley(env, hop, last["t1"], n_start, thr)) is not None:
+            k_on = edges.onset_back(env, n_start, floor, lo=v, hop=hop)
+            r_off = min(edges.voice_end(env, last["t1"], floor, hi=k_on, hop=hop), v)
+        why, c0, c1 = None, 0.0, 0.0
+        if hi - lo < min_trim:  # give up the handles on kept speech before giving up a continuous restart
+            lo, hi = p_end, n_start
+        else:  # keep the kept words' release and onset whole when the removed sound leaves room for them
+            rel = _release_end(env, hop, p_end, r_on, thr) if prev and r_on is not None else None
+            if rel is not None and rel < r_on - 1e-9:
+                lo = max(lo, rel)
+            if k_on is not None and r_off < k_on - 1e-9:
+                hi = min(hi, k_on)
         if hi - lo < min_trim:
             why = "tight"
         else:
@@ -331,6 +544,10 @@ def refine(
             hot = np.flatnonzero(env[i0 : i1 + 1] > loud) if i1 >= i0 else np.array([], dtype=int)
             a_end = (i0 + hot[0]) * hop if len(hot) else (lo + hi) / 2
             b_start = (i0 + hot[-1] + 1) * hop if len(hot) else (lo + hi) / 2
+            if r_on is not None and lo < r_on < a_end:
+                a_end = r_on  # the removed sound starts here, before its first loud frame
+            if r_off is not None and b_start < r_off < hi:
+                b_start = r_off
             a_end, b_start = max(lo, min(a_end, hi)), min(hi, max(b_start, lo))
             if prev:
                 lo = max(lo, min(p_end + min_gap / 2, a_end))
@@ -347,18 +564,64 @@ def refine(
                 c0 = s0 if s0 >= lo - 1e-9 else math.ceil(c0 * fps - 1e-6) / fps
                 c1 = s1 if s1 <= hi + 1e-9 else math.floor(c1 * fps + 1e-6) / fps
                 extra = 0.0
+            # In continuous speech, bound the voiced run at the kept neighbours. Give the
+            # crossfade its handles where possible, sacrificing padding before speech.
+            onset = r_on if r_on is not None else edges.onset_back(env, first["t0"], floor, lo=p_end, hop=hop)
+            stop = r_off if r_off is not None else edges.voice_end(env, last["t1"], floor, hi=n_start, hop=hop)
+            left = min(first["t0"] - handle, max(p_end, onset - handle))
+            right = max(last["t1"] + handle, min(n_start, stop + handle))
+            c0 = min(c0, math.floor(left * fps + 1e-6) / fps if fps else left)
+            c1 = max(c1, math.ceil(right * fps - 1e-6) / fps if fps else right)
             # whatever the envelope says (one with no quiet in it, or quieter inside the words than around them), no
             # removed word may stay half or more outside the removal (``outside_too_much``, the validator's rule)
-            if any(outside_too_much(w, c0, c1, extra) for w in words[w0 : w1 + 1]):
+            # A required release wins over a trim even when the frame snap backs into continuous speech.
+            release = TAIL if protect_release else -0.03
+            if (prev and c0 < p_end + release - 1e-6) or (nxt and c1 > n_start + 0.03):
+                why = "tight"
+            elif any(outside_too_much(w, c0, c1, extra) for w in words[w0 : w1 + 1]):
                 why = "tight"
             elif c1 - c0 < min_trim:
                 why = "min_trim"
+        return why, c0, c1
+
+    for g in _groups(found):
+        w0, w1 = g[0]["w0"], g[-1]["w1"]
+        why, c0, c1 = span(w0, w1)
+        if why == "tight" and len(g) == 1 and g[0]["reason"] == "repeat":
+            why, c0, c1 = _repeat_elsewhere(g[0], words, span, (why, c0, c1))
         for t in g:
             if why:
                 t["action"], t["why"] = "keep", why
                 t.pop("cut0", None), t.pop("cut1", None)
             else:
                 t["cut0"], t["cut1"] = c0, c1
+
+
+REPEAT_CONNECTORS = frozenset({"and", "so", "uh", "um", "er", "ah"})
+
+
+def _repeat_elsewhere(t: dict, words: list[dict], span, tight: tuple) -> tuple:  # noqa: ANN001
+    """A repeat whose first copy has no clean cut (``span`` says tight): "and so, so these" glues the first "so" to
+    "and". Either copy says the same, so the removal moves to one that cuts cleanly: the first copy with the
+    connector before it ("and so", ``moved: connector``), else the second copy (``moved: second``). The trim keeps
+    its anchor and id (a veto still names it) and records the words actually taken out. Only on aligned words."""
+    w0, w1 = t["w0"], t["w1"]
+    n = w1 - w0 + 1
+    tries = []
+    if w0 > 1 and norm(words[w0 - 1]["w"]) in REPEAT_CONNECTORS:
+        tries.append(("connector", w0 - 1, w1))
+    if w1 + n < len(words) and [norm(w["w"]) for w in words[w0 : w1 + 1]] == [norm(w["w"]) for w in words[w0 + n : w1 + n + 1]]:
+        tries.append(("second", w0 + n, w1 + n))
+    for how, a, b in tries:
+        if not all(w.get("aligned", True) for w in words[a - 1 : min(len(words), b + 2)]):
+            continue
+        got = span(a, b)
+        if got[0] is None:
+            t["w0"], t["w1"], t["moved"] = a, b, how
+            t["words"] = [w["w"] for w in words[a : b + 1]]
+            t["t0"], t["t1"] = float(words[a]["t0"]), float(words[b]["t1"])
+            return got
+    return tight
 
 
 def _loud_level(env: np.ndarray) -> float:
@@ -389,8 +652,70 @@ def subtract(pieces: list[dict], spans: list[tuple[float, float]]) -> list[dict]
     return out
 
 
+def _shortest(pieces: list[dict], words: list[dict], spans: list[tuple[float, float]]) -> float | None:
+    """Length of the shortest piece with speech in it that touches a removal (None when there is none)."""
+    short = [
+        p["src1"] - p["src0"]
+        for p in pieces
+        if any(abs(b - p["src0"]) < 1e-9 or abs(a - p["src1"]) < 1e-9 for a, b in spans)
+        and any(p["src0"] <= w["t0"] and w["t1"] <= p["src1"] for w in words)
+    ]
+    return min(short) if short else None
+
+
+def _narrow_repeat(t: dict, words: list[dict], base: list[dict], spans: list[tuple[float, float]], at: int, E: dict) -> bool:
+    """A repeat removal that ``min_piece`` refuses ("so" before "so these", or "and so" with its connector) falls back to the smallest removal that
+    still clears the doubling: one of the two copies of the doubled word, the first, then the second. The trim then
+    names that word (``moved: min_piece``). When every one of them leaves a piece under ``min_piece`` too, the one
+    leaving the longest piece is still removed (``moved: min_piece_short``): a short piece is better than the same word
+    twice in the edit. Returns whether the trim was narrowed (False: no aligned word with room to cut)."""
+    w0, w1 = t["w0"], t["w1"]
+    if (
+        t["reason"] != "repeat"
+        or (w1 > w0 and t.get("moved") != "connector")
+        or w1 + 1 >= len(words)
+        or t.get("moved") in ("min_piece", "min_piece_short")
+    ):
+        return False
+    if norm(words[w1]["w"]) != norm(words[w1 + 1]["w"]):
+        return False
+    best: tuple[float, int, float, float] | None = None
+    for k in (w1, w1 + 1):
+        if k < 1 or k + 1 >= len(words) or not all(w.get("aligned", True) for w in words[k - 1 : k + 2]):
+            continue
+        c0 = (words[k - 1]["t1"] + words[k]["t0"]) / 2
+        c1 = (words[k]["t1"] + words[k + 1]["t0"]) / 2
+        if not (words[k - 1]["t1"] <= c0 <= words[k]["t0"] and words[k]["t1"] <= c1 <= words[k + 1]["t0"]):
+            continue
+        trial = list(spans)
+        trial[at] = (c0, c1)
+        shortest = _shortest(subtract(base, trial), words, trial)
+        if shortest is None or shortest >= E["min_piece"] - 1e-9:
+            best = (E["min_piece"], k, c0, c1)
+            break
+        if best is None or shortest > best[0]:
+            best = (shortest, k, c0, c1)
+    if best is None:
+        return False
+    shortest, k, c0, c1 = best
+    t["w0"], t["w1"] = k, k
+    t["moved"] = "min_piece" if shortest >= E["min_piece"] - 1e-9 else "min_piece_short"
+    t["words"] = [words[k]["w"]]
+    t["t0"], t["t1"] = float(words[k]["t0"]), float(words[k]["t1"])
+    t["cut0"], t["cut1"] = c0, c1
+    return True
+
+
 def apply(
-    words: list[dict], kept: set[int], sents: list[dict], E: dict, found: list[dict], duration: float
+    words: list[dict],
+    kept: set[int],
+    sents: list[dict],
+    E: dict,
+    found: list[dict],
+    duration: float,
+    *,
+    unmatched: list[str] | None = None,
+    lang: str = "en",
 ) -> tuple[list[dict], set[int]]:
     """Sentence pieces (``cut.build_pieces``) minus the active trims -> (pieces, removed word indices). A part of a
     piece that a removal leaves shorter than ``min_piece`` with speech in it keeps the removal next to it instead
@@ -398,7 +723,35 @@ def apply(
     from .stages.cut import build_pieces  # noqa: PLC0415
 
     base = build_pieces(words, kept, sents, E)
+    # Include a stranded sentence opener in the restart before testing min_piece.
+    # Fillers already have their own candidate and share the span via _groups.
+    for group in _groups(found):
+        restart = group[0]
+        i = restart["w0"] - 1
+        if restart["reason"] != "false_start" or i < 1 or lang.split("-")[0] != "en":
+            continue
+        # A contrast or alternative ("but", "or") may carry the meaning of the reply.
+        if words[i]["w"].lower() not in {"and", "and,", "so,"} or any(t["w0"] <= i <= t["w1"] for t in found):
+            continue
+        if not any(s["w0"] <= i and restart["w1"] < s["w1"] for s in sents if s["id"] in kept):
+            continue
+        piece = next((p for p in base if p["src0"] <= words[i]["t0"] < restart["cut0"] <= p["src1"]), None)
+        if not piece or words[i - 1]["t1"] > piece["src0"] or restart["cut0"] - piece["src0"] >= 1:
+            continue
+        opener = _cand(words, "false_start", i, i)
+        missing = annotate([opener], restart["rush"], keep=unmatched)
+        if unmatched:
+            unmatched[:] = missing
+        found.insert(found.index(restart), opener)
+        if opener["action"] == "cut":
+            opener["explanation"] = "isolated connector under one second before a removed restart"
+            opener["cut0"], opener["cut1"] = piece["src0"], restart["cut1"]
     while True:
+        # The connector can bridge two removals. All decisions then share the outer bounds (again after a narrowing
+        # made a repeat touch its neighbour).
+        for group in _groups(found):
+            for t in group:
+                t["cut0"], t["cut1"] = group[0]["cut0"], group[-1]["cut1"]
         groups = [g for g in _groups(found) if "cut0" in g[0]]
         spans = [(g[0]["cut0"], g[0]["cut1"]) for g in groups]
         pieces = subtract(base, spans)
@@ -406,13 +759,19 @@ def apply(
         for p in pieces:
             if p["src1"] - p["src0"] >= E["min_piece"] - 1e-9:
                 continue
-            touching = [k for k, (a, b) in enumerate(spans) if abs(b - p["src0"]) < 1e-9 or abs(a - p["src1"]) < 1e-9]
+            touching = [
+                k
+                for k, (a, b) in enumerate(spans)
+                if (abs(b - p["src0"]) < 1e-9 or abs(a - p["src1"]) < 1e-9) and groups[k][0].get("moved") != "min_piece_short"
+            ]  # a narrowed repeat that no word fits is removed anyway (``_narrow_repeat``)
             has_speech = any(p["src0"] <= w["t0"] and w["t1"] <= p["src1"] for w in words)
             if touching and has_speech:
                 bad = max(touching)
                 break
         if bad is None:
             break
+        if len(groups[bad]) == 1 and _narrow_repeat(groups[bad][0], words, base, spans, bad, E):
+            continue
         for t in groups[bad]:
             t["action"], t["why"] = "keep", "min_piece"
     removed = {k for g in _groups(found) for t in g for k in range(t["w0"], t["w1"] + 1)}

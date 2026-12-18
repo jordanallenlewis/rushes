@@ -18,6 +18,12 @@ import type {
   WordsOut,
   FrameIndex,
   FeedbackApplied,
+  NewTake,
+  ProfileQuestion,
+  ProfileRow,
+  TakeFiles,
+  DeleteResult,
+  TrashEntry,
 } from './types';
 
 export class ApiError extends Error {
@@ -126,6 +132,11 @@ export class Client {
       outputs: !!caps.outputs,
       cam_corner: !!caps.cam_corner,
       signoff: caps.signoff === true,
+      new_take: caps.new_take === true,
+      upload: caps.upload === true,
+      example: caps.example === true,
+      source_media: caps.source_media === true,
+      projects: caps.projects === true,
     };
   }
   takes(): Promise<Take[]> {
@@ -208,6 +219,40 @@ export class Client {
   }
   beforeAfter(take: string, profile: string, stage: string, at: number, view: 'side' | 'before' | 'after' = 'side', h = 720): string {
     return this.media(take, profile, `beforeafter/${enc(stage)}`, { at: at.toFixed(3), view, h });
+  }
+  profiles(): Promise<ProfileRow[]> { return this.get<ProfileRow[]>('api/profiles'); }
+  profileQuestions(): Promise<ProfileQuestion[]> { return this.get<ProfileQuestion[]>('api/profile/questions'); }
+  profileDraft(answers: Record<string, unknown>): Promise<{ toml: string | null; errors: string[] }> { return this.post('api/profile/draft', { answers }); }
+  profileSave(answers: Record<string, unknown>, overwrite = false): Promise<{ path: string; name: string }> { return this.post('api/profile/save', { answers, overwrite }); }
+  newTake(name: string, existOk = false): Promise<NewTake> { return this.post<NewTake>('api/takes', existOk ? { name, exist_ok: true } : { name }); }
+  example(): Promise<NewTake> { return this.post<NewTake>('api/takes/example'); }
+  /** Name a project; null drops the manual name (the video's title shows again). */
+  rename(take: string, profile: string, name: string | null): Promise<{ name: string; source: string }> { return this.post(`api/takes/${enc(take)}/name`, { profile, name }); }
+  /** Delete projects of a take to its trash (dry_run: only the names and the space they take). */
+  deleteProjects(take: string, profiles: string[], opts: { dry_run?: boolean; hide?: boolean } = {}): Promise<DeleteResult> { return this.post<DeleteResult>(`api/takes/${enc(take)}/delete`, { profiles, ...opts }); }
+  /** Remove a take's card from the project list (or bring it back); the footage and runs are never touched (#268). */
+  hideTake(take: string, hidden: boolean): Promise<{ take: string; hidden: boolean; changed: boolean }> { return this.post(`api/takes/${enc(take)}/hide`, { hidden }); }
+  restore(take: string, id: string): Promise<{ profile: string; name: string }> { return this.post(`api/takes/${enc(take)}/restore`, { id }); }
+  trash(): Promise<{ trash: TrashEntry[]; days: number }> { return this.get('api/trash'); }
+  files(take: string): Promise<TakeFiles> { return this.get<TakeFiles>(`api/takes/${enc(take)}/files`); }
+  source(take: string, name: string): string { return this.url(`media/${enc(take)}/source/${enc(name)}`, {}, true); }
+  poster(take: string, name: string): string { return this.url(`media/${enc(take)}/source/${enc(name)}/poster.jpg`, {}, true); }
+  upload(take: string, file: File, onProgress: (sent: number, total: number) => void, signal?: AbortSignal): Promise<{ file: string; size: number }> {
+    return new Promise((resolve, reject) => {
+      const x = new XMLHttpRequest();
+      x.open('PUT', this.url(`api/takes/${enc(take)}/upload/${enc(file.name)}`));
+      if (this.token) x.setRequestHeader('Authorization', `Bearer ${this.token}`);
+      x.setRequestHeader('Content-Type', 'application/octet-stream');
+      x.upload.onprogress = (e) => onProgress(e.loaded, e.lengthComputable ? e.total : file.size);
+      x.onload = () => {
+        let env: Envelope<{ file: string; size: number }> | null = null;
+        try { env = JSON.parse(x.responseText); } catch { env = null; }
+        if (x.status >= 200 && x.status < 300 && env?.ok) resolve(env.data);
+        else reject(new ApiError(x.status, env as Envelope | null));
+      };
+      x.onerror = () => reject(new ApiError(0, null)); x.onabort = () => reject(new ApiError(0, null));
+      signal?.addEventListener('abort', () => x.abort()); x.send(file);
+    });
   }
   eventsUrl(take: string, profile: string): string {
     const u = new URL(this.url(`api/events/${enc(take)}`, { profile }, true));

@@ -1,4 +1,7 @@
-"""Source cards: capture named pages from local material or the network over a blurred A-roll plate."""
+"""Source cards: capture named pages from local material or the network over a blurred A-roll plate.
+
+The card box (``cards.CARD_BOX``) keeps out of the reserved caption band (``rushes.caption_band``): it moves up, or
+shrinks into the room above the band, and the captions keep their one position."""
 
 from __future__ import annotations
 
@@ -10,6 +13,8 @@ from pathlib import Path
 from .. import cards as C
 from .. import overlays
 from ..artifacts import read_artifact, schema_id, write_artifact
+from ..caption_band import KEYS as BAND_KEYS
+from ..caption_band import Band, clear_of, moved, reserved
 from ..engines.graphics import GraphicsReq
 from ..engines.ports import EngineError
 from ..media import count_frames
@@ -159,9 +164,17 @@ def _events(ctx: Ctx, considered: list[dict]) -> None:
         ctx.events.progress(piece=k, pieces=len(considered))
 
 
+def card_box(band: Band | None) -> tuple[tuple[float, float, float, float], str | None]:
+    """The source card's box clear of the caption ``band`` and how it moved (`caption_band.clear_of`: up first, else
+    shrunk into the room above the band). With no room at all (a band near the top of the frame) it stays where it was
+    designed and qa gate ``caption_band`` reports it."""
+    box, how = clear_of(C.CARD_BOX, band, top=0.05, left=0.05, right=0.95, shrink=True)
+    return box or C.CARD_BOX, how
+
+
 @stage(
     "cards",
-    reads=["cards", "render.width", "render.height", "brand_values"],
+    reads=["cards", "render.width", "render.height", "brand_values", *BAND_KEYS],
     inputs=_inputs,
     outputs=["work/cards.json"],
     engine="graphics",
@@ -261,7 +274,10 @@ def cards(ctx: Ctx) -> None:
         )
     spec = load_spec(template)
     W, H = int(ctx.p("render.width")), int(ctx.p("render.height"))
-    box = C.CARD_BOX
+    band = reserved(ctx, "cards")  # the captions' fixed strip: the card moves up (or shrinks) out of it, never the captions
+    box, how = card_box(band)
+    if how:
+        moved(ctx, "source cards", how, C.CARD_BOX, box, band)
     bw, bh = max(2, round(box[2] * W / 2) * 2), max(2, round(box[3] * H / 2) * 2)
     brand = ctx.profile.section("brand_values")
     accent = str(ctx.p("cards.accent", "#e7c85b"))
@@ -333,6 +349,7 @@ def cards(ctx: Ctx) -> None:
             done.append(
                 card
                 | {
+                    "box": {"x": box[0], "y": box[1], "w": box[2], "h": box[3]},
                     "overlay": overlay_id,
                     "clip": str(clip),
                     "capture": str(capture["image"]),

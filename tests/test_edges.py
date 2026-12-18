@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import numpy as np
 import pytest
 from hypothesis import given, settings
@@ -222,6 +224,40 @@ def test_fit_edges_lead_in_uses_the_room_there_is():
     )
     assert info["lead_s"] == pytest.approx(0.8, abs=0.03)
     assert info["tail_s"] >= 0.65
+
+
+def test_fit_edges_never_plans_less_than_the_gate_minimum():
+    w = words_of([("Hello", 2.0, 2.4), ("there.", 2.5, 3.0)])
+    s = sentences_from_words(w)
+    e = env_of(5.0, [(2.0, 3.05)])
+    pieces = build_pieces(w, {0}, s, E)
+    info = edges.fit_edges(
+        pieces,
+        w,
+        {0},
+        s,
+        e,
+        edges.floor_db(e),
+        duration=5.0,
+        scene_starts=[],
+        lead_in=0.0,
+        tail=0.3,
+        post_roll=0.3,
+        forbidden=[],
+        min_lead_s=0.25,
+    )
+    assert info["lead_s"] >= 0.25 - 1e-6
+
+
+def test_clean_inpoint_moves_past_a_blink_without_losing_the_minimum_lead():
+    face = [
+        {"t": 1.2, "box": [0.4, 0.2, 0.2, 0.4], "eyes_open": False, "settled": True},
+        {"t": 1.35, "box": [0.4, 0.2, 0.2, 0.4], "eyes_open": True, "settled": True},
+        {"t": 1.55, "box": [0.4, 0.2, 0.2, 0.4], "eyes_open": True, "settled": True},
+    ]
+    at, reason, fade = edges.clean_inpoint(1.2, 2.0, 0.3, face)
+    assert at == 1.35 and "eyes-open" in reason and fade is False
+    assert 2.0 - at >= 0.3
 
 
 def test_fit_edges_tail_is_limited_by_the_source_end_and_cut_speech():
@@ -454,7 +490,9 @@ def test_cut_drops_the_fragment_at_the_source_end_and_gives_a_tail(tmp_path):
     assert any("dropped sentence" in w and "recording cuts it off" in w for w in edl["warnings"])
     assert 2 not in edl["kept_sentences"] and 1 in edl["kept_sentences"]
     assert edl["pieces"][-1]["src1"] <= 7.95 and edl["tail_s"] >= 0.45  # the last kept word ends at 6.9
-    assert edl["edges"]["sentence_end"] and edl["lead_s"] >= 0.75 and edl["pieces"][0]["src0"] <= 2.0 - 0.75 + 0.05
+    assert edl["edges"]["sentence_end"]
+    assert edl["lead_s"] == pytest.approx(0.25, abs=0.04)
+    assert edl["pieces"][0]["src0"] < 2.0
 
 
 def test_edits_keep_overrides_the_fragment_drop(tmp_path):
@@ -473,7 +511,7 @@ def test_cut_never_starts_before_the_scene_start(tmp_path):
     ctx = _cut_ctx(tmp_path, TAKE, VOICE, 12.0, scenes=[1.9])
     edl = build_edl(ctx)
     assert edl["pieces"][0]["src0"] >= 1.9 - 1e-6 and edl["edges"]["scene_start"] == 1.9
-    assert edl["lead_s"] < 0.8 and edl["lead_pad_s"] > 0.6  # no room: the first picture is held for the rest
+    assert edl["lead_s"] + edl["lead_pad_s"] == pytest.approx(0.25, abs=0.04)  # no room: the first picture is held for the rest
 
 
 def test_a_late_first_word_time_starts_at_the_real_onset(tmp_path):
@@ -489,7 +527,7 @@ def test_the_defaults_are_a_natural_rhythm():
     from rushes.profiles import load
 
     p = load("talking-head", hardware="cpu")
-    assert p.get("cut.lead_in") >= 0.5 and p.get("cut.tail") >= 0.5
+    assert p.get("cut.lead_in") == 0.25 and p.get("cut.tail") >= 0.5
     assert p.get("cut.max_pause") >= 0.9 and p.get("cut.post_roll") >= 0.4 and p.get("cut.pre_roll") >= 0.3
     assert p.get("cut.key_pause") <= p.get("qa.max_pause")
 
@@ -509,7 +547,7 @@ def test_gate_help_names_the_problem():
 
     info = {"start": {"lead_ok": False, "scene_ok": True}, "end": {"tail_ok": False, "quiet_ok": True}}
     cause, fix = explain("edges_clean", {"edges_problem": edges_problem(info)})
-    assert "less than 0.1 s before the first word" in cause and "qa.min_tail_s" in cause
+    assert "less than qa.min_lead_s before the first word" in cause and "qa.min_tail_s" in cause
     assert "cut.lead_in" in fix and "cut.tail" in fix
 
 
@@ -527,16 +565,85 @@ def edges_gate_pad(edl, bus, pad):
     return edges.edges_gate(edl, _env(), min_tail_s=0.3, master_s=11.0, last_word_out_s=10.3, bus_env=bus, lead_pad_s=pad)
 
 
+def test_gate_counts_a_held_lead_in_toward_the_quiet_head():
+    """0.13 s of silent held picture and the voice 0.1 s into its own bus: 0.23 s of quiet, not a start on the word."""
+    frames = round(11.0 / edges.HOP)
+    bus = np.full(frames, -80.0)
+    bus[10:1030] = -20.0
+    gate = {"min_tail_s": 0.3, "master_s": 11.0, "last_word_out_s": 10.3, "bus_env": bus}
+    assert edges.edges_gate(_edl(), _env(), **gate)[1]["start"]["bus_ok"] is False  # 0.1 s alone is too short
+    assert edges.edges_gate(_edl(), _env(), lead_pad_s=0.13, **gate)[1]["start"]["bus_ok"] is True
+    bus[0:10] = -20.0  # sound right after a hold that is too short to be the whole head
+    assert edges.edges_gate(_edl(), _env(), lead_pad_s=0.13, **gate)[1]["start"]["bus_ok"] is False
+
+
 def test_cut_holds_the_first_picture_where_the_source_has_no_room(tmp_path):
     from rushes.stages.cut import build_edl
 
     ctx = _cut_ctx(tmp_path, TAKE, VOICE, 12.0, scenes=[1.97])
+    ctx.profile.values["cut.lead_in"] = 0.8
     edl = build_edl(ctx)
     assert edl["lead_pad_s"] == pytest.approx(0.8 - edl["lead_s"], abs=0.04) and edl["fade_in_s"] == 0.0
     ctx2 = _cut_ctx(tmp_path / "b", TAKE, VOICE, 12.0, scenes=[1.97])
     ctx2.profile.values["cut.lead_pad"] = False
+    ctx2.profile.values["review.signoff"] = True
     edl2 = build_edl(ctx2)
     assert edl2["lead_pad_s"] == 0.0 and edl2["fade_in_s"] > 0
+
+
+def test_hands_off_guarantees_the_lead_even_when_padding_was_disabled(tmp_path):
+    from rushes.stages.cut import build_edl
+
+    ctx = _cut_ctx(tmp_path, TAKE, VOICE, 12.0, scenes=[1.97])
+    ctx.profile.values["cut.lead_pad"] = False
+    ctx.profile.values["review.signoff"] = False
+    edl = build_edl(ctx)
+    assert edl["edges"]["lead_s"] + edl["lead_pad_s"] >= ctx.p("qa.min_lead_s")
+
+
+@pytest.mark.parametrize(
+    ("start", "end", "expected"),
+    [
+        ({"lead_ok": False}, {}, {"edges": {"min_lead_s": 0.1333}}),
+        ({"scene_ok": False}, {}, {"edges": {"min_lead_s": 0.1333}}),
+        ({}, {"tail_ok": False}, {"edges": {"min_tail_s": 0.3333}}),
+        ({"bus_ok": False}, {}, {"audio": True}),
+        ({}, {"bus_ok": False}, {"audio": True}),
+    ],
+    ids=["lead", "scene", "tail", "head-bus", "tail-bus"],
+)
+def test_edge_heal_only_changes_failed_bounds(ctx_factory, start, end, expected):
+    from rushes.stages.qa import QARun, _edge_heal
+
+    ctx = ctx_factory()
+    r = QARun(ctx, {"min_lead_s": 0.1, "min_tail_s": 0.3}, ctx.o("master.mp4"), {})
+    r._arts["work/edl.json"] = {"out_fps": 30.0}
+    r.info["edges"] = {"start": start, "end": end}
+    assert _edge_heal(r) == expected
+
+
+@pytest.mark.parametrize("restart", ["cut", "audio"])
+def test_hands_off_qa_retries_its_edge_repair_once(ctx_factory, monkeypatch, restart):
+    from rushes import pipeline
+
+    ctx = ctx_factory(**{"review.signoff": False})
+    calls = []
+
+    def fake_run(c, start, stop, force, only, *, force_audio=False):  # noqa: ANN001
+        calls.append((start, stop, force, only))
+        if len(calls) == 1:
+            c._shared["qa_heal"] = {"edges": {"min_lead_s": 0.14}} if restart == "cut" else {"audio": True}
+            return False
+        assert force_audio == (restart == "audio")
+        if restart == "cut":
+            assert json.loads(c.w("qa-heal.json").read_text())["edges"]["min_lead_s"] == 0.14
+        else:
+            assert not c.w("qa-heal.json").exists()
+        return True
+
+    monkeypatch.setattr(pipeline, "_run", fake_run)
+    assert pipeline.run(ctx, only=["qa"])
+    assert calls == [(None, None, False, ["qa"]), (restart, "qa", False, None)]
 
 
 def _silent_dup_ctx(tmp_path):
@@ -702,6 +809,62 @@ def test_an_edit_that_ends_before_unrecognised_speech_fails_the_gate(tmp_path):
     assert edl["edges"]["unaccounted_s"] >= 0.5 and not edl["edges"]["sentence_end"]
     ok, info = edges.edges_gate(edl, _env_for(ctx), min_tail_s=0.3, master_s=edl["runtime"], last_word_out_s=edl["runtime"] - 0.5)
     assert not ok and not info["end"]["complete_ok"]
+
+
+def test_the_next_sentence_the_recogniser_missed_is_not_an_unfinished_ending(tmp_path):
+    from rushes.stages.cut import build_edl
+
+    # a clip of a longer talk: "...everyone." ends, a pause, then the next sentence starts and the source stops 0.6 s
+    # into it with no words for it. The edit ends before that voice, so the ending is complete whatever the clip's length
+    spec = [("Hello", 2.0, 2.4), ("there", 2.5, 2.9), ("everyone.", 3.0, 3.6)]
+    ctx = _cut_ctx(tmp_path, spec, [(2.0, 3.6), (4.4, 5.0)], 5.0)
+    edl = build_edl(ctx)
+    e = edl["edges"]
+    assert e["unaccounted_s"] < 0.3 and e["sentence_end"]
+    assert e["next_voice"] == pytest.approx(4.4, abs=0.03)
+    assert edl["pieces"][-1]["src1"] <= e["next_voice"] - 0.02  # the end (after the frame snap) stops before it
+    ok, info = edges.edges_gate(
+        edl,
+        _env_for(ctx),
+        min_tail_s=0.3,
+        master_s=edl["runtime"] + edl["tail_pad_s"],
+        last_word_out_s=edl["runtime"] - edl["tail_s"],
+    )
+    assert info["end"]["complete_ok"] and info["end"]["quiet_ok"], info
+
+
+def test_an_edit_that_runs_into_the_next_sentence_fails_complete(tmp_path):
+    from rushes.stages.cut import build_edl
+
+    spec = [("Hello", 2.0, 2.4), ("there", 2.5, 2.9), ("everyone.", 3.0, 3.6)]
+    ctx = _cut_ctx(tmp_path, spec, [(2.0, 3.6), (4.4, 5.0)], 5.0)
+    edl = build_edl(ctx)
+    edl["pieces"][-1]["src1"] = 4.6  # an end that takes in the next sentence's first sound
+    ok, info = edges.edges_gate(
+        edl, _env_for(ctx), min_tail_s=0.3, master_s=edl["runtime"] + 1.0, last_word_out_s=edl["runtime"] - 1.0
+    )
+    assert not ok and not info["end"]["complete_ok"]
+
+
+@pytest.mark.parametrize("last", ["everyone", "everyone,", "to."])
+def test_missed_voice_after_an_unfinished_last_word_still_counts(tmp_path, last):
+    from rushes.stages.cut import build_edl
+
+    # no full stop, a trailing comma or a dangling word: the voice after the pause may be the rest of the sentence
+    spec = [("Hello", 2.0, 2.4), ("there", 2.5, 2.9), (last, 3.0, 3.6)]
+    ctx = _cut_ctx(tmp_path, spec, [(2.0, 3.6), (4.4, 5.0)], 5.0)
+    e = build_edl(ctx)["edges"]
+    assert e["unaccounted_s"] >= 0.3 and e.get("next_voice") is None
+
+
+def test_missed_voice_straight_after_a_full_stop_still_counts(tmp_path):
+    from rushes.stages.cut import build_edl
+
+    # voice 0.15 s after "everyone." is no sentence pause: the recogniser may have missed more of the same thought
+    spec = [("Hello", 2.0, 2.4), ("there", 2.5, 2.9), ("everyone.", 3.0, 3.6)]
+    ctx = _cut_ctx(tmp_path, spec, [(2.0, 3.6), (3.75, 4.6)], 5.0)
+    e = build_edl(ctx)["edges"]
+    assert e["unaccounted_s"] >= 0.3 and e.get("next_voice") is None
 
 
 def test_cut_speech_that_starts_before_its_word_time_is_accounted_for(tmp_path):
@@ -1221,6 +1384,7 @@ def test_sting_in_the_timeline_and_a_lead_in_beat_share_one_master_offset(tmp_pa
     ctx = _cut_ctx(tmp_path, spec, [(0.3, 5.3), (7.0, 8.9)], 12.0)
     ctx.profile.values["render.intro"] = str(clip)
     ctx.profile.values["intro.place"] = "after_hook"
+    ctx.profile.values["cut.lead_in"] = 0.8
     edl = build_edl(ctx)
     sting = edl["intro"]
     assert sting["place"] == "after_hook" and sting["frames"] == 30
@@ -1288,3 +1452,214 @@ def test_package_takes_master_time_from_the_plan_not_a_previous_master():
     }
     assert master_chapters(edl)[0]["t"] == pytest.approx(4.0 + 0.7667, abs=1 / 30)
     assert master_runtime(edl) == pytest.approx(20.0 + 0.7667 + 0.5, abs=1 / 30)
+
+
+# ------------------------------------------------------------------ speech running on to the source's very end
+
+
+def _qa_edges_hands_off(ctx, edl):
+    """qa's ``edges_clean`` family on a synthetic render of ``edl``: the edit's voice joined as the audio stage joins it
+    (``work/voice_bus.wav``), the words on the output timeline, and a lavfi picture as long as the master."""
+    import subprocess
+
+    import soundfile as sf
+
+    from rushes.artifacts import write_artifact
+    from rushes.media import probe
+    from rushes.stages.audio import splice_pcm
+    from rushes.stages.qa import QARun, edges_gates
+    from rushes.timeline import from_dicts, words_in_pieces
+
+    fps = float(edl["out_fps"])
+    x, sr = sf.read(ctx.w("voice.wav"), dtype="float32")
+    sf.write(ctx.w("voice_bus.wav"), splice_pcm(x, sr, edl["pieces"]), sr)
+    words = json.loads(ctx.w("words.json").read_text())["words"]
+    ow = words_in_pieces([w for w in words if w["t1"] <= edl["edges"]["last_word_t1"] + 1e-6], from_dicts(edl["pieces"], fps))
+    write_artifact(ctx.w("words_out.json"), "words_out", ow)
+    lead_n, tail_n = round(edl["lead_pad_s"] * fps), round(edl["tail_pad_s"] * fps)
+    frames = round(edl["runtime"] * fps) + lead_n + tail_n
+    master = ctx.o("master.mp4")
+    mj = {"schema": "rushes.master/1", "file": str(master), "runtime": frames / fps, "frames": frames, "intro_frames": lead_n, "tail_pad_frames": tail_n,
+          "bumper_frames": lead_n + tail_n, "timeline_intro_frames": 0}  # fmt: skip
+    ctx.o("master.json").write_text(json.dumps(mj))
+    r = subprocess.run(
+        ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"testsrc2=s=64x36:r={fps:g}", "-frames:v", str(frames),
+         "-pix_fmt", "yuv420p", str(master)],
+        capture_output=True,
+    )  # fmt: skip
+    if r.returncode != 0:
+        pytest.skip("needs ffmpeg")
+    run = QARun(ctx=ctx, Q=ctx.profile.section("qa"), master=master, probe=probe(master))
+    edges_gates(run)
+    return run.gates["edges_clean"], run.info["edges"]
+
+
+@pytest.mark.parametrize("burst_ms", [25, 80], ids=["mouth-click", "sustained-defect"])
+def test_lead_in_skips_only_isolated_clicks(tmp_path, burst_ms):
+    import soundfile as sf
+
+    from rushes.stages.cut import build_edl
+
+    ctx = _cut_ctx(tmp_path, TAKE[:3], VOICE[:1], 4.5)
+    x, sr = sf.read(ctx.w("voice.wav"))
+    start = round(1.78 * sr)
+    burst = 0.25 * np.sin(2 * np.pi * 2500 * np.arange(sr * burst_ms // 1000) / sr)
+    x[start : start + len(burst)] += burst
+    sf.write(ctx.w("voice.wav"), x, sr)
+
+    edl = build_edl(ctx)
+    ok, info = _qa_edges_hands_off(ctx, edl)
+    if burst_ms == 25:
+        assert ok, info
+        assert 1.805 <= edl["pieces"][0]["src0"] <= 1.9
+        assert edl["lead_s"] + edl["lead_pad_s"] >= ctx.p("cut.lead_in")
+    else:
+        assert not ok and not info["start"]["bus_ok"]
+
+
+def test_lead_repair_stops_at_measured_onset():
+    from rushes.stages.audio import splice_pcm
+
+    sr = 16000
+    x = np.full(sr, 0.0005, np.float32)
+    x[1600:1728] = x[3200:3328] = x[6400:6528] = 0.1
+    y = splice_pcm(x, sr, [{"src0": 0, "src1": 1}], words=[(0.3, 0.7)], first_onset=0.2)
+    assert np.max(y[1600:1728]) < 0.001
+    np.testing.assert_array_equal(y[3200:11200], x[3200:11200])
+
+
+@pytest.mark.parametrize("burst_ms", [8, 80], ids=["mouth-click", "sustained-defect"])
+def test_audio_repairs_only_isolated_lead_clicks(tmp_path, burst_ms):
+    import soundfile as sf
+
+    from rushes.stages.audio import audio
+    from rushes.stages.cut import build_edl
+    from rushes.trims import envelope_file
+
+    ctx = _cut_ctx(tmp_path, TAKE[:3], VOICE[:1], 4.5)
+    x, sr = sf.read(ctx.w("voice.wav"))
+    # Give the synthetic voice speech-like crest factor for the finish chain.
+    x[: 2 * sr] *= 2  # -60 dBFS room tone
+    x[2 * sr :] *= 0.15 * np.random.default_rng(1).standard_normal(len(x) - 2 * sr)
+    start = round((2.0 - 0.14) * sr)
+    burst = 10 ** (-36.4 / 20) * np.sin(2 * np.pi * 2500 * np.arange(sr * burst_ms // 1000) / sr)
+    x[start : start + len(burst)] += burst
+    sf.write(ctx.w("voice.wav"), x, sr)
+    edl = build_edl(ctx)
+    assert edl["edges"]["lead_s"] >= ctx.p("cut.lead_in")
+    audio(ctx)
+    bus = envelope_file(ctx.w("voice_bus.wav"), edges.HOP)
+    head = bus[: round(edges.BUS_HEAD_S / edges.HOP)]
+    assert (np.max(head) <= edges.bus_threshold(bus)) == (burst_ms == 8)
+
+
+def test_speech_running_on_to_the_source_end_gets_a_quiet_end_hands_off(tmp_path):
+    from rushes.stages.cut import build_edl
+
+    # the take is a clip of a longer talk: after "everyone." the speaker starts a new word that the clip cuts off, 0.15 s
+    # before the source's last frame. The recogniser has no word for it; the tail beat must not run into it.
+    spec = [("Hello", 2.0, 2.4), ("there", 2.5, 2.9), ("everyone.", 3.0, 3.6)]
+    ctx = _cut_ctx(tmp_path, spec, [(2.0, 3.6), (4.1, 4.25)], 4.25)
+    ctx.profile.values["review.signoff"] = False
+    edl = build_edl(ctx)
+    assert edl["kept_sentences"] == [0]
+    assert edl["pieces"][-1]["src1"] <= 4.1 - 0.02  # the edit ends before the new word's voice
+    assert edl["tail_pad_s"] > 0 and edl["fade_out_s"] == 0.0  # a held, silent last picture gives the rest of the beat
+    ok, info = _qa_edges_hands_off(ctx, edl)
+    assert ok, info
+    assert info["end"]["bus_ok"] and info["end"]["tail_ok"]
+
+
+def test_a_tail_that_ends_in_quiet_room_tone_needs_no_pad(tmp_path):
+    from rushes.stages.cut import build_edl
+
+    spec = [("Hello", 2.0, 2.4), ("there", 2.5, 2.9), ("everyone.", 3.0, 3.6)]
+    ctx = _cut_ctx(tmp_path, spec, [(2.0, 3.6)], 4.25)  # the same clip, quiet to its end
+    ctx.profile.values["review.signoff"] = False
+    edl = build_edl(ctx)
+    assert edl["pieces"][-1]["src1"] == pytest.approx(4.25, abs=0.04) and edl["tail_pad_s"] == 0.0
+    ok, info = _qa_edges_hands_off(ctx, edl)
+    assert ok, info
+
+
+def test_fit_edges_tail_never_runs_into_the_next_scene():
+    # the source cuts to a brighter shot at 2.4 s, 0.4 s after the last word: the tail ends on that cut, never past it
+    # (the review's NASA take: its last 14 frames jumped to the next, ungraded-looking shot)
+    w = words_of([("Hello", 1.0, 1.4), ("there.", 1.5, 2.0)])
+    s = sentences_from_words(w)
+    e = env_of(5.0, [(1.0, 2.05)])
+    pieces = build_pieces(w, {0}, s, E)
+    info = edges.fit_edges(
+        pieces,
+        w,
+        {0},
+        s,
+        e,
+        edges.floor_db(e),
+        duration=5.0,
+        scene_starts=[2.4],
+        lead_in=0.8,
+        tail=0.7,
+        post_roll=0.45,
+        forbidden=[],
+    )
+    assert pieces[-1]["src1"] <= 2.4 + 1e-9
+    assert info["scene_end"] == pytest.approx(2.4, abs=0.005) and info["scene_follows"]
+    assert info["tail_s"] < 0.7  # short: the cut stage holds the last frame for the rest of the beat
+
+
+def test_fit_edges_inner_piece_ends_before_a_scene_cut_in_its_pause():
+    w = words_of([("One", 1.0, 1.4), ("two.", 1.5, 2.0), ("Three", 6.0, 6.4), ("four.", 6.5, 7.0)])
+    s = sentences_from_words(w)
+    e = env_of(9.0, [(1.0, 2.05), (6.0, 7.05)])
+    pieces = [{"src0": 0.8, "src1": 2.8, "sids": [0]}, {"src0": 5.6, "src1": 7.5, "sids": [1]}]
+    edges.fit_edges(
+        pieces,
+        w,
+        {0, 1},
+        s,
+        e,
+        edges.floor_db(e),
+        duration=9.0,
+        scene_starts=[2.3],
+        lead_in=0.3,
+        tail=0.3,
+        post_roll=0.3,
+        forbidden=[],
+    )
+    assert pieces[0]["src1"] == pytest.approx(2.3, abs=0.005) and pieces[0]["src1"] <= 2.3
+
+
+def test_room_tone_above_a_gated_floor_is_not_voice():
+    """A voice track gated to near silence in places has a 10th percentile far under its room tone; the room tone must
+    not read as sound (it made a clean lead-in 'voiced at the first frame' and left 'unaccounted' voice at the end)."""
+    import numpy as np
+
+    from rushes import edges
+
+    rng = np.random.default_rng(1)
+    gated = np.full(300, -78.0) + rng.normal(0, 1.0, 300)  # 3 s of a closed gate
+    room = np.full(200, -60.0) + rng.normal(0, 1.0, 200)  # 2 s of room tone
+    speech = np.full(500, -25.0) + rng.normal(0, 3.0, 500)  # 5 s of speech
+    env = np.concatenate([gated, room, speech])
+    floor = edges.speech_relative_floor(env)
+    assert floor > -60.0 + 1.0 and floor + edges.VOICED_DB > room.max()
+    assert not np.any(room > floor + edges.VOICED_DB)
+    assert np.all(speech > floor + edges.VOICED_DB)
+    # the plain floor is below the room tone, which is the defect
+    assert edges.floor_db(env) + edges.VOICED_DB < room.mean()
+
+
+def test_later_piece_speech_onset_survives_a_late_word_time():
+    """Only the opening has a measured onset: a late word time must never let the repair erase a later onset."""
+    import numpy as np
+
+    from rushes.stages.audio import splice_pcm
+
+    sr = 16000
+    x = np.full(2 * sr, 0.0005, np.float32)
+    x[round(1.100 * sr) : round(1.108 * sr)] = 0.1  # a short speech onset before the (late) word time
+    pieces = [{"src0": 0.0, "src1": 0.8}, {"src0": 1.0, "src1": 2.0}]
+    y = splice_pcm(x, sr, pieces, mode="crossfade", words=[(0.2, 0.5), (1.2, 1.6)], first_onset=0.2)
+    at = round(0.8 * sr) + round(0.1 * sr)
+    assert float(np.max(np.abs(y[at - 80 : at + 208]))) > 0.05

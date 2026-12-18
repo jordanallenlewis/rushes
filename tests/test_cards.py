@@ -679,7 +679,7 @@ def test_python_fetch_pins_the_connection_to_the_validated_ip_during_rebinding()
     assert got.body == b"public response"
     assert resolutions == [("example.com", 443)]
     assert backend.stream.connections == [("93.184.216.34", 443)]
-    assert backend.stream.timeouts[0] == pytest.approx(4.0, rel=0.01)
+    assert 2.0 < backend.stream.timeouts[0] <= 4.0  # what is left of the deadline: less on a busy machine, never more
 
 
 def test_python_fetch_refuses_an_oversize_response_before_reading_its_body():
@@ -869,16 +869,22 @@ def test_python_fetch_cuts_off_a_slow_drip_at_the_absolute_request_deadline():
     assert len(backend.stream.timeouts) >= backend.stream.recv_calls
 
 
-def test_python_fetch_watchdog_interrupts_a_close_delimited_slow_body():
+@pytest.mark.parametrize("resolve_s", [0.0, 0.1], ids=["fast", "slow-runner"])
+def test_python_fetch_watchdog_interrupts_a_close_delimited_slow_body(resolve_s):
+    """The watchdog closes a socket stalled mid-body at the deadline. The budget leaves room to reach the stalled read
+    on a loaded CI runner (0.05 s did not: the deadline could pass before the socket existed, so nothing was closed),
+    and the stall is ten times the budget, so ending well before it proves the watchdog cut it."""
     from rushes.cards import _fetch_once
 
+    stalled = threading.Event()
     released = threading.Event()
 
     class SlowCloseDelimitedStream(_WireSocket):
         def recv(self, max_bytes):
             if self.chunks:
                 return super().recv(max_bytes)
-            released.wait(1.0)
+            stalled.set()
+            released.wait(5.0)
             return b""
 
         def close(self):
@@ -894,12 +900,12 @@ def test_python_fetch_watchdog_interrupts_a_close_delimited_slow_body():
             method="GET",
             headers={},
             body=None,
-            timeout_s=0.05,
-            resolver=_public_resolver,
+            timeout_s=0.5,
+            resolver=lambda *a, **k: time.sleep(resolve_s) or _public_resolver(*a, **k),
             **backend.fetch_args,
         )
-    assert released.is_set()
-    assert time.monotonic() - started < 0.5
+    assert stalled.is_set() and released.is_set()
+    assert time.monotonic() - started < 2.5
 
 
 def test_pinned_h11_transport_sends_the_hostname_as_http_host_and_tls_sni():
@@ -2069,3 +2075,18 @@ def test_default_resolver_is_looked_up_at_call_time(monkeypatch):
 
     for fn in (cards._resolve_public_target, cards.validate_public_url, cards._run_browser):
         assert inspect.signature(fn).parameters["resolver"].default is None
+
+
+def test_the_source_card_keeps_out_of_the_caption_band():
+    from rushes.caption_band import Band
+    from rushes.cards import CARD_BOX
+    from rushes.stages.cards import card_box
+
+    band = Band(0.18, 0.7875, 0.64, 0.156, 0.915)
+    box, how = card_box(band)
+    assert how == "lift" and not band.hits(box) and box[2:] == CARD_BOX[2:]
+    assert box[1] >= 0.05
+    low = Band(0.18, 0.6, 0.64, 0.3, 0.85)  # too little room above for the full card: it shrinks
+    box, how = card_box(low)
+    assert how == "shrink" and not low.hits(box) and box[3] < CARD_BOX[3]
+    assert card_box(None) == (CARD_BOX, None)

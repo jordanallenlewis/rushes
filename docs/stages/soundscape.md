@@ -20,6 +20,9 @@ reserved for a rare, meaningful graphic beat—not routine camera motion.
     starts.
   - **Section changes.** A change is an equal-power crossfade inside a word gap of at least 0.5 s (at most 2 s long,
     50 ms clear of the words). The head fade ends at the first word, and the tail fade starts after the last word.
+    The bed runs on past the edit through the held last picture under the end card (`edl.json` `tail_pad_s`) and
+    fades out over the master's last 3 s, starting no earlier than the last word, so the music resolves under the card
+    instead of stopping with the speech (`qa`'s `end_card_music` gate checks it).
   - **Bookends.** With `sound.music_where = "bookends"`, only the intro and the outro get music, and the body gets
     `none` (its decision says why). The intro and the outro last at most `sound.bookend_max_s` (20 s). The bed fades out
     with an equal-power fade in the word gap that ends the intro, and fades back in the same way in the gap before the
@@ -40,6 +43,12 @@ reserved for a rare, meaningful graphic beat—not routine camera motion.
     graphic, then transition, then punch-in, then move. A plain cut never gets a sound.
   - **Mix.** The sounds go in centred, then the master true-peak limiter runs again. The result is `work/mix_sfx.wav`,
     which the render muxes. With nothing placed, the render keeps `work/mix.wav` itself.
+  - **Generated sounds (optional).** With a sound-effect provider installed, such as the optional earshot provider
+    ([generate.md](../generate.md#sound-effects)), `sound.sfx_source = "auto"` generates each placed sound from a
+    plain-words prompt in the profile's `sound.sfx_character`. It is as long as the pack sound, or shorter to fit the
+    pause around its event, and it is placed inside that pause. The event and `assets` in `work/sfx.json` record the
+    provider, its version, prompt, seed and length. Without a provider, or with `sound.sfx_source = "pack"`, the pack
+    sounds are used exactly as before.
 
 The master stays at the platform's loudness: the beds are mixed before the gain solve and the true-peak limiter, so
 -14 LUFS / -1 dBTP holds with them in. With a bed on, the `pause_floor` gate measures the voice's own floor, because

@@ -2,6 +2,18 @@
 
 Generated from `components/registry.yaml`. Licence tiers: **core** (may be a hard dependency or a called program), **plugin** (opt-in, user-installed, out of process), **reference** (ideas only), **exclude** (not used).
 
+## WanGP (user-run generation server for B-roll, stills, music and voice)
+
+- **Tier:** plugin (flags: source-available, weights-separate)
+- **Licence:** WanGP Community License 2.0 (free use incl. companies; no embedding in a paid product, no paid hosted access); each model has its own licence
+- **Pinned:** `MCP API 2.1 (server 1.30.0, 2026-12)`  **Update source:** `github-commits:deepbeepmeep/WanGP`
+- **Repo:** https://github.com/deepbeepmeep/WanGP  **Home:** https://github.com/deepbeepmeep/WanGP
+- **Install:** `optional, user-installed and user-run; Rushes talks to its MCP server over HTTP (generate provider local:wangp)`
+- **Used by:** broll, audio, thumbnails  **Formats:** all  **Hardware:** cuda, rocm
+- **Fallback:** inserts without a clip are left out; no generated bed; next image provider
+
+Never bundled or redistributed (its licence forbids embedding in paid products). docs/how-to/wangp.md. Issue 259.
+
 ## PySceneDetect
 
 - **Tier:** core

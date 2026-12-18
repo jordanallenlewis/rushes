@@ -191,6 +191,14 @@ def test_binary_and_media_files_fail_unless_allowed():
     assert "1.5 MB" in joined(run(files=big, sizes={"docs/data.json": 1_500_000}).must)
 
 
+def test_a_text_file_with_no_patch_is_a_truncated_diff_not_a_binary():
+    """GitHub sends no patch and 0 changes for a text file past its diff limit (a very large PR)."""
+    cut = {"filename": "tests/test_big.py", "status": "modified", "additions": 0, "deletions": 0, "changes": 0, "patch": None}
+    assert run(files=GOOD_FILES + [cut]).ok
+    blob = cut | {"filename": "assets/blob.bin"}
+    assert "assets/blob.bin" in joined(run(files=GOOD_FILES + [blob]).must)
+
+
 def test_new_dependencies_are_flagged_with_their_licence():
     patch = '@@ -10,3 +10,4 @@\n dependencies = [\n+  "somelib>=1.2",\n+  "gpllib>=2",\n ]\n'
     files = GOOD_FILES + [f("pyproject.toml", patch=patch)]
@@ -265,3 +273,29 @@ def test_owner_name_and_tracked_site_links_pass_but_untracked_fail():
     for line in bad:
         r = run(files=GOOD_FILES + [f("docs/x.md", patch="@@ -0,0 +1 @@\n" + line + "\n")])
         assert "**Private data:**" in joined(r.must), line
+
+
+def test_funding_yml_owner_handle_passes_but_elsewhere_fails():
+    handle = "jor" + "danallenlewis"
+    ok = run(files=GOOD_FILES + [f(".github/FUNDING.yml", status="added", patch="@@ -0,0 +1 @@\n+github: [" + handle + "]\n")])
+    assert "**Private data:**" not in joined(ok.must)
+    extra = run(
+        files=GOOD_FILES
+        + [f(".github/FUNDING.yml", status="added", patch="@@ -0,0 +1 @@\n+custom: https://" + handle + ".example\n")]
+    )
+    assert "**Private data:**" in joined(extra.must)
+
+
+def test_sponsors_url_owner_handle_passes_but_other_use_fails():
+    handle = "jor" + "danallenlewis"
+    ok = run(
+        files=GOOD_FILES + [f("README.md", patch="@@ -0,0 +1 @@\n+[Sponsors](https://github.com/sponsors/" + handle + ")\n")]
+    )
+    assert "**Private data:**" not in joined(ok.must)
+    for line in (
+        "[me](https://example.com/" + handle + ")",
+        "see https://github.com/" + handle + "/private-repo",
+        handle + " wrote this",
+    ):
+        bad = run(files=GOOD_FILES + [f("README.md", patch="@@ -0,0 +1 @@\n+" + line + "\n")])
+        assert "**Private data:**" in joined(bad.must), line

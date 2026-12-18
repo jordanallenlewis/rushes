@@ -280,6 +280,75 @@ def test_visibility_pops_in_and_out_over_morph_s(t, expect):
     assert C.visibility(0.1, 0.3, True, True, 0.35) <= 1.0  # short spans: the pops shrink to a third each
 
 
+def test_consistent_geometry_holds_short_salience_and_records_only_a_long_eased_move():
+    groups = _groups([30.0, 10.0, 10.0, 5.0])
+    scores = {"right": [0.01, 0.2, 0.2, 0.2], "left": [0.2, 0.01, 0.01, 0.01]}
+    decisions = C.corner_decisions(groups, scores, {**CFG, "consistent": True})
+    assert [d["corner"] for d in decisions] == ["right", "right", "right", "left"]
+    assert not any("transition" in d for d in decisions[:3])
+    assert decisions[3]["transition"] == {
+        "from": "bottom-right",
+        "to": "bottom-left",
+        "at": 50.0,
+        "duration_s": 0.35,
+        "ease": "cubic-in-out",
+    }
+
+
+def test_consistent_geometry_does_not_count_a_gap_toward_sustained_salience():
+    groups = [{"t0": 0.0, "t1": 30.0}, {"t0": 45.0, "t1": 55.0}, {"t0": 55.0, "t1": 65.0}]
+    scores = {"right": [0.01, 0.2, 0.2], "left": [0.2, 0.01, 0.01]}
+    decisions = C.corner_decisions(groups, scores, {**CFG, "consistent": True})
+    assert [d["corner"] for d in decisions] == ["right", "right", "right"]
+    assert not any("transition" in d for d in decisions)
+
+
+def test_geometry_and_static_alpha_qa_gates_reject_unplanned_changes_and_flicker():
+    from rushes.stages.camoverlay import camoverlay_gates
+
+    overlay = {
+        "id": "cam-0",
+        "out0": 0.0,
+        "box_px": [0, 0, 140, 100],
+        "overlay_px": [20, 10, 100, 80],
+    }
+    doc = {
+        "reason": None,
+        "fps": 30.0,
+        "overlays": [overlay, {**overlay, "id": "cam-1", "out0": 25.0, "box_px": [300, 0, 140, 100]}],
+        "geometry_changes": [],
+        "alpha_stability": {"max_flicker": 0.01, "min_foreground_coverage": 0.0, "max_foreground_dropout": 1.0},
+    }
+    gates, info = camoverlay_gates(doc)
+    assert gates == {"overlay_geometry_stable": False, "overlay_alpha_stable": False}
+    assert info["overlay_geometry"]["unplanned"]
+    doc["geometry_changes"] = [{"at": 25.0, "duration_s": 0.35, "ease": "cubic-in-out"}]
+    doc["alpha_stability"]["max_flicker"] = 0.0
+    assert camoverlay_gates(doc)[0]["overlay_alpha_stable"] is False
+    doc["alpha_stability"]["min_foreground_coverage"] = 1.0
+    doc["alpha_stability"]["max_foreground_dropout"] = 0.0
+    assert all(camoverlay_gates(doc)[0].values())
+    doc["consistent"] = False
+    assert camoverlay_gates(doc)[0] == {"overlay_alpha_stable": True}
+
+
+def test_cutout_qa_gate_rejects_a_person_floating_above_the_frame_bottom():
+    from rushes.stages.camoverlay import camoverlay_gates
+
+    base = {
+        "reason": None,
+        "consistent": False,
+        "overlays": [
+            {"id": "cam-0", "style": "cutout", "out0": 0.0, "box_px": [0, 700, 500, 380], "overlay_px": [20, 20, 460, 360]}
+        ],
+    }
+    gates, info = camoverlay_gates(base)
+    assert gates["cutout_bottom_edge"] is True and info["cutout_bottom_edge"]["floating"] == []
+    base["overlays"][0]["overlay_px"][1] = 0
+    gates, info = camoverlay_gates(base)
+    assert gates["cutout_bottom_edge"] is False and info["cutout_bottom_edge"]["floating"][0]["id"] == "cam-0"
+
+
 def test_corner_geometry():
     w, h = C.corner_size("rounded", (0, 0, 1600, 900), 0.22, 1920, 1080)
     assert (w, h) == (422, 238) and w % 2 == 0 and h % 2 == 0
@@ -399,6 +468,63 @@ def test_shapes_ring_and_shadow():
     assert 0 < half[86, 130, 3] < 255
 
 
+def test_cutout_shadow_uses_only_the_filled_outer_silhouette():
+    alpha = np.zeros((160, 140), np.float32)
+    alpha[20:150, 25:115] = 1.0
+    damaged = alpha.copy()
+    damaged[55:58, 40:100] = 0.4
+    damaged[75:95, 60:80] = 0.2
+    assert np.allclose(C._shadow(alpha, 1920), C._shadow(damaged, 1920))
+
+
+def test_cutout_shadow_stays_out_of_a_real_gap_between_arm_and_body():
+    """0.3.0 screen+cam benchmark (cut-out frames 81 and 141): the shadow was cast from the silhouette with every
+    enclosed region filled, so a real gap (the room seen between arm and body, alpha 0 in its core) got a 35 %
+    black patch inside the person and qa camoverlay_interior_alpha failed on it. The shadow now fades with the gap's
+    own alpha; a soft spot (core above GAP_CORE) still casts as solid."""
+    from rushes.picture.alpha_health import interior_dips
+
+    alpha = np.zeros((200, 180), np.float32)
+    alpha[20:190, 25:155] = 1.0
+    alpha[90:130, 60:110] = 0.0  # a real gap, enclosed by the body
+    gaps = C.real_gaps(alpha)
+    assert gaps[110, 85] and not gaps[50, 85] and int(gaps.sum()) == 40 * 50
+    sh = C._shadow(alpha, 1920)
+    assert float(sh[gaps].max()) == 0.0  # none where the room shows through
+    cam = np.full((200, 180, 3), 90, np.uint8)
+    fr = C.render_frame(cam, "cutout", (260, 260), (40, 20), 1920, matte=alpha)
+    drawn = fr[..., 3].astype(np.float32) / 255.0
+    dips = interior_dips(drawn)
+    assert dips["dip_pixels"] == 0 and dips["holes"] == 1, dips
+    soft = alpha.copy()
+    soft[90:130, 60:110] = 0.3  # a soft spot in the matte, not a gap: the shadow ignores it
+    assert not C.real_gaps(soft).any()
+    assert np.allclose(C._shadow(soft, 1920), C._shadow(np.where(soft > 0, 1.0, 0.0).astype(np.float32), 1920))
+
+
+def test_shadow_rgba_is_straight_alpha_with_premultiplied_picture_preserved():
+    cam = np.full((80, 80, 3), (180, 90, 45), np.uint8)
+    matte = np.zeros((80, 80), np.float32)
+    matte[10:75, 15:65] = 1.0
+    frame = C.render_frame(cam, "cutout", (120, 120), (20, 20), 1920, matte=matte)
+    a = frame[..., 3].astype(np.float32) / 255
+    premult = frame[..., :3].astype(np.float32) * a[..., None]
+    assert np.allclose(premult[30:95, 35:85], cam[10:75, 15:65], atol=2.0)
+    assert frame[105, 60, :3].max() == 0 and frame[105, 60, 3] > 0  # black shadow in straight-alpha storage
+
+
+def test_deliberate_corner_transition_changes_only_position_not_card_size():
+    cam = np.full((40, 60, 3), 120, np.uint8)
+    styler = C.Styler("rounded", (60, 40), (180, 80), (110, 20), 640, shadow=False)
+    frames = [styler.frame(cam, at=(x, 20.0)) for x in (10.0, 60.0, 110.0)]
+    boxes = []
+    for frame in frames:
+        yy, xx = np.where(frame[..., 3] > 127)
+        boxes.append((xx.min(), yy.min(), xx.max() - xx.min(), yy.max() - yy.min()))
+    assert [b[:2] for b in boxes] == [(10, 20), (60, 20), (110, 20)]
+    assert len({b[2:] for b in boxes}) == 1
+
+
 def test_cutout_frame_follows_the_matte():
     cam = np.full((100, 80, 3), 150, np.uint8)
     matte = np.zeros((100, 80), np.float32)
@@ -440,6 +566,8 @@ def _alpha_of(path: Path, w: int, h: int, frame: int) -> np.ndarray:
 
 @ffmpeg_only
 def test_render_run_writes_exact_alpha_frames(tmp_path):
+    from rushes.stages.qa import _overlay_alphas
+
     cam = tmp_path / "cam.mp4"
     _ff("-f", "lavfi", "-i", "testsrc2=s=320x180:r=30", "-t", 2, "-pix_fmt", "yuv420p", cam)
     run = {
@@ -460,7 +588,37 @@ def test_render_run_writes_exact_alpha_frames(tmp_path):
     assert vs["codec_name"] == "prores" and "a" in vs["pix_fmt"].removeprefix("yuv")  # an alpha plane
     a = _alpha_of(dst, 220, 120, 16)
     assert a[60, 90] > 250 and a[2, 2] < 3  # mid-span: opaque picture, clear outside the shadow
+    decoded = list(_overlay_alphas(dst))
+    assert len(decoded) == 33 and np.allclose(decoded[16], a / 255.0, atol=2 / 255)
     assert _alpha_of(dst, 220, 120, 0).max() < 3  # pops in from nothing
+
+
+@ffmpeg_only
+def test_render_run_gives_a_one_frame_duration_two_eased_transition_frames(tmp_path, monkeypatch):
+    cam = tmp_path / "cam.mp4"
+    _ff("-f", "lavfi", "-i", "color=c=white:s=40x24:r=30", "-frames:v", 4, "-pix_fmt", "yuv420p", cam)
+    run = {
+        "style": "rounded",
+        "size": [160, 90],
+        "fps": 30.0,
+        "box": [0, 0, 320, 180],
+        "overlay": [0, 20, 160, 90],
+        "crop": [0, 0, 40, 24],
+        "sources": [{"path": str(cam), "f0": 0, "frames": 4}],
+        "enter": False,
+        "exit": False,
+        "move": {"from": [0, 20], "to": [100, 20], "frames": 1, "ease": "cubic-in-out"},
+    }
+    positions = []
+    original = C.Styler.frame
+
+    def capture(self, cam, vis=1.0, matte=None, scale=1.0, at=None):  # noqa: ANN001,ANN202
+        positions.append(at)
+        return original(self, cam, vis, matte, scale, at)
+
+    monkeypatch.setattr(C.Styler, "frame", capture)
+    C.render_run(run, {**CFG, "morph_s": 0.0, "shadow": False}, tmp_path / "move.mov")
+    assert [round(p[0]) for p in positions[:3]] == [0, 50, 100]
 
 
 # ------------------------------------------------------------------------------------------------- the stage
@@ -569,6 +727,48 @@ def test_stage_is_registered_in_the_picture_layer():
 
 
 @ffmpeg_only
+def test_matte_plan_contains_only_visible_overlay_spans(ctx_factory, tmp_path):
+    from rushes.artifacts import write_artifact
+    from rushes.stages.camoverlay import planned_matte_ranges
+    from rushes.timeline import load_pieces
+
+    ctx, _ = _stage_ctx(
+        ctx_factory,
+        tmp_path,
+        style="cutout",
+        **{
+            "camoverlay.corner": "left",
+            "camoverlay.morph_s": 0.0,
+            "layout.transition_s": 0.0,
+        },
+    )
+    appearance = {
+        "id": "layout:face",
+        "key": [],
+        "f0": 60,
+        "f1": 105,
+        "out0": 2.0,
+        "out1": 3.5,
+        "src": 2.5,
+        "reason": "test face beat",
+    }
+    write_artifact(
+        ctx.w("layout.json"),
+        "layout",
+        {
+            "timeline": [
+                {"layout": "screen", "f0": 0, "f1": 60, "out0": 0.0, "out1": 2.0},
+                {"layout": "face", "f0": 60, "f1": 105, "out0": 2.0, "out1": 3.5},
+                {"layout": "screen", "f0": 105, "f1": 150, "out0": 3.5, "out1": 5.0},
+            ],
+            "appearances": [appearance],
+        },
+    )
+    planned = planned_matte_ranges(ctx, "cam", load_pieces(ctx, "cam"), SFPS)
+    assert [(r["piece"], r["f0"], r["f1"]) for r in planned] == [(0, 0, 60), (2, 105, 150)]
+
+
+@ffmpeg_only
 def test_overlay_registered_for_caption_avoidance(ctx_factory, tmp_path):
     from rushes import overlays as O
 
@@ -597,6 +797,60 @@ def test_overlay_registered_for_caption_avoidance(ctx_factory, tmp_path):
 
 
 @ffmpeg_only
+def test_overlay_source_uses_audio_offset_plus_picture_delay(ctx_factory, tmp_path, monkeypatch):
+    from rushes.artifacts import read_artifact, write_artifact
+
+    ctx, _ = _stage_ctx(ctx_factory, tmp_path)
+    ing = read_artifact(ctx.w("ingest.json"), "ingest")
+    ing["offsets"] = {"cam": 0.1}
+    ing["video_delays"] = {"cam": {"video_delay_ms": 200, "source": "override"}}
+    write_artifact(ctx.w("ingest.json"), "ingest", ing)
+    runs = []
+
+    def capture(run, _cfg, dst):  # noqa: ANN001
+        runs.append(run)
+        dst.touch()
+
+    monkeypatch.setattr("rushes.picture.camoverlay.render_run", capture)
+    _run(ctx)
+    assert runs[0]["sources"][0]["f0"] == round((0.0 + 0.1 + 0.2) * SFPS) == 9
+    assert runs[0]["sources"][0]["tail_clone"] == 2 + 6
+
+
+@ffmpeg_only
+def test_overlay_sources_are_the_skinned_camera_pieces(ctx_factory, tmp_path, monkeypatch):
+    from rushes.artifacts import read_artifact, write_artifact
+    from rushes.range_cache import piece_range
+    from rushes.timeline import from_dicts
+
+    ctx, edl = _stage_ctx(ctx_factory, tmp_path, **{"skin.enabled": True})
+    ing = read_artifact(ctx.w("ingest.json"), "ingest")
+    skin_dir = ctx.w("skin") / "cam"
+    skin_dir.mkdir(parents=True)
+    pieces = {}
+    for k, p in enumerate(from_dicts(edl["pieces"], SFPS)):
+        s0, s1 = piece_range(p, SFPS, SFPS)
+        dst = skin_dir / f"{k:04d}.mkv"
+        _ff("-i", ing["cam"], "-vf", f"trim=start_frame={s0}:end_frame={s1},setpts=PTS-STARTPTS", "-c:v", "ffv1", dst)
+        pieces[f"{k:04d}"] = {"frames": p.frames, "src": [s0, s1], "face_frames": p.frames}
+    write_artifact(
+        ctx.w("skin.json"),
+        "skin",
+        {"rush": Path(ing["cam"]).name, "role": "cam", "reason": None, "pieces": pieces},
+    )
+    seen = []
+    original = C.render_run
+
+    def capture(run, cfg, dst):  # noqa: ANN001,ANN202
+        seen.extend(str(s["path"]) for s in run["sources"])
+        return original(run, cfg, dst)
+
+    monkeypatch.setattr(C, "render_run", capture)
+    _run(ctx)
+    assert seen and all(str(skin_dir) in path for path in seen)
+
+
+@ffmpeg_only
 def test_busy_screen_corner_sends_the_overlay_to_the_calm_one(ctx_factory, tmp_path):
     from rushes import overlays as O
 
@@ -612,7 +866,11 @@ def test_busy_screen_corner_sends_the_overlay_to_the_calm_one(ctx_factory, tmp_p
 def test_hidden_groups_register_no_box(ctx_factory, tmp_path):
     from rushes import overlays as O
 
-    ctx, _ = _stage_ctx(ctx_factory, tmp_path, **{"camoverlay.hide_busy": -1.0, "camoverlay.busy": 10.0})
+    ctx, _ = _stage_ctx(
+        ctx_factory,
+        tmp_path,
+        **{"camoverlay.consistent": False, "camoverlay.hide_busy": -1.0, "camoverlay.busy": 10.0},
+    )
     doc = _run(ctx)
     assert {g["corner"] for g in doc["groups"]} == {"hidden"} and O.load(ctx) == []
 
@@ -622,7 +880,7 @@ def test_cutout_style_uses_matte(ctx_factory, tmp_path):
     from rushes.artifacts import write_artifact
     from rushes.engines.matte import write_alpha
 
-    ctx, edl = _stage_ctx(ctx_factory, tmp_path, style="cutout")
+    ctx, edl = _stage_ctx(ctx_factory, tmp_path, style="cutout", **{"camoverlay.consistent": False})
     md = ctx.w("matte")
     md.mkdir(parents=True)
     pieces = {}
@@ -655,6 +913,35 @@ def test_cutout_without_any_matte_falls_back_to_rounded(ctx_factory, tmp_path):
     doc = _run(ctx)
     assert {p["style"] for p in doc["pieces"].values()} == {"rounded"}
     assert all("no matte" in p["fallback"] for p in doc["pieces"].values())
+
+
+@ffmpeg_only
+def test_consistent_cutout_uses_one_fallback_geometry_for_the_take(ctx_factory, tmp_path):
+    from rushes.artifacts import write_artifact
+    from rushes.engines.matte import write_alpha
+
+    ctx, edl = _stage_ctx(ctx_factory, tmp_path, style="cutout")
+    p = edl["pieces"][0]
+    n = round((p["out1"] - p["out0"]) * SFPS)
+    md = ctx.w("matte")
+    md.mkdir(parents=True)
+    write_alpha(md / "0000.mkv", [np.ones((180, 320), np.float32)] * n, (320, 180), SFPS)
+    write_artifact(
+        ctx.w("matte.json"),
+        "matte",
+        {
+            "rush": "cam.mp4",
+            "role": "cam",
+            "engine": "matte/fake",
+            "reason": None,
+            "pieces": {
+                "0000": {"engine": "matte/fake", "backend": "cpu", "fps": SFPS, "frames": n, "stability": 0.0, "area": 1.0}
+            },
+        },
+    )
+    doc = _run(ctx)
+    assert {g["style"] for g in doc["groups"]} == {"rounded"}
+    assert len({tuple(o["overlay_px"][2:]) for o in doc["overlays"]}) == 1
 
 
 @ffmpeg_only
@@ -707,7 +994,9 @@ def test_camera_overlay_replaces_the_pip_layout(ctx_factory, on, layout):
 def test_render_composites_the_camera_overlay_frame_exact(tmp_path):
     """camoverlay then render (window path) on the screen-tutorial profile: the master keeps every frame and shows the
     camera (solid red here) in the bottom-right corner over the screen, the screen everywhere else."""
+    from rushes import overlays as O
     from rushes.artifacts import write_artifact
+    from rushes.caption_band import reserved
     from rushes.pipeline import Ctx
     from rushes.profiles import load
     from rushes.stages.camoverlay import camoverlay
@@ -722,7 +1011,17 @@ def test_render_composites_the_camera_overlay_frame_exact(tmp_path):
         take / "screen.mp4",
     )
     _ff("-f", "lavfi", "-i", "color=c=red:s=320x180:r=30", "-t", 4, "-pix_fmt", "yuv420p", take / "cam.mp4")
-    prof = load("screen-tutorial", hardware="cpu", overrides=["render.width=320", "render.height=180"])
+    prof = load(
+        "screen-tutorial",
+        hardware="cpu",
+        overrides=[
+            "render.width=320",
+            "render.height=180",
+            "matte.enabled=false",
+            "skin.enabled=false",
+            "bokeh.enabled=false",
+        ],
+    )
     ctx = Ctx(take=take, outdir=tmp_path / "run", profile=prof)
     ing = {"main": str(take / "screen.mp4"), "cam": str(take / "cam.mp4"), "duration": 4.0, "fps": 30.0, "offsets": {}}
     ing |= {"width": 320, "height": 180, "codec": "h264", "rotation": 0, "audio_streams": 1, "audio_file": None, "warnings": []}
@@ -764,7 +1063,12 @@ def test_render_composites_the_camera_overlay_frame_exact(tmp_path):
     ).stdout
     fr = np.frombuffer(raw, np.uint8).reshape(180, 320, 3).astype(int)
     w, h = C.corner_size("rounded", (0, 0, 320, 180), 0.22, 320, 180)
-    x, y = C.corner_xy("rounded", "right", w, h, 0.025, 320, 180)
+    x, _ = C.corner_xy("rounded", "right", w, h, 0.025, 320, 180)
+    [cam] = [o for o in O.load(ctx) if o["owner"] == "camoverlay"]
+    band = reserved(ctx)
+    assert band is not None and not band.hits(_box(cam["box"]))  # lifted clear of the caption band
+    y = round(cam["content"]["y"] * 180)
+    assert round(cam["content"]["x"] * 320) == x
     r, g, b = fr[y + h // 2, x + w // 2]
     assert r > 200 and g < 60 and b < 60  # the camera
     assert abs(fr[40, 40] - fr[40, 40].mean()).max() < 8 and 100 < fr[40, 40].mean() < 160  # the grey screen
@@ -798,7 +1102,13 @@ def test_no_camera_rush_skips_the_stage_with_a_reason(tmp_path):
 def test_dwell_holds_across_a_skipped_piece(ctx_factory, tmp_path, dwell, second):
     """Two runs split by a piece without a face; the second run's right corner is busy. The corner state (side and
     placement time) carries through the gap, so with min_dwell 10 s the overlay may not jump left after it."""
-    ctx, _ = _stage_ctx(ctx_factory, tmp_path, busy=3.8, present=lambda t: not 2.2 <= t < 4.0, **{"camoverlay.min_dwell": dwell})
+    ctx, _ = _stage_ctx(
+        ctx_factory,
+        tmp_path,
+        busy=3.8,
+        present=lambda t: not 2.2 <= t < 4.0,
+        **{"camoverlay.consistent": False, "camoverlay.min_dwell": dwell},
+    )
     doc = _run(ctx)
     assert doc["pieces"]["0001"].get("skipped"), doc["pieces"]
     assert [(g["pieces"], g["corner"]) for g in doc["groups"]] == [([0], "right"), ([2], second)]
@@ -934,3 +1244,359 @@ def test_a_cutout_card_dissolves_its_silhouette_across_a_covered_cut(tmp_path):
     left_px = [int(_alpha_of(dst, 160, 90, f)[45, 40]) for f in (8, 9, 10, 11)]  # inside the left half of the card
     assert left_px[0] > 250 and left_px[3] < 5  # silhouette: there, then gone
     assert 150 < left_px[1] < 190 and 75 < left_px[2] < 95  # 2/3 and 1/3, not a hard switch
+
+
+def _box(b: dict) -> tuple[float, float, float, float]:
+    return b["x"], b["y"], b["w"], b["h"]
+
+
+def test_box_cards_are_lifted_but_cutouts_stay_on_the_bottom_edge(ctx_factory):
+    from rushes.caption_band import reserved
+    from rushes.stages.camoverlay import _keep_band
+
+    keys = {"captions.position": 0.915, "captions.size": 0.05, "captions.lines": 2, "captions.max_chars": 32}
+    ctx = ctx_factory(**keys, **{"render.width": 1920, "render.height": 1080})
+
+    class Recorder:
+        calls: list = []
+
+        def __getattr__(self, name: str):  # noqa: ANN204
+            return lambda *a, **k: self.calls.append((name, a, k))
+
+    ctx.events = Recorder()  # type: ignore[assignment]
+    cfg = {"margin": 0.025}
+    w, h = C.corner_size("rounded", (0, 0, 1920, 1080), 0.22, 1920, 1080)
+    g = {"size": (w, h), **{c: C.corner_xy("rounded", c, w, h, 0.025, 1920, 1080) for c in C.CORNERS}}
+    before = dict(g)
+    cw, ch = C.corner_size("cutout", (0, 0, 1200, 1080), 0.22, 1920, 1080)
+    cutout = {"size": (cw, ch), **{c: C.corner_xy("cutout", c, cw, ch, 0.025, 1920, 1080) for c in C.CORNERS}}
+    cutout_before = dict(cutout)
+    geo = {"rounded": g, "cutout": cutout}
+    _keep_band(ctx, geo, cfg, 1920, 1080)
+    band = reserved(ctx)
+    pad = C.shadow_pad(1920)
+    for corner in C.CORNERS:
+        x, y = g[corner]
+        bx, by, bw, bh = C.overlay_box(x, y, w, h, 1920, 1080)
+        assert not band.hits((bx / 1920, by / 1080, bw / 1920, bh / 1080)), corner
+        assert x == before[corner][0] and y % 2 == 0
+    assert g["top-left"] == before["top-left"] and g["bottom-right"][1] < before["bottom-right"][1]
+    assert g["right"] == g["bottom-right"] and g["left"] == g["bottom-left"]
+    assert (g["bottom-right"][1] + h + pad) / 1080 <= band.y
+    assert cutout == cutout_before
+    assert cutout["bottom-left"][1] + ch == 1080 and cutout["bottom-right"][1] + ch == 1080
+    lifted = [c for c in Recorder.calls if c[0] == "decided"]
+    assert len(lifted) == 2 and all("lifted above the caption band" in c[1][0] for c in lifted)
+
+
+def test_wide_vertical_cutout_scales_down_only_as_far_as_a_caption_lane_needs(ctx_factory):
+    from rushes.stages.camoverlay import _keep_band
+
+    ctx = ctx_factory(
+        **{
+            "captions.position": 0.82,
+            "captions.size": 0.05,
+            "captions.lines": 2,
+            "captions.max_chars": 32,
+            "render.width": 1080,
+            "render.height": 1920,
+        }
+    )
+
+    class Recorder:
+        calls: list = []
+
+        def __getattr__(self, name: str):  # noqa: ANN204
+            return lambda *a, **k: self.calls.append((name, a, k))
+
+    ctx.events = Recorder()  # type: ignore[assignment]
+    cfg = {"margin": 0.025}
+    w, h = C.corner_size("cutout", (0, 0, 1600, 800), 0.6, 1080, 1920)
+    g = {"size": (w, h), **{c: C.corner_xy("cutout", c, w, h, 0.025, 1080, 1920) for c in C.CORNERS}}
+    _keep_band(ctx, {"cutout": g}, cfg, 1080, 1920)
+    nw, nh = g["size"]
+    assert nw < w and nh < h
+    assert g["bottom-left"][1] + nh == 1920 and g["bottom-right"][1] + nh == 1920
+    assert any("scaled beside the caption band" in c[1][0] for c in Recorder.calls if c[0] == "decided")
+
+
+def test_shape_alpha_preserves_bottom_notch():
+    matte = np.ones((180, 120), np.float32)
+    matte[-4, 40:60] = 0.65
+    matte[-3:] = 0.1
+    shaped = C.shape_alpha("cutout", 120, 180, matte)
+    assert np.all(shaped[-3:, 40:60] == 0.1)
+    assert np.all(shaped[-3:, 10:40] == 1)
+
+
+def test_cutout_alpha_fades_at_the_side_edges_so_a_cropped_hand_has_no_hard_line():
+    matte = np.ones((180, 120), np.float32)  # a hand reaching past both crop sides
+    shaped = C.shape_alpha("cutout", 120, 180, matte)
+    row = shaped[90]
+    assert row[0] < 0.2 and row[-1] < 0.2
+    assert np.all(np.diff(row[:8]) > 0) and np.all(np.diff(row[-8:]) < 0)  # a ramp, not a step
+    assert np.all(row[10:-10] == 1)  # the body inside the crop is untouched
+    assert row[0] == row[-1]
+
+
+# ------------------------------------------------------------------------------------------------- cut-out edge (#179)
+SKIN = np.array([182.0, 122.0, 92.0], np.float32)
+WINDOW = np.array([240.0, 244.0, 252.0], np.float32)
+
+
+def _blurred_hand(true_alpha: float = 1.0) -> tuple[np.ndarray, np.ndarray]:
+    """A skin-coloured hand (rows 30..69, columns 0..59) whose fingertips are motion-blurred over a bright window: the
+    alpha ramps 1 -> 0 over columns 40..59, and the camera saw exactly ``I = a F + (1 - a) B``. Returns (I, alpha)."""
+    a = np.zeros((100, 100), np.float32)
+    a[30:70, :40] = 1.0
+    a[30:70, 40:60] = np.linspace(1.0, 0.0, 22, dtype=np.float32)[1:-1] * true_alpha
+    picture = a[..., None] * SKIN + (1 - a[..., None]) * WINDOW
+    return picture.astype(np.float32), a
+
+
+def test_cutout_edge_takes_the_window_out_of_blurred_fingertips():
+    """#179: the straight camera colour at a soft fingertip is half window; drawn at its alpha over the screen the
+    window shows through. The edge colour is the hand's own."""
+    picture, a = _blurred_hand()
+    rgb, alpha = C.cutout_edge(picture, a)
+    ramp = (a > 0.05) & (a < 0.95)
+    assert np.abs(picture[ramp] - SKIN).max() > 30  # the camera's colour there is mostly window
+    assert np.abs(rgb[ramp] - SKIN).max() < 4.0
+    assert np.allclose(alpha, a, atol=2e-3)  # every edge sample is consistent with the picture: alpha kept
+
+
+def test_cutout_edge_keeps_opaque_and_clear_samples_exactly():
+    picture, a = _blurred_hand()
+    picture += np.random.default_rng(3).normal(0, 3, picture.shape).astype(np.float32)
+    rgb, alpha = C.cutout_edge(picture, a)
+    hard = (a == 0) | (a == 1)
+    assert np.array_equal(rgb[hard], picture[hard]) and np.array_equal(alpha[hard], a[hard])
+    flat = np.full((40, 40, 3), 90, np.uint8)
+    solid = np.zeros((40, 40), np.float32)
+    solid[10:, 10:30] = 1.0
+    rgb, alpha = C.cutout_edge(flat, solid)  # no soft edge: nothing to do
+    assert np.array_equal(rgb, flat) and np.array_equal(alpha, solid)
+
+
+def test_cutout_edge_raises_a_too_translucent_dark_hand_but_never_the_room_side():
+    """A dark hand blurred over a bright window that the matte gave 0.55 where it covers 0.85 of the sample keeps its
+    body; a sample the matte calls mostly room (below 0.5) is not promoted, only eased so the raise has no cliff."""
+    dark = np.array([40.0, 36.0, 34.0], np.float32)
+    a = np.zeros((80, 80), np.float32)
+    a[20:60, :30] = 1.0
+    a[20:60, 30:34] = 0.85  # the truth
+    a[20:60, 34:36] = 0.3
+    picture = a[..., None] * dark + (1 - a[..., None]) * WINDOW
+    matte = a.copy()
+    matte[20:60, 30:34] = 0.55
+    matte[20:60, 34:36] = 0.1
+    rgb, alpha = C.cutout_edge(picture, matte)
+    assert (alpha[20:60, 30:34] > 0.75).all() and (alpha[20:60, 30:34] < 1.0).all()
+    assert (alpha[20:60, 34:36] < 0.15).all()  # the room side fades back into the matte's own alpha (#301)
+    assert (alpha >= matte).all()
+    over_black = rgb * alpha[..., None]  # what the screen shows over a black area: no bright window slivers
+    assert over_black[20:60, 30:36].max() < 60
+
+
+DARK = np.array([40.0, 36.0, 34.0], np.float32)
+FINGERTIPS = Path(__file__).parent / "fixtures" / "nasa-fingertip" / "fingertips-blur.npz"
+
+
+def _blurred_dark_hand() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """A dark hand motion-blurred over a bright window (alpha 1 -> 0 over 24 px, the camera saw ``a F + (1 - a) B``)
+    and a matte that left the blur too translucent (``truth ** 2.5``: 0.5 where the hand covers 0.76): ``(picture,
+    matte, truth)``."""
+    truth = np.zeros((96, 120), np.float32)
+    truth[20:76, :40] = 1.0
+    truth[20:76, 40:64] = np.linspace(1.0, 0.0, 26, dtype=np.float32)[1:-1]
+    picture = truth[..., None] * DARK + (1 - truth[..., None]) * WINDOW
+    matte = (truth**2.5).astype(np.float32)
+    return picture.astype(np.float32), matte, truth
+
+
+def test_added_edge_steps_counts_a_cliff_but_not_a_ramp_or_a_crisp_line():
+    from rushes.picture.alpha_health import added_edge_steps
+
+    ramp = np.tile(np.linspace(0.0, 1.0, 40, dtype=np.float32), (20, 1))
+    assert added_edge_steps(ramp, ramp)["added_steps"] == 0
+    cliff = np.where(ramp >= 0.5, np.maximum(ramp, 0.9), ramp)  # raised only above the 0.5 contour
+    measure = added_edge_steps(ramp, cliff)
+    assert measure["added_steps"] == 20 and measure["added_fraction"] > 0.01  # one per row, on the contour
+    crisp = np.zeros((20, 40), np.float32)
+    crisp[:, 20:] = 1.0
+    crisp[:, 20] = 0.5  # an anti-aliased hard edge: its neighbours are not soft edge
+    assert added_edge_steps(crisp, crisp)["added_steps"] == 0
+    assert added_edge_steps(np.zeros_like(crisp), crisp)["added_steps"] == 0
+
+
+def test_cutout_edge_raise_adds_no_hard_steps_to_a_motion_blurred_fingertip():
+    """#301: the raise used to apply only where the matte said >= 0.5, so the blur ended in a cliff on that contour
+    (flat, block-edged fingertips). It is one smooth, monotonic remap now: raised, but as smooth as the matte."""
+    from rushes.picture.alpha_health import added_edge_steps
+
+    picture, matte, truth = _blurred_dark_hand()
+    rgb, alpha = C.cutout_edge(picture, matte)
+    assert added_edge_steps(matte, alpha)["added_steps"] == 0
+    blur = (matte > 0) & (matte < 1)
+    assert (alpha >= matte).all() and (alpha[blur] < 1.0).all()
+    raised = blur & (matte >= 0.5)
+    assert float((alpha - matte)[raised].mean()) > 0.1  # the hand keeps its body
+    row = alpha[48, 38:66]
+    assert np.all(np.diff(row) <= 1e-6)  # still one monotonic fall through the blur, in the matte's order
+    assert float(np.abs(np.diff(row)).max()) <= float(np.abs(np.diff(matte[48, 38:66])).max()) + 0.1
+
+
+def test_cutout_edge_keeps_the_nasa_fingertip_blur_free_of_hard_steps():
+    """#301 regression on real footage: a half-size crop of the NASA benchmark's motion-blurred hand over the window
+    and its stored matte (public domain, tests/fixtures/nasa-fingertip). The 0.5-contour raise added 159 hard steps
+    here (1.8 % of the edge); the gate's limit is 0.1 %."""
+    from rushes.picture.alpha_health import ADDED_STEP_FRACTION_LIMIT, added_edge_steps
+
+    data = np.load(FINGERTIPS)
+    matte = data["matte"].astype(np.float32) / 65535.0
+    _rgb, alpha = C.cutout_edge(data["picture"].astype(np.float32), matte)
+    measure = added_edge_steps(matte, alpha)
+    assert measure["added_fraction"] <= ADDED_STEP_FRACTION_LIMIT, measure
+    assert (alpha >= matte - 1e-6).all() and float((alpha - matte).max()) > 0.1  # still raised where it must be
+
+
+HAND_RAISED = Path(__file__).parent / "fixtures" / "nasa-fingertip" / "hand-raised-edge.npz"
+
+
+def test_added_edge_steps_lets_a_crisp_edge_steepen_in_proportion_but_counts_a_cliff():
+    """A raise that lifts a hand's body steepens its 1-2 px matte edge in proportion (0.20 -> 0.45 a pixel): that is
+    the same edge, narrower, not a step the matte did not have. A cliff on a smooth blur still counts."""
+    from rushes.picture.alpha_health import EDGE_STEP_SLOPE, added_edge_steps
+
+    crisp = np.tile(np.array([0.0, 0.0, 0.1, 0.3, 0.5, 0.7, 0.9, 1.0, 1.0], np.float32), (20, 1))
+    lifted = np.tile(np.array([0.0, 0.0, 0.12, 0.45, 0.85, 0.95, 0.98, 1.0, 1.0], np.float32), (20, 1))
+    d0, d1 = np.diff(crisp[0]), np.diff(lifted[0])
+    assert ((d1 > 0.25) & (d1 > d0 + 0.1)).sum() == 2  # the old additive test called these steps
+    assert added_edge_steps(crisp, lifted)["added_steps"] == 0
+    ramp = np.tile(np.linspace(0.0, 1.0, 40, dtype=np.float32), (20, 1))
+    cliff = np.where(ramp >= 0.5, np.maximum(ramp, 0.9), ramp)
+    assert added_edge_steps(ramp, cliff)["added_steps"] == 20
+    stepped = crisp.copy()  # steeper than any smooth remap makes of the matte's 0.2 jump (0.3 -> 0.5): still a step
+    stepped[:, 4] = 0.96
+    assert 0.96 - 0.3 > EDGE_STEP_SLOPE * 0.2 + 0.1
+    assert added_edge_steps(crisp, stepped)["added_steps"] == 20
+
+
+def test_smooth_raise_remap_is_never_steeper_than_the_edge_step_measure_allows():
+    """`added_edge_steps` lets a pair steepen by `EDGE_STEP_SLOPE`: the steepest the remap makes any part of a fine
+    ramp at the full lift (``RAISE_MAX_LOGIT``). Every other row is judged edge (0.6), so the spread lift is the same
+    on every sample and only the remap's own slope shows. A remap that steepens more must revisit the measure."""
+    from rushes.picture.alpha_health import EDGE_STEP_SLOPE
+
+    a = np.tile(np.linspace(0.0, 1.0, 801, dtype=np.float32), (24, 1))
+    a[1::2] = 0.6
+    out = C.smooth_raise(a, np.full_like(a, 0.999))
+    ramp, raised = a[0::2], out[0::2]
+    assert float((raised - ramp).max()) > 0.3  # the raise is at full strength
+    slope = float((np.diff(raised, axis=1) / np.diff(ramp, axis=1)).max())
+    assert 2.0 < slope <= EDGE_STEP_SLOPE
+
+
+def test_cutout_edge_steps_pass_the_nasa_hand_whose_crisp_edge_the_raise_steepens():
+    """0.3.0 benchmark (run c68968b0130d, overlay cam-b0000): the camera-over-B-roll cut-out failed
+    cutout_edge_steps on 85 of 283 frames (worst 108 steps, 1.4 %). Drawn at 8x the edge had no block-edged patch:
+    the raise lifted the hand over the window and its already crisp 1-2 px matte edge got narrower in proportion,
+    which the additive test counted (121 steps on this crop of the worst frame). A cliff on the same matte still
+    fails the gate."""
+    from rushes.picture.alpha_health import added_edge_steps, edge_steps_fail
+
+    data = np.load(HAND_RAISED)
+    matte = data["matte"].astype(np.float32) / 65535.0
+    _rgb, alpha = C.cutout_edge(data["picture"].astype(np.float32), matte)
+    assert float((alpha - matte).max()) > 0.2  # the raise did lift the hand
+    measure = added_edge_steps(matte, alpha)
+    assert measure["added_steps"] == 0 and not edge_steps_fail(measure), measure
+    cliff = np.where(matte >= 0.5, np.maximum(matte, 0.9), matte).astype(np.float32)  # the #301 raise
+    assert edge_steps_fail(added_edge_steps(matte, cliff))
+
+
+def test_cutout_edge_steps_gate_fails_on_an_overlay_that_adds_steps():
+    from rushes.stages.camoverlay import camoverlay_gates
+
+    def doc(fraction: float) -> dict:
+        worst = {"added_steps": round(fraction * 9000), "soft_pixels": 9000, "added_fraction": fraction}
+        overlay = {"id": "cam-0", "style": "cutout", "out0": 0.0, "box_px": [0, 0, 500, 380], "overlay_px": [20, 20, 460, 360]}
+        return {"reason": None, "consistent": False, "overlays": [overlay | {"edge_steps": {"frames": 30, "worst": worst}}]}
+
+    gates, info = camoverlay_gates(doc(0.0001))
+    assert gates["cutout_edge_steps"] is True and info["cutout_edge_steps"]["frames"] == 30
+    gates, info = camoverlay_gates(doc(0.0179))
+    assert gates["cutout_edge_steps"] is False and info["cutout_edge_steps"]["failures"][0]["id"] == "cam-0"
+    lone = doc(0.0)["overlays"][0] | {
+        "edge_steps": {"frames": 30, "worst": {"added_steps": 1, "soft_pixels": 269, "added_fraction": 0.003717}}
+    }
+    gates, info = camoverlay_gates({"reason": None, "consistent": False, "overlays": [lone]})
+    assert gates["cutout_edge_steps"] is True and info["cutout_edge_steps"]["min_steps"] == 8  # one isolated step: no patch
+    few = lone | {"edge_steps": {"frames": 30, "worst": {"added_steps": 8, "soft_pixels": 269, "added_fraction": 0.02974}}}
+    gates, _ = camoverlay_gates({"reason": None, "consistent": False, "overlays": [few]})
+    assert gates["cutout_edge_steps"] is False
+    gates, _ = camoverlay_gates(
+        {"reason": None, "consistent": False, "overlays": [doc(0.0)["overlays"][0] | {"edge_steps": None}]}
+    )
+    assert "cutout_edge_steps" not in gates  # nothing measured (a box style, or an older artifact)
+
+
+TINY_STEP = {"added_steps": 1, "soft_pixels": 120, "added_fraction": 0.008333}  # one isolated step, big share
+REAL_PATCH = {"added_steps": 40, "soft_pixels": 9000, "added_fraction": 0.004444}  # a block-edged patch
+
+
+def test_styler_judges_every_frame_so_a_tiny_one_step_frame_cannot_mask_a_real_patch(monkeypatch):
+    """#308 review: the floor was checked only on the frame with the largest share, so a tiny one-step frame (0.83 %)
+    hid a later frame over both limits (40 steps, 0.44 %). Every drawn frame is judged on both conditions now."""
+    from rushes.picture import alpha_health
+    from rushes.stages.camoverlay import camoverlay_gates
+
+    measures = iter([TINY_STEP, REAL_PATCH, {"added_steps": 0, "soft_pixels": 9000, "added_fraction": 0.0}])
+    monkeypatch.setattr(alpha_health, "added_edge_steps", lambda before, after: dict(next(measures)))
+    monkeypatch.setattr(C, "cutout_edge", lambda img, matte: (img, np.asarray(matte, np.float32)))
+    styler = C.Styler("cutout", (40, 30), (40, 30), (0, 0), 640, shadow=False)
+    matte = np.full((30, 40), 0.5, np.float32)
+    for _ in range(3):
+        styler.frame(np.full((30, 40, 3), 128, np.uint8), matte=matte)
+    es = styler.edge_steps
+    assert es["frames"] == 3 and es["worst"] == TINY_STEP  # the largest share is still the tiny frame
+    assert es["failing"] == 1 and es["worst_failing"] == REAL_PATCH
+    overlay = {"id": "cam-0", "style": "cutout", "out0": 0.0, "box_px": [0, 0, 40, 30], "overlay_px": [0, 0, 40, 30]}
+    gates, info = camoverlay_gates({"reason": None, "consistent": False, "overlays": [overlay | {"edge_steps": es}]})
+    assert gates["cutout_edge_steps"] is False
+    assert info["cutout_edge_steps"]["worst"] == {"id": "cam-0", "failing_frames": 1, **REAL_PATCH}
+
+
+def test_cutout_edge_steps_gate_reads_the_per_frame_judgement_not_the_largest_share():
+    from rushes.stages.camoverlay import camoverlay_gates
+
+    overlay = {"id": "cam-0", "style": "cutout", "out0": 0.0, "box_px": [0, 0, 40, 30], "overlay_px": [0, 0, 40, 30]}
+
+    def gate(es: dict) -> bool:
+        return camoverlay_gates({"reason": None, "consistent": False, "overlays": [overlay | {"edge_steps": es}]})[0][
+            "cutout_edge_steps"
+        ]
+
+    assert gate({"frames": 2, "worst": TINY_STEP, "failing": 1, "worst_failing": REAL_PATCH}) is False  # masked before
+    assert gate({"frames": 2, "worst": TINY_STEP, "failing": 0, "worst_failing": None}) is True
+    assert gate({"frames": 2, "worst": REAL_PATCH}) is False  # a record without per-frame judgement: its stored frame
+
+
+def test_cutout_frame_over_the_screen_shows_the_hand_not_the_window():
+    picture, a = _blurred_hand()
+    fr = C.render_frame(np.rint(picture).astype(np.uint8), "cutout", (100, 100), (0, 0), 1920, matte=a, shadow=False)
+    ramp = (a > 0.05) & (a < 0.95)
+    straight = fr[..., :3].astype(np.float32)
+    assert np.abs(straight[ramp] - SKIN).max() < 6.0
+
+
+def test_cutout_frame_keeps_the_clean_edge_and_the_side_fade_together():
+    """#179 + #264: the fingertip colour comes from `cutout_edge` and the crop's side columns still fade out, so a hand
+    past the crop has neither a window fringe nor a hard vertical line."""
+    picture, a = _blurred_hand()
+    fr = C.render_frame(np.rint(picture).astype(np.uint8), "cutout", (100, 100), (0, 0), 1920, matte=a, shadow=False)
+    alpha = fr[50, :, 3].astype(np.float32)
+    assert alpha[0] < 0.2 * 255 and np.all(np.diff(alpha[:5]) > 0)  # the side fade at the crop's left edge
+    assert alpha[20] > 250  # the body inside the crop is opaque
+    ramp = (a > 0.05) & (a < 0.95)
+    assert np.abs(fr[..., :3].astype(np.float32)[ramp] - SKIN).max() < 6.0  # the window is still out of the edge

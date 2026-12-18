@@ -1,0 +1,70 @@
+{
+  "name": "title-card/clean",
+  "kind": "title-card",
+  "licence": "Apache-2.0",
+  "description": "The video's title and an optional second line, as it opens.",
+  "params": {
+    "title": {
+      "type": "string",
+      "default": "Title card title",
+      "maxLength": 40,
+      "description": "The video's title."
+    },
+    "subtitle": {
+      "type": "string",
+      "default": "Title card subtitle",
+      "maxLength": 64,
+      "description": "A second line; empty hides it."
+    }
+  },
+  "box": {
+    "w": 0.46,
+    "h": 0.28
+  },
+  "anchors": [
+    "top-left",
+    "top-right",
+    "bottom-left",
+    "bottom-right",
+    "center"
+  ],
+  "hold": {
+    "min": 2.0,
+    "max": 8.0
+  },
+  "colors": {
+    "text": "#ffffff",
+    "surface": "#15181de6",
+    "accent": "#d9dde3"
+  },
+  "motion": {
+    "arrive": {
+      "ease": "power4.out",
+      "from": "below",
+      "overlap_frames": 1,
+      "delay": 0.0
+    },
+    "exit": {
+      "ease": "power4.in",
+      "duration": 0.3
+    },
+    "weights": {
+      "heavy": {
+        "travel": 0.065,
+        "duration": 0.18
+      },
+      "normal": {
+        "travel": 0.042,
+        "duration": 0.145
+      },
+      "light": {
+        "travel": 0.035,
+        "duration": 0.115
+      }
+    },
+    "blur": {
+      "text": 10,
+      "surface": 18
+    }
+  }
+}

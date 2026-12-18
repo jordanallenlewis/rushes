@@ -9,7 +9,7 @@ import pytest
 from PIL import Image
 
 from rushes.contract import RushesError
-from rushes.events import FRAME_EVERY_S, LIVE_WIDTH, Events, check_sequence, validate
+from rushes.events import FRAME_EVERY_S, LIVE_WIDTH, Events, check_sequence, model_ready, tick, validate
 
 from .conftest import has_ffmpeg
 
@@ -27,6 +27,20 @@ def run(tmp_path, monkeypatch):
 
 def _events(sink):
     return [json.loads(x) for x in sink.getvalue().splitlines()]
+
+
+def test_remote_model_startup_is_not_counted_in_progress_rate_or_eta(run):
+    ev, sink, _, clock = run
+    ev.stage_start("matte", "picture")
+    with ev.piece(piece=0, pieces=1, before=0, frames=100, total=100):
+        clock[0] += 30  # child startup and model load
+        model_ready()
+        tick(1, force=True)
+        clock[0] += 2
+        tick(21, force=True)
+    progress = [event for event in _events(sink) if event["type"] == "progress"]
+    assert progress[-1]["fps"] == 10  # 20 frames in 2 s after the first batch
+    assert progress[-1]["eta_s"] == pytest.approx(7.9, abs=0.1)
 
 
 def test_frame_writes_atomic_throttled_jpeg(run):
@@ -299,3 +313,20 @@ def test_frame_from_a_video_never_blocks_the_caller(run, tmp_path, monkeypatch):
     gate.set()
     ev.wait_live()
     assert (out / "work" / "live" / "matte.jpg").exists()
+
+
+def test_frame_event_says_whether_captions_are_burned_in(run):
+    ev, sink, out, clock = run
+    ev.stage_start("matte", "picture")
+    ev.frame(np.zeros((36, 64, 3), np.uint8))
+    clock[0] += FRAME_EVERY_S
+    ev.frame(np.zeros((36, 64, 3), np.uint8), captioned=True)
+    clock[0] += FRAME_EVERY_S
+    ev.frame(np.zeros((36, 64, 3), np.uint8), captioned=False)
+    ev.done("miss")
+    ev.end_run(True, None)
+    frames = [e for e in _events(sink) if e["type"] == "frame"]
+    assert ["captioned" in f for f in frames] == [False, True, True]
+    assert [f.get("captioned") for f in frames] == [None, True, False]
+    for f in frames:
+        validate(f)

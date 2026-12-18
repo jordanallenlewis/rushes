@@ -2,78 +2,112 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "rushes.thumbnails/2",
   "title": "Thumbnail candidates (out/thumbnails.json)",
-  "description": "Candidates with their scorecards, best first (out/thumbnail_1.jpg is items[0]).",
+  "description": "Distinct real-frame candidates rendered from saved compositor briefs.",
   "type": "object",
-  "required": [
-    "schema",
-    "items"
-  ],
+  "required": ["schema", "items"],
   "properties": {
-    "schema": {
-      "const": "rushes.thumbnails/2"
-    },
+    "schema": {"const": "rushes.thumbnails/2"},
     "items": {
       "type": "array",
       "items": {
         "type": "object",
+        "required": ["file", "brief", "creative", "compositor", "gates", "needs_a_look", "needs_a_look_reasons"],
         "properties": {
-          "file": {
-            "type": "string"
+          "file": {"type": "string"},
+          "brief": {"type": "string"},
+          "source_t": {"type": ["number", "null"]},
+          "subject_role": {"enum": ["main", "cam", null]},
+          "layout": {"enum": ["subject", "plain", "band"]},
+          "text": {"type": "string"},
+          "creative": {
+            "type": "object",
+            "required": ["tier", "model", "attempts", "flags"],
+            "properties": {
+              "tier": {"type": "string"},
+              "model": {"type": ["string", "null"]},
+              "attempts": {"type": "array"},
+              "flags": {"type": "array", "items": {"type": "string"}}
+            },
+            "additionalProperties": false
           },
-          "source_t": {
-            "type": [
-              "number",
-              "null"
-            ],
-            "description": "Rush time of the real frame; null for a text layout on a plain surface (no usable frame)."
-          },
-          "pass": {
-            "type": "boolean"
-          },
-          "feed": {
-            "type": "string",
-            "description": "The candidate at feed size (320 px wide)."
-          },
-          "template": {
-            "type": "string"
-          },
-          "layout": {
-            "enum": [
-              "subject",
-              "text"
-            ],
-            "description": "subject = a real cut-out of the speaker; text = no face or no cut-out."
+          "cutout": {"type": ["object", "null"]},
+          "face_reason": {"type": ["string", "null"]},
+          "plates": {"type": "array"},
+          "panels": {"type": "array"},
+          "notices": {"type": "array", "items": {"type": "string"}},
+          "compositor": {"type": "object"},
+          "gate_results": {"type": "object"},
+          "gates": {"type": "object", "additionalProperties": {"type": "boolean"}},
+          "pass": {"type": "boolean"},
+          "needs_a_look": {"type": "boolean"},
+          "needs_a_look_reasons": {"type": "array", "items": {"type": "string"}},
+          "frame_scores": {"type": "object"},
+          "subject_source": {
+            "type": "object",
+            "required": ["kind", "reason"],
+            "properties": {
+              "kind": {"enum": ["frame", "still"]},
+              "reason": {"type": "string"},
+              "path": {"type": "string"},
+              "sha256": {"type": ["string", "null"]},
+              "role": {"type": "string"},
+              "source_t": {"type": ["number", "null"]},
+              "stills_passed_over": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["path", "reason"],
+                  "properties": {"path": {"type": "string"}, "reason": {"type": ["string", "null"]}}
+                }
+              }
+            },
+            "additionalProperties": false
           },
           "score": {
-            "type": "number"
-          },
-          "ocr_320": {
-            "type": "number",
-            "minimum": 0,
-            "maximum": 1
-          },
-          "contrast_min": {
-            "type": [
-              "number",
-              "null"
-            ]
-          },
-          "face_h": {
-            "type": [
-              "number",
-              "null"
-            ]
-          },
-          "corner_clear": {
-            "type": "boolean"
+            "description": "Feed-size scorer decision (rushes.thumb-score/1): measurements at 168 and 320 px, one gate per rule (also merged into gates), total 0-1 and rank among the candidates (1 = best).",
+            "type": "object",
+            "required": ["scheme", "metrics", "gates", "total", "rank"],
+            "properties": {
+              "scheme": {"const": "rushes.thumb-score/1"},
+              "metrics": {"type": "object"},
+              "gates": {"type": "object", "additionalProperties": {"type": "boolean"}},
+              "total": {"type": "number", "minimum": 0, "maximum": 1},
+              "rank": {"type": "integer", "minimum": 1}
+            },
+            "additionalProperties": false
           }
         },
-        "required": [
-          "file"
-        ],
-        "additionalProperties": true
+        "additionalProperties": false
       }
+    },
+    "lane": {"type": "string"},
+    "subject_stills": {
+      "type": "array",
+      "description": "Every thumbnails.subject_still as written, with its verdict and why it was used or passed over.",
+      "items": {
+        "type": "object",
+        "required": ["path", "accepted", "reason"],
+        "properties": {
+          "path": {"type": "string"},
+          "accepted": {"type": "boolean"},
+          "reason": {"type": ["string", "null"]},
+          "sha256": {"type": "string"},
+          "scores": {"type": "object"}
+        },
+        "additionalProperties": false
+      }
+    },
+    "timings": {
+      "type": "object",
+      "properties": {
+        "pick": {"type": "number", "minimum": 0},
+        "score": {"type": "number", "minimum": 0},
+        "cutout": {"type": "number", "minimum": 0},
+        "render": {"type": "number", "minimum": 0}
+      },
+      "required": ["pick", "score", "cutout", "render"],
+      "additionalProperties": false
     }
   },
-  "additionalProperties": true
+  "additionalProperties": false
 }

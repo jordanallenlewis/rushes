@@ -9,7 +9,7 @@ _FORBIDDEN_SECTIONS = {"llm", "hardware", "publish", "plugins", "cache", "ingest
 # reviewed one by one: safe ingest choices accept no path (the boolean changes the role of an already matched camera;
 # audio_track picks an existing stream by auto / index / title substring)
 _REVIEWED_EXCEPTIONS = {"ingest.audio_track", "ingest.cam_as_main_when_alone"}
-_TEXT_KEYS = {"package.title", "package.tags", "package.hashtags", "thumbnails.text", "retakes.filler_words"}
+_TEXT_KEYS = {"package.title", "package.tags", "package.hashtags", "retakes.filler_words"}
 # phrases matched against the transcript (like retakes.filler_words), never shown or executed
 _TEXT_KEYS |= {f"layout.{k}" for k in ("opinion", "address", "demo", "cta", "visual")}
 # ids, not free text: each is pattern-checked by the schema and only looked up (a track id in the sound library and the
@@ -24,10 +24,26 @@ def test_safe_set_keys_are_reviewed_creative_keys():
     assert len(SAFE_SET_KEYS) > 50
     for key in SAFE_SET_KEYS:
         sec, _, name = key.partition(".")
-        assert sec in SPEC and name in SPEC[sec], f"{key} is not a profile key"
-        typ, desc, extra = SPEC[sec][name]
+        head, _, leaf = name.partition(".")
+        assert sec in SPEC and head in SPEC[sec], f"{key} is not a profile key"
+        typ, desc, extra = SPEC[sec][head]
         assert sec not in _FORBIDDEN_SECTIONS or key in _REVIEWED_EXCEPTIONS, key
         assert not name.endswith("_env") and "env" not in name.split("_"), key
+        if leaf:
+            # A nested profile namespace (rushes.main.video_delay_ms, added with per-rush picture delays): the
+            # reviewed key is the leaf, so check the leaf's own schema rather than the namespace object.
+            props = extra.get("properties", {}) if typ == "object" else {}
+            assert leaf in props, f"{key} is not a profile key"
+            child = props[leaf]
+            typ, desc = child["type"], child.get("description", "")
+            extra = {k: v for k, v in child.items() if k not in ("type", "description")}
+            assert typ != "object" and "object" not in typ, key
+            if isinstance(typ, list):
+                # number-or-keyword ("auto"): the string branch must be a fixed anchored word, never free text
+                pat = extra.get("pattern", "")
+                assert set(typ) <= {"number", "integer", "string"}, key
+                assert "string" not in typ or re.fullmatch(r"\^[a-z_|()]+\$", pat), key
+                continue
         assert typ != "object", key  # objects can hide paths and URLs (graphics.links, lower_third)
         free = (typ == "string" and "enum" not in extra) or (
             typ == "array" and extra.get("items", {}).get("type") == "string" and "enum" not in extra.get("items", {})
@@ -69,8 +85,9 @@ def test_sound_keys_are_safe_and_the_library_path_is_not():
     from rushes.schema import SPEC
     from rushes.setkeys import is_safe_set_key
 
+    # sfx_source picks a generation provider, like the [generate] section: never from a remote caller
     for name in SPEC["sound"]:
-        assert is_safe_set_key(f"sound.{name}") == (name != "library"), name
+        assert is_safe_set_key(f"sound.{name}") == (name not in ("library", "sfx_source")), name
 
 
 def test_sound_track_id_pattern_refuses_paths():

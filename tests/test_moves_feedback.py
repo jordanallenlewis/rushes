@@ -29,10 +29,10 @@ def test_reject_a_move_writes_a_veto_and_applying_twice_changes_nothing(tmp_path
     ctx = _run_folder(tmp_path)
     _events(ctx)
     p = _pack(ctx, tmp_path)
-    m = next(e for e in p["moves"] if e["kind"] == "push-in")
+    m = next(e for e in p["moves"] if e["kind"] == "punch-in")
     doc = {"schema": "rushes.feedback/1", "decisions": [{"id": m["id"], "action": "reject", "rev": m["rev"]}]}
     r = fb.apply(p, doc, {}, graphics_anchors={})
-    assert r["edits"]["moves"] == [{"kind": "push-in", "t": round(m["src"], 3), "hide": True}]
+    assert r["edits"]["moves"] == [{"kind": "punch-in", "t": round(m["src"], 3), "hide": True}]
     assert fb.apply(p, doc, r["edits"], graphics_anchors={})["edits"] == r["edits"]
 
 
@@ -131,14 +131,14 @@ def test_the_stage_honours_a_veto_and_keeps_the_other_ids(tmp_path):
     ctx = _run_folder(tmp_path)
     _events(ctx)
     before = read_artifact(ctx.w("moves.json"), "moves")["moves"]
-    push = next(m for m in before if m["kind"] == "push-in")
+    first, *rest = [m for m in before if m["kind"] == "punch-in"]
     (ctx.take / "edits.json").write_text(
-        json.dumps({"schema": "rushes.edits/2", "moves": [{"kind": "push-in", "t": round(push["src0"], 3), "hide": True}]})
+        json.dumps({"schema": "rushes.edits/2", "moves": [{"kind": "punch-in", "t": round(first["src0"], 3), "hide": True}]})
     )
     evs = _events(ctx)
     after = read_artifact(ctx.w("moves.json"), "moves")["moves"]
-    assert push["id"] not in {m["id"] for m in after}
-    assert {m["id"] for m in before if m["kind"] == "punch-in"} <= {m["id"] for m in after}
+    assert rest and first["id"] not in {m["id"] for m in after}
+    assert {m["id"] for m in rest} <= {m["id"] for m in after}
     assert any(e["type"] == "decided" and "vetoed in review" in e["reason"] for e in evs)
 
 

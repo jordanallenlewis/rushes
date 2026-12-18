@@ -1,0 +1,1 @@
+The `word_endings` QA gate no longer fails a join where the word's own release fades into the quiet frame the cut chose: it now counts only the drop beyond what the unedited voice does over the same frames, so the stock talking-head profile passes its own gate on ordinary interviews.

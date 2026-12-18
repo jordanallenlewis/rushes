@@ -1,0 +1,1 @@
+The thumbnail scorer no longer crashes when another extra installs `opencv-python-headless` over `opencv-contrib-python` (both ship `cv2`): its saliency check now needs only core OpenCV, Rushes depends on `opencv-python-headless`, and `rushes doctor` warns when two OpenCV builds are installed together.

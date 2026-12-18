@@ -18,8 +18,9 @@ from typing import Any
 
 import jsonschema
 
+from .cache import read_text_shared
 from .contract import RushesError
-from .util import jsave, log
+from .util import jsave, jsonable, log
 
 SCHEMA_DIR = Path(__file__).parent / "data" / "schema" / "artifacts"
 
@@ -30,7 +31,6 @@ WRAP: dict[str, str] = {
     "flags": "flags",
     "words_out": "words",
     "titles": "items",
-    "thumb_text": "items",
     "thumbnails": "items",
     "shorts": "items",
 }
@@ -117,8 +117,14 @@ def _edits_ranges(doc: dict, where: str) -> None:
 def write_artifact(path: Path, name: str, data: Any) -> None:
     """Stamp ``schema``, validate when RUSHES_VALIDATE_ARTIFACTS=1, write atomically."""
     sid = schema_id(name)
+    data = jsonable(data)  # numpy values from analysis code: plain JSON before the schema check and the write
     if name in WRAP:
-        doc: dict = {"schema": sid, WRAP[name]: data}
+        key = WRAP[name]
+        doc = (
+            {"schema": sid, **data}
+            if name == "thumbnails" and isinstance(data, dict) and key in data
+            else {"schema": sid, key: data}
+        )
     else:
         if not isinstance(data, dict):
             raise RushesError(
@@ -146,7 +152,7 @@ def read_artifact(path: Path, name: str) -> Any:
     path = Path(path)
     user = name in USER_FILES
     try:
-        doc = json.loads(path.read_text())
+        doc = json.loads(read_text_shared(path))  # a run may be replacing it right now (Windows)
     except json.JSONDecodeError as e:
         raise RushesError(
             "usage" if user else "internal",

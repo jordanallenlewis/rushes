@@ -20,6 +20,64 @@ per served root, so restarting the server does not sign the browser out. Use `ru
 all running servers for that root notice the rotation and reject the old token. Anyone who learns a bearer token keeps
 access until you rotate it, so treat the printed URL as a credential.
 
+## Start a new project
+
+The home page lists your projects (each is a folder under `--root`) with what state each one is in and the next step.
+Press **New project** (or `N`):
+
+1. **Name** it: Rushes makes a folder with that name under the root.
+2. **Add footage**: drop video or audio files on the page, or copy them into the folder it shows (**Copy path**). Files
+   appear as they arrive; a file still being copied shows as *copying*.
+3. **Pick a profile**, or **Make your own** by answering a few questions (it is saved for every video after this one).
+4. **Start run**, then watch it stage by stage and review each decision.
+
+In a source checkout, **Try the example** adds the bundled CC0 sample take. The theme switch in the header toggles
+between dark and light.
+
+At the top of a run, the pipeline is a graph built from the stages' real dependencies. Parallel stages share a
+branch, joining again before their dependant; every node says queued, running (with percent, speed and ETA), done,
+cached, skipped or failed. Select a node for its device, time and re-run action. On a phone the same graph runs
+vertically, so it never disappears off the right edge. A one-stage re-run still summarizes the whole pipeline (for
+example, *26 stages: 25 cached, 1 re-run*) instead of pretending the pipeline contains one stage.
+
+**Hands-off** is the default and runs straight through. **Guided** stops wherever the profile's `review.signoff` says;
+**Hands-on** stops for the cut, look and package. The sentence under the control resolves that choice for the current
+profile; **What's this?** opens the full sign-off guide.
+
+## Name and delete projects
+
+A project is named after the title Rushes chose for the finished video. Until a run has a title, the take's folder
+name stands in, marked *Untitled*. To name it yourself, open the project's menu (**...** on its card, or **More** in
+the studio) and choose **Rename**; your name stays even when a later run picks a new title, and **Use the video's
+title** in the same dialog goes back. The take folder and profile stay visible under the name, for debugging.
+
+To delete a project, choose **Delete** in the same menu, or press **Select** on the project list, tick several and
+press **Delete**. The dialog names every project and the disk space its renders and working files take. Only the run
+folders (`<take>/_rushes/<profile>`) go; the footage stays, so the take can be run again. A take with a running run is
+left out whole until the run is stopped, and a delete of several projects is all or nothing. Deleted projects wait in `<take>/_rushes/.trash/` for 7 days: press **Undo** on the
+notice, or **Restore** under **Recently deleted** at the bottom of the list. `rushes serve` empties older entries when
+it starts and every hour.
+
+To clear a take from the list altogether (a test or abandoned project), choose **Remove from list** in its menu, or tick
+**Also remove from the project list** in the delete dialog. Rushes records the take as hidden in its own file
+(`hidden-takes.json` in `~/.config/rushes`), never in the take folder, so the footage and runs are untouched. A **Hidden**
+button appears on the project list while any take is hidden; open it and choose **Show in list** to bring a card back.
+
+Agents and scripts do the same from the command line (or the matching API endpoints):
+
+```bash
+rushes project list my-take                               # names, sources and sizes
+rushes project rename my-take -p talking-head --name "Team demo"
+rushes project delete my-take -p talking-head --dry-run   # what would go and the space it frees
+rushes project delete my-take --all                       # to the trash; --permanent skips it (no undo)
+rushes project hide my-take                              # remove its card from the list; the footage and runs stay
+rushes project unhide my-take                            # bring the card back (`rushes project hidden .` lists them)
+rushes project delete my-take --all --hide               # delete the runs and remove the card
+rushes project trash .                                    # the trash of every take here
+rushes project restore my-take --id talking-head~20261216T101500
+rushes project trash . --empty                            # remove entries older than 7 days (--days 0: all)
+```
+
 ## Open it from another computer on your network
 
 Rushes listens on 127.0.0.1 only, unless you pass this machine's private LAN address:
@@ -35,6 +93,16 @@ It prints a QR code and this warning:
 
 `0.0.0.0`, host names and public addresses are refused. Large camera files are streamed with HTTP range requests, so
 the browser on the other machine can scrub without copying the take.
+
+## Use it on a phone or tablet
+
+Open the same private LAN or tailnet URL. The header stays at the top, the run cards form one non-overlapping column,
+and the timeline accepts finger scrubbing, horizontal swipes and a two-finger pinch. **Agent** and **Decisions** open
+as bottom sheets, leaving the preview usable. Buttons and editing grips are at least 44 px.
+
+Use the browser's **Add to Home Screen** action for a standalone window. Rushes supplies a web app manifest and safe
+area spacing for notches and home indicators. It does not install a service worker or cache footage for offline use:
+the browser always reads current private data from `rushes serve`.
 
 ## Arrange the picture by hand
 

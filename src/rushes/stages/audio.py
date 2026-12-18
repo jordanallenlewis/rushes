@@ -20,7 +20,9 @@ from ..artifacts import read_artifact, write_artifact
 from ..audio import chain as voice_chain
 from ..audio import soundrun
 from ..audio.chain import room_tone
+from ..audio.dsp import TAIL_FADE_S
 from ..audiolab import dynamics_gates, measure
+from ..edges import click_spans
 from ..gatehelp import explain, failure, track_hint
 from ..pipeline import Ctx, StageFailed, stage
 from ..timeline import from_dicts, intro_frame_range, output_fps, words_in_pieces
@@ -56,6 +58,17 @@ def _ramp(n: int, up: bool) -> np.ndarray:
     return (r if up else 1 - r).astype(np.float32)
 
 
+def cover_clicks(pause: np.ndarray, sr: int) -> None:
+    """Crossfade isolated 5–40 ms transients into neighbouring quiet audio, in place."""
+    for start, end, n in click_spans(pause, sr):
+        a, b = start - n, end + n
+        bed = np.resize(pause[a - n : a], b - a)
+        g = np.ones_like(bed)
+        g[:n], g[-n:] = _ramp(n, True), _ramp(n, False)
+        region = pause[a:b]
+        region += (bed - region) * g
+
+
 def splice_pcm(
     x: np.ndarray,
     sr: int,
@@ -65,6 +78,7 @@ def splice_pcm(
     crossfade_ms: float = 10.0,
     fade_ms: float = 30.0,
     words: list[tuple[float, float]] | None = None,
+    first_onset: float | None = None,
 ) -> np.ndarray:
     """The kept pieces of ``x`` (mono, source time) joined end to end; every piece keeps exactly its own sample count,
     so the picture's timing never moves.
@@ -74,8 +88,8 @@ def splice_pcm(
     (quarter-sine) gains: the room tone of both sides is uncorrelated, so its power stays constant and the join never
     drops to silence. Handles clamp to the source and to a third of each piece. Pieces that touch are passed through.
     ``roomtone``: the v0.1 fades (``fade_ms``) with the take's own room tone (``chain.room_tone``) under each fade at the
-    complementary power. ``fade``: the v0.1 fades to and from silence. The head and tail of the edit fade from and to
-    silence in every mode (no click)."""
+    complementary power. ``fade``: the v0.1 fades to and from silence. The closing fade is limited to the available
+    pause after the last timed word."""
     x = np.asarray(x, np.float32)
     x = x.mean(1) if x.ndim > 1 else x
     bd = [(max(0, min(a, len(x))), max(0, min(b, len(x)))) for a, b in _bounds(pieces, sr)]
@@ -87,6 +101,21 @@ def splice_pcm(
         y[o : o + b - a] = x[a:b]
     if not pieces:
         return y
+    tail_room = lens.copy()
+    if words:
+        for i, (a, b) in enumerate(bd):
+            timed = [(t0, t1) for t0, t1 in words if t0 * sr < b and t1 * sr > a]
+            if timed and i == 0 and first_onset is not None:
+                # Only the opening has a measured speech onset; word times alone can run late and hide a real onset,
+                # so later pieces are never click-repaired from them.
+                onset = min(min(t0 for t0, _ in timed), first_onset)
+                lead = max(0, round(onset * sr) - a)
+                cover_clicks(y[offs[i] : offs[i] + lead], sr)
+            end = max((round(t1 * sr) for _, t1 in timed), default=a)
+            tail_room[i] = max(0, b - end)
+            if i + 1 < len(bd) and b < bd[i + 1][0]:
+                start = max(end + round(0.08 * sr), b - round(0.35 * sr))
+                cover_clicks(y[offs[i] + start - a : offs[i + 1]], sr)
     if mode in ("fade", "roomtone"):
         rt = room_tone(x, sr, words, seconds=2.0) if mode == "roomtone" else None
         rp = 0
@@ -95,6 +124,9 @@ def splice_pcm(
             if fd <= 0:
                 continue
             for up, s0 in ((True, o), (False, o + L - fd)):
+                if not up:
+                    fd = min(fd, tail_room[i])
+                    s0 = o + L - fd
                 g = _ramp(fd, up)
                 y[s0 : s0 + fd] *= g
                 inner = (up and i > 0) or (not up and i < len(pieces) - 1)
@@ -110,10 +142,10 @@ def splice_pcm(
         b0, a1 = bd[i][1], bd[i + 1][0]
         if a1 == b0:
             continue  # contiguous in the source: already continuous
-        hj = min(h, lens[i] // 3, lens[i + 1] // 3, a1, len(x) - b0)
+        hj = min(h, tail_room[i], lens[i] // 3, lens[i + 1] // 3, a1, len(x) - b0)
         j = int(offs[i + 1])
         if hj <= 0:  # no handle on one side (the source's edge): short in-piece fades rather than a butt splice
-            fo, fi = min(2 * h, lens[i] // 3), min(2 * h, lens[i + 1] // 3)
+            fo, fi = min(2 * h, tail_room[i], lens[i] // 3), min(2 * h, lens[i + 1] // 3)
             if fo > 0:
                 y[j - fo : j] *= _ramp(fo, False)
             if fi > 0:
@@ -124,7 +156,7 @@ def splice_pcm(
     head = min(2 * h, lens[0] // 3)
     if head > 0:
         y[:head] *= np.sin((np.arange(head) + 0.5) / head * np.pi / 2) ** 2
-    tail = min(2 * h, lens[-1] // 3)
+    tail = min(2 * h, lens[-1] // 3, tail_room[-1])
     if tail > 0:
         y[len(y) - tail :] *= np.cos((np.arange(tail) + 0.5) / tail * np.pi / 2) ** 2
     return y
@@ -139,9 +171,10 @@ def splice(
     joins: str = "crossfade",
     crossfade_ms: float = 10.0,
     words: list[tuple[float, float]] | None = None,
+    first_onset: float | None = None,
 ) -> None:
-    """Concatenate the kept pieces of src (``joins``: see ``splice_pcm``); ``fade`` is the v0.1 ffmpeg splice."""
-    if joins == "fade":
+    """Concatenate the kept pieces of src (``joins``: see ``splice_pcm``). Untimed fades use the v0.1 ffmpeg splice."""
+    if joins == "fade" and not words:
         graph = splice_graph(pieces, fade_ms)
         gf = dst.with_suffix(".filter")
         gf.write_text(graph)
@@ -176,7 +209,16 @@ def splice(
         from scipy import signal  # noqa: PLC0415
 
         x, sr = signal.resample_poly(x, 48000, sr).astype(np.float32), 48000
-    y = splice_pcm(x, sr, pieces, mode=joins, crossfade_ms=crossfade_ms, fade_ms=fade_ms, words=words)
+    y = splice_pcm(
+        x,
+        sr,
+        pieces,
+        mode=joins,
+        crossfade_ms=crossfade_ms,
+        fade_ms=fade_ms,
+        words=words,
+        first_onset=first_onset,
+    )
     gaps = [max(0, round((float(b["out0"]) - float(a["out1"])) * sr)) for a, b in zip(pieces, pieces[1:])]
     for i, n in reversed([(i, n) for i, n in enumerate(gaps) if n]):
         at = sum(round((float(p["src1"]) - float(p["src0"])) * sr) for p in pieces[: i + 1])
@@ -196,11 +238,19 @@ def _insert_timeline_gaps(path: Path, pieces: list[dict]) -> None:
     sf.write(str(path), x, sr, subtype="FLOAT")
 
 
-def _insert_intro_audio(path: Path, clip: Path, edl: dict, fps: float) -> None:
-    """Replace an after-hook EDL gap with the sting's audio, cut or padded to its one planned frame count."""
+def _insert_intro_audio(
+    path: Path,
+    clip: Path,
+    edl: dict,
+    fps: float,
+    transition_s: float = 0.3,
+    presenter: Path | None = None,
+) -> None:
+    """Fill the exact after-hook slot and let the presenter's natural post-word tail finish under the sting."""
     span = intro_frame_range(edl)
     if span is None:
         return
+    intro = edl.get("intro") or {}
     from ..media import audio_streams, probe  # noqa: PLC0415
     from ..render.compose import join_audio  # noqa: PLC0415
 
@@ -209,6 +259,25 @@ def _insert_intro_audio(path: Path, clip: Path, edl: dict, fps: float) -> None:
     channels = int((audio_streams(probe(path)) or [{}])[0].get("channels") or 1)
     tmp = path.with_name(path.stem + "_intro.wav")
     join_audio([(path, a, 0), (clip, n, 0), (path, total - b, b)], fps, tmp, channels)
+    if presenter is not None and presenter.exists() and transition_s > 0 and intro.get("at_take") is not None:
+        import soundfile as sf  # noqa: PLC0415
+
+        y, sr = sf.read(str(tmp), dtype="float32", always_2d=True)
+        voice, vsr = sf.read(str(presenter), dtype="float32", always_2d=True)
+        if vsr != sr:
+            from scipy import signal  # noqa: PLC0415
+
+            voice = signal.resample_poly(voice, sr, vsr, axis=0).astype(np.float32)
+        start = round(float(intro["at_take"]) * sr)
+        slot = round(a * sr / fps)
+        count = min(round(float(transition_s) * sr), round(n * sr / fps) // 2, max(0, len(voice) - start), len(y) - slot)
+        if count > 0:
+            tail = voice[start : start + count]
+            if tail.shape[1] != y.shape[1]:
+                tail = np.repeat(tail.mean(1, keepdims=True), y.shape[1], axis=1)
+            theta = (np.arange(count, dtype=np.float32) + 0.5) / count * np.pi / 2
+            y[slot : slot + count] = y[slot : slot + count] * np.sin(theta[:, None]) + tail * np.cos(theta[:, None])
+            sf.write(str(tmp), np.clip(y, -1.0, 1.0), sr, subtype="FLOAT")
     tmp.replace(path)
 
 
@@ -325,12 +394,17 @@ def _voice(ctx: Ctx, A: dict, edit: Path, words: list[tuple[float, float]], edl:
         )
     max_floor = float(ctx.p("qa.max_pause_floor", -55.0))
     max_boom = float(ctx.p("qa.max_boom", -6.0))
+    made: dict = {"steps": []}
+    if not A.get("music") and str(A.get("music_generate") or "").strip():
+        bed = generated_bed(ctx, A, made)
+        if bed is not None:  # the chain mixes it as the audio.music bed (looped, ducked under the voice)
+            A = {**A, "music": str(bed)}
     beds_fn, sound = soundrun.plan_beds(ctx, A, words, edl)
     try:
         rep = voice_chain.finish(
             edit,
             words,
-            {**A, "sfx": [], "max_pause_floor": max_floor, "max_boom": max_boom},
+            {**A, "sfx": [], "max_pause_floor": max_floor, "max_boom": max_boom, "tail_s": held_tail_s(edl)},
             ctx.work,
             beds_fn=beds_fn,
         )
@@ -339,6 +413,14 @@ def _voice(ctx: Ctx, A: dict, edit: Path, words: list[tuple[float, float]], edl:
         raise StageFailed(f"audio: {cause} ({e})", kind="gate_failed", fix=fix) from e
     check_buses(ctx)
     rep["sound"] = soundrun.finish_report(ctx, sound, rep["stages"].pop("sound", None))
+    if "generated_music" in made:
+        rep["generated_music"] = made["generated_music"]
+    elif made["steps"]:
+        rep["generated_music"] = {"generated": False, "skipped": made["steps"][0]}
+    if tail := rep["stages"].pop("tail", None):  # the mix runs on under the held tail: say whether music carries it
+        last = max((d for d in rep["sound"]["decisions"] if d.get("kind") == "music"), key=lambda d: d["t1"], default={})
+        music = bool(A.get("music")) or bool(last.get("chosen"))
+        rep["tail"] = tail | {"music": music}
     fin, target = rep["out"], float(A["target_lufs"])
     tol, tpmax = float(ctx.p("qa.loudness_tolerance", 1.0)), float(ctx.p("qa.max_true_peak", -1.0))
     lim = dict(
@@ -379,6 +461,13 @@ def _voice(ctx: Ctx, A: dict, edit: Path, words: list[tuple[float, float]], edl:
         raise _gate_failure(ctx, failed, facts, details)
 
 
+def held_tail_s(edl: dict) -> float:
+    """The held last picture the render puts after the edit (``edl.json`` ``tail_pad_s``, whole output frames): the
+    time under the end card that a music bed carries on into and closes in."""
+    fps = output_fps(edl)
+    return round(max(0.0, float(edl.get("tail_pad_s") or 0.0)) * fps) / fps
+
+
 def _inputs(ctx: Ctx) -> list[Path]:
     """The cut's files, and the sound library's files the beds may use (hashed: a changed track re-runs audio)."""
     files = [ctx.w(f) for f in ("voice.wav", "edl.json", "words.json")] + soundrun.library_files(ctx)
@@ -387,8 +476,33 @@ def _inputs(ctx: Ctx) -> list[Path]:
     return files
 
 
+def _key_values(values: dict) -> dict:
+    """The generated-bed keys (audio.music_generate*, generate.*) enter the key only when a bed is generated, so a
+    profile that does not ask for one keeps its audio key (rushes#259)."""
+    if str(values.get("audio.music_generate") or "").strip() and not values.get("audio.music"):
+        return values
+    return {k: v for k, v in values.items() if not k.startswith(("generate.", "audio.music_generate"))}
+
+
+def generated_bed(ctx: Ctx, A: dict, rep: dict) -> Path | None:
+    """``audio.music_generate`` (a style: genre, instruments, mood, tempo) as an instrumental bed from the configured
+    generation provider (rushes#259), recorded in audio.json ``generated_music``; None (no bed, a notice) when no
+    provider can make one, so the mix is then the one it would have been without asking."""
+    from .. import generate  # noqa: PLC0415 - only runs that ask for a generated bed load the generation layer
+
+    res = generate.music(str(A["music_generate"]), float(A.get("music_generate_s") or 60.0), ctx=ctx, seed=0)
+    for note in res.notices:
+        log(f"audio: generated music bed: {note}")
+    if res.path is None:
+        rep["steps"].append("no generated music bed: no generation provider could make one")
+        return None
+    rep["generated_music"] = {"generated": True, "provider": res.provider, "model": res.model, "prompt": res.prompt}
+    return res.path
+
+
 @stage(
     "audio",
+    version=4,
     reads=[
         *("audio", "cut.fade_ms", "qa.loudness_tolerance", "qa.max_true_peak"),
         *("qa.min_crest", "qa.max_limiter_share", "qa.max_pause_floor", "qa.max_boom", "qa.warn_only"),
@@ -402,8 +516,10 @@ def _inputs(ctx: Ctx) -> list[Path]:
             "sound.ambience_db",
             "plugins.allow",
         ),
-        *("intro.place", "render.intro"),
+        *("intro.place", "render.intro", "render.bumper_transition_s"),
+        "generate",
     ],
+    key_values=lambda ctx, values: _key_values(values),
     inputs=_inputs,
     outputs=["work/mix.wav", "work/audio.json", "work/voice_bus.wav", "work/fx_bus.wav"],
     tool="ffmpeg",
@@ -424,7 +540,7 @@ def audio(ctx: Ctx) -> None:
     edit = ctx.w("voice_edit.wav")
     joins = str(A.get("joins", "crossfade"))
     src_words = None
-    if joins == "roomtone" and ctx.w("words.json").exists():  # the room tone comes from the take's own pauses
+    if joins != "fade" and ctx.w("words.json").exists():  # "fade" stays the byte-identical v0.1 ffmpeg splice
         src_words = [(float(w["t0"]), float(w["t1"])) for w in read_artifact(ctx.w("words.json"), "words")]
     splice(
         ctx.w("voice.wav"),
@@ -434,10 +550,18 @@ def audio(ctx: Ctx) -> None:
         joins=joins,
         crossfade_ms=float(A.get("crossfade_ms", 10.0)),
         words=src_words,
+        first_onset=(edl.get("edges") or {}).get("onset"),
     )
     intro_file = str(ctx.p("render.intro") or "")
     if (edl.get("intro") or {}).get("place") == "after_hook" and intro_file:
-        _insert_intro_audio(edit, Path(intro_file).expanduser(), edl, output_fps(edl))
+        _insert_intro_audio(
+            edit,
+            Path(intro_file).expanduser(),
+            edl,
+            output_fps(edl),
+            float(ctx.p("render.bumper_transition_s", 0.3)),
+            ctx.w("voice.wav"),
+        )
     words = _words_out(ctx, edl["pieces"], set(edl.get("trimmed_words") or []))
     if A.get("chain", "simple") == "voice":
         return _voice(ctx, A, edit, words, edl)
@@ -491,12 +615,21 @@ def audio(ctx: Ctx) -> None:
     _buses(voice, ctx)
     check_buses(ctx)
     mixed = voice
-    if A["music"]:
-        mp = Path(A["music"]).expanduser()
+    mp = Path(A["music"]).expanduser() if A["music"] else None
+    if mp is None and str(A.get("music_generate") or "").strip():
+        mp = generated_bed(ctx, A, rep)
+    if mp is not None:
+        import soundfile as sf  # noqa: PLC0415
+
         if not mp.exists():
             raise StageFailed(f"music bed not found: {mp}")
         mixed = ctx.w("voice_music.wav")
         duck = float(A["music_duck_db"])
+        # the bed runs on under the held tail (the end card) and fades out at the master's end, after the last word
+        tail = held_tail_s(edl)
+        total = float(sf.info(str(voice)).duration) + tail
+        last = max((b for _a, b in words), default=total - 1.5)
+        f0 = min(max(last, total - TAIL_FADE_S), total - 0.2)
         run(
             [
                 "ffmpeg",
@@ -510,8 +643,10 @@ def audio(ctx: Ctx) -> None:
                 "-i",
                 mp,
                 "-filter_complex",
-                f"[1:a]aformat=sample_rates=48000:channel_layouts=mono,volume=-{duck}dB[m];[m][0:a]sidechaincompress=threshold=0.02:ratio=8:attack=50:release=600[md];"
-                f"[0:a][md]amix=inputs=2:duration=first:normalize=0[out]",
+                (f"[0:a]apad=pad_dur={tail:.6f},asplit[vs][vm];" if tail > 0 else "[0:a]asplit[vs][vm];")
+                + f"[1:a]aformat=sample_rates=48000:channel_layouts=mono,volume=-{duck}dB[m];[m][vs]sidechaincompress=threshold=0.02:ratio=8:attack=50:release=600,"
+                f"afade=t=out:st={f0:.4f}:d={total - f0:.4f}:curve=hsin[md];"
+                f"[vm][md]amix=inputs=2:duration=first:normalize=0[out]",
                 "-map",
                 "[out]",
                 "-c:a",
@@ -519,7 +654,12 @@ def audio(ctx: Ctx) -> None:
                 mixed,
             ]
         )
-        rep["steps"].append(f"music bed {mp.name}, ducked")
+        rep["steps"].append(
+            f"music bed {mp.name}{' (generated)' if 'generated_music' in rep else ''}, ducked, "
+            f"fading out {f0:.2f}-{total:.2f} s under the held tail"
+        )
+        if tail > 0:
+            rep["tail"] = {"s": round(tail, 4), "music": True}
     target, tp = float(A["target_lufs"]), float(A["true_peak"])
     if which("ffmpeg-normalize"):
         run(

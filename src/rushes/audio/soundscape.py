@@ -20,7 +20,7 @@ from pathlib import Path
 import numpy as np
 from scipy import signal
 
-from .dsp import STEP_S, ballistics, ctrl, integrated_loudness, momentary, rms_env_db, step_of, to_samples, undb
+from .dsp import STEP_S, ballistics, close_out, ctrl, integrated_loudness, momentary, rms_env_db, step_of, to_samples, undb
 
 SPEECH_PAD = 0.1  # s: chain.SPEECH_PAD, how far speech activity widens each word (chain imports this module's users)
 
@@ -61,6 +61,17 @@ SFX_STYLES = {
 }
 PRIORITY = {"graphic": 0, "transition": 1, "punch-in": 2, "push-in": 3, "ken-burns": 3}
 SFX_SPACING = 1.5  # s: two SFX never closer than this
+# What a sound-effect generator is asked for in place of each pack sound (sound.sfx_source, rushes.generate.sound).
+SFX_PROMPTS = {
+    "whoosh-soft": "a soft whoosh",
+    "swish-soft": "a soft swish",
+    "click-soft": "a soft click",
+    "pop-soft": "a soft pop",
+    "whoosh-low": "a low, deep whoosh",
+}
+SFX_SLIDE_S = 0.3  # s: a sound may move this far from its picture event to stay clear of speech
+SFX_SPEECH_GUARD_S = 0.05  # s: and keeps this far from a word on either side (also the room a generated sound leaves)
+SFX_FIT_MIN_S = 0.08  # s: no shorter sound is generated to fit a pause (a pause shorter than this keeps the pack length)
 WINDOW_S = 60.0
 
 
@@ -521,13 +532,10 @@ def music_bed(
     # the head fade ends at the first word, the tail fade starts after the last (from the words themselves: an edit
     # that opens or closes on a word has no gap there)
     first = min((float(a) for a, _ in words), default=1.5)
-    last = max((float(b) for _, b in words), default=runtime - 1.5)
     head = (0.0, max(0.2, min(XFADE_MAX, first)))
-    tail0 = max(last, runtime - 3.0)
-    tail = (min(tail0, runtime - 0.2), runtime)
-    kh, kt = round(head[1] * sr), round((tail[1] - tail[0]) * sr)
+    kh = round(head[1] * sr)
     bed[:kh] *= _ramp(kh, True)[:, None] ** 2
-    bed[n - kt :] *= _ramp(kt, False)[:, None] ** 2
+    tail = close_out(bed, sr, words)
     info["fades"] = [  # the head and tail fades only where music plays
         *([{"kind": "in", "t0": head[0], "t1": round(head[1], 4)}] if runs and runs[0]["chosen"] else []),
         *info["fades"],
@@ -636,7 +644,7 @@ def sfx_candidates(
     if "moves" in on:
         for m in moves:
             k = str(m.get("kind", ""))
-            if k in PRIORITY:
+            if k in PRIORITY and not m.get("flow"):  # the flow's slow continuous motion never carries a sound
                 ev.append({"kind": k, "t": float(m["out0"]), "ref": str(m.get("id", ""))})
     return sorted((e for e in ev if e["kind"] in kinds), key=lambda e: (e["t"], PRIORITY[e["kind"]], e["ref"]))
 
@@ -663,23 +671,129 @@ def cap_events(
     return sorted(kept, key=lambda e: e["t"]), dropped
 
 
+def accent_peak(y: np.ndarray, sr: int) -> int:
+    """Centre of the loudest 10 ms, ignoring isolated sample spikes in a sweep."""
+    return int(np.argmax(rms_env_db(y, max(1, round(sr * 0.01)))))
+
+
+def pause_at(
+    t: float, words: list[tuple[float, float]], end: float, guard: float = SFX_SPEECH_GUARD_S
+) -> tuple[float, float] | None:
+    """The pause around output time ``t`` between the words (``(t0, t1)``, output time), less ``guard`` on each side
+    that borders a word; ``(0, end)`` without words; None when ``t`` is inside a word or the pause is used up."""
+    if any(a <= t < b for a, b in words):
+        return None
+    lo = max((b + guard for _a, b in words if b <= t), default=0.0)
+    hi = min((a - guard for a, _b in words if a > t), default=end)
+    return (lo, hi) if hi > lo else None
+
+
+def sound_on_speech(
+    t: float, y: np.ndarray, sr: int, words: list[tuple[float, float]], guard: float = SFX_SPEECH_GUARD_S
+) -> bool:
+    """Whether ``y`` placed peaking on ``t`` (``mix_sfx``) plays under a word or within ``guard`` of one
+    (the same test ``clear_of_speech`` applies)."""
+    a, b = sfx_span(t, y, sr)
+    return any(w0 - guard < b and a < w1 + guard for w0, w1 in words)
+
+
+def fit_length(
+    t: float, native_s: float, words: list[tuple[float, float]], end: float
+) -> tuple[float, tuple[float, float] | None]:
+    """The length to generate for a sound on ``t`` whose pack sound is ``native_s`` long: the pack length, or the room
+    in the pause around ``t`` (``pause_at``) when that is shorter and at least ``SFX_FIT_MIN_S``; with the pause to fit
+    (None: no pause to fit)."""
+    gap = pause_at(t, words, end)
+    if gap is None or not words:
+        return native_s, None
+    room = gap[1] - gap[0]
+    if room >= native_s:
+        return native_s, gap
+    return (room, gap) if room >= SFX_FIT_MIN_S else (native_s, None)
+
+
+def place_in(t: float, y: np.ndarray, sr: int, gap: tuple[float, float]) -> float:
+    """The event time for ``y`` (peaking on it, ``mix_sfx``) nearest ``t`` that keeps the whole sound inside ``gap``."""
+    y = y.mean(1) if y.ndim > 1 else y
+    lead = accent_peak(y, sr) / sr
+    start = min(max(t - lead, gap[0]), gap[1] - len(y) / sr)
+    return start + lead
+
+
+def sfx_span(t: float, y: np.ndarray, sr: int) -> tuple[float, float]:
+    """Output time the sound ``y`` (peaking on its event at ``t``, ``mix_sfx``) occupies."""
+    y = y.mean(1) if y.ndim > 1 else y
+    a = t - accent_peak(y, sr) / sr
+    return a, a + len(y) / sr
+
+
+def clear_of_speech(
+    placed: list[dict],
+    sounds: dict[str, np.ndarray],
+    sr: int,
+    words: list[tuple[float, float]],
+    end: float,
+    slide: float = SFX_SLIDE_S,
+    guard: float = SFX_SPEECH_GUARD_S,
+) -> tuple[list[dict], list[dict]]:
+    """Keep every sound off the dialogue: a sound whose span (``sfx_span``) touches a word (``words``, output-time
+    ``(t0, t1)``, padded by ``guard``) moves to the nearest time within ``slide`` of its event where it lands in a pause,
+    else it is dropped with the reason, as is one that would run past the edit's audio (``end``) or start before it.
+    Returns (kept, each with ``t`` moved and ``moved_s`` when it moved; dropped)."""
+    busy = sorted((a - guard, b + guard) for a, b in words)
+    kept: list[dict] = []
+    dropped: list[dict] = []
+    for e in placed:
+        y = np.asarray(sounds[e["asset"]], np.float32)
+        a0, b0 = sfx_span(float(e["t"]), y, sr)
+        length, lead = b0 - a0, float(e["t"]) - a0
+
+        def clear(a: float, length: float = length) -> bool:
+            # 1 us slack: a sound fitted flush to a pause (``fit_length``, ``place_in``) is whole samples long
+            return a >= -1e-6 and a + length <= end + 1e-6 and not any(x < a + length - 1e-6 and a + 1e-6 < y_ for x, y_ in busy)
+
+        starts = [a0] + [y_ for _, y_ in busy] + [x - length for x, _ in busy]  # flush against a word, either side
+        ok = sorted((abs(a - a0), a) for a in starts if abs(a - a0) <= slide + 1e-9 and clear(a))
+        if not ok:
+            why = "would land on speech" if a0 >= 0.0 and b0 <= end + 1e-9 else "would run outside the edit's audio"
+            dropped.append({**e, "reason": f"{why} (no pause within {slide:g} s of the event)"})
+            continue
+        a = ok[0][1]
+        moved = round(a - a0, 4)
+        kept.append(
+            {**e, "t": a + lead} | ({"moved_s": round(float(e.get("moved_s", 0.0)) + moved, 4)} if abs(moved) > 1e-6 else {})
+        )
+    return kept, dropped
+
+
 def mix_sfx(
-    mix: np.ndarray, sr: int, placed: list[dict], sounds: dict[str, np.ndarray], ref_m: float, under_db: float
+    mix: np.ndarray,
+    sr: int,
+    placed: list[dict],
+    sounds: dict[str, np.ndarray],
+    ref_m: float,
+    under_db: float,
+    words: list[tuple[float, float]] | None = None,
 ) -> tuple[np.ndarray, list[dict]]:
     """Each SFX measured alone (max momentary loudness) and placed ``under_db`` under ``ref_m`` (the voice's
-    95th-percentile momentary loudness), centred (-3 dB per channel), starting on its event."""
+    95th-percentile momentary loudness), centred (-3 dB per channel), peaking on its event."""
     out = np.asarray(mix, np.float32).copy()
     n = len(out)
     recs = []
+    counts: dict[str, int] = {}
     for e in placed:
         y = np.asarray(sounds[e["asset"]], np.float32)
         y = y.mean(1) if y.ndim > 1 else y
         mm = momentary(np.pad(y, (0, max(0, round(0.4 * sr) - len(y)))), sr)
         mx = float(mm.max()) if mm.size else -70.0
-        g = ref_m - under_db - mx
-        i = round(e["t"] * sr)
-        k = min(len(y), n - i)
-        if k > 0 and i >= 0:
-            out[i : i + k] += (y[:k] * np.float32(undb(g) * np.sqrt(0.5)))[:, None]
+        i = round(e["t"] * sr) - accent_peak(y, sr)
+        # Duck the entire effect on any overlap so gain modulation cannot move its peak.
+        overlap = any(a * sr < i + len(y) and b * sr > i for a, b in words or [])
+        count = counts.get(e["asset"], 0)
+        counts[e["asset"]] = count + 1
+        g = ref_m - under_db - mx - (6 if overlap else 0) - (0, 2, 1, 3)[count % 4]
+        lo, hi = max(0, i), min(n, i + len(y))
+        if hi > lo:  # at the opening, discard the pre-roll without delaying the peak
+            out[lo:hi] += (y[lo - i : hi - i] * np.float32(undb(g) * np.sqrt(0.5)))[:, None]
         recs.append({**e, "gain_db": round(g, 2), "M_max": round(mx + g, 1)})
     return out, recs

@@ -44,6 +44,10 @@
             "type": "number",
             "description": "an aligned filler: end of that gap"
           },
+          "placed": {
+            "enum": ["asr", "shifted", "spread"],
+            "description": "a word that did not align: asr (the recogniser's times), shifted (its recogniser duration, moved or scaled to fit between the aligned words around it) or spread (equal parts of the room, no timing: qa gate align_coverage)"
+          },
           "asr_t0": {
             "type": "number",
             "description": "the recogniser's start time (aligned transcripts)"

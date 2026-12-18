@@ -41,7 +41,7 @@ The whole `[scan]` section.
 
 ## Inputs and outputs
 
-- Input: `work/edl.json`, `work/sentences.json`.
+- Input: `work/edl.json`, `work/sentences.json`, `work/ingest.json` (OCR samples the main rush at its picture offset).
 - `work/scan.json`: `{enabled, policy, hits, review}`. Each hit has a kind (`secret`, `pii`, `word`), the rule name, the matched text, and the sentence id or source time.
 - With `on_hit = "cut"` the stage rewrites `work/edl.json` without the hit sentences.
 - `work/redact.json`: `{boxes: [{rush, t0, t1, x, y, w, h, origin}]}`. Boxes are normalised to the source frame; `t0`/`t1` are **output** seconds (source time mapped through the EDL, so a hit that spans a cut becomes one box per kept piece). `origin` is `ocr` or `edits`. OCR boxes are padded by `scan.redact_pad`; boxes from `edits.json` are used as given.

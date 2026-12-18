@@ -88,3 +88,18 @@ def test_prune_ids_keeps_everything_but_old_dated_nightlies():
         v(7, "nightly-20261110"),  # 31 days: delete
     ]
     assert nt.prune_ids(versions, "20261211") == [1, 7]
+
+
+def test_current_version_as_of_a_commit(tmp_path):
+    import subprocess
+
+    def git(*a):
+        return subprocess.run(["git", *a], cwd=tmp_path, check=True, capture_output=True, text=True).stdout.strip()
+
+    git("init", "-q")
+    (tmp_path / "pyproject.toml").write_text('[project]\nversion = "0.3.0"\n')
+    git("add", "-A")
+    tree = git("write-tree")  # any tree-ish works for `git show <tree-ish>:path`, a commit included
+    (tmp_path / "pyproject.toml").write_text('[project]\nversion = "0.4.0"\n')
+    assert nt.current_version(tmp_path) == "0.4.0"
+    assert nt.current_version(tmp_path, tree) == "0.3.0"

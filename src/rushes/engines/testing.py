@@ -4,16 +4,20 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import os
+import sys
 import tempfile
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import jsonschema
 
-from .ports import EngineCtx, EngineError, Manifest, Port, is_permissive
+from .ports import EngineCtx, EngineError, Manifest, Port, ProviderCreationError, is_permissive
 
 FAKE_PORT: Port = Port("fake", core=False)
+WORKER_TEST_PORT: Port = Port("workertest", core=False)
 
 _GAIN = {"gain": {"type": "integer", "minimum": 1, "default": 1, "description": "Multiplier applied to the value."}}
 
@@ -28,6 +32,87 @@ class FakeRes:
     ok: bool
     value: int
     backend: str
+
+
+@dataclass(frozen=True)
+class WorkerIsolationReq:
+    action: str = "normal"
+    seconds: float = 0.0
+
+
+@dataclass(frozen=True)
+class WorkerIsolationRes:
+    pid: int
+    started: float
+    ended: float
+    loads: int = 0
+
+
+_WORKER_LOADS = 0
+_WORKER_PARAMS = {"variant": {"type": "string", "default": "default"}}
+
+
+@WORKER_TEST_PORT.engine("workertest/isolation", licence="MIT", backends=("cuda", "cpu"), params=_WORKER_PARAMS, version="1")
+def worker_isolation(req: WorkerIsolationReq, ctx: EngineCtx) -> WorkerIsolationRes:
+    """Pickle-safe worker-process probe used by the isolation contract tests."""
+    global _WORKER_LOADS  # noqa: PLW0603 - deliberately models a process-local loaded session
+
+    if _WORKER_LOADS == 0:
+        _WORKER_LOADS += 1
+    started = time.monotonic()
+    if req.action == "crash":
+        os._exit(23)
+    if req.action == "stderr_crash":
+        print("second-job-stderr", file=sys.stderr, flush=True)
+        os._exit(23)
+    if req.action == "stderr":
+        print("first-job-stderr", file=sys.stderr, flush=True)
+    if req.action == "oom":
+        raise EngineError("oom", "fake worker out of memory")
+    if req.action == "bad_input":
+        raise EngineError("bad_input", "fake bad input")
+    if req.action in ("provider_once", "provider_always"):
+        from ..events import tick  # noqa: PLC0415 - only the isolated-worker fixture needs progress
+
+        marker = ctx.scratch.parent / "provider-failed-once"
+        if req.action == "provider_always" or not marker.exists():
+            tick(2, force=True)
+            marker.write_text("failed")
+            (ctx.scratch / "partial").write_text("discard me")
+            ctx.log("fake provider creation failed")
+            if ctx.diagnostics is not None:
+                ctx.diagnostics({"provider_failure_pid": os.getpid()})
+            raise ProviderCreationError("unavailable", "fake provider unavailable")
+        marker.unlink()
+        tick(1, force=True)
+        tick(3, force=True)
+        if (ctx.scratch / "partial").exists():
+            raise EngineError("failed", "the retry kept output from its first attempt")
+    if req.action == "atexit_crash":  # a runtime that dies in interpreter teardown (CTranslate2 + CUDA on Windows)
+        import atexit
+
+        atexit.register(os._exit, 23)
+    if req.action == "stuck":
+        time.sleep(max(30.0, req.seconds))
+    ctx.log("child log")
+    if ctx.warn is not None:
+        ctx.warn("child warning")
+    if ctx.diagnostics is not None:
+        ctx.diagnostics({"child": os.getpid()})
+    if req.action == "locked":
+        gate = ctx.infer_lock
+        if gate is not None:
+            with gate:
+                started = time.monotonic()
+                time.sleep(req.seconds)
+                ended = time.monotonic()
+        else:
+            time.sleep(req.seconds)
+            ended = time.monotonic()
+    else:
+        time.sleep(req.seconds)
+        ended = time.monotonic()
+    return WorkerIsolationRes(os.getpid(), started, ended, _WORKER_LOADS)
 
 
 def _compute(req: FakeReq, ctx: EngineCtx) -> FakeRes:

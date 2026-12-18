@@ -32,7 +32,8 @@
           "why": {"enum": [null, "veto", "profile", "min_trim", "min_piece", "tight", "unaligned"]},
           "vetoed_by": {"type": "string", "description": "the keep_trims entry that kept this trim when it named the same words at a moved span (within 150 ms)"},
           "cut0": {"type": "number", "description": "source time the removal starts (cut only)"},
-          "cut1": {"type": "number", "description": "source time the removal ends (cut only)"}
+          "cut1": {"type": "number", "description": "source time the removal ends (cut only)"},
+          "moved": {"enum": ["connector", "second", "min_piece", "min_piece_short"], "description": "a repeat whose first copy had no clean cut: removed with the connector before it, or the second copy instead (w0..w1 are the words removed); min_piece: removing the connector span left a piece shorter than cut.min_piece, so only one copy of the doubled word is removed; min_piece_short: that removal also leaves a piece shorter than cut.min_piece, and is made anyway because a short piece is better than the word twice; anchor and id still name the first copy"}
         },
         "additionalProperties": false
       }

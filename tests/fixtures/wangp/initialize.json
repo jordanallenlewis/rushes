@@ -1,0 +1,21 @@
+{
+ "protocolVersion": "2025-06-18",
+ "capabilities": {
+  "experimental": {},
+  "prompts": {
+   "listChanged": false
+  },
+  "resources": {
+   "subscribe": false,
+   "listChanged": false
+  },
+  "tools": {
+   "listChanged": false
+  }
+ },
+ "serverInfo": {
+  "name": "WanGP",
+  "version": "1.30.0"
+ },
+ "instructions": "WanGP MCP API 2.1: generate and edit images, video, audio and 3D assets with WanGP's models, post-processing and media tools. These instructions are also readable as wangp://guides/agent; wangp://guid ..."
+}

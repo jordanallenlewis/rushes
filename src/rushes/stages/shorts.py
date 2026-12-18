@@ -8,8 +8,9 @@ Picture (``shorts.fit``):
 - ``reframe`` (default): built from the master's own picture, not the raw source. The render's window path composes the
   Short's frames: mezzanine pieces (bokeh, skin) or source pieces with redaction and the picture plan. Then a
   face-centred 9:16 crop (`shorts_reframe`: static per sentence group, eased or cut between groups, the face inside on
-  every frame) and one lanczos scale. The long-form overlays (camera card, graphics) are re-placed for vertical
-  (`shorts_layout`) rather than cropped in half. The vertical word-highlight captions are burned last, in the caption
+  every frame) and one lanczos scale. The long-form overlays are laid out again for vertical (`shorts_layout`): text
+  cards at a readable size, inserts across the width clear of the face, the presenter cut-out left out, and qa's text
+  size and overlap checks run on the result (``layout_gates`` in shorts.json). The vertical word-highlight captions are burned last, in the caption
   band above the platforms' bottom UI zone and clear of the right-hand buttons. Lossless FFV1 parts, one delivery
   encode. Applying the crop path with ``sendcmd`` on a ``crop`` is this stage's own small renderer: the moves stage's
   renderer (``render.camera``) crops at the frame's own aspect, not 9:16. Shorts ignore work/moves.json (no second
@@ -43,9 +44,9 @@ from ..pipeline import MEZZANINE_KEYS, Ctx, StageFailed, mezzanine_writer, stage
 from ..render.compose import Source, WindowSources, _esc, compose_window, concat_windows, encode_delivery, run_chain
 from ..render.fastpath import cut_chain, delivery_choices, encode, piece_starts
 from ..render.windows import limit_runs, overlay_frames, split_windows
-from ..shorts_layout import caption_band, place_overlays, safe_box
+from ..shorts_layout import caption_band, layout_gates, place_overlays, safe_box
 from ..shorts_reframe import crop_path, crop_y, sendcmd_lines
-from ..timeline import frame_pieces, from_dicts, intro_frame_range, output_fps
+from ..timeline import frame_pieces, from_dicts, intro_frame_range, output_fps, video_offset_s, video_tail_clone_frames
 from ..util import log, norm_words
 from .captions import build_emphasis_subs, build_subs, caption_cfg, chunk_words, faces_in_output, reading_rules
 from .cut import out_time
@@ -63,6 +64,13 @@ PIP_DROPPED = (
     "picture.layout = pip: the camera picture-in-picture is not carried into a reframed Short "
     "(use the camoverlay stage, whose camera card is re-placed for vertical)"
 )
+
+
+def short_highlight(ctx: Ctx) -> str:
+    """A Short always follows the speech word by word: ``captions.highlight = both`` keeps its keyword marks there too
+    and an explicit ``spoken`` stays explicit; anything else is ``auto`` (the highlight style)."""
+    h = str(ctx.p("captions.highlight", "auto") or "auto")
+    return h if h in ("spoken", "both") else "auto"
 
 
 def find_windows(spans: list[dict], min_s: float, max_s: float, count: int) -> list[dict]:
@@ -194,25 +202,12 @@ def _inputs(ctx: Ctx) -> list[Path]:
     except Exception:  # noqa: BLE001 - a broken manifest is reported by the stage itself
         clips = []
     intro = [Path(str(ctx.p("render.intro"))).expanduser()] if ctx.p("render.intro") else []
-    return [ctx.w(f) for f in fixed] + overlays_mod.files(ctx) + clips + intro + [ctx.o("qa.json"), ctx.take / "edits.json"]
-
-
-def drop_mezzanine(ctx: Ctx) -> None:
-    """The mezzanine qa kept for the reframe (``qa.shorts_need_mezzanine``) goes once the shorts stage is through
-    with it: after a run, and on a cache hit or ``stages.skip`` (``idle``), unless ``render.keep_mezzanine``. Only
-    after a passed master: a failed or ungated one keeps it for the re-render (``--only shorts`` hits included)."""
-    if ctx.p("render.keep_mezzanine", False):
-        return
-    try:
-        passed = read_artifact(ctx.o("qa.json"), "qa").get("pass") is True
-    except (OSError, ValueError, RushesError):  # no verdict (yet), or an unreadable one: keep it
-        passed = False
-    if passed:
-        shutil.rmtree(ctx.w(mezzanine.DIR), ignore_errors=True)
+    return [ctx.w(f) for f in fixed] + overlays_mod.files(ctx) + clips + intro + [ctx.take / "edits.json"]
 
 
 @stage(
     "shorts",
+    version=3,
     reads=[
         *("shorts", "captions", "brand_values", "picture", "platforms"),
         *("hardware.accel", "hardware.encode", "hardware.codec", "hardware.quality", "render.audio_bitrate"),
@@ -221,22 +216,21 @@ def drop_mezzanine(ctx: Ctx) -> None:
             "camoverlay.enabled",
             "graphics.enabled",
             "render.intro",
-            "render.keep_mezzanine",
             *MEZZANINE_KEYS,
         ),
     ],
     inputs=_inputs,
     outputs=["out/shorts.json"],
     tool="ffmpeg",
-    idle=drop_mezzanine,
-    # the reframe reads the mezzanine qa keeps for it and qa's verdict, so shorts follow qa (ADR 0020)
+    # the reframe reads the layers the master is built from (mezzanine, overlays), never the master: Shorts run beside
+    # the render (docs/explanation/pipeline-order.md); the runner removes the mezzanine after the run
     needs=[
         *(
             f"work/{f}"
             for f in ("edl.json", "ingest.json", "words_out.json", "captions.json", "mix.wav", "picture.json", "sentences.json")
         ),
         *("work/redact.json", "work/analysis.json", "work/mezz.json", "work/mezz/**", "work/overlays/*.json"),
-        *("work/camoverlay/**", "work/graphics/**", "work/broll/**", "work/layout/**", "out/qa.json"),
+        *("work/camoverlay/**", "work/graphics/**", "work/broll/**", "work/layout/**"),
     ],
     writes=[
         "work/short*.ass",
@@ -254,7 +248,6 @@ def shorts(ctx: Ctx) -> None:
     n = int(S["count"]) if S.get("enabled", True) is not False else 0
     if n <= 0:
         write_artifact(ctx.o("shorts.json"), "shorts", [])
-        drop_mezzanine(ctx)
         return
     edl, ing = read_artifact(ctx.w("edl.json"), "edl"), read_artifact(ctx.w("ingest.json"), "ingest")
     sents = read_artifact(ctx.w("sentences.json"), "sentences")
@@ -287,7 +280,6 @@ def shorts(ctx: Ctx) -> None:
     if not wins:
         log(f"shorts: no window of whole sentences between {S['min_s']} and {S['max_s']} s")
     write_artifact(ctx.o("shorts.json"), "shorts", res)
-    drop_mezzanine(ctx)
 
 
 def _face_band(samples: list[dict], sh: int, ch: int, H: int, y0: int = 0) -> tuple[int, int] | None:
@@ -424,6 +416,7 @@ def render_fit(ctx: Ctx, k: int, T0: float, T1: float, aud: Path) -> dict:
         H,
         {
             "style": "highlight",
+            "highlight": short_highlight(ctx),
             "max_chars": min(int(ctx.p("captions.max_chars")), 18),
             "lines": 2,
             "size": 0.05,
@@ -434,14 +427,21 @@ def render_fit(ctx: Ctx, k: int, T0: float, T1: float, aud: Path) -> dict:
     rules, rt = reading_rules(cfg["captions"], f), T1 - T0
     short_caption_subs(ctx, T0, T1, cfg, W, H, sorted(joins), rt, rules=rules).save(str(ass))
     fd = caption_fontsdir(ctx)
-    main_off = float(ing.get("offsets", {}).get("main", 0.0))
+    main_off = video_offset_s(ing, "main")
     sp = frame_pieces([(x["src0"], x["src1"]) for x in sub], fps)  # frame-exact, like the master
     intro = _intro_run(ctx, edl, F0, F1)
     fit_boxes, fit_t1 = _fit_redactions(boxes, T0, T1, F0, F1, intro_frame_range(edl), f)
     blur = redact_mod.short_graph(fit_boxes, "bin", "bout", *src_size, T0, fit_t1, fps)
     pre = "".join("," + x for x in plan["pre"])
     graph = (  # redaction blurs run on the source frame, before the plan and the fit
-        cut_chain("0:v", piece_starts(sp, fps, main_off), fps, "cut", "m")
+        cut_chain(
+            "0:v",
+            piece_starts(sp, fps, main_off),
+            fps,
+            "cut",
+            "m",
+            tail_clone=video_tail_clone_frames(ing, "main", fps),
+        )
         + (f";[cut]{colour.tag()}[bin];{';'.join(blur)};[bout]null{pre}[in];" if blur else f";[cut]{colour.tag()}{pre}[in];")
         + fit_chain(S["fit"], W, H)
     )
@@ -493,7 +493,8 @@ def render_reframe(ctx: Ctx, k: int, win: dict, S0: int, S1: int, spans: list[di
     T0 = S0 / f
     pieces = from_dicts(edl["pieces"], fps)
     colour = output_colour(video_stream(probe(ing["main"])))
-    off = float(ing.get("offsets", {}).get("main", 0.0))
+    off = video_offset_s(ing, "main")
+    main_tail = video_tail_clone_frames(ing, "main", fps)
     writer = mezzanine_writer(ctx)
     fallback = None
     try:
@@ -508,7 +509,11 @@ def render_reframe(ctx: Ctx, k: int, win: dict, S0: int, S1: int, spans: list[di
         if b <= a:
             continue
         m = mezz.get(i)
-        src = Source(str(m), a - p.f0, b - a) if m else Source(ing["main"], max(0, round((p.src0 + off) * f)) + a - p.f0, b - a)
+        src = (
+            Source(str(m), a - p.f0, b - a)
+            if m
+            else Source(ing["main"], max(0, round((p.src0 + off) * f)) + a - p.f0, b - a, main_tail)
+        )
         base.append((a - S0, src))
     intro = _intro_run(ctx, edl, S0, S1)
     if intro is not None:
@@ -555,7 +560,9 @@ def render_reframe(ctx: Ctx, k: int, win: dict, S0: int, S1: int, spans: list[di
     shown.sort(key=lambda o: (int(o.get("z", 0) or 0), o["out0"], str(o["id"])))
     if plan.get("pip"):
         log(f"shorts: {PIP_DROPPED}")
-    placed = place_overlays(shown, master, W, H, safe, band["top"], avoid=_face_band(samples, sh, ch, H, cy))
+    face = _face_band(samples, sh, ch, H, cy)
+    min_text = float(ctx.p("qa.min_text_px", 30.0))
+    placed = place_overlays(shown, master, W, H, safe, band["top"], avoid=face, min_text_px=min_text)
     ovs, skipped = {}, []
     for o in placed:
         if o["px"] is None:
@@ -564,12 +571,44 @@ def render_reframe(ctx: Ctx, k: int, win: dict, S0: int, S1: int, spans: list[di
             continue
         x, y, w, h = o.pop("px")
         ovs[str(o["id"])] = {**o, "box": {"x": x / W, "y": y / H, "w": w / W, "h": h / H}, "px": [x, y, w, h]}
+    gates, gate_info = layout_gates(placed, safe, band["top"], face)
+    from .qa import overlay_gates as qa_overlap_gates  # noqa: PLC0415
+    from .qa import overlay_text_gate  # noqa: PLC0415
+
+    cards = [{**o, "text_px": o["short_text_px"], "box": o["box"]} for o in ovs.values() if o.get("short_text_px") is not None]
+    # qa's own text-size gate, held at the Short's width (a phone's width: 1080 px of width = the 1080 lines it is stated at)
+    text_gate, text_info = overlay_text_gate(cards, W, min_text)
+    loose = [
+        o for o in ovs.values() if not o.get("host") and not o.get("insert")
+    ]  # full-bleed inserts are exempt, as a full-frame overlay is in qa
+    over_gate, over_info = qa_overlap_gates(loose, [], W, H, 0.05, vertical_platforms(ctx))
+    gates = {**gates, **text_gate, **{k: v for k, v in over_gate.items() if k == "overlay_overlap"}}
+    if not all(gates.values()):
+        bad = sorted(k for k, v in gates.items() if not v)
+        log(f"WARNING: shorts: short_{k} layout checks failed: {', '.join(bad)}")
+        ctx.events.notice("warning", f"short {k}: layout checks failed ({', '.join(bad)})", fix="see layout_gates in shorts.json")
+    band_clear = all(o["px"][1] + o["px"][3] <= band["top"] for o in ovs.values())  # nothing enters the caption band
+    if shown:
+        ctx.events.decided(
+            f"short {k}: {len(ovs)} overlay(s) re-placed clear of the caption band, {len(skipped)} left out",
+            "a Short keeps its captions in one fixed band above the platform UI; overlays move or shrink above it "
+            "(or under the top safe zone), never the captions",
+            chosen=[{"id": i, "px": o["px"]} for i, o in ovs.items()],
+            rejected=[s_["id"] for s_ in skipped],
+            criteria=["caption band reserved", "captions never move", "clear of the face"],
+        )
     # captions: the vertical style, in Short time, in the caption band
     cfg = caption_cfg(
         ctx,
         W,
         H,
-        {"style": "highlight", "max_chars": min(int(ctx.p("captions.max_chars")), CAP_CHARS), "lines": 2, "size": CAP_SIZE},
+        {
+            "style": "highlight",
+            "highlight": short_highlight(ctx),
+            "max_chars": min(int(ctx.p("captions.max_chars")), CAP_CHARS),
+            "lines": 2,
+            "size": CAP_SIZE,
+        },
     )
     cfg["captions"]["position"] = band["baseline"]
     ass = ctx.w(f"short{k}.ass")
@@ -663,9 +702,19 @@ def render_reframe(ctx: Ctx, k: int, win: dict, S0: int, S1: int, spans: list[di
         "mezzanine_writer": writer,
         **({"mezzanine_fallback": fallback} if fallback else {}),
         "safe": list(safe),
-        "captions": {"baseline": band["baseline"], "cx": band["cx"], "top": band["top"]},
-        "overlays": [{"id": i, "kind": o.get("kind"), "owner": o.get("owner"), "px": o["px"]} for i, o in ovs.items()],
+        "captions": {"baseline": band["baseline"], "cx": band["cx"], "top": band["top"], "band_clear": band_clear},
+        "overlays": [
+            {
+                "id": i,
+                "kind": o.get("kind"),
+                "owner": o.get("owner"),
+                "px": o["px"],
+                **{k: o[k] for k in ("short_text_px", "host", "insert") if k in o},
+            }
+            for i, o in ovs.items()
+        ],
         "overlays_skipped": skipped,
+        "layout_gates": {"gates": gates, **gate_info, **text_info, **over_info},
         **({"pip": PIP_DROPPED} if plan.get("pip") else {}),
         "crop": crop,
     }

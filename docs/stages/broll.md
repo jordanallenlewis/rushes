@@ -19,11 +19,13 @@ Layer: picture. Runs after `picture`, before `audio`, `matte`, `skin`, `bokeh`, 
 
 | Reads | Writes |
 |---|---|
-| `work/ingest.json` (`broll`: each insert's file, probed), `work/edl.json`, `work/words.json`, `work/sentences.json`, the B-roll files, `work/edits_broll.json` (vetoes) | `work/broll.json` (`rushes.broll/1`), `work/broll/span-NNNN.mkv`, `work/overlays/broll.json` |
+| `work/ingest.json` (`broll`: each insert's file, probed), `work/edl.json`, `work/words.json`, `work/sentences.json`, the B-roll files and their `.focus.json` sidecars, `work/edits_broll.json` (vetoes) | `work/broll.json` (`rushes.broll/1`), `work/broll/span-NNNN.mkv`, `work/overlays/broll.json` |
 
-Profile keys: `broll.*` (see the profile reference), plus `render.width`, `render.height` and `picture.fit`.
+Profile keys: `broll.*` (see the profile reference), plus `render.width`, `render.height`, `picture.fit` and the caption band's keys (`rushes.caption_band.KEYS`).
 
-The take folder holds the A-roll and the B-roll files. Ingest keeps every file that matches a `broll.inserts` glob out
+The take folder holds the A-roll and the B-roll files. Clips shared by many takes can live in one folder instead,
+`broll.library` (not searched recursively; a relative path is relative to the take folder): an insert whose glob
+matches nothing in the take is looked up there, and the take's own file always wins. Ingest keeps every file that matches a `broll.inserts` glob out
 of the main and camera picks, so the A-roll is `main`. `ingest.main = "cam*"` names it explicitly. Each insert's file
 goes into `ingest.json` with its duration, rate, frames, size and `has_audio`. A B-roll without audio is fine; one
 with audio is muted (`muted = true`).
@@ -32,11 +34,27 @@ with audio is muted (`muted = true`).
 
 1. **Match.** A phrase matches a run of kept words, ignoring case. Every word of the phrase but the last must equal
    its word; the last must be a prefix of its word (`"temperature anomal"` matches "temperature anomalies").
-2. **Span.** A span starts `broll.lead_s` before the first matched word and runs to the end of that word's sentence
+2. **Span.** A span starts `broll.lead_s` before its spoken clause (the first matched word, or up to three function
+   words said just before it that belong to the phrase: "in heat waves" starts at "in", so the picture changes with
+   the spoken item and its caption, not mid-phrase) and runs to the end of that word's sentence
    (its last kept word). It is then clamped to the insert's `[min_s, max_s]`, to the chapter it starts in (an EDL
    chapter boundary) and to the runtime. If its start falls within `broll.join_guard_s` (0.3 s) of a cut join, it
-   moves to just after the join. The edges snap to output frames. A span that ends up shorter than `min_s` is dropped
-   with its reason.
+   moves to just after the join. The edges snap to output frames.
+
+   **On-screen floor** (#407). Every span stays on screen at least `broll.min_on_screen_s` (2.5 s; 0 = no floor),
+   up to `BUSY_EXTRA_S` (1.5 s) longer for a busy or detailed picture (scaled by its measured `detail`, full at
+   0.06), or the insert's `min_s` when that is larger; a smaller `max_s` is raised to it. A span whose sentence ends
+   before the floor runs on to the next phrase boundary past it (a sentence end, or a pause of `PAUSE_S`, 0.25 s,
+   between two kept words), and is padded to the floor only when no boundary is in reach. A span that still cannot
+   reach its floor (a chapter, a section break or the video ends) is dropped with its reason, never cut short; so is
+   a span whose floor runs into the next insert's phrase ("would flash by"), and the later one keeps its place.
+   **Montages.** When the profile lets pictures run back to back (`broll.min_gap_s = 0`), such a span is a montage
+   shot instead: it cuts straight to the next insert's picture (it ends where that one starts, a butt join, so the
+   speaker never flashes between), the floor does not apply (`montage: true`, `min_on_screen_s: 0`) and it is never
+   dropped for being short. The floor keeps a picture up before the speaker returns; quick picture-to-picture cuts
+   are a montage's point.
+   Each span records its floor (`min_on_screen_s`). qa's `broll_min_on_screen` fails any span on screen for less
+   than its floor and lists every insert's duration (`info.broll_insert_durations`, `info.broll_too_short`).
 
    A **data** insert (`kind = "data"`, the default: a chart or a map that viewers read) must stay up long enough to
    read. It runs on through the following sentences until it has been up `min_read_s` (8 s by default), ending on a
@@ -45,6 +63,20 @@ with audio is muted (`muted = true`).
    `min_read_s` (a chapter, such as a question card, or the video ends first) is left out: a visual too quick to read
    is worse than none. `kind = "footage"` keeps the sentence rule and `min_s`. The span's `length` says which rule set
    its end.
+
+   **Read time from the picture** (#196). Before placing, the stage samples six frames of each insert's clip and
+   measures its `detail` (`rushes.broll.detail`, pure, no OCR): the share of 8-pixel blocks that hold thin
+   high-contrast strokes, as text, axes, legends and outlines do (speaker footage and a smooth globe measure about
+   0.01-0.02, a chart 0.12 and up). From `DATA_DETAIL` (0.06) up, the insert is a data visual whatever its declared
+   kind, with a read time of 2.5 s plus 20 s per unit of detail over 0.06, at most 8 s (`read_time`;
+   `broll.json` `inserts.<name>.detail`, `read_measured_s`). The read time counts only fully visible frames: the span
+   is lengthened by its fades (and the two frames' margin `opaque_frames` keeps), and a measured read time wins over
+   a smaller `max_s` (the reason says "max_s raised to its read time"). A `min_read_s` the profile sets on the insert
+   (0 or more, capped at `max_s`) is the editor's call and wins over the measured read time, for a fast montage of busy
+   screens (`broll.json` `inserts.<name>.read_declared`; the span's `length` names both); unset or -1 keeps the
+   measured floor. Narration order is never changed to make room: a data visual that cannot stay up its read time before
+   the next B-roll's phrase is spoken is left out ("too quick to read"), and the later one keeps its place. qa's
+   `broll_readable` fails a data span fully visible for less than its read time (`info.broll_unreadable`).
 3. **Merge.** Spans of one insert that overlap, or sit within `broll.merge_gap_s` of each other, become one span (at
    most `max_s` long; a data span at most the clip's length or `min_read_s`, whichever is longer). A later mention
    extends the span to the end of its own sentence.
@@ -52,6 +84,13 @@ with audio is muted (`muted = true`).
    previous kept span ends, and while fewer than `broll.max_per_min` spans start in the 60 s before it.
 5. **Vetoes.** Review vetoes (edits.json `broll`) come off last, so rejecting one span removes exactly that id; every
    other span keeps its place and id.
+   **Butt joins.** Two kept spans less than 1 s apart (`FLASH_S`) would only flash the speaker:
+   the earlier span runs on to the next one's first frame (unless a section break lies between), and two spans that
+   touch cut shot to shot with no fade to the A-roll. qa's `broll_no_flash` gate fails any sliver of A-roll under
+   1 s between two spans, and a touching pair that still fades (`info.broll_flashes`).
+   It also checks every interior frame of each span on the final master, including both sides of piece and
+   overlay borders. A large change from both neighbours that immediately reverses fails the gate.
+   `info.broll_flash_frames` lists zero-based master indices including the intro.
 
 6. **Window.** Each kept span picks the part of the clip that matches what is said, in this order:
    - `at_s`: a clip-time hint in the insert; the window starts there.
@@ -84,11 +123,92 @@ master frame with `picture.fit`:
   (down to half speed); `"loop"` starts the clip again with a crossfade (`broll.transition_s`, at most a third of the
   clip).
 
+**Black bars and still pictures.** Before it renders a span the stage measures the part of the clip the span shows,
+on small gray frames (`rushes.broll.bar_shares`, `motion`, `picture_plan`), and records what it found and did under
+the span's `picture` in `work/broll.json`:
+
+- A **pillarbox or letterbox** (a matched pair of black bars, centred as a fit pads them, while the picture reaches the
+  other two edges) is cropped away, and the picture then fills the frame. `broll.fit = "auto"` (the default) crops it
+  to fill (`cover`) when that loses at most 12% of it, else lays it over a blurred, dimmed fill of itself (`blur`,
+  like `picture.fit = "blur"`); `"cover"` or `"blur"` forces one; `"contain"` keeps `picture.fit` and the bars. A chart
+  or globe on its own black background with margins all round (or off-centre) has no bars and is left as it is.
+- A **still picture** (mean luma change over one second under `broll.static_motion`, 10 on 0..255: a slowly turning
+  globe, a held chart) gets a slow push-in, eased in and out (`ease-in-out`, centred, the moves stage's sub-pixel
+  `perspective` path) from 1.0 to `broll.push_in` (1.06) over the span, never faster than 0.02 scale per second, so a
+  short insert pushes less. `broll.push_in = 1` turns it off.
+
+**Focus push for screen recordings** (#300, `rushes.broll_focus`). A full-frame screen recording on a 390 px wide
+phone shows its UI about a fifth of its size: unreadable. An insert can say where the viewer should look:
+
+- `focus = [x, y, w, h]` on the insert (clip pixels): one box for the whole clip; or
+- a sidecar next to the clip, `<clip stem>.focus.json` (or `<clip file>.focus.json`): a list of `{t, x, y, w, h}`
+  (`t` in clip seconds, each box holding until the next; `w = 0` or `h = 0` asks for the whole picture again). The
+  profile's box wins over a sidecar.
+
+For each span, the boxes its window shows (following `playback`, `overrun` and `speed`, so a held or looped clip keeps
+the right box) become eased camera moves on the moves stage's renderer (`rushes.render.camera`, the same sub-pixel
+`perspective` path as the still push-in, which the focus push replaces). Each box is pushed in on until it fills
+`broll.focus_fill` (0.7) of the frame on its binding axis, at most `broll.focus_max_scale` (3x), with its centre in
+the middle of the rows above the caption band (`rushes.caption_band`, with the band's gap), so captions never sit on
+it. The crop stays inside the clip's picture: no pad, blur fill or edge comes into view. When the clip's edge keeps a
+box low, the push goes on until the box clears the band, while it still fits. Every move eases in and out (it starts
+and ends at rest) and lasts at least 0.5 s and long enough that no frame pans faster than `broll.focus_speed` frame
+widths per second or zooms faster than that in natural-log scale. A later box starts when the clip reaches it, after
+the previous move has settled; one that cannot settle before the span ends is left out with its reason
+(`picture.focus.left_out`), and a first push the span is too short for goes as far as it can at rest (`partial`).
+`picture.focus` in `broll.json` records the `moves` (span frames) and, per box, the `settled` state: `scale`, the box
+on screen, its width on a phone (`phone_px`) and `clear_of_band`. qa's `broll_focus_legible` fails a settled box
+narrower than `broll.focus_min_phone_px` (180 px, about half the phone) or left in the caption band
+(`info.broll_focus`, `info.broll_focus_small`). A focus push counts as movement for `broll_not_static`. Without a box
+or a sidecar nothing changes.
+
+**Screen entries.** `broll.screen` (or the insert's own `screen`) adds a short 3D entry: `tilt` rotates the recording
+plane about its vertical axis by `broll.screen_max_tilt_deg` (8, at most 12) and eases it flat and to full size over
+0.6 s; `fan` starts the window's top strip (its chrome, the top 8%) lifted in front of the content plane, which sits
+deeper, and settles both into one picture over 12-20 frames. Both use a real perspective transform (cubic) over a soft
+backdrop (the picture blurred and dimmed), so no black corner shows, and take at most a third of the span. Only the
+entry frames are composited: every later frame is the flat picture, pixel for pixel, so the read area is never shown
+below 1.0x once the entry ends. `flat` (the default) and a 0-degree tilt add nothing to the graph.
+
+qa measures the same on the master between each span's crossfades: `broll_no_bars` fails a pillarbox or letterbox
+(unless `broll.fit = "contain"`), and `broll_not_static` fails a still picture without a push-in on screen longer than
+`broll.max_static_s` (3 s). In the review that added them, a slowly turning sea-level globe sat pillarboxed on black
+for 3.5 s.
+
 Each clip is registered as a **base-layer overlay** (`layer = "base"`, the full frame, z 5). The render composites it
 like any overlay (the window path), with an alpha crossfade at both ends (at most a third of the span). A data insert
-eases in and out over 1 s (`transition_s` per insert; a smoothstep curve, `fade.ease = "smooth"` in the overlay
-manifest, drawn as six linear alpha pieces). Footage uses `broll.transition_s` (0.4 s), linear. It sits under the camera card (z 10), the graphics and the captions. Captions, graphics placement and qa's
+eases in and out over 0.2 s, about six frames (`transition_s` per insert; a smoothstep curve, `fade.ease = "smooth"`
+in the overlay manifest, drawn as six linear alpha pieces). Footage uses `broll.transition_s` (0.2 s), linear. (Until
+0.3 these were 1 s and 0.4 s: a review found the long dissolves between the speaker and a saturated map read as
+muddy double exposures, the map's colours washing over his face.) It sits under the camera card (z 10), the graphics and the captions. Captions, graphics placement and qa's
 overlay gates ignore base-layer overlays, so they do not keep clear of the whole frame.
+
+**Matched seams** (`transitions.style = "material"`, rushes#297; the default `"dissolve"` is the fade above, `"cut"`
+has none). Instead of the same short opacity fade at every seam, each side of a span that joins the A-roll is chosen
+from the frames themselves (`rushes.picture.transitions`, pure functions of two frames and `t`):
+
+1. **Regions.** The A-roll frame at the seam (the last one before the span, or the first one after it, fitted like
+   the master) and the insert's first (or last) frame each give a key region: an author-given **focus box** when the
+   clip has a focus track (the same one the focus push reads, `rushes.broll_focus`: the insert's `focus` box, else
+   `<clip>.focus.json`; the main rush's `.focus.json` for the A-roll), mapped through the insert's crop, fit and the
+   push or focus move on that frame, else the **salient region**:
+   the strongest blob of colour contrast against the frame's median colour (70 %) plus spectral-residual saliency
+   (30 %, the same helper the thumbnail score uses), its box, mean colour and clarity (the blob holds the frame's
+   standout mass alone and is not most of the frame).
+2. **Match.** The score is the two clarities times shape (aspect), size and colour similarity, 0..1; a move that
+   would scale the insert by more than 4x is never matched. A side scoring below `transitions.min_match` (0.45)
+   keeps its dissolve. Two focus boxes always map box to box.
+3. **Move.** Over `transitions.match_frames` (12; 6-30, at most a third of the span, and a data visual keeps its
+   read time) the insert starts scaled and moved so its region sits on the A-roll region, its colour shifted to the
+   A-roll region's, and eases (ease-in-out, scale geometric) to rest; it is fully opaque after half the seam, so the
+   second half is the shape settling. The way out is the same move backwards onto the next A-roll frame's region.
+   The first frame of the seam is exactly the A-roll, the last exactly the insert (tests check pixel equality).
+
+The seams are baked into the span clip's alpha (lossless FFV1 `yuva420p`), so the overlay itself gets no fade on a
+matched side; broll.json records each one under the span's `seams` (`in` / `out`: frames, score, both regions) and its
+frames count as fade for the opaque part below. qa's `broll_seams` gate checks every matched seam lies in 6-30 frames
+and leaves its span a fully visible middle. Butt joins between two spans stay straight cuts. The audio is never
+moved.
 
 What happens to the A-roll frames under a span. The opaque part is the same frames everywhere
 (`rushes.broll.opaque_frames`): from two frames after the first frame at or after `out0 + fade` (ffmpeg's fade
@@ -113,7 +233,8 @@ ramp can lag that long) through the last frame at or before `out1 - fade`. A tes
   margin); if no step clears it, it rewraps narrower onto one more row and steps again. If only the face cannot be
   cleared, the cue keeps clear of the card (a qa gate) with a warning. Only when nothing clears the card does it stay
   centred at the bottom, with a warning.
-- **thumbnails** pick face frames from the A-roll's own face track (the main rush), never from B-roll frames.
+- **thumbnails** never pick from B-roll frames. They use the analyzed camera presenter automatically for a
+  screen-main take and the main-rush presenter otherwise.
 - **shorts** cut from the master and may include B-roll spans.
 
 ## Review

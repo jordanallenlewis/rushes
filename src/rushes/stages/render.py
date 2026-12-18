@@ -33,10 +33,11 @@ from ..render.compose import (
     encode_delivery,
     hold_frame,
     join_audio,
+    soften_part_join,
 )
 from ..render.moves_io import load_dissolves, load_segments, moves_input
-from ..render.windows import Window, limit_runs, split_windows
-from ..timeline import from_dicts, intro_frame_range, output_fps
+from ..render.windows import Window, limit_runs, split_range, split_windows
+from ..timeline import from_dicts, intro_frame_range, output_fps, video_offset_s, video_tail_clone_frames
 from ..util import log
 
 RENDER_DIR = "render"  # work/render/: window parts, the joined picture, filter scripts
@@ -82,6 +83,36 @@ def master_audio(ctx: Ctx, strict: bool = True) -> Path:
     return ctx.w("mix.wav")
 
 
+def fill_tail(audio: Path, dst: Path) -> Path:
+    """Carry quiet room air through a silent hold or end card, leaving the mix and speech untouched."""
+    import numpy as np
+    import soundfile as sf
+
+    from ..audio import soundpack
+    from ..trims import envelope
+
+    info = sf.info(audio)
+    with sf.SoundFile(audio) as f:
+        sr = f.samplerate
+        start = max(0, len(f) - 20 * sr)
+        f.seek(start)
+        tail = f.read(dtype="float32", always_2d=True)
+    live = np.flatnonzero(envelope(tail, sr) > -75)
+    first = (int(live[-1]) + 1) * round(sr * 0.01) if live.size else 0
+    n = len(tail) - first
+    if n < sr * 0.03:
+        return audio
+    air = soundpack.render("room-air")[:n, : tail.shape[1]].copy()
+    air *= 10 ** (-60 / 20) / np.sqrt(np.mean(air**2))
+    ramp = round(sr * 0.02)
+    air[:ramp] *= np.linspace(0, 1, ramp)[:, None]
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    data, sr = sf.read(audio, dtype="float32", always_2d=True)  # r+ refuses WAVs with a LIST (string) header
+    data[start + first :] = tail[first:] + air
+    sf.write(dst, data, sr, subtype=info.subtype, format=info.format)
+    return dst
+
+
 def load_moves(ctx: Ctx) -> list[Seg]:
     """The camera moves of work/moves.json as renderer segments (``stages.moves.load_segments``)."""
     return load_segments(ctx)
@@ -120,6 +151,50 @@ def _gate_fail(ctx: Ctx, gate: str, message: str, fix: str) -> None:
 def lead_pad_frames(edl: dict, fps: float) -> int:
     """Frames of the held first picture the render puts in front of the edit (``edl.json`` ``lead_pad_s``)."""
     return max(0, round(float(edl.get("lead_pad_s") or 0.0) * fps))
+
+
+def _tail_pad(
+    wl: Window, tail_n: int, sources: WindowSources, overlays: list[dict], enc: EncoderChoice, one: Path, hold: Path
+) -> list[tuple[Path, int]]:
+    """The held last picture after the edit (``tail_n`` frames after window ``wl``, the edit's last), as parts. An
+    overlay that runs on past the edit (an end card that waits for the last word) keeps playing over the held picture:
+    the hold is then composed like the windows, on the last picture without those overlays."""
+    on = split_range(wl.f1, wl.f1 + tail_n, sources.fps, [o for o in overlays if str(o["id"]) in sources.overlays])
+    carried = {i for w in on for i in w.overlays}
+    last = replace(wl, out0=wl.out1 - 1 / sources.fps, f0=wl.f1 - 1, overlays=tuple(i for i in wl.overlays if i not in carried))
+    compose_window(last, sources, None, enc, one)
+    hold_frame(one, hold, tail_n, sources.fps, enc, sources.col)
+    if not carried:
+        return [(hold, tail_n)]
+    held = replace(
+        sources,
+        base=[(wl.f1, Source(str(hold), 0, tail_n))],  # the held picture, under the overlays that run on
+        pre=[],
+        cam_pre=[],
+        fit="pad",  # the held frame is already the output size
+        cam=None,
+        pip=None,
+        redact={},
+        base_size=None,
+        post=[],
+        moves=[],
+        dissolves={},
+    )
+    parts = []
+    for k, w in enumerate(on):
+        dst = one.with_name(f"tail_pad_{k:02d}.mkv")
+        compose_window(w, held, None, enc, dst)
+        parts.append((dst, w.frames))
+    return parts
+
+
+def mix_covers_tail(mix: Path, fps: float, edit_frames: int, tail_n: int) -> bool:
+    """The finished mix runs on past the edit through the held tail: the audio stage extends it there when a bed (music,
+    ambience) carries on under the end card (``audio.json`` ``tail``); otherwise it ends with the edit."""
+    import soundfile as sf
+
+    info = sf.info(str(mix))
+    return info.frames / info.samplerate * fps >= edit_frames + tail_n - 0.5
 
 
 def tail_pad_frames(edl: dict, fps: float) -> int:
@@ -164,7 +239,8 @@ def window_path(
     r = fps_rational(fps)
     f = float(r)
     pieces = from_dicts(edl["pieces"], fps)
-    off = float(ing.get("offsets", {}).get("main", 0.0))
+    off = video_offset_s(ing, "main")
+    main_tail = video_tail_clone_frames(ing, "main", fps)
     base: list[tuple[int, Source]] = []
     mezz_used = 0
     try:  # work/mezz only when a writer is enabled, and only the pieces its manifest lists
@@ -186,11 +262,12 @@ def window_path(
             base.append((p.f0, Source(str(m), 0, p.frames)))
             mezz_used += 1
         else:
-            base.append((p.f0, Source(ing["main"], max(0, round((p.src0 + off) * f)), p.frames)))
+            base.append((p.f0, Source(ing["main"], max(0, round((p.src0 + off) * f)), p.frames, main_tail)))
     cam = None
     if plan.get("pip") and ing.get("cam"):
         co = float(plan["pip"].get("offset", 0.0))
-        cam = [(p.f0, Source(ing["cam"], max(0, round((p.src0 + co) * f)), p.frames)) for p in pieces if p.frames > 0]
+        cam_tail = video_tail_clone_frames(ing, "cam", fps)
+        cam = [(p.f0, Source(ing["cam"], max(0, round((p.src0 + co) * f)), p.frames, cam_tail)) for p in pieces if p.frames > 0]
     overlays = load_overlays(ctx)
     src_pix = video_stream(probe(ing["main"])).get("pix_fmt")
     # window parts are always lossless FFV1; render.mezzanine only governs what the pixel stages write
@@ -204,6 +281,7 @@ def window_path(
         base=base,
         overlays={str(o["id"]): o for o in overlays},
         pre=list(plan.get("pre") or []),
+        cam_pre=list(plan.get("cam_pre") or []),
         fit=plan.get("fit", "pad"),
         cam=cam,
         pip=plan.get("pip") if cam else None,
@@ -213,7 +291,14 @@ def window_path(
         dissolves=load_dissolves(ctx),
     )
     rd = ctx.w(RENDER_DIR)
-    for old in [*rd.glob("window_*"), *rd.glob("intro*"), *rd.glob("outro*"), *rd.glob("joined*"), *rd.glob("audio*")]:
+    for old in [
+        *rd.glob("window_*"),
+        *rd.glob("intro*"),
+        *rd.glob("outro*"),
+        *rd.glob("joined*"),
+        *rd.glob("audio*"),
+        *rd.glob("tail_pad*"),
+    ]:
         old.unlink()
     boxes = redact_mod.load(ctx)
     sources.src_size = redact_mod.frame_size(ing["main"]) if boxes else (0, 0)  # decoded (rotated) size, like OCR's
@@ -249,7 +334,9 @@ def window_path(
         with ctx.events.piece(piece=i, pieces=len(windows), before=before, frames=w.frames, total=edit_frames, span=(0.0, 0.8)):
             compose_window(w, sources, ass, enc, dst)  # its ffmpeg reports frames while it runs (render.ff)
         parts.append((dst, w.frames))
-        ctx.events.frame(dst, t=w.frames / 2 / fps, piece=i, t_out=w.out0 + w.frames / 2 / fps)  # live, throttled
+        ctx.events.frame(
+            dst, t=w.frames / 2 / fps, piece=i, t_out=w.out0 + w.frames / 2 / fps, captioned=ass is not None
+        )  # live, throttled
         done = sum(n for _, n in parts)  # windows are most of the work; the delivery encode is the last fifth
         ctx.events.progress(fraction=0.8 * done / max(1, edit_frames), piece=i, pieces=len(windows), frames=done)
     mix = master_audio(ctx)
@@ -262,17 +349,21 @@ def window_path(
             spans.append([w.f0, w.f1])
     audio_segments: list[tuple] = [(mix, hi - lo, lo) for lo, hi in spans] if selected else [(mix, timeline_frames)]
     bumper_frames = intro_frames = timeline_intro_frames = 0
+    inserts: list[Path] = []
     tail_n = 0 if selected else tail_pad_frames(edl, fps)
-    if tail_n and windows:  # the speech runs straight on in the source: hold the last picture, silent, after the last word
+    if tail_n and windows:  # the speech runs straight on in the source: hold the last picture after the last word
         one, hold = rd / "tail_pad_one.mkv", rd / "tail_pad.mkv"
         wl = windows[-1]
-        compose_window(replace(wl, out0=wl.out1 - 1 / fps, f0=wl.f1 - 1), sources, None, enc, one)
-        hold_frame(one, hold, tail_n, fps, enc, sources.col)
+        parts += _tail_pad(wl, tail_n, sources, overlays, enc, one, hold)
         bumper_frames += tail_n
-        parts.append((hold, tail_n))
-        audio_segments.append((None, tail_n))
+        if mix_covers_tail(mix, fps, timeline_frames, tail_n):  # a music bed carries on under the hold (audio stage)
+            audio_segments[-1] = (mix, timeline_frames + tail_n)
+        else:  # silence, filled with room air (fill_tail)
+            audio_segments.append((None, tail_n))
     for role, clip in [] if selected else _bumpers(ctx):  # a selected edit range never includes delivery bumpers
-        n = conform_bumper(clip, sources, enc, rd / f"{role}.mkv")
+        insert_part = rd / f"{role}.mkv"
+        n = conform_bumper(clip, sources, enc, insert_part)
+        inserts.append(insert_part)
         bumper_frames += n
         if role == "intro":
             if intro_decision and intro_decision.get("place") == "after_hook":
@@ -304,11 +395,36 @@ def window_path(
         intro_frames = pad_n
         parts.insert(0, (hold, pad_n))
         audio_segments.insert(0, (None, pad_n))
+    transition_s = 0.0 if selected else max(0.0, float(ctx.p("render.bumper_transition_s", 0.3)))
+    insert_edges: list[dict] = []
+    if transition_s > 0 and inserts:
+        serial = 0
+        for insert in inserts:
+            i = next((j for j, (path, _n) in enumerate(parts) if path == insert), -1)
+            for edge in (i, i + 1):
+                if edge <= 0 or edge >= len(parts):
+                    continue
+                pa, na = parts[edge - 1]
+                pb, nb = parts[edge]
+                da, db = rd / f"soft_{serial:02d}_a.mkv", rd / f"soft_{serial:02d}_b.mkv"
+                mixed = soften_part_join(pa, na, pb, nb, round(transition_s * fps / 2), fps, enc, sources.col, da, db)
+                parts[edge - 1], parts[edge] = (da, na), (db, nb)
+                boundary = sum(n for _p, n in parts[:edge])
+                insert_edges.append({"frame": boundary, "transition_frames": 2 * mixed, "hard": False})
+                serial += 1
+    elif inserts:
+        for insert in inserts:
+            i = next((j for j, (path, _n) in enumerate(parts) if path == insert), -1)
+            for edge in (i, i + 1):
+                if 0 < edge < len(parts):
+                    insert_edges.append({"frame": sum(n for _p, n in parts[:edge]), "transition_frames": 0, "hard": True})
     audio = mix
     if selected or bumper_frames:
         ch = int((audio_streams(probe(audio)) or [{}])[0].get("channels") or 1)
         audio = rd / ("audio_range.wav" if selected else "audio_full.wav")
         join_audio(audio_segments, fps, audio, ch)
+    if not selected:
+        audio = fill_tail(audio, rd / "tail.wav")
     listing = rd / "joined.ffconcat"
     concat_windows(parts, fps, listing)
     frames = edit_frames + bumper_frames
@@ -359,6 +475,8 @@ def window_path(
         "tail_pad_frames": tail_n,
         "timeline_intro_frames": timeline_intro_frames,
         "intro_place": (intro_decision or {}).get("place", "start"),
+        "insert_edges": insert_edges,
+        "bumper_transition_s": transition_s,
     }
     if selected:
         result["frame_range"] = list(selected)
@@ -379,15 +497,18 @@ def fast_path(ctx: Ctx, ing: dict, edl: dict, plan: dict, ass: Path | None, colo
         ass,
         caption_fontsdir(ctx),
         cam,
-        float(ing.get("offsets", {}).get("main", 0.0)),
+        video_offset_s(ing, "main"),
         colour,
         load_moves(ctx),
         load_dissolves(ctx),
         edge_fades(float(edl.get("fade_in_s") or 0), float(edl.get("fade_out_s") or 0), 0.0, float(edl["runtime"])),
+        main_tail_clone=video_tail_clone_frames(ing, "main", fps),
+        cam_tail_clone=video_tail_clone_frames(ing, "cam", fps),
     )
     frames = sum(p.frames for p in pieces if p.frames > 0)
     with ctx.events.piece(piece=None, pieces=None, before=0, frames=frames, total=frames):  # one long encode
-        used = fastpath.encode(ctx, graph, inputs, master_audio(ctx), fps, frames, ctx.o("master.mp4"), colour)
+        audio = fill_tail(master_audio(ctx), ctx.w(RENDER_DIR) / "tail.wav")
+        used = fastpath.encode(ctx, graph, inputs, audio, fps, frames, ctx.o("master.mp4"), colour)
     ctx.events.progress(fraction=1.0, frames=frames, message="single-pass encode")
     return {"encoder": used, "path": "fast", "frames": frames, "bumper_frames": 0, "intro_frames": 0}
 
@@ -399,6 +520,7 @@ def in_source_order(pieces: list[dict]) -> bool:
 
 @stage(
     "render",
+    version=3,
     reads=[
         *(
             "render",

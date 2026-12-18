@@ -68,11 +68,12 @@ why. Set `matte.params.model` to pin one. No GPU here but one on another machine
 
 `out/qa.json` carries the gates of each stage that ran:
 
-- matte: `matte_stability` (at most 1 % of pixels flipping per frame on still shots, `qa.matte_stability`) and
-  `matte_empty`.
+- matte: `matte_stability` (at most 1 % of pixels flipping per frame on still shots, `qa.matte_stability`),
+  `matte_empty` and `matte_dropout` (no hand that disappears for a few frames while the camera shows it).
 - bokeh: `bokeh_halo` and `bokeh_halo_p90` (the composite's edge band no further from the source than the source's own
   blend), `bokeh_band_range`, `bokeh_plate_flicker` and `bokeh_subject` (not one sample of the solid subject changed).
-- skin: `skin_change_mean`, `skin_texture`, `skin_shimmer` and `skin_outside` (nothing outside the face changed).
+- skin: `skin_change_mean`, `skin_mask_softness`, `skin_texture_kept`, `skin_texture`, `skin_shimmer` and
+  `skin_outside` (nothing outside the face changed).
 
 When skin or bokeh is on but processed no piece (no face found, matte off for that rush), qa lists a notice instead of
 silently passing a master without the effect.

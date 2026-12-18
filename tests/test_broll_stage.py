@@ -13,7 +13,9 @@ ffmpeg_only = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs f
 
 
 def _ff(*args) -> None:  # noqa: ANN002
-    subprocess.run(["ffmpeg", "-v", "error", "-y", *map(str, args)], check=True, capture_output=True)
+    from .conftest import atomic_ffmpeg
+
+    atomic_ffmpeg(Path(args[-1]), *args[:-1])  # the last argument is the output; written atomically
 
 
 def _aroll(path: Path, seconds: float, size: str = "320x180", colour: str = "blue") -> Path:
@@ -141,7 +143,13 @@ def _run(tmp_path: Path, take: Path, *sets: str) -> Path:
 
     out = tmp_path / "out"
     args = ["run", str(take), "--profile", str(tmp_path / "br.toml"), "--hardware", "cpu", "--out", str(out)]
-    for s in ("cut.lead_in=0", "cut.tail=0", *sets):  # frames are indexed on the edit: no held first picture, no fades
+    for s in (
+        "cut.lead_in=0",
+        "cut.tail=0",
+        "qa.min_lead_s=0",
+        "qa.min_tail_s=0",
+        *sets,
+    ):  # frames are indexed on the edit: no held first picture, no fades
         args += ["--set", s]
     assert main([*args, "--to", "render"]) == 0
     return out
@@ -281,9 +289,20 @@ def test_camoverlay_draws_the_aroll_in_its_card_over_a_screen_cam_span(tmp_path,
     co = read_artifact(out / "work" / "camoverlay.json", "camoverlay")
     assert co["source"] == "broll" and len(co["overlays"]) == 1
     ov = co["overlays"][0]
-    assert ov["broll"] == sp["id"] and ov["frames"] == sp["f1"] - sp["f0"]
     ovs = read_artifact(out / "work" / "overlays" / "camoverlay.json", "overlays")["overlays"]
     assert ovs[0]["z"] > read_artifact(out / "work" / "overlays" / "broll.json", "overlays")["overlays"][0]["z"]
+    bov = read_artifact(out / "work" / "overlays" / "broll.json", "overlays")["overlays"][0]
+    # the card never shares a frame with the large speaker: it waits for the B-roll to cover the picture (the end of
+    # the fade in) and is gone before the fade out starts, popping on its own curve in between
+    head, tail = round(bov["fade"]["in"] * 30), round(bov["fade"]["out"] * 30)
+    assert ov["broll"] == sp["id"] and ov["frames"] == sp["f1"] - sp["f0"] - head - tail
+    assert ovs[0]["broll"] == bov["id"] and "fade" not in ovs[0] and ovs[0]["pop"]["in"] > 0 and ovs[0]["pop"]["out"] > 0
+    assert ovs[0]["out0"] == pytest.approx((sp["f0"] + head) / 30) and ovs[0]["out1"] == pytest.approx((sp["f1"] - tail) / 30)
+    from rushes.stages.qa import broll_overlay_fade_gate, overlay_alpha
+
+    assert broll_overlay_fade_gate([bov, ovs[0]], 30.0)[0] == {"broll_overlays_fade": True}
+    for f in [*range(sp["f0"], sp["f0"] + head), *range(sp["f1"] - tail, sp["f1"])]:  # both dissolves
+        assert overlay_alpha(ovs[0], f / 30) == 0.0, f
     fr = _frames(out / "out" / "master.mp4")
     mid = (sp["f0"] + sp["f1"]) // 2
     x, y, w, h = ov["box_px"][0] + ov["overlay_px"][0], ov["box_px"][1] + ov["overlay_px"][1], *ov["overlay_px"][2:]
@@ -368,3 +387,118 @@ def test_captions_stage_passes_the_opaque_span_as_hidden(tmp_path, monkeypatch):
     fa, fb = opaque_frames(sp, 30.0)  # the shared frame-exact rule: frame fb - 1 sits at out1 - fade, still opaque
     assert abs(a - fa / 30.0) < 1e-6 and abs(b - fb / 30.0) < 1e-6
     assert abs(a - (sp["out0"] + sp["fade"]) - 2 / 30.0) < 1e-6 and abs(b - (sp["out1"] - sp["fade"]) - 1 / 30.0) < 1e-6
+
+
+def _pillarboxed_still(path: Path) -> None:
+    """A still red picture 160 px wide centred on black at 640x360: a pillarbox, and nothing moves."""
+    _ff("-f", "lavfi", "-i", "color=c=red:s=160x360:r=30:d=2", "-vf", "pad=640:360:240:0:black", "-c:v", "libx264",
+        "-preset", "ultrafast", "-pix_fmt", "yuv420p", path)  # fmt: skip
+
+
+def _broll_qa(tmp_path: Path, out: Path, take: Path):  # noqa: ANN202
+    from rushes.media import probe
+    from rushes.pipeline import Ctx
+    from rushes.profiles import load
+    from rushes.stages.qa import QARun, broll_picture_gate
+
+    prof = load(str(tmp_path / "br.toml"), hardware="cpu")
+    prof.values.update({"broll.max_static_s": 2.0, "broll.fit": "auto"})
+    master = out / "out" / "master.mp4"
+    r = QARun(ctx=Ctx(take=take, outdir=out, profile=prof), Q={}, master=master, probe=probe(master))
+    broll_picture_gate(r)
+    return r
+
+
+@ffmpeg_only
+def test_a_pillarboxed_still_insert_fills_the_frame_and_pushes_in(tmp_path):
+    from rushes.artifacts import read_artifact
+
+    take = _take(tmp_path)
+    _pillarboxed_still(take / "screen-map.mp4")
+    out = _run(tmp_path, take)
+    sp = read_artifact(out / "work" / "broll.json", "broll")["spans"][0]
+    pic = sp["picture"]
+    assert pic["bars"]["left"] == pytest.approx(0.375, abs=0.01) and pic["fit"] == "blur" and pic["still"]
+    assert pic["push"] == [1.0, 1.06]
+    fr = _frames(out / "out" / "master.mp4")
+    lead = int(read_artifact(out / "out" / "master.json", "master").get("intro_frames") or 0)
+    mid = fr[sp["f0"] + lead + 45]
+    assert mid[:, :12].reshape(-1, 3).mean(0)[0] > 60  # the left edge shows the picture's blur, not a black bar
+    r = _broll_qa(tmp_path, out, take)
+    assert r.gates == {"broll_no_flash": True, "broll_no_bars": True, "broll_not_static": True}, r.info
+
+
+@ffmpeg_only
+def test_qa_fails_a_contained_pillarbox_held_still(tmp_path):
+    """The reviewed render: a still globe pillarboxed on black for 3.5 s. Rendered with the old look (fit = contain,
+    no push-in), the master fails both gates once broll.fit is back to auto."""
+    take = _take(tmp_path)
+    _pillarboxed_still(take / "screen-map.mp4")
+    out = _run(tmp_path, take, "broll.fit=contain", "broll.push_in=1.0")
+    r = _broll_qa(tmp_path, out, take)
+    assert r.gates == {"broll_no_flash": True, "broll_no_bars": False, "broll_not_static": False}, r.info
+    assert r.info["broll_picture"]["spans"][0]["bars"]["left"] > 0.25
+
+
+@ffmpeg_only
+def test_master_flash_gate_checks_both_sides_of_borders_with_intro(tmp_path):
+    from rushes.pipeline import Ctx
+    from rushes.profiles import load
+    from rushes.stages.qa import QARun, broll_picture_gate
+
+    master = tmp_path / "master.mp4"
+    # Three isolated flashes and a lasting cut. The master has five extra frames before the edit.
+    _ff(
+        "-f",
+        "lavfi",
+        "-i",
+        "color=black:s=160x90:r=30:d=2",
+        "-vf",
+        "negate=enable='eq(n,14)+eq(n,25)+eq(n,36)+gte(n,45)'",
+        "-c:v",
+        "libx264",
+        master,
+    )
+    ctx = Ctx(take=tmp_path, outdir=tmp_path, profile=load("talking-head", hardware="cpu"))
+    r = QARun(ctx, {}, master, {})
+    r._arts = {
+        "work/edl.json": {"out_fps": 30, "pieces": [{"f0": 0}, {"f0": 10}]},
+        "out/master.json": {"intro_frames": 5},
+        "work/broll.json": {"spans": [{"f0": 5, "f1": 50}]},
+    }
+    broll_picture_gate(r)
+    assert not r.gates["broll_no_flash"]
+    assert r.info["broll_flash_frames"] == [14, 25, 36]
+
+
+@ffmpeg_only
+def test_material_style_carries_the_aroll_shape_into_the_insert(tmp_path):
+    """transitions.style = material (rushes#297): a yellow panel on the A-roll (left) and one in the insert (right).
+    The insert enters with its panel on the A-roll panel and moves it to its own place; the overlay fade is baked into
+    the clip's alpha, and broll.json records both matched seams."""
+    from rushes.artifacts import read_artifact
+
+    take = _take(tmp_path)
+    _ff("-f", "lavfi", "-i", "color=c=blue:s=320x180:r=30:d=10,drawbox=x=40:y=60:w=60:h=44:color=yellow:t=fill",
+        "-f", "lavfi", "-i", "sine=frequency=300:duration=10", "-shortest", "-c:v", "libx264", "-preset", "ultrafast",
+        "-pix_fmt", "yuv420p", "-c:a", "aac", take / "cam.mp4")  # fmt: skip
+    _ff("-f", "lavfi", "-i", "color=c=0x202040:s=640x360:r=30:d=2,drawbox=x=400:y=150:w=120:h=88:color=yellow:t=fill",
+        "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", take / "screen-map.mp4")  # fmt: skip
+    out = _run(tmp_path, take, "transitions.style=material")
+    sp = read_artifact(out / "work" / "broll.json", "broll")["spans"][0]
+    assert set(sp["seams"]) == {"in", "out"} and sp["seams"]["in"]["frames"] == 12
+    assert sp["fade_in"] == pytest.approx(12 / 30)
+    ov = read_artifact(out / "work" / "overlays" / "broll.json", "overlays")["overlays"][0]
+    assert not (ov.get("fade") or {}).get("in")  # the clip carries the entrance in its alpha
+    fr = _frames(out / "out" / "master.mp4")
+    lead = int(read_artifact(out / "out" / "master.json", "master").get("intro_frames") or 0)
+    f0 = sp["f0"] + lead
+
+    def yellow(f: np.ndarray, x: int, y: int) -> bool:
+        r, g, b = f[y - 2 : y + 3, x - 2 : x + 3].reshape(-1, 3).mean(0)
+        return r > 170 and g > 170 and b < 110
+
+    assert yellow(fr[f0 - 1], 70, 82) and not yellow(fr[f0 - 1], 230, 97)  # the A-roll panel before the seam
+    assert yellow(fr[f0 + 6], 150, 90)  # halfway: the insert's panel is between the two places, fully opaque
+    assert not yellow(fr[f0 + 6], 70, 82)
+    assert yellow(fr[f0 + 20], 230, 97) and not yellow(fr[f0 + 20], 150, 90)  # at rest in its own place

@@ -11,10 +11,21 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 from hypothesis.extra import numpy as hnp
+from scipy import ndimage as ndi
 
 from rushes.artifacts import read_artifact, write_artifact
 from rushes.media import count_frames
-from rushes.picture.skin import FEATURES, IRIS, OVAL, SWS_FLAGS, retouch, rgb_in_filter, rgb_out_filter, skin_mask
+from rushes.picture.skin import (
+    FEATURES,
+    IRIS,
+    OVAL,
+    SWS_FLAGS,
+    mask_edge_width,
+    retouch,
+    rgb_in_filter,
+    rgb_out_filter,
+    skin_mask,
+)
 from rushes.pipeline import LAYERS, MEZZANINE_STAGES, STAGE_NAMES, load_stages, run_stage
 from rushes.timeline import from_dicts
 
@@ -140,7 +151,7 @@ def test_no_change_outside_mask():
     tone, red = mk[..., 0], mk[..., 1]
     for name, idx in FEATURES.items():
         x, y = lm[idx].mean(0)
-        assert tone[round(y), round(x)] == 0 and red[round(y), round(x)] == 0, name
+        assert tone[round(y), round(x)] < 0.01 and red[round(y), round(x)] < 0.01, name
     bx, by = _cheek()
     assert tone[round(by), round(bx)] > 0.5 and red[round(by), round(bx)] > 0.5
     assert tone[5, 5] == 0 and red[5, 5] == 0 and tone[SIZE - 3, SIZE // 2] == 0
@@ -168,11 +179,39 @@ def test_capped_work_resolution_matches_full_resolution_retouch():
         1,
     ).astype(np.float32)
     mask = np.dstack([mask, mask])
-    reference = retouch_layer_reference(stored, mask, face_w, 0.5, 0.7)[0]
-    current = retouch_layer(stored, mask, face_w, 0.5, 0.7)[0]
+    reference, ref_layer, ref_box, _ = retouch_layer_reference(stored, mask, face_w, 0.5, 0.7)
+    current, cur_layer, cur_box, _ = retouch_layer(stored, mask, face_w, 0.5, 0.7)
+    assert ref_box == cur_box
+    assert float(np.abs(ref_layer - cur_layer).max()) <= 0.1  # the correction field itself: within a tenth of a code
+    # Written through the same fixed dither, a field difference of a few hundredths of a code flips a sample by one
+    # code with about that probability (plain rounding did the same, only at the half-code crossings).
     delta = np.abs(reference.astype(np.int16) - current.astype(np.int16))
     assert delta.max() <= 1
-    assert np.percentile(delta, 99.9) == 0
+    assert float((delta > 0).mean()) <= 0.01
+
+
+def test_dither_round_writes_a_sub_code_change_without_hard_edged_plateaus():
+    """Issue 89: a smooth retouch of a fraction of a code, rounded plainly, becomes flat one-code plateaus whose borders
+    are hard lines. The dithered rounding averages to the computed change over a few pixels, has no long contour, keeps
+    unchanged samples exactly, and uses the same pattern for the same frame position."""
+    from rushes.picture.skin import dither_round
+
+    h, w = 96, 256
+    base = np.full((h, w), 120.0, np.float32)
+    change = np.tile(np.linspace(0.0, 0.9, w, dtype=np.float32), (h, 1))  # a smooth ramp from 0 to 0.9 codes
+    plain = np.rint(base + change) - base
+    dithered = dither_round(base + change, 40, 300) - base
+    # plain rounding: one hard step from 0 to 1 at 0.5 codes, a straight vertical contour down the whole height
+    steps = np.abs(np.diff(plain, axis=1)) > 0
+    assert steps.any(axis=1).all() and int(steps.sum(axis=1).max()) == 1
+    # dithered: the local mean follows the ramp (no step), every sample is within one code of the base
+    local = ndi.uniform_filter(dithered, 8, mode="nearest")
+    assert float(np.abs(local - change)[:, 8:-8].max()) < 0.2
+    assert set(np.unique(dithered)) <= {0.0, 1.0}
+    assert np.array_equal(dither_round(base, 40, 300), base)  # no change stays exactly the source
+    assert np.array_equal(dither_round(base + change, 40, 300), dithered + base)  # fixed pattern per position
+    negative = dither_round(base - change, 0, 0) - base
+    assert abs(float(negative.mean()) + float(change.mean())) < 0.02
 
 
 def test_protect_beard_keeps_the_lower_face_out_of_tone_evening():
@@ -184,6 +223,42 @@ def test_protect_beard_keeps_the_lower_face_out_of_tone_evening():
     assert free[chin][0] > 0.3 and kept[chin][0] < 0.05
     bx, by = _cheek()
     assert kept[round(by - 0.15 * FW), round(bx)][0] > 0.5  # upper cheek unaffected
+
+
+def test_beard_like_texture_is_softly_excluded_from_both_mask_bands():
+    img = _face(texture=0)
+    rng = np.random.default_rng(12)
+    beard = _disc_mask(SIZE / 2 + 0.23 * FW, SIZE / 2 + 10 + 0.12 * FW, 0.12 * FW) > 0
+    noise = rng.choice(np.array([-35, 35]), beard.sum())
+    img[beard] = np.clip(img[beard].astype(np.int16) + noise[:, None], 0, 255).astype(np.uint8)
+    m = skin_mask(img, _landmarks(), None, None)
+    quiet = _disc_mask(SIZE / 2 - 0.23 * FW, SIZE / 2 + 10 + 0.12 * FW, 0.08 * FW) > 0
+    assert m[beard, 0].mean() < 0.2 * m[quiet, 0].mean()
+    assert m[beard, 1].mean() < 0.2 * m[quiet, 1].mean()
+
+
+def test_mask_edge_width_accepts_soft_edge_and_rejects_hard_patch():
+    hard = _disc_mask(SIZE / 2, SIZE / 2, FW / 2)
+    soft = ndi.gaussian_filter(hard, 0.015 * FW)
+    assert mask_edge_width(soft) / FW >= 0.01
+    assert mask_edge_width(hard) / FW < 0.01
+
+
+def test_opening_mouth_excludes_current_lips_and_teeth():
+    from rushes.stages.skin import _smooth_landmarks
+
+    img = _face(texture=0)
+    closed = _landmarks()
+    opened = closed.copy()
+    lips = FEATURES["lips"]
+    opened[lips] = _ellipse(120, 176, 20, 17, len(lips))
+    prev = skin_mask(img, closed, None, None)
+    current = skin_mask(img, opened, None, None)
+    tracked = skin_mask(img, _smooth_landmarks(opened, closed), None, prev)
+    # The lower mouth was skin in the previous frame. Both bands must follow the new soft lip boundary.
+    assert np.all(prev[184:189, 120] > 0.9)
+    assert not tracked[176:189, 120].any()
+    np.testing.assert_allclose(tracked[180:196, 120], current[180:196, 120], atol=1e-6)
 
 
 def test_mask_follows_the_previous_frame_half_way():
@@ -393,6 +468,7 @@ def test_skin_stage_writes_exact_frames_and_gates(ctx_factory, tmp_path, fake_mo
     ctx, edl = _ctx(ctx_factory, main, 1.0, [(0.1, 0.5), (0.6, 0.9)])
     assert run_stage(ctx, load_stages()["skin"])
     doc = read_artifact(ctx.w("skin.json"), "skin")
+    assert doc["role"] == "main"  # a single-camera talking head keeps the original main-rush behavior
     for k, p in enumerate(from_dicts(edl["pieces"], FPS)):
         rec = doc["pieces"][f"{k:04d}"]
         f = ctx.w("mezz") / f"{k:04d}.mkv"
@@ -402,7 +478,14 @@ def test_skin_stage_writes_exact_frames_and_gates(ctx_factory, tmp_path, fake_mo
         assert 0 < rec["change_mean"] <= 1.0 / 255 and rec["texture"] >= 0.98
         assert rec["shimmer"] <= 0.25 / 255 and rec["outside_changed"] == 0
     g, info = skin_gates(doc)
-    assert g == {"skin_change_mean": True, "skin_texture": True, "skin_shimmer": True, "skin_outside": True}
+    assert g == {
+        "skin_change_mean": True,
+        "skin_texture": True,
+        "skin_mask_softness": True,
+        "skin_texture_kept": True,
+        "skin_shimmer": True,
+        "skin_outside": True,
+    }
     assert info["skin"]["pieces"] == 2
 
     # the corner of the picture (never skin) is the source's, within the colour round trip
@@ -436,16 +519,62 @@ def test_skin_stage_writes_exact_frames_and_gates(ctx_factory, tmp_path, fake_mo
     assert state["status"] == "done"
 
 
+@ffmpeg_only
+def test_screen_camera_skin_retouches_cam_and_leaves_main_mezzanine_alone(ctx_factory, tmp_path, fake_models):
+    from rushes.engines.matte import write_alpha
+
+    screen = _face_clip(tmp_path / "screen.mkv", 12, blank_from=0)
+    cam = _face_clip(tmp_path / "cam.mkv", 12)
+    ctx, edl = _ctx(
+        ctx_factory,
+        screen,
+        0.4,
+        [(0.0, 0.4)],
+        **{"skin.strength": 0.35, "skin.protect_beard": True},
+    )
+    ing = read_artifact(ctx.w("ingest.json"), "ingest")
+    ing["cam"] = str(cam)
+    write_artifact(ctx.w("ingest.json"), "ingest", ing)
+    analysis = read_artifact(ctx.w("analysis.json"), "analysis")
+    analysis["rushes"]["cam"] = analysis["rushes"]["main"] | {"rush": cam.name}
+    write_artifact(ctx.w("analysis.json"), "analysis", analysis)
+    p = from_dicts(edl["pieces"], FPS)[0]
+    ctx.w("matte").mkdir(parents=True)
+    write_alpha(ctx.w("matte") / "0000.mkv", [np.ones((SIZE, SIZE), np.float32)] * p.frames, (SIZE, SIZE), FPS)
+    mrec = {"engine": "matte/fake", "backend": "cpu", "fps": FPS, "frames": p.frames, "src": [0, p.frames]}
+    mrec |= {"stability": 0.0, "area": 1.0}
+    matte = {
+        "rush": cam.name,
+        "role": "cam",
+        "engine": "matte/fake",
+        "reason": None,
+        "face_track": True,
+        "pieces": {"0000": mrec},
+    }
+    write_artifact(ctx.w("matte.json"), "matte", matte)
+
+    assert run_stage(ctx, load_stages()["skin"])
+    doc = read_artifact(ctx.w("skin.json"), "skin")
+    assert doc["role"] == "cam" and doc["rush"] == cam.name
+    assert doc["params"] == {"strength": 0.35, "redness": 0.7, "protect_beard": True, "feather": 0.015}
+    assert doc["pieces"]["0000"]["matte"] is True
+    assert count_frames(ctx.w("skin") / "cam" / "0000.mkv") == p.frames
+    assert not (ctx.w("skin") / "0000.mkv").exists()
+    man = read_artifact(ctx.w("mezz.json"), "mezz")
+    assert "camera rush" in man["pieces"]["0000"]["skipped"] and not (ctx.w("mezz") / "0000.mkv").exists()
+
+
 def test_skin_gates_fail_on_a_bad_piece():
     from rushes.stages.skin import skin_gates
 
     ok = {"frames": 10, "face_frames": 10, "change_mean": 0.002, "texture": 1.0, "shimmer": 0.0004, "outside_changed": 0}
-    doc = {"pieces": {"0000": ok, "0001": ok | {"texture": 0.9, "shimmer": 0.01}, "0002": {"frames": 5, "skipped": "x"}}}
+    doc = {"pieces": {"0000": ok, "0001": ok | {"texture": 0.8, "shimmer": 0.01}, "0002": {"frames": 5, "skipped": "x"}}}
     g, info = skin_gates(doc)
-    assert g == {"skin_change_mean": True, "skin_texture": False, "skin_shimmer": False, "skin_outside": True}
+    assert not g["skin_texture"] and not g["skin_texture_kept"] and not g["skin_shimmer"]
+    assert g["skin_change_mean"] and g["skin_mask_softness"] and g["skin_outside"]
     assert info["skin"]["failing"] == ["0001"]
     assert skin_gates({"pieces": {"0000": {"frames": 5, "skipped": "x"}}}) == ({}, {})
-    # the change limit is stated at the default strength (0.5) and scales above it; the shimmer limit is absolute
+    # the change limit is stated at the default strength (0.3) and scales above it; the shimmer limit is absolute
     loud = {"pieces": {"0000": ok | {"change_mean": 1.6 / 255, "shimmer": 0.4 / 255}}}
     assert not skin_gates(loud)[0]["skin_shimmer"] and not skin_gates(loud)[0]["skin_change_mean"]
     at_full = skin_gates(loud | {"params": {"strength": 1.0, "redness": 0.7, "protect_beard": False}})
@@ -454,6 +583,72 @@ def test_skin_gates_fail_on_a_bad_piece():
     # a lossy mezzanine (ProRes) cannot be compared byte for byte: recorded as None, not a failure
     assert skin_gates({"pieces": {"0000": ok | {"outside_changed": None}}})[0]["skin_outside"]
     assert not skin_gates({"pieces": {"0000": ok | {"outside_changed": 3}}})[0]["skin_outside"]
+
+
+@pytest.mark.parametrize(("radius", "passes"), [pytest.param(2, True, id="blemish"), pytest.param(18, False, id="patch")])
+def test_skin_patch_gradient(radius, passes):
+    from rushes.stages.skin import TEXTURE_MIN, _Meter, skin_gates
+
+    img = _face(texture=8)
+    out = img.copy()
+    out[_disc_mask(*_cheek(), radius) > 0] -= 6
+    mask = ndi.gaussian_filter(_disc_mask(SIZE / 2, SIZE / 2 + 10, 0.45 * FW), 0.015 * FW)
+    meter = _Meter(255.0)
+    meter.add(img, out, np.dstack([mask, mask]), out.astype(np.float32) - img, (0, 0, SIZE, SIZE), _landmarks())
+    piece = {"outside_changed": 0, **meter.result()}
+    assert piece["texture_kept"] >= TEXTURE_MIN
+    assert skin_gates({"pieces": {"0": piece}})[0]["skin_texture_kept"] is passes
+
+
+@pytest.mark.parametrize("crease", [True, False], ids=["crease", "flat"])
+def test_patch_gradient_uses_flat_source_skin(crease):
+    from rushes.stages.skin import PATCH_GRAD_MAX, _Meter, skin_gates
+
+    img = np.full((SIZE, SIZE, 3), 160, np.uint8)
+    stripe = np.s_[:, 115:125]
+    if crease:
+        img[stripe] -= 35
+    out = img.copy()
+    out[stripe] -= 5
+    mask = ndi.gaussian_filter(_disc_mask(120, 130, 54), 0.015 * FW)
+    meter = _Meter(255.0)
+    meter.add(img, out, np.dstack([mask, mask]), out.astype(np.float32) - img, (0, 0, SIZE, SIZE), _landmarks())
+    piece = {"outside_changed": 0, **meter.result()}
+    assert (piece["patch_gradient"] <= PATCH_GRAD_MAX) is crease
+    assert skin_gates({"pieces": {"0": piece}})[0]["skin_texture_kept"] is crease
+
+
+def test_skin_quality_gates_reject_hard_patch_and_texture_killing():
+    from rushes.stages.skin import _Meter, skin_gates
+
+    img = _face(texture=8)
+    hard_mask = _disc_mask(SIZE / 2, SIZE / 2 + 10, 0.45 * FW)
+    soft_mask = ndi.gaussian_filter(hard_mask, 0.015 * FW)
+
+    def measured(out: np.ndarray, mask: np.ndarray) -> dict:
+        meter = _Meter(255.0)
+        both = np.dstack([mask, mask])
+        meter.add(img, out, both, np.zeros((*img.shape[:2], 3), np.float32), (0, 0, SIZE, SIZE), _landmarks())
+        return {"change_mean": 0.0, "outside_changed": 0, **meter.result()}
+
+    hard = {"pieces": {"0": measured(img, hard_mask)}}
+    smoothed = np.clip(np.rint(ndi.gaussian_filter(img.astype(np.float32), (3, 3, 0))), 0, 255).astype(np.uint8)
+    killed = {"pieces": {"0": measured(smoothed, soft_mask)}}
+    patched = img.copy()
+    patched[:, SIZE // 2 :] = np.clip(patched[:, SIZE // 2 :].astype(np.int16) + 4, 0, 255).astype(np.uint8)
+    patch = {"pieces": {"0": measured(patched, soft_mask)}}
+    soft = img.copy().astype(np.int16)
+    yy, xx = np.mgrid[:SIZE, :SIZE]
+    low_level = np.rint(3 * np.exp(-((xx - 125) ** 2 + (yy - 125) ** 2) / (2 * 34**2))).astype(np.int16)
+    low_level *= soft_mask >= 0.5
+    soft += low_level[..., None]
+    rounded = {"pieces": {"0": measured(np.clip(soft, 0, 255).astype(np.uint8), soft_mask)}}
+    assert not skin_gates(hard)[0]["skin_mask_softness"]
+    assert not skin_gates(killed)[0]["skin_texture_kept"]
+    assert patch["pieces"]["0"]["patch_gradient"] > 0.6 / 255
+    assert not skin_gates(patch)[0]["skin_texture_kept"]
+    assert rounded["pieces"]["0"]["patch_gradient"] < 0.6 / 255
+    assert skin_gates(rounded)[0]["skin_texture_kept"]
 
 
 def _yuv(f: Path, first: int, n: int) -> np.ndarray:
@@ -546,6 +741,173 @@ def test_pooled_skin_stage_is_bit_identical_to_one_worker(ctx_factory, tmp_path,
 
 
 @ffmpeg_only
+def test_pieces_retouched_at_once_are_bit_identical_to_one_at_a_time(ctx_factory, tmp_path, fake_models, monkeypatch):
+    """Pieces never depend on each other, so skin retouches several at once (one piece alone left most cores idle
+    behind its ordered landmark, mask and encode steps: 10 minutes for a 4K minute). Every sample and every record
+    stays what one piece at a time gives."""
+    import shutil
+    import threading
+    import time
+
+    import rushes.stages.skin as mod
+
+    main = _face_clip(tmp_path / "take.mkv", 40)
+    spans = [(0.0, 0.3), (0.35, 0.6), (0.65, 1.0), (1.05, 1.3)]
+    monkeypatch.setattr(mod, "piece_concurrency", lambda budget, pieces: 1)
+    ctx, _ = _ctx(ctx_factory, main, 1.33, spans)
+    assert run_stage(ctx, load_stages()["skin"])
+    one = {f.name: _yuv(f, 0, count_frames(f)) for f in sorted(ctx.w("skin").glob("*.mkv"))}
+    one_doc = read_artifact(ctx.w("skin.json"), "skin")
+
+    shutil.rmtree(ctx.outdir)
+    monkeypatch.setenv("RUSHES_CACHE", str(tmp_path / "at-once-cache"))
+    monkeypatch.setattr(mod, "piece_concurrency", lambda budget, pieces: min(3, pieces))
+    live, peak, lock = [0], [0], threading.Lock()
+    real = mod._retouch_piece
+
+    def counted(*a, **k):  # noqa: ANN002, ANN003, ANN202
+        with lock:
+            live[0] += 1
+            peak[0] = max(peak[0], live[0])
+        try:
+            time.sleep(0.2)  # let the others start
+            return real(*a, **k)
+        finally:
+            with lock:
+                live[0] -= 1
+
+    monkeypatch.setattr(mod, "_retouch_piece", counted)
+    ctx, _ = _ctx(ctx_factory, main, 1.33, spans)
+    assert run_stage(ctx, load_stages()["skin"])
+    at_once = {f.name: _yuv(f, 0, count_frames(f)) for f in sorted(ctx.w("skin").glob("*.mkv"))}
+    assert peak[0] >= 2
+    assert sorted(at_once) == sorted(one) and len(one) == 4
+    for name in one:
+        assert np.array_equal(at_once[name], one[name]), name
+    assert read_artifact(ctx.w("skin.json"), "skin")["pieces"] == one_doc["pieces"]
+
+
+def test_piece_concurrency_follows_the_cpu_share():
+    from rushes.stages.skin import PIECE_THREADS, PIECES_AT_ONCE, piece_concurrency
+
+    assert piece_concurrency(1, 10) == 1
+    assert piece_concurrency(PIECE_THREADS * 2, 10) == 2
+    assert piece_concurrency(64, 10) == PIECES_AT_ONCE
+    assert piece_concurrency(64, 2) == 2 and piece_concurrency(64, 0) == 1
+
+
+def test_pieces_at_once_fit_the_memory_left():
+    """A 4K piece is several GB (an out-of-memory took the host down when four ran at once with the GPU path): the
+    pieces in flight are bounded by the memory this process may still take, not only by its cores."""
+    from rushes.stages.skin import MEMORY_SHARE, PIECE_GB_4K, memory_concurrency, piece_memory_gb
+
+    k4 = (3840, 2160)
+    assert piece_memory_gb(k4) == PIECE_GB_4K["numpy"]
+    assert piece_memory_gb(k4, processes=True) == PIECE_GB_4K["process"]
+    assert piece_memory_gb((1920, 1080), processes=True) == PIECE_GB_4K["process"] / 4  # scales with the pixels
+    per = piece_memory_gb(k4, processes=True)
+    assert memory_concurrency(4, per, headroom_gb=64.0) == 4  # plenty left: the cores decide
+    assert memory_concurrency(4, per, headroom_gb=per * 2 / MEMORY_SHARE) == 2
+    assert memory_concurrency(4, per, headroom_gb=1.0) == 1  # never below one piece
+
+
+def test_a_shared_memory_gpu_counts_its_buffers_against_host_ram(monkeypatch):
+    """An integrated GPU (an APU under ROCm) allocates from host RAM outside the process's RSS: its buffers are added."""
+    import types
+
+    import rushes.stages.skin as mod
+
+    dev = types.SimpleNamespace(type="cuda")
+    monkeypatch.setattr(mod, "shared_memory_gpu", lambda device: device is dev)
+    k4 = (3840, 2160)
+    assert mod.piece_memory_gb(k4, device=dev, processes=True) == mod.PIECE_GB_4K["process"] + mod.SHARED_GPU_GB_4K
+    monkeypatch.undo()
+    assert mod.shared_memory_gpu(None) is False
+    assert mod.shared_memory_gpu(types.SimpleNamespace(type="cpu")) is False
+    assert mod.shared_memory_gpu(types.SimpleNamespace(type="mps")) is True  # Apple: unified memory
+    mps = types.SimpleNamespace(type="mps")
+    assert mod.piece_memory_gb(k4, device=mps, processes=True) == mod.PIECE_GB_4K["process"] + mod.SHARED_GPU_GB_4K
+
+
+def test_a_shared_memory_gpu_gets_a_hard_cap(monkeypatch):
+    """On a GPU that shares host RAM the PyTorch allocator is capped (its pages are charged to no cgroup); a dedicated
+    GPU or no GPU is left alone."""
+    import sys
+    import types
+
+    import rushes.hardware as hw
+    from rushes.stages.skin import SHARED_GPU_CAP, SHARED_GPU_GB_4K, shared_gpu_cap_gb
+
+    assert shared_gpu_cap_gb((3840, 2160)) == SHARED_GPU_CAP * SHARED_GPU_GB_4K
+    assert shared_gpu_cap_gb((640, 360)) == 1.0  # never below 1 GB
+    calls = []
+    cuda = types.SimpleNamespace(
+        get_device_properties=lambda d: types.SimpleNamespace(total_memory=32 * 1024**3, is_integrated=True),
+        set_per_process_memory_fraction=lambda frac, d: calls.append((frac, d)) if isinstance(d, int) else 1 / 0,
+        current_device=lambda: 0,
+    )
+    monkeypatch.setitem(sys.modules, "torch", types.SimpleNamespace(cuda=cuda, version=types.SimpleNamespace(hip="7.2")))
+    dev = types.SimpleNamespace(type="cuda", index=None)  # torch.device("cuda"): the setter needs an index
+    assert hw.cap_shared_gpu_memory(dev, 8.0) == 0.25 and calls == [(0.25, 0)]
+    assert hw.cap_shared_gpu_memory(None, 8.0) is None
+    big = types.SimpleNamespace(  # a large unified-memory machine: the cap is the requested size, not a floor above it
+        get_device_properties=lambda d: types.SimpleNamespace(total_memory=512 * 1024**3, is_integrated=True),
+        set_per_process_memory_fraction=lambda frac, d: calls.append((frac, d)),
+        current_device=lambda: 0,
+    )
+    monkeypatch.setitem(sys.modules, "torch", types.SimpleNamespace(cuda=big, version=types.SimpleNamespace(hip=None)))
+    assert hw.cap_shared_gpu_memory(dev, 1.0) == 1 / 512
+    mps_calls = []
+    mps = types.SimpleNamespace(recommended_max_memory=lambda: 64 * 1024**3, set_per_process_memory_fraction=mps_calls.append)
+    monkeypatch.setitem(sys.modules, "torch", types.SimpleNamespace(mps=mps))
+    assert hw.cap_shared_gpu_memory(types.SimpleNamespace(type="mps"), 16.0) == 0.25 and mps_calls == [0.25]
+    discrete = types.SimpleNamespace(  # a 24 GB discrete AMD GPU on a 32 GB host: the driver says not integrated
+        get_device_properties=lambda d: types.SimpleNamespace(total_memory=24 * 1024**3, is_integrated=0),
+        set_per_process_memory_fraction=lambda frac, d: calls.append((frac, d)),
+        current_device=lambda: 0,
+    )
+    monkeypatch.setitem(sys.modules, "torch", types.SimpleNamespace(cuda=discrete, version=types.SimpleNamespace(hip="7.2")))
+    monkeypatch.setattr(hw, "total_ram_gb", lambda *a: 32.0)
+    n = len(calls)
+    assert hw.shared_memory_gpu(dev) is False and hw.cap_shared_gpu_memory(dev, 8.0) is None and len(calls) == n
+    monkeypatch.setattr(hw, "shared_memory_gpu", lambda device: False)  # a dedicated GPU: untouched
+    assert hw.cap_shared_gpu_memory(dev, 8.0) is None and len(calls) == 2
+
+
+@ffmpeg_only
+def test_low_memory_retouches_one_piece_at_a_time(ctx_factory, tmp_path, fake_models, monkeypatch):
+    """With little memory left the stage runs the pieces one at a time even when the cores allow more."""
+    import threading
+    import time
+
+    import rushes.hardware as hw
+    import rushes.stages.skin as mod
+
+    main = _face_clip(tmp_path / "take.mkv", 40)
+    spans = [(0.0, 0.3), (0.35, 0.6), (0.65, 1.0), (1.05, 1.3)]
+    monkeypatch.setattr(mod, "piece_concurrency", lambda budget, pieces: min(3, pieces))
+    monkeypatch.setattr(hw, "mem_headroom_bytes", lambda *a, **k: 64 * 1024**2)  # 64 MB left
+    live, peak, lock = [0], [0], threading.Lock()
+    real = mod._retouch_piece
+
+    def counted(*a, **k):  # noqa: ANN002, ANN003, ANN202
+        with lock:
+            live[0] += 1
+            peak[0] = max(peak[0], live[0])
+        try:
+            time.sleep(0.2)
+            return real(*a, **k)
+        finally:
+            with lock:
+                live[0] -= 1
+
+    monkeypatch.setattr(mod, "_retouch_piece", counted)
+    ctx, _ = _ctx(ctx_factory, main, 1.33, spans)
+    assert run_stage(ctx, load_stages()["skin"])
+    assert peak[0] == 1
+
+
+@ffmpeg_only
 def test_second_run_serves_every_piece_from_the_range_cache(ctx_factory, tmp_path, fake_models):
     """Retouched pieces and pieces where the landmarker found no face are both cached: a forced re-run reads no
     frame through the landmarker and records the same pieces."""
@@ -561,6 +923,24 @@ def test_second_run_serves_every_piece_from_the_range_cache(ctx_factory, tmp_pat
     assert FakeLandmarker.calls == calls
     assert read_artifact(ctx.w("skin.json"), "skin")["pieces"] == first
     assert (ctx.w("skin") / "0000.mkv").exists() and not (ctx.w("skin") / "0001.mkv").exists()
+
+
+@ffmpeg_only
+def test_measurement_change_invalidates_range_cache(ctx_factory, tmp_path, fake_models, monkeypatch):
+    import rushes.stages.skin as mod
+
+    main = _face_clip(tmp_path / "take.mkv", 12)
+    ctx, _ = _ctx(ctx_factory, main, 0.4, [(0.0, 0.4)])
+    st = load_stages()["skin"]
+    assert run_stage(ctx, st)
+    calls = FakeLandmarker.calls
+    # Simulate a percentile edit without an ALGO bump, keeping the module name and size unchanged.
+    source = Path(mod.__file__)
+    changed = tmp_path / source.name
+    changed.write_text(source.read_text().replace("percentile(gradients, 99)", "percentile(gradients, 98)"))
+    monkeypatch.setattr(mod, "__file__", str(changed))
+    assert run_stage(ctx, st, force=True)
+    assert FakeLandmarker.calls > calls
 
 
 # ------------------------------------------------------------------------------------------------- shimmer meter
@@ -622,3 +1002,130 @@ def test_strength_is_capped_where_the_shimmer_gate_holds():
 
     props = json_schema()["properties"]["skin"]["properties"]["strength"]
     assert STRENGTH_MAX == 0.8 and props["maximum"] == STRENGTH_MAX
+
+
+def _disc_matte(ctx, edl) -> None:  # noqa: ANN001
+    """A subject matte (a disc over the synthetic face) for every piece, as the matte stage records it."""
+    from rushes.engines.matte import write_alpha
+    from rushes.range_cache import piece_range
+
+    yy, xx = np.mgrid[0:SIZE, 0:SIZE]
+    disc = (((xx - SIZE / 2) ** 2 + (yy - SIZE / 2 - 10) ** 2) <= (FW * 0.6) ** 2).astype(np.float64)
+    ctx.w("matte").mkdir(parents=True, exist_ok=True)
+    recs = {}
+    for k, p in enumerate(from_dicts(edl["pieces"], FPS)):
+        s0, s1 = piece_range(p, FPS, FPS)
+        write_alpha(ctx.w("matte") / f"{k:04d}.mkv", (disc for _ in range(s0, s1)), (SIZE, SIZE), FPS)
+        recs[f"{k:04d}"] = {"engine": "matte/fake", "backend": "cpu", "fps": FPS, "frames": p.frames, "src": [s0, s1]}
+        recs[f"{k:04d}"] |= {"stability": 0.0, "area": float(disc.mean())}
+    doc = {"rush": Path(edl["source"]).name, "role": "main", "engine": "matte/fake", "reason": None, "face_track": True}
+    write_artifact(ctx.w("matte.json"), "matte", doc | {"pieces": recs})
+
+
+FINISH = {"matte.enabled": True, "bokeh.enabled": True, "bokeh.strength": 0.8, "bokeh.keep_sharp": 0.1}
+FINISH |= {"bokeh.grain": False, "bokeh.face_sharpen": 0.0, "depth.engine": "depth/flat", "hardware.remote": "off"}
+
+
+@ffmpeg_only
+def test_matte_skin_and_bokeh_compose_into_one_mezzanine(ctx_factory, tmp_path, fake_models):
+    """All three finishes on (the presenter setup): skin retouches, bokeh blurs skin's output (not the raw rush), and
+    only bokeh, the last enabled pixel stage, owns work/mezz; the render resolves every piece from it."""
+    from rushes import mezzanine
+    from rushes.pipeline import mezzanine_writer
+
+    main = _face_clip(tmp_path / "take.mkv", 30)
+    ctx, edl = _ctx(ctx_factory, main, 1.0, [(0.1, 0.5), (0.6, 0.9)], **FINISH)
+    _disc_matte(ctx, edl)
+    assert mezzanine_writer(ctx) == "bokeh"
+    assert run_stage(ctx, load_stages()["skin"])
+    assert not ctx.w("mezz.json").exists()  # skin is not the writer: it leaves the mezzanine to bokeh
+    skin_doc = read_artifact(ctx.w("skin.json"), "skin")
+    assert all("skipped" not in r for r in skin_doc["pieces"].values())
+    assert run_stage(ctx, load_stages()["bokeh"])
+    bokeh_doc = read_artifact(ctx.w("bokeh.json"), "bokeh")
+    assert [r["base"] for r in bokeh_doc["pieces"].values()] == ["skin", "skin"]
+    man = read_artifact(ctx.w("mezz.json"), "mezz")
+    assert man["writer"] == "bokeh" and set(man["pieces"]) == {"0000", "0001"}
+    placed = from_dicts(edl["pieces"], FPS)
+    files = mezzanine.resolve(ctx, "bokeh", placed, FPS)
+    assert sorted(files) == [0, 1]
+    for k, p in enumerate(placed):
+        assert count_frames(files[k]) == p.frames
+        y_out = _yuv(files[k], 0, 1)[0][: SIZE * SIZE].reshape(SIZE, SIZE).astype(float)
+        y_skin = _yuv(ctx.w("skin") / f"{k:04d}.mkv", 0, 1)[0][: SIZE * SIZE].reshape(SIZE, SIZE).astype(float)
+        face = (slice(SIZE // 2 - 10 + 10, SIZE // 2 + 10 + 10), slice(SIZE // 2 - 10, SIZE // 2 + 10))
+        assert np.abs(y_out[face] - y_skin[face]).mean() < 2  # the face inside the matte keeps skin's retouch
+    # a re-run of skin with all three on still leaves bokeh's mezzanine alone
+    assert run_stage(ctx, load_stages()["skin"], force=True)
+    assert read_artifact(ctx.w("mezz.json"), "mezz")["writer"] == "bokeh"
+
+
+@ffmpeg_only
+def test_skin_without_its_model_passes_through_and_the_chain_still_renders(ctx_factory, tmp_path, monkeypatch):
+    """A default-on skin whose landmarker is not downloaded never stops a hands-off run: every piece passes through
+    with the reason and the fix, and bokeh still owns the mezzanine (blurring the source)."""
+    import rushes.stages.skin as mod
+    from rushes.pipeline import StageFailed
+
+    def missing(ctx):  # noqa: ANN001, ANN202
+        raise StageFailed("skin needs the mediapipe-face-landmarker model", fix="rushes models fetch mediapipe-face-landmarker")
+
+    monkeypatch.setattr(mod, "open_models", missing)
+    main = _face_clip(tmp_path / "take.mkv", 30)
+    ctx, edl = _ctx(ctx_factory, main, 1.0, [(0.1, 0.5), (0.6, 0.9)], **FINISH)
+    _disc_matte(ctx, edl)
+    assert run_stage(ctx, load_stages()["skin"])
+    doc = read_artifact(ctx.w("skin.json"), "skin")
+    assert all("skin unavailable" in r["skipped"] for r in doc["pieces"].values())
+    assert run_stage(ctx, load_stages()["bokeh"])
+    assert [r["base"] for r in read_artifact(ctx.w("bokeh.json"), "bokeh")["pieces"].values()] == ["source", "source"]
+    assert read_artifact(ctx.w("mezz.json"), "mezz")["writer"] == "bokeh"
+
+
+@ffmpeg_only
+def test_screen_camera_with_matte_skin_and_bokeh(ctx_factory, tmp_path, fake_models):
+    """The presenter setup on a screen recording: cam skin, cam matte (the cutout card) and full-frame camera bokeh.
+    The card keeps skin's unblurred camera; the full-frame body gets bokeh over skin; the screen's mezzanine is bokeh's
+    and leaves every main piece unchanged."""
+    from types import SimpleNamespace
+
+    from rushes.stages.bokeh import bokeh_piece
+    from rushes.stages.layout import cam_sources
+
+    screen = _face_clip(tmp_path / "screen.mkv", 24, blank_from=0)
+    cam = _face_clip(tmp_path / "cam.mkv", 24)
+    ctx, edl = _ctx(ctx_factory, screen, 0.8, [(0.0, 0.3), (0.4, 0.7)], **FINISH | {"render.width": SIZE, "render.height": SIZE})
+    ing = read_artifact(ctx.w("ingest.json"), "ingest")
+    ing["cam"] = str(cam)
+    write_artifact(ctx.w("ingest.json"), "ingest", ing)
+    analysis = read_artifact(ctx.w("analysis.json"), "analysis")
+    analysis["rushes"]["cam"] = analysis["rushes"]["main"] | {"rush": cam.name}
+    write_artifact(ctx.w("analysis.json"), "analysis", analysis)
+    _disc_matte(ctx, edl | {"source": str(cam)})
+    matte = read_artifact(ctx.w("matte.json"), "matte")
+    write_artifact(ctx.w("matte.json"), "matte", matte | {"role": "cam"})
+    placed = from_dicts(edl["pieces"], FPS)
+    p0 = placed[0]
+    face = ctx.w("layout") / "face-0000.mkv"
+    appearance = {"id": "layout:test", "key": [0], "f0": p0.f0, "f1": p0.f1, "out0": p0.out0, "out1": p0.out1}
+    appearance |= {"src": p0.src0, "reason": "test", "body": [p0.f0, p0.f1], "clip": str(face)}
+    write_artifact(
+        ctx.w("layout.json"), "layout", {"reason": None, "timeline": [], "appearances": [appearance], "crop": [0, 0, SIZE, SIZE]}
+    )
+
+    assert run_stage(ctx, load_stages()["skin"])
+    assert all("skipped" not in r for r in read_artifact(ctx.w("skin.json"), "skin")["pieces"].values())
+    assert not ctx.w("mezz.json").exists()
+    assert run_stage(ctx, load_stages()["bokeh"])
+    doc = read_artifact(ctx.w("bokeh.json"), "bokeh")
+    assert doc["role"] == "cam" and doc["pieces"]["0000"]["base"] == "skin"
+    assert "not full frame" in doc["pieces"]["0001"]["skipped"]
+    man = read_artifact(ctx.w("mezz.json"), "mezz")
+    assert man["writer"] == "bokeh" and all("skipped" in p for p in man["pieces"].values())
+    # full-frame body: bokeh over skin; the card span (piece 1): skin's camera, unblurred
+    col = SimpleNamespace(matrix="bt709", src_range="tv")
+    body = cam_sources([(p, cam, 0.0) for p in placed], p0.f0, p0.f1, FPS, cam, 0.0, col, ctx=ctx, prefer="bokeh")
+    card = cam_sources([(p, cam, 0.0) for p in placed], placed[1].f0, placed[1].f1, FPS, cam, 0.0, col, ctx=ctx, prefer="skin")
+    assert Path(body[0]["path"]) == bokeh_piece(ctx, "cam", "0000")
+    assert Path(card[0]["path"]) == ctx.w("skin") / "cam" / "0001.mkv"
+    assert face.exists() and count_frames(face) == p0.frames
