@@ -175,3 +175,96 @@ def test_the_picture_stage_applies_the_imported_lut_in_a_render(tmp_path, monkey
          "-frames:v", "1", "-f", "rawvideo", "-"], capture_output=True, check=True,
     ).stdout  # fmt: skip
     assert min(out) > 0xD0  # dark grey rendered through the imported LUT comes out light
+
+
+# ------------------------------------------------------------------------------------------ review round (#533)
+
+
+def test_an_existing_name_is_refused_and_nothing_is_written(tmp_path):
+    out = tmp_path / "o"
+    out.mkdir()
+    for f in ("brand-demo.toml", "demo.toml", "demo.tokens.json"):
+        (out / f).write_text(f"KEEP {f}\n")
+    with pytest.raises(RushesError) as e:
+        import_kit(kit(tmp_path), out, name="demo", extends="talking-head")
+    assert e.value.kind == "usage" and "--force" in e.value.fix and "demo.toml" in e.value.message
+    assert all((out / f).read_text() == f"KEEP {f}\n" for f in ("brand-demo.toml", "demo.toml", "demo.tokens.json"))
+
+
+def test_one_existing_file_is_enough_to_refuse(tmp_path):
+    out = tmp_path / "o"
+    out.mkdir()
+    (out / "demo.tokens.json").write_text("KEEP\n")
+    with pytest.raises(RushesError):
+        import_kit(kit(tmp_path), out, name="demo", extends="talking-head")
+    assert sorted(p.name for p in out.iterdir()) == ["demo.tokens.json"]
+
+
+def test_force_overwrites_after_a_dated_backup_of_every_file(tmp_path, capsys):
+    out = tmp_path / "o"
+    out.mkdir()
+    for f in ("brand-demo.toml", "demo.toml"):
+        (out / f).write_text(f"KEEP {f}\n")
+    args = ["style", "import", str(kit(tmp_path)), "--out", str(out), "--name", "demo", "--json"]
+    assert main(args) == 2 and json.loads(capsys.readouterr().out)["error"]["kind"] == "usage"
+    assert main([*args, "--force"]) == 0
+    data = json.loads(capsys.readouterr().out)["data"]
+    backups = sorted(p.name for p in out.glob("*.bak-*"))
+    assert len(backups) == 2 and {b.split(".bak-")[0] for b in backups} == {"brand-demo.toml", "demo.toml"}
+    assert all((out / b).read_text().startswith("KEEP") for b in backups) and sorted(data["backups"]) == sorted(
+        str(out / b) for b in backups
+    )
+    assert "KEEP" not in (out / "demo.toml").read_text()
+
+
+def test_json_palette_roles_are_read_as_named():
+    assert colour_roles('{"accent":"#000000","text":"#FF0000","outline":"#FFFFFF"}') == {
+        "accent": "#000000",
+        "text": "#FF0000",
+        "outline": "#FFFFFF",
+    }
+    assert colour_roles("{'text-color': '#112233', 'x': '#FF0000'}")["text"] == "#112233"
+
+
+def test_conflicting_licence_files_leave_each_font_unknown(tmp_path):
+    for n in ("A", "B"):
+        (tmp_path / f"{n}.ttf").write_bytes(sfnt({1: n}))
+    (tmp_path / "LICENSE-Apache.txt").write_text("Apache License, Version 2.0 ...")
+    (tmp_path / "OFL.txt").write_text("SIL Open Font License, Version 1.1 ...")
+    for n in ("A", "B"):
+        f = read_font(tmp_path / f"{n}.ttf")
+        assert f["licence"] == "unknown" and "LICENSE-Apache.txt" in f["licence_source"] and "OFL.txt" in f["licence_source"]
+
+
+def test_a_licence_file_named_after_its_font_wins(tmp_path):
+    for n in ("Alpha", "Beta"):
+        (tmp_path / f"{n}-Regular.ttf").write_bytes(sfnt({1: n}))
+    (tmp_path / "Alpha-LICENSE.txt").write_text("Apache License, Version 2.0 ...")
+    (tmp_path / "OFL-beta.txt").write_text("SIL Open Font License, Version 1.1 ...")
+    a, b = read_font(tmp_path / "Alpha-Regular.ttf"), read_font(tmp_path / "Beta-Regular.ttf")
+    assert (a["licence"], a["licence_source"]) == ("Apache-2.0", "Alpha-LICENSE.txt")
+    assert (b["licence"], b["licence_source"]) == ("OFL-1.1", "OFL-beta.txt")
+
+
+def test_several_licence_files_that_agree_are_one_licence(tmp_path):
+    (tmp_path / "Plain.ttf").write_bytes(sfnt({1: "Plain"}))
+    (tmp_path / "OFL.txt").write_text("SIL Open Font License, Version 1.1")
+    (tmp_path / "LICENSE.txt").write_text("This Font Software is licensed under the SIL Open Font License, Version 1.1.")
+    assert read_font(tmp_path / "Plain.ttf")["licence"] == "OFL-1.1"
+
+
+@settings(max_examples=60, deadline=None)
+@given(
+    st.sampled_from(["A", "B", "Lic", "Apache", "OFL", "Inter"]), st.sampled_from(["LICENSE-Apache.txt", "OFL.txt", "COPYING"])
+)
+def test_a_font_name_matches_a_licence_file_only_as_a_whole_word(tmp_path_factory, name, other):
+    d = tmp_path_factory.mktemp("f")
+    (d / f"{name}.ttf").write_bytes(sfnt({1: name}))
+    (d / f"{name}-LICENSE.txt").write_text("SIL Open Font License, Version 1.1")
+    (d / other).write_text("Apache License, Version 2.0")
+    f = read_font(d / f"{name}.ttf")
+    named = other.lower().split(".")[0].split("-")
+    if name.lower() in named:  # the other file names this font too: two files, two licences, nothing to tell them apart
+        assert f["licence"] == "unknown"
+    else:
+        assert (f["licence"], f["licence_source"]) == ("OFL-1.1", f"{name}-LICENSE.txt")

@@ -11,7 +11,9 @@ from __future__ import annotations
 import colorsys
 import json
 import re
+import shutil
 import struct
+import time
 from collections import Counter
 from pathlib import Path
 
@@ -23,7 +25,8 @@ PALETTE_NAMES = {"colors", "colours", "palette", "brand-colors", "brand-colours"
 PALETTE_EXT = {".txt", ".json", ".css", ".toml"}
 ROLES = ("accent", "text", "outline")
 HEX = re.compile(r"#([0-9a-fA-F]{6})\b")
-ROLE_LINE = re.compile(r"(accent|text|outline)[\w-]*\s*[:=]\s*[\"']?#([0-9a-fA-F]{6})", re.I)
+ROLE_LINE = re.compile(r"(accent|text|outline)[\w-]*[\"']?\s*[:=]\s*[\"']?#([0-9a-fA-F]{6})", re.I)  # key may be quoted (JSON)
+LICENCE_FILE = re.compile(r"(ofl|license|licence|copying)", re.I)
 LICENCES = (  # (SPDX id, phrases that identify it in a name table or licence text)
     ("OFL-1.1", ("open font license", "scripts.sil.org/ofl", "openfontlicense.org")),
     ("Apache-2.0", ("apache license",)),
@@ -83,13 +86,30 @@ def read_font(path: Path) -> dict:
     lic = licence_of(" ".join(names.get(i, "") for i in (13, 14)))
     src = "name table" if lic else ""
     if lic is None:
-        for f in sorted(path.parent.iterdir()):
-            if f.is_file() and re.match(r"(ofl|license|licence|copying)", f.name, re.I):
-                lic = licence_of(f.read_text(errors="replace"))
-                if lic:
-                    src = f.name
-                    break
+        lic, src = _licence_file(path, family)
     return {"file": path.name, "family": family, "licence": lic or "unknown", "licence_source": src or "none found"}
+
+
+def _licence_file(font: Path, family: str) -> tuple[str | None, str]:
+    """The licence of ``font`` from a licence text beside it: a file named after the font (its file stem or family)
+    wins; otherwise the folder's licence files must all name the same licence. Licence files that disagree name no
+    font (``None``, and the files are listed), since nothing says which file goes with which font."""
+    found = {}
+    for f in sorted(font.parent.iterdir()):
+        if f.is_file() and LICENCE_FILE.search(f.name) and f.suffix.lower() not in FONT_EXT:
+            lic = licence_of(f.read_text(errors="replace"))
+            if lic:
+                found[f.name] = lic
+    keys = {k for k in (font.stem.split("-")[0], family) if k}
+    keys = {k.lower().replace(" ", "") for k in keys}  # whole name tokens: font "A" is not in "LICENSE-Apache.txt"
+    own = {n: lic for n, lic in found.items() if keys & set(re.split(r"[^a-z0-9]+", n.lower()))}
+    pool = own or found
+    lics = set(pool.values())
+    if len(lics) == 1:
+        return lics.pop(), ", ".join(pool)
+    if lics:
+        return None, "conflicting licence files: " + ", ".join(f"{n} ({lic})" for n, lic in pool.items())
+    return None, ""
 
 
 def _hsv(h: str) -> tuple[float, float, float]:
@@ -143,9 +163,19 @@ def _toml(v: object) -> str:
     return json.dumps(v)  # TOML basic strings are JSON strings for these values (paths, names, hex colours)
 
 
-def import_kit(folder: Path, out: Path, *, name: str, extends: str) -> dict:
-    """Write ``brand-<name>.toml``, ``<name>.toml`` and ``<name>.tokens.json`` into ``out``. Returns the tokens and the warnings."""
+def import_kit(folder: Path, out: Path, *, name: str, extends: str, force: bool = False) -> dict:
+    """Write ``brand-<name>.toml``, ``<name>.toml`` and ``<name>.tokens.json`` into ``out``. Returns the tokens and the
+    warnings. A name whose files exist is refused before anything is written; with ``force`` each existing file is
+    first copied to ``<file>.bak-<UTC time>`` (listed under ``backups``)."""
     folder, out = folder.resolve(), out.resolve()
+    targets = [out / f"brand-{name}.toml", out / f"{name}.toml", out / f"{name}.tokens.json"]
+    there = [t for t in targets if t.exists()]
+    if there and not force:
+        raise RushesError(
+            "usage",
+            f"profile {name!r} exists: {', '.join(t.name for t in there)} in {out}",
+            fix="pick another --name, or add --force to replace them (each is kept as <file>.bak-<time> first)",
+        )
     if not folder.is_dir():
         raise RushesError("usage", f"brand kit folder not found: {folder}", fix="pass the folder that holds the kit")
     kit = scan(folder)
@@ -171,6 +201,12 @@ def import_kit(folder: Path, out: Path, *, name: str, extends: str) -> dict:
         brand["logo"], prov["logo"] = kit["logo"], rel(kit["logo"])
     warnings += [f"{rel(p)}: only one LUT is used ({rel(kit['lut'])})" for p in kit["skipped_luts"]]
     out.mkdir(parents=True, exist_ok=True)
+    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    backups = []
+    for t in there:  # force: every file replaced is kept first, never lost
+        bak = t.with_name(f"{t.name}.bak-{stamp}")
+        shutil.copy2(t, bak)
+        backups.append(str(bak))
     lines = [f"# written by rushes style import from {folder}", "[brand]"]
     lines += [f"{k} = {_toml(v)}" for k, v in brand.items()]
     lines += ["", "[provenance]"] + [f"{k} = {_toml(v)}" for k, v in prov.items()]
@@ -199,4 +235,10 @@ def import_kit(folder: Path, out: Path, *, name: str, extends: str) -> dict:
         },
     }
     (out / f"{name}.tokens.json").write_text(json.dumps(tokens, indent=1) + "\n")
-    return {"tokens": tokens, "warnings": warnings, "profile": str(out / f"{name}.toml"), "brand": str(brand_file)}
+    return {
+        "tokens": tokens,
+        "warnings": warnings,
+        "profile": str(out / f"{name}.toml"),
+        "brand": str(brand_file),
+        "backups": backups,
+    }

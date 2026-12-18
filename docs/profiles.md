@@ -90,15 +90,19 @@ rushes profile explain my-show                                           # each 
 ```
 
 - **Fonts** (`.ttf`, `.otf`): the family name and licence are read from the font itself. A licence text beside the font
-  (`OFL.txt`, `LICENSE`) is used when the font does not name one. A font with no licence found is recorded as `unknown`,
-  with a warning. The family with the most files becomes `font`.
+  (`OFL.txt`, `LICENSE`) is used when the font does not name one. A file named after the font (`Inter-LICENSE.txt`,
+  `OFL-inter.txt`) applies to that font only. Otherwise the folder's licence files must all name the same licence;
+  files that disagree leave the font `unknown`, since nothing says which file goes with which font. A font with no
+  licence found is recorded as `unknown`, with a warning. The family with the most files becomes `font`.
 - **Colours**: a `colors.txt`, `palette.txt`, `.json` or `.css` file with `#RRGGBB` values. Roles you name
-  (`accent: #FF6A13`, `text = #F4F1EA`, `outline: #10131A`) win. Otherwise the most saturated colour becomes the accent,
+  (`accent: #FF6A13`, `text = #F4F1EA`, `outline: #10131A`, or JSON `{"accent": "#FF6A13"}`) win. Otherwise the most saturated colour becomes the accent,
   the lightest becomes the text colour and the darkest becomes the outline colour.
 - **Logo**: `logo.png` (or `.svg`, `.jpg`, `.webp`).
 - **LUT**: a 3D `.cube` file becomes `picture.lut`.
 
 It also writes `<name>.tokens.json` with the palette roles, every font with its licence, and the provenance of each key.
+A name that already has any of these files is refused before anything is written. `--force` replaces them, after
+keeping each one as `<file>.bak-<UTC time>`.
 
 See [examples/profiles/](../examples/profiles/) for a complete example and [profile-reference.md](profile-reference.md)
 for every key.

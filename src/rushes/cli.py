@@ -211,9 +211,11 @@ def cmd_style(args: argparse.Namespace) -> int:
 
     out = Path(args.out).expanduser() if args.out else Path.home() / ".config" / "rushes" / "profiles"
     name = args.name or Path(args.folder).resolve().name
-    data = import_kit(Path(args.folder).expanduser(), out, name=name, extends=args.extends)
+    data = import_kit(Path(args.folder).expanduser(), out, name=name, extends=args.extends, force=args.force)
     for w in data["warnings"]:
         log(f"style import: {w}")
+    for b in data["backups"]:
+        log(f"style import: kept the replaced file as {b}")
     _out(args, data, f"PROFILE: {data['profile']} (brand: {data['brand']}); see it with: rushes profile explain {name}")
     return 0
 
@@ -1497,6 +1499,7 @@ def build_parser() -> argparse.ArgumentParser:
     q.add_argument("--name", help="profile name (default: the folder's name)")
     q.add_argument("--extends", default="talking-head", help="profile the new one builds on (default talking-head)")
     q.add_argument("--out", help="where to write (default ~/.config/rushes/profiles)")
+    q.add_argument("--force", action="store_true", help="replace a profile of that name (its files are kept as .bak-<time>)")
     q.add_argument("--json", action="store_true")
     q.set_defaults(fn=cmd_style)
 
