@@ -26,6 +26,51 @@ def invocation(component: str, registry: list[dict] | None = None) -> dict[str, 
     raise KeyError(f"{component} is not in components/registry.yaml")
 
 
+STATES = ("contract", "covered_by", "pending", "none")
+
+
+def status(component: dict) -> tuple[str, str]:
+    """``(state, detail)`` of a registry entry: ``contract`` (its own invocation block; detail = the entry point),
+    ``covered_by`` (another entry's contract covers its call; detail = that id), ``pending`` (wired, contract still to
+    write; detail = the family PR it belongs to) or ``none`` (Rushes does not call it; detail = why). ValueError for
+    an entry that states none of these, or more than one."""
+    c = component.get("contract")
+    found = [("contract", str(component["invocation"].get("entry", "")))] if isinstance(component.get("invocation"), dict) else []
+    if isinstance(c, dict):
+        found += [(k, str(v)) for k, v in c.items() if k in STATES[1:]]
+    if len(found) != 1 or (isinstance(c, dict) and set(c) - set(STATES[1:])):
+        raise ValueError(f"{component.get('id')}: state exactly one of invocation, contract.covered_by/pending/none")
+    return found[0]
+
+
+def coverage(registry: list[dict] | None = None) -> dict[str, Any]:
+    """The coverage table: every component's state, and the share of wired components with a contract."""
+    rows = [(c["id"], *status(c)) for c in (registry if registry is not None else deps.load())]
+    wired = [r for r in rows if r[1] != "none"]
+    done = [r for r in wired if r[1] != "pending"]
+    return {"rows": rows, "wired": len(wired), "contracted": len(done), "share": len(done) / len(wired) if wired else 1.0}
+
+
+def coverage_markdown(registry: list[dict] | None = None) -> str:
+    """docs/reference/contract-coverage.md (`python -m rushes.contracts > docs/reference/contract-coverage.md`)."""
+    cov = coverage(registry)
+    out = [
+        "# Invocation contract coverage",
+        "",
+        "Generated from `components/registry.yaml` by `python -m rushes.contracts`. Do not edit by hand.",
+        "",
+        f"{cov['contracted']} of {cov['wired']} components that Rushes calls have an invocation contract "
+        f"({cov['share']:.0%}). See [invocation contracts](../explanation/invocation-contracts.md).",
+        "",
+        "| Component | State | Detail |",
+        "|---|---|---|",
+    ]
+    order = {s: i for i, s in enumerate(STATES)}
+    for cid, state, detail in sorted(cov["rows"], key=lambda r: (order[r[1]], r[2] if r[1] == "pending" else "", r[0])):
+        out.append(f"| {cid} | {state.replace('_', ' ')} | {detail.replace('|', '/')} |")
+    return "\n".join(out) + "\n"
+
+
 def covered(registry: list[dict] | None = None) -> list[str]:
     """Ids of the components that have an invocation contract."""
     return [c["id"] for c in (registry if registry is not None else deps.load()) if isinstance(c.get("invocation"), dict)]
@@ -68,3 +113,7 @@ def argv_mismatches(argv: Sequence[Any], want: Mapping[str, Any]) -> list[str]:
 def filled(want: Mapping[str, Any], **values: Any) -> dict[str, Any]:
     """``want`` with ``{name}`` placeholders in string values filled from ``values``."""
     return {k: v.format(**values) if isinstance(v, str) else v for k, v in want.items()}
+
+
+if __name__ == "__main__":
+    print(coverage_markdown(), end="")
