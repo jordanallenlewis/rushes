@@ -62,6 +62,15 @@ def test_a_morph_cut_at_a_40_px_jump_is_left_clean_with_the_reason_and_a_6_px_on
     assert all(M.gates(near.doc())[0].values())
 
 
+def test_no_morph_cut_across_a_change_of_rush():
+    """The face track is the main rush's: the jump across another rush is unmeasured, so the cut stays clean (#426)."""
+    pieces = make_pieces([3.0] * 5)
+    pieces[3]["rush"] = "other"
+    chapters = [{"t": pieces[3]["out0"], "title": "two"}]
+    plan = plan_(pieces, words_for(pieces), _jumping_track(pieces, 3, 0.0035), FPS, cfg(min_cut_step=0.12), chapters=chapters)
+    assert not [d for d in plan.dissolves if d.get("morph")]
+
+
 def test_morph_cuts_are_capped_per_minute():
     pieces = make_pieces([2.0] * 30)  # a 6 px jump at every cut
     track = face_track(pieces)

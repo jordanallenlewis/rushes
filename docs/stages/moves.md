@@ -240,7 +240,8 @@ why.
   1080p (`MATCH_PX`), which would show two faces for a few frames. The planner only softens a cut where the pose
   matches (face box within 8 px, measured within 0.25 s of the join); otherwise the scale change lands as a clean
   hard cut and `considered` says why. A kept soft cut records `pose_px`; `info.moves.mixed_pose_dissolves` lists
-  failures.
+  failures; a soft or morph dissolve with no measurement (`unmeasured_pose_dissolves`) fails
+  too, and a cut that changes rush stays a clean cut (the face track is the main rush's).
 - **No accidental steps, morph cuts** (`moves.min_cut_step`, default 0.12, #195). An instant scale change at a face cut
   smaller than this (the 4-6% hard punches, a push-in's reset to wide at the cut) reads as an accident, not a new
   shot, so the planner makes none: a held punch-in or static cut cover that would make one is left out (its decision
