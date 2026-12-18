@@ -811,6 +811,14 @@ def test_cut_fingerprint_leaves_out_the_review_pack():
         "rushes.endscreen",  # the end screen's 5-20 s hold limits (end_card_hold)
         "rushes.holds",  # picture holds over another shot in a kept piece (#400): a hold rule change refingerprints cut
         "rushes.decisions",  # the work/decisions.json writer the holds are logged with
+        "rushes.selector",  # cut.selector = earned-value: a change to the selector must refingerprint cut
+        "rushes.direct",
+        "rushes.direct.select",
+        "rushes.direct.select.model",
+        "rushes.direct.select.search",
+        "rushes.direct.select.signals",
+        "rushes.direct.select.takes",
+        "rushes.phrases",
     }, extra
     import rushes.decision_id as leaf
 
