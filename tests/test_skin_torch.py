@@ -228,3 +228,66 @@ def test_skin_device_setting(monkeypatch):
     assert stage.skin_device("auto") == (None, "cpu")
     with pytest.raises(stage.StageFailed, match="needs PyTorch"):
         stage.skin_device("torch")
+
+
+def test_cached_device_tensors_are_kept_per_queue(monkeypatch):
+    """The small cached tensors (reflect indices, the Laplace kernel) are made per queue: pieces on CUDA streams of
+    their own never read one made on another stream (streams do not order each other)."""
+    import threading
+
+    local = threading.local()
+    monkeypatch.setattr(gt, "_queue", lambda device: getattr(local, "q", 0))
+    gt._reflect_index_on.cache_clear()
+    gt._laplace_kernel_on.cache_clear()
+    a = gt._reflect_index(17, 4, CPU)
+    assert gt._reflect_index(17, 4, CPU) is a and gt._laplace_kernel(CPU) is gt._laplace_kernel(CPU)
+    got = {}
+
+    def other() -> None:
+        local.q = 7
+        got["idx"], got["lap"] = gt._reflect_index(17, 4, CPU), gt._laplace_kernel(CPU)
+
+    t = threading.Thread(target=other)
+    t.start()
+    t.join()
+    assert got["idx"] is not a and torch.equal(got["idx"], a)
+    assert got["lap"] is not gt._laplace_kernel(CPU) and torch.equal(got["lap"], gt._laplace_kernel(CPU))
+
+
+@pytest.mark.skipif(not __import__("shutil").which("ffmpeg"), reason="needs ffmpeg")
+@pytest.mark.parametrize(
+    "device", ["torch", pytest.param("cuda", marks=pytest.mark.skipif(not torch.cuda.is_available(), reason="needs CUDA"))]
+)
+def test_pieces_retouched_at_once_match_the_numpy_frames(ctx_factory, tmp_path, monkeypatch, device):
+    """Three pieces of the same size retouched at once (a thread each; on CUDA a stream each, sharing the cached
+    tensors' shapes) write the NumPy path's frames and measurements, piece by piece."""
+    import shutil
+
+    from rushes.artifacts import read_artifact
+    from rushes.media import count_frames
+    from rushes.pipeline import load_stages, run_stage
+
+    from .test_skin import FakeLandmarker, _ctx, _face_clip, _yuv
+
+    monkeypatch.setattr(stage, "open_models", lambda ctx: (FakeLandmarker, None, {"landmarker": "fake", "segmenter": None}))
+    monkeypatch.setattr(stage, "piece_concurrency", lambda budget, pieces: pieces)
+    main = _face_clip(tmp_path / "take.mkv", 36)
+    spans = [(0.0, 0.3), (0.4, 0.7), (0.8, 1.1)]
+    out = {}
+    for name in ("cpu", device):
+        monkeypatch.setenv("RUSHES_CACHE", str(tmp_path / f"cache-{name}"))
+        ctx, _ = _ctx(ctx_factory, main, 1.2, spans, **{"skin.device": "cpu" if name == "cpu" else "torch"})
+        assert run_stage(ctx, load_stages()["skin"])
+        doc = read_artifact(ctx.w("skin.json"), "skin")
+        out[name] = (doc, {f.name: _yuv(f, 0, count_frames(f)) for f in sorted(ctx.w("skin").glob("*.mkv"))})
+        shutil.rmtree(ctx.outdir)
+    (doc_c, files_c), (doc_t, files_t) = out["cpu"], out[device]
+    assert files_c.keys() == files_t.keys() and len(files_c) == 3
+    for name in files_c:
+        d = np.abs(files_c[name].astype(np.int16) - files_t[name].astype(np.int16))
+        assert d.max() <= 1 and (d > 0).mean() < 0.001, name
+    for key, rec in doc_c["pieces"].items():
+        got = doc_t["pieces"][key]
+        assert got["face_frames"] == rec["face_frames"] and got["outside_changed"] == rec["outside_changed"] == 0
+        for k in ("change_mean", "texture", "texture_kept", "mask_softness", "patch_gradient", "shimmer"):
+            assert got[k] == pytest.approx(rec[k], rel=0.02, abs=2e-6), (key, k)

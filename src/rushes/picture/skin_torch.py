@@ -43,9 +43,21 @@ def pick_device(setting: str = "auto") -> torch.device | None:
 
 
 # ------------------------------------------------------------------------------------------------- filters
-@functools.lru_cache(maxsize=64)
+def _queue(device: torch.device) -> int:
+    """The queue work on ``device`` goes to now: the current CUDA stream's handle, 0 elsewhere. The small tensors
+    cached below are kept per queue: pieces retouched at once each queue on a CUDA stream of their own, and a tensor
+    made on one stream is not safe to read on another without a wait (streams do not order each other), nor to free
+    while another stream may still read it."""
+    return torch.cuda.current_stream(device).cuda_stream if device.type == "cuda" else 0
+
+
 def _reflect_index(n: int, p: int, device: torch.device) -> torch.Tensor:
     """Indices of a length-``n`` axis padded by ``p`` on both sides, SciPy "reflect" (d c b a | a b c d | d c b a)."""
+    return _reflect_index_on(n, p, device, _queue(device))
+
+
+@functools.lru_cache(maxsize=64)
+def _reflect_index_on(n: int, p: int, device: torch.device, queue: int) -> torch.Tensor:  # noqa: ARG001 - cache key
     i = np.arange(-p, n + p)
     period = 2 * n
     i = np.mod(i, period)
@@ -108,8 +120,12 @@ def uniform(x: torch.Tensor, size: int) -> torch.Tensor:
     return _sep(x, k, k, "reflect")
 
 
-@functools.lru_cache(maxsize=8)
 def _laplace_kernel(device: torch.device) -> torch.Tensor:
+    return _laplace_kernel_on(device, _queue(device))
+
+
+@functools.lru_cache(maxsize=8)
+def _laplace_kernel_on(device: torch.device, queue: int) -> torch.Tensor:  # noqa: ARG001 - cache key (`_queue`)
     return torch.tensor([1.0, -2.0, 1.0], dtype=torch.float32, device=device)
 
 

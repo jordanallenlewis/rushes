@@ -1039,11 +1039,17 @@ def torch_stream(device):  # noqa: ANN001, ANN201
 
 
 def stream_scope(stream):  # noqa: ANN001, ANN201
+    """Issue the work inside to ``stream`` (None: the current queue). It first waits for the work already queued on
+    the current stream (the piece's engines, made before: their tensors must be complete before the piece reads
+    them, and PyTorch's streams do not order each other)."""
     import contextlib  # noqa: PLC0415
 
     import torch  # noqa: PLC0415
 
-    return torch.cuda.stream(stream) if stream is not None else contextlib.nullcontext()
+    if stream is None:
+        return contextlib.nullcontext()
+    stream.wait_stream(torch.cuda.current_stream(stream.device))
+    return torch.cuda.stream(stream)
 
 
 def _segment(segmenter, frame: np.ndarray, pts: np.ndarray, prev: np.ndarray | None) -> np.ndarray:  # noqa: ANN001
