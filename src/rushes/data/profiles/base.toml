@@ -58,6 +58,7 @@ engine = "auto"
 model = "small"
 whisper_cpp_model = ""
 language = "en"
+vocabulary = []  # names and terms sent to the recogniser (with lint.proper spellings)
 sentence_gap = 1.6
 verbatim = "auto"
 align = "auto"
