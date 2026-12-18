@@ -33,7 +33,7 @@
           "vetoed_by": {"type": "string", "description": "the keep_trims entry that kept this trim when it named the same words at a moved span (within 150 ms)"},
           "cut0": {"type": "number", "description": "source time the removal starts (cut only)"},
           "cut1": {"type": "number", "description": "source time the removal ends (cut only)"},
-          "moved": {"enum": ["connector", "second"], "description": "a repeat whose first copy had no clean cut: removed with the connector before it, or the second copy instead (w0..w1 are the words removed); anchor and id still name the first copy"}
+          "moved": {"enum": ["connector", "second", "min_piece"], "description": "a repeat whose first copy had no clean cut: removed with the connector before it, or the second copy instead (w0..w1 are the words removed); min_piece: removing the connector span left a piece shorter than cut.min_piece, so only one copy of the doubled word is removed; anchor and id still name the first copy"}
         },
         "additionalProperties": false
       }

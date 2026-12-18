@@ -180,3 +180,13 @@ def test_qa_reads_only_the_records_of_the_stages_it_depends_on(ctx_factory):
     done = {"status": "done", "engines": [{"engine": "x/y", "backend": "cpu"}], "notices": [{"message": "m"}]}
     state = {"stages": {n: dict(done) for n in ("thumbnails", "render", "package", "ingest", "shorts", "qa")}}
     assert list(master_records(ctx, state)) == ["ingest", "render", "qa"]
+
+
+def test_every_stage_is_imported_before_any_test_can_patch_media():
+    """conftest imports every stage module up front, so none is first imported (binding ``rushes.media`` names such as
+    ``probe``) while a test has those names monkeypatched."""
+    import sys
+
+    from rushes.pipeline import MODULES
+
+    assert [m for m in MODULES.values() if f"rushes.stages.{m}" not in sys.modules] == []

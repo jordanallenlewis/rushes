@@ -652,6 +652,45 @@ def subtract(pieces: list[dict], spans: list[tuple[float, float]]) -> list[dict]
     return out
 
 
+def _piece_ok(pieces: list[dict], words: list[dict], spans: list[tuple[float, float]], E: dict) -> bool:
+    """Whether no piece with speech in it that touches a removal is shorter than ``min_piece``."""
+    for p in pieces:
+        if p["src1"] - p["src0"] >= E["min_piece"] - 1e-9:
+            continue
+        touching = any(abs(b - p["src0"]) < 1e-9 or abs(a - p["src1"]) < 1e-9 for a, b in spans)
+        if touching and any(p["src0"] <= w["t0"] and w["t1"] <= p["src1"] for w in words):
+            return False
+    return True
+
+
+def _narrow_repeat(t: dict, words: list[dict], base: list[dict], spans: list[tuple[float, float]], at: int, E: dict) -> bool:
+    """A repeat removal that ``min_piece`` refuses ("and so" before "so these") falls back to the smallest removal that
+    still clears the doubling: one of the two copies of the doubled word, the first, then the second. The trim then
+    names that word (``moved: min_piece``); it is kept whole (``why: min_piece``) only when neither fits. Returns
+    whether the trim was narrowed."""
+    w0, w1 = t["w0"], t["w1"]
+    if t["reason"] != "repeat" or w1 <= w0 or w1 + 1 >= len(words) or t.get("moved") == "min_piece":
+        return False
+    if norm(words[w1]["w"]) != norm(words[w1 + 1]["w"]):
+        return False
+    for k in (w1, w1 + 1):
+        if not all(w.get("aligned", True) for w in words[k - 1 : k + 2]):
+            continue
+        c0 = (words[k - 1]["t1"] + words[k]["t0"]) / 2
+        c1 = (words[k]["t1"] + words[k + 1]["t0"]) / 2 if k + 1 < len(words) else words[k]["t1"]
+        if not (words[k - 1]["t1"] <= c0 <= words[k]["t0"] and words[k]["t1"] <= c1 <= words[k + 1]["t0"]):
+            continue
+        trial = list(spans)
+        trial[at] = (c0, c1)
+        if _piece_ok(subtract(base, trial), words, trial, E):
+            t["w0"], t["w1"], t["moved"] = k, k, "min_piece"
+            t["words"] = [words[k]["w"]]
+            t["t0"], t["t1"] = float(words[k]["t0"]), float(words[k]["t1"])
+            t["cut0"], t["cut1"] = c0, c1
+            return True
+    return False
+
+
 def apply(
     words: list[dict],
     kept: set[int],
@@ -692,11 +731,12 @@ def apply(
         if opener["action"] == "cut":
             opener["explanation"] = "isolated connector under one second before a removed restart"
             opener["cut0"], opener["cut1"] = piece["src0"], restart["cut1"]
-    # The connector can bridge two removals. All decisions then share the outer bounds.
-    for group in _groups(found):
-        for t in group:
-            t["cut0"], t["cut1"] = group[0]["cut0"], group[-1]["cut1"]
     while True:
+        # The connector can bridge two removals. All decisions then share the outer bounds (again after a narrowing
+        # made a repeat touch its neighbour).
+        for group in _groups(found):
+            for t in group:
+                t["cut0"], t["cut1"] = group[0]["cut0"], group[-1]["cut1"]
         groups = [g for g in _groups(found) if "cut0" in g[0]]
         spans = [(g[0]["cut0"], g[0]["cut1"]) for g in groups]
         pieces = subtract(base, spans)
@@ -711,6 +751,8 @@ def apply(
                 break
         if bad is None:
             break
+        if len(groups[bad]) == 1 and _narrow_repeat(groups[bad][0], words, base, spans, bad, E):
+            continue
         for t in groups[bad]:
             t["action"], t["why"] = "keep", "min_piece"
     removed = {k for g in _groups(found) for t in g for k in range(t["w0"], t["w1"] + 1)}
