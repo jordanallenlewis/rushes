@@ -242,7 +242,7 @@ All of these must be green on the PR (fast tier) and again in the merge queue (f
 | Check | What it runs | Locally |
 |---|---|---|
 | `lint` | `ruff check` and `ruff format --check` on `src` and `tests` | `uv run ruff check src tests && uv run ruff format --check src tests` |
-| `test (3.11)`, `test (3.13)` | on Python 3.11 (with the model extras) and 3.13. Fast tier: the unit tests. Full tier: the whole suite incl. the end-to-end sample take (CPU), then the time/CPU budgets | fast: `uv run pytest -q -n auto -m "not budget and not e2e and not smoke"`; full: `uv run pytest -q -n auto -m "not budget" && uv run pytest -q -m budget` |
+| `test (3.11)`, `test (3.13)` | on Python 3.11 and 3.13 (with the model extras and coverage). Fast tier: the unit tests. Full tier: the whole suite incl. the end-to-end sample take (CPU), then the time/CPU budgets | fast: `uv run pytest -q -n auto -m "not budget and not e2e and not smoke"`; full: `uv run pytest -q -n auto -m "not budget" && uv run pytest -q -m budget` |
 | `coverage` | changed lines under `src/` at least 80% covered (diff-cover). Enforced in the merge queue (against the queue's base, with the end-to-end tests counted) and with `full-ci`; on a plain PR it only reports, since lines only the end-to-end edit reaches look uncovered by units alone | `uv run --with pytest-cov pytest -q -n auto --cov=rushes --cov-report=xml && uvx diff-cover coverage.xml --compare-branch origin/main --include 'src/*'` |
 | `ui` | the web UI: licence check, `svelte-check`, Vitest, build, Playwright smoke tests | see `ui/README.md` |
 | `secrets` | `scripts/scrub_check.sh` and gitleaks | `scripts/scrub_check.sh` |
