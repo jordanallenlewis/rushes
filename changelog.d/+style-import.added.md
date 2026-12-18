@@ -1,0 +1,1 @@
+`rushes style import <folder>` turns a brand kit folder into a brand file and a profile. Fonts, colours and a logo become the brand keys, and a `.cube` file becomes `picture.lut`. `rushes profile explain` shows where each imported key came from, and every font's licence is recorded.

@@ -80,5 +80,25 @@ credits = "Music: <track> by <artist> (CC BY 4.0)"
 Website = "https://example.org"
 ```
 
+### Import a brand kit folder
+
+`rushes style import <folder>` writes the brand file and a profile for you from a folder of assets:
+
+```bash
+rushes style import ~/brand-kit --name my-show --extends talking-head   # writes into ~/.config/rushes/profiles
+rushes profile explain my-show                                           # each imported key names its source file
+```
+
+- **Fonts** (`.ttf`, `.otf`): the family name and licence are read from the font itself. A licence text beside the font
+  (`OFL.txt`, `LICENSE`) is used when the font does not name one. A font with no licence found is recorded as `unknown`,
+  with a warning. The family with the most files becomes `font`.
+- **Colours**: a `colors.txt`, `palette.txt`, `.json` or `.css` file with `#RRGGBB` values. Roles you name
+  (`accent: #FF6A13`, `text = #F4F1EA`, `outline: #10131A`) win. Otherwise the most saturated colour becomes the accent,
+  the lightest becomes the text colour and the darkest becomes the outline colour.
+- **Logo**: `logo.png` (or `.svg`, `.jpg`, `.webp`).
+- **LUT**: a 3D `.cube` file becomes `picture.lut`.
+
+It also writes `<name>.tokens.json` with the palette roles, every font with its licence, and the provenance of each key.
+
 See [examples/profiles/](../examples/profiles/) for a complete example and [profile-reference.md](profile-reference.md)
 for every key.
