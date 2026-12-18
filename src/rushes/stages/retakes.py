@@ -7,7 +7,7 @@ import re
 from ..artifacts import read_artifact, write_artifact
 from ..llm import LLMError, Provider, ask_json
 from ..pipeline import Ctx, stage
-from ..util import log, norm_words
+from ..util import log, norm_words, restarts
 
 LLM_LABELS = ("false_start", "tangent", "aside_to_editor", "filler")
 
@@ -28,11 +28,7 @@ def flag_sentences(
         for j in (i + 1, i + 2):
             if j >= len(sents):
                 break
-            b = norm_words(sents[j]["text"])
-            k = 0
-            while k < min(len(w), len(b)) and w[k] == b[k]:
-                k += 1
-            if k >= min_shared and (k >= 0.5 * len(w) or len(w) <= len(b)):
+            if restarts(w, norm_words(sents[j]["text"]), min_shared):
                 flags[s["id"]].append("retake")
                 break
         if fragments and 0 < len(w) <= 3 and not re.search(r"[.?!]$", s["text"]) and i + 1 < len(sents):

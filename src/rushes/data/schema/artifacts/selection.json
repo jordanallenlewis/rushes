@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "rushes.selection/1",
+  "title": "Clause selection (work/selection.json)",
+  "description": "The earned-value selector's drop set: whole sentences dropped, and single words dropped from sentences that stay. A sentence is never in both.",
+  "type": "object",
+  "required": ["schema", "selector", "drop_sentences", "drop_words", "sections"],
+  "properties": {
+    "schema": {"const": "rushes.selection/1"},
+    "selector": {"const": "earned-value"},
+    "drop_sentences": {"type": "array", "items": {"type": "integer"}, "uniqueItems": true},
+    "drop_words": {"type": "array", "items": {"type": "integer", "minimum": 0}, "uniqueItems": true},
+    "sections": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["status", "objective", "kept_ticks", "distance", "labels"],
+        "properties": {
+          "status": {"enum": ["optimal", "exhausted", "infeasible"]},
+          "objective": {"type": "integer"},
+          "kept_ticks": {"type": "integer", "minimum": 0},
+          "distance": {"type": "integer", "minimum": 0},
+          "labels": {"type": "integer", "minimum": 0},
+          "reason": {"type": "string"}
+        },
+        "additionalProperties": false
+      }
+    },
+    "inputs": {"type": "object", "description": "Digests of what the selection was computed from (transcript, policy, edits, brief, selector version).", "additionalProperties": {"type": "string"}}
+  },
+  "additionalProperties": false
+}
