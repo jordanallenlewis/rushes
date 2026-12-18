@@ -541,7 +541,8 @@ def test_wedged_dns_worker_is_killed_by_deadline_without_leaking_a_thread_or_pro
     pid = int(pid_file.read_text())
     with pytest.raises(ProcessLookupError):
         os.kill(pid, 0)
-    assert set(threading.enumerate()) == threads_before
+    # a leak is a thread that is new; one an earlier test left may end meanwhile (#529)
+    assert set(threading.enumerate()) - threads_before == set()
 
 
 def test_capture_deadline_kills_a_wedged_browser_start_process_group(tmp_path, monkeypatch):
