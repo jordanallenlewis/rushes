@@ -718,7 +718,10 @@ def run_stage(ctx: Ctx, st: Stage, force: bool = False, lane: str | None = None)
     prev_running = running_stage()
     _RUNNING.stage = st.name
     try:
-        return _run_stage(ctx, st, force, lane)
+        with importlib.import_module(".reply_cache", __package__).using(
+            ctx._shared.get("reply_cache")
+        ):  # model replies recorded / replayed (rushes run --replay)
+            return _run_stage(ctx, st, force, lane)
     finally:
         _RUNNING.stage = prev_running
 
@@ -1416,6 +1419,9 @@ def _run(
         ok = out.ok
         if ok and "qa" in names:
             write_features(ctx)
+        # the mezzanine goes once nothing in this run reads it any more (render, qa, a reframed Short): the runner owns
+        # its lifetime, so no derived output waits for the master (docs/explanation/pipeline-order.md)
+        importlib.import_module(".mezzanine", __package__).release_after_run(ctx, out.states, ok)
         return ok
     except BaseException as e:  # the open stages get their error events; the exception goes on to the CLI
         if mode == "dag":

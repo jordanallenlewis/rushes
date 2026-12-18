@@ -79,6 +79,9 @@ jobs:
         run: |
           read -ra extras <<< "$EXTRAS"  # EXTRAS holds zero or more "--extra name" flags
           uv sync --group dev --extra serve "${extras[@]}"
+      - name: PyTorch's CPU build (the gpu extra; skin's torch path is tested on its CPU device)
+        if: ${{ matrix.coverage }}
+        run: uv pip install 'torch==2.9.1' --index-url https://download.pytorch.org/whl/cpu
       - name: Type check (non-blocking)
         run: uv run ty check src
         continue-on-error: true

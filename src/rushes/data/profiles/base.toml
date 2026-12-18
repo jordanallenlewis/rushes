@@ -228,6 +228,7 @@ feather = 0.015
 redness = 0.7
 protect_beard = false
 work_height = 0      # lines; 0 = the source size. 1080: a 4K source is retouched at 1080 lines, applied at 4K
+device = "auto"
 
 [bokeh]
 enabled = false
@@ -247,13 +248,25 @@ min_gap_s = 15.0
 lead_s = 0.2
 merge_gap_s = 2.0
 join_guard_s = 0.3
+min_on_screen_s = 2.5
 transition_s = 0.2
 fit = "auto"
 push_in = 1.06
 static_motion = 10.0
 max_static_s = 3.0
+focus_fill = 0.7
+focus_max_scale = 3.0
+focus_speed = 0.8
+focus_min_phone_px = 180.0
+screen = "flat"
+screen_max_tilt_deg = 8.0
 
 [broll.inserts]
+
+[transitions]
+style = "dissolve"
+min_match = 0.45
+match_frames = 12
 
 [layout]
 enabled = false
@@ -330,6 +343,8 @@ mode = "running"
 burn = true
 clean_repeats = true
 style = "clean"
+highlight = "auto"   # spoken / keywords / both; auto follows style (highlight = spoken, clean = keywords)
+keyword_colour = ""  # highlight = both: the keywords' colour; empty = a light tint opposite the accent
 max_chars = 32
 lines = 2
 size = 0.05          # v0.3: heavier and a touch larger, readable over bright windows (was 0.045, regular weight)
@@ -509,3 +524,4 @@ detect_timeout = 0.5
 api_key_env = ""
 timeout = 300
 max_tokens = 1500
+structured_output = "auto"  # constrain structured replies to their JSON Schema (json_schema / grammar / tool / none)

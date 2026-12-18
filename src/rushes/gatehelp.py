@@ -331,12 +331,33 @@ GATE_HELP: dict[str, GateHelp] = {
         "Inspect the flagged master frames and re-render. For gaps under 1 s, re-run broll to join the shots "
         "or raise broll.min_gap_s to leave a longer pause.",
     ),
+    "broll_seams": GateHelp(
+        'A matched B-roll seam (transitions.style = "material") runs outside its documented frame range or leaves '
+        "its span no fully visible frame; qa.json info.broll_bad_seams lists the spans and sides.",
+        'Set transitions.match_frames within 6-30 frames, or transitions.style = "dissolve" for this video, and '
+        "re-run from the broll stage.",
+    ),
     "broll_readable": GateHelp(
         "A data visual (a chart, a map with a legend: by its declared kind or its measured picture detail) is fully "
         "visible for less than its read time; qa.json info.broll_unreadable lists the spans, read and visible seconds.",
         "Re-run from the broll stage: it extends a data visual through the following sentences or leaves it out. "
         "Give the insert (broll.inserts.<name>) a shorter transition_s, a larger max_s or a smaller min_read_s, "
         "or let the speaker say more over it.",
+    ),
+    "broll_focus_legible": GateHelp(
+        "A screen-recording insert's focus box settles narrower than broll.focus_min_phone_px on a 390 px wide phone, "
+        "so its UI will not read there, or it is left under the caption band (the clip's edge kept the push from lifting "
+        "it clear); qa.json info.broll_focus_small lists the spans, clip times and phone widths "
+        "and info.broll_focus every settled box.",
+        "Give the insert (broll.inserts.<name>.focus or the clip's .focus.json) a tighter box, raise broll.focus_fill "
+        "or broll.focus_max_scale, or lower broll.focus_min_phone_px to accept it.",
+    ),
+    "broll_min_on_screen": GateHelp(
+        "A B-roll insert is on screen for less than its floor (broll.min_on_screen_s, longer for a busy picture, or the "
+        "insert's min_s when larger), so it flashes by before a viewer takes it in; qa.json info.broll_too_short lists "
+        "the spans and info.broll_insert_durations every insert's seconds.",
+        "Re-run from the broll stage: it runs a short insert on to the next phrase boundary past the floor or leaves "
+        "it out. Lower broll.min_on_screen_s only to accept shorter inserts on purpose.",
     ),
     "broll_no_bars": GateHelp(
         "A B-roll shot shows black bars (a pillarbox or letterbox) around its picture; qa.json info.broll_picture "
@@ -361,6 +382,14 @@ GATE_HELP: dict[str, GateHelp] = {
         'Re-run from the moves stage: its presets (moves.style = "subtle" or "energetic") keep hard punches at '
         "1.06x or less, softened by a short dissolve. A reviewer framing (edits.json moves) that sets a larger scale on "
         "a punch-in or cut cover makes the jolt again: lower or remove it.",
+    ),
+    "moves_soft_pose": GateHelp(
+        "A dissolve (a soft cut or a morph cut) mixes two different poses: the subject's face box differs across the cut "
+        "by more than the match threshold (8 px at 1080p), so two faces or sets of hands show for a few frames; qa.json "
+        "info.moves.mixed_pose_dissolves lists the cuts.",
+        "Re-run from the moves stage: it only dissolves a cut where the pose matches. A reviewer dissolve kept on such a "
+        "cut makes it: remove it. Setting moves.min_cut_step = 0 stops the morph cuts, and moves.flow = false the "
+        "framing steps that get softened.",
     ),
     "screen_readable": GateHelp(
         "Text in screen-layout segments renders below about 1.2% of the frame height, so normal UI copy is hard to read.",

@@ -16,7 +16,7 @@ from scipy.signal import fftconvolve
 
 from ..artifacts import write_artifact
 from ..contract import RushesError
-from ..media import AUDIO_EXT, VIDEO_EXT, audio_streams, detect_vfr, fps_of, probe, video_stream
+from ..media import AUDIO_EXT, VIDEO_EXT, audio_streams, detect_vfr, format_duration, fps_of, probe, video_stream
 from ..pipeline import Ctx, StageFailed, stage
 from ..util import log, run
 
@@ -424,7 +424,7 @@ def ingest(ctx: Ctx) -> None:
         "main": str(main),
         "cam": str(cam) if cam else None,
         "audio_file": str(ext_audio) if ext_audio else None,
-        "duration": float(pr["format"]["duration"]),
+        "duration": format_duration(pr, main),
         "width": vs.get("width"),
         "height": vs.get("height"),
         "fps": fps_of(vs),

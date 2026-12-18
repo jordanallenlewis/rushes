@@ -1,0 +1,1 @@
+B-roll inserts now stay on screen at least `broll.min_on_screen_s` (2.5 s, longer for a busy picture): a short insert runs on to the next phrase boundary or is left out instead of flashing by, and qa's `broll_min_on_screen` gate flags any shorter, listing every insert's duration.

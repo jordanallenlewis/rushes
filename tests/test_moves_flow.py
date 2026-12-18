@@ -108,21 +108,6 @@ def test_static_cut_cover_is_1_06_and_clean():
     assert all(M.gates(plan.doc())[0].values())
 
 
-def test_a_vetoed_soft_dissolve_keeps_the_cut_covered_by_its_framing_change():
-    pieces = make_pieces([3.0] * 4)
-    boxes = [box(), box(0.03), box(0.03), box(0.03)]
-    pieces[1]["rush"] = "other"  # transitions to and from other material still soften
-    first = M.plan(pieces, words_for(pieces), track(pieces, boxes), FPS, cfg(), chapters=[],
-                   sentences=sentences_for(pieces), salience=salience_for(pieces, [0.0] * 4))  # fmt: skip
-    d = next(d for d in first.dissolves if d.get("soften"))
-    veto = [{"kind": "dissolve", "t": round(d["src0"], 3), "hide": True}]
-    plan = M.plan(pieces, words_for(pieces), track(pieces, boxes), FPS, cfg(vetoes=veto), chapters=[],
-                  sentences=sentences_for(pieces), salience=salience_for(pieces, [0.0] * 4))  # fmt: skip
-    assert d["id"] not in {x["id"] for x in plan.dissolves}
-    assert {c["f"]: c["exempt"] for c in plan.cuts}[d["f"]] is None
-    assert all(M.gates(plan.doc())[0].values())
-
-
 # ------------------------------------------------------------------------------------------------ flow
 
 
@@ -268,3 +253,119 @@ def test_flow_properties_on_random_edits(e, style, head, per_min, max_up, jumps)
 
 def fz_box(fz, p):
     return next(s["box"] for s in fz if p["src0"] <= s["t"] < p["src1"] and s["box"])
+
+
+# ------------------------------------------------------------------------------------------------ soft cuts and the pose (#426)
+
+
+SMALL = (0.49, 0.45, 0.03, 0.05)
+
+
+def _fine_track(pieces, boxes, late=None):
+    """A face track every 0.1 s: one box per piece, but the head of piece 0 settles into ``late`` for its last 0.3 s."""
+    out = []
+    for k, (p, b) in enumerate(zip(pieces, boxes, strict=True)):
+        t = p["src0"]
+        while t < p["src1"] - 1e-9:
+            at_end = late is not None and k == 0 and t >= p["src1"] - 0.3 - 1e-9
+            out.append({"t": round(t, 4), "box": list(late if at_end else b), "frontal": True})
+            t += 0.1
+    return out
+
+
+def _soften(late=None, rushes=None, veto=False, tracks=None):
+    """``_soften`` on hard punches (strong salience) with the face tracks given by rush id (the main rush's by default).
+    The planner keeps same-rush face cuts clean unless the zoomed boxes line up, so the soft candidates are asked for
+    directly."""
+    pieces = make_pieces([3.0] * 5)
+    for p, r in zip(pieces, rushes or [], strict=False):
+        p["rush"] = r
+    faces = _fine_track(pieces, [SMALL] * 5, late)
+    plan = M.plan(pieces, words_for(pieces), faces, FPS, cfg(min_gap_s=0), chapters=[],
+                  sentences=sentences_for(pieces), salience=salience_for(pieces, [0.9] * 5))  # fmt: skip
+    tr = {"main": faces} if tracks is None else tracks(faces)
+    got = M._soften(plan, pieces, tr, plan.moves, set(), FPS, pieces[-1]["f1"], [], lambda *_: veto,
+                    lambda x: "r", lambda t: int(t * 1000))  # fmt: skip
+    return pieces, plan, got
+
+
+def test_a_soft_cut_between_matching_poses_keeps_its_dissolve_and_records_the_match():
+    _, _, got = _soften()
+    assert got and all(d["soften"] and d["pose_px"] <= M.MATCH_PX and "pose matches" in d["reason"] for d in got)
+
+
+def test_a_soft_cut_between_different_poses_lands_as_a_clean_cut_with_the_reason():
+    late = (SMALL[0] + 0.012, *SMALL[1:])  # the head has moved 23 px in the last 0.3 s before the first cut
+    pieces, plan, got = _soften(late)
+    assert pieces[1]["f0"] not in {d["f"] for d in got}  # no dissolve over the two poses
+    assert {d["f"] for d in got}  # the cuts with a matching pose still soften
+    why = [c for c in plan.considered if "the pose differs across the cut" in str(c)]
+    assert why and "hard cut" in str(why)
+
+
+# the join matrix: a side is measured only against the face track of its own rush; anything else is a hard cut
+ROWS = [
+    # name, rushes, tracks (given the main track), measured?
+    ("main/main", None, None, True),
+    ("main/other, other has no track", ["main", "other", "other", "main", "main"], None, False),
+    ("other/other same rush, no track", ["other"] * 5, None, False),
+    ("other/other different rushes, no tracks", ["a", "b", "a", "b", "a"], None, False),
+    ("a rush with no track beside one with", ["main", "main", "cam2", "cam2", "main"], None, False),
+    ("other/other same rush, own track", ["other"] * 5, lambda f: {"main": [], "other": f}, True),
+    ("two rushes, both tracks", ["a", "b", "a", "b", "a"], lambda f: {"a": f, "b": f}, True),
+    ("samples only far from every join", None, lambda f: {"main": [x for x in f if 1.0 <= x["t"] % 3 < 2.0]}, False),
+    ("samples only after each join, none before", None, lambda f: {"main": [x for x in f if x["t"] % 3 < 1.0]}, False),
+    ("samples only before each join, none after", None, lambda f: {"main": [x for x in f if x["t"] % 3 >= 2.0]}, False),
+    ("other rush track given, main only on one side", ["main", "other", "other", "main", "main"],
+     lambda f: {"main": f, "other": []}, False),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(("name", "rushes", "tracks", "measured"), ROWS, ids=[r[0] for r in ROWS])
+def test_the_soft_join_matrix(name, rushes, tracks, measured):
+    pieces, plan, got = _soften(rushes=rushes, tracks=tracks)
+    cuts = {d["f"] for d in got}
+    if measured:
+        assert cuts and all(d["pose_px"] <= M.MATCH_PX for d in got)
+    else:
+        # a join with an unmeasured side is a hard cut, logged; joins fully measured elsewhere still soften
+        bad = [
+            k
+            for k in range(1, 5)
+            if M._join_gap(
+                pieces, tracks(_fine_track(pieces, [SMALL] * 5)) if tracks else {"main": _fine_track(pieces, [SMALL] * 5)}, k
+            )
+            is None
+        ]
+        assert bad and not {pieces[k]["f0"] for k in bad} & cuts
+        assert any("unmeasured" in str(c) for c in plan.considered)
+
+
+def test_the_soft_pose_gate_flags_a_dissolve_over_a_different_pose_and_an_unmeasured_one():
+    _, plan, got = _soften()
+    doc = plan.doc()
+    doc["dissolves"] = [dict(d) for d in got]
+    assert M.gates(doc)[0]["moves_soft_pose"]
+    doc["dissolves"][0]["pose_px"] = M.MATCH_PX + 5
+    gates, info = M.gates(doc)
+    assert not gates["moves_soft_pose"] and info["moves"]["mixed_pose_dissolves"] == [got[0]["f"]]
+    for bad in (None, "0", True, float("nan")):  # absent or not a number is never 0 px (review F2)
+        doc["dissolves"][0]["pose_px"] = bad
+        gates, info = M.gates(doc)
+        assert not gates["moves_soft_pose"] and info["moves"]["unmeasured_pose_dissolves"] == [got[0]["f"]], bad
+    doc["dissolves"][0].pop("pose_px")
+    assert not M.gates(doc)[0]["moves_soft_pose"]
+    doc["dissolves"][0]["pose_na"] = "free text is not proof"
+    assert not M.gates(doc)[0]["moves_soft_pose"]
+
+
+def test_a_soft_cut_with_no_face_to_measure_is_a_clean_cut_not_a_dissolve():
+    pieces, plan, _ = _soften()
+    got = M._soften(plan, pieces, {}, plan.moves, set(), FPS, pieces[-1]["f1"], [], lambda *_: False,
+                    lambda x: "r", lambda t: int(t * 1000))  # fmt: skip
+    assert not got and any("unmeasured" in str(c) for c in plan.considered)
+
+
+def test_a_vetoed_soft_dissolve_is_dropped_and_logged():
+    _, plan, got = _soften(veto=True)
+    assert not got and any("vetoed in review" in str(c) for c in plan.considered)

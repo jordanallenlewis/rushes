@@ -813,6 +813,14 @@ SPEC: dict[str, dict[str, tuple]] = {
             "skin_* qa gates measure it there. 1080 makes a 4K take several times faster.",
             {"minimum": 0, "maximum": 4320},
         ),
+        "device": (
+            S,
+            "skin: where the per-frame filters run. auto = a GPU through PyTorch when the gpu extra is installed and "
+            "one is found (CUDA, ROCm, Apple MPS), else the NumPy CPU path (also when hardware.accel = cpu); torch = "
+            "PyTorch on its best device, its CPU included; cpu = always the NumPy path. Both give the same frames "
+            "to float32 rounding.",
+            {"enum": ["auto", "cpu", "torch"]},
+        ),
     },
     "bokeh": {
         "enabled": (
@@ -1025,7 +1033,7 @@ SPEC: dict[str, dict[str, tuple]] = {
         "inserts": (
             D,
             "Insert name -> { file, phrases, kind, min_s, max_s, min_read_s, window, at_s, years, cumulative, "
-            'playback, overrun, layout, transition_s }, e.g. "map" = { file = "screen-*", phrases = ["the map"] }. '
+            'playback, overrun, layout, transition_s, focus, screen }, e.g. "map" = { file = "screen-*", phrases = ["the map"] }. '
             "file: glob in the take folder (kept out of ingest.main and ingest.cam); phrases: spoken words that place "
             "it (case-insensitive, the last word a prefix); kind: data (a chart or map to read: stays up min_read_s, "
             "eased in and out) or footage; min_s / max_s: span length (default 4 / 14); min_read_s: a data span runs "
@@ -1041,7 +1049,10 @@ SPEC: dict[str, dict[str, tuple]] = {
             "(B-roll only); transition_s: this insert's crossfade (data: 0.2 s eased; -1 = default); generate: a prompt "
             "for a clip made by the generation provider (generate.enabled) when file matches nothing (or is unset), "
             "generate_s long (default 5 s): kind footage, always screen+cam, labelled generated in broll.json, left "
-            "out when no provider can make it.",
+            "out when no provider can make it. focus: [x, y, w, h] in clip pixels, the part of a screen recording "
+            "that matters; the picture pushes in on it (broll.focus_fill) clear of the caption band (a <clip>.focus.json "
+            "sidecar of {t, x, y, w, h} entries gives a track instead; this box wins); screen: flat, tilt or fan, this "
+            "insert's entry (default broll.screen).",
             {
                 "additionalProperties": {
                     "type": "object",
@@ -1064,6 +1075,8 @@ SPEC: dict[str, dict[str, tuple]] = {
                         "playback": {"type": S, "enum": ["restart", "continue"]},
                         "overrun": {"type": S, "enum": ["hold", "slow", "loop"]},
                         "layout": {"type": S, "enum": ["screen+cam", "screen"]},
+                        "focus": {"type": L, "items": {"type": F, "minimum": 0}, "minItems": 4, "maxItems": 4},
+                        "screen": {"type": S, "enum": ["flat", "tilt", "fan"]},
                     },
                 }
             },
@@ -1076,6 +1089,14 @@ SPEC: dict[str, dict[str, tuple]] = {
             F,
             "broll: a span never starts within this many seconds of a cut join (it moves to just after it).",
             {"minimum": 0, "maximum": 2},
+        ),
+        "min_on_screen_s": (
+            F,
+            "broll: every span stays on screen at least this long (seconds; 0 = no floor), up to 1.5 s longer for a "
+            "busy or detailed picture, or the insert's min_s when larger. A short span runs on to the next phrase "
+            "boundary or is left out; the broll_min_on_screen gate flags any shorter. With min_gap_s 0, a span that runs "
+            "into the next insert instead cuts straight to it (a montage shot, no floor).",
+            {"minimum": 0, "maximum": 10},
         ),
         "transition_s": (F, "broll: crossfade in and out of each span (seconds, inside the span).", {"minimum": 0, "maximum": 2}),
         "fit": (
@@ -1101,6 +1122,59 @@ SPEC: dict[str, dict[str, tuple]] = {
             F,
             "broll_not_static gate: the longest a still B-roll picture may stay on screen without a push-in (seconds).",
             {"minimum": 0},
+        ),
+        "focus_fill": (
+            F,
+            "broll: a focus box (an insert's focus or its clip's .focus.json) is pushed in on until it fills this share "
+            "of the frame on its binding axis, centred above the caption band, the crop kept inside the clip.",
+            {"minimum": 0.2, "maximum": 0.95},
+        ),
+        "focus_max_scale": (
+            F,
+            "broll: a focus push never scales the picture past this (a tiny box stays small: the "
+            "broll_focus_legible gate says so).",
+            {"minimum": 1, "maximum": 6},
+        ),
+        "focus_speed": (
+            F,
+            "broll: the fastest a focus move may pan (frame widths per second) or zoom (natural-log scale per second) "
+            "on any frame; every move eases in and out.",
+            {"minimum": 0.05, "maximum": 4},
+        ),
+        "focus_min_phone_px": (
+            F,
+            "broll_focus_legible gate: a focus box the push settles on must be at least this wide on a 390 px wide "
+            "phone (0 = off).",
+            {"minimum": 0, "maximum": 390},
+        ),
+        "screen": (
+            S,
+            "broll: how an insert enters: flat (as it is), tilt (the recording plane eases flat from "
+            "broll.screen_max_tilt_deg over 0.6 s) or fan (its top strip and content settle from apart in depth over "
+            "12-20 frames); both over a blurred fill of itself. An insert's own screen wins.",
+            {"enum": ["flat", "tilt", "fan"]},
+        ),
+        "screen_max_tilt_deg": (F, "broll: the tilt entry's starting angle (degrees).", {"minimum": 0, "maximum": 12}),
+    },
+    "transitions": {
+        "style": (
+            S,
+            "How a B-roll insert joins the A-roll: dissolve (the opacity fade of broll.transition_s), cut (no fade), or "
+            "material (a matched seam chosen from the frames: the insert's key region starts on the A-roll's key region, "
+            "a focus box (the insert's focus, else <clip>.focus.json) or the most salient blob, in its colour, and eases to rest while it fades "
+            "up; the way out is the same move backwards). A side whose frames do not match keeps the dissolve.",
+            {"enum": ["dissolve", "cut", "material"]},
+        ),
+        "min_match": (
+            F,
+            "material: the lowest match score (0..1: how clearly both regions stand out, times shape, size and colour "
+            "similarity) that gets a matched seam; below it the side keeps the dissolve. Two focus boxes always match.",
+            {"minimum": 0, "maximum": 1},
+        ),
+        "match_frames": (
+            I,
+            "material: frames a matched seam takes (6-30; at most a third of the span, and a data visual keeps its read time).",
+            {"minimum": 6, "maximum": 30},
         ),
     },
     "layout": {
@@ -1383,6 +1457,21 @@ SPEC: dict[str, dict[str, tuple]] = {
             "clean = phrase appears; highlight = active word emphasised (vertical formats).",
             {"enum": ["clean", "highlight"]},
         ),
+        "highlight": (
+            S,
+            "What running captions emphasise: spoken = the active word follows the speech word by word (from the "
+            "aligned word times); keywords = the accent_numbers / accent_words marks; both = the active word plus "
+            "the keywords in keyword_colour (an active keyword shows the active colour). Colour only, so the centred "
+            "line never reflows. auto follows style (highlight = spoken, clean = keywords). Shorts always show the "
+            "active word (both keeps the keywords there too).",
+            {"enum": ["auto", "spoken", "keywords", "both"]},
+        ),
+        "keyword_colour": (
+            S,
+            'highlight = both: the keywords\' colour, "#RRGGBB"; empty = a light tint opposite the accent colour, '
+            "distinct from the active word.",
+            {"pattern": "^(#[0-9A-Fa-f]{6})?$"},
+        ),
         "max_chars": (I, "Maximum characters per caption line.", {"minimum": 8, "maximum": 80}),
         "lines": (I, "Lines per caption (1 or 2).", {"minimum": 1, "maximum": 2}),
         "size": (F, "Font size as a share of the frame height.", {"minimum": 0.01, "maximum": 0.2}),
@@ -1465,13 +1554,15 @@ SPEC: dict[str, dict[str, tuple]] = {
         "scrim_opacity": (F, "The scrim's opacity (0..1).", {"minimum": 0, "maximum": 1}),
         "accent_numbers": (
             B,
-            "Running captions, clean style: paint every number (a word with a digit, or a number word such as two or "
-            "ten) in the brand accent colour (#FFD34D without one). The weight never changes, so the line never reflows.",
+            "Running captions, highlight = keywords or both (the clean style): paint every number (a word with a digit, "
+            "or a number word such as two or ten) in the brand accent colour (#FFD34D without one; keyword_colour with "
+            "highlight = both). The weight never changes, so the line never reflows.",
             {},
         ),
         "accent_words": (
             L,
-            'Running captions, clean style: phrases painted in the accent colour wherever a cue holds them whole, e.g. ["a fifth", "sea level rise"].',
+            "Running captions, highlight = keywords or both (the clean style): phrases painted in the accent colour "
+            '(keyword_colour with highlight = both) wherever a cue holds them whole, e.g. ["a fifth", "sea level rise"].',
             {"items": {"type": S}},
         ),
         "emphasis_build": (B, "Emphasis mode: reveal the exact phrase one spoken word at a time.", {}),
@@ -2005,6 +2096,14 @@ SPEC: dict[str, dict[str, tuple]] = {
         "api_key_env": (S, "Environment variable holding the API key (never put keys in profiles).", {}),
         "timeout": (I, "Request timeout in seconds.", {"minimum": 1}),
         "max_tokens": (I, "Maximum tokens per reply.", {"minimum": 64}),
+        "structured_output": (
+            S,
+            "How a structured call constrains the reply to its JSON Schema: auto = by provider (openai-compatible and "
+            "openai: json_schema, anthropic: tool); json_schema = OpenAI response_format (llama.cpp, vLLM, LM Studio, "
+            "Ollama /v1); grammar = llama.cpp's json_schema field (GBNF); tool = a forced tool call; none = free text, "
+            "validated after. A server that refuses the constraint gets free text, with the reason in the stage record.",
+            {"enum": ["auto", "json_schema", "grammar", "tool", "none"]},
+        ),
     },
 }
 

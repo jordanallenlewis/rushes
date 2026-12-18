@@ -341,7 +341,8 @@ def _thread_plan(budget: int, with_depth: bool, decode_bound: bool = False) -> t
     whole share; each ffmpeg pipe gets a slice beside it, enough that a 4K decode keeps up with the pool. The pipes
     mostly wait on the pool, so the overlap keeps the cores busy rather than oversubscribing them."""
     budget = max(1, int(budget))
-    # ``decode_bound`` (the subject check): the pool's own CPU work is small, so the decoders get twice the slice
+    # ``decode_bound`` (the GPU path, the subject check): the pool's own CPU work is small, so the decoders get twice
+    # the slice
     io = max(1, min(IO_MAX, budget // (IO_SHARE // 2 if decode_bound else IO_SHARE)))
     # `read_alpha` gives its decoder a third of its threads; 16-bit FFV1 alpha is the slowest stream to decode
     # (about 7 frames/s at 4K on one thread), so it gets three times the slice
@@ -408,7 +409,11 @@ def _bokeh_piece(
 ) -> dict:
     """Blur one piece's background into ``dst``; returns its record (the measurements)."""
     budget = frame_workers(ctx_info.get("threads"), reserve=0)
-    pool_threads, base_threads, alpha_threads, encode_threads, depth_threads = _thread_plan(budget, depth is not None)
+    device = ctx_info.get("device")
+    gpu_frames = device is not None and depth is None and p["face_sharpen"] <= 0  # the static-plate path may use it
+    pool_threads, base_threads, alpha_threads, encode_threads, depth_threads = _thread_plan(
+        budget, depth is not None, decode_bound=gpu_frames
+    )
     size, colour, lay, out_pix, kind = fmt["size"], fmt["colour"], fmt["lay"], fmt["out_pix"], fmt["kind"]
     W, H = size
     work = (min(W, WORK_WIDTH), max(2, round(min(W, WORK_WIDTH) * H / W)))
@@ -478,6 +483,7 @@ def _bokeh_piece(
         if static_blurred is not None
         else None
     )
+    gpu = None
     try:
         fast_static = static_blurred is not None and p["face_sharpen"] <= 0
         if fast_static:
@@ -491,6 +497,10 @@ def _bokeh_piece(
             span = float((1 << lay.bits) - 1) if colour.src_range == "pc" else 219.0 * scale
             workers, pending = _pool_limits(size, work, lay, pool_threads)
             assert static_backgrounds is not None
+            if device is not None:
+                from ..picture.bokeh_torch import TorchFrames  # noqa: PLC0415
+
+                gpu = TorchFrames(device, lay, colour.matrix, colour.src_range, size, work, static_backgrounds, sigma)
 
             def prepare(item):  # noqa: ANN001, ANN202
                 i, (pl, raw) = item
@@ -499,6 +509,13 @@ def _bokeh_piece(
                 assert plate is not None and unseen is not None
                 bg, recovered = recover_unseen_background(small_of(pl), a_s, plate, unseen, grow)
                 blurred = layered_blur(bg, None, max_coc) if recovered else static_blurred
+                if gpu is not None:  # composite, grain and QA proxies on the GPU; the gates' measurements here
+                    planes, (qa_out, qa_src, qa_blur, qa_clipped) = gpu.frame(pl, a, s0 + i, (blurred, bg) if recovered else None)
+                    bad = band_range_luma(qa_out, a_s, qa_blur, qa_src, quantum=1.0 / span, clipped=qa_clipped)
+                    halo = None
+                    if i % HALO_EVERY == 0:
+                        halo = halo_deviations(a_s, qa_out), halo_deviations(a_s, qa_src)
+                    return i, planes, a_s, bad, halo, blurred
                 backgrounds = (
                     composite_yuv_backgrounds(blurred, bg, size, colour.matrix, colour.src_range, lay)
                     if recovered
@@ -702,7 +719,17 @@ def _bokeh_piece(
         "plate_flicker": flicker[0],
         "source_flicker": flicker[1],
         "subject_changed": changed,
+        "frames_on": _frames_on(gpu),
     }
+
+
+def _frames_on(gpu) -> str:  # noqa: ANN001
+    """What composited the piece's frames: ``cpu`` (numpy) or the torch device's label."""
+    if gpu is None:
+        return "cpu"
+    from ..picture.bokeh_torch import device_label  # noqa: PLC0415
+
+    return device_label(gpu.dev)
 
 
 def _subject_changed(
@@ -903,6 +930,17 @@ def bokeh(ctx: Ctx) -> None:
         "face_sharpen": float(ctx.p("bokeh.face_sharpen", 0.0)),
     }
     writer = writes_mezzanine(ctx, "bokeh")
+    from ..picture.bokeh_torch import device_label, torch_device  # noqa: PLC0415
+
+    device = torch_device(str(ctx.p("hardware.accel", "auto") or "auto"))  # None: the numpy path on the CPU
+    if device is not None:
+        log(f"bokeh: static-plate frames composite on {device_label(device)} (torch)")
+        from ..hardware import cap_shared_gpu_memory  # noqa: PLC0415
+        from .skin import shared_gpu_cap_gb  # noqa: PLC0415 - the same per-piece ceiling (one piece at a time here)
+
+        frac = cap_shared_gpu_memory(device, shared_gpu_cap_gb(fmt["size"]))
+        if frac is not None:
+            log(f"bokeh: GPU shares host RAM: PyTorch capped at {frac:.0%} of it")
     global_reason = _matte_reason(matte_doc, role)
     if global_reason:
         log(f"bokeh: {global_reason}; every piece passes through")
@@ -987,6 +1025,7 @@ def bokeh(ctx: Ctx) -> None:
                 "base": _sha(skin_file) if skin_file is not None else [rhash, s0, s1],
                 "alpha": _sha(alpha),
                 "depth": [bound.manifest.id, _sha(depth) if depth is not None else None],
+                **({"frames_on": device.type} if device is not None else {}),  # grain draws differ by device
                 **{k_: str(v) for k_, v in fmt.items()},
             }
             ckey = cache.key(rhash or "", s0, s1, ALGO, material, engine="bokeh")
@@ -1007,6 +1046,7 @@ def bokeh(ctx: Ctx) -> None:
                     "s0": s0,
                     "threads": ctx.compute_threads(),
                     "tail_clone": tail_clone,
+                    "device": device,
                 }
                 info["t0"] = p.src0
                 with ctx.events.piece(piece=k, pieces=len(placed), before=before, frames=p.frames, total=total,
@@ -1018,6 +1058,8 @@ def bokeh(ctx: Ctx) -> None:
                     ckey, scratch, meta={k_: rec[k_] for k_ in rec if k_ not in ("frames", "src", "base", "depth", "backend")}
                 )
             recs[key] = rec
+            if str(rec.get("frames_on") or "cpu") != "cpu":  # the stage record and the run's lane say what ran the frames
+                ctx.events.set_lane(f"cpu + gpu:{rec['frames_on']}")
             if writer and role == "main":
                 mezz[key] = mezzanine.write_piece(ctx, k, dst, p.frames, out_fps, material | {"bokeh_key": ckey})
             elif writer:

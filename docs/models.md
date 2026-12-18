@@ -98,3 +98,13 @@ A small instruct model is enough for chapter titles and title variants; for exam
 llama-server -m <model>.gguf --host 127.0.0.1 --port 8080
 rushes run <take> --profile talking-head          # detected; plan.json text_tier says "local"
 ```
+
+### Replaying model decisions
+
+Every `rushes run` records each validated model reply under `work/reply-cache/`, keyed by the SHA-256 of the request
+(system and user text, JSON Schema, retries, `[llm]` request parameters) and a model fingerprint: the gguf file's
+SHA-256 when the local llama.cpp server's model file (`GET /props` `model_path`) is on this machine, else the
+provider's model id plus its snapshot date. Where the model runs (URL, timeouts) is not part of the key.
+`rushes run <take> --replay --force` answers from the cache, so two runs make the same decisions; a miss asks the
+model and is recorded, `--replay=strict` fails instead. A cached reply that no longer passes the current checks is a
+miss. The run's JSON summary carries `replay` (hits, misses, recorded).

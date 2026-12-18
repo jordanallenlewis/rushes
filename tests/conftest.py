@@ -22,6 +22,19 @@ os.environ.pop("RUSHES_SERIAL", None)
 os.environ["RUSHES_LLM_DETECT"] = "0"
 
 
+def _import_every_stage() -> None:
+    """Stage modules bind media helpers by name when first imported (``from ..media import probe``). Import them all
+    before any test runs: a stage imported for the first time inside a test that monkeypatches ``rushes.media`` would
+    keep that fake for the rest of the worker's session (a profile-builder test's fake probe, with no duration, once
+    made the shared sample run fail at ingest for every later test on its worker)."""
+    from rushes.pipeline import load_stages
+
+    load_stages()
+
+
+_import_every_stage()
+
+
 @pytest.fixture
 def sample_take(tmp_path: Path) -> Path:
     d = tmp_path / "take"
@@ -29,6 +42,42 @@ def sample_take(tmp_path: Path) -> Path:
     for f in ("take.mp4", "transcript.json"):
         shutil.copy(SAMPLE / f, d / f)
     return d
+
+
+def _part_name(dst: Path) -> Path:
+    """A scratch name beside ``dst`` (same directory, so os.replace is atomic) that keeps its extension for ffmpeg."""
+    return dst.with_name(f".{dst.stem}.{os.getpid()}.part{dst.suffix}")
+
+
+def atomic_copy(src: Path, dst: Path) -> Path:
+    """Copy ``src`` to ``dst`` so a reader sees either nothing or the whole file, never a prefix."""
+    part = _part_name(dst)
+    try:
+        shutil.copy(src, part)
+        os.replace(part, dst)
+    finally:
+        part.unlink(missing_ok=True)
+    return dst
+
+
+def atomic_ffmpeg(dst: Path, *args, input: bytes | None = None) -> Path:  # noqa: A002
+    """Run ffmpeg writing ``dst`` through a temp name in the same directory, then os.replace() it into place, so no
+    test (or ingest) ever probes a half-written container. ``args`` are the ffmpeg arguments up to the output file;
+    ``input`` is fed to ffmpeg's stdin."""
+    import subprocess
+
+    part = _part_name(Path(dst))
+    try:
+        subprocess.run(
+            ["ffmpeg", "-v", "error", "-y", *map(str, args), str(part)],
+            check=True,
+            capture_output=True,
+            input=input,
+        )
+        os.replace(part, dst)
+    finally:
+        part.unlink(missing_ok=True)
+    return Path(dst)
 
 
 def has_ffmpeg() -> bool:
@@ -146,7 +195,7 @@ def _build_sample_run(base: Path) -> None:
     take = base / "take"
     take.mkdir(parents=True)
     for f in ("take.mp4", "transcript.json"):
-        shutil.copy(SAMPLE / f, take / f)
+        atomic_copy(SAMPLE / f, take / f)
     calls: list[str] = []
     refuse = _blocked(calls)
     buf = io.StringIO()

@@ -17,6 +17,7 @@ The take's edits.json ``captions`` overrides (``{t, text?, hide?}``, `apply_over
 
 from __future__ import annotations
 
+import colorsys
 import json
 import math
 import re
@@ -1046,6 +1047,35 @@ def align_to_pictures(fs: list[list[int]], w0s: Sequence[int], changes: Sequence
             break
 
 
+def picture_tails(
+    chunks: list[list[list]],
+    r: Reading,
+    runtime: float | None,
+    pictures: Sequence[float],
+    frs: Sequence[Sequence[int]],
+) -> dict[int, tuple[int, int]]:
+    """``{cue: (f0, f1)}``: the frames after a picture change that ``align_to_pictures`` cut a cue short at while its
+    last word was still being said. The caption does not blank there: the same line goes on over the new picture
+    (``build_subs`` splits the event at the change) and the last word stays lit to where the cue would have ended
+    unaligned, at most ``gap_frames`` before the next cue."""
+    if not pictures:
+        return {}
+    fps, g = r.fps, r.gap_frames
+    free = cue_frames(chunks, r, runtime, ())
+    changes = {round(t * fps) for t in pictures}
+    out: dict[int, tuple[int, int]] = {}
+    for k, (c, (_f0, f1, _fl)) in enumerate(zip(chunks, frs)):
+        b = f1
+        if b not in changes or round(c[-1][1] * fps) <= b:
+            continue
+        end = free[k][1]
+        if k + 1 < len(frs):
+            end = min(end, frs[k + 1][0] - g)
+        if end > b:
+            out[k] = (b, end)
+    return out
+
+
 def cue_records(
     chunks: list[list[list]],
     src_idx: list[int],
@@ -1501,6 +1531,29 @@ def accent_marks(words: Sequence[Sequence], C: dict) -> set[int]:
     return marks
 
 
+HIGHLIGHTS = ("spoken", "keywords", "both")
+
+
+def highlight_mode(C: dict) -> str:
+    """What the running captions emphasise: ``spoken`` (the active word follows the speech), ``keywords`` (the
+    ``accent_numbers`` / ``accent_words`` marks) or ``both``. ``captions.highlight`` wins when set; ``auto`` (or an
+    older config without it) follows ``captions.style``: highlight -> spoken, clean -> keywords."""
+    h = str(C.get("highlight") or "auto")
+    if h in HIGHLIGHTS:
+        return h
+    return "spoken" if C.get("style") == "highlight" else "keywords"
+
+
+def keyword_tint(active_hex: str) -> str:
+    """The default ``captions.keyword_colour`` beside an active word in ``active_hex``: the opposite hue, kept light
+    (lightness 0.75-0.85, never white) so it reads on the dark outline and never looks like the active word."""
+    h = active_hex.lstrip("#")
+    r, g, b = (int(h[i : i + 2], 16) / 255 for i in (0, 2, 4))
+    hue, light, sat = colorsys.rgb_to_hls(r, g, b)
+    r, g, b = colorsys.hls_to_rgb((hue + 0.5) % 1.0, min(max(light, 0.75), 0.85), sat if sat > 0.2 else 0.6)
+    return "#" + "".join(f"{round(v * 255):02X}" for v in (r, g, b))
+
+
 def build_subs(
     chunks: list[list[list]],
     ctx_cfg: dict,
@@ -1521,6 +1574,7 @@ def build_subs(
     C, B = ctx_cfg["captions"], ctx_cfg["brand"]
     rules = rules or reading_rules(C)
     frs = cue_frames(chunks, rules, runtime, pictures)
+    tails = picture_tails(chunks, rules, runtime, pictures, frs)
     touch = [frs[k + 1][0] - frs[k][1] <= rules.gap_frames for k in range(len(frs) - 1)]
     ms = lambda f: frame_ms(f, rules.fps)  # noqa: E731
     subs = pysubs2.SSAFile()
@@ -1556,7 +1610,9 @@ def build_subs(
     blur = f"\\blur{round(fs * HALO_BLUR, 1)}" if box <= 0 else ""
     soft = f"\\blur{round(fs * SOFT_BLUR, 1)}" if box <= 0 else ""  # a soft edge on the outline and shadow, not a sticker
 
-    def at(ci: int) -> tuple[str, str]:
+    def at(ci: int, tail: bool = False) -> tuple[str, str]:
+        if tail and placed and ci + 1 < len(placed):  # the line carries on at the baseline of the picture it moved to
+            ci += 1
         p = placed[ci] if placed else None
         y = int(H * (p["baseline"] if p else C["position"]))
         glow = bool(p) and p.get("style") == "halo"
@@ -1564,8 +1620,14 @@ def build_subs(
         return f"{{\\an2\\pos({x},{y}){blur if glow else soft}}}", "CapHalo" if glow else "Cap"
 
     ass_c = lambda h: f"&H00{h[4:6]}{h[2:4]}{h[0:2]}&"  # noqa: E731  (ASS colours are BGR)
-    acc_ass = ass_c((B.get("accent_color") or "#FFFFFF").lstrip("#"))
-    mark_ass = ass_c((B.get("accent_color") or EMPHASIS_ACCENT).lstrip("#"))  # accent words: never white on white
+    mode = highlight_mode(C)
+    explicit = str(C.get("highlight") or "auto") in HIGHLIGHTS
+    mark_hex = B.get("accent_color") or EMPHASIS_ACCENT  # accent words: never white on white
+    # the active word: an explicit captions.highlight never goes white on white either; auto keeps the older output
+    acc_ass = ass_c((mark_hex if explicit else B.get("accent_color") or "#FFFFFF").lstrip("#"))
+    mark_ass = ass_c(mark_hex.lstrip("#"))
+    if mode == "both":  # keywords take a second colour so the active word stays the one that stands out
+        mark_ass = ass_c((C.get("keyword_colour") or keyword_tint(mark_hex)).lstrip("#"))
     txt_ass = ass_c((B.get("text_color") or "#FFFFFF").lstrip("#"))
     esc = lambda s: s.replace("{", "(").replace("}", ")").replace("\\", "/")
     scrim = lambda k: float((placed[k].get("scrim") or 0.0) if placed and k < len(placed) else 0.0)  # noqa: E731
@@ -1589,7 +1651,7 @@ def build_subs(
                 lead, tail = placed[ci].get("scrim_fade") or (0.08, 0.08)
                 fin_ms, fout_ms = round(1000 * float(lead)), round(1000 * float(tail))
                 run_on = False
-            fad = f"\\fad({fin_ms},{fout_ms})" if C["style"] == "clean" else ""
+            fad = f"\\fad({fin_ms},{fout_ms})" if mode == "keywords" else ""
             alpha = f"&H{round(255 * (1 - scrim(ci))):02X}&"
             subs.append(
                 pysubs2.SSAEvent(
@@ -1601,8 +1663,8 @@ def build_subs(
                     f"\\1c{ass_c(scrim_ass)}\\1a{alpha}{fad}\\p1}}{shape}",
                 )
             )
-        if C["style"] == "clean":
-            marks = accent_marks([x for ln in lines for x in ln], C)
+        marks = accent_marks([x for ln in lines for x in ln], C) if mode != "spoken" else set()
+        if mode == "keywords":
             if marks:
                 rows, k = [], 0
                 for ln in lines:
@@ -1615,11 +1677,18 @@ def build_subs(
             else:
                 text = "\\N".join(esc(" ".join(x[2] for x in ln)) for ln in lines)
             fin = 0 if ci > 0 and touch[ci - 1] else 80
-            fout = 0 if ci < len(touch) and touch[ci] else 80
+            fout = 0 if ci in tails or ci < len(touch) and touch[ci] else 80
             fad = f"{{\\fad({fin},{fout})}}" if fin or fout else ""
             subs.append(pysubs2.SSAEvent(start=ms(f0), end=ms(f1), style=sty, layer=1, text=pos + fad + text))
+            if ci in tails:
+                tpos, tsty = at(ci, True)
+                tout = 0 if ci < len(touch) and touch[ci] else 80
+                tfad = f"{{\\fad(0,{tout})}}" if tout else ""
+                t0, t1 = tails[ci]
+                subs.append(pysubs2.SSAEvent(start=ms(t0), end=ms(t1), style=tsty, layer=1, text=tpos + tfad + text))
             continue
         flat = [w for ln in lines for w in ln]
+        last = ""
         at_f = lambda t: min(max(round(t * rules.fps), f0), f1)  # noqa: E731,B023  (word edges inside the cue's frames)
         for i, w in enumerate(flat):  # word states inside the cue (a late cue starts after its first words)
             s0 = f0 if i == 0 else at_f(w[0])
@@ -1630,11 +1699,17 @@ def build_subs(
             for ln in lines:
                 seg = []
                 for x in ln:
-                    # colour only, same weight: a bold active word is wider and reflows the centred line (jitter)
-                    seg.append(f"{{\\1c{acc_ass}}}{esc(x[2])}{{\\1c{txt_ass}}}" if k == i else esc(x[2]))
+                    # colour only, same weight: a bold active word is wider and reflows the centred line (jitter);
+                    # a keyword that is also the active word shows the active colour
+                    tint = acc_ass if k == i else mark_ass if k in marks else None
+                    seg.append(f"{{\\1c{tint}}}{esc(x[2])}{{\\1c{txt_ass}}}" if tint else esc(x[2]))
                     k += 1
                 parts.append(" ".join(seg))
             subs.append(pysubs2.SSAEvent(start=ms(s0), end=ms(s1), style=sty, layer=1, text=pos + "\\N".join(parts)))
+            last = "\\N".join(parts)
+        if ci in tails and flat and last:  # a picture change inside the last word: same line, same lit word, new baseline
+            tpos, tsty = at(ci, True)
+            subs.append(pysubs2.SSAEvent(start=ms(tails[ci][0]), end=ms(tails[ci][1]), style=tsty, layer=1, text=tpos + last))
     return subs
 
 
@@ -2250,7 +2325,7 @@ def captions(ctx: Ctx) -> None:
                 rules,
                 runtime,
                 spans=spans,
-                accent=C if C.get("style") == "clean" else None,
+                accent=C if highlight_mode(C) != "spoken" else None,
                 pictures=pictures,
             ),
             "reading": asdict(rules),
