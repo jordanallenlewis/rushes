@@ -74,18 +74,6 @@ Face landmarks + blendshapes for skin masks, expression picking and reframing.
 
 Builds a keep-IO-types fp16 copy of BiRefNet once; the source hash, converter version and converted hash guard its cache.
 
-## PyTorch
-
-- **Tier:** core
-- **Licence:** BSD-3-Clause
-- **Pinned:** `v2.9.1`  **Update source:** `pypi:torch`
-- **Repo:** https://github.com/pytorch/pytorch  **Home:** https://pytorch.org
-- **Install:** `pip install 'rushes[gpu]'`
-- **Used by:** skin  **Formats:** all  **Hardware:** cuda, rocm, apple
-- **Fallback:** the NumPy/SciPy skin path on the CPU
-
-Optional (the gpu extra). Runs skin evening's per-frame filters on a GPU (CUDA, ROCm, Apple MPS); the same frames as the NumPy path to float32 rounding.
-
 ## colour-science + ffmpeg lut3d (+ OpenColorIO)
 
 - **Tier:** core
