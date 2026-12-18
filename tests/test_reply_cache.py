@@ -50,12 +50,12 @@ class Model:
         self.cfg = cfg
         self.calls = itertools.count()
 
-    def complete(self, system: str, user: str) -> str:
+    def complete(self, system: str, user: str, schema: dict | None = None) -> str:
         return json.dumps({"topic": f"topic {next(self.calls)}"})
 
 
 class Down(Model):
-    def complete(self, system: str, user: str) -> str:
+    def complete(self, system: str, user: str, schema: dict | None = None) -> str:
         raise AssertionError("the model was asked during a replay hit")
 
 
@@ -116,7 +116,7 @@ def test_no_store_or_no_model_goes_straight_through(tmp_path: Path) -> None:
 def test_ask_tiers_replays_the_recorded_answer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     calls = itertools.count()
     monkeypatch.setattr(llm, "probe", lambda url, timeout, strict: (True, "local"))
-    monkeypatch.setattr(llm.Provider, "complete", lambda self, s, u: json.dumps({"topic": f"t{next(calls)}"}))
+    monkeypatch.setattr(llm.Provider, "complete", lambda self, s, u, schema=None: json.dumps({"topic": f"t{next(calls)}"}))
     with using(ReplyStore(tmp_path)):
         rec = llm.ask_tiers(LOCAL, "sys", "transcript", SCHEMA, label="plan")
     assert rec.data == {"topic": "t0"} and rec.tier == "local"
@@ -136,7 +136,7 @@ def test_ask_tiers_replays_the_recorded_answer(tmp_path: Path, monkeypatch: pyte
 
 def test_ask_tiers_records_once_not_per_inner_call(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(llm, "probe", lambda url, timeout, strict: (True, "local"))
-    monkeypatch.setattr(llm.Provider, "complete", lambda self, s, u: json.dumps({"topic": "x"}))
+    monkeypatch.setattr(llm.Provider, "complete", lambda self, s, u, schema=None: json.dumps({"topic": "x"}))
     store = ReplyStore(tmp_path, "replay")
     with using(store):
         llm.ask_tiers(LOCAL, "sys", "u", SCHEMA)
