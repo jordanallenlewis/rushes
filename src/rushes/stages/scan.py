@@ -242,24 +242,26 @@ def scan(ctx: Ctx) -> None:
         write_artifact(ctx.w("redact.json"), "redact", {"boxes": build_redactions(ctx, edl, [], False)})
         return
     sents = {s["id"]: s for s in all_sents}
-    kept = set(edl["kept_sentences"])
-    hits, drop = [], set()
     policy = ctx.p("scan.on_hit", "fail")
+    found_in: dict[int, list[dict]] = {}
     for sid, s in sents.items():  # every sentence, not only the kept ones: a later keep must not bring a hit back
         found = scan_text(s["text"], bool(ctx.p("scan.secrets")), bool(ctx.p("scan.pii")), ctx.p("scan.words"))
         if ctx.p("scan.secrets"):
             found += gitleaks(s["text"])
-        if found and policy == "cut":
-            drop.add(sid)
-        if sid in kept:
-            hits += [dict(h, sentence=sid, src_t=s["t0"]) for h in found]
+        if found:
+            found_in[sid] = found
+    drop = set(found_in) if policy == "cut" else set()
+    # The EDL is rebuilt FIRST, so the hits are those of the final edit: a sentence an earlier "cut" kept out comes
+    # back when the policy changes (or a drop is lifted), and it must then be flagged like any other.
+    if _rebuild(ctx, edl, drop):
+        edl = read_artifact(ctx.w("edl.json"), "edl")
+    kept = set(edl["kept_sentences"])
+    hits = [dict(h, sentence=sid, src_t=sents[sid]["t0"]) for sid in sorted(found_in) if sid in kept for h in found_in[sid]]
     if ctx.p("scan.ocr"):
-        hits += ocr_frames(ctx, edl)
+        hits += ocr_frames(ctx, edl)  # on the final pieces too
     blur = bool(ctx.p("scan.redact", True))
     redacted = [h for h in hits if blur and h.get("source") == "ocr" and h.get("box") and h.get("span")]
     review = [h for h in hits if h not in redacted and ("sentence" not in h or policy != "cut")]
-    if _rebuild(ctx, edl, drop):
-        edl = read_artifact(ctx.w("edl.json"), "edl")  # the redaction windows map through the EDL as rewritten
     boxes = build_redactions(ctx, edl, hits, blur)
     write_artifact(ctx.w("redact.json"), "redact", {"boxes": boxes})
     safe = [  # a blurred hit never keeps its text in the artifacts: the rule and what it was, masked

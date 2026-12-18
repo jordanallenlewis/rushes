@@ -83,3 +83,64 @@ def test_no_keep_or_cut_lets_a_scan_drop_into_the_edit(keep, drop, cut):
             return
         assert not set(edl["kept_sentences"]) & drop
         assert set(edl.get("scan_dropped", [])) == drop
+
+
+@settings(max_examples=12, deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])
+@given(
+    first=st.sampled_from(["cut", "fail", "warn", None]),
+    then=st.sampled_from(["cut", "fail", "warn"]),
+    word=st.sampled_from(["second", "everyone", "Hello"]),
+)
+def test_no_sentence_with_a_hit_is_in_the_final_edit_unflagged(first, then, word):
+    """For any on_hit mode after any earlier scan (a persisted cut included), every kept sentence with a hit is flagged:
+    in ``hits``, and in ``review`` under fail (which then stops the run) or recorded under warn. A sentence an earlier
+    cut kept out must not come back silently."""
+    from rushes.pipeline import StageFailed
+
+    with tempfile.TemporaryDirectory() as d:
+        ctx = _cut_ctx(Path(d), TAKE, VOICE, 12.0)
+        build_edl(ctx)
+        if first:
+            try:
+                _scan_cut(ctx, word) if first == "cut" else _scan_mode(ctx, first, word)
+            except StageFailed:
+                pass
+        failed = False
+        try:
+            _scan_mode(ctx, then, word)
+        except StageFailed:
+            failed = True
+        edl = read_artifact(ctx.w("edl.json"), "edl")
+        res = read_artifact(ctx.w("scan.json"), "scan")
+        sents = read_artifact(ctx.w("sentences.json"), "sentences")
+        with_hit = {s["id"] for s in sents if word.lower() in s["text"].lower()}
+        flagged = {h["sentence"] for h in res["hits"] if "sentence" in h}
+        for sid in with_hit & set(edl["kept_sentences"]):
+            assert then != "cut", f"cut kept sentence {sid} with a hit"
+            assert sid in flagged
+            if then == "fail":
+                assert failed and sid in {h["sentence"] for h in res["review"] if "sentence" in h}
+
+
+def _scan_mode(ctx, mode: str, word: str) -> None:
+    ctx.profile.values.update({"scan.enabled": True, "scan.on_hit": mode, "scan.words": [word]})
+    ctx.profile.values.update({"scan.secrets": False, "scan.pii": False, "scan.ocr": False, "scan.redact": True})
+    scan_mod.scan(ctx)
+
+
+def test_changing_cut_to_fail_flags_the_restored_sentence(tmp_path):
+    """The reported case: a persisted cut, then on_hit = fail. The sentence comes back and the scan fails on it."""
+    from rushes.pipeline import StageFailed
+
+    ctx = _cut_ctx(tmp_path, TAKE, VOICE, 12.0)
+    build_edl(ctx)
+    _scan_cut(ctx)
+    assert 1 not in read_artifact(ctx.w("edl.json"), "edl")["kept_sentences"]
+    try:
+        _scan_mode(ctx, "fail", "second")
+        raised = False
+    except StageFailed:
+        raised = True
+    res = read_artifact(ctx.w("scan.json"), "scan")
+    assert 1 in read_artifact(ctx.w("edl.json"), "edl")["kept_sentences"]
+    assert raised and [h["sentence"] for h in res["review"]] == [1]
