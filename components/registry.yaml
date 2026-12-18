@@ -187,7 +187,7 @@ components:
     entry: rushes.stages.transcribe:whisper_cpp
     checked: "2026-12-18"
     argv: {"-ojf": true, "-ml": "1", "-sow": true, "-l": "{language}"}
-    context: [--prompt (the verbatim primer, when there is one)]
+    context: [--prompt with --carry-initial-prompt (primer and vocabulary, when there are any), -t (the stage's CPU share, at most 4)]
 - id: faster-whisper
   stage: transcribe
   name: faster-whisper
@@ -214,8 +214,8 @@ components:
     entry: rushes.engines.asr:faster_whisper
     checked: "2026-12-18"
     precision: {cuda: float16, cpu: int8}
-    flags: {word_timestamps: true, vad_filter: false, condition_on_previous_text: false}
-    context: [initial_prompt (the verbatim primer, when there is one)]
+    flags: {word_timestamps: true, vad_filter: false, condition_on_previous_text: false, hallucination_silence_threshold: 2.0}
+    context: [initial_prompt (the verbatim primer, when there are no hotwords), hotwords (primer and vocabulary)]
 - id: parakeet-tdt-0-6b-v3-via-onnx-asr
   stage: transcribe
   name: Parakeet TDT 0.6B v3 via onnx-asr
