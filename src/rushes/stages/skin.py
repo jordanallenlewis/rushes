@@ -45,7 +45,7 @@ from ..cache import hashes_memo, rush_hash
 from ..engines.matte import PREROLL_S, TAIL_CLONE, read_alpha
 from ..events import tick
 from ..frame_pool import frame_workers, ordered_frame_pipeline
-from ..hardware import mezzanine_encoder, mezzanine_pix_fmt
+from ..hardware import cap_shared_gpu_memory, mezzanine_encoder, mezzanine_pix_fmt, shared_memory_gpu
 from ..media import cfr_filter, fps_rational, output_colour, probe, video_stream
 from ..picture import skin as picture_skin
 from ..picture.skin import (
@@ -237,31 +237,11 @@ PIECES_AT_ONCE = 4
 PIECE_GB_4K = {"numpy": 1.6, "torch": 2.2, "process": 3.8}
 # Extra for a GPU that shares host RAM (an integrated GPU: its allocations do not show in the process's RSS and may not
 # be charged to its cgroup, so the headroom check would not see them): the piece's frames and filter buffers there.
-SHARED_GPU_GB_4K = 1.5
+SHARED_GPU_GB_4K = 2.5  # measured: 2.5 GB of GTT for one 4K piece on an AMD 890M under ROCm
+# The hard ceiling a piece's PyTorch allocator may take on a shared-memory GPU, as a multiple of that allowance: past it
+# the piece fails with an out-of-memory error instead of taking RAM the host and the other services need.
+SHARED_GPU_CAP = 2.0
 MEMORY_SHARE = 0.75  # of the headroom the pieces may take together; the rest is for the stages running beside this one
-
-
-def shared_memory_gpu(device) -> bool:  # noqa: ANN001 - torch.device | None
-    """Whether ``device`` is a GPU whose memory is host RAM: Apple's MPS (unified memory), or an integrated GPU (an
-    AMD APU under ROCm, an integrated CUDA device)."""
-    if device is None:
-        return False
-    if device.type == "mps":
-        return True
-    if device.type != "cuda":
-        return False
-    try:
-        import torch  # noqa: PLC0415
-
-        props = torch.cuda.get_device_properties(device)
-    except Exception:  # noqa: BLE001 - unknown: count it as dedicated, the RSS check still applies
-        return False
-    if getattr(props, "is_integrated", False):
-        return True
-    from ..hardware import total_ram_gb  # noqa: PLC0415
-
-    # ROCm reports an APU's memory as the share of system RAM it may map (GTT), about half or more of the RAM
-    return bool(getattr(torch.version, "hip", None)) and props.total_memory / 1024**3 >= 0.4 * total_ram_gb()
 
 
 def piece_memory_gb(size: tuple[int, int], *, device=None, processes: bool = False) -> float:  # noqa: ANN001
@@ -272,6 +252,11 @@ def piece_memory_gb(size: tuple[int, int], *, device=None, processes: bool = Fal
     if shared_memory_gpu(device):
         gb += SHARED_GPU_GB_4K * scale
     return gb
+
+
+def shared_gpu_cap_gb(size: tuple[int, int]) -> float:
+    """The hard per-piece ceiling on a shared-memory GPU (`SHARED_GPU_CAP` times its allowance), at least 1 GB."""
+    return max(1.0, SHARED_GPU_CAP * SHARED_GPU_GB_4K * size[0] * size[1] / (3840 * 2160))
 
 
 def memory_concurrency(conc: int, per_piece_gb: float, headroom_gb: float | None = None) -> int:
@@ -1178,6 +1163,9 @@ def _piece_main(conn, args: dict, quiet: bool) -> None:  # noqa: ANN001
         seg = _Segmenter(seg_path) if seg_path else None
         args["models"] = (args.pop("new_landmarker"), seg)
         args["device"] = torch.device(args["device"])
+        cap_gb = args.pop("gpu_cap_gb", None)
+        if cap_gb:  # this process's share of a GPU that shares host RAM (`cap_shared_gpu_memory`)
+            cap_shared_gpu_memory(args["device"], cap_gb)
         with events.relay(lambda m: conn.send(("tick", m["frames"]))):
             out = _retouch_piece_torch(**args)
         conn.send(("ok", out))
@@ -1200,6 +1188,7 @@ def _retouch_piece_proc(models, device, **args) -> dict:  # noqa: ANN001, ANN003
     recv, send = mp.Pipe(duplex=False)
     seg = models[1]
     args |= {"new_landmarker": models[0], "seg": seg.inner.path if seg is not None else None, "device": str(device)}
+    args["gpu_cap_gb"] = shared_gpu_cap_gb(args["fmt"]["size"])
     proc = mp.Process(target=_piece_main, args=(send, args, util.QUIET), name="rushes-skin-piece", daemon=True)
     proc.start()
     send.close()
@@ -1701,6 +1690,10 @@ def skin(ctx: Ctx) -> None:
             log(f"skin: {fits} piece(s) at a time instead of {conc}: about {per_piece:.1f} GB each, memory left for them")
             conc = fits
             procs = models is not None and piece_processes(device, conc, models)
+    if todo and device is not None and not procs:  # one process holds every piece in flight: cap it for all of them
+        frac = cap_shared_gpu_memory(device, conc * shared_gpu_cap_gb(fmt["size"]))
+        if frac is not None:
+            log(f"skin: GPU shares host RAM: PyTorch capped at {frac:.0%} of it ({conc} piece(s) in flight)")
     starts = {j["k"]: sum(q.frames for q, _, _ in placed[: j["k"]]) for j in todo}
 
     def retouch(job: dict) -> dict:

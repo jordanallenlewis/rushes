@@ -935,6 +935,12 @@ def bokeh(ctx: Ctx) -> None:
     device = torch_device(str(ctx.p("hardware.accel", "auto") or "auto"))  # None: the numpy path on the CPU
     if device is not None:
         log(f"bokeh: static-plate frames composite on {device_label(device)} (torch)")
+        from ..hardware import cap_shared_gpu_memory  # noqa: PLC0415
+        from .skin import shared_gpu_cap_gb  # noqa: PLC0415 - the same per-piece ceiling (one piece at a time here)
+
+        frac = cap_shared_gpu_memory(device, shared_gpu_cap_gb(fmt["size"]))
+        if frac is not None:
+            log(f"bokeh: GPU shares host RAM: PyTorch capped at {frac:.0%} of it")
     global_reason = _matte_reason(matte_doc, role)
     if global_reason:
         log(f"bokeh: {global_reason}; every piece passes through")

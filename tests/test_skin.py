@@ -829,6 +829,31 @@ def test_a_shared_memory_gpu_counts_its_buffers_against_host_ram(monkeypatch):
     assert mod.piece_memory_gb(k4, device=mps, processes=True) == mod.PIECE_GB_4K["process"] + mod.SHARED_GPU_GB_4K
 
 
+def test_a_shared_memory_gpu_gets_a_hard_cap(monkeypatch):
+    """On a GPU that shares host RAM the PyTorch allocator is capped (its pages are charged to no cgroup); a dedicated
+    GPU or no GPU is left alone."""
+    import sys
+    import types
+
+    import rushes.hardware as hw
+    from rushes.stages.skin import SHARED_GPU_CAP, SHARED_GPU_GB_4K, shared_gpu_cap_gb
+
+    assert shared_gpu_cap_gb((3840, 2160)) == SHARED_GPU_CAP * SHARED_GPU_GB_4K
+    assert shared_gpu_cap_gb((640, 360)) == 1.0  # never below 1 GB
+    calls = []
+    cuda = types.SimpleNamespace(
+        get_device_properties=lambda d: types.SimpleNamespace(total_memory=32 * 1024**3, is_integrated=True),
+        set_per_process_memory_fraction=lambda frac, d: calls.append((frac, d)) if isinstance(d, int) else 1 / 0,
+        current_device=lambda: 0,
+    )
+    monkeypatch.setitem(sys.modules, "torch", types.SimpleNamespace(cuda=cuda, version=types.SimpleNamespace(hip="7.2")))
+    dev = types.SimpleNamespace(type="cuda", index=None)  # torch.device("cuda"): the setter needs an index
+    assert hw.cap_shared_gpu_memory(dev, 8.0) == 0.25 and calls == [(0.25, 0)]
+    assert hw.cap_shared_gpu_memory(None, 8.0) is None
+    monkeypatch.setattr(hw, "shared_memory_gpu", lambda device: False)  # a dedicated GPU: untouched
+    assert hw.cap_shared_gpu_memory(dev, 8.0) is None and calls == [(0.25, 0)]
+
+
 @ffmpeg_only
 def test_low_memory_retouches_one_piece_at_a_time(ctx_factory, tmp_path, fake_models, monkeypatch):
     """With little memory left the stage runs the pieces one at a time even when the cores allow more."""
