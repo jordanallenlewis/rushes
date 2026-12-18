@@ -124,3 +124,12 @@ def test_a_big_height_change_blocks_the_morph_though_the_eye_line_barely_moves()
                  chapters=[{"t": pieces[3]["out0"], "title": "two"}])  # fmt: skip
     assert not [d for d in plan.dissolves if d.get("morph")]
     assert any("no morph cut: the face box moves" in c["reason"] for c in plan.considered)
+
+
+def test_no_morph_cut_between_two_pieces_of_the_same_other_rush():
+    pieces = make_pieces([3.0] * 5)
+    pieces[2]["rush"] = pieces[3]["rush"] = "cam2"
+    chapters = [{"t": pieces[3]["out0"], "title": "two"}]
+    plan = plan_(pieces, words_for(pieces), _jumping_track(pieces, 3, 0.0035), FPS, cfg(min_cut_step=0.12), chapters=chapters)
+    assert not [d for d in plan.dissolves if d.get("morph")]
+    assert any("no morph cut: the pose across the cut is unmeasured" in c["reason"] for c in plan.considered)

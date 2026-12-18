@@ -306,7 +306,7 @@ def test_a_soft_cut_across_a_change_of_rush_is_a_clean_cut_not_a_dissolve():
     """The face track is the main rush's, so the pose across another rush is unmeasured (#426 review F1)."""
     pieces, plan, got = _soften(rushes=["main", "other", "other", "main", "main"])
     assert not {pieces[1]["f0"], pieces[3]["f0"]} & {d["f"] for d in got}
-    assert any("changes rush" in str(c) for c in plan.considered)
+    assert any("unmeasured" in str(c) for c in plan.considered)
 
 
 def test_the_soft_pose_gate_flags_a_dissolve_over_a_different_pose_and_an_unmeasured_one():
@@ -334,3 +334,10 @@ def test_a_soft_cut_with_no_face_to_measure_is_a_clean_cut_not_a_dissolve():
     got = M._soften(plan, pieces, info, [], plan.moves, set(), FPS, pieces[-1]["f1"], [], lambda *_: False,
                     lambda x: "r", lambda t: int(t * 1000))  # fmt: skip
     assert not got and any("unmeasured" in str(c) for c in plan.considered)
+
+
+def test_a_soft_cut_between_two_pieces_of_the_same_other_rush_is_a_clean_cut():
+    """The face track is the main rush's: two adjacent pieces of one non-main rush are not measured against it (#426)."""
+    pieces, plan, got = _soften(rushes=["main", "cam2", "cam2", "main", "main"])
+    assert pieces[2]["f0"] not in {d["f"] for d in got}
+    assert any("unmeasured" in str(c) for c in plan.considered)

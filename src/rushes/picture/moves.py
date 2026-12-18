@@ -959,16 +959,10 @@ def _soften(out, pieces, info, faces, moves, skip, fps, frames, opaque, vetoed, 
         side = SOFT_FRAMES // 2 if room >= 3 * (SOFT_FRAMES // 2) else 1 if room >= 3 else 0
         if not side:
             continue
-        if pieces[k - 1].get("rush", "main") != pieces[k].get("rush", "main"):
-            out.considered.append(
-                _skip(pieces[k], "dissolve", f"clean cut: the cut changes rush, and the pose across it is unmeasured (the "
-                      f"face track is the main rush's), so the {step * 100:.0f}% scale change lands as a hard cut")
-            )  # fmt: skip
-            continue
         gap = _pose_gap(pieces, info, faces, k)
         if gap is None or gap > MATCH_PX:
             why = (
-                "the pose across the cut is unmeasured (no face on a side)" if gap is None
+                "the pose across the cut is unmeasured (no face on a side, or a piece of another rush)" if gap is None
                 else f"the pose differs across the cut (the face box moves {gap:.0f} px at 1080p, over the "
                 f"{MATCH_PX:.0f} px a dissolve can hide)"
             )  # fmt: skip
@@ -1017,9 +1011,11 @@ def _pose_gap(pieces, info, faces, k: int) -> float | None:  # noqa: ANN001
     """How far the subject's face box differs across cut ``k`` (px at 1080p), measured within ``SOFT_EDGE_S`` of the join
     where the dissolve mixes the frames (the second either side hides a head that moved at the cut); ``None`` where the
     cut is not between two faces (or there is no face track), so there is no pose to compare. The face track is the
-    main rush's: callers must not ask across a change of rush. Every dissolve needs this measure: none, no dissolve."""
+    main rush's, so a cut with a piece of any other rush is unmeasured too. Every dissolve needs this measure: none, no dissolve."""
     if info[k]["kind"] != "face" or info[k - 1]["kind"] != "face" or not faces:
         return None
+    if any(pieces[j].get("rush", "main") != "main" for j in (k - 1, k)):
+        return None  # the face track is the main rush's: a piece of any other rush has no face data to compare
     a0, b0 = float(pieces[k - 1]["src1"]), float(pieces[k]["src0"])
     left = _face(faces, max(float(pieces[k - 1]["src0"]), a0 - SOFT_EDGE_S), a0)[0] or info[k - 1]["edge1"]
     right = _face(faces, b0, min(float(pieces[k]["src1"]), b0 + SOFT_EDGE_S))[0] or info[k]["edge0"]
@@ -1134,8 +1130,6 @@ def _morph_cuts(
         f = int(pieces[k]["f0"])
         if i["kind"] != "face" or prev["kind"] != "face" or f in have or hidden_cut(opaque, f) is not None:
             continue
-        if pieces[k - 1].get("rush", "main") != pieces[k].get("rush", "main"):
-            continue  # the face track is the main rush's: the pose across another rush is unmeasured, the cut stays clean
         if k in vetoed_dissolve or (0 < f < len(sc) and abs(sc[f] - sc[f - 1]) >= min_step - 1e-9):
             continue
         delta = _face_jump(prev["edge1"], i["edge0"])
