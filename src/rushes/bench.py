@@ -19,6 +19,10 @@ engine wrote, in this process:
 - ``halo`` = mean `rushes.picture.halo.halo_score` over every ``HALO_STRIDE``-th frame; ``area`` = mean subject share.
 
 The result is also written to ``<out>/bench-matte.json``; each alpha stays in ``<out>/alpha/``.
+
+``rushes bench llm --runs DIR ...`` (``llm_first_try``) reads the text-tier records that finished runs left behind
+(``work/plan.json``, ``work/copy.json``) and reports, per tier and constraint mode, how many structured calls were
+made and the share that validated on the first try (no repair round), the figure constrained decoding moves (#463).
 """
 
 from __future__ import annotations
@@ -557,3 +561,47 @@ def contact_sheet(
     dst.parent.mkdir(parents=True, exist_ok=True)
     sheet.convert("RGB").save(dst, quality=88, optimize=True)
     return dst
+
+
+# ------------------------------------------------------------------------------------- structured LLM calls (#463)
+LLM_RECORDS = {"plan.json": "plan", "copy.json": "copy"}  # stage records that carry a ``text_tier``
+
+
+def llm_first_try(runs: list[Path]) -> dict[str, Any]:
+    """Per tier and constraint mode: calls, valid, valid on the first try, and that share, over every text-tier
+    record under ``runs``. A tier skipped because its endpoint was down made no call and is not counted."""
+    from .artifacts import read_artifact  # noqa: PLC0415
+
+    rows: dict[tuple[str, str], dict[str, Any]] = {}
+    records = 0
+    for run in runs:
+        for name, kind in LLM_RECORDS.items():
+            for path in sorted(Path(run).rglob(name)):
+                try:
+                    tier = (read_artifact(path, kind) or {}).get("text_tier") or {}
+                except (RushesError, OSError, ValueError) as e:
+                    log(f"bench llm: {path} skipped ({e})")
+                    continue
+                records += 1
+                for a in tier.get("attempts") or []:
+                    if str(a.get("error", "")).startswith("endpoint down"):
+                        continue
+                    mode = (a.get("constraint") or {}).get("mode", "unrecorded")
+                    r = rows.setdefault((a.get("tier", "?"), mode), {"calls": 0, "valid": 0, "first_try": 0})
+                    r["calls"] += 1
+                    r["valid"] += bool(a.get("ok"))
+                    r["first_try"] += bool(a.get("ok")) and a.get("tries") == 1
+    out = []
+    for (tier, mode), r in sorted(rows.items()):
+        out.append({"tier": tier, "constraint": mode, **r, "first_try_share": round(r["first_try"] / r["calls"], 3)})
+    return {"stage": "llm", "records": records, "rows": out}
+
+
+def llm_table(res: dict[str, Any]) -> str:
+    lines = [f"{res['records']} text-tier records", "tier     constraint   calls  valid  first try  share"]
+    for r in res["rows"]:
+        lines.append(
+            f"{r['tier']:<8} {r['constraint']:<12} {r['calls']:>5}  {r['valid']:>5}  {r['first_try']:>9}  "
+            f"{r['first_try_share']:>5.0%}"
+        )
+    return "\n".join(lines)

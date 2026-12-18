@@ -22,6 +22,7 @@
   rushes showcase <run>                             deterministic layer-by-layer reel from a passed run
 
   rushes bench matte --clip PATH [--engines ...]    speed, memory, stability and halo per engine and backend
+  rushes bench llm --runs DIR ...                   share of structured LLM calls valid on the first try, per tier
 
   rushes contract                                   the JSON contract: commands, flags, error kinds, exit codes
   rushes qa <take-dir> --profile ...                the QA verdict of a run (out/qa.json)
@@ -167,6 +168,17 @@ def _sigterm_interrupts() -> None:
 
     if hasattr(signal, "SIGTERM") and threading.current_thread() is threading.main_thread():
         signal.signal(signal.SIGTERM, interrupt)
+
+
+def cmd_eval(args: argparse.Namespace) -> int:
+    from . import eval as ev  # noqa: PLC0415
+
+    corpus = ev.load_corpus(Path(args.corpus))
+    out = Path(args.out).resolve() if args.out else ev.default_out(corpus)
+    replay = {None: "record", "on": "replay", "strict": "strict"}[args.replay]
+    doc = ev.evaluate(corpus, out, replay=replay, force=args.force, only=args.only)
+    _out(args, doc, ev.table(doc) + f"\nresult: {out / 'eval.json'}")
+    return 0
 
 
 def cmd_draft(args: argparse.Namespace) -> int:
@@ -932,6 +944,12 @@ def cmd_bench(args: argparse.Namespace) -> int:
 
     builtin_ports()
     out = Path(args.out or "bench-out")
+    if args.stage == "llm":
+        if not args.runs:
+            raise RushesError("usage", "bench llm needs --runs", fix="pass --runs OUT_DIR [OUT_DIR ...] of finished runs")
+        res = _bench.llm_first_try([Path(r) for r in args.runs])
+        _out(args, res, _bench.llm_table(res))
+        return 0
     if not args.clip and not args.utilization:
         raise RushesError("usage", "bench needs --clip (or --utilization for the synthetic clip)", fix="pass --clip PATH")
     clip = Path(args.clip) if args.clip else _bench.synthetic_clip(out / "synthetic-1080p.mp4")
@@ -1448,6 +1466,17 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--force", action="store_true", help="ignore the cache")
     p.set_defaults(fn=cmd_draft)
 
+    p = sub.add_parser("eval", help="run a corpus of takes and report each clip's quality criteria (today: the QA gates)")
+    p.add_argument("corpus", help="a rushes.corpus/1 TOML file (examples/corpus/public.toml)")
+    common(p, profile=False)
+    p.add_argument("--out", help="results folder (default <corpus folder>/_eval/<corpus name>)")
+    p.add_argument("--only", nargs="+", metavar="CLIP", help="run only these clip ids")
+    p.add_argument("--force", action="store_true", help="ignore the stage cache")
+    p.add_argument(
+        "--replay", nargs="?", const="on", choices=["on", "strict"], help="answer model calls from each clip's reply cache"
+    )
+    p.set_defaults(fn=cmd_eval)
+
     p = sub.add_parser("status", help="stage table for a take")
     p.add_argument("take")
     common(p)
@@ -1637,9 +1666,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(fn=cmd_cache)
 
     p = sub.add_parser(
-        "bench", help="benchmark every engine and backend of a stage on a clip (matte: speed, memory, stability, halo)"
+        "bench",
+        help="benchmark every engine and backend of a stage on a clip (matte: speed, memory, stability, halo), "
+        "or structured LLM calls over finished runs (llm: share valid on the first try per tier)",
     )
-    p.add_argument("stage", choices=["matte"])
+    p.add_argument("stage", choices=["matte", "llm"])
+    p.add_argument("--runs", nargs="+", help="llm: run folders whose plan/package records are read")
     p.add_argument("--clip", help="the benchmark clip (default with --utilization: a synthetic 1080p clip)")
     p.add_argument("--engines", nargs="+", help="engine ids, optionally with params: matte/birefnet:model=portrait")
     p.add_argument("--backend", action="append", help="only this backend (repeatable; remote:cuda = the remote worker's)")
