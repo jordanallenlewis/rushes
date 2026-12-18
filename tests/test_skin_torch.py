@@ -195,9 +195,12 @@ def test_stage_on_torch_writes_the_numpy_frames_and_records(ctx_factory, tmp_pat
     main = _face_clip(tmp_path / "take.mkv", 30, blank_from=24)  # the last frames show nobody: the no-face path
     spans = [(0.1, 0.5), (0.6, 1.0)]
     out = {}
+    lanes = []
     for device in ("cpu", "torch"):
         monkeypatch.setenv("RUSHES_CACHE", str(tmp_path / f"cache-{device}"))
         ctx, _ = _ctx(ctx_factory, main, 1.0, spans, **{"skin.device": device, "skin.work_height": work_height})
+        set_lane = ctx.events.set_lane
+        monkeypatch.setattr(ctx.events, "set_lane", lambda lane, d=device, f=set_lane: (lanes.append((d, lane)), f(lane)))
         assert run_stage(ctx, load_stages()["skin"])
         doc = read_artifact(ctx.w("skin.json"), "skin")
         files = {f.name: _yuv(f, 0, count_frames(f)) for f in sorted(ctx.w("skin").glob("*.mkv"))}
@@ -205,6 +208,7 @@ def test_stage_on_torch_writes_the_numpy_frames_and_records(ctx_factory, tmp_pat
         shutil.rmtree(ctx.outdir)
     (doc_c, files_c), (doc_t, files_t) = out["cpu"], out["torch"]
     assert doc_c["device"] == "cpu" and doc_t["device"] == "torch:cpu"
+    assert lanes == [("torch", "cpu + gpu:torch:cpu")]  # the run view shows what ran the frames; the NumPy path stays cpu
     assert files_c.keys() == files_t.keys() and files_c
     for name in files_c:
         d = np.abs(files_c[name].astype(np.int16) - files_t[name].astype(np.int16))
