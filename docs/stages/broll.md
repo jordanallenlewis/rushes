@@ -19,9 +19,9 @@ Layer: picture. Runs after `picture`, before `audio`, `matte`, `skin`, `bokeh`, 
 
 | Reads | Writes |
 |---|---|
-| `work/ingest.json` (`broll`: each insert's file, probed), `work/edl.json`, `work/words.json`, `work/sentences.json`, the B-roll files, `work/edits_broll.json` (vetoes) | `work/broll.json` (`rushes.broll/1`), `work/broll/span-NNNN.mkv`, `work/overlays/broll.json` |
+| `work/ingest.json` (`broll`: each insert's file, probed), `work/edl.json`, `work/words.json`, `work/sentences.json`, the B-roll files and their `.focus.json` sidecars, `work/edits_broll.json` (vetoes) | `work/broll.json` (`rushes.broll/1`), `work/broll/span-NNNN.mkv`, `work/overlays/broll.json` |
 
-Profile keys: `broll.*` (see the profile reference), plus `render.width`, `render.height` and `picture.fit`.
+Profile keys: `broll.*` (see the profile reference), plus `render.width`, `render.height`, `picture.fit` and the caption band's keys (`rushes.caption_band.KEYS`).
 
 The take folder holds the A-roll and the B-roll files. Clips shared by many takes can live in one folder instead,
 `broll.library` (not searched recursively; a relative path is relative to the take folder): an insert whose glob
@@ -136,6 +136,39 @@ the span's `picture` in `work/broll.json`:
   globe, a held chart) gets a slow push-in, eased in and out (`ease-in-out`, centred, the moves stage's sub-pixel
   `perspective` path) from 1.0 to `broll.push_in` (1.06) over the span, never faster than 0.02 scale per second, so a
   short insert pushes less. `broll.push_in = 1` turns it off.
+
+**Focus push for screen recordings** (#300, `rushes.broll_focus`). A full-frame screen recording on a 390 px wide
+phone shows its UI about a fifth of its size: unreadable. An insert can say where the viewer should look:
+
+- `focus = [x, y, w, h]` on the insert (clip pixels): one box for the whole clip; or
+- a sidecar next to the clip, `<clip stem>.focus.json` (or `<clip file>.focus.json`): a list of `{t, x, y, w, h}`
+  (`t` in clip seconds, each box holding until the next; `w = 0` or `h = 0` asks for the whole picture again). The
+  profile's box wins over a sidecar.
+
+For each span, the boxes its window shows (following `playback`, `overrun` and `speed`, so a held or looped clip keeps
+the right box) become eased camera moves on the moves stage's renderer (`rushes.render.camera`, the same sub-pixel
+`perspective` path as the still push-in, which the focus push replaces). Each box is pushed in on until it fills
+`broll.focus_fill` (0.7) of the frame on its binding axis, at most `broll.focus_max_scale` (3x), with its centre in
+the middle of the rows above the caption band (`rushes.caption_band`, with the band's gap), so captions never sit on
+it. The crop stays inside the clip's picture: no pad, blur fill or edge comes into view. When the clip's edge keeps a
+box low, the push goes on until the box clears the band, while it still fits. Every move eases in and out (it starts
+and ends at rest) and lasts at least 0.5 s and long enough that no frame pans faster than `broll.focus_speed` frame
+widths per second or zooms faster than that in natural-log scale. A later box starts when the clip reaches it, after
+the previous move has settled; one that cannot settle before the span ends is left out with its reason
+(`picture.focus.left_out`), and a first push the span is too short for goes as far as it can at rest (`partial`).
+`picture.focus` in `broll.json` records the `moves` (span frames) and, per box, the `settled` state: `scale`, the box
+on screen, its width on a phone (`phone_px`) and `clear_of_band`. qa's `broll_focus_legible` fails a settled box
+narrower than `broll.focus_min_phone_px` (180 px, about half the phone) or left in the caption band
+(`info.broll_focus`, `info.broll_focus_small`). A focus push counts as movement for `broll_not_static`. Without a box
+or a sidecar nothing changes.
+
+**Screen entries.** `broll.screen` (or the insert's own `screen`) adds a short 3D entry: `tilt` rotates the recording
+plane about its vertical axis by `broll.screen_max_tilt_deg` (8, at most 12) and eases it flat and to full size over
+0.6 s; `fan` starts the window's top strip (its chrome, the top 8%) lifted in front of the content plane, which sits
+deeper, and settles both into one picture over 12-20 frames. Both use a real perspective transform (cubic) over a soft
+backdrop (the picture blurred and dimmed), so no black corner shows, and take at most a third of the span. Only the
+entry frames are composited: every later frame is the flat picture, pixel for pixel, so the read area is never shown
+below 1.0x once the entry ends. `flat` (the default) and a 0-degree tilt add nothing to the graph.
 
 qa measures the same on the master between each span's crossfades: `broll_no_bars` fails a pillarbox or letterbox
 (unless `broll.fit = "contain"`), and `broll_not_static` fails a still picture without a push-in on screen longer than

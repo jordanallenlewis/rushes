@@ -1025,7 +1025,7 @@ SPEC: dict[str, dict[str, tuple]] = {
         "inserts": (
             D,
             "Insert name -> { file, phrases, kind, min_s, max_s, min_read_s, window, at_s, years, cumulative, "
-            'playback, overrun, layout, transition_s }, e.g. "map" = { file = "screen-*", phrases = ["the map"] }. '
+            'playback, overrun, layout, transition_s, focus, screen }, e.g. "map" = { file = "screen-*", phrases = ["the map"] }. '
             "file: glob in the take folder (kept out of ingest.main and ingest.cam); phrases: spoken words that place "
             "it (case-insensitive, the last word a prefix); kind: data (a chart or map to read: stays up min_read_s, "
             "eased in and out) or footage; min_s / max_s: span length (default 4 / 14); min_read_s: a data span runs "
@@ -1041,7 +1041,10 @@ SPEC: dict[str, dict[str, tuple]] = {
             "(B-roll only); transition_s: this insert's crossfade (data: 0.2 s eased; -1 = default); generate: a prompt "
             "for a clip made by the generation provider (generate.enabled) when file matches nothing (or is unset), "
             "generate_s long (default 5 s): kind footage, always screen+cam, labelled generated in broll.json, left "
-            "out when no provider can make it.",
+            "out when no provider can make it. focus: [x, y, w, h] in clip pixels, the part of a screen recording "
+            "that matters; the picture pushes in on it (broll.focus_fill) clear of the caption band (a <clip>.focus.json "
+            "sidecar of {t, x, y, w, h} entries gives a track instead; this box wins); screen: flat, tilt or fan, this "
+            "insert's entry (default broll.screen).",
             {
                 "additionalProperties": {
                     "type": "object",
@@ -1064,6 +1067,8 @@ SPEC: dict[str, dict[str, tuple]] = {
                         "playback": {"type": S, "enum": ["restart", "continue"]},
                         "overrun": {"type": S, "enum": ["hold", "slow", "loop"]},
                         "layout": {"type": S, "enum": ["screen+cam", "screen"]},
+                        "focus": {"type": L, "items": {"type": F, "minimum": 0}, "minItems": 4, "maxItems": 4},
+                        "screen": {"type": S, "enum": ["flat", "tilt", "fan"]},
                     },
                 }
             },
@@ -1110,6 +1115,38 @@ SPEC: dict[str, dict[str, tuple]] = {
             "broll_not_static gate: the longest a still B-roll picture may stay on screen without a push-in (seconds).",
             {"minimum": 0},
         ),
+        "focus_fill": (
+            F,
+            "broll: a focus box (an insert's focus or its clip's .focus.json) is pushed in on until it fills this share "
+            "of the frame on its binding axis, centred above the caption band, the crop kept inside the clip.",
+            {"minimum": 0.2, "maximum": 0.95},
+        ),
+        "focus_max_scale": (
+            F,
+            "broll: a focus push never scales the picture past this (a tiny box stays small: the "
+            "broll_focus_legible gate says so).",
+            {"minimum": 1, "maximum": 6},
+        ),
+        "focus_speed": (
+            F,
+            "broll: the fastest a focus move may pan (frame widths per second) or zoom (natural-log scale per second) "
+            "on any frame; every move eases in and out.",
+            {"minimum": 0.05, "maximum": 4},
+        ),
+        "focus_min_phone_px": (
+            F,
+            "broll_focus_legible gate: a focus box the push settles on must be at least this wide on a 390 px wide "
+            "phone (0 = off).",
+            {"minimum": 0, "maximum": 390},
+        ),
+        "screen": (
+            S,
+            "broll: how an insert enters: flat (as it is), tilt (the recording plane eases flat from "
+            "broll.screen_max_tilt_deg over 0.6 s) or fan (its top strip and content settle from apart in depth over "
+            "12-20 frames); both over a blurred fill of itself. An insert's own screen wins.",
+            {"enum": ["flat", "tilt", "fan"]},
+        ),
+        "screen_max_tilt_deg": (F, "broll: the tilt entry's starting angle (degrees).", {"minimum": 0, "maximum": 12}),
     },
     "layout": {
         "enabled": (

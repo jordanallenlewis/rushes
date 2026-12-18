@@ -204,7 +204,7 @@
           },
           "picture": {
             "type": "object",
-            "description": "the window's measured look and what the stage did: bars (pillarbox/letterbox shares), motion (mean luma change over 1 s), still, fit (cover | blur | null: picture.fit), box (the picture inside the bars, normalised x, y, w, h), push ([1.0, end scale] or null)"
+            "description": "the window's measured look and what the stage did: bars (pillarbox/letterbox shares), motion (mean luma change over 1 s), still, fit (cover | blur | null: picture.fit), box (the picture inside the bars, normalised x, y, w, h), push ([1.0, end scale] or null); focus (rushes.broll_focus: moves, settled boxes with scale, phone_px and clear_of_band, left_out, source) when the insert has a focus box or track; screen (mode, max_tilt_deg, frames) for a tilt or fan entry"
           },
           "min_on_screen_s": {
             "type": "number",
@@ -229,6 +229,11 @@
       "type": "number",
       "minimum": 0,
       "description": "broll.min_on_screen_s: the profile's on-screen floor for every span (seconds)"
+    },
+    "focus_min_phone_px": {
+      "type": "number",
+      "minimum": 0,
+      "description": "broll.focus_min_phone_px: qa's broll_focus_legible floor for a settled focus box's width on a 390 px phone"
     }
   },
   "additionalProperties": false

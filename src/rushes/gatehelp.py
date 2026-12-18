@@ -338,6 +338,14 @@ GATE_HELP: dict[str, GateHelp] = {
         "Give the insert (broll.inserts.<name>) a shorter transition_s, a larger max_s or a smaller min_read_s, "
         "or let the speaker say more over it.",
     ),
+    "broll_focus_legible": GateHelp(
+        "A screen-recording insert's focus box settles narrower than broll.focus_min_phone_px on a 390 px wide phone, "
+        "so its UI will not read there, or it is left under the caption band (the clip's edge kept the push from lifting "
+        "it clear); qa.json info.broll_focus_small lists the spans, clip times and phone widths "
+        "and info.broll_focus every settled box.",
+        "Give the insert (broll.inserts.<name>.focus or the clip's .focus.json) a tighter box, raise broll.focus_fill "
+        "or broll.focus_max_scale, or lower broll.focus_min_phone_px to accept it.",
+    ),
     "broll_min_on_screen": GateHelp(
         "A B-roll insert is on screen for less than its floor (broll.min_on_screen_s, longer for a busy picture, or the "
         "insert's min_s when larger), so it flashes by before a viewer takes it in; qa.json info.broll_too_short lists "

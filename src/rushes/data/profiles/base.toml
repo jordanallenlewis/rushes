@@ -253,6 +253,12 @@ fit = "auto"
 push_in = 1.06
 static_motion = 10.0
 max_static_s = 3.0
+focus_fill = 0.7
+focus_max_scale = 3.0
+focus_speed = 0.8
+focus_min_phone_px = 180.0
+screen = "flat"
+screen_max_tilt_deg = 8.0
 
 [broll.inserts]
 

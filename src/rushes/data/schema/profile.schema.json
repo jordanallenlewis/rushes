@@ -1732,7 +1732,7 @@
     },
     "inserts": {
      "type": "object",
-     "description": "Insert name -> { file, phrases, kind, min_s, max_s, min_read_s, window, at_s, years, cumulative, playback, overrun, layout, transition_s }, e.g. \"map\" = { file = \"screen-*\", phrases = [\"the map\"] }. file: glob in the take folder (kept out of ingest.main and ingest.cam); phrases: spoken words that place it (case-insensitive, the last word a prefix); kind: data (a chart or map to read: stays up min_read_s, eased in and out) or footage; min_s / max_s: span length (default 4 / 14); min_read_s: a data span runs on through the next sentences to at least this fully visible (fades not counted), or is left out (default 8 for data, capped at max_s, -1 = default); any insert whose picture is dense with text, axes or outlines is a data visual too and stays up its measured read time (2.5-8 s), above max_s if need be, unless min_read_s is set (0 or more: it wins, for a fast montage); window: which part of the clip shows: auto (a time hint, a spoken year, the end of a cumulative animation, else the start), start or end; at_s: clip second the window starts at (-1 = none); years: [first, last] year the clip runs through, so a spoken year or decade picks the window; cumulative: the animation builds up to its end (auto shows the end); playback: restart (from the clip start each time) or continue; overrun: hold (freeze the last frame), slow (stretch the window down to half speed, then hold) or loop (crossfaded); layout: screen+cam (the speaker in the camoverlay card over it) or screen (B-roll only); transition_s: this insert's crossfade (data: 0.2 s eased; -1 = default); generate: a prompt for a clip made by the generation provider (generate.enabled) when file matches nothing (or is unset), generate_s long (default 5 s): kind footage, always screen+cam, labelled generated in broll.json, left out when no provider can make it.",
+     "description": "Insert name -> { file, phrases, kind, min_s, max_s, min_read_s, window, at_s, years, cumulative, playback, overrun, layout, transition_s, focus, screen }, e.g. \"map\" = { file = \"screen-*\", phrases = [\"the map\"] }. file: glob in the take folder (kept out of ingest.main and ingest.cam); phrases: spoken words that place it (case-insensitive, the last word a prefix); kind: data (a chart or map to read: stays up min_read_s, eased in and out) or footage; min_s / max_s: span length (default 4 / 14); min_read_s: a data span runs on through the next sentences to at least this fully visible (fades not counted), or is left out (default 8 for data, capped at max_s, -1 = default); any insert whose picture is dense with text, axes or outlines is a data visual too and stays up its measured read time (2.5-8 s), above max_s if need be, unless min_read_s is set (0 or more: it wins, for a fast montage); window: which part of the clip shows: auto (a time hint, a spoken year, the end of a cumulative animation, else the start), start or end; at_s: clip second the window starts at (-1 = none); years: [first, last] year the clip runs through, so a spoken year or decade picks the window; cumulative: the animation builds up to its end (auto shows the end); playback: restart (from the clip start each time) or continue; overrun: hold (freeze the last frame), slow (stretch the window down to half speed, then hold) or loop (crossfaded); layout: screen+cam (the speaker in the camoverlay card over it) or screen (B-roll only); transition_s: this insert's crossfade (data: 0.2 s eased; -1 = default); generate: a prompt for a clip made by the generation provider (generate.enabled) when file matches nothing (or is unset), generate_s long (default 5 s): kind footage, always screen+cam, labelled generated in broll.json, left out when no provider can make it. focus: [x, y, w, h] in clip pixels, the part of a screen recording that matters; the picture pushes in on it (broll.focus_fill) clear of the caption band (a <clip>.focus.json sidecar of {t, x, y, w, h} entries gives a track instead; this box wins); screen: flat, tilt or fan, this insert's entry (default broll.screen).",
      "additionalProperties": {
       "type": "object",
       "additionalProperties": false,
@@ -1825,6 +1825,23 @@
          "screen+cam",
          "screen"
         ]
+       },
+       "focus": {
+        "type": "array",
+        "items": {
+         "type": "number",
+         "minimum": 0
+        },
+        "minItems": 4,
+        "maxItems": 4
+       },
+       "screen": {
+        "type": "string",
+        "enum": [
+         "flat",
+         "tilt",
+         "fan"
+        ]
        }
       }
      }
@@ -1895,6 +1912,45 @@
      "type": "number",
      "description": "broll_not_static gate: the longest a still B-roll picture may stay on screen without a push-in (seconds).",
      "minimum": 0
+    },
+    "focus_fill": {
+     "type": "number",
+     "description": "broll: a focus box (an insert's focus or its clip's .focus.json) is pushed in on until it fills this share of the frame on its binding axis, centred above the caption band, the crop kept inside the clip.",
+     "minimum": 0.2,
+     "maximum": 0.95
+    },
+    "focus_max_scale": {
+     "type": "number",
+     "description": "broll: a focus push never scales the picture past this (a tiny box stays small: the broll_focus_legible gate says so).",
+     "minimum": 1,
+     "maximum": 6
+    },
+    "focus_speed": {
+     "type": "number",
+     "description": "broll: the fastest a focus move may pan (frame widths per second) or zoom (natural-log scale per second) on any frame; every move eases in and out.",
+     "minimum": 0.05,
+     "maximum": 4
+    },
+    "focus_min_phone_px": {
+     "type": "number",
+     "description": "broll_focus_legible gate: a focus box the push settles on must be at least this wide on a 390 px wide phone (0 = off).",
+     "minimum": 0,
+     "maximum": 390
+    },
+    "screen": {
+     "type": "string",
+     "description": "broll: how an insert enters: flat (as it is), tilt (the recording plane eases flat from broll.screen_max_tilt_deg over 0.6 s) or fan (its top strip and content settle from apart in depth over 12-20 frames); both over a blurred fill of itself. An insert's own screen wins.",
+     "enum": [
+      "flat",
+      "tilt",
+      "fan"
+     ]
+    },
+    "screen_max_tilt_deg": {
+     "type": "number",
+     "description": "broll: the tilt entry's starting angle (degrees).",
+     "minimum": 0,
+     "maximum": 12
     }
    }
   },

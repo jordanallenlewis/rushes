@@ -94,6 +94,8 @@ INSERT_DEFAULTS = {
     "years": [],
     "cumulative": False,
     "transition_s": None,
+    "focus": None,
+    "screen": None,
 }
 KINDS = ("data", "footage")
 WINDOWS = ("auto", "start", "end")
@@ -778,6 +780,6 @@ def picture_plan(bars: dict[str, float], mot: float, dur_s: float, src: tuple[in
 
 
 def still_spans(shown: list[dict], max_static_s: float) -> list[dict]:
-    """qa: the spans (``{"id", "seconds", "still", "push"}``) that show a still picture without a push-in for longer
-    than ``max_static_s``."""
-    return [s for s in shown if s["seconds"] > max_static_s and s["still"] and not s.get("push")]
+    """qa: the spans (``{"id", "seconds", "still", "push", "focus"}``) that show a still picture without a push-in
+    (or a focus push) for longer than ``max_static_s``."""
+    return [s for s in shown if s["seconds"] > max_static_s and s["still"] and not s.get("push") and not s.get("focus")]

@@ -21,8 +21,11 @@ import shutil
 from pathlib import Path
 
 from .. import broll as B
+from .. import broll_focus as F
 from .. import overlays
 from ..artifacts import read_artifact, schema_id, write_artifact
+from ..caption_band import KEYS as BAND_KEYS
+from ..caption_band import reserved
 from ..hardware import mezzanine_encoder
 from ..media import cfr_filter, count_frames, output_colour, probe, video_stream
 from ..pipeline import Ctx, StageFailed, stage
@@ -83,7 +86,8 @@ def _inputs(ctx: Ctx) -> list[Path]:
     except StageFailed:
         recs = {}
     files = [Path(b["file"]) for b in recs.values() if Path(b.get("file", "")).is_file()]
-    return paths + files + broll_edits(ctx)
+    sidecars = [f for f in (F.sidecar(c) for c in files) if f is not None]  # focus tracks (rushes.broll_focus)
+    return paths + files + sidecars + broll_edits(ctx)
 
 
 def load_spans(ctx) -> list[dict]:  # noqa: ANN001
@@ -160,8 +164,19 @@ def clip_filter(
         chain = chain.replace("[in]", f"[in]{crop}", 1)
     g.append(chain)
     push = pic.get("push")
-    mv = move_filter([Seg(0, n, float(push[0]), float(push[1]))], 0, n) if push else ""  # eased, centred, sub-pixel
-    g.append(f"[fit]{mv + ',' if mv else ''}format=yuv420p[v]")
+    focus = (pic.get("focus") or {}).get("moves")
+    if focus:  # the focus push: eased moves onto the boxes that matter (rushes.broll_focus), same renderer
+        mv = move_filter(F.segments(focus), 0, n)
+    else:
+        mv = move_filter([Seg(0, n, float(push[0]), float(push[1]))], 0, n) if push else ""  # eased, centred, sub-pixel
+    scr = pic.get("screen") or {}
+    entry = F.screen_entry(str(scr.get("mode") or "flat"), n, fps, W, H, float(scr.get("max_tilt_deg") or 0.0), "mv", "se")
+    if entry:
+        g.append(f"[fit]{mv or 'null'}[mv]")
+        g.append(entry)
+        g.append("[se]format=yuv420p[v]")
+    else:
+        g.append(f"[fit]{mv + ',' if mv else ''}format=yuv420p[v]")
     return inputs, ";".join(g)
 
 
@@ -240,7 +255,7 @@ def render_clip(
 @stage(
     "broll",
     version=2,
-    reads=["broll", "render.width", "render.height", "picture.fit"],
+    reads=["broll", "render.width", "render.height", "picture.fit", *BAND_KEYS],
     inputs=_inputs,
     outputs=["work/broll.json"],
     tool="ffmpeg",
@@ -320,6 +335,21 @@ def broll(ctx: Ctx) -> None:
         "push_in": float(ctx.p("broll.push_in", B.PUSH_IN)),
         "static_motion": float(ctx.p("broll.static_motion", B.STATIC_MOTION)),
     }
+    focus_cfg = {k: ctx.p(f"broll.{k}") for k in ("focus_fill", "focus_max_scale", "focus_speed")}
+    band = reserved(ctx, "broll")
+    band_box = band.box if band is not None else None
+    tracks = {}
+    for k in sorted(usable):
+        try:
+            tracks[k] = F.track(usable[k].get("focus"), found[k]["file"])
+        except ValueError as e:
+            raise StageFailed(
+                f"broll insert {k!r}: {e}", fix="fix the focus box (broll.inserts.<name>.focus) or the clip's .focus.json"
+            ) from None
+        if tracks[k][1]:
+            log(f"broll: insert {k!r} focus track from {tracks[k][1]} ({len(tracks[k][0])} box(es))")
+    screen_default = str(ctx.p("broll.screen", "flat") or "flat")
+    max_tilt = float(ctx.p("broll.screen_max_tilt_deg", F.MAX_TILT_DEG))
     for n, sp in enumerate(p.spans):
         sp["file"] = found[sp["insert"]]["file"]
         if found[sp["insert"]].get("generated"):  # provenance: this span shows generated media (rushes#259)
@@ -327,6 +357,27 @@ def broll(ctx: Ctx) -> None:
         frames, src_size = window_frames(sp, clip_frames[sp["insert"]], fps)
         dur = (int(sp["f1"]) - int(sp["f0"])) / fps
         sp["picture"] = B.picture_plan(B.bar_shares(frames), B.motion(frames, fps), dur, src_size, (W, H), look)
+        pic = sp["picture"]
+        entries = tracks[sp["insert"]][0]
+        if entries:
+            how = {"cover": "crop", "blur": "blur"}.get(pic.get("fit") or "", fit)
+            content = F.content_box(src_size, pic.get("box"), how, (W, H))
+            foc = F.plan(
+                entries, sp, clip_frames[sp["insert"]], fps, content, band_box, focus_cfg, src_size, pic.get("box"), how, (W, H)
+            )
+            if foc is not None:
+                pic["focus"] = foc | {"source": tracks[sp["insert"]][1]}
+                if foc["moves"]:
+                    pic["push"] = None  # the focus moves the picture: no still push-in on top
+                for row in foc["left_out"]:
+                    log(f"broll: {sp['id']} focus box at clip {row['t']} s left out: {row['reason']}")
+        mode = str(usable[sp["insert"]].get("screen") or screen_default)
+        if mode != "flat":
+            pic["screen"] = {
+                "mode": mode,
+                "max_tilt_deg": max_tilt,
+                "frames": F.entry_frames(mode, fps, int(sp["f1"]) - int(sp["f0"])),
+            }
         dst = out_dir / f"span-{n:04d}.mkv"
         render_clip(sp, clip_frames[sp["insert"]], fps, fit, (W, H), colour, xfade, dst)
         dur = (int(sp["f1"]) - int(sp["f0"])) / fps
@@ -354,6 +405,7 @@ def broll(ctx: Ctx) -> None:
         "fps": fps,
         "transition_s": xfade,
         "min_on_screen_s": float(cfg["min_on_screen_s"] if cfg["min_on_screen_s"] is not None else B.DEFAULTS["min_on_screen_s"]),
+        "focus_min_phone_px": float(ctx.p("broll.focus_min_phone_px", F.FOCUS_MIN_PHONE_PX)),
         "inserts": {
             k: B.insert_cfg(v, reads[k])
             | {"file": found[k]["file"], "frames": clip_frames[k], "detail": dense[k]}
@@ -384,7 +436,9 @@ def broll_gates(doc: dict) -> tuple[dict, dict]:
     visual fully visible (fades not counted) for at least its read time; ``broll_min_on_screen``, every span on screen
     for at least its floor (``broll.min_on_screen_s``, or the span's own recorded floor; a montage shot, which cuts
     straight to the next picture, has none), with every insert's duration
-    in ``info.broll_insert_durations``. A broll.json written before the floor existed is not judged on it."""
+    in ``info.broll_insert_durations``. A broll.json written before the floor existed is not judged on it.
+    ``broll_focus_legible``: every focus box a span settles on is at least ``broll.focus_min_phone_px`` wide on a
+    390 px phone (``rushes.broll_focus``; ``info.broll_focus``, ``info.broll_focus_small``)."""
     spans = doc.get("spans") or []
     fps = float(doc.get("fps") or 30.0)
     gates: dict = {}
@@ -410,6 +464,17 @@ def broll_gates(doc: dict) -> tuple[dict, dict]:
         gates["broll_readable"] = not short
         if short:
             info["broll_unreadable"] = short
+    if any(((s.get("picture") or {}).get("focus") or {}).get("settled") for s in spans):
+        min_px = float(doc.get("focus_min_phone_px", F.FOCUS_MIN_PHONE_PX))
+        small = F.illegible(spans, min_px)
+        gates["broll_focus_legible"] = not small
+        info["broll_focus"] = [
+            {"id": s.get("id"), "insert": s.get("insert"), "settled": s["picture"]["focus"]["settled"]}
+            for s in spans
+            if ((s.get("picture") or {}).get("focus") or {}).get("settled")
+        ]
+        if small:
+            info["broll_focus_small"] = small
     if len(spans) >= 2:
         bad = B.flashes(spans, fps)
         gates["broll_no_flash"] = not bad

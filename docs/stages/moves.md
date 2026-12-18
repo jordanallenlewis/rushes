@@ -144,6 +144,10 @@ frame, mixes it in and drops it, so the windows together equal one window. QA fa
 and a `no visible jump` cut with no measured `jump_px`. B-roll hides a cut only in a span's opaque frames
 (`rushes.broll.opaque_frames`); a `screen+cam` span, whose presenter card shows the A-roll without the moves, hides no cut while `camoverlay.enabled` is on (that setting is part of the moves key). A covered cut eligible for a dissolve inside such a card is tagged `cuts[].card`; camoverlay then mixes the 2-frame dissolve into the card's own pieces (the styled RGBA frames: picture, cut-out silhouette and shadow alike) (same frame count, `camoverlay.json` `dissolves`), and `moves_jump_cuts` counts the cut as covered only when that record exists.
 
+Moves never run on a B-roll insert's own picture. A screen recording's push toward the UI that matters (its focus
+box or `.focus.json` track) and its optional tilt or fan entry are planned by the broll stage on the same renderer
+(`rushes.render.camera`): see [broll](broll.md) "Focus push for screen recordings".
+
 With `moves.cover_screen_cuts = true` (the default), every visible cut between screen pieces gets deterministic
 coverage even though the main rush has no face. The planner alternates wide screen framing with a subtle zoom toward
 the known salient region (centred when none is known), capped by `moves.max_upscale`. When the camera overlay is

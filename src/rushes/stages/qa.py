@@ -951,6 +951,7 @@ def broll_picture_gate(r: QARun) -> None:
             "motion": mot,
             "still": bool(pic["still"]) if "still" in pic else mot < still_below,
             "push": pic.get("push"),
+            "focus": bool((pic.get("focus") or {}).get("moves")),
             "bars": bars,
         }
         shown.append(row)
