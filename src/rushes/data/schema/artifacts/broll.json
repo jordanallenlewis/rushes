@@ -205,6 +205,11 @@
           "picture": {
             "type": "object",
             "description": "the window's measured look and what the stage did: bars (pillarbox/letterbox shares), motion (mean luma change over 1 s), still, fit (cover | blur | null: picture.fit), box (the picture inside the bars, normalised x, y, w, h), push ([1.0, end scale] or null)"
+          },
+          "min_on_screen_s": {
+            "type": "number",
+            "minimum": 0,
+            "description": "this span's on-screen floor: the larger of the insert's min_s and broll.min_on_screen_s scaled by picture detail"
           }
         },
         "additionalProperties": true
@@ -215,6 +220,11 @@
       "items": {
         "type": "object"
       }
+    },
+    "min_on_screen_s": {
+      "type": "number",
+      "minimum": 0,
+      "description": "broll.min_on_screen_s: the profile's on-screen floor for every span (seconds)"
     }
   },
   "additionalProperties": false

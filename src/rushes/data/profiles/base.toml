@@ -248,6 +248,7 @@ min_gap_s = 15.0
 lead_s = 0.2
 merge_gap_s = 2.0
 join_guard_s = 0.3
+min_on_screen_s = 2.5
 transition_s = 0.2
 fit = "auto"
 push_in = 1.06
@@ -331,6 +332,8 @@ mode = "running"
 burn = true
 clean_repeats = true
 style = "clean"
+highlight = "auto"   # spoken / keywords / both; auto follows style (highlight = spoken, clean = keywords)
+keyword_colour = ""  # highlight = both: the keywords' colour; empty = a light tint opposite the accent
 max_chars = 32
 lines = 2
 size = 0.05          # v0.3: heavier and a touch larger, readable over bright windows (was 0.045, regular weight)

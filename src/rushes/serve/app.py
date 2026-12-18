@@ -33,6 +33,7 @@ from .. import projects
 from ..contract import RushesError, envelope
 from ..profiles import ProfileError
 from ..setkeys import is_safe_set_key
+from ..util import jload
 from . import guard, home, spec
 from . import media as media_mod
 from .guard import Refused, check_host, check_origin, confine, cookie_name, safe_name, token_ok
@@ -735,7 +736,7 @@ def build_app(cfg: Config) -> Starlette:
         p = in_run(run, "out/qa.json", f"{rerun_cmd(take, prof)} --to qa")
         if not p.is_file():
             raise _NotFound("out/qa.json", f"{rerun_cmd(take, prof)} --to qa")
-        return _ok("serve qa", json.loads(p.read_text()))
+        return _ok("serve qa", jload(p))
 
     def ingest_settings(prof: str) -> dict:
         """The profile's [ingest] main / audio globs and audio_track, as a run of this server would read them (the
@@ -773,7 +774,7 @@ def build_app(cfg: Config) -> Starlette:
         p = in_run(run, rel, f"{rerun_cmd(take, prof)} --to cut")
         if not p.is_file():
             raise _NotFound(rel, f"{rerun_cmd(take, prof)} --to cut")
-        return _ok("serve data", json.loads(p.read_text()))
+        return _ok("serve data", jload(p))
 
     # -------------------------------------------------------------------------------- media
 
@@ -1522,7 +1523,7 @@ def _sources(media: list[Path], ingest: Path | None) -> list[dict]:
     video_delays: dict = {}
     if ingest is not None:
         try:
-            ing = json.loads(ingest.read_text())
+            ing = jload(ingest)
             for role, key in (("main", "main"), ("cam", "cam"), ("audio", "audio_file")):
                 if ing.get(key):
                     roles[Path(ing[key]).name] = role
@@ -1564,8 +1565,8 @@ def _state(od: Path) -> str:
     if p is None or not p.is_file():
         return "none"
     try:
-        stages = json.loads(p.read_text()).get("stages", {})
-    except ValueError:
+        stages = jload(p).get("stages", {})
+    except (OSError, ValueError):
         return "none"
     if any(v.get("status") == "failed" for v in stages.values()):
         return "failed"

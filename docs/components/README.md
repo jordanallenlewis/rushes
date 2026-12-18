@@ -38,3 +38,4 @@ Generated from `components/registry.yaml` by `rushes deps docs`. Do not edit by 
 | [voiceover](voiceover.md) | Kokoro-82M |
 | [skills](skills.md) | auto-editor official skills, HyperFrames skills, Remotion official skills, video-use rules + timeline_view, Scarlet editing-intent skills, YouTube strategy skills, kenneth-liao ai-launchpad skills, charlie947 social-media-skills, Animation / SFX skills |
 | [framework](framework.md) | Scarlet, OpenMontage, davinci-resolve-mcp |
+| [bokeh](bokeh.md) | PyTorch |

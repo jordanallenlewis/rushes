@@ -176,6 +176,7 @@ SAFE_SET_KEYS: frozenset[str] = frozenset(
         "captions.burn",
         "captions.clean_repeats",
         "captions.style",
+        "captions.highlight",
         "captions.max_chars",
         "captions.lines",
         "captions.size",

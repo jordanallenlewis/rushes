@@ -89,7 +89,10 @@ def which(name: str) -> str | None:
 
 
 def jload(p: str | Path) -> Any:
-    return json.loads(Path(p).read_text())
+    """Parse the JSON file ``p``; safe against a concurrent atomic replace (``cache.read_text_shared``)."""
+    from .cache import read_text_shared  # noqa: PLC0415
+
+    return json.loads(read_text_shared(p))
 
 
 def jsonable(v: Any) -> Any:

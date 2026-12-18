@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import re
 from collections import Counter
 from dataclasses import asdict, dataclass
@@ -10,6 +9,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from .contract import RushesError
+from .util import jload
 
 Status = Literal["match", "close", "differs"]
 _DECISION_ID = re.compile(r"^[a-z][a-z0-9_-]*(?::[a-z][a-z0-9_-]*)*:[0-9a-f]{10,}(?:-[0-9]+)?$")
@@ -32,7 +32,7 @@ def _load(root: Path, candidates: tuple[str, ...]) -> Any | None:
         if not path.is_file():
             continue
         try:
-            return json.loads(path.read_text())
+            return jload(path)
         except (OSError, ValueError) as exc:
             raise RushesError("bad_input", f"{path}: invalid JSON ({exc})", fix="rebuild or fix the recorded run") from None
     return None

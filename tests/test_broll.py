@@ -102,7 +102,7 @@ def test_sting_edges_stop_spans_and_prevent_merging_across_the_gap():
         11.5,
         FPS,
         inserts,
-        {"merge_gap_s": 2.0, "min_gap_s": 0.0, "max_per_min": 10, "join_guard_s": 0.0, "lead_s": 0.0},
+        {"merge_gap_s": 2.0, "min_gap_s": 0.0, "max_per_min": 10, "join_guard_s": 0.0, "lead_s": 0.0, "min_on_screen_s": 0.0},
     )
     assert [(s["f0"], s["f1"]) for s in got.spans] == [(120, 150), (198, 228)]
     assert all(not (s["f0"] < 150 and s["f1"] > 150) for s in got.spans)
@@ -191,7 +191,8 @@ def test_span_invariants(cuts, hits, min_s, extra, gap, per_min):
     prev = None
     for k, sp in enumerate(p.spans):
         n = sp["f1"] - sp["f0"]
-        assert round(min_s * FPS) <= n <= round((min_s + extra) * FPS) + 1
+        floor = max(min_s, 2.5)  # the insert's min_s or broll.min_on_screen_s, the stricter (#407)
+        assert round(floor * FPS) <= n <= round(max(min_s + extra, floor) * FPS) + 1
         assert 0 <= sp["f0"] and sp["f1"] <= round(runtime * FPS)
         assert all(abs(sp["out0"] - j) >= 0.3 - 1 / FPS for j in joins), (sp, joins)
         if prev is not None:
@@ -657,7 +658,9 @@ def _montage(gap_words: int):  # noqa: ANN202
     """'heat' spans 1.0 s from its word; 'rain' starts ``gap_words`` words (0.4 s each) after the first span would
     have reached it: a 1.2 s start for one filler word, so the A-roll between them is a few frames."""
     w = _words("heat " + " ".join(["so"] * (2 + gap_words)) + " rain and more words to end the thought here now .")
-    return _plan(w, _sents(w, [len(w) - 1]), [(0.0, 12.0)], MONTAGE, min_gap_s=0.0, lead_s=0.0, join_guard_s=0.0)
+    return _plan(
+        w, _sents(w, [len(w) - 1]), [(0.0, 12.0)], MONTAGE, min_gap_s=0.0, lead_s=0.0, join_guard_s=0.0, min_on_screen_s=0.0
+    )
 
 
 def test_montage_spans_butt_join_with_no_frame_of_the_speaker_between():

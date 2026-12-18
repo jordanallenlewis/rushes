@@ -84,6 +84,20 @@
               },
               "face_under_slots": {"type": "number", "minimum": 0},
               "surface_alpha": {"type": "number", "minimum": 0, "maximum": 1, "description": "background = surface: the rendered clip's lowest alpha over the element areas (end_screen_clear needs it opaque when a face is under them)."},
+              "text_fit": {
+                "type": "object",
+                "description": "How the sign-off title and subtitle sit in the text band (never cut short): the font step the template applies (size), the wrapped line counts, the block height and the band size in output px, and whether it fits (qa's end_screen_clear).",
+                "required": ["size", "title_lines", "subtitle_lines", "fits"],
+                "properties": {
+                  "size": {"type": "number"},
+                  "title_lines": {"type": "integer", "minimum": 0},
+                  "subtitle_lines": {"type": "integer", "minimum": 0},
+                  "height_px": {"type": "number"},
+                  "band_px": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2},
+                  "fits": {"type": "boolean"}
+                },
+                "additionalProperties": false
+              },
               "frame": {"type": "array", "items": {"type": "integer"}, "minItems": 2, "maxItems": 2}
             },
             "additionalProperties": false

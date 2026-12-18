@@ -39,8 +39,17 @@ with audio is muted (`muted = true`).
    the spoken item and its caption, not mid-phrase) and runs to the end of that word's sentence
    (its last kept word). It is then clamped to the insert's `[min_s, max_s]`, to the chapter it starts in (an EDL
    chapter boundary) and to the runtime. If its start falls within `broll.join_guard_s` (0.3 s) of a cut join, it
-   moves to just after the join. The edges snap to output frames. A span that ends up shorter than `min_s` is dropped
-   with its reason.
+   moves to just after the join. The edges snap to output frames.
+
+   **On-screen floor** (#407). Every span stays on screen at least `broll.min_on_screen_s` (2.5 s; 0 = no floor),
+   up to `BUSY_EXTRA_S` (1.5 s) longer for a busy or detailed picture (scaled by its measured `detail`, full at
+   0.06), or the insert's `min_s` when that is larger; a smaller `max_s` is raised to it. A span whose sentence ends
+   before the floor runs on to the next phrase boundary past it (a sentence end, or a pause of `PAUSE_S`, 0.25 s,
+   between two kept words), and is padded to the floor only when no boundary is in reach. A span that still cannot
+   reach its floor (a chapter, a section break or the video ends) is dropped with its reason, never cut short; so is
+   a span whose floor runs into the next insert's phrase ("would flash by"), and the later one keeps its place.
+   Each span records its floor (`min_on_screen_s`). qa's `broll_min_on_screen` fails any span on screen for less
+   than its floor and lists every insert's duration (`info.broll_insert_durations`, `info.broll_too_short`).
 
    A **data** insert (`kind = "data"`, the default: a chart or a map that viewers read) must stay up long enough to
    read. It runs on through the following sentences until it has been up `min_read_s` (8 s by default), ending on a
@@ -57,8 +66,10 @@ with audio is muted (`muted = true`).
    kind, with a read time of 2.5 s plus 20 s per unit of detail over 0.06, at most 8 s (`read_time`;
    `broll.json` `inserts.<name>.detail`, `read_measured_s`). The read time counts only fully visible frames: the span
    is lengthened by its fades (and the two frames' margin `opaque_frames` keeps), and a measured read time wins over
-   a smaller `max_s` (the reason says "max_s raised to its read time"; a declared `min_read_s` stays capped at
-   `max_s`). Narration order is never changed to make room: a data visual that cannot stay up its read time before
+   a smaller `max_s` (the reason says "max_s raised to its read time"). A `min_read_s` the profile sets on the insert
+   (0 or more, capped at `max_s`) is the editor's call and wins over the measured read time, for a fast montage of busy
+   screens (`broll.json` `inserts.<name>.read_declared`; the span's `length` names both); unset or -1 keeps the
+   measured floor. Narration order is never changed to make room: a data visual that cannot stay up its read time before
    the next B-roll's phrase is spoken is left out ("too quick to read"), and the later one keeps its place. qa's
    `broll_readable` fails a data span fully visible for less than its read time (`info.broll_unreadable`).
 3. **Merge.** Spans of one insert that overlap, or sit within `broll.merge_gap_s` of each other, become one span (at

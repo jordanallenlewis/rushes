@@ -1039,7 +1039,7 @@ SPEC: dict[str, dict[str, tuple]] = {
             "eased in and out) or footage; min_s / max_s: span length (default 4 / 14); min_read_s: a data span runs "
             "on through the next sentences to at least this fully visible (fades not counted), or is left out (default 8 for "
             "data, capped at max_s, -1 = default); any insert whose picture is dense with text, axes or outlines is a "
-            "data visual too and stays up its measured read time (2.5-8 s), above max_s if need be; "
+            "data visual too and stays up its measured read time (2.5-8 s), above max_s if need be, unless min_read_s is set (0 or more: it wins, for a fast montage); "
             "window: which part of the clip shows: auto (a time hint, a spoken year, the end of a cumulative "
             "animation, else the start), start or end; at_s: clip second the window starts at (-1 = none); years: "
             "[first, last] year the clip runs through, so a spoken year or decade picks the window; cumulative: the "
@@ -1084,6 +1084,13 @@ SPEC: dict[str, dict[str, tuple]] = {
             F,
             "broll: a span never starts within this many seconds of a cut join (it moves to just after it).",
             {"minimum": 0, "maximum": 2},
+        ),
+        "min_on_screen_s": (
+            F,
+            "broll: every span stays on screen at least this long (seconds; 0 = no floor), up to 1.5 s longer for a "
+            "busy or detailed picture, or the insert's min_s when larger. A short span runs on to the next phrase "
+            "boundary or is left out; the broll_min_on_screen gate flags any shorter.",
+            {"minimum": 0, "maximum": 10},
         ),
         "transition_s": (F, "broll: crossfade in and out of each span (seconds, inside the span).", {"minimum": 0, "maximum": 2}),
         "fit": (
@@ -1391,6 +1398,21 @@ SPEC: dict[str, dict[str, tuple]] = {
             "clean = phrase appears; highlight = active word emphasised (vertical formats).",
             {"enum": ["clean", "highlight"]},
         ),
+        "highlight": (
+            S,
+            "What running captions emphasise: spoken = the active word follows the speech word by word (from the "
+            "aligned word times); keywords = the accent_numbers / accent_words marks; both = the active word plus "
+            "the keywords in keyword_colour (an active keyword shows the active colour). Colour only, so the centred "
+            "line never reflows. auto follows style (highlight = spoken, clean = keywords). Shorts always show the "
+            "active word (both keeps the keywords there too).",
+            {"enum": ["auto", "spoken", "keywords", "both"]},
+        ),
+        "keyword_colour": (
+            S,
+            'highlight = both: the keywords\' colour, "#RRGGBB"; empty = a light tint opposite the accent colour, '
+            "distinct from the active word.",
+            {"pattern": "^(#[0-9A-Fa-f]{6})?$"},
+        ),
         "max_chars": (I, "Maximum characters per caption line.", {"minimum": 8, "maximum": 80}),
         "lines": (I, "Lines per caption (1 or 2).", {"minimum": 1, "maximum": 2}),
         "size": (F, "Font size as a share of the frame height.", {"minimum": 0.01, "maximum": 0.2}),
@@ -1473,13 +1495,15 @@ SPEC: dict[str, dict[str, tuple]] = {
         "scrim_opacity": (F, "The scrim's opacity (0..1).", {"minimum": 0, "maximum": 1}),
         "accent_numbers": (
             B,
-            "Running captions, clean style: paint every number (a word with a digit, or a number word such as two or "
-            "ten) in the brand accent colour (#FFD34D without one). The weight never changes, so the line never reflows.",
+            "Running captions, highlight = keywords or both (the clean style): paint every number (a word with a digit, "
+            "or a number word such as two or ten) in the brand accent colour (#FFD34D without one; keyword_colour with "
+            "highlight = both). The weight never changes, so the line never reflows.",
             {},
         ),
         "accent_words": (
             L,
-            'Running captions, clean style: phrases painted in the accent colour wherever a cue holds them whole, e.g. ["a fifth", "sea level rise"].',
+            "Running captions, highlight = keywords or both (the clean style): phrases painted in the accent colour "
+            '(keyword_colour with highlight = both) wherever a cue holds them whole, e.g. ["a fifth", "sea level rise"].',
             {"items": {"type": S}},
         ),
         "emphasis_build": (B, "Emphasis mode: reveal the exact phrase one spoken word at a time.", {}),

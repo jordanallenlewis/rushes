@@ -13,16 +13,17 @@ const PACING = {
   tight: { 'cut.max_pause': 0.5, 'cut.pre_roll': 0.15, 'cut.post_roll': 0.2, 'cut.max_cuts_per_min': 20 },
 };
 const BASES = {
-  'talking-head': [0.915, 'clean', 'rounded', 'auto', 'auto', 'auto', 0.75, 0.25, 0.32, 12, 1920, 1080],
-  'screen-tutorial': [0.94, 'clean', 'rounded', 'auto', 'auto', 'auto', 0.9, 0.25, 0.45, 12, 1920, 1080],
-  'podcast-2cam': [0.915, 'clean', 'rounded', 'auto', 'auto', 'none', 1, 0.3, 0.4, 12, 1920, 1080],
-  vlog: [0.915, 'clean', 'rounded', 'auto', 'auto', 'auto', 1.1, 0.35, 0.5, 12, 1920, 1080],
-  gameplay: [0.915, 'clean', 'rounded', 'auto', 'auto', 'none', 1.5, 0.25, 0.32, 12, 1920, 1080],
-  'short-vertical': [0.72, 'highlight', 'rounded', 'auto', 'auto', 'auto', 0.45, 0.12, 0.18, 12, 1080, 1920],
+  'talking-head': [0.915, 'clean', 'auto', 'rounded', 'auto', 'auto', 'auto', 0.75, 0.25, 0.32, 12, 1920, 1080],
+  'screen-tutorial': [0.94, 'clean', 'auto', 'rounded', 'auto', 'auto', 'auto', 0.9, 0.25, 0.45, 12, 1920, 1080],
+  'podcast-2cam': [0.915, 'clean', 'auto', 'rounded', 'auto', 'auto', 'none', 1, 0.3, 0.4, 12, 1920, 1080],
+  vlog: [0.915, 'clean', 'auto', 'rounded', 'auto', 'auto', 'auto', 1.1, 0.35, 0.5, 12, 1920, 1080],
+  gameplay: [0.915, 'clean', 'auto', 'rounded', 'auto', 'auto', 'none', 1.5, 0.25, 0.32, 12, 1920, 1080],
+  'short-vertical': [0.72, 'highlight', 'auto', 'rounded', 'auto', 'auto', 'auto', 0.45, 0.12, 0.18, 12, 1080, 1920],
 };
 const BASE_KEYS = [
   'captions.position',
   'captions.style',
+  'captions.highlight',
   'camoverlay.style',
   'camoverlay.corner',
   'ingest.audio_track',
@@ -50,7 +51,7 @@ function normalise(given) {
   const answer = { ...DEFAULTS, ...given };
   if (typeof answer.name !== 'string' || answer.name.trim().length > 80 || !/^[A-Za-z0-9][A-Za-z0-9 _-]*$/.test(answer.name.trim()))
     return fail('Profile name may use letters, numbers, spaces, underscores and hyphens only');
-  for (const key of ['base_profile', 'caption_position', 'caption_style', 'camoverlay_style', 'camoverlay_corner', 'pacing']) {
+  for (const key of ['base_profile', 'caption_position', 'caption_style', 'caption_highlight', 'camoverlay_style', 'camoverlay_corner', 'pacing']) {
     if (typeof answer[key] !== 'string' || !BY_ID[key].choices.includes(answer[key]))
       return fail(`${BY_ID[key].label} must be one of: ${BY_ID[key].choices.join(', ')}`);
   }
@@ -89,6 +90,7 @@ function overrides(answer) {
   const result = {
     'captions.position': POSITION[answer.caption_position],
     'captions.style': answer.caption_style,
+    'captions.highlight': answer.caption_highlight,
     'camoverlay.style': answer.camoverlay_style,
     'camoverlay.corner': answer.camoverlay_corner,
     'ingest.audio_track': answer.audio_track,
