@@ -77,17 +77,12 @@ def _remote_size(url: str, timeout: int = 20) -> str:
         return total if total.isdigit() else str(r.headers.get("content-length") or "")
 
 
-def _tracked(versions: list[str], track: str | None) -> list[str]:
-    """Keep only the versions on a release line (``update_source.track``, e.g. "22" for Node 22.x LTS)."""
-    return [v for v in versions if not track or version_of(v) == str(track) or version_of(v).startswith(f"{track}.")]
-
-
 def latest(src: dict) -> str:
     t, i = src.get("type"), src.get("id")
     if t in ("github", "gitlab"):
         host = "github.com" if t == "github" else "gitlab.com"
         tags = [ln.split("refs/tags/")[-1] for ln in _git(["ls-remote", "--tags", "--refs", f"https://{host}/{i}"]).splitlines()]
-        tags = _tracked([x for x in tags if re.search(r"\d+\.\d+", x) and not PRE.search(x)], src.get("track"))
+        tags = [x for x in tags if re.search(r"\d+\.\d+", x) and not PRE.search(x)]
         return version_of(max(tags, key=vkey)) if tags else ""
     if t == "github-commits":
         o = _git(["ls-remote", f"https://github.com/{i}", "HEAD"]).split()

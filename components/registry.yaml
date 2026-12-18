@@ -1067,11 +1067,10 @@ components:
   licence: MIT
   licence_fit_for_core: core
   pinned_version: v22.23.5
-  auto_bump: false   # the pinned build's checksums live in rushes/tools.py
+  auto_bump: false
   update_source:
-    type: github
-    id: nodejs/node
-    track: "22"   # the 22.x LTS line only
+    type: manual
+    id: nodejs/node (the 22.x LTS line; https://nodejs.org/dist/index.json)
   install: rushes tools install hyperframes --yes   (fetches the pinned build below only when no Node >= 22.19 is found)
   used_by:
   - motion

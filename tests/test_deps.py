@@ -128,7 +128,7 @@ def test_models_are_scanned_but_never_bumped(monkeypatch):
     assert deps.model_component(m)["update_source"]["id"] == m["files"][0]["url"]
 
 
-def test_named_pin_is_bumpable_and_track_filters(monkeypatch):
+def test_named_pin_is_bumpable(monkeypatch):
     c = {
         "id": "p",
         "name": "P",
@@ -140,5 +140,3 @@ def test_named_pin_is_bumpable_and_track_filters(monkeypatch):
     assert deps.check_one(c)["auto_bump"] is True
     other = dict(c, pinned_version="rapidocr 3.10.1; tesseract 5.5.5")
     assert deps.check_one(other)["auto_bump"] is False  # two things in one pin still need a person
-    assert deps._tracked(["v22.24.0", "v24.1.0", "v22.9.1"], "22") == ["v22.24.0", "v22.9.1"]
-    assert deps._tracked(["v24.1.0"], None) == ["v24.1.0"]
