@@ -1081,7 +1081,8 @@ SPEC: dict[str, dict[str, tuple]] = {
             F,
             "broll: every span stays on screen at least this long (seconds; 0 = no floor), up to 1.5 s longer for a "
             "busy or detailed picture, or the insert's min_s when larger. A short span runs on to the next phrase "
-            "boundary or is left out; the broll_min_on_screen gate flags any shorter.",
+            "boundary or is left out; the broll_min_on_screen gate flags any shorter. With min_gap_s 0, a span that runs "
+            "into the next insert instead cuts straight to it (a montage shot, no floor).",
             {"minimum": 0, "maximum": 10},
         ),
         "transition_s": (F, "broll: crossfade in and out of each span (seconds, inside the span).", {"minimum": 0, "maximum": 2}),

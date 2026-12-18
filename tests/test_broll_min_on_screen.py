@@ -78,17 +78,39 @@ def test_short_inserts_merge_or_drop_instead_of_flashing_by():
     w = _words("sea level rise . sea level again . " + " x" * 40)
     p = _plan(w, {"globe": SHORT})
     assert len(p.spans) == 1 and p.spans[0]["merged"] and _secs(p.spans[0]) >= 2.5 - 1 / FPS
-    # another insert spoken 1.2 s after: the earlier one cannot stay up its floor, so it is left out (the later
-    # one keeps its place: narration order never moves)
+    # another insert spoken 1.2 s after, in a profile that spaces its pictures: the earlier one cannot stay up its
+    # floor, so it is left out (the later one keeps its place: narration order never moves)
     w2 = _words("sea level and ice sheets melt ." + " x" * 40)
     ice = {"kind": "footage", "phrases": ["ice sheets"], "min_s": 0.8, "max_s": 3.0}
-    p2 = _plan(w2, {"globe": SHORT, "ice": ice})
+    p2 = _plan(w2, {"globe": SHORT, "ice": ice}, min_gap_s=0.5)
     assert [s["insert"] for s in p2.spans] == ["ice"]
     gone = next(d for d in p2.dropped if d["insert"] == "globe")
     assert "would flash by" in gone["reason"] and "'ice'" in gone["reason"]
     # a chapter starting 1 s in: the span cannot reach its floor inside its phrase, so it is dropped, not cut short
     p3 = _plan(_words("sea level rise ." + " x" * 40), {"globe": SHORT}, chapters=[{"t": 0.0}, {"t": 1.0}])
     assert p3.spans == [] and "cannot stay up min_on_screen_s" in p3.dropped[0]["reason"]
+
+
+def test_a_montage_of_quick_inserts_keeps_every_shot_and_cuts_picture_to_picture():
+    """A montage (pictures back to back, min_gap_s 0) is quick cuts on purpose: the floor never drops its shots."""
+    w = _words("it adds captions b-roll camera moves and sound . then the talk goes on here for a while longer now .")
+    quick = {"kind": "footage", "min_s": 0.9, "max_s": 1.4, "min_read_s": 0}
+    ins = {
+        "captions": quick | {"phrases": ["adds captions"]},
+        "broll": quick | {"phrases": ["b-roll"]},
+        "moves": quick | {"phrases": ["camera moves"]},
+        "sound": quick | {"phrases": ["and sound"]},
+    }
+    p = _plan(w, ins, merge_gap_s=0.3)
+    assert [s["insert"] for s in p.spans] == ["captions", "broll", "moves", "sound"], [d["reason"] for d in p.dropped]
+    assert not any("flash" in d["reason"] or "cannot stay up" in d["reason"] for d in p.dropped)
+    for a, b in zip(p.spans, p.spans[1:]):  # every montage shot cuts straight to the next picture
+        assert a["montage"] and a["min_on_screen_s"] == 0.0 and a["f1"] == b["f0"] and a["join_out"] == b["id"]
+        assert _secs(a) < 2.5 and "a montage shot" in a["reason"]
+    # the last shot returns to the speaker, so it keeps the floor
+    assert not p.spans[-1].get("montage") and _secs(p.spans[-1]) >= 2.5 - 1 / FPS
+    gates, info = broll_gates({"fps": FPS, "min_on_screen_s": 2.5, "spans": p.spans})
+    assert gates["broll_min_on_screen"] is True and len(info["broll_insert_durations"]) == 4
 
 
 def test_qa_flags_an_insert_under_its_floor_and_lists_every_duration():
@@ -102,6 +124,8 @@ def test_qa_flags_an_insert_under_its_floor_and_lists_every_duration():
     assert ok["broll_min_on_screen"] is True and "broll_too_short" not in info
     # a span's own recorded floor is the bar, not just the profile's
     assert broll_gates({**doc, "spans": [sp(2, 300, 390, min_on_screen_s=4.0)]})[0]["broll_min_on_screen"] is False
+    # a montage shot has no floor
+    assert broll_gates({**doc, "spans": [sp(1, 0, 33, montage=True, min_on_screen_s=0.0)]})[0]["broll_min_on_screen"]
     # the floor off, or a broll.json from before it: not judged on it
     assert broll_gates({**doc, "min_on_screen_s": 0.0, "spans": [sp(1, 0, 33)]})[0]["broll_min_on_screen"] is True
     assert "broll_min_on_screen" not in broll_gates({"fps": FPS, "spans": [sp(1, 0, 33)]})[0]

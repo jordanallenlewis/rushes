@@ -382,7 +382,8 @@ def broll_gates(doc: dict) -> tuple[dict, dict]:
     """qa's gates on work/broll.json: ``broll_no_flash``, no A-roll run under `FLASH_S` between two B-roll spans (nor a
     butt join that fades to the A-roll), which flashes the speaker between two shots; ``broll_readable``, every data
     visual fully visible (fades not counted) for at least its read time; ``broll_min_on_screen``, every span on screen
-    for at least its floor (``broll.min_on_screen_s``, or the span's own recorded floor), with every insert's duration
+    for at least its floor (``broll.min_on_screen_s``, or the span's own recorded floor; a montage shot, which cuts
+    straight to the next picture, has none), with every insert's duration
     in ``info.broll_insert_durations``. A broll.json written before the floor existed is not judged on it."""
     spans = doc.get("spans") or []
     fps = float(doc.get("fps") or 30.0)
@@ -392,7 +393,7 @@ def broll_gates(doc: dict) -> tuple[dict, dict]:
         base = float(doc["min_on_screen_s"])
         rows = []
         for s in spans:
-            floor = float(s.get("min_on_screen_s") or base) if base > 0 else 0.0
+            floor = 0.0 if base <= 0 or s.get("montage") else float(s.get("min_on_screen_s") or base)
             secs = round((int(s["f1"]) - int(s["f0"])) / fps, 3)
             rows.append({"id": s.get("id"), "insert": s.get("insert"), "seconds": secs, "min_on_screen_s": round(floor, 3)})
         info["broll_insert_durations"] = rows

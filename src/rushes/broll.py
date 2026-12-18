@@ -19,7 +19,9 @@ Rules, in order:
    ``max_s`` is raised to it. A span that ends before its floor runs on to the next phrase boundary (a sentence end
    or a pause of ``PAUSE_S``) past the floor, padded to the floor only when no boundary is in reach; one that still
    cannot reach it (a chapter, a section break or the video ends) is left out, never cut short. So is a short span
-   whose floor would run into the next insert's phrase: it is dropped rather than flash by.
+   whose floor would run into the next insert's phrase: it is dropped rather than flash by, unless the profile lets
+   pictures run back to back (``min_gap_s`` 0): then it is a **montage** shot that cuts straight to the next picture
+   (it ends where that one starts; no floor, never dropped for being short).
 3. **Merge.** Spans of one insert that overlap or sit within ``merge_gap_s`` of each other become one (at most
    ``max_s`` long).
 4. **Spacing.** In time order, a span is kept only ``min_gap_s`` or more after the previous kept span ends, and while
@@ -478,9 +480,12 @@ def plan(
             continue
         seen.add((x["insert"], x["src"]))
         uniq.append(x)
-    # 2b: narration order. A data visual that cannot be read before the next B-roll's item is spoken is left out, and
-    # so is any span that cannot stay up its on-screen floor before it (it would flash by): latest first, so a later
-    # one that is itself left out frees the room; the later one never moves earlier.
+    # 2b: narration order. A data visual that cannot be read before the next B-roll's item is spoken is left out. A
+    # span that cannot stay up its on-screen floor before the next one is a montage shot when the profile lets
+    # pictures run back to back (``min_gap_s`` 0): it cuts straight to the next picture, so the speaker never flashes
+    # between and the floor (which keeps a picture up before the speaker returns) does not apply; with spacing asked
+    # for, it is left out (it would flash by). Latest first, so a later one that is itself left out frees the room;
+    # the later one never moves earlier.
     kept_c: list[dict] = []
     for x in sorted(uniq, key=lambda x: (x["f0"], x["insert"]), reverse=True):
         room = max(int(x.get("need_f") or 0), int(x.get("floor_f") or 0))
@@ -490,6 +495,15 @@ def plan(
                 y = min(nxt, key=lambda y: y["f0"])
                 if x.get("need_f") and x["need_f"] >= room:
                     why = f"too quick to read: needs {x['read_s']:g} s fully visible"
+                elif min_gap <= 0:
+                    x["f1"] = min(x["f1"], y["f0"])  # a montage shot: up until the next picture, never left out
+                    x["out1"] = round(x["f1"] / fps, 6)
+                    x["own_f"] = min(x["own_f"], x["f1"])
+                    x["max_f"] = min(x["max_f"], x["f1"] - x["f0"])
+                    x |= {"montage": True, "min_on_screen_s": 0.0, "floor_f": 0}
+                    x["reason"] += f"; a montage shot: cuts straight to {y['insert']!r} at {y['word_out']:.2f} s (no floor)"
+                    kept_c.append(x)
+                    continue
                 else:
                     why = f"would flash by: needs {x['min_on_screen_s']:g} s on screen"
                 out.dropped.append(x | {"reason": f"{why}, but {y['insert']!r} is spoken at {y['word_out']:.2f} s"})

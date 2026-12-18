@@ -48,6 +48,11 @@ with audio is muted (`muted = true`).
    between two kept words), and is padded to the floor only when no boundary is in reach. A span that still cannot
    reach its floor (a chapter, a section break or the video ends) is dropped with its reason, never cut short; so is
    a span whose floor runs into the next insert's phrase ("would flash by"), and the later one keeps its place.
+   **Montages.** When the profile lets pictures run back to back (`broll.min_gap_s = 0`), such a span is a montage
+   shot instead: it cuts straight to the next insert's picture (it ends where that one starts, a butt join, so the
+   speaker never flashes between), the floor does not apply (`montage: true`, `min_on_screen_s: 0`) and it is never
+   dropped for being short. The floor keeps a picture up before the speaker returns; quick picture-to-picture cuts
+   are a montage's point.
    Each span records its floor (`min_on_screen_s`). qa's `broll_min_on_screen` fails any span on screen for less
    than its floor and lists every insert's duration (`info.broll_insert_durations`, `info.broll_too_short`).
 
