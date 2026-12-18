@@ -38,6 +38,7 @@ to look things up, explanations for the reasons.
 | [how-to/nightly.md](how-to/nightly.md) | Try the latest `main`: the rolling nightly wheel and container image, with checksum and attestation checks |
 | [how-to/sign-off.md](how-to/sign-off.md) | Sign off cut, look and package before the final render (`rushes signoff`) |
 | [how-to/feedback.md](how-to/feedback.md) | Give feedback on a draft by decision id (`feedback.json`, `rushes feedback apply`) |
+| [how-to/release-notes.md](how-to/release-notes.md) | Write the release notes: the opening, highlights, install and thanks above the generated changelog lists |
 | [how-to/reproduce-examples.md](how-to/reproduce-examples.md) | Fetch a public example by hash, compare a run by tolerance, and build its layer reel |
 | [how-to/eval.md](how-to/eval.md) | Measure edit quality across several takes with `rushes eval` |
 
