@@ -359,3 +359,10 @@ def ask_tiers(
         return TierAnswer(data, t.name, why, attempts, url=t.url, model=model)
     fails = "; ".join(f"{a['tier']}: {a['error']}" for a in attempts)
     return TierAnswer(None, None, f"no valid model proposal ({fails})" + (f"; {note}" if note else ""), attempts)
+
+
+# The reply cache wraps both entry points (``rushes.reply_cache``): recorded per run, answered from it under --replay.
+from . import reply_cache as _reply_cache  # noqa: E402
+
+ask_json = _reply_cache.cached_ask_json(ask_json)
+ask_tiers = _reply_cache.cached_ask_tiers(ask_tiers)
