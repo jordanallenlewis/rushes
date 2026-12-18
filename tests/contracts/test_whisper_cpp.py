@@ -29,8 +29,10 @@ def argv(ctx_factory, monkeypatch, tmp_path):
 
     monkeypatch.setattr(transcribe, "run", fake_run)
     record: dict = {}
-    transcribe.whisper_cpp(ctx, tmp_path / "voice16.wav", "A primer.", language_out=record)
-    return seen[0], record
+    language: dict = {}
+    transcribe.whisper_cpp(ctx, tmp_path / "voice16.wav", "A primer.", language_out=language, ran_out=record)
+    assert language == {"language": "de"}  # the language channel carries only the language
+    return seen[0], {"ran": record}
 
 
 def test_the_command_line_honours_the_contract(argv):
