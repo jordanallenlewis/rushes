@@ -320,10 +320,17 @@ def test_the_soft_pose_gate_flags_a_dissolve_over_a_different_pose_and_an_unmeas
     doc["dissolves"][0].pop("pose_px")  # no measurement is no proof: it must not pass silently (review F2)
     gates, info = M.gates(doc)
     assert not gates["moves_soft_pose"] and info["moves"]["unmeasured_pose_dissolves"] == [got[0]["f"]]
-    doc["dissolves"][0]["pose_na"] = "no face on one side of the cut: nothing to compare"
-    assert M.gates(doc)[0]["moves_soft_pose"]
 
 
 def test_a_vetoed_soft_dissolve_is_dropped_and_logged():
     _, plan, got = _soften(veto=True)
     assert not got and any("vetoed in review" in str(c) for c in plan.considered)
+
+
+def test_a_soft_cut_with_no_face_to_measure_is_a_clean_cut_not_a_dissolve():
+    """No measured pose, no dissolve (#426 review): the gate has nothing to pass on either."""
+    pieces, plan, _ = _soften()
+    info = [{"kind": "screen", "edge0": None, "edge1": None} for _ in pieces]
+    got = M._soften(plan, pieces, info, [], plan.moves, set(), FPS, pieces[-1]["f1"], [], lambda *_: False,
+                    lambda x: "r", lambda t: int(t * 1000))  # fmt: skip
+    assert not got and any("unmeasured" in str(c) for c in plan.considered)

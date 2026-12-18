@@ -237,11 +237,11 @@ why.
   `screen-reframe` and cuts hidden under a B-roll span are not measured. `info.moves.max_cut_step`, `cut_step_limit`
   and `jarring_cuts` (the failing cut frames) are in `out/qa.json`.
 - `moves_soft_pose`: no dissolve (soft cut or morph cut) whose two sides' face boxes differ by more than 8 px at
-  1080p (`MATCH_PX`), which would show two faces for a few frames. The planner only softens a cut where the pose
-  matches (face box within 8 px, measured within 0.25 s of the join); otherwise the scale change lands as a clean
-  hard cut and `considered` says why. A kept soft cut records `pose_px`; `info.moves.mixed_pose_dissolves` lists
-  failures; a soft or morph dissolve with no measurement (`unmeasured_pose_dissolves`) fails
-  too, and a cut that changes rush stays a clean cut (the face track is the main rush's).
+  1080p (`MATCH_PX`: the largest move of any of the four box edges, measured within 0.25 s of the join), which would
+  show two faces for a few frames. Every planned soft or morph dissolve records that measure as `pose_px`; the
+  planner makes no dissolve where it cannot measure it (no face on a side, or a cut that changes rush, since the face
+  track is the main rush's): the cut stays clean and `considered` says why. The gate fails a dissolve above 8 px
+  (`info.moves.mixed_pose_dissolves`) and one with no `pose_px` (`unmeasured_pose_dissolves`).
 - **No accidental steps, morph cuts** (`moves.min_cut_step`, default 0.12, #195). An instant scale change at a face cut
   smaller than this (the 4-6% hard punches, a push-in's reset to wide at the cut) reads as an accident, not a new
   shot, so the planner makes none: a held punch-in or static cut cover that would make one is left out (its decision
@@ -250,8 +250,8 @@ why.
   stay the way framing varies. A same-angle cut where the face still visibly jumps (`SEE_PX`, or a retake / filler /
   false start was cut there) and nothing covers it (no B-roll or card, no dissolve, a chapter start or a clean cut
   included) gets a **morph cut**: the 8 frames around the join are blended (`dissolves`, `morph: true`, a `cover:`
-  id; no frame added or lost, audio untouched; 4-6 beside a short piece, none under 4). qa counts it as covered. A jump
-  over 8 px (`MORPH_MAX_PX`; a crossfade would show two faces) gets no morph and stays a clean cut, and at most 6
+  id; no frame added or lost, audio untouched; 4-6 beside a short piece, none under 4). qa counts it as covered. A face-box
+  move over 8 px (`MORPH_MAX_PX`, the largest edge move; a crossfade would show two faces) gets no morph and stays a clean cut, and at most 6
   morph cuts fall in any 60 s (`MORPH_PER_MIN`); `considered` says why (#426).
   `0` keeps the old small hard punches.
 - Uncovered jump cuts (a notice, never a failure; `info.moves.uncovered_jumps`, #195): every cut where the face

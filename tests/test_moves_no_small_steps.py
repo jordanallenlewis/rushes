@@ -54,11 +54,11 @@ def test_a_morph_cut_at_a_40_px_jump_is_left_clean_with_the_reason_and_a_6_px_on
     chapters = [{"t": pieces[3]["out0"], "title": "two"}]
     far = plan_(pieces, words_for(pieces), _jumping_track(pieces, 3, 0.0208), FPS, cfg(min_cut_step=0.12), chapters=chapters)
     assert not [d for d in far.dissolves if d.get("morph")]  # 40 px: a crossfade would show two faces
-    assert any("no morph cut: the face jumps 40 px" in c["reason"] for c in far.considered)
+    assert any("no morph cut: the face box moves 40 px" in c["reason"] for c in far.considered)
     assert all(M.gates(far.doc())[0].values())
     near = plan_(pieces, words_for(pieces), _jumping_track(pieces, 3, 0.0033), FPS, cfg(min_cut_step=0.12), chapters=chapters)
     kept = [d for d in near.dissolves if d.get("morph")]
-    assert len(kept) == 1 and kept[0]["jump_px"] <= M.MORPH_MAX_PX  # 6 px: kept
+    assert len(kept) == 1 and kept[0]["pose_px"] <= M.MORPH_MAX_PX  # 6 px: kept
     assert all(M.gates(near.doc())[0].values())
 
 
@@ -90,7 +90,7 @@ def test_the_soft_pose_gate_measures_morph_cuts_too():
                  chapters=[{"t": pieces[3]["out0"], "title": "two"}])  # fmt: skip
     doc = plan.doc()
     d = next(d for d in doc["dissolves"] if d.get("morph"))
-    d["jump_px"] = 40.0
+    d["pose_px"] = 40.0
     gates, info = M.gates(doc)
     assert not gates["moves_soft_pose"] and info["moves"]["mixed_pose_dissolves"] == [d["f"]]
 
@@ -108,3 +108,19 @@ def test_a_still_piece_after_a_push_in_reset_gets_the_slow_glide():
     glide = [m for m in plan.moves if m["piece"] == 1 and "back to the piece's framing" in m["reason"]]
     assert len(glide) == 1 and glide[0]["id"] and glide[0]["rev"]
     assert all(s < 1e-4 or s >= 0.12 for s in _steps(plan, pieces))
+
+
+def test_a_big_height_change_blocks_the_morph_though_the_eye_line_barely_moves():
+    """The cap is the largest move of any face-box edge (as the soft cuts measure), not the eye-line jump (#426 review)."""
+    pieces = make_pieces([3.0] * 5)
+    track = face_track(pieces)
+    for x in track:
+        if x["t"] >= pieces[3]["src0"]:
+            b = list(x["box"])
+            b[0] += 0.0035  # a visible 6.7 px jump of the eye line ...
+            b[3] += 0.06  # ... while the box grows 65 px taller: another pose
+            x["box"] = b
+    plan = plan_(pieces, words_for(pieces), track, FPS, cfg(min_cut_step=0.12),
+                 chapters=[{"t": pieces[3]["out0"], "title": "two"}])  # fmt: skip
+    assert not [d for d in plan.dissolves if d.get("morph")]
+    assert any("no morph cut: the face box moves" in c["reason"] for c in plan.considered)
