@@ -618,7 +618,13 @@ components:
   - rocm
   - cpu
   notes: Last commit 2025-10. Only the Small model is permissive; gate Base/Large behind an explicit NC flag.
-  contract: {pending: depth}
+  invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_video_depth_anything.py
+    entry: rushes.engines.depth:vda_small
+    checked: "2026-12-18"
+    session:
+      cuda: {provider_options: {CUDAExecutionProvider: {arena_extend_strategy: kSameAsRequested}}}
+    input: {window: 32, step: 22, short_side: 280, multiple: 14, layout: [1, T, 3, H, W], resize: bilinear}
+    normalise: {mean: [0.485, 0.456, 0.406], std: [0.229, 0.224, 0.225]}
 - id: mediapipe
   stage: picture
   name: MediaPipe
