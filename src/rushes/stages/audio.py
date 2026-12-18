@@ -256,6 +256,7 @@ def _insert_intro_audio(
     fps: float,
     transition_s: float = 0.3,
     presenter: Path | None = None,
+    prohibited: list[tuple[float, float]] | None = None,
 ) -> None:
     """Fill the exact after-hook slot and let the presenter's natural post-word tail finish under the sting."""
     span = intro_frame_range(edl)
@@ -282,6 +283,7 @@ def _insert_intro_audio(
         start = round(float(intro["at_take"]) * sr)
         slot = round(a * sr / fps)
         count = min(round(float(transition_s) * sr), round(n * sr / fps) // 2, max(0, len(voice) - start), len(y) - slot)
+        count = intro_tail_samples(start, count, sr, prohibited or [])  # the tail declares its read: voice[start:+count]
         if count > 0:
             tail = voice[start : start + count]
             if tail.shape[1] != y.shape[1]:
@@ -573,6 +575,7 @@ def audio(ctx: Ctx) -> None:
             output_fps(edl),
             float(ctx.p("render.bumper_transition_s", 0.3)),
             ctx.w("voice.wav"),
+            privacy.prohibited_spans(ctx),
         )
     words = _words_out(ctx, edl["pieces"], set(edl.get("trimmed_words") or []))
     if A.get("chain", "simple") == "voice":
@@ -740,3 +743,15 @@ def audio(ctx: Ctx) -> None:
     if not rep["pass"]:
         failed = [k for k, ok in rep["gates"].items() if not ok]
         raise _gate_failure(ctx, failed, {**fin, "target": target}, f"measured I={fin['I']}, TP={fin['TP']}")
+
+
+def intro_tail_samples(start: int, count: int, sr: int, prohibited: list[tuple[float, float]]) -> int:
+    """How much of the presenter's tail (``count`` samples of the voice from ``start``) the intro may read: it stops
+    where a prohibited span (``rushes.privacy``) begins, and is empty when it starts inside one (INV-44)."""
+    for a, b in prohibited:
+        i, j = math.floor(a * sr), math.ceil(b * sr)
+        if i <= start < j:
+            return 0
+        if start < i < start + count:
+            count = i - start
+    return count
