@@ -98,7 +98,7 @@ def test_refused_constraint_falls_back_to_free_text_once_and_says_why(fake):
     assert [("response_format" in r["body"]) for r in fake.completions] == [True, False, False]
 
 
-def test_anthropic_uses_a_forced_tool_schema(monkeypatch):
+def test_anthropic_uses_a_forced_tool_schema(monkeypatch, cleared):
     seen = {}
 
     class Messages:
