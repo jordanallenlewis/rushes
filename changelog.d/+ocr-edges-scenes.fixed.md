@@ -1,0 +1,1 @@
+OCR now also reads the first and last frame of every kept piece and a frame after every picture change, so text shown briefly at a cut or brought into view by a scroll or zoom is found and blurred. The step is configurable as `[scan] ocr_step`.

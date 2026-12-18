@@ -192,6 +192,8 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `pii` | boolean |  | Look for e-mail addresses, phone numbers and card numbers. |
 | `words` | array |  | Extra words or phrases that must not be published (regexes, case-insensitive). |
 | `ocr` | boolean |  | Also OCR kept frames (needs the rushes[ocr] extra). |
+| `ocr_step` | number | 0.25..10 | Seconds between OCR samples of a kept piece (its first and last frame and every picture change are read too). Lower is safer and slower. |
+| `ocr_scene` | number | 0..1 | Picture-change score (ffmpeg scene, 0-1) that adds an OCR sample, so a scroll, pan or zoom gets a read; 0 = off. |
 | `redact` | boolean |  | Blur a secret or personal datum found on screen (OCR) in the render instead of failing the run. |
 | `redact_pad` | number | 0..0.2 | Margin added around a blurred on-screen hit, as a share of the frame. |
 | `on_hit` | string | `fail`, `warn`, `cut` | fail = stop before render; warn = report and continue; cut = drop the sentence and continue. |

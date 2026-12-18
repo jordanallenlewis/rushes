@@ -8,7 +8,7 @@ Looks for secrets and personal data in what the edit keeps, before any picture w
 
 ## v0.1 status
 
-**Simple.** Built-in regular expressions, gitleaks when it is installed, and optional RapidOCR on kept frames. Microsoft Presidio for named-entity personal data (names, addresses) is on the roadmap. OCR looks at one frame every 3 seconds of kept footage, so a secret shown for less than that can be missed. A hit is blurred from the sample before it to the sample after it (3 s either side), so text that appears or goes away between two samples is still covered; the cost is some extra blur around it.
+**Simple.** Built-in regular expressions, gitleaks when it is installed, and optional RapidOCR on kept frames. Microsoft Presidio for named-entity personal data (names, addresses) is on the roadmap. OCR reads each kept piece's first and last frame, a frame every `scan.ocr_step` seconds (3 by default), and a frame after every picture change (a scroll, pan, zoom or cut-away, found by ffmpeg's scene score on a small proxy, at most one a second). A hit is blurred from the sample before it to the sample after it, so text that appears or goes away between two samples is still covered; the cost is some extra blur around it. Text that is on screen for less than a step, away from a piece edge, with no picture change near it (a tooltip that fades in and out) can still be missed: lower `scan.ocr_step` for takes where that matters (1 s triples the OCR time).
 
 ## Why this tool
 
@@ -35,6 +35,8 @@ The whole `[scan]` section.
 | `scan.pii` | `true` | E-mail addresses, phone numbers, card numbers. |
 | `scan.words` | `[]` | Extra words or phrases that must not be published (regexes, case-insensitive). |
 | `scan.ocr` | `false` | Also OCR kept frames of every picture rush: the main rush and, when the take has one, the camera (needs `pip install "rushes[ocr]"`). Each rush adds one OCR pass, so a take with a camera takes about twice as long to scan. |
+| `scan.ocr_step` | `3.0` | Seconds between OCR samples of a kept piece (0.25 to 10). The first and last frame and every picture change are read as well. Lower is safer and slower. |
+| `scan.ocr_scene` | `0.04` | ffmpeg scene score (0 to 1) that adds an OCR sample after a picture change; `0` turns change samples off. |
 | `scan.redact` | `true` | An on-screen hit (OCR) is blurred in the render and listed in `qa.json` (masked) instead of failing the run. With `false` an OCR hit fails the run like a transcript hit. |
 | `scan.redact_pad` | `0.01` | Margin added around a blurred OCR hit, as a share of the frame. |
 | `scan.on_hit` | `"fail"` | `fail` stops the run before render. `warn` reports and continues. `cut` drops the sentence, rebuilds the EDL and continues. |
