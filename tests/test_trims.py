@@ -1112,3 +1112,91 @@ def test_connector_between_two_restarts_combines_both_removals():
     assert removed == set(range(6))
     assert len({(t["cut0"], t["cut1"]) for t in found}) == 1
     assert pieces[0]["src0"] >= words[5]["t1"]
+
+
+def _doubled_connector_take(prefix):
+    """A short opener, then "and so so these are really good": the repeat span "and so" is refused by min_piece."""
+    spec = list(prefix) + [
+        ("and", 1.30, 1.50),
+        ("so", 1.45, 1.70),
+        ("so", 1.72, 1.95),
+        ("these", 1.95, 2.30),
+        ("are", 2.30, 2.45),
+        ("really", 2.45, 2.80),
+        ("good.", 2.80, 3.20),
+    ]
+    return words_of(spec), 3.8
+
+
+def _apply_doubled(words, duration):
+    from rushes.stages.transcribe import sentences_from_words
+
+    E = {"max_pause": 0.75, "pre_roll": 0.25, "post_roll": 0.32, "min_piece": 0.6, "max_cuts_per_min": 99}
+    sents = sentences_from_words(words)
+    env = np.full(round(duration / 0.01) + 1, -60.0)
+    for w in words:
+        env[round(w["t0"] / 0.01) : round(w["t1"] / 0.01) + 1] = -20.0
+    env[round(1.30 / 0.01) : round(3.2 / 0.01) + 1] = -20.0  # the copies run together: no quiet frame between them
+    found = trims.detect(words, "en", fillers=False, repeats=True, false_starts=False)
+    trims.annotate(found, "main")
+    trims.refine(found, words, env, 0.01, min_gap=0.12, max_pause=0.75)
+    pieces, removed = trims.apply(words, {s["id"] for s in sents}, sents, E, found, duration)
+    return found, pieces, removed
+
+
+def test_min_piece_repeat_removes_one_copy_not_nothing():
+    """The connector span is refused by min_piece: one "so" goes instead of keeping both (#430)."""
+    words, duration = _doubled_connector_take([("Okay.", 1.0, 1.1)])
+    found, pieces, removed = _apply_doubled(words, duration)
+    reps = [t for t in found if t["reason"] == "repeat"]
+    assert len(reps) == 1, reps
+    t = reps[0]
+    assert t["action"] == "cut" and t["moved"] == "min_piece" and t["words"] == ["so"], t
+    assert len(removed) == 1 and removed <= {2, 3}
+    left = [w["w"] for w in words if w["i"] not in removed]
+    assert " ".join(left).count("so so") == 0 and "and so" in " ".join(left)
+    for p in pieces:
+        assert p["src1"] - p["src0"] >= 0.6 - 1e-9, pieces
+
+
+def test_min_piece_repeat_keeps_everything_only_when_no_single_word_fits():
+    from rushes.trims import _narrow_repeat
+
+    words, duration = _doubled_connector_take([("Okay.", 1.0, 1.1)])
+    t = {"reason": "repeat", "w0": 1, "w1": 2, "words": ["and", "so"], "action": "cut"}
+    # a window where every removal would leave a sliver: nothing fits, so the trim is left as it was
+    assert not _narrow_repeat(t, words, [{"src0": 1.2, "src1": 1.8, "sids": [0]}], [(1.3, 1.7)], 0, {"min_piece": 0.6})
+    assert t["w0"] == 1 and t["w1"] == 2 and "moved" not in t
+
+
+def test_min_piece_narrowed_repeat_next_to_another_trim_shares_the_cut():
+    """The narrowed copy ends up touching a filler's removal: both are one removal with the same bounds, so no removed
+    word stays inside a kept piece."""
+    spec = [
+        ("Okay.", 1.0, 1.1),
+        ("and", 1.30, 1.50),
+        ("so", 1.45, 1.70),
+        ("so", 1.72, 1.95),
+        ("um", 1.97, 2.15),
+        ("these", 2.20, 2.50),
+        ("are", 2.52, 2.7),
+        ("good.", 2.72, 3.2),
+    ]
+    words, duration = words_of(spec), 3.8
+    from rushes.stages.transcribe import sentences_from_words
+
+    E = {"max_pause": 0.75, "pre_roll": 0.25, "post_roll": 0.32, "min_piece": 0.6, "max_cuts_per_min": 99}
+    sents = sentences_from_words(words)
+    env = np.full(round(duration / 0.01) + 1, -60.0)
+    for w in words:
+        env[round(w["t0"] / 0.01) : round(w["t1"] / 0.01) + 1] = -20.0
+    env[round(1.30 / 0.01) : round(1.70 / 0.01) + 1] = -20.0
+    found = trims.detect(words, "en", fillers=True, repeats=True, false_starts=False)
+    trims.annotate(found, "main")
+    trims.refine(found, words, env, 0.01, min_gap=0.12, max_pause=0.75)
+    pieces, removed = trims.apply(words, {s["id"] for s in sents}, sents, E, found, duration)
+    cuts = [t for t in found if t["action"] == "cut"]
+    assert len({(t["cut0"], t["cut1"]) for t in cuts}) <= 1 or not any(t.get("moved") == "min_piece" for t in cuts), cuts
+    for w in words:
+        if w["i"] in removed:
+            assert not any(p["src0"] + 1e-6 < w["t1"] and w["t0"] < p["src1"] - 1e-6 for p in pieces), (w, pieces)

@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
 
+from .contract import RushesError
 from .util import out, stderr_of
 
 VIDEO_EXT = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v", ".mts", ".mxf"}
@@ -18,8 +19,23 @@ def probe(p: str | Path) -> dict:
     return json.loads(out(["ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json", p]))
 
 
+def format_duration(pr: dict, p: str | Path) -> float:
+    """The container duration from an ffprobe result, or a ``bad_input`` error naming the file when ffprobe found none
+    (a truncated or still-being-written file has no ``format.duration``)."""
+    raw = (pr.get("format") or {}).get("duration")
+    try:
+        return float(raw)
+    except (TypeError, ValueError):
+        raise RushesError(
+            "bad_input",
+            f"{Path(p).name}: ffprobe reports no duration (the file is truncated, still being written, or not a media file)",
+            file=str(p),
+            fix="re-export or re-copy the file once it is complete, then run again",
+        ) from None
+
+
 def duration(p: str | Path) -> float:
-    return float(probe(p)["format"]["duration"])
+    return format_duration(probe(p), p)
 
 
 def video_stream(pr: dict) -> dict | None:

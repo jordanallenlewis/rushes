@@ -1047,6 +1047,35 @@ def align_to_pictures(fs: list[list[int]], w0s: Sequence[int], changes: Sequence
             break
 
 
+def picture_tails(
+    chunks: list[list[list]],
+    r: Reading,
+    runtime: float | None,
+    pictures: Sequence[float],
+    frs: Sequence[Sequence[int]],
+) -> dict[int, tuple[int, int]]:
+    """``{cue: (f0, f1)}``: the frames after a picture change that ``align_to_pictures`` cut a cue short at while its
+    last word was still being said. The caption does not blank there: the same line goes on over the new picture
+    (``build_subs`` splits the event at the change) and the last word stays lit to where the cue would have ended
+    unaligned, at most ``gap_frames`` before the next cue."""
+    if not pictures:
+        return {}
+    fps, g = r.fps, r.gap_frames
+    free = cue_frames(chunks, r, runtime, ())
+    changes = {round(t * fps) for t in pictures}
+    out: dict[int, tuple[int, int]] = {}
+    for k, (c, (_f0, f1, _fl)) in enumerate(zip(chunks, frs)):
+        b = f1
+        if b not in changes or round(c[-1][1] * fps) <= b:
+            continue
+        end = free[k][1]
+        if k + 1 < len(frs):
+            end = min(end, frs[k + 1][0] - g)
+        if end > b:
+            out[k] = (b, end)
+    return out
+
+
 def cue_records(
     chunks: list[list[list]],
     src_idx: list[int],
@@ -1545,6 +1574,7 @@ def build_subs(
     C, B = ctx_cfg["captions"], ctx_cfg["brand"]
     rules = rules or reading_rules(C)
     frs = cue_frames(chunks, rules, runtime, pictures)
+    tails = picture_tails(chunks, rules, runtime, pictures, frs)
     touch = [frs[k + 1][0] - frs[k][1] <= rules.gap_frames for k in range(len(frs) - 1)]
     ms = lambda f: frame_ms(f, rules.fps)  # noqa: E731
     subs = pysubs2.SSAFile()
@@ -1580,7 +1610,9 @@ def build_subs(
     blur = f"\\blur{round(fs * HALO_BLUR, 1)}" if box <= 0 else ""
     soft = f"\\blur{round(fs * SOFT_BLUR, 1)}" if box <= 0 else ""  # a soft edge on the outline and shadow, not a sticker
 
-    def at(ci: int) -> tuple[str, str]:
+    def at(ci: int, tail: bool = False) -> tuple[str, str]:
+        if tail and placed and ci + 1 < len(placed):  # the line carries on at the baseline of the picture it moved to
+            ci += 1
         p = placed[ci] if placed else None
         y = int(H * (p["baseline"] if p else C["position"]))
         glow = bool(p) and p.get("style") == "halo"
@@ -1645,11 +1677,18 @@ def build_subs(
             else:
                 text = "\\N".join(esc(" ".join(x[2] for x in ln)) for ln in lines)
             fin = 0 if ci > 0 and touch[ci - 1] else 80
-            fout = 0 if ci < len(touch) and touch[ci] else 80
+            fout = 0 if ci in tails or ci < len(touch) and touch[ci] else 80
             fad = f"{{\\fad({fin},{fout})}}" if fin or fout else ""
             subs.append(pysubs2.SSAEvent(start=ms(f0), end=ms(f1), style=sty, layer=1, text=pos + fad + text))
+            if ci in tails:
+                tpos, tsty = at(ci, True)
+                tout = 0 if ci < len(touch) and touch[ci] else 80
+                tfad = f"{{\\fad(0,{tout})}}" if tout else ""
+                t0, t1 = tails[ci]
+                subs.append(pysubs2.SSAEvent(start=ms(t0), end=ms(t1), style=tsty, layer=1, text=tpos + tfad + text))
             continue
         flat = [w for ln in lines for w in ln]
+        last = ""
         at_f = lambda t: min(max(round(t * rules.fps), f0), f1)  # noqa: E731,B023  (word edges inside the cue's frames)
         for i, w in enumerate(flat):  # word states inside the cue (a late cue starts after its first words)
             s0 = f0 if i == 0 else at_f(w[0])
@@ -1667,6 +1706,10 @@ def build_subs(
                     k += 1
                 parts.append(" ".join(seg))
             subs.append(pysubs2.SSAEvent(start=ms(s0), end=ms(s1), style=sty, layer=1, text=pos + "\\N".join(parts)))
+            last = "\\N".join(parts)
+        if ci in tails and flat and last:  # a picture change inside the last word: same line, same lit word, new baseline
+            tpos, tsty = at(ci, True)
+            subs.append(pysubs2.SSAEvent(start=ms(tails[ci][0]), end=ms(tails[ci][1]), style=tsty, layer=1, text=tpos + last))
     return subs
 
 
