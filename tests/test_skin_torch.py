@@ -498,8 +498,8 @@ def test_rocm_grows_by_disc_rows_past_a_small_radius(monkeypatch, r):
 
 
 @pytest.mark.parametrize("mode", ["reflect", "constant", "nearest"])
-def test_rocm_filters_by_taps_match_the_convolution(monkeypatch, mode):
-    """On ROCm the separable filters run as taps, not through MIOpen (a new algorithm search for every face-box shape):
+def test_rocm_filters_by_band_products_match_the_convolution(monkeypatch, mode):
+    """On ROCm the separable filters run as band-matrix products, not through MIOpen (a new algorithm search for every face-box shape):
     the same planes as the convolution path, which is never called."""
     rng = np.random.default_rng(3)
     x = torch.from_numpy(rng.random((2, 3, 37, 29), dtype=np.float32))
@@ -511,6 +511,8 @@ def test_rocm_filters_by_taps_match_the_convolution(monkeypatch, mode):
         gt.uniform(x[0], 5),
         gt.laplace(x[0, 0]),
     )
+    tiny = x[0, :, :3, :4]  # a plane shorter than the kernel: the padding wraps more than once
+    want_tiny = gt._sep(tiny, k5, k5, mode)
     monkeypatch.setattr(torch.version, "hip", "7.2", raising=False)
     monkeypatch.setattr(gt, "_rocm", lambda device: True)
 
@@ -528,3 +530,4 @@ def test_rocm_filters_by_taps_match_the_convolution(monkeypatch, mode):
     for g, w in zip(got, want, strict=True):
         assert g.shape == w.shape
         torch.testing.assert_close(g, w, rtol=0, atol=2e-6)
+    torch.testing.assert_close(gt._sep(tiny, k5, k5, mode), want_tiny, rtol=0, atol=2e-6)
