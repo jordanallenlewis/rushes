@@ -16,6 +16,21 @@ if TYPE_CHECKING:
 
 S, I, F, B, L, D = "string", "integer", "number", "boolean", "array", "object"
 
+# style.targets metrics; rushes.style_match.METRICS measures them (a test keeps the two equal). Listed here, not imported,
+# so the scoring code stays out of every stage's code fingerprint.
+STYLE_METRICS = [
+    "runtime_s",
+    "cuts_per_min",
+    "mean_piece_s",
+    "zooms_per_min",
+    "broll_per_min",
+    "broll_share",
+    "graphics_per_min",
+    "sfx_per_min",
+    "music_share",
+    "caption_words_per_cue",
+]
+
 # section -> key -> (type, description, extra JSON-schema keywords)
 SPEC: dict[str, dict[str, tuple]] = {
     "stages": {
@@ -2073,6 +2088,31 @@ SPEC: dict[str, dict[str, tuple]] = {
             "Hold the final render until cut, look and package are signed off for the current stage keys "
             "(`rushes signoff`, docs/how-to/sign-off.md); `rushes run --no-signoff` overrides it for one run.",
             {},
+        ),
+    },
+    "style": {
+        "targets": (
+            D,
+            "Measurable targets of the house style, scored per run by `rushes style-match` (docs/how-to/house-style.md). "
+            "Metric -> { value, tolerance, weight }, e.g. cuts_per_min = { value = 9, tolerance = 1.5 }. value: the "
+            "target; tolerance: how far off still scores full marks (default 15 % of value), the score falls to 0 at "
+            "three tolerances out; weight: its share of the run's score (default 1). Metrics: runtime_s, cuts_per_min, "
+            "mean_piece_s, zooms_per_min, broll_per_min, broll_share, graphics_per_min, sfx_per_min, music_share, "
+            "caption_words_per_cue. Read by no stage: it never changes an edit, only how a run is scored. Empty = no "
+            "targets.",
+            {
+                "propertyNames": {"enum": STYLE_METRICS},
+                "additionalProperties": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["value"],
+                    "properties": {
+                        "value": {"type": F, "minimum": 0},
+                        "tolerance": {"type": F, "minimum": 0},
+                        "weight": {"type": F, "minimum": 0},
+                    },
+                },
+            },
         ),
     },
     "llm": {

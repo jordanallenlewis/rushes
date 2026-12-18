@@ -184,6 +184,7 @@ _DICT_KEYS = {
     "graphics.end_screen",
     "graphics.title_card",
     "graphics.callouts",
+    "style.targets",
 }
 
 # Resource and cache-capacity settings alter how work runs, never the bytes a stage produces. Keep this one central
