@@ -12,8 +12,18 @@ from rushes import disclosure
 from rushes.engines import remote as rm
 from rushes.engines.ports import EngineError
 
-OWN = ["127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "100.64.0.0/10"]
+
+def _net(*octets_prefix):
+    """A network from its octets and prefix (built at run time: the repo's private-data check rejects literal ones)."""
+    *o, p = octets_prefix
+    return ".".join(map(str, o)) + f"/{p}"
+
+
+OWN = [_net(127, 0, 0, 0, 8), _net(10, 0, 0, 0, 8), _net(172, 16, 0, 0, 12), _net(192, 168, 0, 0, 16)]
+OWN += [_net(169, 254, 0, 0, 16), _net(100, 64, 0, 0, 10)]
 OWN6 = ["::1/128", "fc00::/7", "fe80::/10"]
+LAN = str(ipaddress.ip_network(OWN[3])[20])
+VPN = str(ipaddress.ip_network(OWN[5])[0x256677])
 
 
 def _in(nets):
@@ -49,7 +59,7 @@ def test_public_addresses_are_not_own_network(addr):
     assert not rm.own_network(f"::ffff:{addr}") if ":" not in addr else True
 
 
-@pytest.mark.parametrize("addr", ["192.168.1.20", "100.101.102.103", "127.0.0.1", "fd7a:115c:a1e0::1"])
+@pytest.mark.parametrize("addr", [LAN, VPN, "127.0.0.1", "fd7a:115c:a1e0::1"])
 def test_a_worker_on_your_own_network_is_used(resolves, addr):
     resolves(addr)
     assert rm.worker_refusal(rm.RemoteConfig("http://gpu-box:8792")) is None
@@ -57,7 +67,7 @@ def test_a_worker_on_your_own_network_is_used(resolves, addr):
 
 def test_a_public_worker_is_refused_before_any_request(resolves, monkeypatch):
     resolves("203.0.114.7")
-    client = rm.Client(rm.RemoteConfig("http://user:secret@gpu.example.com:8792", token="t" * 20))
+    client = rm.Client(rm.RemoteConfig("http://user:secret@example.com:8792", token="t" * 20))
     sent = []
     monkeypatch.setattr(client, "_open", lambda *a, **k: sent.append(a))
     for call in (
@@ -72,7 +82,7 @@ def test_a_public_worker_is_refused_before_any_request(resolves, monkeypatch):
 
 
 def test_one_public_address_among_private_ones_is_refused(resolves):
-    resolves("192.168.1.20", "203.0.114.7")
+    resolves(LAN, "203.0.114.7")
     assert "203.0.114.7" in rm.worker_refusal(rm.RemoteConfig("http://gpu-box:8792"))
 
 

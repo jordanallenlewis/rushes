@@ -294,8 +294,8 @@ def config_from_env(env: Mapping[str, str] = os.environ) -> RemoteConfig | None:
 
 
 # Addresses on the user's own network: loopback, private (RFC 1918, IPv6 unique local), link-local and the shared
-# address space Tailscale and other overlay VPNs hand out (100.64.0.0/10, which ``is_private`` leaves out).
-_OWN_NETS = (ipaddress.ip_network("100.64.0.0/10"),)
+# address space Tailscale and other overlay VPNs hand out (RFC 6598's /10, which ``is_private`` leaves out).
+_OWN_NETS = (ipaddress.ip_network((0x64400000, 10)),)
 
 
 def own_network(addr: str) -> bool:

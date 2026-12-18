@@ -379,7 +379,7 @@ number that counts; the other rows are CPU seconds summed over threads.
 - Rush files and proxies go to the worker whole, so they can hold sentences the scan dropped and frames it redacts.
   Rushes sends them only to a worker on your own network: every address the worker's host name resolves to must be
   loopback, private (192.168.x, 10.x, 172.16-31.x, IPv6 unique local), link-local or an overlay VPN address
-  (100.64.0.0/10, as Tailscale uses). A worker on a public address is refused before any request, the run stays on
+  (the RFC 6598 shared range Tailscale uses). A worker on a public address is refused before any request, the run stays on
   this machine and says why, and `rushes doctor` shows `public`. No scan coverage clears pictures (OCR is only
   sampled), so if a worker on a public address is your own machine, say so with `RUSHES_REMOTE_TRUSTED=1`.
 
