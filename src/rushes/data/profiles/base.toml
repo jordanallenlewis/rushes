@@ -94,6 +94,8 @@ strip_style = "pill"
 
 [cut]
 engine = "words"
+selector = "off"             # earned-value: drop sentences that do not pay for their screen time (opt-in)
+selector_density = 0.015
 max_pause = 0.9              # a natural rhythm, not maximum tightness: shorter pauses stay as spoken
 pre_roll = 0.35
 post_roll = 0.45

@@ -40,6 +40,7 @@ to look things up, explanations for the reasons.
 | [how-to/feedback.md](how-to/feedback.md) | Give feedback on a draft by decision id (`feedback.json`, `rushes feedback apply`) |
 | [how-to/house-style.md](how-to/house-style.md) | Write your house style as measurable targets and score each run (`style.targets`, `rushes style-match`) |
 | [how-to/reproduce-examples.md](how-to/reproduce-examples.md) | Fetch a public example by hash, compare a run by tolerance, and build its layer reel |
+| [how-to/eval.md](how-to/eval.md) | Measure edit quality across several takes with `rushes eval` |
 
 ## Reference
 

@@ -354,6 +354,20 @@ SPEC: dict[str, dict[str, tuple]] = {
             "words = cut on word boundaries from the transcript; silence = ffmpeg silencedetect; auto-editor = auto-editor's audio analysis; none = keep everything.",
             {"enum": ["words", "silence", "auto-editor", "none"]},
         ),
+        "selector": (
+            S,
+            "earned-value = after today's cut, drop the sentences whose value (salience, story, a fragment's emptiness) "
+            "does not pay for their screen time; it only ever removes sentences from today's cut, user keeps and privacy "
+            "drops win, and a cut that fails validation falls back to today's (work/selection.json lists the drops). "
+            "Words engine only; ignored by screen-tutorial. off = today's cut.",
+            {"enum": ["off", "earned-value"]},
+        ),
+        "selector_density": (
+            F,
+            "With cut.selector = earned-value: the price of one second of screen time in value points. Higher drops more; "
+            "at 0.015 an ordinary on-topic sentence pays for about 8 s, a fragment for about 1.5 s.",
+            {"minimum": 0, "maximum": 1},
+        ),
         "max_pause": (F, "Pauses longer than this (s) are tightened.", {"minimum": 0.1}),
         "pre_roll": (F, "Seconds kept before speech starts (breath).", {"minimum": 0}),
         "post_roll": (F, "Seconds kept after speech ends (beat).", {"minimum": 0}),

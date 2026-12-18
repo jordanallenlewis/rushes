@@ -234,13 +234,17 @@ PIECES_AT_ONCE = 4
 # Host memory one piece in flight takes at 3840x2160, in GB, scaled by pixel count for other sizes. Measured on a 4K
 # interview (ROCm, AMD 890M): a piece's own process held about 2.5 GB (PyTorch, the models, its frames in flight) and
 # its decode/encode pipes about 1.3 GB more; the NumPy path holds its frames and the same pipes in the stage's process.
-PIECE_GB_4K = {"numpy": 1.6, "torch": 2.2, "process": 3.8}
+# Host memory one 4K piece in flight takes, measured on a 60 GB AMD 890M box: four NumPy pieces
+# peaked at 16.9 GB for the stage's process (about 3 GB each over its own ~4.5 GB); a second piece in a process of its
+# own added 4.5 GB (13.5 GB against 9 GB for one in-process piece).
+PIECE_GB_4K = {"numpy": 3.0, "torch": 2.2, "process": 4.5}
 # Extra for a GPU that shares host RAM (an integrated GPU: its allocations do not show in the process's RSS and may not
 # be charged to its cgroup, so the headroom check would not see them): the piece's frames and filter buffers there.
-SHARED_GPU_GB_4K = 2.5  # measured: 2.5 GB of GTT for one 4K piece on an AMD 890M under ROCm
-# The hard ceiling a piece's PyTorch allocator may take on a shared-memory GPU, as a multiple of that allowance: past it
-# the piece fails with an out-of-memory error instead of taking RAM the host and the other services need.
-SHARED_GPU_CAP = 2.0
+SHARED_GPU_GB_4K = 1.2  # measured: 0.7-1.05 GB of GTT for one 4K piece on an AMD 890M under ROCm, 1.74 GB for two
+# The hard ceiling a piece's PyTorch allocator may take on a shared-memory GPU (4K; scaled by the pixels): past it the
+# piece fails with an out-of-memory error instead of taking RAM the host and the other services need. Kept well above
+# the allowance: a transient buffer may be larger than what a piece holds on average.
+SHARED_GPU_CAP_GB_4K = 5.0
 MEMORY_SHARE = 0.75  # of the headroom the pieces may take together; the rest is for the stages running beside this one
 
 
@@ -255,8 +259,8 @@ def piece_memory_gb(size: tuple[int, int], *, device=None, processes: bool = Fal
 
 
 def shared_gpu_cap_gb(size: tuple[int, int]) -> float:
-    """The hard per-piece ceiling on a shared-memory GPU (`SHARED_GPU_CAP` times its allowance), at least 1 GB."""
-    return max(1.0, SHARED_GPU_CAP * SHARED_GPU_GB_4K * size[0] * size[1] / (3840 * 2160))
+    """The hard per-piece ceiling on a shared-memory GPU (`SHARED_GPU_CAP_GB_4K`, scaled by the pixels), at least 1 GB."""
+    return max(1.0, SHARED_GPU_CAP_GB_4K * size[0] * size[1] / (3840 * 2160))
 
 
 def memory_concurrency(conc: int, per_piece_gb: float, headroom_gb: float | None = None) -> int:

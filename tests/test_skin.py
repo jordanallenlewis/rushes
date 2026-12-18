@@ -809,6 +809,8 @@ def test_pieces_at_once_fit_the_memory_left():
     assert memory_concurrency(4, per, headroom_gb=64.0) == 4  # plenty left: the cores decide
     assert memory_concurrency(4, per, headroom_gb=per * 2 / MEMORY_SHARE) == 2
     assert memory_concurrency(4, per, headroom_gb=1.0) == 1  # never below one piece
+    # measured: four NumPy 4K pieces peaked at 16.9 GB in a 17 GB cgroup that had ~12.5 GB left when they started
+    assert memory_concurrency(4, piece_memory_gb(k4), headroom_gb=12.5) == 3
 
 
 def test_a_shared_memory_gpu_counts_its_buffers_against_host_ram(monkeypatch):
@@ -836,9 +838,9 @@ def test_a_shared_memory_gpu_gets_a_hard_cap(monkeypatch):
     import types
 
     import rushes.hardware as hw
-    from rushes.stages.skin import SHARED_GPU_CAP, SHARED_GPU_GB_4K, shared_gpu_cap_gb
+    from rushes.stages.skin import SHARED_GPU_CAP_GB_4K, SHARED_GPU_GB_4K, shared_gpu_cap_gb
 
-    assert shared_gpu_cap_gb((3840, 2160)) == SHARED_GPU_CAP * SHARED_GPU_GB_4K
+    assert shared_gpu_cap_gb((3840, 2160)) == SHARED_GPU_CAP_GB_4K > 2 * SHARED_GPU_GB_4K  # room for a transient buffer
     assert shared_gpu_cap_gb((640, 360)) == 1.0  # never below 1 GB
     calls = []
     cuda = types.SimpleNamespace(
