@@ -148,6 +148,33 @@ def _disc(r: float, device: torch.device) -> torch.Tensor:
 
 DIRECT_GROW_R = 32  # grows up to this radius run as one direct convolution; wider ones through the FFT
 FFT_BLOCK = 128
+# devices whose torch builds have FFT kernels for every supported torch (>= 2.2): MPS gained them only in 2.3 and
+# other backends vary, so wide grows elsewhere run as disc rows (`_grow_rows`), which needs no FFT
+FFT_DEVICES = ("cpu", "cuda")
+
+
+@functools.lru_cache(maxsize=64)
+def _disc_rows(r: float) -> tuple[int, ...]:
+    """Half-width of each row of `_disc` (radius ``r``): row ``i`` covers columns ``-a..a``, as the disc is convex."""
+    k = _disc(r, torch.device("cpu")).numpy()
+    return tuple(int(row.sum()) // 2 for row in k)
+
+
+def _grow_rows(on: torch.Tensor, r: float) -> torch.Tensor:
+    """The disc dilation of a 0/1 plane without an FFT: each row of the disc is a horizontal run, found from a running
+    count (whole numbers below 2**24, exact in float32), and the runs' rows are OR-ed together shifted. The same
+    result as the correlation with `_disc` on any device."""
+    rows = _disc_rows(float(r))
+    R = len(rows) // 2
+    h, w = on.shape
+    cs = torch.cumsum(F.pad(on, (R + 1, R)), dim=1)  # count of each row's padded columns up to j
+    runs: dict[int, torch.Tensor] = {}
+    for a in set(rows):
+        runs[a] = F.pad(cs[:, R + a + 1 : R + a + 1 + w] - cs[:, R - a : R - a + w], (0, 0, R, R))
+    hit = torch.zeros_like(on)
+    for i, a in enumerate(rows):
+        hit = torch.maximum(hit, runs[a][i : i + h])
+    return hit
 
 
 def grow(m: torch.Tensor, r: float) -> torch.Tensor:
@@ -158,7 +185,9 @@ def grow(m: torch.Tensor, r: float) -> torch.Tensor:
     k = _disc(r, m.device)
     R = k.shape[0] // 2
     h, w = on.shape
-    if R <= DIRECT_GROW_R:
+    if R > DIRECT_GROW_R and m.device.type not in FFT_DEVICES:
+        hit = _grow_rows(on, r)
+    elif R <= DIRECT_GROW_R:
         hit = F.conv2d(F.pad(on, (R, R, R, R))[None, None], k[None, None])[0, 0]
     else:  # wide grows (4K faces): the same correlation through the FFT; counts are whole numbers, so > 0.5 is exact
         # (sizes rounded up to whole blocks, so the FFT plans are reused from frame to frame instead of rebuilt)

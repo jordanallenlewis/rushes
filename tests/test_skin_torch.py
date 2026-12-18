@@ -57,6 +57,25 @@ def test_grow_is_the_euclidean_distance_grow(r):
     assert np.array_equal(gt.grow(torch.from_numpy(m), r).numpy(), ref._grow(m, r))
 
 
+@pytest.mark.parametrize("r", [0.7, 2.5, 7.9, 33.2, 41.2, 60.0])
+def test_grow_without_fft_is_the_euclidean_distance_grow(monkeypatch, r):
+    """Wide grows on a device without FFT kernels (Apple MPS before torch 2.3) take the disc-row path: the same
+    pixels as the NumPy reference, here forced on PyTorch's CPU, with the FFT made unavailable."""
+    m = np.zeros((150, 130), np.float32)
+    m[60:80, 40:45] = 1
+    m[140, 120] = 1
+    m[0, 0] = 1
+    monkeypatch.setattr(gt, "FFT_DEVICES", ())
+
+    def no_fft(*a, **k):  # noqa: ANN002, ANN003, ANN202
+        raise NotImplementedError("no FFT on this device")
+
+    monkeypatch.setattr(torch.fft, "rfft2", no_fft)
+    want = ref._grow(m, r)
+    assert np.array_equal(gt.grow(torch.from_numpy(m), r).numpy(), want)
+    assert np.array_equal((gt._grow_rows(torch.from_numpy(m > 0.5).float(), r) > 0.5).numpy(), want)
+
+
 def test_quantile_and_gradient_match_numpy():
     x = np.random.default_rng(3).random((17, 23)).astype(np.float32)
     t = torch.from_numpy(x)
