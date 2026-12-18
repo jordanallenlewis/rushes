@@ -4,6 +4,9 @@ Runs torch on the CPU device, so it needs only ``torch`` installed (skipped othe
 
 from __future__ import annotations
 
+import io
+import json
+
 import numpy as np
 import pytest
 
@@ -126,6 +129,7 @@ def test_stage_on_the_torch_path_passes_every_gate(ctx_factory, tmp_path, monkey
     subject is bit-exact in the delivered file, the record names the device, and the cache key differs from numpy's."""
     import rushes.picture.bokeh_torch as bt
     from rushes.artifacts import read_artifact
+    from rushes.events import Events
     from rushes.pipeline import load_stages, run_stage
     from rushes.stages.bokeh import bokeh_gates
 
@@ -134,7 +138,11 @@ def test_stage_on_the_torch_path_passes_every_gate(ctx_factory, tmp_path, monkey
     monkeypatch.setattr(bt, "torch_device", lambda accel="auto": torch.device("cpu"))
     main = _clip(tmp_path / "take.mkv", 30)
     ctx, _ = _ctx(ctx_factory, main, 1.0, [(0.1, 0.5), (0.6, 0.9)])
+    buf = io.StringIO()
+    ctx.events = Events(sinks=[buf], throttle_s=0.0, work_file=False)
+    ctx.events.start_run(ctx.outdir, ["bokeh"], take=str(ctx.take), profile="t")
     assert run_stage(ctx, load_stages()["bokeh"])
+    ctx.events.end_run(True, None)
     doc = read_artifact(ctx.w("bokeh.json"), "bokeh")
     for rec in doc["pieces"].values():
         assert rec["frames_on"] == "torch:cpu"
@@ -142,3 +150,5 @@ def test_stage_on_the_torch_path_passes_every_gate(ctx_factory, tmp_path, monkey
         assert rec["band_bad_share"] <= 1e-4 and rec["band_clipped"] == 0
     gates, _ = bokeh_gates(doc)
     assert gates and all(gates.values())
+    done = [e for e in map(json.loads, buf.getvalue().splitlines()) if e.get("type") == "done"]
+    assert [e["lane"] for e in done if e["stage"] == "bokeh"] == ["cpu + gpu:torch:cpu"]  # the run's lane names the device

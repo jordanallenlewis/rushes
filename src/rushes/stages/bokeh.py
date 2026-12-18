@@ -1052,6 +1052,8 @@ def bokeh(ctx: Ctx) -> None:
                     ckey, scratch, meta={k_: rec[k_] for k_ in rec if k_ not in ("frames", "src", "base", "depth", "backend")}
                 )
             recs[key] = rec
+            if str(rec.get("frames_on") or "cpu") != "cpu":  # the stage record and the run's lane say what ran the frames
+                ctx.events.set_lane(f"cpu + gpu:{rec['frames_on']}")
             if writer and role == "main":
                 mezz[key] = mezzanine.write_piece(ctx, k, dst, p.frames, out_fps, material | {"bokeh_key": ckey})
             elif writer:
