@@ -253,9 +253,9 @@ def atomic_write(path: Path) -> Iterator[Path]:
     tmp = Path(name)
     try:
         yield tmp
-        if path.exists():
+        try:  # stat, not exists() then stat(): a concurrent cache GC may delete the target in between (#494)
             mode = path.stat().st_mode & 0o7777
-        else:
+        except FileNotFoundError:
             with _UMASK_LOCK:  # os.umask is process-wide: read it while no other thread can see the 0 (ADR 0020)
                 umask = os.umask(0)
                 os.umask(umask)
