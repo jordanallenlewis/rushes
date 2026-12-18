@@ -72,6 +72,8 @@ MORPH_ROWS = [
     ("other/other different rushes, no tracks", "a", "b", None, False),
     ("other/other same rush, own track", "other", "other", "own", True),
     ("two rushes, both tracks", "a", "b", "both", True),
+    ("samples only far from the join", "main", "main", "far", False),
+    ("samples only after the join", "main", "main", "after", False),
 ]
 
 
@@ -81,6 +83,10 @@ def test_the_morph_join_matrix(name, r2, r3, extra, measured):
     pieces = make_pieces([3.0] * 5)
     pieces[2]["rush"], pieces[3]["rush"] = r2, r3
     faces = _jumping_track(pieces, 3, 0.0035)
+    if extra == "far":  # nothing within reach of the join at source 12 to 13 s (a distant sample is no measurement)
+        faces = [x for x in faces if not 11.0 <= x["t"] < 13.9]
+    if extra == "after":
+        faces = [x for x in faces if not 11.0 <= x["t"] < 13.0]
     rush_faces = {"own": {"other": faces}, "both": {"a": faces, "b": faces}}.get(extra)
     chapters = [{"t": pieces[3]["out0"], "title": "two"}]
     plan = plan_(pieces, words_for(pieces), faces, FPS, cfg(min_cut_step=0.12, **({"rush_faces": rush_faces} if rush_faces else {})),

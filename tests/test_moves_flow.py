@@ -313,6 +313,9 @@ ROWS = [
     ("a rush with no track beside one with", ["main", "main", "cam2", "cam2", "main"], None, False),
     ("other/other same rush, own track", ["other"] * 5, lambda f: {"main": [], "other": f}, True),
     ("two rushes, both tracks", ["a", "b", "a", "b", "a"], lambda f: {"a": f, "b": f}, True),
+    ("samples only far from every join", None, lambda f: {"main": [x for x in f if 1.0 <= x["t"] % 3 < 2.0]}, False),
+    ("samples only after each join, none before", None, lambda f: {"main": [x for x in f if x["t"] % 3 < 1.0]}, False),
+    ("samples only before each join, none after", None, lambda f: {"main": [x for x in f if x["t"] % 3 >= 2.0]}, False),
     ("other rush track given, main only on one side", ["main", "other", "other", "main", "main"],
      lambda f: {"main": f, "other": []}, False),
 ]  # fmt: skip
