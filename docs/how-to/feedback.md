@@ -78,6 +78,34 @@ rushes run my-take --profile talking-head                         # re-runs only
 | `profile_proposal` | only with `--propose`: per-take profile values proposed from whole-video style notes (`{}` when none) |
 | `profile_changes`, `edits_changed`, `edits`, `log`, `next` | the per-take profile values set, whether `edits.json` changed, the two file paths, the `rushes run` command to run next |
 
+## Batch notes to a v2 proxy in one pass
+
+```sh
+rushes feedback apply my-take --profile talking-head --draft    # apply every note, then render v2 (work/draft/draft.mp4)
+```
+
+Write all your notes on one watch of the draft, then apply them in one go. Every note and decision is patched into
+`edits.json` first; then a single draft run re-solves the edit once and renders the v2 proxy. Nothing is re-rendered
+per note, and nothing goes to `out/`. The goal is 30 notes to v2 in five minutes or less on a desktop-class box; a
+slower run says so in `warnings`.
+
+The answer adds:
+
+| Field | What |
+|---|---|
+| `v2` | the proxy: `file`, `width`, `height`, `frames` |
+| `seconds` | `apply`, `draft`, `review` and `total` wall seconds |
+| `review` | up to five moments of v2 most likely to be wrong, heaviest first: `t0`, `t1` (output seconds, at most 10 s), `score`, `why`, `signals`, and `clip` (a short proxy of just that moment in `work/draft/risks/`); also written to `work/draft/risks.json` |
+
+The review list never changes the edit. It points at the notes that did not apply (needs a pick, blocked, no target,
+not understood), at the new joins your "cut this" and "put it back" notes made, at kept pieces under a second, at
+captions faster than 20 characters a second, at words trimmed inside sentences, and at anything stale. Notes are
+mapped from the video you watched to v2 through the take, so a note sits where its moment is now. Watch the five
+clips, then v2 if you want; the review pack is rebuilt for v2, so your next notes refer to the new ids.
+
+`--draft` cannot be combined with `--dry-run` or `--propose`. If the draft fails, the applied edits stay: fix the
+cause and run the same command again (every note is then already applied, and the draft is served from its caches).
+
 ## Notes in plain words
 
 A note is `{"t": <output seconds>, "text": "...", "scope": "video" | "always"}` (`video` is the default). A small

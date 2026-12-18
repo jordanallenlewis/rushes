@@ -1375,7 +1375,18 @@ def cmd_feedback(args: argparse.Namespace) -> int:
         _out(args, d, f"feedback saved: {d['path']} ({len(d.get('decisions') or [])} decision(s))")
         return 0
     ctx = Ctx(take=take, outdir=_outdir(take, prof.name, args.out), profile=prof)
-    d = feedback.apply_to_run(ctx, prof, force=args.force, dry_run=args.dry_run, llm=args.propose)
+    if args.draft and (args.dry_run or args.propose):
+        raise RushesError(
+            "usage", "--draft renders the v2 proxy of what was applied", fix="drop --dry-run / --propose, or drop --draft"
+        )
+    if args.draft:
+        try:
+            d = feedback.apply_and_draft(ctx, prof, lambda: _load(args), height=args.height or 480, force=args.force)
+        except RushesError as e:
+            e.stage = e.stage or ctx.failed
+            raise
+    else:
+        d = feedback.apply_to_run(ctx, prof, force=args.force, dry_run=args.dry_run, llm=args.propose)
     lines = [f"{'would apply' if d['dry_run'] else 'applied'} {len(d['applied'])}, approved {len(d['approved'])}, "]
     lines[0] += f"already applied {len(d['already'])}, conflicts {len(d['conflicts'])}"
     lines += [f"  {c['source']}: {c['op']} {c['path']} {json.dumps(c['value'])}" for c in d["changes"]]
@@ -1395,6 +1406,11 @@ def cmd_feedback(args: argparse.Namespace) -> int:
     lines += [f"  text: {fa['text']}"] if fa["text"] else []
     lines += [f"  proposed {p['id']}: {p['action']}" for p in d["proposals"]]
     lines += [f"  proposed profile {k} = {json.dumps(v)}" for k, v in d["profile_proposal"].items()]
+    if "v2" in d:
+        v = d["v2"]
+        lines.append(f"V2: {v['file']} ({v['width']}x{v['height']}, {d['seconds']['total']} s; review proxy, never out/)")
+        lines.append(f"look first ({len(d['review'])} moments, most likely wrong first; the edit is unchanged):")
+        lines += [f"  {r['t0']:.1f}-{r['t1']:.1f} s: {'; '.join(r['why'])} ({r['clip']})" for r in d["review"]]
     if d["next"]:
         lines.append(f"next: {d['next']}")
     _out(args, d, "\n".join(lines), warnings=d["warnings"])
@@ -1673,6 +1689,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--force", action="store_true", help="apply decisions whose rev changed since they were reviewed")
     p.add_argument("--dry-run", action="store_true", help="report what would change, write nothing")
     p.add_argument("--propose", action="store_true", help="ask the LLM port for proposals from notes and text (never applied)")
+    p.add_argument(
+        "--draft", action="store_true", help="apply: then render the v2 review proxy (work/draft/draft.mp4) in the same call"
+    )
+    p.add_argument("--height", type=int, choices=[480, 720], help="--draft: proxy height (default 480)")
     p.set_defaults(fn=cmd_feedback)
 
     p = sub.add_parser(
