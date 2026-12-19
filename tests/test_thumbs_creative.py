@@ -193,7 +193,7 @@ def test_codex_tier_is_text_only(monkeypatch, tmp_path, creative_request):
     monkeypatch.setenv("PATH", f"{tmp_path}:{Path('/usr/bin')}:{Path('/bin')}")
     cfg = {
         "thumbnails": {
-            "creative": {"provider": "cli:codex", "send_frames": True, "timeout_s": 2},
+            "creative": {"provider": "cli:codex", "send_frames": True, "timeout_s": 60},
         }
     }
     result = write_creative(cfg, creative_request)

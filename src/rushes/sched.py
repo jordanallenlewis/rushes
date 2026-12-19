@@ -11,11 +11,12 @@ and the function that runs one stage, so the executor's properties are tested on
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import re
 import threading
 import time
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 
 # ------------------------------------------------------------------------------------------------- globs
@@ -408,19 +409,46 @@ class Executor:
             pl = self._claim(pl, cur.threads or 1)
             self._cv.notify_all()
             try:
-                while True:
-                    if self._stopping:
-                        raise KeyboardInterrupt(f"{name}: the run was interrupted")
-                    why = self._admit(pl)
-                    if why is None:
-                        self._running[name] = pl
-                        self._lanes[name] = pl
-                        self._say(name, "running", pl, [])
-                        return
-                    self._say(name, "waiting", pl, [why])
-                    self._cv.wait(self.poll_s)
+                self._readmit(name, pl)
             finally:
                 self._moving.discard(name)
+
+    def _readmit(self, name: str, pl: Placement) -> None:
+        """Wait (lock held) until the running stage ``name``, taken out of ``_running``, may run on ``pl`` again."""
+        while True:
+            if self._stopping:
+                raise KeyboardInterrupt(f"{name}: the run was interrupted")
+            why = self._admit(pl)
+            if why is None:
+                self._running[name] = pl
+                self._lanes[name] = pl
+                self._say(name, "running", pl, [])
+                return
+            self._say(name, "waiting", pl, [why])
+            self._cv.wait(self.poll_s)
+
+    @contextlib.contextmanager
+    def parked(self, name: str, why: str) -> Iterator[None]:
+        """A running stage waits for something outside the run (``lease:gpu``: a GPU another run holds) as ``waiting``
+        on ``why``, without its lane slot or memory claim, so other stages can use them; when the block ends it waits,
+        like any stage, to be admitted on its lane again. Called from the stage's own thread; a no-op in serial mode."""
+        with self._cv:
+            cur = None if self.serial else self._running.pop(name, None)
+            if cur is not None:
+                self._moving.add(name)
+                self._say(name, "waiting", cur, [why])
+                self._cv.notify_all()
+        if cur is None:
+            yield
+            return
+        try:
+            yield
+        finally:
+            with self._cv:
+                try:
+                    self._readmit(name, cur)
+                finally:
+                    self._moving.discard(name)
 
     def stop(self, timeout: float = 30.0) -> list[str]:
         """After an interruption: start nothing more, then wait for every stage and placement thread to end (their

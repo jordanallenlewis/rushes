@@ -402,7 +402,7 @@ cinetic: FnEngine = GRAPHICS.engine(
     backends=("cpu",),
     params=PARAMS,
     mem_gb=0.5,
-    explicit_only=True,  # opt-in: `auto` keeps the built-in renderer whether or not Cinetic is installed
+    preferred=True,  # `auto` draws with Cinetic wherever it is installed, else with the built-in renderer
 )(_render)
 cinetic.prober(_probe)
 SUPPORTED_KINDS["graphics/cinetic"] = KINDS

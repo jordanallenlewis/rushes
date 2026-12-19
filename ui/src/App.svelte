@@ -5,6 +5,8 @@
   import Takes from './views/Takes.svelte';
   import TakeShell from './views/TakeShell.svelte';
   import NewProject from './views/NewProject.svelte';
+  import Settings from './views/Settings.svelte';
+  import Setup from './views/Setup.svelte';
   import ShortcutSheet from './components/ShortcutSheet.svelte';
   import Toasts from './components/Toasts.svelte';
 
@@ -24,6 +26,10 @@
 <div class="shell">
   {#if app.route.view === 'new'}
     {#key app.route.take ?? ''}<NewProject take={app.route.take} />{/key}
+  {:else if app.route.view === 'setup'}
+    <Setup />
+  {:else if app.route.view === 'settings'}
+    <Settings />
   {:else if app.route.view === 'takes' || !app.route.take}
     <Takes />
   {:else}

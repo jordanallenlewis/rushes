@@ -89,7 +89,7 @@ Alternatives: Remotion 4.x (plugin only, source-available), Playwright stills (t
 | Key | Default | Meaning |
 |---|---|---|
 | `graphics.enabled` | `false` | Turn the stage on. |
-| `graphics.engine` | `"graphics/hyperframes"` | Graphics engine: `graphics/hyperframes` (built in) or `graphics/cinetic` (optional; [how-to](../how-to/graphics.md#4-optional-the-cinetic-renderer)). |
+| `graphics.engine` | `"auto"` | `auto` draws with Cinetic where it is installed ([how-to](../how-to/graphics.md#4-optional-the-cinetic-renderer)), else with HyperFrames; a card kind Cinetic does not draw goes to HyperFrames. Name one to fix it: `graphics/cinetic`, `graphics/hyperframes`. |
 | `graphics.style` | `"clean"` | Style for rule cues (`<kind>/<style>`). |
 | `graphics.lower_third` | `{ template = "lower-third/clean", at = "first_sentence", title = "", subtitle = "" }` | Empty title: the brand name; empty template or `at = "off"`: none; `at = "after_title"`: the first sentence that starts after the title card. |
 | `graphics.link_cards` | `true` | Link cards for phrases in `graphics.links`. |

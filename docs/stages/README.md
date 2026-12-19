@@ -12,31 +12,31 @@ Nothing is derived from a master that failed QA. If `qa` fails, `package`, `thum
 
 ## Index
 
-"Full" means the stage is the intended implementation for v0.1. "Simple" means it is a working, deterministic version and a stronger tool is planned. Each page says what is on the roadmap.
+"Full" means the stage does its whole job today. "Simple" means it works and is deterministic, and a stronger version is planned. Each page says what is still planned.
 
-| Stage | Layer | What it does | v0.1 status | Page |
+| Stage | Layer | What it does | Status | Page |
 |---|---|---|---|---|
 | ingest | source | Finds the media in the take, probes it, extracts the 48 kHz mono master audio, syncs extra files. | Full | [ingest](ingest.md) |
-| analyze | source | Face track (face port) and screen activity per rush, shared by later stages. | Full (v0.2) | [analyze](analyze.md) |
+| analyze | source | Face track (face port) and screen activity per rush, shared by later stages. | Full | [analyze](analyze.md) |
 | transcribe | words | Word-timed transcript and sentences (whisper.cpp, faster-whisper or a sidecar file). | Full | [transcribe](transcribe.md) |
 | retakes | words | Flags dropped takes, false starts, pure filler and talk aimed at the editor. | Full | [retakes](retakes.md) |
 | plan | words | Chapters and a topic line. | Simple | [plan](plan.md) |
 | cut | words | Builds and validates the edit decision list; exports an editable timeline. | Full | [cut](cut.md) |
 | scan | safety | Looks for secrets and personal data in what the edit keeps. | Simple | [scan](scan.md) |
 | picture | picture | Plans layout, fit, denoise, LUT and grade. | Simple | [picture](picture.md) |
-| broll | picture | B-roll inserts: short clips (a screen recording, a data animation) over the A-roll where their phrases are spoken; the voice goes on, the speaker can sit in the camoverlay card over them. Each span a vetoable `broll:` decision. | Full (v0.3) | [broll](broll.md) |
-| cards | picture | Experimental, off by default: presents local HTML, screenshots, or Linux-only network captures as tilted, vetoable source cards with a word-timed marker, source caption and blurred A-roll plate. | Full (v0.3) | [cards](cards.md) |
-| layout | picture | Presenter appearances: the camera full frame for the hook, opinions, section edges and the close of a screen recording, the screen with the card elsewhere; whole sentences, a target share, every beat a vetoable, movable `layout:` decision. | Full (v0.3) | [layout](layout.md) |
-| audio | picture | Cuts, cleans and levels the voice to a loudness target; mixes the soundscape's music and ambience beds ([soundscape](soundscape.md)). | Full (with roadmap items) | [audio](audio.md) |
-| matte | picture | Soft subject alpha per kept piece with a face (matte port: BiRefNet or MediaPipe + temporal filter). Off by default. | Full (v0.2) | [matte](matte.md) |
-| skin | picture | Very faint deterministic skin evening on the face (frequency separation, guided filter, redness pull; never generative). Off by default. | Full (v0.2) | [skin](skin.md) |
-| bokeh | picture | Background blur behind the subject like a fast lens: clean plate, disc kernels in linear light, edge decontamination, subject bit-exact. Off by default. | Full (v0.2) | [bokeh](bokeh.md) |
-| moves | picture | Camera moves on the base picture: slow push-ins toward the face, punch-ins that hide jump cuts (alternating framing), Ken Burns on screen pieces; crop + one scale, sub-pixel, never on overlays. `subtle` by default. | Full (v0.3) | [moves](moves.md) |
-| camoverlay | picture | The camera over the screen, placed from face direction with a busyness tie-break or pinned to an explicit corner (rounded, circle or cut-out), registered as overlays so captions and graphics avoid it. Off by default; on in screen-tutorial. | Full (v0.2) | [camoverlay](camoverlay.md) |
-| graphics | picture | Lower third, link, chapter and end cards as alpha clips (HyperFrames, pinned, telemetry off) placed clear of the face. Off by default; on in screen-tutorial. | Full (v0.2) | [graphics](graphics.md) |
-| chapterstrip | picture | Small current-chapter label in a selected corner, hidden for the opening hook, cards, full-screen B-roll and Shorts. Off by default. | Full (v0.3) | [chapter strip](chapter-strip.md) |
+| broll | picture | B-roll inserts: short clips (a screen recording, a data animation) over the A-roll where their phrases are spoken; the voice goes on, the speaker can sit in the camoverlay card over them. Each span a vetoable `broll:` decision. | Full | [broll](broll.md) |
+| cards | picture | Experimental, off by default: presents local HTML, screenshots, or Linux-only network captures as tilted, vetoable source cards with a word-timed marker, source caption and blurred A-roll plate. | Full | [cards](cards.md) |
+| layout | picture | Presenter appearances: the camera full frame for the hook, opinions, section edges and the close of a screen recording, the screen with the card elsewhere; whole sentences, a target share, every beat a vetoable, movable `layout:` decision. | Full | [layout](layout.md) |
+| audio | picture | Cuts, cleans and levels the voice to a loudness target; mixes the soundscape's music and ambience beds ([soundscape](soundscape.md)). | Full | [audio](audio.md) |
+| matte | picture | Soft subject alpha per kept piece with a face (matte port: BiRefNet or MediaPipe + temporal filter). Off by default. | Full | [matte](matte.md) |
+| skin | picture | Very faint deterministic skin evening on the face (frequency separation, guided filter, redness pull; never generative). Off by default. | Full | [skin](skin.md) |
+| bokeh | picture | Background blur behind the subject like a fast lens: clean plate, disc kernels in linear light, edge decontamination, subject bit-exact. Off by default. | Full | [bokeh](bokeh.md) |
+| moves | picture | Camera moves on the base picture: slow push-ins toward the face, punch-ins that hide jump cuts (alternating framing), Ken Burns on screen pieces; crop + one scale, sub-pixel, never on overlays. `subtle` by default. | Full | [moves](moves.md) |
+| camoverlay | picture | The camera over the screen, placed from face direction with a busyness tie-break or pinned to an explicit corner (rounded, circle or cut-out), registered as overlays so captions and graphics avoid it. Off by default; on in screen-tutorial. | Full | [camoverlay](camoverlay.md) |
+| graphics | picture | Lower third, link, chapter and end cards as alpha clips (HyperFrames, pinned, telemetry off) placed clear of the face. Off by default; on in screen-tutorial. | Full | [graphics](graphics.md) |
+| chapterstrip | picture | Small current-chapter label in a selected corner, hidden for the opening hook, cards, full-screen B-roll and Shorts. Off by default. | Full | [chapter strip](chapter-strip.md) |
 | captions | picture | Readable caption chunks, styled ASS for burn-in, SRT and VTT. | Full | [captions](captions.md) |
-| sfx | picture | Soft SFX limited to configured picture-event groups, licence-checked and mixed after the picture layers exist. Off in base; talking-head and screen-tutorial default to graphics only, capped at one per minute. | Full (v0.3) | [soundscape](soundscape.md) |
+| sfx | picture | Soft SFX limited to configured picture-event groups, licence-checked and mixed after the picture layers exist. Off in base; talking-head and screen-tutorial default to graphics only, capped at one per minute. | Full | [soundscape](soundscape.md) |
 | render | picture | Renders the master in one ffmpeg pass. | Full | [render](render.md) |
 | qa | gate | Deterministic gates on the master. | Full | [qa](qa.md) |
 | package | derived | Title variants, description, chapters, tags, upload metadata. | Simple | [package](package.md) |

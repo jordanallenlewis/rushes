@@ -141,6 +141,7 @@ export function fromFeedback(fb: Feedback | null | undefined): FeedbackState {
   const s = emptyFeedback();
   if (!fb) return s;
   for (const e of fb.decisions ?? []) {
+    if (e.note?.startsWith(PROPOSED)) continue; // a proposed reject (a typed direction) is a pending change, not a vote
     if (e.action === 'approve' || e.action === 'reject') s.votes[e.id] = { action: e.action, rev: e.rev ?? '', note: e.note };
   }
   s.notes = (fb.notes ?? []).filter((n) => !n.text.startsWith(PROPOSED));

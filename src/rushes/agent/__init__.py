@@ -1,6 +1,6 @@
 """The agent port (spike, v0.3 D1b): run the user's own agent CLI with Rushes exposed to it as tools.
 
-An adapter launches an agent program the user installed and logged in to themselves (Claude Code first), gives it the
+An adapter launches an agent program the user installed and logged in to themselves (Claude Code, Codex CLI), gives it the
 Rushes tools (``rushes mcp``, which wraps the CLI/JSON surface) and turns its output into ``AgentEvent``s. Rules every
 adapter keeps:
 
@@ -25,6 +25,7 @@ DEFAULT_ADAPTER = "claude-code"
 # name -> "module:Class"; imported lazily so selecting one adapter never loads another vendor's code
 ADAPTERS: dict[str, str] = {
     "claude-code": "rushes.agent.claude_code:ClaudeCode",
+    "codex": "rushes.agent.codex:Codex",
     "fake": "rushes.agent.fake:FakeAgent",
 }
 

@@ -37,6 +37,10 @@ def test_key_is_stable_under_dict_order_and_changes_with_request_or_model(req: d
     assert request_key("ask_json", fp, req) != request_key("ask_tiers", fp, req)
 
 
+def test_the_output_constraint_is_part_of_the_key() -> None:
+    assert reply_cache._constraint(LOCAL) != reply_cache._constraint({**LOCAL, "structured_output": "none"}) == "none"
+
+
 def test_where_the_model_runs_is_not_part_of_the_request() -> None:
     a = reply_cache.request_params({**LOCAL, "timeout": 30, "detect_timeout": 0.2})
     b = reply_cache.request_params({**LOCAL, "base_url": "http://127.0.0.1:8080/v1", "timeout": 300})
@@ -102,7 +106,7 @@ def test_a_reply_that_no_longer_validates_is_a_miss(tmp_path: Path) -> None:
 def test_a_different_model_or_param_misses(tmp_path: Path) -> None:
     with using(ReplyStore(tmp_path)):
         llm.ask_json(Model(LOCAL), "sys", "t", SCHEMA)
-    for cfg in ({**LOCAL, "model": "other"}, {**LOCAL, "max_tokens": 901}):
+    for cfg in ({**LOCAL, "model": "other"}, {**LOCAL, "max_tokens": 901}, {**LOCAL, "structured_output": "none"}):
         with using(ReplyStore(tmp_path, "strict")), pytest.raises(RushesError):
             llm.ask_json(Down(cfg), "sys", "t", SCHEMA)
 

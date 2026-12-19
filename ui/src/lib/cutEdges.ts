@@ -1,0 +1,113 @@
+// A dragged cut edge (#602) and what it will do, before Apply. The cut keeps or drops whole sentences and fits its own
+// edges around them, so `rushes feedback apply` (feedback.edge_effect) turns a `cut:` change's `edges` into sentence
+// keeps and cuts. This file mirrors that rule so the studio can say what a drag does, refuse a drag that would do
+// nothing (or leave out every sentence), and stop an edge at the neighbouring piece or the source's ends. Both copies
+// run the same cases: tests/fixtures/cut_edges.json. Take seconds throughout.
+//
+// The rule: a removed sentence or a cut filler outside the piece whose middle the new edges take in comes back; a
+// sentence of the piece whose part inside the piece has its middle outside the new edges goes (a sentence split over
+// two pieces is judged on this piece's part only); a filler kept by a veto inside the piece that the new edges leave
+// out loses its veto. An edge that did not move changes nothing.
+import type { CutEntry, RemovedEntry, ReviewPack } from './types';
+
+type Edges = { src0?: number; src1?: number };
+
+export interface EdgeDrag {
+  /** The change's `edges` field: the piece's new start and/or end (take seconds, clamped), merged with an earlier drag. */
+  edges: Edges;
+  back: RemovedEntry[];
+  gone: number[];
+  /** Cut fillers it keeps (edits.json keep_trims). */
+  trims: string[];
+  /** Fillers kept by a veto that it lets go (out of keep_trims). */
+  dropTrims: string[];
+  /** Why the edge stopped short of where it was dragged, in plain words; null when it did not. */
+  clamped: string | null;
+  /** Why the drag is refused: it changes nothing, or it would leave out every sentence of the piece. */
+  refuse: null | 'nothing' | 'every';
+  label: string;
+}
+
+const r3 = (v: number) => Math.round(v * 1000) / 1000;
+const mid = (a: number, b: number) => (a + b) / 2;
+const EPS = 1e-6;
+
+/** How far the piece's edges can go: the end of the piece before it and the start of the piece after it on the same rush. */
+export function pieceRoom(pack: ReviewPack, piece: CutEntry): { lo: number; hi: number; before?: CutEntry; after?: CutEntry } {
+  let lo = 0;
+  let hi = pack.source_duration || piece.src1;
+  let before: CutEntry | undefined;
+  let after: CutEntry | undefined;
+  for (const c of pack.cuts) {
+    if (c.id === piece.id || c.rush !== piece.rush) continue;
+    if (c.src1 <= piece.src0 + EPS && c.src1 >= lo) [lo, before] = [c.src1, c];
+    else if (c.src0 >= piece.src1 - EPS && c.src0 <= hi) [hi, after] = [c.src0, c];
+  }
+  return { lo, hi, before, after };
+}
+
+/** What `edges` (already clamped to the room) do to `piece`: the mirror of feedback.edge_effect. */
+export function edgeEffect(pack: ReviewPack, piece: CutEntry, n0: number, n1: number): Pick<EdgeDrag, 'back' | 'gone' | 'trims' | 'dropTrims' | 'refuse'> {
+  const { lo, hi } = pieceRoom(pack, piece);
+  const [a0, a1] = [piece.src0, piece.src1];
+  const none = { back: [], gone: [], trims: [], dropTrims: [] };
+  if (!piece.sids?.length) return { ...none, refuse: 'nothing' };
+  if (Math.abs(n0 - a0) <= EPS && Math.abs(n1 - a1) <= EPS) return { ...none, refuse: 'nothing' };
+  const comesBack = (m: number) => !(a0 <= m && m <= a1) && lo <= m && m <= hi && n0 <= m && m <= n1;
+  const leftOut = (m: number) => a0 <= m && m <= a1 && !(n0 <= m && m <= n1);
+  const parts: [number, number][] = [];
+  for (const s of piece.sentences ?? []) {
+    const [p0, p1] = [Math.max(s.src0, a0), Math.min(s.src1, a1)];
+    if (p1 > p0) parts.push([s.sid, mid(p0, p1)]);
+  }
+  const back = pack.removed.filter((r) => comesBack(mid(r.src0, r.src1)));
+  const gone = [...new Set(parts.filter(([, m]) => leftOut(m)).map(([sid]) => sid))].sort((a, b) => a - b);
+  const trims: string[] = [];
+  const dropTrims: string[] = [];
+  for (const x of pack.trims ?? []) {
+    if (!x.ref) continue;
+    if (x.action === 'cut' && x.cut0 != null && x.cut1 != null && comesBack(mid(x.cut0, x.cut1))) trims.push(x.ref);
+    else if (x.action === 'keep' && x.why === 'veto' && leftOut(mid(x.src0, x.src1))) dropTrims.push(x.ref);
+  }
+  const all = new Set(parts.map(([sid]) => sid));
+  const refuse = parts.length && gone.length === all.size ? 'every' : !back.length && !gone.length && !trims.length && !dropTrims.length ? 'nothing' : null;
+  return { back, gone, trims: [...new Set(trims)].sort(), dropTrims: [...new Set(dropTrims)].sort(), refuse };
+}
+
+/** Where `edge` of `piece` lands when dragged to take time `t` (on top of an earlier drag's `pending` edges), and what
+ * the whole change then does. */
+export function dragEdge(pack: ReviewPack, piece: CutEntry, edge: 'in' | 'out', t: number, pending: Edges = {}): EdgeDrag {
+  const { lo, hi, before, after } = pieceRoom(pack, piece);
+  const outN = (c: CutEntry) => [...pack.cuts].sort((a, b) => a.out0 - b.out0).indexOf(c) + 1;
+  let clamped: string | null = null;
+  // the other edge is where an earlier drag left it, so an in-drag after an out-drag never crosses it
+  let n0 = pending.src0 ?? piece.src0;
+  let n1 = pending.src1 ?? piece.src1;
+  if (edge === 'in') {
+    n0 = Math.min(t, n1 - 0.04);
+    if (n0 < lo) {
+      n0 = lo;
+      clamped = before ? `stopped at the end of piece ${outN(before)}` : 'stopped at the start of the recording';
+    }
+  } else {
+    n1 = Math.max(t, n0 + 0.04);
+    if (n1 > hi) {
+      n1 = hi;
+      clamped = after ? `stopped at the start of piece ${outN(after)}` : 'stopped at the end of the recording';
+    }
+  }
+  const fx = edgeEffect(pack, piece, n0, n1);
+  const edges: Edges = { ...pending, ...(edge === 'in' ? { src0: r3(n0) } : { src1: r3(n1) }) };
+  const moved = edge === 'in' ? n0 - piece.src0 : n1 - piece.src1;
+  const what = [
+    fx.back.length === 1 ? `brings back “${fx.back[0].text}”` : fx.back.length ? `brings back ${fx.back.length} sentences` : '',
+    fx.gone.length ? `leaves out ${fx.gone.length} sentence${fx.gone.length > 1 ? 's' : ''}` : '',
+    fx.trims.length ? `keeps ${fx.trims.length} filler${fx.trims.length > 1 ? 's' : ''}` : '',
+    fx.dropTrims.length ? `cuts ${fx.dropTrims.length} kept filler${fx.dropTrims.length > 1 ? 's' : ''} again` : '',
+  ].filter(Boolean);
+  const label =
+    `Piece ${outN(piece)} ${edge === 'in' ? 'starts' : 'ends'} ${Math.abs(moved).toFixed(2)} s ${moved < 0 ? 'earlier' : 'later'}: ${what.join(', ')}` +
+    (fx.back.some((r) => r.reasons?.includes('retake')) ? ' (said again later, so the repeats check will fail)' : '') +
+    (clamped ? ` (${clamped})` : '');
+  return { edges, ...fx, clamped, label };
+}
