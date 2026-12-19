@@ -337,5 +337,8 @@ def install_builtin_providers() -> None:
     from .lumen import LumenProvider  # noqa: PLC0415 - imports lumen's helpers only, never a browser
 
     register(LumenProvider(), replace=True)
+    from .scene import SceneProvider  # noqa: PLC0415 - imports torch only when asked whether it can run
+
+    register(SceneProvider(), replace=True)
     for manifest in _manifests():
         register(ManifestCliProvider(manifest), replace=True)

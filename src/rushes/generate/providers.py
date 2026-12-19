@@ -94,6 +94,10 @@ class Provider(ABC):
     def available(self, settings: dict[str, Any] | None = None) -> bool:
         """Cheap, side-effect-free availability check."""
 
+    def unavailable_reason(self, settings: dict[str, Any] | None = None) -> str | None:
+        """Why the provider cannot run here and how to fix it, for a provider that can say (None: unknown or fine)."""
+        return None
+
     @abstractmethod
     def generate(self, request: Request) -> Generated:
         """Generate one asset, or raise; orchestration catches every provider failure."""

@@ -962,6 +962,31 @@ components:
   - rocm
   notes: Never bundled or redistributed (its licence forbids embedding in paid products). docs/how-to/wangp.md. Issue
     259.
+- id: flux2-klein
+  stage: thumbnails
+  name: FLUX.2 [klein] 4B (local scene model, via diffusers)
+  repo: https://github.com/huggingface/diffusers
+  homepage: https://huggingface.co/black-forest-labs/FLUX.2-klein-4B
+  licence: Apache-2.0 (weights); diffusers Apache-2.0
+  licence_flags:
+  - weights-separate
+  licence_fit_for_core: core
+  pinned_version: diffusers 0.43.0 (Flux2KleinPipeline); weights from the model repository's main branch
+  update_source:
+    type: hf
+    id: black-forest-labs/FLUX.2-klein-4B
+  install: pip install "rushes[generate-local]"; hf download black-forest-labs/FLUX.2-klein-4B (the user runs it; Rushes never downloads the weights)
+  used_by:
+  - thumbnails
+  fallback: the thumbnails stage's frame-and-plate recipe; next local image provider
+  format_coverage:
+  - all
+  hardware_profiles:
+  - cuda
+  - rocm
+  notes: Optional generate provider local:flux2-klein (rushes/generate/scene.py). Staged thumbnail scenes with no people;
+    the real presenter is composited from the take, never generated. Needs a GPU with 10 GB (peak about 9 GB with model
+    CPU offload).
 - id: kenney-audio-packs
   stage: sfx
   name: Kenney audio packs

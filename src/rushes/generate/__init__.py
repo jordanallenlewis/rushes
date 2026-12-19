@@ -412,8 +412,12 @@ def image(
     refs: Iterable[Path | str] = (),
     cache_dir: Path | str | None = None,
     known_names: Iterable[str] = (),
+    local_only: bool = False,
 ) -> GenResult:
-    """Generate an image, trying configured providers in order and always ending at the deterministic plate."""
+    """Generate an image, trying configured providers in order and always ending at the deterministic plate.
+
+    ``local_only``: while ``generate.enabled`` is false, still try the providers that run on this machine (never an
+    API or a CLI), each saying why when it cannot run. ``generate.provider = "none"`` still turns generation off."""
     known_names = tuple(known_names)
     try:
         width, height = int(size[0]), int(size[1])
@@ -427,6 +431,8 @@ def image(
         raise ValueError(f"generation reference does not exist: {missing[0]}")
     settings = _settings(ctx)
     settings["accent_colours"] = _accents(ctx)
+    if local_only and not settings.get("enabled", False) and str(settings.get("provider") or "auto") != "none":
+        settings.update(enabled=True, provider="auto", preference=[])  # auto adds local providers only
     notices: list[str] = []
     try:
         safe_prompt = _safe_prompt(prompt, known_names)
@@ -456,6 +462,8 @@ def image(
             continue
         attempt_settings = _provider_settings(settings, provider)
         if not provider.available(attempt_settings):
+            if reason := provider.unavailable_reason(attempt_settings):
+                notices.append(f"{provider.id} unavailable: {reason}")
             continue
         refs_for_provider = sent_refs[: provider.limits.max_refs] if provider.limits.max_refs else ()
         if sent_refs and not refs_for_provider:
@@ -925,16 +933,22 @@ def sound(
 def provider_status(settings: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """Provider inventory for ``rushes doctor`` and diagnostics."""
     settings = settings or {}
-    return [
-        {
-            "id": provider.id,
-            "kind": provider.kind.value,
-            "available": provider.available(_provider_settings(_nested_provider_settings(settings), provider)),
-            "capabilities": [capability.value for capability in sorted(provider.capabilities, key=str)],
-            "unsupported": [capability.value for capability in Capability if not provider.supports(capability)],
-        }
-        for provider in sorted(all_providers(), key=lambda item: item.id)
-    ]
+    out: list[dict[str, Any]] = []
+    for provider in sorted(all_providers(), key=lambda item: item.id):
+        own = _provider_settings(_nested_provider_settings(settings), provider)
+        available = provider.available(own)
+        reason = None if available else provider.unavailable_reason(own)
+        out.append(
+            {
+                "id": provider.id,
+                "kind": provider.kind.value,
+                "available": available,
+                "capabilities": [capability.value for capability in sorted(provider.capabilities, key=str)],
+                "unsupported": [capability.value for capability in Capability if not provider.supports(capability)],
+                **({"reason": reason} if reason else {}),
+            }
+        )
+    return out
 
 
 Capabilities = Capability
