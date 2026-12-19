@@ -6,10 +6,8 @@ name: Fresh install
 # - wheel: builds the wheel once, then on Linux, macOS (arm64) and Windows, for every supported Python, installs it
 #   the three documented ways (a clean venv with pip, pipx, uvx) and runs `rushes --version`, `rushes doctor` and the
 #   README's first run on the CC0 sample take, CPU only.
-# Where: every Linux job on the maintainer's self-hosted runners (box-public, sandboxed, no secrets; GitHub-hosted on a
-# fork or with the break-glass variable CI_HOSTED=true). macOS and Windows cannot run there: they are the separate job
-# wheel-macos-windows on GitHub-hosted runners, behind ONE switch, the repository variable FRESH_INSTALL_MACOS_WINDOWS
-# ("off" skips them). Not a required check.
+# Where: GitHub-hosted runners only (see ci.yml). macOS and Windows are the separate job wheel-macos-windows, behind ONE
+# switch, the repository variable FRESH_INSTALL_MACOS_WINDOWS ("off" skips them). Not a required check.
 # Kept cheap: nightly, on tags, on pull requests / main pushes that touch packaging, and once per merge-queue group
 # (the full tier, CONTRIBUTING.md "How a PR gets merged"; path filters do not apply there). Not required, so a
 # broken upstream release shows up in the queue without blocking it.
@@ -64,7 +62,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   fresh:
-    runs-on: ${{ (github.repository_id != '1489458432' || vars.CI_HOSTED == 'true') && 'ubuntu-latest' || fromJSON('["self-hosted","linux","x64","box-public"]') }}
+    runs-on: ubuntu-latest
     permissions: {contents: read}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -90,7 +88,7 @@ jobs:
         run: uv run pytest -q -m budget
 
   build:
-    runs-on: ${{ (github.repository_id != '1489458432' || vars.CI_HOSTED == 'true') && 'ubuntu-latest' || fromJSON('["self-hosted","linux","x64","box-public"]') }}
+    runs-on: ubuntu-latest
     permissions: {contents: read}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -110,7 +108,7 @@ jobs:
 
   wheel:
     needs: build
-    runs-on: ${{ (github.repository_id != '1489458432' || vars.CI_HOSTED == 'true') && 'ubuntu-latest' || fromJSON('["self-hosted","linux","x64","box-public"]') }}
+    runs-on: ubuntu-latest
     timeout-minutes: 40
     permissions: {contents: read}
     strategy:
