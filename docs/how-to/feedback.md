@@ -73,6 +73,7 @@ rushes run my-take --profile talking-head                         # re-runs only
 | `conflicts` | decisions whose `rev` is no longer the one you pinned: "changed since you reviewed it", not applied |
 | `notes` | one entry per note: `status` (`applied`, `needs_pick` with `options`, `no_target`, `blocked` with the `lock`, `not_understood`, `already`), its `intent`, `scope` and `changes` or `key`/`value` |
 | `always` | the keys "always" notes wrote into the profile file: `key`, `value`, `file`, `provenance` |
+| `repeats` | `video` (its number for this profile), `rate` (the share of its notes that repeat a note from an earlier video), `repeated`, and `proposals`: a style note seen in two earlier videos, not yet locked, with the note to write as `always` |
 | `for_agent` | the notes not applied (each with `near`: the decisions on screen at that time), `text`, and `unmapped` (decisions with nothing in take time to hold an edit, with the reason) |
 | `proposals` | only with `--propose` (below) |
 | `profile_proposal` | only with `--propose`: per-take profile values proposed from whole-video style notes (`{}` when none) |
@@ -146,6 +147,13 @@ locks it (`locks`, `[provenance]`: which note, which take, when; `rushes profile
 note). A built-in profile is never edited: make your own with `rushes profile new`. A note for this video on a locked
 key is `blocked` and names the lock. The file keeps its comments: only the key's line, its provenance and `locks`
 change.
+
+Every apply records the take's notes in the profile's notes log (`<user data>/notes/<profile>.json`, user data being
+`RUSHES_DATA` or `~/.local/share/rushes`). Two notes are the same when the phrasebook gives them the same meaning
+("captions too big" and "the captions are too big here"), or, for notes it does not understand, the same words. The
+log keeps each video's repeat-note rate. The second time a style note repeats (a third video), the report proposes
+writing it with scope `always`. A dry run reports the same but writes nothing; delete the file to start counting
+again.
 
 Notes the phrasebook does not understand are listed (`not_understood`), never guessed; `--propose` asks the LLM port
 for them.

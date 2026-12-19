@@ -1482,6 +1482,9 @@ def cmd_feedback(args: argparse.Namespace) -> int:
             f"  note at {n['t']:g} s [{n.get('scope', 'video')}] {n['status']}: {n['text']}" + (f" ({what})" if what else "")
         )
     lines += [f"  always: {a['key']} = {json.dumps(a['value'])} locked in {a['file']}" for a in d["always"]]
+    if d["repeats"]["repeated"]:
+        lines.append(f"  repeat-note rate: {d['repeats']['rate']:.0%} (video {d['repeats']['video']} of this profile)")
+    lines += [f'  proposal: {p["why"]} ("{p["note"]["text"]}")' for p in d["repeats"]["proposals"]]
     lines += [f"  text: {fa['text']}"] if fa["text"] else []
     lines += [f"  proposed {p['id']}: {p['action']}" for p in d["proposals"]]
     lines += [f"  proposed profile {k} = {json.dumps(v)}" for k, v in d["profile_proposal"].items()]
