@@ -81,7 +81,10 @@ test('a direction nothing understands stays a note and says it was not applied',
   await page.getByLabel('Direction for the agent').fill('Make it feel more cinematic');
   await page.getByRole('button', { name: 'Propose' }).click();
   await expect(page.getByRole('status').filter({ hasText: 'NOT applied' })).toBeVisible();
-  await expect(page.getByRole('region', { name: 'Shape the video' })).toContainText('direction: Make it feel more cinematic');
+  const shape = page.getByRole('region', { name: 'Shape the video' });
+  await expect(shape.locator('.proposed.kept')).toContainText('Not applied · kept as notes');
+  await expect(shape.locator('.proposed.kept')).toContainText('direction: Make it feel more cinematic');
+  await expect(shape.locator('.proposed:not(.kept)').filter({ hasText: 'Make it feel more cinematic' })).toHaveCount(0); // not listed as something Apply will do
 });
 
 // Apply after a reject or a restore (#454): apply names the stage, and the studio re-runs from it, with a toast.
@@ -121,6 +124,22 @@ test('dragging a cut edge outwards proposes bringing the removed sentence back, 
   expect(d.action).toBe('change');
   expect(d.edges.src0).toBeLessThan(10.25);
   expect(fb.notes.some((n: { text: string }) => n.text.includes('Piece 3'))).toBe(false); // not a note: a decision
+});
+
+// At a join the end of one piece and the start of the next share a time: both handles must still be reachable.
+test('every cut handle can be grabbed, and a plain click on one is no drag', async ({ page }) => {
+  await page.getByRole('button', { name: 'Edit cuts' }).click();
+  const covered = await page.locator('[data-cut]').evaluateAll((els) =>
+    els
+      .filter((e) => {
+        const r = e.getBoundingClientRect();
+        return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) !== e;
+      })
+      .map((e) => e.getAttribute('aria-label')),
+  );
+  expect(covered).toEqual([]);
+  await page.getByRole('button', { name: 'Drag the end of piece 2' }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'That edge stays where it is' })).toHaveCount(0);
 });
 
 test('a cut drag that would change nothing is refused with the reason', async ({ page }) => {

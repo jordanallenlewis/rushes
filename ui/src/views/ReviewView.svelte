@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { applies } from '../lib/changes';
   import { onMount } from 'svelte';
   import { app } from '../lib/app.svelte';
   import type { Session } from '../lib/session.svelte';
@@ -155,7 +156,7 @@
     saving = false;
   }
   // "Re-run from <stage>": the earliest stage the proposed changes touch (rushes.pipeline order).
-  const rerunFrom = $derived(earliestStage(s.changes.map((c) => c.stage)));
+  const rerunFrom = $derived(earliestStage(s.changes.filter(applies).map((c) => c.stage)));
   // a reject or a restore carries no stage here: apply names it, so the button only says that a re-run follows
   const rejects = $derived(Object.values(s.fb.votes).some((v) => v.action === 'reject'));
   async function apply() {

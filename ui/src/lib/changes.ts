@@ -58,6 +58,11 @@ export function isDecisionChange(c: Change): boolean {
   return given.length > 0 && given.every((f) => allowed.includes(f));
 }
 
+/** Apply can do it. Anything else (a direction nothing understood, a hand note) is only kept as a note. */
+export function applies(c: Change): boolean {
+  return Object.keys(c.profile ?? {}).length > 0 || (c.action === 'reject' && DECISION_ID.test(c.id)) || isDecisionChange(c);
+}
+
 function line(c: Change): string {
   return PROPOSED + c.label + (c.set?.length ? ` [set ${c.set.join(' ')}]` : '');
 }

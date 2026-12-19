@@ -4,7 +4,7 @@
   import type { Decision } from '../lib/reviewModel';
   import { fmtTime } from '../lib/runModel';
   import Icon from './Icon.svelte';
-  import { fromDirection } from '../lib/changes';
+  import { applies, fromDirection } from '../lib/changes';
 
   // Shaping the video alongside the agent: a direction in plain words, live look sliders and caption timing.
   // Each control maps to the CLI: sliders are `--set` overrides for a draft run (R1), caption nudges and
@@ -102,14 +102,16 @@
     <button type="button" class="btn sm ghost" aria-expanded={lookOpen} aria-controls="look-drawer" onclick={() => (lookOpen = !lookOpen)}>Look<Icon name={lookOpen ? 'up' : 'down'} size={12} /></button>
   </form>
 
-  {#if s.changes.length}
-    <div class="proposed">
-      <span class="label">Proposed edits · applied when you save and apply feedback</span>
+  {#each [{ label: 'Proposed edits · Apply makes them so', list: s.changes.filter(applies), kept: false }, { label: 'Not applied · kept as notes', list: s.changes.filter((c) => !applies(c)), kept: true }] as g (g.label)}
+    {#if g.list.length}
+    <div class="proposed" class:kept={g.kept}>
+      <span class="label">{g.label}</span>
       <ul>
-        {#each s.changes as c (c.id)}<li><span>{c.label}</span><button class="btn ghost icon sm" aria-label="Drop {c.label}" onclick={() => s.edit((fb, ch) => ({ fb, changes: ch.filter((x) => x.id !== c.id) }))}><Icon name="x" size={12} /></button></li>{/each}
+        {#each g.list as c (c.id)}<li><span>{c.label}</span><button class="btn ghost icon sm" aria-label="Drop {c.label}" onclick={() => s.edit((fb, ch) => ({ fb, changes: ch.filter((x) => x.id !== c.id) }))}><Icon name="x" size={12} /></button></li>{/each}
       </ul>
     </div>
-  {/if}
+    {/if}
+  {/each}
 
   {#if lookOpen}
   <div class="row enter" id="look-drawer">
@@ -148,6 +150,7 @@
   .soon { margin-left: 6px; font-size: var(--fs-xs); color: var(--c-warning); }
   .proposed ul { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
   .proposed li { display: inline-flex; align-items: center; gap: 4px; padding-left: 10px; border-radius: var(--r-pill); background: var(--c-info-tint); font-size: var(--fs-sm); }
+  .proposed.kept li { background: transparent; box-shadow: inset 0 0 0 1px var(--c-line-strong); color: var(--c-muted); }
   .nudge { font-size: var(--fs-sm); color: var(--c-muted); gap: 8px; }
   @media (pointer: coarse) {
     .dir input { min-height: 44px; }
