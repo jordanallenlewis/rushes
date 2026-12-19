@@ -12,8 +12,17 @@ Two installs cover almost everything. The extras are explained once, in [Extras]
 
 | You want to | Install |
 |---|---|
-| Try the sample take, no GPU, no download | `pipx install rushes` |
+| Try the sample take, no GPU, no model download | `pipx install rushes`, then download the take (below) |
 | Edit your own footage | `pipx install "rushes[asr,align,face]"`, then `rushes models fetch --core` (about 400 MB, once) |
+
+The sample take is not in the wheel. Download it:
+
+```bash
+mkdir my-take && cd my-take
+curl -fLO https://github.com/jordanallenlewis/rushes/raw/main/examples/sample-take/take.mp4
+curl -fLO https://github.com/jordanallenlewis/rushes/raw/main/examples/sample-take/transcript.json
+cd ..
+```
 
 Other ways to run it: `uvx rushes --help` (no install, needs [uv](https://docs.astral.sh/uv/)), or the CPU container
 `docker run --rm ghcr.io/jordanallenlewis/rushes --help` (FFmpeg and transcription included). To work on Rushes
@@ -22,7 +31,8 @@ unstable, not for real work.
 
 ## Linux
 
-Goal: install Rushes on Debian 12 or later or Ubuntu 24.04 or later, where `apt` ships Python 3.11 or newer.
+Goal: install Rushes on Debian 13 or later or Ubuntu 24.04 or later. Their `apt` ships Python 3.11 or newer and
+FFmpeg 6 or newer. Debian 12 ships FFmpeg 5.1, which is too old: install a newer FFmpeg first.
 
 1. Install FFmpeg and pipx. The distribution FFmpeg includes libass.
 
@@ -53,8 +63,27 @@ at step 3.
 
 ## Windows
 
-Use WSL2 for now: install Ubuntu in WSL2 and follow [Linux](#linux) inside it. A native Windows guide is written in
-[#119](https://github.com/jordanallenlewis/rushes/pull/119) and replaces this note when it merges.
+Goal: install Rushes natively on Windows.
+
+1. Install FFmpeg, Python and pipx.
+
+   ```powershell
+   winget install Gyan.FFmpeg
+   winget install Python.Python.3.13
+   # open a new PowerShell, then:
+   py -m pip install --user pipx
+   py -m pipx ensurepath
+   ```
+
+2. Open a new PowerShell, then install Rushes and check the setup.
+
+   ```powershell
+   pipx install rushes
+   rushes --version
+   rushes doctor
+   ```
+
+Or use WSL2: install Ubuntu in WSL2 and follow [Linux](#linux) inside it.
 
 ## macOS
 
@@ -83,7 +112,12 @@ Goal: install Rushes with [Homebrew](https://brew.sh).
    ```
 
    The second command prints `rushes <version>`. For your own footage, use the second install from
-   [Pick your install](#pick-your-install).
+   [Pick your install](#pick-your-install). If an extra has no package for your Python yet, use Homebrew Python 3.13:
+
+   ```bash
+   brew install python@3.13
+   pipx install --python "$(brew --prefix python@3.13)/bin/python3.13" "rushes[asr,align]"
+   ```
 
 5. Check the setup.
 
@@ -137,9 +171,11 @@ reinstall with the full list: `pipx install --force "rushes[...]"`. `--force` ke
 | `matte` | Cut-out of the person (ONNX Runtime, MediaPipe) | camera overlay, [background blur](background-blur.md) |
 | `ocr` | Reading on-screen text (RapidOCR, Tesseract) | screen recordings, thumbnail checks |
 | `serve` | The local web studio (`rushes serve`) | [the studio](gui.md) |
-| `cut`, `audio`, `thumbs`, `graphics`, `cards`, `publish`, `agent` | Alternative cut engine, loudness tools, better thumbnails, motion graphics and cards, YouTube upload, MCP server | named in the stage and how-to pages |
-| `cuda`, `rocm`, `directml`, `apple`, `gpu` | GPU backends for your vendor | [Hardware](../hardware.md) |
-| `all` | Every extra except the GPU ones | |
+| `cut`, `audio`, `thumbs`, `graphics`, `cards`, `publish`, `agent` | Alternative cut engine, loudness tools, better thumbnails, on-screen text reading (RapidOCR, Tesseract) for graphics, cards, YouTube upload, MCP server | named in the stage and how-to pages |
+| `cinetic`, `llm-anthropic`, `generate-local` | Cinetic Studio renderer, Anthropic model provider, local image generation | named in the stage and how-to pages |
+| `cuda`, `rocm`, `directml`, `apple` | GPU backends for your vendor | [Hardware](../hardware.md) |
+| `gpu` | PyTorch for skin and bokeh frames on a GPU | [Hardware](../hardware.md) |
+| `all` | `asr`, `align`, `cut`, `audio`, `ocr`, `matte`, `face`, `thumbs`, `graphics`, `cards`, `publish`. Not `serve`, `agent`, `cinetic`, `llm-anthropic`, `generate-local` or `gpu`. | |
 
 The use-case pages say which of these they add to the second install, for example "plus `matte` and `ocr`".
 

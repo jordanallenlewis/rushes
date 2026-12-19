@@ -55,7 +55,7 @@ To try what has merged without cloning, install the nightly wheel or pull `ghcr.
 
 You need Git, Python 3.11 or newer, [uv](https://docs.astral.sh/uv/getting-started/installation/) and `ffmpeg` (with
 `ffprobe`) on your `PATH`; [docs/how-to/install.md](docs/how-to/install.md) has the FFmpeg steps for Linux, macOS and
-Windows.
+Windows (`winget install Gyan.FFmpeg`).
 
 ```bash
 git clone https://github.com/<you>/rushes && cd rushes    # your fork

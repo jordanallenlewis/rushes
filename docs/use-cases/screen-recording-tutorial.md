@@ -6,8 +6,8 @@ corner of the screen, filler words trimmed and chapters in the description.
 ## You need
 
 - A screen recording with your voice, and optionally a camera file (any file whose name contains `cam`).
-- Rushes installed for your own footage, plus `matte` and `ocr` ([install](../how-to/install.md#pick-your-install),
-  then `pipx install --force "rushes[asr,align,face,matte,ocr]"`).
+- Rushes installed with `matte` and `ocr`: `pipx install "rushes[asr,align,face,matte,ocr]"` (set up FFmpeg first, see
+  [install](../how-to/install.md)).
 
 ## Steps
 
