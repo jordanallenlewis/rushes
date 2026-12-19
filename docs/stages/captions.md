@@ -167,6 +167,9 @@ Alternatives:
 | `captions.burn` | `true` | Burn captions into the master (read by `render`). |
 | `captions.style` | `"clean"` | `clean`: the phrase appears. `highlight`: the active word is emphasised. |
 | `captions.highlight` | `"auto"` | What the running captions emphasise. `spoken`: the active word follows the speech word by word (it changes on each word's onset frame and stays lit through a pause until the next word or the cue end). `keywords`: the `accent_numbers` / `accent_words` marks. `both`: the active word plus the keywords in `keyword_colour` (an active keyword shows the active colour). Colour only, so the centred line never reflows. `auto` follows `style` (highlight = spoken, clean = keywords). |
+| `captions.animate` | `"none"` | How each burned-in caption enters: `none` (the plain 80 ms fades), `fade` (a slow 250 ms fade-in, for a calm documentary), `pop` (from 80 % scale to full in 120 ms), `bounce` (from 70 % past full and back in 220 ms, playful) or `rise` (up from 0.6 font sizes below its baseline while it fades in). A running cue animates once as it appears; the active word then only changes colour. With `show = "word"` every word enters on its own. |
+| `captions.case` | `"as_spoken"` | Letter case of the burned-in text: `as_spoken`, `upper` or `lower`. Placement measures the text in that case; `captions.srt` and `captions.vtt` keep the words as spoken. |
+| `captions.show` | `"cue"` | `cue`: the whole phrase. `word`: only the word being spoken, one at a time on the aligned word times (big kinetic type for vertical videos; keywords keep their accent colour). Cue timing and the cue files do not change. |
 | `captions.keyword_colour` | `""` | `highlight = both`: the keywords' colour (`#RRGGBB`); empty = a light tint opposite the accent colour. |
 | `captions.max_chars` | `32` | Maximum characters per caption line. |
 | `captions.lines` | `1` | Lines per caption (1 or 2). |

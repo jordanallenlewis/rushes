@@ -78,8 +78,9 @@ propose, tier by tier, and code validates every proposal:
    variable named in `llm.api_key_env`, or the SDK's own login). A detected local server is still asked first.
 
 **Privacy check before anything leaves the machine.** A hosted model, an `openai-compatible` model or image server
-off loopback, a WanGP server off loopback and the `codex` CLI tier are disclosures. Before each request, Rushes runs
-its local text detectors (the scan's secret and personal-data patterns, `scan.words`, gitleaks when installed) over
+off loopback, a WanGP server off loopback and the `codex` CLI tier are disclosures. (Tool results in an agent
+session are too, with a rule of their own: [agent sessions](explanation/agent-sessions.md#what-the-agents-model-sees).)
+Before each request, Rushes runs its local text detectors (the scan's secret and personal-data patterns, `scan.words`, gitleaks when installed) over
 the whole transcript, across sentence boundaries too, and over the outgoing text itself. The request is refused, with
 no outbound call, in any of these cases:
 - there is no transcript yet, or gitleaks failed;

@@ -523,6 +523,14 @@ GATE_HELP: dict[str, GateHelp] = {
         "Set thumbnails.band.position to top or bottom (whichever covers no face), or auto to let it pick; "
         "re-run the thumbnails stage.",
     ),
+    "clear_of_faces": GateHelp(
+        "The poster thumbnail's words cover a face in the picture.",
+        "Set thumbnails.poster.position to the other edge (top or bottom), use fewer words, or use thumbnails.style = face.",
+    ),
+    "text_contrast": GateHelp(
+        "The poster thumbnail's words have less than 4.5:1 contrast against the brightest picture behind them.",
+        "Set thumbnails.poster.position to the darker edge, or set thumbnails.poster.accent to a brighter colour.",
+    ),
     "text_contrast_7": GateHelp(
         "The headline band's text or accent colour has less than 7:1 contrast against the band's background.",
         "Set thumbnails.band.accent to auto, or to a lighter #RRGGBB (it is lifted towards white until it reaches 7:1); "

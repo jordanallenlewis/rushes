@@ -185,3 +185,28 @@ def test_fallback_headlines_use_stat_cards_then_title_card_then_title():
     assert heads[1][1] == {3, 4}
     assert heads[2][1] == {1, 2}
     assert fallback_headlines([], "") == [(["VIDEO"], set())]
+
+
+def test_band_and_score_tables_are_read_as_a_profile_file_loads_them():
+    """A profile file's [thumbnails.band] loads flattened (band.series_text); a dict set as a whole still works."""
+    from rushes.profiles import load
+    from rushes.stages.thumbnails import table
+
+    flat = {"style": "band", "band.series_text": "THIS WEEK IN *CODE*", "band.position": "top", "score.max_words": 4}
+    assert table(flat, "band") == {"series_text": "THIS WEEK IN *CODE*", "position": "top"}
+    assert table(flat, "score") == {"max_words": 4}
+    mixed = {"band": {"position": "bottom"}, "band.accent": "#FF0000"}
+    assert table(mixed, "band") == {"position": "bottom", "accent": "#FF0000"}
+    assert table({}, "band") == {}
+    assert table(load("talking-head").section("thumbnails"), "band")["position"] == "auto"  # base.toml, as loaded
+
+
+@ffmpeg_only
+def test_a_series_text_from_a_profile_file_reaches_the_band(ctx_factory, tmp_path):
+    from rushes.pipeline import load_stages, run_stage
+
+    flat = {"thumbnails.style": "band", "thumbnails.band.series_text": "THIS WEEK IN *CODE*"}
+    ctx = _stage_ctx(ctx_factory, tmp_path, face=False, **flat)
+    assert run_stage(ctx, load_stages()["thumbnails"])
+    cards = read_artifact(ctx.o("thumbnails.json"), "thumbnails")
+    assert {card["text"] for card in cards} == {"THIS WEEK IN CODE"}

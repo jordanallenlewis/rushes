@@ -43,7 +43,10 @@ browser never touches camera or screen footage (ADR 0008).
 `link-card/clean`, `chapter-card/clean`, `end-card/clean`, `title-card/clean`, `stat-card/clean`, `subscribe/clean`. Text comes from parameters with neutral defaults; fonts from
 the brand (`brand_values.font` + `font_dir`) or the bundled Inter (OFL-1.1, `rushes/data/fonts/OFL-inter.txt`); the
 accent colour from `brand_values.accent_color` (kept out of a template that paints text in the accent when it would
-read under 4.5:1 on the template's surface). A brand's own template folder (DESIGN `templates_dir`, shadowing built-ins
+read under 4.5:1 on the surface); the card surface from `brand_values.card_color`, keeping the template's own
+transparency (the template's surface stays when its text would read under 4.5:1 on the brand colour). On a portrait
+frame a card keeps the size and shape it has on a 16:9 frame of the same width (no wider than the title-safe area), and
+its type is scaled by the frame's short side, so a 1080x1920 card reads like a 1920x1080 one. A brand's own template folder (DESIGN `templates_dir`, shadowing built-ins
 by name) is supported by `rushes.templates.resolve(name, extra)` but not wired yet: the brand file has no
 `templates_dir` key in this release, so the stage uses the built-ins. A title starting at frame zero is already
 settled and readable, including during a held lead-in. On later cards the surface and text start together,
@@ -100,7 +103,7 @@ Alternatives: Remotion 4.x (plugin only, source-available), Playwright stills (t
 | `graphics.end_screen` | `{ layout = "none", side = "auto", hold = 12.0, title = "", subtitle = "", background = "auto" }` | YouTube end screen in place of the end card (`layout = "video+subscribe"` or `"2videos+subscribe"`): `end-screen/clean` over the end card's window (after the last word and the cut's tail beat, over the held last picture the cut reserves for `hold`), 5-20 s, the last shot under a soft grade (or a LUMEN backdrop, or an opaque surface when a face would sit under the elements) with the element areas of `rushes.endscreen` left clear, the video element on the side clear of the face, an optional sign-off line above them. The positions go to `out/meta.json` `end_screen` for YouTube Studio; qa gate `end_screen_clear`. |
 | `graphics.backdrop` | `"plain"` | `lumen`: full-frame cards over a looping LUMEN shader backdrop (`rushes tools install lumen`); `plain`: the template's own surface. |
 | `graphics.title_card` | `{ template = "", title = "", subtitle = "", hold = 0.0 }` | Title card from the first frame for `hold` seconds (0 = `graphics.hold`); off while template or title is empty. Built-in: `title-card/clean`. |
-| `graphics.callouts` | `{}` | Spoken phrase -> `{ title, subtitle, template, hold }`: a card (default `stat-card/<style>`, a big figure and a label) at the first mention that can be shown. |
+| `graphics.callouts` | `{}` | Spoken phrase -> `{ title, subtitle, template, hold, at }`: a card (default `stat-card/<style>`, a big figure and a label) at the first mention that can be shown. With `at` (seconds of the recording) the card is placed where the edit shows that moment instead, so footage with little or no speech gets labels too (`orbit = { title = "400 km", subtitle = "above the Pacific", at = 754 }`); a moment the edit leaves out is skipped with the reason in `work/graphics.json`. |
 | `graphics.min_gap` | `20.0` | Seconds between link cards. |
 | `graphics.hold` | `5.0` | Seconds a card stays. |
 
