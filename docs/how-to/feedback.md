@@ -87,16 +87,31 @@ rushes feedback parse my-take --profile talking-head --text "hold the map two se
 rushes feedback parse my-take --profile talking-head --text "remove this" --at 20.5
 ```
 
-"This" is the decision named by `--id`, or what is on screen at `--at` (output seconds) when there is none. Rushes
-reads these without a language model:
+"This" is the decision named by `--id`, or what is on screen at `--at` (output seconds) when there is none. A
+decision picked with `--id` that cannot change that way is refused, not swapped for what is on screen. Rushes reads
+these without a language model:
 
 | Direction | Proposes |
 |---|---|
-| "2 seconds longer", "half a second shorter" | `hold` for a graphic or an insert; `edges` for a piece of the cut (the end moves; the cut still keeps whole sentences) |
-| "remove this", "delete it", "cut the lower third" | `reject` |
+| "2 seconds longer", "make the map half a second shorter", "extend this by 2 seconds" | `hold` for a graphic or an insert; `edges` for a piece of the cut (the end moves; the cut still keeps whole sentences) |
+| "make this 5 seconds long", "extend this to 10 seconds", "hold this for 5 seconds" | the same, to that length |
+| "remove this", "delete it", "cut the lower third", "take this out" | `reject` |
 | "put this back", "bring it back" | `reject` of the sentence left out there (`removed:`), which keeps it |
-| "move the camera to the top left" | `profile` `camoverlay.corner` |
+| "move the camera to the top left" (`top right`, `bottom left`, `bottom right`) | `profile` `camoverlay.corner` |
 | "put the captions at the top" (`middle`, `bottom`) | `profile` `captions.position` |
+
+The whole direction must be one of these forms; only "please" or "thanks" and end punctuation may be added. One word
+more means it is not understood: "do not remove this", "why did you remove this?", "remove the background noise",
+"make this shorter than 3 seconds", "hold this 2 to 3 seconds longer" and "I like the captions at the bottom" propose
+nothing. A name ("the map", "the lower third", "piece 2") must be a decision of the review pack; one that is not ("the
+intro" when there is none) is not understood, and the selected decision is never changed instead. When several share a
+name, the selected one or the one at the playhead is meant; otherwise Rushes asks which. Two directions joined by
+"and" or "then" are both proposed, or neither is when Rushes does not understand one of them.
+
+A length is kept to what is possible: half a second at least, an insert up to the next insert, a graphic up to the end
+of the video, a piece up to the end of the take or the next piece. When that is less than you asked for, the proposal
+says so ("you asked for 10 s, but the city insert starts at 0:09.0"); a change that cannot happen at all is not
+understood.
 
 `data` holds `understood`, `via` (`rules` or `model`), `message`, and `changes`: each with the `decision` entry (or a
 `profile` value), `say` (what it does, in plain words), `stage` (where the re-run starts) and `t`.

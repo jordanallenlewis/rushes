@@ -143,6 +143,10 @@ itself:
   of the cut ends later or earlier (whole sentences, as when you drag its edge).
 - "remove this", "put this back": leave it out, or bring back the sentence the cut left out there.
 - "move the camera to the top left", "put the captions at the top".
+- "make the map 5 seconds long", "remove the lower third": a decision named by its name instead of "this".
+
+The whole direction must be one of these forms ("please" is fine). A sentence with more in it, such as "do not remove
+this" or "why did you remove this?", or a name that is not in the video, is not read as a change.
 
 **Propose** adds the change to the proposed edits and says what it will do, for example *Keep the map insert on
 screen 2 s longer (5.5 s)*. Nothing changes until **Apply**, and you can drop it like any other change. When a

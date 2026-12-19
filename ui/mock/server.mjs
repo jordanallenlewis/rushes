@@ -790,15 +790,16 @@ route('POST', '/api/takes/{take}/feedback/parse', async (req, res, p, url) => {
   const pf = path.join(runDir(p.take, prof(url)), 'work', 'draft', 'review.json');
   const pack = exists(pf) ? arrangeFixture(readJson(pf)) : { cuts: [], removed: [] };
   const all = Object.values(pack).filter(Array.isArray).flat().filter((x) => x && typeof x.id === 'string');
-  const low = b.text.toLowerCase();
+  // like the server's grammar, the WHOLE direction must match (after "please" and end punctuation); a question never does
+  const low = b.text.toLowerCase().trim().replace(/[.!]+$/, '').replace(/^please,? |,? please$/, '').trim();
   const ok = (changes) => send(res, 200, env('feedback parse', { understood: true, via: 'rules', changes, message: changes.map((c) => c.say).join('; '), text: b.text }));
   const sel = all.find((x) => x.id === b.id);
-  const m = low.match(/captions?.*\b(top|middle|bottom)\b/);
+  const m = low.match(/^(?:(?:move|put) )?(?:the )?captions (?:to|at|in) the (top|middle|bottom)$/);
   if (m) return ok([{ profile: { 'captions.position': { top: 0.2, middle: 0.55, bottom: 0.915 }[m[1]] }, say: `Put the captions at the ${m[1]}`, stage: 'broll', t: null }]);
-  if (/\b(put (this|it) back|bring (this|it) back|restore)\b/.test(low) && sel?.id.startsWith('removed:')) return ok([{ decision: { id: sel.id, rev: sel.rev, action: 'reject' }, say: `Put back “${sel.text}”`, stage: 'cut', t: null }]);
+  if (/^(?:put|bring) (?:this|it|that) back$|^restore (?:this|it|that)$/.test(low) && sel?.id.startsWith('removed:')) return ok([{ decision: { id: sel.id, rev: sel.rev, action: 'reject' }, say: `Put back “${sel.text}”`, stage: 'cut', t: null }]);
   const onScreen = (x) => typeof x.out0 === 'number' && x.out0 <= (b.at ?? -1) && (b.at ?? -1) < x.out1;
   const target = sel ?? all.find((x) => x.id.startsWith('cut:') && onScreen(x));
-  if (/^(please )?(remove|delete|get rid of|cut)\b|\b(remove|delete|get rid of|cut) (this|it|that|the [a-z]+)\b/.test(low) && target) return ok([{ decision: { id: target.id, rev: target.rev, action: 'reject' }, say: `Remove ${target.id.startsWith('cut:') ? `piece ${target.n}` : 'it'}`, stage: target.id.startsWith('cut:') ? 'cut' : null, t: target.out0 ?? null }]);
+  if (/^(?:remove|delete|get rid of|cut) (?:this|it|that)$|^take (?:this|it|that) out$/.test(low) && target) return ok([{ decision: { id: target.id, rev: target.rev, action: 'reject' }, say: `Remove ${target.id.startsWith('cut:') ? `piece ${target.n}` : 'it'}`, stage: target.id.startsWith('cut:') ? 'cut' : null, t: target.out0 ?? null }]);
   send(res, 200, env('feedback parse', { understood: false, via: null, changes: [], text: b.text, message: 'NOT applied: Rushes did not understand this; it understands longer or shorter by some seconds, remove this, put this back, and move the camera or the captions to a place. There is no language model set up ([llm] in the profile) to read it. It stays a note for whoever drives Rushes.' }));
 });
 route('GET', '/api/takes/{take}/signoff',(req, res, p, url) => takeOk(res, p.take, prof(url)) && send(res, 200, env('signoff status', signoffData(p.take, prof(url)))));

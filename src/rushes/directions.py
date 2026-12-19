@@ -1,12 +1,18 @@
 """Typed directions (#453): a reviewer's words about the selected decision or the playhead, as a proposed change.
 
-A small deterministic parser understands the common requests: longer or shorter by N seconds (a graphic's hold, a
-B-roll span's length, a piece of the cut), remove this, put this back (a removed sentence), and move the camera or the
-captions to a place. Each becomes a normal feedback entry (``rushes.feedback/1``) or per-take profile value, said in
-plain words, that the reviewer sees before Apply; nothing is written here. Anything it does not understand goes to the
-language model through the feedback ``propose`` path when the profile sets one up (``rushes feedback parse
---propose``); otherwise it stays a note, and the answer says plainly that it was NOT applied (ADR 0002: a model only
-proposes, and code checks every proposal like a feedback entry).
+A small strict grammar reads the common requests: longer or shorter by N seconds, or N seconds long (a graphic's hold,
+a B-roll span's length, a piece of the cut), remove this, put this back (a removed sentence), and move the camera or
+the captions to a place. The grammar must account for the WHOLE direction, after "please" and end punctuation; one
+word it cannot account for ("do not", "why", "maybe", "if", "than") means it is not understood. A named target ("the
+map", "the lower third") must name a real decision, never the selected one instead. Two requests joined by "and" or
+"then" are both understood or neither is. A length is kept to what is possible (the take, the next span or piece, the
+end of the video, half a second at least) and the words say so.
+
+Each request becomes a normal feedback entry (``rushes.feedback/1``) or per-take profile value, said in plain words,
+that the reviewer sees before Apply; nothing is written here. Anything it does not understand goes to the language
+model through the feedback ``propose`` path when the profile sets one up (``rushes feedback parse --propose``);
+otherwise it stays a note, and the answer says plainly that it was NOT applied (ADR 0002: a model only proposes, and
+code checks every proposal like a feedback entry).
 """
 
 from __future__ import annotations
@@ -28,39 +34,74 @@ STAGE |= {"captions": "captions", "chapters": "plan", "cards": "cards", "layout"
 # on screen at the playhead, in the order a "this" picks them: what lies on top first, the piece of the cut last
 ON_SCREEN = ("graphics", "broll", "cards", "moves", "overlays", "layout", "captions", "cuts")
 LENGTHS = ("graphics", "broll", "cuts")
-
-_NUM = {"a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8}
-_NUM |= {"nine": 9, "ten": 10, "a couple of": 2, "a few": 3}
-_N = r"\d+(?:[.,]\d+)?|" + "|".join(sorted(map(re.escape, _NUM), key=len, reverse=True))
-SECONDS = re.compile(rf"\b(?:(?P<half>half an?|a half) second|(?P<n>{_N})(?P<plus> and a half)? ?(?:s|secs?|seconds?)\b)")
-LONGER = re.compile(r"\b(longer|lengthen|extend|more time)\b")
-SHORTER = re.compile(r"\b(shorter|shorten|less time|trim)\b")
-BACK = re.compile(r"\b(put (it|this|that) back|bring (it|this|that) back|put back|bring back|restore|undo the cut)\b")
-# a removal names what goes ("cut this", "remove the map") or opens the sentence ("remove"): "a tighter cut" is not one
-REMOVE = re.compile(
-    r"^(please )?(remove|delete|drop|lose|hide|cut|get rid of|take out)\b"
-    r"|\b(remove|delete|drop|lose|hide|cut|get rid of|take) (this|it|that|the [a-z]+)( out)?\b"
+MIN_S = 0.5  # the shortest a direction makes a graphic, an insert or a piece
+UNDERSTANDS = (
+    "it understands “2 seconds longer” or “shorter”, “5 seconds long”, “remove this”, “put this back”, "
+    "“move the camera to the top left” and “put the captions at the top”, about the selected decision, the one at "
+    "the playhead or one named by its name"
 )
-CAMERA = re.compile(r"\b(camera|webcam|cam|facecam)\b")
-CAPTIONS = re.compile(r"\b(captions?|subtitles?)\b")
-CORNER = re.compile(r"\b(top|upper|bottom|lower)[ -](left|right)\b")
-SIDE = re.compile(r"\b(top|bottom|middle|centre|center)\b")
+
+# ------------------------------------------------------------------------------------------------------- grammar
+# A direction (or each part of one joined by "and" / "then") must match one clause below as a whole.
+_NUM = {"a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8}
+_NUM |= {"nine": 9, "ten": 10}
+# "this <noun>" must be a decision of that kind; a name may use the noun too ("the map insert", "the insert")
+NOUNS = {"piece": "cuts", "insert": "broll", "clip": "broll", "shot": "broll", "b-roll": "broll", "broll": "broll"}
+NOUNS |= {"graphic": "graphics", "card": "graphics", "sentence": "removed", "caption": "captions", "move": "moves"}
+_A = (
+    r"(?P<amt>half an? second|a half second|(?:\d+(?:\.\d+)?|"
+    + "|".join(sorted(_NUM, key=len, reverse=True))
+    + r")(?: and a half)? ?(?:s|secs?|seconds?))"
+)
+# the target: this (of a kind), or a name of at most four words (the shortest that lets the rest match), or piece N
+_T = rf"(?P<t>(?:this|that)(?: (?:{'|'.join(NOUNS)}))?|it|the [a-z0-9-]+(?: [a-z0-9-]+){{0,3}}?|piece \d+)"
+_CORNER = r"the (?P<v>top|upper|bottom|lower)[ -](?P<h>left|right)(?: corner)?"
+_PLACE = r"(?P<where>top|middle|centre|center|bottom)"
+CAMERA = ("camera", "webcam", "facecam")
+CLAUSES = [
+    (kind, re.compile(pat))
+    for kind, pat in [
+        ("by", rf"(?:(?:make|hold|keep) )?(?:{_T} )?{_A} (?P<dir>longer|shorter)"),
+        ("by", rf"(?:make|hold|keep) {_T} (?P<dir>longer|shorter) by {_A}"),
+        ("by", rf"(?P<verb>lengthen|extend|shorten|trim) {_T} by {_A}"),
+        ("to", rf"(?P<verb>make|hold|keep|extend|lengthen|shorten|trim) {_T} to {_A}"),
+        ("to", rf"make {_T} {_A} long"),
+        ("to", rf"(?:hold|keep) {_T} (?:on screen )?for {_A}"),
+        ("remove", rf"(?:remove|delete|drop|cut|hide|lose|get rid of) {_T}"),
+        ("remove", rf"take {_T} out"),
+        ("remove", rf"take out {_T}"),
+        ("back", rf"(?:put|bring) {_T} back"),
+        ("back", rf"(?:put|bring) back {_T}"),
+        ("back", rf"restore {_T}"),
+        ("camera", rf"(?:(?:move|put) )?(?:the )?(?:{'|'.join(CAMERA)}) (?:to|in|into|at) {_CORNER}"),
+        ("captions", rf"(?:(?:move|put) )?(?:the )?(?:captions|subtitles) (?:to|at|in) the {_PLACE}"),
+    ]
+]
+_POLITE = re.compile(r"^(?:please|kindly),? |,? (?:please|thanks|thank you)$")
+_JOIN = re.compile(r",? (?:and then|and|then) (?!a half\b)")
+# every word the grammar knows (what is left is said back as unknown)
+VOCAB = frozenset(
+    re.findall(r"[a-z]+(?:-[a-z]+)?", " ".join(re.sub(r"\(\?P<\w+>|\\[a-z]|\[[^]]*\]", " ", p.pattern) for _, p in CLAUSES))
+) | {"please", "kindly", "thanks", "thank", "you", "and", "then"}
 
 
-def _clean(text: str) -> str:
-    return re.sub(r"\s+", " ", re.sub(r"[^\w\s.,-]", " ", text.lower())).strip(" .")
+def _words(text: str) -> tuple[str, bool]:
+    """The direction in lower case without end punctuation and politeness words; True when it is a question."""
+    s = re.sub(r"\s+", " ", text.lower().replace("’", "'").replace("‘", "'")).strip()
+    question = s.rstrip(".! ").endswith("?")
+    s = re.sub(r"[.!]+$", "", s).strip()
+    while (t := _POLITE.sub("", s).strip()) != s:
+        s = t
+    return s, question
 
 
-def seconds(text: str) -> float | None:
-    """The amount of time a direction names ("two seconds", "2 s", "half a second", "1.5 seconds"), or None."""
-    m = SECONDS.search(_clean(text))
-    if not m:
-        return None
-    if m["half"]:
+def _seconds(amt: str) -> float:
+    """An amount the grammar matched ("two seconds", "2s", "half a second", "1.5 seconds", "one and a half s")."""
+    plus = " and a half" in amt
+    if "half" in amt and not plus:
         return 0.5
-    n = m["n"]
-    v = float(_NUM[n]) if n in _NUM else float(n.replace(",", "."))
-    return v + (0.5 if m["plus"] else 0.0)
+    n = re.match(r"\d+(?:\.\d+)?|[a-z]+", amt)[0]  # type: ignore[index]
+    return float(_NUM[n] if n in _NUM else n) + (0.5 if plus else 0.0)
 
 
 def _fmt(t: float) -> str:
@@ -97,27 +138,43 @@ def _index(pack: dict) -> dict[str, tuple[str, dict]]:
     return {e["id"]: (sec, e) for sec in fb.KINDS for e in pack.get(sec) or []}
 
 
-def _target(pack: dict, kinds: tuple[str, ...], text: str, selected: str | None, at: float | None) -> tuple[str, dict] | str:
-    """The decision a "this" means: the selected one, else the one on screen at the playhead (one the words name
-    first, e.g. "the map" for the map insert). A string says why there is none."""
+def _resolve(t: str | None, kinds: tuple[str, ...], pack: dict, selected: str | None, at: float | None) -> tuple[str, dict] | str:
+    """The decision a target means. "this" ("this piece"): the selected one, else the one on screen at the playhead.
+    A name ("the map", "piece 2"): a decision of that name, never another one; the selected or the one on screen
+    when several share it. A string says why there is none."""
+    w = (t or "this").split()
+    if w[0] in ("this", "that", "it"):
+        kinds = tuple(k for k in kinds if len(w) == 1 or k == NOUNS[w[1]])
+        return _this(pack, kinds, selected, at) if kinds else f"“{t}” cannot be changed that way"
+    want = set(w) - {"the"}
+    if not want - set(CAMERA):  # "the camera" is the camera overlay (its corner), not one camera move
+        return f"“{t}” names no one decision: say “move the camera to the top left”, or select the camera move"
+
+    def called(sec: str, e: dict) -> bool:
+        own = set(re.findall(r"[a-z0-9-]+", re.sub(r"“[^”]*”", "", name(sec, e)).lower()))
+        return want <= own | {n for n, s in NOUNS.items() if s == sec}
+
+    found = [(sec, e) for sec in kinds for e in pack.get(sec) or [] if called(sec, e)]
+    if not found:
+        return f"nothing in this video that can be changed that way is called “{t}”"
+    on = [x for x in found if x[1]["id"] == selected]
+    on = on or [x for x in found if at is not None and (s := _span(*x)) and s[0] <= at < s[1]]
+    if on or len(found) == 1:
+        return (on or found)[0]
+    return f"{len(found)} decisions are called “{t}”: select the one you mean, or say which by its full name"
+
+
+def _this(pack: dict, kinds: tuple[str, ...], selected: str | None, at: float | None) -> tuple[str, dict] | str:
     if selected:
         hit = _index(pack).get(selected)
         if hit is None:
             return f"the selected decision {selected} is not in the current review pack"
-        if hit[0] in kinds:
-            return hit
-        if at is None:
-            return f"{name(*hit)} cannot be changed that way"
-        # the studio's current decision may be the piece under the playhead: what is on screen there may fit
+        # the reviewer picked it (the studio sends a pick only while the playhead is on it): never another one instead
+        return hit if hit[0] in kinds else f"{name(*hit)} cannot be changed that way"
     if at is None:
         return "select a decision, or move the playhead onto it"
     on = [(sec, e) for sec in kinds for e in pack.get(sec) or [] if (s := _span(sec, e)) and s[0] <= at < s[1]]
-    if not on:
-        return f"nothing that can be changed that way is on screen at {_fmt(at)}"
-    filler = {"the", "a", "an", "this", "that", "it", "on", "of"}
-    words = set(re.findall(r"[a-z0-9]+", text)) - filler
-    named = [x for x in on if words & set(re.findall(r"[a-z0-9]+", name(*x).lower()))]
-    return (named or on)[0]
+    return on[0] if on else f"nothing that can be changed that way is on screen at {_fmt(at)}"
 
 
 def _removed_at(pack: dict, at: float) -> list[dict]:
@@ -154,87 +211,156 @@ def parse(text: str, pack: dict, *, at: float | None = None, selected: str | Non
     """``text`` about the ``selected`` decision id or the playhead ``at`` (output seconds) -> ``{"understood", "changes",
     "message"}``. Each change is ``{"decision": <feedback entry>}`` or ``{"profile": {key: value}}`` with ``say`` (plain
     words), ``stage`` (where a re-run starts) and ``t``. Pure: nothing is written."""
-    low = _clean(text)
     no = lambda why: {"understood": False, "changes": [], "message": why}  # noqa: E731
-    if CAMERA.search(low):
-        m = CORNER.search(low)
-        side = re.search(r"\b(left|right)\b", low)
-        if not m and not side:
-            return no("say which corner the camera goes to, for example “move the camera to the top left”")
-        v, h = (("top" if m[1] in ("top", "upper") else "bottom"), m[2]) if m else ("bottom", side[1])
-        place = f"{v}-{h}"
-        ch = {"profile": {"camoverlay.corner": place}, "say": f"Move the camera to the {v} {h} corner", "t": None}
-        return {
-            "understood": True,
-            "changes": [ch | {"stage": fb.rerun_from([{"path": "profile.camoverlay.corner"}])}],
-            "message": ch["say"],
-        }
-    if CAPTIONS.search(low) and (m := SIDE.search(low)):
-        where = {"centre": "middle", "center": "middle"}.get(m[1], m[1])
-        say = f"Put the captions at the {where}"
-        stage = fb.rerun_from([{"path": "profile.captions.position"}])
-        ch = {"profile": {"captions.position": CAPTION_PLACES[where]}, "say": say, "stage": stage, "t": None}
-        return {"understood": True, "changes": [ch], "message": say}
-    if BACK.search(low):
-        hit = _index(pack).get(selected) if selected else None
-        if hit is not None and hit[0] == "removed":
-            found = [hit[1]]
-        elif selected and at is None:
-            return no("only a sentence the cut left out can be put back: select it under Removed")
-        elif at is not None:
-            found = _removed_at(pack, at)
-            if not found:
-                return no(f"no sentence was left out at the cut nearest {_fmt(at)}")
-        else:
-            return no("select the removed sentence, or move the playhead to the cut where it was")
-        chs = [_change({"id": r["id"], "rev": r["rev"], "action": "reject"}, "removed", f"Put back “{r['text']}”") for r in found]
-        return {"understood": True, "changes": chs, "message": "; ".join(c["say"] for c in chs)}
-    longer, shorter = bool(LONGER.search(low)), bool(SHORTER.search(low))
-    if longer or shorter:
-        n = seconds(low)
-        if n is None or n <= 0:
-            return no("say by how much, for example “2 seconds longer”")
-        hit = _target(pack, LENGTHS, low, selected, at)
-        if isinstance(hit, str):
-            return no(hit)
-        return _length(pack, *hit, n if longer else -n)
-    if REMOVE.search(low):
-        hit = _target(pack, ON_SCREEN, low, selected, at)
-        if isinstance(hit, str):
-            return no(hit)
-        sec, e = hit
-        when = f" at {_fmt(s[0])}" if (s := _span(sec, e)) else ""
-        say = _say("remove", name(sec, e)) + when
-        return {
-            "understood": True,
-            "changes": [_change({"id": e["id"], "rev": e["rev"], "action": "reject"}, sec, say, s and s[0], e)],
-            "message": say,
-        }
-    return no(
-        "Rushes did not understand this; it understands longer or shorter by some seconds, remove this, put this back, "
-        "and move the camera or the captions to a place"
-    )
+    s, question = _words(text)
+    if question:
+        return no(f"“{text.strip()}” reads as a question, not a direction")
+    parts = _JOIN.split(s)
+    changes: list[dict] = []
+    for part in parts:
+        got = _clause(part, pack, at, selected)
+        if isinstance(got, str):
+            return no(got + ("; nothing in this direction is proposed" if len(parts) > 1 else ""))
+        changes += got
+    keys = [c["decision"]["id"] if "decision" in c else next(iter(c["profile"])) for c in changes]
+    if len(set(keys)) < len(keys):
+        return no("two parts of this direction change the same thing; say them one at a time")
+    return {"understood": True, "changes": changes, "message": "; ".join(c["say"] for c in changes)}
 
 
-def _length(pack: dict, sec: str, e: dict, n: float) -> dict:
-    more = "longer" if n > 0 else "shorter"
-    amt = f"{abs(n):g} s {more}"
+def _clause(s: str, pack: dict, at: float | None, selected: str | None) -> list[dict] | str:
+    """One request matched whole by the grammar -> its changes, or why there are none."""
+    for kind, pat in CLAUSES:
+        if m := pat.fullmatch(s):
+            return _HANDLE[kind](m, pack, at, selected)
+    names = {w for sec, e in _index(pack).values() for w in re.findall(r"[a-z0-9-]+", name(sec, e).lower())}
+    unknown = [w for w in re.findall(r"[^\s,]+", s) if w not in VOCAB | names and not re.fullmatch(r"[\d.]+s?", w)]
+    said = f" (it does not know {', '.join(f'“{w}”' for w in dict.fromkeys(unknown))})" if unknown else ""
+    return f"Rushes did not understand “{s}”{said}; {UNDERSTANDS}"
+
+
+def _by(m: re.Match, pack: dict, at: float | None, selected: str | None) -> list[dict] | str:
+    n = _seconds(m["amt"])
+    longer = m.groupdict().get("dir") == "longer" or m.groupdict().get("verb") in ("lengthen", "extend")
+    return _length(m, pack, at, selected, by=n if longer else -n)
+
+
+def _to(m: re.Match, pack: dict, at: float | None, selected: str | None) -> list[dict] | str:
+    verb = m.groupdict().get("verb")
+    way = "longer" if verb in ("extend", "lengthen") else "shorter" if verb in ("shorten", "trim") else None
+    return _length(m, pack, at, selected, to=_seconds(m["amt"]), way=way)
+
+
+def _remove(m: re.Match, pack: dict, at: float | None, selected: str | None) -> list[dict] | str:
+    hit = _resolve(m["t"], ON_SCREEN, pack, selected, at)
+    if isinstance(hit, str):
+        return hit
+    sec, e = hit
+    when = f" at {_fmt(s[0])}" if (s := _span(sec, e)) else ""
+    say = _say("remove", name(sec, e)) + when
+    return [_change({"id": e["id"], "rev": e["rev"], "action": "reject"}, sec, say, s and s[0], e)]
+
+
+def _back(m: re.Match, pack: dict, at: float | None, selected: str | None) -> list[dict] | str:
+    w = m["t"].split()
+    if w[0] not in ("this", "that", "it") or (len(w) > 1 and NOUNS[w[1]] != "removed"):
+        return "only a sentence the cut left out can be put back: select it under Removed and say “put this back”"
+    hit = _index(pack).get(selected) if selected else None
+    if hit is not None and hit[0] == "removed":
+        found = [hit[1]]
+    elif selected and at is None:
+        return "only a sentence the cut left out can be put back: select it under Removed"
+    elif at is not None:
+        found = _removed_at(pack, at)
+        if not found:
+            return f"no sentence was left out at the cut nearest {_fmt(at)}"
+    else:
+        return "select the removed sentence, or move the playhead to the cut where it was"
+    return [_change({"id": r["id"], "rev": r["rev"], "action": "reject"}, "removed", f"Put back “{r['text']}”") for r in found]
+
+
+def _camera(m: re.Match, *_: Any) -> list[dict]:
+    v, h = ("top" if m["v"] in ("top", "upper") else "bottom"), m["h"]
+    stage = fb.rerun_from([{"path": "profile.camoverlay.corner"}])
+    return [
+        {"profile": {"camoverlay.corner": f"{v}-{h}"}, "say": f"Move the camera to the {v} {h} corner", "stage": stage, "t": None}
+    ]
+
+
+def _captions(m: re.Match, *_: Any) -> list[dict]:
+    where = {"centre": "middle", "center": "middle"}.get(m["where"], m["where"])
+    stage = fb.rerun_from([{"path": "profile.captions.position"}])
+    say = f"Put the captions at the {where}"
+    return [{"profile": {"captions.position": CAPTION_PLACES[where]}, "say": say, "stage": stage, "t": None}]
+
+
+_HANDLE = {"by": _by, "to": _to, "remove": _remove, "back": _back, "camera": _camera, "captions": _captions}
+
+
+def _room(pack: dict, sec: str, e: dict) -> tuple[float, float, str]:
+    """A decision's length now, the longest it can be, and what stops it there (seconds)."""
+    if sec == "cuts":  # a piece: from its start in the take up to the take's end or the next piece of the same rush
+        s0, s1 = float(e["src0"]), float(e["src1"])
+        end = float(pack.get("source_duration") or s1)
+        why = f"the take ends at {_fmt(end)}"
+        nxt = [c for c in pack.get("cuts") or [] if c is not e and c.get("rush") == e.get("rush") and c["src0"] >= s1 - 1e-6]
+        if nxt and (c := min(nxt, key=lambda c: c["src0"]))["src0"] < end:
+            end, why = float(c["src0"]), f"{name('cuts', c)} starts at {_fmt(float(c['src0']))} of the take"
+        return s1 - s0, end - s0, why
+    o0, o1 = float(e["out0"]), float(e["out1"])
+    end = float(pack.get("runtime") or o1)
+    why = f"the video ends at {_fmt(end)}"
+    nxt = [b for b in pack.get("broll") or [] if sec == "broll" and b is not e and b["out0"] >= o1 - 1e-6]
+    if nxt and (b := min(nxt, key=lambda b: b["out0"]))["out0"] < end:  # an insert stops at the next one (the stage)
+        end, why = float(b["out0"]), f"{name('broll', b)} starts at {_fmt(float(b['out0']))}"
+    return o1 - o0, end - o0, why
+
+
+def _length(
+    m: re.Match,
+    pack: dict,
+    at: float | None,
+    selected: str | None,
+    *,
+    by: float | None = None,
+    to: float | None = None,
+    way: str | None = None,
+) -> list[dict] | str:
+    """A length change by ``by`` seconds or to ``to`` seconds, kept to what is possible and saying so."""
+    if (by or to or 0.0) == 0.0:
+        return "say an amount of time more than zero"
+    hit = _resolve(m["t"], LENGTHS, pack, selected, at)
+    if isinstance(hit, str):
+        return hit
+    sec, e = hit
+    cur, hi, why = _room(pack, sec, e)
+    cur = round(cur, 3)
+    want = cur + by if by is not None else float(to or 0.0)
+    if abs(want - cur) < 1e-3:
+        return f"{name(sec, e)} is {cur:g} s already"
+    more = "longer" if want > cur else "shorter"
+    if way and way != more:
+        return f"{to:g} s would make {name(sec, e)} {more}, not {way} (it is {cur:g} s now)"
+    short = f"{MIN_S:g} s is the shortest it can be"
+    new = round(min(max(want, MIN_S), max(hi, MIN_S)), 3)
+    if abs(new - cur) < 1e-3 or (new > cur) != (want > cur):
+        return f"{name(sec, e)} cannot be {more}: {why if more == 'longer' else short}"
+    asked = f"{abs(by):g} s {more}" if by is not None else f"{to:g} s"
+    note = "" if abs(new - want) < 1e-6 else f"; you asked for {asked}, but {why if new < want else short}"
+    amt = f"{abs(new - cur):g} s {more}"
     if sec in ("graphics", "broll"):
-        cur = float(e["out1"]) - float(e["out0"])
-        new = round(max(0.5, cur + n), 3)
         entry = {"id": e["id"], "rev": e["rev"], "action": "change", "hold": new}
         say = (
             f"Hold {name(sec, e)} {amt} ({new:g} s on screen)"
             if sec == "graphics"
             else f"Keep {name(sec, e)} on screen {amt} ({new:g} s)"
         )
-        return {"understood": True, "changes": [_change(entry, sec, say, float(e["out0"]))], "message": say}
+        return [_change(entry, sec, say + note, float(e["out0"]))]
     # a piece of the cut: its end moves; the cut keeps whole sentences, so check there is an effect first
-    end = round(max(float(e["src0"]) + 0.04, float(e["src1"]) + n), 3)
-    entry = {"id": e["id"], "rev": e["rev"], "action": "change", "edges": {"src1": end}}
-    ch, why, warn = fb._edges(e, entry, {}, pack)
-    if why:
-        return {"understood": False, "changes": [], "message": f"making {name(sec, e)} {amt} would change nothing: {why}"}
+    entry = {"id": e["id"], "rev": e["rev"], "action": "change", "edges": {"src1": round(float(e["src0"]) + new, 3)}}
+    ch, no_effect, warn = fb._edges(e, entry, {}, pack)
+    if no_effect:
+        return f"making {name(sec, e)} {amt} would change nothing: {no_effect}"
     removed = {int(r["sid"]): r for r in pack.get("removed") or []}
     back = next((c["value"] for c in ch if c["path"] == "keep" and c["op"] == "add"), [])
     gone = next((c["value"] for c in ch if c["path"] == "cut" and c["op"] == "add"), [])
@@ -247,7 +373,7 @@ def _length(pack: dict, sec: str, e: dict, n: float) -> dict:
         f"leaves out {len(gone)} sentence{'s' if len(gone) > 1 else ''}" if gone else "",
     ]
     say = _say(f"make {name(sec, e)} {amt}: ", ", ".join(w for w in what if w)) + (f" ({'; '.join(warn)})" if warn else "")
-    return {"understood": True, "changes": [_change(entry, sec, say, float(e["out1"]))], "message": say}
+    return [_change(entry, sec, say + note, float(e["out1"]))]
 
 
 def describe(entry: dict, pack: dict) -> str:
