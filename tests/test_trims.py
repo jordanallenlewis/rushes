@@ -819,6 +819,7 @@ def test_cut_fingerprint_leaves_out_the_review_pack():
         "rushes.direct.select.signals",
         "rushes.direct.select.takes",
         "rushes.phrases",
+        "rushes.privacy",  # the scan's persisted drops, applied after user keeps
     }, extra
     import rushes.decision_id as leaf
 

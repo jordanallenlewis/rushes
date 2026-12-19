@@ -15,6 +15,7 @@ import subprocess
 from .. import redact as redact_mod
 from ..artifacts import read_artifact, write_artifact
 from ..pipeline import TAKE_EDITS, Ctx, StageFailed, stage
+from ..privacy import transcript_digest
 from ..secrets import SECRETS
 from ..timeline import from_dicts, video_offset_s
 from ..util import log, run, which
@@ -198,6 +199,28 @@ def build_redactions(ctx: Ctx, edl: dict, hits: list[dict], blur_hits: bool) -> 
     return boxes
 
 
+def _rebuild(ctx: Ctx, edl: dict, drop: set[int]) -> bool:
+    """Rewrite the EDL when the scan's drops differ from the ones the cut applied (``edl.json`` scan_dropped)."""
+    if drop == set(edl.get("scan_dropped") or []):
+        return False
+    from .cut import build_edl  # noqa: PLC0415
+
+    log(f"scan: cutting sentences {sorted(drop)} (policy cut)" if drop else "scan: no sentence to cut any more")
+    build_edl(ctx, prohibit=drop)
+    return True
+
+
+def _prohibited(ctx: Ctx, sents: list[dict], drop: set[int], redacted: list[dict]) -> dict:
+    """What ``rushes.privacy`` reads: the dropped sentence ids with their transcript digest, and every prohibited
+    source span ``[t0, t1, why]`` (why: ``scan`` for a dropped sentence, ``redact`` for a redaction)."""
+    spans = [[float(s["t0"]), float(s["t1"]), "scan"] for s in sents if s["id"] in drop]
+    for r in ctx.edits().get("redact") or []:
+        if isinstance(r, dict) and {"t0", "t1"} <= set(r):
+            spans.append([float(r["t0"]), float(r["t1"]), "redact"])
+    spans += [[float(h["span"][0]), float(h["span"][1]), "redact"] for h in redacted]
+    return {"dropped_sentences": sorted(drop), "transcript_digest": transcript_digest(sents), "prohibited": spans}
+
+
 @stage(
     "scan",
     reads=["scan"],
@@ -210,31 +233,35 @@ def build_redactions(ctx: Ctx, edl: dict, hits: list[dict], blur_hits: bool) -> 
 def scan(ctx: Ctx) -> None:
     """Secrets and personal data in the kept transcript (and optionally on screen, via OCR), before any picture work."""
     edl = read_artifact(ctx.w("edl.json"), "edl")
+    all_sents = read_artifact(ctx.w("sentences.json"), "sentences")
     if not ctx.p("scan.enabled", True):
-        write_artifact(ctx.w("scan.json"), "scan", {"enabled": False, "hits": [], "review": [], "redacted": []})
+        _rebuild(ctx, edl, set())
+        edl = read_artifact(ctx.w("edl.json"), "edl")
+        res = {"enabled": False, "hits": [], "review": [], "redacted": []}
+        write_artifact(ctx.w("scan.json"), "scan", dict(res, **_prohibited(ctx, all_sents, set(), [])))
         write_artifact(ctx.w("redact.json"), "redact", {"boxes": build_redactions(ctx, edl, [], False)})
         return
-    sents = {s["id"]: s for s in read_artifact(ctx.w("sentences.json"), "sentences")}
-    hits = []
-    for sid in edl["kept_sentences"]:
-        s = sents[sid]
+    sents = {s["id"]: s for s in all_sents}
+    policy = ctx.p("scan.on_hit", "fail")
+    found_in: dict[int, list[dict]] = {}
+    for sid, s in sents.items():  # every sentence, not only the kept ones: a later keep must not bring a hit back
         found = scan_text(s["text"], bool(ctx.p("scan.secrets")), bool(ctx.p("scan.pii")), ctx.p("scan.words"))
         if ctx.p("scan.secrets"):
             found += gitleaks(s["text"])
-        hits += [dict(h, sentence=sid, src_t=s["t0"]) for h in found]
+        if found:
+            found_in[sid] = found
+    drop = set(found_in) if policy == "cut" else set()
+    # The EDL is rebuilt FIRST, so the hits are those of the final edit: a sentence an earlier "cut" kept out comes
+    # back when the policy changes (or a drop is lifted), and it must then be flagged like any other.
+    if _rebuild(ctx, edl, drop):
+        edl = read_artifact(ctx.w("edl.json"), "edl")
+    kept = set(edl["kept_sentences"])
+    hits = [dict(h, sentence=sid, src_t=sents[sid]["t0"]) for sid in sorted(found_in) if sid in kept for h in found_in[sid]]
     if ctx.p("scan.ocr"):
-        hits += ocr_frames(ctx, edl)
-    policy = ctx.p("scan.on_hit", "fail")
+        hits += ocr_frames(ctx, edl)  # on the final pieces too
     blur = bool(ctx.p("scan.redact", True))
     redacted = [h for h in hits if blur and h.get("source") == "ocr" and h.get("box") and h.get("span")]
     review = [h for h in hits if h not in redacted and ("sentence" not in h or policy != "cut")]
-    if policy == "cut" and any("sentence" in h for h in hits):
-        from .cut import build_edl  # noqa: PLC0415
-
-        drop = {h["sentence"] for h in hits if "sentence" in h}
-        log(f"scan: cutting sentences {sorted(drop)} (policy cut)")
-        build_edl(ctx, extra_cut=drop)
-        edl = read_artifact(ctx.w("edl.json"), "edl")  # the redaction windows map through the EDL as rewritten
     boxes = build_redactions(ctx, edl, hits, blur)
     write_artifact(ctx.w("redact.json"), "redact", {"boxes": boxes})
     safe = [  # a blurred hit never keeps its text in the artifacts: the rule and what it was, masked
@@ -242,6 +269,7 @@ def scan(ctx: Ctx) -> None:
     ]
     hits = [h if h not in redacted else dict(safe[redacted.index(h)], blurred=True) for h in hits]
     res = {"enabled": True, "policy": policy, "hits": hits, "review": review if policy != "warn" else [], "redacted": safe}
+    res.update(_prohibited(ctx, all_sents, drop, redacted))
     write_artifact(ctx.w("scan.json"), "scan", res)
     for h in hits:
         log(

@@ -19,7 +19,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .. import decisions, selector
+from .. import decisions, privacy, selector
 from .. import edges as edgelib
 from .. import holds as holdslib
 from .. import trims as trimlib
@@ -168,6 +168,29 @@ def snap(pieces: list[dict], fps: float, duration: float) -> None:
 SRC_ROUND = 0.00005  # piece times are stored rounded to 0.1 ms
 
 
+def _sound_start(env: np.ndarray, w: dict, after: float, thr: float) -> float:
+    """Where discarded word ``w``'s sound starts. An aligned filler only knows the gap it sits in (``gap_t0``/``gap_t1``,
+    its letters' times are not its sound): there it is the first voiced frame after the first quiet one from ``after``
+    (the kept word's release), so a gap starting at the kept word's end does not leave the release no room. The gap
+    start when nothing in it is quiet."""
+    t0 = trimlib.sound_span(w)[0]
+    if "gap_t1" not in w:
+        return t0
+    t1 = float(w["gap_t1"])
+    i0, i1 = max(0, math.ceil(max(after, t0) / edgelib.HOP)), min(len(env), math.floor(t1 / edgelib.HOP) + 1)
+    quiet = np.flatnonzero(env[i0:i1] <= thr)
+    if not len(quiet):
+        return t0
+    return max(t0, _voice_after(env, (i0 + int(quiet[0])) * edgelib.HOP, t1, thr))
+
+
+def _voice_after(env: np.ndarray, t: float, until: float, thr: float) -> float:
+    """The first voiced 10 ms frame (over ``thr``) from quiet time ``t`` up to ``until``; ``t`` when none is."""
+    i0, i1 = max(0, math.ceil(t / edgelib.HOP)), min(len(env), math.floor(until / edgelib.HOP) + 1)
+    hot = np.flatnonzero(env[i0:i1] > thr)
+    return round((i0 + int(hot[0])) * edgelib.HOP, 4) if len(hot) else t
+
+
 def protect_joins(
     pieces: list[dict],
     words: list[dict],
@@ -218,14 +241,20 @@ def protect_joins(
             and not (len(suffix) == 1 and trimlib.norm(suffix[0]["w"]) == "so" and edgelib.SENTENCE_END.search(suffix[0]["w"]))
             and not any(w["i"] in protected for w in suffix)
         ):
-            if not i or suffix[0]["t0"] - left[i - 1]["t1"] < trimlib.TAIL + 1 / fps:
+            on = suffix[0]["t0"]
+            if i and on - left[i - 1]["t1"] < trimlib.TAIL + 1 / fps:
+                # The aligner can butt a hesitation onto the kept word ("direction." 36.40-36.80, "Uh," 36.80-37.46)
+                # while the audio has a pause inside the hesitation's own span: its sound starts after that quiet.
+                v = trimlib.valley(env, edgelib.HOP, left[i - 1]["t1"] + trimlib.TAIL, suffix[0]["t1"], floor + edgelib.VOICED_DB)
+                if v is not None:
+                    on = _voice_after(env, v, suffix[0]["t1"], floor + edgelib.VOICED_DB)
+            if not i or on - left[i - 1]["t1"] < trimlib.TAIL + 1 / fps:
                 raise StageFailed(f"Stranded hesitation at {suffix[0]['t0']:.2f}s", fix="Keep the complete phrase in edits.json.")
             removed.update(w["i"] for w in suffix)
             left = left[:i]
             # The suffix's sound can start well before its aligned letter onset (an unwritten "uh" run into "and"):
             # the piece ends before that sound, at the quiet frame between it and the kept word, never inside it.
-            on = suffix[0]["t0"]
-            if i and (v := trimlib.valley(env, edgelib.HOP, left[-1]["t1"], on, floor + edgelib.VOICED_DB)) is not None:
+            if (v := trimlib.valley(env, edgelib.HOP, left[-1]["t1"], on, floor + edgelib.VOICED_DB)) is not None:
                 on = min(on, edgelib.onset_back(env, on, floor, lo=v))
             p["src1"] = math.floor(on * fps) / fps
         last = left[-1]
@@ -243,7 +272,7 @@ def protect_joins(
                 # surrounding gap (gap_t0), which would leave no room for the kept word's release.
                 limit = min(q["src0"], p["src1"] + 0.00005)
             elif between:
-                limit = min(q["src0"], trimlib.sound_span(between[0])[0] - 0.005)
+                limit = min(q["src0"], _sound_start(env, between[0], end + trimlib.TAIL, floor + edgelib.VOICED_DB) - 0.005)
             else:
                 limit = q["src0"]
             scene = edgelib.next_scene(scenes or [], end)
@@ -854,7 +883,16 @@ def hold_foreign_shots(ctx: Ctx, pieces: list[dict], out_fps: float) -> list[dic
 PARTLY_KEPT = re.compile(r"sentence (\d+) is only partly kept")
 
 
-def build_edl(ctx: Ctx, extra_cut: set[int] | None = None, _degraded: tuple[str, ...] = (), _selector: bool = True) -> dict:
+def build_edl(
+    ctx: Ctx,
+    extra_cut: set[int] | None = None,
+    _degraded: tuple[str, ...] = (),
+    _selector: bool = True,
+    prohibit: set[int] | None = None,
+) -> dict:
+    """The EDL. ``prohibit``: the scan's dropped sentences (default: the ones persisted in work/scan.json); they are
+    applied after every keep and after the selector, so neither edits.json nor a selection can bring them back
+    (``rushes.privacy``)."""
     ing = read_artifact(ctx.w("ingest.json"), "ingest")
     words = read_artifact(ctx.w("words.json"), "words")
     sents = read_artifact(ctx.w("sentences.json"), "sentences")
@@ -866,7 +904,8 @@ def build_edl(ctx: Ctx, extra_cut: set[int] | None = None, _degraded: tuple[str,
         log("cut: no transcript; using the silence engine")
         eng = "silence"
     ed = ctx.edits()
-    keep_ids = {int(x) for x in ed.get("keep", [])}
+    prohibit = privacy.scan_drops(ctx, sents) if prohibit is None else set(prohibit)
+    keep_ids = {int(x) for x in ed.get("keep", [])} - prohibit  # a keep never reaches a prohibited sentence
     env, floor, frag, key_sids = None, edgelib.FLOOR_MIN, {"start": None, "end": None}, set()
     if eng == "words" and ctx.w("voice.wav").exists():
         env = trimlib.envelope_file(ctx.w("voice.wav"), edgelib.HOP)
@@ -892,6 +931,8 @@ def build_edl(ctx: Ctx, extra_cut: set[int] | None = None, _degraded: tuple[str,
             return edgelib.pitch_falls(y, rate, w["t0"], w["t1"])
 
     english = str(ctx.p("transcribe.language", "en")).split("-")[0] == "en"
+
+    sids = {s["id"] for s in sents}
 
     def decide(selected: set[int]) -> tuple[set[int], list[str]]:
         """The cut sentences and edge warnings, with the selector's drops ``selected`` applied before user keeps."""
@@ -956,6 +997,7 @@ def build_edl(ctx: Ctx, extra_cut: set[int] | None = None, _degraded: tuple[str,
                 if tokens and tokens <= {"uh", "um", "er", "and", "so"} and tokens != {"and"}:
                     cut.add(s["id"])
         cut -= keep_ids
+        cut |= prohibit & sids  # privacy drops after every keep, so the selector already sees them gone (INV-49)
         return cut, warn_edges
 
     cut, warn_edges = decide(set())
@@ -964,6 +1006,7 @@ def build_edl(ctx: Ctx, extra_cut: set[int] | None = None, _degraded: tuple[str,
         cut, warn_edges = selector.apply(ctx, sents, cut, warn_edges, decide, keep_ids)
     else:
         ctx.w("selection.json").unlink(missing_ok=True)  # only a selection the cut applied is on disk
+    cut |= prohibit & sids  # and after the selector: a selection never brings one back
     kept = {s["id"] for s in sents if s["id"] not in cut}
     db = float(ctx.p("cut.silence_db", -35))
     sent_of = {i: s["id"] for s in sents for i in range(s["w0"], s["w1"] + 1)}
@@ -1161,6 +1204,8 @@ def build_edl(ctx: Ctx, extra_cut: set[int] | None = None, _degraded: tuple[str,
             edl["master_offset_s"], edl["master_tail_s"] = intro_s, outro_s
     if intro is not None:
         edl["intro"] = intro
+    if scan_dropped := sorted(prohibit & {s["id"] for s in sents}):
+        edl["scan_dropped"] = scan_dropped  # the scan rebuilds when its drops differ from these
     if removed:
         edl["trimmed_words"] = sorted(removed)  # word-level trims (work/trims.json): captions leave these words out
     if dropped := trimlib.caption_only(found) - set(removed):
@@ -1195,10 +1240,13 @@ def build_edl(ctx: Ctx, extra_cut: set[int] | None = None, _degraded: tuple[str,
                 (extra_cut or set()) | gone,
                 (*_degraded, f"dropped sentences {sorted(gone)}: no sound under them (only partly kept)"),
                 _selector,
+                prohibit,
             )
     if rej and use_selector:  # INV-49: the selector never fails a cut; the baseline is restored and the reason kept
         log("cut: the earned-value selection does not validate; restoring the baseline cut: " + "; ".join(rej[:3]))
-        return build_edl(ctx, extra_cut, (*_degraded, "earned-value selection rejected by the validator: baseline kept"), False)
+        return build_edl(
+            ctx, extra_cut, (*_degraded, "earned-value selection rejected by the validator: baseline kept"), False, prohibit
+        )
     if rej:
         raise StageFailed(
             "EDL rejected by the validator:\n  " + "\n  ".join(rej),

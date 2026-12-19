@@ -1,0 +1,1 @@
+`rushes doctor` now lists the AI agent programs installed on your machine and the model server Rushes would use. Nothing is configured or sent; each program is only asked for its version. `RUSHES_AGENT_DETECT=0` turns this off.

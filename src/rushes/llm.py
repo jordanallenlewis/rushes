@@ -192,11 +192,10 @@ class Provider:
         if not self.cfg.get("model"):
             raise LLMError("[llm] model is required for provider anthropic (e.g. claude-opus-5-5)")
         key = self._key()
-        client = (
-            anthropic.Anthropic(api_key=key, timeout=float(self.cfg.get("timeout", 300)))
-            if key
-            else anthropic.Anthropic(timeout=float(self.cfg.get("timeout", 300)))
-        )
+        opts: dict[str, Any] = {"timeout": float(self.cfg.get("timeout", 300))}
+        if "max_retries" in self.cfg:  # the studio's connection test must end within its timeout, not three of them
+            opts["max_retries"] = int(self.cfg["max_retries"])
+        client = anthropic.Anthropic(api_key=key, **opts) if key else anthropic.Anthropic(**opts)
         extra: dict[str, Any] = {}
         if schema is not None:  # a forced tool call: its input is the reply, constrained to the schema
             extra = {
@@ -380,10 +379,11 @@ def detect_timeout(cfg: dict[str, Any]) -> float:
     return max(0.05, float(cfg.get("detect_timeout", 0.5)))
 
 
-def detect_local(cfg: dict[str, Any]) -> tuple[str | None, str | None, str]:
+def detect_local(cfg: dict[str, Any], *, announce: bool = True) -> tuple[str | None, str | None, str]:
     """(base_url, model id, why) of the first loopback OpenAI-compatible endpoint that answers; (None, None, why)
     when detection is off or nothing answers. Candidates: ``llm.base_url`` then ``llm.local_urls``; any that is not
-    on the loopback interface is skipped (detection never reaches another machine)."""
+    on the loopback interface is skipped (detection never reaches another machine). ``announce=False`` is for a caller
+    that only reports: the "text proposals are sent there" line would be untrue."""
     if os.environ.get(DETECT_ENV, "1").strip().lower() in ("0", "false", "no", "off"):
         return None, None, f"local detection off ({DETECT_ENV}=0)"
     if cfg.get("detect", True) is False:
@@ -402,9 +402,11 @@ def detect_local(cfg: dict[str, Any]) -> tuple[str | None, str | None, str]:
     for u in seen:
         up, model = probe(u, t, strict=True)
         if up:
-            with _PROBE_LOCK:
-                first = (u, model) not in _ANNOUNCED
-                _ANNOUNCED.add((u, model))
+            first = False
+            if announce:
+                with _PROBE_LOCK:
+                    first = (u, model) not in _ANNOUNCED
+                    _ANNOUNCED.add((u, model))
             if first:  # once per run: where transcripts will go
                 log(f"llm: local model server detected at {u} (model {model}); text proposals are sent there")
             return u, model, f"local endpoint answered at {u}"
