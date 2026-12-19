@@ -484,3 +484,145 @@ def test_cards_say_when_the_take_has_no_engaged_expression():
     assert "no engaged expression" in (expression_note([neutral, neutral]) or "")
     assert expression_note([neutral, smiling]) is None
     assert expression_note([{"score": {}}]) is None  # no face measured: the unflattering-frame flag covers it
+
+
+# ---- staged scenes: the default when a local scene generator and a concept model are there (fakes for both)
+
+_CONCEPTS = [
+    {
+        "idea": "the honest fallback is a polar bear relaxing in front of a fan",
+        "claim": "honest fallback layouts",
+        "layout": "scene",
+        "scene": "a big blue ball on a plain hot orange background",
+        "before": "",
+        "person": "left",
+        "words": "honest fallback",
+    },
+    {
+        "idea": "raw frames become finished thumbnails",
+        "claim": "distinct real frames",
+        "layout": "before_after",
+        "scene": "a finished glossy blue ball on a plain orange background",
+        "before": "a rough grey clay ball on a plain orange background",
+        "person": "none",
+        "words": "real frames",
+    },
+]
+
+
+class _FixedScene:
+    """A fake scene generator: a fixed picture (an orange field, lit from the left, with a blue ball on the right)."""
+
+    def __new__(cls):  # noqa: ANN204
+        from rushes.generate.providers import Capability, Generated, Limits, Provider, ProviderKind
+
+        class Fixed(Provider):
+            name = "fixed-scene"
+            kind = ProviderKind.LOCAL
+            capabilities = frozenset({Capability.IMAGE})
+            limits = Limits()
+            quality_rank = 10_000
+            prompts: list[str] = []
+
+            def available(self, settings=None) -> bool:  # noqa: ANN001
+                return True
+
+            def generate(self, request):  # noqa: ANN001, ANN202
+                from PIL import ImageDraw
+
+                type(self).prompts.append(request.prompt)
+                width, height = request.size
+                image = Image.new("RGB", request.size, (255, 120, 0))
+                ImageDraw.Draw(image).ellipse((width * 0.55, height * 0.15, width * 0.95, height * 0.9), fill=(30, 90, 200))
+                request.output.parent.mkdir(parents=True, exist_ok=True)
+                image.save(request.output)
+                return Generated(request.output, model="fixed")
+
+        return Fixed()
+
+
+def _staged_run(ctx_factory, tmp_path, monkeypatch, concepts, faces=None, **values):  # noqa: ANN001, ANN202
+    from rushes.generate import providers
+    from rushes.pipeline import load_stages, run_stage
+    from rushes.stages import thumbnails as thumbnail_stage
+    from rushes.thumbs.concept import ConceptResult
+
+    fixed = _FixedScene()
+    providers.register(fixed, replace=True)
+    engine = fake_matte("disc", id="matte/fake-staged")
+    MATTE.register(engine)
+    seen = []
+
+    def fake_concepts(_cfg, request):  # noqa: ANN001, ANN202
+        seen.append(request)
+        return ConceptResult(list(concepts), "local") if concepts else ConceptResult([], "fallback", [], "no model tier answered")
+
+    monkeypatch.setattr(thumbnail_stage, "write_concepts", fake_concepts)
+    monkeypatch.setattr(thumbnail_stage, "detect_faces", faces or (lambda image: []))
+    try:
+        ctx = _stage_ctx(ctx_factory, tmp_path, face=True, **{"matte.engine": "matte/fake-staged", **values})
+        assert run_stage(ctx, load_stages()["thumbnails"])
+    finally:
+        MATTE._engines.pop(engine.manifest.id, None)  # noqa: SLF001
+        providers.unregister(fixed.id)
+    return read_artifact(ctx.o("thumbnails.json"), "thumbnails"), type(fixed).prompts, seen, ctx
+
+
+@ffmpeg_only
+def test_staged_scenes_are_the_default_when_a_scene_generator_runs(ctx_factory, tmp_path, monkeypatch):
+    cards, prompts, requests, ctx = _staged_run(ctx_factory, tmp_path, monkeypatch, _CONCEPTS)
+    doc = json.loads(ctx.o("thumbnails.json").read_text())
+    assert doc["staged"]["used"] and "local:fixed-scene" in doc["staged"]["reason"]
+    assert [card["layout"] for card in cards] == ["scene", "before_after", "scene"]
+    assert "distinct real frames" in requests[0].transcript_excerpt  # the concept step reads the whole video
+    scene, pair = cards[0], cards[1]
+    assert scene["staged"]["side"] in ("left", "right") and scene["cutout"] is not None  # the real cut-out
+    assert scene["staged"]["scenes"]["scene"]["provider"] == "local:fixed-scene"
+    assert scene["staged"]["scenes"]["scene"]["prompt"].endswith("no text, no people")
+    assert set(pair["staged"]["scenes"]) == {"before", "scene"} and pair["cutout"] is None
+    assert all(prompt.endswith("no text, no people") for prompt in prompts)
+    assert all("Safety and composition" in prompt for prompt in prompts)  # generate's no-real-person clause
+    for card in cards:
+        assert Path(card["file"]).is_file()
+        assert {"text_readable_at_320", "face_not_covered", "face_not_burnt_out", "no_cutout_halo", "words_within_limit"} <= set(
+            card["gates"]
+        )
+        assert card["score"]["study"]["scheme"] == "rushes.thumb-study/1"
+    assert sorted(card["score"]["rank"] for card in cards) == [1, 2, 3]
+
+
+@ffmpeg_only
+def test_no_concept_keeps_the_frame_and_plate_recipe_and_says_so(ctx_factory, tmp_path, monkeypatch):
+    cards, prompts, _requests, ctx = _staged_run(ctx_factory, tmp_path, monkeypatch, [])
+    doc = json.loads(ctx.o("thumbnails.json").read_text())
+    assert doc["staged"] == {"used": False, "reason": "no concept: no model tier answered"}
+    assert prompts == [] and all(card["layout"] in ("subject", "plain") for card in cards)
+
+
+@ffmpeg_only
+def test_a_generated_scene_with_a_face_is_never_used(ctx_factory, tmp_path, monkeypatch):
+    cards, prompts, _requests, ctx = _staged_run(
+        ctx_factory, tmp_path, monkeypatch, _CONCEPTS[:1], faces=lambda image: [[0.4, 0.2, 0.2, 0.3, 0.9]]
+    )
+    doc = json.loads(ctx.o("thumbnails.json").read_text())
+    assert not doc["staged"]["used"] and "shows a face" in doc["staged"]["reason"]
+    assert len(prompts) == 2  # two seeds tried, then the recipe
+    assert all(card["layout"] in ("subject", "plain") for card in cards)
+
+
+@ffmpeg_only
+def test_a_generated_scene_nothing_can_check_for_faces_is_never_used(ctx_factory, tmp_path, monkeypatch):
+    cards, prompts, _requests, ctx = _staged_run(ctx_factory, tmp_path, monkeypatch, _CONCEPTS, faces=lambda image: None)
+    doc = json.loads(ctx.o("thumbnails.json").read_text())
+    assert not doc["staged"]["used"] and "no face detector" in doc["staged"]["reason"]
+    assert len(prompts) == 1  # the next scene could not be checked either
+    assert all(card["layout"] in ("subject", "plain") for card in cards)
+
+
+@ffmpeg_only
+def test_staged_scenes_off_with_provider_plate_false(ctx_factory, tmp_path, monkeypatch):
+    cards, prompts, _requests, ctx = _staged_run(
+        ctx_factory, tmp_path, monkeypatch, _CONCEPTS, **{"thumbnails.provider_plate": False}
+    )
+    assert json.loads(ctx.o("thumbnails.json").read_text())["staged"]["reason"] == "thumbnails.provider_plate is false"
+    assert prompts == []

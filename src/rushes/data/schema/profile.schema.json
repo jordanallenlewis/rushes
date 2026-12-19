@@ -694,13 +694,45 @@
    "properties": {
     "engine": {
      "type": "string",
-     "description": "words = cut on word boundaries from the transcript; silence = ffmpeg silencedetect; auto-editor = auto-editor's audio analysis; none = keep everything.",
+     "description": "words = cut on word boundaries from the transcript; silence = ffmpeg silencedetect; auto-editor = auto-editor's audio analysis; highlights = the best cut.target_s seconds by picture activity, sound (level and onsets) and speech, in shots of cut.shot_min_s to cut.shot_max_s played in source order, never crossing a hard cut or splitting a sentence (for action footage, little or no speech, or a long take that must come down to a set length; no transcript needed; work/highlights.json lists the shots); none = keep everything.",
      "enum": [
       "words",
       "silence",
       "auto-editor",
+      "highlights",
       "none"
      ]
+    },
+    "target_s": {
+     "type": "number",
+     "description": "highlights engine: the length of the edit (s). A take no longer than this plus one shortest shot is kept whole.",
+     "minimum": 1,
+     "maximum": 3600
+    },
+    "shot_min_s": {
+     "type": "number",
+     "description": "highlights engine: the shortest shot (s).",
+     "minimum": 0.25,
+     "maximum": 60
+    },
+    "shot_max_s": {
+     "type": "number",
+     "description": "highlights engine: the longest shot (s); a shot grows past it, up to three times, only to hold a whole sentence.",
+     "minimum": 0.25,
+     "maximum": 120
+    },
+    "include": {
+     "type": "array",
+     "description": "highlights engine: moments of the recording that are always in the edit, as [start, end] in seconds, e.g. [[8, 15], [505, 515]]. They count towards target_s and the other shots are chosen around them; a spoken sentence at their edges is finished.",
+     "items": {
+      "type": "array",
+      "items": {
+       "type": "number",
+       "minimum": 0
+      },
+      "minItems": 2,
+      "maxItems": 2
+     }
     },
     "selector": {
      "type": "string",
@@ -715,6 +747,12 @@
      "description": "With cut.selector = earned-value: the price of one second of screen time in value points. Higher drops more; at 0.015 an ordinary on-topic sentence pays for about 8 s, a fragment for about 1.5 s.",
      "minimum": 0,
      "maximum": 1
+    },
+    "selector_target_s": {
+     "type": "number",
+     "description": "With cut.selector = earned-value: bring the edit to about this many seconds (0 = no target). The selector keeps the sentences whose earned value is highest until the edit is near the target, whole sentences only, the first and last kept; each chapter keeps its share of the runtime. An edit already under it is not touched. For a long talk that must become a short (cut.engine = highlights does this for footage with little speech).",
+     "minimum": 0,
+     "maximum": 36000
     },
     "max_pause": {
      "type": "number",
@@ -1637,7 +1675,7 @@
     },
     "callouts": {
      "type": "object",
-     "description": "Spoken phrase -> { title, subtitle, template, hold }: a card at the first mention of the phrase that can be shown, e.g. \"two degrees fahrenheit\" = { title = \"+2\u00b0F\", subtitle = \"since the 1800s\" }. template: default stat-card/<graphics.style> (a big figure and a label); hold: seconds (0 = graphics.hold). Not spaced by graphics.min_gap: placement keeps cards that overlap in time apart.",
+     "description": "Spoken phrase -> { title, subtitle, template, hold, at }: a card at the first mention of the phrase that can be shown, e.g. \"two degrees fahrenheit\" = { title = \"+2\u00b0F\", subtitle = \"since the 1800s\" }. template: default stat-card/<graphics.style> (a big figure and a label); hold: seconds (0 = graphics.hold); at: seconds of the recording instead of a phrase (the name is then only a label), for footage with little speech, e.g. orbit = { title = \"400 km\", subtitle = \"above the Pacific\", at = 754 }; skipped when the edit leaves that moment out. Not spaced by graphics.min_gap: placement keeps cards that overlap in time apart.",
      "additionalProperties": {
       "type": "object",
       "additionalProperties": false,
@@ -1658,6 +1696,10 @@
         "type": "number",
         "minimum": 0,
         "maximum": 60
+       },
+       "at": {
+        "type": "number",
+        "minimum": 0
        }
       }
      }
@@ -2440,6 +2482,34 @@
       "both"
      ]
     },
+    "animate": {
+     "type": "string",
+     "description": "How each burned-in caption enters: none (the plain 80 ms fades), fade (a slow 250 ms fade-in, for a calm documentary), pop (from 80 % scale to full in 120 ms), bounce (from 70 % past full and back, 220 ms, playful) or rise (up from just below its baseline while it fades in). Running captions animate each cue as it appears (the active word then only changes colour); with show = word every word enters on its own.",
+     "enum": [
+      "none",
+      "fade",
+      "pop",
+      "bounce",
+      "rise"
+     ]
+    },
+    "case": {
+     "type": "string",
+     "description": "Letter case of the burned-in captions: as_spoken (the transcript's), upper or lower. The SRT and VTT files keep the words as spoken.",
+     "enum": [
+      "as_spoken",
+      "upper",
+      "lower"
+     ]
+    },
+    "show": {
+     "type": "string",
+     "description": "What a running caption shows: cue = the whole phrase (its timing and reading rules as before); word = only the word being spoken, one at a time on the aligned word times (big kinetic type for vertical videos; keywords keep their accent colour). Cue timing, the SRT and VTT files do not change.",
+     "enum": [
+      "cue",
+      "word"
+     ]
+    },
     "keyword_colour": {
      "type": "string",
      "description": "highlight = both: the keywords' colour, \"#RRGGBB\"; empty = a light tint opposite the accent colour, distinct from the active word.",
@@ -3010,12 +3080,70 @@
     },
     "style": {
      "type": "string",
-     "description": "Thumbnail style: face is the face-led design (the presenter cut out over a plate with a headline); band is the headline band (one full-bleed real frame, one solid band, one line of condensed type with up to two accent words), for commentary, news, reviews, tips lists and series; auto takes band when no presenter frame passes the face gates, else face.",
+     "description": "Thumbnail style: face is the face-led design (the presenter cut out over a plate with a headline); band is the headline band (one full-bleed real frame, one solid band, one line of condensed type with up to two accent words), for commentary, news, reviews, tips lists and series; poster is one full-bleed real frame with one to three big words straight on the picture (thumbnails.poster: a bold, outline or thin look, its own font, a close-up crop, a step number), for footage that carries the video; auto takes band when no presenter frame passes the face gates, else face.",
      "enum": [
       "face",
       "band",
+      "poster",
       "auto"
      ]
+    },
+    "poster": {
+     "type": "object",
+     "description": "The poster style (thumbnails.style = poster).",
+     "additionalProperties": false,
+     "properties": {
+      "look": {
+       "type": "string",
+       "enum": [
+        "bold",
+        "outline",
+        "thin"
+       ],
+       "description": "bold = heavy white type with accent words over a soft dark gradient; outline = the accent words as hollow letters in a bright glowing stroke; thin = a dark, quiet grade with light, widely spaced type under a thin rule."
+      },
+      "text": {
+       "type": "string",
+       "description": "A fixed headline (up to max_words words; wrap accent words in asterisks, e.g. 'OUTSIDE THE *STATION*'). Empty: the creative headline, else the edit's own cards or title."
+      },
+      "max_words": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 6,
+       "description": "Most words on the picture (default 3); a longer headline keeps its accent words."
+      },
+      "font": {
+       "type": "string",
+       "description": "anton or inter (bundled), a font file (relative to the profile), or an installed family (fontconfig). Empty: the brand font when set, else Anton (Inter for thin)."
+      },
+      "position": {
+       "type": "string",
+       "enum": [
+        "auto",
+        "top",
+        "bottom"
+       ],
+       "description": "Where the words sit: auto takes the side that covers no face and the least detail."
+      },
+      "accent": {
+       "type": "string",
+       "pattern": "^(auto|#[0-9a-fA-F]{6})$",
+       "description": "Accent colour: auto takes the frame's dominant saturated hue; #RRGGBB fixes it. Either is lifted towards white until it reaches 4.5:1 contrast on the picture behind the words."
+      },
+      "crop": {
+       "type": "string",
+       "enum": [
+        "frame",
+        "detail"
+       ],
+       "description": "frame = the whole frame (a face stays inside the crop); detail = a close-up on the busiest part of the frame (sparks, a tool, a menu), 60 % of its height."
+      },
+      "number": {
+       "type": "string",
+       "maxLength": 4,
+       "description": "A badge in the corner away from the words, e.g. a step or episode number. Empty = none."
+      }
+     }
     },
     "band": {
      "type": "object",
@@ -3071,7 +3199,7 @@
     },
     "provider_plate": {
      "type": "boolean",
-     "description": "Generate one background plate per validated generic topic when media generation is enabled; provider plates are tried before usable real footage and the deterministic procedural fallback."
+     "description": "Staged scenes and generated plates. When a local image model that follows the prompt can run (even with generate.enabled false) and a concept model answers, thumbnails are staged scenes with the real presenter placed in them; otherwise, with media generation enabled, one background plate per validated generic topic is tried before usable real footage and the deterministic procedural fallback. false turns both off."
     },
     "max_candidates": {
      "type": "integer",
@@ -3509,6 +3637,11 @@
     "accent_color": {
      "type": "string",
      "description": "Accent colour for highlights and thumbnails, #RRGGBB.",
+     "pattern": "^#[0-9a-fA-F]{6}$"
+    },
+    "card_color": {
+     "type": "string",
+     "description": "Surface of the graphics cards (title, lower third, chapter, end card), #RRGGBB; the template keeps its own transparency, and its own surface when its text would read under 4.5:1 on this one. Empty = the template's.",
      "pattern": "^#[0-9a-fA-F]{6}$"
     },
     "logo": {

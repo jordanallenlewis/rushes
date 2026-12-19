@@ -373,6 +373,32 @@ def test_subscribe_template_renders_and_registers_for_caption_avoidance(ctx_fact
     assert overlay["id"] == cue["id"] and overlay["out0"] == cue["out0"] and overlay["out1"] == cue["out1"]
 
 
+def test_a_card_on_a_portrait_frame_keeps_its_landscape_shape():
+    from rushes.stages.graphics import MARGIN_X, box_pixels, place
+
+    assert box_pixels((0.46, 0.28), 1920, 1080) == (884, 302)  # landscape: shares of the frame, as before
+    w, h = box_pixels((0.46, 0.28), 1080, 1920)
+    assert (w, h) == (884, 302)  # portrait: the shape and size it has on a 16:9 frame of the same short side
+    assert box_pixels((0.7, 0.2), 1080, 1920)[0] <= 1080 * (1 - 2 * MARGIN_X)  # never wider than title-safe
+    assert box_pixels((1.0, 1.0), 1080, 1920) == (1080, 1920)  # a full-frame card stays the whole frame
+    box = place({"kind": "title-card", "size": (0.46, 0.28), "anchors": ["top-left"]}, [], [], 1080, 1920)
+    assert box is not None and box[2] * 1080 == 884 and round(box[3] * 1920) == 302
+
+
+def test_the_brand_card_colour_becomes_the_card_surface_when_the_text_reads_on_it():
+    from rushes import templates
+    from rushes.stages.graphics import _extra_for
+
+    tdir = templates.resolve("end-card/clean")
+    cue = {"id": "gfx-001-end-card", "template": "end-card/clean", "template_dir": str(tdir)}
+    alpha = (json.loads((tdir / "params.json").read_text())["colors"]["surface"] + "  ")[7:9].strip()
+    dark = _extra_for(cue, {"scale": 1.0, "colors": {"card": "#2A0E3D", "accent": "#FFD400"}})
+    assert dark["colors"] == {"surface": "#2A0E3D" + alpha, "accent": "#FFD400"} and dark["scale"] == 1.0
+    pale = _extra_for(cue, {"colors": {"card": "#F4F1E8"}})  # white text would not read on it: the template's kept
+    assert "colors" not in pale
+    assert _extra_for(cue, {"scale": 1.0}) == {"scale": 1.0}
+
+
 def test_graphic_avoids_face_and_camoverlay(ctx_factory, fake_graphics):
     from rushes.stages.graphics import place
 
@@ -836,6 +862,29 @@ def test_callout_shows_a_stat_card_at_the_first_mention(ctx_factory):
 
     skipped = _cues(ctx)[1]
     assert any(s["kind"] == "stat-card" and "never said" in s["reason"] for s in skipped)
+
+
+def test_a_callout_at_a_moment_of_the_recording_needs_no_words(ctx_factory):
+    """``at``: seconds of the recording (take time), placed where the edit shows that moment; one the edit left out is
+    skipped with the reason. Footage with no speech still gets its labels."""
+    from rushes.stages.cut import timeline
+    from rushes.stages.graphics import _cues
+
+    callouts = {
+        "orbit": {"title": "400 km", "subtitle": "above the Pacific", "at": 130.0, "hold": 3.0},
+        "sunrise": {"title": "Sunrise", "subtitle": "", "at": 50.0},  # in the part the edit leaves out
+    }
+    ctx = _ctx(ctx_factory, runtime=200.0, **{"graphics.callouts": callouts})
+    edl = read_artifact(ctx.w("edl.json"), "edl")
+    pieces = [{"src0": 0.0, "src1": 20.0, "sids": []}, {"src0": 120.0, "src1": 160.0, "sids": []}]
+    edl["runtime"] = timeline(pieces, FPS)
+    edl["pieces"] = pieces
+    write_artifact(ctx.w("edl.json"), "edl", edl)
+    got, skipped = _cues(ctx)[:2]
+    (card,) = [c for c in got if c["kind"] == "stat-card"]
+    assert card["params"]["title"] == "400 km" and card["out0"] == pytest.approx(30.0)  # 20 s + (130 - 120)
+    assert card["out1"] - card["out0"] == pytest.approx(3.0) and card["anchor"] == {"t": 130.0}
+    assert any("'sunrise'" in s["reason"] and "not in the edit" in s["reason"] for s in skipped)
 
 
 def test_callout_template_names_its_kind(ctx_factory):

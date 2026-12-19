@@ -523,6 +523,14 @@ GATE_HELP: dict[str, GateHelp] = {
         "Set thumbnails.band.position to top or bottom (whichever covers no face), or auto to let it pick; "
         "re-run the thumbnails stage.",
     ),
+    "clear_of_faces": GateHelp(
+        "The poster thumbnail's words cover a face in the picture.",
+        "Set thumbnails.poster.position to the other edge (top or bottom), use fewer words, or use thumbnails.style = face.",
+    ),
+    "text_contrast": GateHelp(
+        "The poster thumbnail's words have less than 4.5:1 contrast against the brightest picture behind them.",
+        "Set thumbnails.poster.position to the darker edge, or set thumbnails.poster.accent to a brighter colour.",
+    ),
     "text_contrast_7": GateHelp(
         "The headline band's text or accent colour has less than 7:1 contrast against the band's background.",
         "Set thumbnails.band.accent to auto, or to a lighter #RRGGBB (it is lifted towards white until it reaches 7:1); "
@@ -628,6 +636,27 @@ GATE_HELP: dict[str, GateHelp] = {
     "edge_halo": GateHelp(
         "A bright fringe from the source background rims the subject cut-out.",
         "Raise thumbnails.defringe_px to pull the rim to the subject's colour (thumbnails.max_edge_halo sets the limit).",
+    ),
+    # ---- staged-scene thumbnails (out/thumbnails.json, rushes.thumbs.staged)
+    "text_readable_at_320": GateHelp(
+        "At 320 px wide a line of the thumbnail's words is too small or too close in brightness to the scene behind it.",
+        "Re-run for another concept, or turn staged scenes off with thumbnails.provider_plate = false.",
+    ),
+    "face_not_covered": GateHelp(
+        "The words sit over the presenter's face.",
+        "Re-run for another concept; thumbnails.creative.provider chooses the model that writes the concepts.",
+    ),
+    "face_not_burnt_out": GateHelp(
+        "The presenter's face clips to white, or is lighter than a face reads, after matching the scene's light.",
+        "Pick a darker-lit frame (edits.json thumbnail.frame) or turn staged scenes off with thumbnails.provider_plate = false.",
+    ),
+    "no_cutout_halo": GateHelp(
+        "A bright fringe from the source background rims the presenter's cut-out on the generated scene.",
+        "Raise thumbnails.defringe_px (thumbnails.max_edge_halo sets the limit).",
+    ),
+    "words_within_limit": GateHelp(
+        "The staged thumbnail carries more than three words.",
+        "Re-run for another concept; thumbnails.creative.provider chooses the model that writes the concepts.",
     ),
     # ---- thumbnails feed-size scorer (out/thumbnails.json items[].score, rushes.thumbs.score)
     "readable_at_168": GateHelp(

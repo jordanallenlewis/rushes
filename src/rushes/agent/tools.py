@@ -1,11 +1,11 @@
 """Rushes as agent tools: each tool is one `rushes ... --json` command line, nothing more (parity).
 
 ``argv_for`` maps a tool call to the command line a headless caller would type; ``call_tool`` runs it as a child
-process and returns its JSON envelope unchanged. The MCP server (``rushes mcp``) and every agent adapter use these two
+process and returns its JSON envelope, or an error envelope when ``gate.refusal`` says the agent may not see it (the
+rule is in ``rushes.agent.gate``). The MCP server (``rushes mcp``) and every agent adapter use these two
 functions, so an agent session and a headless run take the same code path and write the same files. The child's
-stdout is captured (it holds only the envelope); its logs go to this process's stderr (for ``rushes mcp``: the MCP
-server's stderr, which the agent program keeps in its own log). Nothing a stage or ffmpeg prints can reach an MCP
-stdio channel.
+stdout is captured (it holds only the envelope); its stderr is dropped, because logs can quote the transcript and an
+agent program keeps its MCP server's stderr. Nothing a stage or ffmpeg prints can reach the agent.
 
 The tools are narrower than the CLI, because an agent's arguments can come from text it read (a transcript, a tool
 result) and so must be treated as untrusted:
@@ -41,7 +41,7 @@ import jsonschema
 
 from ..contract import RushesError, envelope
 from ..setkeys import SAFE_SET_KEYS
-from . import procs
+from . import gate, procs
 
 DEFAULT_TOOL_TIMEOUT_S = 7200.0
 
@@ -275,10 +275,9 @@ def confine(args: dict, root: Path) -> dict:
     return a
 
 
-def argv_for(tool: str, args: dict | None, root: Path | None = None) -> list[str]:
-    """The `rushes` command line (without the program name) a tool call stands for; ``usage`` on a bad call.
-
-    Paths come back resolved under ``root`` (default: the current folder)."""
+def checked_args(tool: str, args: dict | None, root: Path | None = None) -> dict:
+    """The call's arguments, checked against the tool's schema and confined to ``root`` (default: the current folder),
+    paths resolved; ``usage`` on a bad call."""
     spec = TOOLS.get(tool)
     if spec is None:
         raise RushesError(
@@ -292,8 +291,13 @@ def argv_for(tool: str, args: dict | None, root: Path | None = None) -> list[str
         raise RushesError(
             "usage", f"{tool}: {where}: {e.message}", fix=f"see the input schema of {tool} (`rushes mcp --list --json`)"
         ) from None
-    a = confine(a, (root or Path.cwd()).resolve())
-    return [*spec.argv(a), "--json"]
+    return confine(a, (root or Path.cwd()).resolve())
+
+
+def argv_for(tool: str, args: dict | None, root: Path | None = None) -> list[str]:
+    """The `rushes` command line (without the program name) a tool call stands for; ``usage`` on a bad call."""
+    a = checked_args(tool, args, root)
+    return [*TOOLS[tool].argv(a), "--json"]
 
 
 def tool_timeout() -> float:
@@ -314,15 +318,22 @@ def call_tool(
 ) -> dict:
     """Run one tool call as `rushes <argv>` (through ``rushes.agent.child``: the same ``cli.main`` with the agent
     session's profile search and guard) in ``root`` and return its envelope (an error envelope on a bad
-    call, a timeout or a child that printed no envelope). Nothing starts unless the call passes ``argv_for``."""
+    call, a timeout, a child that printed no envelope, or a result the agent may not see: ``rushes.agent.gate``).
+    Nothing starts unless the call passes ``checked_args``."""
     root = (root or Path.cwd()).resolve()
     try:
-        argv = argv_for(tool, args, root)
-    except RushesError as e:
+        a = checked_args(tool, args, root)
+    except RushesError as e:  # nothing ran: the message is about the agent's own arguments
         return envelope(tool, False, {}, e)
+    env = gate.hide_words(_run_child([*TOOLS[tool].argv(a), "--json"], root, timeout, on_start))
+    why = gate.refusal(tool, a, env)
+    return env if why is None else gate.withheld(env, why)
+
+
+def _run_child(argv: list[str], root: Path, timeout: float | None, on_start: Callable[[subprocess.Popen], None] | None) -> dict:
     limit = timeout if timeout is not None else tool_timeout()
     child = [sys.executable, "-m", "rushes.agent.child", "--parent", str(os.getpid()), *argv]
-    p = procs.popen(child, cwd=root, stdout=subprocess.PIPE, stdin=subprocess.DEVNULL, text=True)
+    p = procs.popen(child, cwd=root, stdout=subprocess.PIPE, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, text=True)
     try:
         if on_start:
             on_start(p)

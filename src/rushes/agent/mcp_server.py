@@ -2,11 +2,13 @@
 
 stdio only: the server opens no port and serves exactly the agent process that started it. Each tool call runs its
 `rushes ... --json` command line in a worker thread (``tools.call_tool``) and returns the envelope as JSON text and as
-structured content; a failed command is an MCP tool error carrying the same envelope.
+structured content; a failed command is an MCP tool error carrying the same envelope, and so is a result the privacy
+check withholds (``rushes.agent.gate``).
 
-The session root (``--root``, default the current folder) confines every path argument. Tool children write their
-logs to this server's stderr. A cancelled call stops its child's process group; when the server exits (the client
-closed the pipe) or gets SIGTERM, every running child is stopped the same way (SIGTERM, SIGKILL after a grace).
+The session root (``--root``, default the current folder) confines every path argument. The logs of tool
+children are dropped (they can quote the transcript). A cancelled call stops its child's process group; when the server
+exits (the client closed the pipe) or gets SIGTERM, every running child is stopped the same way (SIGTERM, SIGKILL after
+a grace).
 """
 
 from __future__ import annotations
@@ -25,8 +27,8 @@ from .tools import call_tool, tool_table
 
 INSTRUCTIONS = (
     "Rushes turns raw footage into a finished video. Every tool is one `rushes ... --json` command and returns its JSON "
-    "envelope {rushes_json, command, ok, data, error, warnings}; on failure error.fix says what to do. Start with "
-    "rushes_contract or rushes_stages, run with rushes_run (cached), check rushes_qa_result."
+    "envelope {rushes_json, command, ok, data, error, warnings}; on failure error.fix says what to do; "
+    "data.withheld means the command ran but its result stays on the user's machine. Start with rushes_contract or rushes_stages, run with rushes_run (cached), check rushes_qa_result."
 )
 
 

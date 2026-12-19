@@ -1,0 +1,151 @@
+"""The highlights cut engine: the best moments of a take by picture and sound, to a set length, without a transcript."""
+
+from __future__ import annotations
+
+import json
+
+import numpy as np
+import pytest
+
+from rushes import highlights
+from rushes.stages.cut import build_edl
+
+from .conftest import has_ffmpeg
+from .test_edges import _cut_ctx
+
+
+def _activity(duration: float, busy: list[tuple[float, float]]) -> list[dict]:
+    return [{"t": float(s), "value": 0.2 if any(a <= s < b for a, b in busy) else 0.01} for s in range(int(duration))]
+
+
+def test_the_busy_parts_of_a_silent_take_are_chosen_in_source_order():
+    duration = 300.0
+    busy = [(40.0, 50.0), (200.0, 210.0), (120.0, 126.0)]
+    sig = highlights.signals(duration, activity=_activity(duration, busy))
+    score, used = highlights.scores(sig)
+    assert used == {"picture": 1.0}  # nothing else varies: the picture carries the whole score
+    shots = highlights.choose(duration, score, target_s=20.0, shot_min_s=2.0, shot_max_s=5.0)
+    assert abs(sum(s["src1"] - s["src0"] for s in shots) - 20.0) < 0.3
+    assert [s["src0"] for s in shots] == sorted(s["src0"] for s in shots)
+    assert all(any(a - 0.5 <= s["src0"] and s["src1"] <= b + 0.5 for a, b in busy) for s in shots)
+    assert all(2.0 - 1e-6 <= s["src1"] - s["src0"] <= 5.0 + 1e-6 for s in shots)
+
+
+def test_shots_spread_over_the_take_before_neighbours_are_allowed():
+    duration = 120.0
+    score = np.linspace(0.5, 0.6, int(duration / highlights.STEP))  # the end is a little better, not only the end
+    shots = highlights.choose(duration, score, target_s=12.0, shot_min_s=2.0, shot_max_s=3.0)
+    gaps = [b["src0"] - a["src1"] for a, b in zip(shots, shots[1:])]
+    assert min(gaps) >= 3.0 - 1e-6
+
+
+def test_a_short_take_too_dense_for_spacing_still_reaches_the_target():
+    duration = 20.0
+    score = np.random.default_rng(1).random(int(duration / highlights.STEP))
+    shots = highlights.choose(duration, score, target_s=14.0, shot_min_s=1.0, shot_max_s=2.0)
+    assert sum(s["src1"] - s["src0"] for s in shots) >= 14.0 - 1e-6
+    assert all(a["src1"] <= b["src0"] + 1e-9 for a, b in zip(shots, shots[1:]))  # never overlapping
+
+
+def test_a_take_within_the_target_is_kept_whole():
+    shots = highlights.choose(61.0, np.zeros(244), target_s=60.0, shot_min_s=2.0, shot_max_s=6.0)
+    assert shots == [{"src0": 0.0, "src1": 61.0, "sids": [], "score": 0.0}]
+
+
+def test_a_shot_never_crosses_a_hard_cut():
+    duration = 60.0
+    score = np.zeros(int(duration / highlights.STEP))
+    score[int(28 / highlights.STEP) : int(32 / highlights.STEP)] = 1.0  # the best moment straddles the cut at 30 s
+    shots = highlights.choose(duration, score, target_s=4.0, shot_min_s=1.0, shot_max_s=4.0, scenes=[30.0])
+    assert not any(s["src0"] < 30.0 < s["src1"] for s in shots)
+
+
+def test_a_spoken_sentence_is_never_split():
+    duration = 100.0
+    score = np.zeros(int(duration / highlights.STEP))
+    score[int(50 / highlights.STEP) : int(53 / highlights.STEP)] = 1.0
+    sents = [{"id": 7, "t0": 51.5, "t1": 56.0}]  # the action runs into a radio line
+    shots = highlights.choose(duration, score, target_s=3.0, shot_min_s=1.0, shot_max_s=3.0, sentences=sents)
+    assert len(shots) == 1 and shots[0]["src1"] >= 56.0 and shots[0]["sids"] == [7]
+
+
+def test_speech_and_sound_onsets_weigh_in_with_the_picture():
+    duration = 60.0
+    env = np.full(int(duration / 0.01), -50.0)
+    env[int(20 / 0.01) : int(22 / 0.01)] = -10.0  # a loud hit at 20 s
+    sig = highlights.signals(duration, envelope=env, hop=0.01, sentences=[{"id": 0, "t0": 40.0, "t1": 43.0}])
+    assert set(sig) == {"loudness", "onsets", "speech"}
+    score, used = highlights.scores(sig)
+    assert set(used) == {"loudness", "onsets", "speech"} and abs(sum(used.values()) - 1.0) < 1e-3
+    best = int(np.argmax(score)) * highlights.STEP
+    assert 20.0 <= best < 22.0
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="ffmpeg")
+def test_the_cut_stage_makes_a_highlights_edit_of_a_take_without_words(tmp_path):
+    """No transcript, a steady noise floor (a workshop) and two busy stretches: the edit is the target length, taken
+    from the busy stretches, with fades at the ends, and work/highlights.json says why."""
+    ctx = _cut_ctx(tmp_path, [], [], 90.0)
+    ctx.w("words.json").write_text(json.dumps({"schema": "rushes.words/1", "words": []}))
+    ctx.w("sentences.json").write_text(json.dumps({"schema": "rushes.sentences/1", "sentences": []}))
+    main = {"activity": _activity(90.0, [(10.0, 20.0), (60.0, 70.0)]), "scenes": []}
+    ctx.w("analysis.json").write_text(json.dumps({"schema": "rushes.analysis/1", "rushes": {"main": main}}))
+    ctx.profile.values.update({"cut.engine": "highlights", "cut.target_s": 12.0, "cut.shot_min_s": 2.0, "cut.shot_max_s": 4.0})
+    edl = build_edl(ctx)
+    assert edl["engine"] == "highlights"
+    assert abs(edl["runtime"] - 12.0) < 0.2
+    assert all(10.0 - 0.5 <= p["src0"] < 20.5 or 60.0 - 0.5 <= p["src0"] < 70.5 for p in edl["pieces"])
+    assert edl["fade_in_s"] > 0 and edl["fade_out_s"] > 0
+    rep = json.loads(ctx.w("highlights.json").read_text())
+    assert rep["weights"].get("picture", 0) > 0 and rep["target_s"] == 12.0
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="ffmpeg")
+def test_a_quiet_take_without_words_is_kept_whole_instead_of_ending_empty(tmp_path):
+    ctx = _cut_ctx(tmp_path, [], [], 8.0)  # noise at about -66 dBFS: all of it under cut.silence_db
+    ctx.w("words.json").write_text(json.dumps({"schema": "rushes.words/1", "words": []}))
+    ctx.w("sentences.json").write_text(json.dumps({"schema": "rushes.sentences/1", "sentences": []}))
+    edl = build_edl(ctx)
+    assert edl["engine"] == "silence" and abs(edl["runtime"] - 8.0) < 0.05
+    assert any("whole take is kept" in w for w in edl["warnings"])
+
+
+def test_no_sentence_is_split_and_no_shots_overlap_on_random_takes():
+    for seed in range(300):
+        rng = np.random.default_rng(seed)
+        duration, low = float(rng.uniform(20, 400)), float(rng.uniform(1, 4))
+        sentences, t = [], float(rng.uniform(0, 3))
+        while t < duration - 2:
+            end = min(duration, t + float(rng.uniform(0.5, 12)))
+            sentences.append({"id": len(sentences), "t0": t, "t1": end})
+            t = end + float(rng.choice([0.02, 0.3, 2, 10]))
+        shots = highlights.choose(
+            duration,
+            rng.random(int(np.ceil(duration / highlights.STEP))),
+            target_s=float(rng.uniform(10, 90)),
+            shot_min_s=low,
+            shot_max_s=low + float(rng.uniform(0, 6)),
+            scenes=list(rng.uniform(0, duration, 6)),
+            sentences=sentences,
+        )
+        assert shots, seed
+        assert all(x["src1"] <= y["src0"] + 1e-3 for x, y in zip(shots, shots[1:])), seed
+        for shot in shots:
+            for s in sentences:
+                for edge in (shot["src0"], shot["src1"]):
+                    assert not s["t0"] + 0.01 < edge < s["t1"] - 0.01, (seed, shot, s)
+
+
+def test_included_moments_are_always_in_the_edit_and_count_towards_the_target():
+    duration = 500.0
+    score = np.zeros(int(duration / highlights.STEP))
+    score[800:1200] = 1.0  # the busiest part, 200-300 s, is not where the moments are
+    sents = [{"id": 3, "t0": 494.0, "t1": 497.0}]
+    shots = highlights.choose(
+        duration, score, target_s=40.0, shot_min_s=2.0, shot_max_s=5.0, sentences=sents, include=[[490, 495], [8, 12], [10, 15]]
+    )
+    spans = [(s["src0"], s["src1"]) for s in shots]
+    assert spans[0] == (8.0, 15.0) and spans[-1] == (490.0, 497.0)  # merged; the sentence at the edge is finished
+    assert shots[-1]["sids"] == [3]
+    assert 40.0 <= sum(b - a for a, b in spans) < 42.0  # over by less than one shortest shot
+    assert all(200 <= a < b <= 300 for a, b in spans[1:-1])

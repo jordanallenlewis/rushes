@@ -17,16 +17,19 @@ from ..contract import RushesError
 from ..engines.ports import BoundEngine
 from ..exposure import filter_for
 from ..generate import image as generate_image
+from ..generate import image_ready
 from ..hardware import decoder_args
 from ..models import degraded
 from ..pipeline import TAKE_EDITS, Ctx, stage
 from ..thumbs import assemble as assemble_module
+from ..thumbs import staged as staged_module
 from ..thumbs import still as subject_still
 from ..thumbs.assemble import AssembleInputs, assemble, choose_panel_crop, detect_landmarks, plain_brief
 from ..thumbs.compositor import render_brief
+from ..thumbs.concept import scene_prompt, write_concepts
 from ..thumbs.context import broll_frames
 from ..thumbs.creative import CreativeRequest, plain_creative, write_creative
-from ..thumbs.cutout import cached_cutout
+from ..thumbs.cutout import cached_cutout, detect_faces
 from ..thumbs.pick import (
     EXPRESSION_DISTANCE,
     LIMITS,
@@ -37,7 +40,7 @@ from ..thumbs.pick import (
     pick_frame_scores,
     pick_frames,
 )
-from ..thumbs.score import layout_from_render, rank
+from ..thumbs.score import Layout, layout_from_render, rank, study
 from ..thumbs.score import score as score_candidate
 from ..timeline import video_offset_s
 from ..util import log, run
@@ -633,10 +636,20 @@ def _subject_source(candidate: dict, still_records: list[dict], role: str) -> di
     return source
 
 
+def table(settings: dict, name: str) -> dict:
+    """The ``[thumbnails.<name>]`` table out of ``ctx.profile.section("thumbnails")``: a profile file loads it
+    flattened (``band.series_text``), a value set as a whole (``--set``, an API caller) is a dict; both merge, the
+    flattened keys winning."""
+    out = dict(settings.get(name) or {}) if isinstance(settings.get(name), dict) else {}
+    prefix = name + "."
+    out.update({key[len(prefix) :]: value for key, value in settings.items() if key.startswith(prefix)})
+    return out
+
+
 def thumbnail_style(setting: str, rows: list[dict], has_face: bool) -> str:
-    """``face`` or ``band``: ``auto`` takes the headline band when the take has no presenter frame that passes the
-    face gates (no face, or none flattering), else the face-led design."""
-    if setting in ("face", "band"):
+    """``face``, ``band`` or ``poster``: ``auto`` takes the headline band when the take has no presenter frame that
+    passes the face gates (no face, or none flattering), else the face-led design."""
+    if setting in ("face", "band", "poster"):
         return setting
     flattering = has_face and any(frame_flattering(row)[0] for row in rows)
     return "face" if flattering else "band"
@@ -698,15 +711,26 @@ def _band_thumbnails(
     canvas: tuple[int, int],
     work: Path,
     count: int,
+    style: str = "band",
 ) -> tuple[list[dict], float]:
-    """The headline-band style (`rushes.thumbs.band`): one real frame per candidate, one band, one line."""
+    """The headline-band style (`rushes.thumbs.band`): one real frame per candidate, one band, one line; or, with
+    ``style = "poster"``, the same frames with one to three big words straight on the picture (`rushes.thumbs.poster`)."""
     from ..thumbs.band import fallback_headlines, headline_words, render_band  # noqa: PLC0415
     from ..thumbs.cutout import detect_faces  # noqa: PLC0415
+    from ..thumbs.poster import render_poster, resolve_font  # noqa: PLC0415
 
     settings = ctx.profile.section("thumbnails")
-    band = dict(settings.get("band") or {})
+    band = table(settings, "band")
+    poster = table(settings, "poster")
+    if style == "poster":  # the poster's fixed text plays the series text's part
+        band = {"series_text": str(poster.get("text") or "")}
+        look = str(poster.get("look") or "bold")
+        brand_font = str(ctx.p("brand_values.font", "") or "")
+        font_path, font_note = resolve_font(str(poster.get("font") or brand_font), ctx.profile.path.parent, look)
     frames = _band_frames(rows, rush, exposure, broll, work, count, int(settings.get("min_phash_distance", 10)))
     notes: list[str] = []
+    if style == "poster" and font_note:
+        notes.append(font_note)
     if not frames:
         notes.append("no usable real frame: the procedural plate was used")
         plate = _procedural_plate(ctx, title, canvas, work, 0)
@@ -748,15 +772,32 @@ def _band_thumbnails(
         else:
             line_words, accent = fallbacks[(index - 1) % len(fallbacks)]
         render_started = time.monotonic()
-        result = render_band(
-            np.asarray(image, np.uint8),
-            canvas,
-            line_words,
-            accent,
-            faces=faces,
-            position=str(band.get("position") or "auto"),
-            accent=str(band.get("accent") or "auto"),
-        )
+        if style == "poster":
+            result = render_poster(
+                np.asarray(image, np.uint8),
+                canvas,
+                line_words,
+                accent,
+                faces=faces,
+                look=look,
+                position=str(poster.get("position") or "auto"),
+                accent=str(poster.get("accent") or "auto"),
+                font=font_path,
+                number=str(poster.get("number") or ""),
+                crop=str(poster.get("crop") or "frame"),
+                max_words=int(poster.get("max_words") or 3),
+            )
+            line_words = list(result.brief["text"]["words"])  # the words it kept (at most max_words)
+        else:
+            result = render_band(
+                np.asarray(image, np.uint8),
+                canvas,
+                line_words,
+                accent,
+                faces=faces,
+                position=str(band.get("position") or "auto"),
+                accent=str(band.get("accent") or "auto"),
+            )
         render_seconds += time.monotonic() - render_started
         output = ctx.o(f"thumbnail_{index}.jpg")
         output.parent.mkdir(parents=True, exist_ok=True)
@@ -766,7 +807,7 @@ def _band_thumbnails(
         headline = " ".join(line_words)
         prior_headlines.append(headline)
         prior_directions.append({"headline": headline, "plate": item["kind"], "subject_side": None, "mood": None})
-        reasons = [f"band gate failed: {name.replace('_', ' ')}" for name, ok in result.gates.items() if not ok]
+        reasons = [f"{style} gate failed: {name.replace('_', ' ')}" for name, ok in result.gates.items() if not ok]
         if creative.source == "fallback" and not series:
             reasons.append("no creative model answered: the headline comes from the edit's own cards or title")
         if item["kind"] == "procedural":
@@ -777,7 +818,7 @@ def _band_thumbnails(
                 "brief": str(brief_file),
                 "source_t": item["t"],
                 "subject_role": None,
-                "layout": "band",
+                "layout": style,
                 "text": headline,
                 "creative": _creative_record(creative),
                 "cutout": None,
@@ -803,9 +844,187 @@ def _band_thumbnails(
     return cards, render_seconds
 
 
+NO_FACE_CHECK = "no face detector to check the generated scene (install it with `rushes models fetch --core`)"
+SCENE_TRIES = 2  # seeds tried per concept before the next concept (a scene with a face in it is never used)
+
+
+def _staged_request(title: str, words: list[dict], graphics: dict, size: tuple[int, int]) -> CreativeRequest:
+    transcript = " ".join(str(row.get("w") or "") for row in words)
+    return CreativeRequest(title, transcript, _onscreen_text(graphics), "", {"width": size[0], "height": size[1]})
+
+
+def _scene(ctx: Ctx, prompt: str, size: tuple[int, int], seed: int, work: Path) -> tuple[Any, str | None]:
+    """One generated scene and, when it cannot be used, why: no local model drew it, it shows a face (nobody is
+    generated), or no face detector could look at it."""
+    made = generate_image(prompt, size, ctx=ctx, seed=seed, cache_dir=work / "scenes", local_only=True, prompted=True)
+    if made.path is None or made.provider == "none":
+        return made, "; ".join(made.notices) or "no local image model drew the scene"
+    faces = detect_faces(Image.open(made.path))
+    if faces is None:
+        return made, NO_FACE_CHECK
+    if faces:
+        return made, "the generated scene shows a face"
+    return made, None
+
+
+def _staged_thumbnails(
+    ctx: Ctx,
+    *,
+    candidates: list[dict],
+    title: str,
+    words: list[dict],
+    graphics: dict,
+    size: tuple[int, int],
+    work: Path,
+    count: int,
+) -> tuple[list[dict] | None, str]:
+    """The default when this machine can run it: concept, generated scene, the real presenter placed in it, a few
+    words, checks, then rank. ``(None, why)`` when it cannot, so the stage keeps the frame-and-plate recipe."""
+    if not bool(ctx.p("thumbnails.provider_plate", True)):
+        return None, "thumbnails.provider_plate is false"
+    ready, why = image_ready(ctx, local_only=True, prompted=True)
+    if ready is None:
+        return None, "no scene generator: " + "; ".join(why)
+    request = _staged_request(title, words, graphics, size)
+    concepts = write_concepts(ctx.profile.tree(), request)
+    if not concepts.concepts:
+        return None, f"no concept: {concepts.reason}"
+    settings = ctx.profile.section("thumbnails")
+    score_limits = table(settings, "score")
+    limits = {
+        **staged_module.LIMITS,
+        **{key: float(score_limits[key]) for key in ("min_text_px_320", "min_text_contrast") if key in score_limits},
+        "max_edge_halo": float(settings.get("max_edge_halo", MAX_EDGE_HALO)),
+    }
+    cards: list[dict[str, Any]] = []
+    pool = list(concepts.concepts)
+    for index in range(count):
+        candidate = candidates[index % len(candidates)] if candidates else {}
+        made: dict[str, Any] = {}
+        concept = None
+        problems: list[str] = []
+        for offset in range(len(pool)):
+            concept = pool[(index + offset) % len(pool)]
+            for attempt in range(SCENE_TRIES):
+                seed = index + 1 + 100 * attempt
+                panels = ("before", "scene") if concept["layout"] == "before_after" else ("scene",)
+                made = {}
+                for panel in panels:
+                    result, problem = _scene(ctx, scene_prompt(concept, panel), size, seed, work)
+                    if problem:
+                        problems.append(problem)
+                        if result.provider == "none":
+                            return None, f"the scene generator failed: {problem}"
+                        if problem == NO_FACE_CHECK:  # no seed or concept can change that
+                            return None, problem
+                        break
+                    made[panel] = result
+                if len(made) == len(panels):
+                    break
+            if len(made) == len(panels):
+                break
+        if concept is None or len(made) != len(panels):
+            return None, "no usable scene: " + "; ".join(dict.fromkeys(problems))
+        cutout = candidate.get("cutout")
+        person = None
+        notices = list(dict.fromkeys(problems))
+        if concept["person"] != "none":
+            if cutout is not None and not candidate.get("cutout_reason") and (cutout[1] or {}).get("face"):
+                rgba = np.asarray(Image.open(cutout[0]).convert("RGBA"))
+                person = staged_module.Person(rgba[..., :3], rgba[..., 3].astype(np.float32) / 255, tuple(cutout[1]["face"]))
+            else:
+                notices.append("no cut-out of the presenter for this concept: the scene stands alone")
+        if concept["layout"] == "before_after":
+            composite = staged_module.compose_before_after(
+                Image.open(made["before"].path), Image.open(made["scene"].path), concept["words"], size
+            )
+        else:
+            side = concept["person"] if person is not None else "none"
+            composite = staged_module.compose_scene(Image.open(made["scene"].path), person, concept["words"], side, size)
+        output = ctx.o(f"thumbnail_{index + 1}.jpg")
+        output.parent.mkdir(parents=True, exist_ok=True)
+        composite.image.save(output, quality=94, subsampling=0)
+        gates = staged_module.checks(composite, limits)
+        layout = Layout(
+            composite.words,
+            composite.metrics.get("text_px_at_320"),
+            composite.masks.get("text"),
+            composite.masks.get("subject"),
+            composite.masks.get("face"),
+        )
+        feed = score_candidate(composite.image, layout, score_limits)
+        if not composite.words:  # no words is a choice here, not a failed headline
+            for gate in ("readable_at_168", "readable_at_320", "headline_words"):
+                feed["gates"][gate] = True
+        if "subject" not in composite.masks:  # the scene is the subject: study() judges it (one large subject)
+            for gate in ("subject_contrast", "saliency_on_focus"):
+                feed["gates"].pop(gate, None)
+        outlier = study(composite.image, layout=composite.layout, words=composite.words, text=composite.masks.get("text"))
+        feed["study"] = outlier
+        feed["total"] = round((float(feed["total"]) + float(outlier["total"])) / 2, 4)
+        gates.update(feed["gates"])
+        reasons = [staged_module.REASONS[name] for name, ok in gates.items() if not ok and name in staged_module.REASONS]
+        reasons += [f"feed-size gate failed: {name.replace('_', ' ')}" for name, ok in feed["gates"].items() if not ok]
+        record = {
+            "concept": concept,
+            "creative": {"tier": concepts.source, "attempts": concepts.attempts},
+            "scenes": {
+                panel: {
+                    "file": str(result.path),
+                    "provider": result.provider,
+                    "model": result.model,
+                    "seed": result.seed,
+                    "prompt": scene_prompt(concept, panel),
+                    "generated": True,
+                }
+                for panel, result in made.items()
+            },
+            "side": composite.side,
+            "metrics": {key: value for key, value in composite.metrics.items()},
+            "notes": composite.notes,
+        }
+        record_file = work / f"staged_{index + 1}.json"
+        record_file.write_text(json.dumps(record, indent=2, sort_keys=True, default=str) + "\n")
+        cards.append(
+            {
+                "file": str(output),
+                "brief": str(record_file),
+                "source_t": candidate.get("t") if person is not None else None,
+                "subject_role": None,
+                "layout": composite.layout,
+                "text": composite.words,
+                "creative": {"tier": concepts.source, "model": None, "attempts": concepts.attempts, "flags": []},
+                "cutout": cutout[1] if person is not None and cutout else None,
+                "face_reason": None if person is not None else "no person in this concept",
+                "plates": [
+                    {
+                        "id": panel,
+                        "kind": "generated-scene",
+                        "description": record["scenes"][panel]["prompt"],
+                        "prompt": record["scenes"][panel]["prompt"],
+                    }
+                    for panel in made
+                ],
+                "panels": [],
+                "notices": list(dict.fromkeys([*notices, *composite.notes])),
+                "compositor": record["metrics"],
+                "gate_results": record["metrics"],
+                "gates": gates,
+                "pass": all(gates.values()),
+                "needs_a_look": bool(reasons),
+                "needs_a_look_reasons": list(dict.fromkeys(reasons)),
+                "score": feed,
+                "staged": {"concept": concept, "scenes": record["scenes"], "side": composite.side},
+            }
+        )
+    for card, position in zip(cards, rank([card["score"] for card in cards]), strict=True):
+        card["score"]["rank"] = position
+    return cards, f"staged scenes by {ready}, concepts from the {concepts.source} tier"
+
+
 @stage(
     "thumbnails",
-    version=8,
+    version=9,
     reads=[
         "thumbnails",
         "generate",
@@ -885,9 +1104,9 @@ def thumbnails(ctx: Ctx) -> None:
     style_setting = str(settings.get("style", "face") or "face")
     still_candidates: list[dict] = []
     still_records: list[dict] = []
-    if style_setting == "band":  # the headline band is a full-bleed real frame: it has no place for a cut-out still
+    if style_setting in ("band", "poster"):  # a full-bleed real frame: no place for a cut-out still
         if ctx.p("thumbnails.subject_still", []):
-            log("WARNING: thumbnails: thumbnails.subject_still is not used by the headline band style (style = band)")
+            log(f"WARNING: thumbnails: thumbnails.subject_still is not used by the {style_setting} style")
     else:
         report(0.0, "checking the supplied subject stills")
         face_samples = [sample for sample in presenter.get("faces") or [] if sample.get("box")]
@@ -919,8 +1138,8 @@ def thumbnails(ctx: Ctx) -> None:
         rows.insert(0, {"t": float(manual) + offset, "manual": True, "limits": limits})
     # A supplied still that passed is a flattering face, so auto keeps the face-led design.
     style = "face" if still_candidates else thumbnail_style(style_setting, rows, bool(presenter.get("faces")))
-    if style == "band":
-        report(PICK_SHARE, "picked frames for the headline band")
+    if style in ("band", "poster"):
+        report(PICK_SHARE, f"picked frames for the {'headline band' if style == 'band' else 'poster'}")
         band_started = time.monotonic()
         cards, render_seconds = _band_thumbnails(
             ctx,
@@ -936,6 +1155,7 @@ def thumbnails(ctx: Ctx) -> None:
             canvas=(width, height),
             work=work,
             count=count,
+            style=style,
         )
         timings = {
             "pick": band_started - pick_started + (time.monotonic() - band_started - render_seconds),
@@ -1041,6 +1261,31 @@ def thumbnails(ctx: Ctx) -> None:
         cutout_seconds += time.monotonic() - cut_started
     if remote_cutout:
         ctx.events.set_lane("cpu + remote GPU (cut-out)")
+
+    report(PICK_SHARE, "staging scenes")
+    staged_started = time.monotonic()
+    staged_cards, staged_why = _staged_thumbnails(
+        ctx,
+        candidates=candidates[:count],
+        title=title,
+        words=words,
+        graphics=graphics,
+        size=(width, height),
+        work=work,
+        count=count,
+    )
+    staged_record = {"used": staged_cards is not None, "reason": staged_why}
+    if staged_cards is not None:
+        log(f"INFO: thumbnails: {staged_why}")
+        timings = {"pick": pick_seconds, "score": 0.0, "cutout": cutout_seconds, "render": time.monotonic() - staged_started}
+        lane = "gpu (scene)" + (" + remote GPU (cut-out)" if remote_cutout else "")
+        write_artifact(
+            ctx.o("thumbnails.json"),
+            "thumbnails",
+            {"items": staged_cards, "lane": lane, "timings": timings, "subject_stills": still_records, "staged": staged_record},
+        )
+        return
+    log(f"INFO: thumbnails: staged scenes not used ({staged_why}); used the frame-and-plate recipe")
 
     cards: list[dict[str, Any]] = []
     prior_headlines: list[str] = []
@@ -1162,7 +1407,7 @@ def thumbnails(ctx: Ctx) -> None:
         feed_score = score_candidate(
             rendered.image,
             layout_from_render(assembled.brief, rendered, face_present=bool(candidate["face_present"]) and has_matte),
-            settings.get("score"),
+            table(settings, "score") or None,
         )
         score_seconds += time.monotonic() - scored_at
         gates.update(feed_score["gates"])
@@ -1241,5 +1486,5 @@ def thumbnails(ctx: Ctx) -> None:
     write_artifact(
         ctx.o("thumbnails.json"),
         "thumbnails",
-        {"items": cards, "lane": lane, "timings": timings, "subject_stills": still_records},
+        {"items": cards, "lane": lane, "timings": timings, "subject_stills": still_records, "staged": staged_record},
     )

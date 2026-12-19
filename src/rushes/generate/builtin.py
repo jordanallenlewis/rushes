@@ -73,6 +73,7 @@ class NoneProvider(Provider):
     capabilities = IMAGE
     limits = Limits()
     quality_rank = -1000
+    follows_prompt = False
 
     def available(self, settings: dict[str, Any] | None = None) -> bool:
         return True
@@ -342,5 +343,8 @@ def install_builtin_providers() -> None:
     from .lumen import LumenProvider  # noqa: PLC0415 - imports lumen's helpers only, never a browser
 
     register(LumenProvider(), replace=True)
+    from .scene import SceneProvider  # noqa: PLC0415 - imports torch only when asked whether it can run
+
+    register(SceneProvider(), replace=True)
     for manifest in _manifests():
         register(ManifestCliProvider(manifest), replace=True)

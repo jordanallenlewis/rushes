@@ -9,8 +9,12 @@ started in one can be opened in another.
 | **Command line** (`rushes run`, `--json`) | Available | Scripts, batch runs, CI, GPU machines with no screen |
 | **Studio** (`rushes serve`, in your browser) | Available | Watching a run, reviewing decisions, changing the look, signing off |
 | **Your AI agent** (the `rushes` skill, or `rushes mcp`) | Skill available; MCP server is a spike | Asking an agent to run and adjust an edit for you |
-| **Desktop app** | Not built; [design note](../design/desktop-app.md) | Editing on your own computer every day, without a terminal |
-| **Hosted** (rushes.cloud) | Not available yet | People without a GPU, or who do not want to install anything |
+| **Desktop app** | Coming soon: planned, no download yet; [design note](../design/desktop-app.md) | Editing on your own computer every day, without a terminal |
+| **Rushes Cloud** ([rushes.cloud](https://rushes.cloud)) | Hosted, opening soon | People without a GPU, or who want to try it first |
+
+The command line, the studio and the agent skill are the open-source project, free and available now. The desktop app
+is planned for after 1.0 ([roadmap](../ROADMAP.md)). Rushes Cloud is a hosted service run on rented GPUs; it has its
+own mark, the `r` cut out of a cloud, so it is not mistaken for the project ([brand rules](../assets/brand/README.md)).
 
 ## The browser studio is not a website
 
@@ -31,7 +35,7 @@ every local surface gets it. Only a hosted service cannot see your machine.
 - **Against:** you start it from a terminal, playback is limited to formats your browser can decode, and a page cannot
   do what an installed app can: start at login, sit in the tray, or watch a folder after you close it.
 
-## Desktop app (planned)
+## Desktop app (coming soon)
 
 The plan is a small native shell around the same studio, so there is one interface to maintain.
 
@@ -41,9 +45,9 @@ The plan is a small native shell around the same studio, so there is one interfa
 - **Against:** it is tied to the computer it runs on. For the project it means installers, code signing and release
   tests on three operating systems, which is why it comes after the engine and the studio.
 
-## Hosted (planned)
+## Rushes Cloud, hosted (opening soon)
 
-- **For:** no install and no GPU, from any device.
+- **For:** no install and no GPU, from any device, and a way to try Rushes before installing it.
 - **Against:** your footage has to be uploaded, rented GPUs cost money, and it cannot use the models or tools on your
   computer. None of the local surfaces depend on it.
 
