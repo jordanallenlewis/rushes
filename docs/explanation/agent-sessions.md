@@ -155,7 +155,7 @@ The adapter runs (flags from `codex exec --help`, Codex CLI 0.177.3):
 ```sh
 codex exec --json --color never --ephemeral --ignore-user-config --ignore-rules \
   --skip-git-repo-check --sandbox read-only \
-  --disable shell_tool --disable unified_exec --disable web_search_request --disable web_search \
+  --disable shell_tool --disable unified_exec -c 'web_search="disabled"' \
   -c 'approval_policy="never"' -c 'project_doc_max_bytes=0' \
   -c 'mcp_servers.rushes.command="<python>"' \
   -c 'mcp_servers.rushes.args=["-m", "rushes", "mcp", "--root", "<session folder>"]' \

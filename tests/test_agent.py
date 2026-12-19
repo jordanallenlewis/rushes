@@ -699,7 +699,7 @@ def test_codex_argv_flags(tmp_path):
     assert argv[argv.index("--sandbox") + 1] == "read-only" and argv[argv.index("--model") + 1] == "some-model"
     assert "--dangerously-bypass-approvals-and-sandbox" not in argv and "--dangerously-bypass-hook-trust" not in argv
     disabled = [argv[i + 1] for i, a in enumerate(argv) if a == "--disable"]
-    assert "shell_tool" in disabled and "web_search" in disabled
+    assert "shell_tool" in disabled
     over = {}
     for i, a in enumerate(argv):
         if a == "-c":
@@ -707,6 +707,7 @@ def test_codex_argv_flags(tmp_path):
             over[key] = tomllib.loads(f"v = {value}")["v"]  # every value is valid TOML, as codex parses it
     assert over == {
         "approval_policy": "never",
+        "web_search": "disabled",
         "project_doc_max_bytes": 0,
         "mcp_servers.rushes.command": sys.executable,
         "mcp_servers.rushes.args": ["-m", "rushes", "mcp", "--root", str(tmp_path)],

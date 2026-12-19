@@ -34,7 +34,7 @@ from . import AgentEvent, AgentSession
 from .headless import PREFIX, SERVER, HeadlessCLI, json_lines, mcp_command, text_of
 
 # best effort, see the module docstring: the shell is assumed to stay, inside the read-only sandbox
-DISABLED_FEATURES = ("shell_tool", "unified_exec", "web_search_request", "web_search")
+DISABLED_FEATURES = ("shell_tool", "unified_exec")
 
 
 def _toml(value: Any) -> str:
@@ -50,6 +50,7 @@ def build_argv(session: AgentSession, exe: str = "codex") -> list[str]:
         argv += ["--disable", f]
     for key, value in (
         ("approval_policy", "never"),
+        ("web_search", "disabled"),  # on by default; the old feature flags no longer turn it off
         ("project_doc_max_bytes", 0),
         (f"{srv}.command", cmd[0]),
         (f"{srv}.args", list(cmd[1:])),
