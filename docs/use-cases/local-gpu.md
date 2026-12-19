@@ -11,11 +11,12 @@ GPU when it passes a quick test, and on the CPU when it does not. No cloud servi
 
 ## Steps
 
-1. Install the engines you want and fetch the core models once (about 400 MB). This is the only download `rushes run`
-   depends on; the run itself never fetches anything.
+1. Install Rushes for your own footage and add `matte` ([install](../how-to/install.md#pick-your-install), then
+   `pipx install --force "rushes[asr,align,face,matte]"`; add the extra for your GPU from
+   [Extras](../how-to/install.md#extras)). The core models are a one-time download of about 400 MB and the only
+   download `rushes run` depends on; the run itself never fetches anything.
 
    ```bash
-   pipx install "rushes[asr,align,matte,face]"
    rushes models fetch --core
    ```
 
