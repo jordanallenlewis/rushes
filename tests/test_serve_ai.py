@@ -71,6 +71,7 @@ def setup(tmp_path, monkeypatch, server):
     known = (AgentCLI("demo", "demo-agent", login_args=("login", "status")), AgentCLI("absent", "absent-agent"))
     monkeypatch.setattr(detect.agents, "__defaults__", (known, 5.0))
     monkeypatch.delenv(llm.DETECT_ENV, raising=False)
+    monkeypatch.delenv(detect.DETECT_ENV, raising=False)  # the suite turns agent detection off
     monkeypatch.delenv("RUSHES_AGENT_GUARD", raising=False)
     for p in ai.PROVIDERS:
         monkeypatch.delenv(p.key_env, raising=False)
