@@ -41,9 +41,23 @@ _DEVICES = {
 GPU_FRAMES = 3  # frames on the device at once (each holds about 25 float32 full-size planes)
 
 
+# ``auto`` leaves an integrated CUDA/ROCm GPU (one that shares host RAM) to the numpy path: bokeh's per-frame work is
+# mostly decode, plate recovery and colour conversion on the CPU, and only the composite runs on the device. On an AMD
+# 890M the torch path took 723 s for a 67 s 4K interview against 665 s on the CPU, as the copies to and from the device
+# compete with the CPU work for the same memory. ``hardware.accel = "cuda"`` or ``"rocm"`` still uses it.
+INTEGRATED_SKIP = True
+
+
+def _integrated(device: Any) -> bool:
+    from ..hardware import shared_memory_gpu  # noqa: PLC0415
+
+    return INTEGRATED_SKIP and shared_memory_gpu(device)
+
+
 def torch_device(accel: str = "auto") -> Any:
-    """The torch device for ``hardware.accel`` (``auto``: the first of CUDA/ROCm, Apple MPS, Intel XPU), or None:
-    no torch, no such GPU, or an accel that means the CPU (``cpu``) or an encoder only."""
+    """The torch device for ``hardware.accel`` (``auto``: the first of CUDA/ROCm, Apple MPS, Intel XPU, but not an
+    integrated CUDA/ROCm GPU, see `INTEGRATED_SKIP`), or None: no torch, no such GPU, or an accel that means the CPU
+    (``cpu``) or an encoder only."""
     kinds = _DEVICES.get(str(accel or "auto"))
     if not kinds:
         return None
@@ -55,6 +69,8 @@ def torch_device(accel: str = "auto") -> Any:
         try:
             mod = getattr(torch, kind, None) if kind != "cuda" else torch.cuda
             if mod is not None and mod.is_available():
+                if accel in (None, "", "auto") and kind == "cuda" and _integrated(torch.device(kind)):
+                    continue  # see INTEGRATED_SKIP
                 return torch.device(kind)
         except Exception:  # noqa: BLE001 - a broken backend is "not available", the numpy path runs
             continue

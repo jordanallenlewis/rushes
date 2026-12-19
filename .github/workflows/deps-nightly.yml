@@ -1,13 +1,59 @@
 name: Component updates
-# Runs main's code only (schedule / manual run on main) on the trusted pool (box-release): it holds a write token.
+# Runs main's code only (schedule / manual run on main) on the trusted pool (box-release): the bump jobs hold a write token.
 on:
   schedule: [{cron: "17 6 * * *"}]
   workflow_dispatch:
 permissions: {}
 jobs:
+  check:
+    # Finds the updates and splits them into sets (deps.bump_sets): the routine ones together, each major one alone.
+    runs-on: ${{ (github.repository_id != '1489458432' || vars.CI_HOSTED == 'true') && 'ubuntu-latest' || fromJSON('["self-hosted","linux","x64","box-release"]') }}
+    permissions: {contents: read}
+    outputs:
+      sets: ${{ steps.check.outputs.sets }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with: {python-version: "3.13", enable-cache: false}
+      - run: uv sync --group dev
+      - name: Check every component
+        id: check
+        env: {GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}"}
+        run: |
+          uv run rushes deps check --json > deps.json || true
+          uv run python - <<'PY'
+          import json, os
+          from rushes import deps
+          env = json.load(open("deps.json"))  # the standard rushes_json envelope; the rows are under "data"
+          if not isinstance(env, dict) or not isinstance(env.get("data"), list):
+              raise SystemExit(f"rushes deps check --json gave no row list: {json.dumps(env)[:500]}")
+          sets = deps.bump_sets(env["data"])  # "<id>=<version>" pins, so every branch pins exactly what was checked here
+          for s in sets:
+              print(f"{s['branch']}: {s['pins']}")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write("sets=" + json.dumps(sets) + "\n")
+          PY
+
   bump:
+    # One job per set: deps/nightly (all routine updates) and deps/major-<id> (one major update each). Each applies its
+    # pins on top of main alone, runs the suite alone and publishes its own branch alone; fail-fast is off, so a major
+    # upgrade that breaks the suite fails only its own job and never holds back the routine set or another major.
+    # max-parallel 1: the legs share the pool, and the budget step must run alone (as in ci.yml).
+    needs: check
+    if: needs.check.outputs.sets != '[]' && needs.check.outputs.sets != ''
+    name: ${{ matrix.set.branch }}
     runs-on: ${{ (github.repository_id != '1489458432' || vars.CI_HOSTED == 'true') && 'ubuntu-latest' || fromJSON('["self-hosted","linux","x64","box-release"]') }}
     permissions: {contents: write}
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        set: ${{ fromJSON(needs.check.outputs.sets) }}
+    env:
+      BRANCH: ${{ matrix.set.branch }}
+      PINS: ${{ matrix.set.pins }}
+      NOTES: ${{ matrix.set.notes }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {persist-credentials: false}
@@ -18,50 +64,44 @@ jobs:
           if command -v ffmpeg > /dev/null && grep -qi dejavu <<< "$(fc-list)"; then ffmpeg -hide_banner -version | head -1
           else sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core fontconfig; fi
       - run: uv sync --group dev
-      - name: Check every component
-        id: check
-        env: {GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}"}
-        run: |
-          uv run rushes deps check --json > deps.json || true
-          uv run python - <<'PY'
-          import json, os
-          env = json.load(open("deps.json"))  # the standard rushes_json envelope; the rows are under "data"
-          if not isinstance(env, dict) or not isinstance(env.get("data"), list):
-              raise SystemExit(f"rushes deps check --json gave no row list: {json.dumps(env)[:500]}")
-          rows = env["data"]
-          out = [r for r in rows if r.get("status") == "outdated" and r.get("auto_bump")]
-          lines = [f"- `{r['id']}`: {r['pinned']} -> {r['latest']}" for r in out]
-          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
-              f.write("ids=" + " ".join(r["id"] for r in out) + "\n")
-          open("bump.md", "w").write("\n".join(lines) or "nothing to bump")
-          PY
-      - name: Bump pins
-        if: steps.check.outputs.ids != ''
-        env: {IDS: "${{ steps.check.outputs.ids }}"}
-        run: for id in $IDS; do uv run rushes deps bump "$id"; done && uv run rushes deps docs
+      - name: Bump this set's pins
+        run: read -ra pins <<< "$PINS" && for b in "${pins[@]}"; do uv run rushes deps bump "${b%%=*}" --to "${b#*=}"; done && uv run rushes deps docs
       - name: Install bumped Python components and run the sample take through QA
-        if: steps.check.outputs.ids != ''
         run: uv sync --group dev --upgrade && uv run pytest -q -n auto -m "not budget"
       - name: Time and CPU budgets (alone, after the parallel suite; as ci.yml)
-        if: steps.check.outputs.ids != ''
         # The self-hosted pool shares its CPUs with heavier work at a lower priority, by design: there the budgets are looser.
         env:
           RUSHES_E2E_BUDGET_S: ${{ runner.environment == 'self-hosted' && '300' || '' }}
-          RUSHES_DRAFT_CPU_RATIO: ${{ runner.environment == 'self-hosted' && '0.4' || '' }}
         run: uv run pytest -q -m budget
-      - name: Push the update branch (a box timer opens the PR)
+      - name: Push this set's update branch (a box timer opens the PR)
         # Actions may not open PRs in this repo (that switch would also let workflows approve them), and a PR or push made with
-        # this token starts no CI. So the job only pushes deps/nightly; the box timer rushes-deps-pr opens the PR as the
+        # this token starts no CI. So the job only pushes its branch; the box timer rushes-deps-pr opens a PR for it as the
         # maintainer, or reopens it so CI runs on a new head. Only the pins and their generated docs are committed, authored
-        # as the maintainer like every commit in this repo.
-        if: steps.check.outputs.ids != ''
-        env: {GH_TOKEN: "${{ github.token }}", REPO: "${{ github.repository }}"}
+        # as the maintainer like every commit in this repo. A branch whose pins already match what is pushed is left alone,
+        # so its head (and its review) stays. Only reached when this set passed the suite above on its own.
+        env:
+          GH_TOKEN: "${{ github.token }}"
+          REPO: "${{ github.repository }}"
         run: |
           # the maintainer's identity, read from main's last commit (every commit there is his), so no address is written here
           git config user.name "$(git log -1 --format=%an)"
           git config user.email "$(git log -1 --format=%ae)"
-          git switch -C deps/nightly
-          git add components/registry.yaml docs/components
-          git diff --cached --quiet && { echo "nothing to commit"; exit 0; }
-          printf 'deps: bump component pins\n\n%s\n' "$(cat bump.md)" | git commit -q -F -
-          git push --force "https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git" deps/nightly
+          base=$(git rev-parse HEAD)
+          url="https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git"
+          publish() {  # publish <branch> <id=version>...
+            local br=$1; shift
+            git reset -q --hard "$base" && git clean -qfd docs/components && git switch -q -C "$br" "$base"
+            for b in "$@"; do uv run rushes deps bump "${b%%=*}" --to "${b#*=}"; done
+            uv run rushes deps docs
+            git add components/registry.yaml docs/components
+            git diff --cached --quiet && { echo "$br: nothing to commit"; return 0; }
+            if git fetch -q "https://github.com/${REPO}.git" "$br" 2>/dev/null \
+               && git diff --cached --quiet FETCH_HEAD -- components/registry.yaml docs/components; then
+              echo "$br: already holds these pins; not pushed"; return 0
+            fi
+            printf 'deps: bump component pins\n\n%s' "$NOTES" | git commit -q -F -
+            git push -q --force "$url" "$br"
+            echo "$br: pushed $(git rev-parse --short HEAD)"
+          }
+          read -ra pins <<< "$PINS"
+          publish "$BRANCH" "${pins[@]}"

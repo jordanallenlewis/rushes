@@ -88,16 +88,17 @@ SPEC: dict[str, dict[str, tuple]] = {
         ),
         "remote_busy": (
             S,
-            "What a run does when the remote worker is busy (its owner is using the GPU): wait = retry until it is free, "
-            "for at most hardware.remote_wait_max seconds per run, then run on this machine with a warning; fallback = "
-            "run on this machine at once, with a warning, a notice in state.json and qa.json and a time estimate; "
-            "fail = stop the stage (engine_unavailable). Never part of a stage key.",
+            "What a run does when the GPU it would use is busy: the remote worker's (its owner is using it) or this "
+            "machine's (another Rushes run holds its lease). wait = retry until it is free, for at most "
+            "hardware.remote_wait_max seconds per run, then run on the next backend (this machine, or its CPU) with a "
+            "warning; fallback = do that at once, with a warning, a notice in state.json and qa.json and a time "
+            "estimate; fail = stop the stage (engine_unavailable). Never part of a stage key.",
             {"enum": ["wait", "fallback", "fail"]},
         ),
         "remote_wait_max": (
             F,
-            "Seconds a run may wait in total for a busy remote worker (hardware.remote_busy = wait) before it falls "
-            "back to this machine.",
+            "Seconds a run may wait in total for a busy remote worker or a local GPU another Rushes run holds "
+            "(hardware.remote_busy = wait) before it falls back to the next backend; later stages do not wait again.",
             {"minimum": 0},
         ),
         "remote_cold_start_s": (
@@ -260,6 +261,12 @@ SPEC: dict[str, dict[str, tuple]] = {
             {"enum": ["auto", "whisper.cpp", "faster-whisper", "sidecar", "none"]},
         ),
         "model": (S, "Model name for faster-whisper (tiny, base, small, medium, large-v3, large-v3-turbo, distil-*) .", {}),
+        "english_only": (
+            B,
+            "With transcribe.language = en, load the English-only model of tiny, base, small or medium (small -> "
+            "small.en). false: the multilingual model as named.",
+            {},
+        ),
         "whisper_cpp_model": (S, "Path to a ggml model for whisper.cpp (env RUSHES_WHISPER_MODEL overrides).", {}),
         "language": (S, "Spoken language code, or auto.", {}),
         "vocabulary": (
@@ -268,6 +275,12 @@ SPEC: dict[str, dict[str, tuple]] = {
             "the lint.proper spellings in every 30 s window (faster-whisper hotwords, whisper.cpp carried prompt); "
             "at most 40 terms.",
             {"items": {"type": S}},
+        ),
+        "batched": (
+            S,
+            "faster-whisper batched decoding over padded speech clips of at most 30 s: auto = on CUDA only (on a CPU it "
+            "is slower than one window after another), on, off.",
+            {"enum": ["auto", "on", "off"]},
         ),
         "sentence_gap": (F, "A pause longer than this (s) also ends a sentence once it has 4+ words.", {"minimum": 0}),
         "verbatim": (
@@ -2139,6 +2152,16 @@ TOP: dict[str, tuple] = {
         {"items": {"type": S}},
     ),
     "changelog": (L, "One line per edit, newest last, so the format's evolution stays readable.", {"items": {"type": S}}),
+    "locks": (
+        L,
+        'Keys the creator settled for every video (an "always" note writes one); profile explain marks them [locked].',
+        {"items": {"type": S}},
+    ),
+    "provenance": (
+        D,
+        "Where imported values came from: dotted key -> source (written by rushes style import; profile explain shows it).",
+        {"additionalProperties": {"type": S}},
+    ),
 }
 
 BRAND: dict[str, tuple] = {

@@ -15,6 +15,8 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `brand` | string | Path to a brand.toml (fonts, colours, logo, links), relative to this profile file. |
 | `platforms` | array | Delivery targets checked by QA and used by package/shorts (youtube, shorts, tiktok, reels, vimeo, linkedin). |
 | `changelog` | array | One line per edit, newest last, so the format's evolution stays readable. |
+| `locks` | array | Keys the creator settled for every video (an "always" note writes one); profile explain marks them [locked]. |
+| `provenance` | object | Where imported values came from: dotted key -> source (written by rushes style import; profile explain shows it). |
 
 ## [stages]
 
@@ -38,8 +40,8 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `utilization` | boolean |  | Sample host CPU busy cores and local/remote GPU busy percent once per second and write work/utilization.json. |
 | `remote` | string | `auto`, `off` | Remote GPU worker (docs/remote-workers.md): auto uses the worker named by RUSHES_REMOTE_URL when one is set; off keeps every engine on this machine, whatever the environment says. The URL and token stay in environment variables, never in a profile. |
 | `remote_families` | array |  | Engine families the remote worker may run, e.g. ["matte"]. Empty = every family with a GPU backend; RUSHES_REMOTE_FAMILIES, when set, restricts further (a family must be in both). |
-| `remote_busy` | string | `wait`, `fallback`, `fail` | What a run does when the remote worker is busy (its owner is using the GPU): wait = retry until it is free, for at most hardware.remote_wait_max seconds per run, then run on this machine with a warning; fallback = run on this machine at once, with a warning, a notice in state.json and qa.json and a time estimate; fail = stop the stage (engine_unavailable). Never part of a stage key. |
-| `remote_wait_max` | number | 0.. | Seconds a run may wait in total for a busy remote worker (hardware.remote_busy = wait) before it falls back to this machine. |
+| `remote_busy` | string | `wait`, `fallback`, `fail` | What a run does when the GPU it would use is busy: the remote worker's (its owner is using it) or this machine's (another Rushes run holds its lease). wait = retry until it is free, for at most hardware.remote_wait_max seconds per run, then run on the next backend (this machine, or its CPU) with a warning; fallback = do that at once, with a warning, a notice in state.json and qa.json and a time estimate; fail = stop the stage (engine_unavailable). Never part of a stage key. |
+| `remote_wait_max` | number | 0.. | Seconds a run may wait in total for a busy remote worker or a local GPU another Rushes run holds (hardware.remote_busy = wait) before it falls back to the next backend; later stages do not wait again. |
 | `remote_cold_start_s` | number | 0.. | Seconds run preflight retries a configured remote worker while it cold-starts before planning heavy model stages on local fallback lanes. The retry uses bounded backoff; 0 makes one health attempt. |
 
 ## [plugins]
@@ -116,9 +118,11 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 |---|---|---|---|
 | `engine` | string | `auto`, `whisper.cpp`, `faster-whisper`, `sidecar`, `none` | ASR engine. auto = sidecar transcript if present, else whisper.cpp, else faster-whisper, else none. |
 | `model` | string |  | Model name for faster-whisper (tiny, base, small, medium, large-v3, large-v3-turbo, distil-*) . |
+| `english_only` | boolean |  | With transcribe.language = en, load the English-only model of tiny, base, small or medium (small -> small.en). false: the multilingual model as named. |
 | `whisper_cpp_model` | string |  | Path to a ggml model for whisper.cpp (env RUSHES_WHISPER_MODEL overrides). |
 | `language` | string |  | Spoken language code, or auto. |
 | `vocabulary` | array |  | Names and terms the recogniser should spell right (people, products, places). Sent to the recogniser with the lint.proper spellings in every 30 s window (faster-whisper hotwords, whisper.cpp carried prompt); at most 40 terms. |
+| `batched` | string | `auto`, `on`, `off` | faster-whisper batched decoding over padded speech clips of at most 30 s: auto = on CUDA only (on a CPU it is slower than one window after another), on, off. |
 | `sentence_gap` | number | 0.. | A pause longer than this (s) also ends a sentence once it has 4+ words. |
 | `verbatim` | string | `auto`, `on`, `off` | Ask the recogniser to keep fillers (uh, um) with a disfluent initial prompt. auto = on when cut.fillers, cut.repeats or cut.false_starts is remove. |
 | `align` | string | `auto`, `ctc`, `none` | Word times: ctc = force-align the words on the audio (wav2vec2-base-960h on onnxruntime, English; rushes models fetch wav2vec2-base-960h-onnx); none = the recogniser's times; auto = ctc when word-level trims are on and the model is fetched. |

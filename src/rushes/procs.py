@@ -214,26 +214,38 @@ def _api() -> _Win:
     return _WIN
 
 
+_DRAIN_S = 5.0  # after a timeout kill: how long to wait for the pipes to close before giving up on the output
+
+
 def run_group(command: list[str], *, timeout: float, **kwargs: Any) -> subprocess.CompletedProcess:
     """Run a command-line tool that must never hang the run: stdin is closed (``/dev/null``), the tool leads its own process
-    group, and on a timeout (or any exit) the whole group is killed, so a wrapper's native child never outlives the call.
+    group (on Windows: its own kill-on-close Job Object), and on a timeout (or any exit) the whole group is killed, so a
+    wrapper's native child (a ``.cmd`` shim's node.exe) never outlives the call. After a timeout kill the output is
+    drained for at most ``_DRAIN_S`` seconds.
 
     Raises ``subprocess.TimeoutExpired`` like ``subprocess.run``. Output is captured as text.
     """
     kwargs.setdefault("capture_output", True)
     kwargs.setdefault("text", True)
+    if WINDOWS:
+        kwargs["creationflags"] = kwargs.get("creationflags", 0) | start_flags()
     proc = subprocess.Popen(command, stdin=subprocess.DEVNULL, start_new_session=os.name == "posix", **_pipes(kwargs))
+    put_in_job(proc)  # Windows: resumed only once it is in its job; raises OSError (and kills it) when that fails
     try:
         out, err = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
         _kill_group(proc)
-        proc.communicate()
+        try:
+            proc.communicate(timeout=_DRAIN_S)
+        except subprocess.TimeoutExpired:
+            pass  # something outside the group still holds a pipe: give up on its output
         raise
     except BaseException:
         _kill_group(proc)
         raise
     finally:
         _kill_group(proc)  # grandchildren the tool left behind
+        close_job(proc)
     return subprocess.CompletedProcess(command, proc.returncode, out, err)
 
 
@@ -248,7 +260,10 @@ def _pipes(kwargs: dict[str, Any]) -> dict[str, Any]:
 
 def _kill_group(proc: subprocess.Popen) -> None:
     if os.name != "posix":
-        if proc.poll() is None:
+        job = getattr(proc, "_rushes_job", None)
+        if job is not None:  # the whole tree: a .cmd shim and the program it started
+            terminate_job(job)
+        elif proc.poll() is None:
             proc.kill()
         return
     try:
