@@ -270,12 +270,22 @@ def _no_delay(reason: str, measurement: dict | None = None) -> dict:
     return rec
 
 
-def delay_record(setting: object, rush: Path, fps: float, landmarker: Path | None, model_reason: str | None = None) -> dict:
+def delay_record(
+    setting: object,
+    rush: Path,
+    fps: float,
+    landmarker: Path | None,
+    model_reason: str | None = None,
+    *,
+    role: str = "main",
+) -> dict:
     """Resolve one ``rushes.<role>.video_delay_ms`` setting into its ingest record.
 
     A numeric override wins without probing. ``auto`` is deliberately conservative: MediaPipe jawOpen, six bounded
     12-second windows, at least four strong windows, no more than two frames of lag spread, then a whole-rush-frame
     correction relative to ``NATURAL_LEAD_MS``. The mouth-motion fallback is diagnostic only and is never auto-applied.
+    A reading not applied but agreeing across most windows becomes ``advice`` (``sync_probe.suggested_delay_ms``): the
+    setting to try, logged and kept in the record; qa's ``lip_sync`` judges only what the render adds (#425).
     """
     if isinstance(setting, Real) and not isinstance(setting, bool):
         return {"video_delay_ms": float(setting), "source": "override", "reason": "profile override"}
@@ -288,7 +298,7 @@ def delay_record(setting: object, rush: Path, fps: float, landmarker: Path | Non
     if landmarker is None:
         return _no_delay(model_reason or "face-landmarker model is missing; automatic lip-sync measurement skipped")
 
-    from ..sync_probe import measure, measurement_summary, video_delay_ms  # noqa: PLC0415
+    from ..sync_probe import measure, measurement_summary, suggested_delay_ms, video_delay_ms  # noqa: PLC0415
 
     try:
         result = measure(rush, start=1.0, windows=6, window=12.0, landmarker=landmarker, allow_fallback=False)
@@ -296,6 +306,9 @@ def delay_record(setting: object, rush: Path, fps: float, landmarker: Path | Non
         return _no_delay(f"face-landmarker probe unavailable: {e}")
     summary = measurement_summary(result)
     delay = video_delay_ms(result, fps)
+    if delay is None and (advice := suggested_delay_ms(summary, fps)) is not None:
+        rec = _no_delay(f"only {int(result.get('used') or 0)} strong windows (need 4) to apply it", summary)
+        return rec | {"advice": f"rushes.{role}.video_delay_ms = {advice}"}
     if delay is None:
         face = max((float(row.get("face") or 0.0) for row in result.get("windows") or []), default=0.0)
         if not result.get("windows"):
@@ -344,10 +357,17 @@ def video_delays(ctx: Ctx, main: Path, cam: Path | None, main_fps: float) -> dic
             else:
                 stream = video_stream(probe(rush)) or {}
                 fps = fps_of(stream) if stream else main_fps
-            rec = delay_record(setting, rush, fps, landmarker, model_reason)
+            rec = delay_record(setting, rush, fps, landmarker, model_reason, role=role)
         records[role] = rec
         detail = f" ({rec['reason']})" if rec.get("reason") else ""
         log(f"ingest: {role} picture delay {float(rec['video_delay_ms']):+g} ms [{rec['source']}]{detail}")
+        if rec.get("advice"):
+            m = rec.get("measurement") or {}
+            log(
+                f"ingest: {role} mouth/voice lag reads {m.get('lag_ms')} ms in {m.get('strong_windows')} of "
+                f"{m.get('windows')} windows (an in-sync face reads about {m.get('natural_lead_ms')} ms); if the lips "
+                f"look off in the source too, try {rec['advice']}"
+            )
     return records
 
 
