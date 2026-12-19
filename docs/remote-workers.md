@@ -158,6 +158,9 @@ the wake command is not run. `hardware.remote_busy` decides what happens:
 - `fail` stops the stage with `engine_unavailable`, a "remote worker busy" message and the fix. Nothing runs on this
   machine.
 
+The same policy applies when another Rushes run on this machine holds its GPU (a `device_busy` notice; see "One run
+per GPU" in [hardware.md](hardware.md)), so `fail` also stops a stage then. The two waits have budgets of their own.
+
 Why `wait` is the default: a worker is configured because the GPU is wanted, and a busy GPU is usually free again soon.
 Without a wait, a heavy engine such as BiRefNet silently becomes hours of CPU work that holds the machine. With a
 bounded wait, an unattended run still finishes.

@@ -117,6 +117,7 @@ def _isolated_user_cache(tmp_path, monkeypatch, request):
     monkeypatch.setenv("RUSHES_AGENT_DETECT", "0")
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg-cache"))
     monkeypatch.setenv("RUSHES_CACHE", str(tmp_path / "user-cache"))
+    monkeypatch.setenv("RUSHES_LEASE_DIR", str(tmp_path / "leases"))  # never the developer's real GPU lease
     real = request.node.get_closest_marker("slow") is not None
     monkeypatch.setenv("RUSHES_MODELS", _REAL_MODELS if real else str(tmp_path / "models"))
     if request.node.get_closest_marker("node") is not None:

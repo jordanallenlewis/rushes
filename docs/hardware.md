@@ -43,6 +43,51 @@ cgroup limit when Rushes runs in one) bounds the sum of the running stages' memo
 sent to a remote worker still claims its local fallback's memory unless `hardware.remote_busy = "fail"`. Lanes are per
 backend, not per device: the VAAPI encoder lane and a ROCm or Vulkan model lane can run at the same time on one iGPU.
 
+### One run per GPU (device leases)
+
+The first time a run is about to run a model on a local GPU (an engine, or skin's PyTorch filters), it takes the GPU
+lease and keeps it until the run is over, so two Rushes runs (or `rushes serve` and a terminal run) never share the
+GPU. "Over" includes a QA repair re-run, and an interrupted run whose stage thread is still inside a long GPU call: the
+lease goes when that thread ends, with the run folder's lock.
+
+The lease is an OS file lock, `gpu.lock`, in a folder that does not follow `RUSHES_CACHE` or `XDG_CACHE_HOME`:
+`/tmp/rushes-leases-<uid>` (a folder only this user can write) on Linux and macOS, `%LOCALAPPDATA%\rushes\leases` on
+Windows, or `RUSHES_LEASE_DIR` when it is set. It is shared by every Rushes process of the same user on the machine,
+needs no administrator rights, and frees itself when the run ends, is cancelled, crashes or is killed. Runs in
+separate containers, or as different users, do not see each other's lease unless they share that folder (mount the
+same folder and set `RUSHES_LEASE_DIR`). If the folder cannot be used, the run logs a warning and goes on without a
+lease.
+
+There is one lease for the machine's GPUs, whatever the backend (CUDA, ROCm, Vulkan, DirectML, CoreML, MPS). Rushes
+cannot reliably tell which physical card a Vulkan, ROCm or DirectML runtime picks, or follow a CUDA index through
+`CUDA_VISIBLE_DEVICES` and `CUDA_DEVICE_ORDER`, and two names for one card would let two runs share it or stall each
+other. On a machine with several GPUs, two runs therefore take turns even when each would use a different card.
+OpenVINO does not take the lease: Rushes sets no OpenVINO device, so it runs on the CPU.
+
+A second run that finds the GPU reserved says which process holds it and follows the same policy as a busy remote
+worker (so `hardware.remote_busy = "fail"` also fails when another local run holds the GPU):
+
+- `"wait"` waits for at most `hardware.remote_wait_max` seconds per run (all its stages together; this budget is
+  counted apart from the remote worker's), then runs that stage on the engine's next backend (usually the CPU). Later
+  stages of the run do not wait again, though they still take the GPU if it is free by then. While it waits, the stage
+  shows as `waiting` on `lease:gpu` in `work/schedule.json` and gives up its lane slot and memory claim, so the run's
+  other stages go on. It says so when the wait starts and once a minute, and Ctrl-C (or a cancel in `rushes serve`)
+  stops the wait at once.
+- `"fallback"` does that at once.
+- `"fail"` stops the stage with `engine_unavailable`.
+
+A fallback is never quiet: a `WARNING` line, a warning event, and a `device_busy` notice in the stage record and
+`qa.json` with the holder, the seconds waited, the frames and an estimate at the engine's DESIGN 13 budget. Skin falls
+back to its NumPy path. A result made on the CPU because the GPU was busy is keyed by what ran, so a later run redoes
+it on the GPU once it is free (while the GPU is still reserved, the CPU result stands in, as for a busy worker). CPU
+work never takes the lease, and video encoders do not either.
+
+A `rushes worker` serving another machine does not take the lease: its jobs share the GPU with a local run.
+
+Rushes cannot stop other programs from using the GPU. Before the first model runs on an NVIDIA GPU, and in
+`rushes doctor`, it names other programs using 1 GB or more of its memory (where the driver reports per-process
+memory; a Windows desktop GPU often does not). It never closes them.
+
 ## Per-stage backends
 
 | Stage | Backend family | Order tried with `auto` (CPU always last) |

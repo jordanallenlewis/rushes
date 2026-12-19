@@ -31,7 +31,9 @@ _CHUNK = 1 << 20
 _SRC: dict[tuple[str, int, int], tuple[str, list[str]]] = {}  # (file, size, mtime_ns) -> (sha, imported modules)
 # These modules control runtime resource use and diagnostics only. Their callers are still fingerprinted, but changing
 # pool sizing or sampling must not invalidate cached media whose bytes are independent of those choices.
-_CODE_FINGERPRINT_EXCLUDE = frozenset({"rushes.compute", "rushes.utilization"})
+# Scheduling only: compute sizing, utilization sampling and the GPU lease (when and where work runs, never its bytes; a
+# busy-GPU fallback keys its result by the engine that ran) re-key no stage.
+_CODE_FINGERPRINT_EXCLUDE = frozenset({"rushes.compute", "rushes.utilization", "rushes.lease"})
 # The generation layer (rushes#259) keys what it makes itself: every generated asset is cached under the hash of its
 # request (capability, provider, model, prompt, size, seed, settings), and a stage that asks for one carries the
 # generate.* settings in its key. Its transport code (HTTP, polling, auth) never changes the bytes of a given request,

@@ -177,7 +177,7 @@
     },
     "remote_busy": {
      "type": "string",
-     "description": "What a run does when the remote worker is busy (its owner is using the GPU): wait = retry until it is free, for at most hardware.remote_wait_max seconds per run, then run on this machine with a warning; fallback = run on this machine at once, with a warning, a notice in state.json and qa.json and a time estimate; fail = stop the stage (engine_unavailable). Never part of a stage key.",
+     "description": "What a run does when the GPU it would use is busy: the remote worker's (its owner is using it) or this machine's (another Rushes run holds its lease). wait = retry until it is free, for at most hardware.remote_wait_max seconds per run, then run on the next backend (this machine, or its CPU) with a warning; fallback = do that at once, with a warning, a notice in state.json and qa.json and a time estimate; fail = stop the stage (engine_unavailable). Never part of a stage key.",
      "enum": [
       "wait",
       "fallback",
@@ -186,7 +186,7 @@
     },
     "remote_wait_max": {
      "type": "number",
-     "description": "Seconds a run may wait in total for a busy remote worker (hardware.remote_busy = wait) before it falls back to this machine.",
+     "description": "Seconds a run may wait in total for a busy remote worker or a local GPU another Rushes run holds (hardware.remote_busy = wait) before it falls back to the next backend; later stages do not wait again.",
      "minimum": 0
     },
     "remote_cold_start_s": {
