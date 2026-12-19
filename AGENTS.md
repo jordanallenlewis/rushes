@@ -65,3 +65,7 @@ scripts/check-fast.sh            # run before every push: lint, format, lock, sc
    full tier (end-to-end video edit, smoke, budgets, coverage enforced) once per bundle of up to five PRs, and each PR
    lands as its own squash commit. PRs are merged by adding them to the merge queue, never directly. The label
    `full-ci` runs the full tier on one PR (for changes to the pipeline, stages or rendering, run it before review).
+10. Our best examples live in one hub, `docs/assets/showcase.toml`: the README picture, the edited video, thumbnails,
+    studio pictures, the feature list. When your change makes a better one, or adds a feature or screen users will see,
+    update the hub and every place it lists (README, docs, website) without being asked. `scripts/showcase_check.py`
+    fails while a place in this repository is behind; `--site` also checks the website and lists what to look at again.
