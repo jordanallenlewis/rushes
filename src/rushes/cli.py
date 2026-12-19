@@ -220,6 +220,36 @@ def cmd_style(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_select(args: argparse.Namespace) -> int:
+    from .pipeline import Ctx  # noqa: PLC0415
+    from .select_compare import compare  # noqa: PLC0415
+
+    take = Path(args.take).resolve()
+    if not take.is_dir():
+        raise RushesError("usage", f"take folder not found: {take}", fix="pass the folder that holds the take's video file")
+    prof = _load(args)
+    data = compare(Ctx(take=take, outdir=_outdir(take, prof.name, args.out), profile=prof), int(args.height))
+    if data["identical"]:
+        _out(args, data, "SAME: the earned-value selector keeps the same sentences as today's cut; nothing to compare")
+    else:
+        _out(args, data, f"A: {data['A']}\nB: {data['B']}\nwatch both, pick one, then open the key: {data['key']}")
+    return 0
+
+
+def cmd_style_audio(args: argparse.Namespace) -> int:
+    from .audio.library import import_library  # noqa: PLC0415
+
+    folder = Path(args.folder).expanduser()
+    if not folder.is_dir():
+        raise RushesError("usage", f"audio library folder not found: {folder}", fix="pass the folder that holds the audio")
+    data = import_library(folder)
+    lines = [f"{k}: {len(data[k])}" for k in ("tagged", "corrected", "untagged", "unlicensed")]
+    lines += [f"  {f['file']}: {f['problem']}" for k in ("untagged", "unlicensed") for f in data[k]]
+    lines.append(f'TABLE: {data["table"]} (edit a row to correct it; set sound.library = "{folder}")')
+    _out(args, data, "\n".join(lines))
+    return 0
+
+
 def cmd_status(args: argparse.Namespace) -> int:
     from .pipeline import STAGE_NAMES, Ctx, load_schedule, load_state  # noqa: PLC0415
 
@@ -592,11 +622,20 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 
     generate_settings = prof.section("generate") if prof is not None else {}
     data["generate"] = provider_status(generate_settings)
+    from .agent import detect as agent_detect  # noqa: PLC0415
+
+    data["agents"] = agent_detect.agents()
+    data["local_model"] = agent_detect.local_model(prof.section("llm") if prof is not None else None)
     if getattr(args, "run", None):
         from .examples_check import example_hint  # noqa: PLC0415
 
         data["example_check"] = example_hint(Path(args.run))
     data["graphics"] = _graphics_status(data["hyperframes"])
+    from .hardware import gpu_programs  # noqa: PLC0415
+    from .lease import gpu_program_lines  # noqa: PLC0415
+
+    data["gpu_programs"] = gpu_programs("cuda")  # other programs on the GPU, where the driver says; never closed
+    gpu_warn = gpu_program_lines(data["gpu_programs"])
     if args.json:
         if not caps["tools"]["ffmpeg"]:
             err = RushesError("missing_tool", "ffmpeg not found", fix="install ffmpeg 6+ and put it on PATH")
@@ -605,13 +644,13 @@ def cmd_doctor(args: argparse.Namespace) -> int:
             args,
             data,
             "",
-            warnings=list(caps.get("device_hints") or []) + core_warn + opencv_warn + fill_warn + plan_warnings,
+            warnings=list(caps.get("device_hints") or []) + gpu_warn + core_warn + opencv_warn + fill_warn + plan_warnings,
         )
         return 0
     L = [f"rushes {__version__} on {caps['os']} {caps['machine']}, {caps['cpu_count']} CPUs"]
     L.append("GPUs: " + (", ".join(f"{k}: {'; '.join(v['devices'])}" for k, v in caps["gpus"].items()) or "none (CPU baseline)"))
     L.append(f"Vulkan: {'yes' if caps['vulkan'] else 'no'}   VAAPI device: {caps['vaapi_device'] or 'none'}")
-    L.extend(f"  warning: {h}" for h in caps.get("device_hints") or [])
+    L.extend(f"  warning: {h}" for h in [*(caps.get("device_hints") or []), *gpu_warn])
     ff = caps["ffmpeg"]
     if ff.get("present"):
         L.append(f"ffmpeg: {ff['version']}")
@@ -633,6 +672,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
             f"{p['id']} ({'/'.join(p['capabilities'])}{'' if p['available'] else ', unavailable'})" for p in data["generate"]
         )
     )
+    L.extend(agent_detect.lines(data["agents"], data["local_model"]))
     if caps["node"]:
         L.append(f"node: {caps['node']} (HyperFrames motion graphics need >= 22.19)")
     hf = data["hyperframes"]
@@ -1375,6 +1415,19 @@ def cmd_feedback(args: argparse.Namespace) -> int:
         _out(args, d, f"feedback saved: {d['path']} ({len(d.get('decisions') or [])} decision(s))")
         return 0
     ctx = Ctx(take=take, outdir=_outdir(take, prof.name, args.out), profile=prof)
+    if args.action == "parse":
+        from . import directions  # noqa: PLC0415
+
+        if not (args.text or "").strip():
+            raise RushesError(
+                "usage",
+                "feedback parse needs --text",
+                fix='rushes feedback parse <take> --text "2 seconds longer" --id <decision id>',
+            )
+        d = directions.parse_to_run(ctx, prof, args.text, at=args.at, selected=args.id, llm=args.propose)
+        lines = [f"proposed: {c['say']} (re-run from {c['stage']})" for c in d["changes"]] or [d["message"]]
+        _out(args, d, "\n".join(lines), warnings=d.get("warnings") or [])
+        return 0
     d = feedback.apply_to_run(ctx, prof, force=args.force, dry_run=args.dry_run, llm=args.propose)
     lines = [f"{'would apply' if d['dry_run'] else 'applied'} {len(d['applied'])}, approved {len(d['approved'])}, "]
     lines[0] += f"already applied {len(d['already'])}, conflicts {len(d['conflicts'])}"
@@ -1501,7 +1554,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.set_defaults(fn=cmd_eval)
 
-    p = sub.add_parser("style", help="import a brand kit folder (fonts, colours, logo, .cube LUT) as a profile")
+    p = sub.add_parser("style", help="import a brand kit (fonts, colours, logo, .cube LUT) or tag an audio library")
     style_commands = p.add_subparsers(dest="action", required=True)
     q = style_commands.add_parser("import", help="write brand-<name>.toml, <name>.toml and <name>.tokens.json")
     q.add_argument("folder")
@@ -1511,6 +1564,21 @@ def build_parser() -> argparse.ArgumentParser:
     q.add_argument("--force", action="store_true", help="replace a profile of that name (its files are kept as .bak-<time>)")
     q.add_argument("--json", action="store_true")
     q.set_defaults(fn=cmd_style)
+    q = style_commands.add_parser("audio", help="tag an audio library folder (kind, BPM, downbeat, mood) into rushes-tags.csv")
+    q.add_argument("folder")
+    q.add_argument("--json", action="store_true")
+    q.set_defaults(fn=cmd_style_audio)
+
+    p = sub.add_parser("select", help="the earned-value selector: compare writes a blinded A/B pair of cut proxies")
+    select_commands = p.add_subparsers(dest="action", required=True)
+    q = select_commands.add_parser(
+        "compare", help="today's cut and the earned-value cut as proxies A and B in random order; key.json says which"
+    )
+    q.add_argument("take")
+    common(q)
+    q.add_argument("--out", help="run folder (default <take>/_rushes/<profile>)")
+    q.add_argument("--height", type=int, choices=[360, 480, 720], default=360, help="proxy height (default 360)")
+    q.set_defaults(fn=cmd_select)
 
     p = sub.add_parser("status", help="stage table for a take")
     p.add_argument("take")
@@ -1663,9 +1731,12 @@ def build_parser() -> argparse.ArgumentParser:
         "feedback",
         help="apply <take>/feedback.json (approve / reject / change by decision id) to edits.json, each change with its "
         "id; a decision changed since review is a conflict: exit 0, listed in data.conflicts (check it). save --file "
-        "checks a feedback document and writes it; show prints the current one",
+        "checks a feedback document and writes it; show prints the current one; parse --text turns a typed direction "
+        "about a decision (--id) or the playhead (--at) into a proposed change; it writes no feedback or edits, "
+        "only the review pack it reads (--propose hands what it does not understand to the profile's language model; "
+        "without one it says it was not applied)",
     )
-    p.add_argument("action", choices=["apply", "save", "show"])
+    p.add_argument("action", choices=["apply", "save", "show", "parse"])
     p.add_argument("take")
     common(p)
     p.add_argument("--out", help="run folder (default <take>/_rushes/<profile>)")
@@ -1673,6 +1744,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--force", action="store_true", help="apply decisions whose rev changed since they were reviewed")
     p.add_argument("--dry-run", action="store_true", help="report what would change, write nothing")
     p.add_argument("--propose", action="store_true", help="ask the LLM port for proposals from notes and text (never applied)")
+    p.add_argument("--text", help="parse: the direction in plain words, e.g. 'hold the map two seconds longer'")
+    p.add_argument("--at", type=float, help="parse: the playhead, output seconds (what 'this' is when nothing is selected)")
+    p.add_argument("--id", help="parse: the selected decision id (what 'this' is)")
     p.set_defaults(fn=cmd_feedback)
 
     p = sub.add_parser(

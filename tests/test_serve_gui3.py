@@ -392,6 +392,39 @@ def test_apply_waits_for_a_run_this_server_started(reviewed, monkeypatch):
     assert not (root / "take1" / "edits.json").exists()
 
 
+def test_feedback_parse_turns_a_direction_into_a_proposed_change(reviewed):
+    """POST .../feedback/parse is `rushes feedback parse` (#453): understood, a change in plain words; not understood,
+    a message that says it was not applied. Nothing is written either way."""
+    root, p = reviewed
+    c = make_client(root)
+    g = p["graphics"][0]
+    r = c.post("/api/takes/take1/feedback/parse?profile=talking-head", json={"text": "Remove this.", "id": g["id"]}, headers=AUTH)
+    assert r.status_code == 200, r.text
+    d = r.json()["data"]
+    assert r.json()["command"] == "feedback parse" and d["understood"] and d["changes"][0]["decision"]["action"] == "reject"
+    r = c.post("/api/takes/take1/feedback/parse", json={"text": "-make it pop", "at": 1.0, "propose": True}, headers=AUTH)
+    d = r.json()["data"]
+    assert r.status_code == 200 and not d["understood"] and "NOT applied" in d["message"]
+    assert not (root / "take1" / "feedback.json").exists() and not (root / "take1" / "edits.json").exists()
+    r = c.post("/api/takes/take1/feedback/parse", json={"text": 3}, headers=AUTH)
+    assert r.status_code == 400 and r.json()["error"]["kind"] == "usage"
+
+
+def test_feedback_parse_refuses_hostile_input(reviewed):
+    """A non-finite or negative playhead, a text past the cap, and a body past the small-body cap are usage errors,
+    never a 500 and never echoed back or handed to a model."""
+    root, _ = reviewed
+    c = make_client(root)
+    u = "/api/takes/take1/feedback/parse?profile=talking-head"
+    for raw in (b'{"text": "remove this", "at": NaN}', b'{"text": "remove this", "at": Infinity}', b'{"text": "x", "at": -1}'):
+        r = c.post(u, content=raw, headers={**AUTH, "content-type": "application/json"})
+        assert r.status_code == 400 and r.json()["error"]["kind"] == "usage", r.text
+    r = c.post(u, json={"text": "x" * 3000, "at": 1.0}, headers=AUTH)
+    assert r.status_code == 400 and "characters" in r.json()["error"]["message"] and "xxxx" not in r.text
+    r = c.post(u, json={"text": "x " * (1 << 20), "at": 1.0}, headers=AUTH)
+    assert r.status_code == 413
+
+
 def test_file_responses_close_their_descriptor_on_every_path(root):
     """Range errors, HEAD and full sends: no descriptor is left open (one per request would exhaust the server)."""
     out = root / RUN / "out"

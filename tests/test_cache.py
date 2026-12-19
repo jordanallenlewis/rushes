@@ -363,3 +363,17 @@ def test_render_keyed_on_edits_file(ctx_factory):
 
     ctx = ctx_factory()
     assert ctx.take / "edits.json" in load_stages()["render"].input_paths(ctx)
+
+
+def test_fingerprint_reads_the_source_and_never_runs_it(tmp_path, monkeypatch):
+    """A module that cannot be imported (an optional library that is missing or broken) still has a fingerprint."""
+    pkg = tmp_path / "norunpkg"
+    (pkg / "sub").mkdir(parents=True)
+    (pkg / "__init__.py").write_text("")
+    (pkg / "sub" / "__init__.py").write_text("")
+    (pkg / "broken.py").write_text("raise OSError('cudnn')\n")
+    (pkg / "sub" / "leaf.py").write_text("X = 1\n")
+    (pkg / "stage.py").write_text("def run():\n    from .broken import f\n    from .sub import leaf\n")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    mods = set(cache.fingerprint_modules("norunpkg.stage"))
+    assert mods == {"norunpkg", "norunpkg.stage", "norunpkg.broken", "norunpkg.sub", "norunpkg.sub.leaf"}
