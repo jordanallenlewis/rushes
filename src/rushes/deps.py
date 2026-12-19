@@ -45,6 +45,11 @@ def load(path: Path | None = None) -> list[dict]:
     return d["components"]
 
 
+def load_models(path: Path | None = None) -> list[dict]:
+    """The registry's ``models:`` list (hashed weight files, see rushes.models)."""
+    return list(yaml.safe_load((path or registry_path()).read_text()).get("models") or [])
+
+
 def vkey(v: str) -> tuple:
     return tuple(int(x) if x.isdigit() else 0 for x in re.findall(r"\d+", v)[:4])
 
@@ -84,6 +89,14 @@ def _git(args: list[str]) -> str:
     return subprocess.run(["git", *args], capture_output=True, text=True, timeout=60).stdout
 
 
+def _remote_size(url: str, timeout: int = 20) -> str:
+    """The byte size of a remote file, from a one-byte ranged GET (redirects followed; nothing else downloaded)."""
+    req = urllib.request.Request(url, headers={"user-agent": "rushes-deps-check", "range": "bytes=0-0"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        total = (r.headers.get("content-range") or "").rpartition("/")[2]
+        return total if total.isdigit() else str(r.headers.get("content-length") or "")
+
+
 def latest(src: dict) -> str:
     t, i = src.get("type"), src.get("id")
     if t in ("github", "gitlab"):
@@ -111,6 +124,8 @@ def latest(src: dict) -> str:
         return max(tags, key=vkey) if tags else ""
     if t == "hf":
         return _get(f"https://huggingface.co/api/models/{i}")["sha"][:7]
+    if t == "url-size":
+        return _remote_size(i)
     return ""
 
 
@@ -136,6 +151,8 @@ def check_one(c: dict) -> dict:
     lv = row["latest"]
     if not lv:
         row["status"] = "unknown"
+    elif src["type"] == "url-size":  # a mutable URL ("latest/"): a different size means the file behind it changed
+        row["status"] = "current" if row["pinned"] == lv else "outdated"
     elif src["type"] in ("github-commits", "hf"):
         row["latest"] = lv[:7]
         row["status"] = "current" if pv == lv[:7] else "outdated"
@@ -143,7 +160,9 @@ def check_one(c: dict) -> dict:
         row["status"] = "current" if vkey(pv) >= vkey(version_of(lv)) else "outdated"
     # only pins that are a bare version or commit are bumped unattended; annotated pins need a person
     pin = row["pinned"].strip().lstrip("v")
-    clean = bool(re.fullmatch(r"\d+(\.\d+)*", pin) or re.fullmatch(r"[0-9a-f]{7,40}", pin))
+    # "<package> <version>" naming the polled package itself (e.g. "pytesseract 0.3.13") is a bare version too
+    named = re.fullmatch(rf"{re.escape(str(src.get('id') or ''))}\s+v?(\d+(\.\d+)*)", row["pinned"].strip(), re.I)
+    clean = bool(re.fullmatch(r"\d+(\.\d+)*", pin) or re.fullmatch(r"[0-9a-f]{7,40}", pin) or named)
     # a component can opt out (auto_bump: false), e.g. a vendored copy: its pin names the revision in the repo, so moving
     # the pin without re-vendoring the files would record a revision that is not what ships
     allowed = c.get("auto_bump") is not False
@@ -170,14 +189,39 @@ def bump_sets(rows: list[dict]) -> list[dict]:
     return ([one("deps/nightly", safe)] if safe else []) + [one(f"deps/major-{r['id']}", [r]) for r in out if r.get("major")]
 
 
+def model_component(m: dict) -> dict:
+    """A ``models:`` entry seen as a component for the update check. Its pin is the revision named in
+    ``update_source`` (``pinned_version``) or, for a mutable URL (``url-size``), the recorded file size. Never bumped
+    unattended: a new weight file needs its sha256 and size recorded (``rushes models``), so it is reported only."""
+    src = dict(m.get("update_source") or {"type": "manual"})
+    files = m.get("files") or [{}]
+    pin = str(files[0].get("size", "")) if src.get("type") == "url-size" else str(m.get("pinned_version", ""))
+    if src.get("type") == "url-size" and not src.get("id"):
+        src["id"] = files[0].get("url", "")
+    return {
+        "id": m["id"],
+        "name": m.get("name", m["id"]),
+        "licence_fit_for_core": m.get("tier"),
+        "pinned_version": pin,
+        "update_source": src,
+        "auto_bump": False,
+    }
+
+
 def check(ids: list[str] | None = None, tiers: list[str] | None = None, workers: int | None = None) -> list[dict]:
-    comps = [c for c in load() if (not ids or c["id"] in ids) and (not tiers or c.get("licence_fit_for_core") in tiers)]
+    """Every component and model weight with an update source, checked in parallel. Model rows carry ``kind: model``."""
+    every = [*load(), *(dict(model_component(m), kind="model") for m in load_models())]
+    comps = [c for c in every if (not ids or c["id"] in ids) and (not tiers or c.get("licence_fit_for_core") in tiers)]
     if workers is None:
         from .compute import thread_count  # noqa: PLC0415
 
         workers = thread_count()
     with ThreadPoolExecutor(workers) as ex:
-        return list(ex.map(check_one, comps))
+        rows = list(ex.map(check_one, comps))
+    for c, r in zip(comps, rows, strict=True):
+        if c.get("kind"):
+            r["kind"] = c["kind"]
+    return rows
 
 
 def bump(cid: str, version: str, path: Path | None = None) -> tuple[str, str]:
