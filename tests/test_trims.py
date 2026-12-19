@@ -809,6 +809,8 @@ def test_cut_fingerprint_leaves_out_the_review_pack():
         "rushes.intro",
         "rushes.templates",
         "rushes.endscreen",  # the end screen's 5-20 s hold limits (end_card_hold)
+        "rushes.holds",  # picture holds over another shot in a kept piece (#400): a hold rule change refingerprints cut
+        "rushes.decisions",  # the work/decisions.json writer the holds are logged with
         "rushes.selector",  # cut.selector = earned-value: a change to the selector must refingerprint cut
         "rushes.direct",
         "rushes.direct.select",
@@ -817,6 +819,7 @@ def test_cut_fingerprint_leaves_out_the_review_pack():
         "rushes.direct.select.signals",
         "rushes.direct.select.takes",
         "rushes.phrases",
+        "rushes.privacy",  # the scan's persisted drops, applied after user keeps
     }, extra
     import rushes.decision_id as leaf
 
@@ -921,6 +924,46 @@ def test_restart_with_contraction_and_no_break_is_a_false_start():
     assert [(t["reason"], " ".join(t["words"])) for t in found] == [("false_start", "we are seeing the impacts of those")]
 
 
+# The 60 s interview again, later transcript: the recogniser ended a sentence at "those." although the voice runs
+# straight on into "We're" (60 ms apart, voiced throughout). Times are the take's minus 42 s.
+RAN_ON = [
+    ("and", 0.64, 0.80),
+    ("we", 1.40, 1.50),
+    ("are", 1.62, 1.70),
+    ("seeing", 1.80, 2.20),
+    ("the", 2.34, 2.42),
+    ("impacts", 2.54, 2.94),
+    ("of", 3.02, 3.06),
+    ("those.", 3.14, 3.28),
+    ("We're", 3.34, 3.48),
+    ("seeing", 3.52, 3.80),
+    ("those", 3.86, 4.00),
+    ("impacts", 4.10, 4.52),
+    ("in", 4.90, 4.94),
+    ("heat", 5.48, 5.66),
+    ("waves.", 5.74, 6.12),
+]
+RAN_ON_SENTS = {k: 0 if k < 8 else 1 for k in range(len(RAN_ON))}
+
+
+def _paused(spec, at: int, pause: float):
+    return [(w, a + pause, b + pause) if k >= at else (w, a, b) for k, (w, a, b) in enumerate(spec)]
+
+
+def test_restart_runs_on_through_a_sentence_end_with_no_pause():
+    """A sentence end the speaker ran through (no pause of ``BREAK_PAUSE``) is the recogniser's punctuation, not a
+    break: the restart is found across it. The cut looks only inside sentences, so it kept this restart while QA,
+    which reads the captions without sentences, failed it."""
+    found = detect(words_of(RAN_ON), sent_of=RAN_ON_SENTS)
+    assert [(t["reason"], " ".join(t["words"])) for t in found] == [("false_start", "we are seeing the impacts of those.")]
+
+
+def test_a_paused_sentence_end_still_stops_a_restart():
+    """With a real pause at the sentence end, the second sentence is a new one (a restatement), not a restart."""
+    w = words_of(_paused(RAN_ON, 8, 0.5))
+    assert detect(w, sent_of=RAN_ON_SENTS) == []
+
+
 def test_parallel_phrases_are_not_restarts():
     assert detect(seq("we're seeing heat waves we're seeing floods and we're seeing fires")) == []
     assert detect(seq("it's cold and it's wet and at those points at all those places")) == []
@@ -947,6 +990,7 @@ def _qa(ctx, caption_words, trims_doc=None):
     from rushes.stages import qa
 
     ow = [[round(0.4 * k, 3), round(0.4 * k + 0.3, 3), w] for k, w in enumerate(caption_words.split())]
+    ctx.w("sentences.json").unlink()  # captions alone: no transcript sentences behind them
     ctx.w("words_out.json").write_text(json.dumps({"schema": "rushes.words_out/1", "words": ow}))
     ctx.w("edl.json").write_text(json.dumps({"schema": "rushes.edl/2", "pieces": [], "runtime": 1.0}))
     if trims_doc is not None:
@@ -992,6 +1036,72 @@ def test_disfluency_gates_catch_a_repeated_phrase_case_and_punct_insensitive(tmp
     assert trims.repeated_ngrams(["We", "need", "to,", "we", "need", "to"]) == [
         {"w0": 0, "w1": 2, "words": ["We", "need", "to,"]}
     ]
+
+
+def _ran_on_ctx(tmp_path, pause: float = 0.0):
+    """A take of ``RAN_ON`` in two transcript sentences, voiced from each word's onset to its end (continuous where the
+    words touch), false starts removed; ``pause`` seconds of silence added at the sentence end."""
+    import soundfile as sf
+
+    spec = _paused(RAN_ON, 8, pause)
+    ctx = make_ctx(tmp_path, **{"cut.false_starts": "remove", "cut.fillers": "remove", "cut.repeats": "remove"})
+    words = [{"i": i, "w": w, "t0": a, "t1": b, "aligned": True} for i, (w, a, b) in enumerate(spec)]
+    sents = [
+        {"id": s, "w0": w0, "w1": w1, "t0": spec[w0][1], "t1": spec[w1][2], "text": " ".join(x[0] for x in spec[w0 : w1 + 1])}
+        for s, (w0, w1) in enumerate(((0, 7), (8, len(spec) - 1)))
+    ]
+    dur = spec[-1][2] + 1.0
+    ctx.w("words.json").write_text(json.dumps({"schema": "rushes.words/1", "words": words}))
+    ctx.w("sentences.json").write_text(json.dumps({"schema": "rushes.sentences/1", "sentences": sents}))
+    ctx.w("ingest.json").write_text(json.dumps({"main": str(tmp_path / "take.mp4"), "duration": dur, "fps": 30.0}))
+    rate = 16000
+    t = np.arange(int(dur * rate)) / rate
+    x = 0.002 * np.random.default_rng(0).standard_normal(len(t))
+    for _w, a, b in spec:
+        m = (t >= a - 0.02) & (t < b + 0.04)
+        x[m] = 0.3 * np.sin(2 * np.pi * 140 * t[m])
+    if not pause:  # the take's dip between "those." and "We're": 14 dB down, never silent
+        x[(t >= 3.29) & (t < 3.34)] *= 0.2
+    sf.write(ctx.w("voice.wav"), x.astype(np.float32), rate)
+    return ctx
+
+
+def _cut_then_qa(ctx):
+    from pathlib import Path as _P
+
+    from rushes.artifacts import read_artifact
+    from rushes.stages import qa
+    from rushes.stages.captions import caption_skip, output_words
+    from rushes.stages.cut import build_edl
+
+    edl = build_edl(ctx)
+    words = json.loads(ctx.w("words.json").read_text())["words"]
+    ow = output_words(words, edl["pieces"], caption_skip(edl))
+    ctx.w("words_out.json").write_text(json.dumps({"schema": "rushes.words_out/1", "words": ow}))
+    r = qa.QARun(ctx=ctx, Q={}, master=_P("unused.mp4"), probe={})
+    qa.disfluency_family(r)
+    return edl, read_artifact(ctx.w("trims.json"), "trims")["items"], [w[2] for w in ow], r
+
+
+def test_cut_removes_a_restart_across_a_sentence_end_it_ran_through(tmp_path):
+    """The cut removes the run-on restart cleanly (no reject, every kept word whole) and QA, on the captions, agrees."""
+    edl, items, text, r = _cut_then_qa(_ran_on_ctx(tmp_path))
+    fs = [t for t in items if t["reason"] == "false_start"]
+    assert [(t["w0"], t["w1"], t["action"]) for t in fs] == [(1, 7, "cut")]
+    # both ends between words: after "and", and in the dip between "those." and "We're" (not into its onset)
+    assert 0.80 < fs[0]["cut0"] <= 1.40 and 3.28 <= fs[0]["cut1"] <= 3.34
+    assert not edl["reject"]
+    assert [text[0].lower(), *text[1:]] == ["and", "We're", "seeing", "those", "impacts", "in", "heat", "waves."]
+    assert r.gates["edit_no_repeats"] is True, r.info["disfluency"]
+
+
+def test_qa_reads_sentences_like_the_cut(tmp_path):
+    """After a paused sentence end the second sentence is not a restart for the cut, so QA must not fail it either: it
+    reads the transcript's sentences behind the captions, as the cut does."""
+    edl, items, text, r = _cut_then_qa(_ran_on_ctx(tmp_path, pause=0.5))
+    assert not [t for t in items if t["reason"] == "false_start"]
+    assert [w.lower() for w in text[:3]] == ["and", "we", "are"]
+    assert r.gates["edit_no_repeats"] is True, r.info["disfluency"]
 
 
 def test_filler_the_cut_must_keep_leaves_the_captions(tmp_path):
@@ -1247,3 +1357,27 @@ def test_min_piece_repeat_is_removed_even_when_every_single_so_leaves_a_short_pi
     for w in words:
         if w["i"] in removed:
             assert not any(p["src0"] + 1e-6 < w["t1"] and w["t0"] < p["src1"] - 1e-6 for p in pieces), (w, pieces)
+
+
+@pytest.mark.parametrize(
+    ("word", "expected"),
+    [
+        ("Um,", "um"),
+        ("  Don't! ", "don't"),
+        ("...", ""),
+        ("'Don't'", "don't"),
+    ],
+)
+def test_norm_strips_edge_punctuation(word, expected):
+    assert trims.norm(word) == expected
+
+
+def test_removed_slack_respects_the_two_frame_cap():
+    assert trims.removed_slack(0.0) == 0.0
+    assert trims.removed_slack(0.2) == pytest.approx(0.05)
+    assert trims.removed_slack(1.0) == pytest.approx(2 * trims.FRAME_SLACK)
+
+    # Shorter words must not get more slack than longer words.
+    durations = (0.0, 0.05, 0.1, 0.2, 0.5, 1.0)
+    slacks = [trims.removed_slack(duration) for duration in durations]
+    assert slacks == sorted(slacks)

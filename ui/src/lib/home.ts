@@ -89,3 +89,5 @@ const doc = (path: string): string => (REPO_URL ? `${REPO_URL}/blob/main/docs/${
 export const DOCS_URL = REPO_URL ? `${REPO_URL}/tree/main/docs#readme` : PACKAGE_URL;
 export const SIGNOFF_DOCS_URL = doc('how-to/sign-off.md');
 export const FIRST_VIDEO_URL = doc('tutorials/first-video.md');
+export const WORKERS_DOCS_URL = doc('remote-workers.md');
+export const AGENTS_DOCS_URL = doc('agents.md');

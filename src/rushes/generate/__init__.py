@@ -11,7 +11,6 @@ import re
 import shutil
 import subprocess
 import tempfile
-import threading
 import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path
@@ -23,6 +22,7 @@ from PIL import Image, ImageOps, PngImagePlugin
 
 from ..cache import atomic_write
 from ..decision_id import decision_key
+from ..decisions import record as record_decision
 from ..util import user_cache_dir
 from .builtin import install_builtin_providers
 from .providers import (
@@ -43,7 +43,6 @@ SAFETY_CLAUSE = (
     "Safety and composition: depict no real person and no identifiable person's face. "
     "Do not include text, signatures, watermarks, or logos."
 )
-_DECISION_LOCK = threading.Lock()
 
 
 @dataclass
@@ -369,20 +368,7 @@ def _record_decision(ctx: Any, metadata: dict[str, Any]) -> None:
     work = getattr(ctx, "work", None)
     if work is None:
         return
-    path = Path(work) / "decisions.json"
-    with _DECISION_LOCK:
-        current: dict[str, Any] = {"schema": "rushes.decisions/1", "decisions": []}
-        try:
-            loaded = json.loads(path.read_text())
-            if isinstance(loaded, dict) and isinstance(loaded.get("decisions"), list):
-                current = loaded
-        except (OSError, ValueError):
-            pass
-        current["decisions"] = [
-            item for item in current["decisions"] if not isinstance(item, dict) or item.get("id") != decision["id"]
-        ] + [decision]
-        with atomic_write(path) as temp:
-            temp.write_text(json.dumps(current, indent=2) + "\n")
+    record_decision(Path(work), decision)
 
 
 def _cached(path: Path, prompt: str, seed: int | None, notices: list[str], ctx: Any) -> GenResult | None:

@@ -38,3 +38,27 @@ Type-checked filter graphs; ffmpeg-python is stale. Last commit 2026-12-03.
 
 ASWF project. The edit decision list exported as OTIO lets a human open any auto-edit in Resolve/Kdenlive/Premiere.
 
+## ONNX Runtime (CPU; -gpu, -rocm, -directml builds per extra)
+
+- **Tier:** core
+- **Licence:** MIT
+- **Pinned:** `1.32.0`  **Update source:** `pypi:onnxruntime`
+- **Repo:** https://github.com/microsoft/onnxruntime  **Home:** https://onnxruntime.ai
+- **Install:** `pip install 'rushes[matte]' (also the ocr, align, face, cuda, rocm, directml and apple extras)`
+- **Used by:** matte, face, transcribe, depth, screen  **Formats:** all  **Hardware:** cpu, cuda, rocm, apple
+- **Fallback:** the stage's CPU heuristic or its off switch
+
+Runs every ONNX model in the models list (BiRefNet, YuNet, wav2vec2, depth). The lock file pins the installed version; this entry tracks it for the component pages.
+
+## OpenCV (headless wheel)
+
+- **Tier:** core
+- **Licence:** Apache-2.0
+- **Pinned:** `5.1.0.95`  **Update source:** `pypi:opencv-python-headless`
+- **Repo:** https://github.com/opencv/opencv-python  **Home:** https://opencv.org
+- **Install:** `pip install rushes (a core dependency)`
+- **Used by:** picture, thumbnails, screen  **Formats:** all  **Hardware:** cpu
+- **Fallback:** none (core)
+
+Extras may pull opencv-contrib-python (mediapipe) instead; they all install the same cv2 module.
+

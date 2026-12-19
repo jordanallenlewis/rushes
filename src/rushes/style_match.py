@@ -1,0 +1,165 @@
+"""Style match: how close a finished edit came to the measurable targets of its profile (``style.targets``).
+
+A house style is partly taste and partly numbers: how often the edit cuts, how long a piece runs, how often the camera
+punches in, how much of the runtime is B-roll, how many words a caption holds. ``style.targets`` pins those numbers
+down; ``rushes style-match`` measures them on a run and scores each one, so a person (or the agent driving Rushes) can
+see which part of the style the edit missed and which profile key moves it.
+
+Everything is measured from the review pack (``rushes review-pack``): the edit's decisions with their output times. The
+score is deterministic: the same pack and targets give the same numbers, whatever model made the decisions.
+
+Per target: the error is ``|measured - value|``. Within ``tolerance`` the target scores 1; past it the score falls in a
+straight line to 0 at three tolerances out. The run's score is the weighted mean of its targets' scores, 0-100. A
+target whose metric could not be measured (the pack lacks the input it needs) is listed with ``measured: null`` and
+left out of the mean.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+# metric -> (what it measures, the profile keys that move it)
+METRICS: dict[str, tuple[str, tuple[str, ...]]] = {
+    "runtime_s": ("output runtime in seconds", ("cut.max_pause", "cut.min_piece", "retakes.enabled")),
+    "cuts_per_min": (
+        "joins between kept pieces per minute of output",
+        ("cut.max_cuts_per_min", "cut.max_pause", "cut.min_piece", "cut.min_gap"),
+    ),
+    "mean_piece_s": ("mean length of a kept piece in output seconds", ("cut.min_piece", "cut.max_pause", "cut.min_gap")),
+    "zooms_per_min": (
+        "camera moves (push-in, punch-in, Ken Burns) per minute",
+        ("moves.max_per_min", "moves.min_gap_s", "moves.style", "moves.min_salience"),
+    ),
+    "broll_per_min": ("B-roll spans per minute", ("broll.max_per_min", "broll.min_gap_s", "broll.inserts")),
+    "broll_share": ("share of the runtime under B-roll, 0-1", ("broll.max_per_min", "broll.inserts")),
+    "graphics_per_min": ("graphics cards (titles, lower thirds, callouts, chapter cards) per minute", ("graphics.min_gap",)),
+    "sfx_per_min": ("sound effects per minute", ("sound.sfx", "sound.sfx_max_per_min", "sound.sfx_on")),
+    "music_share": ("share of the runtime with music under it, 0-1", ("sound.music", "sound.music_where")),
+    "caption_words_per_cue": ("mean words in one caption cue", ("captions.max_chars", "captions.lines", "captions.mode")),
+}
+ZOOM_KINDS = frozenset({"push-in", "punch-in", "ken-burns"})
+FALLOFF = 3.0  # a target scores 0 at this many tolerances past its value
+DEFAULT_TOLERANCE = 0.15  # share of the target value when a target gives no tolerance
+MIN_TOLERANCE = 1e-6
+
+
+def _span(e: dict) -> float:
+    a, b = e.get("out0"), e.get("out1")
+    if a is None or b is None:
+        return 0.0
+    return max(0.0, float(b) - float(a))
+
+
+def _runtime(pack: dict) -> float:
+    rt = pack.get("runtime")
+    if rt:
+        return float(rt)
+    ends = [float(e["out1"]) for e in pack.get("cuts") or [] if e.get("out1") is not None]
+    return max(ends, default=0.0)
+
+
+def measure(pack: dict) -> dict[str, float | None]:
+    """Every metric of ``METRICS`` measured on a review pack; ``None`` when the pack lacks what it needs (no runtime, no
+    kept piece, no caption cue, or ``work/graphics.json`` listed under the pack's ``missing``). Moves, B-roll, SFX
+    and music a run did not make count as none: the pack lists them only when their stage placed any."""
+    runtime = _runtime(pack)
+    missing = " ".join(str(m) for m in pack.get("missing") or [])
+    out: dict[str, float | None] = dict.fromkeys(METRICS)
+    if runtime <= 0:
+        return out
+    per_min = 60.0 / runtime
+    cuts = [e for e in pack.get("cuts") or [] if e.get("out0") is not None]
+    out["runtime_s"] = round(runtime, 3)
+    if cuts:
+        out["cuts_per_min"] = round((len(cuts) - 1) * per_min, 3)
+        out["mean_piece_s"] = round(sum(_span(e) for e in cuts) / len(cuts), 3)
+    zooms = [e for e in pack.get("moves") or [] if e.get("kind") in ZOOM_KINDS]
+    out["zooms_per_min"] = round(len(zooms) * per_min, 3)
+    broll = pack.get("broll") or []
+    out["broll_per_min"] = round(len(broll) * per_min, 3)
+    out["broll_share"] = round(min(1.0, sum(_span(e) for e in broll) / runtime), 4)
+    if "work/graphics.json" not in missing:
+        out["graphics_per_min"] = round(len(pack.get("graphics") or []) * per_min, 3)
+    sound = pack.get("sound") or []
+    out["sfx_per_min"] = round(sum(1 for e in sound if e.get("kind") == "sfx") * per_min, 3)
+    music = [e for e in sound if e.get("kind") == "music" and str(e.get("choice") or "none") != "none"]
+    out["music_share"] = round(min(1.0, sum(_span(e) for e in music) / runtime), 4)
+    cues = [e for e in pack.get("captions") or [] if e.get("text")]
+    if cues:
+        words = [len(str(e["text"]).split()) for e in cues]
+        out["caption_words_per_cue"] = round(sum(words) / len(words), 3)
+    return out
+
+
+def target_score(measured: float, value: float, tolerance: float) -> float:
+    """1 within ``tolerance`` of ``value``, falling in a straight line to 0 at ``FALLOFF`` tolerances out."""
+    tol = max(tolerance, MIN_TOLERANCE)
+    err = abs(measured - value)
+    if err <= tol:
+        return 1.0
+    return max(0.0, 1.0 - (err - tol) / ((FALLOFF - 1.0) * tol))
+
+
+def _tolerance(t: dict) -> float:
+    if t.get("tolerance") is not None:
+        return float(t["tolerance"])
+    return abs(float(t["value"])) * DEFAULT_TOLERANCE
+
+
+def score(pack: dict, targets: dict[str, dict] | None) -> dict[str, Any]:
+    """Score a review pack against ``style.targets``. Returns ``{"score", "targets", "measured", "unmeasured"}``:
+    ``score`` 0-100 (``None`` with no measurable target), ``targets`` one row per target (metric, value, tolerance,
+    weight, measured, error, score, direction: ``"lower"`` / ``"higher"`` when the edit should move that way, and the
+    profile keys that move it), ``measured`` every metric, ``unmeasured`` the targets that could not be measured."""
+    measured = measure(pack)
+    rows, unmeasured = [], []
+    total = weight_sum = 0.0
+    for name, t in sorted((targets or {}).items()):
+        if name not in METRICS:
+            raise ValueError(f"style.targets: unknown metric {name!r}; known: {', '.join(METRICS)}")
+        value, tol, weight = float(t["value"]), _tolerance(t), float(t.get("weight", 1.0))
+        m = measured[name]
+        row: dict[str, Any] = {
+            "metric": name,
+            "what": METRICS[name][0],
+            "value": value,
+            "tolerance": round(tol, 6),
+            "weight": weight,
+            "measured": m,
+            "error": None,
+            "score": None,
+            "direction": None,
+            "keys": list(METRICS[name][1]),
+        }
+        if m is None:
+            unmeasured.append(name)
+        else:
+            s = target_score(m, value, tol)
+            row["error"] = round(m - value, 4)
+            row["score"] = round(s, 4)
+            if abs(m - value) > tol:
+                row["direction"] = "lower" if m > value else "higher"
+            total += s * weight
+            weight_sum += weight
+        rows.append(row)
+    overall = round(100.0 * total / weight_sum, 1) if weight_sum > 0 else None
+    return {"score": overall, "targets": rows, "measured": measured, "unmeasured": unmeasured}
+
+
+def text_report(result: dict) -> str:
+    """A table for a person: score, then each target with what to change when it is off."""
+    rows = result["targets"]
+    if not rows:
+        return "style match: no style.targets in this profile (see docs/how-to/house-style.md)"
+    head = "style match: " + ("n/a (nothing measurable)" if result["score"] is None else f"{result['score']:g}/100")
+    lines = [head]
+    for r in rows:
+        if r["measured"] is None:
+            lines.append(f"  {r['metric']}: target {r['value']:g}, not measured (the run has no input for it)")
+            continue
+        status = "ok" if r["direction"] is None else f"too {'high' if r['direction'] == 'lower' else 'low'}"
+        line = f"  {r['metric']}: {r['measured']:g} (target {r['value']:g} +/- {r['tolerance']:g}) {status}"
+        if r["direction"]:
+            line += f"; adjust {', '.join(r['keys'])}"
+        lines.append(line)
+    return "\n".join(lines)

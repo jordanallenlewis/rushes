@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "rushes"
 version = "0.3.1"
-description = "Open-source AI video editor that runs on your own machine and GPU: raw footage in; a finished video, Shorts and thumbnails out. You steer the edit alongside the AI, or let it run hands-off."
+description = "Rushes is a free, open-source video editor that runs AI on your own machine: you steer every edit, or let it run hands-off. It runs on a CPU and is faster with a GPU."
 # readme: README.md with repository-relative links and images made absolute for PyPI (hatch-fancy-pypi-readme, below)
 dynamic = ["readme"]
 requires-python = ">=3.11"
@@ -57,12 +57,13 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-asr = ["faster-whisper>=1.1"]                       # MIT; CPU int8 or CUDA
+asr = ["faster-whisper>=1.2", "requests>=2.32"]   # MIT; CPU int8 or CUDA. requests (Apache-2.0): faster-whisper imports it undeclared, and huggingface-hub 1.0+ no longer brings it
 cut = ["auto-editor>=29"]                           # Unlicense
 audio = ["ffmpeg-normalize>=1.30", "pyloudnorm>=0.1.1"]  # MIT, MIT
 cinetic = ["skia-python>=87.6", "uharfbuzz>=0.39"]  # BSD-3-Clause, Apache-2.0; Cinetic Studio itself is installed from its upstream (graphics/cinetic)
 matte = ["onnxruntime>=1.18", "onnxconverter-common>=1.16", "mediapipe>=0.10.14"]  # MIT x2, Apache-2.0
 ocr = ["rapidocr>=3.0", "onnxruntime>=1.18", "pytesseract>=0.3.13"]  # Apache-2.0, MIT, Apache-2.0 (tesseract is external)
+audiotag = ["onnxruntime>=1.18"]                    # MIT; rushes style audio sound classes (CED-Base ONNX, Apache-2.0)
 align = ["onnxruntime>=1.18"]                       # MIT; CTC word alignment (wav2vec2-base-960h ONNX, Apache-2.0)
 face = ["onnxruntime>=1.18", "mediapipe>=0.10.14"]  # MIT, Apache-2.0 (YuNet runs on onnxruntime; no OpenCV needed)
 thumbs = ["pymatting>=1.1.12"]                       # MIT; optional ML foreground estimation (uses numba)
@@ -76,7 +77,7 @@ llm-anthropic = ["anthropic>=0.40"]                 # MIT
 generate-local = ["diffusers>=0.43", "torch>=2.2", "transformers>=4.56", "accelerate>=1.10"]  # Apache-2.0, BSD-3-Clause, Apache-2.0 x2
 gpu = ["torch>=2.2"]                                # BSD-3-Clause; skin and bokeh frames on a GPU (CUDA, ROCm, MPS, XPU builds from pytorch.org)
 agent = ["mcp>=2.3,<3"]                             # MIT (tree: MIT/BSD/Apache-2.0); `rushes mcp`, agent adapters (spike)
-cuda = ["faster-whisper>=1.1", "onnxruntime-gpu>=1.18"]   # NVIDIA: CTranslate2 CUDA + ONNX Runtime CUDA EP
+cuda = ["faster-whisper>=1.2", "requests>=2.32", "onnxruntime-gpu>=1.18"]   # NVIDIA: CTranslate2 CUDA + ONNX Runtime CUDA EP
 rocm = ["onnxruntime-rocm>=1.18; platform_system == 'Linux'"]  # AMD ROCm EP (wheels from AMD's index; see docs/hardware.md)
 directml = ["onnxruntime-directml>=1.18; platform_system == 'Windows'"]
 apple = ["onnxruntime>=1.18"]                        # CoreML EP ships in the default macOS wheel

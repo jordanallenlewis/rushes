@@ -108,9 +108,12 @@ GATE_HELP: dict[str, GateHelp] = {
         "Re-run the render (rushes run --from render); if it persists, check render.fps and ingest.sync.",
     ),
     "lip_sync": GateHelp(
-        "The presenter's mouth reads {lip_sync_ms} ms against the voice; an in-sync face reads about "
-        "{lip_sync_target_ms} ms because the mouth naturally leads its sound.",
-        "Set {lip_sync_fix} in the profile, then re-run from ingest; inspect out/qa.json info.lip_sync first.",
+        "The render moved the presenter's mouth {lip_sync_ms} ms against the voice: the master reads "
+        "{lip_sync_master_ms} ms where the source itself reads {lip_sync_source_ms} ms at the same moments (expected "
+        "difference {lip_sync_expected_ms} ms from the applied picture delay).",
+        "Re-run the render (rushes run --from render); if it persists, report it with out/qa.json info.lip_sync. The "
+        "source's own reading is not this gate: ingest suggests rushes.<role>.video_delay_ms when it agrees across "
+        "most windows (work/ingest.json video_delays).",
     ),
     "av_sync": GateHelp(
         "The sound and the picture of the master have different lengths (more than qa.av_sync_ms).",
@@ -167,13 +170,20 @@ GATE_HELP: dict[str, GateHelp] = {
         "Something on screen needs a review (a possible secret or private detail was found).",
         "Read work/scan.json, then blur it or mark it safe in edits.json (scan.enabled stays on).",
     ),
+    "privacy_reocr": GateHelp(
+        "A secret or personal detail is still readable in the master (read again by OCR; out/qa.json "
+        "info.privacy_reocr says when and which rule).",
+        "Lower scan.ocr_step so the scan finds it, or add a redact box for it in edits.json, then re-run from scan; "
+        'without OCR installed (pip install "rushes[ocr]") the master cannot be checked.',
+    ),
     "captions_no_fillers": GateHelp(
         "A filler sound (uh, um, er) is still in the captions although cut.fillers removes them.",
         "Read out/qa.json info.disfluency; add the word to cut.filler_words if the speaker uses another one, check that "
         "transcribe.align ran (work/trims.json why: unaligned), or keep it on purpose with edits.json keep_trims.",
     ),
     "edit_no_repeats": GateHelp(
-        "A phrase is said twice in a row, or a false start is still in the edit (work/trims.json says why it was kept).",
+        "A phrase is said twice in a row, or a false start is still in the edit (work/trims.json says why it was kept; "
+        "the check reads the same detector and sentences as the cut, so one it lists that trims.json lacks is a cut bug).",
         'Read out/qa.json info.disfluency; set cut.false_starts and cut.repeats = "remove", raise cut.max_restart_words '
         "for a long abandoned phrase, re-run transcribe if the words are unaligned (transcribe.align), or keep it on "
         "purpose with edits.json keep_trims.",
@@ -406,6 +416,12 @@ GATE_HELP: dict[str, GateHelp] = {
         "An emphasis card's text is too faint against its plate, or OCR of the rendered card reads different words.",
         "Re-run from captions; raise contrast (qa.caption_min_contrast is the floor) or shorten the phrase; check the "
         "card's text in work/captions.json.",
+    ),
+    "scene_cut_in_piece": GateHelp(
+        "A kept piece runs across a hard picture cut in the source into another shot (a transition or a card) with no "
+        "picture hold over it, so the master shows that shot; qa.json info.scene_cut_in_piece lists the pieces and cuts.",
+        "Re-run from cut (it holds the presenter's picture over speech that runs on past the cut), cut the sentence in "
+        "edits.json, or cover the span with B-roll (broll.fit).",
     ),
     "no_blank_frames": GateHelp(
         "The master has a flat, empty frame (a blank or black picture) outside the edit's own fade-up and fade-down.",

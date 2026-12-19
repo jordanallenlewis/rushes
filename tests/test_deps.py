@@ -6,7 +6,7 @@ from .conftest import ROOT
 
 REG = ROOT / "components" / "registry.yaml"
 TIERS = {"core", "plugin", "reference", "exclude"}
-SOURCES = {"github", "github-commits", "pypi", "npm", "debian", "gitlab", "docker", "hf", "manual", "none"}
+SOURCES = {"github", "github-commits", "pypi", "npm", "debian", "gitlab", "docker", "hf", "url-size", "manual", "none"}
 
 
 def test_registry_shape():
@@ -115,3 +115,112 @@ def test_vendored_components_are_never_auto_bumped(monkeypatch):
     assert row["status"] == "outdated" and row["auto_bump"] is False  # still reported, never bumped unattended
     free = dict(c, auto_bump=None)
     assert deps.check_one(free)["auto_bump"] is True  # the opt-out is what stops it, not the pin's shape
+
+
+def test_major_bumps_are_told_apart():
+    """A major update gets its own pull request; the routine ones travel together."""
+    from rushes import deps
+
+    assert deps.is_major("2.9.1", "3.0.0")  # new major
+    assert deps.is_major("0.4.2", "0.5.0")  # 0.x: a minor release may break
+    assert deps.is_major("2.9.1", "2.16.0")  # a long minor jump
+    assert not deps.is_major("2.28.0", "2.30.0")
+    assert not deps.is_major("1.46.6", "1.46.7")
+    assert not deps.is_major("0.1.1489", "0.1.1495")
+    assert not deps.is_major("v11.3.3", "11.3.4")
+    assert not deps.is_major("0123abc", "4567def")  # commits track a branch head
+
+
+def test_check_marks_major_rows(monkeypatch):
+    from rushes import deps
+
+    c = {
+        "id": "x",
+        "name": "X",
+        "licence_fit_for_core": "core",
+        "pinned_version": "2.9.1",
+        "update_source": {"type": "pypi", "id": "x"},
+    }
+    monkeypatch.setattr(deps, "latest", lambda src: "2.16.0")
+    row = deps.check_one(c)
+    assert row["status"] == "outdated" and row["auto_bump"] and row["major"]
+    monkeypatch.setattr(deps, "latest", lambda src: "2.9.2")
+    assert deps.check_one(c)["major"] is False
+    monkeypatch.setattr(deps, "latest", lambda src: "2.9.1")
+    assert deps.check_one(c)["major"] is False
+
+
+def _row(cid, pinned, latest, *, major=False, auto=True, status="outdated"):
+    return {"id": cid, "pinned": pinned, "latest": latest, "status": status, "auto_bump": auto, "major": major}
+
+
+def test_bump_sets_keep_each_major_alone():
+    """Routine updates travel together on deps/nightly; each major one is its own set (its own job and branch)."""
+    from rushes import deps
+
+    rows = [
+        _row("a", "1.0.0", "1.0.1"),
+        _row("torch", "2.9.1", "3.0.0", major=True),
+        _row("b", "2.1.0", "2.2.0"),
+        _row("np", "1.26.0", "2.0.0", major=True),
+        _row("vend", "1.0.0", "1.1.0", auto=False),  # reported, never bumped unattended
+        _row("cur", "1.0.0", "1.0.0", status="current"),
+    ]
+    sets = deps.bump_sets(rows)
+    assert [(s["branch"], s["pins"]) for s in sets] == [
+        ("deps/nightly", "a=1.0.1 b=2.2.0"),
+        ("deps/major-torch", "torch=3.0.0"),
+        ("deps/major-np", "np=2.0.0"),
+    ]
+    assert sets[0]["notes"] == "- `a`: 1.0.0 -> 1.0.1\n- `b`: 2.1.0 -> 2.2.0\n"
+    assert deps.bump_sets([_row("torch", "2.9.1", "3.0.0", major=True)])[0]["branch"] == "deps/major-torch"
+    assert deps.bump_sets([]) == []
+
+
+def test_nightly_workflow_tests_and_publishes_each_set_alone():
+    """A safe bump plus a major bump that breaks the suite: the safe set must still be tested and published. The workflow
+    runs every set from deps.bump_sets as its own matrix job (fail-fast off), and each job applies, tests and publishes
+    only its own set, so the failing major job cannot stop the deps/nightly job."""
+    import yaml
+
+    from rushes import deps
+
+    wf = yaml.safe_load((ROOT / ".github" / "workflows" / "deps-nightly.yml").read_text())
+    jobs = wf["jobs"]
+    assert jobs["check"]["permissions"] == {"contents": "read"}
+    bump = jobs["bump"]
+    assert bump["needs"] == "check" and bump["permissions"] == {"contents": "write"}
+    assert bump["strategy"]["fail-fast"] is False
+    assert bump["strategy"]["matrix"] == {"set": "${{ fromJSON(needs.check.outputs.sets) }}"}
+    assert bump["env"]["PINS"] == "${{ matrix.set.pins }}" and bump["env"]["BRANCH"] == "${{ matrix.set.branch }}"
+    runs = [s.get("run", "") for s in bump["steps"]]
+    # every step that applies pins or pushes reads only this job's set
+    assert all("steps.check" not in r and "SAFE" not in r and "MAJOR" not in r for r in runs)
+    assert sum('publish "$BRANCH"' in r for r in runs) == 1
+    sets = deps.bump_sets([_row("a", "1.0.0", "1.0.1"), _row("torch", "2.9.1", "3.0.0", major=True)])
+    assert len(sets) == 2 and sets[0]["branch"] == "deps/nightly" and "torch" not in sets[0]["pins"]
+
+
+def test_models_are_scanned_but_never_bumped(monkeypatch):
+    """Every model weight has an update source; a change is reported, never bumped unattended (it needs a new hash)."""
+    models = deps.load_models(REG)
+    assert models and all((m.get("update_source") or {}).get("type") in SOURCES - {"manual", "none"} for m in models)
+    (m,) = [m for m in models if m["update_source"]["type"] == "url-size"][:1]
+    monkeypatch.setattr(deps, "latest", lambda src: "1")
+    row = deps.check_one(deps.model_component(m))
+    assert row["status"] == "outdated" and row["auto_bump"] is False
+    assert deps.model_component(m)["update_source"]["id"] == m["files"][0]["url"]
+
+
+def test_named_pin_is_bumpable(monkeypatch):
+    c = {
+        "id": "p",
+        "name": "P",
+        "licence_fit_for_core": "core",
+        "pinned_version": "ImageHash 4.3.2",
+        "update_source": {"type": "pypi", "id": "imagehash"},
+    }
+    monkeypatch.setattr(deps, "latest", lambda src: "4.3.3")
+    assert deps.check_one(c)["auto_bump"] is True
+    other = dict(c, pinned_version="rapidocr 3.10.1; tesseract 5.5.5")
+    assert deps.check_one(other)["auto_bump"] is False  # two things in one pin still need a person

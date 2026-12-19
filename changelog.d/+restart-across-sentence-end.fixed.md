@@ -1,0 +1,1 @@
+A false start the recogniser split off with a full stop the speaker never paused at ("...the impacts of those. We're seeing those impacts") is now removed by the cut instead of failing qa's `edit_no_repeats`. The gate reads the transcript's sentences as the cut does, and a removal in speech that runs on ends at the dip before the next word instead of in its first letter.

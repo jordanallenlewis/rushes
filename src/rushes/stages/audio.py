@@ -11,11 +11,13 @@ ceiling (ffmpeg-normalize when installed, else ffmpeg loudnorm) -> measured and 
 from __future__ import annotations
 
 import json
+import math
 import shutil
 from pathlib import Path
 
 import numpy as np
 
+from .. import privacy
 from ..artifacts import read_artifact, write_artifact
 from ..audio import chain as voice_chain
 from ..audio import soundrun
@@ -79,6 +81,7 @@ def splice_pcm(
     fade_ms: float = 30.0,
     words: list[tuple[float, float]] | None = None,
     first_onset: float | None = None,
+    prohibited: list[tuple[float, float]] | None = None,
 ) -> np.ndarray:
     """The kept pieces of ``x`` (mono, source time) joined end to end; every piece keeps exactly its own sample count,
     so the picture's timing never moves.
@@ -87,6 +90,9 @@ def splice_pcm(
     handle and the incoming one starts early in its own, overlapping ``crossfade_ms`` around the join with equal-power
     (quarter-sine) gains: the room tone of both sides is uncorrelated, so its power stays constant and the join never
     drops to silence. Handles clamp to the source and to a third of each piece. Pieces that touch are passed through.
+    A join whose handle would read a ``prohibited`` source interval (seconds: scan-dropped sentences and redaction
+    spans, ``rushes.privacy``) falls back to short in-piece fades, and no room-tone donor comes from one, so no output
+    sample comes from it (INV-44).
     ``roomtone``: the v0.1 fades (``fade_ms``) with the take's own room tone (``chain.room_tone``) under each fade at the
     complementary power. ``fade``: the v0.1 fades to and from silence. The closing fade is limited to the available
     pause after the last timed word."""
@@ -117,7 +123,7 @@ def splice_pcm(
                 start = max(end + round(0.08 * sr), b - round(0.35 * sr))
                 cover_clicks(y[offs[i] + start - a : offs[i + 1]], sr)
     if mode in ("fade", "roomtone"):
-        rt = room_tone(x, sr, words, seconds=2.0) if mode == "roomtone" else None
+        rt = room_tone(x, sr, words, seconds=2.0, exclude=prohibited) if mode == "roomtone" else None
         rp = 0
         for i, (L, o) in enumerate(zip(lens, offs[:-1], strict=True)):
             fd = min(round(fade_ms / 1000 * sr), L // 3)
@@ -138,12 +144,15 @@ def splice_pcm(
     if mode != "crossfade":
         raise ValueError(f"unknown join mode {mode!r} (one of {', '.join(JOINS)})")
     h = round(crossfade_ms / 2000 * sr)
+    banned = [(math.floor(a * sr), math.ceil(b * sr)) for a, b in prohibited or ()]
     for i in range(len(pieces) - 1):
         b0, a1 = bd[i][1], bd[i + 1][0]
         if a1 == b0:
             continue  # contiguous in the source: already continuous
         hj = min(h, tail_room[i], lens[i] // 3, lens[i + 1] // 3, a1, len(x) - b0)
         j = int(offs[i + 1])
+        if any(a < b0 + hj and b > b0 or a < a1 and b > a1 - hj for a, b in banned):
+            hj = 0  # a handle would read a prohibited interval: fade inside the pieces instead
         if hj <= 0:  # no handle on one side (the source's edge): short in-piece fades rather than a butt splice
             fo, fi = min(2 * h, tail_room[i], lens[i] // 3), min(2 * h, lens[i + 1] // 3)
             if fo > 0:
@@ -172,6 +181,7 @@ def splice(
     crossfade_ms: float = 10.0,
     words: list[tuple[float, float]] | None = None,
     first_onset: float | None = None,
+    prohibited: list[tuple[float, float]] | None = None,
 ) -> None:
     """Concatenate the kept pieces of src (``joins``: see ``splice_pcm``). Untimed fades use the v0.1 ffmpeg splice."""
     if joins == "fade" and not words:
@@ -218,6 +228,7 @@ def splice(
         fade_ms=fade_ms,
         words=words,
         first_onset=first_onset,
+        prohibited=prohibited,
     )
     gaps = [max(0, round((float(b["out0"]) - float(a["out1"])) * sr)) for a, b in zip(pieces, pieces[1:])]
     for i, n in reversed([(i, n) for i, n in enumerate(gaps) if n]):
@@ -245,6 +256,7 @@ def _insert_intro_audio(
     fps: float,
     transition_s: float = 0.3,
     presenter: Path | None = None,
+    prohibited: list[tuple[float, float]] | None = None,
 ) -> None:
     """Fill the exact after-hook slot and let the presenter's natural post-word tail finish under the sting."""
     span = intro_frame_range(edl)
@@ -271,6 +283,7 @@ def _insert_intro_audio(
         start = round(float(intro["at_take"]) * sr)
         slot = round(a * sr / fps)
         count = min(round(float(transition_s) * sr), round(n * sr / fps) // 2, max(0, len(voice) - start), len(y) - slot)
+        count = intro_tail_samples(start, count, sr, prohibited or [])  # the tail declares its read: voice[start:+count]
         if count > 0:
             tail = voice[start : start + count]
             if tail.shape[1] != y.shape[1]:
@@ -470,7 +483,7 @@ def held_tail_s(edl: dict) -> float:
 
 def _inputs(ctx: Ctx) -> list[Path]:
     """The cut's files, and the sound library's files the beds may use (hashed: a changed track re-runs audio)."""
-    files = [ctx.w(f) for f in ("voice.wav", "edl.json", "words.json")] + soundrun.library_files(ctx)
+    files = [ctx.w(f) for f in ("voice.wav", "edl.json", "words.json", "scan.json")] + soundrun.library_files(ctx)
     if ctx.p("intro.place", "after_hook") == "after_hook" and ctx.p("render.intro"):
         files.append(Path(str(ctx.p("render.intro"))).expanduser())
     return files
@@ -523,7 +536,7 @@ def generated_bed(ctx: Ctx, A: dict, rep: dict) -> Path | None:
     inputs=_inputs,
     outputs=["work/mix.wav", "work/audio.json", "work/voice_bus.wav", "work/fx_bus.wav"],
     tool="ffmpeg",
-    needs=["work/voice.wav", "work/edl.json", "work/words.json"],
+    needs=["work/voice.wav", "work/edl.json", "work/words.json", "work/scan.json"],
     writes=[
         "work/df/**",
         "work/denoise/**",
@@ -551,6 +564,7 @@ def audio(ctx: Ctx) -> None:
         crossfade_ms=float(A.get("crossfade_ms", 10.0)),
         words=src_words,
         first_onset=(edl.get("edges") or {}).get("onset"),
+        prohibited=privacy.prohibited_spans(ctx),  # joins next to these fade in-piece (INV-44)
     )
     intro_file = str(ctx.p("render.intro") or "")
     if (edl.get("intro") or {}).get("place") == "after_hook" and intro_file:
@@ -561,6 +575,7 @@ def audio(ctx: Ctx) -> None:
             output_fps(edl),
             float(ctx.p("render.bumper_transition_s", 0.3)),
             ctx.w("voice.wav"),
+            privacy.prohibited_spans(ctx),
         )
     words = _words_out(ctx, edl["pieces"], set(edl.get("trimmed_words") or []))
     if A.get("chain", "simple") == "voice":
@@ -728,3 +743,15 @@ def audio(ctx: Ctx) -> None:
     if not rep["pass"]:
         failed = [k for k, ok in rep["gates"].items() if not ok]
         raise _gate_failure(ctx, failed, {**fin, "target": target}, f"measured I={fin['I']}, TP={fin['TP']}")
+
+
+def intro_tail_samples(start: int, count: int, sr: int, prohibited: list[tuple[float, float]]) -> int:
+    """How much of the presenter's tail (``count`` samples of the voice from ``start``) the intro may read: it stops
+    where a prohibited span (``rushes.privacy``) begins, and is empty when it starts inside one (INV-44)."""
+    for a, b in prohibited:
+        i, j = math.floor(a * sr), math.ceil(b * sr)
+        if i <= start < j:
+            return 0
+        if start < i < start + count:
+            count = i - start
+    return count

@@ -489,6 +489,22 @@ def next_scene(scene_starts: list[float], t: float) -> float | None:
     return None if c is None else max(t, c - SCENE_END_GUARD)
 
 
+OVERSHOOT_S = 0.08  # a word "ends" on a picture cut inside it when its measured voice has stopped this soon after it
+
+
+def overshoot_cut(scene_starts: list[float], word: dict, env: np.ndarray, floor: float, hop: float = HOP) -> float | None:
+    """Where a piece whose last word is ``word`` ends when a hard picture cut lies inside that word's aligned span
+    but its voice has already stopped (within ``OVERSHOOT_S`` of the cut, measured on the envelope): just before the
+    cut. The recogniser's word end overshoots the cut, and running on to it would show the next shot (often a card or
+    another take). None when no cut lies in the word, or the voice really runs on past it (``rushes.holds`` then holds
+    the picture over the rest)."""
+    t0, t1 = float(word["t0"]), float(word["t1"])
+    c = min((float(x) for x in scene_starts if t0 < float(x) <= t1 + 1e-6), default=None)
+    if c is None or voice_end(env, c, floor, hop=hop) > c + OVERSHOOT_S:
+        return None
+    return max(t0, c - SCENE_END_GUARD)
+
+
 def fit_edges(
     pieces: list[dict],
     words: list[dict],
@@ -534,7 +550,7 @@ def fit_edges(
                 p["src0"] = c
         last = next((w for w in reversed(kw) if w["t0"] < p["src1"]), None)
         if last is not None:
-            c = next_scene(scene_starts, last["t1"])
+            c = overshoot_cut(scene_starts, last, env, floor, hop) or next_scene(scene_starts, last["t1"])
             if c is not None and p["src0"] < c < p["src1"]:
                 p["src1"] = c  # the pause after its last word crosses a picture cut: the next shot never flashes in
     p0, pn = pieces[0], pieces[-1]
@@ -583,9 +599,11 @@ def fit_edges(
     # hears it in the last 0.1 s): while the last BUS_TAIL_S before the end holds 30 ms or more of it, the end moves
     # back before that run of voice, far enough that the frame snap (the end rounds up) stays out of it, never into
     # the last word. The render holds the last picture, silent, for the rest of the beat (``voice_follows``).
-    scene_end = next_scene(scene_starts, wl["t1"])  # the tail beat stays in the last word's shot (a hard picture cut
-    # after it is another shot, often another exposure or grade; the render holds the last frame for the rest)
-    hi = min([duration] + [max(ve, a - 0.03) for a in nxt_cut] + ([max(wl["t1"], scene_end)] if scene_end is not None else []))
+    over = overshoot_cut(scene_starts, wl, env, floor, hop)  # a cut inside the last word, its voice already over
+    scene_end = over or next_scene(scene_starts, wl["t1"])  # the tail beat stays in the last word's shot (a hard picture
+    # cut after it is another shot, often another exposure or grade; the render holds the last frame for the rest)
+    word_end = wl["t1"] if over is None else over
+    hi = min([duration] + [max(ve, a - 0.03) for a in nxt_cut] + ([max(word_end, scene_end)] if scene_end is not None else []))
     end = min(hi, max(pn["src1"], ve + max(post_roll, tail)))
     lv, voice_follows = set(live), False
     if next_voice is not None and end > next_voice - FOLLOW_GAP:  # stop before the next sentence; a silent hold pads
