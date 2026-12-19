@@ -8,7 +8,7 @@ Builds the edit decision list (EDL): the list of source time ranges that make up
 
 With an intro clip and `intro.place = "after_hook"`, cut also chooses the hook boundary. A `work/salience.json` hook sentence wins when it is kept and ends by 20 seconds; otherwise the hook is the first one or two complete sentences whose end is at least 4 seconds and at most 20 seconds. The insertion frame is the first frame after the sentence's last word and may never fall inside a word. If no such sentence exists, the intro stays at the start and the EDL records why. The decision and its reason are stored in `edl.json` `intro`, exported as an intro clip in the editable timeline, and listed as a vetoable `intro:` review-pack decision.
 
-## v0.1 status
+## Status
 
 **Full** for the three engines: word-boundary cutting from the transcript, silence detection, and auto-editor. Speaker-driven multicam switching (cut to whoever is talking, for podcasts and interviews) is on the roadmap.
 
@@ -31,7 +31,7 @@ Alternatives:
 |---|---|---|
 | auto-editor | Unlicense | Used as an engine. |
 | OpenTimelineIO | Apache-2.0 | Used for the timeline export when installed (otherwise a CMX3600 EDL is written). |
-| Silero VAD | MIT | Possible future detector. Not used in v0.1. |
+| Silero VAD | MIT | Possible future detector. Not used today. |
 | pyannote.audio | MIT code; weights CC-BY-4.0, gated | Roadmap: speaker turns for multicam switching. |
 
 ## Profile keys it reads
