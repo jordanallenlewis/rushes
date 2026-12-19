@@ -6,7 +6,7 @@
 
 Builds the upload metadata from the passed master: a title (chosen from scored variants), a description with chapters and links, tags, and the status block with privacy set explicitly. It also writes the short text options the thumbnail stage can use. Every string is checked against platform rules and your banned-word list before the stage succeeds.
 
-## v0.1 status
+## Status
 
 **Simple.** Deterministic title fallback, scoring, chapters, tags and validation are complete. The model tier (a local server first, then a hosted provider only when configured; see [models](../models.md#text-model-tier)) writes title variants, a description lead, tags and thumbnail text, and its output is validated by code.
 

@@ -31,7 +31,9 @@ _CHUNK = 1 << 20
 _SRC: dict[tuple[str, int, int], tuple[str, list[str]]] = {}  # (file, size, mtime_ns) -> (sha, imported modules)
 # These modules control runtime resource use and diagnostics only. Their callers are still fingerprinted, but changing
 # pool sizing or sampling must not invalidate cached media whose bytes are independent of those choices.
-_CODE_FINGERPRINT_EXCLUDE = frozenset({"rushes.compute", "rushes.utilization"})
+# Scheduling only: compute sizing, utilization sampling and the GPU lease (when and where work runs, never its bytes; a
+# busy-GPU fallback keys its result by the engine that ran) re-key no stage.
+_CODE_FINGERPRINT_EXCLUDE = frozenset({"rushes.compute", "rushes.utilization", "rushes.lease"})
 # The generation layer (rushes#259) keys what it makes itself: every generated asset is cached under the hash of its
 # request (capability, provider, model, prompt, size, seed, settings), and a stage that asks for one carries the
 # generate.* settings in its key. Its transport code (HTTP, polling, auth) never changes the bytes of a given request,
@@ -46,6 +48,15 @@ def _fingerprinted(module: str) -> bool:
 
 
 def _origin(module: str) -> Path | None:
+    """The source file of ``module``, found without running it. ``find_spec("a.b.c")`` imports ``a.b``, so a name taken
+    from ``from .skin_torch import f`` would load torch here, and a broken torch would end a run that never uses it."""
+    parent, _, name = module.rpartition(".")
+    if parent:
+        package = _origin(parent)
+        if package is None or package.name != "__init__.py":
+            return None  # `name` is a function or constant of a plain module, not a module
+        found = (package.parent / name / "__init__.py", package.parent / f"{name}.py")
+        return next((p for p in found if p.is_file()), None)
     try:
         spec = importlib.util.find_spec(module)
     except (ImportError, ValueError):

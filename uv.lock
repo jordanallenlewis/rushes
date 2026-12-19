@@ -3740,12 +3740,14 @@ all = [
     { name = "pymatting" },
     { name = "pytesseract" },
     { name = "rapidocr" },
+    { name = "requests" },
 ]
 apple = [
     { name = "onnxruntime" },
 ]
 asr = [
     { name = "faster-whisper" },
+    { name = "requests" },
 ]
 audio = [
     { name = "ffmpeg-normalize" },
@@ -3765,6 +3767,7 @@ cinetic = [
 cuda = [
     { name = "faster-whisper" },
     { name = "onnxruntime-gpu" },
+    { name = "requests" },
 ]
 cut = [
     { name = "auto-editor" },
@@ -3837,8 +3840,8 @@ requires-dist = [
     { name = "anthropic", marker = "extra == 'llm-anthropic'", specifier = ">=0.40" },
     { name = "auto-editor", marker = "extra == 'cut'", specifier = ">=29" },
     { name = "diffusers", marker = "extra == 'generate-local'", specifier = ">=0.32" },
-    { name = "faster-whisper", marker = "extra == 'asr'", specifier = ">=1.1" },
-    { name = "faster-whisper", marker = "extra == 'cuda'", specifier = ">=1.1" },
+    { name = "faster-whisper", marker = "extra == 'asr'", specifier = ">=1.2" },
+    { name = "faster-whisper", marker = "extra == 'cuda'", specifier = ">=1.2" },
     { name = "ffmpeg-normalize", marker = "extra == 'audio'", specifier = ">=1.30" },
     { name = "google-api-python-client", marker = "extra == 'publish'", specifier = ">=2.100" },
     { name = "google-auth-oauthlib", marker = "extra == 'publish'", specifier = ">=1.2" },
@@ -3870,6 +3873,8 @@ requires-dist = [
     { name = "pyyaml", specifier = ">=6.0" },
     { name = "rapidocr", marker = "extra == 'graphics'", specifier = ">=3.0" },
     { name = "rapidocr", marker = "extra == 'ocr'", specifier = ">=3.0" },
+    { name = "requests", marker = "extra == 'asr'", specifier = ">=2.32" },
+    { name = "requests", marker = "extra == 'cuda'", specifier = ">=2.32" },
     { name = "rushes", extras = ["asr", "align", "cut", "audio", "ocr", "matte", "face", "thumbs", "graphics", "cards", "publish"], marker = "extra == 'all'" },
     { name = "scipy", specifier = ">=1.11" },
     { name = "segno", marker = "extra == 'serve'", specifier = ">=1.6" },
