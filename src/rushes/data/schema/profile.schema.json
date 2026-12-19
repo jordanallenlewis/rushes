@@ -3336,6 +3336,16 @@
     }
    }
   },
+  "audiotag": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "engine": {
+     "type": "string",
+     "description": "audiotag engine id, or auto (the first allowed engine whose backend probe passes)."
+    }
+   }
+  },
   "depth": {
    "type": "object",
    "additionalProperties": false,
