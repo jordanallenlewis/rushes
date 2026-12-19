@@ -1,0 +1,113 @@
+"""The studio's AI services screen: what a profile's ``[llm]`` could use, and one small test request.
+
+``services`` reports only: the local model server ``llm.provider = "auto"`` would use, the agent programs on ``PATH``
+(``rushes.agent.detect``) and the API providers in ``PROVIDERS``. For a key it says whether the named environment
+variable is set, never its value; no other program's login is read. ``test`` sends one short text request.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import os
+import time
+from dataclasses import dataclass
+from typing import Any
+
+from .. import llm
+from ..agent import detect
+
+# What each kind of service would receive once it is turned on. Model providers get text (transcripts, titles); an
+# agent program driving Rushes reads the take's text and the review images (out/review/ filmstrips, contact sheet).
+SENDS_TEXT = "text"
+SENDS_FRAMES = "text and frames"
+AGENT_TERMS_ISSUE = 589  # agent programs are listed, not driven from the studio, until the terms check lands
+
+
+@dataclass(frozen=True)
+class APIProvider:
+    """A hosted model API ``llm.provider`` can name. Adding one is one row here and one branch in ``llm.Provider``."""
+
+    id: str  # the llm.provider value
+    label: str
+    key_env: str  # the environment variable conventionally holding the key; the profile's llm.api_key_env wins
+    module: str | None = None  # a Python package it needs, when not in the standard library
+    extra: str | None = None  # the rushes extra that installs it
+
+
+PROVIDERS: tuple[APIProvider, ...] = (
+    APIProvider("anthropic", "Anthropic API", "ANTHROPIC_API_KEY", module="anthropic", extra="llm-anthropic"),
+    APIProvider("openai", "OpenAI API", "OPENAI_API_KEY"),
+)
+TEST_SERVICES = ("local", *(p.id for p in PROVIDERS))
+TEST_TIMEOUT_S = 30
+_TEST_SYSTEM = "You are checking a connection. Answer with one word."
+_TEST_USER = "Reply with the word: ready"
+
+
+def _key_env(p: APIProvider, cfg: dict[str, Any]) -> str:
+    return (cfg.get("api_key_env") or p.key_env) if cfg.get("provider") == p.id else p.key_env
+
+
+def _provider_row(p: APIProvider, cfg: dict[str, Any]) -> dict[str, Any]:
+    env = _key_env(p, cfg)
+    return {
+        "id": p.id,
+        "label": p.label,
+        "sends": SENDS_TEXT,
+        "key_env": env,
+        "key_set": bool(os.environ.get(env)),  # presence only
+        "installed": p.module is None or importlib.util.find_spec(p.module) is not None,
+        "install": f'pip install "rushes[{p.extra}]"' if p.extra else None,
+        "model": (cfg.get("model") or None) if cfg.get("provider") == p.id else None,
+        "in_use": cfg.get("provider") == p.id,
+    }
+
+
+def services(cfg: dict[str, Any], profile: str) -> dict[str, Any]:
+    """Everything the screen lists, for the ``[llm]`` section ``cfg`` of ``profile``."""
+    provider = cfg.get("provider", "auto")
+    local = detect.local_model(cfg)
+    return {
+        "profile": profile,
+        "provider": provider,
+        "none": {"sends": "nothing", "in_use": provider == "none"},
+        "local": {
+            **local,
+            "sends": SENDS_TEXT,
+            "in_use": local["url"] is not None,  # llm.tiers asks a detected local server first, also before a hosted one
+        },
+        "providers": [_provider_row(p, cfg) for p in PROVIDERS],
+        "agents": [{**row, "sends": SENDS_FRAMES} for row in detect.agents()],
+        "agent_terms_issue": AGENT_TERMS_ISSUE,
+    }
+
+
+def test(cfg: dict[str, Any], service: str) -> dict[str, Any]:
+    """One short request to ``service`` ("local" or a ``PROVIDERS`` id). A problem is a result, not an exception;
+    nothing is sent when the service is not set up."""
+    if service == "local":
+        url, model, why = llm.detect_local(cfg, announce=False)
+        if url is None:
+            return {"service": service, "ok": False, "sent": False, "message": why}
+        run = llm.local_cfg(cfg, url, model)  # no key, no authorization header
+        key = None
+    else:
+        p = next(x for x in PROVIDERS if x.id == service)
+        env = _key_env(p, cfg)
+        key = os.environ.get(env)
+        if not key:
+            return {"service": service, "ok": False, "sent": False, "message": f"{env} is not set"}
+        if cfg.get("provider") != p.id or not cfg.get("model"):
+            fix = f'set llm.provider = "{p.id}" and llm.model in the profile'
+            return {"service": service, "ok": False, "sent": False, "message": f"no model to ask: {fix}"}
+        run = {**cfg, "api_key_env": env}
+    run = {**run, "max_tokens": 16, "timeout": TEST_TIMEOUT_S, "max_retries": 0, "thinking": False, "structured_output": "none"}
+    t0 = time.monotonic()
+    try:
+        reply = llm.Provider(run).complete(_TEST_SYSTEM, _TEST_USER)
+    except llm.LLMError as e:
+        message = str(e).replace(key, "[key]") if key else str(e)
+        return {"service": service, "ok": False, "sent": True, "message": message[:300]}
+    took = round(time.monotonic() - t0, 2)
+    text = " ".join(reply.split())[:80]
+    return {"service": service, "ok": True, "sent": True, "message": f"answered in {took:g} s", "reply": text}

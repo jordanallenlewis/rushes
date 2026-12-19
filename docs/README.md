@@ -1,5 +1,7 @@
 # Rushes documentation
 
+Rushes is a free, open-source video editor that runs AI on your own machine: you steer every edit, or let it run hands-off. It runs on a CPU and is faster with a GPU.
+
 The docs follow the [Diátaxis](https://diataxis.fr/) layout: a tutorial to learn, how-to guides for tasks, reference
 to look things up, explanations for the reasons.
 
@@ -38,7 +40,9 @@ to look things up, explanations for the reasons.
 | [how-to/nightly.md](how-to/nightly.md) | Try the latest `main`: the rolling nightly wheel and container image, with checksum and attestation checks |
 | [how-to/sign-off.md](how-to/sign-off.md) | Sign off cut, look and package before the final render (`rushes signoff`) |
 | [how-to/feedback.md](how-to/feedback.md) | Give feedback on a draft by decision id (`feedback.json`, `rushes feedback apply`) |
+| [how-to/release-notes.md](how-to/release-notes.md) | Write the release notes: the opening, highlights, install and thanks above the generated changelog lists |
 | [how-to/reproduce-examples.md](how-to/reproduce-examples.md) | Fetch a public example by hash, compare a run by tolerance, and build its layer reel |
+| [how-to/eval.md](how-to/eval.md) | Measure edit quality across several takes with `rushes eval` |
 
 ## Reference
 
@@ -58,6 +62,7 @@ to look things up, explanations for the reasons.
 | Page | What |
 |---|---|
 | [architecture.md](architecture.md) | Layers, the stage contract, the files every stage writes |
+| [explanation/surfaces.md](explanation/surfaces.md) | Command line, browser studio, desktop app or hosted: what each is for, its pros and cons, and what exists today |
 | [explanation/pipeline-order.md](explanation/pipeline-order.md) | Why the stages run in this order: a layered picture, derived outputs built from layers, the master as a leaf |
 | [explanation/caching.md](explanation/caching.md) | How Rushes decides what to re-run: stage keys, the range cache, remote workers |
 | [explanation/matting.md](explanation/matting.md) | Mattes on video: engines, temporal filtering, how stability and halo are judged |
@@ -71,7 +76,8 @@ to look things up, explanations for the reasons.
 
 | Page | What |
 |---|---|
-| [../ROADMAP.md](../ROADMAP.md) | What ships in each release and what comes next |
+| [ROADMAP.md](ROADMAP.md) | What 1.0 promises, which milestones gate it, where to help |
+| [../ROADMAP.md](../ROADMAP.md) | The open issues in every milestone |
 | [../CHANGELOG.md](../CHANGELOG.md) | Every change, per release |
 | [design/DESIGN.md](design/DESIGN.md) | The design for v0.2 to v1.0: principles, architecture, every stage, budgets, risks |
 | [design/PLAN.md](design/PLAN.md) | The phased implementation plan with tasks and acceptance tests |

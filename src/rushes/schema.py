@@ -262,6 +262,19 @@ SPEC: dict[str, dict[str, tuple]] = {
         "model": (S, "Model name for faster-whisper (tiny, base, small, medium, large-v3, large-v3-turbo, distil-*) .", {}),
         "whisper_cpp_model": (S, "Path to a ggml model for whisper.cpp (env RUSHES_WHISPER_MODEL overrides).", {}),
         "language": (S, "Spoken language code, or auto.", {}),
+        "vocabulary": (
+            L,
+            "Names and terms the recogniser should spell right (people, products, places). Sent to the recogniser with "
+            "the lint.proper spellings in every 30 s window (faster-whisper hotwords, whisper.cpp carried prompt); "
+            "at most 40 terms.",
+            {"items": {"type": S}},
+        ),
+        "batched": (
+            S,
+            "faster-whisper batched decoding over padded speech clips of at most 30 s: auto = on CUDA only (on a CPU it "
+            "is slower than one window after another), on, off.",
+            {"enum": ["auto", "on", "off"]},
+        ),
         "sentence_gap": (F, "A pause longer than this (s) also ends a sentence once it has 4+ words.", {"minimum": 0}),
         "verbatim": (
             S,
@@ -338,6 +351,20 @@ SPEC: dict[str, dict[str, tuple]] = {
             S,
             "words = cut on word boundaries from the transcript; silence = ffmpeg silencedetect; auto-editor = auto-editor's audio analysis; none = keep everything.",
             {"enum": ["words", "silence", "auto-editor", "none"]},
+        ),
+        "selector": (
+            S,
+            "earned-value = after today's cut, drop the sentences whose value (salience, story, a fragment's emptiness) "
+            "does not pay for their screen time; it only ever removes sentences from today's cut, user keeps and privacy "
+            "drops win, and a cut that fails validation falls back to today's (work/selection.json lists the drops). "
+            "Words engine only; ignored by screen-tutorial. off = today's cut.",
+            {"enum": ["off", "earned-value"]},
+        ),
+        "selector_density": (
+            F,
+            "With cut.selector = earned-value: the price of one second of screen time in value points. Higher drops more; "
+            "at 0.015 an ordinary on-topic sentence pays for about 8 s, a fragment for about 1.5 s.",
+            {"minimum": 0, "maximum": 1},
         ),
         "max_pause": (F, "Pauses longer than this (s) are tightened.", {"minimum": 0.1}),
         "pre_roll": (F, "Seconds kept before speech starts (breath).", {"minimum": 0}),
@@ -2118,6 +2145,16 @@ TOP: dict[str, tuple] = {
         {"items": {"type": S}},
     ),
     "changelog": (L, "One line per edit, newest last, so the format's evolution stays readable.", {"items": {"type": S}}),
+    "locks": (
+        L,
+        'Keys the creator settled for every video (an "always" note writes one); profile explain marks them [locked].',
+        {"items": {"type": S}},
+    ),
+    "provenance": (
+        D,
+        "Where imported values came from: dotted key -> source (written by rushes style import; profile explain shows it).",
+        {"additionalProperties": {"type": S}},
+    ),
 }
 
 BRAND: dict[str, tuple] = {

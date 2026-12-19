@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 
 test.beforeEach(async ({ page }) => {
   await page.goto('#/take/sample-take/talking-head/review');
@@ -58,4 +58,121 @@ test('before / after without the stage pictures shows the server reason, the fix
   await why.getByRole('button', { name: 'Compare with the master instead' }).click();
   await expect(page.getByLabel('Stage to compare')).toHaveValue('render');
   await expect(page.getByRole('slider', { name: 'Before / after wipe' })).toBeVisible();
+});
+
+// Typed directions (#453): the parser's proposal shows in plain words before Apply; what it does not understand is
+// kept as a note and the studio says plainly that it was NOT applied.
+test('a typed direction about the picked decision becomes a proposed change in plain words', async ({ page }) => {
+  const list = page.getByRole('region', { name: 'Decisions', exact: true });
+  const piece = list.locator('li.dec').filter({ hasText: 'Piece 2' });
+  await piece.locator('button.body').click();
+  await page.getByLabel('Direction for the agent').fill('Remove this.');
+  await page.getByRole('button', { name: 'Propose' }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Proposed: Remove piece 2. Press Apply to make it so.' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Shape the video' })).toContainText('Remove piece 2');
+  await expect(piece.getByRole('button', { name: /^Reject/ })).toHaveAttribute('aria-pressed', 'false'); // proposed, not voted
+  await page.getByRole('button', { name: /^Save feedback/ }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Feedback saved' })).toBeVisible();
+  const fb = await page.evaluate(async () => (await (await fetch('/api/takes/sample-take/feedback?profile=talking-head')).json()).data);
+  expect(fb.decisions).toContainEqual(expect.objectContaining({ id: 'cut:6b42507e1c', action: 'reject', note: '[proposed] Remove piece 2' }));
+});
+
+test('a direction nothing understands stays a note and says it was not applied', async ({ page }) => {
+  await page.getByLabel('Direction for the agent').fill('Make it feel more cinematic');
+  await page.getByRole('button', { name: 'Propose' }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'NOT applied' })).toBeVisible();
+  const shape = page.getByRole('region', { name: 'Shape the video' });
+  await expect(shape.locator('.proposed.kept')).toContainText('Not applied · kept as notes');
+  await expect(shape.locator('.proposed.kept')).toContainText('direction: Make it feel more cinematic');
+  await expect(shape.locator('.proposed:not(.kept)').filter({ hasText: 'Make it feel more cinematic' })).toHaveCount(0); // not listed as something Apply will do
+});
+
+// Apply after a reject or a restore (#454): apply names the stage, and the studio re-runs from it, with a toast.
+test('rejecting a piece and restoring a removed sentence, then Apply, re-runs from the cut', async ({ page }) => {
+  const list = page.getByRole('region', { name: 'Decisions', exact: true });
+  await list.locator('li.dec').filter({ hasText: 'Piece 2' }).getByRole('button', { name: /^Reject/ }).click();
+  await list.locator('li.dec').filter({ hasText: 'Removed' }).first().getByRole('button', { name: /^Reject/ }).click();
+  const apply = page.getByRole('button', { name: 'Apply and re-run', exact: true });
+  await expect(apply).toBeVisible();
+  const started = page.waitForRequest((r) => r.method() === 'POST' && /\/api\/takes\/sample-take\/run$/.test(new URL(r.url()).pathname));
+  await apply.click();
+  const body = (await started).postDataJSON();
+  expect(body).toMatchObject({ profile: 'talking-head' });
+  expect(body.from).toBeUndefined(); // no --from: the cache re-runs every stage that is out of date, not only the cut on
+  await expect(page.getByRole('status').filter({ hasText: 'Feedback applied: re-running the take from cut' })).toBeVisible();
+});
+
+// Edit cuts (#602): the fixture's piece 3 starts at take 12.6 s (output 7.63 s); the removed sentence 2 runs 9.42-11.07 s.
+async function dragStart(page: Page, piece: number, toOut: number) {
+  await page.getByRole('button', { name: 'Edit cuts' }).click();
+  const lane = (await page.locator('.lane.wave').boundingBox())!;
+  const dur = Number(await page.getByRole('slider', { name: 'Playhead' }).getAttribute('aria-valuemax'));
+  const h = (await page.getByRole('button', { name: `Drag the start of piece ${piece}` }).boundingBox())!;
+  await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(lane.x + (toOut / dur) * lane.width, h.y + h.height / 2, { steps: 6 });
+  await page.mouse.up();
+}
+
+test('dragging a cut edge outwards proposes bringing the removed sentence back, as a decision change', async ({ page }) => {
+  await dragStart(page, 3, 5.1);
+  await expect(page.getByRole('region', { name: 'Shape the video' })).toContainText(/Piece 3 starts \d\.\d\d s earlier: brings back “The first thing you need to kn/);
+  await page.getByRole('button', { name: /^Save feedback/ }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Feedback saved' })).toBeVisible();
+  const fb = await page.evaluate(async () => (await (await fetch('/api/takes/sample-take/feedback?profile=talking-head')).json()).data);
+  const d = fb.decisions.find((x: { id: string }) => x.id === 'cut:67c7441daa');
+  expect(d.action).toBe('change');
+  expect(d.edges.src0).toBeLessThan(10.25);
+  expect(fb.notes.some((n: { text: string }) => n.text.includes('Piece 3'))).toBe(false); // not a note: a decision
+});
+
+// At a join the end of one piece and the start of the next share a time: both handles must still be reachable.
+test('every cut handle can be grabbed, and a plain click on one is no drag', async ({ page }) => {
+  await page.getByRole('button', { name: 'Edit cuts' }).click();
+  const covered = await page.locator('[data-cut]').evaluateAll((els) =>
+    els
+      .filter((e) => {
+        const r = e.getBoundingClientRect();
+        return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) !== e;
+      })
+      .map((e) => e.getAttribute('aria-label')),
+  );
+  expect(covered).toEqual([]);
+  await page.getByRole('button', { name: 'Drag the end of piece 2' }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'That edge stays where it is' })).toHaveCount(0);
+});
+
+test('a cut drag that would change nothing is refused with the reason', async ({ page }) => {
+  // piece 5 starts at take 35.23 s, right after piece 4 (34.6 s): no sentence lies between them
+  await dragStart(page, 5, 16.4);
+  await expect(page.getByRole('status').filter({ hasText: 'That edge stays where it is' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Shape the video' })).not.toContainText('Piece 5');
+});
+
+// The mock is shared by the file's tests and refuses Apply while a run holds the take (like serve): end it first.
+const cancelRuns = (page: Page) =>
+  page.evaluate(async () => {
+    for (const r of (await (await fetch('/api/runs')).json()).data as { run_id: string; state: string }[])
+      if (r.state === 'running' || r.state === 'paused') await fetch(`/api/runs/${r.run_id}/cancel`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+  });
+
+test('after Apply the drag leaves the pending list and the file, and a second Apply re-runs nothing', async ({ page }) => {
+  await cancelRuns(page);
+  await dragStart(page, 3, 5.1);
+  const shape = page.getByRole('region', { name: 'Shape the video' });
+  await expect(shape).toContainText('Piece 3 starts');
+  const runs: string[] = [];
+  page.on('request', (r) => {
+    if (r.method() === 'POST' && /\/api\/takes\/sample-take\/run$/.test(new URL(r.url()).pathname)) runs.push(r.url());
+  });
+  await page.getByRole('button', { name: /^Apply and re-run/ }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Feedback applied: re-running the take from cut' })).toBeVisible();
+  await expect(shape).not.toContainText('Piece 3 starts');
+  const fb = await page.evaluate(async () => (await (await fetch('/api/takes/sample-take/feedback?profile=talking-head')).json()).data);
+  expect(fb.decisions.find((x: { id: string }) => x.id === 'cut:67c7441daa')).toBeUndefined();
+  expect(runs).toHaveLength(1);
+  await cancelRuns(page);
+  await page.getByRole('button', { name: /^Apply/ }).click(); // a reject an earlier test applied still shows as a vote
+  await expect(page.getByRole('status').filter({ hasText: 'nothing re-runs' })).toBeVisible();
+  expect(runs).toHaveLength(1);
 });

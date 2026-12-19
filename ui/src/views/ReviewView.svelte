@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { applies } from '../lib/changes';
   import { onMount } from 'svelte';
   import { app } from '../lib/app.svelte';
   import type { Session } from '../lib/session.svelte';
@@ -20,6 +21,7 @@
     gripX,
   } from '../lib/arrange';
   import type { MoveEntry } from '../lib/types';
+  import { dragEdge } from '../lib/cutEdges';
 
   let { s }: { s: Session } = $props();
 
@@ -113,8 +115,19 @@
     const vis = list.map((x, i) => ({ x, i })).filter(({ x }) => !kinds || kinds.has(x.kind));
     const at = vis.findIndex(({ i }) => i === cur);
     const target = vis[Math.min(vis.length - 1, Math.max(0, (at < 0 ? (d > 0 ? -1 : 0) : at) + d))];
-    if (target) seek(target.x.t0 + 0.001);
+    if (target) pick(target.x);
   }
+  // The decision the reviewer picked (a click in the list, the arrow keys): what "this" means in a typed direction
+  // while the playhead stays on it. Otherwise "this" is what is on screen at the playhead (the server decides).
+  let picked = $state<string | null>(null);
+  function pick(d: Decision) {
+    seek(d.t0 + 0.001);
+    picked = d.id;
+  }
+  const selected = $derived.by(() => {
+    const d = picked ? list.find((x) => x.id === picked) : undefined;
+    return d && t >= d.t0 - 1e-3 && t < Math.max(d.t1, d.t0 + 0.25) ? d.id : null;
+  });
   // Scrubbing the timeline moves the video; the video playing moves the timeline.
   let lastSet = 0;
   $effect(() => {
@@ -143,7 +156,9 @@
     saving = false;
   }
   // "Re-run from <stage>": the earliest stage the proposed changes touch (rushes.pipeline order).
-  const rerunFrom = $derived(earliestStage(s.changes.map((c) => c.stage)));
+  const rerunFrom = $derived(earliestStage(s.changes.filter(applies).map((c) => c.stage)));
+  // a reject or a restore carries no stage here: apply names it, so the button only says that a re-run follows
+  const rejects = $derived(Object.values(s.fb.votes).some((v) => v.action === 'reject'));
   async function apply() {
     if (!app.caps.feedback) return;
     saving = true;
@@ -151,10 +166,17 @@
       if (s.fb.dirty && !(await s.saveFeedback())) return;
       const r = await app.client.applyFeedback(s.take, s.profile);
       if (r?.conflicts?.length) app.toast('info', `${r.conflicts.length} decision(s) changed since you reviewed them; not applied: ${r.conflicts.map((c) => c.id).join(', ')}`);
-      if (rerunFrom) {
-        await app.client.run(s.take, { profile: s.profile, from: rerunFrom });
-        app.toast('ok', `Feedback applied: re-running from ${rerunFrom}`);
-      } else app.toast('ok', r?.edits_changed ? 'Feedback applied: run the take again to see it' : 'Feedback applied: nothing to change');
+      const unmapped = r?.for_agent?.unmapped ?? [];
+      if (unmapped.length) app.toast('info', `Not applied: ${unmapped.map((u) => u.reason).join('; ')}`);
+      // what was applied leaves the pending list and the feedback file (a re-run renames the pieces it touched)
+      await s.dropApplied([...(r?.applied ?? []), ...(r?.already ?? [])].map((a) => a.id));
+      // re-run only when edits.json changed (a reject or a restore too, #454), with no --from: the cache re-runs every
+      // stage that is out of date, also one an earlier Apply left behind; rerun_from only says where this one starts
+      if (r?.edits_changed) {
+        await app.client.run(s.take, { profile: s.profile });
+        app.toast('ok', r.rerun_from ? `Feedback applied: re-running the take from ${r.rerun_from}` : 'Feedback applied: running the take again');
+      } else if (r?.conflicts?.length || unmapped.length) app.toast('info', 'Nothing was applied, so nothing re-runs.');
+      else app.toast('ok', 'Feedback saved: nothing in the edit changes, so nothing re-runs.');
       await s.refreshRun();
     } catch (e) {
       app.error(e, 'Could not apply the feedback');
@@ -162,16 +184,29 @@
       saving = false;
     }
   }
+  // Edit cuts (#602): a dragged edge becomes a `cut:` change with `edges` (take seconds), which apply turns into the
+  // sentences it keeps or leaves out. A drag that would change nothing is refused here, with the reason.
   function oncutdrag(i: number, edge: 'in' | 'out', tt: number) {
-    const piece = pack?.cuts.slice().sort((a, b) => a.out0 - b.out0)[i];
+    if (!pack) return;
+    const piece = pack.cuts.slice().sort((a, b) => a.out0 - b.out0)[i];
     if (!piece) return;
-    const delta = tt - (edge === 'in' ? piece.out0 : piece.out1);
+    const take = edge === 'in' ? piece.src0 + (tt - piece.out0) : piece.src1 + (tt - piece.out1);
+    const prev = s.changes.find((c) => c.id === piece.id);
+    // judged with an earlier drag of the other edge, as apply judges the one change they make together
+    const d = dragEdge(pack, piece, edge, take, prev?.fb?.edges ?? {});
+    if (d.refuse === 'every') return app.toast('info', 'That would leave out every sentence of the piece: reject the piece instead.');
+    if (d.refuse === 'nothing') {
+      if (prev) s.edit((fb, changes) => ({ fb, changes: changes.filter((c) => c.id !== piece.id) })); // dragged back: no change
+      return app.toast('info', prev ? 'The piece is back where it was: its drag is gone.' : 'That edge stays where it is: the cut keeps or leaves out whole sentences. Drag past the middle of a sentence.');
+    }
+    if (d.clamped) app.toast('info', `The ${edge === 'in' ? 'start' : 'end'} ${d.clamped}.`);
     s.edit((fb, changes) => {
-      const prev = changes.find((c) => c.id === piece.id)?.value as { in?: number; out?: number } | undefined;
-      const value = { ...(prev ?? {}), [edge]: Math.round(((prev?.[edge] ?? 0) + delta) * 1000) / 1000 };
-      return { fb, changes: [...changes.filter((c) => c.id !== piece.id), { id: piece.id, rev: piece.rev, value, t: edge === 'in' ? piece.out0 : piece.out1, stage: 'cut', label: `piece ${piece.n} ${edge === 'in' ? 'start' : 'end'} ${delta >= 0 ? '+' : ''}${delta.toFixed(2)} s` }] };
+      const said = { ...((prev?.value as Record<string, string> | undefined) ?? {}), [edge]: d.label }; // one line per edge
+      const label = [said.in, said.out].filter(Boolean).join('; ');
+      return { fb, changes: [...changes.filter((c) => c.id !== piece.id), { id: piece.id, rev: piece.rev, fb: { edges: d.edges }, t: edge === 'in' ? piece.out0 : piece.out1, stage: 'cut', label, value: said }] };
     });
   }
+
 
   // Arrange (#20, touch first): drag a graphic to a place or the camera to a bottom corner; it snaps on release and
   // becomes a proposed change in feedback terms (graphic `place`; camera `params.corner` / `params.size`). Pointer
@@ -479,7 +514,7 @@
     <button class="btn sm ghost icon" disabled={!s.canRedo} onclick={() => s.redo()} aria-label="Redo (Ctrl+Y)" title="Redo (Ctrl+Y)"><Icon name="redo" /></button>
     {#if app.caps.feedback && s.fbAvailable !== false}
       <button class="btn sm" disabled={saving || !s.fb.dirty} onclick={save}>Save feedback {#if s.fb.dirty}<i class="dirty" aria-label="unsaved"></i>{/if}</button>
-      <button class="btn sm primary" disabled={saving} onclick={apply} title={rerunFrom ? `Apply the feedback to edits.json, then run the take again from ${rerunFrom}` : 'Apply the feedback to edits.json'}><Icon name="rerun" size={14} />{rerunFrom ? `Apply and re-run from ${rerunFrom}` : 'Apply'}</button>
+      <button class="btn sm primary" disabled={saving} onclick={apply} title={rerunFrom ? `Apply the feedback to edits.json, then run the take again from ${rerunFrom}` : rejects ? 'Apply the feedback to edits.json, then run the take again from the stage it touches' : 'Apply the feedback to edits.json'}><Icon name="rerun" size={14} />{rerunFrom ? `Apply and re-run from ${rerunFrom}` : rejects ? 'Apply and re-run' : 'Apply'}</button>
     {:else}
       <span class="soon" title="Saving and applying feedback come with the R3 feedback step">Feedback: coming soon</span>
     {/if}
@@ -615,10 +650,10 @@
             {/each}
           </ul>
         {/if}
-        <ShapePanel {s} current={curD} {fps} ondraft={() => { draftOk = true; draftN++; source = 'draft'; }} />
+        <ShapePanel {s} current={curD} {selected} at={t} {fps} ondraft={() => { draftOk = true; draftN++; source = 'draft'; }} />
       </div>
 
-      <DecisionList {list} current={cur} fb={s.fb} bind:kinds onseek={(d) => seek(d.t0 + 0.001)} {onvote} />
+      <DecisionList {list} current={cur} fb={s.fb} bind:kinds onseek={pick} {onvote} />
     </div>
   {/if}
 

@@ -809,6 +809,15 @@ def test_cut_fingerprint_leaves_out_the_review_pack():
         "rushes.intro",
         "rushes.templates",
         "rushes.endscreen",  # the end screen's 5-20 s hold limits (end_card_hold)
+        "rushes.selector",  # cut.selector = earned-value: a change to the selector must refingerprint cut
+        "rushes.direct",
+        "rushes.direct.select",
+        "rushes.direct.select.model",
+        "rushes.direct.select.search",
+        "rushes.direct.select.signals",
+        "rushes.direct.select.takes",
+        "rushes.phrases",
+        "rushes.privacy",  # the scan's persisted drops, applied after user keeps
     }, extra
     import rushes.decision_id as leaf
 
