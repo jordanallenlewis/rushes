@@ -6,7 +6,7 @@
 
 Looks for secrets and personal data in what the edit keeps, before any picture work is done. It checks the kept transcript for API keys, tokens, private keys, spoken passwords, e-mail addresses, phone numbers and card numbers, plus any words you add. It can also OCR kept frames to catch a key or address shown on screen. What happens on a transcript hit is a profile choice: fail, warn, or cut the sentence. A hit found on screen is blurred in the render instead of failing the run (`scan.redact`), and you can add your own blur boxes in `edits.json`.
 
-## v0.1 status
+## Status
 
 **Simple.** Built-in regular expressions, gitleaks when it is installed, and optional RapidOCR on kept frames. Microsoft Presidio for named-entity personal data (names, addresses) is on the roadmap. OCR looks at one frame every 3 seconds of kept footage, so a secret shown for less than that can be missed. A hit is blurred from the sample before it to the sample after it (3 s either side), so text that appears or goes away between two samples is still covered; the cost is some extra blur around it.
 
@@ -43,7 +43,8 @@ The whole `[scan]` section.
 
 - Input: `work/edl.json`, `work/sentences.json`, `work/ingest.json` (OCR samples the main rush at its picture offset).
 - `work/scan.json`: `{enabled, policy, hits, review}`. Each hit has a kind (`secret`, `pii`, `word`), the rule name, the matched text, and the sentence id or source time.
-- With `on_hit = "cut"` the stage rewrites `work/edl.json` without the hit sentences.
+- With `on_hit = "cut"` the stage rewrites `work/edl.json` without the hit sentences. It checks every sentence of the transcript, not only the kept ones, and records the dropped ones in `work/scan.json` (`dropped_sentences`, with the `transcript_digest` they belong to). The cut applies them after every `keep` in `edits.json`, so a keep cannot bring a sentence with a secret back, and a cut re-run leaves it out too.
+- `work/scan.json` `prohibited`: the source spans `[t0, t1, why]` no output may read (`scan` for a dropped sentence, `redact` for a redaction box).
 - `work/redact.json`: `{boxes: [{rush, t0, t1, x, y, w, h, origin}]}`. Boxes are normalised to the source frame; `t0`/`t1` are **output** seconds (source time mapped through the EDL, so a hit that spans a cut becomes one box per kept piece). `origin` is `ocr` or `edits`. OCR boxes are padded by `scan.redact_pad`; boxes from `edits.json` are used as given.
 - `work/scan.json` also has `redacted`: the blurred hits with their rule and a masked match (the fixed placeholder `[masked]`: neither text nor length); the secret text is not written for them. `qa` lists them under `info.redactions`.
 - `work/scan_frames/` holds the frames used for OCR.
@@ -66,7 +67,7 @@ Limits: on-screen redaction needs `scan.ocr = true`; a secret spoken in the tran
 
 ## GPU and hardware
 
-CPU in v0.1. OCR runs on the default ONNX Runtime provider. The hardware table lists ONNX backends for this stage (cuda, rocm, directml, metal, openvino, cpu), but the stage does not select among them yet.
+OCR runs on the default ONNX Runtime provider. The hardware table lists ONNX backends for this stage (cuda, rocm, directml, metal, openvino, cpu), but the stage does not select among them yet.
 
 ## How to drive it
 

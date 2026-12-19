@@ -6,12 +6,7 @@ video, crops them on the speaker's face, re-places captions and graphics for a p
 ## You need
 
 - A recording with speech (talking head, podcast, tutorial).
-- Rushes with transcription and face finding:
-
-  ```bash
-  pipx install "rushes[asr,align,face]"
-  rushes models fetch --core
-  ```
+- Rushes installed for your own footage ([install](../how-to/install.md#pick-your-install)).
 
 ## Steps
 

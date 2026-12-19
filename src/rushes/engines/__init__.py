@@ -31,6 +31,7 @@ CORE_MODULES: tuple[str, ...] = (
     "rushes.engines.graphics_cinetic",
     "rushes.engines.depth",
     "rushes.engines.asr",
+    "rushes.engines.audiotag",
 )
 
 

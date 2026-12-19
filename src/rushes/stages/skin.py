@@ -294,6 +294,25 @@ def skin_device(setting: str = "auto", accel: str = "auto"):  # noqa: ANN201 - (
     return device, f"torch:{device.type}"
 
 
+def _reserve_gpu(ctx: Ctx, device, name: str):  # noqa: ANN001, ANN202 - (torch.device | None, name)
+    """Hold the run's GPU lease (`rushes.lease`) before the frames go to ``device``: skin runs PyTorch itself, not
+    through an engine. A GPU another run holds is waited for, then (or at once) skin takes the NumPy path with a
+    ``device_busy`` warning, per ``hardware.remote_busy``; ``fail`` stops the stage."""
+    from .. import lease  # noqa: PLC0415
+    from ..engines.ports import EngineError  # noqa: PLC0415
+
+    try:
+        lease.for_stage(ctx, device.type)
+    except EngineError as e:
+        if not e.fallback or e.notice is None:
+            raise StageFailed(e.message, kind="engine_unavailable", fix=e.fix or "") from None
+        note = lease.fallback_notice(ctx, e.notice, "skin", None, name, "cpu")
+        notices = ctx.state.setdefault("stages", {}).setdefault(ctx.stage or "skin", {}).setdefault("notices", [])
+        notices.append(note)
+        return None, "cpu"
+    return device, name
+
+
 def _torch_file() -> str:
     from ..picture import skin_torch  # noqa: PLC0415
 
@@ -1612,6 +1631,8 @@ def skin(ctx: Ctx) -> None:
     if work_shape(fmt["size"], work_height) is not None:  # only when it changes the pixels (cache keys stay otherwise)
         params["work_height"] = work_height
     device, device_name = skin_device(str(ctx.p("skin.device", "auto") or "auto"), str(ctx.p("hardware.accel", "auto")))
+    if device is not None and device.type != "cpu":
+        device, device_name = _reserve_gpu(ctx, device, device_name)
     if device_name != "cpu":  # progress and done events say what runs the frames, not the stage's default cpu lane
         ctx.events.set_lane(f"cpu + gpu:{device_name}")
     writer = writes_mezzanine(ctx, "skin")

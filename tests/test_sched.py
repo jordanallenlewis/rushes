@@ -313,6 +313,34 @@ def test_a_fallback_never_waits_on_its_own_claim():
     assert ex.run().ok
 
 
+def test_a_parked_stage_lends_its_slot_and_gets_it_back():
+    """Lease review (finding 9): a stage waiting for a GPU another run holds gives up its CPU slot and memory claim
+    (another stage runs meanwhile), says what it waits on, and is admitted again before it goes on."""
+    b_done = threading.Event()
+    states: list[tuple[str, str, list[str]]] = []
+    spans: dict[str, list[float]] = {}
+    ex: Executor
+
+    def run_one(n, pl):
+        if n == "a":
+            with ex.parked("a", "lease:gpu"):
+                assert b_done.wait(5), "the parked stage kept its slot"
+            spans["a"] = [time.monotonic()]
+        else:
+            spans["b"] = [time.monotonic()]
+            time.sleep(0.2)
+            b_done.set()
+        return True
+
+    ex = Executor(
+        ["a", "b"], {}, lambda n: Placement("cpu", 3.0), run_one, slots=lambda lane: 1, budget_gb=4.0,
+        on_state=lambda n, s, pl, w: states.append((n, s, list(w))),
+    )  # fmt: skip
+    assert ex.run().ok
+    assert ("a", "waiting", ["lease:gpu"]) in states and spans["b"][0] < spans["a"][0]
+    assert states.index(("a", "waiting", ["lease:gpu"])) < [i for i, x in enumerate(states) if x[:2] == ("a", "running")][-1]
+
+
 def test_an_interrupted_run_stops_its_threads_and_children_before_it_returns(tmp_path):
     """Review: Ctrl-C reaches only the main thread. The runner cancels (no new child process starts), kills every
     child a stage or placement thread started (ffmpeg included, not only plugins) and joins those threads before the

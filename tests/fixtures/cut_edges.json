@@ -1,0 +1,561 @@
+{
+ "_about": "Cut-edge drag cases (#602) shared by tests/test_cut_edges_cases.py (rushes.feedback.edge_effect and apply) and ui/tests/unit/cut-edges.test.ts (lib/cutEdges.ts dragEdge): one rule, one set of cases. piece: index into the pack's cuts; edge in/out dragged to take time t; edits: edits.json before; expect.refuse: nothing (no change) or every (it would leave out every sentence of the piece); expect.edits: edits.json after (checked in Python only). The packs come from rushes.review_pack.pack, trimmed to the fields the rule reads.",
+ "packs": {
+  "split": {
+   "source_duration": 10.0,
+   "cuts": [
+    {
+     "id": "cut:0186d7ed38",
+     "rev": "db407f11",
+     "rush": "main",
+     "src0": 0.4,
+     "src1": 2.12,
+     "out0": 0.0,
+     "out1": 1.72,
+     "sids": [
+      0
+     ],
+     "sentences": [
+      {
+       "sid": 0,
+       "src0": 0.5,
+       "src1": 1.925
+      }
+     ]
+    },
+    {
+     "id": "cut:4d901b4ab2",
+     "rev": "24227028",
+     "rush": "main",
+     "src0": 4.4,
+     "src1": 5.2,
+     "out0": 1.72,
+     "out1": 2.52,
+     "sids": [
+      2
+     ],
+     "sentences": [
+      {
+       "sid": 2,
+       "src0": 4.5,
+       "src1": 5.925
+      }
+     ]
+    },
+    {
+     "id": "cut:20e678acc1",
+     "rev": "265048dd",
+     "rush": "main",
+     "src0": 5.4,
+     "src1": 8.0,
+     "out0": 2.52,
+     "out1": 5.12,
+     "sids": [
+      2,
+      3
+     ],
+     "sentences": [
+      {
+       "sid": 2,
+       "src0": 4.5,
+       "src1": 5.925
+      },
+      {
+       "sid": 3,
+       "src0": 6.5,
+       "src1": 7.925
+      }
+     ]
+    }
+   ],
+   "removed": [
+    {
+     "id": "removed:1b90226ed2",
+     "rev": "1d3eaaac",
+     "sid": 1,
+     "src0": 2.5,
+     "src1": 3.925,
+     "text": "five six seven eight.",
+     "reasons": [
+      "retake"
+     ]
+    }
+   ],
+   "trims": [
+    {
+     "id": "trim:3e0abccc13",
+     "rev": "69f49480",
+     "rush": "main",
+     "action": "cut",
+     "why": null,
+     "src0": 5.2,
+     "src1": 5.4,
+     "cut0": 5.2,
+     "cut1": 5.4,
+     "ref": "trim:main:5200-5400"
+    }
+   ]
+  },
+  "cut3": {
+   "source_duration": 10.0,
+   "cuts": [
+    {
+     "id": "cut:0186d7ed38",
+     "rev": "db407f11",
+     "rush": "main",
+     "src0": 0.4,
+     "src1": 2.12,
+     "out0": 0.0,
+     "out1": 1.72,
+     "sids": [
+      0
+     ],
+     "sentences": [
+      {
+       "sid": 0,
+       "src0": 0.5,
+       "src1": 1.925
+      }
+     ]
+    },
+    {
+     "id": "cut:d1446fdd6d",
+     "rev": "24227028",
+     "rush": "main",
+     "src0": 4.4,
+     "src1": 6.0,
+     "out0": 1.72,
+     "out1": 3.32,
+     "sids": [
+      2
+     ],
+     "sentences": [
+      {
+       "sid": 2,
+       "src0": 4.5,
+       "src1": 5.925
+      }
+     ]
+    }
+   ],
+   "removed": [
+    {
+     "id": "removed:1b90226ed2",
+     "rev": "1d3eaaac",
+     "sid": 1,
+     "src0": 2.5,
+     "src1": 3.925,
+     "text": "five six seven eight.",
+     "reasons": [
+      "retake"
+     ]
+    },
+    {
+     "id": "removed:54872d56cf",
+     "rev": "1afceae7",
+     "sid": 3,
+     "src0": 6.5,
+     "src1": 7.925,
+     "text": "thirteen fourteen fifteen sixteen.",
+     "reasons": [
+      "edits.json"
+     ]
+    }
+   ],
+   "trims": []
+  },
+  "kept1": {
+   "source_duration": 10.0,
+   "cuts": [
+    {
+     "id": "cut:aaf13d99fd",
+     "rev": "918c7b12",
+     "rush": "main",
+     "src0": 2.04,
+     "src1": 8.0,
+     "out0": 0.0,
+     "out1": 5.96,
+     "sids": [
+      1,
+      2,
+      3
+     ],
+     "sentences": [
+      {
+       "sid": 1,
+       "src0": 2.5,
+       "src1": 3.925,
+       "reasons": [
+        "retake"
+       ]
+      },
+      {
+       "sid": 2,
+       "src0": 4.5,
+       "src1": 5.925
+      },
+      {
+       "sid": 3,
+       "src0": 6.5,
+       "src1": 7.925
+      }
+     ]
+    }
+   ],
+   "removed": [
+    {
+     "id": "removed:8909f15c39",
+     "rev": "afd1933b",
+     "sid": 0,
+     "src0": 0.5,
+     "src1": 1.925,
+     "text": "one two three four.",
+     "reasons": [
+      "not wholly inside a kept piece (words engine)"
+     ]
+    }
+   ],
+   "trims": [
+    {
+     "id": "trim:4baf450134",
+     "rev": "d7c92eac",
+     "rush": "main",
+     "action": "keep",
+     "why": "veto",
+     "src0": 2.1,
+     "src1": 2.3,
+     "cut0": null,
+     "cut1": null,
+     "ref": "trim:main:2100-2300"
+    }
+   ]
+  }
+ },
+ "cases": [
+  {
+   "name": "a split piece's start that did not move changes nothing",
+   "pack": "split",
+   "piece": 1,
+   "edge": "in",
+   "t": 4.4,
+   "edits": {},
+   "expect": {
+    "refuse": "nothing",
+    "back": [],
+    "gone": [],
+    "trims": [],
+    "drop_trims": [],
+    "clamped": false,
+    "edits": {}
+   }
+  },
+  {
+   "name": "a split piece's end that did not move changes nothing",
+   "pack": "split",
+   "piece": 1,
+   "edge": "out",
+   "t": 5.2,
+   "edits": {},
+   "expect": {
+    "refuse": "nothing",
+    "back": [],
+    "gone": [],
+    "trims": [],
+    "drop_trims": [],
+    "clamped": false,
+    "edits": {}
+   }
+  },
+  {
+   "name": "the other part's start that did not move changes nothing",
+   "pack": "split",
+   "piece": 2,
+   "edge": "in",
+   "t": 5.4,
+   "edits": {},
+   "expect": {
+    "refuse": "nothing",
+    "back": [],
+    "gone": [],
+    "trims": [],
+    "drop_trims": [],
+    "clamped": false,
+    "edits": {}
+   }
+  },
+  {
+   "name": "the end dragged in past sentence 3 drops sentence 3 only, not the split sentence",
+   "pack": "split",
+   "piece": 2,
+   "edge": "out",
+   "t": 7.0,
+   "edits": {},
+   "expect": {
+    "refuse": null,
+    "back": [],
+    "gone": [
+     3
+    ],
+    "trims": [],
+    "drop_trims": [],
+    "clamped": false,
+    "edits": {
+     "cut": [
+      3
+     ]
+    }
+   }
+  },
+  {
+   "name": "the start dragged in short of the middle of the split sentence's part keeps it",
+   "pack": "split",
+   "piece": 2,
+   "edge": "in",
+   "t": 5.6,
+   "edits": {},
+   "expect": {
+    "refuse": "nothing",
+    "back": [],
+    "gone": [],
+    "trims": [],
+    "drop_trims": [],
+    "clamped": false,
+    "edits": {}
+   }
+  },
+  {
+   "name": "the start dragged in past the middle of the split sentence's part leaves it out",
+   "pack": "split",
+   "piece": 2,
+   "edge": "in",
+   "t": 5.8,
+   "edits": {},
+   "expect": {
+    "refuse": null,
+    "back": [],
+    "gone": [
+     2
+    ],
+    "trims": [],
+    "drop_trims": [],
+    "clamped": false,
+    "edits": {
+     "cut": [
+      2
+     ]
+    }
+   }
+  },
+  {
+   "name": "the start dragged past the only sentence's part is refused: reject the piece",
+   "pack": "split",
+   "piece": 1,
+   "edge": "in",
+   "t": 4.9,
+   "edits": {},
+   "expect": {
+    "refuse": "every",
+    "back": [],
+    "gone": [],
+    "trims": [],
+    "drop_trims": [],
+    "clamped": false,
+    "edits": {}
+   }
+  },
+  {
+   "name": "the start dragged out past a removed sentence's middle brings it back",
+   "pack": "split",
+   "piece": 1,
+   "edge": "in",
+   "t": 3.0,
+   "edits": {},
+   "expect": {
+    "refuse": null,
+    "back": [
+     1
+    ],
+    "gone": [],
+    "trims": [],
+    "drop_trims": [],
+    "clamped": false,
+    "edits": {
+     "keep": [
+      1
+     ]
+    }
+   }
+  },
+  {
+   "name": "the end dragged out stops at the next piece and keeps the filler between",
+   "pack": "split",
+   "piece": 1,
+   "edge": "out",
+   "t": 6.0,
+   "edits": {},
+   "expect": {
+    "refuse": null,
+    "back": [],
+    "gone": [],
+    "trims": [
+     "trim:main:5200-5400"
+    ],
+    "drop_trims": [],
+    "clamped": true,
+    "edits": {
+     "keep_trims": [
+      "trim:main:5200-5400"
+     ]
+    }
+   }
+  },
+  {
+   "name": "the start dragged out stops at the piece before and keeps the filler between",
+   "pack": "split",
+   "piece": 2,
+   "edge": "in",
+   "t": 4.0,
+   "edits": {},
+   "expect": {
+    "refuse": null,
+    "back": [],
+    "gone": [],
+    "trims": [
+     "trim:main:5200-5400"
+    ],
+    "drop_trims": [],
+    "clamped": true,
+    "edits": {
+     "keep_trims": [
+      "trim:main:5200-5400"
+     ]
+    }
+   }
+  },
+  {
+   "name": "an unsplit piece's start dragged past its only sentence is refused",
+   "pack": "split",
+   "piece": 0,
+   "edge": "in",
+   "t": 1.5,
+   "edits": {},
+   "expect": {
+    "refuse": "every",
+    "back": [],
+    "gone": [],
+    "trims": [],
+    "drop_trims": [],
+    "clamped": false,
+    "edits": {}
+   }
+  },
+  {
+   "name": "dragging back out over a sentence only edits.json cuts lets go of the cut",
+   "pack": "cut3",
+   "piece": 1,
+   "edge": "out",
+   "t": 8.0,
+   "edits": {
+    "cut": [
+     3
+    ]
+   },
+   "expect": {
+    "refuse": null,
+    "back": [
+     3
+    ],
+    "gone": [],
+    "trims": [],
+    "drop_trims": [],
+    "clamped": false,
+    "edits": {}
+   }
+  },
+  {
+   "name": "dragging in past a vetoed filler lets go of the veto",
+   "pack": "kept1",
+   "piece": 0,
+   "edge": "in",
+   "t": 2.4,
+   "edits": {
+    "keep": [
+     1
+    ],
+    "keep_trims": [
+     "trim:main:2100-2300"
+    ]
+   },
+   "expect": {
+    "refuse": null,
+    "back": [],
+    "gone": [],
+    "trims": [],
+    "drop_trims": [
+     "trim:main:2100-2300"
+    ],
+    "clamped": false,
+    "edits": {
+     "keep": [
+      1
+     ]
+    }
+   }
+  },
+  {
+   "name": "dragging back in past a kept retake lets go of the keep and the veto",
+   "pack": "kept1",
+   "piece": 0,
+   "edge": "in",
+   "t": 4.0,
+   "edits": {
+    "keep": [
+     1
+    ],
+    "keep_trims": [
+     "trim:main:2100-2300"
+    ]
+   },
+   "expect": {
+    "refuse": null,
+    "back": [],
+    "gone": [
+     1
+    ],
+    "trims": [],
+    "drop_trims": [
+     "trim:main:2100-2300"
+    ],
+    "clamped": false,
+    "edits": {}
+   }
+  },
+  {
+   "name": "a sentence kept by hand with no cut flag is cut when the end passes it",
+   "pack": "kept1",
+   "piece": 0,
+   "edge": "out",
+   "t": 7.0,
+   "edits": {
+    "keep": [
+     3
+    ]
+   },
+   "expect": {
+    "refuse": null,
+    "back": [],
+    "gone": [
+     3
+    ],
+    "trims": [],
+    "drop_trims": [],
+    "clamped": false,
+    "edits": {
+     "cut": [
+      3
+     ]
+    }
+   }
+  }
+ ]
+}

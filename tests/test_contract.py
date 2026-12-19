@@ -287,7 +287,7 @@ def test_stage_fingerprints_leave_out_the_cli():
     for stage in stages:
         mods = fingerprint_modules(f"rushes.stages.{stage}")
         assert "rushes.cli" not in mods and "rushes.draft" not in mods, stage
-        assert "rushes.compute" not in mods and "rushes.utilization" not in mods, stage
+        assert not {"rushes.compute", "rushes.utilization", "rushes.lease", "rushes.toolreport"} & set(mods), stage
     for stage in ("analyze", "matte", "skin", "bokeh"):
         assert not {"hardware.threads", "hardware.reserve_cores"} & set(stages[stage].reads)
     # 24 at v0.3 R1 (58 with the CLI edge); 31 with the scheduler/take store; 33 with secrets; 37 with lip-sync probe;

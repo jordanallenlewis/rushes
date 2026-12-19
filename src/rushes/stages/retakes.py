@@ -12,25 +12,45 @@ from ..util import log, norm_words, restarts
 LLM_LABELS = ("false_start", "tangent", "aside_to_editor", "filler")
 
 
+ASIDE_WORDS = 2  # a sentence this short right before talk aimed at the editor ("Oops.", "Sorry, sorry.") is part of it
+
+
 def flag_sentences(
     sents: list[dict], filler: set[str], editor: list[str], min_shared: int = 3, fragments: bool = False
 ) -> dict[int, list[str]]:
     """Per sentence id -> flags. A sentence restarted by one of the next two with >= min_shared identical opening words is
-    the dropped take ("last take wins")."""
+    the dropped take ("last take wins").
+
+    How the recogniser splits sentences must not change the edit: talk aimed at the editor takes a short sentence
+    right before it with it ("Oops." then "Let me say that again."), a restart looks past those asides and past pure
+    filler to the next two spoken sentences, and fillers at a sentence's start ("Um, long silences ...") do not hide
+    the restart of its opening words."""
     ed = [re.compile(p, re.I) for p in editor]
     flags: dict[int, list[str]] = {s["id"]: [] for s in sents}
+    words = [norm_words(s["text"]) for s in sents]
     for i, s in enumerate(sents):
-        w = norm_words(s["text"])
+        w = words[i]
         if not w or all(x in filler for x in w):
             flags[s["id"]].append("filler")
         if any(r.search(s["text"]) for r in ed):
             flags[s["id"]].append("editor")
-        for j in (i + 1, i + 2):
-            if j >= len(sents):
+            if i and 0 < len(words[i - 1]) <= ASIDE_WORDS and not flags[sents[i - 1]["id"]]:
+                flags[sents[i - 1]["id"]].append("editor")
+
+    def opening(w: list[str]) -> list[str]:
+        k = 0
+        while k < len(w) and w[k] in filler:
+            k += 1
+        return w[k:]
+
+    spoken = [i for i, s in enumerate(sents) if not {"editor", "filler"} & set(flags[s["id"]])]
+    for n, i in enumerate(spoken):
+        for j in spoken[n + 1 : n + 3]:
+            if restarts(opening(words[i]), opening(words[j]), min_shared):
+                flags[sents[i]["id"]].append("retake")
                 break
-            if restarts(w, norm_words(sents[j]["text"]), min_shared):
-                flags[s["id"]].append("retake")
-                break
+    for i, s in enumerate(sents):
+        w = words[i]
         if fragments and 0 < len(w) <= 3 and not re.search(r"[.?!]$", s["text"]) and i + 1 < len(sents):
             flags[s["id"]].append("fragment")
     return flags

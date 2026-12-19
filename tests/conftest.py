@@ -20,6 +20,8 @@ os.environ.pop("RUSHES_SERIAL", None)
 # CI runs deterministic only: no test probes a developer's local LLM server (tests that want one turn this on and
 # start their own fake, tests/fake_llm.py)
 os.environ["RUSHES_LLM_DETECT"] = "0"
+# nor does `rushes doctor` start the agent programs (claude, codex, ...) a developer has on PATH
+os.environ["RUSHES_AGENT_DETECT"] = "0"
 
 
 def _import_every_stage() -> None:
@@ -112,8 +114,10 @@ def _isolated_user_cache(tmp_path, monkeypatch, request):
 
     reset_probes()  # cached local-LLM endpoint answers never cross tests either
     monkeypatch.setenv("RUSHES_LLM_DETECT", "0")
+    monkeypatch.setenv("RUSHES_AGENT_DETECT", "0")
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg-cache"))
     monkeypatch.setenv("RUSHES_CACHE", str(tmp_path / "user-cache"))
+    monkeypatch.setenv("RUSHES_LEASE_DIR", str(tmp_path / "leases"))  # never the developer's real GPU lease
     real = request.node.get_closest_marker("slow") is not None
     monkeypatch.setenv("RUSHES_MODELS", _REAL_MODELS if real else str(tmp_path / "models"))
     if request.node.get_closest_marker("node") is not None:
