@@ -592,6 +592,10 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 
     generate_settings = prof.section("generate") if prof is not None else {}
     data["generate"] = provider_status(generate_settings)
+    from .agent import detect as agent_detect  # noqa: PLC0415
+
+    data["agents"] = agent_detect.agents()
+    data["local_model"] = agent_detect.local_model(prof.section("llm") if prof is not None else None)
     if getattr(args, "run", None):
         from .examples_check import example_hint  # noqa: PLC0415
 
@@ -633,6 +637,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
             f"{p['id']} ({'/'.join(p['capabilities'])}{'' if p['available'] else ', unavailable'})" for p in data["generate"]
         )
     )
+    L.extend(agent_detect.lines(data["agents"], data["local_model"]))
     if caps["node"]:
         L.append(f"node: {caps['node']} (HyperFrames motion graphics need >= 22.19)")
     hf = data["hyperframes"]

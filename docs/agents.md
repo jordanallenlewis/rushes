@@ -5,7 +5,9 @@ in the loop at run time.
 
 ## The loop
 
-1. `rushes doctor --json`: know what the machine can do.
+1. `rushes doctor --json`: know what the machine can do. Its `agents` list names the agent programs on
+   `PATH` (version, whether `rushes agent` has an adapter, sign-in state where the program documents a check) and
+   `local_model` names the model server `llm.provider = "auto"` would use. It only reports.
 2. `rushes profile list --json`, pick the closest profile; `rushes profile new <name> --extends <closest>` for a new format.
 3. `rushes run <take> --profile <name> --json`: returns the envelope below with the stage table in `data`. Add
    `--events -` to get progress events as JSON lines first, with the envelope as the last line ([reference/events.md](reference/events.md)).

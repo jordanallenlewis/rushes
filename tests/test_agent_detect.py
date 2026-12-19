@@ -1,0 +1,136 @@
+"""`rushes doctor` lists the agent programs and the local model server a machine already has, and only reports them."""
+
+from __future__ import annotations
+
+import json
+import os
+import time
+
+import pytest
+
+from rushes import llm
+from rushes.agent import ADAPTERS, detect
+from rushes.agent.detect import AgentCLI
+from rushes.cli import main
+
+pytestmark = pytest.mark.skipif(os.name != "posix", reason="the stand-in programs are shell scripts")
+
+
+def program(folder, name: str, body: str) -> None:
+    f = folder / name
+    f.write_text("#!/bin/sh\n" + body + "\n")
+    f.chmod(0o755)
+
+
+@pytest.fixture
+def path(tmp_path, monkeypatch):
+    folder = tmp_path / "bin"
+    folder.mkdir()
+    monkeypatch.setenv("PATH", f"{folder}:/usr/bin:/bin")
+    return folder
+
+
+def one(cli: AgentCLI, timeout: float = 5.0) -> dict:
+    return detect.agents((cli,), timeout=timeout)[0]
+
+
+def test_a_normal_program_reports_its_version(path):
+    program(path, "demo-agent", 'echo "demo-agent-cli 1.22.3 (build 9)"')
+    assert one(AgentCLI("demo", "demo-agent")) == {
+        "id": "demo",
+        "command": "demo-agent",
+        "installed": True,
+        "version": "1.22.3",
+        "problem": None,
+        "login": "unknown",
+        "adapter": False,
+    }
+
+
+def test_a_missing_program_is_a_row_not_an_error(path):
+    row = one(AgentCLI("demo", "demo-agent"))
+    assert row["installed"] is False and row["version"] is None and row["problem"] is None
+
+
+def test_programs_that_hang_cost_one_timeout_together(path):
+    for n in ("a", "b", "c"):
+        program(path, f"slow-{n}", "sleep 30 & sleep 30")  # a child that keeps the output pipe open too
+    t = time.monotonic()
+    rows = detect.agents(tuple(AgentCLI(n, f"slow-{n}") for n in ("a", "b", "c")), timeout=0.5)
+    assert time.monotonic() - t < 10
+    assert [r["installed"] for r in rows] == [True] * 3
+    assert all("did not answer" in r["problem"] and r["version"] is None for r in rows)
+
+
+def test_a_broken_program_reports_its_exit_code(path):
+    program(path, "demo-agent", "echo 9.9.9; exit 3")
+    row = one(AgentCLI("demo", "demo-agent", login_args=("login", "status")))
+    assert row["version"] is None and "code 3" in row["problem"] and row["login"] == "unknown"
+
+
+def test_a_file_that_cannot_start_is_reported(path):
+    f = path / "demo-agent"
+    f.write_bytes(b"\x7fELF broken")
+    f.chmod(0o755)
+    assert one(AgentCLI("demo", "demo-agent"))["problem"]
+
+
+@pytest.mark.parametrize(("code", "login"), [(0, "signed-in"), (1, "signed-out"), (2, "unknown")])
+def test_login_comes_from_the_exit_code_and_its_output_is_dropped(path, code, login):
+    body = f'if [ "$1" = login ]; then echo someone@example.com; exit {code}; fi; echo 2.0.1'
+    program(path, "demo-agent", body)
+    row = one(AgentCLI("demo", "demo-agent", login_args=("login", "status")))
+    assert row["login"] == login and "example.com" not in json.dumps(row)
+
+
+def test_login_output_never_reaches_rushes(path, monkeypatch):
+    program(path, "demo-agent", "echo 2.0.1")
+    seen = []
+    real = detect.procs.run_group
+    monkeypatch.setattr(detect.procs, "run_group", lambda c, **k: seen.append(real(c, **k)) or seen[-1])
+    one(AgentCLI("demo", "demo-agent", login_args=("login", "status")))
+    assert seen[0].stdout and seen[1].stdout is None and seen[1].stderr is None
+
+
+def test_every_adapter_for_a_real_program_is_in_the_table():
+    ids = [c.id for c in detect.KNOWN]
+    assert len(ids) == len(set(ids)) and set(ADAPTERS) - {"fake"} <= set(ids)
+
+
+def test_local_model_respects_every_opt_out(monkeypatch):
+    def never(*a, **k):
+        raise AssertionError("probed although detection is off")
+
+    monkeypatch.setattr(llm, "probe", never)
+    monkeypatch.delenv(llm.DETECT_ENV, raising=False)
+    assert detect.local_model(None)["url"] is None
+    assert detect.local_model({"provider": "none"})["url"] is None
+    assert detect.local_model({"detect": False})["url"] is None
+    monkeypatch.setenv(llm.DETECT_ENV, "0")
+    assert llm.DETECT_ENV in detect.local_model({})["why"]
+
+
+def test_reporting_a_local_model_does_not_claim_text_is_sent(monkeypatch):
+    said: list[str] = []
+    monkeypatch.delenv(llm.DETECT_ENV, raising=False)
+    monkeypatch.delenv("RUSHES_AGENT_GUARD", raising=False)
+    monkeypatch.setattr(llm, "log", said.append)
+    monkeypatch.setattr(llm, "_ANNOUNCED", set())
+    monkeypatch.setattr(llm, "probe", lambda *a, **k: (True, "demo-model"))
+    cfg = {"local_urls": ["http://127.0.0.1:9/v1"]}
+    assert detect.local_model(cfg)["model"] == "demo-model" and not said
+    llm.detect_local(cfg)  # a run that will use the server still says so
+    assert len(said) == 1
+
+
+def test_doctor_shows_both(path, monkeypatch, capsys):
+    program(path, "demo-agent", "echo 1.2.3")
+    monkeypatch.setattr(detect, "KNOWN", (AgentCLI("demo", "demo-agent"),))
+    monkeypatch.setattr(detect.agents, "__defaults__", (detect.KNOWN, 5.0))
+    monkeypatch.setenv(llm.DETECT_ENV, "0")
+    main(["doctor", "--json"])
+    data = json.loads(capsys.readouterr().out)["data"]
+    assert data["agents"][0]["version"] == "1.2.3" and data["local_model"]["url"] is None
+    main(["doctor"])
+    out = capsys.readouterr().out
+    assert "agent programs: demo 1.2.3 (not usable by `rushes agent` yet)" in out and "local model server: none" in out
