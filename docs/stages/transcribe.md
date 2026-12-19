@@ -12,7 +12,7 @@ Produces a word-timed transcript in master-audio time, then groups the words int
 
 ## Why this tool
 
-- **whisper.cpp** (MIT, Whisper weights MIT) runs on every hardware profile and is the default when a model is configured. `large-v3-turbo` is the recommended model.
+- **whisper.cpp** (MIT, Whisper weights MIT) runs on every hardware profile and is the default when a model is configured. `large-v3-turbo` is the recommended model. When the words will not be CTC-aligned (`transcribe.align` resolves to `none`), Rushes asks whisper-cli for DTW token times (`-dtw <preset>` from the model file name, with `-nfa`, since whisper.cpp v1.9.6 turns DTW off when flash attention is on): on 120 s of the public-domain NASA interview (small.en) word starts moved from a median 320 ms (p90 965 ms) to 160 ms (p90 370 ms) off the CTC onsets. A model file whose name does not say which Whisper it is (no `ggml-small.en.bin`-style name) keeps the heuristic times, with a log line.
 - **faster-whisper** (MIT) is the Python fallback: CPU int8, or CUDA float16. A remainder window under 2 mel frames at the end of the audio (left when a segment ends just before the end) is too short to align and gets no words.
 - **Sidecar** lets you reuse a transcript you already trust.
 
@@ -53,7 +53,7 @@ Environment: `RUSHES_WHISPER_BIN` (path to `whisper-cli`), `RUSHES_WHISPER_MODEL
 - `work/words.json`: `{schema, words: [{i, w, t0, t1}]}`.
 - `work/sentences.json`: `{schema, sentences: [{id, w0, w1, t0, t1, text}]}`.
 - `work/transcript.txt`: one line per sentence, `[id] start-end text`. Use this to read sentence ids for `edits.json`.
-- `work/transcribe.json`: engine used, counts, `timing` (`aligned`, `asr`, `sidecar`, `none`), `verbatim` and, when aligned, `alignment` (`words`, `aligned`, `coverage`, `unaligned_s`, `spread_s`). Aligned words keep the recogniser's times in `asr_t0`/`asr_t1`. `unheard` lists words the recogniser wrote that the audio does not hold (alignment found no letters for them where they would be, and every word around them aligns without them; a misheard word is never dropped): they are left out of `words.json`, so no caption, trim, chapter or description shows them. `work/voice16.wav` is the 16 kHz copy fed to the engine.
+- `work/transcribe.json`: engine used, counts, `timing` (`aligned`, `asr`, `sidecar`, `none`), `verbatim`, `dtw` (the whisper.cpp DTW preset used, or null for heuristic times; only when not CTC-aligned) and, when aligned, `alignment` (`words`, `aligned`, `coverage`, `unaligned_s`, `spread_s`). Aligned words keep the recogniser's times in `asr_t0`/`asr_t1`. `unheard` lists words the recogniser wrote that the audio does not hold (alignment found no letters for them where they would be, and every word around them aligns without them; a misheard word is never dropped): they are left out of `words.json`, so no caption, trim, chapter or description shows them. `work/voice16.wav` is the 16 kHz copy fed to the engine.
 
 Sidecar formats: JSON as `[{"w", "t0", "t1"}]` or `{"words": [...]}`; SRT and VTT cue text is spread evenly across the cue, so word timing from those is approximate.
 
