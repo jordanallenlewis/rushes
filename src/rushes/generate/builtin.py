@@ -73,6 +73,7 @@ class NoneProvider(Provider):
     capabilities = IMAGE
     limits = Limits()
     quality_rank = -1000
+    follows_prompt = False
 
     def available(self, settings: dict[str, Any] | None = None) -> bool:
         return True

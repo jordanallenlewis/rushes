@@ -402,6 +402,37 @@ def _cached(path: Path, prompt: str, seed: int | None, notices: list[str], ctx: 
     return GenResult(path, str(metadata["provider"]), metadata.get("model"), True, notices, prompt, seed)
 
 
+def _local_only(settings: dict[str, Any]) -> None:
+    """While ``generate.enabled`` is false, let ``auto`` try the providers that run on this machine (``auto`` adds
+    local providers only); ``generate.provider = "none"`` still means no generation."""
+    if not settings.get("enabled", False) and str(settings.get("provider") or "auto") != "none":
+        settings.update(enabled=True, provider="auto", preference=[])
+
+
+def image_ready(ctx: Any = None, *, local_only: bool = False, prompted: bool = False) -> tuple[str | None, list[str]]:
+    """The first image provider (other than the deterministic plate) that can run now, or None and why each that
+    was asked cannot. Cheap: nothing is generated. ``local_only`` and ``prompted`` as in ``image``."""
+    settings = _settings(ctx)
+    if local_only:
+        _local_only(settings)
+    reasons: list[str] = []
+    for provider in _provider_order(settings):
+        if provider.kind == ProviderKind.NONE or not provider.supports(Capability.IMAGE):
+            continue
+        if prompted and not provider.follows_prompt:
+            continue
+        own = _provider_settings(settings, provider)
+        if provider.available(own):
+            return provider.id, reasons
+        if reason := provider.unavailable_reason(own):
+            reasons.append(f"{provider.id}: {reason}")
+    if not reasons:
+        reasons.append(
+            "no local image model is installed" if local_only or settings.get("enabled") else "generate.enabled is false"
+        )
+    return None, reasons
+
+
 def image(
     prompt: str,
     size: tuple[int, int],
@@ -413,11 +444,13 @@ def image(
     cache_dir: Path | str | None = None,
     known_names: Iterable[str] = (),
     local_only: bool = False,
+    prompted: bool = False,
 ) -> GenResult:
     """Generate an image, trying configured providers in order and always ending at the deterministic plate.
 
     ``local_only``: while ``generate.enabled`` is false, still try the providers that run on this machine (never an
-    API or a CLI), each saying why when it cannot run. ``generate.provider = "none"`` still turns generation off."""
+    API or a CLI), each saying why when it cannot run. ``generate.provider = "none"`` still turns generation off.
+    ``prompted``: skip providers that do not draw what the prompt describes (a shader backdrop)."""
     known_names = tuple(known_names)
     try:
         width, height = int(size[0]), int(size[1])
@@ -431,8 +464,8 @@ def image(
         raise ValueError(f"generation reference does not exist: {missing[0]}")
     settings = _settings(ctx)
     settings["accent_colours"] = _accents(ctx)
-    if local_only and not settings.get("enabled", False) and str(settings.get("provider") or "auto") != "none":
-        settings.update(enabled=True, provider="auto", preference=[])  # auto adds local providers only
+    if local_only:
+        _local_only(settings)
     notices: list[str] = []
     try:
         safe_prompt = _safe_prompt(prompt, known_names)
@@ -454,6 +487,8 @@ def image(
     root.mkdir(parents=True, exist_ok=True)
     for provider in providers:
         if provider is None or not provider.supports(Capability.IMAGE):
+            continue
+        if prompted and not provider.follows_prompt and provider.kind != ProviderKind.NONE:
             continue
         if provider.limits.max_size and (width > provider.limits.max_size[0] or height > provider.limits.max_size[1]):
             notices.append(
@@ -965,6 +1000,7 @@ __all__ = [
     "ProviderKind",
     "all_providers",
     "image",
+    "image_ready",
     "music",
     "plate_prompt",
     "profile_settings",

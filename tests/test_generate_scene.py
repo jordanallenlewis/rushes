@@ -7,7 +7,7 @@ import types
 
 from PIL import Image
 
-from rushes.generate import image, providers
+from rushes.generate import image, image_ready, providers
 from rushes.generate import scene as scene_module
 from rushes.generate.providers import Capability, Generated, Limits, Provider, ProviderKind, Request
 from rushes.generate.scene import MODEL, SceneProvider
@@ -135,3 +135,32 @@ def test_an_unavailable_local_provider_says_why(monkeypatch, tmp_path):
     made = image("a sunny street", (64, 36), ctx={"generate": {"enabled": False}}, cache_dir=tmp_path, local_only=True)
     assert made.provider == "none"
     assert any(note.startswith("local:flux2-klein unavailable: ") for note in made.notices)
+
+
+def test_prompted_requests_skip_providers_that_ignore_the_prompt(tmp_path):
+    shader = _Fixed("fixed-shader")
+    shader.follows_prompt = False
+    providers.register(shader, replace=True)
+    try:
+        off = {"generate": {"enabled": False}}
+        assert image("a street", (64, 36), ctx=off, cache_dir=tmp_path, local_only=True).provider == "local:fixed-shader"
+        made = image("a street", (64, 36), ctx=off, cache_dir=tmp_path, local_only=True, prompted=True)
+        assert made.provider == "none"
+        assert image_ready(off, local_only=True, prompted=True)[0] is None
+    finally:
+        providers.unregister(shader.id)
+
+
+def test_image_ready_names_the_provider_or_says_why_not(monkeypatch):
+    monkeypatch.setattr("importlib.util.find_spec", lambda name: None)
+    monkeypatch.setattr(providers.get("local:flux2-klein"), "_reasons", {})
+    off = {"generate": {"enabled": False}}
+    ready, why = image_ready(off, local_only=True, prompted=True)
+    assert ready is None and any(line.startswith("local:flux2-klein: the scene model needs") for line in why)
+    assert image_ready(off) == (None, ["generate.enabled is false"])
+    local = _Fixed("fixed-scene")
+    providers.register(local, replace=True)
+    try:
+        assert image_ready(off, local_only=True, prompted=True)[0] == "local:fixed-scene"
+    finally:
+        providers.unregister(local.id)
