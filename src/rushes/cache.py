@@ -33,7 +33,7 @@ _SRC: dict[tuple[str, int, int], tuple[str, list[str]]] = {}  # (file, size, mti
 # pool sizing or sampling must not invalidate cached media whose bytes are independent of those choices.
 # Scheduling only: compute sizing, utilization sampling and the GPU lease (when and where work runs, never its bytes; a
 # busy-GPU fallback keys its result by the engine that ran) re-key no stage.
-_CODE_FINGERPRINT_EXCLUDE = frozenset({"rushes.compute", "rushes.utilization", "rushes.lease"})
+_CODE_FINGERPRINT_EXCLUDE = frozenset({"rushes.compute", "rushes.utilization", "rushes.lease", "rushes.toolreport"})
 # The generation layer (rushes#259) keys what it makes itself: every generated asset is cached under the hash of its
 # request (capability, provider, model, prompt, size, seed, settings), and a stage that asks for one carries the
 # generate.* settings in its key. Its transport code (HTTP, polling, auth) never changes the bytes of a given request,

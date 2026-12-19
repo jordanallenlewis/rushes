@@ -936,6 +936,7 @@ def graphics(ctx: Ctx) -> None:
             skipped += [{"kind": c["kind"], "reason": f"{c['why']}: {g['reason']}", "t": c["out0"]} for c in todo]
             _record(ctx, {"engine": None, "reason": msg, "cues": [], "skipped": skipped})
             return
+    named = (ctx.p("graphics.engine", "auto") or "auto") != "auto"
     brand = ctx.profile.section("brand_values")
     extra: dict[str, Any] = {"scale": H / 1080}
     if brand.get("accent_color"):
@@ -1039,8 +1040,11 @@ def graphics(ctx: Ctx) -> None:
             if kind not in told:
                 told.add(kind)
                 msg = f"graphics: {eng.manifest.id} does not draw {kind} cards; using the built-in renderer for them"
-                log(f"WARNING: {msg}")
-                ctx.events.notice("warning", msg)
+                if named:  # the profile asked for this engine by name; with "auto" the mix is the plan, not a problem
+                    log(f"WARNING: {msg}")
+                    ctx.events.notice("warning", msg)
+                else:
+                    log(msg)
         res, _backend, scratch = use.attempt(req, ctx)
         clip = gdir / f"{c['id']}.mov"
         shutil.copyfile(res.clip, clip)
@@ -1081,6 +1085,7 @@ def graphics(ctx: Ctx) -> None:
             {
                 **{k: c[k] for k in keep if k in c},
                 "reason": c["why"],
+                "engine": use.manifest.id,
                 "frames": n,
                 "box": bx,
                 "clip": str(clip),

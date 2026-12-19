@@ -695,6 +695,10 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 
         data["example_check"] = example_hint(Path(args.run))
     data["graphics"] = _graphics_status(data["hyperframes"])
+    from .toolreport import machine  # noqa: PLC0415
+
+    best = machine(prof.get if prof is not None else lambda key, default=None: default)
+    data["best_tools"] = {name: {"ready": ok, "fix": "" if ok else how} for name, (ok, how) in best.items()}
     from .hardware import gpu_programs  # noqa: PLC0415
     from .lease import gpu_program_lines  # noqa: PLC0415
 
@@ -754,6 +758,10 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     )
     g = data["graphics"]
     L.append("graphics: on" if g["on"] else f"graphics: off, {g['reason']}; run `{g['fix']}`")
+    L.append(
+        "first-choice tools: " + ", ".join(f"{n}{'' if t['ready'] else ' (not ready)'}" for n, t in data["best_tools"].items())
+    )
+    L.extend(f"  {n}: {t['fix']}" for n, t in data["best_tools"].items() if not t["ready"])
     L.extend(core_warn or ["core models: all fetched"])
     L.append("opencv: " + (", ".join(opencv) or "not installed"))
     L.extend(f"  warning: {w}" for w in opencv_warn)

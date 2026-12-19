@@ -1354,15 +1354,20 @@ def write_features(ctx: Ctx) -> None:
     summary, never a reason to fail the run."""
     if (load_state(ctx).get("stages", {}).get("qa") or {}).get("status") != "done":
         return
-    from . import features  # noqa: PLC0415
+    from . import features, toolreport  # noqa: PLC0415
 
     try:
-        doc = features.write(ctx.outdir, features.expected(ctx.p("qa.expect_features")))
+        rows = toolreport.collect(ctx.outdir, ctx.p)
+        doc = features.write(ctx.outdir, features.expected(ctx.p("qa.expect_features")), rows)
     except Exception as e:  # noqa: BLE001 - a summary must never fail finished work
         log(f"WARNING: out/features.json not written ({type(e).__name__}: {e})")
         return
     for name in (doc.get("expect") or {}).get("missing", []):
         log(f"features: WARNING: {features.message(name)}")
+    for row in rows:
+        log(f"tools: {toolreport.line(row)}")
+    for row in toolreport.attention(rows):
+        ctx.events.notice("warning", f"tools: {toolreport.line(row)}", fix=row["fix"] or None)
 
 
 def _run(

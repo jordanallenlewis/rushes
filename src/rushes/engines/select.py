@@ -84,6 +84,7 @@ def _resolve(  # noqa: ANN202
         )
     if choice == "auto":
         cands = [e for e in engines.values() if not e.manifest.explicit_only]
+        cands.sort(key=lambda e: not e.manifest.preferred)  # stable: the rest keep their registration order
     elif choice in engines:
         cands = [engines[choice]]
     elif "/" not in choice and f"{family}/{choice}" in engines:  # short name: matte.engine = "birefnet"

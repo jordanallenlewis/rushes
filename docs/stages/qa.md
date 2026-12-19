@@ -179,6 +179,10 @@ Sources: `moves` and `dissolves` from `work/moves.json` (plus camera-card dissol
 
 `qa.expect_features` lists what a video type should use: a section (`"broll"`, `"music"`, `"sfx"`, `"intro"`) or a dotted path into one (`"moves.push-in"`, `"graphics.lower-third"`, `"picture.bokeh"`, `"captions.emphasis"`). A name counts as used when its value is a positive count, true, a name, or a section with anything used. For the features made before qa, qa adds the warn-only gate `expect_features` (always under `warned`, never `failed`), a `notices` line and a `notice` event (kind `warning`) per missing name, naming the feature and the key, and `info.features` (`expected`, `missing`, `after_qa`). Thumbnails, shorts and titles are made after qa, so the run's end checks them; every missing name, of either kind, is listed in `out/features.json` `expect.missing`. A cached re-run keeps qa's earlier result and rewrites `out/features.json`.
 
+### Which tool did each job (`tools`)
+
+`out/features.json` `tools` has one row per job: motion graphics, sound effects, voice clean-up, background blur, generated B-roll and thumbnails. Each row names the first-choice tool (`best`), what ran (`used`), `status` (`best`, `fallback`, `off` in the profile, or `idle` when the job had nothing to do), `why`, and the `fix` that gives the job to the first choice. The run prints the rows at its end. When the first choice could run on this machine and something else did the job, the run also sends a `notice` event, so an installed tool is never left unused without a word. `rushes doctor` lists the same tools under `first-choice tools`.
+
 ## GPU and hardware
 
 CPU only. The checks use ffmpeg analysis filters and NumPy.

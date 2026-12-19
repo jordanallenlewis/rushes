@@ -329,7 +329,7 @@ sources = []
 
 [graphics]
 enabled = false
-engine = "graphics/hyperframes"
+engine = "auto"  # Cinetic where it is installed, else HyperFrames
 style = "clean"
 lower_third = { template = "lower-third/clean", at = "first_sentence", title = "", subtitle = "" }
 link_cards = true
