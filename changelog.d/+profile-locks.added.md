@@ -1,0 +1,1 @@
+Profiles can lock keys (`locks = [...]`), and Rushes can now set one key in a profile file by editing only that key's line, so the file keeps its comments. The edit also records the key's provenance and lock, and `rushes profile explain` marks a locked key `[locked]`. "Always" notes use this to write into a profile file.

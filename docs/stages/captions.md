@@ -8,7 +8,7 @@ Maps the transcript words onto output time, groups them into readable caption ch
 
 `captions.mode` selects `running` (that full-caption path, unchanged), `emphasis` (sparse spoken-word cards), or `off`.
 
-## v0.1 status
+## Status
 
 **Full.** Chunking rules, ASS styling, SRT and VTT, the lint report and placement (below) are done.
 
