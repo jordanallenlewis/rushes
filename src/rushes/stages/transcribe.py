@@ -575,9 +575,7 @@ def transcribe(ctx: Ctx) -> None:
             raise StageFailed("engine sidecar: put transcript.json / transcript.srt / transcript.vtt in the take folder")
         words = read_sidecar(side)
     elif eng == "whisper.cpp":
-        words = whisper_cpp(
-            ctx, wav16, prompt, language_out=language_record, context=context, dtw=amode != "ctc", ran_out=ran
-        )
+        words = whisper_cpp(ctx, wav16, prompt, language_out=language_record, context=context, dtw=amode != "ctc", ran_out=ran)
     elif eng == "faster-whisper":
         words = faster_whisper(ctx, wav16, prompt, language_out=language_record, context=context)
     else:
