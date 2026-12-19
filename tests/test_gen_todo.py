@@ -44,6 +44,8 @@ def test_render_marks_in_progress_and_summarises():
     assert "size S" in text and "bug" in text
     assert "Renders hang on macOS." in text and "More detail" not in text
     assert "/pulls)" in text and "pull/40" not in text  # a live link: a snapshot goes stale within hours
+    live = gen_todo.render([item(40, "A PR", pr=True)], "o/r", live=True)
+    assert "pull/40) A PR" in live and "/pulls)" not in live  # printed now, so the list is current
     assert "_Nothing open._" in text  # P0 and P2 are empty
 
 
