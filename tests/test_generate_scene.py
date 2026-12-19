@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 import types
+from importlib.machinery import ModuleSpec
 
 from PIL import Image
 
@@ -48,7 +49,8 @@ def _fake_stack(monkeypatch, *, gpu_gb: float, pipeline: bool = True, cached: bo
     for name, module in (("torch", torch), ("diffusers", diffusers), ("transformers", types.SimpleNamespace())):
         monkeypatch.setitem(sys.modules, name, module)
     monkeypatch.setitem(sys.modules, "huggingface_hub", hub)
-    monkeypatch.setattr("importlib.util.find_spec", lambda name: object())
+    # a real spec: coverage calls find_spec too and reads .origin
+    monkeypatch.setattr("importlib.util.find_spec", lambda name: ModuleSpec(name, None))
     monkeypatch.setattr(scene_module, "_PIPES", {})
     return calls
 

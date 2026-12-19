@@ -60,6 +60,14 @@ the AI and stay in control: every decision is yours to change, or you let it run
 - **The edit itself:** every cut has a reason you can read and overrule, and the timeline opens in Resolve, Premiere or
   Kdenlive.
 
+## Ways to use Rushes
+
+| Way | Status | For |
+|---|---|---|
+| **On your computer** (command line and studio) | Available now, free and open source | Anyone: it runs on a CPU and is faster with a GPU; start at the [quick start](#quick-start-60-seconds) |
+| **Rushes Cloud** ([rushes.cloud](https://rushes.cloud)) | Hosted, opening soon | People without a GPU, or who want to try it first |
+| **Desktop app** | Coming soon: planned, no download yet | Editing on your own computer without a terminal; see the [roadmap](docs/ROADMAP.md) and [which one to use](docs/explanation/surfaces.md) |
+
 ## Why Rushes
 
 1. **You're in the pilot seat, or hands-off.** Watch the run in the studio, change any decision (a cut, a
