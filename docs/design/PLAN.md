@@ -1,9 +1,6 @@
 # Rushes v0.2 to v1.0 implementation plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: use subagent-driven-development (recommended) or executing-plans to
-> implement this plan task by task. Steps use checkbox (`- [ ]`) syntax for tracking. Commit locally with the
-> repository's configured identity and no AI trailers of any kind; never push, open PRs or publish unless the
-> maintainer asks.
+> **Historical plan.** The checkboxes are not kept up to date. Pick work from the [issues](../../ROADMAP.md), not from here.
 
 **Goal:** take Rushes from a working v0.1 (CPU, simple picture) to a launched v1.0 with professional picture quality,
 four more formats, a publishing and analytics loop, and an open-source release.
@@ -745,7 +742,7 @@ user's own agent session (single pane of glass) through a provider-neutral `agen
 | D2 spike prototype | clickable prototype (recommended shape: local web UI from `rushes serve`, 127.0.0.1 only, wrapped in Tauri) on a real public-domain take, with the agent session inside it: live progress, draft + decision list, approve/reject, a note, partial re-run | latency from click to updated draft measured on CPU for a moved graphic, a rejected cut and a profile key change; a full in-app session (agent first pass, two rounds of visual feedback with partial re-runs, sign-off) with time per round; shell install size and memory per OS tried |
 | D3 go / no-go | written decision: shape (thin CLI client, local web UI + Tauri, or native toolkit), packaging per OS, licence check, engine work needed | decision recorded as an ADR; nothing in the UI that the CLI cannot do |
 
-### v0.3 track: creator in the driver's seat (North Star)
+### v0.3 track: the creator steers (North Star)
 
 Checked against the North Star in [DESIGN.md](DESIGN.md#north-star): the creator can shape every decision alongside the
 agent, or go fully hands-off. These items feed the D2 review screen and build on R2 decision ids, R3 feedback, R4

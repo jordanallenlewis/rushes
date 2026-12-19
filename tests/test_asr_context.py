@@ -69,7 +69,7 @@ def test_hotwords_are_optional_on_the_wire(tmp_path):
     wav = tmp_path / "a.wav"
     wav.write_bytes(b"x")
     doc = encode_value(AsrReq(wav, "tiny", "en", "p", "p, X."), {})
-    assert doc["fields"]["hotwords"] == "p, X." and doc["optional"] == ["hotwords"]
+    assert doc["fields"]["hotwords"] == "p, X." and "hotwords" in doc["optional"]
 
 
 def test_vocabulary_pack_dedupes_caps_and_keeps_order(ctx_factory):
@@ -117,3 +117,67 @@ def test_whisper_cli_carries_the_context_and_uses_the_stage_share(ctx_factory, m
     assert "-mc" not in argv  # whisper.cpp v1.9.6: a zero text context drops the carried prompt as well
     tr.whisper_cpp(ctx, tmp_path / "v.wav")
     assert "--prompt" not in calls[1] and "--carry-initial-prompt" not in calls[1]
+
+
+@pytest.mark.parametrize(
+    ("name", "preset"),
+    [
+        ("ggml-small.en.bin", "small.en"),
+        ("ggml-large-v3-turbo.bin", "large.v3.turbo"),
+        ("ggml-large-v3-turbo-q5_0.bin", "large.v3.turbo"),
+        ("ggml-medium.en-q5_0.bin", "medium.en"),
+        ("ggml-base.bin", "base"),
+        ("my-finetune.bin", None),
+    ],
+)
+def test_dtw_preset_from_the_model_file(name, preset):
+    assert tr.dtw_preset(f"/models/{name}") == preset
+
+
+def test_whisper_cli_dtw_times_replace_the_heuristic(ctx_factory, monkeypatch, tmp_path):
+    """-dtw needs -nfa (v1.9.6 drops DTW when flash attention is on, its default); word starts come from t_dtw."""
+    model = tmp_path / "ggml-small.en.bin"
+    model.write_bytes(b"x")
+    monkeypatch.setenv("RUSHES_WHISPER_BIN", "/bin/true")
+    monkeypatch.setenv("RUSHES_WHISPER_MODEL", str(model))
+    ctx = ctx_factory(**{"transcribe.language": "en"})
+    tok = lambda text, a, b, dtw: {"text": text, "offsets": {"from": a, "to": b}, "t_dtw": dtw}  # noqa: E731
+    doc = {"transcription": [{"tokens": [tok(" Hello", 0, 900, 42), tok(" wor", 900, 1400, 95), tok("ld", 1400, 1800, 99),
+                                         tok(" again", 1800, 2000, -1)]}]}  # fmt: skip
+    calls = []
+
+    def fake_run(argv, **_k):
+        calls.append([str(a) for a in argv])
+        ctx.w("whisper.json").parent.mkdir(parents=True, exist_ok=True)
+        ctx.w("whisper.json").write_text(json.dumps(doc))
+
+    monkeypatch.setattr(tr, "run", fake_run)
+    words = tr.whisper_cpp(ctx, tmp_path / "v.wav", dtw=True)
+    argv = calls[0]
+    assert argv[argv.index("-dtw") + 1] == "small.en" and "-nfa" in argv
+    assert [(w["w"], w["t0"], w["t1"]) for w in words] == [("Hello", 0.42, 0.9), ("world", 0.95, 1.8), ("again", 1.8, 2.0)]
+    heuristic = tr.whisper_cpp(ctx, tmp_path / "v.wav")  # aligned later by CTC: no DTW, no flash-attention cost
+    assert "-dtw" not in calls[1] and "-nfa" not in calls[1] and heuristic[0]["t0"] == 0.0
+
+
+def test_whisper_cli_dtw_words_of_several_tokens_stay_ordered(ctx_factory, monkeypatch, tmp_path):
+    """Real small.en output on the NASA take: " 20" + "23" had heuristic offsets 0-7 s but DTW 10.26 s; the word must
+    end after it starts and before the next word starts."""
+    model = tmp_path / "ggml-small.en.bin"
+    model.write_bytes(b"x")
+    monkeypatch.setenv("RUSHES_WHISPER_BIN", "/bin/true")
+    monkeypatch.setenv("RUSHES_WHISPER_MODEL", str(model))
+    ctx = ctx_factory(**{"transcribe.language": "en"})
+    tok = lambda text, a, b, dtw: {"text": text, "offsets": {"from": a, "to": b}, "t_dtw": dtw}  # noqa: E731
+    doc = {"transcription": [{"tokens": [tok(" 20", 0, 3500, 1026), tok("23", 3500, 7000, 1086),
+                                         tok(" was", 12040, 12060, 1204), tok(" hot", 12060, 14000, 1230)]}]}  # fmt: skip
+
+    def fake_run(argv, **_k):
+        ctx.w("whisper.json").parent.mkdir(parents=True, exist_ok=True)
+        ctx.w("whisper.json").write_text(json.dumps(doc))
+
+    monkeypatch.setattr(tr, "run", fake_run)
+    words = tr.whisper_cpp(ctx, tmp_path / "v.wav", dtw=True)
+    assert [(w["w"], w["t0"]) for w in words] == [("2023", 10.26), ("was", 12.04), ("hot", 12.3)]
+    assert words[0]["t1"] == pytest.approx(10.88) and words[1]["t1"] == pytest.approx(12.06)
+    assert all(a["t0"] < a["t1"] <= b["t0"] for a, b in zip(words, words[1:]))

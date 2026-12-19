@@ -2605,6 +2605,25 @@ models:
     Apache-2.0; LICENSE and NOTICE kept in the export repo), not an upstream release; upstream publishes PyTorch weights
     only. Input [1, 32, 3, H, W] (H, W multiples of 14), output [1, 32, H, W] relative disparity. URL pinned to an HF
     commit. Base and Large stay unregistered (CC-BY-NC-4.0).
+- id: ced-base-onnx
+  name: CED-Base audio tagger (AudioSet, 527 classes; ONNX export published by the model's authors)
+  licence: Apache-2.0
+  tier: core
+  used_by: rushes style audio (audiotag/ced-base engine) sound classes for kind and mood
+  files:
+  - name: model.onnx
+    url: https://huggingface.co/mispeech/ced-base/resolve/db3e14a8db4c21b56b165261c39649741a900e7f/model.onnx
+    sha256: 1cb33c4300b6c52ae099a5af72058982e673ec79862855961b8b8c10eeaba74c
+    size: 86870208
+  - name: config.json
+    url: https://huggingface.co/mispeech/ced-base/resolve/db3e14a8db4c21b56b165261c39649741a900e7f/config.json
+    sha256: ac55e3cecfd75f3cd2e1b1a22ad3f74b4b197655efd7e3a14dd5228293b32dfb
+    size: 25059
+  notes: Weights Apache-2.0 per the authors' model card (mispeech/ced-base, revision db3e14a, 2026-03-30). The CED
+    training code on GitHub (RicherMans/CED) is GPL-3.0 and is not used; Rushes runs only the ONNX graph, which takes a
+    16 kHz waveform and returns 527 sigmoid scores (labels in config.json id2label). Checked 2026-12-18 against LAION-CLAP
+    (Apache-2.0 weights, needs a text tower and tokenizer), BEATs and EfficientAT (MIT, no ONNX from the authors), PANNs (weights CC-BY-4.0)
+    and Dasheng (Apache-2.0, an encoder without a class head). URL pinned to an HF commit.
 - id: depth-anything-v2-small
   name: Depth Anything V2 Small ONNX (onnx-community export)
   licence: Apache-2.0

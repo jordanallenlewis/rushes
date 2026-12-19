@@ -1,0 +1,162 @@
+"""Picture holds: kept speech that runs on over another shot in the source (#400).
+
+A source can cut away while the presenter is still talking: a stylised glitch transition into a title card, or a card
+that starts a frame or two before the last word's voice has died away. The cut keeps the words, so the piece's source
+range crosses a hard picture cut (``analysis.json`` ``scenes``) into a shot that is not the presenter's. Every
+per-piece stage (matte, skin, bokeh) then works on that foreign picture, and the master shows it.
+
+`foreign_spans` splits a piece's source range at the scene cuts inside it and marks a stretch **foreign** when
+
+- it is a transition: a whole analysed second inside it changes as much as a hard cut on every sample
+  (``activity`` at or above `TRANSITION_ACTIVITY`, the analyze stage's ``SCENE_MIN``), or
+- the presenter is gone: fewer than half of its face-track samples hold a face,
+
+while another stretch of the same piece does show the presenter (a piece with no presenter anywhere, such as a screen
+recording, never holds; two camera angles of the presenter are both "own" shots and never hold).
+
+The cut stage stores each foreign stretch as a hold (``edl.json`` piece ``hold``: ``[k0, k1]`` frame offsets inside the
+piece) and logs it in ``work/decisions.json``. Every picture reader (render window path, fast path, Shorts) shows the
+last frame before the stretch in its place (the first frame after it when the stretch opens the piece), so the
+voice carries on over a still of the presenter and no frame of the other shot reaches the picture. B-roll placed over
+the span still covers it as before. qa ``scene_cut_in_piece`` fails a piece that crosses into a foreign stretch
+without a hold.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Sequence
+
+TRANSITION_ACTIVITY = 0.08  # mean luma change per sample over a whole second: a hard cut on every sample (SCENE_MIN)
+FACE_SHARE = 0.5  # a stretch shows the presenter when at least this share of its face samples has a face
+EDGE_S = 0.02  # a scene cut this close to a piece edge is the edge itself, not a crossing
+
+
+def interior_cuts(src0: float, src1: float, scenes: Iterable[float]) -> list[float]:
+    """Scene starts strictly inside ``[src0, src1)`` (not on its edges)."""
+    return sorted(float(s) for s in scenes if src0 + EDGE_S < float(s) < src1 - EDGE_S)
+
+
+def foreign_spans(
+    src0: float,
+    src1: float,
+    scenes: Iterable[float],
+    faces: Sequence[dict],
+    activity: Sequence[dict] = (),
+) -> list[tuple[float, float, str]]:
+    """``(a, b, reason)`` source stretches of ``[src0, src1)`` that show another shot; empty without a face track."""
+    cuts = interior_cuts(src0, src1, scenes)
+    if not cuts or not faces:
+        return []
+    bounds = [src0, *cuts, src1]
+    kinds: list[str | None] = []
+    for a, b in zip(bounds, bounds[1:]):
+        busy = [float(x["value"]) for x in activity if a <= float(x["t"]) and float(x["t"]) + 1.0 <= b]
+        if busy and min(busy) >= TRANSITION_ACTIVITY:  # one busy second is just the cut itself
+            kinds.append("transition")
+            continue
+        inside = [s for s in faces if a <= float(s["t"]) < b]
+        if not inside:  # shorter than a sample: the last sample before the cut that ends it (or the first after
+            # the cut that starts it, for the piece's last stretch) decides; a sample across the cut shows the other shot
+            before = [s for s in faces if float(s["t"]) < b]
+            after = [s for s in faces if float(s["t"]) >= a]
+            if b < src1 and before:
+                inside = [max(before, key=lambda s: float(s["t"]))]
+            elif after:
+                inside = [min(after, key=lambda s: float(s["t"]))]
+            else:
+                inside = [min(faces, key=lambda s: abs(float(s["t"]) - (a + b) / 2))]
+        share = sum(1 for s in inside if s.get("box")) / len(inside)
+        kinds.append(None if share >= FACE_SHARE else "no presenter")
+    if all(k is not None for k in kinds):
+        return []  # nothing of the presenter to hold
+    return [(a, b, k) for (a, b), k in zip(zip(bounds, bounds[1:]), kinds) if k is not None]
+
+
+def piece_holds(src0: float, frames: int, fps: float, spans: Iterable[tuple[float, float, str]]) -> list[list[int]]:
+    """Foreign source stretches -> merged ``[k0, k1)`` frame offsets inside a piece of ``frames`` frames."""
+    out: list[list[int]] = []
+    for a, b, _why in spans:
+        k0 = min(frames, max(0, round((a - src0) * fps)))
+        k1 = min(frames, max(0, round((b - src0) * fps)))
+        if k1 <= k0:
+            continue
+        if out and k0 <= out[-1][1]:
+            out[-1][1] = max(out[-1][1], k1)
+        else:
+            out.append([k0, k1])
+    if out and out[0][0] == 0 and out[0][1] >= frames:
+        return []  # the whole piece: nothing of its own to hold
+    return out
+
+
+def split(start: int, frames: int, hold: Sequence[Sequence[int]]) -> list[tuple[int, int, int, bool]]:
+    """``(offset, first frame, frames, held)`` runs of a piece read from frame ``start``: its own frames as they are,
+    each held stretch as one frame repeated (the last frame before it, or the first after it when it opens the piece)."""
+    out: list[tuple[int, int, int, bool]] = []
+    k = 0
+    for k0, k1 in sorted((int(a), int(b)) for a, b in hold):
+        k0, k1 = max(k, k0), min(frames, k1)
+        if k1 <= k0:
+            continue
+        if k0 > k:
+            out.append((k, start + k, k0 - k, False))
+        still = k0 - 1 if k0 > 0 else k1
+        out.append((k0, start + still, k1 - k0, True))
+        k = k1
+    if k < frames:
+        out.append((k, start + k, frames - k, False))
+    return out
+
+
+def mark_holds(
+    pieces: list[dict],
+    fps: float,
+    scenes: Iterable[float],
+    faces: Sequence[dict],
+    activity: Sequence[dict] = (),
+) -> list[dict]:
+    """Set ``hold`` on each placed EDL piece (``f0``/``f1`` at ``fps``) that crosses into a foreign stretch, and return
+    one decision per held piece (for ``work/decisions.json``): its index, source stretches, frames and reasons."""
+    scenes = sorted(float(s) for s in scenes)
+    decisions: list[dict] = []
+    for i, p in enumerate(pieces):
+        p.pop("hold", None)
+        frames = int(p["f1"]) - int(p["f0"])
+        spans = foreign_spans(float(p["src0"]), float(p["src1"]), scenes, faces, activity)
+        hold = piece_holds(float(p["src0"]), frames, fps, spans)
+        if not hold:
+            continue
+        p["hold"] = hold
+        decisions.append(
+            {
+                "piece": i,
+                "spans": [[round(a, 4), round(b, 4)] for a, b, _ in spans],
+                "reasons": sorted({why for _a, _b, why in spans}),
+                "hold": hold,
+                "frames": sum(b - a for a, b in hold),
+            }
+        )
+    return decisions
+
+
+def unheld_crossings(
+    pieces: list[dict],
+    fps: float,
+    scenes: Iterable[float],
+    faces: Sequence[dict],
+    activity: Sequence[dict] = (),
+) -> list[dict]:
+    """QA: pieces whose source range crosses a scene cut into a foreign stretch that no hold covers."""
+    scenes = sorted(float(s) for s in scenes)
+    out: list[dict] = []
+    for i, p in enumerate(pieces):
+        frames = int(p["f1"]) - int(p["f0"])
+        want = piece_holds(
+            float(p["src0"]), frames, fps, foreign_spans(float(p["src0"]), float(p["src1"]), scenes, faces, activity)
+        )
+        have = [(int(a), int(b)) for a, b in p.get("hold") or ()]
+        loose = [k for k0, k1 in want for k in range(k0, k1) if not any(a <= k < b for a, b in have)]
+        if loose:
+            cuts = interior_cuts(float(p["src0"]), float(p["src1"]), scenes)
+            out.append({"piece": i, "cuts": [round(c, 3) for c in cuts], "frames": len(loose)})
+    return out
