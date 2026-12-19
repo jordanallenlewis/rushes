@@ -21,16 +21,11 @@ or hand it the whole run.</p>
 </p>
 
 <p align="center">
-  <a href="https://pypi.org/project/rushes/"><img alt="PyPI version" src="https://img.shields.io/pypi/v/rushes"></a>
-  <a href="https://pypi.org/project/rushes/"><img alt="PyPI downloads per month" src="https://img.shields.io/pypi/dm/rushes"></a>
-  <a href="https://pypi.org/project/rushes/"><img alt="Supported Python versions" src="https://img.shields.io/pypi/pyversions/rushes"></a>
-  <a href="https://github.com/jordanallenlewis/rushes/actions/workflows/ci.yml"><img alt="CI status" src="https://img.shields.io/github/actions/workflow/status/jordanallenlewis/rushes/ci.yml?branch=main&label=CI"></a>
-  <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/github/license/jordanallenlewis/rushes"></a>
-  <a href="https://github.com/jordanallenlewis/rushes/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/jordanallenlewis/rushes"></a>
-  <a href="https://github.com/jordanallenlewis/rushes/commits/main"><img alt="Last commit" src="https://img.shields.io/github/last-commit/jordanallenlewis/rushes"></a>
-  <a href="https://github.com/jordanallenlewis/rushes/labels/good%20first%20issue"><img alt="Good first issues" src="https://img.shields.io/github/issues/jordanallenlewis/rushes/good%20first%20issue?label=good%20first%20issues&color=7057ff"></a>
-  <a href="https://github.com/jordanallenlewis/rushes/discussions"><img alt="GitHub Discussions" src="https://img.shields.io/github/discussions/jordanallenlewis/rushes"></a>
-  <img alt="Status: pre-alpha" src="https://img.shields.io/badge/status-pre--alpha-orange">
+  <a href="https://pypi.org/project/rushes/"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/pypi/rushes.svg?variant=outline&amp;size=xs&amp;mode=dark"><img alt="PyPI version" src="https://shieldcn.dev/pypi/rushes.svg?variant=outline&amp;size=xs&amp;mode=light"></picture></a>
+  <a href="docs/how-to/install.md"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/badge/python-3.11%2B.svg?variant=outline&amp;size=xs&amp;mode=dark&amp;logo=python"><img alt="Python 3.11 or newer" src="https://shieldcn.dev/badge/python-3.11%2B.svg?variant=outline&amp;size=xs&amp;mode=light&amp;logo=python"></picture></a>
+  <a href="LICENSE"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/badge/license-Apache--2.0.svg?variant=outline&amp;size=xs&amp;mode=dark"><img alt="License: Apache-2.0" src="https://shieldcn.dev/badge/license-Apache--2.0.svg?variant=outline&amp;size=xs&amp;mode=light"></picture></a>
+  <a href="https://github.com/jordanallenlewis/rushes/labels/good%20first%20issue"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/badge/good%20first%20issues-open.svg?variant=outline&amp;size=xs&amp;mode=dark&amp;logo=github"><img alt="Good first issues" src="https://shieldcn.dev/badge/good%20first%20issues-open.svg?variant=outline&amp;size=xs&amp;mode=light&amp;logo=github"></picture></a>
+  <a href="ROADMAP.md"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/badge/status-pre--alpha-FF5A1F.svg?variant=outline&amp;size=xs&amp;mode=dark"><img alt="Status: pre-alpha" src="https://shieldcn.dev/badge/status-pre--alpha-FF5A1F.svg?variant=outline&amp;size=xs&amp;mode=light"></picture></a>
 </p>
 
 <p align="center">
