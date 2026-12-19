@@ -238,6 +238,10 @@ def vda_small(req: DepthReq, ctx: EngineCtx) -> DepthRes:
     if not small:
         raise EngineError("bad_input", f"{Path(req.rush).name} has no frames in {req.f0}..{req.f1}")
     name = sess.get_inputs()[0].name
+    if ctx.diagnostics is not None:  # what ran (DESIGN 8.3)
+        get = getattr(sess, "get_providers", None)
+        ctx.diagnostics({"ran": {"component": "video-depth-anything", "size": list(size), "window": WINDOW, "step": STEP,
+                                 "providers": list(get()) if callable(get) else []}})  # fmt: skip
 
     def window(idx: Sequence[int]) -> np.ndarray:
         x = (np.stack([small[i] for i in idx]).astype(np.float32) / np.float32(255) - _MEAN) / _STD
