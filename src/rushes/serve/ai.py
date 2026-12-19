@@ -101,7 +101,7 @@ def test(cfg: dict[str, Any], service: str) -> dict[str, Any]:
             fix = f'set llm.provider = "{p.id}" and llm.model in the profile'
             return {"service": service, "ok": False, "sent": False, "message": f"no model to ask: {fix}"}
         run = {**cfg, "api_key_env": env}
-    run = {**run, "max_tokens": 16, "timeout": TEST_TIMEOUT_S, "thinking": False, "structured_output": "none"}
+    run = {**run, "max_tokens": 16, "timeout": TEST_TIMEOUT_S, "max_retries": 0, "thinking": False, "structured_output": "none"}
     t0 = time.monotonic()
     try:
         reply = llm.Provider(run).complete(_TEST_SYSTEM, _TEST_USER)

@@ -147,6 +147,7 @@ def test_a_failed_provider_test_never_echoes_the_key(setup, monkeypatch):
 
     def fail(self, system, user, schema=None):  # noqa: ANN001
         assert self.cfg["api_key_env"] == "OPENAI_API_KEY" and self.cfg["max_tokens"] == 16
+        assert self.cfg["timeout"] == 30 and self.cfg["max_retries"] == 0  # one bounded attempt, no silent retries
         raise llm.LLMError(f"openai request failed: bad key {SECRET}")
 
     monkeypatch.setattr(llm.Provider, "complete", fail)
