@@ -670,8 +670,8 @@ SPEC: dict[str, dict[str, tuple]] = {
         "library": (
             S,
             "Folder of your own music, ambience and SFX (searched recursively); each audio needs a <name>.licence.json "
-            "next to it (licence, source, author, title, kind, optional mood, bpm, beat0). Empty = the bundled CC0 "
-            "starter pack only.",
+            "next to it (licence, source, author, title, kind, optional mood, bpm, beat0) or a licence.json in its "
+            "folder; rushes style audio tags the folder into rushes-tags.csv. Empty = the bundled CC0 starter pack only.",
             {},
         ),
         "music": (

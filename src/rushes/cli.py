@@ -236,6 +236,20 @@ def cmd_select(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_style_audio(args: argparse.Namespace) -> int:
+    from .audio.library import import_library  # noqa: PLC0415
+
+    folder = Path(args.folder).expanduser()
+    if not folder.is_dir():
+        raise RushesError("usage", f"audio library folder not found: {folder}", fix="pass the folder that holds the audio")
+    data = import_library(folder)
+    lines = [f"{k}: {len(data[k])}" for k in ("tagged", "corrected", "untagged", "unlicensed")]
+    lines += [f"  {f['file']}: {f['problem']}" for k in ("untagged", "unlicensed") for f in data[k]]
+    lines.append(f'TABLE: {data["table"]} (edit a row to correct it; set sound.library = "{folder}")')
+    _out(args, data, "\n".join(lines))
+    return 0
+
+
 def cmd_status(args: argparse.Namespace) -> int:
     from .pipeline import STAGE_NAMES, Ctx, load_schedule, load_state  # noqa: PLC0415
 
@@ -1531,7 +1545,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.set_defaults(fn=cmd_eval)
 
-    p = sub.add_parser("style", help="import a brand kit folder (fonts, colours, logo, .cube LUT) as a profile")
+    p = sub.add_parser("style", help="import a brand kit (fonts, colours, logo, .cube LUT) or tag an audio library")
     style_commands = p.add_subparsers(dest="action", required=True)
     q = style_commands.add_parser("import", help="write brand-<name>.toml, <name>.toml and <name>.tokens.json")
     q.add_argument("folder")
@@ -1541,6 +1555,10 @@ def build_parser() -> argparse.ArgumentParser:
     q.add_argument("--force", action="store_true", help="replace a profile of that name (its files are kept as .bak-<time>)")
     q.add_argument("--json", action="store_true")
     q.set_defaults(fn=cmd_style)
+    q = style_commands.add_parser("audio", help="tag an audio library folder (kind, BPM, downbeat, mood) into rushes-tags.csv")
+    q.add_argument("folder")
+    q.add_argument("--json", action="store_true")
+    q.set_defaults(fn=cmd_style_audio)
 
     p = sub.add_parser("select", help="the earned-value selector: compare writes a blinded A/B pair of cut proxies")
     select_commands = p.add_subparsers(dest="action", required=True)
