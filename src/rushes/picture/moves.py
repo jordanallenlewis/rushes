@@ -67,6 +67,7 @@ PUNCH_GAP = 0.02  # two punch-in scales differ by at least this
 EYE_LINE = 0.4  # eyes sit this far down the face box
 THIRD = 1 / 3  # where the eye line lands in the crop
 JITTER_RATIO = 0.5  # largest second difference / largest first difference of a smooth path
+MAX_RATE = 0.005  # largest scale or crop-centre change per frame of a smooth camera move (15 %/s at 30 fps; #538)
 WINDOW_S = 60.0
 VETO_TOL = 0.0015  # a veto's take time (3 decimals in edits.json) matches the move starting within this
 CUT_FLAGS = {"retake", "filler", "false_start", "fragment"}
@@ -821,6 +822,8 @@ def _plan_flow(out, pieces, info, moves, chosen, fps, S, cap, head, taken, per_m
                 why = f"closer than {gap_s:g} s to another move"
             elif not all(sum(a <= x < a + WINDOW_S for x in trial) <= per_min for a in trial):
                 why = f"over moves.max_per_min ({per_min:g} per minute)"
+            elif not all(smoothness(m)[0] for m in _stroke_moves(st, pieces, info, R, fps, head, idle, S_of)):
+                why = f"{b - t} frames is too short to move smoothly (moves_smooth)"  # #604: the gate would reject it
             if why:
                 out.considered.append(_skip(pieces[parts[0]["k"]], kind, f"flow at {out_t:.2f} s: {why}"))
                 if strokes:
@@ -850,6 +853,12 @@ def _plan_flow(out, pieces, info, moves, chosen, fps, S, cap, head, taken, per_m
         out_moves += planned
         fixed += segments(planned)
     return out_moves
+
+
+def _short(m: dict) -> str:
+    """Why a move that would take a cut's step is left out (#538): the reason a held clean cut is recorded with."""
+    n = int(m["f1"]) - int(m["f0"])
+    return f"{n} frame{'s' * (n != 1)} is too short to change the framing smoothly (moves_smooth): a clean cut instead"
 
 
 def _frame_at(t: float, pieces: list[dict], R: list[int], fps: float) -> int | None:
@@ -1101,11 +1110,16 @@ def _no_small_steps(out, pieces, info, moves, fps, frames, opaque, head, rev_of,
                 continue
             if at:
                 m = at[0]
-                m["scale0"], m["centre"][0] = _round(sc[f - 1]), [_round(cx[f - 1]), _round(cy[f - 1])]
+                was = {x: m[x] for x in ("kind", "scale0", "centre", "upscale", "reason")}
+                m["scale0"], m["centre"] = _round(sc[f - 1]), [[_round(cx[f - 1]), _round(cy[f - 1])], m["centre"][1]]
                 if abs(m["scale1"] - m["scale0"]) > 1e-9:
                     m["kind"] = "push-in" if m["scale1"] > m["scale0"] else "pull-out"
                 m["upscale"] = _round(max(m["scale0"], m["scale1"]) / head)
                 m["reason"] += f"; starts at the framing before the cut ({why})"
+                if not smoothness(m)[0]:  # too short to take the step smoothly (#538): it keeps its plan, the cut stays
+                    m.update(was)
+                    out.considered.append(_skip(pieces[k], m["kind"], f"{why}, but {_short(m)}"))
+                    break
                 set_rev(m)
             else:
                 p = pieces[k]
@@ -1116,6 +1130,9 @@ def _no_small_steps(out, pieces, info, moves, fps, frames, opaque, head, rev_of,
                 m = _move(kind, k, p, f, f1, sc[f - 1], sc[f1 - 1] if f1 - 1 < len(sc) else 1.0,
                           (cx[f - 1], cy[f - 1]), c1, "ease-out", f"slow {kind} back to the piece's framing ({why})",
                           FLOW_SCORE, head)  # fmt: skip
+                if not smoothness(m)[0]:  # #538: a glide clamped this short would be the step it hides; hold instead
+                    out.considered.append(_skip(p, kind, f"{why}, but {_short(m)}"))
+                    break
                 _move_anchor(m, p, fps, ms)
                 m["_ord"] = [m["f0"]]
                 set_rev(m)
@@ -1546,6 +1563,22 @@ def _monotonic(values: list[float]) -> bool:
     return all(x >= -1e-12 for x in d) or all(x <= 1e-12 for x in d)
 
 
+def _rate(values: list[float]) -> float:
+    return max((abs(b - a) for a, b in zip(values, values[1:])), default=0.0)
+
+
+def smoothness(m: dict) -> tuple[bool, float]:
+    """The one smoothness rule (#538), ``moves_smooth`` per move and the planner's check before it emits a move: the
+    sampled scale and centre are monotonic, not stepped (jitter at most ``JITTER_RATIO``) and, for a camera move, change
+    at most ``MAX_RATE`` per frame (a screen reframe's zoom has its own caps). ``(ok, jitter)``."""
+    segs = segments([m])
+    f0, f1 = min(g.f0 for g in segs), max(g.f1 for g in segs)
+    sc, cx, cy = sample([Seg(g.f0 - f0, g.f1 - f0, g.s0, g.s1, g.c0, g.c1, g.ease) for g in segs], f1 - f0)
+    j = max(_jitter(sc), _jitter(cx), _jitter(cy))
+    fast = m.get("kind") != "screen-reframe" and max(_rate(sc), _rate(cx), _rate(cy)) > MAX_RATE + 1e-9
+    return all(_monotonic(v) for v in (sc, cx, cy)) and j <= JITTER_RATIO and not fast, j
+
+
 def gates(doc: dict) -> tuple[dict[str, bool], dict]:
     """qa gates on ``work/moves.json``: ``moves_smooth`` (per move the sampled scale and centre are monotonic and not
     stepped), ``moves_softness`` (effective upscale at most ``max_upscale``; any upscale above 1.0 is reported in
@@ -1559,11 +1592,7 @@ def gates(doc: dict) -> tuple[dict[str, bool], dict]:
     jitter: dict[str, float] = {}
     smooth = True
     for m in moves:
-        segs = segments([m])
-        f0, f1 = min(g.f0 for g in segs), max(g.f1 for g in segs)
-        sc, cx, cy = sample([Seg(g.f0 - f0, g.f1 - f0, g.s0, g.s1, g.c0, g.c1, g.ease) for g in segs], f1 - f0)
-        j = max(_jitter(sc), _jitter(cx), _jitter(cy))
-        ok = all(_monotonic(v) for v in (sc, cx, cy)) and j <= JITTER_RATIO
+        ok, j = smoothness(m)
         if not ok:
             jitter[str(m.get("id"))] = round(j, 4)
             smooth = False

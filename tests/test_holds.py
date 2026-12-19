@@ -1,0 +1,192 @@
+"""#400: no frame of another source shot reaches the picture at a piece edge or inside a kept piece.
+
+(a) The recogniser's word end overshoots a hard picture cut whose voice has already ended: the piece ends on the cut.
+(b) Speech runs on over a cut into another shot (a glitch transition, a title card): the picture holds the presenter.
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from rushes import decisions, edges, holds
+from rushes.render.compose import Source, WindowSources, held_runs, run_chain
+from rushes.render.fastpath import cut_chain, piece_starts
+from rushes.stages.cut import protect_joins
+from rushes.stages.transcribe import sentences_from_words
+from rushes.timeline import Piece, from_dicts
+
+HOP = 0.01
+ffmpeg_only = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
+
+
+def env_of(total: float, voiced: list[tuple[float, float]], floor: float = -60.0, level: float = -25.0) -> np.ndarray:
+    e = np.full(int(round(total / HOP)), floor)
+    for a, b in voiced:
+        e[int(round(a / HOP)) : int(round(b / HOP))] = level
+    return e
+
+
+def words_of(spec: list[tuple[str, float, float]]) -> list[dict]:
+    return [{"w": w, "t0": a, "t1": b, "i": i, "aligned": True} for i, (w, a, b) in enumerate(spec)]
+
+
+# ------------------------------------------------------------------ (a) word-end overshoot
+
+
+def test_overshoot_cut_ends_on_a_cut_inside_the_last_word_when_the_voice_has_stopped():
+    e = env_of(4.0, [(1.0, 1.95)])
+    word = {"t0": 1.5, "t1": 2.0}
+    c = edges.overshoot_cut([1.92], word, e, edges.floor_db(e))
+    assert c == pytest.approx(1.92 - edges.SCENE_END_GUARD)
+
+
+def test_overshoot_cut_leaves_speech_that_runs_on_past_the_cut():
+    e = env_of(4.0, [(1.0, 2.0)])  # voice 0.2 s past the cut: real speech, a hold covers it
+    assert edges.overshoot_cut([1.8], {"t0": 1.5, "t1": 2.0}, e, edges.floor_db(e)) is None
+    assert edges.overshoot_cut([2.5], {"t0": 1.5, "t1": 2.0}, e, edges.floor_db(e)) is None  # no cut in the word
+
+
+def test_fit_edges_last_piece_ends_on_a_cut_the_word_end_overshoots():
+    # the recogniser puts the end of "there." at 2.0 s but the voice stops at 1.95 s and the source cuts to a title
+    # card at 1.92 s: before #400 next_scene only looked after 2.0 s and the tail ran half a second into the card
+    w = words_of([("Hello", 1.0, 1.4), ("there.", 1.5, 2.0)])
+    s = sentences_from_words(w)
+    e = env_of(5.0, [(1.0, 1.95)])
+    pieces = [{"src0": 0.6, "src1": 2.5, "sids": [0]}]
+    edges.fit_edges(
+        pieces, w, {0}, s, e, edges.floor_db(e), duration=5.0, scene_starts=[1.92],
+        lead_in=0.3, tail=0.5, post_roll=0.45, forbidden=[],
+    )  # fmt: skip
+    assert pieces[-1]["src1"] <= 1.92
+
+
+def test_protect_joins_inner_piece_ends_on_an_overshot_cut():
+    words = [dict(i=0, w="emissions.", t0=0.5, t1=1.0), dict(i=1, w="Then", t0=3.1, t1=3.5)]
+    pieces = [dict(src0=0.0, src1=1.0), dict(src0=3.0, src1=4.0)]
+    env = env_of(4.0, [(0.5, 0.99), (3.1, 3.5)])
+    protect_joins(pieces, words, {0, 1}, {0: 0, 1: 1}, set(), set(), env, 50, 0.15, [0.97])
+    assert pieces[0]["src1"] <= 0.97
+
+
+# ------------------------------------------------------------------ (b) holds over a foreign shot
+
+FACES_ON = [{"t": t / 5, "box": [0.4, 0.1, 0.2, 0.3]} for t in range(0, 50)]  # 0-10 s at 5 fps
+
+
+def faces(gone: tuple[float, float]) -> list[dict]:
+    return [dict(s, box=None) if gone[0] <= s["t"] < gone[1] else s for s in FACES_ON]
+
+
+def test_foreign_spans_marks_a_card_without_the_presenter():
+    spans = holds.foreign_spans(2.0, 6.0, [4.0], faces((4.0, 10.0)))
+    assert spans == [(4.0, 6.0, "no presenter")]
+
+
+def test_foreign_spans_marks_a_transition_and_skips_two_presenter_shots():
+    act = [{"t": float(t), "value": 0.3 if t == 4 else 0.01} for t in range(10)]
+    assert holds.foreign_spans(2.0, 7.0, [4.0, 5.2], FACES_ON, act) == [(4.0, 5.2, "transition")]
+    assert holds.foreign_spans(2.0, 7.0, [4.0], FACES_ON) == []  # a second angle of the presenter: no hold
+    assert holds.foreign_spans(2.0, 7.0, [4.0], faces((0.0, 10.0))) == []  # a screen recording: nothing to hold
+
+
+def test_foreign_spans_one_card_frame_before_a_cut_and_a_cut_spike_after_it():
+    # a piece starts one frame before the cut out of a black title card; the cut's own one-second activity spike is not
+    # a transition, and the presenter after it is the piece's own shot: only the card frame is foreign
+    fc = faces((0.0, 4.0))  # card until the cut at 4.0 (face samples at 3.8 empty, 4.0 on)
+    act = [{"t": float(t), "value": 0.14 if t == 4 else 0.01} for t in range(10)]
+    spans = holds.foreign_spans(3.967, 7.0, [4.0], fc, act)
+    assert spans == [(3.967, 4.0, "no presenter")]
+    assert holds.piece_holds(3.967, 90, 30.0, spans) == [[0, 1]]
+
+
+def test_split_holds_the_last_frame_before_and_the_first_after_at_the_start():
+    assert holds.split(100, 10, [[3, 6]]) == [(0, 100, 3, False), (3, 102, 3, True), (6, 106, 4, False)]
+    assert holds.split(100, 10, [[0, 4]]) == [(0, 104, 4, True), (4, 104, 6, False)]
+
+
+def test_mark_holds_sets_the_hold_and_qa_passes_only_with_it():
+    fps = 30.0
+    p = {"rush": "main", "src0": 2.0, "src1": 6.0, "out0": 0.0, "out1": 4.0, "f0": 0, "f1": 120}
+    fc = faces((5.0, 10.0))
+    assert holds.unheld_crossings([dict(p)], fps, [5.0], fc) == [{"piece": 0, "cuts": [5.0], "frames": 30}]
+    pieces = [dict(p)]
+    made = holds.mark_holds(pieces, fps, [5.0], fc)
+    assert pieces[0]["hold"] == [[90, 120]] and made[0]["frames"] == 30 and made[0]["reasons"] == ["no presenter"]
+    assert holds.unheld_crossings(pieces, fps, [5.0], fc) == []
+    assert from_dicts(pieces, fps)[0].hold == ((90, 120),)
+
+
+def test_render_window_sources_keep_a_held_still_when_sliced():
+    runs = held_runs(10, "m.mkv", 0, 10, ((4, 10),))
+    assert [(at, s.start, s.frames, s.hold) for at, s in runs] == [(10, 0, 4, False), (14, 3, 6, True)]
+    got = WindowSources.runs(SimpleNamespace(base=runs), "base", 12, 19)  # a window boundary inside the piece
+    assert [(s.start, s.frames, s.hold) for s in got] == [(2, 2, False), (3, 5, True)]
+
+
+def test_run_chain_hold_trims_one_frame_and_clones_it():
+    g = run_chain("0:v", 50, 8, 30.0, "o", hold=True)
+    assert "trim=start_pts=50:end_pts=51" in g and "tpad=stop_mode=clone:stop=7" in g
+
+
+def test_fast_path_piece_starts_split_only_the_main_rush():
+    p = Piece("main", 1.0, 2.0, 0.0, 1.0, 0, 30, ((10, 30),))
+    assert piece_starts([p], 30.0) == [(30, 10, False), (39, 20, True)]
+    assert piece_starts([p], 30.0, holds=False) == [(30, 30)]
+
+
+@ffmpeg_only
+def test_cut_chain_shows_a_still_and_no_foreign_frames(tmp_path):
+    # a luma ramp (frame n has luma 16 + 4n): piece frames 3-5 are "another shot" and must show frame 2 instead
+    src = tmp_path / "ramp.mkv"
+    graph = "nullsrc=s=64x36:r=30,geq=lum='min(16+N*4\\,250)':cb=128:cr=128"
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", graph, "-t", "2", "-c:v", "ffv1", "-pix_fmt", "yuv420p", str(src)],
+        check=True,
+    )
+    p = Piece("main", 20 / 30, 30 / 30, 0.0, 10 / 30, 0, 10, ((3, 6),))
+    g = cut_chain("0:v", piece_starts([p], 30.0), 30.0, "o", "m")
+    raw = subprocess.run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-i",
+            str(src),
+            "-filter_complex",
+            g,
+            "-map",
+            "[o]",
+            "-fps_mode",
+            "passthrough",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "gray",
+            "-",
+        ],
+        capture_output=True,
+        check=True,
+    ).stdout
+    frames = np.frombuffer(raw, np.uint8).reshape(-1, 36, 64).mean(axis=(1, 2))
+    assert len(frames) == 10
+    src_luma = [(4 * n) * 255 / 219 for n in (20, 21, 22, 22, 22, 22, 26, 27, 28, 29)]  # limited -> full range
+    assert np.allclose(frames, src_luma, atol=2)
+
+
+def test_decisions_record_replaces_by_id(tmp_path):
+    decisions.record(tmp_path, {"id": "hold:a", "frames": 1})
+    decisions.record(tmp_path, {"id": "hold:b", "frames": 2})
+    decisions.record(tmp_path, {"id": "hold:a", "frames": 3})
+    doc = json.loads((tmp_path / "decisions.json").read_text())
+    assert doc["schema"] == "rushes.decisions/1"
+    assert [(d["id"], d["frames"]) for d in doc["decisions"]] == [("hold:b", 2), ("hold:a", 3)]
+
+
+def test_render_source_default_is_not_held():
+    assert Source("x", 0, 1).hold is False

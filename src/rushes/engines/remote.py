@@ -1117,7 +1117,8 @@ def _gate(
 ) -> tuple[RemoteConfig, str] | None:
     """``(config, model backend of accel)`` when a configured worker may run ``engine`` at all, else None: the profile
     did not switch it off, ``RUSHES_REMOTE_URL`` is set, the family is allowed (environment and profile), the engine
-    is in-process with a GPU backend and ``hardware.accel`` is not ``cpu``."""
+    is in-process with a GPU backend and ``hardware.accel`` is not ``cpu``. ``remote = "on"`` (the user chose the
+    worker): ``hardware.accel`` speaks for this machine only, and the worker offers what it has."""
     if remote == "off":
         return None
     try:
@@ -1133,7 +1134,7 @@ def _gate(
         return None  # a CPU-only engine gains nothing remotely
     from ..hardware import model_backend  # noqa: PLC0415
 
-    acc = model_backend(accel or "auto")
+    acc = "auto" if remote == "on" else model_backend(accel or "auto")
     if acc == "cpu":
         return None
     return cfg, acc
@@ -1284,13 +1285,16 @@ class RemoteEngine:
         self._cancelled = threading.Event()
 
     def _on_diagnostics(self, found: dict) -> None:
+        if isinstance(found.get("ran"), dict):
+            self._ran = dict(found["ran"])
         batches = found.get("inference_batches")
         if isinstance(batches, list):
             self._batches.update(b for b in batches if isinstance(b, int) and not isinstance(b, bool) and 0 < b <= 32)
 
     def run_diagnostics(self) -> dict[str, Any]:
         """For the stage's engine record (`BoundEngine.note_engine`): the worker's inference batch widths so far."""
-        return {"worker_inference_batches": sorted(self._batches, reverse=True)} if self._batches else {}
+        out: dict[str, Any] = {"ran": self._ran} if getattr(self, "_ran", None) else {}
+        return {**out, "worker_inference_batches": sorted(self._batches, reverse=True)} if self._batches else out
 
     def cancel_all(self, reason: str = "the run was cancelled") -> None:
         """Stop this wrapper's current and not-yet-posted jobs, including a call still uploading its blobs."""

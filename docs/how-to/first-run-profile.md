@@ -1,4 +1,22 @@
-# Make your first profile
+# Set up Rushes and make your first profile
+
+## Choose your hardware and AI
+
+```bash
+rushes setup
+```
+
+Four short steps, the same ones the studio shows on its first run: the hardware Rushes may use, the AI service (or
+none), a short test that says what ran where, and how to add your footage. Enter takes the answer in brackets and `s`
+skips a step. Skipping everything is fine: Rushes then uses what it finds and edits without further questions.
+
+The choices go to `~/.config/rushes/settings.toml` as profile keys. Run `rushes setup` again, or open Settings in the
+studio, to change them.
+
+To use a GPU in another computer, start a worker there and set `RUSHES_REMOTE_URL` here before you start Rushes
+([remote-workers.md](../remote-workers.md)). `rushes setup` then lists it.
+
+## Make a profile
 
 A profile records the choices that should stay the same from video to video: font and accent colour, captions, camera
 overlay, voice track, room ambience, pacing, and optional intro or outro clips. The guided builder writes only the

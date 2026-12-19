@@ -31,6 +31,7 @@ from ..render.compose import (
     conform_bumper,
     edge_fades,
     encode_delivery,
+    held_runs,
     hold_frame,
     join_audio,
     soften_part_join,
@@ -259,10 +260,10 @@ def window_path(
                     kind="gate_failed",
                     fix=f"re-run the {writer} stage: every per-piece writer produces f1 - f0 frames at the output rate",
                 )
-            base.append((p.f0, Source(str(m), 0, p.frames)))
+            base += held_runs(p.f0, str(m), 0, p.frames, p.hold)
             mezz_used += 1
         else:
-            base.append((p.f0, Source(ing["main"], max(0, round((p.src0 + off) * f)), p.frames, main_tail)))
+            base += held_runs(p.f0, ing["main"], max(0, round((p.src0 + off) * f)), p.frames, p.hold, main_tail)
     cam = None
     if plan.get("pip") and ing.get("cam"):
         co = float(plan["pip"].get("offset", 0.0))
@@ -453,7 +454,7 @@ def window_path(
                         (edit_frames if selected else timeline_frames) / f,
                     ),
                 )
-                used = {"accel": choice.accel, "encoder": choice.encoder}
+                used = {"accel": choice.accel, "encoder": choice.encoder, "args": list(choice.cargs)}  # what ran
                 break
             except StageFailed as e:
                 last = e

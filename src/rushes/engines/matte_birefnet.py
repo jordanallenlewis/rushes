@@ -737,6 +737,9 @@ def birefnet(req: MatteReq | MatteLowReq | MatteLowBatchReq, ctx: EngineCtx) -> 
     get = getattr(sess, "get_providers", None)
     ctx.log(f"onnxruntime providers on {ctx.backend}: {', '.join(get()) if callable(get) else 'unknown'}")
     ctx.log(f"effective precision on {ctx.backend}: {precision}")
+    if ctx.diagnostics is not None:
+        ctx.diagnostics({"ran": {"component": "birefnet", "model": name, "precision": precision, "cuda_algo": cuda_algo,
+                                 "trt": trt, "providers": list(get()) if callable(get) else []}})  # fmt: skip
     if precision == "fp16" and (why := _FP16_FALLBACKS.get(str(_model(name)))):
         ctx.log(f"warning: {why}")
         if ctx.warn is not None:

@@ -2,17 +2,19 @@
 
 A profile holds everything that makes one kind of video look and feel right. Profiles layer:
 
-    built-in base.toml  <-  extends chain (e.g. talking-head)  <-  your profile  <-  --hardware preset  <-  --set overrides
+    built-in base.toml  <-  settings.toml (this computer)  <-  extends chain (e.g. talking-head)  <-  your profile  <-  --hardware preset  <-  --set overrides
     brand.toml (shared by all of a creator's profiles) fills [brand_values]
 
 Search path, first match wins: --profile-path dirs, $RUSHES_PROFILE_PATH (os.pathsep-separated), ./profiles,
-~/.config/rushes/profiles, then the built-in profiles shipped with Rushes.
+~/.config/rushes/profiles, then the built-in profiles shipped with Rushes. ``~/.config/rushes/settings.toml``
+(`rushes.settings`) holds this computer's device and AI choices.
 """
 
 from __future__ import annotations
 
 import copy
 import difflib
+import importlib
 import os
 import tomllib
 from dataclasses import dataclass, field
@@ -93,7 +95,33 @@ def search_path(extra: list[str] | None = None) -> list[Path]:
 # needs its own command, which no agent tool offers.
 AGENT_GUARDED_SECTIONS = ("llm", "cards", "generate")
 AGENT_GUARDED_KEYS = ("hardware.remote", "hardware.remote_families")
-AGENT_ALLOWED_VALUES = {"hardware.remote": "off"}
+AGENT_ALLOWED_VALUES = {"hardware.remote": "off", "llm.provider": "none"}
+
+
+def _agent_refused(flat: dict[str, Any]) -> list[str]:
+    """The keys of one layer an agent session does not take."""
+    return sorted(
+        k
+        for k in flat
+        if (k.split(".", 1)[0] in AGENT_GUARDED_SECTIONS or k in AGENT_GUARDED_KEYS or k.rsplit(".", 1)[-1].endswith("_env"))
+        and not (k in AGENT_ALLOWED_VALUES and flat[k] == AGENT_ALLOWED_VALUES[k])
+    )
+
+
+def _settings_layer() -> tuple[dict[str, Any], str]:
+    """This computer's choices (`rushes.settings`) and their file; none when the search path leaves the user's files
+    out. An agent session goes on without the ones it may not take, instead of refusing every profile because an AI
+    was set up."""
+    if "user" not in _search_kinds():
+        return {}, ""
+    settings = importlib.import_module("rushes.settings")  # kept out of the static stage-code graph
+    values = settings.read()
+    if os.environ.get("RUSHES_AGENT_GUARD") == "1":
+        refused = _agent_refused(values)
+        if refused:
+            log(f"agent session: {', '.join(refused)} of {settings.path()} not used")
+        values = {k: v for k, v in values.items() if k not in refused}
+    return unflatten(values), str(settings.path())
 
 
 def _agent_guard(layers: list[Path]) -> None:
@@ -104,12 +132,7 @@ def _agent_guard(layers: list[Path]) -> None:
             continue
         flat: dict[str, Any] = {}
         _layer(flat, {}, _read(f), str(f))
-        bad = sorted(
-            k
-            for k in flat
-            if (k.split(".", 1)[0] in AGENT_GUARDED_SECTIONS or k in AGENT_GUARDED_KEYS or k.rsplit(".", 1)[-1].endswith("_env"))
-            and not (k in AGENT_ALLOWED_VALUES and flat[k] == AGENT_ALLOWED_VALUES[k])
-        )
+        bad = _agent_refused(flat)
         if bad:
             raise ProfileError(
                 f"agent session: profile layer {f} sets {', '.join(bad)}; agent sessions refuse network and credential "
@@ -184,6 +207,7 @@ _DICT_KEYS = {
     "graphics.end_screen",
     "graphics.title_card",
     "graphics.callouts",
+    "style.targets",
 }
 
 # Resource and cache-capacity settings alter how work runs, never the bytes a stage produces. Keep this one central
@@ -196,6 +220,8 @@ NON_OUTPUT_KEYS = frozenset(
         "hardware.threads",
         "hardware.reserve_cores",
         "hardware.utilization",
+        "hardware.reserve",
+        "hardware.missing",
         "analyze.workers",
         "cache.range_max_gb",
     }
@@ -220,6 +246,7 @@ class Profile:
     values: dict[str, Any]  # flat dotted keys -> value
     source: dict[str, str] = field(default_factory=dict)  # flat key -> file it came from
     chain: list[Path] = field(default_factory=list)
+    provenance: dict[str, str] = field(default_factory=dict)  # flat key -> where an imported value came from
     platforms: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     def get(self, key: str, default: Any = None) -> Any:
@@ -243,7 +270,7 @@ class Profile:
 
 def _layer(flat: dict[str, Any], source: dict[str, str], data: dict[str, Any], label: str) -> None:
     for k, v in flatten(data).items():
-        if k in ("extends",):
+        if k in ("extends",) or k.startswith("provenance."):
             continue
         flat[k] = v
         source[k] = label
@@ -277,9 +304,11 @@ def load(
     _agent_guard(chain)
     flat: dict[str, Any] = {}
     source: dict[str, str] = {}
+    provenance: dict[str, tuple[str, str]] = {}  # `rushes style import`'s [provenance]: key -> (layer, where from)
     brand_file: Path | None = None
     for f in reversed(chain):
         data = _read(f)
+        provenance.update({str(k): (str(f), str(v)) for k, v in (data.get("provenance") or {}).items()})
         if "brand" in data:
             if not isinstance(data["brand"], str):
                 raise ProfileError(
@@ -288,10 +317,14 @@ def load(
                 )
             brand_file = (f.parent / data["brand"]).expanduser().resolve()
         _layer(flat, source, data, str(f))
+        if f == chain[-1]:  # base.toml: this computer's choices go right above it
+            _layer(flat, source, *_settings_layer())
     if brand_file is not None:
         if not brand_file.exists():
             raise ProfileError(f"brand file not found: {brand_file}")
-        b = _read(brand_file).get("brand", {})
+        bdata = _read(brand_file)
+        b = bdata.get("brand", {})
+        provenance.update({f"brand_values.{k}": (str(brand_file), str(v)) for k, v in (bdata.get("provenance") or {}).items()})
         for k, v in b.items():
             if k in ("font_dir", "logo") and v:
                 v = str((brand_file.parent / v).expanduser().resolve())
@@ -321,6 +354,7 @@ def load(
         flat["name"] = path.stem
         source["name"] = str(path)
     prof = Profile(name=path.stem, path=path, values=flat, source=source, chain=chain)
+    prof.provenance = {k: note for k, (layer, note) in provenance.items() if source.get(k) == layer}  # not if overridden
     if validate_it:
         errs = validate(prof)
         if errs:
@@ -489,6 +523,10 @@ def explain(prof: Profile) -> list[tuple[str, Any, str]]:
             if src == base
             else (src.replace(str(BUILTIN.resolve()) + os.sep, "built-in:") if src.startswith(str(BUILTIN.resolve())) else src)
         )
+        if k in prof.provenance:
+            label += f" (imported from {prof.provenance[k]})"
+        if k in (prof.values.get("locks") or []):
+            label += " [locked]"
         rows.append((k, prof.values[k], label))
     return rows
 
