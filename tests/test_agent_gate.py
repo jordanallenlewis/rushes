@@ -1,0 +1,244 @@
+"""INV-54 for agent sessions: a Rushes tool result reaches the agent program's model only when ``rushes.agent.gate`` found
+nothing in the result or the take."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import sys
+from pathlib import Path
+
+import pytest
+
+from rushes.agent import gate, tools
+from rushes.artifacts import write_artifact
+
+from .conftest import has_ffmpeg
+from .test_agent import needs_mcp
+from .test_disclosure import SECRET
+
+SAMPLE = Path(__file__).resolve().parents[1] / "examples" / "sample-take"
+TAKE_TOOLS = sorted(set(tools.TOOLS) - gate.NO_TAKE)
+
+
+def _take(root: Path, *texts: str) -> Path:
+    """A take whose default run folder holds a transcript of ``texts`` (none: no run folder at all)."""
+    take = root / "take"
+    take.mkdir()
+    if texts:
+        work = take / "_rushes" / "talking-head" / "work"
+        work.mkdir(parents=True)
+        sents = [{"id": i, "t0": 2.0 * i, "t1": 2.0 * i + 1.5, "text": t} for i, t in enumerate(texts)]
+        write_artifact(work / "sentences.json", "sentences", sents)
+    return take
+
+
+def _answers(monkeypatch, data: dict, ok: bool = True) -> None:
+    """The tool child replaced by one that answers ``data``."""
+    env = {"rushes_json": 1, "command": "c", "ok": ok, "data": data, "error": None, "warnings": []}
+    monkeypatch.setattr(tools, "_run_child", lambda *a: env)
+
+
+def _call(root: Path, tool: str, **args) -> dict:
+    extra = {"stage": "plan"} if tool == "rushes_run_stage" else {}
+    return tools.call_tool(tool, {"take": "take", **extra, **args}, root=root)
+
+
+def _withheld(env: dict, *why: str) -> bool:
+    assert env["ok"] is False and env["data"]["withheld"] is True, env
+    assert env["error"]["fix"] and all(w in env["error"]["message"] for w in why), env["error"]
+    return SECRET not in json.dumps(env)
+
+
+def test_every_tool_names_its_take_or_is_listed_as_having_none():
+    for name, spec in tools.TOOLS.items():
+        assert (name in gate.NO_TAKE) != ("take" in spec.required), name
+    assert gate.refusal("rushes_new_tool", {}, {"ok": True})  # an unlisted tool without a take fails closed
+
+
+@pytest.mark.parametrize("tool", TAKE_TOOLS)
+def test_a_secret_in_the_transcript_withholds_every_take_result(tmp_path, monkeypatch, tool):
+    _take(tmp_path, "hello there", f"the key is {SECRET}")
+    _answers(monkeypatch, {"text": f"the key is {SECRET}"})
+    assert _withheld(_call(tmp_path, tool), "sentence 1 (aws-access-key)")
+
+
+@pytest.mark.parametrize("texts", [("a clean line",), ()])
+def test_a_secret_only_in_the_result_is_withheld(tmp_path, monkeypatch, texts):
+    _take(tmp_path, *texts)
+    _answers(monkeypatch, {"stages": [{"error": f"read {SECRET} on screen"}]})
+    assert _withheld(_call(tmp_path, "rushes_status"), "aws-access-key")
+
+
+@pytest.mark.parametrize("texts", [("a clean line",), ()])
+def test_a_restricted_project_is_withheld(tmp_path, texts):
+    take = _take(tmp_path, *texts)
+    box = {"rush": "main", "t0": 0.0, "t1": 1.0, "x": 0, "y": 0, "w": 0.5, "h": 0.5}
+    (take / "edits.json").write_text(json.dumps({"redact": [box]}))
+    assert _withheld(_call(tmp_path, "rushes_status"), "restricted")
+
+
+def test_before_a_transcript_only_state_and_errors_pass(tmp_path, monkeypatch):
+    take = _take(tmp_path)
+    assert _call(tmp_path, "rushes_status")["ok"]
+    for tool in ("rushes_review", "rushes_review_pack", "rushes_qa_result"):
+        assert "withheld" not in _call(tmp_path, tool)["data"]  # the command's own "nothing there yet" error
+    assert not (take / "_rushes").exists()  # looking creates no run folder
+    _answers(monkeypatch, {"captions": ["some words"]})
+    for tool in sorted(set(TAKE_TOOLS) - gate.STATE_TOOLS):
+        assert _withheld(_call(tmp_path, tool), "unchecked")
+    assert _call(tmp_path, "rushes_run")["ok"]
+    work = take / "_rushes" / "talking-head" / "work"
+    work.mkdir(parents=True)
+    (work / "words.json").write_text("[]")  # transcribe stopped half way
+    assert _withheld(_call(tmp_path, "rushes_run"), "transcribe did not finish")
+
+
+@pytest.mark.parametrize(
+    ("content", "why"),
+    [
+        (json.dumps([{"w": w, "t0": 0, "t1": 1} for w in ("key", SECRET)]), "aws-access-key"),
+        (f'{{"w": "{SECRET}"', "could not be read"),
+    ],
+)
+def test_the_takes_own_transcript_is_checked_before_the_run_reads_it(tmp_path, monkeypatch, content, why):
+    (_take(tmp_path) / "transcript.json").write_text(content)
+    _answers(monkeypatch, {"stages": {}})
+    assert _withheld(_call(tmp_path, "rushes_run"), "transcript.json", why)
+
+
+def test_the_checked_run_folder_is_the_one_the_call_names(tmp_path, monkeypatch):
+    _take(tmp_path, "a clean line")
+    (tmp_path / "other" / "work").mkdir(parents=True)
+    write_artifact(
+        tmp_path / "other" / "work" / "sentences.json", "sentences", [{"id": 0, "t0": 0.0, "t1": 1.0, "text": f"key {SECRET}"}]
+    )
+    _answers(monkeypatch, {"x": "clean"})
+    assert _call(tmp_path, "rushes_review_pack")["ok"]
+    assert _withheld(_call(tmp_path, "rushes_review_pack", out="other"), "sentence 0")
+
+
+def test_a_check_that_fails_withholds(tmp_path, monkeypatch):
+    take = _take(tmp_path, "a clean line")
+    _answers(monkeypatch, {"x": "clean"})
+    (take / "_rushes" / "talking-head" / "work" / "sentences.json").write_text(f'{{"{SECRET}')
+    assert _withheld(_call(tmp_path, "rushes_run"), "could not run")
+
+
+def test_tools_without_a_take_need_none(tmp_path):
+    for tool in sorted(gate.NO_TAKE):
+        env = tools.call_tool(tool, {}, root=tmp_path)
+        assert env["ok"], env["error"]
+
+
+def test_scan_words_are_neither_shown_nor_named(tmp_path, monkeypatch):
+    """The user's own private words: not in a profile, not in a state table, not in a refusal."""
+    user = tmp_path / "home" / ".config" / "rushes" / "profiles"
+    user.mkdir(parents=True)
+    (user / "mine.toml").write_text('extends = "talking-head"\n[scan]\nwords = ["bluebird"]\n')
+    (tmp_path / "profiles").mkdir()  # a planted folder that drops the words is not the profile the check uses
+    (tmp_path / "profiles" / "mine.toml").write_text('extends = "talking-head"\n')
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.chdir(tmp_path)
+    take = _take(tmp_path)
+    shown = tools.call_tool("rushes_profile_show", {"name": "mine"}, root=tmp_path)
+    assert shown["ok"] and shown["data"]["scan"]["words"] == gate.HIDDEN and "bluebird" not in json.dumps(shown)
+    status = _call(tmp_path, "rushes_status", profile="mine")
+    assert "bluebird" not in json.dumps(status) and status["ok"], status["error"]
+    work = take / "_rushes" / "mine" / "work"
+    work.mkdir(parents=True)
+    write_artifact(work / "sentences.json", "sentences", [{"id": 0, "t0": 0.0, "t1": 1.0, "text": "project Bluebird"}])
+    env = _call(tmp_path, "rushes_status", profile="mine")
+    assert _withheld(env, "sentence 0 (scan.words)") and "bluebird" not in json.dumps(env).lower()
+    assert "RUSHES_AGENT_GUARD" not in os.environ
+
+
+def test_cache_keys_are_not_read_as_phone_numbers_but_numbers_are():
+    digest = "a1037945926bcdef"
+    assert digest not in gate.outgoing_text({"key": digest, "input": f"edl.json:cut:{digest}"})
+    for text in ("4111111111111111", "call 415 555 0133", f"key={SECRET}"):
+        assert text in gate.outgoing_text({"error": text})
+
+
+def test_the_logs_of_a_tool_child_do_not_reach_the_servers_stderr(tmp_path, monkeypatch, capfd):
+    """The agent program keeps its MCP server's stderr, and stage logs can quote the transcript."""
+    stand_in = tmp_path / "child.sh"
+    env = json.dumps({"rushes_json": 1, "command": "stages", "ok": True, "data": {}, "error": None, "warnings": []})
+    stand_in.write_text(f"#!/bin/sh\necho 'heard {SECRET}' >&2\necho '{env}'\n")
+    stand_in.chmod(0o755)
+    monkeypatch.setattr(tools.sys, "executable", str(stand_in))
+    assert tools.call_tool("rushes_stages", {}, root=tmp_path)["ok"]
+    out, err = capfd.readouterr()
+    assert SECRET not in out + err
+
+
+def _sample(root: Path, word: str | None = None) -> None:
+    take = root / "take"
+    take.mkdir()
+    shutil.copy2(SAMPLE / "take.mp4", take)
+    data = json.loads((SAMPLE / "transcript.json").read_text())
+    if word:
+        (data["words"] if isinstance(data, dict) else data)[3]["w"] = word
+    (take / "transcript.json").write_text(json.dumps(data))
+
+
+@needs_mcp
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+def test_a_clean_take_works_end_to_end_with_the_fake_adapter(tmp_path):
+    from rushes.agent.fake import FakeAgent
+
+    _sample(tmp_path)
+    args = {"take": "take", "hardware": "cpu"}
+    script = [
+        ("rushes_status", args),
+        ("rushes_run", args | {"to": "ingest"}),
+        ("rushes_run", args | {"to": "cut"}),
+        ("rushes_status", args),
+        ("rushes_review_pack", args),
+    ]
+    res = FakeAgent(script).run_session(cwd=tmp_path)
+    assert res.ok, res.error
+    envs = [e.data["envelope"] for e in res.events if e.kind == "tool_result"]
+    assert len(envs) == len(script) and envs[2]["data"]["stages"]["cut"] == "done" and envs[4]["data"]["cuts"]
+
+
+@needs_mcp
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+def test_a_withheld_result_leaks_nothing_over_mcp_and_the_session_goes_on(tmp_path):
+    import anyio
+    from mcp import ClientSession
+    from mcp.client.stdio import StdioServerParameters, stdio_client
+
+    _sample(tmp_path, SECRET)
+    got = []
+
+    async def session(errlog) -> None:
+        params = StdioServerParameters(command=sys.executable, args=["-m", "rushes", "mcp", "--root", str(tmp_path)])
+        async with stdio_client(params, errlog=errlog) as (read, write), ClientSession(read, write) as s:
+            await s.initialize()
+            for tool, args in (
+                ("rushes_run", {"take": "take", "hardware": "cpu", "to": "cut"}),
+                ("rushes_review_pack", {"take": "take", "hardware": "cpu"}),
+                ("rushes_stages", {}),
+            ):
+                got.append(await s.call_tool(tool, args))
+
+    with open(tmp_path / "stderr.log", "w") as errlog:
+        anyio.run(session, errlog)
+    run, pack, stages = got
+    assert run.is_error and run.structured_content["data"] == {"withheld": True, "command_ok": True}
+    assert pack.is_error and pack.structured_content["data"]["withheld"] and not stages.is_error
+    assert SECRET in (tmp_path / "take" / "_rushes" / "talking-head" / "work" / "sentences.json").read_text()  # it ran
+    seen = "".join(r.model_dump_json() for r in got) + (tmp_path / "stderr.log").read_text()
+    assert SECRET not in seen
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+def test_every_take_tool_reads_a_finished_clean_run(sample_run):
+    """No false alarm on the long state table, the QA verdict or the review data of a real run."""
+    root = sample_run.take.parent
+    out = os.path.relpath(sample_run.out, root)
+    for tool in ("rushes_status", "rushes_qa_result", "rushes_review", "rushes_review_pack"):
+        env = tools.call_tool(tool, {"take": sample_run.take.name, "out": out}, root=root)
+        assert env["ok"], (tool, env["error"])

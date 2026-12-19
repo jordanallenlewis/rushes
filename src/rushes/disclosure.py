@@ -1,7 +1,8 @@
 """Disclosure (INV-54): what may leave the machine, checked before it does.
 
 Transcript text (or any payload built from the take) sent to a hosted model, to a model or generation server off
-loopback, or to the ``codex`` CLI is a disclosure. ``refusal`` runs local discovery first (the text detectors of
+loopback, to the ``codex`` CLI, or to the agent program of ``rushes agent`` / ``rushes mcp`` as a tool result
+(``rushes.agent.gate``) is a disclosure. ``refusal`` runs local discovery first (the text detectors of
 ``rushes.detect`` over the whole transcript and over the outgoing payload, a coverage record) and refuses while the
 transcript is unchecked, either holds a secret or a personal datum, a payload holds pictures without complete OCR
 coverage, or the project is restricted (``rushes.privacy``). It fails closed: with no run bound it refuses. The
@@ -52,8 +53,13 @@ OUTBOUND = {
     "rushes.examples:_download": "no take data: downloads example footage",
     "rushes.models:_download": "no take data: downloads model weights",
     "rushes.tools:fetch_node": "no take data: downloads a tool",
-    "rushes.agent.codex:Codex": "not checked: the user starts their own agent program, whose model sees what the Rushes tools return (issue 618)",
-    "rushes.agent.codex:build_argv": "not checked: the user starts their own agent program, whose model sees what the Rushes tools return (issue 618)",
+    # an agent program's model sees what the Rushes tools return; files the program opens by itself are not covered
+    "rushes.agent.headless:HeadlessCLI._run": "gated:rushes.agent.tools:call_tool",
+    "rushes.agent.claude_code:ClaudeCode": "gated:rushes.agent.tools:call_tool",
+    "rushes.agent.claude_code:build_argv": "gated:rushes.agent.tools:call_tool",
+    "rushes.agent.codex:Codex": "gated:rushes.agent.tools:call_tool",
+    "rushes.agent.codex:build_argv": "gated:rushes.agent.tools:call_tool",
+    "rushes.agent.fake:FakeAgent": "no model: plays a script of tool calls on this machine",
     "rushes.engines.remote:Client._req": "gated:rushes.engines.remote:Client._req",
     "rushes.engines.remote:Client._open": "gated:rushes.engines.remote:Client._req",
     "rushes.engines.remote:<module>": "no take data: imports http.client for its exception types",
@@ -91,7 +97,12 @@ def _text_hits(ctx: Ctx, text: str) -> tuple[list[str], str]:
     from .detect import gitleaks_scan, scan_text  # noqa: PLC0415
 
     found, state = gitleaks_scan(text)
-    return sorted({h["rule"] for h in scan_text(text, True, True, ctx.p("scan.words")) + found}), state
+    return sorted({_rule(h) for h in scan_text(text, True, True, ctx.p("scan.words")) + found}), state
+
+
+def _rule(hit: dict) -> str:
+    """The rule's name for a reason; a ``scan.words`` entry is itself the private word, so it is never named."""
+    return "scan.words" if hit["kind"] == "word" else hit["rule"]
 
 
 def transcript_coverage(ctx: Ctx) -> dict:
@@ -123,7 +134,7 @@ def transcript_coverage(ctx: Ctx) -> dict:
 def _text_hits_patterns(ctx: Ctx, text: str) -> list[str]:
     from .detect import scan_text  # noqa: PLC0415
 
-    return sorted({h["rule"] for h in scan_text(text, True, True, ctx.p("scan.words"))})
+    return sorted({_rule(h) for h in scan_text(text, True, True, ctx.p("scan.words"))})
 
 
 def ocr_complete(ctx: Ctx) -> bool:

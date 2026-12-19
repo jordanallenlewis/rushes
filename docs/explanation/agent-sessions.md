@@ -13,7 +13,7 @@ and for a future desktop app that hosts the agent session (design note: `docs/de
 ## The tools are the CLI
 
 Every tool is exactly one `rushes ... --json` command line, run as a child process; the tool returns that command's
-JSON envelope unchanged. There is no tool logic of its own beyond the checks below.
+JSON envelope, unless the privacy check below withholds it. There is no tool logic of its own beyond the checks below.
 
 | Tool | Command line |
 |---|---|
@@ -31,6 +31,34 @@ JSON envelope unchanged. There is no tool logic of its own beyond the checks bel
 `rushes mcp --list --json` prints the table with each tool's input schema, without starting a server. Feedback tools
 join when the review loop's feedback command (R3) exists. Sign-off (`rushes signoff`, `rushes run --no-signoff`) is
 deliberately not a tool: it is the human's gate before the final render, and an agent never signs or skips it.
+
+## What the agent's model sees
+
+Your agent program sends what the tools return to its model, which is usually hosted. So Rushes checks every tool result
+after the command ended and before the agent gets it (`rushes.agent.gate`), with the same local detectors as for a
+[hosted model](../models.md): secrets, personal data and your `scan.words`.
+
+| State of the take | What passes |
+|---|---|
+| the tool has no take (`contract`, `stages`, `doctor`, `profile_*`) | always |
+| the run folder has a transcript | any result, when the whole transcript and the result's own text are clean and the project is not restricted (redaction boxes, a scan drop) |
+| no transcript yet | `run`, `run_stage`, `status` and error messages, when their text and a transcript file you put in the take are clean and the project is not restricted; nothing else |
+| the check fails, or transcribe stopped half way | nothing |
+
+A withheld result is a `gate_failed` error with `data.withheld: true` and the reason: sentence ids and rule names, never
+the text found. The command itself has run, its files are in the run folder, and the session goes on. The logs of tool
+commands are dropped, because they can quote the transcript and an agent program keeps its server's log; run the same
+command in a terminal to see them. `scan.words` entries are blanked in every result.
+
+**What this does not cover.** Rushes checks what its tools return, not what the agent program reads by itself:
+
+- **Codex keeps a read-only shell** that can open any file you can, the transcript in the run folder included. For Codex
+  the check is no guarantee: do not use it on a take whose text must stay on this machine.
+- Claude Code started by `rushes agent` has no built-in tools, but your own user-level hooks still run. If you add
+  `rushes mcp` to an interactive session, that session has its usual file and shell tools.
+- An agent that runs `rushes ... --json` in a shell gets no check at all.
+- The detectors find patterns, not meaning: a clean transcript goes to the model as it is. So do your prompt, file and
+  folder names, and your profile settings (except `scan.words`).
 
 ## What an agent may pass
 
@@ -75,8 +103,7 @@ untrusted and are narrower than the CLI. Every refusal is a `usage` envelope, an
   first, so ffmpeg and grandchildren that ignore SIGTERM go too. After a normal exit the group gets SIGKILL as well,
   so nothing the command left running in the background outlives the call. The server's 4 s window fits inside the agent
   adapter's 10 s grace. If `rushes mcp` itself is SIGKILLed, on Linux each tool child has armed `PR_SET_PDEATHSIG`
-  and takes its whole group down; on macOS and Windows such a child runs until its command ends. Tool children write
-  their logs to the MCP server's stderr, which the agent program keeps in its own log.
+  and takes its whole group down; on macOS and Windows such a child runs until its command ends.
 
 Why a child process per call: **parity**. An agent session and a headless run take the same code path, so they write
 the same files; a test drives the sample take through the MCP tools with the fake adapter and compares every file in
