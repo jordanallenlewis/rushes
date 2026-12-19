@@ -1475,7 +1475,13 @@ def cmd_feedback(args: argparse.Namespace) -> int:
     fa = d["for_agent"]
     lines += [f"  conflict {c['id']}: {c['message']}" for c in d["conflicts"]]
     lines += [f"  not mapped {u['id']}: {u['reason']}" for u in fa["unmapped"]]
-    lines += [f"  note at {n['t']} s ({', '.join(n['near']) or 'nothing on screen'}): {n['text']}" for n in fa["notes"]]
+    for n in d["notes"]:
+        what = n.get("why") or ", ".join(f"{c['op']} {c['path']} {json.dumps(c['value'])}" for c in n.get("changes") or [])
+        what = what or (f"{n['key']} = {json.dumps(n['value'])}" if "key" in n else "")
+        lines.append(
+            f"  note at {n['t']:g} s [{n.get('scope', 'video')}] {n['status']}: {n['text']}" + (f" ({what})" if what else "")
+        )
+    lines += [f"  always: {a['key']} = {json.dumps(a['value'])} locked in {a['file']}" for a in d["always"]]
     lines += [f"  text: {fa['text']}"] if fa["text"] else []
     lines += [f"  proposed {p['id']}: {p['action']}" for p in d["proposals"]]
     lines += [f"  proposed profile {k} = {json.dumps(v)}" for k, v in d["profile_proposal"].items()]
