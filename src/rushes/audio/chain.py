@@ -183,7 +183,6 @@ def room_tone(
     quiet_pct: float = 30.0,
     seed: int | None = None,
     info: dict | None = None,
-    exclude: list[tuple[float, float]] | None = None,
 ) -> np.ndarray:
     """``seconds`` of the take's own room tone: its quietest pause frames (``frame_ms``, at least 120 ms from any word;
     the quietest live frames of the take without words), at or under the ``quiet_pct`` percentile of the pause level,
@@ -191,9 +190,7 @@ def room_tone(
 
     A seam of its own: the audio stage fills joins with it (``audio.joins = "roomtone"``); an ambience bed can use it.
     ``seed``: the grains in a seeded random order (never the same twice in a row) instead of time order, so a long
-    bed from a small pool has no fixed cycle. ``info`` gets ``grains`` and ``unique_s`` (the pool size).
-    ``exclude``: source spans (seconds) no grain may touch, the prohibited intervals of ``rushes.privacy`` (INV-44);
-    with nothing else left the result is silence."""
+    bed from a small pool has no fixed cycle. ``info`` gets ``grains`` and ``unique_s`` (the pool size)."""
     x = x.mean(1) if x.ndim > 1 else x
     out_n = max(0, round(seconds * sr))
     fr, n = frames(x, sr, frame_ms)
@@ -201,8 +198,6 @@ def room_tone(
         return np.zeros(out_n, np.float32)
     rms = np.sqrt((fr.astype(np.float64) ** 2).mean(1)) + 1e-12
     live = rms > 1e-5
-    for a, b in exclude or ():  # a frame overlapping a prohibited span is never a donor
-        live[max(0, int(np.floor(a * sr / n))) : max(0, int(np.ceil(b * sr / n)))] = False
     pm = (pause_mask(len(rms), n, sr, words) if words else np.ones(len(rms), bool)) & live
     if pm.sum() < 4:  # too few pauses: the quietest live frames instead
         pm = live

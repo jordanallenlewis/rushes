@@ -162,27 +162,10 @@
     },
     "remote": {
      "type": "string",
-     "description": "Remote GPU worker (docs/remote-workers.md): auto uses the worker named by RUSHES_REMOTE_URL when one is set; off keeps every engine on this machine, whatever the environment says; on = you chose that worker: it is used whatever hardware.accel says about this machine, and hardware.missing applies when it does not answer. The URL and token stay in environment variables, never in a profile.",
+     "description": "Remote GPU worker (docs/remote-workers.md): auto uses the worker named by RUSHES_REMOTE_URL when one is set; off keeps every engine on this machine, whatever the environment says. The URL and token stay in environment variables, never in a profile.",
      "enum": [
       "auto",
-      "on",
       "off"
-     ]
-    },
-    "missing": {
-     "type": "string",
-     "description": "What a run does at its start when a device you chose by name (hardware.accel = a GPU backend such as cuda, or hardware.remote = on) is not there and only the CPU is left for the model stages: stop = end before any stage and name the device; fallback = go on with a warning. rushes setup and the studio write stop.",
-     "enum": [
-      "stop",
-      "fallback"
-     ]
-    },
-    "reserve": {
-     "type": "string",
-     "description": "How long this computer's GPU is reserved for Rushes: run = while a run is active; studio = for as long as the studio is open (its own runs still take turns). Other programs can still use the GPU. The studio reads it from settings.toml.",
-     "enum": [
-      "run",
-      "studio"
      ]
     },
     "remote_families": {
@@ -872,18 +855,6 @@
     "ocr": {
      "type": "boolean",
      "description": "Also OCR kept frames (needs the rushes[ocr] extra)."
-    },
-    "ocr_step": {
-     "type": "number",
-     "description": "Seconds between OCR samples of a kept piece (its first and last frame and every picture change are read too). Lower is safer and slower.",
-     "minimum": 0.25,
-     "maximum": 10
-    },
-    "ocr_scene": {
-     "type": "number",
-     "description": "Picture-change score (ffmpeg scene, 0-1) that adds an OCR sample, so a scroll, pan or zoom gets a read; 0 = off.",
-     "minimum": 0,
-     "maximum": 1
     },
     "redact": {
      "type": "boolean",
@@ -2837,12 +2808,6 @@
      "description": "overlays_not_blank gate: minimum greyscale variance inside a visible graphics box at its sampled frames.",
      "minimum": 0
     },
-    "reocr_step": {
-     "type": "number",
-     "description": "privacy_reocr gate: with [scan] ocr on, seconds between re-reads of the master; no secret or personal datum may be readable in it. 0 = off.",
-     "minimum": 0,
-     "maximum": 30
-    },
     "min_text_px": {
      "type": "number",
      "description": "overlay_text_size gate: the smallest text any overlay may draw (cards, chapter strip), as a font size in px at 1080 lines, scaled with the master height (30 = the lower third's second line).",
@@ -3071,7 +3036,7 @@
     },
     "provider_plate": {
      "type": "boolean",
-     "description": "Staged scenes and generated plates. When a local image model that follows the prompt can run (even with generate.enabled false) and a concept model answers, thumbnails are staged scenes with the real presenter placed in them; otherwise, with media generation enabled, one background plate per validated generic topic is tried before usable real footage and the deterministic procedural fallback. false turns both off."
+     "description": "Generate one background plate per validated generic topic when media generation is enabled; provider plates are tried before usable real footage and the deterministic procedural fallback."
     },
     "max_candidates": {
      "type": "integer",
@@ -3286,51 +3251,6 @@
     }
    }
   },
-  "style": {
-   "type": "object",
-   "additionalProperties": false,
-   "properties": {
-    "targets": {
-     "type": "object",
-     "description": "Measurable targets of the house style, scored per run by `rushes style-match` (docs/how-to/house-style.md). Metric -> { value, tolerance, weight }, e.g. cuts_per_min = { value = 9, tolerance = 1.5 }. value: the target; tolerance: how far off still scores full marks (default 15 % of value), the score falls to 0 at three tolerances out; weight: its share of the run's score (default 1). Metrics: runtime_s, cuts_per_min, mean_piece_s, zooms_per_min, broll_per_min, broll_share, graphics_per_min, sfx_per_min, music_share, caption_words_per_cue. Read by no stage: it never changes an edit, only how a run is scored. Empty = no targets.",
-     "propertyNames": {
-      "enum": [
-       "runtime_s",
-       "cuts_per_min",
-       "mean_piece_s",
-       "zooms_per_min",
-       "broll_per_min",
-       "broll_share",
-       "graphics_per_min",
-       "sfx_per_min",
-       "music_share",
-       "caption_words_per_cue"
-      ]
-     },
-     "additionalProperties": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-       "value"
-      ],
-      "properties": {
-       "value": {
-        "type": "number",
-        "minimum": 0
-       },
-       "tolerance": {
-        "type": "number",
-        "minimum": 0
-       },
-       "weight": {
-        "type": "number",
-        "minimum": 0
-       }
-      }
-     }
-    }
-   }
-  },
   "llm": {
    "type": "object",
    "additionalProperties": false,
@@ -3413,16 +3333,6 @@
     "engine": {
      "type": "string",
      "description": "asr engine id, or auto (the first allowed engine whose backend probe passes)."
-    }
-   }
-  },
-  "audiotag": {
-   "type": "object",
-   "additionalProperties": false,
-   "properties": {
-    "engine": {
-     "type": "string",
-     "description": "audiotag engine id, or auto (the first allowed engine whose backend probe passes)."
     }
    }
   },

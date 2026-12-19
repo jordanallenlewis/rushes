@@ -22,7 +22,6 @@ from typing import Any, Iterator
 
 from ..cache import INHERITED_LOCK_ENV, RunLock
 from ..contract import RushesError
-from ..lease import STUDIO_ENV
 
 try:
     import fcntl
@@ -247,9 +246,9 @@ class Runs:
                 if os.name == "posix" and events:
                     r_fd, w_fd = os.pipe()
                     cmd += ["--events", f"fd:{w_fd}"]
-                env = {**os.environ, STUDIO_ENV: str(os.getpid())}  # a GPU this studio reserves is open to its runs
+                env = None
                 if lock is not None:
-                    env[INHERITED_LOCK_ENV] = str(lock.transfer())
+                    env = {**os.environ, INHERITED_LOCK_ENV: str(lock.transfer())}
                 run.proc = subprocess.Popen(  # noqa: S603 (our own CLI, argv built from validated fields)
                     cmd,
                     cwd=self.cwd,

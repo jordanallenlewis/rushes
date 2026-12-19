@@ -61,11 +61,6 @@ def _gate_names_from_functions() -> set[str]:
         "edge_halo": 0.0,
     }
     names |= set(_gate_results(thumb, {"eye_open": 1.0}, True, False, None, 10, 720))
-    from PIL import Image
-
-    from rushes.thumbs.staged import checks, compose_scene
-
-    names |= set(checks(compose_scene(Image.new("RGB", (64, 36), "orange"), None, "", "none", (64, 36))))
     return names
 
 

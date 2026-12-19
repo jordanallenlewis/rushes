@@ -82,38 +82,11 @@ back to its NumPy path. A result made on the CPU because the GPU was busy is key
 it on the GPU once it is free (while the GPU is still reserved, the CPU result stands in, as for a busy worker). CPU
 work never takes the lease, and video encoders do not either.
 
-The studio can keep the GPU for longer: with `hardware.reserve = "studio"` (chosen in the studio's Settings or
-`rushes setup`) it is reserved from the moment the studio opens until it closes. The studio's own runs still take turns;
-a run started in a terminal finds the GPU busy, as above. `rushes setup --release`, or "Release the GPU" in Settings,
-gives up every reservation at once, whoever holds it. It stops nothing: a run that is using the GPU goes on, and others
-may then share the GPU with it. On Windows, the reservation of another process ends only with that process.
-
 A `rushes worker` serving another machine does not take the lease: its jobs share the GPU with a local run.
 
 Rushes cannot stop other programs from using the GPU. Before the first model runs on an NVIDIA GPU, and in
 `rushes doctor`, it names other programs using 1 GB or more of its memory (where the driver reports per-process
 memory; a Windows desktop GPU often does not). It never closes them.
-
-### Choosing devices
-
-`rushes setup` (or the studio's first run, and Settings later) asks which devices Rushes may use and writes the answer
-as ordinary profile keys to `~/.config/rushes/settings.toml`, which every profile builds on. A profile that names its
-own value, `--hardware` and `--set` still win.
-
-| Choice | Keys written |
-|---|---|
-| Use this computer's GPU | `hardware.accel` = its backend (`cuda`, `rocm`, `metal`, `directml`) |
-| Do not use it | `hardware.accel = "cpu"`, `hardware.encode = "cpu"` |
-| Use the worker set up by address, or not | `hardware.remote = "on"` or `"off"` |
-| Reserve the GPU while a run is active, or while the studio is open | `hardware.reserve = "run"` or `"studio"` |
-
-Rushes runs models on one GPU at a time. On a machine with several, it uses the first one `CUDA_VISIBLE_DEVICES` (or
-`HIP_VISIBLE_DEVICES`) shows.
-
-A device chosen this way is waited for, not replaced (`hardware.missing = "stop"`): if it is gone when a run starts, and
-only the CPU is left for the model stages, the run ends before any work and names the device. Bring it back, choose
-again, or go on once without it: `rushes run <take> --set hardware.missing=fallback`. A profile that names a GPU itself
-keeps the default, `"fallback"`: the run goes on with a warning.
 
 ## Per-stage backends
 

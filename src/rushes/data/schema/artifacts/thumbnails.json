@@ -17,7 +17,7 @@
           "brief": {"type": "string"},
           "source_t": {"type": ["number", "null"]},
           "subject_role": {"enum": ["main", "cam", null]},
-          "layout": {"enum": ["subject", "plain", "band", "scene", "before_after"]},
+          "layout": {"enum": ["subject", "plain", "band"]},
           "text": {"type": "string"},
           "creative": {
             "type": "object",
@@ -42,13 +42,6 @@
           "needs_a_look": {"type": "boolean"},
           "needs_a_look_reasons": {"type": "array", "items": {"type": "string"}},
           "frame_scores": {"type": "object"},
-          "staged": {
-            "description": "A staged-scene candidate: its concept, each generated scene (provider, model, seed, prompt) and the side the presenter stands on.",
-            "type": "object",
-            "required": ["concept", "scenes", "side"],
-            "properties": {"concept": {"type": "object"}, "scenes": {"type": "object"}, "side": {"enum": ["left", "right", "none"]}},
-            "additionalProperties": false
-          },
           "subject_source": {
             "type": "object",
             "required": ["kind", "reason"],
@@ -79,11 +72,7 @@
               "metrics": {"type": "object"},
               "gates": {"type": "object", "additionalProperties": {"type": "boolean"}},
               "total": {"type": "number", "minimum": 0, "maximum": 1},
-              "rank": {"type": "integer", "minimum": 1},
-              "study": {
-                "description": "Outlier-study score of a staged candidate (rushes.thumb-study/1); total is then the mean of the feed and study totals.",
-                "type": "object"
-              }
+              "rank": {"type": "integer", "minimum": 1}
             },
             "additionalProperties": false
           }
@@ -92,13 +81,6 @@
       }
     },
     "lane": {"type": "string"},
-    "staged": {
-      "description": "Whether staged scenes made the candidates, and why or why not (else the frame-and-plate recipe).",
-      "type": "object",
-      "required": ["used", "reason"],
-      "properties": {"used": {"type": "boolean"}, "reason": {"type": "string"}},
-      "additionalProperties": false
-    },
     "subject_stills": {
       "type": "array",
       "description": "Every thumbnails.subject_still as written, with its verdict and why it was used or passed over.",

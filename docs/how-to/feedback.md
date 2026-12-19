@@ -71,10 +71,7 @@ rushes run my-take --profile talking-head                         # re-runs only
 | `changes` | every change, flat: `source` (the decision id), `path`, `op` (`add`, `remove`, `set`), `value`; profile changes also carry `scope` |
 | `approved`, `already` | approvals, and entries the applied-log already holds |
 | `conflicts` | decisions whose `rev` is no longer the one you pinned: "changed since you reviewed it", not applied |
-| `notes` | one entry per note: `status` (`applied`, `needs_pick` with `options`, `no_target`, `blocked` with the `lock`, `not_understood`, `already`), its `intent`, `scope` and `changes` or `key`/`value` |
-| `always` | the keys "always" notes wrote into the profile file: `key`, `value`, `file`, `provenance` |
-| `repeats` | `video` (its number for this profile), `rate` (the share of its notes that repeat a note from an earlier video), `repeated`, and `proposals`: a style note seen in two earlier videos, not yet locked, with the note to write as `always` |
-| `for_agent` | the notes not applied (each with `near`: the decisions on screen at that time), `text`, and `unmapped` (decisions with nothing in take time to hold an edit, with the reason) |
+| `for_agent` | `notes` (each with `near`: the decisions on screen at that time), `text`, and `unmapped` (decisions with nothing in take time to hold an edit, with the reason) |
 | `proposals` | only with `--propose` (below) |
 | `profile_proposal` | only with `--propose`: per-take profile values proposed from whole-video style notes (`{}` when none) |
 | `profile_changes`, `edits_changed`, `edits`, `log`, `next` | the per-take profile values set, whether `edits.json` changed, the two file paths, the `rushes run` command to run next |
@@ -125,66 +122,6 @@ A direction it does not read goes, with `--propose`, to the language model throu
 --propose` (the profile's `[llm]`); its proposals are checked like any feedback entry and returned the same way. When
 there is no language model, or it proposes nothing, `understood` is false and `message` starts with "NOT applied". The
 studio then keeps the words as a note for whoever drives Rushes.
-
-## Batch notes to a v2 proxy in one pass
-
-```sh
-rushes feedback apply my-take --profile talking-head --draft    # apply every note, then render v2 (work/draft/draft.mp4)
-```
-
-Write all your notes on one watch of the draft, then apply them in one go. Every note and decision is patched into
-`edits.json` first; then a single draft run re-solves the edit once and renders the v2 proxy. Nothing is re-rendered
-per note, and nothing goes to `out/`. The goal is 30 notes to v2 in five minutes or less on a desktop-class box; a
-slower run says so in `warnings`.
-
-The answer adds:
-
-| Field | What |
-|---|---|
-| `v2` | the proxy: `file`, `width`, `height`, `frames` |
-| `seconds` | `apply`, `draft`, `review` and `total` wall seconds |
-| `review` | up to five moments of v2 most likely to be wrong, heaviest first: `t0`, `t1` (output seconds, at most 10 s), `score`, `why`, `signals`, and `clip` (a short proxy of just that moment in `work/draft/risks/`); also written to `work/draft/risks.json` |
-
-The review list never changes the edit. It points at the notes that did not apply (needs a pick, blocked, no target,
-not understood), at the new joins your "cut this" and "put it back" notes made, at kept pieces under a second, at
-captions faster than 20 characters a second, at words trimmed inside sentences, and at anything stale. Notes are
-mapped from the video you watched to v2 through the take, so a note sits where its moment is now. Watch the five
-clips, then v2 if you want; the review pack is rebuilt for v2, so your next notes refer to the new ids.
-
-`--draft` cannot be combined with `--dry-run` or `--propose`. If the draft fails, the applied edits stay: fix the
-cause and run the same command again (every note is then already applied, and the draft is served from its caches).
-
-## Notes in plain words
-
-A note is `{"t": <output seconds>, "text": "...", "scope": "video" | "always"}` (`video` is the default). A small
-phrasebook (`rushes.notes`) applies the common ones without a model:
-
-| Note | What it does |
-|---|---|
-| "cut this", "don't need that" | cuts the sentence on screen at `t` (several in the piece: `needs_pick`) |
-| "put it back", "don't cut this" | keeps the sentence removed at the cut nearest `t` (within 1.5 s) |
-| "hide this caption", "no zoom here", "remove the lower third", "no b-roll here" | hides that caption, move, graphic or b-roll |
-| "captions too big / too small / higher / lower" | `captions.size` x0.85 / x1.15, `captions.position` -0.03 / +0.03 |
-| "music too loud / can't hear the music", "no music" | `sound.music_under_db` +3 / -3 dB, `sound.music = "none"` |
-| "pauses too long" / "feels rushed" | `cut.max_pause` x0.8 / x1.25 |
-| "too many zooms", "too many sound effects", "no sound effects" | `moves.max_per_min`, `sound.sfx_max_per_min` halved, `sound.sfx = "off"` |
-
-A style note changes the value the profile gives the key, so applying it twice sets the same value. With scope
-`video` it sets a per-take value in `edits.json`. With scope `always` it writes the key into your profile file and
-locks it (`locks`, `[provenance]`: which note, which take, when; `rushes profile explain` shows `[locked]` and the
-note). A built-in profile is never edited: make your own with `rushes profile new`. A note for this video on a locked
-key is `blocked` and names the lock. The file keeps its comments: only the key's line, its provenance and `locks`
-change.
-
-Every apply records the take's notes in the profile's notes log (`<user data>/notes/<profile>.json`, user data being
-`RUSHES_DATA` or `~/.local/share/rushes`). Two notes are the same when the phrasebook gives them the same meaning
-("captions too big" and "the captions are too big here"), or, for notes it does not understand, the same words. The
-log keeps each video's repeat-note rate. The second time a style note repeats (a third video), the report proposes
-writing it with scope `always`. A dry run reports the same but writes nothing; delete the file to start counting
-again.
-
-Notes the phrasebook does not understand are listed (`not_understood`), never guessed; `--propose` asks the LLM port
-for them.
 
 ## Rules
 

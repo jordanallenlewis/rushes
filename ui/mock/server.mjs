@@ -528,16 +528,14 @@ route('GET', '/api/takes', (req, res) => send(res, 200, env('serve takes', listT
 // and a pretend local server; the test answers from here and sends nothing anywhere. `--no-ai-services`: an older serve.
 CAPS.ai_services = !argv.includes('--no-ai-services');
 const agent = (id, o) => ({ id, command: id, installed: true, version: '1.0.0', problem: null, login: 'unknown', adapter: false, sends: 'text and frames', ...o });
-let aiChoice = { service: 'local', model: null }; // what POST /api/ai/choose last wrote
 function aiServices(profile) {
-  const on = (id) => aiChoice.service === id;
   return {
-    profile, provider: on('local') ? 'auto' : aiChoice.service, own: profile === 'podcast-2cam',
-    none: { sends: 'nothing', in_use: on('none') },
-    local: { url: 'http://127.0.0.1:11434/v1', model: 'demo-model', why: 'local endpoint answered at http://127.0.0.1:11434/v1', sends: 'text', in_use: on('local') },
+    profile, provider: 'auto',
+    none: { sends: 'nothing', in_use: false },
+    local: { url: 'http://127.0.0.1:11434/v1', model: 'demo-model', why: 'local endpoint answered at http://127.0.0.1:11434/v1', sends: 'text', in_use: true },
     providers: [
       { id: 'anthropic', label: 'Anthropic API', sends: 'text', key_env: 'ANTHROPIC_API_KEY', key_set: false, installed: false, install: 'pip install "rushes[llm-anthropic]"', model: null, in_use: false },
-      { id: 'openai', label: 'OpenAI API', sends: 'text', key_env: 'OPENAI_API_KEY', key_set: true, installed: true, install: null, model: on('openai') ? aiChoice.model : null, in_use: on('openai') },
+      { id: 'openai', label: 'OpenAI API', sends: 'text', key_env: 'OPENAI_API_KEY', key_set: true, installed: true, install: null, model: null, in_use: false },
     ],
     agents: [
       agent('demo-agent', { login: 'signed-in', adapter: true }),
@@ -564,61 +562,6 @@ route('POST', '/api/ai/test', async (req, res) => {
       : { ok: false, sent: false, message: 'ANTHROPIC_API_KEY is not set' };
   send(res, 200, env('serve ai test', { service: b.service, profile, ...out }));
 });
-route('POST', '/api/ai/choose', async (req, res) => {
-  const b = await body(req);
-  if (!b || !['none', 'local', 'openai'].includes(b.service)) return fail(res, 400, 'serve ai choose', 'usage', `service ${JSON.stringify(b?.service)}`, 'none, local or openai');
-  if (b.service === 'openai' && !b.model) return fail(res, 400, 'serve ai choose', 'usage', 'OpenAI API needs a model name', 'send the model you want to use');
-  aiChoice = { service: b.service, model: b.model ?? null };
-  send(res, 200, env('serve ai choose', { service: b.service }));
-});
-
-// Like serve: the first run and the hardware settings. One GPU Rushes uses, one it does not, a worker and a program
-// using GPU memory; in memory only. `--no-setup`: an older serve. `--empty` starts with the first run not done.
-CAPS.setup = !argv.includes('--no-setup');
-let setupDone = !EMPTY;
-const hardware = {
-  gpus: [
-    { id: 'nvidia-0', name: 'Example GPU 16', memory_gb: 16, backend: 'cuda', usable: true, why: '' },
-    { id: 'intel-0', name: 'Intel GPU', memory_gb: null, backend: null, usable: false, why: 'Found, but no model runtime for it is installed. Video export can still use it.' },
-  ],
-  gpu: { available: true, chosen: true, missing: null },
-  cpu: { cores: 16 },
-  worker: { address: 'http://gpu-box.example:8477', name: 'Example GPU 24', memory_gb: 24, state: 'ok', why: '', chosen: true },
-  reserve: 'run',
-  reserved: { studio: false, run: null },
-  programs: { known: true, big: [{ pid: 4242, name: 'example-game', mib: 4300 }] },
-};
-const setupRoute = (method, where, command, answer) => route(method, where, async (req, res) => {
-  if (!CAPS.setup) return fail(res, 404, 'serve', 'usage', `not found: ${where}`, 'update rushes');
-  const b = method === 'POST' ? await body(req) : {};
-  if (!b) return fail(res, 400, command, 'usage', 'bad JSON', 'send a JSON body');
-  send(res, 200, env(command, answer(b)));
-});
-setupRoute('GET', '/api/setup', 'serve setup', () => ({ done: setupDone }));
-setupRoute('POST', '/api/setup', 'serve setup', () => ({ done: (setupDone = true) }));
-setupRoute('GET', '/api/hardware', 'serve hardware', () => hardware);
-setupRoute('POST', '/api/hardware', 'serve hardware', (b) => {
-  if ('gpu' in b) hardware.gpu.chosen = b.gpu;
-  if ('worker' in b) hardware.worker.chosen = b.worker;
-  if ('reserve' in b) hardware.reserve = b.reserve;
-  hardware.reserved.studio = hardware.gpu.chosen && hardware.reserve === 'studio';
-  return hardware;
-});
-setupRoute('POST', '/api/hardware/release', 'serve hardware release', () => {
-  const released = hardware.reserved.studio ? ['pid 1: the Rushes studio'] : [];
-  hardware.reserved = { studio: false, run: null };
-  return { released, kept: [] };
-});
-setupRoute('POST', '/api/setup/check', 'serve setup check', () => ({
-  rows: [
-    { what: 'Model calculation', where: hardware.gpu.chosen ? 'Example GPU 16' : 'CPU', state: 'ok', text: 'Ran in 1.9 ms' },
-    { what: 'Video export', where: hardware.gpu.chosen ? 'GPU' : 'CPU', state: 'ok', text: '2 s of 1080p video in 0.3 s (h264_nvenc)' },
-    ...(hardware.worker.chosen ? [{ what: 'Worker', where: 'Example GPU 24', state: 'ok', text: 'Answered in 12 ms. No footage was sent.' }] : []),
-    aiChoice.service === 'none' ? { what: 'AI', where: 'No AI', state: 'skipped', text: 'Off. Every step uses its own rules.' } : { what: 'AI', where: 'Local model server', state: 'ok', text: 'Answered in 0.4 s' },
-  ],
-  estimate: { speed: 6.67, encoder: 'h264_nvenc' },
-  ok: true,
-}));
 const hasProject = (take, profile) => typeof profile === 'string' && SAFE.test(profile) && !trashed.has(`${take}/${profile}`) && exists(runDir(take, profile));
 route('POST', '/api/takes/{take}/name', async (req, res, p) => {
   const b = (await body(req)) ?? {};

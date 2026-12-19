@@ -12,14 +12,12 @@ import subprocess
 import tempfile
 import time
 import unicodedata
-from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from jsonschema import Draft202012Validator
 
-from ..disclosure import FRAMES_KEY
 from ..llm import LLMError, ask_tiers
 from ..procs import run_group
 from ..util import extract_json, log
@@ -321,7 +319,7 @@ def build_prompt(request: CreativeRequest, *, include_frames: bool = False) -> t
         "canvas": request.canvas,
     }
     if include_frames:
-        data[FRAMES_KEY] = [base64.b64encode(frame).decode("ascii") for frame in request.frames]
+        data["frames_base64"] = [base64.b64encode(frame).decode("ascii") for frame in request.frames]
     user = (
         f"The data block is delimited by {delimiter}_BEGIN and {delimiter}_END.\n"
         f"{delimiter}_BEGIN\n{json.dumps(data, ensure_ascii=True, separators=(',', ':'))}\n{delimiter}_END\n"
@@ -616,25 +614,11 @@ def _minimal_env() -> dict[str, str]:
 
 
 def _ask_codex(
-    system: str,
-    user: str,
-    request: CreativeRequest,
-    timeout_s: float,
-    *,
-    validate: Callable[[Any, CreativeRequest], list[str]] | None = None,
-    select: Callable[[dict[str, Any], CreativeRequest], dict[str, Any] | None] | None = None,
+    system: str, user: str, request: CreativeRequest, timeout_s: float
 ) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
-    validate = validate or validate_creative
-    select = select or select_creative
     executable = shutil.which("codex")
     if not executable:
         return None, [{"tier": "cli:codex", "ok": False, "error": "codex executable not found"}]
-    from ..disclosure import refusal  # noqa: PLC0415
-
-    if why := refusal(
-        "hosted model (codex CLI)", text=f"{system}\n{user}"
-    ):  # the CLI sends the prompt to a hosted model (INV-54)
-        return None, [{"tier": "cli:codex", "ok": False, "error": f"refused before any outbound call: {why}"}]
     attempts: list[dict[str, Any]] = []
     message = user
     for attempt in range(2):
@@ -663,14 +647,14 @@ def _ask_codex(
                 if not output.is_file():
                     raise LLMError("command completed without a JSON output file")
                 data = extract_json(output.read_text())
-                problems = validate(data, request)
+                problems = validate_creative(data, request)
             except (OSError, subprocess.TimeoutExpired, ValueError, LLMError) as exc:
                 problems = [str(exc)]
                 data = None
         if not problems:
             attempts.append({"tier": "cli:codex", "ok": True, "attempt": attempt + 1})
             assert isinstance(data, dict)
-            return select(data, request), attempts
+            return select_creative(data, request), attempts
         attempts.append({"tier": "cli:codex", "ok": False, "attempt": attempt + 1, "error": "; ".join(problems[:5])[:300]})
         message = (
             user

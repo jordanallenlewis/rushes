@@ -189,7 +189,7 @@ def engine_fingerprint(m: Manifest, backend: str) -> str:
 # kernels differ per batch shape), and a remote worker may lower it at run time for free GPU memory; the cache treats
 # every width as the same result (review 12-10). Precision, model and stride stay in the key.
 PERFORMANCE_MATERIAL = frozenset({"inference_batch", "inference_batch_limit", "frame_budget"})
-DIAGNOSTIC_KEYS = frozenset({"worker_inference_batches", "ran"})  # `run_diagnostics` keys of a stage's engine record
+DIAGNOSTIC_KEYS = frozenset({"worker_inference_batches"})  # `run_diagnostics` keys of a stage's engine record
 
 
 def engine_cache_material(engine: Any, backend: str, *, params: dict[str, Any] | None = None, req: Any = None) -> dict[str, Any]:
@@ -523,7 +523,7 @@ class BoundEngine:
         """This stage's in-memory record in ``ctx.state`` (merged into state.json by the runner)."""
         return ctx.state.setdefault("stages", {}).setdefault(ctx.stage or self.manifest.family, {})
 
-    def note_engine(self, ctx: Ctx, backend: str, req: Any = None, ran: dict | None = None) -> None:
+    def note_engine(self, ctx: Ctx, backend: str, req: Any = None) -> None:
         m = self.manifest
         used = self.record(ctx).setdefault("engines", [])
         entry = {
@@ -546,8 +546,6 @@ class BoundEngine:
         diag = getattr(self.engine, "run_diagnostics", None)
         found = diag() if callable(diag) else {}  # what actually ran (a worker's batch widths): never in a key
         found = found if isinstance(found, dict) else {}
-        if ran:  # what the engine says it called (contract "what ran" record, DESIGN 8.3)
-            found = {**found, "ran": dict(ran)}
         extra = set(found) | DIAGNOSTIC_KEYS
         same = [e for e in used if {k: v for k, v in e.items() if k not in extra} == entry]
         if same:
@@ -616,7 +614,6 @@ class BoundEngine:
                     return hit, b, None
             params = self.params(ctx, b)  # resolved for this backend: a fallback to CPU gets the CPU choice
             scratch = Path(tempfile.mkdtemp(prefix=m.id.replace("/", "-") + "-", dir=root))
-            ran: dict[str, Any] = {}
             ectx = EngineCtx(
                 backend=b,
                 scratch=scratch,
@@ -626,7 +623,6 @@ class BoundEngine:
                 threads=ctx.compute_threads(),
                 utilization=getattr(ctx, "remote_utilization", None),
                 cancelled=lambda: bool(ctx._shared.get("cancelled")),
-                diagnostics=lambda found, _ran=ran: _ran.update(found["ran"]) if isinstance(found.get("ran"), dict) else None,
             )
             hook = getattr(ctx, "on_backend", None)
             ev = getattr(ctx, "events", None)
@@ -659,7 +655,7 @@ class BoundEngine:
             except BaseException:
                 shutil.rmtree(scratch, ignore_errors=True)
                 raise
-            self.note_engine(ctx, b, req, ran)
+            self.note_engine(ctx, b, req)
             return res, b, scratch
 
     @staticmethod

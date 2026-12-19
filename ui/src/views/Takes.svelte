@@ -23,9 +23,6 @@
       for (const t of takes) { const r = leadRun(t.runs, times[t.take]); if (r?.running) app.client.status(t.take, r.profile).then((s) => (live[t.take] = s)).catch(() => undefined); }
     } catch (e) { failed = true; app.error(e, 'Could not list the projects'); }
   }
-  // The first run is offered on a computer that has not finished or skipped it, and only before there is a project.
-  let setup = $state(false);
-  $effect(() => { if (app.caps.setup) app.client.setup().then((s) => (setup = !s.done)).catch(() => undefined); });
   onMount(() => { void load(); void loadTrash(); const timer = setInterval(load, 4000); return () => clearInterval(timer); });
   $effect(() => { document.title = tabTitle(null); });
   // Projects (#256, #257): rename, delete one or several (select mode), and the trash of the last 7 days.
@@ -81,7 +78,7 @@
       <h1 id="first-title">Turn raw footage into a finished video</h1>
       <p class="lede">Rushes edits a recording and shows every decision so you can change it.</p>
       {#if app.caps.new_take}
-        <div class="ctas">{#if setup}<button class="btn primary" onclick={() => app.go({ view: 'setup', take: null })}>Set up Rushes</button>{/if}<button class="btn" class:primary={!setup} onclick={() => app.go({ view: 'new', take: null })}><Icon name="plus" />New project</button>{#if app.caps.example}<button class="btn" disabled={trying} onclick={tryExample}>Try the example</button>{/if}</div>
+        <div class="ctas"><button class="btn primary" onclick={() => app.go({ view: 'new', take: null })}><Icon name="plus" />New project</button>{#if app.caps.example}<button class="btn" disabled={trying} onclick={tryExample}>Try the example</button>{/if}</div>
       {:else}<p class="cap-note">This server can list projects, but creating one in Studio is not available. Add a take folder under the served root.</p>{/if}
       <ol class="steps" aria-label="How it works">{#each STEPS as step, i}<li class="panel"><span class="num">{i + 1}</span><h2>{step[0]}</h2><p>{step[1]}</p></li>{/each}</ol>
       <p class="docs"><a href={FIRST_VIDEO_URL} target="_blank" rel="noopener noreferrer">Your first video</a> · <a href={DOCS_URL} target="_blank" rel="noopener noreferrer">Documentation</a></p>
@@ -150,5 +147,5 @@
   .badge.running { color: var(--c-running); }.badge.done { color: var(--c-success); }.badge.stopped { color: var(--c-warning); }.badge.review { color: var(--c-info); }
   progress { width: 100%; height: 5px; margin-top: var(--s-8); accent-color: var(--c-running); }.sources { margin-top: var(--s-8); }.actions { display: flex; gap: var(--s-8); padding: var(--s-4); }.line { height: 16px; margin: var(--s-8); }
   .first { max-width: 1040px; margin: var(--s-48) auto; text-align: center; }.first h1 { font-size: var(--fs-3xl); }.lede { margin: var(--s-8) auto var(--s-24); font-size: var(--fs-lg); }.ctas { justify-content: center; }.steps { list-style: none; padding: 0; margin: var(--s-48) 0 var(--s-24); display: grid; grid-template-columns: repeat(3,1fr); gap: var(--s-16); text-align: left; }.steps li { padding: var(--s-24); }.steps .num { color: var(--c-faint); }.steps h2 { margin: var(--s-8) 0; font-size: var(--fs-lg); }.steps p { color: var(--c-muted); }.docs a { color: var(--c-text); }.retry { margin-top: var(--s-16); }
-  @media (max-width: 600px) { .home { padding: var(--s-16); }.intro { align-items: stretch; flex-direction: column; }.top-actions .btn { flex: 1; }.grid, .steps { grid-template-columns: 1fr; }.first { margin: var(--s-24) auto; }.first h1 { font-size: var(--fs-2xl); line-height: var(--lh-2xl); }.steps { margin-top: var(--s-32); }.card { width: 100%; }.actions .btn { flex: 1; } }
+  @media (max-width: 600px) { .home { padding: var(--s-16); }.intro { align-items: stretch; flex-direction: column; }.top-actions .btn { flex: 1; }.grid, .steps { grid-template-columns: 1fr; }.first { margin: var(--s-24) auto; }.first h1 { font-size: var(--fs-2xl); }.steps { margin-top: var(--s-32); }.card { width: 100%; }.actions .btn { flex: 1; } }
 </style>

@@ -50,15 +50,3 @@ Mature (2023, 194 authors) Screen-Studio-style recorder; GUI app, not headless f
 
 TRUE GAP. No mature tool takes cursor/click logs + an existing video and emits a zoom path. Writes JSONL {t, x, y, button} against the recorder's start time.
 
-## Tesseract OCR (the executable)
-
-- **Tier:** core
-- **Licence:** Apache-2.0
-- **Pinned:** `5.5.0`  **Update source:** `debian:tesseract`
-- **Repo:** https://github.com/tesseract-ocr/tesseract  **Home:** https://tesseract-ocr.github.io
-- **Install:** `apt install tesseract-ocr   (or the operating system's package)`
-- **Used by:** screen, thumbnails  **Formats:** all  **Hardware:** cpu
-- **Fallback:** RapidOCR
-
-Called as an external program (through pytesseract); never vendored.
-

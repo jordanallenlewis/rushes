@@ -17,7 +17,6 @@ from __future__ import annotations
 import csv
 import io
 import json
-from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
@@ -28,25 +27,7 @@ TAGS = "rushes-tags.csv"
 AUTO = ".rushes-tags.auto.json"
 FOLDER_LICENCE = "licence.json"
 FIELDS = ("kind", "mood", "bpm", "beat0", "downbeat0")
-COLUMNS = ("file", *FIELDS, "kind_conf", "mood_conf", "beat_conf", "classes", "by")
-# Sound classes (AudioSet labels, as the audiotag engine names them) that speak for a kind or a mood. Music is any
-# label with "music" in it, plus these; moods use genre and mood labels only (instruments say little about mood).
-KIND_CLASSES = {
-    "music": ("Music", "Musical instrument"),
-    "sfx": ("Sound effect", "Whoosh", "Plop", "Boing", "Zing", "Beep", "Ding", "Tick", "Thump", "Clicking", "Slap",
-            "Explosion", "Swoosh", "Bang", "Clang", "Pop"),
-    "ambience": ("Pink noise", "White noise", "Noise", "Environmental noise", "Inside", "Outside", "Rain",
-                 "Rain on surface", "Wind", "Stream", "Waterfall", "Ocean", "Waves", "Crowd", "Hum", "Static",
-                 "Mechanical fan", "Air conditioning", "Rustling leaves", "Traffic noise", "Chatter", "Bird"),
-}  # fmt: skip
-MOOD_CLASSES = {
-    "upbeat": ("Happy music", "Exciting music", "Funny music", "Dance music", "Electronic dance music", "Pop music",
-               "House music", "Disco", "Techno", "Rock music", "Hip hop music", "Drum and bass", "Ska", "Funk"),
-    "calm": ("Tender music", "Sad music", "Ambient music", "New-age music", "Lullaby"),
-    "warm": ("Soul music", "Folk music", "Jazz", "Country", "Rhythm and blues", "Gospel music", "Bluegrass"),
-    "focus": ("Electronic music", "Electronica", "Background music", "Minimalism"),
-}  # fmt: skip
-CLASS_FULL = {"kind": 0.3, "mood": 0.2}  # a winning score this high gives full confidence
+COLUMNS = ("file", *FIELDS, "kind_conf", "mood_conf", "beat_conf", "by")
 MIN_CONF = 0.5
 SFX_MAX_S = 6.0  # s: shorter files are sound effects
 PERIODIC = 0.3  # normalised onset autocorrelation above which a file has a beat
@@ -129,42 +110,11 @@ def _lag_strength(flux: np.ndarray, lag: float) -> float:
     return float(np.dot(f[:-k], f[k:])) / (float(np.dot(f, f)) or 1.0) if 0 < k < len(f) else 0.0
 
 
-def _vote(scores: dict[str, float], full: float) -> tuple[str, float]:
-    order = sorted(scores, key=lambda k: (-scores[k], k))
-    best = scores[order[0]]
-    second = scores[order[1]] if len(order) > 1 else 0.0
-    return order[0], _clip((best - second) / best * min(1.0, best / full)) if best > 0 else 0.0
-
-
-def from_classes(classes: dict[str, float]) -> dict:
-    """Kind and mood (with confidences) from an audiotag result ``{label: score}``."""
-    kind = {k: max([v for c, v in classes.items() if c in names or (k == "music" and "music" in c.lower())] or [0.0])
-            for k, names in KIND_CLASSES.items()}  # fmt: skip
-    mood = {m: sum(classes.get(c, 0.0) for c in names) for m, names in MOOD_CLASSES.items()}
-    (k, kc), (m, mc) = _vote(kind, CLASS_FULL["kind"]), _vote(mood, CLASS_FULL["mood"])
-    return {"kind": k, "kind_conf": kc, "mood": m, "mood_conf": mc}
-
-
-def tag(y: np.ndarray, sr: int, classes: dict[str, float] | None = None) -> dict:
-    """The tagger's row for one file (blank where unsure), with its confidences. ``classes`` (the audiotag engine's
-    scores): a confident class vote wins the kind, and the mood of music; BPM and the beat grid stay DSP."""
-    row = _dsp(y, sr)
-    if classes:
-        c = from_classes(classes)
-        row["classes"] = "; ".join(f"{k} {v:.2f}" for k, v in list(classes.items())[:3])
-        if c["kind_conf"] >= MIN_CONF and c["kind_conf"] >= row["kind_conf"]:
-            row["kind"], row["kind_conf"] = c["kind"], c["kind_conf"]
-        if row["kind"] == "music" and c["mood_conf"] >= MIN_CONF and c["mood_conf"] >= row["mood_conf"]:
-            row["mood"], row["mood_conf"] = c["mood"], c["mood_conf"]
-        if row["kind"] != "music":
-            row["mood"] = ""
-    return row
-
-
-def _dsp(y: np.ndarray, sr: int) -> dict:
+def tag(y: np.ndarray, sr: int) -> dict:
+    """The tagger's row for one file (blank where unsure), with its confidences."""
     x = y.mean(1) if y.ndim > 1 else y
     dur = len(x) / sr
-    row: dict = dict.fromkeys(FIELDS, "") | {"kind_conf": 0.0, "mood_conf": 0.0, "beat_conf": 0.0, "classes": ""}
+    row: dict = dict.fromkeys(FIELDS, "") | {"kind_conf": 0.0, "mood_conf": 0.0, "beat_conf": 0.0}
     if dur < SFX_MAX_S:
         row["kind"], row["kind_conf"] = "sfx", _clip((SFX_MAX_S - dur) / 2)
         return row
@@ -239,12 +189,9 @@ def _norm(v: object) -> str:
     return "" if v in (None, "") else str(v).strip()
 
 
-def import_library(
-    folder: Path, allowed_plugins: frozenset[str] = frozenset(), classify: Callable[[Path], dict[str, float]] | None = None
-) -> dict:
+def import_library(folder: Path, allowed_plugins: frozenset[str] = frozenset()) -> dict:
     """Tag every audio file under ``folder`` and write the table. Corrections (rows that differ from the tagger's last
-    values) are kept. ``classify``: a file's sound-class scores (the audiotag engine). Returns the files by state:
-    tagged, corrected, untagged, unlicensed."""
+    values) are kept. Returns the files by state: tagged, corrected, untagged, unlicensed."""
     import soundfile as sf  # noqa: PLC0415
 
     folder = Path(folder).resolve()
@@ -255,7 +202,7 @@ def import_library(
     for path in sorted(p for p in folder.rglob("*") if p.is_file() and p.suffix.lower() in ss.AUDIO_EXT):
         rel = path.relative_to(folder).as_posix()
         y, sr = sf.read(str(path), dtype="float32", always_2d=True)
-        t = tag(y, sr, classify(path) if classify else None)
+        t = tag(y, sr)
         auto[rel] = {k: _norm(t[k]) for k in FIELDS}
         prev = old.get(rel)
         mine = prev is not None and (

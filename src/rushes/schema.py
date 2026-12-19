@@ -16,21 +16,6 @@ if TYPE_CHECKING:
 
 S, I, F, B, L, D = "string", "integer", "number", "boolean", "array", "object"
 
-# style.targets metrics; rushes.style_match.METRICS measures them (a test keeps the two equal). Listed here, not imported,
-# so the scoring code stays out of every stage's code fingerprint.
-STYLE_METRICS = [
-    "runtime_s",
-    "cuts_per_min",
-    "mean_piece_s",
-    "zooms_per_min",
-    "broll_per_min",
-    "broll_share",
-    "graphics_per_min",
-    "sfx_per_min",
-    "music_share",
-    "caption_words_per_cue",
-]
-
 # section -> key -> (type, description, extra JSON-schema keywords)
 SPEC: dict[str, dict[str, tuple]] = {
     "stages": {
@@ -91,24 +76,9 @@ SPEC: dict[str, dict[str, tuple]] = {
         "remote": (
             S,
             "Remote GPU worker (docs/remote-workers.md): auto uses the worker named by RUSHES_REMOTE_URL when one is set; "
-            "off keeps every engine on this machine, whatever the environment says; on = you chose that worker: it is used "
-            "whatever hardware.accel says about this machine, and hardware.missing applies when it does not answer. The "
-            "URL and token stay in environment variables, never in a profile.",
-            {"enum": ["auto", "on", "off"]},
-        ),
-        "missing": (
-            S,
-            "What a run does at its start when a device you chose by name (hardware.accel = a GPU backend such as cuda, "
-            "or hardware.remote = on) is not there and only the CPU is left for the model stages: stop = end before any "
-            "stage and name the device; fallback = go on with a warning. rushes setup and the studio write stop.",
-            {"enum": ["stop", "fallback"]},
-        ),
-        "reserve": (
-            S,
-            "How long this computer's GPU is reserved for Rushes: run = while a run is active; studio = for as long as "
-            "the studio is open (its own runs still take turns). Other programs can still use the GPU. The studio reads "
-            "it from settings.toml.",
-            {"enum": ["run", "studio"]},
+            "off keeps every engine on this machine, whatever the environment says. The URL and token stay in "
+            "environment variables, never in a profile.",
+            {"enum": ["auto", "off"]},
         ),
         "remote_families": (
             L,
@@ -497,16 +467,6 @@ SPEC: dict[str, dict[str, tuple]] = {
         "pii": (B, "Look for e-mail addresses, phone numbers and card numbers.", {}),
         "words": (L, "Extra words or phrases that must not be published (regexes, case-insensitive).", {"items": {"type": S}}),
         "ocr": (B, "Also OCR kept frames (needs the rushes[ocr] extra).", {}),
-        "ocr_step": (
-            F,
-            "Seconds between OCR samples of a kept piece (its first and last frame and every picture change are read too). Lower is safer and slower.",
-            {"minimum": 0.25, "maximum": 10},
-        ),
-        "ocr_scene": (
-            F,
-            "Picture-change score (ffmpeg scene, 0-1) that adds an OCR sample, so a scroll, pan or zoom gets a read; 0 = off.",
-            {"minimum": 0, "maximum": 1},
-        ),
         "redact": (
             B,
             "Blur a secret or personal datum found on screen (OCR) in the render instead of failing the run.",
@@ -1811,11 +1771,6 @@ SPEC: dict[str, dict[str, tuple]] = {
             "overlays_not_blank gate: minimum greyscale variance inside a visible graphics box at its sampled frames.",
             {"minimum": 0},
         ),
-        "reocr_step": (
-            F,
-            "privacy_reocr gate: with [scan] ocr on, seconds between re-reads of the master; no secret or personal datum may be readable in it. 0 = off.",
-            {"minimum": 0, "maximum": 30},
-        ),
         "min_text_px": (
             F,
             "overlay_text_size gate: the smallest text any overlay may draw (cards, chapter strip), as a font size in px at "
@@ -2003,10 +1958,8 @@ SPEC: dict[str, dict[str, tuple]] = {
         ),
         "provider_plate": (
             B,
-            "Staged scenes and generated plates. When a local image model that follows the prompt can run (even with "
-            "generate.enabled false) and a concept model answers, thumbnails are staged scenes with the real presenter "
-            "placed in them; otherwise, with media generation enabled, one background plate per validated generic topic "
-            "is tried before usable real footage and the deterministic procedural fallback. false turns both off.",
+            "Generate one background plate per validated generic topic when media generation is enabled; provider "
+            "plates are tried before usable real footage and the deterministic procedural fallback.",
             {},
         ),
         "max_candidates": (
@@ -2133,31 +2086,6 @@ SPEC: dict[str, dict[str, tuple]] = {
             "Hold the final render until cut, look and package are signed off for the current stage keys "
             "(`rushes signoff`, docs/how-to/sign-off.md); `rushes run --no-signoff` overrides it for one run.",
             {},
-        ),
-    },
-    "style": {
-        "targets": (
-            D,
-            "Measurable targets of the house style, scored per run by `rushes style-match` (docs/how-to/house-style.md). "
-            "Metric -> { value, tolerance, weight }, e.g. cuts_per_min = { value = 9, tolerance = 1.5 }. value: the "
-            "target; tolerance: how far off still scores full marks (default 15 % of value), the score falls to 0 at "
-            "three tolerances out; weight: its share of the run's score (default 1). Metrics: runtime_s, cuts_per_min, "
-            "mean_piece_s, zooms_per_min, broll_per_min, broll_share, graphics_per_min, sfx_per_min, music_share, "
-            "caption_words_per_cue. Read by no stage: it never changes an edit, only how a run is scored. Empty = no "
-            "targets.",
-            {
-                "propertyNames": {"enum": STYLE_METRICS},
-                "additionalProperties": {
-                    "type": "object",
-                    "additionalProperties": False,
-                    "required": ["value"],
-                    "properties": {
-                        "value": {"type": F, "minimum": 0},
-                        "tolerance": {"type": F, "minimum": 0},
-                        "weight": {"type": F, "minimum": 0},
-                    },
-                },
-            },
         ),
     },
     "llm": {

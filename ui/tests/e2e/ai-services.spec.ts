@@ -4,9 +4,9 @@ import { expect, test } from '@playwright/test';
 // library, one with a key and no model, stand-in agent programs signed in, signed out, broken and not installed.
 test('the AI services screen lists every kind the same way, with what each sends', async ({ page }) => {
   await page.goto('');
-  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Settings' }).click();
-  await expect(page).toHaveURL(/#\/settings$/);
-  await expect(page.getByRole('heading', { name: 'AI services', level: 2 })).toBeVisible();
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'AI services' }).click();
+  await expect(page).toHaveURL(/#\/ai$/);
+  await expect(page.getByRole('heading', { name: 'AI services', level: 1 })).toBeVisible();
   const current = page.getByRole('region', { name: /In use for/ });
   await expect(current).toContainText('Local model server');
   await expect(current).toContainText('Sends text only');
@@ -35,13 +35,9 @@ test('a test makes one request and says what came back', async ({ page }) => {
   await page.goto('#/ai');
   await page.getByRole('button', { name: 'Test Local model server' }).click();
   await expect(page.locator('[data-service="local"]').getByRole('status')).toHaveText('Answered in 0.4 s: “ready”');
-  // a profile that names its own service shows the lines for its file, and can be tested from there
-  await page.getByLabel('Profile').selectOption('podcast-2cam');
   await page.getByRole('button', { name: 'Use it: OpenAI API' }).click();
   await page.getByRole('button', { name: 'Test OpenAI API' }).click();
   await expect(page.locator('[data-service="provider:openai"]').getByRole('status')).toContainText('Not sent:');
-  await page.getByRole('button', { name: 'Use it: No AI' }).click();
-  await expect(page.locator('#step-none pre')).toHaveText('[llm]\nprovider = "none"');
 });
 
 test('steps open from the keyboard and name the program or variable, never a key', async ({ page }) => {
@@ -58,4 +54,7 @@ test('steps open from the keyboard and name the program or variable, never a key
   await expect(page.getByRole('button', { name: 'Test demo-agent' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Use it: demo-agent' }).click();
   await expect(page.locator('#step-agent-demo-agent')).toContainText('#589');
+  // No AI is one step away like the rest
+  await page.getByRole('button', { name: 'Use it: No AI' }).click();
+  await expect(page.locator('#step-none pre')).toHaveText('[llm]\nprovider = "none"');
 });

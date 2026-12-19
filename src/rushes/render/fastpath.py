@@ -195,7 +195,7 @@ def encode(
         res = ff.delivery_encode(build, audio_bitrate or ctx.p("render.audio_bitrate", "384k"), f"encoding with {enc}")
         if res.returncode == 0:
             tmp.replace(dst)
-            return {"accel": accel, "encoder": enc, "args": cargs}  # what ran
+            return {"accel": accel, "encoder": enc}
         tmp.unlink(missing_ok=True)
         last_err = res.stderr[-1500:]
         log(f"render: {enc} failed; " + ("falling back to CPU" if accel != "cpu" else "no fallback left"))

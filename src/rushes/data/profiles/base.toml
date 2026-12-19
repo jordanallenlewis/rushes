@@ -20,8 +20,6 @@ codec = "h264"
 quality = 20
 max_memory_gb = 0
 remote = "auto"
-missing = "fallback"
-reserve = "run"
 remote_families = []
 remote_busy = "wait"
 remote_wait_max = 1800
@@ -130,8 +128,6 @@ secrets = true
 pii = true
 words = []
 ocr = false
-ocr_step = 3.0
-ocr_scene = 0.04
 redact = true
 redact_pad = 0.01
 on_hit = "fail"
@@ -427,7 +423,6 @@ matte_min_area = 0.02
 overlay_margin = 0.02
 overlay_min_variance = 20.0
 overlay_min_edge_density = 0.004
-reocr_step = 1.0                # privacy_reocr: with [scan] ocr on, re-read the master every N s (0 = off)
 min_text_px = 30.0              # overlay_text_size: smallest overlay text, px at 1080 lines (scaled)
 min_vmaf = 90.0
 min_align_coverage = 0.9
@@ -521,10 +516,6 @@ send_frames = false
 timeout_s = 300.0
 max_per_run = 0
 providers = {}
-
-[style]
-
-[style.targets]  # metric = { value, tolerance, weight }; scored by rushes style-match, read by no stage
 
 [llm]
 provider = "auto"  # local OpenAI-compatible server on loopback if one answers, else deterministic; "none" to opt out

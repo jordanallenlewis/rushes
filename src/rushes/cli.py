@@ -13,7 +13,6 @@
   rushes review <take-dir> --profile ...            review pack for agents: strips at each cut, gate table
   rushes signoff cut|look|package|status <take-dir>  staged sign-off before the final render (review.signoff)
   rushes review-pack <take-dir> --profile ...       every decision of the edit with a stable id (work/draft/review.json)
-  rushes style-match <take-dir> --profile ...       score the edit against the profile's style.targets
   rushes feedback apply <take-dir> --profile ...    map <take>/feedback.json (decisions by id) onto edits.json
   rushes feedback save <take-dir> --file F          check a feedback file against the pack and write it (show reads it)
   rushes publish <take-dir> --profile ...           upload (private by default, read back)
@@ -42,7 +41,6 @@ import json
 import os
 import stat
 import sys
-import tempfile
 import traceback
 from pathlib import Path
 
@@ -238,54 +236,15 @@ def cmd_select(args: argparse.Namespace) -> int:
     return 0
 
 
-def _audiotag(folder: Path, scratch: Path, engine: str):  # noqa: ANN202
-    """(``path -> {label: score}`` from the audiotag engine, or None; ``{engine, note}``: which engine ran, or why none
-    did, so the tags come from DSP alone)."""
-    used: dict = {"engine": None, "note": "off (--classes off): DSP tags only"}
-    if engine == "off":
-        return None, used
-    from . import profiles  # noqa: PLC0415
-    from .engines.audiotag import AudiotagReq  # noqa: PLC0415
-    from .engines.ports import EngineError  # noqa: PLC0415
-    from .pipeline import Ctx  # noqa: PLC0415
-    from .util import log  # noqa: PLC0415
-
-    over = [f'audiotag.engine="{engine}"', 'hardware.remote="off"']  # a library import runs on this machine
-    ctx = Ctx(take=folder, outdir=scratch, profile=profiles.load("base", overrides=over))
-    used["note"] = "no audio files"
-    state: dict = {}
-
-    def classify(path: Path) -> dict[str, float] | None:
-        if "off" in state:
-            return None
-        try:
-            state.setdefault("bound", ctx.engines.select("audiotag"))
-            res = state["bound"].run(AudiotagReq(path), ctx).classes
-            used.update(engine=state["bound"].engine.manifest.id, note=f"{state['bound'].engine.manifest.id}")
-            return res
-        except (EngineError, RushesError) as e:
-            if getattr(e, "kind", "") == "bad_input":
-                log(f"style audio: {path.name}: {e.message}; tagged by DSP alone")
-                return None
-            state["off"] = True
-            used.update(engine=None, note=f"none ({e.message}; fix: {e.fix or 'see rushes doctor'}): DSP tags only")
-            return None
-
-    return classify, used
-
-
 def cmd_style_audio(args: argparse.Namespace) -> int:
     from .audio.library import import_library  # noqa: PLC0415
 
     folder = Path(args.folder).expanduser()
     if not folder.is_dir():
         raise RushesError("usage", f"audio library folder not found: {folder}", fix="pass the folder that holds the audio")
-    with tempfile.TemporaryDirectory(prefix="rushes-style-audio-") as scratch:
-        classify, classes = _audiotag(folder, Path(scratch), args.classes)
-        data = import_library(folder, classify=classify) | {"classes": classes}
+    data = import_library(folder)
     lines = [f"{k}: {len(data[k])}" for k in ("tagged", "corrected", "untagged", "unlicensed")]
     lines += [f"  {f['file']}: {f['problem']}" for k in ("untagged", "unlicensed") for f in data[k]]
-    lines.append(f"CLASSES: {data['classes']['note']}")
     lines.append(f'TABLE: {data["table"]} (edit a row to correct it; set sound.library = "{folder}")')
     _out(args, data, "\n".join(lines))
     return 0
@@ -548,27 +507,6 @@ def _sync_video(target: Path, requested: str | None) -> tuple[Path, str | None]:
     return max(matches, key=lambda p: p.stat().st_size), role
 
 
-def cmd_setup(args: argparse.Namespace) -> int:
-    from . import devices, firstrun, settings  # noqa: PLC0415
-
-    if args.release:
-        r = firstrun.release()
-        _out(args, r, firstrun.release_text(r))
-        return 0
-    if args.json:
-        from .profiles import load  # noqa: PLC0415
-        from .serve import ai  # noqa: PLC0415
-
-        services = ai.services(load("talking-head").section("llm"), "talking-head")
-        _out(args, {"done": settings.exists(), "hardware": devices.report(), "ai": services}, "")
-        return 0
-    if not sys.stdin.isatty():
-        fix = "run it in a terminal, use the studio (rushes serve --open), or see the state with rushes setup --json"
-        raise RushesError("usage", "rushes setup asks questions and needs a terminal", fix=fix)
-    firstrun.run()
-    return 0
-
-
 def cmd_doctor_sync(args: argparse.Namespace) -> int:
     from .media import fps_of, probe, video_stream  # noqa: PLC0415
     from .sync_probe import FPS, NATURAL_LEAD_MS, measure  # noqa: PLC0415
@@ -629,13 +567,11 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     from .profiles import load  # noqa: PLC0415
 
     caps = detect(probe_encoders=True)
-    accel, encode = args.accel or "auto", "auto"
+    accel = args.accel or "auto"
     try:  # the encoder the render will use: hardware.encode apart from accel (ADR 0020, finding 23)
-        chosen = load(args.profile or "talking-head")
-        accel = args.accel or str(chosen.get("hardware.accel", "auto") or "auto")
-        encode = str(chosen.get("hardware.encode", "auto") or "auto")
+        encode = str(load(args.profile or "talking-head").get("hardware.encode", "auto") or "auto")
     except ProfileError:
-        pass
+        encode = "auto"
     enc = delivery_encoder(encode, accel, "h264", caps)
     plan = {
         "render/shorts encode": f"{enc[1]} ({enc[0]})",
@@ -704,12 +640,6 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 
     data["gpu_programs"] = gpu_programs("cuda")  # other programs on the GPU, where the driver says; never closed
     gpu_warn = gpu_program_lines(data["gpu_programs"])
-    from . import devices, lease  # noqa: PLC0415
-
-    gone = devices.missing(prof.get, ask_worker=False)[0] if prof is not None else []  # devices chosen by name (rushes setup)
-    gpu_warn += [f"{w}; choose again with rushes setup, or bring it back" for w in gone]
-    by = lease.holder(lease.LEASE) if lease.busy(lease.LEASE) else None
-    data["reservation"] = {"held_by": by, "reserve": prof.get("hardware.reserve", "run") if prof is not None else "run"}
     if args.json:
         if not caps["tools"]["ffmpeg"]:
             err = RushesError("missing_tool", "ffmpeg not found", fix="install ffmpeg 6+ and put it on PATH")
@@ -725,8 +655,6 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     L.append("GPUs: " + (", ".join(f"{k}: {'; '.join(v['devices'])}" for k, v in caps["gpus"].items()) or "none (CPU baseline)"))
     L.append(f"Vulkan: {'yes' if caps['vulkan'] else 'no'}   VAAPI device: {caps['vaapi_device'] or 'none'}")
     L.extend(f"  warning: {h}" for h in [*(caps.get("device_hints") or []), *gpu_warn])
-    if by:
-        L.append(f"GPU reserved by {by} (give up every reservation: rushes setup --release)")
     ff = caps["ffmpeg"]
     if ff.get("present"):
         L.append(f"ffmpeg: {ff['version']}")
@@ -1469,30 +1397,6 @@ def cmd_review_pack(args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_style_match(args: argparse.Namespace) -> int:
-    from . import review_pack, style_match  # noqa: PLC0415
-    from .overlays import live  # noqa: PLC0415
-    from .pipeline import Ctx  # noqa: PLC0415
-
-    take = Path(args.take).resolve()
-    prof = _load(args)
-    ctx = Ctx(take=take, outdir=_outdir(take, prof.name, args.out), profile=prof)
-    p = review_pack.build(
-        ctx.outdir,
-        take=take,
-        max_chars=int(prof.get("captions.max_chars", 32)),
-        lines=int(prof.get("captions.lines", 1)),
-        live=lambda owner: live(ctx, owner),
-    )
-    try:
-        r = style_match.score(p, prof.get("style.targets") or {})
-    except ValueError as e:
-        raise RushesError("usage", str(e), fix="see style.targets in docs/profile-reference.md") from None
-    r["profile"], r["pack"] = prof.name, p["path"]
-    _out(args, r, style_match.text_report(r), warnings=p["warnings"])
-    return 0
-
-
 def cmd_feedback(args: argparse.Namespace) -> int:
     from . import feedback  # noqa: PLC0415
     from .pipeline import Ctx  # noqa: PLC0415
@@ -1532,42 +1436,17 @@ def cmd_feedback(args: argparse.Namespace) -> int:
         lines = [f"proposed: {c['say']} (re-run from {c['stage']})" for c in d["changes"]] or [d["message"]]
         _out(args, d, "\n".join(lines), warnings=d.get("warnings") or [])
         return 0
-    if args.draft and (args.dry_run or args.propose):
-        raise RushesError(
-            "usage", "--draft renders the v2 proxy of what was applied", fix="drop --dry-run / --propose, or drop --draft"
-        )
-    if args.draft:
-        try:
-            d = feedback.apply_and_draft(ctx, prof, lambda: _load(args), height=args.height or 480, force=args.force)
-        except RushesError as e:
-            e.stage = e.stage or ctx.failed
-            raise
-    else:
-        d = feedback.apply_to_run(ctx, prof, force=args.force, dry_run=args.dry_run, llm=args.propose)
+    d = feedback.apply_to_run(ctx, prof, force=args.force, dry_run=args.dry_run, llm=args.propose)
     lines = [f"{'would apply' if d['dry_run'] else 'applied'} {len(d['applied'])}, approved {len(d['approved'])}, "]
     lines[0] += f"already applied {len(d['already'])}, conflicts {len(d['conflicts'])}"
     lines += [f"  {c['source']}: {c['op']} {c['path']} {json.dumps(c['value'])}" for c in d["changes"]]
     fa = d["for_agent"]
     lines += [f"  conflict {c['id']}: {c['message']}" for c in d["conflicts"]]
     lines += [f"  not mapped {u['id']}: {u['reason']}" for u in fa["unmapped"]]
-    for n in d["notes"]:
-        what = n.get("why") or ", ".join(f"{c['op']} {c['path']} {json.dumps(c['value'])}" for c in n.get("changes") or [])
-        what = what or (f"{n['key']} = {json.dumps(n['value'])}" if "key" in n else "")
-        lines.append(
-            f"  note at {n['t']:g} s [{n.get('scope', 'video')}] {n['status']}: {n['text']}" + (f" ({what})" if what else "")
-        )
-    lines += [f"  always: {a['key']} = {json.dumps(a['value'])} locked in {a['file']}" for a in d["always"]]
-    if d["repeats"]["repeated"]:
-        lines.append(f"  repeat-note rate: {d['repeats']['rate']:.0%} (video {d['repeats']['video']} of this profile)")
-    lines += [f'  proposal: {p["why"]} ("{p["note"]["text"]}")' for p in d["repeats"]["proposals"]]
+    lines += [f"  note at {n['t']} s ({', '.join(n['near']) or 'nothing on screen'}): {n['text']}" for n in fa["notes"]]
     lines += [f"  text: {fa['text']}"] if fa["text"] else []
     lines += [f"  proposed {p['id']}: {p['action']}" for p in d["proposals"]]
     lines += [f"  proposed profile {k} = {json.dumps(v)}" for k, v in d["profile_proposal"].items()]
-    if "v2" in d:
-        v = d["v2"]
-        lines.append(f"V2: {v['file']} ({v['width']}x{v['height']}, {d['seconds']['total']} s; review proxy, never out/)")
-        lines.append(f"look first ({len(d['review'])} moments, most likely wrong first; the edit is unchanged):")
-        lines += [f"  {r['t0']:.1f}-{r['t1']:.1f} s: {'; '.join(r['why'])} ({r['clip']})" for r in d["review"]]
     if d["next"]:
         lines.append(f"next: {d['next']}")
     _out(args, d, "\n".join(lines), warnings=d["warnings"])
@@ -1686,7 +1565,6 @@ def build_parser() -> argparse.ArgumentParser:
     q.set_defaults(fn=cmd_style)
     q = style_commands.add_parser("audio", help="tag an audio library folder (kind, BPM, downbeat, mood) into rushes-tags.csv")
     q.add_argument("folder")
-    q.add_argument("--classes", default="auto", help="audiotag engine for sound classes: auto (default), an engine id, or off")
     q.add_argument("--json", action="store_true")
     q.set_defaults(fn=cmd_style_audio)
 
@@ -1727,11 +1605,6 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--markdown", action="store_true", help="schema: print the reference as markdown")
     p.add_argument("--json", action="store_true")
     p.set_defaults(fn=cmd_profile)
-
-    p = sub.add_parser("setup", help="first run: choose the hardware and the AI service, then a short check (change it any time)")
-    p.add_argument("--release", action="store_true", help="give up every GPU reservation on this computer; stops no run")
-    p.add_argument("--json", action="store_true", help="show the devices, services and choices; ask and change nothing")
-    p.set_defaults(fn=cmd_setup)
 
     p = sub.add_parser("doctor", help="detect hardware, accelerators and tools")
     p.add_argument("run", nargs="?", help="run folder: show an examples check hint when it belongs to a known example")
@@ -1854,16 +1727,6 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(fn=cmd_review_pack)
 
     p = sub.add_parser(
-        "style-match",
-        help="score a run against the profile's style.targets (cuts per minute, zooms, B-roll, captions ...): each "
-        "target measured on the review pack, the keys that move it, 0-100 overall",
-    )
-    p.add_argument("take")
-    common(p)
-    p.add_argument("--out", help="run folder (default <take>/_rushes/<profile>)")
-    p.set_defaults(fn=cmd_style_match)
-
-    p = sub.add_parser(
         "feedback",
         help="apply <take>/feedback.json (approve / reject / change by decision id) to edits.json, each change with its "
         "id; a decision changed since review is a conflict: exit 0, listed in data.conflicts (check it). save --file "
@@ -1883,10 +1746,6 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--text", help="parse: the direction in plain words, e.g. 'hold the map two seconds longer'")
     p.add_argument("--at", type=float, help="parse: the playhead, output seconds (what 'this' is when nothing is selected)")
     p.add_argument("--id", help="parse: the selected decision id (what 'this' is)")
-    p.add_argument(
-        "--draft", action="store_true", help="apply: then render the v2 review proxy (work/draft/draft.mp4) in the same call"
-    )
-    p.add_argument("--height", type=int, choices=[480, 720], help="--draft: proxy height (default 480)")
     p.set_defaults(fn=cmd_feedback)
 
     p = sub.add_parser(

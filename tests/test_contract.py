@@ -308,7 +308,7 @@ def test_compute_only_profile_changes_keep_every_stage_key_identical(tmp_path):
     changed = dict(base.values)
     for key in NON_OUTPUT_KEYS:
         value = changed[key]
-        changed[key] = (not value) if isinstance(value, bool) else f"not {value}" if isinstance(value, str) else value + 1
+        changed[key] = (not value) if isinstance(value, bool) else ("serial" if value == "dag" else value + 1)
     other = Profile("changed-compute", tmp_path / "changed.toml", changed)
     take = tmp_path / "take"
     take.mkdir()

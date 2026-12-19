@@ -94,7 +94,6 @@ doctor` reports the planned lane/model without starting a run and explains a wor
 | `RUSHES_REMOTE_WAKE` | A command that wakes the worker's machine and starts the worker (Wake-on-LAN, a supervisor call). Run once when the worker does not answer; health is then retried. |
 | `RUSHES_REMOTE_WAKE_TIMEOUT` | Seconds to keep retrying after the wake command (default 180). |
 | `RUSHES_REMOTE_TINY_FRAMES` | Remote proxy-frame threshold for coalescing concurrently prepared short matte pieces into one job (default 48; `0` disables). |
-| `RUSHES_REMOTE_TRUSTED` | `1` when a worker on a public address is your own machine. Without it such a worker is refused (see Security notes); workers on your own network never need it. |
 
 With `hardware.accel = "auto"` (the default) a configured, healthy worker is used whenever it helps, also on a
 machine without any GPU:
@@ -125,14 +124,14 @@ machine without any GPU:
   this machine cannot run it (BiRefNet's runtime or model missing): then it goes to a worker that offers
   `matte/birefnet`.
 
-`hardware.accel = "cpu"` keeps everything local, unless `hardware.remote = "on"`. `hardware.accel = "cuda"` (or another model backend) uses the worker
+`hardware.accel = "cpu"` keeps everything local. `hardware.accel = "cuda"` (or another model backend) uses the worker
 only when it offers that backend.
 
 Five profile keys control the worker per profile; the URL and the token stay in the environment, never in a profile:
 
 | Key | Default | Meaning |
 |---|---|---|
-| `hardware.remote` | `"auto"` | `auto` uses the worker when `RUSHES_REMOTE_URL` is set. `off` keeps every engine on this machine, even with the variable set. `on` (what `rushes setup` writes when you choose the worker) also uses it with `hardware.accel = "cpu"`, which then only speaks for this machine, and lets `hardware.missing` stop a run whose worker is gone. |
+| `hardware.remote` | `"auto"` | `auto` uses the worker when `RUSHES_REMOTE_URL` is set. `off` keeps every engine on this machine, even with the variable set. |
 | `hardware.remote_families` | `[]` | Families the worker may run, e.g. `["matte"]`. Empty = every family with a GPU backend. With `RUSHES_REMOTE_FAMILIES` also set, a family must be in both. |
 | `hardware.remote_busy` | `"wait"` | What a run does when the worker is busy: `wait`, `fallback` or `fail` (see below). |
 | `hardware.remote_wait_max` | `1800` | Seconds a run may wait in total for a busy worker before it falls back. |
@@ -378,13 +377,6 @@ Rows prefixed `worker` are the worker's own timings. `wall` is the elapsed time 
 number that counts; the other rows are CPU seconds summed over threads.
 
 ## Security notes
-
-- Rush files and proxies go to the worker whole, so they can hold sentences the scan dropped and frames it redacts.
-  Rushes sends them only to a worker on your own network: every address the worker's host name resolves to must be
-  loopback, private (192.168.x, 10.x, 172.16-31.x, IPv6 unique local), link-local or an overlay VPN address
-  (the RFC 6598 shared range Tailscale uses). A worker on a public address is refused before any request, the run stays on
-  this machine and says why, and `rushes doctor` shows `public`. No scan coverage clears pictures (OCR is only
-  sampled), so if a worker on a public address is your own machine, say so with `RUSHES_REMOTE_TRUSTED=1`.
 
 - The token is compared in constant time, and every request except `/v1/ping` needs it.
 - The worker checks a request's parameters against the engine's own params schema before it runs anything (an unknown

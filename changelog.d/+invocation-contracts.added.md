@@ -1,1 +1,0 @@
-Engines now record what they actually called (model, precision, providers, flags; never a prompt's text) as `ran` in the stage's engine record, and the delivery encoder's codec arguments go in the master record. Invocation contracts in `components/registry.yaml` pin how faster-whisper, whisper.cpp, BiRefNet and the ffmpeg encoders are called.

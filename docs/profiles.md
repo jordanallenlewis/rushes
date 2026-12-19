@@ -82,9 +82,7 @@ Website = "https://example.org"
 
 ### Locked keys
 
-`locks = ["captions.size"]` at the top of a profile marks keys you settled for every video: a note or a feedback
-`profile` value for one video does not change them, and `rushes feedback apply` reports which lock blocked it.
-`rushes profile explain` shows `[locked]`
+`locks = ["captions.size"]` at the top of a profile marks keys you settled for every video. `rushes profile explain` shows `[locked]`
 and, under `[provenance]`, where the value came from. An "always" note (docs/how-to/feedback.md) writes the key, its
 lock and its provenance for you, changing only those lines of the file.
 

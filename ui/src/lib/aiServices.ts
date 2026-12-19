@@ -2,7 +2,7 @@
 // becomes the same shape, with what it would be sent and exactly one next step. Pure, so each state is unit tested.
 import type { AiAgent, AiProvider, AiSends, AiServices } from './types';
 
-export type StepKind = 'choose' | 'model' | 'use' | 'test' | 'signin' | 'install' | 'key' | 'none';
+export type StepKind = 'use' | 'test' | 'signin' | 'install' | 'key' | 'none';
 export interface Step {
   kind: StepKind;
   label: string;
@@ -10,8 +10,6 @@ export interface Step {
   text: string;
   /** Profile lines or a command to copy; never a key. */
   copy?: string;
-  /** The id POST /api/ai/choose takes: `choose` sends it at once, `model` asks for a model name first. */
-  choose?: string;
 }
 export interface ServiceRow {
   /** "none", "local", "provider:<id>" or "agent:<id>". */
@@ -34,19 +32,13 @@ export const SENDS_TEXT: Record<AiSends, string> = {
 
 const llmLines = (...lines: string[]): string => ['[llm]', ...lines].join('\n');
 
-// This serve can write the choice, and the profile leaves it to the settings. Else the step shows the profile lines.
-const canChoose = (d: AiServices): boolean => d.own === false;
-
 function noneRow(d: AiServices): ServiceRow {
-  // Nothing chosen and nothing found: the rules are what runs, until a local server does. "No AI" can still be fixed.
-  const idle = !d.none.in_use && !d.local.in_use && !d.providers.some((p) => p.in_use);
-  const on = d.none.in_use || idle;
+  const on = d.none.in_use;
   return {
     id: 'none', name: 'No AI', sends: d.none.sends, tone: on ? 'on' : 'ready', state: on ? 'In use' : 'Available',
-    detail: `Every step uses its own rules.${idle && d.provider === 'auto' ? ' If a local model server starts, Rushes uses it.' : ''}`,
-    step: d.none.in_use
+    detail: 'Every step uses its own rules. Nothing leaves this computer.',
+    step: on
       ? { kind: 'none', label: 'In use', text: 'Nothing to do.' }
-      : canChoose(d) ? { kind: 'choose', label: idle ? 'Keep AI off' : 'Use this', text: 'Turn AI off.', choose: 'none' }
       : { kind: 'use', label: 'Use it', text: `Put this in the profile ${d.profile} to turn AI off.`, copy: llmLines('provider = "none"') },
   };
 }
@@ -64,7 +56,7 @@ function localRow(d: AiServices): ServiceRow {
   if (l.in_use) return { ...base, tone: 'on', state: 'In use', detail, test: 'local', step: { kind: 'test', label: 'Test', text: 'Send one short request and show the answer.' } };
   return {
     ...base, tone: 'ready', state: 'Found', detail, test: 'local',
-    step: canChoose(d) ? { kind: 'choose', label: 'Use this', text: 'Ask this server for text suggestions.', choose: 'local' } : { kind: 'use', label: 'Use it', text: `Put this in the profile ${d.profile}.`, copy: llmLines('provider = "auto"') },
+    step: { kind: 'use', label: 'Use it', text: `Put this in the profile ${d.profile}.`, copy: llmLines('provider = "auto"') },
   };
 }
 
@@ -83,7 +75,7 @@ function providerRow(d: AiServices, p: AiProvider): ServiceRow {
   if (p.in_use && p.model) return { ...base, tone: 'on', state: 'In use', detail: `${p.model} · ${keyNote}`, step: { kind: 'test', label: 'Test', text: 'Send one short request and show the answer.' } };
   return {
     ...base, tone: p.in_use ? 'warn' : 'ready', state: p.in_use ? 'No model' : 'Ready', detail: keyNote,
-    step: canChoose(d) ? { kind: 'model', label: 'Use this', text: `Enter the model to use. Your transcripts and titles go to ${p.label}, and it may charge your account.`, choose: p.id } : {
+    step: {
       kind: 'use', label: 'Use it', text: `Put this in the profile ${d.profile} with the model you want, then test it.`,
       copy: llmLines(`provider = "${p.id}"`, 'model = "<model name>"', `api_key_env = "${p.key_env}"`),
     },

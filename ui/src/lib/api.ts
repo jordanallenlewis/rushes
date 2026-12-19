@@ -27,9 +27,6 @@ import type {
   TrashEntry,
   AiServices,
   AiTestResult,
-  Hardware,
-  HardwareChoice,
-  SetupCheck,
 } from './types';
 
 export class ApiError extends Error {
@@ -144,7 +141,6 @@ export class Client {
       source_media: caps.source_media === true,
       projects: caps.projects === true,
       ai_services: caps.ai_services === true,
-      setup: caps.setup === true,
     };
   }
   takes(): Promise<Take[]> {
@@ -210,29 +206,6 @@ export class Client {
   /** One short test request to "local" or an API provider id; nothing is sent when it is not set up. */
   aiTest(service: string, profile?: string): Promise<AiTestResult> {
     return this.post<AiTestResult>('api/ai/test', profile ? { service, profile } : { service });
-  }
-  /** Use "none", "local" or a provider (with a model name) from now on; a key is never sent. */
-  aiChoose(service: string, model?: string): Promise<{ service: string }> {
-    return this.post('api/ai/choose', model ? { service, model } : { service });
-  }
-  hardware(): Promise<Hardware> {
-    return this.get<Hardware>('api/hardware');
-  }
-  chooseHardware(choice: Partial<HardwareChoice>): Promise<Hardware> {
-    return this.post<Hardware>('api/hardware', choice);
-  }
-  /** Give up every GPU reservation on this computer; stops no run. */
-  releaseHardware(): Promise<{ released: string[]; kept: string[] }> {
-    return this.post('api/hardware/release');
-  }
-  setup(): Promise<{ done: boolean }> {
-    return this.get('api/setup');
-  }
-  setupDone(): Promise<{ done: boolean }> {
-    return this.post('api/setup');
-  }
-  setupCheck(): Promise<SetupCheck> {
-    return this.post<SetupCheck>('api/setup/check');
   }
   openFolder(take: string, profile: string, what: 'out' | 'run' | 'take' = 'out'): Promise<{ path: string }> {
     return this.post(`api/takes/${enc(take)}/open`, { profile, what });
