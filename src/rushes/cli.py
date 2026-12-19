@@ -41,6 +41,7 @@ import json
 import os
 import stat
 import sys
+import tempfile
 import traceback
 from pathlib import Path
 
@@ -233,6 +234,59 @@ def cmd_select(args: argparse.Namespace) -> int:
         _out(args, data, "SAME: the earned-value selector keeps the same sentences as today's cut; nothing to compare")
     else:
         _out(args, data, f"A: {data['A']}\nB: {data['B']}\nwatch both, pick one, then open the key: {data['key']}")
+    return 0
+
+
+def _audiotag(folder: Path, scratch: Path, engine: str):  # noqa: ANN202
+    """(``path -> {label: score}`` from the audiotag engine, or None; ``{engine, note}``: which engine ran, or why none
+    did, so the tags come from DSP alone)."""
+    used: dict = {"engine": None, "note": "off (--classes off): DSP tags only"}
+    if engine == "off":
+        return None, used
+    from . import profiles  # noqa: PLC0415
+    from .engines.audiotag import AudiotagReq  # noqa: PLC0415
+    from .engines.ports import EngineError  # noqa: PLC0415
+    from .pipeline import Ctx  # noqa: PLC0415
+    from .util import log  # noqa: PLC0415
+
+    over = [f'audiotag.engine="{engine}"', 'hardware.remote="off"']  # a library import runs on this machine
+    ctx = Ctx(take=folder, outdir=scratch, profile=profiles.load("base", overrides=over))
+    used["note"] = "no audio files"
+    state: dict = {}
+
+    def classify(path: Path) -> dict[str, float] | None:
+        if "off" in state:
+            return None
+        try:
+            state.setdefault("bound", ctx.engines.select("audiotag"))
+            res = state["bound"].run(AudiotagReq(path), ctx).classes
+            used.update(engine=state["bound"].engine.manifest.id, note=f"{state['bound'].engine.manifest.id}")
+            return res
+        except (EngineError, RushesError) as e:
+            if getattr(e, "kind", "") == "bad_input":
+                log(f"style audio: {path.name}: {e.message}; tagged by DSP alone")
+                return None
+            state["off"] = True
+            used.update(engine=None, note=f"none ({e.message}; fix: {e.fix or 'see rushes doctor'}): DSP tags only")
+            return None
+
+    return classify, used
+
+
+def cmd_style_audio(args: argparse.Namespace) -> int:
+    from .audio.library import import_library  # noqa: PLC0415
+
+    folder = Path(args.folder).expanduser()
+    if not folder.is_dir():
+        raise RushesError("usage", f"audio library folder not found: {folder}", fix="pass the folder that holds the audio")
+    with tempfile.TemporaryDirectory(prefix="rushes-style-audio-") as scratch:
+        classify, classes = _audiotag(folder, Path(scratch), args.classes)
+        data = import_library(folder, classify=classify) | {"classes": classes}
+    lines = [f"{k}: {len(data[k])}" for k in ("tagged", "corrected", "untagged", "unlicensed")]
+    lines += [f"  {f['file']}: {f['problem']}" for k in ("untagged", "unlicensed") for f in data[k]]
+    lines.append(f"CLASSES: {data['classes']['note']}")
+    lines.append(f'TABLE: {data["table"]} (edit a row to correct it; set sound.library = "{folder}")')
+    _out(args, data, "\n".join(lines))
     return 0
 
 
@@ -1452,7 +1506,13 @@ def cmd_feedback(args: argparse.Namespace) -> int:
     fa = d["for_agent"]
     lines += [f"  conflict {c['id']}: {c['message']}" for c in d["conflicts"]]
     lines += [f"  not mapped {u['id']}: {u['reason']}" for u in fa["unmapped"]]
-    lines += [f"  note at {n['t']} s ({', '.join(n['near']) or 'nothing on screen'}): {n['text']}" for n in fa["notes"]]
+    for n in d["notes"]:
+        what = n.get("why") or ", ".join(f"{c['op']} {c['path']} {json.dumps(c['value'])}" for c in n.get("changes") or [])
+        what = what or (f"{n['key']} = {json.dumps(n['value'])}" if "key" in n else "")
+        lines.append(
+            f"  note at {n['t']:g} s [{n.get('scope', 'video')}] {n['status']}: {n['text']}" + (f" ({what})" if what else "")
+        )
+    lines += [f"  always: {a['key']} = {json.dumps(a['value'])} locked in {a['file']}" for a in d["always"]]
     lines += [f"  text: {fa['text']}"] if fa["text"] else []
     lines += [f"  proposed {p['id']}: {p['action']}" for p in d["proposals"]]
     lines += [f"  proposed profile {k} = {json.dumps(v)}" for k, v in d["profile_proposal"].items()]
@@ -1562,7 +1622,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.set_defaults(fn=cmd_eval)
 
-    p = sub.add_parser("style", help="import a brand kit folder (fonts, colours, logo, .cube LUT) as a profile")
+    p = sub.add_parser("style", help="import a brand kit (fonts, colours, logo, .cube LUT) or tag an audio library")
     style_commands = p.add_subparsers(dest="action", required=True)
     q = style_commands.add_parser("import", help="write brand-<name>.toml, <name>.toml and <name>.tokens.json")
     q.add_argument("folder")
@@ -1572,6 +1632,11 @@ def build_parser() -> argparse.ArgumentParser:
     q.add_argument("--force", action="store_true", help="replace a profile of that name (its files are kept as .bak-<time>)")
     q.add_argument("--json", action="store_true")
     q.set_defaults(fn=cmd_style)
+    q = style_commands.add_parser("audio", help="tag an audio library folder (kind, BPM, downbeat, mood) into rushes-tags.csv")
+    q.add_argument("folder")
+    q.add_argument("--classes", default="auto", help="audiotag engine for sound classes: auto (default), an engine id, or off")
+    q.add_argument("--json", action="store_true")
+    q.set_defaults(fn=cmd_style_audio)
 
     p = sub.add_parser("select", help="the earned-value selector: compare writes a blinded A/B pair of cut proxies")
     select_commands = p.add_subparsers(dest="action", required=True)

@@ -36,8 +36,12 @@ decision            reject                                               change
 A top-level ``profile`` (``{"captions.position": 0.8}``) sets per-take profile values in ``edits.json`` ``profile``;
 only the reviewed keys of ``rushes.setkeys.SAFE_SET_KEYS`` (the captions band dragged in the studio, for one).
 
-Notes at output times and free text are never applied: they are listed for the agent driving Rushes (``for_agent``),
-each note with the decisions on screen at its time. ``propose`` (only on request, ``--propose``) asks the LLM port
+Notes at output times (``{t, text, scope}``) in plain words are applied when the phrasebook (``rushes.notes``)
+understands them: a local note patches what is on screen at ``t``, a style note sets a per-take value (scope
+``video``) or, scope ``always``, a locked key with provenance in the profile file (``write_always``). Every note gets
+a status in ``notes`` (applied, needs_pick, no_target, blocked by a lock, not_understood); the ones not applied and
+the free text are listed for the agent driving Rushes (``for_agent``), each note with the decisions on screen at its
+time. ``propose`` (only on request, ``--propose``) asks the LLM port
 for decision entries from them, and for per-take ``profile`` values from whole-video style notes; every proposal is
 validated like a feedback entry (profile values like a feedback file's ``profile``) and returned, never applied
 (ADR 0002). Every operation is a set operation, so applying the same feedback twice changes nothing. ``apply`` is
@@ -51,6 +55,7 @@ import math
 from pathlib import Path
 from typing import Any
 
+from . import notes
 from .artifacts import read_artifact
 from .contract import RushesError
 from .review_pack import KINDS, canon, digest, ms
@@ -129,6 +134,11 @@ def load(take: Path) -> dict:
 def entry_fp(entry: dict) -> str:
     """The applied-log key of one feedback entry: a hash of its canonical JSON (the same entry, the same key)."""
     return digest(entry)[:16]
+
+
+def note_fp(note: dict) -> str:
+    """The applied-log key of a note: its time, text and scope (the same note, the same key)."""
+    return "note:" + digest({"t": float(note["t"]), "text": note["text"], "scope": note.get("scope") or "video"})[:16]
 
 
 def _section(e_id: str) -> str | None:
@@ -594,6 +604,10 @@ def apply(
     log: dict | None = None,
     force: bool = False,
     where: str = FILE,
+    sentences: list[dict] | None = None,
+    base: Any = None,
+    bounds: Any = None,
+    locks: set[str] | frozenset[str] = frozenset(),
 ) -> dict:
     """Map ``feedback`` (``rushes.feedback/1``) onto ``edits`` (pure). ``graphics_anchors``: the graphics stage's
     anchor per cue ``ref`` (``graphics.json``); ``log``: the applied-log, whose entries are skipped as ``already``.
@@ -662,7 +676,10 @@ def apply(
             c["source"] = i
         applied.append({**rec, "changes": ch})
         changes += ch
+    for k in sorted(set(feedback.get("profile") or {}) & set(locks)):
+        warnings.append(f"profile: {k} is locked in the profile (locks); not set for this take")
     if feedback.get("profile"):
+        feedback = {**feedback, "profile": {k: v for k, v in feedback["profile"].items() if k not in locks}}
         bad = profile_errors(feedback["profile"])
         if bad:
             raise _usage(f"{where}: " + "; ".join(bad), fix="drop the key, or set it in the profile file", where=where)
@@ -672,7 +689,61 @@ def apply(
                 prof[k] = v
                 changes.append({"path": f"profile.{k}", "op": "set", "value": v, "scope": "this take", "source": "profile"})
         ed["profile"] = dict(sorted(prof.items()))
-    notes = [{**n, "near": _near(pack, float(n["t"]))} for n in feedback.get("notes") or []]
+    note_report, always = [], []
+    for n in feedback.get("notes") or []:
+        fp = note_fp(n)
+        if fp in done:
+            note_report.append({"t": float(n["t"]), "text": n["text"], "status": "already", "entry": fp})
+            continue
+        r = notes.resolve(n, pack, sentences, base or (lambda k: None), bounds or (lambda k: (None, None)))
+        r["entry"] = fp
+        src = f"note@{float(n['t']):g}"
+        if r["status"] == "applied":
+            if "key" in r and r["key"] in locks and r["scope"] != "always":
+                r |= {"status": "blocked", "lock": r["key"], "why": f"{r['key']} is locked in the profile (locks)"}
+            elif "key" in r and base is None:
+                r |= {"status": "no_target", "why": "a style note needs the profile (rushes feedback apply)"}
+            elif "key" in r and r["scope"] == "always":
+                always.append({"key": r["key"], "value": r["value"], "note": {"t": r["t"], "text": r["text"]}})
+            elif "key" in r:
+                bad = profile_errors({r["key"]: r["value"]})
+                if bad:
+                    r |= {"status": "no_target", "why": "; ".join(bad)}
+                else:
+                    prof = ed.setdefault("profile", {})
+                    prof[r["key"]] = r["value"]
+                    ed["profile"] = dict(sorted(prof.items()))
+                    changes.append(
+                        {"path": f"profile.{r['key']}", "op": "set", "value": r["value"], "scope": "this take", "source": src}
+                    )
+            else:
+                if "reject" in r:
+                    sec, e = index[r["reject"]]
+                    ch, why = _map(sec, e, {"id": r["reject"], "action": "reject"}, ed, pack, ga)
+                else:
+                    sids = set(r.get("cut") or r.get("keep") or [])
+                    add, drop = ("cut", "keep") if "cut" in r else ("keep", "cut")
+                    _set(ed, add, add=sids)
+                    _set(ed, drop, drop=sids)
+                    ch, why = (
+                        [
+                            {"path": add, "op": "add", "value": sorted(sids)},
+                            {"path": drop, "op": "remove", "value": sorted(sids)},
+                        ],
+                        None,
+                    )
+                if why:
+                    r |= {"status": "no_target", "why": why}
+                for c in ch:
+                    c["source"] = src
+                changes += ch
+                r["changes"] = ch
+        note_report.append(r)
+    notes_left = [
+        {"t": r["t"], "text": r["text"], "near": _near(pack, r["t"])}
+        for r in note_report
+        if r["status"] not in ("applied", "already")
+    ]
     text = feedback.get("text") or None
     return {
         "edits": ed,
@@ -682,7 +753,9 @@ def apply(
         "conflicts": conflicts,
         "changes": changes,
         "profile_changes": {c["path"].removeprefix("profile."): c["value"] for c in changes if c["path"].startswith("profile.")},
-        "for_agent": {"notes": notes, "text": text, "unmapped": unmapped},
+        "for_agent": {"notes": notes_left, "text": text, "unmapped": unmapped},
+        "notes": note_report,
+        "always": always,
         "warnings": warnings,
     }
 
@@ -821,7 +894,14 @@ def apply_to_run(ctx: Any, base_profile: Any, *, force: bool = False, dry_run: b
         log = read_artifact(lp, "feedback_log") if lp.exists() else {"applied": []}
         ep = take / "edits.json"
         edits = read_artifact(ep, "edits") if ep.exists() else {}
-        res = apply(pack, doc, edits, graphics_anchors=anchors, log=log, force=force, where=str(path(take)))
+        sp = run / "work" / "sentences.json"
+        sentences = list(read_artifact(sp, "sentences")) if sp.exists() else None
+        locks = set(base_profile.get("locks") or [])
+        res = apply(
+            pack, doc, edits, graphics_anchors=anchors, log=log, force=force, where=str(path(take)),
+            sentences=sentences, base=base_profile.get, bounds=_bounds, locks=locks,
+        )  # fmt: skip
+        written = [] if dry_run else write_always(base_profile, res["always"], take)
         new = {"schema": schema_id("edits"), **{k: v for k, v in res["edits"].items() if k != "schema"}}
         changed = {k: v for k, v in new.items() if k != "schema"} != {k: v for k, v in edits.items() if k != "schema"}
         if changed:
@@ -839,6 +919,12 @@ def apply_to_run(ctx: Any, base_profile: Any, *, force: bool = False, dry_run: b
             {k: r[k] for k in ("entry", "id", "action", "rev", "section", "changes")} | {"at": now()}
             for r in res["applied"] + res["approved"]
         ]
+        recs += [
+            {"entry": n["entry"], "id": f"note@{n['t']:g}", "action": "change", "rev": "", "section": "notes"}
+            | {"changes": n.get("changes") or [], "at": now()}
+            for n in res["notes"]
+            if n["status"] == "applied"
+        ]
         if not dry_run:
             if changed:
                 write_artifact(ep, "edits", new)
@@ -854,6 +940,8 @@ def apply_to_run(ctx: Any, base_profile: Any, *, force: bool = False, dry_run: b
         "changes": res["changes"],
         "profile_changes": res["profile_changes"],
         "for_agent": res["for_agent"],
+        "notes": res["notes"],
+        "always": written,
         "proposals": proposals,
         "profile_proposal": profile_proposal,
         "edits_changed": changed,
@@ -866,6 +954,41 @@ def apply_to_run(ctx: Any, base_profile: Any, *, force: bool = False, dry_run: b
         "next": f"rushes run {where(ctx)}" if changed else None,
         "warnings": res["warnings"] + conflicts + pwarn,
     }
+
+
+def _bounds(key: str) -> tuple[float | None, float | None]:
+    """The schema's minimum and maximum for a profile key (None where it has none)."""
+    from .schema import SPEC  # noqa: PLC0415
+
+    sec, _, name = key.partition(".")
+    extra = (SPEC.get(sec) or {}).get(name, (None, None, {}))[2]
+    return extra.get("minimum"), extra.get("maximum")
+
+
+def write_always(base_profile: Any, always: list[dict], take: Path) -> list[dict]:
+    """Write each "always" note's key into the profile file as a locked key with provenance. The value is checked
+    against the schema first; a built-in profile is never edited (the creator makes their own: rushes profile new)."""
+    from . import profile_edit  # noqa: PLC0415
+    from .profiles import BUILTIN, with_take_values  # noqa: PLC0415
+    from .util import now  # noqa: PLC0415
+
+    if not always:
+        return []
+    target = Path(base_profile.path).resolve()
+    if BUILTIN.resolve() in target.parents:
+        raise RushesError(
+            "usage",
+            f'an "always" note writes into the profile, and {base_profile.name} is built in',
+            fix=f"make your own: rushes profile new my-{base_profile.name} --extends {base_profile.name}, and run with it",
+        )
+    out = []
+    for a in always:
+        with_take_values(base_profile, {a["key"]: a["value"]}, "an always note")  # a bad value is a usage error now
+        n = a["note"]
+        prov = f'note at {int(n["t"]) // 60}:{n["t"] % 60:04.1f} on {Path(take).name}, {now()[:10]}: "{n["text"]}"'
+        profile_edit.set_key(target, a["key"], a["value"], provenance=prov)
+        out.append({**a, "file": str(target), "provenance": prov, "locked": True})
+    return out
 
 
 MAX_BYTES = 1 << 20  # a feedback file written over the API stays small (it holds ids, votes and short notes)

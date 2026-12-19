@@ -3753,6 +3753,9 @@ audio = [
     { name = "ffmpeg-normalize" },
     { name = "pyloudnorm" },
 ]
+audiotag = [
+    { name = "onnxruntime" },
+]
 cards = [
     { name = "h11" },
     { name = "playwright" },
@@ -3851,6 +3854,7 @@ requires-dist = [
     { name = "onnxconverter-common", marker = "extra == 'matte'", specifier = ">=1.16" },
     { name = "onnxruntime", marker = "extra == 'align'", specifier = ">=1.18" },
     { name = "onnxruntime", marker = "extra == 'apple'", specifier = ">=1.18" },
+    { name = "onnxruntime", marker = "extra == 'audiotag'", specifier = ">=1.18" },
     { name = "onnxruntime", marker = "extra == 'face'", specifier = ">=1.18" },
     { name = "onnxruntime", marker = "extra == 'graphics'", specifier = ">=1.18" },
     { name = "onnxruntime", marker = "extra == 'matte'", specifier = ">=1.18" },
@@ -3883,7 +3887,7 @@ requires-dist = [
     { name = "uvicorn", marker = "extra == 'serve'", specifier = ">=0.34" },
     { name = "websockets", marker = "extra == 'serve'", specifier = ">=14" },
 ]
-provides-extras = ["asr", "cut", "audio", "cinetic", "matte", "ocr", "align", "face", "thumbs", "graphics", "cards", "publish", "llm-anthropic", "generate-local", "gpu", "agent", "cuda", "rocm", "directml", "apple", "all", "serve"]
+provides-extras = ["asr", "cut", "audio", "cinetic", "matte", "ocr", "audiotag", "align", "face", "thumbs", "graphics", "cards", "publish", "llm-anthropic", "generate-local", "gpu", "agent", "cuda", "rocm", "directml", "apple", "all", "serve"]
 
 [package.metadata.requires-dev]
 dev = [

@@ -258,7 +258,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 
 | Key | Type | Allowed | What it does |
 |---|---|---|---|
-| `library` | string |  | Folder of your own music, ambience and SFX (searched recursively); each audio needs a <name>.licence.json next to it (licence, source, author, title, kind, optional mood, bpm, beat0). Empty = the bundled CC0 starter pack only. |
+| `library` | string |  | Folder of your own music, ambience and SFX (searched recursively); each audio needs a <name>.licence.json next to it (licence, source, author, title, kind, optional mood, bpm, beat0) or a licence.json in its folder; rushes style audio tags the folder into rushes-tags.csv. Empty = the bundled CC0 starter pack only. |
 | `music` | string |  | The music bed: "auto" = chosen per section (intro / body / outro) by mood and tempo from the library and the starter pack; "none" = no music; or a track id (a licence file's id, else the name without its extension) for the whole video. |
 | `music_mood` | string | `auto`, `calm`, `warm`, `upbeat`, `focus` | The mood the bed is chosen for; auto = an upbeat intro, a calm body and a warm outro. |
 | `music_sections` | boolean |  | Let the intro and outro have their own track (they change only when another track clearly fits better); false = one track for the whole video. |
