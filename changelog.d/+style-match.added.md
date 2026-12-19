@@ -1,0 +1,1 @@
+`rushes style-match` scores a run against measurable house-style targets in the new `style.targets` profile key (cuts per minute, mean piece length, zooms, B-roll, graphics, SFX, music share, words per caption cue), and names the profile keys that move each target that is off.
