@@ -175,7 +175,15 @@ def test_frames_are_not_sent_by_default(fake_local, creative_request):
     assert b"frames_base64" not in captured[0]
 
 
-def test_codex_tier_is_text_only(monkeypatch, tmp_path, creative_request):
+def test_the_random_delimiter_never_reads_as_personal_data(creative_request):
+    from rushes.detect import scan_text
+    from rushes.thumbs.creative import build_prompt
+
+    for _ in range(200):
+        assert scan_text(build_prompt(creative_request)[1], True, True, []) == []
+
+
+def test_codex_tier_is_text_only(monkeypatch, tmp_path, creative_request, cleared):
     frame = b"never-send-this-frame"
     creative_request.send_frames = True
     creative_request.frames = [frame]

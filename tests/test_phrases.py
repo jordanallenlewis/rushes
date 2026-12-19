@@ -131,3 +131,15 @@ def test_pick_phrase_respects_any_limits(sents, lo, extra):
         return
     assert lo <= len(p.words) <= hi
     assert not is_function(p.words[0]) and not is_function(p.words[-1])
+
+
+def test_tokens_keep_accented_letters():
+    assert tokens("über café señor naïve") == ["über", "café", "señor", "naïve"]
+    assert tokens("don't well-known 3.5 we're") == ["don't", "well-known", "3.5", "we're"]
+
+
+def test_norm_words_keep_accented_letters():
+    from rushes.util import norm_words
+
+    assert norm_words("Über café, señor!") == ["über", "café", "señor"]
+    assert norm_words("Don't stop") == ["don't", "stop"]

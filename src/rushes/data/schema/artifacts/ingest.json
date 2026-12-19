@@ -66,7 +66,8 @@
           "video_delay_ms": {"type": "number"},
           "source": {"enum": ["measured", "override", "none"]},
           "measurement": {"type": "object", "additionalProperties": true},
-          "reason": {"type": "string"}
+          "reason": {"type": "string"},
+          "advice": {"type": "string", "description": "The rushes.<role>.video_delay_ms setting to try when the rush's own mouth/voice reading was not applied but agrees across most probe windows."}
         },
         "additionalProperties": true
       }

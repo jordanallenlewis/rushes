@@ -105,7 +105,10 @@ Rules first and deterministic (`src/rushes/trims.py`):
   more words (English contractions expanded, so "we're seeing" restarts "we are seeing") counts as a false start with
   no comma or pause when a content word of the abandoned run comes back just after the restart: "we are seeing the
   impacts of those we're seeing those impacts" drops "we are seeing the impacts of those". Parallel phrases with new
-  content ("we're seeing heat waves, we're seeing floods") are left alone.
+  content ("we're seeing heat waves, we're seeing floods") are left alone. Such a restart may cross a sentence end
+  the speaker ran straight through (under 0.15 s between the two words): there the recogniser's full stop ("...the
+  impacts of those. We're seeing those impacts") is a guess, not a pause. After a real pause the second sentence is a
+  new one and stays. Nothing else crosses a sentence end.
 
 **What filler cuts need.** A transcript that holds the fillers and aligned word times: `transcribe.align = "auto"`
 with the aligner installed (`pip install "rushes[align]"`, `rushes models fetch --core`; `rushes doctor` says whether
@@ -140,7 +143,9 @@ the kept word's sound only forward to it. Sound within 0.2 s after a kept word's
 sound starts, is that word's release (a decay over the voiced level, or a final stop's burst after its closure, as in
 "climate") and stays in the piece; the next kept word's acoustic onset, often before its aligned letter onset, stays
 too. A cut never lands inside either kept word, and a filler whose neighbour's decay only looked continuous with it is
-removed instead of kept as `tight`.
+removed instead of kept as `tight`. When the speech runs on with no quiet frame at all, the removed sound still ends
+at the deepest dip between it and the next kept word, if that dip lies at least 6 dB under both words. The cut then
+stays out of the kept word's onset. With no such dip (a flat level), the removal runs to the kept word's onset.
 
 A repeat whose first copy has no clean cut (glued to the word before it: "and so, so these") moves the removal: to the
 first copy with the connector before it ("and so", when that is and, so or a filler sound), else to the second copy.
