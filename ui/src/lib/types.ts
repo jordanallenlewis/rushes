@@ -353,6 +353,9 @@ export interface CutEntry extends EntryBase {
   frames: number;
   sids: number[];
   text: string;
+  /** Each sentence's whole take time (a split sentence runs past the piece): a dragged edge keeps a sentence when it
+   * passes the middle of the part inside the piece. `reasons`: the cut flags that drop it unless edits.json keeps it. */
+  sentences?: { sid: number; src0: number; src1: number; reasons?: string[] }[];
 }
 export interface RemovedEntry extends EntryBase {
   sid: number;
@@ -372,6 +375,8 @@ export interface TrimEntry extends EntryBase {
   src1: number;
   cut0?: number | null;
   cut1?: number | null;
+  /** The trim's anchor (trim:<rush>:<ms0>-<ms1>): what edits.json keep_trims names. */
+  ref?: string;
 }
 /** move: a camera move the moves stage placed (push-in, punch-in, ken-burns). Output time. */
 export interface MoveEntry extends EntryBase {
@@ -475,6 +480,10 @@ export interface ChangeFields {
   params?: Record<string, unknown>;
   hold?: number;
   place?: 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right' | 'top-center' | 'bottom-center' | 'center';
+  /** A kept piece's dragged start and/or end, take seconds (cut: ids). */
+  edges?: { src0?: number; src1?: number };
+  /** A graphic's or a B-roll span's start, output seconds. */
+  time?: number;
 }
 export interface FeedbackDecision extends ChangeFields {
   id: string;
@@ -483,13 +492,29 @@ export interface FeedbackDecision extends ChangeFields {
   action: 'approve' | 'reject' | 'change';
   note?: string;
 }
+/** `rushes feedback parse` data: a typed direction as proposed changes (#453). Nothing is written. */
+export interface DirectionAnswer {
+  understood: boolean;
+  /** rules: the deterministic parser; model: the profile's language model proposed it; null: not understood. */
+  via: 'rules' | 'model' | null;
+  changes: { decision?: FeedbackDecision; profile?: Record<string, unknown>; say: string; stage: string | null; t: number | null }[];
+  /** In plain words: what it will do, or why it was NOT applied. */
+  message: string;
+}
 /** `rushes feedback apply` data (the parts the studio reads). */
 export interface FeedbackApplied {
   applied: { id: string; action: string }[];
+  /** Entries the applied-log already holds (applied by an earlier Apply): skipped. */
+  already?: { id: string; action: string }[];
   conflicts: { id: string; message: string; fix?: string }[];
   changes: { path: string; op: string; value: unknown; source?: string }[];
   edits_changed: boolean;
   next: string | null;
+  /** The earliest stage the applied changes touch (null when nothing changed). The re-run itself starts at the first
+   * stage that is out of date, which can be earlier (an earlier Apply whose run failed). */
+  rerun_from?: string | null;
+  /** Decisions apply could not turn into an edit, each with why (nothing was applied for them). */
+  for_agent?: { unmapped?: { id: string; reason: string }[] };
   warnings: string[];
 }
 export interface FeedbackNote {

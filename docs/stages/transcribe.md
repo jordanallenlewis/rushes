@@ -6,9 +6,9 @@
 
 Produces a word-timed transcript in master-audio time, then groups the words into sentences. A sentence ends at `.`, `?` or `!`, or at a long pause after at least four words, because unscripted speech runs on. Later stages cut, caption and chapter by sentence id, so this stage defines the units the whole pipeline works with.
 
-## v0.1 status
+## Status
 
-**Full.** Three engines work: whisper.cpp, faster-whisper, and a sidecar transcript you supply. On the roadmap: WhisperX forced alignment (tighter word boundaries and speaker labels) and Parakeet through onnx-asr (a CPU-friendly engine that leaves the GPU free).
+**Full.** Three engines work: whisper.cpp, faster-whisper, and a sidecar transcript you supply. English words can be force-aligned on the audio for tighter boundaries (`transcribe.align`, below). Planned: speaker labels, and Parakeet through onnx-asr (a CPU-friendly engine that leaves the GPU free).
 
 ## Why this tool
 
@@ -20,7 +20,7 @@ Alternatives:
 
 | Tool | Licence | Note |
 |---|---|---|
-| WhisperX | BSD-2-Clause (alignment models vary) | Roadmap: word alignment and diarization. |
+| WhisperX | BSD-2-Clause (alignment models vary) | Not used: Rushes has its own word alignment (`transcribe.align`). Candidate for speaker labels. |
 | Parakeet TDT 0.6B v3 via onnx-asr | MIT code; weights CC-BY-4.0 | Roadmap: CPU ASR. Weights need attribution. |
 | CrisperWhisper | Code MIT; weights CC-BY-NC-4.0 | Plugin only (non-commercial weights). Keeps verbatim fillers ("um"). Opt-in on the roadmap, never a default. |
 

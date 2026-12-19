@@ -78,7 +78,8 @@ and `contract`. The HTTP status follows the error kind:
 | `WS /api/events/{take}?profile=` | `work/events.ndjson`: replayed from the top, then followed |
 | `GET /api/takes/{take}/review-pack` | `rushes review-pack` |
 | `GET /api/takes/{take}/signoff`, `POST .../signoff/{cut,look,package}` | `rushes signoff status`, `rushes signoff <group>` |
-| `GET, POST /api/takes/{take}/feedback`, `POST .../feedback/apply {force?, dry_run?}` | `rushes feedback show`, `rushes feedback save` (checked, then written to `<take>/feedback.json`), `rushes feedback apply` (starts no run) |
+| `GET, POST /api/takes/{take}/feedback`, `POST .../feedback/apply {force?, dry_run?}` | `rushes feedback show`, `rushes feedback save` (checked, then written to `<take>/feedback.json`), `rushes feedback apply` (starts no run; `rerun_from` names the stage to re-run from) |
+| `POST /api/takes/{take}/feedback/parse {text, at?, id?, propose?}` | `rushes feedback parse` (a typed direction as proposed changes in plain words; writes no feedback or edits, only the review pack it reads, as `GET review-pack` does; a body over 64 KB is 413, a `text` over 2000 characters or an `at` that is not a finite number of seconds is a usage error) |
 | `GET /api/takes/{take}/outputs?profile=` | the files directly under `out/`: path, size, mtime, kind |
 | `GET /api/takes/{take}/frames?stage=` | the stage's kept live frames (`work/live/<stage>/<k>.jpg`, the `kept` of its `frame` events) |
 | `GET /api/takes/{take}/qa` | `out/qa.json` |

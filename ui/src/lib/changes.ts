@@ -2,16 +2,19 @@
 //
 // The feedback file takes `change` only where `rushes feedback apply` can apply it: a caption's text, a chapter's
 // title, a graphic's params / hold / place, an overlay owner's params (safe profile keys), a camera move's framing
-// (params centre / scale). Per-take profile values (the captions band's `captions.position`) go in the file's own
-// `profile` (reviewed keys only), which apply writes to edits.json. Every other edit the reviewer makes by hand (a cut
-// point dragged, a caption shifted, a pick in the agent panel, a direction) is still written down, so the agent
+// (params centre / scale), a kept piece's dragged edges (edges src0 / src1, take seconds; lib/cutEdges.ts), a B-roll
+// span's length and start (hold / time). A typed direction the parser understood (`rushes feedback parse`,
+// fromDirection) can also propose a reject: it is written with a PROPOSED note, so a reload keeps it a pending change
+// and not a vote. Per-take profile values (the captions band's `captions.position`) go in the file's own
+// `profile` (reviewed keys only), which apply writes to edits.json. Every other edit the reviewer makes by hand (a
+// caption shifted, a pick in the agent panel, a direction not understood) is still written down, so the agent
 // driving Rushes sees it and can act on it or talk about it: as a note at its output time, or as a line of the free
 // text when it has no time. Those lines start with PROPOSED, so a reload turns them back into changes instead of
 // plain notes; `[set k=v ...]` on such a line names profile values a run would pass.
-import type { ChangeFields, Feedback, FeedbackDecision, FeedbackNote } from './types';
+import type { ChangeFields, DirectionAnswer, Feedback, FeedbackDecision, FeedbackNote } from './types';
 
 export const PROPOSED = '[proposed] ';
-export const DECISION_ID = /^(cut|removed|chapter|caption|move|graphic:[a-z0-9-]+|overlay:[a-z0-9-]+):[0-9a-f]{7,}(-[0-9]+)?$/;
+export const DECISION_ID = /^(cut|removed|chapter|caption|move|cover|broll|card|layout|intro|sfx|music|ambience|graphic:[a-z0-9-]+|overlay:[a-z0-9-]+):[0-9a-f]{7,}(-[0-9]+)?$/;
 
 export interface Change {
   id: string;
@@ -22,6 +25,8 @@ export interface Change {
   t?: number;
   /** Fields a `change` decision carries; only for decision ids whose section takes them. */
   fb?: ChangeFields;
+  /** A proposed reject (a typed direction: remove this, put this back) instead of a change. */
+  action?: 'reject';
   /** Profile values (SAFE_SET_KEYS) the change needs on the re-run, as `key=value`. */
   set?: string[];
   /** Per-take profile values (SAFE_SET_KEYS) the change writes: the feedback file's `profile`. */
@@ -36,9 +41,11 @@ const r3 = (v: number) => Math.round(v * 1000) / 1000;
 const SECTION_FIELDS: Record<string, (keyof ChangeFields)[]> = {
   caption: ['text'],
   chapter: ['title'],
-  graphic: ['params', 'hold', 'place'],
+  graphic: ['params', 'hold', 'place', 'time'],
   overlay: ['params'],
   move: ['params'],
+  cut: ['edges'],
+  broll: ['hold', 'time'],
 };
 /** The stage a profile key belongs to (what re-runs when it changes). */
 export const stageOfKey = (k: string) => k.split('.', 1)[0];
@@ -49,6 +56,11 @@ export function isDecisionChange(c: Change): boolean {
   const allowed = SECTION_FIELDS[c.id.split(':', 1)[0]] ?? [];
   const given = Object.keys(c.fb) as (keyof ChangeFields)[];
   return given.length > 0 && given.every((f) => allowed.includes(f));
+}
+
+/** Apply can do it. Anything else (a direction nothing understood, a hand note) is only kept as a note. */
+export function applies(c: Change): boolean {
+  return Object.keys(c.profile ?? {}).length > 0 || (c.action === 'reject' && DECISION_ID.test(c.id)) || isDecisionChange(c);
 }
 
 function line(c: Change): string {
@@ -63,7 +75,12 @@ export function withChanges(f: Feedback, changes: Change[]): Feedback {
   const profile: Record<string, unknown> = { ...(f.profile ?? {}) };
   for (const c of changes) {
     if (c.profile && Object.keys(c.profile).length) Object.assign(profile, c.profile);
-    else if (isDecisionChange(c)) {
+    else if (c.action === 'reject' && DECISION_ID.test(c.id)) {
+      const d: FeedbackDecision = { id: c.id, ...(c.rev ? { rev: c.rev } : {}), action: 'reject', note: PROPOSED + c.label };
+      const i = decisions.findIndex((x) => x.id === c.id);
+      if (i >= 0) decisions[i] = d;
+      else decisions.push(d);
+    } else if (isDecisionChange(c)) {
       const i = decisions.findIndex((d) => d.id === c.id);
       const d: FeedbackDecision = { id: c.id, ...(c.rev ? { rev: c.rev } : {}), action: 'change', ...c.fb, note: c.label };
       if (i >= 0) decisions[i] = d;
@@ -86,9 +103,10 @@ export function changesFrom(f: Feedback | null | undefined): Change[] {
   if (!f) return [];
   const out: Change[] = [];
   for (const d of f.decisions ?? []) {
+    if (d.action === 'reject' && d.note?.startsWith(PROPOSED)) out.push({ id: d.id, ...(d.rev ? { rev: d.rev } : {}), action: 'reject', label: d.note.slice(PROPOSED.length) });
     if (d.action !== 'change') continue;
     const fb: ChangeFields = {};
-    for (const k of ['text', 'title', 'params', 'hold', 'place'] as const) if (d[k] !== undefined) (fb as Record<string, unknown>)[k] = d[k];
+    for (const k of ['text', 'title', 'params', 'hold', 'place', 'edges', 'time'] as const) if (d[k] !== undefined) (fb as Record<string, unknown>)[k] = d[k];
     out.push({ id: d.id, ...(d.rev ? { rev: d.rev } : {}), label: d.note ?? 'change', fb });
   }
   for (const [k, v] of Object.entries(f.profile ?? {})) out.push({ id: `profile:${k}`, label: `${k} ${String(v)}`, profile: { [k]: v }, stage: stageOfKey(k) });
@@ -99,6 +117,23 @@ export function changesFrom(f: Feedback | null | undefined): Change[] {
     if (l.startsWith(PROPOSED)) out.push({ id: `text:${i}`, ...parse(l) });
   });
   return out;
+}
+
+/** What `rushes feedback parse` proposed for a typed direction, as pending changes in its plain words. */
+export function fromDirection(a: DirectionAnswer): Change[] {
+  return a.changes.map((c) => {
+    const base = { label: c.say, ...(c.stage ? { stage: c.stage } : {}), ...(typeof c.t === 'number' ? { t: c.t } : {}) };
+    if (c.profile) {
+      const k = Object.keys(c.profile)[0];
+      return { id: `profile:${k}`, profile: c.profile, ...base };
+    }
+    const d = c.decision!;
+    const rev = d.rev ? { rev: d.rev } : {};
+    if (d.action === 'reject') return { id: d.id, ...rev, action: 'reject' as const, ...base };
+    const fb: ChangeFields = {};
+    for (const k of ['text', 'title', 'params', 'hold', 'place', 'edges', 'time'] as const) if (d[k] !== undefined) (fb as Record<string, unknown>)[k] = d[k];
+    return { id: d.id, ...rev, fb, ...base };
+  });
 }
 
 /** Free text the reviewer wrote that is not a proposed change (kept as it was). */
