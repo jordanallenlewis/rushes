@@ -44,7 +44,7 @@
   // Touch screens: the thin decision marks are not tap targets (see the style); the list is.
   const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
   let track = $state<HTMLDivElement | null>(null);
-  let dragging = $state<null | { kind: 'head' } | { kind: 'cut'; i: number; edge: 'in' | 'out'; t: number }>(null);
+  let dragging = $state<null | { kind: 'head' } | { kind: 'cut'; i: number; edge: 'in' | 'out'; t: number; x: number; off: number; moved: boolean }>(null);
 
   const dur = $derived(Math.max(duration, 0.001));
   const pct = (t: number) => `${Math.min(100, Math.max(0, (t / dur) * 100))}%`;
@@ -88,16 +88,16 @@
   function move(e: PointerEvent) {
     if (!dragging) return;
     if (dragging.kind === 'head') time = tAt(e.clientX);
-    else dragging = { ...dragging, t: tAt(e.clientX) };
+    else if (dragging.moved || Math.abs(e.clientX - dragging.x) > 3) dragging = { ...dragging, moved: true, t: Math.min(dur, Math.max(0, tAt(e.clientX) - dragging.off)) };
   }
   function up() {
-    if (dragging?.kind === 'cut') oncutdrag?.(dragging.i, dragging.edge, dragging.t);
+    if (dragging?.kind === 'cut' && dragging.moved) oncutdrag?.(dragging.i, dragging.edge, dragging.t);
     dragging = null;
   }
   function cutDown(e: PointerEvent, i: number, edge: 'in' | 'out', t: number) {
     e.stopPropagation();
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-    dragging = { kind: 'cut', i, edge, t };
+    dragging = { kind: 'cut', i, edge, t, x: e.clientX, off: tAt(e.clientX) - t, moved: false }; // a plain click is no drag
   }
   function key(e: KeyboardEvent) {
     const step = e.shiftKey ? 5 : 1;
@@ -212,8 +212,11 @@
   .wave path { stroke: var(--c-muted); stroke-width: 1.4; vector-effect: non-scaling-stroke; opacity: 0.85; }
   .nowave { position: absolute; inset: 0; display: grid; place-items: center; color: var(--c-faint); font-size: var(--fs-sm); }
   .cut { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--c-line-strong); opacity: 0.9; }
-  .handle { position: absolute; top: 4px; bottom: 4px; width: 12px; margin-left: -6px; border-radius: 4px; border: none; padding: 0; cursor: ew-resize; background: var(--c-line-strong); box-shadow: var(--e-2); touch-action: none; }
-  .handle::after { content: ''; position: absolute; inset: -8px -10px; }
+  .handle { position: absolute; top: 4px; bottom: 4px; width: 8px; margin-left: 2px; border-radius: 4px; border: none; padding: 0; cursor: ew-resize; background: var(--c-line-strong); box-shadow: var(--e-2); touch-action: none; }
+  /* At a join the end of one piece and the start of the next share a time: each handle sits on its own piece's side. */
+  .handle.out { margin-left: -10px; }
+  .handle::after { content: ''; position: absolute; inset: -8px -12px -8px -2px; }
+  .handle.out::after { inset: -8px -2px -8px -12px; }
   .pin { position: absolute; top: 2px; width: 10px; height: 10px; margin-left: -5px; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); background: var(--c-warning); box-shadow: var(--e-1); }
   .words { height: 18px; }
   .words i { position: absolute; top: 4px; bottom: 4px; border-radius: 3px; background: var(--c-hover); transition: background-color var(--m-base) var(--m-ease); }
@@ -230,8 +233,11 @@
      (44 px rows and buttons) is the way to pick one. Cut handles grow to a 44 px grip. */
   @media (pointer: coarse) {
     .mark { pointer-events: none; min-height: 0; min-width: 0; }
-    .handle { min-width: 44px; min-height: 44px; margin-left: -22px; background: transparent; box-shadow: none; }
-    .handle::before { content: ""; position: absolute; left: 16px; right: 16px; top: 0; bottom: 0; border-radius: 4px; background: var(--c-line-strong); box-shadow: var(--e-2); }
+    .handle { min-width: 44px; min-height: 44px; margin-left: 0; background: transparent; box-shadow: none; }
+    .handle.out { margin-left: -44px; }
+    .handle::after, .handle.out::after { inset: -8px 0; }
+    .handle.out::before { left: auto; right: 2px; }
+    .handle::before { content: ""; position: absolute; left: 2px; width: 10px; top: 0; bottom: 0; border-radius: 4px; background: var(--c-line-strong); box-shadow: var(--e-2); }
   }
   @media (max-width: 600px) {
     .tl { padding: 10px; --lab: 48px; }
