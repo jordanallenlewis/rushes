@@ -27,7 +27,7 @@ Copy ids (and, to be safe, `rev` and `key`) from `work/draft/review.json`:
 
 | Decision | `reject` does | `change` takes |
 |---|---|---|
-| `cut:` (a kept piece) | cuts its sentences (`edits.json` `cut`, and out of `keep`) | nothing: reject it, or keep a removed sentence |
+| `cut:` (a kept piece) | cuts its sentences (`edits.json` `cut`, and out of `keep`) | `edges`: `{"src0": s, "src1": s}` (either or both), the piece's new start and end in take seconds (a dragged edge). The cut keeps or drops whole sentences, so a removed sentence whose middle the new edge passes comes back (`keep`), a sentence of the piece whose middle it leaves out goes (`cut`), and a cut filler it passes is kept (`keep_trims`). A sentence split over two pieces (by a cut filler or a long pause) is judged on the part inside the dragged piece only; when that part goes, the whole sentence goes, from the other piece too (a warning says so). Where something already holds a sentence where it is, the drag undoes it instead, so dragging back restores `edits.json`: a sentence out only because `edits.json` cuts it leaves `cut`, a sentence `keep` holds against a cut flag leaves `keep`, and a filler kept by a veto leaves `keep_trims`. An edge stops at the piece next to it and at the ends of the recording (a warning says so). An edge that did not move or passes no sentence's middle changes nothing, and a drag that would leave out every sentence of the piece is refused (reject the piece instead); both are listed under `for_agent.unmapped` with why. `src0` / `src1` must be finite numbers, and the start must stay before the end |
 | `removed:` (a sentence left out) | keeps it (`keep`, and out of `cut`) | nothing |
 | `chapter:` | drops it from the chapter list (no chapters left: `plan.chapters = false`) | `title` |
 | `intro:` | sets `intro.place = "start"` | — |
@@ -35,6 +35,7 @@ Copy ids (and, to be safe, `rev` and `key`) from `work/draft/review.json`:
 | `graphic:<kind>:` | hides the card (`graphics` `{kind, anchor, hide}`) | `params` (merged into the card's text), `hold` (seconds), `place` (`top-left`, `top-right`, `bottom-left`, `bottom-right`, `top-center`, `bottom-center`, `center`), `time` (output seconds) |
 | `overlay:<kind>:` | turns the owner stage off (`profile` `"<owner>.enabled": false`): every overlay of that stage | `params`: keys of the owner's profile section, e.g. `{"style": "circle"}` (again for every overlay of that stage) |
 | `move:` | vetoes the camera move: edits.json `moves` `{kind, t, hide}`; the moves stage leaves it out (a vetoed punch-in leaves its jump cut uncovered) | `params`: `{"centre": [x, y], "scale": s}` (either or both; x, y 0-1 of the picture, s 1-3): edits.json `moves` `{kind, t, centre, scale}`. The moves stage keeps the move and its id and frames it there, within the source's headroom and inside the picture; a push-in or Ken Burns changes only its end framing |
+| `broll:` | leaves the insert out (`broll` `{insert, t, hide}`) | `hold` (seconds on screen) and `time` (start, output seconds; `edits.json` keeps it in take seconds, so the span stays on its words when a later change recuts the take): `broll` `{insert, t, hold, time}`. The broll stage keeps the span and sets its length and start, stopping at the spans next to it and the end of the video, and never under the span's on-screen floor (`broll.min_on_screen_s`, or the insert's `min_s` when larger); the stage log warns when it had to move or lengthen it, or left the change out for want of room |
 | `sfx:` | mutes that sound: `profile` `"sound.sfx_mute"` gets the id | not supported |
 | `music:` | no music: `profile` `"sound.music": "none"` (every section; to swap a track, set `sound.music`) | not supported |
 | `ambience:` | no ambience bed: `profile` `"sound.ambience": "none"` | not supported |
@@ -76,6 +77,53 @@ rushes run my-take --profile talking-head                         # re-runs only
 | `proposals` | only with `--propose` (below) |
 | `profile_proposal` | only with `--propose`: per-take profile values proposed from whole-video style notes (`{}` when none) |
 | `profile_changes`, `edits_changed`, `edits`, `log`, `next` | the per-take profile values set, whether `edits.json` changed, the two file paths, the `rushes run` command to run next |
+| `rerun_from` | the earliest stage the applied changes touch (`null` when nothing changed): the stage that reads the `edits.json` section, or for a profile value the first stage that reads the key. A reject or a restore names one too: `graphics` for a card, `broll` for an insert, `cut` for a piece or a removed sentence. `next` is a plain `rushes run` with no `--from`: the cache re-runs every stage that is out of date, so a stage an earlier Apply left behind (its run failed) is not skipped. The studio runs the take the same way after **Apply**, and only when `edits.json` changed |
+
+## Typed directions
+
+`rushes feedback parse` turns one direction in plain words into proposed feedback entries. It writes no feedback
+or edits (it rebuilds the review pack it reads, as `rushes review-pack` does), and refuses a direction over 2000
+characters or an `--at` that is not a finite number of seconds; the
+studio's Shape panel uses it, and you add the entries you want to `feedback.json`:
+
+```sh
+rushes feedback parse my-take --profile talking-head --text "hold the map two seconds longer" --id broll:26fb1483e2
+rushes feedback parse my-take --profile talking-head --text "remove this" --at 20.5
+```
+
+"This" is the decision named by `--id`, or what is on screen at `--at` (output seconds) when there is none. A
+decision picked with `--id` that cannot change that way is refused, not swapped for what is on screen. Rushes reads
+these without a language model:
+
+| Direction | Proposes |
+|---|---|
+| "2 seconds longer", "make the map half a second shorter", "extend this by 2 seconds" | `hold` for a graphic or an insert; `edges` for a piece of the cut (the end moves; the cut still keeps whole sentences) |
+| "make this 5 seconds long", "extend this to 10 seconds", "hold this for 5 seconds" | the same, to that length |
+| "remove this", "delete it", "cut the lower third", "take this out" | `reject` |
+| "put this back", "bring it back" | `reject` of the sentence left out there (`removed:`), which keeps it |
+| "move the camera to the top left" (`top right`, `bottom left`, `bottom right`) | `profile` `camoverlay.corner` |
+| "put the captions at the top" (`middle`, `bottom`) | `profile` `captions.position` |
+
+The whole direction must be one of these forms; only "please" or "thanks" and end punctuation may be added. One word
+more means it is not understood: "do not remove this", "why did you remove this?", "remove the background noise",
+"make this shorter than 3 seconds", "hold this 2 to 3 seconds longer" and "I like the captions at the bottom" propose
+nothing. A name ("the map", "the lower third", "piece 2") must be a decision of the review pack; one that is not ("the
+intro" when there is none) is not understood, and the selected decision is never changed instead. When several share a
+name, the selected one or the one at the playhead is meant; otherwise Rushes asks which. Two directions joined by
+"and" or "then" are both proposed, or neither is when Rushes does not understand one of them.
+
+A length is kept to what is possible: half a second at least, an insert up to the next insert, a graphic up to the end
+of the video, a piece up to the end of the take or the next piece. When that is less than you asked for, the proposal
+says so ("you asked for 10 s, but the city insert starts at 0:09.0"); a change that cannot happen at all is not
+understood.
+
+`data` holds `understood`, `via` (`rules` or `model`), `message`, and `changes`: each with the `decision` entry (or a
+`profile` value), `say` (what it does, in plain words), `stage` (where the re-run starts) and `t`.
+
+A direction it does not read goes, with `--propose`, to the language model through the same path as `apply
+--propose` (the profile's `[llm]`); its proposals are checked like any feedback entry and returned the same way. When
+there is no language model, or it proposes nothing, `understood` is false and `message` starts with "NOT applied". The
+studio then keeps the words as a note for whoever drives Rushes.
 
 ## Notes in plain words
 
@@ -121,7 +169,10 @@ for them.
 - **Applying twice changes nothing.** Every mapping is a set operation, and `<run>/feedback_log.json`
   (`rushes.feedback_log/1`) records each applied entry (a hash of the entry, its id, action, the rev it was applied
   at, its changes, the time). An entry already in the log is reported under `already` and skipped, even when its
-  decision has since left the pack (a rejected piece). Delete the log to apply everything again.
+  decision has since left the pack (a rejected piece). `rushes feedback save` (the studio's save) skips those entries
+  too, so a file that still holds a change applied before a re-run renamed its piece saves. After **Apply**, the
+  studio drops what was applied from its proposed edits and from `feedback.json`. Delete the log to apply everything
+  again.
 - **Sign-offs follow the normal cascade.** Applying feedback only edits `edits.json`. The next run re-keys the stages
   that read what changed, and the sign-offs over those stages go stale ([sign-off.md](sign-off.md)): a rejected piece
   re-opens `cut` (and every later group whose stages read the EDL), a changed caption re-opens `package`.
@@ -136,6 +187,10 @@ You can write them by hand too:
 - `graphics: [{"kind": "link-card", "t": 20.6, "hide": true}, {"kind": "lower-third", "sid": 0, "hold": 3.0}, {"kind": "subscribe", "sid": 4, "time": 42.5}]`:
   matched by kind and the graphics stage's anchor (`sid` with `k` for a card from `overlays`, `t` for a spoken link,
   `"end": true` for the end card). `time` moves the graphic in output time without changing that anchor.
+- `broll: [{"insert": "map", "t": 35.5, "hide": true}, {"insert": "city", "t": 12.0, "hold": 6.0, "time": 18.0}]`:
+  matched by insert name and the take time of the phrase it is anchored on (the pack's `src`). `hide` leaves the span
+  out; `hold` and `time` set its length and its start (`time` in take seconds: `rushes feedback apply` converts the
+  output time it is given).
 - `profile: {"camoverlay.style": "circle"}`: per-take profile values, layered after `--set` for every command on the
   take (overriding a `--set` key logs a warning). edits.json may come from an agent or someone else, so only the
   reviewed creative and quality keys in `rushes.setkeys.SAFE_SET_KEYS` are accepted (the same list agents and serve

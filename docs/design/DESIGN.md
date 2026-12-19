@@ -1,14 +1,18 @@
 # Rushes design
 
+> **Design record, written in December 2026.** It explains why Rushes is built this way. Parts of it are built, parts have
+> changed. For the live plan see [ROADMAP.md](../../ROADMAP.md); for how it works today see
+> [architecture.md](../architecture.md) and the [stage pages](../stages/README.md).
+
 ## North Star
 
-> Putting the user in the driver seat of this agentic automated AI video production studio tool and let them fully interact and shape and mold the video alongside the agent to produce exactly what they want; if they want to be totally hands off that should also be supported.
+The creator sits beside the AI and can shape any part of the video, down to a single cut. A creator who prefers to hand
+over the whole run can do that too.
 
-Every feature is checked against this: the creator can steer any decision the agent makes, and can also hand the
-whole run to the agent with the same quality gates.
+Every feature is checked against this, and the quality gates are the same either way.
 
-> It should also display what it's working on but also working on next, preparing, thinking about, deciding between,
-> etc. It needs to give full transparent visibility into the AI agent.
+Rushes shows what it is doing, what comes next, and which options it is weighing, so the work of the AI agent is fully
+visible.
 
 **Agent mind.** Transparency comes from structured events, never scraped logs. D1 events gain these types:
 

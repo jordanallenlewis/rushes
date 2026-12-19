@@ -44,3 +44,17 @@ def test_ci_ignores_label_events():
     assert "if: github.event.label.name == 'full-ci'" in label
     assert "uses: ./.github/workflows/ci.yml" in label
     assert not re.search(r"^concurrency:", label, re.M), "a skipped label run must hold no concurrency group"
+
+
+def test_pull_request_code_never_runs_on_our_own_machines():
+    """A fork's pull request is unreviewed code: every workflow an outside pull request can start is GitHub-hosted."""
+    seen = []
+    for f in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
+        text = f.read_text()
+        triggers = text.split("\njobs:")[0]
+        if not re.search(r"^  (pull_request|pull_request_target|workflow_run|workflow_call|merge_group):", triggers, re.M):
+            continue
+        seen.append(f.name)
+        for where in re.findall(r"^\s+runs-on:\s*(.+)$", text, re.M):
+            assert where.startswith(("ubuntu-", "${{ matrix.os }}")), f"{f.name}: runs-on {where}"
+    assert "ci.yml" in seen and "fresh-install.yml" in seen

@@ -1,39 +1,16 @@
 # Contributing to Rushes
 
-Thanks for helping. Rushes is glue and judgement on top of mature open-source tools, so the most valuable
+Thanks for helping. Rushes is a free, open-source video editor that runs AI on your own machine: you steer every edit, or let it run hands-off. It runs on a CPU and is faster with a GPU. It is glue and judgement on top of mature open-source tools, so the most valuable
 contributions are usually small and concrete.
 
 ## Start in 5 minutes
 
+[Get involved](docs/get-involved.md) is the one page that says where to start: issues by size, the official skills,
+ways to help without code and where to ask questions. Then:
+
 1. **Set up** (below): clone, `uv sync --group dev`, run the unit tests. No GPU, no model downloads.
-2. **Pick an issue** in one of three sizes. Each names the files to touch, how to test it and when it is done:
-
-   | Size | Label | Roughly |
-   |---|---|---|
-   | Small | [good first issue](https://github.com/jordanallenlewis/rushes/issues?q=is%3Aopen+is%3Aissue+label%3A%22good+first+issue%22) | about an hour, self-contained |
-   | Medium | [help wanted](https://github.com/jordanallenlewis/rushes/issues?q=is%3Aopen+is%3Aissue+label%3A%22help+wanted%22) | about a day |
-   | Large | [project](https://github.com/jordanallenlewis/rushes/issues?q=is%3Aopen+is%3Aissue+label%3Aproject) | about a week, with a maintainer mentoring you |
-
-   Comment on the issue to claim it; anything labelled `status: in progress` is taken. The
-   [Start here](https://github.com/jordanallenlewis/rushes/discussions/322) discussion is the map.
-3. **Open a pull request** (rules under [How a PR gets merged](#how-a-pr-gets-merged)). Your first merged PR adds you
-   to the README's contributors table and the release notes thank you by name.
-
-Other ways in:
-
-- **Pick from the queue.** All work is ordered by priority, then milestone ([ROADMAP.md](ROADMAP.md)): see
-  [docs/TODO.md](docs/TODO.md) (regenerated daily; `python3 scripts/gen_todo.py --stdout` prints the live list), or
-  filter issues by `priority: P0` to `P3`. P0 broken or blocking, fix now; P1 current milestone, next up; P2 planned;
-  P3 later or nice to have. A P0 found mid-milestone jumps the queue; maintainers set priorities and mark P0.
-- **Extend Rushes where it is built to be extended:** a profile, a graphics template, a provider, a sound pack or a
-  language ([Plug-in surfaces](#plug-in-surfaces), below). These need no change to the pipeline.
-- **A QA gate** that turns a review comment into code, and **docs** for a stage you know well.
-- Using an AI coding agent? Point it at [AGENTS.md](AGENTS.md): it says how to pick work and what the PR rules are.
-- Questions, ideas and "is this a bug?" go to [Discussions](https://github.com/jordanallenlewis/rushes/discussions)
-  first. Open an issue with a template once it is a concrete bug or request.
-- Please read the [Code of Conduct](CODE_OF_CONDUCT.md). Report security problems privately, see
-  [SECURITY.md](SECURITY.md). How the project is run is in [GOVERNANCE.md](GOVERNANCE.md), and the rules for the name
-  and logo are in [TRADEMARKS.md](TRADEMARKS.md).
+2. **Pick an issue** and comment on it to claim it.
+3. **Open a pull request** (rules under [How a PR gets merged](#how-a-pr-gets-merged)).
 
 ## Ground rules
 
@@ -54,9 +31,8 @@ To try what has merged without cloning, install the nightly wheel or pull `ghcr.
 ## Development setup (about 5 minutes)
 
 You need Git, Python 3.11 or newer, [uv](https://docs.astral.sh/uv/getting-started/installation/) and `ffmpeg` (with
-`ffprobe`) on your `PATH`. Install ffmpeg with `sudo apt install ffmpeg` (Debian/Ubuntu), `brew install ffmpeg-full`
-(macOS; it is keg-only, so add `$(brew --prefix ffmpeg-full)/bin` to your `PATH`, see the README's Install section) or
-`winget install Gyan.FFmpeg` (Windows).
+`ffprobe`) on your `PATH`; [docs/how-to/install.md](docs/how-to/install.md) has the FFmpeg steps for Linux, macOS and
+Windows (`winget install Gyan.FFmpeg`).
 
 ```bash
 git clone https://github.com/<you>/rushes && cd rushes    # your fork
@@ -92,7 +68,8 @@ While you work, run only what you touched, for example `uv run pytest -q tests/t
 Tests that assert a time or CPU budget carry `@pytest.mark.budget`; CI runs them alone after the parallel suite
 (`pytest -m "not budget" -n auto`, then `pytest -m budget`), so a test that only measures speed never shares the CPU.
 The self-hosted runners share their machine with heavier work at a lower priority, so there the budgets are looser
-(`RUSHES_E2E_BUDGET_S`, `RUSHES_SMOKE_CPU_BUDGET_S`, `RUSHES_DRAFT_CPU_RATIO`); GitHub-hosted runs keep the defaults.
+(`RUSHES_E2E_BUDGET_S`, `RUSHES_SMOKE_CPU_BUDGET_S`); GitHub-hosted runs keep the defaults. The draft test counts the
+stages the draft skips instead of timing it, with one loose CPU bound that holds on every runner.
 
 To see the tool work end to end, run the sample take (renders a video, about a minute on a laptop CPU):
 `uv run rushes run examples/sample-take --profile talking-head`; the result lands in
