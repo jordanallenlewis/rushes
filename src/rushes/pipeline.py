@@ -37,7 +37,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 
-from . import overlays, procs
+from . import lease, overlays, procs
 from .artifacts import read_artifact, stale_reason, write_artifact
 from .cache import RunLock, hashes_memo, rush_hashes, stage_key
 from .contract import RushesError
@@ -1389,7 +1389,12 @@ def _run(
         sctx = ctx if mode == "serial" else ctx.for_stage(n)
         if mode == "serial":
             ctx.failed = n
-        sctx.on_backend = lambda bound, b: ex.relane(n, backend_placement(ctx, bound, b, cost=stages[n].cpu_cost))
+
+        def on_backend(bound: Any, b: str) -> None:
+            lease.for_stage(sctx, b)  # a local GPU is reserved for the rest of the run (rushes.lease)
+            ex.relane(n, backend_placement(ctx, bound, b, cost=stages[n].cpu_cost))
+
+        sctx.on_backend = on_backend
         try:
             compute = importlib.import_module(".compute", __package__)
             with compute.share(pl.threads or ctx.compute_threads()):
@@ -1439,6 +1444,7 @@ def _run(
         ctx.events.abort(e)
         raise
     finally:
+        lease.release_run(ctx)
         if recorder is not None and ctx._shared.get("utilization_recorder") is recorder:
             from .artifacts import write_artifact  # noqa: PLC0415
 

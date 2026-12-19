@@ -1,0 +1,1 @@
+Two Rushes runs on one machine no longer share a GPU: the second waits for it (or falls back, per `hardware.remote_busy`) and says which run holds it, and the GPU frees itself when that run ends or crashes. Before a run and in `rushes doctor`, Rushes names other programs using a lot of GPU memory.

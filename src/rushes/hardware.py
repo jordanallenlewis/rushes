@@ -1021,6 +1021,27 @@ def gpu_memory_mib(backend: str) -> tuple[int, int] | None:
     return int(float(vals[0])), int(float(vals[1]))
 
 
+def gpu_programs(backend: str, exclude: tuple[int, ...] = ()) -> list[dict]:
+    """Other programs using memory on the GPU a model backend runs on (`ort_device`; cuda: nvidia-smi), largest first:
+    ``{"pid", "name", "mib"}``. Empty when the driver does not say (other backends, no tool, a Windows WDDM GPU that
+    reports no per-process memory). This process and ``exclude`` are left out. Best effort, never raises."""
+    if model_backend(backend) != "cuda" or not which("nvidia-smi"):
+        return []
+    out = _cmd(["nvidia-smi", "-i", ort_device(backend), "--query-compute-apps=pid,process_name,used_memory",
+                "--format=csv,noheader,nounits"], timeout=5)  # fmt: skip
+    skip = {os.getpid(), *exclude}
+    found = []
+    for line in out.splitlines():
+        parts = [p.strip() for p in line.split(",")]
+        if len(parts) < 3 or not parts[0].isdigit() or not re.fullmatch(r"\d+(?:\.\d+)?", parts[-1]):
+            continue
+        pid = int(parts[0])
+        if pid not in skip:
+            name = re.split(r"[\\/]", ",".join(parts[1:-1]))[-1] or "unknown"
+            found.append({"pid": pid, "name": name, "mib": int(float(parts[-1]))})
+    return sorted(found, key=lambda p: -p["mib"])
+
+
 def available_backends(caps: dict) -> list[str]:
     """Model-runtime backends the detected onnxruntime providers offer, best first, CPU last."""
     have = set(caps.get("onnxruntime_providers", []))

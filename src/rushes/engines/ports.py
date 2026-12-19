@@ -622,13 +622,14 @@ class BoundEngine:
                 cancelled=lambda: bool(ctx._shared.get("cancelled")),
             )
             hook = getattr(ctx, "on_backend", None)
-            if hook is not None:  # the runner re-admits the stage on this backend's lane (ADR 0020)
-                hook(self, b)
             ev = getattr(ctx, "events", None)
-            if ev is not None and not b.startswith("remote:"):  # a local engine: said when it starts, not after its
-                # first piece (a worker's label needs its health answer: note_engine says it once the job ran)
-                ev.device(device_label(self.engine, b), engine=m.id)
             try:
+                if hook is not None:  # the runner takes the device's lease and re-admits the stage on its lane (ADR
+                    # 0020); a device another run holds is ``unavailable`` and falls back like any other refusal
+                    hook(self, b)
+                if ev is not None and not b.startswith("remote:"):  # a local engine: said when it starts, not after
+                    # its first piece (a worker's label needs its health answer: note_engine says it once the job ran)
+                    ev.device(device_label(self.engine, b), engine=m.id)
                 res = self.engine.run(req, ectx)
             except EngineError as e:
                 if e.kind in FALLBACK_KINDS and e.fallback and i + 1 < len(self.backends):

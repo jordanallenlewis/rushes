@@ -43,6 +43,22 @@ cgroup limit when Rushes runs in one) bounds the sum of the running stages' memo
 sent to a remote worker still claims its local fallback's memory unless `hardware.remote_busy = "fail"`. Lanes are per
 backend, not per device: the VAAPI encoder lane and a ROCm or Vulkan model lane can run at the same time on one iGPU.
 
+### One run per GPU (device leases)
+
+The first time a run is about to run a model on a local GPU, it takes that device's lease and keeps it until the run
+ends, so two Rushes runs (or `rushes serve` and a terminal run) never share one GPU. The lease is an OS file lock in
+the user cache (`leases/<backend>-<device>.lock`), so it is shared by every Rushes process of the same user on the
+machine, needs no administrator rights, and frees itself when the run ends, is cancelled, crashes or is killed. A
+second run that finds the device reserved says which process holds it and follows the busy-worker policy:
+`hardware.remote_busy = "wait"` waits up to `hardware.remote_wait_max` seconds and then runs that stage on the
+engine's next backend (usually the CPU), `"fallback"` does that at once, and `"fail"` stops the stage. A move is
+recorded as a `device_busy` notice in the stage record and `qa.json`. CPU work never takes a lease, and waiting for one
+never changes a cache key. Video encoders do not take the lease.
+
+Rushes cannot stop other programs from using the GPU. Before the first model runs on an NVIDIA GPU, and in
+`rushes doctor`, it names other programs using 1 GB or more of its memory (where the driver reports per-process
+memory; a Windows desktop GPU often does not). It never closes them.
+
 ## Per-stage backends
 
 | Stage | Backend family | Order tried with `auto` (CPU always last) |
