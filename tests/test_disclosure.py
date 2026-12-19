@@ -257,16 +257,28 @@ def test_scan_disabled_still_writes_coverage_records(ctx_factory):
 CLIENTS = ("googleapiclient", "google.auth", "anthropic", "requests", "httpx", "http.client")
 
 
+def _agent_programs() -> set[str]:
+    """The program every headless adapter starts (``default_exe``), found by class, so a new adapter is included."""
+    from rushes.agent import ADAPTERS, get_adapter
+    from rushes.agent.headless import HeadlessCLI
+
+    return {ad.default_exe for ad in map(get_adapter, ADAPTERS) if isinstance(ad, HeadlessCLI)}
+
+
 def _network_calls() -> set[str]:
-    """``module:qualname`` of every function in the package that opens a network request or runs the codex CLI."""
+    """``module:qualname`` of every function in the package that opens a network request or names an agent program,
+    every agent adapter, and every place in ``rushes.agent`` that starts a program for one."""
     import ast
     from pathlib import Path
 
     import rushes
+    from rushes.agent import ADAPTERS
 
     root = Path(rushes.__file__).parent
+    programs = _agent_programs()
+    assert {"claude", "codex"} <= programs
     names = {"urlopen", "Request", "build_opener", "Anthropic", "HTTPConnection", "HTTPSConnection"}
-    found = set()
+    found = set(ADAPTERS.values())
     for f in root.rglob("*.py"):
         mod = "rushes." + ".".join(f.relative_to(root).with_suffix("").parts)
         mod = mod.removesuffix(".__init__")
@@ -281,16 +293,30 @@ def _network_calls() -> set[str]:
                     name = getattr(fn, "attr", None) or getattr(fn, "id", None)
                     if name == "Request" and not isinstance(fn, ast.Attribute):
                         name = None  # rushes.generate.Request is a dataclass; urllib's is always urllib.request.Request
-                    codex = isinstance(n, ast.Constant) and n.value == "codex" and qual
+                    program = isinstance(n, ast.Constant) and n.value in programs and qual
+                    adapter = isinstance(n, ast.Attribute) and n.attr == "build_argv" and mod.startswith("rushes.agent.")
                     client = isinstance(n, (ast.Import, ast.ImportFrom)) and any(
                         (getattr(n, "module", None) or a.name).startswith(CLIENTS) for a in n.names
                     )
-                    if (isinstance(n, ast.Call) and name in names) or codex or client:
+                    if (isinstance(n, ast.Call) and name in names) or program or adapter or client:
                         found.add(f"{mod}:{'.'.join(qual) or '<module>'}")
                         break
 
         walk(ast.parse(f.read_text()), [])
     return found
+
+
+def test_a_new_agent_adapter_must_be_registered(monkeypatch):
+    from rushes import agent
+    from rushes.agent import codex
+
+    class Other(codex.HeadlessCLI):
+        name, default_exe = "other", "other-agent"
+
+    monkeypatch.setattr(codex, "Other", Other, raising=False)
+    monkeypatch.setitem(agent.ADAPTERS, "other", "rushes.agent.codex:Other")
+    assert "other-agent" in _agent_programs()
+    assert "rushes.agent.codex:Other" in _network_calls() - set(disclosure.OUTBOUND)
 
 
 def test_every_outbound_call_is_registered_and_gated():

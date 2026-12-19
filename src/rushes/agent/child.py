@@ -22,6 +22,7 @@ import os
 import signal
 import sys
 
+AGENT_ENV = {"RUSHES_PROFILE_SEARCH": "builtin,user", "RUSHES_AGENT_GUARD": "1"}
 PDEATH_SIGNAL = getattr(signal, "SIGUSR1", None)
 
 
@@ -60,8 +61,7 @@ def main(argv: list[str]) -> int:
         return 2
     signal.signal(signal.SIGTERM, _on_term)
     arm(int(argv[1]))
-    os.environ["RUSHES_PROFILE_SEARCH"] = "builtin,user"
-    os.environ["RUSHES_AGENT_GUARD"] = "1"
+    os.environ.update(AGENT_ENV)
     from ..cli import main as rushes_main  # noqa: PLC0415
 
     return rushes_main(argv[2:])

@@ -13,6 +13,7 @@ import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
+from rushes.artifacts import write_artifact
 from rushes.cli import build_parser, main
 from rushes.contract import RushesError, contract
 
@@ -1058,6 +1059,9 @@ def test_no_credential_read(tmp_path):
     shutil.copy(Path(__file__).resolve().parents[1] / "examples" / "sample-take" / "transcript.json", take)
     (take / "_rushes" / "talking-head" / "out").mkdir(parents=True)
     (take / "_rushes" / "talking-head" / "out" / "qa.json").write_text(json.dumps({"pass": True, "failed": [], "gates": {}}))
+    work = take / "_rushes" / "talking-head" / "work"
+    work.mkdir()
+    write_artifact(work / "sentences.json", "sentences", [{"id": 0, "t0": 0.0, "t1": 1.0, "text": "a clean line"}])
     calls = [
         ["rushes_contract", {}],
         ["rushes_stages", {}],
