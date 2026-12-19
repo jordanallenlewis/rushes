@@ -4,6 +4,10 @@ What 1.0 promises and which milestones gate it are on the [road to 1.0](docs/ROA
 for every milestone; to take one, see [Get involved](docs/get-involved.md) and the [changelog](CHANGELOG.md) for
 released changes.
 
+Ways to use Rushes: on your computer (free and open source, available now), Rushes Cloud (hosted, opening soon at
+[rushes.cloud](https://rushes.cloud)) and a desktop app (coming soon: planned after 1.0, no download yet). See
+[which one to use](docs/explanation/surfaces.md).
+
 ## Roadmap by version
 
 The To-do workflow refreshes this section from [GitHub milestones](https://github.com/jordanallenlewis/rushes/milestones).

@@ -280,11 +280,11 @@ jobs:
           flavor: latest=false
           labels: |
             org.opencontainers.image.title=Rushes (nightly)
-            org.opencontainers.image.description=Unstable nightly build of main. Raw footage in, finished video out (CPU image with FFmpeg).
+            org.opencontainers.image.description=Unstable nightly build of main. The open-source AI video editor (CPU image with FFmpeg).
             org.opencontainers.image.licenses=Apache-2.0
             org.opencontainers.image.version=${{ needs.check.outputs.version }}
           annotations: |
-            org.opencontainers.image.description=Unstable nightly build of main. Raw footage in, finished video out (CPU image with FFmpeg).
+            org.opencontainers.image.description=Unstable nightly build of main. The open-source AI video editor (CPU image with FFmpeg).
             org.opencontainers.image.licenses=Apache-2.0
       - name: Build and push (amd64 + arm64)
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0

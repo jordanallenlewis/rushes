@@ -1,4 +1,4 @@
-"""rushes: raw footage in, finished video out.
+"""rushes: the open-source AI video editor.
 
   rushes run <take-dir> --profile talking-head      run the pipeline (cached; re-runs only what changed)
   rushes draft <take-dir> --profile talking-head    fast 480p/720p review proxy in work/draft/ (never out/)
@@ -1609,7 +1609,7 @@ class _Parser(argparse.ArgumentParser):
 
 
 def build_parser() -> argparse.ArgumentParser:
-    ap = _Parser(prog="rushes", description="Raw footage in, finished video out.")
+    ap = _Parser(prog="rushes", description="The open-source AI video editor. Runs on your own machine.")
     ap.add_argument("--version", action="version", version=f"rushes {__version__}")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
