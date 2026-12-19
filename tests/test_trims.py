@@ -1247,3 +1247,27 @@ def test_min_piece_repeat_is_removed_even_when_every_single_so_leaves_a_short_pi
     for w in words:
         if w["i"] in removed:
             assert not any(p["src0"] + 1e-6 < w["t1"] and w["t0"] < p["src1"] - 1e-6 for p in pieces), (w, pieces)
+
+
+@pytest.mark.parametrize(
+    ("word", "expected"),
+    [
+        ("Um,", "um"),
+        ("  Don't! ", "don't"),
+        ("...", ""),
+        ("'Don't'", "don't"),
+    ],
+)
+def test_norm_strips_edge_punctuation(word, expected):
+    assert trims.norm(word) == expected
+
+
+def test_removed_slack_respects_the_two_frame_cap():
+    assert trims.removed_slack(0.0) == 0.0
+    assert trims.removed_slack(0.2) == pytest.approx(0.05)
+    assert trims.removed_slack(1.0) == pytest.approx(2 * trims.FRAME_SLACK)
+
+    # Shorter words must not get more slack than longer words.
+    durations = (0.0, 0.05, 0.1, 0.2, 0.5, 1.0)
+    slacks = [trims.removed_slack(duration) for duration in durations]
+    assert slacks == sorted(slacks)
