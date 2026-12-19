@@ -4,11 +4,19 @@
   import type { Decision } from '../lib/reviewModel';
   import { fmtTime } from '../lib/runModel';
   import Icon from './Icon.svelte';
+  import { applies, fromDirection } from '../lib/changes';
 
   // Shaping the video alongside the agent: a direction in plain words, live look sliders and caption timing.
   // Each control maps to the CLI: sliders are `--set` overrides for a draft run (R1), caption nudges and
   // directions are feedback entries (R3). Missing capabilities show as "coming soon", never as a dead button.
-  let { s, current, fps, ondraft }: { s: Session; current: Decision | null; fps: number; ondraft?: () => void } = $props();
+  let {
+    s,
+    current,
+    selected = null,
+    at = 0,
+    fps,
+    ondraft,
+  }: { s: Session; current: Decision | null; selected?: string | null; at?: number; fps: number; ondraft?: () => void } = $props();
 
   let direction = $state('');
   let blur = $state(0.8);
@@ -16,14 +24,40 @@
   let previewing = $state(false);
   let lookOpen = $state(false); // the look sliders live in a drawer so the player keeps its height at 1080p
 
-  function propose() {
+  // A direction in plain words (#453): `rushes feedback parse` turns the common ones (longer or shorter by N seconds,
+  // remove this, put this back, the camera or the captions to a place) into proposed changes, said in plain words
+  // and applied only on Apply; the profile's language model reads the rest when one is set up. What neither
+  // understands stays a note, and the toast says it was NOT applied.
+  let asking = $state(false);
+  const asNote = (text: string) =>
+    s.edit((fb, changes) => ({ fb, changes: [...changes, { id: `direction:${Date.now().toString(36)}`, value: { direction: text }, label: `direction: ${text}` }] }));
+  async function propose() {
     const text = direction.trim();
     if (!text) return;
-    if (!app.caps.feedback) {
-      app.toast('info', 'Directions in plain words reach the agent with the feedback step (R3); kept as a note for now.');
+    if (!app.caps.feedback || s.fbAvailable === false) {
+      app.toast('info', 'Directions in plain words reach the agent with the feedback step (R3); kept as a note for now, NOT applied.');
+      asNote(text);
+      direction = '';
+      return;
     }
-    s.edit((fb, changes) => ({ fb, changes: [...changes, { id: `direction:${Date.now().toString(36)}`, value: { direction: text }, label: `direction: ${text}` }] }));
-    direction = '';
+    asking = true;
+    try {
+      const a = await app.client.parseDirection(s.take, s.profile, { text, at: Math.round(at * 1000) / 1000, ...(selected ? { id: selected } : {}), propose: true });
+      if (a.understood && a.changes.length) {
+        const got = fromDirection(a);
+        const ids = new Set(got.map((c) => c.id));
+        s.edit((fb, changes) => ({ fb, changes: [...changes.filter((c) => !ids.has(c.id)), ...got] }));
+        app.toast('ok', `Proposed: ${a.message}. Press Apply to make it so.`);
+      } else {
+        asNote(text);
+        app.toast('info', a.message);
+      }
+      direction = '';
+    } catch (e) {
+      app.error(e, 'Could not read the direction');
+    } finally {
+      asking = false;
+    }
   }
   function nudge(d: Decision, frames: number) {
     const dt = frames / (fps || 30);
@@ -63,19 +97,21 @@
 <section class="shape panel" aria-label="Shape the video">
   <form class="dir" onsubmit={(e) => (e.preventDefault(), propose())}>
     <Icon name="spark" />
-    <input bind:value={direction} placeholder="Tell the agent: “tighter cut in the intro”, “less blur”…" aria-label="Direction for the agent" />
-    <button class="btn sm primary" disabled={!direction.trim()}><Icon name="send" size={14} />Propose</button>
+    <input bind:value={direction} placeholder="Tell the agent: “hold this 2 seconds longer”, “remove this”, “captions at the top”…" aria-label="Direction for the agent" />
+    <button class="btn sm primary" disabled={!direction.trim() || asking}><Icon name="send" size={14} />Propose</button>
     <button type="button" class="btn sm ghost" aria-expanded={lookOpen} aria-controls="look-drawer" onclick={() => (lookOpen = !lookOpen)}>Look<Icon name={lookOpen ? 'up' : 'down'} size={12} /></button>
   </form>
 
-  {#if s.changes.length}
-    <div class="proposed">
-      <span class="label">Proposed edits · applied when you save and apply feedback</span>
+  {#each [{ label: 'Proposed edits · Apply makes them so', list: s.changes.filter(applies), kept: false }, { label: 'Not applied · kept as notes', list: s.changes.filter((c) => !applies(c)), kept: true }] as g (g.label)}
+    {#if g.list.length}
+    <div class="proposed" class:kept={g.kept}>
+      <span class="label">{g.label}</span>
       <ul>
-        {#each s.changes as c (c.id)}<li><span>{c.label}</span><button class="btn ghost icon sm" aria-label="Drop {c.label}" onclick={() => s.edit((fb, ch) => ({ fb, changes: ch.filter((x) => x.id !== c.id) }))}><Icon name="x" size={12} /></button></li>{/each}
+        {#each g.list as c (c.id)}<li><span>{c.label}</span><button class="btn ghost icon sm" aria-label="Drop {c.label}" onclick={() => s.edit((fb, ch) => ({ fb, changes: ch.filter((x) => x.id !== c.id) }))}><Icon name="x" size={12} /></button></li>{/each}
       </ul>
     </div>
-  {/if}
+    {/if}
+  {/each}
 
   {#if lookOpen}
   <div class="row enter" id="look-drawer">
@@ -114,6 +150,7 @@
   .soon { margin-left: 6px; font-size: var(--fs-xs); color: var(--c-warning); }
   .proposed ul { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
   .proposed li { display: inline-flex; align-items: center; gap: 4px; padding-left: 10px; border-radius: var(--r-pill); background: var(--c-info-tint); font-size: var(--fs-sm); }
+  .proposed.kept li { background: transparent; box-shadow: inset 0 0 0 1px var(--c-line-strong); color: var(--c-muted); }
   .nudge { font-size: var(--fs-sm); color: var(--c-muted); gap: 8px; }
   @media (pointer: coarse) {
     .dir input { min-height: 44px; }

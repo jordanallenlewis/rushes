@@ -5,14 +5,15 @@ Instructions for AI coding agents working on this repository. (Agents that *use*
 
 ## Pick work
 
-1. Read [docs/TODO.md](docs/TODO.md), or run `python3 scripts/gen_todo.py --stdout` for the live list. It is ordered by
-   priority (`priority: P0` first), then milestone ([ROADMAP.md](ROADMAP.md)), then issue number.
-2. Take the first item that is not labelled `status: in progress`. Prefer `good first issue` and `help wanted` when
-   you are new here. A P0 (broken or blocking) always jumps the queue; only a maintainer labels P0.
+1. Where to start, in order: [docs/get-involved.md](docs/get-involved.md). Live priority list:
+   `python3 scripts/gen_todo.py --stdout` (`priority: P0` first, then milestone, then issue number).
+2. Take the first item that is not labelled `status: in progress`. A P0 (broken or blocking) always jumps the queue;
+   only a maintainer labels P0.
 3. Comment on the issue to claim it before you start, and open the PR within a few days or release the claim.
 4. Check open pull requests first so you do not duplicate one. If the work needs a design decision, ask on the issue.
-5. Design docs: [ROADMAP.md](ROADMAP.md) (milestones and their "done when"), [docs/design/DESIGN.md](docs/design/DESIGN.md),
-   [docs/design/PLAN.md](docs/design/PLAN.md), [docs/architecture.md](docs/architecture.md), [docs/stages/](docs/stages/).
+5. Design docs: [ROADMAP.md](ROADMAP.md) (milestones and their "done when"),
+   [docs/architecture.md](docs/architecture.md), [docs/stages/](docs/stages/), and the older
+   [docs/design/DESIGN.md](docs/design/DESIGN.md) and [docs/design/PLAN.md](docs/design/PLAN.md).
 
 ## Do not
 
@@ -65,3 +66,7 @@ scripts/check-fast.sh            # run before every push: lint, format, lock, sc
    full tier (end-to-end video edit, smoke, budgets, coverage enforced) once per bundle of up to five PRs, and each PR
    lands as its own squash commit. PRs are merged by adding them to the merge queue, never directly. The label
    `full-ci` runs the full tier on one PR (for changes to the pipeline, stages or rendering, run it before review).
+10. Our best examples live in one hub, `docs/assets/showcase.toml`: the README picture, the edited video, thumbnails,
+    studio pictures, the feature list. When your change makes a better one, or adds a feature or screen users will see,
+    update the hub and every place it lists (README, docs, website) without being asked. `scripts/showcase_check.py`
+    fails while a place in this repository is behind; `--site` also checks the website and lists what to look at again.

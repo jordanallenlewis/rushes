@@ -9,34 +9,40 @@
 Your GPU, your local models, no cloud upload. You sit in the pilot seat and steer every edit with the AI,
 or hand it the whole run.</p>
 
-<!-- HERO SLOT: the launch before/after loop goes here. Swap the src below for the new file (for example
-     docs/assets/demo/hero.gif, under 10 MB, 800 px wide, from the full-length NASA showcase run) and update the alt text
-     and the caption line. Until then it shows the 52-second before/after from the same public-domain interview. -->
+<!-- HERO: a 7-second loop (docs/assets/demo/hero.webp, provenance in docs/assets/demo/MANIFEST.md), linked to the
+     30-second film with sound on rushes.cloud; the full-quality file and its credits are on the media branch. -->
 <p align="center">
-  <a href="#example"><img src="docs/assets/demo/before-after.webp" width="800"
-    alt="Before and after: a wipe moves between a raw interview take and the same moment edited by Rushes, with the pauses and fillers cut, captions, a blurred background and a temperature-map B-roll with the speaker in a corner card. A strip below marks the 10 cuts across the 52-second raw take."></a><br>
-  <sub>Raw take on the left, the same moment after <code>rushes run</code> on the right: 52 s in, 46 s out, one profile.
-  <a href="#example">How it was made</a><br>
+  <a href="https://rushes.cloud/media/rushes-film.mp4"><img src="docs/assets/demo/hero.webp" width="800"
+    alt="An animated loop. The Rushes logo and tagline sit in a turning ring of raw video clips. The camera dives into a raw interview take shown as its waveform; the silences and fillers snap shut and the take gets shorter. The joined line opens onto the edited picture, where the spoken words are captions and a temperature map has arrived as B-roll. The frame splits into the wide video, a vertical Short and thumbnails, these multiply into a wall, and the wall folds back into the Rushes mark."></a><br>
+  <sub><a href="https://rushes.cloud/media/rushes-film.mp4">Watch with sound (30 s film)</a>
+  · <a href="#example">The example run</a><br>
   Footage: NASA / Goddard Scientific Visualization Studio (public domain). NASA does not endorse this project.</sub>
 </p>
 
 <p align="center">
-  <a href="https://pypi.org/project/rushes/"><img alt="PyPI" src="https://img.shields.io/pypi/v/rushes"></a>
-  <img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-blue">
-  <img alt="Python 3.11+" src="https://img.shields.io/badge/python-3.11%2B-blue">
-  <img alt="Status: pre-alpha" src="https://img.shields.io/badge/status-pre--alpha-orange">
-  <img alt="Runs on CPU, faster on any GPU" src="https://img.shields.io/badge/runs%20on-CPU%20%7C%20NVIDIA%20%7C%20AMD%20%7C%20Intel%20%7C%20Apple-555">
+  <a href="https://pypi.org/project/rushes/"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/pypi/rushes.svg?variant=outline&amp;size=xs&amp;mode=dark"><img alt="PyPI version" src="https://shieldcn.dev/pypi/rushes.svg?variant=outline&amp;size=xs&amp;mode=light"></picture></a>
+  <a href="docs/how-to/install.md"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/badge/python-3.11%2B.svg?variant=outline&amp;size=xs&amp;mode=dark&amp;logo=python"><img alt="Python 3.11 or newer" src="https://shieldcn.dev/badge/python-3.11%2B.svg?variant=outline&amp;size=xs&amp;mode=light&amp;logo=python"></picture></a>
+  <a href="LICENSE"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/badge/license-Apache--2.0.svg?variant=outline&amp;size=xs&amp;mode=dark"><img alt="License: Apache-2.0" src="https://shieldcn.dev/badge/license-Apache--2.0.svg?variant=outline&amp;size=xs&amp;mode=light"></picture></a>
+  <a href="https://github.com/jordanallenlewis/rushes/labels/good%20first%20issue"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/badge/good%20first%20issues-open.svg?variant=outline&amp;size=xs&amp;mode=dark&amp;logo=github"><img alt="Good first issues" src="https://shieldcn.dev/badge/good%20first%20issues-open.svg?variant=outline&amp;size=xs&amp;mode=light&amp;logo=github"></picture></a>
+  <a href="ROADMAP.md"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/badge/status-pre--alpha-FF5A1F.svg?variant=outline&amp;size=xs&amp;mode=dark"><img alt="Status: pre-alpha" src="https://shieldcn.dev/badge/status-pre--alpha-FF5A1F.svg?variant=outline&amp;size=xs&amp;mode=light"></picture></a>
 </p>
 
 <p align="center">
   <a href="#quick-start-60-seconds">Quick start</a> ·
-  <a href="#features">Features</a> ·
-  <a href="#faq">FAQ</a> ·
-  <a href="#contributing-in-5-minutes">Contribute</a> ·
   <a href="docs/README.md">Docs</a> ·
   <a href="https://github.com/jordanallenlewis/rushes/discussions">Discussions</a> ·
-  <a href="https://jordanallenlewis.github.io/rushes/">Website</a>
+  <a href="CONTRIBUTING.md">Contributing</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#faq">FAQ</a> ·
+  <a href="https://rushes.cloud">Website</a>
 </p>
+
+```bash
+pipx install "rushes[asr,align,face]"                # needs Python 3.11+ and FFmpeg
+rushes models fetch --core                           # one download, about 400 MB
+rushes doctor                                        # FFmpeg, encoders that actually work, GPUs
+rushes run ./my-footage --profile talking-head       # raw takes in, finished video out
+```
 
 Rushes is a self-hosted AI video editor: local AI video editing on your own hardware, with no cloud upload. Point
 it at a folder of raw footage (an interview, a talking-head take, a screen recording, a vlog, a podcast, gameplay) and
@@ -159,11 +165,18 @@ The full registry (88 components with licence tier, hardware backends and update
 
 ## Example
 
-The loop at the top is a reproducible example: one complete, unscripted answer from a public-domain NASA science
+<p align="center">
+  <img src="docs/assets/demo/before-after.webp" width="800"
+    alt="Before and after: a wipe moves between a raw interview take and the same moment edited by Rushes, with the pauses and fillers cut, captions, a blurred background and a temperature-map B-roll with the speaker in a corner card. A strip below marks the 10 cuts across the 52-second raw take."><br>
+  <sub>Raw take on the left, the same moment after <code>rushes run</code> on the right: 52 s in, 46 s out, one profile.</sub>
+</p>
+
+This before/after is a reproducible example: one complete, unscripted answer from a public-domain NASA science
 interview, 52 seconds with fillers, false starts, pauses and quiet audio, plus a 30-second temperature-map animation
 as B-roll. Rushes edited it in one run with one profile,
-[`examples/profiles/nasa-interview.toml`](examples/profiles/nasa-interview.toml). The loop wipes between the raw take
-and the same moment of the edit, and its strip marks the cuts across the raw take.
+[`examples/profiles/nasa-interview.toml`](examples/profiles/nasa-interview.toml). The clip wipes between the raw take
+and the same moment of the edit, and its strip marks the cuts across the raw take. The loop and film at the top show
+a separate run of the same profile on a 63.6-second trim of the same interview.
 
 | | Raw take | Rushes |
 |---|---|---|

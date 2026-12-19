@@ -156,9 +156,21 @@ def licence_problem(meta: dict | None, allowed_plugins: set[str] | frozenset[str
     return None
 
 
+FOLDER_KEYS = ("licence", "source", "author", "terms")  # what a folder's licence.json gives each file under it
+
+
 def read_asset(
-    path: Path, origin: str, allowed_plugins: set[str] | frozenset[str] = frozenset(), kind: str | None = None
+    path: Path,
+    origin: str,
+    allowed_plugins: set[str] | frozenset[str] = frozenset(),
+    kind: str | None = None,
+    root: Path | None = None,
+    table: dict[str, dict] | None = None,
 ) -> Asset:
+    """``root``: the library folder, whose ``licence.json`` files cover the audio under them (``audio.library``);
+    ``table``: its tag table (relative file -> row), when it has one: then an untagged file is refused."""
+    from . import library  # noqa: PLC0415 - library imports this module
+
     path = Path(path)
     lf = licence_file(path)
     meta: dict | None = None
@@ -170,7 +182,15 @@ def read_asset(
                 meta, problem = None, f"{lf.name} is not a JSON object"
         except ValueError as e:
             problem = f"{lf.name} is not valid JSON ({e})"
+    elif root is not None and (doc := library.folder_licence(path, root)) is not None:
+        problem = doc.get("problem")
+        meta = None if problem else {k: doc[k] for k in FOLDER_KEYS if k in doc}
     problem = problem or licence_problem(meta, allowed_plugins)
+    if table is not None and root is not None:
+        row = table.get(path.resolve().relative_to(Path(root).resolve()).as_posix())
+        problem = problem or library.untagged(row)
+        if row and not problem:
+            meta = (meta or {}) | library.table_meta(row)  # the table is the creator's: its tags win
     want = str((meta or {}).get("sha256") or "")
     if not problem and want and Asset("", path, "music", origin).sha256() != want.lower():
         problem = (
@@ -190,8 +210,11 @@ def slug(s: str) -> str:
 def scan(folder: Path | None, origin: str, allowed_plugins: set[str] | frozenset[str] = frozenset()) -> list[Asset]:
     if folder is None or not Path(folder).is_dir():
         return []
+    from .library import read_table  # noqa: PLC0415 - library imports this module
+
     files = sorted(p for p in Path(folder).rglob("*") if p.suffix.lower() in AUDIO_EXT and p.is_file())
-    return [read_asset(p, origin, allowed_plugins) for p in files]
+    table = read_table(Path(folder))
+    return [read_asset(p, origin, allowed_plugins, root=Path(folder), table=table) for p in files]
 
 
 def catalogue(pack: Path, library: Path | None, allowed_plugins: set[str] | frozenset[str] = frozenset()) -> list[Asset]:
@@ -354,18 +377,23 @@ def choose(
 
 
 # ------------------------------------------------------------------------------------------------ beats
-def beat_grid(y: np.ndarray, sr: int, lo_bpm: float = 60.0, hi_bpm: float = 180.0) -> tuple[float, float] | None:
-    """(bpm, first beat in s) by a small onset tracker: spectral-flux onset envelope, autocorrelation tempo (parabolic
-    peak), comb phase. None when nothing periodic is found."""
+def onset_envelope(y: np.ndarray, sr: int, hop: int = 512) -> np.ndarray:
+    """Spectral-flux onset strength per hop (frame k: around sample ``(k + 1) * hop + 1024 - hop``), local mean removed."""
     x = y.mean(1) if y.ndim > 1 else y
-    hop = 512
-    if len(x) < sr * 4:
-        return None
     _, _, z = signal.stft(x, sr, nperseg=2048, noverlap=2048 - hop, boundary=None, padded=False)
     mag = np.log1p(100 * np.abs(z))
     flux = np.maximum(0.0, np.diff(mag, axis=1)).sum(0)
     flux = flux - np.convolve(flux, np.ones(16) / 16, mode="same")
-    flux = np.maximum(flux, 0)
+    return np.maximum(flux, 0)
+
+
+def beat_grid(y: np.ndarray, sr: int, lo_bpm: float = 60.0, hi_bpm: float = 180.0) -> tuple[float, float] | None:
+    """(bpm, first beat in s) by a small onset tracker: spectral-flux onset envelope, autocorrelation tempo (parabolic
+    peak), comb phase. None when nothing periodic is found."""
+    hop = 512
+    if len(y) < sr * 4:
+        return None
+    flux = onset_envelope(y, sr, hop)
     if not flux.any():
         return None
     fr = sr / hop

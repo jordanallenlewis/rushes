@@ -197,9 +197,12 @@ def fix(name: str) -> str:
     return f"turn on what makes {name!r} in the profile, or remove {name!r} from {KEY}"
 
 
-def write(outdir: Path, names: list[str]) -> dict:
-    """Collect, check ``names`` (every section) and write out/features.json; return the document written."""
+def write(outdir: Path, names: list[str], tools: list[dict] | None = None) -> dict:
+    """Collect, check ``names`` (every section) and write out/features.json; return the document written. ``tools``:
+    which tool did each job (``rushes.toolreport``)."""
     doc = collect(outdir)
+    if tools is not None:
+        doc["tools"] = tools
     if names:
         doc["expect"] = {"key": KEY, "expected": list(names), "missing": missing(doc, names)}
     write_artifact(Path(outdir) / "out" / "features.json", "features", doc)

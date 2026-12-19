@@ -6,7 +6,7 @@
 
 Cuts the master audio to the edit list, finishes the voice, optionally mixes a ducked music bed and placed sound effects, and brings the result to a loudness target under a true-peak ceiling. It then measures the output and applies the gates. The result is `work/mix.wav`, which `render` muxes into the master with the one AAC encode.
 
-**Joins** (`audio.joins`, both chains). `crossfade` (default): at every join between pieces that do not touch in the source, the outgoing piece runs on into its handle and the incoming one starts early in its own. They overlap for `audio.crossfade_ms` (10 ms) around the cut with equal-power (quarter-sine) gains. The room tone on the two sides is uncorrelated, so its power stays constant: a cut never drops to digital silence. Every piece keeps exactly its own sample count, so picture timing and the frame-count and A/V gates do not move. Handles clamp to a third of each piece, and pieces that touch in the source pass through untouched. Where no handle fits (a piece at the very start or end of the source), that join gets short in-piece fades instead of a butt splice. The same in-piece fades replace the crossfade where a handle would read a prohibited source interval (a sentence the scan dropped, or a redaction span; `prohibited` in `work/scan.json`), so nothing from it reaches the mix; `roomtone` joins never take a room-tone grain from one either. Ordinary cut gaps keep the crossfade. `roomtone`: the `cut.fade_ms` fades, with the take's own room tone laid under each fade at the complementary power. The room tone is the quietest pause frames, at least 120 ms from any word, joined by sine-window overlap-add (`rushes.audio.chain.room_tone`). `fade`: the v0.1 fades to and from silence. The head and tail of the edit fade from and to silence in every mode.
+**Joins** (`audio.joins`, both chains). `crossfade` (default): at every join between pieces that do not touch in the source, the outgoing piece runs on into its handle and the incoming one starts early in its own. They overlap for `audio.crossfade_ms` (10 ms) around the cut with equal-power (quarter-sine) gains. The room tone on the two sides is uncorrelated, so its power stays constant: a cut never drops to digital silence. Every piece keeps exactly its own sample count, so picture timing and the frame-count and A/V gates do not move. Handles clamp to a third of each piece, and pieces that touch in the source pass through untouched. Where no handle fits (a piece at the very start or end of the source), that join gets short in-piece fades instead of a butt splice. The same in-piece fades replace the crossfade where a handle would read a prohibited source interval (a sentence the scan dropped, or a redaction span; `prohibited` in `work/scan.json`), so nothing from it reaches the mix; `roomtone` joins never take a room-tone grain from one either. Ordinary cut gaps keep the crossfade. `roomtone`: the `cut.fade_ms` fades, with the take's own room tone laid under each fade at the complementary power. The room tone is the quietest pause frames, at least 120 ms from any word, joined by sine-window overlap-add (`rushes.audio.chain.room_tone`). `fade`: short fades to and from silence. The head and tail of the edit fade from and to silence in every mode.
 
 Two chains, picked by `audio.chain`:
 
@@ -40,9 +40,9 @@ Loudness is measured with ITU-R BS.1770-4 in numpy and checked against pyloudnor
 
 No step may produce a sample that is not a number. Every step's output is checked. A few stray NaN or Inf samples (at most 1 in 1000) are set to 0, logged, and listed under `stages.nonfinite`; more than that stops the stage with a plain message that names the step. Before any gate, the stage also checks every bus it wrote (`voice_bus`, `fx_bus`, `mix`). In v0.3 a de-esser NaN on a hot OBS mic track (loud speech, then digital silence) turned the whole mix into full-scale noise. The cause was the running mean square going slightly negative after loud audio; it is now clamped at 0.
 
-**`simple`**: the v0.1 chain, unchanged except for timing. Its afftdn and trim-limiter latencies are now taken back, so the audio stays on the picture. It runs high-pass, denoise (only when the room tone needs it), the optional ffmpeg de-esser (`audio.deess`), a gentle 2:1 leveller, an optional music bed with sidechain ducking, two-pass loudness normalisation, measurement, and one linear trim if the loudness is still off. Its output is then centred in stereo (-3 dB per channel, loudness kept) and measured there, so its levels are per channel like qa's. Its music bed is the v0.1 sidechain duck: mono, no hold. The stereo bed and the duck hold (PF8) need `audio.chain = "voice"`.
+**`simple`**: a shorter chain. The latency of its denoiser and limiter is taken back, so the audio stays on the picture. It runs high-pass, denoise (only when the room tone needs it), the optional ffmpeg de-esser (`audio.deess`), a gentle 2:1 leveller, an optional music bed with sidechain ducking, two-pass loudness normalisation, measurement, and one linear trim if the loudness is still off. Its output is then centred in stereo (-3 dB per channel, loudness kept) and measured there, so its levels are per channel like qa's. Its music bed is a simple sidechain duck: mono, no hold. The stereo bed and the duck hold (PF8) need `audio.chain = "voice"`.
 
-**Soundscape** (`[sound]`, v0.3): the music bed by section (intro / body / outro), the room ambience under the whole
+**Soundscape** (`[sound]`): the music bed by section (intro / body / outro), the room ambience under the whole
 voice, and the licence records are planned and mixed here through `chain.finish(beds=...)`, before the gain solve.
 SFX are mixed later by the `sfx` stage. See [soundscape](soundscape.md).
 
@@ -80,9 +80,9 @@ A failing gate stops the run with a plain-language cause and a concrete fix (`ru
 
 `pause_floor` is in `qa.warn_only` by default until real takes show how often the gate is reachable. When denoise and the expander cannot reach it, `work/audio.json` carries `pause_floor: "unreachable (needs X dB, chain max Y dB: ...)"` with a fix: record in a quieter room or closer to the mic, install deep-filter, or raise `qa.max_pause_floor`. A value that could not be measured is recorded as `not measured` and fails its gate: a pause floor without words, or a missing limiter share in `qa`.
 
-## v0.1 status
+## Status
 
-**Full.** The voice chain and its gates are in place, and the v0.1 chain remains available as `simple`. Planned: Silero VAD for the speech mask when no words are available (until then the voice level is used), and LSP Plugins as an optional plugin chain.
+**Full.** The voice chain and its gates are in place, and a shorter chain is available as `simple`. Planned: Silero VAD for the speech mask when no words are available (until then the voice level is used), and LSP Plugins as an optional plugin chain.
 
 ## Why this tool
 
@@ -119,10 +119,10 @@ Rushes looks for a `deep-filter` executable on `PATH`. Download the prebuilt bin
 |---|---|---|
 | `audio.target_lufs` | `"platform"` | Integrated loudness of the master (LUFS); `platform` = the platform file's (youtube: -14). |
 | `audio.true_peak` | `-1.5` | True-peak ceiling of the mix (dBTP), under the delivered ceiling. |
-| `audio.joins` | `"crossfade"` | `crossfade`, `roomtone` or `fade` (v0.1): how pieces join. |
+| `audio.joins` | `"crossfade"` | `crossfade`, `roomtone` or `fade`: how pieces join. |
 | `audio.crossfade_ms` | `10.0` | Equal-power crossfade length at each join (ms, 2-30). |
 | `audio.highpass` | `70.0` | High-pass filter in Hz for rumble; 0 is off. |
-| `audio.chain` | `"voice"` | `voice` (measured finish chain) or `simple` (v0.1). |
+| `audio.chain` | `"voice"` | `voice` (measured finish chain) or `simple` (shorter). |
 | `audio.denoise` | `"auto"` | `auto`, `off`, `deepfilternet` or `afftdn`. |
 | `audio.compress` | `true` | Gentle 2:1 speech compressor (both chains). |
 | `audio.deess` | `false` | simple chain: ffmpeg de-esser on the voice. |

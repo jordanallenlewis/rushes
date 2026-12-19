@@ -61,6 +61,24 @@
     "thumbnails": {"$ref": "#/$defs/n"},
     "shorts": {"$ref": "#/$defs/n"},
     "titles": {"$ref": "#/$defs/n"},
+    "tools": {
+      "type": "array",
+      "description": "Which tool did each job, and why the first choice did not (rushes.toolreport).",
+      "items": {
+        "type": "object",
+        "required": ["job", "best", "used", "status", "why", "fix", "ready"],
+        "properties": {
+          "job": {"type": "string"},
+          "best": {"type": "string", "description": "The first-choice tool for the job."},
+          "used": {"type": ["string", "null"], "description": "What did it in this run; null when nothing did."},
+          "status": {"enum": ["best", "fallback", "off", "idle"]},
+          "why": {"type": "string"},
+          "fix": {"type": "string", "description": "The command or profile key that gives the job to the first choice."},
+          "ready": {"type": "boolean", "description": "The first choice can run on this machine."}
+        },
+        "additionalProperties": false
+      }
+    },
     "expect": {
       "type": "object",
       "required": ["key", "expected", "missing"],
