@@ -186,7 +186,10 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: fresh-${{ runner.os }}-${{ matrix.python }}
-          path: ${{ runner.temp }}/sample-take/_rushes/talking-head/out/*.json
+          path: |
+            ${{ runner.temp }}/sample-take/_rushes/talking-head/out/*.json
+            ${{ runner.temp }}/my-take/_rushes/talking-head/out/*.json
+            ${{ runner.temp }}/my-take/_rushes/talking-head/work/*.json
           if-no-files-found: ignore
 
   wheel-macos-windows:
