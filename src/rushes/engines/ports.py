@@ -635,7 +635,11 @@ class BoundEngine:
                 if e.kind in FALLBACK_KINDS and e.fallback and i + 1 < len(self.backends):
                     nxt = self.backends[i + 1]
                     fallbacks.append({"from": b, "to": nxt, "kind": e.kind} | ({"error": e.cause} if e.cause else {}))
-                    if e.notice is not None:
+                    if e.notice is not None and e.notice.get("kind") == "device_busy":  # another run holds the GPU
+                        from ..lease import fallback_notice  # noqa: PLC0415
+
+                        self._notice(rec, fallback_notice(ctx, e.notice, m.id, req, b, nxt))
+                    elif e.notice is not None:
                         self._notice(rec, {**e.notice, "to": nxt})
                     log(f"{m.id}: {e.kind} on {b} ({e.message}); retrying on {nxt}")
                     shutil.rmtree(scratch, ignore_errors=True)

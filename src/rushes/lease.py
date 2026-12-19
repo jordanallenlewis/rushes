@@ -1,24 +1,37 @@
-"""Device leases: one Rushes process at a time on each GPU of this machine.
+"""Device leases: one Rushes run at a time on this machine's GPU.
 
-A lease is an OS file lock (flock on Linux and macOS, msvcrt on Windows) on ``<user cache>/leases/<device>.lock``, so
-it is shared by every Rushes process of this user and frees itself when the holder exits, crashes or is killed: no
-timeout, no stale lock, no administrator rights. The file names the holder after byte 0 (byte 0 is the Windows lock
-region), so a second run can say who holds the device.
+A lease is an OS file lock (flock on Linux and macOS, msvcrt on Windows) on ``<lease folder>/gpu.lock``, so it is
+shared by every Rushes process of this user and frees itself when the holder exits, crashes or is killed: no timeout,
+no stale lock, no administrator rights. The lease folder does not follow ``RUSHES_CACHE`` / ``XDG_CACHE_HOME`` (two
+runs with different caches still share one GPU): ``RUSHES_LEASE_DIR``, else ``%LOCALAPPDATA%\\rushes\\leases`` on
+Windows, else ``/tmp/rushes-leases-<uid>`` (a private folder of this user). The file names the holder after byte 0
+(byte 0 is the Windows lock region), so a second run can say who holds the device.
 
-A run takes the lease of a local GPU the first time one of its engines is about to run there and keeps it until the
-run ends (`release_run`), so the device stays reserved between its stages. Within one process the lease is counted,
-not re-locked (two stage threads, or a draft's two runs, share it). A busy device follows ``hardware.remote_busy`` /
-``hardware.remote_wait_max``, the same policy as a busy remote worker: wait, then fall back to the engine's next
-backend; fall back at once; or fail. CPU work never takes a lease, and nothing here is part of a cache key.
+There is one lease for the machine's GPUs, whatever the backend. Rushes cannot reliably tell which physical adapter
+a Vulkan, ROCm, DirectML or CoreML runtime picks, or map a CUDA index across ``CUDA_VISIBLE_DEVICES`` and
+``CUDA_DEVICE_ORDER``; two names for one card would let two runs share it, or stall each other (one holding ``rocm``
+and waiting on ``vulkan``, the other the reverse). On a machine with several GPUs two runs therefore take turns. CPU
+work never takes the lease, and neither does OpenVINO (Rushes sets no ``device_type``, so it runs on the CPU).
 
-`acquire` and `release` know nothing of runs or engines: a remote worker can grant the same lease to one client.
+A run (`open_run`) takes the lease the first time one of its engines is about to run on a GPU and keeps it until the
+run is over (`close_run`, called with the run lock's release, after any stage thread an interruption left behind has
+ended), so the device stays reserved between its stages and across a QA repair re-run. A closed run takes nothing
+more. Within one process the lease is counted, not re-locked (a draft's two runs share it). A busy device follows
+``hardware.remote_busy`` / ``hardware.remote_wait_max``, the same policy as a busy remote worker: wait (at most
+``remote_wait_max`` seconds per run, all waits together), then fall back to the engine's next backend with a warning;
+fall back at once; or fail. Nothing here is part of a cache key.
+
+A ``rushes worker`` serving another machine does not take the lease (its jobs share the GPU with a local run).
 Rushes cannot stop other programs from using a GPU; `rushes.hardware.gpu_programs` names the big ones instead.
 """
 
 from __future__ import annotations
 
+import contextlib
 import os
-import re
+import stat
+import sys
+import tempfile
 import threading
 import time
 from collections.abc import Callable
@@ -26,39 +39,55 @@ from pathlib import Path
 from typing import Any
 
 from .cache import _try_lock, _unlock
-from .util import log, user_cache_dir
+from .util import log
 
+LEASE = "gpu"  # the one lease for this machine's GPUs (see the module docstring)
 POLL_S = 1.0  # how often a waiting run tries the lock again
+SAY_EVERY_S = 60.0  # how often a waiting run says so again (the first time at once)
+HOLDER_BYTES = 255  # the holder text is padded to this, so a reader never sees it half rewritten
 BIG_GPU_PROGRAM_MIB = 1024  # another program using at least this much GPU memory is named before a run
 
 _lock = threading.Lock()
 _held: dict[str, list[int]] = {}  # device -> [descriptor, count] held by this process
-_warned: set[str] = set()  # devices whose other GPU programs were already named in this process
+_warned: set[str] = set()  # devices whose other GPU programs (or an unusable lease folder) were named in this process
 
 
 class DeviceBusy(Exception):
     """Another process holds ``device``'s lease; ``holder`` says who (``pid N: what``)."""
 
     def __init__(self, device: str, holder: str):
-        super().__init__(f"{device} is reserved by another Rushes process ({holder})")
+        super().__init__(f"the GPU is reserved by another Rushes process ({holder})")
         self.device = device
         self.holder = holder
 
 
 def lease_dir() -> Path:
-    return user_cache_dir() / "leases"
+    """Where the lease files are: one place per user and machine, whatever the cache settings."""
+    if os.environ.get("RUSHES_LEASE_DIR"):
+        return Path(os.environ["RUSHES_LEASE_DIR"])
+    if sys.platform == "win32":
+        return Path(os.environ.get("LOCALAPPDATA") or tempfile.gettempdir()) / "rushes" / "leases"
+    tmp = "/tmp" if os.path.isdir("/tmp") else tempfile.gettempdir()  # not TMPDIR: two shells may set it differently
+    return Path(tmp) / f"rushes-leases-{os.getuid()}"
+
+
+def _private_dir(d: Path) -> None:
+    """Make the lease folder; OSError when it is not this user's own (another user could swap the files)."""
+    d.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if os.name != "posix":
+        return
+    st = os.lstat(d)
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid() or st.st_mode & 0o022:
+        raise OSError(f"{d} is not a folder only this user can write")
 
 
 def device_id(backend: str) -> str | None:
-    """The lease name of the local device a model ``backend`` runs on (``cuda-0``), None for the CPU and a remote
-    worker (no local lease)."""
-    if not backend or backend == "cpu" or backend.startswith("remote:"):
+    """The lease a model ``backend`` takes (`LEASE`), None for the CPU, OpenVINO and a remote worker."""
+    if not backend or backend.startswith("remote:"):
         return None
-    from .hardware import model_backend, ort_device  # noqa: PLC0415
+    from .hardware import model_backend  # noqa: PLC0415
 
-    b = model_backend(backend)
-    dev = ort_device(b) if b in ("cuda", "rocm") else "0"
-    return re.sub(r"[^A-Za-z0-9_.-]", "_", f"{b}-{dev}")
+    return None if model_backend(backend) in ("cpu", "openvino") else LEASE
 
 
 def _path(device: str) -> Path:
@@ -77,21 +106,28 @@ def holder(device: str) -> str:
 
 def try_acquire(device: str, who: str) -> bool:
     """Take ``device``'s lease for this process now (counted when this process holds it already); False when another
-    process holds it."""
+    process holds it. OSError when the lease file cannot be made or written (nothing stays locked)."""
     with _lock:
         held = _held.get(device)
         if held is not None:
             held[1] += 1
             return True
         path = _path(device)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
+        _private_dir(path.parent)
+        fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
         if not _try_lock(fd):
             os.close(fd)
             return False
-        os.ftruncate(fd, 1)
-        os.lseek(fd, 1, 0)
-        os.write(fd, f"pid {os.getpid()}: {who}".encode())
+        try:
+            os.lseek(fd, 1, 0)
+            os.write(fd, f"pid {os.getpid()}: {who}".encode()[:HOLDER_BYTES].ljust(HOLDER_BYTES))
+            os.ftruncate(fd, 1 + HOLDER_BYTES)
+        except BaseException:
+            try:
+                _unlock(fd)
+            finally:
+                os.close(fd)
+            raise
         _held[device] = [fd, 1]
         return True
 
@@ -125,6 +161,21 @@ def release_all() -> list[str]:
     return out
 
 
+def busy(device: str) -> bool:
+    """Another process holds ``device``'s lease right now (never waits; False when this process holds it or the lease
+    folder cannot be used)."""
+    with _lock:
+        if device in _held:
+            return False
+    try:
+        if not try_acquire(device, "a busy check"):
+            return True
+    except OSError:
+        return False
+    release(device)
+    return False
+
+
 def held() -> list[str]:
     """The devices this process holds."""
     with _lock:
@@ -137,49 +188,109 @@ def acquire(
     *,
     wait_s: float = 0.0,
     on_wait: Callable[[str, float], None] | None = None,
+    cancelled: Callable[[], bool] | None = None,
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
 ) -> float:
-    """Take ``device``'s lease, waiting up to ``wait_s`` seconds (``on_wait(holder, seconds left)`` before each
-    pause): the seconds waited. `DeviceBusy` when it is still held after that."""
+    """Take ``device``'s lease, waiting up to ``wait_s`` seconds: the seconds waited. ``on_wait(holder, seconds
+    left)`` is called when the wait starts and then every `SAY_EVERY_S`; the lock is tried every `POLL_S`. `DeviceBusy`
+    when it is still held after that; KeyboardInterrupt as soon as ``cancelled()`` says the run is over."""
     t0 = clock()
+    said = None
     while not try_acquire(device, who):
-        left = wait_s - (clock() - t0)
+        if cancelled is not None and cancelled():
+            raise KeyboardInterrupt(f"waiting for {device} was interrupted")
+        now = clock()
+        left = wait_s - (now - t0)
         if left <= 0:
             raise DeviceBusy(device, holder(device))
-        if on_wait is not None:
+        if on_wait is not None and (said is None or now - said >= SAY_EVERY_S):
+            said = now
             on_wait(holder(device), left)
         sleep(min(POLL_S, left))
     return clock() - t0
 
 
 # ------------------------------------------------------------------------------------------------- runs
+class RunLeases:
+    """What one run holds: its devices, the seconds it has waited for them (``hardware.remote_wait_max`` is a budget
+    per run), whether it gave up waiting (later stages do not wait again), and whether it is over (``closed``)."""
+
+    def __init__(self) -> None:
+        self.devices: list[str] = []
+        self.waited = 0.0
+        self.gave_up = False
+        self.closed = False
+        self.lock = threading.Lock()
+
+    def close(self) -> None:
+        with self.lock:
+            self.closed = True
+            devices, self.devices = self.devices, []
+        for device in devices:
+            release(device)
+
+
+def open_run(ctx: Any) -> RunLeases:
+    """``ctx``'s run leases, new when it has none or its last run is closed (a Ctx reused for another run)."""
+    with _lock:
+        run = ctx._shared.get("leases")
+        if run is None or run.closed:
+            run = ctx._shared["leases"] = RunLeases()
+        return run
+
+
+def close_run(ctx: Any) -> None:
+    """Give back what ``ctx``'s run holds; from now on it takes nothing more (a late stage thread is refused)."""
+    run = ctx._shared.get("leases")
+    if run is not None:
+        run.close()
+
+
 def for_stage(ctx: Any, backend: str) -> None:
-    """Hold the lease of the local GPU ``backend`` runs on for the rest of ``ctx``'s run (`release_run`), following the
-    busy policy. A busy device that may fall back raises an ``unavailable`` EngineError, so the engine moves to its
-    next backend with a ``device_busy`` notice; ``hardware.remote_busy = "fail"`` stops the stage."""
+    """Hold the lease of the local GPU ``backend`` runs on until ``ctx``'s run is over (`close_run`), following the
+    busy policy. A busy device that may fall back raises an ``unavailable`` EngineError with a ``device_busy`` notice,
+    so the engine moves to its next backend (`fallback_notice` completes the notice and warns);
+    ``hardware.remote_busy = "fail"`` stops the stage. While it waits, the stage gives up its lane slot and memory
+    claim (``ctx.park``, the scheduler's). Outside a run (no `open_run`) nothing is reserved."""
     device = device_id(backend)
-    if device is None:
+    run = ctx._shared.get("leases")
+    if device is None or run is None:
         return
-    leases = ctx._shared.setdefault("leases", [])
-    if device in leases:
-        return
+    stage = getattr(ctx, "stage", None)
+    with run.lock:
+        if run.closed:
+            raise KeyboardInterrupt(f"{stage or 'run'}: the run was interrupted")
+        if device in run.devices:
+            return
     from .engines.ports import EngineError  # noqa: PLC0415
     from .engines.remote import policy_from  # noqa: PLC0415
 
     policy = policy_from(ctx.p)
-    stage = getattr(ctx, "stage", None)
     who = f"rushes run of {Path(str(ctx.take)).name} ({ctx.profile.name})"
 
     def tell(by: str, left: float) -> None:
-        msg = f"waiting for {device} (reserved by {by}); up to {left:.0f} s more (hardware.remote_wait_max)"
+        msg = f"waiting for the GPU (reserved by {by}); up to {left:.0f} s more (hardware.remote_wait_max)"
         log(f"{stage or 'run'}: {msg}")
         ctx.events.progress(message=msg, stage=stage, force=True)
 
-    wait_s = policy.wait_max if policy.mode == "wait" else 0.0
+    def gone() -> bool:
+        return run.closed or bool(ctx._shared.get("cancelled"))
+
+    wait_s = max(0.0, policy.wait_max - run.waited) if policy.mode == "wait" and not run.gave_up else 0.0
     try:
-        acquire(device, who, wait_s=wait_s, on_wait=tell)
+        if not try_acquire(device, who):
+            if wait_s <= 0:
+                raise DeviceBusy(device, holder(device))
+            park = getattr(ctx, "park", None)
+            with park(f"lease:{device}") if park is not None else contextlib.nullcontext():
+                t0 = time.monotonic()
+                try:
+                    acquire(device, who, wait_s=wait_s, on_wait=tell, cancelled=gone)
+                finally:
+                    run.waited += time.monotonic() - t0
     except DeviceBusy as e:
+        run.gave_up = run.gave_up or policy.mode == "wait"
         if policy.mode == "fail":
             err = EngineError(
                 "unavailable",
@@ -188,24 +299,55 @@ def for_stage(ctx: Any, backend: str) -> None:
             )
             err.fallback = False
             raise err from None
-        how = f"waited {wait_s:.0f} s (hardware.remote_wait_max)" if policy.mode == "wait" else "hardware.remote_busy = fallback"
         err = EngineError("unavailable", str(e), fix="wait for the other run, or run on the CPU")
         err.notice = {
             "kind": "device_busy",
             "policy": policy.mode,
             "device": device,
             "holder": e.holder,
-            "message": f"{e}; {how}; running on the next backend instead",
+            "waited_s": round(run.waited),
         }
         raise err from None
-    leases.append(device)
+    except OSError as e:  # the lease folder cannot be used: run without a lease rather than fail working GPU stages
+        if f"dir:{lease_dir()}" not in _warned:
+            _warned.add(f"dir:{lease_dir()}")
+            log(f"WARNING: GPU lease unavailable ({e}); this run does not reserve the GPU (set RUSHES_LEASE_DIR)")
+        return
+    with run.lock:
+        if gone():  # the run was cancelled or ended while this thread waited
+            release(device)
+            raise KeyboardInterrupt(f"{stage or 'run'}: the run was interrupted")
+        if device in run.devices:  # two stage threads of the run took it at once: one hold is enough
+            release(device)
+        else:
+            run.devices.append(device)
     warn_gpu_programs(backend)
 
 
-def release_run(ctx: Any) -> None:
-    """Give back the leases ``ctx``'s run took."""
-    for device in ctx._shared.pop("leases", None) or []:
-        release(device)
+def fallback_notice(ctx: Any, notice: dict, engine_id: str, req: Any, from_b: str, to_b: str) -> dict:
+    """Complete a ``device_busy`` notice for the stage record and qa (frames, a time estimate on ``to_b``), and say it
+    loudly: a WARNING line and a warning event (ADR 0011: never a silent fallback to the CPU)."""
+    from .engines.remote import _human, _span, cpu_estimate_s  # noqa: PLC0415
+
+    frames, secs = _span(req)
+    est = cpu_estimate_s(engine_id, to_b, secs)
+    how = (
+        f"waited {notice.get('waited_s', 0)} s (hardware.remote_wait_max)"
+        if notice.get("policy") == "wait"
+        else "hardware.remote_busy = fallback"
+    )
+    msg = f"the GPU is reserved by another Rushes run ({notice.get('holder')}); {how}; running {engine_id} on {to_b} instead"
+    if frames is not None:
+        msg += f", {frames} frames"
+    if est is not None:
+        msg += f", about {_human(est)} at the DESIGN 13 budget (real {to_b} speed can be much slower)"
+    out = {**notice, "engine": engine_id, "from": from_b, "to": to_b, "frames": frames, "estimate_s": est, "message": msg}
+    stage = getattr(ctx, "stage", None)
+    log(f"WARNING: {stage or engine_id}: {msg}")
+    ev = getattr(ctx, "events", None)
+    if ev is not None:
+        ev.notice("warning", msg, fix="wait for the other run to end, or re-run this stage then", stage=stage)
+    return out
 
 
 def warn_gpu_programs(backend: str) -> None:

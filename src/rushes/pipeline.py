@@ -353,6 +353,9 @@ class Ctx:
     # called by the engine layer before an engine runs on a backend (``BoundEngine.attempt``): the runner re-admits the
     # stage on that backend's lane when it is not the one it was placed on (a remote worker's fallback, ADR 0020)
     on_backend: Callable[[Any, str], None] | None = field(default=None, repr=False)
+    # ``park(why)``: a context manager the runner sets for a running stage that waits for something outside the run (a
+    # GPU another run holds, ``rushes.lease``); the stage gives up its lane slot and memory claim meanwhile
+    park: Callable[[str], contextlib.AbstractContextManager] | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         """Per-take profile values (edits.json ``profile``, written by ``rushes feedback apply`` or by hand) are
@@ -551,10 +554,12 @@ def _run_inputs(ctx: Ctx, st: Stage) -> dict[str, str]:
 
 def _ran_engine_fp(ctx: Ctx, st: Stage, record: dict) -> str | None:
     """The engine part of the key for what actually ran, when it is not what the key planned: the planned engine was
-    a remote worker's (``remote:<backend>`` in front) and the stage record says the work ended on another engine or
-    backend (a busy or failing worker: a local fallback, possibly a different local engine). None otherwise. A mixed
+    a remote worker's (``remote:<backend>`` in front), or a local GPU another Rushes run held (a ``device_busy``
+    notice, ``rushes.lease``), and the stage record says the work ended on another engine or backend (a busy or
+    failing worker: a local fallback, possibly a different local engine; a busy GPU: the CPU). None otherwise. A mixed
     result (some ranges on the worker, the rest here after a fallback) is keyed by the last engine and backend that
-    ran, so it is redone on the worker once it is free."""
+    ran, so it is redone on the worker or GPU once it is free. (Other local fallbacks, such as running out of GPU
+    memory, keep the planned key: they would happen again.)"""
     if not st.engine:
         return None
     used = [e for e in record.get("engines") or [] if e.get("family") == st.engine]
@@ -565,7 +570,8 @@ def _ran_engine_fp(ctx: Ctx, st: Stage, record: dict) -> str | None:
         planned = ctx.engines.select(st.engine, probe=True)
     except RushesError:
         return None
-    if not planned.backend.startswith("remote:"):
+    gpu_busy = any(n.get("kind") == "device_busy" for n in record.get("notices") or [])  # another run held the GPU
+    if not planned.backend.startswith("remote:") and not gpu_busy:
         return None
     if last.get("engine") == planned.manifest.id and last.get("backend") == planned.backend:
         return None
@@ -582,7 +588,8 @@ def _ran_engine_fp(ctx: Ctx, st: Stage, record: dict) -> str | None:
 
 def _planned_worker_busy(ctx: Ctx, st: Stage) -> bool:
     """The remote worker the stage key plans for is busy right now: its health answers busy (a gate's 503) or says
-    ``busy`` (the worker's ``--busy-cmd``). Never waits."""
+    ``busy`` (the worker's ``--busy-cmd``); or the local GPU it plans for is reserved by another Rushes run
+    (``rushes.lease``). Never waits."""
     if not st.engine:
         return False
     RemoteEngine = importlib.import_module("rushes.engines.remote").RemoteEngine
@@ -591,7 +598,10 @@ def _planned_worker_busy(ctx: Ctx, st: Stage) -> bool:
         bound = ctx.engines.select(st.engine, probe=True)
     except RushesError:
         return False
-    return isinstance(bound.engine, RemoteEngine) and bool(bound.engine.client.busy_reason())
+    if isinstance(bound.engine, RemoteEngine) and bound.engine.client.busy_reason():
+        return True
+    device = lease.device_id(bound.backend)
+    return device is not None and lease.busy(device)
 
 
 def cache_key(ctx: Ctx, st: Stage, engine_fp: str | None = None) -> str:
@@ -918,19 +928,20 @@ def run(ctx: Ctx, start: str | None = None, stop: str | None = None, force: bool
             )
             return _run(ctx, restart, retry_stop, False, None, force_audio=bool(heal.get("audio")))
     finally:
-        _release_when_done(lock, stragglers(ctx))
+        _release_when_done(lock, [ctx])
 
 
 @contextmanager
 def run_lock(outdir: Path, *ctxs: Ctx) -> Iterator[RunLock]:
     """Hold ``outdir``'s run lock around ``_run`` calls on ``ctxs`` (``rushes draft``): released at the end, or, when
-    an interrupted ``_run`` left stage threads behind, only once they have ended (``_release_when_done``)."""
+    an interrupted ``_run`` left stage threads behind, only once they have ended (``_release_when_done``). The runs'
+    GPU leases go with it."""
     lock = RunLock(outdir)
     lock.__enter__()
     try:
         yield lock
     finally:
-        _release_when_done(lock, [t for c in ctxs for t in stragglers(c)])
+        _release_when_done(lock, list(ctxs))
 
 
 def stragglers(ctx: Ctx) -> list:
@@ -938,21 +949,29 @@ def stragglers(ctx: Ctx) -> list:
     return list(ctx._shared.get("stragglers") or [])
 
 
-def _release_when_done(lock: RunLock, threads: list) -> None:
-    """Release the run lock now, or, when an interrupted run left stage threads that did not end in time (a long C
-    call: ONNX, OpenCV), from a reaper once they have: no second run may start in the folder while they can still write
-    there. The reaper is not a daemon thread, so the process waits for it on exit; a second Ctrl-C ends the process,
-    and its threads and lock with it."""
-    alive = [t for t in threads if t.is_alive()]
+def _release_when_done(lock: RunLock, ctxs: list[Ctx]) -> None:
+    """Release the run lock and the runs' GPU leases (``rushes.lease``) now, or, when an interrupted run left stage
+    threads that did not end in time (a long C call: ONNX, OpenCV), from a reaper once they have: no second run may
+    start in the folder, or on the GPU, while they can still write there or use it. The reaper is not a daemon thread,
+    so the process waits for it on exit; a second Ctrl-C ends the process, and its threads, lock and leases with it."""
+
+    def release() -> None:
+        try:
+            for c in ctxs:
+                lease.close_run(c)
+        finally:
+            lock.__exit__(None, None, None)
+
+    alive = [t for c in ctxs for t in stragglers(c) if t.is_alive()]
     if not alive:
-        lock.__exit__(None, None, None)
+        release()
         return
     log(f"run: waiting for {', '.join(t.name for t in alive)} to end before the run folder is free (Ctrl-C again to quit now)")
 
     def reap() -> None:
         for t in alive:
             t.join()
-        lock.__exit__(None, None, None)
+        release()
 
     threading.Thread(target=reap, name="rushes-run-reaper", daemon=False).start()
 
@@ -1333,6 +1352,7 @@ def _run(
     ctx._shared.pop("utilization", None)
     ctx._shared.pop("utilization_recorder", None)
     ctx._shared.pop("utilization_warning", None)
+    lease.open_run(ctx)  # held until the run lock goes (``_release_when_done``), across a QA repair re-run too
     try:
         plans = preflight_plan(ctx, stages, names)
     except RushesError as e:
@@ -1395,6 +1415,7 @@ def _run(
             ex.relane(n, backend_placement(ctx, bound, b, cost=stages[n].cpu_cost))
 
         sctx.on_backend = on_backend
+        sctx.park = lambda why: ex.parked(n, why)  # a GPU wait frees the stage's slot and memory claim
         try:
             compute = importlib.import_module(".compute", __package__)
             with compute.share(pl.threads or ctx.compute_threads()):
@@ -1402,6 +1423,7 @@ def _run(
                 return run_stage(sctx, stages[n], force=rerun, lane=pl.lane)
         finally:
             sctx.on_backend = None
+            sctx.park = None
 
     slots = cpu_slots(ctx)
     children = procs.Children()  # what the stage and placement threads start (an interruption stops them)
@@ -1444,7 +1466,6 @@ def _run(
         ctx.events.abort(e)
         raise
     finally:
-        lease.release_run(ctx)
         if recorder is not None and ctx._shared.get("utilization_recorder") is recorder:
             from .artifacts import write_artifact  # noqa: PLC0415
 
