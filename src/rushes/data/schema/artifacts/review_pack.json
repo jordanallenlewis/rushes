@@ -202,7 +202,7 @@
           },
           "sentences": {
             "type": "array",
-            "description": "the piece's sentences with their take times: a dragged edge (feedback edges) keeps a sentence when it passes the sentence's middle",
+            "description": "the piece's sentences with their whole take times: a dragged edge (feedback edges) keeps a sentence when it passes the middle of the part inside the piece",
             "items": {
               "type": "object",
               "required": [
@@ -222,6 +222,13 @@
                 "src1": {
                   "type": "number",
                   "minimum": 0
+                },
+                "reasons": {
+                  "type": "array",
+                  "description": "the cut flags that drop the sentence unless edits.json keep holds it (absent: none)",
+                  "items": {
+                    "type": "string"
+                  }
                 }
               },
               "additionalProperties": false

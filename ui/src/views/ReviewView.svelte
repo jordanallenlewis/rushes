@@ -167,12 +167,15 @@
       if (r?.conflicts?.length) app.toast('info', `${r.conflicts.length} decision(s) changed since you reviewed them; not applied: ${r.conflicts.map((c) => c.id).join(', ')}`);
       const unmapped = r?.for_agent?.unmapped ?? [];
       if (unmapped.length) app.toast('info', `Not applied: ${unmapped.map((u) => u.reason).join('; ')}`);
-      // apply names the earliest stage what it wrote touches (a reject or a restore too, #454): re-run from there
-      const from = r?.rerun_from ?? rerunFrom;
-      if (r?.edits_changed || rerunFrom) {
-        await app.client.run(s.take, { profile: s.profile, ...(from ? { from } : {}) });
-        app.toast('ok', from ? `Feedback applied: re-running from ${from}` : 'Feedback applied: running the take again');
-      } else app.toast('ok', 'Feedback applied: nothing to change');
+      // what was applied leaves the pending list and the feedback file (a re-run renames the pieces it touched)
+      await s.dropApplied([...(r?.applied ?? []), ...(r?.already ?? [])].map((a) => a.id));
+      // re-run only when edits.json changed (a reject or a restore too, #454), with no --from: the cache re-runs every
+      // stage that is out of date, also one an earlier Apply left behind; rerun_from only says where this one starts
+      if (r?.edits_changed) {
+        await app.client.run(s.take, { profile: s.profile });
+        app.toast('ok', r.rerun_from ? `Feedback applied: re-running the take from ${r.rerun_from}` : 'Feedback applied: running the take again');
+      } else if (r?.conflicts?.length || unmapped.length) app.toast('info', 'Nothing was applied, so nothing re-runs.');
+      else app.toast('ok', 'Feedback saved: nothing in the edit changes, so nothing re-runs.');
       await s.refreshRun();
     } catch (e) {
       app.error(e, 'Could not apply the feedback');
@@ -187,17 +190,22 @@
     const piece = pack.cuts.slice().sort((a, b) => a.out0 - b.out0)[i];
     if (!piece) return;
     const take = edge === 'in' ? piece.src0 + (tt - piece.out0) : piece.src1 + (tt - piece.out1);
-    const d = dragEdge(pack, piece, edge, take);
-    if (!d) return app.toast('info', 'That edge stays where it is: the cut keeps or leaves out whole sentences. Drag past the middle of a sentence.');
+    const prev = s.changes.find((c) => c.id === piece.id);
+    // judged with an earlier drag of the other edge, as apply judges the one change they make together
+    const d = dragEdge(pack, piece, edge, take, prev?.fb?.edges ?? {});
+    if (d.refuse === 'every') return app.toast('info', 'That would leave out every sentence of the piece: reject the piece instead.');
+    if (d.refuse === 'nothing') {
+      if (prev) s.edit((fb, changes) => ({ fb, changes: changes.filter((c) => c.id !== piece.id) })); // dragged back: no change
+      return app.toast('info', prev ? 'The piece is back where it was: its drag is gone.' : 'That edge stays where it is: the cut keeps or leaves out whole sentences. Drag past the middle of a sentence.');
+    }
     if (d.clamped) app.toast('info', `The ${edge === 'in' ? 'start' : 'end'} ${d.clamped}.`);
     s.edit((fb, changes) => {
-      const prev = changes.find((c) => c.id === piece.id);
-      const edges = { ...(prev?.fb?.edges ?? {}), ...d.edges };
       const said = { ...((prev?.value as Record<string, string> | undefined) ?? {}), [edge]: d.label }; // one line per edge
       const label = [said.in, said.out].filter(Boolean).join('; ');
-      return { fb, changes: [...changes.filter((c) => c.id !== piece.id), { id: piece.id, rev: piece.rev, fb: { edges }, t: edge === 'in' ? piece.out0 : piece.out1, stage: 'cut', label, value: said }] };
+      return { fb, changes: [...changes.filter((c) => c.id !== piece.id), { id: piece.id, rev: piece.rev, fb: { edges: d.edges }, t: edge === 'in' ? piece.out0 : piece.out1, stage: 'cut', label, value: said }] };
     });
   }
+
 
   // Arrange (#20, touch first): drag a graphic to a place or the camera to a bottom corner; it snaps on release and
   // becomes a proposed change in feedback terms (graphic `place`; camera `params.corner` / `params.size`). Pointer

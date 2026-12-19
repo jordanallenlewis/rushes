@@ -27,7 +27,7 @@ Copy ids (and, to be safe, `rev` and `key`) from `work/draft/review.json`:
 
 | Decision | `reject` does | `change` takes |
 |---|---|---|
-| `cut:` (a kept piece) | cuts its sentences (`edits.json` `cut`, and out of `keep`) | `edges`: `{"src0": s, "src1": s}` (either or both), the piece's new start and end in take seconds (a dragged edge). The cut keeps or drops whole sentences, so a removed sentence whose middle the new edge passes comes back (`keep`), a sentence of the piece whose middle it leaves out goes (`cut`), and a cut filler it passes is kept (`keep_trims`). An edge stops at the piece next to it and at the ends of the recording (a warning says so); an edge that passes no sentence's middle changes nothing and is listed under `for_agent.unmapped` with why |
+| `cut:` (a kept piece) | cuts its sentences (`edits.json` `cut`, and out of `keep`) | `edges`: `{"src0": s, "src1": s}` (either or both), the piece's new start and end in take seconds (a dragged edge). The cut keeps or drops whole sentences, so a removed sentence whose middle the new edge passes comes back (`keep`), a sentence of the piece whose middle it leaves out goes (`cut`), and a cut filler it passes is kept (`keep_trims`). A sentence split over two pieces (by a cut filler or a long pause) is judged on the part inside the dragged piece only; when that part goes, the whole sentence goes, from the other piece too (a warning says so). Where something already holds a sentence where it is, the drag undoes it instead, so dragging back restores `edits.json`: a sentence out only because `edits.json` cuts it leaves `cut`, a sentence `keep` holds against a cut flag leaves `keep`, and a filler kept by a veto leaves `keep_trims`. An edge stops at the piece next to it and at the ends of the recording (a warning says so). An edge that did not move or passes no sentence's middle changes nothing, and a drag that would leave out every sentence of the piece is refused (reject the piece instead); both are listed under `for_agent.unmapped` with why. `src0` / `src1` must be finite numbers, and the start must stay before the end |
 | `removed:` (a sentence left out) | keeps it (`keep`, and out of `cut`) | nothing |
 | `chapter:` | drops it from the chapter list (no chapters left: `plan.chapters = false`) | `title` |
 | `intro:` | sets `intro.place = "start"` | — |
@@ -75,7 +75,7 @@ rushes run my-take --profile talking-head                         # re-runs only
 | `proposals` | only with `--propose` (below) |
 | `profile_proposal` | only with `--propose`: per-take profile values proposed from whole-video style notes (`{}` when none) |
 | `profile_changes`, `edits_changed`, `edits`, `log`, `next` | the per-take profile values set, whether `edits.json` changed, the two file paths, the `rushes run` command to run next |
-| `rerun_from` | the earliest stage the applied changes touch (`null` when nothing changed): the stage that reads the `edits.json` section, or for a profile value the first stage that reads the key. A reject or a restore names one too: `graphics` for a card, `broll` for an insert, `cut` for a piece or a removed sentence. `next` ends with `--from <stage>`; the studio re-runs from there after **Apply** |
+| `rerun_from` | the earliest stage the applied changes touch (`null` when nothing changed): the stage that reads the `edits.json` section, or for a profile value the first stage that reads the key. A reject or a restore names one too: `graphics` for a card, `broll` for an insert, `cut` for a piece or a removed sentence. `next` is a plain `rushes run` with no `--from`: the cache re-runs every stage that is out of date, so a stage an earlier Apply left behind (its run failed) is not skipped. The studio runs the take the same way after **Apply**, and only when `edits.json` changed |
 
 ## Typed directions
 
@@ -140,7 +140,10 @@ studio then keeps the words as a note for whoever drives Rushes.
 - **Applying twice changes nothing.** Every mapping is a set operation, and `<run>/feedback_log.json`
   (`rushes.feedback_log/1`) records each applied entry (a hash of the entry, its id, action, the rev it was applied
   at, its changes, the time). An entry already in the log is reported under `already` and skipped, even when its
-  decision has since left the pack (a rejected piece). Delete the log to apply everything again.
+  decision has since left the pack (a rejected piece). `rushes feedback save` (the studio's save) skips those entries
+  too, so a file that still holds a change applied before a re-run renamed its piece saves. After **Apply**, the
+  studio drops what was applied from its proposed edits and from `feedback.json`. Delete the log to apply everything
+  again.
 - **Sign-offs follow the normal cascade.** Applying feedback only edits `edits.json`. The next run re-keys the stages
   that read what changed, and the sign-offs over those stages go stale ([sign-off.md](sign-off.md)): a rejected piece
   re-opens `cut` (and every later group whose stages read the EDL), a changed caption re-opens `package`.

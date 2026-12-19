@@ -47,6 +47,7 @@ pure; the CLI writes ``edits.json`` and the applied-log ``<run>/feedback_log.jso
 from __future__ import annotations
 
 import copy
+import math
 from pathlib import Path
 from typing import Any
 
@@ -162,11 +163,15 @@ def check_entry(entry: dict, index: dict[str, tuple[str, dict]]) -> list[str]:
     elif given:
         errs.append(f"decision {i}: {', '.join(given)} only go with action 'change'")
     if sec == "cuts" and act == "change" and isinstance(entry.get("edges"), dict):
-        g = entry["edges"]
+        g = {k: v for k, v in entry["edges"].items() if k in ("src0", "src1")}
         if not g:
             errs.append(f"decision {i}: edges names neither src0 nor src1")
-        elif "src0" in g and "src1" in g and float(g["src0"]) >= float(g["src1"]):
-            errs.append(f"decision {i}: edges src0 {g['src0']:g} s is not before src1 {g['src1']:g} s")
+        elif not all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in g.values()):
+            errs.append(f"decision {i}: edges src0 / src1 must be finite numbers (take seconds)")
+        else:  # an edge given alone is checked against the piece's other edge
+            n0, n1 = float(g.get("src0", e["src0"])), float(g.get("src1", e["src1"]))
+            if n0 >= n1:
+                errs.append(f"decision {i}: edges start {n0:g} s is not before the end {n1:g} s (reject the piece to cut it)")
     if sec == "moves" and act == "change" and "params" in entry:
         errs += [f"decision {i}: {m}" for m in move_params_errors(entry["params"])]
     if sec == "overlays" and act == "change":
@@ -425,53 +430,122 @@ def _mid(x: dict, a: str = "src0", b: str = "src1") -> float:
     return (float(x[a]) + float(x[b])) / 2
 
 
-def _edges(e: dict, entry: dict, ed: dict, pack: dict) -> tuple[list[dict], str | None, list[str]]:
-    """A kept piece's dragged edges (``edges`` ``{src0, src1}``, take seconds) as sentence keeps and cuts. The cut keeps
-    whole sentences and fits its own edges around them, so a sentence (or a cut filler) whose middle the new edge passes
-    comes back, and a sentence of the piece whose middle it leaves out goes. An edge stops at the neighbouring piece and
-    at the source's ends (said in the warnings). Returns (changes, why nothing was mapped, warnings)."""
-    if not e.get("sids"):
-        return [], "the piece holds no sentence (silence or auto-editor engine): the cut follows the sound there", []
+NO_MOVE = "the edge passes the middle of no sentence: the cut keeps or drops whole sentences, so it stays where it is"
+ALL_GONE = "the drag leaves out every sentence of the piece: reject the piece instead"
+
+
+def edge_effect(pack: dict, e: dict, edges: dict) -> dict:
+    """What a kept piece's dragged edges (``edges`` ``{src0, src1}``, take seconds) do, read from the pack alone. The
+    rule (mirrored in ui/src/lib/cutEdges.ts; both run tests/fixtures/cut_edges.json): an edge stops at the neighbouring
+    piece and the source's ends; a removed sentence or a cut filler outside the piece whose middle the new edges take in
+    comes ``back`` (``trims``); a sentence of the piece whose part inside the piece has its middle outside the new edges
+    is ``gone`` (a sentence split over two pieces is judged on this piece's part only, never on the other one); a
+    filler kept by a veto inside the piece that the new edges leave out loses its veto (``drop_trims``). An edge that
+    did not move changes nothing, and neither does a drag that would leave out every sentence (reject the piece).
+    Returns those lists, the clamped ``src0`` / ``src1``, ``warnings`` and ``why`` (why nothing is done, in plain
+    words; None when something is)."""
     lo, hi = piece_room(pack, e)
     end = float(pack.get("source_duration") or hi)
     a0, a1 = float(e["src0"]), float(e["src1"])
-    g = entry["edges"]
-    n0, n1 = float(g.get("src0", a0)), float(g.get("src1", a1))
-    warn = []
+    n0, n1 = float(edges.get("src0", a0)), float(edges.get("src1", a1))
+    out: dict = {"src0": n0, "src1": n1, "back": [], "gone": [], "trims": [], "drop_trims": [], "warnings": [], "why": None}
+    if not e.get("sids"):
+        out["why"] = "the piece holds no sentence (silence or auto-editor engine): the cut follows the sound there"
+        return out
     if n0 < lo - 1e-6:
-        warn.append(f"the start stops at {lo:.2f} s, {'the end of the piece before' if lo > 0 else 'the start of the source'}")
+        out["warnings"].append(
+            f"the start stops at {lo:.2f} s, {'the end of the piece before' if lo > 0 else 'the start of the source'}"
+        )
         n0 = lo
     if n1 > hi + 1e-6:
-        warn.append(
+        out["warnings"].append(
             f"the end stops at {hi:.2f} s, {'the start of the piece after' if hi < end - 1e-6 else 'the end of the source'}"
         )
         n1 = hi
+    out["src0"], out["src1"] = n0, n1
+    if abs(n0 - a0) <= 1e-6 and abs(n1 - a1) <= 1e-6:
+        out["why"] = NO_MOVE + " (the edge did not move)"
+        return out
 
     def comes_back(m: float) -> bool:  # outside the piece now, inside the dragged edges and the room
         return not a0 <= m <= a1 and lo <= m <= hi and n0 <= m <= n1
 
-    back = sorted({int(r["sid"]) for r in pack.get("removed") or [] if comes_back(_mid(r))})
-    gone = sorted({int(x["sid"]) for x in e.get("sentences") or [] if not n0 <= _mid(x) <= n1})
-    trims = sorted(
-        str(t["ref"])
-        for t in pack.get("trims") or []
-        if t.get("action") == "cut" and t.get("ref") and t.get("cut0") is not None and comes_back(_mid(t, "cut0", "cut1"))
-    )
-    if not (back or gone or trims):
-        why = "the edge passes the middle of no sentence: the cut keeps or drops whole sentences, so it stays where it is"
-        return [], why + " (drag past the middle of a sentence)", warn
+    def left_out(m: float) -> bool:  # inside the piece now, outside the dragged edges
+        return a0 <= m <= a1 and not n0 <= m <= n1
+
+    parts = []  # each sentence's part inside the piece (a split sentence has its other part in another piece)
+    for x in e.get("sentences") or []:
+        p0, p1 = max(float(x["src0"]), a0), min(float(x["src1"]), a1)
+        if p1 > p0:
+            parts.append((int(x["sid"]), (p0 + p1) / 2))
+    back = {int(r["sid"]) for r in pack.get("removed") or [] if comes_back(_mid(r))}
+    gone = {sid for sid, m in parts if left_out(m)}
+    trims, drop_trims = set(), set()
+    for t in pack.get("trims") or []:
+        if not t.get("ref"):
+            continue
+        if t.get("action") == "cut" and t.get("cut0") is not None and comes_back(_mid(t, "cut0", "cut1")):
+            trims.add(str(t["ref"]))
+        elif t.get("action") == "keep" and t.get("why") == "veto" and left_out(_mid(t)):
+            drop_trims.add(str(t["ref"]))
+    out |= {"back": sorted(back), "gone": sorted(gone), "trims": sorted(trims), "drop_trims": sorted(drop_trims)}
+    if parts and gone == {sid for sid, _ in parts}:
+        out["why"] = ALL_GONE
+    elif not (back or gone or trims or drop_trims):
+        out["why"] = NO_MOVE + " (drag past the middle of a sentence)"
+    return out
+
+
+def _ids(ed: dict, field: str, add: set | frozenset = frozenset(), drop: set | frozenset = frozenset()) -> None:
+    """Id list ``field`` (sentence ids, or trim refs) with ``add`` in and ``drop`` out; a list left empty leaves the
+    file, so a drag and its drag back leave edits.json as it was."""
+    cur = set(ed.get(field) or [])
+    new = (cur | set(add)) - set(drop)
+    if new:
+        ed[field] = sorted(new)
+    else:
+        ed.pop(field, None)
+
+
+def _edges(e: dict, entry: dict, ed: dict, pack: dict) -> tuple[list[dict], str | None, list[str]]:
+    """A kept piece's dragged edges as edits.json keeps and cuts (``edge_effect`` says what moves). Where something
+    already holds a sentence or filler where it is, the drag undoes it instead of adding its opposite, so dragging back
+    restores the file: a sentence out only because edits.json cuts it (pack reasons ``["edits.json"]``) leaves ``cut``;
+    a sentence ``keep`` holds against a cut flag (pack sentence ``reasons``) leaves ``keep``; a filler kept by a veto
+    leaves ``keep_trims``. Otherwise a sentence goes into ``keep`` / ``cut`` and a filler into ``keep_trims``.
+    Returns (changes, why nothing was mapped, warnings)."""
+    fx = edge_effect(pack, e, entry["edges"])
+    if fx["why"]:
+        return [], fx["why"], fx["warnings"]
+    warn = list(fx["warnings"])
+    others = {int(s) for c in pack.get("cuts") or [] if c["id"] != e["id"] for s in c.get("sids") or []}
+    split = sorted(set(fx["gone"]) & others)
+    if split:
+        warn.append(f"sentence {', '.join(map(str, split))} also runs in another piece: it leaves that piece too")
+    why_out = {int(r["sid"]): list(r.get("reasons") or []) for r in pack.get("removed") or []}
+    flagged = {int(x["sid"]) for x in e.get("sentences") or [] if x.get("reasons")}
     changes: list[dict] = []
-    if back:
-        _set(ed, "keep", add=set(back))
-        _set(ed, "cut", drop=set(back))
-        changes += [{"path": "keep", "op": "add", "value": back}, {"path": "cut", "op": "remove", "value": back}]
-    if gone:
-        _set(ed, "cut", add=set(gone))
-        _set(ed, "keep", drop=set(gone))
-        changes += [{"path": "cut", "op": "add", "value": gone}, {"path": "keep", "op": "remove", "value": gone}]
-    if trims:
-        ed["keep_trims"] = sorted({*(ed.get("keep_trims") or []), *trims})
-        changes.append({"path": "keep_trims", "op": "add", "value": trims})
+    if fx["back"]:
+        held = {s for s in fx["back"] if why_out.get(s) != ["edits.json"]}
+        if held:
+            _ids(ed, "keep", add=held)
+            changes.append({"path": "keep", "op": "add", "value": sorted(held)})
+        _ids(ed, "cut", drop=set(fx["back"]))
+        changes.append({"path": "cut", "op": "remove", "value": fx["back"]})
+    if fx["gone"]:
+        kept = {int(x) for x in ed.get("keep") or []}
+        cut = {s for s in fx["gone"] if not (s in kept and s in flagged)}
+        if cut:
+            _ids(ed, "cut", add=cut)
+            changes.append({"path": "cut", "op": "add", "value": sorted(cut)})
+        _ids(ed, "keep", drop=set(fx["gone"]))
+        changes.append({"path": "keep", "op": "remove", "value": fx["gone"]})
+    if fx["trims"]:
+        _ids(ed, "keep_trims", add=set(fx["trims"]))
+        changes.append({"path": "keep_trims", "op": "add", "value": fx["trims"]})
+    if fx["drop_trims"]:
+        _ids(ed, "keep_trims", drop=set(fx["drop_trims"]))
+        changes.append({"path": "keep_trims", "op": "remove", "value": fx["drop_trims"]})
     return changes, None, warn
 
 
@@ -773,7 +847,9 @@ def apply_to_run(ctx: Any, base_profile: Any, *, force: bool = False, dry_run: b
         "log": str(lp),
         "dry_run": dry_run,
         "rerun_from": stage,
-        "next": (f"rushes run {where(ctx)}" + (f" --from {stage}" if stage else "")) if changed else None,
+        # no --from: it only narrows the stages, so it would skip an earlier stage still out of date (an earlier
+        # Apply whose run failed); the cache re-runs every stage that is out of date and keeps the rest
+        "next": f"rushes run {where(ctx)}" if changed else None,
         "warnings": res["warnings"] + conflicts + pwarn,
     }
 
@@ -793,7 +869,8 @@ def save(take: Path, run: Path, doc: object, base_profile: Any) -> dict:
     """Check a whole feedback file and write it to ``<take>/feedback.json`` (``rushes feedback save``; the studio's
     POST /feedback). Checked like ``apply`` checks it, before anything is written: the schema, one entry per decision
     id, each entry against the review pack the reviewer saw (``<run>/work/draft/review.json``, when there is one: an
-    unknown id, a change the decision does not take, an overlay or move value that is not allowed), and ``profile``
+    unknown id, a change the decision does not take, an overlay or move value that is not allowed; an entry the
+    applied-log already holds is skipped, as apply skips it: a re-run gives the pieces it touched new ids), and ``profile``
     keys against ``SAFE_SET_KEYS`` and their values against the profile schema. Nothing is applied here."""
     import json  # noqa: PLC0415
 
@@ -824,7 +901,11 @@ def save(take: Path, run: Path, doc: object, base_profile: Any) -> dict:
         pack = None  # a pack from an older build is a cache: apply checks against a fresh one
     if pack is not None:
         index = _index(pack)
+        lp = Path(run) / LOG_FILE  # an entry applied before is skipped, as apply skips it (a re-run renamed its piece)
+        done = {r["entry"] for r in (read_artifact(lp, "feedback_log").get("applied") or [])} if lp.is_file() else set()
         for n, entry in enumerate(doc["decisions"]):
+            if entry_fp(entry) in done:
+                continue
             errs = check_entry(entry, index)
             if errs:
                 raise _usage(

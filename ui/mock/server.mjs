@@ -201,6 +201,8 @@ function listTakes() {
 const runs = new Map(); // run_id -> run
 const streams = new Map(); // take/profile -> {events, sockets:Set, liveCount: {stage: k}}
 const feedback = new Map(); // take/profile -> feedback
+const appliedLog = new Map(); // take/profile -> the decision entries applied before (serve: <run>/feedback_log.json)
+const edits = new Map(); // take/profile -> the per-take profile values apply wrote (serve: edits.json profile)
 const signoffs = new Map(); // take/profile -> groups
 
 function stream(take, profile) {
@@ -739,7 +741,10 @@ route('POST', '/api/takes/{take}/feedback', async (req, res, p, url) => {
   if (!takeOk(res, p.take, prof(url))) return;
   const b = await body(req);
   const pf = path.join(runDir(p.take, prof(url)), 'work', 'draft', 'review.json');
-  const bad = feedbackErrors(b, exists(pf) ? arrangeFixture(readJson(pf)) : null);
+  // like serve: an entry the applied-log holds is not checked again (a re-run renamed the piece it named)
+  const log = appliedLog.get(fbKey(p)) ?? new Set();
+  const fresh = Array.isArray(b?.decisions) ? { ...b, decisions: b.decisions.filter((d) => !log.has(JSON.stringify(d))) } : b;
+  const bad = feedbackErrors(fresh, exists(pf) ? arrangeFixture(readJson(pf)) : null);
   if (bad.length) return fail(res, 400, 'feedback save', 'usage', `bad feedback: ${bad.join('; ')}`, 'use the ids and fields of the current review pack');
   const fb = { schema: 'rushes.feedback/1', ...(b.decisions ? { decisions: b.decisions } : { decisions: [] }), notes: b.notes ?? [], ...(b.text ? { text: b.text } : {}), ...(b.profile ? { profile: b.profile } : {}) };
   feedback.set(fbKey(p), fb);
@@ -747,7 +752,7 @@ route('POST', '/api/takes/{take}/feedback', async (req, res, p, url) => {
   send(res, 200, env('feedback save', { path: path.join(ROOT, p.take, 'feedback.json'), ...fb }));
 });
 // Like serve (`rushes feedback apply`): maps the saved feedback onto edits.json and answers what changed; it starts
-// no run (the studio re-runs from the earliest stage a change touches).
+// no run (the studio re-runs the take when edits.json changed; the cache picks the stages).
 route('POST', '/api/takes/{take}/feedback/apply', (req, res, p, url) => {
   if (!CAPS.feedback) return notYet(res, 'feedback apply');
   if (!takeOk(res, p.take, prof(url))) return;
@@ -762,7 +767,16 @@ route('POST', '/api/takes/{take}/feedback/apply', (req, res, p, url) => {
   const pf = path.join(runDir(p.take, prof(url)), 'work', 'draft', 'review.json');
   const pack = exists(pf) ? arrangeFixture(readJson(pf)) : null;
   const ownerOf = (id) => pack?.overlays?.find((o) => o.id === id)?.owner;
+  // like serve: the applied-log (<run>/feedback_log.json) holds every entry applied before; those are skipped
+  const log = appliedLog.get(fbKey(p)) ?? new Set();
+  appliedLog.set(fbKey(p), log);
+  const already = [];
   for (const d of fb.decisions ?? []) {
+    if (log.has(JSON.stringify(d))) {
+      already.push({ id: d.id, action: d.action });
+      continue;
+    }
+    if (d.action !== 'approve') log.add(JSON.stringify(d));
     if (d.action === 'approve') continue;
     if (d.id.startsWith('overlay:') && !ownerOf(d.id)) return fail(res, 400, 'feedback apply', 'usage', `unknown decision id ${JSON.stringify(d.id)}`, 'use the ids of the current pack: rushes review-pack <take>');
     const ch = d.action === 'reject' ? [{ path: d.id.startsWith('overlay:') ? `profile.${ownerOf(d.id)}.enabled` : d.id.split(':')[0], op: 'set', value: d.id.startsWith('overlay:') ? false : { hide: true } }] : Object.entries(d).filter(([k]) => ['text', 'title', 'params', 'hold', 'place', 'edges'].includes(k)).flatMap(([k, v]) => (d.id.startsWith('overlay:') && k === 'params' ? Object.entries(v).map(([pk, pv]) => ({ path: `profile.${ownerOf(d.id)}.${pk}`, op: 'set', value: pv, scope: 'this take' })) : [{ path: d.id.split(':')[0], op: 'set', value: { [k]: v } }]));
@@ -770,14 +784,22 @@ route('POST', '/api/takes/{take}/feedback/apply', (req, res, p, url) => {
     applied.push({ id: d.id, action: d.action, changes: ch });
     changes.push(...ch);
   }
-  for (const [k, v] of Object.entries(fb.profile ?? {})) changes.push({ path: `profile.${k}`, op: 'set', value: v, scope: 'this take', source: 'profile' });
+  const takeValues = edits.get(fbKey(p)) ?? {};
+  for (const [k, v] of Object.entries(fb.profile ?? {})) {
+    if (JSON.stringify(takeValues[k]) === JSON.stringify(v)) continue; // like serve: a value edits.json already holds changes nothing
+    takeValues[k] = v;
+    changes.push({ path: `profile.${k}`, op: 'set', value: v, scope: 'this take', source: 'profile' });
+  }
+  edits.set(fbKey(p), takeValues);
   const changed = changes.length > 0;
-  // like serve (feedback.rerun_from): the earliest stage what apply wrote touches, a reject included
-  const STAGE_OF = { cut: 'cut', removed: 'cut', chapter: 'plan', caption: 'captions', graphic: 'graphics', move: 'moves', broll: 'broll', card: 'cards', layout: 'layout', overlay: 'camoverlay', sfx: 'sfx', music: 'audio', ambience: 'audio' };
-  const ORDER = ['plan', 'cut', 'broll', 'cards', 'layout', 'audio', 'moves', 'camoverlay', 'graphics', 'captions', 'sfx'];
-  const touched = [...applied.map((a) => STAGE_OF[a.id.split(':')[0]]), ...(Object.keys(fb.profile ?? {}).length ? ['captions'] : [])].filter(Boolean);
+  // like serve (feedback.rerun_from): the earliest stage what apply wrote touches, a reject included. An overlay's
+  // reject sets <owner>.enabled, which picture reads for the camera overlay; captions.position is read by broll first.
+  const STAGE_OF = { cut: 'cut', removed: 'cut', chapter: 'plan', caption: 'captions', graphic: 'graphics', move: 'moves', broll: 'broll', card: 'cards', layout: 'layout', sfx: 'sfx', music: 'audio', ambience: 'audio' };
+  const stageOf = (id) => (id.startsWith('overlay:') ? (ownerOf(id) === 'camoverlay' ? 'picture' : ownerOf(id)) : STAGE_OF[id.split(':')[0]]);
+  const ORDER = ['ingest', 'analyze', 'transcribe', 'retakes', 'plan', 'cut', 'scan', 'picture', 'broll', 'cards', 'layout', 'audio', 'moves', 'matte', 'skin', 'bokeh', 'camoverlay', 'graphics', 'chapterstrip', 'captions', 'sfx', 'render'];
+  const touched = [...applied.map((a) => stageOf(a.id)), ...(changes.some((c) => c.source === 'profile') ? ['broll'] : [])].filter(Boolean);
   const rerunFrom = changed && touched.length ? ORDER.find((x) => touched.includes(x)) : null;
-  send(res, 200, env('feedback apply', { applied, approved: (fb.decisions ?? []).filter((d) => d.action === 'approve').map((d) => ({ id: d.id })), already: [], conflicts: [], changes, profile_changes: Object.fromEntries(changes.filter((c) => c.path.startsWith('profile.')).map((c) => [c.path.slice(8), c.value])), for_agent: { notes: fb.notes ?? [], text: fb.text ?? null, unmapped: [] }, proposals: [], profile_proposal: {}, edits_changed: changed, edits: path.join(ROOT, p.take, 'edits.json'), dry_run: false, rerun_from: rerunFrom, next: changed ? `rushes run ${p.take}${rerunFrom ? ` --from ${rerunFrom}` : ''}` : null, warnings: [] }));
+  send(res, 200, env('feedback apply', { applied, approved: (fb.decisions ?? []).filter((d) => d.action === 'approve').map((d) => ({ id: d.id })), already, conflicts: [], changes, profile_changes: Object.fromEntries(changes.filter((c) => c.path.startsWith('profile.')).map((c) => [c.path.slice(8), c.value])), for_agent: { notes: fb.notes ?? [], text: fb.text ?? null, unmapped: [] }, proposals: [], profile_proposal: {}, edits_changed: changed, edits: path.join(ROOT, p.take, 'edits.json'), dry_run: false, rerun_from: rerunFrom, next: changed ? `rushes run ${p.take}` : null, warnings: [] }));
 });
 // Like serve (`rushes feedback parse`, #453): a typed direction as proposed changes. The mock knows a few of the
 // parser's forms (remove this, put this back, the captions or the camera to a place); the rest is NOT applied, as

@@ -50,6 +50,8 @@ def test_apply_after_a_reject_or_restore_names_the_rerun(tmp_path, capsys, kind)
     d = env["data"]
     want = {"graphics": "graphics", "cuts": "cut", "removed": "cut"}[kind]
     assert rc == 0 and d["edits_changed"] and d["rerun_from"] == want
-    assert d["next"].endswith(f"--from {want}")
+    # no --from: it only narrows the stages, so an earlier stage an earlier Apply left out of date would be skipped;
+    # without it the cache re-runs every stage that is out of date
+    assert d["next"].startswith("rushes run ") and "--from" not in d["next"]
     rc, env = _cli(capsys, "feedback", "apply", str(take), "--out", str(run))  # nothing new: no re-run
     assert env["data"]["rerun_from"] is None and env["data"]["next"] is None

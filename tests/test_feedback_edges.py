@@ -81,7 +81,7 @@ def test_dragging_an_end_inwards_drops_the_sentences_it_passes():
     p = _pack()
     second = p["cuts"][1]
     r = fb.apply(p, _doc({"id": second["id"], "action": "change", "edges": {"src1": 6.0}}), {"keep": [3]})
-    assert r["edits"]["cut"] == [3] and r["edits"]["keep"] == []
+    assert r["edits"] == {"cut": [3]}  # a list the drag leaves empty leaves the file
 
 
 def test_a_drag_that_passes_no_sentence_middle_changes_nothing_and_says_why():

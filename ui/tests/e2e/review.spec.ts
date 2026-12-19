@@ -93,8 +93,10 @@ test('rejecting a piece and restoring a removed sentence, then Apply, re-runs fr
   await expect(apply).toBeVisible();
   const started = page.waitForRequest((r) => r.method() === 'POST' && /\/api\/takes\/sample-take\/run$/.test(new URL(r.url()).pathname));
   await apply.click();
-  expect((await started).postDataJSON()).toMatchObject({ profile: 'talking-head', from: 'cut' });
-  await expect(page.getByRole('status').filter({ hasText: 'Feedback applied: re-running from cut' })).toBeVisible();
+  const body = (await started).postDataJSON();
+  expect(body).toMatchObject({ profile: 'talking-head' });
+  expect(body.from).toBeUndefined(); // no --from: the cache re-runs every stage that is out of date, not only the cut on
+  await expect(page.getByRole('status').filter({ hasText: 'Feedback applied: re-running the take from cut' })).toBeVisible();
 });
 
 // Edit cuts (#602): the fixture's piece 3 starts at take 12.6 s (output 7.63 s); the removed sentence 2 runs 9.42-11.07 s.
@@ -126,4 +128,32 @@ test('a cut drag that would change nothing is refused with the reason', async ({
   await dragStart(page, 5, 16.4);
   await expect(page.getByRole('status').filter({ hasText: 'That edge stays where it is' })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Shape the video' })).not.toContainText('Piece 5');
+});
+
+// The mock is shared by the file's tests and refuses Apply while a run holds the take (like serve): end it first.
+const cancelRuns = (page: Page) =>
+  page.evaluate(async () => {
+    for (const r of (await (await fetch('/api/runs')).json()).data as { run_id: string; state: string }[])
+      if (r.state === 'running' || r.state === 'paused') await fetch(`/api/runs/${r.run_id}/cancel`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+  });
+
+test('after Apply the drag leaves the pending list and the file, and a second Apply re-runs nothing', async ({ page }) => {
+  await cancelRuns(page);
+  await dragStart(page, 3, 5.1);
+  const shape = page.getByRole('region', { name: 'Shape the video' });
+  await expect(shape).toContainText('Piece 3 starts');
+  const runs: string[] = [];
+  page.on('request', (r) => {
+    if (r.method() === 'POST' && /\/api\/takes\/sample-take\/run$/.test(new URL(r.url()).pathname)) runs.push(r.url());
+  });
+  await page.getByRole('button', { name: /^Apply and re-run/ }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Feedback applied: re-running the take from cut' })).toBeVisible();
+  await expect(shape).not.toContainText('Piece 3 starts');
+  const fb = await page.evaluate(async () => (await (await fetch('/api/takes/sample-take/feedback?profile=talking-head')).json()).data);
+  expect(fb.decisions.find((x: { id: string }) => x.id === 'cut:67c7441daa')).toBeUndefined();
+  expect(runs).toHaveLength(1);
+  await cancelRuns(page);
+  await page.getByRole('button', { name: /^Apply/ }).click(); // a reject an earlier test applied still shows as a vote
+  await expect(page.getByRole('status').filter({ hasText: 'nothing re-runs' })).toBeVisible();
+  expect(runs).toHaveLength(1);
 });

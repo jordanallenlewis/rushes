@@ -308,8 +308,9 @@ export interface CutEntry extends EntryBase {
   frames: number;
   sids: number[];
   text: string;
-  /** Each sentence's take time: a dragged edge keeps a sentence when it passes its middle. */
-  sentences?: { sid: number; src0: number; src1: number }[];
+  /** Each sentence's whole take time (a split sentence runs past the piece): a dragged edge keeps a sentence when it
+   * passes the middle of the part inside the piece. `reasons`: the cut flags that drop it unless edits.json keeps it. */
+  sentences?: { sid: number; src0: number; src1: number; reasons?: string[] }[];
 }
 export interface RemovedEntry extends EntryBase {
   sid: number;
@@ -458,11 +459,14 @@ export interface DirectionAnswer {
 /** `rushes feedback apply` data (the parts the studio reads). */
 export interface FeedbackApplied {
   applied: { id: string; action: string }[];
+  /** Entries the applied-log already holds (applied by an earlier Apply): skipped. */
+  already?: { id: string; action: string }[];
   conflicts: { id: string; message: string; fix?: string }[];
   changes: { path: string; op: string; value: unknown; source?: string }[];
   edits_changed: boolean;
   next: string | null;
-  /** The earliest stage the applied changes touch (null when nothing changed): where the re-run starts. */
+  /** The earliest stage the applied changes touch (null when nothing changed). The re-run itself starts at the first
+   * stage that is out of date, which can be earlier (an earlier Apply whose run failed). */
   rerun_from?: string | null;
   /** Decisions apply could not turn into an edit, each with why (nothing was applied for them). */
   for_agent?: { unmapped?: { id: string; reason: string }[] };
