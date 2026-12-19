@@ -285,6 +285,12 @@ SPEC: dict[str, dict[str, tuple]] = {
             "at most 40 terms.",
             {"items": {"type": S}},
         ),
+        "batched": (
+            S,
+            "faster-whisper batched decoding over padded speech clips of at most 30 s: auto = on CUDA only (on a CPU it "
+            "is slower than one window after another), on, off.",
+            {"enum": ["auto", "on", "off"]},
+        ),
         "sentence_gap": (F, "A pause longer than this (s) also ends a sentence once it has 4+ words.", {"minimum": 0}),
         "verbatim": (
             S,
@@ -2155,6 +2161,11 @@ TOP: dict[str, tuple] = {
         {"items": {"type": S}},
     ),
     "changelog": (L, "One line per edit, newest last, so the format's evolution stays readable.", {"items": {"type": S}}),
+    "locks": (
+        L,
+        'Keys the creator settled for every video (an "always" note writes one); profile explain marks them [locked].',
+        {"items": {"type": S}},
+    ),
     "provenance": (
         D,
         "Where imported values came from: dotted key -> source (written by rushes style import; profile explain shows it).",

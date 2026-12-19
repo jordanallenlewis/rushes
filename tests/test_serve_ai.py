@@ -22,7 +22,7 @@ from .test_agent_detect import program  # noqa: E402
 from .test_serve_api import AUTH, make_client  # noqa: E402
 
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="the stand-in programs are shell scripts")
-SECRET = "sk-test-not-a-real-key-0123456789"
+SECRET = "placeholder-value-for-tests"
 
 
 class FakeModelServer(BaseHTTPRequestHandler):
@@ -71,6 +71,7 @@ def setup(tmp_path, monkeypatch, server):
     known = (AgentCLI("demo", "demo-agent", login_args=("login", "status")), AgentCLI("absent", "absent-agent"))
     monkeypatch.setattr(detect.agents, "__defaults__", (known, 5.0))
     monkeypatch.delenv(llm.DETECT_ENV, raising=False)
+    monkeypatch.delenv(detect.DETECT_ENV, raising=False)  # the suite turns agent detection off
     monkeypatch.delenv("RUSHES_AGENT_GUARD", raising=False)
     monkeypatch.delenv(detect.DETECT_ENV, raising=False)  # conftest turns it off for every other test
     for p in ai.PROVIDERS:

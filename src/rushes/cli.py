@@ -220,6 +220,22 @@ def cmd_style(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_select(args: argparse.Namespace) -> int:
+    from .pipeline import Ctx  # noqa: PLC0415
+    from .select_compare import compare  # noqa: PLC0415
+
+    take = Path(args.take).resolve()
+    if not take.is_dir():
+        raise RushesError("usage", f"take folder not found: {take}", fix="pass the folder that holds the take's video file")
+    prof = _load(args)
+    data = compare(Ctx(take=take, outdir=_outdir(take, prof.name, args.out), profile=prof), int(args.height))
+    if data["identical"]:
+        _out(args, data, "SAME: the earned-value selector keeps the same sentences as today's cut; nothing to compare")
+    else:
+        _out(args, data, f"A: {data['A']}\nB: {data['B']}\nwatch both, pick one, then open the key: {data['key']}")
+    return 0
+
+
 def cmd_status(args: argparse.Namespace) -> int:
     from .pipeline import STAGE_NAMES, Ctx, load_schedule, load_state  # noqa: PLC0415
 
@@ -1556,6 +1572,17 @@ def build_parser() -> argparse.ArgumentParser:
     q.add_argument("--force", action="store_true", help="replace a profile of that name (its files are kept as .bak-<time>)")
     q.add_argument("--json", action="store_true")
     q.set_defaults(fn=cmd_style)
+
+    p = sub.add_parser("select", help="the earned-value selector: compare writes a blinded A/B pair of cut proxies")
+    select_commands = p.add_subparsers(dest="action", required=True)
+    q = select_commands.add_parser(
+        "compare", help="today's cut and the earned-value cut as proxies A and B in random order; key.json says which"
+    )
+    q.add_argument("take")
+    common(q)
+    q.add_argument("--out", help="run folder (default <take>/_rushes/<profile>)")
+    q.add_argument("--height", type=int, choices=[360, 480, 720], default=360, help="proxy height (default 360)")
+    q.set_defaults(fn=cmd_select)
 
     p = sub.add_parser("status", help="stage table for a take")
     p.add_argument("take")

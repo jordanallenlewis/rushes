@@ -524,6 +524,8 @@ def explain(prof: Profile) -> list[tuple[str, Any, str]]:
         )
         if k in prof.provenance:
             label += f" (imported from {prof.provenance[k]})"
+        if k in (prof.values.get("locks") or []):
+            label += " [locked]"
         rows.append((k, prof.values[k], label))
     return rows
 

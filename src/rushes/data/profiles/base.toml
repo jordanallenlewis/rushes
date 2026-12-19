@@ -61,6 +61,7 @@ model = "small"
 whisper_cpp_model = ""
 language = "en"
 vocabulary = []  # names and terms sent to the recogniser (with lint.proper spellings)
+batched = "auto"  # faster-whisper batched decoding over padded speech clips: auto = CUDA only
 sentence_gap = 1.6
 verbatim = "auto"
 align = "auto"

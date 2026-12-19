@@ -43,7 +43,8 @@ The whole `[scan]` section.
 
 - Input: `work/edl.json`, `work/sentences.json`, `work/ingest.json` (OCR samples the main rush at its picture offset).
 - `work/scan.json`: `{enabled, policy, hits, review}`. Each hit has a kind (`secret`, `pii`, `word`), the rule name, the matched text, and the sentence id or source time.
-- With `on_hit = "cut"` the stage rewrites `work/edl.json` without the hit sentences.
+- With `on_hit = "cut"` the stage rewrites `work/edl.json` without the hit sentences. It checks every sentence of the transcript, not only the kept ones, and records the dropped ones in `work/scan.json` (`dropped_sentences`, with the `transcript_digest` they belong to). The cut applies them after every `keep` in `edits.json`, so a keep cannot bring a sentence with a secret back, and a cut re-run leaves it out too.
+- `work/scan.json` `prohibited`: the source spans `[t0, t1, why]` no output may read (`scan` for a dropped sentence, `redact` for a redaction box).
 - `work/redact.json`: `{boxes: [{rush, t0, t1, x, y, w, h, origin}]}`. Boxes are normalised to the source frame; `t0`/`t1` are **output** seconds (source time mapped through the EDL, so a hit that spans a cut becomes one box per kept piece). `origin` is `ocr` or `edits`. OCR boxes are padded by `scan.redact_pad`; boxes from `edits.json` are used as given.
 - `work/scan.json` also has `redacted`: the blurred hits with their rule and a masked match (the fixed placeholder `[masked]`: neither text nor length); the secret text is not written for them. `qa` lists them under `info.redactions`.
 - `work/scan_frames/` holds the frames used for OCR.

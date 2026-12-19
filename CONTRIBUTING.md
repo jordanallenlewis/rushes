@@ -68,7 +68,8 @@ While you work, run only what you touched, for example `uv run pytest -q tests/t
 Tests that assert a time or CPU budget carry `@pytest.mark.budget`; CI runs them alone after the parallel suite
 (`pytest -m "not budget" -n auto`, then `pytest -m budget`), so a test that only measures speed never shares the CPU.
 The self-hosted runners share their machine with heavier work at a lower priority, so there the budgets are looser
-(`RUSHES_E2E_BUDGET_S`, `RUSHES_SMOKE_CPU_BUDGET_S`, `RUSHES_DRAFT_CPU_RATIO`); GitHub-hosted runs keep the defaults.
+(`RUSHES_E2E_BUDGET_S`, `RUSHES_SMOKE_CPU_BUDGET_S`); GitHub-hosted runs keep the defaults. The draft test counts the
+stages the draft skips instead of timing it, with one loose CPU bound that holds on every runner.
 
 To see the tool work end to end, run the sample take (renders a video, about a minute on a laptop CPU):
 `uv run rushes run examples/sample-take --profile talking-head`; the result lands in
@@ -218,7 +219,7 @@ All of these must be green on the PR (fast tier) and again in the merge queue (f
 | Check | What it runs | Locally |
 |---|---|---|
 | `lint` | `ruff check` and `ruff format --check` on `src` and `tests` | `uv run ruff check src tests && uv run ruff format --check src tests` |
-| `test (3.11)`, `test (3.13)` | on Python 3.11 (with the model extras) and 3.13. Fast tier: the unit tests. Full tier: the whole suite incl. the end-to-end sample take (CPU), then the time/CPU budgets | fast: `uv run pytest -q -n auto -m "not budget and not e2e and not smoke"`; full: `uv run pytest -q -n auto -m "not budget" && uv run pytest -q -m budget` |
+| `test (3.11)`, `test (3.13)` | on Python 3.11 and 3.13 (with the model extras and coverage). Fast tier: the unit tests. Full tier: the whole suite incl. the end-to-end sample take (CPU), then the time/CPU budgets | fast: `uv run pytest -q -n auto -m "not budget and not e2e and not smoke"`; full: `uv run pytest -q -n auto -m "not budget" && uv run pytest -q -m budget` |
 | `coverage` | changed lines under `src/` at least 80% covered (diff-cover). Enforced in the merge queue (against the queue's base, with the end-to-end tests counted) and with `full-ci`; on a plain PR it only reports, since lines only the end-to-end edit reaches look uncovered by units alone | `uv run --with pytest-cov pytest -q -n auto --cov=rushes --cov-report=xml && uvx diff-cover coverage.xml --compare-branch origin/main --include 'src/*'` |
 | `ui` | the web UI: licence check, `svelte-check`, Vitest, build, Playwright smoke tests | see `ui/README.md` |
 | `secrets` | `scripts/scrub_check.sh` and gitleaks | `scripts/scrub_check.sh` |
