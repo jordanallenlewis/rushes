@@ -99,8 +99,13 @@ strip_style = "pill"
 
 [cut]
 engine = "words"
+target_s = 60.0              # highlights engine: the length of the edit
+shot_min_s = 2.0
+shot_max_s = 6.0
+include = []                 # highlights engine: [[start, end], ...] seconds that are always in the edit
 selector = "off"             # earned-value: drop sentences that do not pay for their screen time (opt-in)
 selector_density = 0.015
+selector_target_s = 0.0      # earned-value: about this long (s); 0 = no target
 max_pause = 0.9              # a natural rhythm, not maximum tightness: shorter pauses stay as spoken
 pre_roll = 0.35
 post_roll = 0.45
@@ -354,6 +359,9 @@ clean_repeats = true
 style = "clean"
 highlight = "auto"   # spoken / keywords / both; auto follows style (highlight = spoken, clean = keywords)
 keyword_colour = ""  # highlight = both: the keywords' colour; empty = a light tint opposite the accent
+animate = "none"     # how a cue enters: none / fade / pop / bounce / rise
+case = "as_spoken"   # burned-in letter case: as_spoken / upper / lower (cue files stay as spoken)
+show = "cue"         # cue = the phrase; word = only the spoken word, one at a time
 max_chars = 32
 lines = 2
 size = 0.05          # v0.3: heavier and a touch larger, readable over bright windows (was 0.045, regular weight)
@@ -466,6 +474,16 @@ style = "face"
 position = "auto"
 series_text = ""
 accent = "auto"
+
+[thumbnails.poster]         # style = "poster": one real frame, one to three big words on it
+look = "bold"               # bold / outline / thin
+text = ""                   # a fixed headline, accent words in *asterisks*; empty = the creative headline
+max_words = 3
+font = ""                   # anton / inter / a font file / an installed family; empty = the brand font, else the look's
+position = "auto"
+accent = "auto"
+crop = "frame"              # frame / detail (a close-up on the busiest part)
+number = ""                 # a corner badge, e.g. a step number
 
 [thumbnails.creative]
 provider = "auto"

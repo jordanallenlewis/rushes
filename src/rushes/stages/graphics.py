@@ -58,6 +58,7 @@ import math
 import re
 import shutil
 import subprocess
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -489,9 +490,18 @@ def _cues(ctx: Ctx) -> tuple[list[dict], list[dict]]:
             co = co or {}
             template = str(co.get("template") or f"stat-card/{style}")
             kind = template.split("/", 1)[0]
-            times = _phrase_times(ow, phrase)
             params = {"title": co.get("title", ""), "subtitle": co.get("subtitle", "")}
             ch = co.get("hold")
+            if co.get("at") is not None:  # at a moment of the recording, not a phrase: footage with little speech
+                at = float(co["at"])
+                t_out = to_output(pieces, at)
+                if t_out is None:
+                    skipped.append({"kind": kind, "reason": f"callout {phrase!r}: {at:g} s of the recording is not in the edit"})
+                else:
+                    add(kind, template, params, t_out, f"callout {phrase!r} at {at:g} s", {"t": round(at, 6)},
+                        cue_hold=float(ch) if ch else None)  # fmt: skip
+                continue
+            times = _phrase_times(ow, phrase)
             for t in times:
                 src = to_take(pieces, t)
                 anchor = {"t": round(src, 6)} if src is not None else None
@@ -585,6 +595,20 @@ def _anchor_box(anchor: str, w: float, h: float) -> tuple[float, float, float, f
     return (x, y, w, h)
 
 
+def box_pixels(size: Sequence[float], W: int, H: int) -> tuple[int, int]:
+    """A template box ``(w, h)`` (shares of a landscape frame) in even pixels on a ``W`` x ``H`` frame.
+
+    On a portrait frame the box keeps the shape it has on a 16:9 frame of the same short side (as wide as the title-safe
+    width allows), instead of becoming a narrow, tall box whose text overflows; a full-frame box stays the whole frame.
+    """
+    sw, sh = float(size[0]), float(size[1])
+    if H <= W or (sw >= 1.0 - 1e-9 and sh >= 1.0 - 1e-9):
+        return max(2, round(sw * W / 2) * 2), max(2, round(sh * H / 2) * 2)
+    w = round(sw * W * 16 / 9 / 2) * 2
+    safe = math.floor(W * (1 - 2 * MARGIN_X) / 2) * 2
+    return max(2, min(w, safe)), max(2, round(sh * W / 2) * 2)
+
+
 def full_frame(cue: dict) -> bool:
     """The cue's template box is the whole frame (a full-frame end card)."""
     return float(cue["size"][0]) >= 1.0 - 1e-9 and float(cue["size"][1]) >= 1.0 - 1e-9
@@ -605,8 +629,7 @@ def place(
     An anchor whose box would enter the band is moved clear of it first (`caption_band.clear_of`: slid beside it, or
     lifted to sit just above it; never shrunk, the card is drawn at its template size); each move that wins is
     appended to ``notes`` (``anchor``, ``how``, ``from``, ``to``). Boxes are ``(x, y, w, h)`` normalised to the frame."""
-    w_px = max(2, round(float(cue["size"][0]) * W / 2) * 2)
-    h_px = max(2, round(float(cue["size"][1]) * H / 2) * 2)
+    w_px, h_px = box_pixels(cue["size"], W, H)
     w, h = min(1.0, w_px / W), min(1.0, h_px / H)
     if full_frame(cue):  # a full-frame card replaces the picture: nothing to keep clear of
         return (0.0, 0.0, 1.0, 1.0)
@@ -706,22 +729,41 @@ def _trim_clip(clip: Path, head: int, tail: int, frames: int) -> int:
 
 
 def _extra_for(c: dict, extra: dict) -> dict:
-    """``extra`` for one cue: the brand accent is dropped (the template's own kept) when the template paints text in the
-    accent and the brand accent reads under the lint's contrast against the template's surface."""
-    accent = (extra.get("colors") or {}).get("accent")
-    if not accent:
+    """``extra`` for one cue, its brand colours checked against the template like the template lint does.
+
+    The brand card colour (``colors.card``) becomes the template's surface, keeping the template's own transparency,
+    unless the template's text reads under the lint's contrast on it (the template's surface is kept). The brand accent
+    is dropped (the template's own kept) when the template paints text in the accent and it reads under that contrast
+    against the surface in use."""
+    brand = extra.get("colors") or {}
+    if not brand:
         return extra
     tdir = Path(c["template_dir"])
-    if not accent_is_text((tdir / "index.html").read_text()):
-        return extra
-    surface = (load_spec(tdir).get("colors") or {}).get("surface", "")
-    worst = surface_contrast(accent, surface)
-    if worst is not None and worst >= MIN_CONTRAST:
-        return extra
-    log(
-        f"graphics: {c['id']}: brand accent {accent} is too faint as text on {c['template']} ({worst or 0:.2f}); template accent kept"
-    )
-    return {k: v for k, v in extra.items() if k != "colors"}
+    spec = load_spec(tdir).get("colors") or {}
+    surface = spec.get("surface", "")
+    colors: dict[str, str] = {}
+    card = brand.get("card")
+    if card:
+        alpha = surface[7:9] if len(surface) == 9 else ""
+        worst = surface_contrast(spec.get("text", "#ffffff"), card + alpha)
+        if worst is not None and worst >= MIN_CONTRAST:
+            surface = colors["surface"] = card + alpha
+        else:
+            log(
+                f"graphics: {c['id']}: brand card colour {card} leaves the text of {c['template']} too faint; template surface kept"
+            )
+    accent = brand.get("accent")
+    if accent:
+        worst = surface_contrast(accent, surface)
+        if not accent_is_text((tdir / "index.html").read_text()) or (worst is not None and worst >= MIN_CONTRAST):
+            colors["accent"] = accent
+        else:
+            log(
+                f"graphics: {c['id']}: brand accent {accent} is too faint as text on {c['template']} ({worst or 0:.2f}); "
+                "template accent kept"
+            )
+    rest = {k: v for k, v in extra.items() if k != "colors"}
+    return rest | ({"colors": colors} if colors else {})
 
 
 def _backdrop(ctx: Ctx, fps: float, W: int, H: int, memo: dict) -> tuple[Path, dict] | None:
@@ -938,9 +980,10 @@ def graphics(ctx: Ctx) -> None:
             return
     named = (ctx.p("graphics.engine", "auto") or "auto") != "auto"
     brand = ctx.profile.section("brand_values")
-    extra: dict[str, Any] = {"scale": H / 1080}
-    if brand.get("accent_color"):
-        extra["colors"] = {"accent": brand["accent_color"]}
+    extra: dict[str, Any] = {"scale": min(W, H) / 1080}  # the short side: a portrait card is not drawn 1.8x
+    colours = {k: brand[b] for k, b in (("accent", "accent_color"), ("card", "card_color")) if brand.get(b)}
+    if colours:
+        extra["colors"] = colours
     if brand.get("font") and brand.get("font_dir"):
         extra |= {"font_family": brand["font"], "font_dir": str(brand["font_dir"])}
     gdir.mkdir(parents=True, exist_ok=True)
@@ -1006,7 +1049,9 @@ def graphics(ctx: Ctx) -> None:
         else:
             bd = None
         if bd is not None and screen is None:
-            surface = (load_spec(Path(c["template_dir"])).get("colors") or {}).get("surface", "")
+            surface = (params.get("colors") or {}).get("surface") or (load_spec(Path(c["template_dir"])).get("colors") or {}).get(
+                "surface", ""
+            )
             params["colors"] = {**(params.get("colors") or {}), "surface": _see_through(surface)}
         req = GraphicsReq(
             Path(c["template_dir"]),

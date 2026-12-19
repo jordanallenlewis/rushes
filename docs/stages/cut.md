@@ -10,20 +10,54 @@ With an intro clip and `intro.place = "after_hook"`, cut also chooses the hook b
 
 ## Status
 
-**Full** for the three engines: word-boundary cutting from the transcript, silence detection, and auto-editor. Speaker-driven multicam switching (cut to whoever is talking, for podcasts and interviews) is on the roadmap.
+**Full** for the four engines: word-boundary cutting from the transcript, silence detection, auto-editor, and highlights (the best moments by picture and sound, to a set length). Speaker-driven multicam switching (cut to whoever is talking, for podcasts and interviews) is on the roadmap.
 
 ## Why this tool
 
-The default `words` engine cuts on word boundaries from the transcript, so it never slices through a word and it can drop whole sentences. Every engine's result goes through the same validator: whole sentences only, no boundary inside a kept word, no pause left above `max_pause`, no stutter pieces, frame-accurate boundaries. A cut that fails validation stops the run and is written to `work/edl.json` under `reject`. The `silence`, `auto-editor` and `none` engines build their pieces without the transcript, so a sentence the scan dropped (`scan.on_hit = "cut"`) is cut out of their pieces as well, and no piece grows back into it.
+The default `words` engine cuts on word boundaries from the transcript, so it never slices through a word and it can drop whole sentences. Every engine's result goes through the same validator: whole sentences only, no boundary inside a kept word, no pause left above `max_pause`, no stutter pieces, frame-accurate boundaries. A cut that fails validation stops the run and is written to `work/edl.json` under `reject`. The `silence`, `auto-editor`, `highlights` and `none` engines build their pieces without the transcript, so a sentence the scan dropped (`scan.on_hit = "cut"`) is cut out of their pieces as well, and no piece grows back into it.
 
 | Engine | When to use it |
 |---|---|
 | `words` | Speech with a transcript (default). |
 | `silence` | No transcript, or music-only footage. Uses ffmpeg `silencedetect`. |
 | `auto-editor` | Audio analysis by auto-editor (Unlicense), read back from its timeline export. |
+| `highlights` | Action footage, little or no speech (a workshop, a sports or space recording with radio talk), or a long take that must come down to a set length. Chooses `cut.target_s` seconds by picture and sound. |
 | `none` | Keep everything. |
 
-If `words` is selected but the transcript is empty, the stage switches to `silence` and logs it.
+If `words` is selected but the transcript is empty, the stage switches to `silence` and logs it. When the silence
+engine finds nothing louder than `cut.silence_db` (a quiet take with no words), it keeps the whole take with a review
+warning instead of failing with an empty edit.
+
+### The highlights engine
+
+`cut.engine = "highlights"` makes an edit of `cut.target_s` seconds (default 60) from the best moments of the take, in
+shots of `cut.shot_min_s` to `cut.shot_max_s` seconds (default 2 to 6) played in source order. It needs no transcript
+(`src/rushes/highlights.py`). Every quarter second of the take gets a score from four signals, each ranked within the
+take so a loud or busy take is judged against itself:
+
+| Signal | From | Weight |
+|---|---|---|
+| picture | analyze's activity: the mean luma change per second (`work/analysis.json`) | 0.45 |
+| loudness | the level of `work/voice.wav`: the sound of the action | 0.25 |
+| onsets | how far the level rises over the second before: a hit, a spark, a start | 0.15 |
+| speech | a sentence of the transcript covers it | 0.15 |
+
+A signal that does not vary over the take (no picture analysis, digital silence, no transcript) drops out and the
+others share its weight. Shots are taken best first: the window with the highest mean score that stays inside one
+picture scene (across a hard cut only to finish a sentence) and never starts or ends inside a spoken sentence (the shot grows to hold the
+whole sentence, up to three times `cut.shot_max_s`, or leaves it out; longer sentences are used, whole, only when the
+edit would otherwise stay under half the target). Each new shot keeps at least `cut.shot_max_s`
+away from the shots already taken, so the edit covers the whole take, unless the best window next to one scores
+clearly higher (0.1 on the 0-1 scale). Moments named in `cut.include` (the ignition, the finish line) are taken first
+and count towards the target. A take no longer than the target plus one shortest shot is kept whole.
+
+Shots start and end mid-action, so the edit fades up from and down to black over `cut.edge_fade`. The shots and the
+weights used are in `work/highlights.json`. Captions, moves, music and the rest of the pipeline work on the result as
+on any other edit: a sentence inside a shot is kept whole and captioned.
+
+```bash
+rushes run <take> --profile vlog --set cut.engine=highlights --set cut.target_s=45 --set cut.shot_max_s=3
+```
 
 Alternatives:
 
@@ -40,7 +74,11 @@ Alternatives:
 
 | Key | Default | Meaning |
 |---|---|---|
-| `cut.engine` | `"words"` | `words`, `silence`, `auto-editor` or `none`. |
+| `cut.engine` | `"words"` | `words`, `silence`, `auto-editor`, `highlights` or `none`. |
+| `cut.target_s` | `60` | `highlights` engine: the length of the edit (seconds). |
+| `cut.shot_min_s` | `2.0` | `highlights` engine: the shortest shot (seconds). |
+| `cut.shot_max_s` | `6.0` | `highlights` engine: the longest shot (seconds); a shot grows past it only to hold a whole sentence. |
+| `cut.include` | `[]` | `highlights` engine: moments that are always in the edit, `[[start, end], ...]` in seconds of the recording. |
 | `cut.max_pause` | `0.9` | Pauses longer than this (seconds) are tightened (before 0.3.1: 0.75). |
 | `cut.pre_roll` | `0.35` | Seconds kept before speech starts (breath) at internal cuts. |
 | `cut.post_roll` | `0.45` | Seconds kept after speech ends (beat) at every cut (before: 0.32). A tightened pause keeps `pre_roll + post_roll` (0.8 s). |
@@ -217,6 +255,12 @@ pay for their screen time. The selector solves this exactly, per chapter, with o
 - **Linked sentences:** a sentence that starts with "this", "it" or "they" needs the one before it. A sentence
   that starts with "but", "only" or "unless" stays with the claim before it.
 - **Repeats:** near-repeats in a chapter cost the weaker telling.
+- **Target length:** `cut.selector_target_s = 60` brings a long talk to about 60 s. The target is turned into speech
+  time at the baseline's own ratio of speech to edit (pauses counted at most `cut.max_pause`, as the cut tightens
+  them) and shared out over the chapters by their length; each chapter keeps between 90 % and all of its share, and
+  within that the sentences with the highest earned value. Fixed sentences still stay, so the edit can come out a
+  little longer when they alone exceed a share. A baseline already under the target is not touched. For footage with
+  little speech, use `cut.engine = "highlights"` (it picks by picture and sound) instead.
 
 The drops go in before user keeps, the edge passes run again, and the result is intersected with the baseline, so
 the selector can only ever remove sentences. Privacy drops still apply after every keep. If the result fails

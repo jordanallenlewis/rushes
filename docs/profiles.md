@@ -74,6 +74,7 @@ font_dir = "fonts"            # relative to this file; fonts must allow redistri
 text_color = "#FFFFFF"
 outline_color = "#101010"
 accent_color = "#F2C14E"
+card_color = "#1B2230"         # surface of the graphics cards; empty = the template's
 credits = "Music: <track> by <artist> (CC BY 4.0)"
 
 [brand.links]

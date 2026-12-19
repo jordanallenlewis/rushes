@@ -1,0 +1,354 @@
+"""The poster thumbnail style (``thumbnails.style = "poster"``): one real frame, full bleed, and one to three big words.
+
+Where the band style (`rushes.thumbs.band`) frames its line on a solid band, the poster puts the words straight on the
+picture, so the footage is the thumbnail. Everything here is deterministic and never generates or reshapes a pixel of
+the subject:
+
+- **Frame:** one real frame, cover-cropped to the canvas (a face stays inside the crop). ``crop = "detail"`` crops in
+  on the busiest part of the frame instead (the highest blurred gradient energy: sparks, a tool, a menu), at most
+  ``DETAIL_ZOOM`` of the frame, for a close-up or a screenshot crop.
+- **Look:** ``bold`` = heavy type, white with accent words, over a soft dark gradient from the edge it sits at;
+  ``outline`` = the accent words as hollow letters in a bright accent stroke with a glow (the rest solid white), over a
+  darker gradient; ``thin`` = a dark, quiet grade (the frame dimmed, a vignette) and light, widely spaced type with a
+  thin rule above it.
+- **Words:** at most ``max_words`` (default 3), upper case, on one line, or two balanced lines when that makes the
+  letters clearly bigger. Accent words are kept when the line is shortened.
+- **Font:** the bundled Anton (heavy) or Inter, a font file, or an installed family looked up with fontconfig
+  (``fc-match``); empty = the brand font when one is set, else the look's own (Anton, or Inter for thin).
+- **Number:** an optional badge in the left corner away from the words (a step number, an episode), in the accent
+  colour.
+
+`render_poster` returns the image, a JSON-ready brief and its gates: ``clear_of_faces`` (no word over a face),
+``text_contrast`` (WCAG contrast of the text against the brightest picture behind it, at least ``MIN_CONTRAST``) and
+``legible_at_168`` (OCR at 168x94 when an OCR engine is installed, else the glyph height there).
+"""
+
+from __future__ import annotations
+
+import re
+import shutil
+import subprocess
+from pathlib import Path
+from typing import Any
+
+import cv2
+import numpy as np
+from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont
+
+from .band import (
+    FEED_SIZE,
+    MIN_GLYPH_PX_168,
+    BandResult,
+    _ocr_reads,
+    _overlaps,
+    contrast_ratio,
+    cover_crop,
+    dominant_accent,
+    lift_for_contrast,
+    parse_hex,
+)
+
+FONTS = Path(__file__).parents[1] / "data" / "fonts"
+BUNDLED = {"anton": FONTS / "Anton-Regular.ttf", "inter": FONTS / "Inter-700.woff2", "inter-regular": FONTS / "Inter-400.woff2"}
+LOOKS = ("bold", "outline", "thin")
+DEFAULT_ACCENT = {"bold": (255, 204, 0), "outline": (255, 120, 20), "thin": (170, 200, 255)}
+TEXT_WIDTH = {"bold": 0.9, "outline": 0.9, "thin": 0.86}  # of the canvas width the longest line may fill
+# the tallest a line's letters may be, of the canvas height (thin: still over a 9 px glyph on a 168 px tile)
+TEXT_HEIGHT = {"bold": 0.34, "outline": 0.34, "thin": 0.12}
+TRACKING = {"bold": 0.0, "outline": 0.02, "thin": 0.2}  # extra space between letters, of the font size
+SHADE = {"bold": 0.72, "outline": 0.8, "thin": 0.55}  # how far the picture behind the words is darkened
+EDGE_INSET = 0.07  # of the canvas height between the text block and the top or bottom edge
+DETAIL_ZOOM = 0.6  # crop = detail: the crop's height, of the frame's
+MIN_CONTRAST = 4.5
+WHITE = (255, 255, 255)
+_WORD = re.compile(r"[^\s]+")
+
+
+def resolve_font(name: str, base: Path | None = None, look: str = "bold") -> tuple[Path, str | None]:
+    """The font file for ``name`` and a notice when it fell back: a bundled name (anton, inter, inter-regular), a font
+    file (relative to ``base``), or an installed family (``fc-match``). Empty = the look's own."""
+    default = BUNDLED["inter-regular"] if look == "thin" else BUNDLED["anton"]
+    name = (name or "").strip()
+    if not name:
+        return default, None
+    if name.lower() in BUNDLED:
+        return BUNDLED[name.lower()], None
+    path = Path(name).expanduser()
+    if not path.is_absolute() and base is not None:
+        path = base / path
+    if path.suffix.lower() in (".ttf", ".otf", ".woff2", ".woff", ".ttc"):
+        return (path, None) if path.exists() else (default, f"font file not found: {name}; used {default.name}")
+    if shutil.which("fc-match"):
+        try:
+            out = subprocess.run(["fc-match", "-f", "%{file}|%{family}", name], capture_output=True, text=True, timeout=10)
+            file, _, family = out.stdout.partition("|")
+            wanted = name.lower().split(":")[0]
+            if file and Path(file).exists() and any(wanted == f.strip().lower() for f in family.split(",")):
+                return Path(file), None
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return default, f"font {name!r} is not installed; used {default.name}"
+
+
+def trim_words(words: list[str], accent: set[int], max_words: int) -> tuple[list[str], set[int]]:
+    """At most ``max_words``, keeping the accent words and the words around them (a short headline is a phrase)."""
+    if len(words) <= max_words:
+        return words, accent
+    first = min(accent) if accent else 0
+    start = max(0, min(first, len(words) - max_words))
+    kept = words[start : start + max_words]
+    return kept, {i - start for i in accent if start <= i < start + max_words}
+
+
+def detail_crop(frame: np.ndarray, canvas: tuple[int, int], faces: list[list[float]]) -> tuple[int, int, int, int]:
+    """A canvas-aspect crop ``DETAIL_ZOOM`` of the frame high, centred on its busiest region (blurred gradient energy),
+    kept inside the frame; with a face, the face-led cover crop instead."""
+    height, width = frame.shape[:2]
+    if faces:
+        return cover_crop(width, height, canvas, faces)
+    aspect = canvas[0] / canvas[1]
+    crop_h = round(min(height, width / aspect) * DETAIL_ZOOM)
+    crop_w = min(width, round(crop_h * aspect))
+    gray = cv2.cvtColor(np.asarray(frame, np.uint8), cv2.COLOR_RGB2GRAY).astype(np.float32)
+    energy = cv2.magnitude(cv2.Sobel(gray, cv2.CV_32F, 1, 0), cv2.Sobel(gray, cv2.CV_32F, 0, 1))
+    energy = cv2.GaussianBlur(energy, (0, 0), max(4.0, crop_h / 6))
+    cy, cx = np.unravel_index(int(np.argmax(energy)), energy.shape)
+    x0 = int(np.clip(round(cx - crop_w / 2), 0, width - crop_w))
+    y0 = int(np.clip(round(cy - crop_h / 2), 0, height - crop_h))
+    return x0, y0, crop_w, crop_h
+
+
+def _line_size(font: ImageFont.FreeTypeFont, text: str, tracking: float) -> tuple[float, int, int]:
+    """Width (with tracking), top and bottom of a line's ink."""
+    left, top, right, bottom = font.getbbox(text)
+    extra = tracking * font.size * max(0, len(text) - 1)
+    return right - left + extra, top, bottom
+
+
+def _fit(font_path: Path, lines: list[str], width: float, height: float, tracking: float) -> ImageFont.FreeTypeFont:
+    """The largest font whose every line fits ``width`` and whose letters are at most ``height`` tall."""
+    low, high = 4, 1200
+    while low < high:
+        size = (low + high + 1) // 2
+        font = ImageFont.truetype(str(font_path), size)
+        fits = True
+        for text in lines:
+            w, top, bottom = _line_size(font, text, tracking)
+            if w > width or bottom - top > height:
+                fits = False
+                break
+        if fits:
+            low = size
+        else:
+            high = size - 1
+    return ImageFont.truetype(str(font_path), low)
+
+
+def _layout(
+    words: list[str], font_path: Path, canvas: tuple[int, int], look: str
+) -> tuple[list[list[int]], ImageFont.FreeTypeFont]:
+    """Word indexes per line (one line, or two balanced ones when that makes the letters clearly bigger) and the font."""
+    width, height = canvas
+    one = [list(range(len(words)))]
+    font = _fit(font_path, [" ".join(words)], width * TEXT_WIDTH[look], height * TEXT_HEIGHT[look], TRACKING[look])
+    if len(words) < 2:
+        return one, font
+    best = min(range(1, len(words)), key=lambda k: abs(len(" ".join(words[:k])) - len(" ".join(words[k:]))))
+    two = [list(range(best)), list(range(best, len(words)))]
+    texts = [" ".join(words[i] for i in row) for row in two]
+    per_line = TEXT_HEIGHT[look] * (1.0 if look == "thin" else 0.62)  # thin type is small enough for two full lines
+    font2 = _fit(font_path, texts, width * TEXT_WIDTH[look], height * per_line, TRACKING[look])
+    return (two, font2) if font2.size > font.size * 1.15 else (one, font)
+
+
+def _draw_word(draw: ImageDraw.ImageDraw, xy: tuple[float, float], word: str, font, fill, tracking: float, **kw) -> float:  # noqa: ANN001
+    """Draw ``word`` letter by letter when it is tracked; returns its advance."""
+    if not tracking:
+        draw.text(xy, word, font=font, fill=fill, **kw)
+        return font.getlength(word)
+    x, y = xy
+    for ch in word:
+        draw.text((x, y), ch, font=font, fill=fill, **kw)
+        x += font.getlength(ch) + tracking * font.size
+    return x - xy[0] - tracking * font.size
+
+
+def render_poster(
+    frame: np.ndarray,
+    canvas: tuple[int, int],
+    words: list[str],
+    accent_index: set[int],
+    *,
+    faces: list[list[float]] | None = None,
+    look: str = "bold",
+    position: str = "auto",
+    accent: str = "auto",
+    font: Path | None = None,
+    number: str = "",
+    crop: str = "frame",
+    max_words: int = 3,
+    ocr: bool = True,
+) -> BandResult:
+    """Render one poster thumbnail from a real ``frame`` (HxWx3 uint8). ``faces``: face boxes ``[x, y, w, h]`` in frame
+    pixels. ``position``: auto, top or bottom (where the words sit). ``accent``: auto (the frame's hue) or ``#RRGGBB``."""
+    frame = np.asarray(frame, np.uint8)
+    if frame.ndim != 3 or frame.shape[2] != 3:
+        raise ValueError("frame must be an HxWx3 uint8 array")
+    if not words:
+        raise ValueError("the poster needs at least one word")
+    look = look if look in LOOKS else "bold"
+    words, accent_index = trim_words([w.upper() for w in words], set(accent_index), max(1, int(max_words)))
+    font_path = font or resolve_font("", look=look)[0]
+    width, height = canvas
+    faces = [list(map(float, box[:4])) for box in faces or []]
+    x0, y0, crop_w, crop_h = (detail_crop if crop == "detail" else lambda f, c, fa: cover_crop(f.shape[1], f.shape[0], c, fa))(
+        frame, canvas, faces
+    )
+    image = Image.fromarray(frame[y0 : y0 + crop_h, x0 : x0 + crop_w]).resize((width, height), Image.Resampling.LANCZOS)
+    if look == "thin":  # dark and quiet: dimmed, a little desaturated, a vignette
+        image = ImageEnhance.Brightness(ImageEnhance.Color(image).enhance(0.8)).enhance(0.62)
+        yy, xx = np.mgrid[0:height, 0:width]
+        r = np.hypot((xx - width / 2) / (width / 2), (yy - height / 2) / (height / 2))
+        vignette = np.clip(1.0 - 0.45 * np.clip(r - 0.35, 0, None) ** 1.5, 0.35, 1.0)
+        image = Image.fromarray((np.asarray(image, np.float32) * vignette[..., None]).astype(np.uint8))
+    else:
+        image = ImageEnhance.Color(ImageEnhance.Contrast(image).enhance(1.1)).enhance(1.15)
+    scale = width / crop_w
+    canvas_faces = [[(b[0] - x0) * scale, (b[1] - y0) * scale, b[2] * scale, b[3] * scale] for b in faces]
+
+    rows, fnt = _layout(words, font_path, canvas, look)
+    tracking = TRACKING[look]
+    gap = round(fnt.size * 0.12)
+    sizes = [_line_size(fnt, " ".join(words[i] for i in row), tracking) for row in rows]
+    block_h = sum(b - t for _w, t, b in sizes) + gap * (len(rows) - 1)
+    inset = round(height * EDGE_INSET)
+    rule_room = round(fnt.size * 0.5) if look == "thin" else 0
+    spots = {"bottom": height - inset - block_h, "top": inset + rule_room}
+    gray = cv2.cvtColor(np.asarray(image, np.uint8), cv2.COLOR_RGB2GRAY).astype(np.float32)
+    energy = cv2.magnitude(cv2.Sobel(gray, cv2.CV_32F, 1, 0), cv2.Sobel(gray, cv2.CV_32F, 0, 1))
+    costs: dict[str, float] = {}
+    for side, top in spots.items():
+        rect = (0, int(top), width, int(top + block_h))
+        costs[side] = round(
+            100.0 * sum(_overlaps(rect, b) for b in canvas_faces)
+            + float(energy[rect[1] : rect[3]].mean()) / max(float(energy.mean()), 1e-6),
+            4,
+        )
+    side = position if position in spots else min(costs, key=lambda s: (costs[s], s != "bottom"))
+    block_top = spots[side]
+
+    # the shade behind the words: full from the edge they sit at to the far side of the words, then a soft fade
+    pixels = np.asarray(image, np.float32)
+    ys = np.arange(height, dtype=np.float32)
+    fade = inset * 2.2
+    if side == "bottom":
+        shade = np.clip((ys - (block_top - fade)) / fade, 0, 1)
+    else:
+        shade = np.clip(((block_top + block_h + fade) - ys) / fade, 0, 1)
+    pixels *= 1.0 - SHADE[look] * (shade**1.5)[:, None, None]
+    out = Image.fromarray(np.clip(pixels, 0, 255).astype(np.uint8))
+    under = np.asarray(out, np.uint8)[int(block_top) : int(block_top + block_h)].reshape(-1, 3)
+    bright = np.argsort(under.astype(np.float32) @ np.array([0.2126, 0.7152, 0.0722]))[int(len(under) * 0.95) :]
+    worst = tuple(int(v) for v in under[bright].mean(0).round()) if len(bright) else (0, 0, 0)
+
+    picked = parse_hex(accent) if accent != "auto" else dominant_accent(frame)
+    accent_rgb = lift_for_contrast(picked or DEFAULT_ACCENT[look], worst, MIN_CONTRAST)
+
+    layer = Image.new("RGBA", canvas, (0, 0, 0, 0))
+    draw = ImageDraw.Draw(layer)
+    stroke = max(3, round(fnt.size * 0.06))
+    y = block_top
+    space = fnt.getlength(" ") + tracking * fnt.size
+    for row, (line_w, top, bottom) in zip(rows, sizes):
+        x = (width - line_w) / 2
+        for i in row:
+            colour = accent_rgb if i in accent_index else WHITE
+            if look == "outline" and (i in accent_index or not accent_index):
+                ring = Image.new("RGBA", canvas, (0, 0, 0, 0))
+                ImageDraw.Draw(ring).text(
+                    (x, y - top), words[i], font=fnt, fill=(0, 0, 0, 0), stroke_width=stroke, stroke_fill=(*accent_rgb, 255)
+                )
+                glow = ring.filter(ImageFilter.GaussianBlur(stroke * 2.5))
+                layer = Image.alpha_composite(Image.alpha_composite(Image.alpha_composite(layer, glow), glow), ring)
+                draw = ImageDraw.Draw(layer)
+                advance = fnt.getlength(words[i])
+            else:
+                advance = _draw_word(draw, (x, y - top), words[i], fnt, (*colour, 255), tracking)
+            x += advance + space
+        y += bottom - top + gap
+    if look == "thin":  # a thin rule over the words
+        rule_w = max(s[0] for s in sizes) * 0.35
+        ry = block_top - rule_room * 0.6
+        draw.line(
+            [(width / 2 - rule_w / 2, ry), (width / 2 + rule_w / 2, ry)], fill=(*accent_rgb, 230), width=max(2, height // 360)
+        )
+    shadow = layer.filter(ImageFilter.GaussianBlur(max(2, fnt.size // 24)))
+    shadow_alpha = np.asarray(shadow, np.uint8)[..., 3].astype(np.float32) * (0.55 if look != "thin" else 0.3)
+    dark = Image.fromarray(np.dstack([np.zeros((height, width, 3), np.uint8), shadow_alpha.astype(np.uint8)]), "RGBA")
+    composed = Image.alpha_composite(Image.alpha_composite(out.convert("RGBA"), dark), layer)
+    if number:
+        badge_d = round(height * 0.26)
+        bx = round(height * 0.06)  # in the corner away from the words
+        by = bx if side == "bottom" else height - bx - badge_d
+        bd = ImageDraw.Draw(composed)
+        bd.ellipse(
+            [bx, by, bx + badge_d, by + badge_d],
+            fill=(*accent_rgb, 255),
+            outline=(255, 255, 255, 255),
+            width=max(3, badge_d // 28),
+        )
+        nfont = _fit(BUNDLED["anton"], [number], badge_d * 0.62, badge_d * 0.56, 0.0)
+        left, top, right, bottom = nfont.getbbox(number)
+        bd.text(
+            (bx + (badge_d - (right - left)) / 2 - left, by + (badge_d - (bottom - top)) / 2 - top),
+            number,
+            font=nfont,
+            fill=(16, 16, 16, 255),
+        )
+    result = composed.convert("RGB")
+
+    ink_h = max(b - t for _w, t, b in sizes)
+    cap_168 = ink_h * FEED_SIZE[0] / width
+    reads = _ocr_reads(result, words) if ocr else None
+    text_rgb = [accent_rgb if i in accent_index else WHITE for i in range(len(words))]
+    contrast = min(contrast_ratio(c, worst) for c in text_rgb)
+    block = (0, int(block_top), width, int(block_top + block_h))
+    metrics: dict[str, Any] = {
+        "look": look,
+        "position": side,
+        "position_costs": costs,
+        "lines": len(rows),
+        "words": len(words),
+        "accent_words": len(accent_index),
+        "accent": "#{:02x}{:02x}{:02x}".format(*accent_rgb),
+        "font": font_path.name,
+        "font_size": fnt.size,
+        "text_contrast": round(float(contrast), 3),
+        "glyph_height_px_at_168": round(float(cap_168), 2),
+        "ocr_at_168": reads,
+        "faces_under_text": sum(_overlaps(block, b) for b in canvas_faces),
+        "crop": [x0, y0, crop_w, crop_h],
+        "number": number or None,
+    }
+    gates = {
+        "clear_of_faces": metrics["faces_under_text"] == 0,
+        "text_contrast": contrast >= MIN_CONTRAST,
+        "legible_at_168": bool(reads) if reads is not None else cap_168 >= MIN_GLYPH_PX_168,
+    }
+    brief = {
+        "schema": "rushes.thumb-poster/1",
+        "canvas": {"width": width, "height": height},
+        "frame_crop": [x0, y0, crop_w, crop_h],
+        "look": look,
+        "text": {
+            "words": words,
+            "accent_words": sorted(accent_index),
+            "accent": metrics["accent"],
+            "font": font_path.name,
+            "size": fnt.size,
+            "position": side,
+            "lines": [[words[i] for i in row] for row in rows],
+        },
+        "number": number or None,
+    }
+    return BandResult(result, brief, metrics, gates)
