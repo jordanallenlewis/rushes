@@ -61,18 +61,18 @@ asr = ["faster-whisper>=1.2", "requests>=2.32"]   # MIT; CPU int8 or CUDA. reque
 cut = ["auto-editor>=29"]                           # Unlicense
 audio = ["ffmpeg-normalize>=1.30", "pyloudnorm>=0.1.1"]  # MIT, MIT
 cinetic = ["skia-python>=87.6", "uharfbuzz>=0.39"]  # BSD-3-Clause, Apache-2.0; Cinetic Studio itself is installed from its upstream (graphics/cinetic)
-matte = ["onnxruntime>=1.18", "onnxconverter-common>=1.16", "mediapipe>=0.10.14"]  # MIT x2, Apache-2.0
+matte = ["onnxruntime>=1.18", "onnxconverter-common>=1.16", "mediapipe>=1.4.0"]  # MIT x2, Apache-2.0
 ocr = ["rapidocr>=3.0", "onnxruntime>=1.18", "pytesseract>=0.3.13"]  # Apache-2.0, MIT, Apache-2.0 (tesseract is external)
 audiotag = ["onnxruntime>=1.18"]                    # MIT; rushes style audio sound classes (CED-Base ONNX, Apache-2.0)
 align = ["onnxruntime>=1.18"]                       # MIT; CTC word alignment (wav2vec2-base-960h ONNX, Apache-2.0)
-face = ["onnxruntime>=1.18", "mediapipe>=0.10.14"]  # MIT, Apache-2.0 (YuNet runs on onnxruntime; no OpenCV needed)
+face = ["onnxruntime>=1.18", "mediapipe>=1.4.0"]  # MIT, Apache-2.0 (YuNet runs on onnxruntime; no OpenCV needed)
 thumbs = ["pymatting>=1.1.12"]                       # MIT; optional ML foreground estimation (uses numba)
 # graphics: the thumbnail and card scorecard's feed-size OCR. HyperFrames itself is a pinned Node program, installed by
 # `rushes tools install hyperframes` (Node >= 22.19), never a Python dependency.
 graphics = ["rapidocr>=3.0", "onnxruntime>=1.18", "pytesseract>=0.3.13"]  # Apache-2.0, MIT, Apache-2.0
-cards = ["playwright>=1.65.3,<1.66", "h11>=0.14,<1"]  # Apache-2.0, MIT; browser installed explicitly by the user
-publish = ["google-api-python-client>=2.100", "google-auth-oauthlib>=1.2"]  # Apache-2.0
-llm-anthropic = ["anthropic>=0.40"]                 # MIT
+cards = ["playwright>=1.66.0,<1.67", "h11>=0.14,<1"]  # Apache-2.0, MIT; browser installed explicitly by the user
+publish = ["google-api-python-client>=2.204.1", "google-auth-oauthlib>=1.2"]  # Apache-2.0
+llm-anthropic = ["anthropic>=2.20.0"]                 # MIT
 # generate-local: local image generation, incl. the thumbnail scene model (local:flux2-klein; weights via `hf download`)
 generate-local = ["diffusers>=0.43", "torch>=2.2", "transformers>=4.56", "accelerate>=1.10"]  # Apache-2.0, BSD-3-Clause, Apache-2.0 x2
 gpu = ["torch>=2.2"]                                # BSD-3-Clause; skin and bokeh frames on a GPU (CUDA, ROCm, MPS, XPU builds from pytorch.org)
@@ -161,7 +161,7 @@ markers = [
 ]
 
 [dependency-groups]
-dev = ["pytest>=8", "ruff>=0.6", "hypothesis>=6.100", "ty", "pytest-xdist>=3.8", "mcp>=2.3,<3", "httpx>=0.27"]  # pytest-xdist, execnet, mcp: MIT; httpx (BSD-3): the serve test client
+dev = ["pytest>=8", "ruff>=0.17.7", "hypothesis>=6.173.2", "ty", "pytest-xdist>=3.9.0", "mcp>=2.3,<3", "httpx>=0.27"]  # pytest-xdist, execnet, mcp: MIT; httpx (BSD-3): the serve test client
 # The optional earshot sound-effect provider (MIT, docs/generate.md), installed from its upstream repository at the
 # v1.0.0 commit: `uv sync --group earshot`. A dependency group, not an extra: PyPI rejects a published package whose
 # metadata names a git URL, and the PyPI project called "earshot" is an unrelated library. Nothing of it is vendored.
