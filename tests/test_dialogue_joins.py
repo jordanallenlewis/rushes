@@ -7,7 +7,7 @@ import soundfile as sf
 from rushes import trims
 from rushes.audio.soundscape import accent_peak, mix_sfx
 from rushes.stages.audio import splice_pcm
-from rushes.stages.cut import StageFailed, protect_joins
+from rushes.stages.cut import StageFailed, protect_joins, tighten_joins
 from rushes.stages.qa import QARun, accent_offset, delivery_audio_gates, dialogue_change, word_end_drops
 from rushes.stages.render import fill_tail
 from rushes.trims import envelope
@@ -375,3 +375,46 @@ def test_an_aligned_filler_opening_a_dropped_sentence_leaves_room_for_the_releas
     pieces = [dict(src0=0.0, src1=1.1), dict(src0=4.95, src1=6.0)]
     protect_joins(pieces, words, {0, 2}, {0: 0, 1: 1, 2: 1, 3: 2}, set(), set(), env, 30, 0.15)
     assert 1.0 + trims.TAIL <= pieces[0]["src1"] < 1.9
+
+
+def _stranded_and(pause, pre=0.35, post=0.45, **extra):
+    """ "data," ends at 1.0; ``pause`` s later a stranded "um" the cut drops; "Next" opens the next piece at 5.0."""
+    on = 1.0 + pause
+    words = [dict(i=0, w="data,", t0=0.5, t1=1.0), dict(i=1, w="um", t0=on, t1=on + 0.2)]
+    words += [dict(i=2, w="discard", t0=3.5, t1=3.9), dict(i=3, w="Next", t0=5.0, t1=5.5)]
+    env = np.full(700, -60.0)
+    for a, b in ((0.5, 1.0), (on, on + 0.2), (3.5, 3.9), (5.0, 5.5)):
+        env[round(a * 100) : round(b * 100)] = -20
+    pieces = [dict(src0=0.2, src1=on + 0.2 + post), dict(src0=5.0 - pre, src1=5.9)]
+    sent_of, removed, kept = {0: 0, 1: 0, 2: 1, 3: 2}, set(), {0, 2}
+    E = dict(max_pause=0.9, pre_roll=pre, post_roll=post, **extra)
+    protect_joins(pieces, words, kept, sent_of, removed, set(), env, 30, 0.15)
+    before = pieces[0]["src1"] - 1.0 + 5.0 - pieces[1]["src0"]
+    tighten_joins(pieces, words, kept, sent_of, removed, env, 30, E)
+    return before, pieces[0]["src1"] - 1.0 + 5.0 - pieces[1]["src0"], removed, pieces
+
+
+def test_the_pause_before_a_dropped_hesitation_is_tightened():
+    # A fresh install's own transcript of the sample take: the pause before the dropped word stayed at the end of the
+    # piece, and the finished edit stopped at QA's ``pauses`` (1.2 s).
+    before, after, removed, _ = _stranded_and(0.88)
+    assert removed == {1} and before > 1.2
+    assert after == pytest.approx(0.8, abs=2 / 30)
+
+
+def test_a_join_within_the_limit_is_left_alone():
+    before, after, _, _ = _stranded_and(0.5)
+    assert before == after <= 0.9
+
+
+def test_a_key_point_keeps_its_longer_pause():
+    _, after, _, _ = _stranded_and(0.7, key_sids={0}, key_pause=1.1, key_post=0.65)
+    assert after > 0.9 + 1 / 30
+
+
+@pytest.mark.parametrize("pause", [round(0.14 + 0.04 * k, 2) for k in range(20)])
+@pytest.mark.parametrize("pre,post", [(0.35, 0.45), (0.1, 0.12), (0.0, 0.0)])
+def test_no_join_is_longer_than_the_limit_or_cuts_the_last_word(pause, pre, post):
+    _, after, _, pieces = _stranded_and(pause, pre, post)
+    assert after <= 0.9 + 1 / 30 + 1e-3
+    assert pieces[0]["src1"] >= 1.0 + trims.TAIL - 1e-3 and pieces[1]["src0"] <= 5.0
