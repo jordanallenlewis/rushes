@@ -18,7 +18,7 @@ a hard cut, except to finish a sentence), never starting or ending inside a spok
 sentence, up to ``SENTENCE_GROW`` x the longest shot, or gives it up; longer sentences are used, whole, only when the
 edit would otherwise stay under half the target), kept at least one longest shot away from the shots already
 taken so the edit covers the whole take (unless that costs more than ``SPREAD_SLACK`` of mean score: then the best
-window next to one wins), until the target is filled. A take no longer than the target plus one shortest shot is kept whole.
+window next to one wins), until the target is filled. Moments named in ``cut.include`` are taken first. A take no longer than the target plus one shortest shot is kept whole.
 
 Pure functions; the cut stage reads the inputs and places the pieces (``rushes.stages.cut``).
 """
@@ -124,8 +124,11 @@ def choose(
     shot_max_s: float,
     scenes: Sequence[float] = (),
     sentences: Sequence[dict] = (),
+    include: Sequence[Sequence[float]] = (),
 ) -> list[dict]:
-    """The chosen shots in source order: ``{"src0", "src1", "sids", "score"}`` (``score``: the shot's mean step score)."""
+    """The chosen shots in source order: ``{"src0", "src1", "sids", "score"}`` (``score``: the shot's mean step score).
+    ``include``: ``[start, end]`` moments that are always in the edit, as given (a sentence at their edges is finished);
+    they count towards the target and the rest is chosen around them."""
     shot_max_s = max(shot_max_s, shot_min_s)
     sents = sorted(sentences, key=lambda s: float(s["t0"]))
 
@@ -141,9 +144,16 @@ def choose(
         scene_of[min(c, n) :] += 1
     lmax, lmin = max(1, round(shot_max_s / STEP)), max(1, round(shot_min_s / STEP))
     picks: list[tuple[float, float, float]] = []
-    total = 0.0
     barred = np.zeros(n, dtype=bool)  # steps whose windows cannot be a shot without splitting a sentence
     grow = SENTENCE_GROW * shot_max_s
+    for a, b in sorted((max(0.0, float(a)), min(duration, float(b))) for a, b in include):
+        if b - a <= 0:
+            continue
+        a, b = _sentence_edges(a, b, sents, math.inf, duration)
+        if picks and a < picks[-1][1]:
+            a, b = picks[-1][0], max(b, picks.pop()[1])
+        picks.append((a, b, float(np.mean(score[int(a / STEP) : max(int(a / STEP) + 1, math.ceil(b / STEP))]))))
+    total = sum(b - a for a, b, _ in picks)
 
     def best_window(gap: float, want: int) -> tuple[int, int, float] | None:
         blocked = barred.copy()

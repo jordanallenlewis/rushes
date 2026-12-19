@@ -136,7 +136,10 @@ def highlight_pieces(ctx: Ctx, duration: float, sents: list[dict]) -> list[dict]
     target = float(ctx.p("cut.target_s", 60.0))
     lo, hi = float(ctx.p("cut.shot_min_s", 2.0)), float(ctx.p("cut.shot_max_s", 6.0))
     scenes = [float(x["t"]) for x in main.get("scenes") or []]
-    pieces = highlights.choose(duration, score, target_s=target, shot_min_s=lo, shot_max_s=hi, scenes=scenes, sentences=sents)
+    include = ctx.p("cut.include", []) or []
+    pieces = highlights.choose(
+        duration, score, target_s=target, shot_min_s=lo, shot_max_s=hi, scenes=scenes, sentences=sents, include=include
+    )
     jsave(
         ctx.w("highlights.json"),
         {"target_s": target, "shot_s": [lo, hi], "weights": used, "shots": pieces, "source_s": round(duration, 3)},

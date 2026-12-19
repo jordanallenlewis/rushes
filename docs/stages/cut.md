@@ -48,7 +48,8 @@ picture scene (across a hard cut only to finish a sentence) and never starts or 
 whole sentence, up to three times `cut.shot_max_s`, or leaves it out; longer sentences are used, whole, only when the
 edit would otherwise stay under half the target). Each new shot keeps at least `cut.shot_max_s`
 away from the shots already taken, so the edit covers the whole take, unless the best window next to one scores
-clearly higher (0.1 on the 0-1 scale). A take no longer than the target plus one shortest shot is kept whole.
+clearly higher (0.1 on the 0-1 scale). Moments named in `cut.include` (the ignition, the finish line) are taken first
+and count towards the target. A take no longer than the target plus one shortest shot is kept whole.
 
 Shots start and end mid-action, so the edit fades up from and down to black over `cut.edge_fade`. The shots and the
 weights used are in `work/highlights.json`. Captions, moves, music and the rest of the pipeline work on the result as
@@ -77,6 +78,7 @@ Alternatives:
 | `cut.target_s` | `60` | `highlights` engine: the length of the edit (seconds). |
 | `cut.shot_min_s` | `2.0` | `highlights` engine: the shortest shot (seconds). |
 | `cut.shot_max_s` | `6.0` | `highlights` engine: the longest shot (seconds); a shot grows past it only to hold a whole sentence. |
+| `cut.include` | `[]` | `highlights` engine: moments that are always in the edit, `[[start, end], ...]` in seconds of the recording. |
 | `cut.max_pause` | `0.9` | Pauses longer than this (seconds) are tightened (before 0.3.1: 0.75). |
 | `cut.pre_roll` | `0.35` | Seconds kept before speech starts (breath) at internal cuts. |
 | `cut.post_roll` | `0.45` | Seconds kept after speech ends (beat) at every cut (before: 0.32). A tightened pause keeps `pre_roll + post_roll` (0.8 s). |

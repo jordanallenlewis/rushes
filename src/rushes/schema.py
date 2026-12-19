@@ -404,6 +404,13 @@ SPEC: dict[str, dict[str, tuple]] = {
             "highlights engine: the longest shot (s); a shot grows past it, up to three times, only to hold a whole sentence.",
             {"minimum": 0.25, "maximum": 120},
         ),
+        "include": (
+            L,
+            "highlights engine: moments of the recording that are always in the edit, as [start, end] in seconds, e.g. "
+            "[[8, 15], [505, 515]]. They count towards target_s and the other shots are chosen around them; a spoken "
+            "sentence at their edges is finished.",
+            {"items": {"type": "array", "items": {"type": F, "minimum": 0}, "minItems": 2, "maxItems": 2}},
+        ),
         "selector": (
             S,
             "earned-value = after today's cut, drop the sentences whose value (salience, story, a fragment's emptiness) "

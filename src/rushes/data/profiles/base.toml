@@ -102,6 +102,7 @@ engine = "words"
 target_s = 60.0              # highlights engine: the length of the edit
 shot_min_s = 2.0
 shot_max_s = 6.0
+include = []                 # highlights engine: [[start, end], ...] seconds that are always in the edit
 selector = "off"             # earned-value: drop sentences that do not pay for their screen time (opt-in)
 selector_density = 0.015
 selector_target_s = 0.0      # earned-value: about this long (s); 0 = no target

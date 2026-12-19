@@ -134,3 +134,18 @@ def test_no_sentence_is_split_and_no_shots_overlap_on_random_takes():
             for s in sentences:
                 for edge in (shot["src0"], shot["src1"]):
                     assert not s["t0"] + 0.01 < edge < s["t1"] - 0.01, (seed, shot, s)
+
+
+def test_included_moments_are_always_in_the_edit_and_count_towards_the_target():
+    duration = 500.0
+    score = np.zeros(int(duration / highlights.STEP))
+    score[800:1200] = 1.0  # the busiest part, 200-300 s, is not where the moments are
+    sents = [{"id": 3, "t0": 494.0, "t1": 497.0}]
+    shots = highlights.choose(
+        duration, score, target_s=40.0, shot_min_s=2.0, shot_max_s=5.0, sentences=sents, include=[[490, 495], [8, 12], [10, 15]]
+    )
+    spans = [(s["src0"], s["src1"]) for s in shots]
+    assert spans[0] == (8.0, 15.0) and spans[-1] == (490.0, 497.0)  # merged; the sentence at the edge is finished
+    assert shots[-1]["sids"] == [3]
+    assert 40.0 <= sum(b - a for a, b in spans) < 42.0  # over by less than one shortest shot
+    assert all(200 <= a < b <= 300 for a, b in spans[1:-1])

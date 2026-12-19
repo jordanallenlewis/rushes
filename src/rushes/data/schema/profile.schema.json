@@ -721,6 +721,19 @@
      "minimum": 0.25,
      "maximum": 120
     },
+    "include": {
+     "type": "array",
+     "description": "highlights engine: moments of the recording that are always in the edit, as [start, end] in seconds, e.g. [[8, 15], [505, 515]]. They count towards target_s and the other shots are chosen around them; a spoken sentence at their edges is finished.",
+     "items": {
+      "type": "array",
+      "items": {
+       "type": "number",
+       "minimum": 0
+      },
+      "minItems": 2,
+      "maxItems": 2
+     }
+    },
     "selector": {
      "type": "string",
      "description": "earned-value = after today's cut, drop the sentences whose value (salience, story, a fragment's emptiness) does not pay for their screen time; it only ever removes sentences from today's cut, user keeps and privacy drops win, and a cut that fails validation falls back to today's (work/selection.json lists the drops). Words engine only; ignored by screen-tutorial. off = today's cut.",
