@@ -13,6 +13,7 @@
   rushes review <take-dir> --profile ...            review pack for agents: strips at each cut, gate table
   rushes signoff cut|look|package|status <take-dir>  staged sign-off before the final render (review.signoff)
   rushes review-pack <take-dir> --profile ...       every decision of the edit with a stable id (work/draft/review.json)
+  rushes style-match <take-dir> --profile ...       score the edit against the profile's style.targets
   rushes feedback apply <take-dir> --profile ...    map <take>/feedback.json (decisions by id) onto edits.json
   rushes feedback save <take-dir> --file F          check a feedback file against the pack and write it (show reads it)
   rushes publish <take-dir> --profile ...           upload (private by default, read back)
@@ -1468,6 +1469,30 @@ def cmd_review_pack(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_style_match(args: argparse.Namespace) -> int:
+    from . import review_pack, style_match  # noqa: PLC0415
+    from .overlays import live  # noqa: PLC0415
+    from .pipeline import Ctx  # noqa: PLC0415
+
+    take = Path(args.take).resolve()
+    prof = _load(args)
+    ctx = Ctx(take=take, outdir=_outdir(take, prof.name, args.out), profile=prof)
+    p = review_pack.build(
+        ctx.outdir,
+        take=take,
+        max_chars=int(prof.get("captions.max_chars", 32)),
+        lines=int(prof.get("captions.lines", 1)),
+        live=lambda owner: live(ctx, owner),
+    )
+    try:
+        r = style_match.score(p, prof.get("style.targets") or {})
+    except ValueError as e:
+        raise RushesError("usage", str(e), fix="see style.targets in docs/profile-reference.md") from None
+    r["profile"], r["pack"] = prof.name, p["path"]
+    _out(args, r, style_match.text_report(r), warnings=p["warnings"])
+    return 0
+
+
 def cmd_feedback(args: argparse.Namespace) -> int:
     from . import feedback  # noqa: PLC0415
     from .pipeline import Ctx  # noqa: PLC0415
@@ -1507,7 +1532,18 @@ def cmd_feedback(args: argparse.Namespace) -> int:
         lines = [f"proposed: {c['say']} (re-run from {c['stage']})" for c in d["changes"]] or [d["message"]]
         _out(args, d, "\n".join(lines), warnings=d.get("warnings") or [])
         return 0
-    d = feedback.apply_to_run(ctx, prof, force=args.force, dry_run=args.dry_run, llm=args.propose)
+    if args.draft and (args.dry_run or args.propose):
+        raise RushesError(
+            "usage", "--draft renders the v2 proxy of what was applied", fix="drop --dry-run / --propose, or drop --draft"
+        )
+    if args.draft:
+        try:
+            d = feedback.apply_and_draft(ctx, prof, lambda: _load(args), height=args.height or 480, force=args.force)
+        except RushesError as e:
+            e.stage = e.stage or ctx.failed
+            raise
+    else:
+        d = feedback.apply_to_run(ctx, prof, force=args.force, dry_run=args.dry_run, llm=args.propose)
     lines = [f"{'would apply' if d['dry_run'] else 'applied'} {len(d['applied'])}, approved {len(d['approved'])}, "]
     lines[0] += f"already applied {len(d['already'])}, conflicts {len(d['conflicts'])}"
     lines += [f"  {c['source']}: {c['op']} {c['path']} {json.dumps(c['value'])}" for c in d["changes"]]
@@ -1527,6 +1563,11 @@ def cmd_feedback(args: argparse.Namespace) -> int:
     lines += [f"  text: {fa['text']}"] if fa["text"] else []
     lines += [f"  proposed {p['id']}: {p['action']}" for p in d["proposals"]]
     lines += [f"  proposed profile {k} = {json.dumps(v)}" for k, v in d["profile_proposal"].items()]
+    if "v2" in d:
+        v = d["v2"]
+        lines.append(f"V2: {v['file']} ({v['width']}x{v['height']}, {d['seconds']['total']} s; review proxy, never out/)")
+        lines.append(f"look first ({len(d['review'])} moments, most likely wrong first; the edit is unchanged):")
+        lines += [f"  {r['t0']:.1f}-{r['t1']:.1f} s: {'; '.join(r['why'])} ({r['clip']})" for r in d["review"]]
     if d["next"]:
         lines.append(f"next: {d['next']}")
     _out(args, d, "\n".join(lines), warnings=d["warnings"])
@@ -1813,6 +1854,16 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(fn=cmd_review_pack)
 
     p = sub.add_parser(
+        "style-match",
+        help="score a run against the profile's style.targets (cuts per minute, zooms, B-roll, captions ...): each "
+        "target measured on the review pack, the keys that move it, 0-100 overall",
+    )
+    p.add_argument("take")
+    common(p)
+    p.add_argument("--out", help="run folder (default <take>/_rushes/<profile>)")
+    p.set_defaults(fn=cmd_style_match)
+
+    p = sub.add_parser(
         "feedback",
         help="apply <take>/feedback.json (approve / reject / change by decision id) to edits.json, each change with its "
         "id; a decision changed since review is a conflict: exit 0, listed in data.conflicts (check it). save --file "
@@ -1832,6 +1883,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--text", help="parse: the direction in plain words, e.g. 'hold the map two seconds longer'")
     p.add_argument("--at", type=float, help="parse: the playhead, output seconds (what 'this' is when nothing is selected)")
     p.add_argument("--id", help="parse: the selected decision id (what 'this' is)")
+    p.add_argument(
+        "--draft", action="store_true", help="apply: then render the v2 review proxy (work/draft/draft.mp4) in the same call"
+    )
+    p.add_argument("--height", type=int, choices=[480, 720], help="--draft: proxy height (default 480)")
     p.set_defaults(fn=cmd_feedback)
 
     p = sub.add_parser(
@@ -1895,8 +1950,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("agent", help="run your own logged-in agent CLI with the Rushes tools (spike)")
     p.add_argument("--prompt", required=True, help="what to ask the agent")
-    p.add_argument("--adapter", help="claude-code (default; or RUSHES_AGENT) or fake")
-    p.add_argument("--max-turns", type=int, default=8, help="turn limit passed to the agent (default 8)")
+    p.add_argument("--adapter", help="claude-code (default; or RUSHES_AGENT), codex or fake")
+    p.add_argument(
+        "--max-turns",
+        type=int,
+        default=8,
+        help="turn limit passed to the agent (default 8); codex has no turn limit, so only --timeout bounds it",
+    )
     p.add_argument("--timeout", type=float, default=3600.0, help="stop the session after this many seconds (default 3600)")
     p.add_argument("--model", help="model name passed to the agent program")
     p.add_argument("--cwd", help="working folder of the session (default: the current folder)")
