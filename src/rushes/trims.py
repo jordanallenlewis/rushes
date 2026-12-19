@@ -177,6 +177,7 @@ def detect(
         a += 1
     if false_starts:
         for w0, w1 in _restarts(words, nw, content, covered, lang, max_restart_words, run_on):
+            w0 = _with_opener(w0, w1, nw, fil, covered, sent_of)
             found.append(_cand(words, "false_start", w0, w1))
             covered.update(range(w0, w1 + 1))
     if fillers:
@@ -262,6 +263,25 @@ def _restarts(
             continue
         p += 1
     return out
+
+
+OPENERS = frozenset({"and", "so", "but", "or", "well"})  # words that only lead into what follows
+
+
+def _with_opener(w0: int, w1: int, nw: list[str], fil: list[bool], covered: set[int], sent_of: dict[int, int] | None) -> int:
+    """The first word of an abandoned run, moved back over the words that led into it ("and" before "we are seeing the
+    impacts of those.") when the run is all the rest of its sentence: left alone, that word becomes a piece of its own
+    between two cuts. A sentence that keeps any other word keeps its opener too."""
+    if not sent_of or sent_of.get(w1) == sent_of.get(w1 + 1):
+        return w0
+    first, k = w0, w0 - 1
+    while k >= 0 and sent_of.get(k) == sent_of.get(w0):
+        if k in covered or not (fil[k] or nw[k] in OPENERS):
+            return w0
+        if not fil[k]:
+            first = k
+        k -= 1
+    return first
 
 
 def _cand(words: list[dict], reason: str, w0: int, w1: int) -> dict:
