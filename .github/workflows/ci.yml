@@ -175,7 +175,7 @@ jobs:
     # version without WhisperModel(revision=...), and 1.2 imports requests, which no dependency of the asr extra brought.
     # Not a required check yet; add an extra here with the tests that load it.
     name: lowest (${{ matrix.extra }})
-    runs-on: ${{ (github.repository_id != '1489458432' || vars.CI_HOSTED == 'true') && 'ubuntu-latest' || fromJSON('["self-hosted","linux","x64","box-public"]') }}
+    runs-on: ubuntu-latest
     permissions: {contents: read}
     timeout-minutes: 20
     strategy:
