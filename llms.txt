@@ -22,7 +22,7 @@ Key facts:
 ## Start
 
 - [README](https://github.com/jordanallenlewis/rushes/blob/main/README.md): what Rushes does, a 60-second quick start, features, FAQ
-- [Install](https://github.com/jordanallenlewis/rushes/blob/main/README.md#install): Python 3.11+, FFmpeg, pip, pipx, uv or the container image
+- [Install](https://github.com/jordanallenlewis/rushes/blob/main/docs/how-to/install.md): Linux, macOS and Windows, Python 3.11+, FFmpeg, pipx, uv or the container image, and what each extra adds
 - [First video tutorial](https://github.com/jordanallenlewis/rushes/blob/main/docs/tutorials/first-video.md): the CC0 sample take from raw footage to a checked master
 
 ## Use cases
