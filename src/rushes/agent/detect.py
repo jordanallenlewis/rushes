@@ -6,6 +6,7 @@ slow or broken program is a row in the report, never an error.
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
@@ -17,7 +18,9 @@ from .. import procs
 from . import ADAPTERS
 
 TIMEOUT_S = 5.0  # per call: some of these programs start a JavaScript or Python runtime first
-_VERSION = re.compile(r"\d+\.\d+(?:\.\d+)?(?:[-+.][0-9A-Za-z.-]+)?")
+DETECT_ENV = "RUSHES_AGENT_DETECT"  # "0" starts no agent program for the process (the test suite sets it)
+# A whole token such as 1.2, v1.2.3 or 1.2.3-beta.1; never part of an IP address, a path or a host name.
+_VERSION = re.compile(r"(?<![\w.])v?(\d+\.\d+(?:\.\d+)?(?:[-+][0-9A-Za-z]+(?:\.[0-9A-Za-z]+)?)?)(?!\.?\w)")
 
 
 @dataclass(frozen=True)
@@ -63,7 +66,7 @@ def _version(path: str, timeout: float) -> tuple[str | None, str | None]:
     if r.returncode != 0:
         return None, f"`--version` exited with code {r.returncode}"
     m = _VERSION.search(r.stdout or "")
-    return (m.group(0), None) if m else (None, "`--version` printed no version number")
+    return (m.group(1), None) if m else (None, "`--version` printed no version number")
 
 
 def _login(path: str, args: tuple[str, ...], timeout: float) -> str:
@@ -92,22 +95,36 @@ def _inspect(cli: AgentCLI, timeout: float) -> dict[str, Any]:
     }
 
 
+def off() -> str | None:
+    """Why no agent program may be started in this process, or None."""
+    if os.environ.get(DETECT_ENV, "1").strip().lower() in ("0", "false", "no", "off"):
+        return f"not checked ({DETECT_ENV}=0)"
+    if os.environ.get("RUSHES_AGENT_GUARD") == "1":
+        return "not checked in agent sessions (RUSHES_AGENT_GUARD=1)"
+    return None
+
+
 def agents(known: tuple[AgentCLI, ...] = KNOWN, timeout: float = TIMEOUT_S) -> list[dict[str, Any]]:
     """One row per known agent program, in table order. They are asked at the same time, so one that hangs costs one
-    timeout, not one each."""
-    if not known:
+    timeout, not one each. Empty when ``off()``."""
+    if not known or off():
         return []
     with ThreadPoolExecutor(max_workers=len(known)) as pool:
         return list(pool.map(lambda c: _inspect(c, timeout), known))
 
 
 def local_model(cfg: dict[str, Any] | None) -> dict[str, Any]:
-    """The loopback model server ``llm.provider = "auto"`` would use. ``cfg`` is the profile's ``llm`` section; None
-    (the profile could not be read) looks for nothing, because the opt-out could not be read either."""
+    """The model server Rushes would use: ``llm.base_url`` for ``openai-compatible``, else the loopback server
+    ``auto`` detects. ``cfg`` is the profile's ``llm`` section; None (the profile could not be read) looks for nothing,
+    because the opt-out could not be read either."""
     if cfg is None:
         return {"url": None, "model": None, "why": "not checked: the profile could not be read"}
-    if cfg.get("provider", "auto") == "none":
+    provider = cfg.get("provider", "auto")
+    if provider == "none":
         return {"url": None, "model": None, "why": "local detection off (llm.provider = none)"}
+    if provider == "openai-compatible":  # llm.tiers() uses base_url as given and never detects
+        url = (cfg.get("base_url") or "").rstrip("/") or None
+        return {"url": url, "model": cfg.get("model") or None, "why": "llm.provider = openai-compatible"}
     from ..llm import detect_local  # noqa: PLC0415
 
     url, model, why = detect_local(cfg, announce=False)
@@ -124,5 +141,5 @@ def lines(rows: list[dict[str, Any]], local: dict[str, Any]) -> list[str]:
         notes += [r["login"].replace("-", " ")] if r["login"] != "unknown" else []
         notes += [] if r["adapter"] else ["not usable by `rushes agent` yet"]
         found.append(" ".join(x for x in (r["id"], r["version"]) if x) + (f" ({', '.join(notes)})" if notes else ""))
-    server = f"{local['model']} at {local['url']}" if local["url"] else f"none ({local['why']})"
-    return ["agent programs: " + (", ".join(found) or "none found on PATH"), f"local model server: {server}"]
+    server = f"{local['model'] or 'a model'} at {local['url']}" if local["url"] else f"none ({local['why']})"
+    return ["agent programs: " + (", ".join(found) or off() or "none found on PATH"), f"local model server: {server}"]

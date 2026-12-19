@@ -16,6 +16,13 @@ from rushes.cli import main
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="the stand-in programs are shell scripts")
 
 
+@pytest.fixture(autouse=True)
+def detect_on(monkeypatch):
+    """The suite turns agent detection off (conftest); these tests are about it."""
+    monkeypatch.delenv(detect.DETECT_ENV, raising=False)
+    monkeypatch.delenv("RUSHES_AGENT_GUARD", raising=False)
+
+
 def program(folder, name: str, body: str) -> None:
     f = folder / name
     f.write_text("#!/bin/sh\n" + body + "\n")
@@ -56,10 +63,45 @@ def test_programs_that_hang_cost_one_timeout_together(path):
     for n in ("a", "b", "c"):
         program(path, f"slow-{n}", "sleep 30 & sleep 30")  # a child that keeps the output pipe open too
     t = time.monotonic()
-    rows = detect.agents(tuple(AgentCLI(n, f"slow-{n}") for n in ("a", "b", "c")), timeout=0.5)
-    assert time.monotonic() - t < 10
+    rows = detect.agents(tuple(AgentCLI(n, f"slow-{n}") for n in ("a", "b", "c")), timeout=1.0)
+    assert time.monotonic() - t < 2.5  # one after another would take 3 s
     assert [r["installed"] for r in rows] == [True] * 3
     assert all("did not answer" in r["problem"] and r["version"] is None for r in rows)
+
+
+def test_a_sign_in_check_that_hangs_costs_one_more_timeout(path):
+    program(path, "demo-agent", 'if [ "$1" = login ]; then sleep 30; fi; echo 2.0.1')
+    t = time.monotonic()
+    row = one(AgentCLI("demo", "demo-agent", login_args=("login", "status")), timeout=1.0)
+    assert time.monotonic() - t < 3.0  # version, then sign-in: two timeouts at most
+    assert row["version"] == "2.0.1" and row["problem"] is None and row["login"] == "unknown"
+
+
+@pytest.mark.parametrize(
+    ("said", "version"),
+    [
+        ("demo 1.22.3 (build 9)", "1.22.3"),
+        ("v0.4.1", "0.4.1"),
+        ("demo-cli 1.0.0-beta.2\n", "1.0.0-beta.2"),
+        ("version 2.1.", "2.1"),
+        ("proxy 203.0.113.20 demo 3.4.5", "3.4.5"),
+        ("demo 1.2.3+build.host.example.com", "1.2.3"),
+        ("loaded /opt/python3.11/lib, no version", None),
+    ],
+)
+def test_the_version_is_a_whole_version_token(path, said, version):
+    program(path, "demo-agent", f"echo '{said}'")
+    assert one(AgentCLI("demo", "demo-agent"))["version"] == version
+
+
+@pytest.mark.parametrize(("var", "value"), [(detect.DETECT_ENV, "0"), ("RUSHES_AGENT_GUARD", "1")])
+def test_agent_detection_can_be_turned_off(path, monkeypatch, var, value):
+    program(path, "demo-agent", "touch started; echo 1.2.3")
+    monkeypatch.chdir(path)
+    monkeypatch.setenv(var, value)
+    assert detect.agents((AgentCLI("demo", "demo-agent"),)) == []
+    assert not (path / "started").exists()
+    assert var in detect.lines([], {"url": None, "why": "x"})[0]
 
 
 def test_a_broken_program_reports_its_exit_code(path):
@@ -106,8 +148,22 @@ def test_local_model_respects_every_opt_out(monkeypatch):
     assert detect.local_model(None)["url"] is None
     assert detect.local_model({"provider": "none"})["url"] is None
     assert detect.local_model({"detect": False})["url"] is None
+    monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
+    assert "RUSHES_AGENT_GUARD" in detect.local_model({})["why"]
     monkeypatch.setenv(llm.DETECT_ENV, "0")
     assert llm.DETECT_ENV in detect.local_model({})["why"]
+
+
+def test_an_openai_compatible_server_is_reported_as_configured(monkeypatch):
+    """llm.tiers() uses base_url as given: doctor must not name another server it happens to find."""
+    monkeypatch.delenv(llm.DETECT_ENV, raising=False)
+    monkeypatch.setattr(llm, "probe", lambda *a, **k: (True, "other-model"))
+    cfg = {"provider": "openai-compatible", "base_url": "http://192.0.2.7:8000/v1/", "model": "demo-model"}
+    assert detect.local_model(cfg) == {
+        "url": "http://192.0.2.7:8000/v1",
+        "model": "demo-model",
+        "why": "llm.provider = openai-compatible",
+    }
 
 
 def test_reporting_a_local_model_does_not_claim_text_is_sent(monkeypatch):
