@@ -73,7 +73,8 @@ to look things up, explanations for the reasons.
 
 | Page | What |
 |---|---|
-| [../ROADMAP.md](../ROADMAP.md) | What ships in each release and what comes next |
+| [ROADMAP.md](ROADMAP.md) | What 1.0 promises, which milestones gate it, where to help |
+| [../ROADMAP.md](../ROADMAP.md) | The open issues in every milestone |
 | [../CHANGELOG.md](../CHANGELOG.md) | Every change, per release |
 | [design/DESIGN.md](design/DESIGN.md) | The design for v0.2 to v1.0: principles, architecture, every stage, budgets, risks |
 | [design/PLAN.md](design/PLAN.md) | The phased implementation plan with tasks and acceptance tests |
