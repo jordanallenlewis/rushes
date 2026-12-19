@@ -54,7 +54,7 @@ _JUNK = frozenset(
     "footage file files sample v version cam img dsc mvi gopr scratch wip".split()
 )
 _CONTRACTIONS = ("'s", "'re", "'ve", "'ll", "'d", "'m", "n't", "’s", "’re", "’ve", "’ll", "’d", "’m", "n’t")
-_TOKEN = re.compile(r"[A-Za-z0-9]+(?:['’.\-][A-Za-z0-9]+)*")
+_TOKEN = re.compile(r"[^\W_]+(?:['’.-][^\W_]+)*")  # Unicode letters/digits, so accented words stay whole
 _CLAUSE = re.compile(r"[,;:!?()\[\]\"“”—–…]|[.](?=\s|$)|\s-\s")
 
 
