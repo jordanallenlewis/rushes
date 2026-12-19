@@ -997,80 +997,112 @@ def edl_presenter_appearances(edl: dict, analysis: dict, fps: float) -> list[dic
     return [{"body": body} for body in bodies]
 
 
-def lip_sync_ranges(layout: dict, fps: float, master_head_s: float) -> list[tuple[float, float]]:
-    """Up to six >=6 s full-frame layout bodies, in master time, each capped at 12 s around its centre."""
+def lip_sync_windows(layout: dict, edl: dict, fps: float, master_head_s: float) -> list[tuple[float, float, float]]:
+    """``(master start, seconds, take start)`` of up to six windows on full-frame layout bodies, each inside one EDL
+    piece (so the source plays the same moments straight through: never across a cut or a held still) and at least
+    6 s long, capped at 12 s around its centre. The take start maps the window back to the source through the EDL."""
+    pieces = [p for p in from_dicts(edl.get("pieces") or [], fps) if not p.hold]
     out = []
     for appearance in layout.get("appearances") or []:
         f0, f1 = (appearance.get("body") or (appearance.get("f0"), appearance.get("f1")))[:2]
         if f0 is None or f1 is None:
             continue
-        duration = (int(f1) - int(f0)) / fps
-        if duration + 1e-9 < LIP_SYNC_MIN_WINDOW_S:
-            continue
-        window = min(LIP_SYNC_MAX_WINDOW_S, duration)
-        start = int(f0) / fps + (duration - window) / 2 + master_head_s
-        out.append((start, window))
-        if len(out) >= LIP_SYNC_MAX_WINDOWS:
-            break
+        for p in pieces:
+            a, b = max(int(f0), p.f0), min(int(f1), p.f1)
+            duration = (b - a) / fps
+            if duration + 1e-9 < LIP_SYNC_MIN_WINDOW_S:
+                continue
+            window = min(LIP_SYNC_MAX_WINDOW_S, duration)
+            t_out = a / fps + (duration - window) / 2
+            out.append((round(t_out + master_head_s, 6), window, round(p.src0 + t_out - p.f0 / fps, 6)))
+            if len(out) >= LIP_SYNC_MAX_WINDOWS:
+                return out
     return out
 
 
+def _paired_lags(master: dict, source: dict, windows: list[tuple[float, float]]) -> list[tuple[int, int]]:
+    """``(master lag, source lag)`` in probe frames for every window pair both probes read strongly."""
+    from ..sync_probe import strong_window  # noqa: PLC0415
+
+    def rows(result: dict) -> dict[float, dict]:
+        return {round(float(x["t"]), 2): x for x in result.get("windows") or [] if strong_window(x)}
+
+    m, s = rows(master), rows(source)
+    return [
+        (int(m[round(a, 2)]["lag_frames"]), int(s[round(b, 2)]["lag_frames"]))
+        for a, b in windows
+        if round(a, 2) in m and round(b, 2) in s
+    ]
+
+
 def lip_sync_gate(r: QARun) -> None:
-    """Probe the master's full-frame camera appearances; skip when no suitable face shot or landmarker exists."""
+    """``lip_sync`` (#425): the offset the render adds between mouth and voice. The same face probe reads the master's
+    full-frame presenter windows and the source at the same moments (mapped back through the EDL); the gate fails
+    only when master minus source differs from the shift the applied picture delay asks for (``-video_delay_ms``) by
+    more than ``LIP_SYNC_TOLERANCE_MS``. The source's own absolute reading is not the render's fault: ingest gives it
+    as advice (``video_delays.<role>.advice``). Skipped when no suitable shot, landmarker or confident pair exists."""
     layout = r.art("work/layout.json", "layout", {}) or {}
     picture = r.art("work/picture.json", "picture", {}) or {}
     if not layout.get("appearances") and picture.get("layout") == "single":
         analysis = r.art("work/analysis.json", "analysis", {}) or {}
         layout = {**layout, "appearances": edl_presenter_appearances(r.edl, analysis, r.fps)}
-    ranges = lip_sync_ranges(layout, r.fps, master_offset_s(r.edl, r.master_json))
-    if not ranges:
+    ing = r.art("work/ingest.json", "ingest", {}) or {}
+    role = "cam" if ing.get("cam") else "main"
+    windows = lip_sync_windows(layout, r.edl, r.fps, master_offset_s(r.edl, r.master_json))
+    if not windows:
         r.info["lip_sync"] = "not checked (no full-frame presenter shot at least 6 s long)"
         return
+    if not ing.get(role):
+        r.info["lip_sync"] = f"not checked (work/ingest.json names no {role} rush to compare with)"
+        return
     from ..models import model_path  # noqa: PLC0415
-    from ..sync_probe import LANDMARKER_MODEL, NATURAL_LEAD_MS, measure, measurement_summary  # noqa: PLC0415
+    from ..sync_probe import FPS, LANDMARKER_MODEL, NATURAL_LEAD_MS, measure, measurement_summary  # noqa: PLC0415
 
     try:
         landmarker = model_path(LANDMARKER_MODEL)
     except RushesError as e:
         r.info["lip_sync"] = f"not checked ({e.message}; {e.fix})"
         return
+    offset = float((ing.get("offsets") or {}).get(role, 0.0) or 0.0)  # the rush's own clock: its picture and its sound
+    m_ranges = [(m, d) for m, d, _t in windows]
+    s_ranges = [(round(t + offset, 6), d) for _m, d, t in windows]
     try:
-        result = measure(r.master, landmarker=landmarker, ranges=ranges, allow_fallback=False)
+        master = measure(r.master, landmarker=landmarker, ranges=m_ranges, allow_fallback=False)
+        source = measure(Path(ing[role]), landmarker=landmarker, ranges=s_ranges, allow_fallback=False)
     except (ImportError, OSError, RuntimeError, ValueError, subprocess.SubprocessError) as e:
         r.info["lip_sync"] = f"not checked (face-landmarker probe unavailable: {e})"
         return
-    summary = measurement_summary(result)
-    need = min(2, len(ranges))
-    confident = (
-        result.get("lag_ms") is not None
-        and int(result.get("used") or 0) >= need
-        and result.get("spread_frames") is not None
-        and float(result["spread_frames"]) <= 2
-    )
-    if not confident:
-        r.info["lip_sync"] = summary | {"status": "not checked", "reason": "no confident face/voice lag"}
+    pairs = _paired_lags(master, source, [(m, s) for (m, _d), (s, _e) in zip(m_ranges, s_ranges, strict=True)])
+    diffs = [a - b for a, b in pairs]
+    info: dict = {
+        **measurement_summary(master),
+        "source": measurement_summary(source),
+        "windows_paired": len(pairs),
+        "natural_lead_ms": NATURAL_LEAD_MS,
+    }
+    if (advice := ((ing.get("video_delays") or {}).get(role) or {}).get("advice")) is not None:
+        info["source_advice"] = advice
+    if len(pairs) < min(2, len(windows)) or max(diffs) - min(diffs) > 2:
+        r.info["lip_sync"] = info | {"status": "not checked", "reason": "no confident master/source pair of face/voice lags"}
         return
-    lag = float(result["lag_ms"])
-    delta = lag - NATURAL_LEAD_MS
-    ok = abs(delta) <= LIP_SYNC_TOLERANCE_MS
-    info = summary | {
-        "value_ms": lag,
-        "target_ms": NATURAL_LEAD_MS,
-        "difference_ms": round(delta),
+    ms = lambda frames: round(float(frames) * 1000 / FPS)  # noqa: E731
+    expected = -round(video_delay_ms(ing, role))  # a later picture frame reads that much earlier against the voice
+    difference = ms(np.median(diffs))
+    shift = difference - expected
+    r.gates["lip_sync"] = ok = abs(shift) <= LIP_SYNC_TOLERANCE_MS
+    info |= {
+        "master_lag_ms": ms(np.median([a for a, _b in pairs])),
+        "source_lag_ms": ms(np.median([b for _a, b in pairs])),
+        "difference_ms": difference,
+        "expected_difference_ms": expected,
+        "render_shift_ms": shift,
         "tolerance_ms": LIP_SYNC_TOLERANCE_MS,
     }
-    r.gates["lip_sync"] = ok
     if not ok:
-        ing = r.art("work/ingest.json", "ingest", {}) or {}
-        role = "cam" if ing.get("cam") else "main"
-        current = video_delay_ms(ing, role)
-        residual_frames = round(delta * r.fps / 1000.0)
-        suggested = round(current + residual_frames * 1000.0 / r.fps)
-        setting = f"rushes.{role}.video_delay_ms = {suggested}"
-        info["suggested_override"] = setting
         log(
-            f"qa: lip_sync failed: master jaw/voice lag {lag:+g} ms, expected {NATURAL_LEAD_MS:+d} +/- "
-            f"{LIP_SYNC_TOLERANCE_MS} ms; try {setting} and re-render"
+            f"qa: lip_sync failed: the render moves the picture {shift:+d} ms against the voice (master reads "
+            f"{info['master_lag_ms']:+d} ms, the source {info['source_lag_ms']:+d} ms at the same moments, expected "
+            f"difference {expected:+d} ms +/- {LIP_SYNC_TOLERANCE_MS} ms); re-render, and report it if it persists"
         )
     r.info["lip_sync"] = info
 
@@ -1501,7 +1533,8 @@ DISFLUENCY_GATES = ("captions_no_fillers", "edit_no_repeats", "edit_no_doubles")
 def disfluency_family(r: QARun) -> None:
     """``captions_no_fillers``, ``edit_no_repeats``, ``edit_no_doubles``: what the profile's word-level trims remove
     (``cut.fillers``, ``cut.repeats``, ``cut.false_starts``) is gone from the final captions (``work/words_out.json``),
-    by the same rules as the cut (``rushes.trims.leftovers``). A filler the cut had to keep is still never written
+    by the same rules as the cut (``rushes.trims.leftovers``, with the transcript sentences behind the captions:
+    ``_caption_sentences``). A filler the cut had to keep is still never written
     (``caption_dropped_words``), so a filler in the captions is a miss. ``edit_no_repeats``: no phrase of 3+ words twice
     in a row and, with the matching key on, no false start or repeated phrase. ``edit_no_doubles``: no doubled word
     ("so so these"); a warning only while ``cut.repeats`` keeps them. Words an edits.json ``keep_trims`` veto keeps
@@ -1520,6 +1553,7 @@ def disfluency_family(r: QARun) -> None:
         max_fs_words=int(ctx.p("cut.max_false_start_words", 5)),
         max_restart_words=int(ctx.p("cut.max_restart_words", 8)),
         allowed=allowed,
+        sent_of=_caption_sentences(r, len(words)),
     )
     if "filler" in kinds:
         r.gates["captions_no_fillers"] = not left["fillers"]
@@ -1569,6 +1603,25 @@ def _vetoed_positions(r: QARun, n: int) -> set[int]:
     words = words.get("words", []) if isinstance(words, dict) else words
     idx = source_indices(words, r.edl["pieces"], caption_skip(r.edl))
     return {p for p, i in enumerate(idx) if i in vetoed} if len(idx) == n else set()
+
+
+def _caption_sentences(r: QARun, n: int) -> dict[int, int] | None:
+    """Caption word position -> transcript sentence (``work/sentences.json``), so the disfluency gates read sentences
+    as the cut did (``rushes.trims.detect`` ``sent_of``). None (no sentences: stricter) when the caption words do not
+    line up with the transcript."""
+    if not (r.ctx.outdir / "work/words.json").exists() or not (r.ctx.outdir / "work/sentences.json").exists():
+        return None
+    from .captions import caption_skip, source_indices  # noqa: PLC0415
+
+    words = r.art("work/words.json", "words", [])
+    words = words.get("words", []) if isinstance(words, dict) else words
+    sents = r.art("work/sentences.json", "sentences", [])
+    sents = sents.get("sentences", []) if isinstance(sents, dict) else sents
+    idx = source_indices(words, r.edl.get("pieces") or [], caption_skip(r.edl))
+    if len(idx) != n or not sents:
+        return None
+    sid = {i: int(s["id"]) for s in sents for i in range(int(s["w0"]), int(s["w1"]) + 1)}
+    return {p: sid[i] for p, i in enumerate(idx) if i in sid}
 
 
 def edges_gates(r: QARun) -> None:
@@ -3104,9 +3157,10 @@ def _facts(r: QARun) -> dict:
         "delta_db": h.get("delta_db"),
         **_tone_facts(r.info.get("tone")),
         "audio_offset_ms": off.get("value") if isinstance(off, dict) else None,
-        "lip_sync_ms": lip.get("value_ms"),
-        "lip_sync_target_ms": lip.get("target_ms"),
-        "lip_sync_fix": lip.get("suggested_override"),
+        "lip_sync_ms": lip.get("render_shift_ms"),
+        "lip_sync_master_ms": lip.get("master_lag_ms"),
+        "lip_sync_source_ms": lip.get("source_lag_ms"),
+        "lip_sync_expected_ms": lip.get("expected_difference_ms"),
         "sting_gap_ms": sting.get("gap_ms"),
         "sting_level_dbfs": sting.get("window_level_dbfs"),
         "sting_floor_dbfs": sting.get("floor_dbfs"),
