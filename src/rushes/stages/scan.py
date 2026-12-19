@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 import subprocess
 
+from .. import privacy
 from .. import redact as redact_mod
 from ..artifacts import read_artifact, write_artifact
 from ..pipeline import TAKE_EDITS, Ctx, StageFailed, stage
@@ -210,6 +211,13 @@ def _rebuild(ctx: Ctx, edl: dict, drop: set[int]) -> bool:
     return True
 
 
+def _refuse_exports(ctx: Ctx) -> None:
+    """A restricted project keeps no editable-timeline export (it references the original media)."""
+    why = privacy.restricted(ctx)
+    if why and privacy.remove_exports(ctx):
+        log(f"scan: removed the editable-timeline export: the project is restricted ({why}); {privacy.EXPORT_FIX}")
+
+
 def _prohibited(ctx: Ctx, sents: list[dict], drop: set[int], redacted: list[dict]) -> dict:
     """What ``rushes.privacy`` reads: the dropped sentence ids with their transcript digest, and every prohibited
     source span ``[t0, t1, why]`` (why: ``scan`` for a dropped sentence, ``redact`` for a redaction)."""
@@ -228,18 +236,24 @@ def _prohibited(ctx: Ctx, sents: list[dict], drop: set[int], redacted: list[dict
     inputs=["work/edl.json", "work/sentences.json", "work/ingest.json", TAKE_EDITS],
     outputs=["work/scan.json", "work/redact.json"],
     tool="ffmpeg",
-    writes=["work/edl.json", "work/scan_frames/**"],  # scan drops kept sentences that show a secret: it rewrites the EDL
+    writes=[
+        "work/edl.json",
+        "work/scan_frames/**",
+        "out/timeline.otio",
+        "out/timeline.edl",
+    ],  # scan drops kept sentences that show a secret: it rewrites the EDL
 )
 def scan(ctx: Ctx) -> None:
     """Secrets and personal data in the kept transcript (and optionally on screen, via OCR), before any picture work."""
     edl = read_artifact(ctx.w("edl.json"), "edl")
     all_sents = read_artifact(ctx.w("sentences.json"), "sentences")
     if not ctx.p("scan.enabled", True):
-        _rebuild(ctx, edl, set())
-        edl = read_artifact(ctx.w("edl.json"), "edl")
         res = {"enabled": False, "hits": [], "review": [], "redacted": []}
         write_artifact(ctx.w("scan.json"), "scan", dict(res, **_prohibited(ctx, all_sents, set(), [])))
+        _rebuild(ctx, edl, set())
+        edl = read_artifact(ctx.w("edl.json"), "edl")
         write_artifact(ctx.w("redact.json"), "redact", {"boxes": build_redactions(ctx, edl, [], False)})
+        _refuse_exports(ctx)
         return
     sents = {s["id"]: s for s in all_sents}
     policy = ctx.p("scan.on_hit", "fail")
@@ -253,6 +267,9 @@ def scan(ctx: Ctx) -> None:
     drop = set(found_in) if policy == "cut" else set()
     # The EDL is rebuilt FIRST, so the hits are those of the final edit: a sentence an earlier "cut" kept out comes
     # back when the policy changes (or a drop is lifted), and it must then be flagged like any other.
+    # The drops go to scan.json before the rebuild: the rebuilt cut reads them (its exports check the restriction).
+    pending = {"enabled": True, "policy": policy, "hits": [], "review": [], "redacted": []}
+    write_artifact(ctx.w("scan.json"), "scan", dict(pending, **_prohibited(ctx, all_sents, drop, [])))
     if _rebuild(ctx, edl, drop):
         edl = read_artifact(ctx.w("edl.json"), "edl")
     kept = set(edl["kept_sentences"])
@@ -262,15 +279,17 @@ def scan(ctx: Ctx) -> None:
     blur = bool(ctx.p("scan.redact", True))
     redacted = [h for h in hits if blur and h.get("source") == "ocr" and h.get("box") and h.get("span")]
     review = [h for h in hits if h not in redacted and ("sentence" not in h or policy != "cut")]
-    boxes = build_redactions(ctx, edl, hits, blur)
-    write_artifact(ctx.w("redact.json"), "redact", {"boxes": boxes})
     safe = [  # a blurred hit never keeps its text in the artifacts: the rule and what it was, masked
         {"kind": h["kind"], "rule": h["rule"], "masked": MASKED, "src_t": h["src_t"], "source": "ocr"} for h in redacted
     ]
+    boxes_from = hits
     hits = [h if h not in redacted else dict(safe[redacted.index(h)], blurred=True) for h in hits]
     res = {"enabled": True, "policy": policy, "hits": hits, "review": review if policy != "warn" else [], "redacted": safe}
     res.update(_prohibited(ctx, all_sents, drop, redacted))
     write_artifact(ctx.w("scan.json"), "scan", res)
+    boxes = build_redactions(ctx, edl, boxes_from, blur)
+    write_artifact(ctx.w("redact.json"), "redact", {"boxes": boxes})
+    _refuse_exports(ctx)
     for h in hits:
         log(
             f"scan: {h['kind']} {h['rule']} at {h.get('src_t', '?')}s"
