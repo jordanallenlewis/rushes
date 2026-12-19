@@ -523,6 +523,45 @@ route('GET', '/api/contract', (req, res) => {
   send(res, 200, env('contract', { rushes_json: 1, serve: { capabilities: { ...CAPS, open_folder: CAPS.open_folder && loop } }, commands: {} }));
 });
 route('GET', '/api/takes', (req, res) => send(res, 200, env('serve takes', listTakes())));
+
+// Like serve: the AI services screen (GET /api/ai, POST /api/ai/test). One of each state, with stand-in agent programs
+// and a pretend local server; the test answers from here and sends nothing anywhere. `--no-ai-services`: an older serve.
+CAPS.ai_services = !argv.includes('--no-ai-services');
+const agent = (id, o) => ({ id, command: id, installed: true, version: '1.0.0', problem: null, login: 'unknown', adapter: false, sends: 'text and frames', ...o });
+function aiServices(profile) {
+  return {
+    profile, provider: 'auto',
+    none: { sends: 'nothing', in_use: false },
+    local: { url: 'http://127.0.0.1:11434/v1', model: 'demo-model', why: 'local endpoint answered at http://127.0.0.1:11434/v1', sends: 'text', in_use: true },
+    providers: [
+      { id: 'anthropic', label: 'Anthropic API', sends: 'text', key_env: 'ANTHROPIC_API_KEY', key_set: false, installed: false, install: 'pip install "rushes[llm-anthropic]"', model: null, in_use: false },
+      { id: 'openai', label: 'OpenAI API', sends: 'text', key_env: 'OPENAI_API_KEY', key_set: true, installed: true, install: null, model: null, in_use: false },
+    ],
+    agents: [
+      agent('demo-agent', { login: 'signed-in', adapter: true }),
+      agent('other-agent', { login: 'signed-out' }),
+      agent('broken-agent', { version: null, problem: '`--version` exited with code 3' }),
+      agent('absent-agent', { installed: false, version: null }),
+    ],
+    agent_terms_issue: 589,
+  };
+}
+route('GET', '/api/ai', (req, res, p, url) => {
+  if (!CAPS.ai_services) return fail(res, 404, 'serve', 'usage', 'not found: /api/ai', 'update rushes');
+  send(res, 200, env('serve ai', aiServices(url.searchParams.get('profile') || 'talking-head')));
+});
+route('POST', '/api/ai/test', async (req, res) => {
+  const b = await body(req);
+  const ids = ['local', 'anthropic', 'openai'];
+  if (!b || !ids.includes(b.service) || Object.keys(b).some((k) => !['service', 'profile'].includes(k))) return fail(res, 400, 'serve ai test', 'usage', `service ${JSON.stringify(b?.service)}`, `"service": one of ${ids.join(', ')}`);
+  const profile = b.profile || 'talking-head';
+  const out = b.service === 'local'
+    ? { ok: true, sent: true, message: 'answered in 0.4 s', reply: 'ready' }
+    : b.service === 'openai'
+      ? { ok: false, sent: false, message: 'no model to ask: set llm.provider = "openai" and llm.model in the profile' }
+      : { ok: false, sent: false, message: 'ANTHROPIC_API_KEY is not set' };
+  send(res, 200, env('serve ai test', { service: b.service, profile, ...out }));
+});
 const hasProject = (take, profile) => typeof profile === 'string' && SAFE.test(profile) && !trashed.has(`${take}/${profile}`) && exists(runDir(take, profile));
 route('POST', '/api/takes/{take}/name', async (req, res, p) => {
   const b = (await body(req)) ?? {};

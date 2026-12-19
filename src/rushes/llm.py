@@ -192,11 +192,10 @@ class Provider:
         if not self.cfg.get("model"):
             raise LLMError("[llm] model is required for provider anthropic (e.g. claude-opus-5-5)")
         key = self._key()
-        client = (
-            anthropic.Anthropic(api_key=key, timeout=float(self.cfg.get("timeout", 300)))
-            if key
-            else anthropic.Anthropic(timeout=float(self.cfg.get("timeout", 300)))
-        )
+        opts: dict[str, Any] = {"timeout": float(self.cfg.get("timeout", 300))}
+        if "max_retries" in self.cfg:  # the studio's connection test must end within its timeout, not three of them
+            opts["max_retries"] = int(self.cfg["max_retries"])
+        client = anthropic.Anthropic(api_key=key, **opts) if key else anthropic.Anthropic(**opts)
         extra: dict[str, Any] = {}
         if schema is not None:  # a forced tool call: its input is the reply, constrained to the schema
             extra = {
