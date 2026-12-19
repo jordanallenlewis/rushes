@@ -2,7 +2,7 @@
 
 Generated from `components/registry.yaml` by `python -m rushes.contracts`. Do not edit by hand.
 
-9 of 39 components that Rushes calls have an invocation contract (23%). See [invocation contracts](../explanation/invocation-contracts.md).
+9 of 40 components that Rushes calls have an invocation contract (22%). See [invocation contracts](../explanation/invocation-contracts.md).
 
 | Component | State | Detail |
 |---|---|---|
@@ -24,6 +24,7 @@ Generated from `components/registry.yaml` by `python -m rushes.contracts`. Do no
 | mediapipe | pending | face |
 | onnxruntime | pending | foundation |
 | opencv-python-headless | pending | foundation |
+| flux2-klein | pending | generate |
 | wangp | pending | generate |
 | cinetic | pending | graphics |
 | hyperframes | pending | graphics |

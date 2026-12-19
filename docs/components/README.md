@@ -16,11 +16,11 @@ Generated from `components/registry.yaml` by `rushes deps docs`. Do not edit by 
 | [sfx](sfx.md) | earshot, Kenney audio packs |
 | [music](music.md) | YouTube Audio Library, ACE-Step 1.5 |
 | [broll](broll.md) | WanGP, PySceneDetect, open_clip + SigLIP 2 |
+| [thumbnails](thumbnails.md) | FLUX.2 [klein] 4B, pytesseract, ImageHash, Codex CLI |
 | [motion](motion.md) | Cinetic Studio, LUMEN, HyperFrames, Node.js, Remotion, Revideo, Manim Community, MLT / melt, dotlottie-web / lottie-web |
 | [captions](captions.md) | pysubs2 + libass, pycaps, libass |
 | [render](render.md) | Hardware encoder auto-select, SVT-AV1 |
 | [qa](qa.md) | ffmpeg detectors, VMAF / ffmpeg-quality-metrics, gitleaks, Microsoft Presidio, RapidOCR, Caption / metadata lint |
-| [thumbnails](thumbnails.md) | pytesseract, ImageHash, Codex CLI |
 | [cards](cards.md) | Playwright |
 | [thumbnail](thumbnail.md) | DeepGaze IIE, Thumbnail scorecard, Real-ESRGAN-ncnn-vulkan |
 | [package](package.md) | YouTube search-suggest keyword probe, Chapter + copy generator |

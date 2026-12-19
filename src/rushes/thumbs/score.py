@@ -339,3 +339,101 @@ def score_targets(root: Path | str, limits: Mapping[str, Any] | None = None) -> 
         result = render_brief(brief, base_dir=base / name)
         out[name] = score(result.image, layout_from_render(brief, result, face_present=bool(target["face"])), limits)
     return out
+
+
+STUDY_SCHEME = "rushes.thumb-study/1"
+# What a study of outlier thumbnails (videos that far outperformed their channel) has in common, as five parts 0..1:
+STUDY_LAYOUTS = {"before_after": 1.0, "scene": 1.0, "subject": 0.5}  # before/after or scene first; a face on a plate less
+STUDY_TOP = 0.42  # words count as "near the top" when their centre is in this top share of the frame
+STUDY_COLOURFUL = 0.35  # share of the tile in clear colour (HSV saturation and value >= 0.35) that counts in full
+STUDY_DARK = 0.25  # share of the tile near black (value < 0.18) above which the colour part falls
+STUDY_SUBJECT = 0.10  # area share of the largest salient region that counts in full
+
+
+def _stray_text(rgb: np.ndarray, text: np.ndarray | None) -> int | None:
+    """Words an OCR engine reads outside the thumbnail's own type (a logo, a sign, generated lettering); None
+    without Tesseract."""
+    from rushes.screen import tesseract_available  # noqa: PLC0415 - optional OCR stack
+
+    if not tesseract_available():
+        return None
+    image = rgb.copy()
+    if text is not None and (text > 0.05).any():
+        covered = cv2.dilate((text > 0.05).astype(np.uint8), np.ones((15, 15), np.uint8)).astype(bool)
+        image[covered] = np.median(image.reshape(-1, 3), axis=0).astype(np.uint8)
+    try:
+        import pytesseract  # noqa: PLC0415
+
+        data = pytesseract.image_to_data(Image.fromarray(image), config="--psm 11", output_type=pytesseract.Output.DICT)
+    except Exception:  # noqa: BLE001 - a broken OCR install means no reading, not a failed score
+        return None
+    return sum(
+        1
+        for word, confidence in zip(data["text"], data["conf"], strict=False)
+        if len(re.sub(r"[^A-Za-z0-9]", "", str(word))) >= 3 and float(confidence) >= 70
+    )
+
+
+def _largest_salient(tile: np.ndarray) -> float:
+    saliency = cv2.GaussianBlur(np.nan_to_num(spectral_residual(tile)), (0, 0), 4)
+    salient = (saliency > 2.5 * float(saliency.mean())).astype(np.uint8)
+    count, _labels, stats, _centres = cv2.connectedComponentsWithStats(salient, connectivity=8)
+    if count <= 1:
+        return 0.0
+    return float(stats[1:, cv2.CC_STAT_AREA].max()) / salient.size
+
+
+def study(
+    image: Image.Image | np.ndarray,
+    *,
+    layout: str,
+    words: str,
+    text: np.ndarray | None = None,
+    subject: np.ndarray | None = None,
+    stray_text: Callable[[np.ndarray, np.ndarray | None], int | None] = _stray_text,
+) -> dict[str, Any]:
+    """Score a thumbnail on what outlier thumbnails share: a before/after or scene first; no words, or a few near
+    the top; no logo or stray lettering; colour rather than black; one large readable subject. ``total`` is the mean
+    of the parts that could be measured (``no_logo`` needs Tesseract)."""
+    rgb = np.asarray(image.convert("RGB") if isinstance(image, Image.Image) else image, np.uint8)
+    height = rgb.shape[0]
+    count = headline_words(words)
+    near_top = None
+    if count and text is not None and (text > 0.05).any():
+        near_top = float(np.nonzero((text > 0.05).any(axis=1))[0].mean()) / height <= STUDY_TOP
+    if count == 0:
+        words_part = 1.0
+    elif count <= 3:
+        words_part = 1.0 if near_top in (True, None) else 0.7
+    else:
+        words_part = 0.4 if count == 4 else 0.0
+    tile = _tile(rgb, 320)
+    hsv = cv2.cvtColor(tile, cv2.COLOR_RGB2HSV).astype(np.float32) / np.array([180, 255, 255], np.float32)
+    colourful = float(((hsv[..., 1] >= 0.35) & (hsv[..., 2] >= 0.35)).mean())
+    dark = float((hsv[..., 2] < 0.18).mean())
+    colour_part = float(np.clip(colourful / STUDY_COLOURFUL, 0, 1) * (1 - np.clip((dark - STUDY_DARK) / 0.35, 0, 1)))
+    largest = _largest_salient(tile)
+    if subject is not None:
+        largest = max(largest, float((_mask_tile(subject, tile.shape[:2]) > 0.5).mean()))
+    stray = stray_text(rgb, text)
+    parts: dict[str, float | None] = {
+        "layout": STUDY_LAYOUTS.get(layout, 0.5),
+        "words": words_part,
+        "no_logo": None if stray is None else (1.0 if stray == 0 else 0.0),
+        "colour": round(colour_part, 4),
+        "one_subject": round(float(np.clip(largest / STUDY_SUBJECT, 0, 1)), 4),
+    }
+    counted = [value for value in parts.values() if value is not None]
+    return {
+        "scheme": STUDY_SCHEME,
+        "metrics": {
+            "words": count,
+            "words_near_top": near_top,
+            "stray_words": stray,
+            "colourful_share": round(colourful, 4),
+            "dark_share": round(dark, 4),
+            "largest_subject_share": round(largest, 4),
+        },
+        "parts": parts,
+        "total": round(float(np.mean(counted)), 4),
+    }
