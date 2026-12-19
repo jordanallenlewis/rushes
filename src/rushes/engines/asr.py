@@ -25,7 +25,8 @@ import functools
 import importlib.util
 import os
 import sys
-from dataclasses import dataclass
+import types
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from .ports import EngineCtx, EngineError, Port
@@ -36,16 +37,79 @@ class AsrReq:
     audio: Path
     model: str = "small"
     language: str = "en"  # "auto": detect
-    prompt: str | None = None
+    prompt: str | None = None  # initial prompt: conditions the first 30 s window only (faster-whisper 1.2.1, see below)
+    # text that conditions EVERY window (faster-whisper ``hotwords``): the verbatim primer and the vocabulary pack.
+    # Optional on the wire: a worker on an older build ignores it and transcribes as before.
+    hotwords: str | None = field(default=None, metadata={"wire_optional": True})
+    # "on": decode in batches (BatchedInferencePipeline); "auto": only on CUDA; "off": one window after another
+    batched: str = field(default="off", metadata={"wire_optional": True})
+
+
+# Windows of silence longer than this (s) are checked for hallucinated words and skipped (faster-whisper; it needs
+# word_timestamps, which are always on here). Inventions in long pauses otherwise reach the cut and the captions.
+HALLUCINATION_SILENCE_S = 2.0
 
 
 @dataclass(frozen=True)
 class AsrRes:
     words: list
     language: str = ""
+    decode: str = field(default="", metadata={"wire_optional": True})  # "sequential" or "batched: N clips"
+
+
+BATCH_SIZE = 8  # upstream's default batch
+CLIP_MAX_S = 29.5  # a clip is one Whisper window: upstream pads or trims every clip to 30 s and never splits one
+SPEECH_PAD_MS = 400  # speech segments are widened by this much, so a short "uh" at a segment edge stays in
+
+
+def speech_clips(audio, sample_rate: int = 16000) -> list[dict]:
+    """``clip_timestamps`` (seconds) for the batched pipeline: padded speech segments (faster-whisper's own Silero
+    VAD) merged in order into clips of at most ``CLIP_MAX_S``.
+
+    faster-whisper 1.2.1's ``BatchedInferencePipeline.transcribe`` raises "No clip timestamps found" for audio of one
+    chunk or more with ``vad_filter=False`` and no ``clip_timestamps``, and its own VAD path (``vad_filter=True``) cuts
+    at 160 ms silences without padding, which loses the short fillers the trims need. Passing our own clips avoids
+    both."""
+    from faster_whisper.vad import VadOptions, get_speech_timestamps  # noqa: PLC0415
+
+    opts = VadOptions(min_silence_duration_ms=500, speech_pad_ms=SPEECH_PAD_MS, max_speech_duration_s=CLIP_MAX_S)
+    clips: list[dict] = []
+    for sp in get_speech_timestamps(audio, opts, sampling_rate=sample_rate):
+        if clips and (sp["end"] - clips[-1]["start"]) / sample_rate <= CLIP_MAX_S:
+            clips[-1]["end"] = sp["end"]
+        else:
+            clips.append({"start": sp["start"], "end": sp["end"]})
+    return [{"start": c["start"] / sample_rate, "end": c["end"] / sample_rate} for c in clips]
 
 
 ASR: Port[AsrReq, AsrRes] = Port("asr", result=AsrRes)
+
+# Hugging Face commits of the faster-whisper model names Rushes uses, so a run downloads (or finds in the cache) the
+# weights it was tested with, not whatever the repository's main branch holds that day. faster-whisper 1.2.1 maps the
+# name to its repo (utils._MODELS; large-v3-turbo now redirects to dropbox-dash/faster-whisper-large-v3-turbo). Checked
+# 2026-12-18 against the Hub API; a name not listed (a distil-* model, a repo id or a local folder) is not pinned.
+MODEL_REVISIONS = {
+    "tiny": "d90ca5fe260221311c53c58e660288d3deb8d356",
+    "tiny.en": "0d3d19a32d3338f10357c0889762bd8d64bbdeba",
+    "base": "ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66",
+    "base.en": "3d3d5dee26484f91867d81cb899cfcf72b96be6c",
+    "small": "536b0662742c02347bc0e980a01041f333bce120",
+    "small.en": "d1d751a5f8271d482d14ca55d9e2deeebbae577f",
+    "medium": "08e178d48790749d25932bbc082711ddcfdfbc4f",
+    "medium.en": "a29b04bd15381511a9af671baec01072039215e3",
+    "large-v3": "edaa852ec7e145841d8ffdb056a99866b5f0a478",
+    "large-v3-turbo": "0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf",
+    "turbo": "0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf",
+}
+ENGLISH_ONLY = ("tiny", "base", "small", "medium")  # sizes that have an English-only .en model
+
+
+def model_for(model: str, language: str, english_only: bool = True) -> str:
+    """The faster-whisper model to load: the English-only ``.en`` variant of tiny/base/small/medium when the take is
+    English (it spelled a names-heavy fixture better: small 0.286 -> small.en 0.214 word error rate with the same
+    vocabulary), else the name as given. Auto-detected language keeps the multilingual model."""
+    lang = language.split("-")[0].lower()
+    return f"{model}.en" if english_only and lang == "en" and model in ENGLISH_ONLY else model
 
 
 def cuda_devices() -> int:
@@ -143,32 +207,65 @@ def faster_whisper(req: AsrReq, ctx: EngineCtx) -> AsrRes:
     import soundfile as sf  # noqa: PLC0415
 
     device, ctype = ("cuda", "float16") if ctx.backend == "cuda" else ("cpu", "int8")
-    ctx.log(f"faster-whisper {req.model} on {device}/{ctype}")
+    pin = MODEL_REVISIONS.get(req.model)
+    ctx.log(f"faster-whisper {req.model}{f'@{pin[:8]}' if pin else ' (unpinned)'} on {device}/{ctype}")
     from ..stages.transcribe import _quiet_hub  # noqa: PLC0415  (no HF_TOKEN nag while the model loads)
 
     with _quiet_hub():
         model = _aligned_model_class(WhisperModel)(
-            req.model, device=device, compute_type=ctype, download_root=os.environ.get("RUSHES_MODELS")
+            req.model,
+            device=device,
+            compute_type=ctype,
+            download_root=os.environ.get("RUSHES_MODELS"),
+            revision=MODEL_REVISIONS.get(req.model),
         )
     try:
         # Decode here and hand over samples: given a path, faster-whisper decodes through PyAV, whose keyword API
         # changed under it (av 19 dropped metadata_errors) and broke clean installs.
         audio, _sr = sf.read(str(req.audio), dtype="float32", always_2d=True)
-        segs, info = model.transcribe(
-            audio.mean(axis=1),
-            language=None if req.language == "auto" else req.language,
-            word_timestamps=True,
-            vad_filter=False,
-            condition_on_previous_text=False,
-            initial_prompt=req.prompt,
-        )
+        # With condition_on_previous_text off, faster-whisper 1.2.1 moves prompt_reset_since past every window, so
+        # initial_prompt reaches only the first 30 s; hotwords go into every window's prompt (WhisperModel.get_prompt).
+        # vad_filter stays off: VAD drops the short sounds (uh, um) the trims need.
+        samples = audio.mean(axis=1)
+        opts = {  # the invocation contract (components/registry.yaml, tests/contracts/test_faster_whisper.py)
+            "language": None if req.language == "auto" else req.language,
+            "word_timestamps": True,
+            "vad_filter": False,
+            "condition_on_previous_text": False,
+            "initial_prompt": None if req.hotwords else req.prompt,  # with hotwords the primer is already in them
+            "hotwords": req.hotwords,
+        }
+        batched = req.batched == "on" or (req.batched == "auto" and device == "cuda")
+        if not batched:  # the batched pipeline has no hallucination_silence_threshold (upstream sets it to None)
+            opts["hallucination_silence_threshold"] = HALLUCINATION_SILENCE_S
+        if ctx.diagnostics is not None:  # what ran: never the prompt's or the hotwords' text
+            flags = {k: v for k, v in opts.items() if k not in ("initial_prompt", "hotwords")} | {
+                "initial_prompt": bool(opts["initial_prompt"]),
+                "hotwords": bool(opts["hotwords"]),
+            }
+            ctx.diagnostics({"ran": {"component": "faster-whisper", "model": req.model, "device": device,
+                                     "compute_type": ctype, "flags": flags}})  # fmt: skip
+        if batched:
+            from faster_whisper import BatchedInferencePipeline  # noqa: PLC0415
+
+            clips = speech_clips(samples)
+            decode = f"batched: {len(clips)} clips"
+            ctx.log(f"faster-whisper {decode} of at most {CLIP_MAX_S:g} s, batch {BATCH_SIZE}")
+            segs, info = (
+                BatchedInferencePipeline(model).transcribe(samples, clip_timestamps=clips, batch_size=BATCH_SIZE, **opts)
+                if clips
+                else ([], types.SimpleNamespace(language=req.language))
+            )
+        else:
+            decode = "sequential"
+            segs, info = model.transcribe(samples, **opts)
         words = []
         for s in segs:
             for w in s.words or []:
                 if w.word.strip():
                     words.append({"w": w.word.strip(), "t0": round(float(w.start), 3), "t1": round(float(w.end), 3)})
         language = str(getattr(info, "language", "") or "").split("-")[0].lower()
-        return AsrRes(words, language)
+        return AsrRes(words, language, decode)
     finally:
         release_model(model)
 
@@ -202,7 +299,10 @@ def _aligned_model_class(base: type) -> type:
 
     class AlignedWhisperModel(base):
         def find_alignment(self, tokenizer, text_tokens, encoder_output, num_frames, *args, **kwargs):
-            if num_frames < MIN_ALIGN_FRAMES:
+            if isinstance(num_frames, (list, tuple)):  # the batched pipeline: one frame count per clip in the batch
+                # the batch shares one encoder output, so no item can be left out; a clip that short holds no word
+                num_frames = [max(int(n), MIN_ALIGN_FRAMES) for n in num_frames]
+            elif num_frames < MIN_ALIGN_FRAMES:
                 return [[] for _ in text_tokens]
             return super().find_alignment(tokenizer, text_tokens, encoder_output, num_frames, *args, **kwargs)
 

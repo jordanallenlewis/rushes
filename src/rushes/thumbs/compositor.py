@@ -711,7 +711,7 @@ def _match_plate_grade(
             target = face_level + curve_strength * (0.543 - face_level)
             knee = face_level * (1 - target) / max(target * (1 - face_level), 1e-4)
             face_curve = subject_light / np.maximum(subject_light + knee * (1 - subject_light), 1e-4)
-            face_curve = 0.5 + 0.5 * np.tanh(3.1 * np.arctanh(np.clip(2 * face_curve - 1, -0.999, 0.999)))
+            # No contrast step after the lift: it burned out the highlights of a normally lit face and crushed its shadows.
             lab[..., 0] = lab[..., 0] * (1 - face_soft) + face_curve * 100 * face_soft
         lab[..., 1:3] = lab[..., 1:3] * (1 - face_soft[..., None]) + subject_lab[..., 1:3] * face_soft[..., None]
         # Lifting an under-exposed face washes out its colour, so chroma is restored in proportion to the lift. A
