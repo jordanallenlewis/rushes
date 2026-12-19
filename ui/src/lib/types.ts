@@ -451,6 +451,8 @@ export interface FeedbackApplied {
   changes: { path: string; op: string; value: unknown; source?: string }[];
   edits_changed: boolean;
   next: string | null;
+  /** The earliest stage the applied changes touch (null when nothing changed): where the re-run starts. */
+  rerun_from?: string | null;
   /** Decisions apply could not turn into an edit, each with why (nothing was applied for them). */
   for_agent?: { unmapped?: { id: string; reason: string }[] };
   warnings: string[];

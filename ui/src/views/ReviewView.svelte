@@ -145,6 +145,8 @@
   }
   // "Re-run from <stage>": the earliest stage the proposed changes touch (rushes.pipeline order).
   const rerunFrom = $derived(earliestStage(s.changes.map((c) => c.stage)));
+  // a reject or a restore carries no stage here: apply names it, so the button only says that a re-run follows
+  const rejects = $derived(Object.values(s.fb.votes).some((v) => v.action === 'reject'));
   async function apply() {
     if (!app.caps.feedback) return;
     saving = true;
@@ -154,10 +156,12 @@
       if (r?.conflicts?.length) app.toast('info', `${r.conflicts.length} decision(s) changed since you reviewed them; not applied: ${r.conflicts.map((c) => c.id).join(', ')}`);
       const unmapped = r?.for_agent?.unmapped ?? [];
       if (unmapped.length) app.toast('info', `Not applied: ${unmapped.map((u) => u.reason).join('; ')}`);
-      if (rerunFrom) {
-        await app.client.run(s.take, { profile: s.profile, from: rerunFrom });
-        app.toast('ok', `Feedback applied: re-running from ${rerunFrom}`);
-      } else app.toast('ok', r?.edits_changed ? 'Feedback applied: run the take again to see it' : 'Feedback applied: nothing to change');
+      // apply names the earliest stage what it wrote touches (a reject or a restore too, #454): re-run from there
+      const from = r?.rerun_from ?? rerunFrom;
+      if (r?.edits_changed || rerunFrom) {
+        await app.client.run(s.take, { profile: s.profile, ...(from ? { from } : {}) });
+        app.toast('ok', from ? `Feedback applied: re-running from ${from}` : 'Feedback applied: running the take again');
+      } else app.toast('ok', 'Feedback applied: nothing to change');
       await s.refreshRun();
     } catch (e) {
       app.error(e, 'Could not apply the feedback');
@@ -490,7 +494,7 @@
     <button class="btn sm ghost icon" disabled={!s.canRedo} onclick={() => s.redo()} aria-label="Redo (Ctrl+Y)" title="Redo (Ctrl+Y)"><Icon name="redo" /></button>
     {#if app.caps.feedback && s.fbAvailable !== false}
       <button class="btn sm" disabled={saving || !s.fb.dirty} onclick={save}>Save feedback {#if s.fb.dirty}<i class="dirty" aria-label="unsaved"></i>{/if}</button>
-      <button class="btn sm primary" disabled={saving} onclick={apply} title={rerunFrom ? `Apply the feedback to edits.json, then run the take again from ${rerunFrom}` : 'Apply the feedback to edits.json'}><Icon name="rerun" size={14} />{rerunFrom ? `Apply and re-run from ${rerunFrom}` : 'Apply'}</button>
+      <button class="btn sm primary" disabled={saving} onclick={apply} title={rerunFrom ? `Apply the feedback to edits.json, then run the take again from ${rerunFrom}` : rejects ? 'Apply the feedback to edits.json, then run the take again from the stage it touches' : 'Apply the feedback to edits.json'}><Icon name="rerun" size={14} />{rerunFrom ? `Apply and re-run from ${rerunFrom}` : rejects ? 'Apply and re-run' : 'Apply'}</button>
     {:else}
       <span class="soon" title="Saving and applying feedback come with the R3 feedback step">Feedback: coming soon</span>
     {/if}

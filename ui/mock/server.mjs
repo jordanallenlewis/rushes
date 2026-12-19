@@ -772,7 +772,12 @@ route('POST', '/api/takes/{take}/feedback/apply', (req, res, p, url) => {
   }
   for (const [k, v] of Object.entries(fb.profile ?? {})) changes.push({ path: `profile.${k}`, op: 'set', value: v, scope: 'this take', source: 'profile' });
   const changed = changes.length > 0;
-  send(res, 200, env('feedback apply', { applied, approved: (fb.decisions ?? []).filter((d) => d.action === 'approve').map((d) => ({ id: d.id })), already: [], conflicts: [], changes, profile_changes: Object.fromEntries(changes.filter((c) => c.path.startsWith('profile.')).map((c) => [c.path.slice(8), c.value])), for_agent: { notes: fb.notes ?? [], text: fb.text ?? null, unmapped: [] }, proposals: [], profile_proposal: {}, edits_changed: changed, edits: path.join(ROOT, p.take, 'edits.json'), dry_run: false, next: changed ? `rushes run ${p.take}` : null, warnings: [] }));
+  // like serve (feedback.rerun_from): the earliest stage what apply wrote touches, a reject included
+  const STAGE_OF = { cut: 'cut', removed: 'cut', chapter: 'plan', caption: 'captions', graphic: 'graphics', move: 'moves', broll: 'broll', card: 'cards', layout: 'layout', overlay: 'camoverlay', sfx: 'sfx', music: 'audio', ambience: 'audio' };
+  const ORDER = ['plan', 'cut', 'broll', 'cards', 'layout', 'audio', 'moves', 'camoverlay', 'graphics', 'captions', 'sfx'];
+  const touched = [...applied.map((a) => STAGE_OF[a.id.split(':')[0]]), ...(Object.keys(fb.profile ?? {}).length ? ['captions'] : [])].filter(Boolean);
+  const rerunFrom = changed && touched.length ? ORDER.find((x) => touched.includes(x)) : null;
+  send(res, 200, env('feedback apply', { applied, approved: (fb.decisions ?? []).filter((d) => d.action === 'approve').map((d) => ({ id: d.id })), already: [], conflicts: [], changes, profile_changes: Object.fromEntries(changes.filter((c) => c.path.startsWith('profile.')).map((c) => [c.path.slice(8), c.value])), for_agent: { notes: fb.notes ?? [], text: fb.text ?? null, unmapped: [] }, proposals: [], profile_proposal: {}, edits_changed: changed, edits: path.join(ROOT, p.take, 'edits.json'), dry_run: false, rerun_from: rerunFrom, next: changed ? `rushes run ${p.take}${rerunFrom ? ` --from ${rerunFrom}` : ''}` : null, warnings: [] }));
 });
 route('GET', '/api/takes/{take}/signoff', (req, res, p, url) => takeOk(res, p.take, prof(url)) && send(res, 200, env('signoff status', signoffData(p.take, prof(url)))));
 route('POST', '/api/takes/{take}/signoff/{group}', async (req, res, p) => {

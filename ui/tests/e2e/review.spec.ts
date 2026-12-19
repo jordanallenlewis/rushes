@@ -60,6 +60,19 @@ test('before / after without the stage pictures shows the server reason, the fix
   await expect(page.getByRole('slider', { name: 'Before / after wipe' })).toBeVisible();
 });
 
+// Apply after a reject or a restore (#454): apply names the stage, and the studio re-runs from it, with a toast.
+test('rejecting a piece and restoring a removed sentence, then Apply, re-runs from the cut', async ({ page }) => {
+  const list = page.getByRole('region', { name: 'Decisions', exact: true });
+  await list.locator('li.dec').filter({ hasText: 'Piece 2' }).getByRole('button', { name: /^Reject/ }).click();
+  await list.locator('li.dec').filter({ hasText: 'Removed' }).first().getByRole('button', { name: /^Reject/ }).click();
+  const apply = page.getByRole('button', { name: 'Apply and re-run', exact: true });
+  await expect(apply).toBeVisible();
+  const started = page.waitForRequest((r) => r.method() === 'POST' && /\/api\/takes\/sample-take\/run$/.test(new URL(r.url()).pathname));
+  await apply.click();
+  expect((await started).postDataJSON()).toMatchObject({ profile: 'talking-head', from: 'cut' });
+  await expect(page.getByRole('status').filter({ hasText: 'Feedback applied: re-running from cut' })).toBeVisible();
+});
+
 // Edit cuts (#602): the fixture's piece 3 starts at take 12.6 s (output 7.63 s); the removed sentence 2 runs 9.42-11.07 s.
 async function dragStart(page: Page, piece: number, toOut: number) {
   await page.getByRole('button', { name: 'Edit cuts' }).click();

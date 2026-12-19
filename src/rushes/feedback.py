@@ -84,6 +84,29 @@ MOVE_PARAMS = ("centre", "scale")  # a move's framing: crop centre (frame fracti
 MOVE_SCALE_MAX = 3.0  # the moves stage caps it again by the source's headroom (moves.max_upscale)
 
 
+# The stage that reads each edits.json section (``profile`` values go by the stages' declared ``reads``): after apply,
+# a re-run starts at the earliest one the changes touch; the cache still keys every stage after it.
+EDIT_STAGE = {"cut": "cut", "keep": "cut", "keep_trims": "cut", "chapters": "plan", "redact": "scan"}
+EDIT_STAGE |= {"overlays": "graphics", "graphics": "graphics", "captions": "captions", "thumbnail": "thumbnails"}
+EDIT_STAGE |= {"shorts": "shorts", "moves": "moves", "broll": "broll", "cards": "cards", "layout": "layout"}
+
+
+def rerun_from(changes: list[dict]) -> str | None:
+    """The earliest stage (pipeline order) that reads what ``changes`` (apply's ``path`` / ``op`` / ``value``) touch:
+    the owner stage of an edits.json section, or for ``profile.<key>`` every stage whose ``reads`` covers the key.
+    None for no change."""
+    from .pipeline import STAGE_NAMES, load_stages  # noqa: PLC0415
+
+    found: set[str] = set()
+    keys = {str(c["path"]).removeprefix("profile.") for c in changes if str(c["path"]).startswith("profile.")}
+    if keys:
+        for name, st in load_stages().items():
+            if any(r == k or k.startswith(r + ".") for r in st.reads for k in keys):
+                found.add(name)
+    found |= {EDIT_STAGE[s] for c in changes if (s := str(c["path"]).split(".", 1)[0]) in EDIT_STAGE}
+    return min(found, key=STAGE_NAMES.index) if found else None
+
+
 def path(take: Path) -> Path:
     return Path(take) / FILE
 
@@ -730,6 +753,7 @@ def apply_to_run(ctx: Any, base_profile: Any, *, force: bool = False, dry_run: b
             if recs:
                 write_artifact(lp, "feedback_log", {"applied": [*(log.get("applied") or []), *recs]})
     conflicts = [f"{c['id']}: {c['message']} (rev {c['pinned']} -> {c['now']}); not applied" for c in res["conflicts"]]
+    stage = rerun_from(res["changes"]) if changed else None  # a reject or a restore re-runs too, from its stage
     return {
         "applied": res["applied"],
         "approved": res["approved"],
@@ -744,7 +768,8 @@ def apply_to_run(ctx: Any, base_profile: Any, *, force: bool = False, dry_run: b
         "edits": str(ep),
         "log": str(lp),
         "dry_run": dry_run,
-        "next": f"rushes run {where(ctx)}" if changed else None,
+        "rerun_from": stage,
+        "next": (f"rushes run {where(ctx)}" + (f" --from {stage}" if stage else "")) if changed else None,
         "warnings": res["warnings"] + conflicts + pwarn,
     }
 
