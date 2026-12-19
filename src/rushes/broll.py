@@ -36,7 +36,9 @@ to fill it (``slow``, never below ``MIN_SPEED``, then holds) or loops (``loop``)
 ``transition_s`` (1 s by default, smoothstep); footage keeps ``broll.transition_s`` and a linear crossfade.
 
 Ids are R2 decision ids, ``broll:<hash>`` over the insert name and the Take time of the first matched word: the
-length and window choices never change them, so a review veto still finds its span.
+length and window choices never change them, so a review veto still finds its span. A review change (edits.json
+``broll`` ``{insert, t, hold, time}``) sets that span's length in seconds and its start in output seconds last, inside
+the room between the spans next to it, so every other span keeps its place.
 """
 
 from __future__ import annotations
@@ -148,6 +150,7 @@ class Plan:
     spans: list[dict] = field(default_factory=list)
     dropped: list[dict] = field(default_factory=list)
     considered: list[dict] = field(default_factory=list)  # agent-mind records (``considering`` / ``decided``)
+    warnings: list[str] = field(default_factory=list)  # review changes that could not be placed as set
 
 
 def insert_cfg(raw: dict | None, measured: float | None = None) -> dict:
@@ -344,7 +347,7 @@ def plan(
     """Place the B-roll spans of ``inserts`` (name -> settings) on the output of ``pieces`` (see the module rules).
 
     ``words``: words.json (take time, ``i``); ``sentences``: ``{id, w0, w1}`` word-index ranges; ``chapters``: the
-    EDL's (output ``t``); ``vetoes``: edits.json ``broll`` entries ``{insert, t, hide}``; ``clip_frames``: each insert
+    EDL's (output ``t``); ``vetoes``: edits.json ``broll`` entries ``{insert, t, hide}`` (or ``hold`` s / ``time`` take s); ``clip_frames``: each insert
     clip's length in output frames (``continue`` playback carries the position across spans); ``reads``: each insert's
     measured read time (``read_time``, from its picture); ``xfade``: ``broll.transition_s``, the fade a span without its
     own ``transition_s`` gets (fades never count as read time); ``details``: each insert's measured picture detail
@@ -539,14 +542,70 @@ def plan(
             out.dropped.append(x | {"reason": f"over broll.max_per_min ({per_min:g} per minute)"})
             continue
         taken.append(x)
-    # 5: review vetoes last, so every other span keeps its place and id
-    vs = [(str(v.get("insert")), float(v["t"])) for v in vetoes or [] if v.get("hide", True)]
+
+    # 5: review vetoes and changes last, so every other span keeps its place and id
+    def set_in_review(v: dict) -> bool:
+        return not v.get("hide") and ("hold" in v or "time" in v)
+
+    vs = [(str(v.get("insert")), float(v["t"])) for v in vetoes or [] if not set_in_review(v)]
     spans = []
     for x in taken:
         if any(n == x["insert"] and abs(t - x["src"]) < VETO_TOL for n, t in vs):
             out.dropped.append(x | {"reason": f"vetoed in review ({x['id']})"})
             continue
         spans.append(x)
+
+    # 5a: a length (``hold``, s) or start (``time``, take s: it follows its words through any later recut) set in
+    # review, inside the room between its neighbours and never under the span's on-screen floor (min_on_screen_s)
+    def out_frame(t: float) -> int | None:
+        p = next((p for p in pieces if p.src0 - 1e-6 <= t < p.src1), None)
+        return None if p is None else p.f0 + round((t - p.src0) * fps)
+
+    for k, x in enumerate(spans):
+        v = next(
+            (
+                v
+                for v in vetoes or []
+                if set_in_review(v) and v.get("insert") == x["insert"] and abs(float(v["t"]) - x["src"]) < VETO_TOL
+            ),
+            None,
+        )
+        if v is None:
+            continue
+        lo = spans[k - 1]["f1"] if k else 0
+        hi = spans[k + 1]["f0"] if k + 1 < len(spans) else total
+        floor = max(1, int(x["floor_f"]) if x.get("floor_f") is not None else round(on_screen * fps))
+        f0 = x["f0"]
+        if "time" in v:
+            at = out_frame(float(v["time"]))
+            if at is None:
+                out.warnings.append(
+                    f"{x['id']}: the start set in review (take {float(v['time']):g} s) is no longer in the edit; "
+                    "it keeps its own start"
+                )
+            else:
+                f0 = at
+        n = round(float(v["hold"]) * fps) if "hold" in v else x["f1"] - x["f0"]
+        if n < floor:
+            out.warnings.append(
+                f"{x['id']}: the length set in review ({n / fps:g} s) is under its on-screen floor "
+                f"({floor / fps:g} s, broll.min_on_screen_s); it gets the floor"
+            )
+            n = floor
+        if hi - lo < floor:
+            out.warnings.append(f"{x['id']}: no room for its on-screen floor between its neighbours; the change is left out")
+            continue
+        if not lo <= f0 <= hi - floor:
+            out.warnings.append(
+                f"{x['id']}: the start set in review stops at {min(max(lo, f0), hi - floor) / fps:g} s, "
+                f"{'the span before' if f0 < lo else 'its floor before the next span or the end'}"
+            )
+        f0 = min(max(lo, f0), hi - floor)
+        f1 = min(hi, f0 + n)
+        stop = " (stopped at the next span)" if f1 < f0 + n and hi < total else " (stopped at the end)" if f1 < f0 + n else ""
+        x |= {"f0": f0, "f1": f1, "out0": round(f0 / fps, 6), "out1": round(f1 / fps, 6), "own_f": f1}
+        x["max_f"] = max(int(x["max_f"]), f1 - f0)
+        x["reason"] += f"; set in review: {(f1 - f0) / fps:g} s from {f0 / fps:g} s{stop}"
     # 5b: butt joins. A sliver of A-roll (under FLASH_S) between two spans flashes the speaker:
     # the earlier span runs on to the next one's first frame, unless an output gap (a section break) lies between.
     for a, b in zip(spans, spans[1:]):
