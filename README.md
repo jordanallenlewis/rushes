@@ -21,22 +21,34 @@ or hand it the whole run.</p>
 </p>
 
 <p align="center">
-  <a href="https://pypi.org/project/rushes/"><img alt="PyPI" src="https://img.shields.io/pypi/v/rushes"></a>
-  <img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-blue">
-  <img alt="Python 3.11+" src="https://img.shields.io/badge/python-3.11%2B-blue">
+  <a href="https://pypi.org/project/rushes/"><img alt="PyPI version" src="https://img.shields.io/pypi/v/rushes"></a>
+  <a href="https://pypi.org/project/rushes/"><img alt="PyPI downloads per month" src="https://img.shields.io/pypi/dm/rushes"></a>
+  <a href="https://pypi.org/project/rushes/"><img alt="Supported Python versions" src="https://img.shields.io/pypi/pyversions/rushes"></a>
+  <a href="https://github.com/jordanallenlewis/rushes/actions/workflows/ci.yml"><img alt="CI status" src="https://img.shields.io/github/actions/workflow/status/jordanallenlewis/rushes/ci.yml?branch=main&label=CI"></a>
+  <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/github/license/jordanallenlewis/rushes"></a>
+  <a href="https://github.com/jordanallenlewis/rushes/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/jordanallenlewis/rushes"></a>
+  <a href="https://github.com/jordanallenlewis/rushes/commits/main"><img alt="Last commit" src="https://img.shields.io/github/last-commit/jordanallenlewis/rushes"></a>
+  <a href="https://github.com/jordanallenlewis/rushes/labels/good%20first%20issue"><img alt="Good first issues" src="https://img.shields.io/github/issues/jordanallenlewis/rushes/good%20first%20issue?label=good%20first%20issues&color=7057ff"></a>
+  <a href="https://github.com/jordanallenlewis/rushes/discussions"><img alt="GitHub Discussions" src="https://img.shields.io/github/discussions/jordanallenlewis/rushes"></a>
   <img alt="Status: pre-alpha" src="https://img.shields.io/badge/status-pre--alpha-orange">
-  <img alt="Runs on CPU, faster on any GPU" src="https://img.shields.io/badge/runs%20on-CPU%20%7C%20NVIDIA%20%7C%20AMD%20%7C%20Intel%20%7C%20Apple-555">
 </p>
 
 <p align="center">
   <a href="#quick-start-60-seconds">Quick start</a> ·
-  <a href="#features">Features</a> ·
-  <a href="#faq">FAQ</a> ·
-  <a href="#contributing-in-5-minutes">Contribute</a> ·
   <a href="docs/README.md">Docs</a> ·
   <a href="https://github.com/jordanallenlewis/rushes/discussions">Discussions</a> ·
+  <a href="CONTRIBUTING.md">Contributing</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#faq">FAQ</a> ·
   <a href="https://rushes.cloud">Website</a>
 </p>
+
+```bash
+pipx install "rushes[asr,align,face]"                # needs Python 3.11+ and FFmpeg
+rushes models fetch --core                           # one download, about 400 MB
+rushes doctor                                        # FFmpeg, encoders that actually work, GPUs
+rushes run ./my-footage --profile talking-head       # raw takes in, finished video out
+```
 
 Rushes is a self-hosted AI video editor: local AI video editing on your own hardware, with no cloud upload. Point
 it at a folder of raw footage (an interview, a talking-head take, a screen recording, a vlog, a podcast, gameplay) and
