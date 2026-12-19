@@ -10,11 +10,11 @@ Your GPU, your local models, no cloud upload. You sit in the pilot seat and stee
 or hand it the whole run.</p>
 
 <!-- HERO: a 7-second loop (docs/assets/demo/hero.webp, provenance in docs/assets/demo/MANIFEST.md), linked to the
-     30-second film with sound, which lives on the media branch. -->
+     30-second film with sound on rushes.cloud; the full-quality file and its credits are on the media branch. -->
 <p align="center">
-  <a href="https://raw.githubusercontent.com/jordanallenlewis/rushes/media/rushes-film.mp4"><img src="docs/assets/demo/hero.webp" width="800"
+  <a href="https://rushes.cloud/media/rushes-film.mp4"><img src="docs/assets/demo/hero.webp" width="800"
     alt="An animated loop. The Rushes logo and tagline sit in a turning ring of raw video clips. The camera dives into a raw interview take shown as its waveform; the silences and fillers snap shut and the take gets shorter. The joined line opens onto the edited picture, where the spoken words are captions and a temperature map has arrived as B-roll. The frame splits into the wide video, a vertical Short and thumbnails, these multiply into a wall, and the wall folds back into the Rushes mark."></a><br>
-  <sub><a href="https://raw.githubusercontent.com/jordanallenlewis/rushes/media/rushes-film.mp4">Watch with sound (30 s film)</a>
+  <sub><a href="https://rushes.cloud/media/rushes-film.mp4">Watch with sound (30 s film)</a>
   · <a href="#example">The example run</a><br>
   Footage: NASA / Goddard Scientific Visualization Studio (public domain). NASA does not endorse this project.</sub>
 </p>
