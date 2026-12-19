@@ -1,0 +1,1 @@
+Faking the Windows sharing-violation retry in tests no longer replaces `time.sleep` and `sys.platform` for the whole process (`rushes.cache` has its own `_sleep` and `_on_windows`), which made the retry test count other threads' sleeps under load.

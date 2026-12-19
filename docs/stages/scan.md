@@ -6,7 +6,7 @@
 
 Looks for secrets and personal data in what the edit keeps, before any picture work is done. It checks the kept transcript for API keys, tokens, private keys, spoken passwords, e-mail addresses, phone numbers and card numbers, plus any words you add. It can also OCR kept frames to catch a key or address shown on screen. What happens on a transcript hit is a profile choice: fail, warn, or cut the sentence. A hit found on screen is blurred in the render instead of failing the run (`scan.redact`), and you can add your own blur boxes in `edits.json`.
 
-## v0.1 status
+## Status
 
 **Simple.** Built-in regular expressions, gitleaks when it is installed, and optional RapidOCR on kept frames. Microsoft Presidio for named-entity personal data (names, addresses) is on the roadmap. OCR reads each kept piece's first and last frame, a frame every `scan.ocr_step` seconds (3 by default), and a frame after every picture change (a scroll, pan, zoom or cut-away, found by ffmpeg's scene score on a small proxy, at most one a second). A hit is blurred from the sample before it to the sample after it, so text that appears or goes away between two samples is still covered; the cost is some extra blur around it. Text that is on screen for less than a step, away from a piece edge, with no picture change near it (a tooltip that fades in and out) can still be missed: lower `scan.ocr_step` for takes where that matters (1 s triples the OCR time).
 
@@ -70,7 +70,7 @@ Limits: on-screen redaction needs `scan.ocr = true`; a secret spoken in the tran
 
 ## GPU and hardware
 
-CPU in v0.1. OCR runs on the default ONNX Runtime provider. The hardware table lists ONNX backends for this stage (cuda, rocm, directml, metal, openvino, cpu), but the stage does not select among them yet.
+OCR runs on the default ONNX Runtime provider. The hardware table lists ONNX backends for this stage (cuda, rocm, directml, metal, openvino, cpu), but the stage does not select among them yet.
 
 ## How to drive it
 

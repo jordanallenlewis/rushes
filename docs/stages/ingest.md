@@ -6,7 +6,7 @@
 
 Finds the media files in the take folder, probes the main video, and extracts the master audio as 48 kHz mono float WAV. If there is a separate camera file or a separate audio recorder file, it measures how far each is offset from the master audio by cross-correlation and records the offset. It also measures picture-only capture latency on the presenter rush when the face-landmarker model is present. Every later stage works on the master audio's clock; only picture reads receive the picture correction.
 
-## v0.1 status
+## Status
 
 **Full.** Same-clock sync (files that share a timeline, such as one recording with several tracks) and cross-correlation sync are implemented. A multi-device drift check (measure the offset at the start and at the end of the take, then correct for clock drift) with audalign is on the roadmap. Today the offset is measured on the first 180 seconds only and treated as constant.
 
@@ -43,7 +43,7 @@ The whole `[ingest]` and `[rushes]` sections.
 
 For a presenter camera (or the main rush of a single-camera talking head), `auto` samples at most six 12-second, 640-pixel windows. It cross-correlates the MediaPipe `jawOpen` blendshape with the rush's own voice envelope in the 1.5-8 Hz speech band. An in-sync jaw naturally leads its sound: `NATURAL_LEAD_MS` is **-133 ms**, measured from an in-sync public broadcast reference. The correction is `median lag - NATURAL_LEAD_MS`, rounded to whole source frames.
 
-Ingest applies a measured value only with at least four strong windows and no more than two frames of lag spread. A missing model, no face, weak windows, a wider spread, or a correction under one frame records a zero delay and a reason. `work/ingest.json` stores each role's `video_delay_ms`, `source` (`measured`, `override`, or `none`) and compact measurement evidence under `video_delays`. Audio offsets, transcript times and cuts do not move. Run `rushes doctor sync <take-or-video> [--rush cam|main]` for the same diagnostic in human or `--json` form; its mouth-motion fallback is explicitly low-confidence and is never auto-applied.
+Ingest applies a measured value only with at least four strong windows and no more than two frames of lag spread. A reading it does not apply can still agree across most windows: at least two strong windows, more than half of those probed, within two frames. It then becomes advice: the log names the `rushes.<role>.video_delay_ms = N` setting to try and `video_delays.<role>.advice` keeps it. A source reading is not proof that the lips are off, since some faces lead their voice more than others, so check the source by eye before you set it. QA's `lip_sync` gate does not judge this reading: it checks only the offset the render adds. A missing model, no face, weak windows, a wider spread, or a correction under one frame records a zero delay and a reason. `work/ingest.json` stores each role's `video_delay_ms`, `source` (`measured`, `override`, or `none`) and compact measurement evidence under `video_delays`. Audio offsets, transcript times and cuts do not move. Run `rushes doctor sync <take-or-video> [--rush cam|main]` for the same diagnostic in human or `--json` form; its mouth-motion fallback is explicitly low-confidence and is never auto-applied.
 
 ## Which audio track is the voice
 

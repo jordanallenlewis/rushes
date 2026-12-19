@@ -118,9 +118,11 @@ uv pip install 'rushes[cinetic]'                         # skia-python (BSD-3-Cl
 export RUSHES_CINETIC_DIR=/path/to/cinetic-studio         # only if it is not in an agent skills folder
 ```
 
+Once it is installed, `graphics.engine = "auto"` (the default) draws with it.
+
 ```toml
 [graphics]
-engine = "graphics/cinetic"
+enabled = true
 
 [graphics.params]
 palette = ["#f2c14e", "#ededef", "#8b8b95"]   # the stroke's colours; empty: the brand accent, else the Rushes palette
@@ -134,10 +136,11 @@ endscreen_layout = "video+subscribe"           # or "2videos+subscribe"
 - **Fonts.** Cinetic shapes TrueType or OpenType files: the brand's `font_dir` is used when it holds a `.ttf` or
   `.otf`, else the system's sans-serif (fontconfig).
 - **Cards Cinetic does not draw.** The subscribe click, the end-screen sign-off (`end-screen/clean`) and source cards
-  are drawn by the built-in renderer even when `graphics.engine = "graphics/cinetic"`; the run says so once per card
-  kind (a `notice`) and never fails because of it.
-- **Without Cinetic** the run says so (a `notice` with the install command) and draws the cards with the built-in
-  renderer. `graphics.engine = "auto"` never picks Cinetic: it is used only when the profile names it.
+  are drawn by the built-in renderer. With `graphics.engine = "graphics/cinetic"` the run says so once per card
+  kind (a `notice`); it never fails because of it.
+- **Without Cinetic** the built-in renderer draws the cards, and `out/features.json` `tools` says so with the install
+  command. A profile that names `graphics/cinetic` gets a `notice` too. To keep the built-in look, set
+  `graphics.engine = "graphics/hyperframes"`.
 
 Credit: Cinetic is MIT licensed, copyright Leonxlnx; see its LICENSE in your install.
 

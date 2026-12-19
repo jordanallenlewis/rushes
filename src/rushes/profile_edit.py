@@ -1,0 +1,98 @@
+"""Set one key in a profile file by editing its text, so the creator's comments and layout stay as they were.
+
+``set_key(path, "captions.size", 0.05, provenance="...")`` replaces the key's line in its table (or adds it at the end
+of the table, or adds the table), records ``"captions.size" = "<provenance>"`` in ``[provenance]`` and, with
+``lock``, adds the key to the top-level ``locks`` list. The result is parsed back: every other value must be
+unchanged and the three written ones must read back exactly, or nothing is written (a profile laid out in a way
+this line editor cannot follow, such as the key inside an inline table, is a usage error with the fix).
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import tomllib
+from pathlib import Path
+from typing import Any
+
+from .contract import RushesError
+
+_HEADER = re.compile(r"^\s*\[\s*([^\[\]]+?)\s*\]\s*(#.*)?$")
+
+
+def toml_value(v: Any) -> str:
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, (int, float)):
+        return repr(v)
+    if isinstance(v, str):
+        return json.dumps(v)
+    if isinstance(v, (list, tuple)):
+        return "[" + ", ".join(toml_value(x) for x in v) + "]"
+    raise RushesError("usage", f"cannot write {v!r} into a profile", fix="set the value by hand")
+
+
+def _flat(d: dict, pre: str = "") -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for k, v in d.items():
+        if not pre and k == "provenance":
+            continue  # checked on its own
+        if isinstance(v, dict):
+            out |= _flat(v, f"{pre}{k}.")
+        else:
+            out[f"{pre}{k}"] = v
+    return out
+
+
+def _name_re(name: str) -> re.Pattern:
+    q = re.escape(name)
+    return re.compile(rf'^\s*(?:{q}|"{q}"|\'{q}\')\s*=')
+
+
+def _set_in_table(lines: list[str], table: str | None, name: str, value: str) -> list[str]:
+    """``lines`` with ``name = value`` in ``table`` (None: the top level, before the first header)."""
+    start, end = 0, len(lines)
+    if table is not None:
+        hdr = next((i for i, ln in enumerate(lines) if (m := _HEADER.match(ln)) and m.group(1).strip() == table), None)
+        if hdr is None:
+            tail = [""] if lines and lines[-1].strip() else []
+            return [*lines, *tail, f"[{table}]", f"{name} = {value}"]
+        start = hdr + 1
+    end = next((i for i in range(start, len(lines)) if _HEADER.match(lines[i])), len(lines))
+    pat = _name_re(name)
+    for i in range(start, end):
+        if pat.match(lines[i]):
+            return [*lines[:i], f"{name} = {value}", *lines[i + 1 :]]
+    at = end
+    while at > start and not lines[at - 1].strip():
+        at -= 1  # after the table's last line, before its trailing blank lines
+    return [*lines[:at], f"{name} = {value}", *lines[at:]]
+
+
+def set_key(path: Path, key: str, value: Any, *, provenance: str, lock: bool = True) -> None:
+    """Write ``key = value`` into the profile file ``path`` with its provenance (and lock). Verified before it is
+    written; atomic."""
+    from .cache import atomic_write  # noqa: PLC0415
+
+    path = Path(path)
+    text = path.read_text()
+    before = tomllib.loads(text)
+    table, _, name = key.rpartition(".")
+    lines = text.splitlines()
+    lines = _set_in_table(lines, table or None, name, toml_value(value))
+    lines = _set_in_table(lines, "provenance", json.dumps(key), json.dumps(provenance))
+    locks = sorted({*before.get("locks", []), key}) if lock else before.get("locks")
+    if lock:
+        lines = _set_in_table(lines, None, "locks", toml_value(locks))
+    new = "\n".join(lines) + "\n"
+    fix = f"set {key} in {path.name} by hand, and add it to locks and [provenance]"
+    try:
+        after = tomllib.loads(new)
+    except tomllib.TOMLDecodeError as e:
+        raise RushesError("usage", f"{path.name}: cannot add {key} by line edits ({e})", fix=fix, file=str(path)) from None
+    want = _flat(before) | {key: value} | ({"locks": locks} if lock else {})
+    got = _flat(after)
+    if got != want or (after.get("provenance") or {}) != (before.get("provenance") or {}) | {key: provenance}:
+        raise RushesError("usage", f"{path.name}: {key} did not read back as written", fix=fix, file=str(path))
+    with atomic_write(path) as tmp:
+        Path(tmp).write_text(new)

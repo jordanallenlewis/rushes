@@ -128,7 +128,7 @@ def now() -> str:
 
 
 def norm_words(t: str) -> list[str]:
-    return re.findall(r"[a-z0-9']+", t.lower())
+    return re.findall(r"(?:[^\W_]|')+", t.lower())  # Unicode letters/digits, so accented words stay whole
 
 
 def restarts(w: list[str], b: list[str], min_shared: int = 3) -> bool:

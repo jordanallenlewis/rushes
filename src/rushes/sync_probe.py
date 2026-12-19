@@ -242,6 +242,18 @@ def video_delay_ms(result: dict, fps: float) -> int | None:
     return round(frames * 1000.0 / fps)
 
 
+def suggested_delay_ms(summary: dict, fps: float) -> int | None:
+    """Advice from a rush's own absolute reading (``measurement_summary``): the whole-frame ``video_delay_ms`` that would
+    bring it to ``NATURAL_LEAD_MS``, only when the reading agrees across most windows (at least two strong windows,
+    more than half of those probed, within ``MAX_SPREAD_FRAMES``). None otherwise, or under one frame."""
+    strong, total = int(summary.get("strong_windows") or 0), int(summary.get("windows") or 0)
+    spread, lag = summary.get("spread_frames"), summary.get("lag_ms")
+    if strong < 2 or 2 * strong <= total or spread is None or float(spread) > MAX_SPREAD_FRAMES or lag is None or fps <= 0:
+        return None
+    frames = round((float(lag) - NATURAL_LEAD_MS) * fps / 1000.0)
+    return round(frames * 1000.0 / fps) or None
+
+
 def measure(
     video: Path,
     audio: Path | None = None,
