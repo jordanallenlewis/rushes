@@ -6,12 +6,8 @@ corner of the screen, filler words trimmed and chapters in the description.
 ## You need
 
 - A screen recording with your voice, and optionally a camera file (any file whose name contains `cam`).
-- Rushes with the transcription, face and OCR engines:
-
-  ```bash
-  pipx install "rushes[asr,align,face,matte,ocr]"
-  rushes models fetch --core
-  ```
+- Rushes installed with `matte` and `ocr`: `pipx install "rushes[asr,align,face,matte,ocr]"` (set up FFmpeg first, see
+  [install](../how-to/install.md)).
 
 ## Steps
 
@@ -69,7 +65,7 @@ You can add your own blur boxes under `redact` in `edits.json` ([scan.md](../sta
 - Pin the camera corner with `camoverlay.corner` (`bottom-left`, `bottom-right`, `top-left`, `top-right`).
 - Override single decisions in `my-tutorial/edits.json`: `{"cut": [12], "keep": [7]}` (sentence ids are in
   `work/transcript.txt`), plus `chapters` to rename chapters.
-- Work in the browser: `pipx install "rushes[asr,serve]"`, then `rushes serve --root . --open`. You follow the run,
+- Work in the browser: add the `serve` extra ([Extras](../how-to/install.md#extras)), then `rushes serve --root . --open`. You follow the run,
   change the cut, captions and look, and sign off ([gui.md](../how-to/gui.md)).
 - Draw chapter labels on screen with `--set chapters.strip=true` ([chapter-strip.md](../stages/chapter-strip.md)).
 

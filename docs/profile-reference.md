@@ -15,6 +15,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `brand` | string | Path to a brand.toml (fonts, colours, logo, links), relative to this profile file. |
 | `platforms` | array | Delivery targets checked by QA and used by package/shorts (youtube, shorts, tiktok, reels, vimeo, linkedin). |
 | `changelog` | array | One line per edit, newest last, so the format's evolution stays readable. |
+| `locks` | array | Keys the creator settled for every video (an "always" note writes one); profile explain marks them [locked]. |
 | `provenance` | object | Where imported values came from: dotted key -> source (written by rushes style import; profile explain shows it). |
 
 ## [stages]
@@ -120,6 +121,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `whisper_cpp_model` | string |  | Path to a ggml model for whisper.cpp (env RUSHES_WHISPER_MODEL overrides). |
 | `language` | string |  | Spoken language code, or auto. |
 | `vocabulary` | array |  | Names and terms the recogniser should spell right (people, products, places). Sent to the recogniser with the lint.proper spellings in every 30 s window (faster-whisper hotwords, whisper.cpp carried prompt); at most 40 terms. |
+| `batched` | string | `auto`, `on`, `off` | faster-whisper batched decoding over padded speech clips of at most 30 s: auto = on CUDA only (on a CPU it is slower than one window after another), on, off. |
 | `sentence_gap` | number | 0.. | A pause longer than this (s) also ends a sentence once it has 4+ words. |
 | `verbatim` | string | `auto`, `on`, `off` | Ask the recogniser to keep fillers (uh, um) with a disfluent initial prompt. auto = on when cut.fillers, cut.repeats or cut.false_starts is remove. |
 | `align` | string | `auto`, `ctc`, `none` | Word times: ctc = force-align the words on the audio (wav2vec2-base-960h on onnxruntime, English; rushes models fetch wav2vec2-base-960h-onnx); none = the recogniser's times; auto = ctc when word-level trims are on and the model is fetched. |

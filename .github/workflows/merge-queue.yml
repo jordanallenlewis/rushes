@@ -10,7 +10,7 @@ on:
 permissions: {}
 jobs:
   pr-review:
-    runs-on: ${{ (github.repository_id != '1489458432' || vars.CI_HOSTED == 'true') && 'ubuntu-latest' || fromJSON('["self-hosted","linux","x64","box-public"]') }}
+    runs-on: ubuntu-latest
     permissions: {checks: read, pull-requests: read}
     timeout-minutes: 5
     steps:

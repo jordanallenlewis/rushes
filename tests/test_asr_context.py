@@ -69,7 +69,7 @@ def test_hotwords_are_optional_on_the_wire(tmp_path):
     wav = tmp_path / "a.wav"
     wav.write_bytes(b"x")
     doc = encode_value(AsrReq(wav, "tiny", "en", "p", "p, X."), {})
-    assert doc["fields"]["hotwords"] == "p, X." and doc["optional"] == ["hotwords"]
+    assert doc["fields"]["hotwords"] == "p, X." and "hotwords" in doc["optional"]
 
 
 def test_vocabulary_pack_dedupes_caps_and_keeps_order(ctx_factory):

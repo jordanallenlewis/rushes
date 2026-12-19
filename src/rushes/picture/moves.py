@@ -822,6 +822,8 @@ def _plan_flow(out, pieces, info, moves, chosen, fps, S, cap, head, taken, per_m
                 why = f"closer than {gap_s:g} s to another move"
             elif not all(sum(a <= x < a + WINDOW_S for x in trial) <= per_min for a in trial):
                 why = f"over moves.max_per_min ({per_min:g} per minute)"
+            elif not all(smoothness(m)[0] for m in _stroke_moves(st, pieces, info, R, fps, head, idle, S_of)):
+                why = f"{b - t} frames is too short to move smoothly (moves_smooth)"  # #604: the gate would reject it
             if why:
                 out.considered.append(_skip(pieces[parts[0]["k"]], kind, f"flow at {out_t:.2f} s: {why}"))
                 if strokes:

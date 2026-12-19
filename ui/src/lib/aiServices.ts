@@ -1,0 +1,128 @@
+// The AI services screen as rows: every service (No AI, the local model server, each API provider, each agent program)
+// becomes the same shape, with what it would be sent and exactly one next step. Pure, so each state is unit tested.
+import type { AiAgent, AiProvider, AiSends, AiServices } from './types';
+
+export type StepKind = 'use' | 'test' | 'signin' | 'install' | 'key' | 'none';
+export interface Step {
+  kind: StepKind;
+  label: string;
+  /** What to do, in a sentence. */
+  text: string;
+  /** Profile lines or a command to copy; never a key. */
+  copy?: string;
+}
+export interface ServiceRow {
+  /** "none", "local", "provider:<id>" or "agent:<id>". */
+  id: string;
+  name: string;
+  state: string;
+  tone: 'on' | 'ready' | 'off' | 'warn';
+  detail: string;
+  sends: AiSends;
+  step: Step;
+  /** The id POST /api/ai/test takes, when a test can be asked for. */
+  test?: string;
+}
+
+export const SENDS_TEXT: Record<AiSends, string> = {
+  nothing: 'Sends nothing',
+  text: 'Sends text only',
+  'text and frames': 'Sends text and frames',
+};
+
+const llmLines = (...lines: string[]): string => ['[llm]', ...lines].join('\n');
+
+function noneRow(d: AiServices): ServiceRow {
+  const on = d.none.in_use;
+  return {
+    id: 'none', name: 'No AI', sends: d.none.sends, tone: on ? 'on' : 'ready', state: on ? 'In use' : 'Available',
+    detail: 'Every step uses its own rules. Nothing leaves this computer.',
+    step: on
+      ? { kind: 'none', label: 'In use', text: 'Nothing to do.' }
+      : { kind: 'use', label: 'Use it', text: `Put this in the profile ${d.profile} to turn AI off.`, copy: llmLines('provider = "none"') },
+  };
+}
+
+function localRow(d: AiServices): ServiceRow {
+  const l = d.local;
+  const base = { id: 'local', name: 'Local model server', sends: l.sends };
+  if (!l.url) {
+    return {
+      ...base, tone: 'off', state: 'Not found', detail: l.why,
+      step: { kind: 'install', label: 'Start one', text: 'Start an OpenAI-compatible model server on this computer (for example llama.cpp server, Ollama, vLLM or LM Studio), then check again.' },
+    };
+  }
+  const detail = `${l.model ?? 'a model'} at ${l.url}`;
+  if (l.in_use) return { ...base, tone: 'on', state: 'In use', detail, test: 'local', step: { kind: 'test', label: 'Test', text: 'Send one short request and show the answer.' } };
+  return {
+    ...base, tone: 'ready', state: 'Found', detail, test: 'local',
+    step: { kind: 'use', label: 'Use it', text: `Put this in the profile ${d.profile}.`, copy: llmLines('provider = "auto"') },
+  };
+}
+
+function providerRow(d: AiServices, p: AiProvider): ServiceRow {
+  const base = { id: `provider:${p.id}`, name: p.label, sends: p.sends, test: p.id };
+  const keyNote = `Key in ${p.key_env}${p.key_set ? ' (set)' : ' (not set)'}`;
+  if (!p.installed) {
+    return { ...base, test: undefined, tone: 'off', state: 'Not installed', detail: 'Its client library is missing.', step: { kind: 'install', label: 'Install', text: 'Install its client library, then restart Rushes.', copy: p.install ?? undefined } };
+  }
+  if (!p.key_set) {
+    return {
+      ...base, test: undefined, tone: 'off', state: 'No key', detail: keyNote,
+      step: { kind: 'key', label: 'Set the key', text: `Put your key in the environment variable ${p.key_env} before you start Rushes. Rushes reads it only to send a request; it never shows or stores it.` },
+    };
+  }
+  if (p.in_use && p.model) return { ...base, tone: 'on', state: 'In use', detail: `${p.model} · ${keyNote}`, step: { kind: 'test', label: 'Test', text: 'Send one short request and show the answer.' } };
+  return {
+    ...base, tone: p.in_use ? 'warn' : 'ready', state: p.in_use ? 'No model' : 'Ready', detail: keyNote,
+    step: {
+      kind: 'use', label: 'Use it', text: `Put this in the profile ${d.profile} with the model you want, then test it.`,
+      copy: llmLines(`provider = "${p.id}"`, 'model = "<model name>"', `api_key_env = "${p.key_env}"`),
+    },
+  };
+}
+
+function agentRow(d: AiServices, a: AiAgent): ServiceRow {
+  const base = { id: `agent:${a.id}`, name: a.id, sends: a.sends };
+  const named = a.version ? `Version ${a.version}` : 'Found on this computer';
+  if (!a.installed) {
+    return { ...base, tone: 'off', state: 'Not installed', detail: `No ${a.command} on PATH`, step: { kind: 'install', label: 'Install', text: `Install ${a.command} from its maker, then check again.` } };
+  }
+  if (a.problem) {
+    return { ...base, tone: 'warn', state: 'Not working', detail: `${a.command}: ${a.problem.replaceAll('`', '')}`, step: { kind: 'install', label: 'Reinstall', text: `Run ${a.command} --version in a terminal; reinstall or update it if that fails.` } };
+  }
+  if (a.login === 'signed-out') {
+    return {
+      ...base, tone: 'warn', state: 'Signed out', detail: named,
+      step: { kind: 'signin', label: 'Sign in', text: `Run ${a.command} in a terminal and sign in with its own command. Rushes never asks for your password and never reads the program's login.`, copy: a.command },
+    };
+  }
+  return {
+    ...base, tone: 'ready', state: a.login === 'signed-in' ? 'Signed in' : 'Installed', detail: named,
+    step: {
+      kind: 'use', label: 'Use it', text: `Start ${a.command} in your project folder and ask it to use Rushes. Rushes does not start or drive agent programs from the studio while the terms check is open (#${d.agent_terms_issue}).`,
+    },
+  };
+}
+
+export interface ServiceGroups {
+  /** The row in use now: the most important line, shown first. */
+  current: ServiceRow;
+  models: ServiceRow[];
+  agents: ServiceRow[];
+  /** Agent programs not on PATH, behind a disclosure. */
+  missing: ServiceRow[];
+}
+
+export function serviceGroups(d: AiServices): ServiceGroups {
+  const models = [noneRow(d), localRow(d), ...d.providers.map((p) => providerRow(d, p))];
+  const all = d.agents.map((a) => agentRow(d, a));
+  // With llm.provider = auto and no local server, the deterministic rules are what runs.
+  const current = models.find((r) => r.state === 'In use') ?? { ...models[0], state: 'In use', tone: 'on' as const };
+  return { current, models, agents: all.filter((r) => r.state !== 'Not installed'), missing: all.filter((r) => r.state === 'Not installed') };
+}
+
+export function testText(r: { ok: boolean; sent: boolean; message: string; reply?: string }): string {
+  if (r.ok) return `${r.message.charAt(0).toUpperCase()}${r.message.slice(1)}${r.reply ? `: “${r.reply}”` : ''}`;
+  return r.sent ? `Failed: ${r.message}` : `Not sent: ${r.message}`;
+}
