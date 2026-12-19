@@ -68,7 +68,8 @@ While you work, run only what you touched, for example `uv run pytest -q tests/t
 Tests that assert a time or CPU budget carry `@pytest.mark.budget`; CI runs them alone after the parallel suite
 (`pytest -m "not budget" -n auto`, then `pytest -m budget`), so a test that only measures speed never shares the CPU.
 The self-hosted runners share their machine with heavier work at a lower priority, so there the budgets are looser
-(`RUSHES_E2E_BUDGET_S`, `RUSHES_SMOKE_CPU_BUDGET_S`, `RUSHES_DRAFT_CPU_RATIO`); GitHub-hosted runs keep the defaults.
+(`RUSHES_E2E_BUDGET_S`, `RUSHES_SMOKE_CPU_BUDGET_S`); GitHub-hosted runs keep the defaults. The draft test counts the
+stages the draft skips instead of timing it, with one loose CPU bound that holds on every runner.
 
 To see the tool work end to end, run the sample take (renders a video, about a minute on a laptop CPU):
 `uv run rushes run examples/sample-take --profile talking-head`; the result lands in

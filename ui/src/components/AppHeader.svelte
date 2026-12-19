@@ -4,7 +4,7 @@
   import Icon from './Icon.svelte';
   import Logo from './Logo.svelte';
   import MobileSheet from './MobileSheet.svelte';
-  let { current = 'projects' }: { current?: 'projects' | 'new' } = $props();
+  let { current = 'projects' }: { current?: 'projects' | 'new' | 'ai' } = $props();
   let menu = $state(false);
 </script>
 
@@ -13,6 +13,7 @@
   <nav aria-label="Main">
     <a class="nav-link" class:current={current === 'projects'} href="#/">Projects</a>
     {#if app.caps.new_take}<a class="nav-link" class:current={current === 'new'} href="#/new">New project</a>{/if}
+    {#if app.caps.ai_services}<a class="nav-link" class:current={current === 'ai'} aria-current={current === 'ai' ? 'page' : undefined} href="#/ai">AI services</a>{/if}
   </nav>
   <span class="sp"></span>
   <a class="btn ghost docs" href={DOCS_URL} target="_blank" rel="noopener noreferrer"><Icon name="note" />Docs</a>
@@ -24,6 +25,7 @@
   <nav class="sheet-nav" aria-label="Mobile">
     <a class="btn" href="#/" onclick={() => (menu = false)}>Projects</a>
     {#if app.caps.new_take}<a class="btn" href="#/new" onclick={() => (menu = false)}>New project</a>{/if}
+    {#if app.caps.ai_services}<a class="btn" href="#/ai" onclick={() => (menu = false)}>AI services</a>{/if}
     <a class="btn" href={DOCS_URL} target="_blank" rel="noopener noreferrer">Docs</a>
     <button class="btn" onclick={() => { menu = false; app.sheet = true; }}>Keyboard shortcuts</button>
   </nav>
