@@ -47,3 +47,12 @@ def test_a_planted_personal_brand_asset_fails(tmp_path, what):
     r = run_scrub(tmp_path, {"style.css": ".accent { color: #ededef; }\n", "notes.md": PLANTED[what]})
     assert r.returncode == 1, r.stdout + r.stderr
     assert "notes.md:" in r.stdout and "style.css:" not in r.stdout
+
+
+def test_a_shields_badge_allows_only_exact_paths(tmp_path):
+    handle = "jor" + "danallenlewis"
+    ok = "![s](https://img.shields.io/github/stars/" + handle + "/rushes)\n"
+    assert run_scrub(tmp_path / "ok", {"README.md": ok}).returncode == 0
+    # A path segment outside the listed badge kinds must not hide a word the scan looks for.
+    bad = "![s](https://img.shields.io/github/J" + "AL/" + handle + "/rushes)\n"
+    assert run_scrub(tmp_path / "bad", {"README.md": bad}).returncode != 0

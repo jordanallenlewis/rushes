@@ -44,8 +44,9 @@ or hand it the whole run.</p>
 </p>
 
 ```bash
-pip install "rushes[asr,align,face]"                 # needs Python 3.11+ and FFmpeg
+pipx install "rushes[asr,align,face]"                # needs Python 3.11+ and FFmpeg
 rushes models fetch --core                           # one download, about 400 MB
+rushes doctor                                        # FFmpeg, encoders that actually work, GPUs
 rushes run ./my-footage --profile talking-head       # raw takes in, finished video out
 ```
 
