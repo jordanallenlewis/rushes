@@ -26,3 +26,15 @@ The Apache-2.0 Python adapter calls the Apache-2.0 Tesseract program as a subpro
 
 Optional convenience implementation; scipy is already a core dependency.
 
+## Codex CLI (optional generate and creative-thumbnail provider)
+
+- **Tier:** plugin (flags: cloud-key)
+- **Licence:** Apache-2.0
+- **Pinned:** `0.179.0`  **Update source:** `npm:@openai/codex`
+- **Repo:** https://github.com/openai/codex  **Home:** https://github.com/openai/codex
+- **Install:** `npm i -g @openai/codex   (user-installed; Rushes only calls the `codex` executable)`
+- **Used by:** thumbnails, generate  **Formats:** all  **Hardware:** cpu
+- **Fallback:** the local providers
+
+Opt-in provider (data/generate/cli.toml); needs the user's own account. Never required.
+

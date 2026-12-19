@@ -48,6 +48,7 @@ OUTBOUND = {
     "rushes.generate.wangp:_download": "no take data: downloads a rendered clip",
     "rushes.generate.lumen:install": "no take data: downloads a tool archive",
     "rushes.deps:_get": "no take data: version check",
+    "rushes.deps:_remote_size": "no take data: version check",
     "rushes.examples:_download": "no take data: downloads example footage",
     "rushes.models:_download": "no take data: downloads model weights",
     "rushes.tools:fetch_node": "no take data: downloads a tool",

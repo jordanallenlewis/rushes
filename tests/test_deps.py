@@ -6,7 +6,7 @@ from .conftest import ROOT
 
 REG = ROOT / "components" / "registry.yaml"
 TIERS = {"core", "plugin", "reference", "exclude"}
-SOURCES = {"github", "github-commits", "pypi", "npm", "debian", "gitlab", "docker", "hf", "manual", "none"}
+SOURCES = {"github", "github-commits", "pypi", "npm", "debian", "gitlab", "docker", "hf", "url-size", "manual", "none"}
 
 
 def test_registry_shape():
@@ -199,3 +199,28 @@ def test_nightly_workflow_tests_and_publishes_each_set_alone():
     assert sum('publish "$BRANCH"' in r for r in runs) == 1
     sets = deps.bump_sets([_row("a", "1.0.0", "1.0.1"), _row("torch", "2.9.1", "3.0.0", major=True)])
     assert len(sets) == 2 and sets[0]["branch"] == "deps/nightly" and "torch" not in sets[0]["pins"]
+
+
+def test_models_are_scanned_but_never_bumped(monkeypatch):
+    """Every model weight has an update source; a change is reported, never bumped unattended (it needs a new hash)."""
+    models = deps.load_models(REG)
+    assert models and all((m.get("update_source") or {}).get("type") in SOURCES - {"manual", "none"} for m in models)
+    (m,) = [m for m in models if m["update_source"]["type"] == "url-size"][:1]
+    monkeypatch.setattr(deps, "latest", lambda src: "1")
+    row = deps.check_one(deps.model_component(m))
+    assert row["status"] == "outdated" and row["auto_bump"] is False
+    assert deps.model_component(m)["update_source"]["id"] == m["files"][0]["url"]
+
+
+def test_named_pin_is_bumpable(monkeypatch):
+    c = {
+        "id": "p",
+        "name": "P",
+        "licence_fit_for_core": "core",
+        "pinned_version": "ImageHash 4.3.2",
+        "update_source": {"type": "pypi", "id": "imagehash"},
+    }
+    monkeypatch.setattr(deps, "latest", lambda src: "4.3.3")
+    assert deps.check_one(c)["auto_bump"] is True
+    other = dict(c, pinned_version="rapidocr 3.10.1; tesseract 5.5.5")
+    assert deps.check_one(other)["auto_bump"] is False  # two things in one pin still need a person
