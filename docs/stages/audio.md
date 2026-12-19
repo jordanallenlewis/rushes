@@ -42,7 +42,7 @@ No step may produce a sample that is not a number. Every step's output is checke
 
 **`simple`**: a shorter chain. The latency of its denoiser and limiter is taken back, so the audio stays on the picture. It runs high-pass, denoise (only when the room tone needs it), the optional ffmpeg de-esser (`audio.deess`), a gentle 2:1 leveller, an optional music bed with sidechain ducking, two-pass loudness normalisation, measurement, and one linear trim if the loudness is still off. Its output is then centred in stereo (-3 dB per channel, loudness kept) and measured there, so its levels are per channel like qa's. Its music bed is a simple sidechain duck: mono, no hold. The stereo bed and the duck hold (PF8) need `audio.chain = "voice"`.
 
-**Soundscape** (`[sound]`, v0.3): the music bed by section (intro / body / outro), the room ambience under the whole
+**Soundscape** (`[sound]`): the music bed by section (intro / body / outro), the room ambience under the whole
 voice, and the licence records are planned and mixed here through `chain.finish(beds=...)`, before the gain solve.
 SFX are mixed later by the `sfx` stage. See [soundscape](soundscape.md).
 

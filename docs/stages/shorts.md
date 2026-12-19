@@ -44,7 +44,7 @@ Alternatives:
 | AutoClip | MIT | Clip selection for podcasts and talking heads; a possible helper. |
 | OpenShorts | MIT core; some parts source-available commercial | Plugin only. |
 | RF-DETR | Apache-2.0 (listed sizes only) | Roadmap: subject tracking. |
-| MediaPipe | Apache-2.0 | Candidate. The crop follows the face track of the [analyze](analyze.md) stage today. |
+| MediaPipe | Apache-2.0 | Used through the face track of the [analyze](analyze.md) stage (engine `face/mediapipe`). |
 | PySceneDetect | BSD-3-Clause | Possible shot boundaries for window edges. |
 | Ultralytics YOLO | AGPL-3.0 | Plugin only. |
 
@@ -101,7 +101,7 @@ To skip shorts for a video type, set `stages.skip = ["shorts"]` in the profile.
 
 ## How to update the tool
 
-Registry ids: `autoclip`, `openshorts` (plugin), `rf-detr` (roadmap), `mediapipe` (candidate), `pyscenedetect`, `ffmpeg`.
+Registry ids: `autoclip`, `openshorts` (plugin), `rf-detr` (roadmap), `mediapipe` (see [analyze](analyze.md)), `pyscenedetect`, `ffmpeg`.
 
 ```
 rushes deps check rf-detr mediapipe
