@@ -77,3 +77,15 @@ def remove_exports(ctx: Ctx) -> list[str]:
     for n in gone:
         ctx.o(n).unlink()
     return gone
+
+
+def without_spans(pieces: list[dict], spans: list[tuple[float, float]]) -> list[dict]:
+    """``pieces`` (source ``src0``/``src1``) with every span cut out: a piece over a span splits around it. For
+    producers that build pieces without the word filter (the silence, auto-editor and pass-through cut engines)."""
+    out = []
+    for p in pieces:
+        parts = [(float(p["src0"]), float(p["src1"]))]
+        for a, b in spans:
+            parts = [q for s0, s1 in parts for q in ((s0, min(s1, a)), (max(s0, b), s1)) if q[1] > q[0]]
+        out += [dict(p, src0=s0, src1=s1) for s0, s1 in parts]
+    return out
