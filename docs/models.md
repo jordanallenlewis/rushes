@@ -88,6 +88,7 @@ server that is down costs at most `llm.detect_timeout`, not `llm.timeout`. `plan
 | `llm.provider = "none"` | rules only, no probe |
 | `llm.detect = false` | no loopback detection (an explicit `openai-compatible` endpoint still works) |
 | `RUSHES_LLM_DETECT=0` | no detection for this process (the test suite and CI set it) |
+| `RUSHES_AGENT_DETECT=0` | `rushes doctor` starts no agent program to ask its version (the test suite sets it; agent sessions skip it too) |
 | `llm.provider = "openai-compatible"` | the server at `llm.base_url` (any host you name) |
 | `plan.llm = false`, `package.llm = false` | that stage keeps its rules text |
 | `llm.thinking = true` | let a reasoning model think first (off by default: requests send `chat_template_kwargs.enable_thinking = false`, so Qwen3-style models on llama.cpp or vLLM answer directly instead of spending `llm.max_tokens` on reasoning; a reasoning-only reply is reported as such and falls through) |

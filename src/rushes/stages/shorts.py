@@ -26,6 +26,7 @@ Every Short carries a review id (``short:<h>``, anchored on the take time it sta
 
 from __future__ import annotations
 
+import dataclasses
 import re
 import shutil
 from pathlib import Path
@@ -39,9 +40,10 @@ from .. import redact as redact_mod
 from ..artifacts import read_artifact, write_artifact
 from ..contract import RushesError
 from ..hardware import mezzanine_encoder, mezzanine_pix_fmt
+from ..holds import piece_holds
 from ..media import audio_streams, count_frames, fps_rational, output_colour, probe, video_stream
 from ..pipeline import MEZZANINE_KEYS, Ctx, StageFailed, mezzanine_writer, stage
-from ..render.compose import Source, WindowSources, _esc, compose_window, concat_windows, encode_delivery, run_chain
+from ..render.compose import Source, WindowSources, _esc, compose_window, concat_windows, encode_delivery, held_runs, run_chain
 from ..render.fastpath import cut_chain, delivery_choices, encode, piece_starts
 from ..render.windows import limit_runs, overlay_frames, split_windows
 from ..shorts_layout import caption_band, layout_gates, place_overlays, safe_box
@@ -406,7 +408,11 @@ def render_fit(ctx: Ctx, k: int, T0: float, T1: float, aud: Path) -> dict:
     for p in edl["pieces"]:
         a, b = max(p["out0"], T0), min(p["out1"], T1)
         if b - a > 0.04:
-            sub.append({"src0": p["src0"] + a - p["out0"], "src1": p["src0"] + b - p["out0"]})
+            s0 = p["src0"] + a - p["out0"]
+            held = [  # the piece's held stretches (rushes.holds), in source time
+                (p["src0"] + k0 / fps, p["src0"] + k1 / fps) for k0, k1 in p.get("hold") or ()
+            ]
+            sub.append({"src0": s0, "src1": p["src0"] + b - p["out0"], "held": held})
         for edge in (float(p["out0"]), float(p["out1"])):
             if T0 < edge < T1:
                 joins.add(edge - T0)
@@ -429,6 +435,10 @@ def render_fit(ctx: Ctx, k: int, T0: float, T1: float, aud: Path) -> dict:
     fd = caption_fontsdir(ctx)
     main_off = video_offset_s(ing, "main")
     sp = frame_pieces([(x["src0"], x["src1"]) for x in sub], fps)  # frame-exact, like the master
+    sp = [
+        dataclasses.replace(q, hold=tuple(piece_holds(x["src0"], q.frames, fps, [(u, v, "") for u, v in x["held"]])))
+        for q, x in zip(sp, sub, strict=True)
+    ]
     intro = _intro_run(ctx, edl, F0, F1)
     fit_boxes, fit_t1 = _fit_redactions(boxes, T0, T1, F0, F1, intro_frame_range(edl), f)
     blur = redact_mod.short_graph(fit_boxes, "bin", "bout", *src_size, T0, fit_t1, fps)
@@ -509,12 +519,16 @@ def render_reframe(ctx: Ctx, k: int, win: dict, S0: int, S1: int, spans: list[di
         if b <= a:
             continue
         m = mezz.get(i)
-        src = (
-            Source(str(m), a - p.f0, b - a)
+        runs = (
+            held_runs(p.f0, str(m), 0, p.frames, p.hold)
             if m
-            else Source(ing["main"], max(0, round((p.src0 + off) * f)) + a - p.f0, b - a, main_tail)
+            else held_runs(p.f0, ing["main"], max(0, round((p.src0 + off) * f)), p.frames, p.hold, main_tail)
         )
-        base.append((a - S0, src))
+        for at, src in runs:  # the part of each run inside the Short (a held still stays the same frame)
+            x, y = max(at, a), min(at + src.frames, b)
+            if y > x:
+                start = src.start if src.hold else src.start + x - at
+                base.append((x - S0, Source(src.path, start, y - x, src.tail_clone, src.hold)))
     intro = _intro_run(ctx, edl, S0, S1)
     if intro is not None:
         base.append(intro)

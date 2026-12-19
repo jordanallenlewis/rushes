@@ -8,7 +8,9 @@ decision: ``approve``, ``reject`` or ``change``, each by its decision ``id``, op
 ==================  ===================================================  ===============================================
 decision            reject                                               change
 ==================  ===================================================  ===============================================
-``cut:``            its sentences into ``cut`` (out of ``keep``)         (not supported)
+``cut:``            its sentences into ``cut`` (out of ``keep``)         ``edges`` ``{src0, src1}`` (take s, a dragged
+                                                                         start / end): the sentences (and cut fillers)
+                                                                         it passes the middle of, kept or cut
 ``removed:``        its sentence into ``keep`` (out of ``cut``)          (not supported)
 ``chapter:``        the chapter list without it (none left: chapters     its title in the chapter list (``title``)
                     off, ``plan.chapters = false``)
@@ -21,8 +23,8 @@ decision            reject                                               change
 ``sfx:``            ``profile["sound.sfx_mute"]`` gets the id            (not supported)
 ``music:``          ``profile["sound.music"] = "none"`` (every section)  (not supported: swap with ``sound.music``)
 ``ambience:``       ``profile["sound.ambience"] = "none"``               (not supported: ``sound.ambience``)
-``broll:``          ``broll`` ``{insert, t, hide}`` (the broll stage     (not supported)
-                    leaves that span out)
+``broll:``          ``broll`` ``{insert, t, hide}`` (the broll stage     ``broll`` ``{insert, t, hold, time}``: the span's
+                    leaves that span out)                                length (``hold``, s) and start (``time``, output s)
 ``card:``           ``cards`` ``{url, t, hide}`` (the cards stage        (not supported)
                     leaves that source card out)
 ``intro:``          ``profile["intro.place"] = "start"``                (not supported)
@@ -34,8 +36,12 @@ decision            reject                                               change
 A top-level ``profile`` (``{"captions.position": 0.8}``) sets per-take profile values in ``edits.json`` ``profile``;
 only the reviewed keys of ``rushes.setkeys.SAFE_SET_KEYS`` (the captions band dragged in the studio, for one).
 
-Notes at output times and free text are never applied: they are listed for the agent driving Rushes (``for_agent``),
-each note with the decisions on screen at its time. ``propose`` (only on request, ``--propose``) asks the LLM port
+Notes at output times (``{t, text, scope}``) in plain words are applied when the phrasebook (``rushes.notes``)
+understands them: a local note patches what is on screen at ``t``, a style note sets a per-take value (scope
+``video``) or, scope ``always``, a locked key with provenance in the profile file (``write_always``). Every note gets
+a status in ``notes`` (applied, needs_pick, no_target, blocked by a lock, not_understood); the ones not applied and
+the free text are listed for the agent driving Rushes (``for_agent``), each note with the decisions on screen at its
+time. ``propose`` (only on request, ``--propose``) asks the LLM port
 for decision entries from them, and for per-take ``profile`` values from whole-video style notes; every proposal is
 validated like a feedback entry (profile values like a feedback file's ``profile``) and returned, never applied
 (ADR 0002). Every operation is a set operation, so applying the same feedback twice changes nothing. ``apply`` is
@@ -45,9 +51,12 @@ pure; the CLI writes ``edits.json`` and the applied-log ``<run>/feedback_log.jso
 from __future__ import annotations
 
 import copy
+import math
+import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
+from . import notes
 from .artifacts import read_artifact
 from .contract import RushesError
 from .review_pack import KINDS, canon, digest, ms
@@ -63,7 +72,7 @@ SECTION["card"] = "cards"
 SECTION["intro"] = "intro"
 SECTION["layout"] = "layout"
 CHANGE_FIELDS = {
-    "cuts": (),
+    "cuts": ("edges",),
     "removed": (),
     "chapters": ("title",),
     "captions": ("text",),
@@ -71,15 +80,38 @@ CHANGE_FIELDS = {
     "overlays": ("params",),
     "moves": ("params",),
     "sound": (),
-    "broll": (),
+    "broll": ("hold", "time"),
     "cards": (),
     "intro": (),
     "layout": ("move",),
 }
-ALL_CHANGE_FIELDS = ("text", "title", "params", "hold", "place", "time", "move")
+ALL_CHANGE_FIELDS = ("text", "title", "params", "hold", "place", "time", "move", "edges")
 CONFLICT = "changed since you reviewed it"
 MOVE_PARAMS = ("centre", "scale")  # a move's framing: crop centre (frame fractions) and scale (zoom, 1 = wide)
 MOVE_SCALE_MAX = 3.0  # the moves stage caps it again by the source's headroom (moves.max_upscale)
+
+
+# The stage that reads each edits.json section (``profile`` values go by the stages' declared ``reads``): after apply,
+# a re-run starts at the earliest one the changes touch; the cache still keys every stage after it.
+EDIT_STAGE = {"cut": "cut", "keep": "cut", "keep_trims": "cut", "chapters": "plan", "redact": "scan"}
+EDIT_STAGE |= {"overlays": "graphics", "graphics": "graphics", "captions": "captions", "thumbnail": "thumbnails"}
+EDIT_STAGE |= {"shorts": "shorts", "moves": "moves", "broll": "broll", "cards": "cards", "layout": "layout"}
+
+
+def rerun_from(changes: list[dict]) -> str | None:
+    """The earliest stage (pipeline order) that reads what ``changes`` (apply's ``path`` / ``op`` / ``value``) touch:
+    the owner stage of an edits.json section, or for ``profile.<key>`` every stage whose ``reads`` covers the key.
+    None for no change."""
+    from .pipeline import STAGE_NAMES, load_stages  # noqa: PLC0415
+
+    found: set[str] = set()
+    keys = {str(c["path"]).removeprefix("profile.") for c in changes if str(c["path"]).startswith("profile.")}
+    if keys:
+        for name, st in load_stages().items():
+            if any(r == k or k.startswith(r + ".") for r in st.reads for k in keys):
+                found.add(name)
+    found |= {EDIT_STAGE[s] for c in changes if (s := str(c["path"]).split(".", 1)[0]) in EDIT_STAGE}
+    return min(found, key=STAGE_NAMES.index) if found else None
 
 
 def path(take: Path) -> Path:
@@ -103,6 +135,11 @@ def load(take: Path) -> dict:
 def entry_fp(entry: dict) -> str:
     """The applied-log key of one feedback entry: a hash of its canonical JSON (the same entry, the same key)."""
     return digest(entry)[:16]
+
+
+def note_fp(note: dict) -> str:
+    """The applied-log key of a note: its time, text and scope (the same note, the same key)."""
+    return "note:" + digest({"t": float(note["t"]), "text": note["text"], "scope": note.get("scope") or "video"})[:16]
 
 
 def _section(e_id: str) -> str | None:
@@ -136,6 +173,21 @@ def check_entry(entry: dict, index: dict[str, tuple[str, dict]]) -> list[str]:
             errs.append(f"decision {i}: change names nothing to change (give {', '.join(allowed)})")
     elif given:
         errs.append(f"decision {i}: {', '.join(given)} only go with action 'change'")
+    if sec == "cuts" and act == "change" and isinstance(entry.get("edges"), dict):
+        g = {k: v for k, v in entry["edges"].items() if k in ("src0", "src1")}
+        if not g:
+            errs.append(f"decision {i}: edges names neither src0 nor src1")
+        elif not all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in g.values()):
+            errs.append(f"decision {i}: edges src0 / src1 must be finite numbers (take seconds)")
+        else:  # an edge given alone is checked against the piece's other edge
+            n0, n1 = float(g.get("src0", e["src0"])), float(g.get("src1", e["src1"]))
+            if n0 >= n1:
+                errs.append(f"decision {i}: edges start {n0:g} s is not before the end {n1:g} s (reject the piece to cut it)")
+    if sec == "broll" and act == "change":
+        for f in ("hold", "time"):
+            v = entry.get(f)
+            if f in entry and not (isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and v >= 0):
+                errs.append(f"decision {i}: {f} must be a finite number of seconds, 0 or more")
     if sec == "moves" and act == "change" and "params" in entry:
         errs += [f"decision {i}: {m}" for m in move_params_errors(entry["params"])]
     if sec == "overlays" and act == "change":
@@ -327,11 +379,24 @@ def _map(sec: str, e: dict, entry: dict, ed: dict, pack: dict, graphics_anchors:
         ed.setdefault("profile", {})["intro.place"] = "start"
         ed["profile"] = dict(sorted(ed["profile"].items()))
         return [{"path": "profile.intro.place", "op": "set", "value": "start"}], None
-    if sec == "broll":  # a veto in take time: the broll stage leaves out that insert's span anchored there
-        if act != "reject":
-            return [], "a B-roll span takes only approve or reject"
-        new = {"insert": str(e["insert"]), "t": round(float(e["src"]), 3), "hide": True}
-        items = [b for b in ed.get("broll") or [] if not (b.get("insert") == new["insert"] and ms(float(b["t"])) == ms(new["t"]))]
+    if sec == "broll":  # in take time: the broll stage leaves out (or re-times) that insert's span anchored there
+        new = {"insert": str(e["insert"]), "t": round(float(e["src"]), 3)}
+        same = [b for b in ed.get("broll") or [] if b.get("insert") == new["insert"] and ms(float(b["t"])) == ms(new["t"])]
+        if act == "reject":
+            new["hide"] = True
+        else:  # a length (s) and / or a start, on top of one set earlier; the start is given in output seconds and
+            # kept in take seconds, so it stays on its words when a later change recuts the take
+            old = next((b for b in same if not b.get("hide")), {})
+            vals = {f: old[f] for f in ("hold", "time") if f in old}
+            if "hold" in entry:
+                vals["hold"] = float(entry["hold"])
+            if "time" in entry:
+                at = _to_take(pack, float(entry["time"]))
+                if at is None:
+                    return [], f"time {float(entry['time']):g} s is not inside the kept edit"
+                vals["time"] = at
+            new |= {f: round(float(v), 3) for f, v in vals.items()}
+        items = [b for b in ed.get("broll") or [] if b not in same]
         ed["broll"] = sorted([*items, new], key=lambda b: (float(b["t"]), canon(b)))
         return [{"path": "broll", "op": "set", "value": new}], None
     if sec == "cards":
@@ -372,6 +437,143 @@ def _map(sec: str, e: dict, entry: dict, ed: dict, pack: dict, graphics_anchors:
     return [{"path": f"profile.{k}", "op": "set", "value": v, "scope": f"every {owner} overlay"} for k, v in vals.items()], None
 
 
+def piece_room(pack: dict, e: dict) -> tuple[float, float]:
+    """How far a kept piece's edges can move, in take seconds: from the end of the piece before it to the start of the
+    piece after it on the same rush (the start and end of the source where there is none)."""
+    lo, hi = 0.0, float(pack.get("source_duration") or e["src1"])
+    for c in pack.get("cuts") or []:
+        if c["id"] == e["id"] or c.get("rush") != e.get("rush"):
+            continue
+        if float(c["src1"]) <= float(e["src0"]) + 1e-6:
+            lo = max(lo, float(c["src1"]))
+        elif float(c["src0"]) >= float(e["src1"]) - 1e-6:
+            hi = min(hi, float(c["src0"]))
+    return lo, hi
+
+
+def _mid(x: dict, a: str = "src0", b: str = "src1") -> float:
+    return (float(x[a]) + float(x[b])) / 2
+
+
+NO_MOVE = "the edge passes the middle of no sentence: the cut keeps or drops whole sentences, so it stays where it is"
+ALL_GONE = "the drag leaves out every sentence of the piece: reject the piece instead"
+
+
+def edge_effect(pack: dict, e: dict, edges: dict) -> dict:
+    """What a kept piece's dragged edges (``edges`` ``{src0, src1}``, take seconds) do, read from the pack alone. The
+    rule (mirrored in ui/src/lib/cutEdges.ts; both run tests/fixtures/cut_edges.json): an edge stops at the neighbouring
+    piece and the source's ends; a removed sentence or a cut filler outside the piece whose middle the new edges take in
+    comes ``back`` (``trims``); a sentence of the piece whose part inside the piece has its middle outside the new edges
+    is ``gone`` (a sentence split over two pieces is judged on this piece's part only, never on the other one); a
+    filler kept by a veto inside the piece that the new edges leave out loses its veto (``drop_trims``). An edge that
+    did not move changes nothing, and neither does a drag that would leave out every sentence (reject the piece).
+    Returns those lists, the clamped ``src0`` / ``src1``, ``warnings`` and ``why`` (why nothing is done, in plain
+    words; None when something is)."""
+    lo, hi = piece_room(pack, e)
+    end = float(pack.get("source_duration") or hi)
+    a0, a1 = float(e["src0"]), float(e["src1"])
+    n0, n1 = float(edges.get("src0", a0)), float(edges.get("src1", a1))
+    out: dict = {"src0": n0, "src1": n1, "back": [], "gone": [], "trims": [], "drop_trims": [], "warnings": [], "why": None}
+    if not e.get("sids"):
+        out["why"] = "the piece holds no sentence (silence or auto-editor engine): the cut follows the sound there"
+        return out
+    if n0 < lo - 1e-6:
+        out["warnings"].append(
+            f"the start stops at {lo:.2f} s, {'the end of the piece before' if lo > 0 else 'the start of the source'}"
+        )
+        n0 = lo
+    if n1 > hi + 1e-6:
+        out["warnings"].append(
+            f"the end stops at {hi:.2f} s, {'the start of the piece after' if hi < end - 1e-6 else 'the end of the source'}"
+        )
+        n1 = hi
+    out["src0"], out["src1"] = n0, n1
+    if abs(n0 - a0) <= 1e-6 and abs(n1 - a1) <= 1e-6:
+        out["why"] = NO_MOVE + " (the edge did not move)"
+        return out
+
+    def comes_back(m: float) -> bool:  # outside the piece now, inside the dragged edges and the room
+        return not a0 <= m <= a1 and lo <= m <= hi and n0 <= m <= n1
+
+    def left_out(m: float) -> bool:  # inside the piece now, outside the dragged edges
+        return a0 <= m <= a1 and not n0 <= m <= n1
+
+    parts = []  # each sentence's part inside the piece (a split sentence has its other part in another piece)
+    for x in e.get("sentences") or []:
+        p0, p1 = max(float(x["src0"]), a0), min(float(x["src1"]), a1)
+        if p1 > p0:
+            parts.append((int(x["sid"]), (p0 + p1) / 2))
+    back = {int(r["sid"]) for r in pack.get("removed") or [] if comes_back(_mid(r))}
+    gone = {sid for sid, m in parts if left_out(m)}
+    trims, drop_trims = set(), set()
+    for t in pack.get("trims") or []:
+        if not t.get("ref"):
+            continue
+        if t.get("action") == "cut" and t.get("cut0") is not None and comes_back(_mid(t, "cut0", "cut1")):
+            trims.add(str(t["ref"]))
+        elif t.get("action") == "keep" and t.get("why") == "veto" and left_out(_mid(t)):
+            drop_trims.add(str(t["ref"]))
+    out |= {"back": sorted(back), "gone": sorted(gone), "trims": sorted(trims), "drop_trims": sorted(drop_trims)}
+    if parts and gone == {sid for sid, _ in parts}:
+        out["why"] = ALL_GONE
+    elif not (back or gone or trims or drop_trims):
+        out["why"] = NO_MOVE + " (drag past the middle of a sentence)"
+    return out
+
+
+def _ids(ed: dict, field: str, add: set | frozenset = frozenset(), drop: set | frozenset = frozenset()) -> None:
+    """Id list ``field`` (sentence ids, or trim refs) with ``add`` in and ``drop`` out; a list left empty leaves the
+    file, so a drag and its drag back leave edits.json as it was."""
+    cur = set(ed.get(field) or [])
+    new = (cur | set(add)) - set(drop)
+    if new:
+        ed[field] = sorted(new)
+    else:
+        ed.pop(field, None)
+
+
+def _edges(e: dict, entry: dict, ed: dict, pack: dict) -> tuple[list[dict], str | None, list[str]]:
+    """A kept piece's dragged edges as edits.json keeps and cuts (``edge_effect`` says what moves). Where something
+    already holds a sentence or filler where it is, the drag undoes it instead of adding its opposite, so dragging back
+    restores the file: a sentence out only because edits.json cuts it (pack reasons ``["edits.json"]``) leaves ``cut``;
+    a sentence ``keep`` holds against a cut flag (pack sentence ``reasons``) leaves ``keep``; a filler kept by a veto
+    leaves ``keep_trims``. Otherwise a sentence goes into ``keep`` / ``cut`` and a filler into ``keep_trims``.
+    Returns (changes, why nothing was mapped, warnings)."""
+    fx = edge_effect(pack, e, entry["edges"])
+    if fx["why"]:
+        return [], fx["why"], fx["warnings"]
+    warn = list(fx["warnings"])
+    others = {int(s) for c in pack.get("cuts") or [] if c["id"] != e["id"] for s in c.get("sids") or []}
+    split = sorted(set(fx["gone"]) & others)
+    if split:
+        warn.append(f"sentence {', '.join(map(str, split))} also runs in another piece: it leaves that piece too")
+    why_out = {int(r["sid"]): list(r.get("reasons") or []) for r in pack.get("removed") or []}
+    flagged = {int(x["sid"]) for x in e.get("sentences") or [] if x.get("reasons")}
+    changes: list[dict] = []
+    if fx["back"]:
+        held = {s for s in fx["back"] if why_out.get(s) != ["edits.json"]}
+        if held:
+            _ids(ed, "keep", add=held)
+            changes.append({"path": "keep", "op": "add", "value": sorted(held)})
+        _ids(ed, "cut", drop=set(fx["back"]))
+        changes.append({"path": "cut", "op": "remove", "value": fx["back"]})
+    if fx["gone"]:
+        kept = {int(x) for x in ed.get("keep") or []}
+        cut = {s for s in fx["gone"] if not (s in kept and s in flagged)}
+        if cut:
+            _ids(ed, "cut", add=cut)
+            changes.append({"path": "cut", "op": "add", "value": sorted(cut)})
+        _ids(ed, "keep", drop=set(fx["gone"]))
+        changes.append({"path": "keep", "op": "remove", "value": fx["gone"]})
+    if fx["trims"]:
+        _ids(ed, "keep_trims", add=set(fx["trims"]))
+        changes.append({"path": "keep_trims", "op": "add", "value": fx["trims"]})
+    if fx["drop_trims"]:
+        _ids(ed, "keep_trims", drop=set(fx["drop_trims"]))
+        changes.append({"path": "keep_trims", "op": "remove", "value": fx["drop_trims"]})
+    return changes, None, warn
+
+
 def _to_take(pack: dict, t: float) -> float | None:
     """Output time ``t`` -> take time, through the pack's kept pieces (``cuts``), or None between them."""
     for c in pack.get("cuts") or []:
@@ -403,6 +605,10 @@ def apply(
     log: dict | None = None,
     force: bool = False,
     where: str = FILE,
+    sentences: list[dict] | None = None,
+    base: Any = None,
+    bounds: Any = None,
+    locks: set[str] | frozenset[str] = frozenset(),
 ) -> dict:
     """Map ``feedback`` (``rushes.feedback/1``) onto ``edits`` (pure). ``graphics_anchors``: the graphics stage's
     anchor per cue ``ref`` (``graphics.json``); ``log``: the applied-log, whose entries are skipped as ``already``.
@@ -459,7 +665,11 @@ def apply(
         if entry["action"] == "approve":
             approved.append({**rec, "changes": []})
             continue
-        ch, why = _map(sec, e, entry, ed, pack, ga)
+        if sec == "cuts" and entry["action"] == "change":
+            ch, why, warn = _edges(e, entry, ed, pack)
+            warnings += [f"{i}: {w}" for w in warn]
+        else:
+            ch, why = _map(sec, e, entry, ed, pack, ga)
         if why:
             unmapped.append({"id": i, "action": entry["action"], "reason": why, "entry": entry})
             continue
@@ -467,7 +677,10 @@ def apply(
             c["source"] = i
         applied.append({**rec, "changes": ch})
         changes += ch
+    for k in sorted(set(feedback.get("profile") or {}) & set(locks)):
+        warnings.append(f"profile: {k} is locked in the profile (locks); not set for this take")
     if feedback.get("profile"):
+        feedback = {**feedback, "profile": {k: v for k, v in feedback["profile"].items() if k not in locks}}
         bad = profile_errors(feedback["profile"])
         if bad:
             raise _usage(f"{where}: " + "; ".join(bad), fix="drop the key, or set it in the profile file", where=where)
@@ -477,7 +690,61 @@ def apply(
                 prof[k] = v
                 changes.append({"path": f"profile.{k}", "op": "set", "value": v, "scope": "this take", "source": "profile"})
         ed["profile"] = dict(sorted(prof.items()))
-    notes = [{**n, "near": _near(pack, float(n["t"]))} for n in feedback.get("notes") or []]
+    note_report, always = [], []
+    for n in feedback.get("notes") or []:
+        fp = note_fp(n)
+        if fp in done:
+            note_report.append({"t": float(n["t"]), "text": n["text"], "status": "already", "entry": fp})
+            continue
+        r = notes.resolve(n, pack, sentences, base or (lambda k: None), bounds or (lambda k: (None, None)))
+        r["entry"] = fp
+        src = f"note@{float(n['t']):g}"
+        if r["status"] == "applied":
+            if "key" in r and r["key"] in locks and r["scope"] != "always":
+                r |= {"status": "blocked", "lock": r["key"], "why": f"{r['key']} is locked in the profile (locks)"}
+            elif "key" in r and base is None:
+                r |= {"status": "no_target", "why": "a style note needs the profile (rushes feedback apply)"}
+            elif "key" in r and r["scope"] == "always":
+                always.append({"key": r["key"], "value": r["value"], "note": {"t": r["t"], "text": r["text"]}})
+            elif "key" in r:
+                bad = profile_errors({r["key"]: r["value"]})
+                if bad:
+                    r |= {"status": "no_target", "why": "; ".join(bad)}
+                else:
+                    prof = ed.setdefault("profile", {})
+                    prof[r["key"]] = r["value"]
+                    ed["profile"] = dict(sorted(prof.items()))
+                    changes.append(
+                        {"path": f"profile.{r['key']}", "op": "set", "value": r["value"], "scope": "this take", "source": src}
+                    )
+            else:
+                if "reject" in r:
+                    sec, e = index[r["reject"]]
+                    ch, why = _map(sec, e, {"id": r["reject"], "action": "reject"}, ed, pack, ga)
+                else:
+                    sids = set(r.get("cut") or r.get("keep") or [])
+                    add, drop = ("cut", "keep") if "cut" in r else ("keep", "cut")
+                    _set(ed, add, add=sids)
+                    _set(ed, drop, drop=sids)
+                    ch, why = (
+                        [
+                            {"path": add, "op": "add", "value": sorted(sids)},
+                            {"path": drop, "op": "remove", "value": sorted(sids)},
+                        ],
+                        None,
+                    )
+                if why:
+                    r |= {"status": "no_target", "why": why}
+                for c in ch:
+                    c["source"] = src
+                changes += ch
+                r["changes"] = ch
+        note_report.append(r)
+    notes_left = [
+        {"t": r["t"], "text": r["text"], "near": _near(pack, r["t"])}
+        for r in note_report
+        if r["status"] not in ("applied", "already")
+    ]
     text = feedback.get("text") or None
     return {
         "edits": ed,
@@ -487,7 +754,9 @@ def apply(
         "conflicts": conflicts,
         "changes": changes,
         "profile_changes": {c["path"].removeprefix("profile."): c["value"] for c in changes if c["path"].startswith("profile.")},
-        "for_agent": {"notes": notes, "text": text, "unmapped": unmapped},
+        "for_agent": {"notes": notes_left, "text": text, "unmapped": unmapped},
+        "notes": note_report,
+        "always": always,
         "warnings": warnings,
     }
 
@@ -545,8 +814,9 @@ def propose(provider: Any, pack: dict, for_agent: dict, profile: Any = None) -> 
     system = (
         "You turn a reviewer's notes on a video edit into structured decisions. Use only decision ids from the list. "
         "action is approve, reject or change; change takes text (captions), title (chapters), params/hold/place "
-        "(graphics), params (overlays) or move {out0, out1} (face beats, layout: ids). Cuts, removed sentences, camera "
-        "moves, B-roll spans and source cards take only approve or reject. "
+        "(graphics), params (overlays), move {out0, out1} (face beats, layout: ids), hold/time (a B-roll span's length "
+        "in seconds and start in output seconds, broll: ids) or edges {src0, src1} (a kept piece's new start or end in "
+        "take seconds, cut: ids). Removed sentences, camera moves and source cards take only approve or reject. "
     )
     user = "Decisions:\n" + "\n".join(lines)
     if profile is not None:
@@ -625,7 +895,13 @@ def apply_to_run(ctx: Any, base_profile: Any, *, force: bool = False, dry_run: b
         log = read_artifact(lp, "feedback_log") if lp.exists() else {"applied": []}
         ep = take / "edits.json"
         edits = read_artifact(ep, "edits") if ep.exists() else {}
-        res = apply(pack, doc, edits, graphics_anchors=anchors, log=log, force=force, where=str(path(take)))
+        sp = run / "work" / "sentences.json"
+        sentences = list(read_artifact(sp, "sentences")) if sp.exists() else None
+        locks = set(base_profile.get("locks") or [])
+        res = apply(
+            pack, doc, edits, graphics_anchors=anchors, log=log, force=force, where=str(path(take)),
+            sentences=sentences, base=base_profile.get, bounds=_bounds, locks=locks,
+        )  # fmt: skip
         new = {"schema": schema_id("edits"), **{k: v for k, v in res["edits"].items() if k != "schema"}}
         changed = {k: v for k, v in new.items() if k != "schema"} != {k: v for k, v in edits.items() if k != "schema"}
         if changed:
@@ -643,12 +919,27 @@ def apply_to_run(ctx: Any, base_profile: Any, *, force: bool = False, dry_run: b
             {k: r[k] for k in ("entry", "id", "action", "rev", "section", "changes")} | {"at": now()}
             for r in res["applied"] + res["approved"]
         ]
+        recs += [
+            {"entry": n["entry"], "id": f"note@{n['t']:g}", "action": "change", "rev": "", "section": "notes"}
+            | {"changes": n.get("changes") or [], "at": now()}
+            for n in res["notes"]
+            if n["status"] == "applied"
+        ]
+        np_ = notes_log_path(base_profile.name)
+        nlog = read_artifact(np_, "notes_log") if np_.exists() else {"videos": {}}
+        nlog_new, repeats = notes.record(nlog, str(take.resolve()), doc.get("notes") or [], now(), locks)
+        written = res["always"]
         if not dry_run:
+            written = write_always(base_profile, res["always"], take)  # after every check above: nothing half-written
             if changed:
                 write_artifact(ep, "edits", new)
             if recs:
                 write_artifact(lp, "feedback_log", {"applied": [*(log.get("applied") or []), *recs]})
+            if doc.get("notes") and nlog_new["videos"] != nlog["videos"]:
+                np_.parent.mkdir(parents=True, exist_ok=True)
+                write_artifact(np_, "notes_log", nlog_new)
     conflicts = [f"{c['id']}: {c['message']} (rev {c['pinned']} -> {c['now']}); not applied" for c in res["conflicts"]]
+    stage = rerun_from(res["changes"]) if changed else None  # a reject or a restore re-runs too, from its stage
     return {
         "applied": res["applied"],
         "approved": res["approved"],
@@ -657,15 +948,112 @@ def apply_to_run(ctx: Any, base_profile: Any, *, force: bool = False, dry_run: b
         "changes": res["changes"],
         "profile_changes": res["profile_changes"],
         "for_agent": res["for_agent"],
+        "notes": res["notes"],
+        "always": written,
+        "repeats": repeats,
         "proposals": proposals,
         "profile_proposal": profile_proposal,
         "edits_changed": changed,
         "edits": str(ep),
         "log": str(lp),
         "dry_run": dry_run,
+        "rerun_from": stage,
+        # no --from: it only narrows the stages, so it would skip an earlier stage still out of date (an earlier
+        # Apply whose run failed); the cache re-runs every stage that is out of date and keeps the rest
         "next": f"rushes run {where(ctx)}" if changed else None,
         "warnings": res["warnings"] + conflicts + pwarn,
     }
+
+
+V2_BUDGET_S = 300  # a batch of notes to a v2 proxy: five minutes on the reference box (N3)
+
+
+def apply_and_draft(ctx: Any, base_profile: Any, reload: Callable[[], Any], *, height: int, force: bool = False) -> dict:
+    """``rushes feedback apply --draft``: every note and decision of the batch patched into ``edits.json`` in one
+    pass, then one draft run renders the v2 proxy from it (``work/draft/draft.mp4``). ``reload`` loads the profile
+    again, for when an "always" note changed its file. Returns the apply data plus ``v2`` and ``seconds``."""
+    from . import review_pack, risks  # noqa: PLC0415
+    from .draft import run_draft  # noqa: PLC0415
+    from .overlays import live  # noqa: PLC0415
+    from .pipeline import Ctx  # noqa: PLC0415
+    from .util import jsave  # noqa: PLC0415
+
+    def pack(c: Any) -> dict:
+        return review_pack.build(
+            Path(c.outdir),
+            take=Path(c.take),
+            max_chars=int(c.p("captions.max_chars", 32)),
+            lines=int(c.p("captions.lines", 1)),
+            live=lambda owner: live(c, owner),
+        )
+
+    t0 = time.perf_counter()
+    v1 = pack(ctx) if (Path(ctx.outdir) / "work" / "edl.json").exists() else None  # what the notes were written on
+    d = apply_to_run(ctx, base_profile, force=force)
+    t1 = time.perf_counter()
+    prof = reload() if d["always"] else base_profile
+    dctx = Ctx(take=ctx.take, outdir=ctx.outdir, profile=prof)
+    try:
+        rec = run_draft(dctx, height, False)
+    finally:
+        ctx.failed = dctx.failed
+    t2 = time.perf_counter()
+    v = rec["video"]
+    v2 = pack(dctx)  # the new ids, for the next round of feedback
+    spots = risks.rank(risks.signals(v2, d["notes"], v1), max((float(c["out1"]) for c in v2.get("cuts") or []), default=0.0))
+    review = risks.clips(Path(v["file"]), spots, Path(v["file"]).parent / "risks")
+    jsave(Path(v["file"]).parent / "risks.json", {"schema": "rushes.risks/1", "video": v["file"], "spots": review})
+    t3 = time.perf_counter()
+    secs = {"apply": round(t1 - t0, 2), "draft": round(t2 - t1, 2), "review": round(t3 - t2, 2), "total": round(t3 - t0, 2)}
+    d["v2"] = {"file": v["file"], "width": v["width"], "height": v["height"], "frames": v["frames"]}
+    d["review"] = review
+    d["seconds"] = secs
+    d["next"] = f"review {v['file']}, then: rushes run {ctx.take} --profile {prof.name}"
+    if secs["total"] > V2_BUDGET_S:
+        d["warnings"].append(f"the v2 proxy took {secs['total']:.0f} s, over the {V2_BUDGET_S} s budget")
+    return d
+
+
+def notes_log_path(profile_name: str) -> Path:
+    """The profile's notes log: ``<user data>/notes/<profile>.json`` (``rushes.notes_log/1``)."""
+    from .util import user_data_dir  # noqa: PLC0415
+
+    return user_data_dir() / "notes" / f"{profile_name}.json"
+
+
+def _bounds(key: str) -> tuple[float | None, float | None]:
+    """The schema's minimum and maximum for a profile key (None where it has none)."""
+    from .schema import SPEC  # noqa: PLC0415
+
+    sec, _, name = key.partition(".")
+    extra = (SPEC.get(sec) or {}).get(name, (None, None, {}))[2]
+    return extra.get("minimum"), extra.get("maximum")
+
+
+def write_always(base_profile: Any, always: list[dict], take: Path) -> list[dict]:
+    """Write each "always" note's key into the profile file as a locked key with provenance. The value is checked
+    against the schema first; a built-in profile is never edited (the creator makes their own: rushes profile new)."""
+    from . import profile_edit  # noqa: PLC0415
+    from .profiles import BUILTIN, with_take_values  # noqa: PLC0415
+    from .util import now  # noqa: PLC0415
+
+    if not always:
+        return []
+    target = Path(base_profile.path).resolve()
+    if BUILTIN.resolve() in target.parents:
+        raise RushesError(
+            "usage",
+            f'an "always" note writes into the profile, and {base_profile.name} is built in',
+            fix=f"make your own: rushes profile new my-{base_profile.name} --extends {base_profile.name}, and run with it",
+        )
+    out = []
+    for a in always:
+        with_take_values(base_profile, {a["key"]: a["value"]}, "an always note")  # a bad value is a usage error now
+        n = a["note"]
+        prov = f'note at {int(n["t"]) // 60}:{n["t"] % 60:04.1f} on {Path(take).name}, {now()[:10]}: "{n["text"]}"'
+        profile_edit.set_key(target, a["key"], a["value"], provenance=prov)
+        out.append({**a, "file": str(target), "provenance": prov, "locked": True})
+    return out
 
 
 MAX_BYTES = 1 << 20  # a feedback file written over the API stays small (it holds ids, votes and short notes)
@@ -683,7 +1071,8 @@ def save(take: Path, run: Path, doc: object, base_profile: Any) -> dict:
     """Check a whole feedback file and write it to ``<take>/feedback.json`` (``rushes feedback save``; the studio's
     POST /feedback). Checked like ``apply`` checks it, before anything is written: the schema, one entry per decision
     id, each entry against the review pack the reviewer saw (``<run>/work/draft/review.json``, when there is one: an
-    unknown id, a change the decision does not take, an overlay or move value that is not allowed), and ``profile``
+    unknown id, a change the decision does not take, an overlay or move value that is not allowed; an entry the
+    applied-log already holds is skipped, as apply skips it: a re-run gives the pieces it touched new ids), and ``profile``
     keys against ``SAFE_SET_KEYS`` and their values against the profile schema. Nothing is applied here."""
     import json  # noqa: PLC0415
 
@@ -714,7 +1103,11 @@ def save(take: Path, run: Path, doc: object, base_profile: Any) -> dict:
         pack = None  # a pack from an older build is a cache: apply checks against a fresh one
     if pack is not None:
         index = _index(pack)
+        lp = Path(run) / LOG_FILE  # an entry applied before is skipped, as apply skips it (a re-run renamed its piece)
+        done = {r["entry"] for r in (read_artifact(lp, "feedback_log").get("applied") or [])} if lp.is_file() else set()
         for n, entry in enumerate(doc["decisions"]):
+            if entry_fp(entry) in done:
+                continue
             errs = check_entry(entry, index)
             if errs:
                 raise _usage(

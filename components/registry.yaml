@@ -53,6 +53,17 @@ components:
   - apple
   - vulkan
   notes: Call as an external binary only (never link), which keeps the core permissive whatever the build. No libvmaf filter in the Debian build.
+  invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_encoders.py; {q} is the quality, {q10} = q + 10, {vt} = 100 - 2q
+    entry: rushes.hardware:encoder_args
+    checked: "2026-12-18"
+    encoders:
+      cpu/libx264: {"-c:v": libx264, "-crf": "{q}", "-preset": medium, "-pix_fmt": yuv420p}
+      cpu/libsvtav1: {"-c:v": libsvtav1, "-crf": "{q10}", "-preset": "8"}
+      cuda/h264_nvenc: {"-c:v": h264_nvenc, "-preset": p5, "-rc": vbr, "-cq": "{q}", "-b:v": "0"}
+      vaapi/h264_vaapi: {"-c:v": h264_vaapi, "-qp": "{q}"}
+      qsv/h264_qsv: {"-c:v": h264_qsv, "-global_quality": "{q}"}
+      videotoolbox/h264_videotoolbox: {"-c:v": h264_videotoolbox, "-q:v": "{vt}"}
+      amf/h264_amf: {"-c:v": h264_amf, "-rc": cqp, "-qp_i": "{q}", "-qp_p": "{q}"}
 - id: typed-ffmpeg
   stage: foundation
   name: typed-ffmpeg
@@ -172,6 +183,11 @@ components:
   - cuda
   - apple
   notes: The one ASR runtime with first-class backends on all four hardware profiles. Model large-v3-turbo.
+  invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_whisper_cpp.py
+    entry: rushes.stages.transcribe:whisper_cpp
+    checked: "2026-12-18"
+    argv: {"-ojf": true, "-ml": "1", "-sow": true, "-l": "{language}"}
+    context: [--prompt with --carry-initial-prompt (primer and vocabulary, when there are any), -t (the stage's CPU share, at most 4)]
 - id: faster-whisper
   stage: transcribe
   name: faster-whisper
@@ -194,6 +210,12 @@ components:
   - cpu
   - cuda
   notes: CTranslate2 backend; CUDA float16 or CPU int8. The Python-only ASR path (no compiler needed).
+  invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_faster_whisper.py
+    entry: rushes.engines.asr:faster_whisper
+    checked: "2026-12-18"
+    precision: {cuda: float16, cpu: int8}
+    flags: {word_timestamps: true, vad_filter: false, condition_on_previous_text: false, hallucination_silence_threshold: 2.0}
+    context: [initial_prompt (the verbatim primer, when there are no hotwords), hotwords (primer and vocabulary)]
 - id: parakeet-tdt-0-6b-v3-via-onnx-asr
   stage: transcribe
   name: Parakeet TDT 0.6B v3 via onnx-asr
@@ -545,6 +567,14 @@ components:
   - rocm
   - apple
   notes: Never use rembg's default bria-rmbg (CC BY-NC). Use -m birefnet-portrait / birefnet-hr-matting and -dc decontamination. No temporal variant, so video needs a deterministic alpha filter (home code).
+  invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_birefnet.py
+    entry: rushes.engines.matte_birefnet:_new_session
+    checked: "2026-12-18"
+    session:
+      cpu: {low_memory: true}
+      cuda: {low_memory: false, graph_optimization: all}
+    provider_options:
+      CUDAExecutionProvider: {cudnn_conv_use_max_workspace: "0", arena_extend_strategy: kSameAsRequested}
 - id: video-depth-anything
   stage: picture
   name: Video Depth Anything (Small)
@@ -2482,6 +2512,25 @@ models:
     Apache-2.0; LICENSE and NOTICE kept in the export repo), not an upstream release; upstream publishes PyTorch weights
     only. Input [1, 32, 3, H, W] (H, W multiples of 14), output [1, 32, H, W] relative disparity. URL pinned to an HF
     commit. Base and Large stay unregistered (CC-BY-NC-4.0).
+- id: ced-base-onnx
+  name: CED-Base audio tagger (AudioSet, 527 classes; ONNX export published by the model's authors)
+  licence: Apache-2.0
+  tier: core
+  used_by: rushes style audio (audiotag/ced-base engine) sound classes for kind and mood
+  files:
+  - name: model.onnx
+    url: https://huggingface.co/mispeech/ced-base/resolve/db3e14a8db4c21b56b165261c39649741a900e7f/model.onnx
+    sha256: 1cb33c4300b6c52ae099a5af72058982e673ec79862855961b8b8c10eeaba74c
+    size: 86870208
+  - name: config.json
+    url: https://huggingface.co/mispeech/ced-base/resolve/db3e14a8db4c21b56b165261c39649741a900e7f/config.json
+    sha256: ac55e3cecfd75f3cd2e1b1a22ad3f74b4b197655efd7e3a14dd5228293b32dfb
+    size: 25059
+  notes: Weights Apache-2.0 per the authors' model card (mispeech/ced-base, revision db3e14a, 2026-03-30). The CED
+    training code on GitHub (RicherMans/CED) is GPL-3.0 and is not used; Rushes runs only the ONNX graph, which takes a
+    16 kHz waveform and returns 527 sigmoid scores (labels in config.json id2label). Checked 2026-12-18 against LAION-CLAP
+    (Apache-2.0 weights, needs a text tower and tokenizer), BEATs and EfficientAT (MIT, no ONNX from the authors), PANNs (weights CC-BY-4.0)
+    and Dasheng (Apache-2.0, an encoder without a class head). URL pinned to an HF commit.
 - id: depth-anything-v2-small
   name: Depth Anything V2 Small ONNX (onnx-community export)
   licence: Apache-2.0

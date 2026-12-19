@@ -15,6 +15,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `brand` | string | Path to a brand.toml (fonts, colours, logo, links), relative to this profile file. |
 | `platforms` | array | Delivery targets checked by QA and used by package/shorts (youtube, shorts, tiktok, reels, vimeo, linkedin). |
 | `changelog` | array | One line per edit, newest last, so the format's evolution stays readable. |
+| `locks` | array | Keys the creator settled for every video (an "always" note writes one); profile explain marks them [locked]. |
 | `provenance` | object | Where imported values came from: dotted key -> source (written by rushes style import; profile explain shows it). |
 
 ## [stages]
@@ -37,10 +38,12 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `threads` | integer | 0.. | CPU threads available to each compute-heavy stage. 0 = affinity/cgroup cpu.max quota minus hardware.reserve_cores; an explicit value is still capped by affinity and quota. |
 | `reserve_cores` | integer | 0.. | Logical CPU cores left free for the OS and pipeline coordination when hardware.threads is automatic. |
 | `utilization` | boolean |  | Sample host CPU busy cores and local/remote GPU busy percent once per second and write work/utilization.json. |
-| `remote` | string | `auto`, `off` | Remote GPU worker (docs/remote-workers.md): auto uses the worker named by RUSHES_REMOTE_URL when one is set; off keeps every engine on this machine, whatever the environment says. The URL and token stay in environment variables, never in a profile. |
+| `remote` | string | `auto`, `on`, `off` | Remote GPU worker (docs/remote-workers.md): auto uses the worker named by RUSHES_REMOTE_URL when one is set; off keeps every engine on this machine, whatever the environment says; on = you chose that worker: it is used whatever hardware.accel says about this machine, and hardware.missing applies when it does not answer. The URL and token stay in environment variables, never in a profile. |
+| `missing` | string | `stop`, `fallback` | What a run does at its start when a device you chose by name (hardware.accel = a GPU backend such as cuda, or hardware.remote = on) is not there and only the CPU is left for the model stages: stop = end before any stage and name the device; fallback = go on with a warning. rushes setup and the studio write stop. |
+| `reserve` | string | `run`, `studio` | How long this computer's GPU is reserved for Rushes: run = while a run is active; studio = for as long as the studio is open (its own runs still take turns). Other programs can still use the GPU. The studio reads it from settings.toml. |
 | `remote_families` | array |  | Engine families the remote worker may run, e.g. ["matte"]. Empty = every family with a GPU backend; RUSHES_REMOTE_FAMILIES, when set, restricts further (a family must be in both). |
-| `remote_busy` | string | `wait`, `fallback`, `fail` | What a run does when the remote worker is busy (its owner is using the GPU): wait = retry until it is free, for at most hardware.remote_wait_max seconds per run, then run on this machine with a warning; fallback = run on this machine at once, with a warning, a notice in state.json and qa.json and a time estimate; fail = stop the stage (engine_unavailable). Never part of a stage key. |
-| `remote_wait_max` | number | 0.. | Seconds a run may wait in total for a busy remote worker (hardware.remote_busy = wait) before it falls back to this machine. |
+| `remote_busy` | string | `wait`, `fallback`, `fail` | What a run does when the GPU it would use is busy: the remote worker's (its owner is using it) or this machine's (another Rushes run holds its lease). wait = retry until it is free, for at most hardware.remote_wait_max seconds per run, then run on the next backend (this machine, or its CPU) with a warning; fallback = do that at once, with a warning, a notice in state.json and qa.json and a time estimate; fail = stop the stage (engine_unavailable). Never part of a stage key. |
+| `remote_wait_max` | number | 0.. | Seconds a run may wait in total for a busy remote worker or a local GPU another Rushes run holds (hardware.remote_busy = wait) before it falls back to the next backend; later stages do not wait again. |
 | `remote_cold_start_s` | number | 0.. | Seconds run preflight retries a configured remote worker while it cold-starts before planning heavy model stages on local fallback lanes. The retry uses bounded backoff; 0 makes one health attempt. |
 
 ## [plugins]
@@ -117,9 +120,11 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 |---|---|---|---|
 | `engine` | string | `auto`, `whisper.cpp`, `faster-whisper`, `sidecar`, `none` | ASR engine. auto = sidecar transcript if present, else whisper.cpp, else faster-whisper, else none. |
 | `model` | string |  | Model name for faster-whisper (tiny, base, small, medium, large-v3, large-v3-turbo, distil-*) . |
+| `english_only` | boolean |  | With transcribe.language = en, load the English-only model of tiny, base, small or medium (small -> small.en). false: the multilingual model as named. |
 | `whisper_cpp_model` | string |  | Path to a ggml model for whisper.cpp (env RUSHES_WHISPER_MODEL overrides). |
 | `language` | string |  | Spoken language code, or auto. |
 | `vocabulary` | array |  | Names and terms the recogniser should spell right (people, products, places). Sent to the recogniser with the lint.proper spellings in every 30 s window (faster-whisper hotwords, whisper.cpp carried prompt); at most 40 terms. |
+| `batched` | string | `auto`, `on`, `off` | faster-whisper batched decoding over padded speech clips of at most 30 s: auto = on CUDA only (on a CPU it is slower than one window after another), on, off. |
 | `sentence_gap` | number | 0.. | A pause longer than this (s) also ends a sentence once it has 4+ words. |
 | `verbatim` | string | `auto`, `on`, `off` | Ask the recogniser to keep fillers (uh, um) with a disfluent initial prompt. auto = on when cut.fillers, cut.repeats or cut.false_starts is remove. |
 | `align` | string | `auto`, `ctc`, `none` | Word times: ctc = force-align the words on the audio (wav2vec2-base-960h on onnxruntime, English; rushes models fetch wav2vec2-base-960h-onnx); none = the recogniser's times; auto = ctc when word-level trims are on and the model is fetched. |
@@ -253,7 +258,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 
 | Key | Type | Allowed | What it does |
 |---|---|---|---|
-| `library` | string |  | Folder of your own music, ambience and SFX (searched recursively); each audio needs a <name>.licence.json next to it (licence, source, author, title, kind, optional mood, bpm, beat0). Empty = the bundled CC0 starter pack only. |
+| `library` | string |  | Folder of your own music, ambience and SFX (searched recursively); each audio needs a <name>.licence.json next to it (licence, source, author, title, kind, optional mood, bpm, beat0) or a licence.json in its folder; rushes style audio tags the folder into rushes-tags.csv. Empty = the bundled CC0 starter pack only. |
 | `music` | string |  | The music bed: "auto" = chosen per section (intro / body / outro) by mood and tempo from the library and the starter pack; "none" = no music; or a track id (a licence file's id, else the name without its extension) for the whole video. |
 | `music_mood` | string | `auto`, `calm`, `warm`, `upbeat`, `focus` | The mood the bed is chosen for; auto = an upbeat intro, a calm body and a warm outro. |
 | `music_sections` | boolean |  | Let the intro and outro have their own track (they change only when another track clearly fits better); false = one track for the whole video. |

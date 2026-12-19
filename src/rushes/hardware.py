@@ -78,6 +78,19 @@ def _cmd(args: list[str], timeout: int = 10) -> str:
         return ""
 
 
+def _cmd_bounded(args: list[str], timeout: int = 10) -> str:
+    """`_cmd` that returns after ``timeout`` (plus a second) whatever happens: `subprocess.run` waits for a killed
+    process to end, and a tool stuck in the kernel (nvidia-smi on a wedged driver) never does. The stuck call is left
+    in a daemon thread; the caller gets ``""``."""
+    import threading  # noqa: PLC0415
+
+    out: list[str] = []
+    t = threading.Thread(target=lambda: out.append(_cmd(args, timeout)), name="rushes-cmd", daemon=True)
+    t.start()
+    t.join(timeout + 1)
+    return out[0] if out else ""
+
+
 def _pci_vendors() -> set[str]:
     v = set()
     for p in Path("/sys/class/drm").glob("card*/device/vendor"):
@@ -1019,6 +1032,27 @@ def gpu_memory_mib(backend: str) -> tuple[int, int] | None:
     if len(vals) < 2:
         return None
     return int(float(vals[0])), int(float(vals[1]))
+
+
+def gpu_programs(backend: str, exclude: tuple[int, ...] = ()) -> list[dict]:
+    """Other programs using memory on the GPU a model backend runs on (`ort_device`; cuda: nvidia-smi), largest first:
+    ``{"pid", "name", "mib"}``. Empty when the driver does not say (other backends, no tool, a Windows WDDM GPU that
+    reports no per-process memory). This process and ``exclude`` are left out. Best effort, never raises."""
+    if model_backend(backend) != "cuda" or not which("nvidia-smi"):
+        return []
+    out = _cmd_bounded(["nvidia-smi", "-i", ort_device(backend), "--query-compute-apps=pid,process_name,used_memory",
+                        "--format=csv,noheader,nounits"], timeout=5)  # fmt: skip
+    skip = {os.getpid(), *exclude}
+    found = []
+    for line in out.splitlines():
+        parts = [p.strip() for p in line.split(",")]
+        if len(parts) < 3 or not parts[0].isdigit() or not re.fullmatch(r"\d+(?:\.\d+)?", parts[-1]):
+            continue
+        pid = int(parts[0])
+        if pid not in skip:
+            name = re.split(r"[\\/]", ",".join(parts[1:-1]))[-1] or "unknown"
+            found.append({"pid": pid, "name": name, "mib": int(float(parts[-1]))})
+    return sorted(found, key=lambda p: -p["mib"])
 
 
 def available_backends(caps: dict) -> list[str]:
