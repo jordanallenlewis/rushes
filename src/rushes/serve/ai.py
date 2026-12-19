@@ -2,7 +2,8 @@
 
 ``services`` reports only: the local model server ``llm.provider = "auto"`` would use, the agent programs on ``PATH``
 (``rushes.agent.detect``) and the API providers in ``PROVIDERS``. For a key it says whether the named environment
-variable is set, never its value; no other program's login is read. ``test`` sends one short text request.
+variable is set, never its value; no other program's login is read. ``test`` sends one short text request. ``choose``
+writes the choice to this computer's settings (`rushes.settings`) as the same ``llm.*`` keys a profile uses.
 """
 
 from __future__ import annotations
@@ -13,8 +14,9 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
-from .. import llm
+from .. import llm, settings
 from ..agent import detect
+from ..contract import RushesError
 
 # What each kind of service would receive once it is turned on. Model providers get text (transcripts, titles); an
 # agent program driving Rushes reads the take's text and the review images (out/review/ filmstrips, contact sheet).
@@ -66,7 +68,9 @@ def _provider_row(p: APIProvider, cfg: dict[str, Any]) -> dict[str, Any]:
 def services(cfg: dict[str, Any], profile: str) -> dict[str, Any]:
     """Everything the screen lists, for the ``[llm]`` section ``cfg`` of ``profile``."""
     provider = cfg.get("provider", "auto")
-    local = detect.local_model(cfg)
+    off = provider == "none" or cfg.get("detect", True) is False
+    # also looked for when it is switched off, so it can be switched on again; `in_use` says whether a run would ask it
+    local = detect.local_model({**cfg, "provider": "auto", "detect": True} if off else cfg)
     return {
         "profile": profile,
         "provider": provider,
@@ -74,7 +78,8 @@ def services(cfg: dict[str, Any], profile: str) -> dict[str, Any]:
         "local": {
             **local,
             "sends": SENDS_TEXT,
-            "in_use": local["url"] is not None,  # llm.tiers asks a detected local server first, also before a hosted one
+            # llm.tiers asks a detected local server first, also before a hosted one
+            "in_use": local["url"] is not None and not off,
         },
         "providers": [_provider_row(p, cfg) for p in PROVIDERS],
         "agents": [{**row, "sends": SENDS_FRAMES} for row in detect.agents()],
@@ -82,11 +87,43 @@ def services(cfg: dict[str, Any], profile: str) -> dict[str, Any]:
     }
 
 
+def choose(service: str, model: str | None = None) -> dict[str, Any]:
+    """Use ``service`` ("none", "local" or a ``PROVIDERS`` id) on this computer from now on. A provider needs its key in
+    the environment and a model name; only the variable's name is written."""
+    if service in ("none", "local"):
+        new = {"llm.provider": "none" if service == "none" else "auto"}
+        return settings.write({"llm.model": None, "llm.api_key_env": None, "llm.detect": None, **new})
+    p = next(x for x in PROVIDERS if x.id == service)
+    env = _key_env(p, {k.removeprefix("llm."): v for k, v in settings.read().items()})
+    if not os.environ.get(env):
+        raise RushesError("usage", f"{env} is not set", fix=f"put your key in {env} before you start Rushes")
+    if not model:
+        raise RushesError("usage", f"{p.label} needs a model name", fix="send the model you want to use")
+    # detect = false: a local model server would be asked before the service you chose
+    return settings.write({"llm.provider": p.id, "llm.model": model, "llm.api_key_env": env, "llm.detect": False})
+
+
+def check_row() -> dict[str, Any]:
+    """The AI line of the setup check (`rushes.devices.check`): one short request to the service in use, if any."""
+    from ..profiles import load  # noqa: PLC0415
+
+    cfg = load("talking-head").section("llm")
+    s = services(cfg, "talking-head")
+    used = "local" if s["local"]["in_use"] else next((p["id"] for p in s["providers"] if p["in_use"]), None)
+    if used is None:
+        text = "Off. Every step uses its own rules." if s["none"]["in_use"] else "None in use. Every step uses its own rules."
+        return {"what": "AI", "where": "No AI", "state": "skipped", "text": text}
+    r = test(cfg, used)
+    where = "Local model server" if used == "local" else next(p["label"] for p in s["providers"] if p["id"] == used)
+    text = r["message"][:1].upper() + r["message"][1:]
+    return {"what": "AI", "where": where, "state": "ok" if r["ok"] else "failed", "text": text}
+
+
 def test(cfg: dict[str, Any], service: str) -> dict[str, Any]:
     """One short request to ``service`` ("local" or a ``PROVIDERS`` id). A problem is a result, not an exception;
     nothing is sent when the service is not set up."""
     if service == "local":
-        url, model, why = llm.detect_local(cfg, announce=False)
+        url, model, why = llm.detect_local({**cfg, "detect": True}, announce=False)
         if url is None:
             return {"service": service, "ok": False, "sent": False, "message": why}
         run = llm.local_cfg(cfg, url, model)  # no key, no authorization header

@@ -28,6 +28,8 @@ describe('AI services rows', () => {
     const g = serviceGroups(d);
     expect(g.models[0].name).toBe('No AI');
     expect(g.current.id).toBe('none');
+    expect(g.models[0]).toMatchObject({ state: 'In use', tone: 'on' }); // the row and the summary agree
+    expect(byId(services({ own: false }), 'none').step).toMatchObject({ kind: 'choose', label: 'Keep AI off' });
     expect(byId(d, 'none').step).toMatchObject({ kind: 'use', copy: '[llm]\nprovider = "none"' });
     expect(byId(services({ none: { sends: 'nothing', in_use: true } }), 'none').step.kind).toBe('none');
   });
@@ -83,8 +85,20 @@ describe('AI services rows', () => {
     expect(testText({ ok: false, sent: true, message: 'timed out' })).toBe('Failed: timed out');
   });
 
-  it('has its own route', () => {
-    expect(parseHash('#/ai')).toMatchObject({ view: 'ai', take: null });
-    expect(hashFor({ view: 'ai' })).toBe('#/ai');
+  it('one click chooses a service when this serve can write the choice; a provider asks for its model first', () => {
+    const local = { url: 'http://127.0.0.1:11434/v1', model: 'm', why: '', sends: 'text' as const, in_use: false };
+    const d = services({ own: false, local, providers: [provider({})] });
+    expect(byId(d, 'none').step).toMatchObject({ kind: 'choose', choose: 'none' });
+    expect(byId(d, 'local').step).toMatchObject({ kind: 'choose', choose: 'local' });
+    expect(byId(d, 'provider:demo').step).toMatchObject({ kind: 'model', choose: 'demo' });
+    expect(byId(d, 'provider:demo').step.text).toContain('may charge your account');
+    // a profile that names its own service is changed in its file
+    for (const id of ['none', 'local', 'provider:demo']) expect(byId({ ...d, own: true }, id).step.kind).toBe('use');
+  });
+
+  it('lives on the settings page; its old address still works', () => {
+    expect(parseHash('#/ai')).toMatchObject({ view: 'settings', take: null });
+    expect(parseHash('#/settings')).toMatchObject({ view: 'settings', take: null });
+    expect(hashFor({ view: 'settings' })).toBe('#/settings');
   });
 });

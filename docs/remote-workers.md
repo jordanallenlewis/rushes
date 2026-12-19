@@ -125,14 +125,14 @@ machine without any GPU:
   this machine cannot run it (BiRefNet's runtime or model missing): then it goes to a worker that offers
   `matte/birefnet`.
 
-`hardware.accel = "cpu"` keeps everything local. `hardware.accel = "cuda"` (or another model backend) uses the worker
+`hardware.accel = "cpu"` keeps everything local, unless `hardware.remote = "on"`. `hardware.accel = "cuda"` (or another model backend) uses the worker
 only when it offers that backend.
 
 Five profile keys control the worker per profile; the URL and the token stay in the environment, never in a profile:
 
 | Key | Default | Meaning |
 |---|---|---|
-| `hardware.remote` | `"auto"` | `auto` uses the worker when `RUSHES_REMOTE_URL` is set. `off` keeps every engine on this machine, even with the variable set. |
+| `hardware.remote` | `"auto"` | `auto` uses the worker when `RUSHES_REMOTE_URL` is set. `off` keeps every engine on this machine, even with the variable set. `on` (what `rushes setup` writes when you choose the worker) also uses it with `hardware.accel = "cpu"`, which then only speaks for this machine, and lets `hardware.missing` stop a run whose worker is gone. |
 | `hardware.remote_families` | `[]` | Families the worker may run, e.g. `["matte"]`. Empty = every family with a GPU backend. With `RUSHES_REMOTE_FAMILIES` also set, a family must be in both. |
 | `hardware.remote_busy` | `"wait"` | What a run does when the worker is busy: `wait`, `fallback` or `fail` (see below). |
 | `hardware.remote_wait_max` | `1800` | Seconds a run may wait in total for a busy worker before it falls back. |

@@ -37,6 +37,8 @@ export interface Capabilities {
   projects?: boolean;
   /** GET /api/ai and POST /api/ai/test: the AI services screen. */
   ai_services?: boolean;
+  /** The first run and the settings page: /api/setup, /api/hardware and POST /api/ai/choose. */
+  setup?: boolean;
 }
 
 /** GET /api/ai: what a profile's [llm] could use. Report only; a key is "set or not", never its value. */
@@ -54,6 +56,28 @@ export interface AiServices {
   profile: string; provider: string;
   none: { sends: AiSends; in_use: boolean };
   local: AiLocal; providers: AiProvider[]; agents: AiAgent[]; agent_terms_issue: number;
+  /** The profile names its own provider, so the settings page cannot change it. Absent on a serve that cannot choose. */
+  own?: boolean;
+}
+/** GET /api/hardware: this computer's devices, the choice, and who uses the GPU now. */
+export interface HardwareGpu { id: string; name: string; memory_gb: number | null; backend: string | null; usable: boolean; why: string; }
+export interface HardwareWorker { address: string; name: string; memory_gb: number | null; state: 'ok' | 'busy' | 'missing'; why: string; chosen: boolean; }
+export interface Hardware {
+  gpus: HardwareGpu[];
+  gpu: { available: boolean; chosen: boolean; missing: string | null };
+  cpu: { cores: number };
+  worker: HardwareWorker | null;
+  reserve: 'run' | 'studio';
+  reserved: { studio: boolean; run: string | null };
+  /** `known` false: this GPU's driver does not report other programs. */
+  programs: { known: boolean; big: { pid: number; name: string; mib: number }[] };
+}
+export interface HardwareChoice { gpu: boolean; worker: boolean; reserve: 'run' | 'studio'; }
+/** POST /api/setup/check: what ran where. `estimate` holds only a speed measured by this check. */
+export interface SetupCheck {
+  rows: { what: string; where: string; state: 'ok' | 'failed' | 'skipped'; text: string }[];
+  estimate: { speed: number; encoder: string } | null;
+  ok: boolean;
 }
 /** POST /api/ai/test: one short request; `sent` false means nothing left the machine. */
 export interface AiTestResult { service: string; ok: boolean; sent: boolean; message: string; reply?: string; profile: string; }

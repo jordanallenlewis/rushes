@@ -21,6 +21,11 @@ more. Within one process the lease is counted, not re-locked (a draft's two runs
 ``remote_wait_max`` seconds per run, all waits together), then fall back to the engine's next backend with a warning;
 fall back at once; or fail. Nothing here is part of a cache key.
 
+The studio may reserve the GPU for as long as it is open (``hardware.reserve = "studio"``): it holds a second lock,
+``gpu-studio.lock`` (`hold_studio`), which every run that this studio did not start finds busy. The studio's own runs
+(`STUDIO_ENV` in their environment) pass it and still take the GPU lease one at a time. `release_everything` gives up
+every reservation on this machine at once, whoever holds it.
+
 A ``rushes worker`` serving another machine does not take the lease (its jobs share the GPU with a local run).
 Rushes cannot stop other programs from using a GPU; `rushes.hardware.gpu_programs` names the big ones instead.
 """
@@ -42,6 +47,8 @@ from .cache import _try_lock, _unlock
 from .util import log
 
 LEASE = "gpu"  # the one lease for this machine's GPUs (see the module docstring)
+STUDIO = "gpu-studio"  # the reservation an open studio holds, apart from the lease its runs take in turn
+STUDIO_ENV = "RUSHES_STUDIO_PID"  # set for the runs a studio starts: its process id
 POLL_S = 1.0  # how often a waiting run tries the lock again
 SAY_EVERY_S = 60.0  # how often a waiting run says so again (the first time at once)
 HOLDER_BYTES = 255  # the holder text is padded to this, so a reader never sees it half rewritten
@@ -94,8 +101,18 @@ def _path(device: str) -> Path:
     return lease_dir() / f"{device}.lock"
 
 
+def _in_place(fd: int, path: Path) -> bool:
+    """``fd`` is still the file at ``path``: `release_everything` removes the file, and with it every hold of it."""
+    try:
+        return os.path.samestat(os.fstat(fd), os.stat(path))
+    except OSError:
+        return False
+
+
 def holder(device: str) -> str:
     """Who holds ``device``'s lease, as its holder wrote it (``unknown`` when it cannot be read)."""
+    if device == LEASE and reserved_by_studio():
+        device = STUDIO
     try:
         with open(_path(device), "rb") as f:
             f.seek(1)
@@ -104,18 +121,54 @@ def holder(device: str) -> str:
         return "unknown"
 
 
+def _locked_elsewhere(device: str) -> bool:
+    """Another process holds ``device``'s lock file right now. A probe takes the lock for an instant, so it looks again
+    before it believes another probe."""
+    try:
+        fd = os.open(_path(device), os.O_RDWR)
+    except OSError:
+        return False
+    try:
+        for _ in range(3):
+            if _try_lock(fd):
+                _unlock(fd)
+                return False
+            time.sleep(0.02)
+        return True
+    finally:
+        os.close(fd)
+
+
+def reserved_by_studio() -> bool:
+    """An open studio, not this process and not the one that started it, keeps the GPU for its own runs."""
+    with _lock:
+        if STUDIO in _held:
+            return False
+    mine = os.environ.get(STUDIO_ENV)
+    if mine and holder(STUDIO).startswith(f"pid {mine}:"):
+        return False
+    return _locked_elsewhere(STUDIO)
+
+
 def try_acquire(device: str, who: str) -> bool:
     """Take ``device``'s lease for this process now (counted when this process holds it already); False when another
-    process holds it. OSError when the lease file cannot be made or written (nothing stays locked)."""
+    process holds it, or an open studio keeps the GPU for its own runs. OSError when the lease file cannot be made or
+    written (nothing stays locked)."""
+    if device == LEASE and device not in held() and reserved_by_studio():
+        return False
     with _lock:
-        held = _held.get(device)
-        if held is not None:
-            held[1] += 1
+        held_ = _held.get(device)
+        if held_ is not None:
+            held_[1] += 1
             return True
         path = _path(device)
         _private_dir(path.parent)
         fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
         if not _try_lock(fd):
+            os.close(fd)
+            return False
+        if not _in_place(fd, path):  # released (the file removed) between the open and the lock: try again later
+            _unlock(fd)
             os.close(fd)
             return False
         try:
@@ -159,6 +212,64 @@ def release_all() -> list[str]:
                 os.close(fd)
         _held.clear()
     return out
+
+
+def hold_studio() -> bool:
+    """Reserve the GPU for this studio until `release` or exit; False when another studio has it. Idempotent."""
+    with _lock:
+        mine = _held.get(STUDIO)
+    if mine is not None:
+        if _in_place(mine[0], _path(STUDIO)):
+            return True
+        release(STUDIO)  # someone released every reservation: take it anew
+    return try_acquire(STUDIO, "the Rushes studio")
+
+
+def studio_held() -> bool:
+    """This process is a studio whose reservation stands."""
+    with _lock:
+        mine = _held.get(STUDIO)
+    return mine is not None and _in_place(mine[0], _path(STUDIO))
+
+
+def release_everything() -> dict[str, list[str]]:
+    """Give up every GPU reservation of this user on this machine, whoever holds it: ``released`` and ``kept`` name
+    the holders. A lock lives on its file, so removing the file ends the hold and the next run makes a new one; a run
+    that is using the GPU goes on, it just no longer keeps others away. ``kept``: the system refused (Windows does not
+    remove a file another process has open); that run's reservation ends with it."""
+    out: dict[str, list[str]] = {"released": [], "kept": []}
+    for device in (STUDIO, LEASE):
+        with _lock:
+            mine = device in _held
+        if not mine and not _locked_elsewhere(device):
+            continue
+        try:
+            with open(_path(device), "rb") as f:
+                f.seek(1)
+                who = f.read().decode(errors="replace").strip() or "unknown"
+        except OSError:
+            who = "unknown"
+        if mine:
+            release_all_of(device)
+        try:
+            _path(device).unlink(missing_ok=True)
+        except OSError:
+            if not mine:
+                out["kept"].append(who)
+                continue
+        out["released"].append(who)
+    return out
+
+
+def release_all_of(device: str) -> None:
+    """Give back ``device`` whatever its count in this process."""
+    with _lock:
+        mine = _held.pop(device, None)
+    if mine is not None:
+        try:
+            _unlock(mine[0])
+        finally:
+            os.close(mine[0])
 
 
 def busy(device: str) -> bool:

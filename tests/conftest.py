@@ -22,6 +22,8 @@ os.environ.pop("RUSHES_SERIAL", None)
 os.environ["RUSHES_LLM_DETECT"] = "0"
 # nor does `rushes doctor` start the agent programs (claude, codex, ...) a developer has on PATH
 os.environ["RUSHES_AGENT_DETECT"] = "0"
+# nor do a developer's own device and AI choices (~/.config/rushes/settings.toml) reach a test
+os.environ["RUSHES_SETTINGS"] = str(ROOT / "tests" / "no-settings.toml")
 
 
 def _import_every_stage() -> None:
@@ -117,6 +119,7 @@ def _isolated_user_cache(tmp_path, monkeypatch, request):
     monkeypatch.setenv("RUSHES_AGENT_DETECT", "0")
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg-cache"))
     monkeypatch.setenv("RUSHES_CACHE", str(tmp_path / "user-cache"))
+    monkeypatch.setenv("RUSHES_SETTINGS", str(tmp_path / "settings.toml"))
     monkeypatch.setenv("RUSHES_LEASE_DIR", str(tmp_path / "leases"))  # never the developer's real GPU lease
     real = request.node.get_closest_marker("slow") is not None
     monkeypatch.setenv("RUSHES_MODELS", _REAL_MODELS if real else str(tmp_path / "models"))
