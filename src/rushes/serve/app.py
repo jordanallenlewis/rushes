@@ -1111,6 +1111,42 @@ def build_app(cfg: Config) -> Starlette:
         data = {"take": SAMPLE_TAKE, "path": str(root / SAMPLE_TAKE), "created": created}
         return _ok("serve example", data, 201 if created else 200)
 
+    # -------------------------------------------------------------------------------- AI services
+
+    def llm_section(value: str | None) -> tuple[str, dict]:
+        from ..profiles import load  # noqa: PLC0415
+
+        prof = profile_of(value)
+        return prof, load(prof, extra=profile_flags()[1::2]).section("llm")
+
+    @handle("serve ai")
+    async def ai_ep(request: Request) -> Response:
+        from . import ai  # noqa: PLC0415
+
+        prof, llm_cfg = await anyio.to_thread.run_sync(llm_section, request.query_params.get("profile"))
+        return _ok("serve ai", await anyio.to_thread.run_sync(ai.services, llm_cfg, prof))
+
+    ai_testing = threading.Lock()
+
+    @handle("serve ai test")
+    async def ai_test_ep(request: Request) -> Response:
+        from . import ai  # noqa: PLC0415
+
+        body = await _small_body(request)
+        unknown = sorted(set(body) - {"service", "profile"})
+        if unknown:
+            raise RushesError("usage", f"unknown field {unknown[0]!r}", fix='send "service" and optionally "profile"')
+        service = body.get("service")
+        if service not in ai.TEST_SERVICES:
+            raise RushesError("usage", f"service {service!r}", fix=f'"service": one of {", ".join(ai.TEST_SERVICES)}')
+        prof, llm_cfg = await anyio.to_thread.run_sync(llm_section, body.get("profile"))
+        if not ai_testing.acquire(blocking=False):
+            raise _Answer(429, "usage", "another test is running", "wait for it to finish, then test again")
+        try:
+            return _ok("serve ai test", {**await anyio.to_thread.run_sync(ai.test, llm_cfg, service), "profile": prof})
+        finally:
+            ai_testing.release()
+
     # -------------------------------------------------------------------------------- UI
 
     async def placeholder(request: Request) -> Response:
@@ -1121,6 +1157,8 @@ def build_app(cfg: Config) -> Starlette:
         Route("/api/profile/questions", profile_questions_ep),
         Route("/api/profile/draft", profile_draft_ep, methods=["POST"]),
         Route("/api/profile/save", profile_save_ep, methods=["POST"]),
+        Route("/api/ai", ai_ep),
+        Route("/api/ai/test", ai_test_ep, methods=["POST"]),
         Route("/api/takes", takes_ep, methods=["GET"]),
         Route("/api/takes", take_new_ep, methods=["POST"]),
         Route("/api/takes/example", example_ep, methods=["POST"]),

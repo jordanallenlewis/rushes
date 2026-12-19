@@ -55,7 +55,9 @@ and `contract`. The HTTP status follows the error kind:
 
 | Endpoint | Mirrors |
 |---|---|
-| `GET /api/contract` | `rushes contract` (with `serve.capabilities`: `feedback`, `draft`, `pause`, `open_folder`, `outputs`, `frame_history`, `cam_corner`, `signoff`: run bodies take `"signoff": true`, `new_take`, `upload`, `example`, `source_media`) |
+| `GET /api/contract` | `rushes contract` (with `serve.capabilities`: `feedback`, `draft`, `pause`, `open_folder`, `outputs`, `frame_history`, `cam_corner`, `signoff`: run bodies take `"signoff": true`, `new_take`, `upload`, `example`, `source_media`, `ai_services`) |
+| `GET /api/ai?profile=` | the AI services the profile's `[llm]` could use: the local model server, the API providers (whether the key's variable is set, never its value) and the agent programs `rushes doctor` lists |
+| `POST /api/ai/test {service, profile?}` | one short text request to `local` or an API provider; nothing is sent when it is not set up; one at a time (429) |
 | `GET /api/takes` | the takes under the root, their run folders and states |
 | `GET /api/profiles` | `rushes profile list` (name and description; the profiles a run of this server can use) |
 | `POST /api/takes {name, exist_ok?}` | make a new take folder under the root (201; 409 when it exists, unless `exist_ok`) |

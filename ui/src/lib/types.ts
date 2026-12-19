@@ -35,7 +35,28 @@ export interface Capabilities {
   source_media?: boolean;
   /** Rename, delete (to the trash) and restore projects (#256, #257). */
   projects?: boolean;
+  /** GET /api/ai and POST /api/ai/test: the AI services screen. */
+  ai_services?: boolean;
 }
+
+/** GET /api/ai: what a profile's [llm] could use. Report only; a key is "set or not", never its value. */
+export type AiSends = 'nothing' | 'text' | 'text and frames';
+export interface AiLocal { url: string | null; model: string | null; why: string; sends: AiSends; in_use: boolean; }
+export interface AiProvider {
+  id: string; label: string; sends: AiSends; key_env: string; key_set: boolean;
+  installed: boolean; install: string | null; model: string | null; in_use: boolean;
+}
+export interface AiAgent {
+  id: string; command: string; installed: boolean; version: string | null; problem: string | null;
+  login: 'signed-in' | 'signed-out' | 'unknown'; adapter: boolean; sends: AiSends;
+}
+export interface AiServices {
+  profile: string; provider: string;
+  none: { sends: AiSends; in_use: boolean };
+  local: AiLocal; providers: AiProvider[]; agents: AiAgent[]; agent_terms_issue: number;
+}
+/** POST /api/ai/test: one short request; `sent` false means nothing left the machine. */
+export interface AiTestResult { service: string; ok: boolean; sent: boolean; message: string; reply?: string; profile: string; }
 
 export interface ProfileRow { name: string; description: string; }
 export interface ProfileQuestion {

@@ -24,6 +24,8 @@ import type {
   TakeFiles,
   DeleteResult,
   TrashEntry,
+  AiServices,
+  AiTestResult,
 } from './types';
 
 export class ApiError extends Error {
@@ -137,6 +139,7 @@ export class Client {
       example: caps.example === true,
       source_media: caps.source_media === true,
       projects: caps.projects === true,
+      ai_services: caps.ai_services === true,
     };
   }
   takes(): Promise<Take[]> {
@@ -190,6 +193,14 @@ export class Client {
   }
   peaks(take: string, profile: string, n = 1200): Promise<Peaks> {
     return this.get<Peaks>(`api/takes/${enc(take)}/data/peaks`, { profile, n });
+  }
+  /** The AI services a profile's [llm] could use (report only). */
+  aiServices(profile?: string): Promise<AiServices> {
+    return this.get<AiServices>('api/ai', { profile });
+  }
+  /** One short test request to "local" or an API provider id; nothing is sent when it is not set up. */
+  aiTest(service: string, profile?: string): Promise<AiTestResult> {
+    return this.post<AiTestResult>('api/ai/test', profile ? { service, profile } : { service });
   }
   openFolder(take: string, profile: string, what: 'out' | 'run' | 'take' = 'out'): Promise<{ path: string }> {
     return this.post(`api/takes/${enc(take)}/open`, { profile, what });
