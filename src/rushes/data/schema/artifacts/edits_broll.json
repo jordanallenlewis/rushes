@@ -38,7 +38,7 @@
           "time": {
             "type": "number",
             "minimum": 0,
-            "description": "the span's start in output seconds, set in review"
+            "description": "the span's start in take seconds, set in review (feedback gives it in output seconds; apply converts it, so it stays on its words through a later recut)"
           }
         },
         "required": [

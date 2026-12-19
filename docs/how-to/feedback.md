@@ -35,7 +35,7 @@ Copy ids (and, to be safe, `rev` and `key`) from `work/draft/review.json`:
 | `graphic:<kind>:` | hides the card (`graphics` `{kind, anchor, hide}`) | `params` (merged into the card's text), `hold` (seconds), `place` (`top-left`, `top-right`, `bottom-left`, `bottom-right`, `top-center`, `bottom-center`, `center`), `time` (output seconds) |
 | `overlay:<kind>:` | turns the owner stage off (`profile` `"<owner>.enabled": false`): every overlay of that stage | `params`: keys of the owner's profile section, e.g. `{"style": "circle"}` (again for every overlay of that stage) |
 | `move:` | vetoes the camera move: edits.json `moves` `{kind, t, hide}`; the moves stage leaves it out (a vetoed punch-in leaves its jump cut uncovered) | `params`: `{"centre": [x, y], "scale": s}` (either or both; x, y 0-1 of the picture, s 1-3): edits.json `moves` `{kind, t, centre, scale}`. The moves stage keeps the move and its id and frames it there, within the source's headroom and inside the picture; a push-in or Ken Burns changes only its end framing |
-| `broll:` | leaves the insert out (`broll` `{insert, t, hide}`) | `hold` (seconds on screen) and `time` (start, output seconds): `broll` `{insert, t, hold, time}`. The broll stage keeps the span and sets its length and start, stopping at the spans next to it and the end of the video (its reason says so) |
+| `broll:` | leaves the insert out (`broll` `{insert, t, hide}`) | `hold` (seconds on screen) and `time` (start, output seconds; `edits.json` keeps it in take seconds, so the span stays on its words when a later change recuts the take): `broll` `{insert, t, hold, time}`. The broll stage keeps the span and sets its length and start, stopping at the spans next to it and the end of the video, and never under the span's on-screen floor (`broll.min_on_screen_s`, or the insert's `min_s` when larger); the stage log warns when it had to move or lengthen it, or left the change out for want of room |
 | `sfx:` | mutes that sound: `profile` `"sound.sfx_mute"` gets the id | not supported |
 | `music:` | no music: `profile` `"sound.music": "none"` (every section; to swap a track, set `sound.music`) | not supported |
 | `ambience:` | no ambience bed: `profile` `"sound.ambience": "none"` | not supported |
@@ -160,7 +160,8 @@ You can write them by hand too:
   `"end": true` for the end card). `time` moves the graphic in output time without changing that anchor.
 - `broll: [{"insert": "map", "t": 35.5, "hide": true}, {"insert": "city", "t": 12.0, "hold": 6.0, "time": 18.0}]`:
   matched by insert name and the take time of the phrase it is anchored on (the pack's `src`). `hide` leaves the span
-  out; `hold` and `time` set its length and its start in output time.
+  out; `hold` and `time` set its length and its start (`time` in take seconds: `rushes feedback apply` converts the
+  output time it is given).
 - `profile: {"camoverlay.style": "circle"}`: per-take profile values, layered after `--set` for every command on the
   take (overriding a `--set` key logs a warning). edits.json may come from an agent or someone else, so only the
   reviewed creative and quality keys in `rushes.setkeys.SAFE_SET_KEYS` are accepted (the same list agents and serve

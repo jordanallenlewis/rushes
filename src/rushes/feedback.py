@@ -172,6 +172,11 @@ def check_entry(entry: dict, index: dict[str, tuple[str, dict]]) -> list[str]:
             n0, n1 = float(g.get("src0", e["src0"])), float(g.get("src1", e["src1"]))
             if n0 >= n1:
                 errs.append(f"decision {i}: edges start {n0:g} s is not before the end {n1:g} s (reject the piece to cut it)")
+    if sec == "broll" and act == "change":
+        for f in ("hold", "time"):
+            v = entry.get(f)
+            if f in entry and not (isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and v >= 0):
+                errs.append(f"decision {i}: {f} must be a finite number of seconds, 0 or more")
     if sec == "moves" and act == "change" and "params" in entry:
         errs += [f"decision {i}: {m}" for m in move_params_errors(entry["params"])]
     if sec == "overlays" and act == "change":
@@ -368,9 +373,18 @@ def _map(sec: str, e: dict, entry: dict, ed: dict, pack: dict, graphics_anchors:
         same = [b for b in ed.get("broll") or [] if b.get("insert") == new["insert"] and ms(float(b["t"])) == ms(new["t"])]
         if act == "reject":
             new["hide"] = True
-        else:  # a length (s) and / or a start (output s), on top of one set earlier
+        else:  # a length (s) and / or a start, on top of one set earlier; the start is given in output seconds and
+            # kept in take seconds, so it stays on its words when a later change recuts the take
             old = next((b for b in same if not b.get("hide")), {})
-            new |= {f: round(float(entry[f] if f in entry else old[f]), 3) for f in ("hold", "time") if f in entry or f in old}
+            vals = {f: old[f] for f in ("hold", "time") if f in old}
+            if "hold" in entry:
+                vals["hold"] = float(entry["hold"])
+            if "time" in entry:
+                at = _to_take(pack, float(entry["time"]))
+                if at is None:
+                    return [], f"time {float(entry['time']):g} s is not inside the kept edit"
+                vals["time"] = at
+            new |= {f: round(float(v), 3) for f, v in vals.items()}
         items = [b for b in ed.get("broll") or [] if b not in same]
         ed["broll"] = sorted([*items, new], key=lambda b: (float(b["t"]), canon(b)))
         return [{"path": "broll", "op": "set", "value": new}], None
