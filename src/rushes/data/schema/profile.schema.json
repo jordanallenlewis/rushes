@@ -49,6 +49,13 @@
     "type": "string"
    }
   },
+  "locks": {
+   "type": "array",
+   "description": "Keys the creator settled for every video (an \"always\" note writes one); profile explain marks them [locked].",
+   "items": {
+    "type": "string"
+   }
+  },
   "provenance": {
    "type": "object",
    "description": "Where imported values came from: dotted key -> source (written by rushes style import; profile explain shows it).",
@@ -155,10 +162,27 @@
     },
     "remote": {
      "type": "string",
-     "description": "Remote GPU worker (docs/remote-workers.md): auto uses the worker named by RUSHES_REMOTE_URL when one is set; off keeps every engine on this machine, whatever the environment says. The URL and token stay in environment variables, never in a profile.",
+     "description": "Remote GPU worker (docs/remote-workers.md): auto uses the worker named by RUSHES_REMOTE_URL when one is set; off keeps every engine on this machine, whatever the environment says; on = you chose that worker: it is used whatever hardware.accel says about this machine, and hardware.missing applies when it does not answer. The URL and token stay in environment variables, never in a profile.",
      "enum": [
       "auto",
+      "on",
       "off"
+     ]
+    },
+    "missing": {
+     "type": "string",
+     "description": "What a run does at its start when a device you chose by name (hardware.accel = a GPU backend such as cuda, or hardware.remote = on) is not there and only the CPU is left for the model stages: stop = end before any stage and name the device; fallback = go on with a warning. rushes setup and the studio write stop.",
+     "enum": [
+      "stop",
+      "fallback"
+     ]
+    },
+    "reserve": {
+     "type": "string",
+     "description": "How long this computer's GPU is reserved for Rushes: run = while a run is active; studio = for as long as the studio is open (its own runs still take turns). Other programs can still use the GPU. The studio reads it from settings.toml.",
+     "enum": [
+      "run",
+      "studio"
      ]
     },
     "remote_families": {
@@ -170,7 +194,7 @@
     },
     "remote_busy": {
      "type": "string",
-     "description": "What a run does when the remote worker is busy (its owner is using the GPU): wait = retry until it is free, for at most hardware.remote_wait_max seconds per run, then run on this machine with a warning; fallback = run on this machine at once, with a warning, a notice in state.json and qa.json and a time estimate; fail = stop the stage (engine_unavailable). Never part of a stage key.",
+     "description": "What a run does when the GPU it would use is busy: the remote worker's (its owner is using it) or this machine's (another Rushes run holds its lease). wait = retry until it is free, for at most hardware.remote_wait_max seconds per run, then run on the next backend (this machine, or its CPU) with a warning; fallback = do that at once, with a warning, a notice in state.json and qa.json and a time estimate; fail = stop the stage (engine_unavailable). Never part of a stage key.",
      "enum": [
       "wait",
       "fallback",
@@ -179,7 +203,7 @@
     },
     "remote_wait_max": {
      "type": "number",
-     "description": "Seconds a run may wait in total for a busy remote worker (hardware.remote_busy = wait) before it falls back to this machine.",
+     "description": "Seconds a run may wait in total for a busy remote worker or a local GPU another Rushes run holds (hardware.remote_busy = wait) before it falls back to the next backend; later stages do not wait again.",
      "minimum": 0
     },
     "remote_cold_start_s": {
@@ -503,6 +527,10 @@
      "type": "string",
      "description": "Model name for faster-whisper (tiny, base, small, medium, large-v3, large-v3-turbo, distil-*) ."
     },
+    "english_only": {
+     "type": "boolean",
+     "description": "With transcribe.language = en, load the English-only model of tiny, base, small or medium (small -> small.en). false: the multilingual model as named."
+    },
     "whisper_cpp_model": {
      "type": "string",
      "description": "Path to a ggml model for whisper.cpp (env RUSHES_WHISPER_MODEL overrides)."
@@ -517,6 +545,15 @@
      "items": {
       "type": "string"
      }
+    },
+    "batched": {
+     "type": "string",
+     "description": "faster-whisper batched decoding over padded speech clips of at most 30 s: auto = on CUDA only (on a CPU it is slower than one window after another), on, off.",
+     "enum": [
+      "auto",
+      "on",
+      "off"
+     ]
     },
     "sentence_gap": {
      "type": "number",
@@ -1143,7 +1180,7 @@
    "properties": {
     "library": {
      "type": "string",
-     "description": "Folder of your own music, ambience and SFX (searched recursively); each audio needs a <name>.licence.json next to it (licence, source, author, title, kind, optional mood, bpm, beat0). Empty = the bundled CC0 starter pack only."
+     "description": "Folder of your own music, ambience and SFX (searched recursively); each audio needs a <name>.licence.json next to it (licence, source, author, title, kind, optional mood, bpm, beat0) or a licence.json in its folder; rushes style audio tags the folder into rushes-tags.csv. Empty = the bundled CC0 starter pack only."
     },
     "music": {
      "type": "string",
@@ -3313,6 +3350,16 @@
     "engine": {
      "type": "string",
      "description": "asr engine id, or auto (the first allowed engine whose backend probe passes)."
+    }
+   }
+  },
+  "audiotag": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "engine": {
+     "type": "string",
+     "description": "audiotag engine id, or auto (the first allowed engine whose backend probe passes)."
     }
    }
   },

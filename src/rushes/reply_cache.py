@@ -219,15 +219,29 @@ def tiers_fingerprint(cfg: dict[str, Any], store: ReplyStore) -> list[list[str]]
     from .llm import tiers  # noqa: PLC0415
 
     ts, _ = tiers(cfg)
-    live = [[t.name, fingerprint(t.provider.cfg, store) or "none"] for t in ts]
+    live = [[t.name, fingerprint(t.provider.cfg, store) or "none", _constraint(t.provider.cfg)] for t in ts]
     name = "tiers:" + hashlib.sha256(canonical({k: v for k, v in cfg.items() if k != "detect_timeout"})).hexdigest()
-    if cfg.get("provider") == "auto" and not any(n == "local" for n, _ in live) and store.mode != "record":
+    if cfg.get("provider") == "auto" and not any(t[0] == "local" for t in live) and store.mode != "record":
         memo = store.memo(name)
         if isinstance(memo, list) and memo:
             return memo
     if live:
         store.remember(name, live)
     return live
+
+
+def _constraint(cfg: dict[str, Any]) -> str:
+    """The output constraint a structured call sends with ``cfg`` (``llm.structured_mode``): a different constraint is a
+    different request."""
+    from .llm import structured_mode  # noqa: PLC0415
+
+    p = cfg.get("provider")
+    if p == "auto":
+        from .llm import detect_local, local_cfg  # noqa: PLC0415
+
+        url, model, _ = detect_local(cfg)
+        cfg = local_cfg(cfg, url, model) if url else cfg
+    return structured_mode(cfg)[0]
 
 
 # -------------------------------------------------------------------------------------------- wrappers
@@ -248,7 +262,14 @@ def cached_ask_json(fn: Callable[..., Any]) -> Callable[..., Any]:
         fp = fingerprint(provider.cfg, store) if store else None
         if store is None or fp is None:
             return fn(provider, system, user, schema, check, retries=retries, **kw)
-        req = {"system": system, "user": user, "schema": schema, "retries": retries, "params": request_params(provider.cfg)}
+        req = {
+            "system": system,
+            "user": user,
+            "schema": schema,
+            "retries": retries,
+            "params": request_params(provider.cfg),
+            "constraint": _constraint(provider.cfg),
+        }
         key = request_key("ask_json", fp, req)
         if store.mode != "record":
             hit = store.get(key)

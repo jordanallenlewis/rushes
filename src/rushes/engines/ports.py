@@ -129,6 +129,7 @@ class Manifest:
     mem_gb: float = 1.0
     terms: str = ""  # a plugin's licence terms in plain words: logged when it is loaded, copied into qa.json
     explicit_only: bool = False  # never picked by `engine = "auto"`: used only when a profile names it
+    preferred: bool = False  # `auto` asks this engine first: the best tool for the job, when it can run here
     first_frame_mask: bool = False  # matte: the engine is seeded with a first-frame subject mask (MatteReq.seed_mask)
 
     def check(self) -> None:
@@ -382,6 +383,7 @@ class Port(Generic[Req, Res]):
         mem_gb: float = 1.0,
         version: str | None = None,
         explicit_only: bool = False,
+        preferred: bool = False,
     ) -> Callable:
         """Decorator for an in-process engine; ``params`` maps parameter name -> JSON Schema.
 
@@ -405,6 +407,7 @@ class Port(Generic[Req, Res]):
                 overlap_s=overlap_s,
                 mem_gb=mem_gb,
                 explicit_only=explicit_only,
+                preferred=preferred,
             )
             eng = FnEngine(m, fn)
             self.register(eng)
@@ -626,19 +629,24 @@ class BoundEngine:
                 diagnostics=lambda found, _ran=ran: _ran.update(found["ran"]) if isinstance(found.get("ran"), dict) else None,
             )
             hook = getattr(ctx, "on_backend", None)
-            if hook is not None:  # the runner re-admits the stage on this backend's lane (ADR 0020)
-                hook(self, b)
             ev = getattr(ctx, "events", None)
-            if ev is not None and not b.startswith("remote:"):  # a local engine: said when it starts, not after its
-                # first piece (a worker's label needs its health answer: note_engine says it once the job ran)
-                ev.device(device_label(self.engine, b), engine=m.id)
             try:
+                if hook is not None:  # the runner takes the device's lease and re-admits the stage on its lane (ADR
+                    # 0020); a device another run holds is ``unavailable`` and falls back like any other refusal
+                    hook(self, b)
+                if ev is not None and not b.startswith("remote:"):  # a local engine: said when it starts, not after
+                    # its first piece (a worker's label needs its health answer: note_engine says it once the job ran)
+                    ev.device(device_label(self.engine, b), engine=m.id)
                 res = self.engine.run(req, ectx)
             except EngineError as e:
                 if e.kind in FALLBACK_KINDS and e.fallback and i + 1 < len(self.backends):
                     nxt = self.backends[i + 1]
                     fallbacks.append({"from": b, "to": nxt, "kind": e.kind} | ({"error": e.cause} if e.cause else {}))
-                    if e.notice is not None:
+                    if e.notice is not None and e.notice.get("kind") == "device_busy":  # another run holds the GPU
+                        from ..lease import fallback_notice  # noqa: PLC0415
+
+                        self._notice(rec, fallback_notice(ctx, e.notice, m.id, req, b, nxt))
+                    elif e.notice is not None:
                         self._notice(rec, {**e.notice, "to": nxt})
                     log(f"{m.id}: {e.kind} on {b} ({e.message}); retrying on {nxt}")
                     shutil.rmtree(scratch, ignore_errors=True)

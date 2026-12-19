@@ -389,21 +389,40 @@ def test_select_can_override_the_profile_choice(ctx_factory):
         GRAPHICS._engines.pop("graphics/other", None)  # noqa: SLF001
 
 
-def test_auto_never_picks_an_explicit_only_engine(ctx_factory, monkeypatch):
-    """Cinetic is opt-in: installed or not, `graphics.engine = "auto"` resolves to another engine."""
+def test_auto_draws_with_cinetic_where_it_is_installed_else_with_another(ctx_factory, monkeypatch):
     from rushes.engines import graphics_cinetic as gc
     from rushes.engines.select import select
 
-    assert gc.cinetic.manifest.explicit_only
-    monkeypatch.setattr(gc, "cinetic_status", lambda: {"ok": True, "reason": "", "dir": "", "fix": ""})
+    st = {"ok": True, "reason": "", "dir": "", "fix": ""}
+    monkeypatch.setattr(gc, "cinetic_status", lambda: st)
     saved = dict(GRAPHICS._engines)  # noqa: SLF001
     try:
         GRAPHICS._engines.clear()  # noqa: SLF001
+        GRAPHICS.register(fake_engine("graphics/other"))  # registered first: the order does not decide
         GRAPHICS._engines["graphics/cinetic"] = gc.cinetic  # noqa: SLF001
+        ctx = ctx_factory(**{"graphics.engine": "auto"})
+        assert select("graphics", ctx).manifest.id == "graphics/cinetic"
+        assert select("graphics", ctx, choice="graphics/other").manifest.id == "graphics/other"
+        st["ok"] = False
+        assert select("graphics", ctx).manifest.id == "graphics/other"
+    finally:
+        GRAPHICS._engines.clear()  # noqa: SLF001
+        GRAPHICS._engines.update(saved)  # noqa: SLF001
+
+
+def test_auto_never_picks_an_explicit_only_engine(ctx_factory):
+    from rushes.engines.select import select
+
+    saved = dict(GRAPHICS._engines)  # noqa: SLF001
+    try:
+        GRAPHICS._engines.clear()  # noqa: SLF001
+        named = fake_engine("graphics/named")
+        object.__setattr__(named.manifest, "explicit_only", True)
+        GRAPHICS.register(named)
         GRAPHICS.register(fake_engine("graphics/other"))
         ctx = ctx_factory(**{"graphics.engine": "auto"})
         assert select("graphics", ctx).manifest.id == "graphics/other"
-        assert select("graphics", ctx, choice="graphics/cinetic").manifest.id == "graphics/cinetic"
+        assert select("graphics", ctx, choice="graphics/named").manifest.id == "graphics/named"
     finally:
         GRAPHICS._engines.clear()  # noqa: SLF001
         GRAPHICS._engines.update(saved)  # noqa: SLF001
