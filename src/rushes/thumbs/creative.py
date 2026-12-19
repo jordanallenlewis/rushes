@@ -18,6 +18,7 @@ from typing import Any
 
 from jsonschema import Draft202012Validator
 
+from ..disclosure import FRAMES_KEY
 from ..llm import LLMError, ask_tiers
 from ..procs import run_group
 from ..util import extract_json, log
@@ -296,7 +297,8 @@ def extract_concrete_facts(request: CreativeRequest) -> list[str]:
 
 def build_prompt(request: CreativeRequest, *, include_frames: bool = False) -> tuple[str, str]:
     """Build the fixed instruction and a randomly delimited, bounded data message."""
-    delimiter = f"RUSHES_DATA_{secrets.token_hex(12).upper()}"
+    # letters only: random digits can read as a phone or card number, and the disclosure check then refuses the prompt
+    delimiter = "RUSHES_DATA_" + "".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ") for _ in range(22))
 
     def safe(value: Any, limit: int) -> str:
         return _clean_text(value, limit).replace(delimiter, "RUSHES_DATA")
@@ -319,7 +321,7 @@ def build_prompt(request: CreativeRequest, *, include_frames: bool = False) -> t
         "canvas": request.canvas,
     }
     if include_frames:
-        data["frames_base64"] = [base64.b64encode(frame).decode("ascii") for frame in request.frames]
+        data[FRAMES_KEY] = [base64.b64encode(frame).decode("ascii") for frame in request.frames]
     user = (
         f"The data block is delimited by {delimiter}_BEGIN and {delimiter}_END.\n"
         f"{delimiter}_BEGIN\n{json.dumps(data, ensure_ascii=True, separators=(',', ':'))}\n{delimiter}_END\n"
@@ -619,6 +621,12 @@ def _ask_codex(
     executable = shutil.which("codex")
     if not executable:
         return None, [{"tier": "cli:codex", "ok": False, "error": "codex executable not found"}]
+    from ..disclosure import refusal  # noqa: PLC0415
+
+    if why := refusal(
+        "hosted model (codex CLI)", text=f"{system}\n{user}"
+    ):  # the CLI sends the prompt to a hosted model (INV-54)
+        return None, [{"tier": "cli:codex", "ok": False, "error": f"refused before any outbound call: {why}"}]
     attempts: list[dict[str, Any]] = []
     message = user
     for attempt in range(2):
