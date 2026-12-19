@@ -31,12 +31,12 @@ sdk: static
 app_file: index.html
 pinned: false
 license: apache-2.0
-short_description: Raw footage in, finished video out. Open-source editor.
+short_description: The open-source AI video editor
 ---
 
 # Rushes
 
-Raw footage in, finished video out. A static showcase of the open-source, local-first video editor Rushes:
+The open-source AI video editor that runs on your own machine. This Space is a static showcase of it:
 https://github.com/jordanallenlewis/rushes
 YAML
 desc="$(sed -n 's/^short_description: //p' "$out/README.md")"

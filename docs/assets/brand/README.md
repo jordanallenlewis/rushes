@@ -1,6 +1,7 @@
 # Rushes brand assets
 
-The Rushes mark is the `r` of the wordmark: the same letter with the same lean, only scaled. The wordmark is custom
+The Rushes mark is the `r` of the wordmark: the same letter with the same lean, only scaled. The Rushes Cloud mark is
+that `r` cut out of a cloud, so the hosted service can be told apart from the open-source project. The wordmark is custom
 lowercase lettering. Use these files as they are. After a change to `rushes-wordmark.svg`, run
 `uv run python scripts/build_brand.py` to redraw every mark, icon and lockup from it; `tests/test_brand.py` fails when
 one no longer matches.
@@ -11,10 +12,12 @@ one no longer matches.
 | --- | --- |
 | `rushes-mark.svg`, `rushes-mark-white.svg` | The mark, black and white, on a 512 × 512 canvas that includes its clear space |
 | `rushes-mark-16.svg` | The mark on a 16 px canvas with less clear space, for 16 px only |
+| `rushes-cloud-mark.svg`, `rushes-cloud-mark-white.svg` | The Rushes Cloud mark: the same `r` cut out of a cloud, on a 512 × 512 canvas. Only for the hosted service |
+| `rushes-cloud-mark-16.svg` | The Rushes Cloud mark with a larger cloud and `r`, for sizes below 32 px |
 | `rushes-wordmark.svg` | The wordmark on its own |
 | `rushes-lockup-horizontal.svg`, `rushes-lockup-horizontal-white.svg` | Mark and wordmark side by side (README header, docs) |
 | `rushes-lockup-stacked.svg` | Mark above the wordmark |
-| `favicon.svg` | Browser-tab icon: the 16 px mark, black on light tab strips and white on dark ones |
+| `favicon.svg` | Browser-tab icon: the 16 px mark, optically centred, black on light tab strips and white on dark ones |
 | `favicon.ico`, `favicon-16.png`, `favicon-32.png` | Favicon fallbacks (the ICO holds 16, 32 and 48 px) |
 | `apple-touch-icon-180.png`, `icon-512.png`, `icon-512-dark.png` | App and home-screen icons |
 | `github-avatar-500.png` | Square avatar for the project's accounts |
@@ -23,10 +26,20 @@ one no longer matches.
 
 ## Usage rules
 
+- **Which mark.** The plain `r` stands for the open-source project: the code, the command line, the studio, the docs
+  and anything you run on your own computer. The cloud mark stands only for Rushes Cloud, the hosted service. Do not
+  use the cloud mark for the project, and do not use the plain `r` for the hosted service.
+- **Optical centre.** The `r` carries its weight up and to the left, so centred by its box it looks high and to the
+  left in a tile. Where it sits alone in a tile, circle or square (app icons, favicons, the avatar, the apple-touch
+  icon), centre the point 60 % of the way from the middle of its box to its centre of weight. On the 512 mark the box
+  centre is (256, 256), the centre of weight (238.4, 217.2), and the point to centre is (245.4, 232.7).
+  `scripts/build_brand.py` (`OPTICAL`) applies it to every icon and to the cloud mark. In lockups beside text, and on
+  the `rushes-mark` canvases, the box centre stays.
 - **Clear space.** Keep empty space around the mark of at least a quarter of its height on every side. The SVG
   canvases already include it, so do not crop them tighter or place other elements inside them.
 - **Minimum size.** The full mark at 24 px or larger. At 16 px use `rushes-mark-16.svg`, never the full mark scaled
-  down; do not use the mark below 16 px. The horizontal lockup at 120 px wide or larger.
+  down; do not use the mark below 16 px. The cloud mark at 32 px or larger, `rushes-cloud-mark-16.svg` below that,
+  never below 16 px. The horizontal lockup at 120 px wide or larger.
 - **Colour.** Black (`#000000`) or white (`#ffffff`) only, whichever contrasts with the background. In a UI that has
   its own text colour, the mark may take that colour (`currentColor`) as long as it stays a single solid colour.
 - **Do not** rotate, skew, stretch, recolour with other colours or gradients, outline, or add shadows, glows or other
