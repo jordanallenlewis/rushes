@@ -69,6 +69,7 @@ piece_durs = st.lists(st.one_of(st.floats(0.03, 0.5), st.floats(0.5, 3.0), st.fl
        style=st.sampled_from(["subtle", "energetic"]), flow=st.booleans(), step=st.sampled_from([0.0, 0.12]),
        jumps=st.lists(st.sampled_from([0.0, 0.004, 0.03]), min_size=12, max_size=12))  # fmt: skip
 @example(d=[6.0, 0.1, 6.0], scores=[0.9] * 12, style="subtle", flow=True, step=0.12, jumps=[0.0] * 12)
+@example(d=[0.25, 0.25], scores=[0.0] * 12, style="subtle", flow=True, step=0.0, jumps=[0.0, 0.004] + [0.0] * 10)  # #604
 @settings(max_examples=120, deadline=None)
 def test_every_planned_move_passes_moves_smooth(d, scores, style, flow, step, jumps):
     pieces = [p for p in make_pieces(d) if p["f1"] > p["f0"]]

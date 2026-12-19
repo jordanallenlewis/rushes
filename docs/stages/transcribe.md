@@ -6,9 +6,9 @@
 
 Produces a word-timed transcript in master-audio time, then groups the words into sentences. A sentence ends at `.`, `?` or `!`, or at a long pause after at least four words, because unscripted speech runs on. Later stages cut, caption and chapter by sentence id, so this stage defines the units the whole pipeline works with.
 
-## v0.1 status
+## Status
 
-**Full.** Three engines work: whisper.cpp, faster-whisper, and a sidecar transcript you supply. On the roadmap: WhisperX forced alignment (tighter word boundaries and speaker labels) and Parakeet through onnx-asr (a CPU-friendly engine that leaves the GPU free).
+**Full.** Three engines work: whisper.cpp, faster-whisper, and a sidecar transcript you supply. English words can be force-aligned on the audio for tighter boundaries (`transcribe.align`, below). Planned: speaker labels, and Parakeet through onnx-asr (a CPU-friendly engine that leaves the GPU free).
 
 ## Why this tool
 
@@ -20,7 +20,7 @@ Alternatives:
 
 | Tool | Licence | Note |
 |---|---|---|
-| WhisperX | BSD-2-Clause (alignment models vary) | Roadmap: word alignment and diarization. |
+| WhisperX | BSD-2-Clause (alignment models vary) | Not used: Rushes has its own word alignment (`transcribe.align`). Candidate for speaker labels. |
 | Parakeet TDT 0.6B v3 via onnx-asr | MIT code; weights CC-BY-4.0 | Roadmap: CPU ASR. Weights need attribution. |
 | CrisperWhisper | Code MIT; weights CC-BY-NC-4.0 | Plugin only (non-commercial weights). Keeps verbatim fillers ("um"). Opt-in on the roadmap, never a default. |
 
@@ -37,6 +37,7 @@ Whisper models tend to drop fillers and repeats, so filler handling does not rel
 | `transcribe.whisper_cpp_model` | `""` | Path to a ggml model for whisper.cpp. The environment variable `RUSHES_WHISPER_MODEL` overrides it. |
 | `transcribe.language` | `"en"` | Spoken language code, or `auto`. |
 | `transcribe.vocabulary` | `[]` | Names and terms the recogniser should spell right. Sent with the `lint.proper` spellings to every 30 s window (faster-whisper `hotwords`, whisper.cpp `--prompt` with `--carry-initial-prompt`); at most 40 terms. Listed in `transcribe.json` `vocabulary`. |
+| `transcribe.batched` | `"auto"` | faster-whisper batched decoding (`BatchedInferencePipeline`) over speech clips of at most 30 s, found with faster-whisper's own VAD and padded by 400 ms so short fillers stay in. `auto`: on CUDA only (on a CPU it was slower than decoding one window after another); `on`; `off`. `transcribe.json` `decode` says which ran. |
 | `transcribe.sentence_gap` | `1.6` | A pause longer than this (seconds) also ends a sentence once it has 4 or more words. |
 | `transcribe.verbatim` | `"auto"` | `on`: prime the recogniser with a disfluent prompt so it writes fillers ("uh", "um") down instead of dropping them and stretching the next word over them. `auto`: on when `cut.fillers`, `cut.repeats` or `cut.false_starts` is `remove`. `off`. No prompt for `transcribe.language = auto` (a prompt in one language would steer the detection). |
 | `transcribe.align` | `"auto"` | `ctc`: force-align the words on the audio (wav2vec2-base-960h, Apache-2.0, on onnxruntime; English), 20 ms word onsets. `none`: the recogniser's times. `auto`: `ctc` when word-level trims are on and the model is fetched (for a `.srt`/`.vtt` sidecar too; a JSON sidecar's times are taken as exact). |

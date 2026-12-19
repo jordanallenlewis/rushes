@@ -30,7 +30,7 @@ concurrency:
 jobs:
   pr-review-bot:
     if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.event == 'pull_request'
-    runs-on: ${{ (github.repository_id != '1489458432' || vars.CI_HOSTED == 'true') && 'ubuntu-latest' || fromJSON('["self-hosted","linux","x64","box-release"]') }}
+    runs-on: ubuntu-latest
     permissions: {contents: read, pull-requests: write, checks: write}
     timeout-minutes: 10
     steps:
