@@ -320,7 +320,6 @@ class LumenProvider(Provider):
     capabilities = frozenset({Capability.IMAGE})
     limits = Limits(max_size=(3840, 2160))
     quality_rank = 10  # above the plain gradient, below any model that can follow the prompt
-    follows_prompt = False
 
     def available(self, settings: dict[str, Any] | None = None) -> bool:
         return bool(status(settings)["ok"])

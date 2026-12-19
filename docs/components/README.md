@@ -4,23 +4,23 @@ Generated from `components/registry.yaml` by `rushes deps docs`. Do not edit by 
 
 | Stage | Components |
 |---|---|
-| [foundation](foundation.md) | FFmpeg, typed-ffmpeg, OpenTimelineIO, ONNX Runtime, OpenCV |
+| [foundation](foundation.md) | FFmpeg, typed-ffmpeg, OpenTimelineIO |
 | [ingest](ingest.md) | ffprobe start_time offsets + ffmpeg axcorrelate, audalign |
-| [transcribe](transcribe.md) | whisper.cpp, faster-whisper, Parakeet TDT 0.6B v3 via onnx-asr, WhisperX, CrisperWhisper, CTranslate2 |
+| [transcribe](transcribe.md) | whisper.cpp, faster-whisper, Parakeet TDT 0.6B v3 via onnx-asr, WhisperX, CrisperWhisper |
 | [cut](cut.md) | auto-editor |
 | [retakes](retakes.md) | Retake / false-start detector |
-| [plan](plan.md) | Local LLM via llama.cpp server, video-use packed transcript + hard rules, Claude Code CLI |
-| [screen](screen.md) | Screen-Studio-Effects, OpenScreen, Cap, Input event logger, Tesseract OCR |
+| [plan](plan.md) | Local LLM via llama.cpp server, video-use packed transcript + hard rules |
+| [screen](screen.md) | Screen-Studio-Effects, OpenScreen, Cap, Input event logger |
 | [picture](picture.md) | SAM 3, MatAnyone 2, BiRefNet, Video Depth Anything, MediaPipe, ONNX Converter Common, colour-science + ffmpeg lut3d, Skin retouch, Gyroflow |
 | [audio](audio.md) | DeepFilterNet3, ffmpeg voice chain, LSP Plugins, pedalboard, ffmpeg-normalize, pyloudnorm, silero-vad, python-audio-separator |
 | [sfx](sfx.md) | earshot, Kenney audio packs |
 | [music](music.md) | YouTube Audio Library, ACE-Step 1.5 |
 | [broll](broll.md) | WanGP, PySceneDetect, open_clip + SigLIP 2 |
-| [thumbnails](thumbnails.md) | FLUX.2 [klein] 4B, pytesseract, ImageHash, Codex CLI |
 | [motion](motion.md) | Cinetic Studio, LUMEN, HyperFrames, Node.js, Remotion, Revideo, Manim Community, MLT / melt, dotlottie-web / lottie-web |
-| [captions](captions.md) | pysubs2 + libass, pycaps, libass |
+| [captions](captions.md) | pysubs2 + libass, pycaps |
 | [render](render.md) | Hardware encoder auto-select, SVT-AV1 |
 | [qa](qa.md) | ffmpeg detectors, VMAF / ffmpeg-quality-metrics, gitleaks, Microsoft Presidio, RapidOCR, Caption / metadata lint |
+| [thumbnails](thumbnails.md) | pytesseract, ImageHash |
 | [cards](cards.md) | Playwright |
 | [thumbnail](thumbnail.md) | DeepGaze IIE, Thumbnail scorecard, Real-ESRGAN-ncnn-vulkan |
 | [package](package.md) | YouTube search-suggest keyword probe, Chapter + copy generator |

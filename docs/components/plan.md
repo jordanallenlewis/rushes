@@ -26,15 +26,3 @@ Rushes calls one OpenAI-compatible endpoint; the user picks local or cloud. Vali
 
 Only 23 commits; transcribe.py hard-requires ElevenLabs, so do not adopt the tool, only the MIT rules and timeline_view.
 
-## Claude Code CLI (optional agent adapter)
-
-- **Tier:** plugin (flags: cloud-key)
-- **Licence:** Proprietary (Anthropic commercial terms); called as an external program
-- **Pinned:** `2.1.352`  **Update source:** `npm:@anthropic-ai/claude-code`
-- **Repo:** https://github.com/anthropics/claude-code  **Home:** https://docs.anthropic.com/en/docs/claude-code
-- **Install:** `user-installed; Rushes only calls the `claude` executable`
-- **Used by:** plan  **Formats:** all  **Hardware:** cpu
-- **Fallback:** rushes mcp with any MCP client, or the other agent adapters
-
-Opt-in agent adapter (rushes/agent/claude_code.py), one of several; needs the user's own account.
-

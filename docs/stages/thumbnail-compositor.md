@@ -67,36 +67,6 @@ The bottom gate requires alpha on the final row across at least 90% of the broad
 clipping above 0.5% and clipped type are also strict-mode failures. A behind-subject line's visible fraction accounts for the
 subject alpha occluding its glyph mask.
 
-## Staged scenes
-
-`rushes.thumbs.staged` composes the staged-scene candidates ([thumbnails](thumbnails.md#staged-scenes)); it does not
-use a brief. `compose_scene(scene, person, words, side)` and `compose_before_after(before, after, words)` return the
-image, the text, subject and face masks and the metrics; `checks()` returns the staged gates.
-
-- **Scene.** Cover-fitted to the canvas. The side the person takes is the concept's unless the scene's saliency is
-  more than 1.35 times higher there than on the other half.
-- **Placement.** The real cut-out (frame RGB and matte, never generated or reshaped) is scaled so the face box is
-  36 % of the canvas height, its centre 27 % in from the near side, the face top at 27 % (40 % with words above it).
-  The bust runs off the bottom edge (lowered when the cut-out would end above it); a soft drop shadow (35 %) falls on
-  the scene away from the light.
-- **Edge cleanup** (sizes follow the face width): the crown outline is smoothed with a morphological opening, the
-  matte ramp tightened, and the colour in an edge band (out to 9 % of the face width) replaced with the colour just
-  inside it, its lightness capped there, so a backlit window kept in the matte does not show as a glow.
-- **Light.** The key direction comes from the bright end of each side of the scene, the key colour from its brightest
-  pixels, the ambient from the scene around the person. Lab a/b move 22 % of the way to the ambient (at most 8), L*
-  25 % (at most 10), plus a +/-6 L* shading across the person and a key-side rim; the face takes 45 % of the colour
-  and exposure moves and 60 % of the shading, and
-  its 99.5th-percentile L* is pulled back under 92 so it never burns out. A light wrap blends 22 % of the blurred scene
-  into the outline, not on the face.
-- **Type.** Inter Bold (OFL, bundled), tracking -3.5 %, at most two lines, as large as the box allows: above the
-  person on the person's side, or across the top (a top corner when the scene's hero reaches up the middle). White with
-  a soft shadow or deep navy, whichever gives the weaker line more contrast at 320 px; a white pill behind navy only
-  when neither reaches 4.5:1.
-- **Before/after.** Two cover-fitted panels with a white seam (0.6 % of the width), the words centred near the top.
-
-Metrics: `face_box`, `light_direction`, `light_match`, `face_clipped_fraction`, `face_lightness`, `edge_halo` (as
-above), `face_covered`, `font_size`, `lines`, `pill`, `text_px_at_320`, `text_contrast_320`, `text_box`, `words`.
-
 ## Assembler
 
 `rushes.thumbs.assemble` converts a `rushes.thumb-creative/1` document plus a full-resolution frame, its head-and-shoulders

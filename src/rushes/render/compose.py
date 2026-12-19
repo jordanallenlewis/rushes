@@ -74,7 +74,6 @@ class WindowSources:
     colour: Colour | None = None  # decided once per render; None: untagged default for the output height
     redact: dict[str, dict] = field(default_factory=dict)  # id -> blur box (redact.as_windows), box in source coordinates
     src_size: tuple[int, int] | None = None  # source frame size the redaction boxes are normalised to
-    cam_size: tuple[int, int] | None = None  # the camera rush's frame size, for its own redaction boxes
     # a derived picture (a Short): the fit makes the base ``base_size`` (default width x height), then ``post`` (filters
     # on the assembled base, frames stamped in output time) makes it width x height before overlays and captions
     base_size: tuple[int, int] | None = None
@@ -340,7 +339,7 @@ def compose_window(w: Window, sources: WindowSources, ass: Path | None, enc: Enc
         return which
 
     pre = "".join("," + f for f in S.pre)
-    blurs = [i for i in w.overlays if i in S.redact and S.redact[i].get("rush", "main") == "main"]
+    blurs = [i for i in w.overlays if i in S.redact]
     head, last = [], "in"  # redaction blurs run on the source picture, before the plan and the fit
     if blurs:
         if not S.src_size:
@@ -348,14 +347,6 @@ def compose_window(w: Window, sources: WindowSources, ass: Path | None, enc: Enc
         for k, oid in enumerate(blurs):
             head += redact_mod.blur_filters(last, f"rb{k}", S.redact[oid]["box"], *S.src_size, f"rd{k}")
             last = f"rb{k}"
-    cam_blurs = [i for i in w.overlays if i in S.redact and S.redact[i].get("rush") == "cam"]
-    cam_head, cam_last = [], "in"  # the camera's own boxes, on the camera picture before its grade and scale
-    if cam_blurs and S.cam and S.pip:
-        if not S.cam_size:
-            raise StageFailed("camera redaction boxes need the camera size", kind="internal", fix="re-run the ingest stage")
-        for k, oid in enumerate(cam_blurs):
-            cam_head += redact_mod.blur_filters(cam_last, f"cb{k}", S.redact[oid]["box"], *S.cam_size, f"cd{k}")
-            cam_last = f"cb{k}"
 
     def base_chain(at: int, frames: int) -> str:  # the move (if any) after the plan, before the fit's one scale
         mv = move_filter(S.moves, at, frames)
@@ -376,7 +367,7 @@ def compose_window(w: Window, sources: WindowSources, ass: Path | None, enc: Enc
         x = f"W-w-{m}" if pp["corner"].endswith("right") else f"{m}"
         y = f"H-h-{m}" if pp["corner"].startswith("bottom") else f"{m}"
         cp = "".join("," + f for f in S.cam_pre)
-        cam = picture("cam", ";".join([*cam_head, f"[{cam_last}]null{cp},scale={cw}:-2:flags=lanczos,setsar=1[out]"]))
+        cam = picture("cam", f"[in]null{cp},scale={cw}:-2:flags=lanczos,setsar=1[out]")
         g.append(f"[{cur}][{cam}]overlay={x}:{y}:eof_action=pass[pip]")
         cur = "pip"
     for k, oid in enumerate(i for i in w.overlays if i not in S.redact):

@@ -26,15 +26,3 @@ Burn ASS with ffmpeg ass=; always also export SRT/VTT for platform caption track
 
 Self-described very alpha, 208 commits; good template idea. Watch list.
 
-## libass (subtitle renderer inside FFmpeg)
-
-- **Tier:** core
-- **Licence:** ISC
-- **Pinned:** `0.17.3`  **Update source:** `debian:libass`
-- **Repo:** https://github.com/libass/libass  **Home:** https://github.com/libass/libass
-- **Install:** `comes with the FFmpeg build (apt install ffmpeg)`
-- **Used by:** captions  **Formats:** all  **Hardware:** cpu
-- **Fallback:** FFmpeg drawtext
-
-Burns the ASS captions pysubs2 writes; used through FFmpeg's subtitles filter.
-

@@ -303,8 +303,6 @@ def window_path(
         old.unlink()
     boxes = redact_mod.load(ctx)
     sources.src_size = redact_mod.frame_size(ing["main"]) if boxes else (0, 0)  # decoded (rotated) size, like OCR's
-    if cam and any(b.get("rush") == "cam" for b in boxes):
-        sources.cam_size = redact_mod.frame_size(ing["cam"])
     blur = redact_mod.as_windows(boxes, *sources.src_size)
     sources.redact = {str(o["id"]): o for o in blur}
     intro_decision = edl.get("intro")

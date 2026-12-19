@@ -33,14 +33,3 @@ updates:
       # TypeScript 7 is the native compiler without the JavaScript API that svelte-check uses; revisit when
       # svelte-check supports it.
       - {dependency-name: typescript, update-types: [version-update:semver-major]}
-  - package-ecosystem: docker  # the Dockerfile's base images (python, node, uv), pinned by digest
-    directory: /
-    schedule: {interval: weekly}
-    cooldown: {default-days: 7}
-    open-pull-requests-limit: 3
-    groups:
-      docker-minor-patch: {update-types: [minor, patch]}
-      docker-major: {update-types: [major]}
-    ignore:
-      # HyperFrames needs the Node 22 LTS line (registry `node`); a new Node major is a deliberate change.
-      - {dependency-name: node, update-types: [version-update:semver-major]}

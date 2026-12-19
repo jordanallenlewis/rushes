@@ -18,7 +18,7 @@ Never vendored: graphics/cinetic imports kinetic.py and lettering.py from the us
 
 - **Tier:** core
 - **Licence:** MIT
-- **Pinned:** `3c544000253721f4da8be28c70e85ddb7911cb3f`  **Update source:** `github-commits:Leonxlnx/lumenshaders`
+- **Pinned:** `3c544000253721f4da8be28c70e85ddb7911cb3f`  **Update source:** `manual:Leonxlnx/lumenshaders (no releases; bump PIN and TREE_DIGEST in rushes/generate/lumen.py)`
 - **Repo:** https://github.com/Leonxlnx/lumenshaders  **Home:** https://lumenshaders.vercel.app
 - **Install:** `rushes tools install lumen   (the upstream tree at the pinned commit, digest-checked; needs rushes[cards])`
 - **Used by:** motion, thumbnail  **Formats:** all  **Hardware:** cpu, vulkan
@@ -30,7 +30,7 @@ Optional local:lumen provider (docs/generate.md). Its own page is driven headles
 
 - **Tier:** core (flags: node22, telemetry)
 - **Licence:** Apache-2.0
-- **Pinned:** `0.10.25`  **Update source:** `npm:hyperframes`
+- **Pinned:** `0.10.46`  **Update source:** `npm:hyperframes`
 - **Repo:** https://github.com/heygen-com/hyperframes  **Home:** https://hyperframes.heygen.com
 - **Install:** `npm i -D hyperframes   (Node >= 22.19)`
 - **Used by:** motion, captions, thumbnail, intro  **Formats:** all  **Hardware:** cpu

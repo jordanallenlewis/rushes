@@ -73,7 +73,6 @@ class NoneProvider(Provider):
     capabilities = IMAGE
     limits = Limits()
     quality_rank = -1000
-    follows_prompt = False
 
     def available(self, settings: dict[str, Any] | None = None) -> bool:
         return True
@@ -256,11 +255,6 @@ class OpenAICompatibleProvider(Provider):
         headers = {"content-type": "application/json"}
         if key := self._env(request.settings, "api_key_env"):
             headers["authorization"] = f"Bearer {key}"
-        if not is_loopback(base):
-            from ..disclosure import refusal  # noqa: PLC0415
-
-            if why := refusal("image API off loopback", text=json.dumps(body)):
-                raise RuntimeError(f"refused before any outbound call: {why}")
         req = urllib.request.Request(endpoint, data=json.dumps(body).encode(), headers=headers)
         try:
             opener = (
@@ -343,8 +337,5 @@ def install_builtin_providers() -> None:
     from .lumen import LumenProvider  # noqa: PLC0415 - imports lumen's helpers only, never a browser
 
     register(LumenProvider(), replace=True)
-    from .scene import SceneProvider  # noqa: PLC0415 - imports torch only when asked whether it can run
-
-    register(SceneProvider(), replace=True)
     for manifest in _manifests():
         register(ManifestCliProvider(manifest), replace=True)

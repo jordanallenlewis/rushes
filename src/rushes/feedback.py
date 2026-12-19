@@ -52,9 +52,8 @@ from __future__ import annotations
 
 import copy
 import math
-import time
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from . import notes
 from .artifacts import read_artifact
@@ -914,12 +913,7 @@ def apply_to_run(ctx: Any, base_profile: Any, *, force: bool = False, dry_run: b
             # the base profile's [llm], never the take layer: edits.json must not choose where notes are sent;
             # style notes are proposed and checked on top of the take's values as they are after this apply
             take_prof = with_take_values(base_profile, new.get("profile") or {}, "edits.json")
-            from .disclosure import bound  # noqa: PLC0415
-
-            with bound(ctx):  # the notes hold transcript text: a remote model gets them only after the take's check
-                proposals, profile_proposal, pwarn = propose(
-                    Provider(base_profile.section("llm")), pack, res["for_agent"], take_prof
-                )
+            proposals, profile_proposal, pwarn = propose(Provider(base_profile.section("llm")), pack, res["for_agent"], take_prof)
         recs = [
             {k: r[k] for k in ("entry", "id", "action", "rev", "section", "changes")} | {"at": now()}
             for r in res["applied"] + res["approved"]
@@ -968,55 +962,6 @@ def apply_to_run(ctx: Any, base_profile: Any, *, force: bool = False, dry_run: b
         "next": f"rushes run {where(ctx)}" if changed else None,
         "warnings": res["warnings"] + conflicts + pwarn,
     }
-
-
-V2_BUDGET_S = 300  # a batch of notes to a v2 proxy: five minutes on the reference box (N3)
-
-
-def apply_and_draft(ctx: Any, base_profile: Any, reload: Callable[[], Any], *, height: int, force: bool = False) -> dict:
-    """``rushes feedback apply --draft``: every note and decision of the batch patched into ``edits.json`` in one
-    pass, then one draft run renders the v2 proxy from it (``work/draft/draft.mp4``). ``reload`` loads the profile
-    again, for when an "always" note changed its file. Returns the apply data plus ``v2`` and ``seconds``."""
-    from . import review_pack, risks  # noqa: PLC0415
-    from .draft import run_draft  # noqa: PLC0415
-    from .overlays import live  # noqa: PLC0415
-    from .pipeline import Ctx  # noqa: PLC0415
-    from .util import jsave  # noqa: PLC0415
-
-    def pack(c: Any) -> dict:
-        return review_pack.build(
-            Path(c.outdir),
-            take=Path(c.take),
-            max_chars=int(c.p("captions.max_chars", 32)),
-            lines=int(c.p("captions.lines", 1)),
-            live=lambda owner: live(c, owner),
-        )
-
-    t0 = time.perf_counter()
-    v1 = pack(ctx) if (Path(ctx.outdir) / "work" / "edl.json").exists() else None  # what the notes were written on
-    d = apply_to_run(ctx, base_profile, force=force)
-    t1 = time.perf_counter()
-    prof = reload() if d["always"] else base_profile
-    dctx = Ctx(take=ctx.take, outdir=ctx.outdir, profile=prof)
-    try:
-        rec = run_draft(dctx, height, False)
-    finally:
-        ctx.failed = dctx.failed
-    t2 = time.perf_counter()
-    v = rec["video"]
-    v2 = pack(dctx)  # the new ids, for the next round of feedback
-    spots = risks.rank(risks.signals(v2, d["notes"], v1), max((float(c["out1"]) for c in v2.get("cuts") or []), default=0.0))
-    review = risks.clips(Path(v["file"]), spots, Path(v["file"]).parent / "risks")
-    jsave(Path(v["file"]).parent / "risks.json", {"schema": "rushes.risks/1", "video": v["file"], "spots": review})
-    t3 = time.perf_counter()
-    secs = {"apply": round(t1 - t0, 2), "draft": round(t2 - t1, 2), "review": round(t3 - t2, 2), "total": round(t3 - t0, 2)}
-    d["v2"] = {"file": v["file"], "width": v["width"], "height": v["height"], "frames": v["frames"]}
-    d["review"] = review
-    d["seconds"] = secs
-    d["next"] = f"review {v['file']}, then: rushes run {ctx.take} --profile {prof.name}"
-    if secs["total"] > V2_BUDGET_S:
-        d["warnings"].append(f"the v2 proxy took {secs['total']:.0f} s, over the {V2_BUDGET_S} s budget")
-    return d
 
 
 def notes_log_path(profile_name: str) -> Path:

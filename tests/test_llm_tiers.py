@@ -78,7 +78,7 @@ def test_local_proposal_accepted_without_any_key(detect_on, fake, monkeypatch):
     assert "planted-secret-value" not in json.dumps(ans.record())
 
 
-def test_bad_local_proposal_is_rejected_then_next_tier(detect_on, fake, monkeypatch, cleared):
+def test_bad_local_proposal_is_rejected_then_next_tier(detect_on, fake, monkeypatch):
     fake.replies = [json.dumps({"topic": "have what"})]
     hosted = []
     monkeypatch.setattr(

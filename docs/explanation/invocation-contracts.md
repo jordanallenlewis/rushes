@@ -21,16 +21,8 @@ invocation:
 recorder, and compares it with the block (`rushes.contracts`). Each test also mutates the captured call to show that
 the check catches a changed or missing option.
 
-Every component in the registry states where it stands, in exactly one of these ways:
-
-- an `invocation` block of its own;
-- `contract: {covered_by: <id>}`, when another entry's contract covers its call;
-- `contract: {pending: <family>}`, when Rushes calls it and its contract is still to be written, one pull request
-  per family;
-- `contract: {none: <why>}`, when Rushes does not call it (roadmap, reference, Rushes' own code, vendored text).
-
-The [coverage table](../reference/contract-coverage.md) is generated from these, and a test fails for a component
-that states none of them.
+Covered so far: faster-whisper, whisper.cpp, BiRefNet's ONNX Runtime session, and the ffmpeg delivery encoders
+(libx264, SVT-AV1, NVENC, VAAPI, QSV, VideoToolbox, AMF).
 
 ## What ran
 

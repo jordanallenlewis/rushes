@@ -1025,16 +1025,12 @@ def build_edl(
         pieces = auto_editor_pieces(ctx.w("voice.wav"), ctx, E, db)
     else:
         pieces = [{"src0": 0.0, "src1": ing["duration"], "sids": [s["id"] for s in sents]}]
-    if eng != "words":  # these engines read without the word filter: they declare their pieces, minus the scan drops
-        pieces = privacy.without_spans(pieces, [(float(s["t0"]), float(s["t1"])) for s in sents if s["id"] in prohibit])
     if unmatched:
         log(
             f"cut: {len(unmatched)} edits.json keep_trims entries name no trim (listed in trims.json unmatched_vetoes): "
             + ", ".join(unmatched[:8])
         )
     forbidden = [(w["t0"], w["t1"]) for w in words if sent_of.get(w["i"]) not in kept] if eng == "words" else []
-    if eng != "words":  # piece growth (min_piece, slivers) never reaches back into a scan drop
-        forbidden += [(float(s["t0"]), float(s["t1"])) for s in sents if s["id"] in prohibit]
     forbidden += [(t["cut0"], t["cut1"]) for t in found if t["action"] == "cut"]
     edge_info: dict = {}
     heal = jload(ctx.w("qa-heal.json")) if ctx.w("qa-heal.json").exists() else {}
@@ -1052,10 +1048,6 @@ def build_edl(
         )  # fmt: skip
     pieces = merge_small(pieces, E, forbidden)
     snap(pieces, ing["fps"], ing["duration"])
-    drops = [(float(s["t0"]), float(s["t1"])) for s in sents if s["id"] in prohibit]
-    pieces = privacy.without_spans(
-        pieces, [(math.floor(a * ing["fps"]) / ing["fps"], math.ceil(b * ing["fps"]) / ing["fps"]) for a, b in drops]
-    )
     kept_words = [w for w in words if sent_of.get(w["i"]) in kept and w["i"] not in removed]
     pieces = drop_slivers(pieces, kept_words, ing["fps"], ing["duration"], forbidden)
     if not pieces:
@@ -1113,9 +1105,6 @@ def build_edl(
         edge_info["start_open"] = frag["start"] is not None
         edge_info["start_keep"] = frag["start"] is not None and frag["start"] in keep_ids
     warn += warn_edges + list(_degraded)
-    restricted = privacy.restricted(ctx, prohibit) if ctx.p("render.export_timeline", True) else None
-    if restricted:
-        warn.append(f"no editable-timeline export: the project is restricted ({restricted}); {privacy.EXPORT_FIX}")
     if edge_info and edge_info["lead_s"] < lead_in - 0.05:
         warn.append(
             f"lead-in beat {edge_info['lead_s']:.2f}s, under cut.lead_in {lead_in}s: the source has no room before the first word"
@@ -1228,6 +1217,10 @@ def build_edl(
     for t in found:
         if t["action"] == "cut" and "explanation" in t:
             ctx.events.decided("word trim", t["explanation"], chosen=t["words"], decision_id=t["id"])
+    if ctx.p("render.export_timeline", True):
+        off = master_offset_s(edl)
+        if not write_otio(pieces, out_fps, ing["main"], ctx.o("timeline.otio"), intro, intro_file, off):
+            write_cmx_edl(pieces, out_fps, Path(ing["main"]).name, ctx.o("timeline.edl"), intro, intro_file, off)
     log(
         f"cut ({eng}): {len(pieces)} pieces, {ing['duration']:.1f}s -> {total:.1f}s, {len(cut)} sentences cut, "
         f"{len(chs)} chapters"
@@ -1249,7 +1242,6 @@ def build_edl(
                 _selector,
                 prohibit,
             )
-    privacy.remove_exports(ctx)  # an earlier run's export describes another EDL
     if rej and use_selector:  # INV-49: the selector never fails a cut; the baseline is restored and the reason kept
         log("cut: the earned-value selection does not validate; restoring the baseline cut: " + "; ".join(rej[:3]))
         return build_edl(
@@ -1260,10 +1252,6 @@ def build_edl(
             "EDL rejected by the validator:\n  " + "\n  ".join(rej),
             fix="a word is only partly inside the edit: check edits.json keep/cut for that sentence, or raise cut.pre_roll",
         )
-    if ctx.p("render.export_timeline", True) and not restricted:  # only a validated, unrestricted EDL is exported
-        off = master_offset_s(edl)
-        if not write_otio(pieces, out_fps, ing["main"], ctx.o("timeline.otio"), intro, intro_file, off):
-            write_cmx_edl(pieces, out_fps, Path(ing["main"]).name, ctx.o("timeline.edl"), intro, intro_file, off)
     return edl
 
 

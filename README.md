@@ -9,14 +9,13 @@
 Your GPU, your local models, no cloud upload. You sit in the pilot seat and steer every edit with the AI,
 or hand it the whole run.</p>
 
-<!-- HERO SLOT: the launch before/after loop goes here. Swap the src below for the new file (for example
-     docs/assets/demo/hero.gif, under 10 MB, 800 px wide, from the full-length NASA showcase run) and update the alt text
-     and the caption line. Until then it shows the 52-second before/after from the same public-domain interview. -->
+<!-- HERO: a 7-second loop (docs/assets/demo/hero.webp, provenance in docs/assets/demo/MANIFEST.md), linked to the
+     30-second film with sound on rushes.cloud; the full-quality file and its credits are on the media branch. -->
 <p align="center">
-  <a href="#example"><img src="docs/assets/demo/before-after.webp" width="800"
-    alt="Before and after: a wipe moves between a raw interview take and the same moment edited by Rushes, with the pauses and fillers cut, captions, a blurred background and a temperature-map B-roll with the speaker in a corner card. A strip below marks the 10 cuts across the 52-second raw take."></a><br>
-  <sub>Raw take on the left, the same moment after <code>rushes run</code> on the right: 52 s in, 46 s out, one profile.
-  <a href="#example">How it was made</a><br>
+  <a href="https://rushes.cloud/media/rushes-film.mp4"><img src="docs/assets/demo/hero.webp" width="800"
+    alt="An animated loop. The Rushes logo and tagline sit in a turning ring of raw video clips. The camera dives into a raw interview take shown as its waveform; the silences and fillers snap shut and the take gets shorter. The joined line opens onto the edited picture, where the spoken words are captions and a temperature map has arrived as B-roll. The frame splits into the wide video, a vertical Short and thumbnails, these multiply into a wall, and the wall folds back into the Rushes mark."></a><br>
+  <sub><a href="https://rushes.cloud/media/rushes-film.mp4">Watch with sound (30 s film)</a>
+  · <a href="#example">The example run</a><br>
   Footage: NASA / Goddard Scientific Visualization Studio (public domain). NASA does not endorse this project.</sub>
 </p>
 
@@ -166,11 +165,18 @@ The full registry (88 components with licence tier, hardware backends and update
 
 ## Example
 
-The loop at the top is a reproducible example: one complete, unscripted answer from a public-domain NASA science
+<p align="center">
+  <img src="docs/assets/demo/before-after.webp" width="800"
+    alt="Before and after: a wipe moves between a raw interview take and the same moment edited by Rushes, with the pauses and fillers cut, captions, a blurred background and a temperature-map B-roll with the speaker in a corner card. A strip below marks the 10 cuts across the 52-second raw take."><br>
+  <sub>Raw take on the left, the same moment after <code>rushes run</code> on the right: 52 s in, 46 s out, one profile.</sub>
+</p>
+
+This before/after is a reproducible example: one complete, unscripted answer from a public-domain NASA science
 interview, 52 seconds with fillers, false starts, pauses and quiet audio, plus a 30-second temperature-map animation
 as B-roll. Rushes edited it in one run with one profile,
-[`examples/profiles/nasa-interview.toml`](examples/profiles/nasa-interview.toml). The loop wipes between the raw take
-and the same moment of the edit, and its strip marks the cuts across the raw take.
+[`examples/profiles/nasa-interview.toml`](examples/profiles/nasa-interview.toml). The clip wipes between the raw take
+and the same moment of the edit, and its strip marks the cuts across the raw take. The loop and film at the top show
+a separate run of the same profile on a 63.6-second trim of the same interview.
 
 | | Raw take | Rushes |
 |---|---|---|

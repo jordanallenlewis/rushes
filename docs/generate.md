@@ -139,14 +139,6 @@ timeout_s = 600
   installed.
 - `local:diffusers`: optional `generate-local` extra; imports Diffusers and Torch only when used and selects the best
   detected local device.
-- `local:flux2-klein`: the thumbnail scene model, [FLUX.2 \[klein\] 4B](https://huggingface.co/black-forest-labs/FLUX.2-klein-4B)
-  (Apache-2.0 weights) through Diffusers' `Flux2KleinPipeline`, 4 steps, guidance 1. It needs the `generate-local`
-  extra, a CUDA or ROCm GPU with at least 10 GB (idle parts stay in system memory; the peak is about 9 GB) and the
-  weights on disk. Rushes never downloads them: fetch them once with `hf download black-forest-labs/FLUX.2-klein-4B`
-  (the `hf` command comes with Diffusers). Until all three are there it is unavailable and says which is missing, in
-  `rushes doctor` and in the notices of every image request that tried it. `model` in its provider table may name
-  another repository or a local folder with the same pipeline. The thumbnails stage tries it, like every local image
-  provider, even while `generate.enabled` is false ([thumbnails](stages/thumbnails.md#staged-scenes)).
 - `api:openai-compatible`: posts to `/v1/images/generations`; its base URL and optional key come from environment
   variable names in its provider table. `fields` is an allow-list for request fields, defaulting to `model`, `prompt`,
   `n`, and `size`, so GPT Image requests do not receive DALL-E-only `response_format` or unsupported `seed` and
