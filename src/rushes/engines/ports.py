@@ -622,19 +622,24 @@ class BoundEngine:
                 cancelled=lambda: bool(ctx._shared.get("cancelled")),
             )
             hook = getattr(ctx, "on_backend", None)
-            if hook is not None:  # the runner re-admits the stage on this backend's lane (ADR 0020)
-                hook(self, b)
             ev = getattr(ctx, "events", None)
-            if ev is not None and not b.startswith("remote:"):  # a local engine: said when it starts, not after its
-                # first piece (a worker's label needs its health answer: note_engine says it once the job ran)
-                ev.device(device_label(self.engine, b), engine=m.id)
             try:
+                if hook is not None:  # the runner takes the device's lease and re-admits the stage on its lane (ADR
+                    # 0020); a device another run holds is ``unavailable`` and falls back like any other refusal
+                    hook(self, b)
+                if ev is not None and not b.startswith("remote:"):  # a local engine: said when it starts, not after
+                    # its first piece (a worker's label needs its health answer: note_engine says it once the job ran)
+                    ev.device(device_label(self.engine, b), engine=m.id)
                 res = self.engine.run(req, ectx)
             except EngineError as e:
                 if e.kind in FALLBACK_KINDS and e.fallback and i + 1 < len(self.backends):
                     nxt = self.backends[i + 1]
                     fallbacks.append({"from": b, "to": nxt, "kind": e.kind} | ({"error": e.cause} if e.cause else {}))
-                    if e.notice is not None:
+                    if e.notice is not None and e.notice.get("kind") == "device_busy":  # another run holds the GPU
+                        from ..lease import fallback_notice  # noqa: PLC0415
+
+                        self._notice(rec, fallback_notice(ctx, e.notice, m.id, req, b, nxt))
+                    elif e.notice is not None:
                         self._notice(rec, {**e.notice, "to": nxt})
                     log(f"{m.id}: {e.kind} on {b} ({e.message}); retrying on {nxt}")
                     shutil.rmtree(scratch, ignore_errors=True)
