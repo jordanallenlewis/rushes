@@ -72,6 +72,7 @@ def setup(tmp_path, monkeypatch, server):
     monkeypatch.setattr(detect.agents, "__defaults__", (known, 5.0))
     monkeypatch.delenv(llm.DETECT_ENV, raising=False)
     monkeypatch.delenv("RUSHES_AGENT_GUARD", raising=False)
+    monkeypatch.delenv(detect.DETECT_ENV, raising=False)  # conftest turns it off for every other test
     for p in ai.PROVIDERS:
         monkeypatch.delenv(p.key_env, raising=False)
     llm.reset_probes()
@@ -105,7 +106,7 @@ def test_lists_every_kind_the_same_way_and_never_a_key(setup, server, monkeypatc
 
 
 def test_no_ai_and_a_named_key_variable(setup, monkeypatch):
-    write_profile(setup, 'provider = "none"\napi_key_env = "MY_KEY"')
+    write_profile(setup, 'provider = "none"\nlocal_urls = []\nbase_url = ""\napi_key_env = "MY_KEY"')
     d = make_client(setup).get("/api/ai?profile=aitest", headers=AUTH).json()["data"]
     assert d["none"]["in_use"] is True and d["local"]["url"] is None and d["local"]["in_use"] is False
     assert {p["key_env"] for p in d["providers"]} == {p.key_env for p in ai.PROVIDERS}  # MY_KEY only for its provider

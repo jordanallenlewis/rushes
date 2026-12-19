@@ -155,10 +155,27 @@
     },
     "remote": {
      "type": "string",
-     "description": "Remote GPU worker (docs/remote-workers.md): auto uses the worker named by RUSHES_REMOTE_URL when one is set; off keeps every engine on this machine, whatever the environment says. The URL and token stay in environment variables, never in a profile.",
+     "description": "Remote GPU worker (docs/remote-workers.md): auto uses the worker named by RUSHES_REMOTE_URL when one is set; off keeps every engine on this machine, whatever the environment says; on = you chose that worker: it is used whatever hardware.accel says about this machine, and hardware.missing applies when it does not answer. The URL and token stay in environment variables, never in a profile.",
      "enum": [
       "auto",
+      "on",
       "off"
+     ]
+    },
+    "missing": {
+     "type": "string",
+     "description": "What a run does at its start when a device you chose by name (hardware.accel = a GPU backend such as cuda, or hardware.remote = on) is not there and only the CPU is left for the model stages: stop = end before any stage and name the device; fallback = go on with a warning. rushes setup and the studio write stop.",
+     "enum": [
+      "stop",
+      "fallback"
+     ]
+    },
+    "reserve": {
+     "type": "string",
+     "description": "How long this computer's GPU is reserved for Rushes: run = while a run is active; studio = for as long as the studio is open (its own runs still take turns). Other programs can still use the GPU. The studio reads it from settings.toml.",
+     "enum": [
+      "run",
+      "studio"
      ]
     },
     "remote_families": {

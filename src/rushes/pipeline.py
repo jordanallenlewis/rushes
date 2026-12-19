@@ -1045,7 +1045,8 @@ HEAVY_ENGINE_FAMILIES = frozenset({"matte", "depth", "asr"})
 def _cold_start_remote(ctx: Ctx, stages: dict[str, Stage], names: list[str]):  # noqa: ANN201 - remote.Client | None
     """Give one configured worker its bounded cold-start window before any heavy stage chooses a lane."""
     heavy = [st.engine for n in names if (st := stages[n]).engine in HEAVY_ENGINE_FAMILIES and engine_in_use(ctx, st)]
-    if not heavy or ctx.p("hardware.remote", "auto") == "off" or ctx.p("hardware.accel", "auto") == "cpu":
+    remote = ctx.p("hardware.remote", "auto")
+    if not heavy or remote == "off" or (ctx.p("hardware.accel", "auto") == "cpu" and remote != "on"):
         return None
     remote_api = importlib.import_module("rushes.engines.remote")
     try:
@@ -1144,9 +1145,33 @@ def _ensure_preflight_models(ctx: Ctx, stage_name: str, candidates: list[tuple[d
                 raise err from e
 
 
+def _check_chosen_devices(ctx: Ctx, stages: dict[str, Stage], names: list[str]) -> None:
+    """A device the user chose by name is gone (``rushes.devices.missing``). With ``hardware.missing = "stop"`` and only
+    the CPU left, the run ends here, before any work, instead of going on many times slower; otherwise it warns."""
+    heavy = [n for n in names if stages[n].engine in HEAVY_ENGINE_FAMILIES and engine_in_use(ctx, stages[n])]
+    if not heavy:
+        return
+    gone, left = importlib.import_module("rushes.devices").missing(ctx.p)
+    if not gone:
+        return
+    why = "; ".join(gone)
+    if left or ctx.p("hardware.missing", "fallback") != "stop":
+        log(f"WARNING: {why}; this run uses {left or 'the CPU, which can be far slower'} instead")
+        return
+    err = StageFailed(
+        f"{why}. Only the CPU is left, which can be far slower, so nothing was started",
+        kind="engine_unavailable",
+        fix="bring the device back and run again, or choose again with `rushes setup` (Settings in the studio); "
+        "--set hardware.missing=fallback runs without it once",
+    )
+    err.stage = heavy[0]
+    raise err
+
+
 def preflight_plan(ctx: Ctx, stages: dict[str, Stage], names: list[str]) -> dict[str, dict]:
     """Resolve heavy stages' engines, concrete models and every possible lane before ingest or any stage starts."""
     client = _cold_start_remote(ctx, stages, names)
+    _check_chosen_devices(ctx, stages, names)
     cold = dict(getattr(client, "cold_start", {})) if client is not None else {}
     out: dict[str, dict] = {}
     ctx._shared["stage_plan"] = out

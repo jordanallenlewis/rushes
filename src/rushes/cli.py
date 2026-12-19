@@ -477,6 +477,27 @@ def _sync_video(target: Path, requested: str | None) -> tuple[Path, str | None]:
     return max(matches, key=lambda p: p.stat().st_size), role
 
 
+def cmd_setup(args: argparse.Namespace) -> int:
+    from . import devices, firstrun, settings  # noqa: PLC0415
+
+    if args.release:
+        r = firstrun.release()
+        _out(args, r, firstrun.release_text(r))
+        return 0
+    if args.json:
+        from .profiles import load  # noqa: PLC0415
+        from .serve import ai  # noqa: PLC0415
+
+        services = ai.services(load("talking-head").section("llm"), "talking-head")
+        _out(args, {"done": settings.exists(), "hardware": devices.report(), "ai": services}, "")
+        return 0
+    if not sys.stdin.isatty():
+        fix = "run it in a terminal, use the studio (rushes serve --open), or see the state with rushes setup --json"
+        raise RushesError("usage", "rushes setup asks questions and needs a terminal", fix=fix)
+    firstrun.run()
+    return 0
+
+
 def cmd_doctor_sync(args: argparse.Namespace) -> int:
     from .media import fps_of, probe, video_stream  # noqa: PLC0415
     from .sync_probe import FPS, NATURAL_LEAD_MS, measure  # noqa: PLC0415
@@ -537,11 +558,13 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     from .profiles import load  # noqa: PLC0415
 
     caps = detect(probe_encoders=True)
-    accel = args.accel or "auto"
+    accel, encode = args.accel or "auto", "auto"
     try:  # the encoder the render will use: hardware.encode apart from accel (ADR 0020, finding 23)
-        encode = str(load(args.profile or "talking-head").get("hardware.encode", "auto") or "auto")
+        chosen = load(args.profile or "talking-head")
+        accel = args.accel or str(chosen.get("hardware.accel", "auto") or "auto")
+        encode = str(chosen.get("hardware.encode", "auto") or "auto")
     except ProfileError:
-        encode = "auto"
+        pass
     enc = delivery_encoder(encode, accel, "h264", caps)
     plan = {
         "render/shorts encode": f"{enc[1]} ({enc[0]})",
@@ -606,6 +629,12 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 
     data["gpu_programs"] = gpu_programs("cuda")  # other programs on the GPU, where the driver says; never closed
     gpu_warn = gpu_program_lines(data["gpu_programs"])
+    from . import devices, lease  # noqa: PLC0415
+
+    gone = devices.missing(prof.get, ask_worker=False)[0] if prof is not None else []  # devices chosen by name (rushes setup)
+    gpu_warn += [f"{w}; choose again with rushes setup, or bring it back" for w in gone]
+    by = lease.holder(lease.LEASE) if lease.busy(lease.LEASE) else None
+    data["reservation"] = {"held_by": by, "reserve": prof.get("hardware.reserve", "run") if prof is not None else "run"}
     if args.json:
         if not caps["tools"]["ffmpeg"]:
             err = RushesError("missing_tool", "ffmpeg not found", fix="install ffmpeg 6+ and put it on PATH")
@@ -621,6 +650,8 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     L.append("GPUs: " + (", ".join(f"{k}: {'; '.join(v['devices'])}" for k, v in caps["gpus"].items()) or "none (CPU baseline)"))
     L.append(f"Vulkan: {'yes' if caps['vulkan'] else 'no'}   VAAPI device: {caps['vaapi_device'] or 'none'}")
     L.extend(f"  warning: {h}" for h in [*(caps.get("device_hints") or []), *gpu_warn])
+    if by:
+        L.append(f"GPU reserved by {by} (give up every reservation: rushes setup --release)")
     ff = caps["ffmpeg"]
     if ff.get("present"):
         L.append(f"ffmpeg: {ff['version']}")
@@ -1539,6 +1570,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--markdown", action="store_true", help="schema: print the reference as markdown")
     p.add_argument("--json", action="store_true")
     p.set_defaults(fn=cmd_profile)
+
+    p = sub.add_parser("setup", help="first run: choose the hardware and the AI service, then a short check (change it any time)")
+    p.add_argument("--release", action="store_true", help="give up every GPU reservation on this computer; stops no run")
+    p.add_argument("--json", action="store_true", help="show the devices, services and choices; ask and change nothing")
+    p.set_defaults(fn=cmd_setup)
 
     p = sub.add_parser("doctor", help="detect hardware, accelerators and tools")
     p.add_argument("run", nargs="?", help="run folder: show an examples check hint when it belongs to a known example")
