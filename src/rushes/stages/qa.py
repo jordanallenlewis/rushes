@@ -68,6 +68,7 @@ import numpy as np
 from PIL import Image
 
 from .. import edges as edgelib
+from .. import holds as holdslib
 from .. import trims as trimlib
 from ..artifacts import artifact_names, read_artifact, write_artifact
 from ..audiolab import BOOM_SOURCE_RISE, dynamics_gates, lag_samples, measure, speech_dynamics, tone_ratios
@@ -1516,6 +1517,7 @@ def edit_gates(r: QARun) -> None:
         if (plat.get("aspect") == "9:16") == (H > W) and plat.get("max_duration_s"):
             r.gates[f"platform_{name}"] = r.duration <= float(plat["max_duration_s"])
     r.gates["edl_valid"] = not r.edl.get("reject")
+    scene_cut_in_piece_gate(r)
     scan = r.art("work/scan.json", "scan", {"review": []})
     r.gates["scan_clean"] = not scan.get("review")
     if scan.get("redacted"):  # on-screen hits the render blurred: listed with what they were, masked, never the text
@@ -1539,6 +1541,20 @@ def edit_gates(r: QARun) -> None:
     hard, soft = lint_text(text, ctx.p("lint.banned") or [], ctx.p("lint.soft") or [])
     r.info["lint_hard"], r.info["lint_soft"] = hard, soft
     r.gates["lint"] = not hard
+
+
+def scene_cut_in_piece_gate(r: QARun) -> None:
+    """A kept piece whose source range crosses a hard picture cut into another shot (a transition, a card) with no
+    picture hold over it shows that shot in the master (``rushes.holds``)."""
+    main = ((r.art("work/analysis.json", "analysis", {}) or {}).get("rushes") or {}).get("main") or {}
+    scenes = [float(x["t"]) for x in main.get("scenes") or []]
+    if not scenes:
+        return
+    fps = float(r.edl.get("out_fps") or r.edl.get("fps") or r.fps)
+    pieces = [p for p in r.edl.get("pieces") or [] if p.get("rush", "main") == "main"]
+    bad = holdslib.unheld_crossings(pieces, fps, scenes, main.get("faces") or [], main.get("activity") or [])
+    r.info["scene_cut_in_piece"] = bad[:20]
+    r.gates["scene_cut_in_piece"] = not bad
 
 
 DISFLUENCY_GATES = ("captions_no_fillers", "edit_no_repeats", "edit_no_doubles")
