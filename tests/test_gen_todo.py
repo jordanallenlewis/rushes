@@ -43,7 +43,7 @@ def test_render_marks_in_progress_and_summarises():
     assert "in progress, do not start" in text
     assert "size S" in text and "bug" in text
     assert "Renders hang on macOS." in text and "More detail" not in text
-    assert "## Open pull requests" in text and "pull/40" in text
+    assert "/pulls)" in text and "pull/40" not in text  # a live link: a snapshot goes stale within hours
     assert "_Nothing open._" in text  # P0 and P2 are empty
 
 
