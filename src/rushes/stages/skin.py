@@ -1612,6 +1612,8 @@ def skin(ctx: Ctx) -> None:
     if work_shape(fmt["size"], work_height) is not None:  # only when it changes the pixels (cache keys stay otherwise)
         params["work_height"] = work_height
     device, device_name = skin_device(str(ctx.p("skin.device", "auto") or "auto"), str(ctx.p("hardware.accel", "auto")))
+    if device_name != "cpu":  # progress and done events say what runs the frames, not the stage's default cpu lane
+        ctx.events.set_lane(f"cpu + gpu:{device_name}")
     writer = writes_mezzanine(ctx, "skin")
     shutil.rmtree(out_dir, ignore_errors=True)
     out_dir.mkdir(parents=True, exist_ok=True)

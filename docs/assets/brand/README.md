@@ -1,14 +1,16 @@
 # Rushes brand assets
 
-The Rushes mark is a forward-leaning lowercase `r` with a rising cut at the foot and a rounded shoulder. The wordmark
-is custom lowercase lettering with the same lean. Use these files as they are.
+The Rushes mark is the `r` of the wordmark: the same letter with the same lean, only scaled. The wordmark is custom
+lowercase lettering. Use these files as they are. After a change to `rushes-wordmark.svg`, run
+`uv run python scripts/build_brand.py` to redraw every mark, icon and lockup from it; `tests/test_brand.py` fails when
+one no longer matches.
 
 ## Files
 
 | File | Use |
 | --- | --- |
 | `rushes-mark.svg`, `rushes-mark-white.svg` | The mark, black and white, on a 512 × 512 canvas that includes its clear space |
-| `rushes-mark-16.svg` | The mark hand-fitted to a 16 px grid, for 16 px only |
+| `rushes-mark-16.svg` | The mark on a 16 px canvas with less clear space, for 16 px only |
 | `rushes-wordmark.svg` | The wordmark on its own |
 | `rushes-lockup-horizontal.svg`, `rushes-lockup-horizontal-white.svg` | Mark and wordmark side by side (README header, docs) |
 | `rushes-lockup-stacked.svg` | Mark above the wordmark |
@@ -16,7 +18,8 @@ is custom lowercase lettering with the same lean. Use these files as they are.
 | `favicon.ico`, `favicon-16.png`, `favicon-32.png` | Favicon fallbacks (the ICO holds 16, 32 and 48 px) |
 | `apple-touch-icon-180.png`, `icon-512.png`, `icon-512-dark.png` | App and home-screen icons |
 | `github-avatar-500.png` | Square avatar for the project's accounts |
-| `og-image-1200x630.png` | Link preview image (also the GitHub social preview, uploaded in Settings): the web studio mid-run. The player shows NASA GSFC/SVS globe B-roll (public domain) from the example edit; no person appears, per the media decision in `docs/assets/demo/MANIFEST.md`. |
+| `og-image-1200x630.png` | Link preview image: the web studio mid-run. The player shows NASA GSFC/SVS globe B-roll (public domain) from the example edit; no person appears, per the media decision in `docs/assets/demo/MANIFEST.md`. |
+| `social-preview.png` | 1280x640 GitHub social preview (same card as the og image, cropped and upscaled to GitHub's size). GitHub's API cannot set it: upload it by hand under Settings, General, Social preview. |
 
 ## Usage rules
 

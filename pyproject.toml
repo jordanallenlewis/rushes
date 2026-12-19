@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "rushes"
 version = "0.3.1"
-description = "Open-source AI video editor that runs on your own machine and GPU: raw footage in; a finished video, Shorts and thumbnails out. You steer the edit alongside the AI, or let it run hands-off."
+description = "Rushes is a free, open-source video editor that runs AI on your own machine: you steer every edit, or let it run hands-off. It runs on a CPU and is faster with a GPU."
 # readme: README.md with repository-relative links and images made absolute for PyPI (hatch-fancy-pypi-readme, below)
 dynamic = ["readme"]
 requires-python = ">=3.11"

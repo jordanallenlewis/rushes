@@ -1,0 +1,1 @@
+The reply cache key now includes the output constraint a structured model call sends (`llm.structured_output` resolved per provider), so a reply recorded under one constraint is never replayed for another.

@@ -4,12 +4,12 @@ This tutorial takes the CC0 sample take that ships with Rushes from raw footage 
 and thumbnails, then changes one decision and re-runs. It needs no GPU, no model download and no network: the take
 comes with its transcript. It takes about ten minutes, most of it reading.
 
-You need Python 3.11 or newer and `ffmpeg` on your `PATH`.
+You need Rushes and `ffmpeg` on your `PATH`: see [Install](../how-to/install.md) (the plain `rushes` install is enough
+here).
 
-## 1. Install and check the machine
+## 1. Check the machine
 
 ```bash
-pip install rushes
 rushes doctor
 ```
 

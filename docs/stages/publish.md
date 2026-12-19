@@ -6,7 +6,7 @@
 
 Uploads the passed master (or one of the shorts) to YouTube, then sets the thumbnail, uploads the SRT caption track, and adds the video to a playlist if the profile names one. Privacy is private by default. It is always sent explicitly and always read back from YouTube after the upload.
 
-## v0.1 status
+## Status
 
 **Full for YouTube.** Other platforms (TikTok, Instagram Reels, LinkedIn, Vimeo, X) are on the roadmap behind a `Publisher` interface whose default output is a draft or private upload. Each user will register their own developer app per platform.
 

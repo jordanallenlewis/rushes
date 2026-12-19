@@ -25,6 +25,7 @@ import functools
 import importlib.util
 import os
 import sys
+import types
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -40,6 +41,8 @@ class AsrReq:
     # text that conditions EVERY window (faster-whisper ``hotwords``): the verbatim primer and the vocabulary pack.
     # Optional on the wire: a worker on an older build ignores it and transcribes as before.
     hotwords: str | None = field(default=None, metadata={"wire_optional": True})
+    # "on": decode in batches (BatchedInferencePipeline); "auto": only on CUDA; "off": one window after another
+    batched: str = field(default="off", metadata={"wire_optional": True})
 
 
 # Windows of silence longer than this (s) are checked for hallucinated words and skipped (faster-whisper; it needs
@@ -51,6 +54,32 @@ HALLUCINATION_SILENCE_S = 2.0
 class AsrRes:
     words: list
     language: str = ""
+    decode: str = field(default="", metadata={"wire_optional": True})  # "sequential" or "batched: N clips"
+
+
+BATCH_SIZE = 8  # upstream's default batch
+CLIP_MAX_S = 29.5  # a clip is one Whisper window: upstream pads or trims every clip to 30 s and never splits one
+SPEECH_PAD_MS = 400  # speech segments are widened by this much, so a short "uh" at a segment edge stays in
+
+
+def speech_clips(audio, sample_rate: int = 16000) -> list[dict]:
+    """``clip_timestamps`` (seconds) for the batched pipeline: padded speech segments (faster-whisper's own Silero
+    VAD) merged in order into clips of at most ``CLIP_MAX_S``.
+
+    faster-whisper 1.2.1's ``BatchedInferencePipeline.transcribe`` raises "No clip timestamps found" for audio of one
+    chunk or more with ``vad_filter=False`` and no ``clip_timestamps``, and its own VAD path (``vad_filter=True``) cuts
+    at 160 ms silences without padding, which loses the short fillers the trims need. Passing our own clips avoids
+    both."""
+    from faster_whisper.vad import VadOptions, get_speech_timestamps  # noqa: PLC0415
+
+    opts = VadOptions(min_silence_duration_ms=500, speech_pad_ms=SPEECH_PAD_MS, max_speech_duration_s=CLIP_MAX_S)
+    clips: list[dict] = []
+    for sp in get_speech_timestamps(audio, opts, sampling_rate=sample_rate):
+        if clips and (sp["end"] - clips[-1]["start"]) / sample_rate <= CLIP_MAX_S:
+            clips[-1]["end"] = sp["end"]
+        else:
+            clips.append({"start": sp["start"], "end": sp["end"]})
+    return [{"start": c["start"] / sample_rate, "end": c["end"] / sample_rate} for c in clips]
 
 
 ASR: Port[AsrReq, AsrRes] = Port("asr", result=AsrRes)
@@ -197,23 +226,37 @@ def faster_whisper(req: AsrReq, ctx: EngineCtx) -> AsrRes:
         # With condition_on_previous_text off, faster-whisper 1.2.1 moves prompt_reset_since past every window, so
         # initial_prompt reaches only the first 30 s; hotwords go into every window's prompt (WhisperModel.get_prompt).
         # vad_filter stays off: VAD drops the short sounds (uh, um) the trims need.
-        segs, info = model.transcribe(
-            audio.mean(axis=1),
-            language=None if req.language == "auto" else req.language,
-            word_timestamps=True,
-            vad_filter=False,
-            condition_on_previous_text=False,
-            initial_prompt=None if req.hotwords else req.prompt,  # with hotwords the primer is already in them
-            hotwords=req.hotwords,
-            hallucination_silence_threshold=HALLUCINATION_SILENCE_S,
-        )
+        samples = audio.mean(axis=1)
+        kw = {
+            "language": None if req.language == "auto" else req.language,
+            "word_timestamps": True,
+            "vad_filter": False,
+            "condition_on_previous_text": False,
+            "initial_prompt": None if req.hotwords else req.prompt,  # with hotwords the primer is already in them
+            "hotwords": req.hotwords,
+        }
+        if req.batched == "on" or (req.batched == "auto" and device == "cuda"):
+            from faster_whisper import BatchedInferencePipeline  # noqa: PLC0415
+
+            clips = speech_clips(samples)
+            decode = f"batched: {len(clips)} clips"
+            ctx.log(f"faster-whisper {decode} of at most {CLIP_MAX_S:g} s, batch {BATCH_SIZE}")
+            # the batched pipeline has no hallucination_silence_threshold (upstream sets it to None)
+            segs, info = (
+                BatchedInferencePipeline(model).transcribe(samples, clip_timestamps=clips, batch_size=BATCH_SIZE, **kw)
+                if clips
+                else ([], types.SimpleNamespace(language=req.language))
+            )
+        else:
+            decode = "sequential"
+            segs, info = model.transcribe(samples, hallucination_silence_threshold=HALLUCINATION_SILENCE_S, **kw)
         words = []
         for s in segs:
             for w in s.words or []:
                 if w.word.strip():
                     words.append({"w": w.word.strip(), "t0": round(float(w.start), 3), "t1": round(float(w.end), 3)})
         language = str(getattr(info, "language", "") or "").split("-")[0].lower()
-        return AsrRes(words, language)
+        return AsrRes(words, language, decode)
     finally:
         release_model(model)
 
@@ -247,7 +290,10 @@ def _aligned_model_class(base: type) -> type:
 
     class AlignedWhisperModel(base):
         def find_alignment(self, tokenizer, text_tokens, encoder_output, num_frames, *args, **kwargs):
-            if num_frames < MIN_ALIGN_FRAMES:
+            if isinstance(num_frames, (list, tuple)):  # the batched pipeline: one frame count per clip in the batch
+                # the batch shares one encoder output, so no item can be left out; a clip that short holds no word
+                num_frames = [max(int(n), MIN_ALIGN_FRAMES) for n in num_frames]
+            elif num_frames < MIN_ALIGN_FRAMES:
                 return [[] for _ in text_tokens]
             return super().find_alignment(tokenizer, text_tokens, encoder_output, num_frames, *args, **kwargs)
 

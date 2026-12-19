@@ -47,10 +47,10 @@ Render deletes `out/qa.json` when it starts and writes a failing one (`render.fr
 when one of its gates fails, so `rushes publish` (which also needs render then qa done in `state.json`) never ships an
 ungated master.
 
-## v0.2 status
+## Status
 
 Fast path and window path, frame-exact. Overlays come from `work/overlays/<stage>.json` (`{id, kind, owner, out0, out1, box, clip, z}`, one file per registering stage, cleared when that stage starts,
-box normalised to the frame); the stages that register them (camoverlay, graphics) arrive later in v0.2.
+box normalised to the frame); [camoverlay](camoverlay.md) and [graphics](graphics.md) are two stages that register them.
 
 ## Why this tool
 
@@ -64,7 +64,7 @@ Alternatives:
 | Tool | Licence | Note |
 |---|---|---|
 | SVT-AV1 | BSD-3-Clause-Clear plus AOM patent licence | Used for CPU AV1. |
-| HyperFrames | Apache-2.0 | Roadmap: HTML motion graphics rendered as alpha overlays (needs Node 22). |
+| HyperFrames | Apache-2.0 | Draws the cards of the [graphics](graphics.md) stage as alpha clips, which this stage composites. |
 | Remotion | Source-available | Plugin only. |
 | MLT / melt | LGPL-2.1, some modules GPL | Plugin only; an export target, not the renderer. |
 | MoviePy, Blender VSE | MIT, GPL | Not used (too slow for this job). |
@@ -119,7 +119,7 @@ Set `intro.place = "after_hook"` to open on speech. The audio stage makes the ED
 | encode | cuda, videotoolbox, qsv, vaapi, amf, cpu |
 | decode (declared) | cuda, videotoolbox, qsv, vaapi, cpu |
 
-In v0.1 only the encoder is chosen. Decoding is done in software. Run `rushes doctor` to see which encoders were detected and which passed the live probe.
+Only the encoder is chosen here. Render decodes in software. Run `rushes doctor` to see which encoders were detected and which passed the live probe.
 
 ## How to drive it
 
@@ -134,7 +134,7 @@ rushes run <take> --profile vlog --set render.width=3840 --set render.height=216
 
 ## How to update the tool
 
-Registry ids: `ffmpeg`, `hardware-encoder-auto-select`, `svt-av1`, `opentimelineio`, `hyperframes` (roadmap), `remotion` and `mlt-melt` (plugins).
+Registry ids: `ffmpeg`, `hardware-encoder-auto-select`, `svt-av1`, `opentimelineio`, `hyperframes` (see [graphics](graphics.md)), `remotion` and `mlt-melt` (plugins).
 
 ```
 rushes deps check ffmpeg svt-av1
