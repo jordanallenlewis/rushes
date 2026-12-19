@@ -2519,6 +2519,7 @@ components:
   - rocm
   - apple
   notes: Runs every ONNX model in the models list (BiRefNet, YuNet, wav2vec2, depth). The lock file pins the installed version; this entry tracks it for the component pages.
+  contract: {pending: foundation}
 - id: opencv-python-headless
   stage: foundation
   name: OpenCV (headless wheel)
@@ -2542,6 +2543,7 @@ components:
   hardware_profiles:
   - cpu
   notes: Extras may pull opencv-contrib-python (mediapipe) instead; they all install the same cv2 module.
+  contract: {pending: foundation}
 - id: ctranslate2
   stage: transcribe
   name: CTranslate2 (the faster-whisper inference engine)
@@ -2564,6 +2566,7 @@ components:
   - cpu
   - cuda
   notes: Rushes probes it directly for the CUDA libraries it was built for before it offers ASR on a GPU.
+  contract: {covered_by: faster-whisper}
 - id: tesseract
   stage: screen
   name: Tesseract OCR (the executable)
@@ -2586,6 +2589,7 @@ components:
   hardware_profiles:
   - cpu
   notes: Called as an external program (through pytesseract); never vendored.
+  contract: {pending: qa}
 - id: libass
   stage: captions
   name: libass (subtitle renderer inside FFmpeg)
@@ -2607,6 +2611,7 @@ components:
   hardware_profiles:
   - cpu
   notes: Burns the ASS captions pysubs2 writes; used through FFmpeg's subtitles filter.
+  contract: {covered_by: ffmpeg}
 - id: codex-cli
   stage: thumbnails
   name: Codex CLI (optional generate and creative-thumbnail provider)
@@ -2630,6 +2635,7 @@ components:
   hardware_profiles:
   - cpu
   notes: Opt-in provider (data/generate/cli.toml); needs the user's own account. Never required.
+  contract: {pending: llm}
 - id: claude-code-cli
   stage: plan
   name: Claude Code CLI (optional agent adapter)
@@ -2652,6 +2658,7 @@ components:
   hardware_profiles:
   - cpu
   notes: Opt-in agent adapter (rushes/agent/claude_code.py), one of several; needs the user's own account.
+  contract: {pending: llm}
 models:
 - id: mediapipe-selfie-multiclass
   name: MediaPipe selfie multiclass segmenter (256x256, float32)
@@ -2834,6 +2841,9 @@ models:
   name: CED-Base audio tagger (AudioSet, 527 classes; ONNX export published by the model's authors)
   licence: Apache-2.0
   tier: core
+  update_source:
+    type: hf
+    id: mispeech/ced-base
   used_by: rushes style audio (audiotag/ced-base engine) sound classes for kind and mood
   files:
   - name: model.onnx
