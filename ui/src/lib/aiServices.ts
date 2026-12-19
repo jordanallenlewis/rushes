@@ -64,7 +64,7 @@ function providerRow(d: AiServices, p: AiProvider): ServiceRow {
   const base = { id: `provider:${p.id}`, name: p.label, sends: p.sends, test: p.id };
   const keyNote = `Key in ${p.key_env}${p.key_set ? ' (set)' : ' (not set)'}`;
   if (!p.installed) {
-    return { ...base, test: undefined, tone: 'off', state: 'Not installed', detail: keyNote, step: { kind: 'install', label: 'Install', text: 'Install its client library, then restart Rushes.', copy: p.install ?? undefined } };
+    return { ...base, test: undefined, tone: 'off', state: 'Not installed', detail: 'Its client library is missing.', step: { kind: 'install', label: 'Install', text: 'Install its client library, then restart Rushes.', copy: p.install ?? undefined } };
   }
   if (!p.key_set) {
     return {
@@ -84,12 +84,12 @@ function providerRow(d: AiServices, p: AiProvider): ServiceRow {
 
 function agentRow(d: AiServices, a: AiAgent): ServiceRow {
   const base = { id: `agent:${a.id}`, name: a.id, sends: a.sends };
-  const named = [a.command, a.version].filter(Boolean).join(' ');
+  const named = a.version ? `Version ${a.version}` : 'Found on this computer';
   if (!a.installed) {
     return { ...base, tone: 'off', state: 'Not installed', detail: `No ${a.command} on PATH`, step: { kind: 'install', label: 'Install', text: `Install ${a.command} from its maker, then check again.` } };
   }
   if (a.problem) {
-    return { ...base, tone: 'warn', state: 'Not working', detail: `${a.command}: ${a.problem}`, step: { kind: 'install', label: 'Reinstall', text: `Run ${a.command} --version in a terminal; reinstall or update it if that fails.` } };
+    return { ...base, tone: 'warn', state: 'Not working', detail: `${a.command}: ${a.problem.replaceAll('`', '')}`, step: { kind: 'install', label: 'Reinstall', text: `Run ${a.command} --version in a terminal; reinstall or update it if that fails.` } };
   }
   if (a.login === 'signed-out') {
     return {

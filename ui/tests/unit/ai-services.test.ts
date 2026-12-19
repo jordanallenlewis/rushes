@@ -33,7 +33,8 @@ describe('AI services rows', () => {
   });
 
   it('the local server: not found, found, in use', () => {
-    expect(byId(services(), 'local')).toMatchObject({ state: 'Not found', step: { kind: 'install' }, test: undefined });
+    expect(byId(services(), 'local')).toMatchObject({ state: 'Not found', step: { kind: 'install' } });
+    expect(byId(services(), 'local').test).toBeUndefined();
     const found = services({ provider: 'none', local: { url: 'http://127.0.0.1:11434/v1', model: 'm', why: '', sends: 'text', in_use: false } });
     expect(byId(found, 'local')).toMatchObject({ state: 'Found', test: 'local', step: { kind: 'use', copy: '[llm]\nprovider = "auto"' } });
     const inUse = services({ local: { url: 'http://127.0.0.1:11434/v1', model: 'm', why: '', sends: 'text', in_use: true } });

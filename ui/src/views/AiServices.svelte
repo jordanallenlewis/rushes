@@ -76,7 +76,7 @@
   {:else if groups && data}
     <section class="current panel" aria-labelledby="current-title">
       <p class="label" id="current-title">In use for {profileName(data.profile)}</p>
-      <p class="now"><strong>{groups.current.name}</strong>{#if groups.current.id !== 'none'} · {groups.current.detail}{/if}</p>
+      <p class="now"><strong>{groups.current.name}</strong>{#if groups.current.id !== 'none'}<span class="dim">{' · '}{groups.current.detail}</span>{/if}</p>
       <p class="sends"><Icon name="send" size={12} />{SENDS_TEXT[groups.current.sends]}</p>
     </section>
     <section aria-labelledby="models-title">
@@ -108,6 +108,8 @@
   .current { padding: var(--s-16) var(--s-24); margin-bottom: var(--s-32); }
   .now { font-size: var(--fs-lg); margin: var(--s-4) 0; overflow-wrap: anywhere; }
   section h2 { font-size: var(--fs-lg); }
+  .dim { color: var(--c-muted); }
+  .intro h1 + p { margin-top: var(--s-4); }
   .hint { margin: var(--s-4) 0 var(--s-16); }
   section + section { margin-top: var(--s-32); }
   .rows { list-style: none; margin: 0; padding: 0; }
@@ -126,10 +128,13 @@
   .step > .btn { justify-self: start; }
   .result { color: var(--c-success); font-size: var(--fs-sm); overflow-wrap: anywhere; }
   .result:empty { display: none; }
-  .result.bad { color: var(--c-warning); }
+  .result.bad { color: var(--c-danger); }
   .badge, .count { border: 1px solid var(--c-line); border-radius: var(--r-pill); background: var(--c-raised); color: var(--c-muted); font-size: var(--fs-sm); padding: 2px var(--s-8); }
   .badge.on { color: var(--c-success); }.badge.warn { color: var(--c-warning); }
   .missing { margin-top: var(--s-16); color: var(--c-muted); }
+  .missing summary::after { content: '▾'; }
+  .missing[open] summary::after { content: '▴'; }
+  .act .btn[aria-expanded='true'] :global(svg) { transform: rotate(180deg); }
   .missing summary { display: inline-flex; align-items: center; gap: var(--s-8); cursor: pointer; margin-bottom: var(--s-8); }
   @media (max-width: 600px) { .ai { padding: var(--s-16); }.intro { align-items: stretch; flex-direction: column; }.row { grid-template-columns: 1fr; }.act .btn { width: 100%; } }
 </style>
