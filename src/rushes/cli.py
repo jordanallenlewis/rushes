@@ -601,6 +601,11 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 
         data["example_check"] = example_hint(Path(args.run))
     data["graphics"] = _graphics_status(data["hyperframes"])
+    from .hardware import gpu_programs  # noqa: PLC0415
+    from .lease import gpu_program_lines  # noqa: PLC0415
+
+    data["gpu_programs"] = gpu_programs("cuda")  # other programs on the GPU, where the driver says; never closed
+    gpu_warn = gpu_program_lines(data["gpu_programs"])
     if args.json:
         if not caps["tools"]["ffmpeg"]:
             err = RushesError("missing_tool", "ffmpeg not found", fix="install ffmpeg 6+ and put it on PATH")
@@ -609,13 +614,13 @@ def cmd_doctor(args: argparse.Namespace) -> int:
             args,
             data,
             "",
-            warnings=list(caps.get("device_hints") or []) + core_warn + opencv_warn + fill_warn + plan_warnings,
+            warnings=list(caps.get("device_hints") or []) + gpu_warn + core_warn + opencv_warn + fill_warn + plan_warnings,
         )
         return 0
     L = [f"rushes {__version__} on {caps['os']} {caps['machine']}, {caps['cpu_count']} CPUs"]
     L.append("GPUs: " + (", ".join(f"{k}: {'; '.join(v['devices'])}" for k, v in caps["gpus"].items()) or "none (CPU baseline)"))
     L.append(f"Vulkan: {'yes' if caps['vulkan'] else 'no'}   VAAPI device: {caps['vaapi_device'] or 'none'}")
-    L.extend(f"  warning: {h}" for h in caps.get("device_hints") or [])
+    L.extend(f"  warning: {h}" for h in [*(caps.get("device_hints") or []), *gpu_warn])
     ff = caps["ffmpeg"]
     if ff.get("present"):
         L.append(f"ffmpeg: {ff['version']}")
