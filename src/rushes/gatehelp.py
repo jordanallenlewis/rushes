@@ -170,6 +170,12 @@ GATE_HELP: dict[str, GateHelp] = {
         "Something on screen needs a review (a possible secret or private detail was found).",
         "Read work/scan.json, then blur it or mark it safe in edits.json (scan.enabled stays on).",
     ),
+    "privacy_reocr": GateHelp(
+        "A secret or personal detail is still readable in the master (read again by OCR; out/qa.json "
+        "info.privacy_reocr says when and which rule).",
+        "Lower scan.ocr_step so the scan finds it, or add a redact box for it in edits.json, then re-run from scan; "
+        'without OCR installed (pip install "rushes[ocr]") the master cannot be checked.',
+    ),
     "captions_no_fillers": GateHelp(
         "A filler sound (uh, um, er) is still in the captions although cut.fillers removes them.",
         "Read out/qa.json info.disfluency; add the word to cut.filler_words if the speaker uses another one, check that "

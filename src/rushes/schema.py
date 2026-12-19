@@ -497,6 +497,16 @@ SPEC: dict[str, dict[str, tuple]] = {
         "pii": (B, "Look for e-mail addresses, phone numbers and card numbers.", {}),
         "words": (L, "Extra words or phrases that must not be published (regexes, case-insensitive).", {"items": {"type": S}}),
         "ocr": (B, "Also OCR kept frames (needs the rushes[ocr] extra).", {}),
+        "ocr_step": (
+            F,
+            "Seconds between OCR samples of a kept piece (its first and last frame and every picture change are read too). Lower is safer and slower.",
+            {"minimum": 0.25, "maximum": 10},
+        ),
+        "ocr_scene": (
+            F,
+            "Picture-change score (ffmpeg scene, 0-1) that adds an OCR sample, so a scroll, pan or zoom gets a read; 0 = off.",
+            {"minimum": 0, "maximum": 1},
+        ),
         "redact": (
             B,
             "Blur a secret or personal datum found on screen (OCR) in the render instead of failing the run.",
@@ -1800,6 +1810,11 @@ SPEC: dict[str, dict[str, tuple]] = {
             F,
             "overlays_not_blank gate: minimum greyscale variance inside a visible graphics box at its sampled frames.",
             {"minimum": 0},
+        ),
+        "reocr_step": (
+            F,
+            "privacy_reocr gate: with [scan] ocr on, seconds between re-reads of the master; no secret or personal datum may be readable in it. 0 = off.",
+            {"minimum": 0, "maximum": 30},
         ),
         "min_text_px": (
             F,

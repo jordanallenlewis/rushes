@@ -20,6 +20,8 @@ family function there, or, for a picture-layer stage with its own ``<stage>_gate
   ``info.redactions``, masked), caption lint, caption reading timing (``caption_timing``: cue duration, gaps, reading
   speed), sentence-bounded cues (``caption_sentences``: no cue runs from one sentence into the next), content lint on
   the captions.
+- ``privacy_reocr_gate``: ``privacy_reocr``, with ``[scan] ocr`` on, the master is OCR'd again every ``qa.reocr_step``
+  seconds and no secret or personal datum may be readable in it (``info.privacy_reocr``, masked).
 - ``disfluency_family``: ``captions_no_fillers``, ``edit_no_repeats``, ``edit_no_doubles``: no filler, repeated phrase,
   false start or doubled word that the profile's word-level trims remove is left in the final captions.
 - ``align_family``: ``align_coverage``: the words aligned on the audio (no stretch spread evenly; a warning under
@@ -1469,6 +1471,66 @@ def caption_rows_notice(info: dict, lines: int) -> str | None:
     )
 
 
+def _reocr_engine():
+    """The OCR engine for `privacy_reocr_gate` (RapidOCR, as the scan uses), or None without the extra. Tests replace it."""
+    try:
+        from rapidocr import RapidOCR  # noqa: PLC0415
+    except ImportError:
+        return None
+    return RapidOCR()
+
+
+def reocr_hits(eng: Callable, frames: list[tuple[float, Path]], scan_args: tuple, allowed: set) -> list[dict]:
+    """Secrets and personal data readable on ``frames`` (``(master seconds, png)``), line by line and across lines;
+    hits in ``allowed`` (``(rule, match)``) are left out. Each hit says when and what rule, never the text."""
+    from ..detect import scan_text  # noqa: PLC0415
+
+    out = []
+    for t, f in frames:
+        txts = list(getattr(eng(str(f)), "txts", None) or [])
+        seen = set()
+        for found in [h for line in txts for h in scan_text(line, *scan_args)] + scan_text(" ".join(txts), *scan_args):
+            key = (found["rule"], found["match"])
+            if key in seen or key in allowed:
+                continue
+            seen.add(key)
+            out.append({"t": round(t, 2), "kind": found["kind"], "rule": found["rule"], "masked": "[masked]"})
+    return out
+
+
+def privacy_reocr_gate(r: QARun) -> None:
+    """``privacy_reocr``: with ``[scan] ocr`` on, the master is read again every ``qa.reocr_step`` seconds (and its
+    last frame), and no secret or personal datum may be readable in it. A blurred hit cannot be read, so a readable
+    one is text the scan's samples missed or a blur that does not cover it. Hits the scan reported and ``on_hit =
+    "warn"`` let through are allowed. Without the OCR engine the gate fails: the master was not checked."""
+    P = r.ctx.p
+    step = float(P("qa.reocr_step", 1.0) or 0.0)
+    if not (P("scan.enabled", True) and P("scan.ocr")) or step <= 0:
+        return
+    eng = _reocr_engine()
+    if eng is None:
+        r.gates["privacy_reocr"] = False
+        r.info["privacy_reocr"] = {"state": "failed", "why": 'rapidocr is not installed (pip install "rushes[ocr]")'}
+        return
+    scan = r.art("work/scan.json", "scan", {}) or {}
+    warned = scan.get("policy") == "warn"
+    allowed = {(h["rule"], h["match"]) for h in scan.get("hits") or [] if warned and "match" in h}
+    d = r.ctx.w("qa_reocr")
+    shutil.rmtree(d, ignore_errors=True)
+    d.mkdir(parents=True)
+    run(["ffmpeg", "-v", "error", "-y", "-i", r.master, "-vf", f"fps=1/{step:g},scale=1280:-2", "-start_number", "0"]
+        + [d / "r%06d.png"])  # fmt: skip
+    frames = [(i * step, f) for i, f in enumerate(sorted(d.glob("r*.png")))]
+    last = d / "last.png"
+    run(["ffmpeg", "-v", "error", "-y", "-sseof", "-0.1", "-i", r.master, "-frames:v", "1", "-vf", "scale=1280:-2", last])
+    if last.exists():
+        frames.append((r.duration, last))
+    scan_args = (bool(P("scan.secrets")), bool(P("scan.pii")), P("scan.words"))
+    hits = reocr_hits(eng, frames, scan_args, allowed)
+    r.gates["privacy_reocr"] = not hits
+    r.info["privacy_reocr"] = {"state": "read", "step": step, "frames": len(frames), "hits": hits[:50]}
+
+
 def edit_gates(r: QARun) -> None:
     ctx, Q, ow = r.ctx, r.Q, r.words_out
     W, H = r.size
@@ -2884,6 +2946,7 @@ GATE_FAMILIES: list[Callable[[QARun], None]] = [
     lip_sync_gate,
     screen_master_gates,
     edit_gates,
+    privacy_reocr_gate,
     end_card_clear_of_speech_gate,
     sfx_clear_of_speech_gate,
     disfluency_family,
