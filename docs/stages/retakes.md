@@ -6,7 +6,7 @@
 
 Flags sentences that should not reach the edit: dropped takes (the speaker said it again, so the last take wins), pure-filler sentences, talk aimed at the editor ("let me say that again"), and optionally short fragments. Flags are deterministic. An optional language model can add more flags, but it can only add: it never removes a flag the code set.
 
-## v0.1 status
+## Status
 
 **Full.** The deterministic detector and the optional LLM pass are both in. On the roadmap: CrisperWhisper as an opt-in plugin, so that spoken fillers ("um", "uh") appear in the transcript verbatim. Its weights are non-commercial, so it is never a default.
 

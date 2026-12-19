@@ -1,0 +1,25 @@
+{
+  "edited_video": {
+    "rev": 1
+  },
+  "features": {
+    "rev": 1,
+    "watch": "f4fc956ec61b187cd18790c0b0a6fa5d1d3a30de4a5493e3277460485ed188f2"
+  },
+  "readme_hero": {
+    "rev": 1,
+    "file": "e64428a324347ec96c9697980b52bf1bffc554203fbe7bb09c01bfdbe82a4a99"
+  },
+  "social_card": {
+    "rev": 1,
+    "file": "69cbacd4fd95ef9c42926e527af5b35e16c7dfcd0b2c4ba9a352b324fdf6310c"
+  },
+  "studio": {
+    "rev": 1,
+    "watch": "de1205450bc82b6697db2cf2e2a756ea6e4c4a196a79b95fcb5d08fb140009ae"
+  },
+  "thumbnails": {
+    "rev": 1,
+    "watch": "3503eff7f2234fd36b2ca298fd09fc0c7a54ba643f5b6f0ea8aa58ae1e23ee09"
+  }
+}

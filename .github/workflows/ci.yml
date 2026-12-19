@@ -10,22 +10,32 @@ name: CI
 #   suite, the end-to-end edits of the sample take, the time/CPU budgets, and the coverage gate enforced.
 # Every pull request reaches main through the merge queue, so nothing lands without the full tier.
 #
-# Where jobs run: GitHub-hosted ubuntu-latest (the repository variable CI_HOSTED is "true", and always on a fork).
-# Deleting CI_HOSTED sends this repository's jobs back to the maintainer's self-hosted pool (label box-public). The
-# steps work on both.
+# Labels: this workflow does NOT listen to `labeled`. Every label edit (priority, milestone, automerge, hold, ...)
+# would start a whole run and, through the concurrency group, cancel the one in flight; and a job skipped by an `if:`
+# still writes a check run under its name, so a skipped newer `lint` would hide a failed older `lint` on the same
+# commit (a skipped required check counts as passing). The label `full-ci` starts the full tier through
+# ci-full-label.yml, which calls this file (workflow_call) under the job name `full-ci`: its checks read
+# `full-ci / lint` etc., never the required names. Later pushes to a labelled PR run the full tier here directly
+# (FULL_CI below reads the PR's labels). tests/test_tooling.py keeps this rule.
+#
+# Where jobs run: always GitHub-hosted. A pull request from a fork runs code nobody has reviewed and cannot read the
+# repository's variables, so the choice is written here and not in a variable. tests/test_tooling.py keeps it.
 on:
   push: {branches: [main]}
   pull_request:
-    types: [opened, synchronize, reopened, labeled]  # labeled: adding `full-ci` starts a full run
+    types: [opened, synchronize, reopened]  # never labeled/unlabeled/edited: see "Labels" above
   merge_group:
   workflow_dispatch:
+  workflow_call:  # from ci-full-label.yml only, when a PR gets the label `full-ci`
 permissions: {}
 concurrency:
-  group: ci-${{ github.ref }}
+  # A called run carries the caller's event (pull_request, action `labeled`): its own group, so it never cancels the
+  # PR's fast-tier run, whose checks are the required ones; re-adding `full-ci` cancels the older full run.
+  group: ci-${{ github.ref }}${{ github.event.action == 'labeled' && '-full-ci' || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   lint:
-    runs-on: ${{ (github.repository_id != '1489458432' || vars.CI_HOSTED == 'true') && 'ubuntu-latest' || fromJSON('["self-hosted","linux","x64","box-public"]') }}
+    runs-on: ubuntu-latest
     permissions: {contents: read}
     timeout-minutes: 15
     steps:
@@ -46,7 +56,7 @@ jobs:
     # The test suite in 3 slices per Python (tests/conftest.py, RUSHES_TEST_SHARD). The job `test` below aggregates them
     # under the names the ruleset requires, `test (3.11)` and `test (3.13)`.
     name: shard (${{ matrix.python }}, ${{ matrix.shard }}/3)
-    runs-on: ${{ (github.repository_id != '1489458432' || vars.CI_HOSTED == 'true') && 'ubuntu-latest' || fromJSON('["self-hosted","linux","x64","box-public"]') }}
+    runs-on: ubuntu-latest
     permissions: {contents: read}
     timeout-minutes: 60
     env:
@@ -105,7 +115,6 @@ jobs:
         env:
           RUSHES_TEST_SHARD: ""  # all budget tests, not one slice
           RUSHES_E2E_BUDGET_S: ${{ runner.environment == 'self-hosted' && '300' || '' }}
-          RUSHES_DRAFT_CPU_RATIO: ${{ runner.environment == 'self-hosted' && '0.4' || '' }}
         run: uv run pytest -q -m budget
       - name: Keep this slice's coverage data for the aggregator
         if: ${{ matrix.coverage && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
@@ -124,7 +133,7 @@ jobs:
     # that Python passed. The 3.11 one also merges the slices' coverage data into coverage.xml for the coverage job.
     needs: shard
     if: ${{ always() }}
-    runs-on: ${{ (github.repository_id != '1489458432' || vars.CI_HOSTED == 'true') && 'ubuntu-latest' || fromJSON('["self-hosted","linux","x64","box-public"]') }}
+    runs-on: ubuntu-latest
     permissions: {contents: read}
     timeout-minutes: 10
     strategy:
@@ -164,7 +173,7 @@ jobs:
     # summary and a warning) and the merge queue decides.
     if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
     needs: test
-    runs-on: ${{ (github.repository_id != '1489458432' || vars.CI_HOSTED == 'true') && 'ubuntu-latest' || fromJSON('["self-hosted","linux","x64","box-public"]') }}
+    runs-on: ubuntu-latest
     permissions: {contents: read}
     timeout-minutes: 15
     steps:
@@ -190,7 +199,7 @@ jobs:
           fi
 
   ui:
-    runs-on: ${{ (github.repository_id != '1489458432' || vars.CI_HOSTED == 'true') && 'ubuntu-latest' || fromJSON('["self-hosted","linux","x64","box-public"]') }}
+    runs-on: ubuntu-latest
     permissions: {contents: read}
     timeout-minutes: 30
     defaults: {run: {working-directory: ui}}
@@ -221,7 +230,7 @@ jobs:
     name: secrets
     # The scrub check (personal data, private hostnames/paths, tracking links, key patterns) and gitleaks over the
     # pull request's commits.
-    runs-on: ${{ (github.repository_id != '1489458432' || vars.CI_HOSTED == 'true') && 'ubuntu-latest' || fromJSON('["self-hosted","linux","x64","box-public"]') }}
+    runs-on: ubuntu-latest
     permissions: {contents: read, pull-requests: read}  # gitleaks-action lists a PR's commits
     timeout-minutes: 15
     steps:
@@ -237,7 +246,7 @@ jobs:
   workflow-lint:
     # actionlint (syntax, expressions, shellcheck of run steps) and zizmor (workflow security: injection, credential
     # persistence, dangerous triggers, unpinned actions). Every third-party action is pinned by full commit SHA.
-    runs-on: ${{ (github.repository_id != '1489458432' || vars.CI_HOSTED == 'true') && 'ubuntu-latest' || fromJSON('["self-hosted","linux","x64","box-public"]') }}
+    runs-on: ubuntu-latest
     permissions: {contents: read}
     timeout-minutes: 10
     steps:

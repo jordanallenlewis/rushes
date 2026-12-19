@@ -9,6 +9,7 @@ from __future__ import annotations
 import contextlib
 import ipaddress
 import json
+import math
 import mimetypes
 import os
 import shutil
@@ -505,6 +506,25 @@ def build_app(cfg: Config) -> Starlette:
         # registered (before its process takes its locks), and no run of the take starts while apply holds it
         with runs.hold(take):
             return await cli([*argv, *profile_flags()])
+
+    @handle("feedback parse")
+    async def feedback_parse_ep(request: Request) -> Response:
+        """A typed direction as a proposed change (#453): `rushes feedback parse`; it writes no feedback or edits. A
+        small body (413 past SMALL_BODY, never read whole); the text and ``at`` are checked again by the command."""
+        t = take_dir(request.path_params["take"])
+        body = await _small_body(request)
+        prof = profile_of(request.query_params.get("profile") or body.get("profile"))
+        argv = ["feedback", "parse", str(t), "--profile", prof, f"--text={_text(body.get('text'), 'text')}"]
+        if body.get("at") is not None:
+            at = body["at"]
+            if not isinstance(at, (int, float)) or isinstance(at, bool) or not math.isfinite(at) or at < 0:
+                raise RushesError("usage", "at must be a finite number of seconds, 0 or more", fix='"at": 12.5')
+            argv.append(f"--at={float(body['at'])}")
+        if body.get("id") is not None:
+            argv.append(f"--id={_text(body['id'], 'id')}")  # one token: a value starting with - stays a value
+        if body.get("propose") is True:
+            argv.append("--propose")
+        return await cli([*argv, *profile_flags()])
 
     # -------------------------------------------------------------------------------- outputs and frame history
 
@@ -1111,6 +1131,42 @@ def build_app(cfg: Config) -> Starlette:
         data = {"take": SAMPLE_TAKE, "path": str(root / SAMPLE_TAKE), "created": created}
         return _ok("serve example", data, 201 if created else 200)
 
+    # -------------------------------------------------------------------------------- AI services
+
+    def llm_section(value: str | None) -> tuple[str, dict]:
+        from ..profiles import load  # noqa: PLC0415
+
+        prof = profile_of(value)
+        return prof, load(prof, extra=profile_flags()[1::2]).section("llm")
+
+    @handle("serve ai")
+    async def ai_ep(request: Request) -> Response:
+        from . import ai  # noqa: PLC0415
+
+        prof, llm_cfg = await anyio.to_thread.run_sync(llm_section, request.query_params.get("profile"))
+        return _ok("serve ai", await anyio.to_thread.run_sync(ai.services, llm_cfg, prof))
+
+    ai_testing = threading.Lock()
+
+    @handle("serve ai test")
+    async def ai_test_ep(request: Request) -> Response:
+        from . import ai  # noqa: PLC0415
+
+        body = await _small_body(request)
+        unknown = sorted(set(body) - {"service", "profile"})
+        if unknown:
+            raise RushesError("usage", f"unknown field {unknown[0]!r}", fix='send "service" and optionally "profile"')
+        service = body.get("service")
+        if service not in ai.TEST_SERVICES:
+            raise RushesError("usage", f"service {service!r}", fix=f'"service": one of {", ".join(ai.TEST_SERVICES)}')
+        prof, llm_cfg = await anyio.to_thread.run_sync(llm_section, body.get("profile"))
+        if not ai_testing.acquire(blocking=False):
+            raise _Answer(429, "usage", "another test is running", "wait for it to finish, then test again")
+        try:
+            return _ok("serve ai test", {**await anyio.to_thread.run_sync(ai.test, llm_cfg, service), "profile": prof})
+        finally:
+            ai_testing.release()
+
     # -------------------------------------------------------------------------------- UI
 
     async def placeholder(request: Request) -> Response:
@@ -1121,6 +1177,8 @@ def build_app(cfg: Config) -> Starlette:
         Route("/api/profile/questions", profile_questions_ep),
         Route("/api/profile/draft", profile_draft_ep, methods=["POST"]),
         Route("/api/profile/save", profile_save_ep, methods=["POST"]),
+        Route("/api/ai", ai_ep),
+        Route("/api/ai/test", ai_test_ep, methods=["POST"]),
         Route("/api/takes", takes_ep, methods=["GET"]),
         Route("/api/takes", take_new_ep, methods=["POST"]),
         Route("/api/takes/example", example_ep, methods=["POST"]),
@@ -1145,6 +1203,7 @@ def build_app(cfg: Config) -> Starlette:
         Route("/api/takes/{take}/feedback", feedback_get_ep, methods=["GET"]),
         Route("/api/takes/{take}/feedback", feedback_post_ep, methods=["POST"]),
         Route("/api/takes/{take}/feedback/apply", feedback_apply_ep, methods=["POST"]),
+        Route("/api/takes/{take}/feedback/parse", feedback_parse_ep, methods=["POST"]),
         Route("/api/takes/{take}/outputs", outputs_ep),
         Route("/api/takes/{take}/frames", frames_ep),
         Route("/api/takes/{take}/signoff", signoff_status_ep),

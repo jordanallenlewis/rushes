@@ -80,5 +80,35 @@ credits = "Music: <track> by <artist> (CC BY 4.0)"
 Website = "https://example.org"
 ```
 
+### Locked keys
+
+`locks = ["captions.size"]` at the top of a profile marks keys you settled for every video. `rushes profile explain` shows `[locked]`
+and, under `[provenance]`, where the value came from. An "always" note (docs/how-to/feedback.md) writes the key, its
+lock and its provenance for you, changing only those lines of the file.
+
+### Import a brand kit folder
+
+`rushes style import <folder>` writes the brand file and a profile for you from a folder of assets:
+
+```bash
+rushes style import ~/brand-kit --name my-show --extends talking-head   # writes into ~/.config/rushes/profiles
+rushes profile explain my-show                                           # each imported key names its source file
+```
+
+- **Fonts** (`.ttf`, `.otf`): the family name and licence are read from the font itself. A licence text beside the font
+  (`OFL.txt`, `LICENSE`) is used when the font does not name one. A file named after the font (`Inter-LICENSE.txt`,
+  `OFL-inter.txt`) applies to that font only. Otherwise the folder's licence files must all name the same licence;
+  files that disagree leave the font `unknown`, since nothing says which file goes with which font. A font with no
+  licence found is recorded as `unknown`, with a warning. The family with the most files becomes `font`.
+- **Colours**: a `colors.txt`, `palette.txt`, `.json` or `.css` file with `#RRGGBB` values. Roles you name
+  (`accent: #FF6A13`, `text = #F4F1EA`, `outline: #10131A`, or JSON `{"accent": "#FF6A13"}`) win. Otherwise the most saturated colour becomes the accent,
+  the lightest becomes the text colour and the darkest becomes the outline colour.
+- **Logo**: `logo.png` (or `.svg`, `.jpg`, `.webp`).
+- **LUT**: a 3D `.cube` file becomes `picture.lut`.
+
+It also writes `<name>.tokens.json` with the palette roles, every font with its licence, and the provenance of each key.
+A name that already has any of these files is refused before anything is written. `--force` replaces them, after
+keeping each one as `<file>.bak-<UTC time>`.
+
 See [examples/profiles/](../examples/profiles/) for a complete example and [profile-reference.md](profile-reference.md)
 for every key.

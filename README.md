@@ -21,22 +21,29 @@ or hand it the whole run.</p>
 </p>
 
 <p align="center">
-  <a href="https://pypi.org/project/rushes/"><img alt="PyPI" src="https://img.shields.io/pypi/v/rushes"></a>
-  <img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-blue">
-  <img alt="Python 3.11+" src="https://img.shields.io/badge/python-3.11%2B-blue">
-  <img alt="Status: pre-alpha" src="https://img.shields.io/badge/status-pre--alpha-orange">
-  <img alt="Runs on CPU, faster on any GPU" src="https://img.shields.io/badge/runs%20on-CPU%20%7C%20NVIDIA%20%7C%20AMD%20%7C%20Intel%20%7C%20Apple-555">
+  <a href="https://pypi.org/project/rushes/"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/pypi/rushes.svg?variant=outline&amp;size=xs&amp;mode=dark"><img alt="PyPI version" src="https://shieldcn.dev/pypi/rushes.svg?variant=outline&amp;size=xs&amp;mode=light"></picture></a>
+  <a href="docs/how-to/install.md"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/badge/python-3.11%2B.svg?variant=outline&amp;size=xs&amp;mode=dark&amp;logo=python"><img alt="Python 3.11 or newer" src="https://shieldcn.dev/badge/python-3.11%2B.svg?variant=outline&amp;size=xs&amp;mode=light&amp;logo=python"></picture></a>
+  <a href="LICENSE"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/badge/license-Apache--2.0.svg?variant=outline&amp;size=xs&amp;mode=dark"><img alt="License: Apache-2.0" src="https://shieldcn.dev/badge/license-Apache--2.0.svg?variant=outline&amp;size=xs&amp;mode=light"></picture></a>
+  <a href="https://github.com/jordanallenlewis/rushes/labels/good%20first%20issue"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/badge/good%20first%20issues-open.svg?variant=outline&amp;size=xs&amp;mode=dark&amp;logo=github"><img alt="Good first issues" src="https://shieldcn.dev/badge/good%20first%20issues-open.svg?variant=outline&amp;size=xs&amp;mode=light&amp;logo=github"></picture></a>
+  <a href="ROADMAP.md"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/badge/status-pre--alpha-FF5A1F.svg?variant=outline&amp;size=xs&amp;mode=dark"><img alt="Status: pre-alpha" src="https://shieldcn.dev/badge/status-pre--alpha-FF5A1F.svg?variant=outline&amp;size=xs&amp;mode=light"></picture></a>
 </p>
 
 <p align="center">
   <a href="#quick-start-60-seconds">Quick start</a> ·
-  <a href="#features">Features</a> ·
-  <a href="#faq">FAQ</a> ·
-  <a href="#contributing-in-5-minutes">Contribute</a> ·
   <a href="docs/README.md">Docs</a> ·
   <a href="https://github.com/jordanallenlewis/rushes/discussions">Discussions</a> ·
-  <a href="https://jordanallenlewis.github.io/rushes/">Website</a>
+  <a href="CONTRIBUTING.md">Contributing</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#faq">FAQ</a> ·
+  <a href="https://rushes.cloud">Website</a>
 </p>
+
+```bash
+pipx install "rushes[asr,align,face]"                # needs Python 3.11+ and FFmpeg
+rushes models fetch --core                           # one download, about 400 MB
+rushes doctor                                        # FFmpeg, encoders that actually work, GPUs
+rushes run ./my-footage --profile talking-head       # raw takes in, finished video out
+```
 
 Rushes is a self-hosted AI video editor: local AI video editing on your own hardware, with no cloud upload. Point
 it at a folder of raw footage (an interview, a talking-head take, a screen recording, a vlog, a podcast, gameplay) and
