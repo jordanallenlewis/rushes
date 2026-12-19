@@ -22,7 +22,7 @@ With `shorts.fit = "reframe"` (the default), each Short is built from the master
 - **Beside the master, not after it.** Shorts never read `out/master.mp4`: they are rebuilt from the layers the master is made of, so the stage starts as soon as those exist and runs alongside the render and qa ([pipeline-order](../explanation/pipeline-order.md)). A master that fails a qa gate does not stop the Shorts, which have their own gates; publishing still needs a passed master.
 - **The mezzanine.** Neither qa nor this stage removes `work/mezz`. The runner removes it at the end of a run only when the whole run succeeded and its own qa stage passed the master (a passed `out/qa.json` left by an earlier run does not count), a reframed Short of this run is done (or none is wanted: `shorts.enabled`, `shorts.count > 0`, `fit = "reframe"`, not skipped) and `render.keep_mezzanine` is off. A failed or ungated master keeps it for the re-render, and so does a run that stopped before qa or before its Short. A piece that is gone anyway is linked back from the range cache. If it was pruned there too, the Short is built from the source pieces (no skin or bokeh look): a WARNING in the log, a `notice` event (kind `warning`, with the fix), `mezzanine_fallback` in `shorts.json`, and a warning in the review pack.
 
-`blur` (the source letterboxed on a blurred fill), `crop` (a centre crop) and `pad` (bars) are the v0.1 single pass from the source. They remain available. When a Short crosses an after-hook sting, source redactions after it are shifted onto the collapsed A-roll stream before the sting picture is inserted, so their frame ranges still match the final timeline.
+`blur` (the source letterboxed on a blurred fill), `crop` (a centre crop) and `pad` (bars) are a single pass from the source. When a Short crosses an after-hook sting, source redactions after it are shifted onto the collapsed A-roll stream before the sting picture is inserted, so their frame ranges still match the final timeline.
 
 **Audio.** The finished mix is cut to the window with short fades (50 ms in, 250 ms out), then renormalised to `shorts.target_lufs` / `shorts.true_peak` (default -14 LUFS / -1 dBTP). This uses the audio chain's own gain solver, with the true-peak limiter in the loop.
 
@@ -44,7 +44,7 @@ Alternatives:
 | AutoClip | MIT | Clip selection for podcasts and talking heads; a possible helper. |
 | OpenShorts | MIT core; some parts source-available commercial | Plugin only. |
 | RF-DETR | Apache-2.0 (listed sizes only) | Roadmap: subject tracking. |
-| MediaPipe | Apache-2.0 | Roadmap: face tracking. |
+| MediaPipe | Apache-2.0 | Used through the face track of the [analyze](analyze.md) stage (engine `face/mediapipe`). |
 | PySceneDetect | BSD-3-Clause | Possible shot boundaries for window edges. |
 | Ultralytics YOLO | AGPL-3.0 | Plugin only. |
 
@@ -101,7 +101,7 @@ To skip shorts for a video type, set `stages.skip = ["shorts"]` in the profile.
 
 ## How to update the tool
 
-Registry ids: `autoclip`, `openshorts` (plugin), `rf-detr` (roadmap), `mediapipe` (roadmap), `pyscenedetect`, `ffmpeg`.
+Registry ids: `autoclip`, `openshorts` (plugin), `rf-detr` (roadmap), `mediapipe` (see [analyze](analyze.md)), `pyscenedetect`, `ffmpeg`.
 
 ```
 rushes deps check rf-detr mediapipe

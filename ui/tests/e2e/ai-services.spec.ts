@@ -1,0 +1,60 @@
+import { expect, test } from '@playwright/test';
+
+// The mock lists one service in each state (mock/server.mjs aiServices): a local server in use, a provider without its
+// library, one with a key and no model, stand-in agent programs signed in, signed out, broken and not installed.
+test('the AI services screen lists every kind the same way, with what each sends', async ({ page }) => {
+  await page.goto('');
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'AI services' }).click();
+  await expect(page).toHaveURL(/#\/ai$/);
+  await expect(page.getByRole('heading', { name: 'AI services', level: 1 })).toBeVisible();
+  const current = page.getByRole('region', { name: /In use for/ });
+  await expect(current).toContainText('Local model server');
+  await expect(current).toContainText('Sends text only');
+
+  const row = (id: string) => page.locator(`[data-service="${id}"]`);
+  await expect(row('none')).toContainText('Sends nothing');
+  await expect(row('local')).toContainText('In use');
+  await expect(row('provider:anthropic')).toContainText('Not installed');
+  await expect(row('provider:openai')).toContainText('Key in OPENAI_API_KEY (set)');
+  await expect(row('agent:demo-agent')).toContainText('Signed in');
+  await expect(row('agent:demo-agent')).toContainText('Sends text and frames');
+  await expect(row('agent:other-agent')).toContainText('Signed out');
+  await expect(row('agent:broken-agent')).toContainText('Not working');
+  for (const id of ['none', 'local', 'provider:anthropic', 'provider:openai', 'agent:demo-agent', 'agent:other-agent']) {
+    await expect(row(id).locator('.act button')).toHaveCount(1);
+  }
+  // not installed: behind a disclosure
+  await expect(row('agent:absent-agent')).toBeHidden();
+  await page.locator('details.missing summary').click();
+  await expect(row('agent:absent-agent')).toContainText('Not installed');
+  // no password field, no key anywhere
+  await expect(page.locator('input[type="password"]')).toHaveCount(0);
+});
+
+test('a test makes one request and says what came back', async ({ page }) => {
+  await page.goto('#/ai');
+  await page.getByRole('button', { name: 'Test Local model server' }).click();
+  await expect(page.locator('[data-service="local"]').getByRole('status')).toHaveText('Answered in 0.4 s: “ready”');
+  await page.getByRole('button', { name: 'Use it: OpenAI API' }).click();
+  await page.getByRole('button', { name: 'Test OpenAI API' }).click();
+  await expect(page.locator('[data-service="provider:openai"]').getByRole('status')).toContainText('Not sent:');
+});
+
+test('steps open from the keyboard and name the program or variable, never a key', async ({ page }) => {
+  await page.goto('#/ai');
+  const signin = page.getByRole('button', { name: 'Sign in: other-agent' });
+  await signin.focus();
+  await expect(signin).toHaveAttribute('aria-expanded', 'false');
+  await page.keyboard.press('Enter');
+  await expect(signin).toHaveAttribute('aria-expanded', 'true');
+  const step = page.locator('#step-agent-other-agent');
+  await expect(step).toContainText('never asks for your password');
+  await expect(step.locator('pre')).toHaveText('other-agent');
+  // a signed-in agent program is listed, not driven: no test, the terms check is named
+  await expect(page.getByRole('button', { name: 'Test demo-agent' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Use it: demo-agent' }).click();
+  await expect(page.locator('#step-agent-demo-agent')).toContainText('#589');
+  // No AI is one step away like the rest
+  await page.getByRole('button', { name: 'Use it: No AI' }).click();
+  await expect(page.locator('#step-none pre')).toHaveText('[llm]\nprovider = "none"');
+});

@@ -345,7 +345,7 @@ def test_review_pack_lists_the_span_and_a_reject_vetoes_exactly_it(tmp_path, mon
     assert r["edits"]["broll"] == [{"insert": "map", "t": round(sp["src"], 3), "hide": True}]
     assert fb.apply(p, doc, r["edits"], graphics_anchors={})["edits"] == r["edits"]  # idempotent
     errs = fb.check_entry({"id": e["id"], "action": "change", "params": {}}, fb._index(p))
-    assert errs and "approve or reject" in " ".join(errs)
+    assert errs and "it takes hold, time" in " ".join(errs)  # a span's length and start, never params (#453)
 
     ctx = Ctx(take=take, outdir=out, profile=load(str(tmp_path / "br.toml"), hardware="cpu"))
     st = load_stages()

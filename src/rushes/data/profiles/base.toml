@@ -56,8 +56,11 @@ workers = 0
 [transcribe]
 engine = "auto"
 model = "small"
+english_only = true  # English takes load small.en (tiny/base/small/medium)
 whisper_cpp_model = ""
 language = "en"
+vocabulary = []  # names and terms sent to the recogniser (with lint.proper spellings)
+batched = "auto"  # faster-whisper batched decoding over padded speech clips: auto = CUDA only
 sentence_gap = 1.6
 verbatim = "auto"
 align = "auto"

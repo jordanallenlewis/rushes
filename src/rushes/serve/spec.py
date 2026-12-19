@@ -11,6 +11,8 @@ ENDPOINTS: list[tuple[str, str, str | None]] = [
     ("GET", "/api/profile/questions", None),
     ("POST", "/api/profile/draft", None),
     ("POST", "/api/profile/save", None),
+    ("GET", "/api/ai", None),
+    ("POST", "/api/ai/test", None),
     ("GET", "/api/takes", None),
     ("POST", "/api/takes", None),
     ("POST", "/api/takes/example", None),
@@ -78,6 +80,7 @@ def capabilities(parser) -> dict:  # noqa: ANN001
         "upload": True,  # PUT /api/takes/{take}/upload/{name}
         "source_media": True,  # GET /media/{take}/source/{name} (Range) and .../poster.jpg: the take before any run
         "projects": True,  # POST /api/takes/{take}/name, /delete, /restore, /hide and GET /api/trash (#256, #257, #268)
+        "ai_services": True,  # GET /api/ai and POST /api/ai/test: the AI services screen
         "example": _example_bundled(),  # POST /api/takes/example: false in an install without the sample take
     }
 

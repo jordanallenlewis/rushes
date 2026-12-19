@@ -182,7 +182,8 @@ def sfx(ctx: Ctx) -> None:
 
 
 def _seed(event_id: str) -> int:
-    return int(hashlib.sha256(event_id.encode()).hexdigest()[:8], 16)
+    """A stable seed for one event, within 0..2**31-1: the sound-effect generator takes a signed 32-bit integer."""
+    return int(hashlib.sha256(event_id.encode()).hexdigest()[:8], 16) & 0x7FFFFFFF
 
 
 def _generated(ctx: Ctx, placed: list[dict], sounds: dict, sr: int, words: list[tuple[float, float]], end: float) -> dict:

@@ -152,3 +152,23 @@ def test_stage_on_the_torch_path_passes_every_gate(ctx_factory, tmp_path, monkey
     assert gates and all(gates.values())
     done = [e for e in map(json.loads, buf.getvalue().splitlines()) if e.get("type") == "done"]
     assert [e["lane"] for e in done if e["stage"] == "bokeh"] == ["cpu + gpu:torch:cpu"]  # the run's lane names the device
+
+
+def test_auto_leaves_an_integrated_gpu_to_the_cpu_path(monkeypatch):
+    """``auto`` skips a CUDA/ROCm GPU that shares host RAM (slower than the numpy path on the bench); asking for it by
+    name still uses it, and a dedicated GPU is taken as before."""
+    import rushes.hardware as hw
+    import rushes.picture.bokeh_torch as bt
+
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    for kind in ("mps", "xpu"):
+        if hasattr(torch, kind):
+            monkeypatch.setattr(getattr(torch, kind), "is_available", lambda: False, raising=False)
+    monkeypatch.setattr(hw, "shared_memory_gpu", lambda device: True)
+    assert torch_device("auto") is None
+    assert torch_device("rocm").type == "cuda" and torch_device("cuda").type == "cuda"
+    monkeypatch.setattr(bt, "INTEGRATED_SKIP", False)
+    assert torch_device("auto").type == "cuda"
+    monkeypatch.setattr(bt, "INTEGRATED_SKIP", True)
+    monkeypatch.setattr(hw, "shared_memory_gpu", lambda device: False)  # a dedicated GPU
+    assert torch_device("auto").type == "cuda"

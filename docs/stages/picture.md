@@ -10,7 +10,7 @@ Automatic exposure uses the face track's face-and-subject area when it exists, o
 
 One constant luma curve is chosen for the whole take and role. It fixes black and white, lifts midtones, rolls smoothly into the unused highlight range, changes no chroma, and is capped at 1.2 stops. The dead band leaves an already exposed camera byte-identical. The same recorded curve feeds the base render, camera picture-in-picture, full-screen presenter appearances, rounded and cut-out camera overlays, bokeh composites, and thumbnail presenter frames. `work/picture.json` records the samples, percentiles, gain and plain-language reason.
 
-## v0.1 status
+## Status
 
 **Simple.** Layout, fit, denoise, LUT and eq are implemented. Background blur and skin evening are their own stages
 now: [bokeh](bokeh.md) (`bokeh.enabled = true`, with the subject matte of [matte](matte.md)) and [skin](skin.md)
@@ -28,10 +28,10 @@ Alternatives:
 | Tool | Licence | Note |
 |---|---|---|
 | BiRefNet (ONNX, matte stage) | MIT code and weights | Soft person matte, see [matte](matte.md). Always an explicit model. |
-| MediaPipe | Apache-2.0 | Roadmap: face and person mask. |
+| MediaPipe | Apache-2.0 | Face and person masks, in the [matte](matte.md) stage. |
 | SAM 3 | Meta custom licence (commercial use allowed with a prohibited-use list) | Plugin only. |
 | MatAnyone 2 | S-Lab 1.0, non-commercial | Plugin only (`plugins/rushes-matanyone2`, opt in with `plugins.allow`). Never a default. |
-| Video Depth Anything | Apache-2.0 (Small); Base and Large CC-BY-NC | Roadmap option for portrait blur. Small only in core. |
+| Video Depth Anything | Apache-2.0 (Small); Base and Large CC-BY-NC | Depth for background blur, in the [bokeh](bokeh.md) stage. Small only in core. |
 | colour-science and OpenColorIO | BSD-3-Clause | Generate a `.cube` LUT, applied with ffmpeg. |
 | Gyroflow | GPL-3.0 | Plugin only (stabilization with gyro data). |
 | VidStab (libvidstab) | GPL-2+ | Used only inside a GPL ffmpeg build, as a separate process. |
@@ -62,7 +62,7 @@ Alternatives:
 
 ## GPU and hardware
 
-CPU in v0.1: everything is an ffmpeg software filter. The hardware table lists ONNX (cuda, rocm, directml, metal, openvino, cpu) and PyTorch (cuda, rocm, metal, cpu) backends for this stage, for the roadmap matting models. Those models will run through ONNX Runtime where possible, with CPU as the fallback.
+CPU: everything here is an ffmpeg software filter. The models that use a GPU run in their own stages: [matte](matte.md), [skin](skin.md) and [bokeh](bokeh.md).
 
 ## How to drive it
 
@@ -75,7 +75,7 @@ rushes run <take> --profile screen-tutorial --set picture.pip_corner=top-left --
 
 ## How to update the tool
 
-Registry ids: `ffmpeg`, `colour-science-ffmpeg-lut3d`, `birefnet`, `mediapipe`, `skin-retouch` (roadmap, built into Rushes), `sam-3` and `matanyone-2` and `gyroflow` (plugins).
+Registry ids: `ffmpeg`, `colour-science-ffmpeg-lut3d`, `birefnet`, `mediapipe`, `skin-retouch` (built into Rushes, see [skin](skin.md)), `sam-3` and `matanyone-2` and `gyroflow` (plugins).
 
 ```
 rushes deps check birefnet mediapipe

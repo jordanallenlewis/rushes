@@ -1,0 +1,184 @@
+"""Timecoded notes in plain words: the phrasebook, "this video / always", and locks."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
+
+from rushes import feedback as fb
+from rushes import notes, profiles
+from rushes.artifacts import read_artifact
+
+from .test_feedback import _cli, _doc, _fixed, _synthetic_run
+
+BASE = {"captions.size": 0.05, "captions.position": 0.9, "cut.max_pause": 0.6, "moves.max_per_min": 0, "sound.sfx_max_per_min": 6}
+
+
+@pytest.mark.parametrize(
+    ("text", "want"),
+    [
+        ("Cut this", "cut_this"),
+        ("we don't need that", "cut_this"),
+        ("put it back please", "keep_this"),
+        ("don't cut this bit", "keep_this"),
+        ("Captions are too BIG", "captions_smaller"),
+        ("bigger captions", "captions_bigger"),
+        ("move the captions up a bit", "captions_higher"),
+        ("music is too loud here", "music_quieter"),
+        ("can't hear the music", "music_louder"),
+        ("cut the music", "no_music"),
+        ("too many zooms", "fewer_zooms"),
+        ("no zoom here", "no_zoom"),
+        ("hide this caption", "hide_caption"),
+        ("remove the lower third", "no_graphic"),
+        ("no b-roll here", "no_broll"),
+        ("pauses are too long", "tighter"),
+        ("feels rushed", "looser"),
+        ("no sound effects", "no_sfx"),
+        ("I like this part", None),
+    ],
+)
+def test_the_phrasebook(text, want):
+    assert notes.intent(text) == want
+
+
+@given(st.sampled_from([t for t, _ in notes.PHRASES]), st.sampled_from(["", "  ", "\t"]))
+def test_intent_ignores_case_spacing_and_curly_quotes(intent_id, pad):
+    sample = {"cut_this": "Don\u2019t need this", "keep_this": "PUT IT   back"}.get(intent_id)
+    if sample:
+        assert notes.intent(pad + sample + pad) == intent_id
+
+
+@settings(max_examples=200)
+@given(st.floats(0.01, 10), st.sampled_from(["mul", "add"]), st.floats(-5, 5), st.floats(0, 1), st.floats(1, 9))
+def test_style_values_stay_inside_the_schema_bounds(base, op, amount, lo, hi):
+    v = notes.style_value("k", op, amount, base, (lo, hi))
+    assert lo <= v <= hi
+
+
+def test_fewer_turns_a_preset_zero_into_a_number_and_halves_otherwise():
+    assert notes.style_value("moves.max_per_min", "fewer", 4, 0) == 4
+    assert notes.style_value("moves.max_per_min", "fewer", 4, 9.0) == 4.0
+
+
+def _apply(p, ga, *ns, edits=None, locks=frozenset(), log=None):
+    return fb.apply(
+        p, _doc(notes=list(ns)), edits or {}, graphics_anchors=ga, base=BASE.get, bounds=fb._bounds, locks=locks, log=log
+    )
+
+
+def test_local_notes_patch_what_is_on_screen():
+    p, ga = _fixed()
+    one = next(c for c in p["cuts"] if c["sids"])
+    cap = p["captions"][0]
+    mid = (one["out0"] + one["out1"]) / 2
+    sentences = [{"id": s, "t0": one["src0"], "t1": one["src1"]} for s in one["sids"][:1]]  # the one said at mid
+    r = fb.apply(
+        p,
+        _doc(notes=[{"t": mid, "text": "cut this"}, {"t": (cap["t0"] + cap["t1"]) / 2, "text": "hide this caption"}]),
+        {},
+        graphics_anchors=ga,
+        sentences=sentences,
+        base=BASE.get,
+    )
+    assert [n["status"] for n in r["notes"]] == ["applied", "applied"]
+    assert r["edits"]["cut"] == one["sids"][:1] and r["edits"]["captions"][0].get("hide")
+    if len(one["sids"]) > 1:  # without sentence times a piece of several sentences needs a pick
+        n = _apply(p, ga, {"t": mid, "text": "cut this"})["notes"][0]
+        assert n["status"] == "needs_pick" and [o["cut"] for o in n["options"]] == [[s] for s in one["sids"]]
+    assert all(c["source"].startswith("note@") for c in r["changes"]) and r["for_agent"]["notes"] == []
+
+
+def test_keep_this_brings_back_the_sentence_removed_at_that_cut():
+    p, ga = _fixed()
+    if not p["removed"]:
+        pytest.skip("the fixture removes nothing")
+    rm = p["removed"][0]
+    after = [c for c in p["cuts"] if c["src0"] >= rm["src1"] - 0.05]
+    at = after[0]["out0"] + 0.2 if after else p["cuts"][-1]["out1"] - 0.2  # the cut it was removed at
+    r = _apply(p, ga, {"t": at, "text": "put it back"})
+    n = r["notes"][0]
+    assert n["status"] in ("applied", "needs_pick")
+    if n["status"] == "applied":
+        assert n["keep"] == [rm["sid"]] and rm["sid"] in r["edits"]["keep"]
+    else:
+        assert {"keep": [rm["sid"]], "text": rm["text"]} in n["options"]
+
+
+def test_unparsed_and_targetless_notes_are_listed_never_applied():
+    p, ga = _fixed()
+    r = _apply(p, ga, {"t": 0.4, "text": "hmm, not sure"}, {"t": 9999.0, "text": "no zoom here"})
+    assert [n["status"] for n in r["notes"]] == ["not_understood", "no_target"]
+    assert [n["text"] for n in r["for_agent"]["notes"]] == ["hmm, not sure", "no zoom here"] and r["edits"] == {}
+
+
+def test_a_style_note_for_this_video_is_a_take_value_and_twice_is_once():
+    p, ga = _fixed()
+    note = {"t": 1.0, "text": "captions are too big"}
+    once = _apply(p, ga, note)
+    assert once["edits"]["profile"] == {"captions.size": 0.0425}  # 0.05 * 0.85, from the profile's value
+    assert once["notes"][0]["scope"] == "video" and once["always"] == []
+    twice = _apply(p, ga, note, edits=once["edits"])
+    assert twice["edits"] == once["edits"]
+
+
+def test_always_is_collected_for_the_profile_and_a_lock_blocks_a_video_note():
+    p, ga = _fixed()
+    r = _apply(p, ga, {"t": 2.0, "text": "pauses are too long", "scope": "always"})
+    assert r["always"] == [{"key": "cut.max_pause", "value": 0.48, "note": {"t": 2.0, "text": "pauses are too long"}}]
+    assert "profile" not in r["edits"]
+    r = _apply(p, ga, {"t": 2.0, "text": "feels rushed"}, locks={"cut.max_pause"})
+    assert r["notes"][0]["status"] == "blocked" and r["notes"][0]["lock"] == "cut.max_pause" and "profile" not in r["edits"]
+
+
+def test_an_applied_note_in_the_log_is_not_applied_again():
+    p, ga = _fixed()
+    note = {"t": 1.0, "text": "bigger captions"}
+    log = {"applied": [{"entry": fb.note_fp(note)}]}
+    r = _apply(p, ga, note, log=log)
+    assert r["notes"][0]["status"] == "already" and r["edits"] == {}
+
+
+PROFILE = """# my show: comments stay
+description = "mine"
+extends = "talking-head"
+
+[captions]
+# the band
+size = 0.05   # small
+max_chars = 28
+
+[cut]
+max_pause = 0.6
+"""
+
+
+def test_feedback_apply_writes_an_always_note_as_a_locked_key_explain_shows(tmp_path, capsys):
+    take, run, p = _synthetic_run(tmp_path)
+    pdir = tmp_path / "profiles"
+    pdir.mkdir()
+    (pdir / "mine.toml").write_text(PROFILE)
+    doc = _doc(notes=[{"t": 1.0, "text": "captions are too big", "scope": "always"}, {"t": 1.5, "text": "what"}])
+    (take / "feedback.json").write_text(json.dumps(doc))
+    rc, env = _cli(capsys, "feedback", "apply", str(take), "--out", str(run), "-p", "mine", "--profile-path", str(pdir))
+    d = env["data"]
+    assert rc == 0 and d["always"][0]["key"] == "captions.size" and d["always"][0]["value"] == 0.0425
+    assert [n["status"] for n in d["notes"]] == ["applied", "not_understood"]
+    prof = profiles.load("mine", extra=[str(pdir)])
+    rows = {k: label for k, _v, label in profiles.explain(prof)}
+    assert prof.get("captions.size") == 0.0425 and "[locked]" in rows["captions.size"]
+    assert "note at 0:01.0 on take" in rows["captions.size"] and '"captions are too big"' in rows["captions.size"]
+    log = read_artifact(run / "feedback_log.json", "feedback_log")
+    assert [r["id"] for r in log["applied"]] == ["note@1"]
+    rc, env = _cli(capsys, "feedback", "apply", str(take), "--out", str(run), "-p", "mine", "--profile-path", str(pdir))
+    assert env["data"]["always"] == [] and env["data"]["notes"][0]["status"] == "already"
+
+
+def test_an_always_note_never_edits_a_built_in_profile(tmp_path, capsys):
+    take, run, _p = _synthetic_run(tmp_path)
+    (take / "feedback.json").write_text(json.dumps(_doc(notes=[{"t": 1.0, "text": "bigger captions", "scope": "always"}])))
+    rc, env = _cli(capsys, "feedback", "apply", str(take), "--out", str(run), "-p", "talking-head")
+    assert rc == 2 and env["error"]["kind"] == "usage" and "rushes profile new" in env["error"]["fix"]

@@ -50,9 +50,9 @@ A rules topic or chapter title is always a contiguous span of the transcript, ne
 
 English function words only: other languages still get transcript spans, with weaker edge trimming.
 
-## v0.1 status
+## Status
 
-**Simple.** Rule-based chapters and phrase titles, plus model proposals from the text tier, validated by code. Hook and structure planning (which opening to lead with, which sections to reorder or trim) is on the roadmap. The planner never reorders footage in v0.1.
+**Simple.** Rule-based chapters and phrase titles, plus model proposals from the text tier, validated by code. Hook and structure planning (which opening to lead with, which sections to reorder or trim) is on the roadmap. The planner never reorders footage.
 
 ## Why this tool
 
