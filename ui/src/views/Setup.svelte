@@ -66,8 +66,8 @@
   </nav>
 
   {#if step === 'hardware'}
-    <h1 tabindex="-1" bind:this={title}>{cpuOnly ? 'Rushes will use this computer’s CPU' : 'Choose the hardware Rushes may use'}</h1>
-    <p class="lede">{cpuOnly ? 'No GPU that Rushes can use was found. Rushes works on the CPU alone; it takes longer.' : 'Keep this selection or change it. You can change it later in Settings.'}</p>
+    <h1 tabindex="-1" bind:this={title}>{cpuOnly ? 'Rushes will run its models on the CPU' : 'Choose the hardware Rushes may use'}</h1>
+    <p class="lede">{cpuOnly ? 'No GPU that can run the models was found. The CPU can run them; it takes longer.' : 'Keep this selection or change it. You can change it later in Settings.'}</p>
     {#if hw}
       <HardwareChoice {hw} bind:choice />
       <div class="actions"><button class="btn primary" disabled={busy} onclick={saveHardware}>Continue</button>{#if !cpuOnly}<button class="btn ghost" onclick={next}>Skip this step</button>{/if}{@render leaveButton()}</div>
