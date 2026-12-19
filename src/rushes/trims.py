@@ -115,7 +115,9 @@ def detect(
 
     A restart needs no break when the evidence is in the words: an abandoned run of at most ``max_restart_words`` words,
     restarted with the same first 2 or more words (contractions expanded: "we are seeing" = "we're seeing"), whose content words
-    come back just after the restart ("we are seeing the impacts of those, we're seeing those impacts"). Parallel
+    come back just after the restart ("we are seeing the impacts of those, we're seeing those impacts"). Such a restart
+    may cross a sentence end the speaker ran straight through (under ``BREAK_PAUSE`` between the words): there the
+    recogniser's full stop is a guess, not a pause ("...impacts of those. We're seeing those impacts"). Parallel
     phrases with new content ("we're seeing heat waves, we're seeing floods") are not restarts. A discourse marker
     doubled before a function word ("and so so these are") is a repeat; "so-so" elsewhere is a word.
     """
@@ -124,6 +126,7 @@ def detect(
     content = [k for k in range(len(words)) if not fil[k]]
     nw = [norm(w["w"]) for w in words]
     same_sent = (lambda a, b: sent_of.get(a) == sent_of.get(b)) if sent_of else (lambda a, b: True)  # noqa: E731
+    run_on = _run_on(words, sent_of)
     doubles = _DOUBLES.get(lng, set())
     found: list[dict] = []
     covered: set[int] = set()
@@ -173,7 +176,7 @@ def detect(
             continue
         a += 1
     if false_starts:
-        for w0, w1 in _restarts(words, nw, content, covered, lang, max_restart_words, same_sent):
+        for w0, w1 in _restarts(words, nw, content, covered, lang, max_restart_words, run_on):
             found.append(_cand(words, "false_start", w0, w1))
             covered.update(range(w0, w1 + 1))
     if fillers:
@@ -189,6 +192,20 @@ def detect(
                 k += 1
     found.sort(key=lambda t: t["w0"])
     return found
+
+
+def _run_on(words: list[dict], sent_of: dict[int, int] | None):  # noqa: ANN202
+    """``same(a, b)``: no sentence end the speaker paused at (``BREAK_PAUSE`` or more) lies between words ``a`` and
+    ``b``. A sentence end with no pause is the recogniser's punctuation; only a content restart (``_restarts``) crosses
+    it, never a single-word repeat or a break-marked false start."""
+    if not sent_of:
+        return lambda a, b: True
+    part, n = [0] * len(words), 0
+    for k in range(1, len(words)):
+        if sent_of.get(k) != sent_of.get(k - 1) and float(words[k]["t0"]) - float(words[k - 1]["t1"]) >= BREAK_PAUSE:
+            n += 1
+        part[k] = n
+    return lambda a, b: part[a] == part[b]
 
 
 def _marker_stutter(nw: list[str], content: list[int], j: int, lng: str, same_sent) -> bool:  # noqa: ANN001
@@ -309,12 +326,21 @@ def leftovers(
     max_fs_words: int = 5,
     max_restart_words: int = 8,
     allowed: set[int] | frozenset[int] = frozenset(),
+    sent_of: dict[int, int] | None = None,
 ) -> dict[str, list[dict]]:
     """Disfluencies still in the final caption words (``{w, t0, t1}`` in output order), for the QA gates: ``fillers``,
     ``repeated`` (a phrase of 3+ words twice in a row), ``false_starts`` and ``repeats`` as ``detect`` finds them
-    (single-word doubles under ``doubles``). Anything whose words are all in ``allowed`` (positions: an edits.json
-    ``keep_trims`` veto) is left out."""
-    found = detect(words, lang, extra_fillers=extra_fillers, max_fs_words=max_fs_words, max_restart_words=max_restart_words)
+    (single-word doubles under ``doubles``), with the transcript's sentences (``sent_of``: position -> sentence) as the
+    cut read them. Anything whose words are all in ``allowed`` (positions: an edits.json ``keep_trims`` veto) is left
+    out."""
+    found = detect(
+        words,
+        lang,
+        extra_fillers=extra_fillers,
+        max_fs_words=max_fs_words,
+        max_restart_words=max_restart_words,
+        sent_of=sent_of,
+    )
     found += [dict(t, reason="repeated") for t in repeated_ngrams([w["w"] for w in words], lang)]
     out: dict[str, list[dict]] = {"fillers": [], "repeated": [], "false_starts": [], "repeats": [], "doubles": []}
     for t in found:
@@ -469,6 +495,26 @@ def valley(env: np.ndarray, hop: float, a: float, b: float, thr: float) -> float
     return round(k * hop, 4) if env[k] <= thr else None
 
 
+DIP_DB = 6.0  # dB: a dip this far under both words around it is where one ends and the next starts
+
+
+def dip(env: np.ndarray, hop: float, last: dict, n_start: float) -> float | None:
+    """In speech that runs on with no quiet frame between the removed word ``last`` and the kept word starting at
+    ``n_start``: the first frame of the deepest dip between them when it lies ``DIP_DB`` under the peak of each word
+    (the kept one over its first 0.1 s). There the removed word's sound ends, so a cut there keeps the kept word's
+    onset whole. None when the level stays flat (nothing says where one word ends)."""
+    i0, i1 = max(0, math.ceil(last["t1"] / hop)), min(len(env) - 1, math.floor(n_start / hop) - 1)
+    a, b = max(0, math.floor(last["t0"] / hop)), min(len(env), math.ceil((n_start + 0.1) / hop))
+    k0 = min(len(env) - 1, math.floor(n_start / hop))
+    if i1 < i0 or i0 <= a or b <= k0:
+        return None
+    seg = env[i0 : i1 + 1]
+    m = float(seg.min())
+    if m > min(float(env[a:i0].max()), float(env[k0:b].max())) - DIP_DB:
+        return None
+    return round((i0 + int(np.flatnonzero(seg <= m + 1.0)[0])) * hop, 4)
+
+
 def _release_end(env: np.ndarray, hop: float, t: float, until: float, thr: float) -> float | None:
     """The end of kept word ``t``'s release: one frame past its last sounding frame (over ``thr``) within ``RELEASE_S``
     after ``t`` and before ``until`` (the removed sound's onset). A final stop's burst after its closure ("climate"),
@@ -528,6 +574,8 @@ def refine(
         if nxt and (v := valley(env, hop, last["t1"], n_start, thr)) is not None:
             k_on = edges.onset_back(env, n_start, floor, lo=v, hop=hop)
             r_off = min(edges.voice_end(env, last["t1"], floor, hi=k_on, hop=hop), v)
+        elif nxt:  # run on with no quiet: the removed word still ends where the level dips before the kept word
+            r_off = dip(env, hop, last, n_start)
         why, c0, c1 = None, 0.0, 0.0
         if hi - lo < min_trim:  # give up the handles on kept speech before giving up a continuous restart
             lo, hi = p_end, n_start

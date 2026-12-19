@@ -160,8 +160,11 @@ def _runs(root, tmp_path):
 
 
 def _stop(runs, run):
+    """Cancel ``run`` and wait for its real end (``done`` is set once the process is reaped and its output read).
+    The bound only stops a hang: a loaded CI runner can take well over 10 s to schedule the kill, the reap and the
+    reader threads, so a short wall-clock bound fails tests whose run did end (#559)."""
     runs.cancel(run, grace_s=0.5)
-    assert run.done.wait(10)
+    assert run.done.wait(120), f"run did not end: state={run.state} exited={run.exited} rc={run.proc.poll()}"
 
 
 @pytest.mark.skipif(not hasattr(__import__("os"), "fork"), reason="the run lock is handed to the run's process on POSIX")
@@ -245,8 +248,9 @@ def test_start_and_api_delete_racing_at_a_barrier_never_both_win(root, tmp_path,
         threads = [threading.Thread(target=start), threading.Thread(target=delete)]
         for t in threads:
             t.start()
-        for t in threads:
-            t.join(20)
+        for t in threads:  # wait for both racers' outcomes, not a timing window (#559)
+            t.join(120)
+            assert not t.is_alive(), f"iteration {i}: a racer is still running: {got}"
         run = got.get("run")
         try:
             assert run or "deleted" in got, got

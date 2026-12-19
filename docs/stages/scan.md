@@ -6,7 +6,7 @@
 
 Looks for secrets and personal data in what the edit keeps, before any picture work is done. It checks the kept transcript for API keys, tokens, private keys, spoken passwords, e-mail addresses, phone numbers and card numbers, plus any words you add. It can also OCR kept frames to catch a key or address shown on screen. What happens on a transcript hit is a profile choice: fail, warn, or cut the sentence. A hit found on screen is blurred in the render instead of failing the run (`scan.redact`), and you can add your own blur boxes in `edits.json`.
 
-## v0.1 status
+## Status
 
 **Simple.** Built-in regular expressions, gitleaks when it is installed, and optional RapidOCR on kept frames. Microsoft Presidio for named-entity personal data (names, addresses) is on the roadmap. OCR looks at one frame every 3 seconds of kept footage, so a secret shown for less than that can be missed. A hit is blurred from the sample before it to the sample after it (3 s either side), so text that appears or goes away between two samples is still covered; the cost is some extra blur around it.
 
@@ -34,25 +34,27 @@ The whole `[scan]` section.
 | `scan.secrets` | `true` | API keys, tokens, private keys, passwords (built-in patterns, plus gitleaks when installed). |
 | `scan.pii` | `true` | E-mail addresses, phone numbers, card numbers. |
 | `scan.words` | `[]` | Extra words or phrases that must not be published (regexes, case-insensitive). |
-| `scan.ocr` | `false` | Also OCR kept frames (needs `pip install "rushes[ocr]"`). |
+| `scan.ocr` | `false` | Also OCR kept frames of every picture rush: the main rush and, when the take has one, the camera (needs `pip install "rushes[ocr]"`). Each rush adds one OCR pass, so a take with a camera takes about twice as long to scan. |
 | `scan.redact` | `true` | An on-screen hit (OCR) is blurred in the render and listed in `qa.json` (masked) instead of failing the run. With `false` an OCR hit fails the run like a transcript hit. |
 | `scan.redact_pad` | `0.01` | Margin added around a blurred OCR hit, as a share of the frame. |
 | `scan.on_hit` | `"fail"` | `fail` stops the run before render. `warn` reports and continues. `cut` drops the sentence, rebuilds the EDL and continues. |
 
 ## Inputs and outputs
 
-- Input: `work/edl.json`, `work/sentences.json`, `work/ingest.json` (OCR samples the main rush at its picture offset).
+- Input: `work/edl.json`, `work/sentences.json`, `work/ingest.json` (OCR samples each picture rush at its own picture offset).
 - `work/scan.json`: `{enabled, policy, hits, review}`. Each hit has a kind (`secret`, `pii`, `word`), the rule name, the matched text, and the sentence id or source time.
-- With `on_hit = "cut"` the stage rewrites `work/edl.json` without the hit sentences.
-- `work/redact.json`: `{boxes: [{rush, t0, t1, x, y, w, h, origin}]}`. Boxes are normalised to the source frame; `t0`/`t1` are **output** seconds (source time mapped through the EDL, so a hit that spans a cut becomes one box per kept piece). `origin` is `ocr` or `edits`. OCR boxes are padded by `scan.redact_pad`; boxes from `edits.json` are used as given.
+- With `on_hit = "cut"` the stage rewrites `work/edl.json` without the hit sentences. It checks every sentence of the transcript, not only the kept ones, and records the dropped ones in `work/scan.json` (`dropped_sentences`, with the `transcript_digest` they belong to). The cut applies them after every `keep` in `edits.json`, so a keep cannot bring a sentence with a secret back, and a cut re-run leaves it out too.
+- `work/scan.json` `prohibited`: the source spans `[t0, t1, why]` no output may read (`scan` for a dropped sentence, `redact` for a redaction box).
+- `work/redact.json`: `{boxes: [{rush, t0, t1, x, y, w, h, origin}]}`. Boxes are normalised to the source frame; `t0`/`t1` are **output** seconds (source time mapped through the EDL, so a hit that spans a cut becomes one box per kept piece). `origin` is `ocr` or `edits`. `rush` is the member the box blurs: `main`, or `cam` (blurred in the picture-in-picture). OCR boxes are padded by `scan.redact_pad`; boxes from `edits.json` are used as given.
 - `work/scan.json` also has `redacted`: the blurred hits with their rule and a masked match (the fixed placeholder `[masked]`: neither text nor length); the secret text is not written for them. `qa` lists them under `info.redactions`.
-- `work/scan_frames/` holds the frames used for OCR.
+- `work/scan.json` `coverage`: `{transcript: "complete", ocr: {<rush>: "off" | "sampled" | "failed"}}`. `failed` means OCR was on but no engine is installed: that rush was not checked, which is never the same as "nothing found".
+- `work/scan_frames/` holds the frames used for OCR (`cam-` in front for the camera rush).
 
 `qa` fails the `scan_clean` gate when `review` is not empty. Matched secrets are written to `work/scan.json`, so treat the work folder as sensitive.
 
 ## Manual redaction boxes
 
-Add `redact` to `edits.json` (source seconds, normalised box). They are blurred even when OCR is off, and are used as given (no pad):
+Add `redact` to `edits.json` (source seconds, normalised box). `rush` names the member (`main`, `cam`, or the rush's file name); a name that is not a picture rush of the take fails the scan rather than leaving the box out. They are blurred even when OCR is off, and are used as given (no pad):
 
 ```json
 {"redact": [{"rush": "main", "t0": 12.0, "t1": 15.5, "x": 0.1, "y": 0.2, "w": 0.3, "h": 0.05}]}
@@ -66,7 +68,7 @@ Limits: on-screen redaction needs `scan.ocr = true`; a secret spoken in the tran
 
 ## GPU and hardware
 
-CPU in v0.1. OCR runs on the default ONNX Runtime provider. The hardware table lists ONNX backends for this stage (cuda, rocm, directml, metal, openvino, cpu), but the stage does not select among them yet.
+OCR runs on the default ONNX Runtime provider. The hardware table lists ONNX backends for this stage (cuda, rocm, directml, metal, openvino, cpu), but the stage does not select among them yet.
 
 ## How to drive it
 

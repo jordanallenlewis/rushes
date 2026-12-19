@@ -208,35 +208,123 @@ def test_picture_layer_without_its_stage_module_records_a_reason(ctx_factory, mo
     assert g == {} and "not checked" in info["picture_gates"]["fakepic"]
 
 
-@pytest.mark.parametrize(("lag_ms", "passes"), [(-133, True), (-33, False)])
-def test_lip_sync_gate_uses_natural_lead_and_two_frame_tolerance(ctx_factory, monkeypatch, lag_ms, passes):
+def _probe_reading(lags: dict[str, int], strong: bool = True):
+    """A fake ``sync_probe.measure``: every window of file ``video`` reads ``lags[video.name]`` frames (30 fps probe)."""
+
+    def measure(video, *_a, ranges=None, **_k):
+        lag = lags[Path(video).name]
+        corr = 0.4 if strong else 0.05
+        rows = [
+            {
+                "t": round(t, 2),
+                "duration": round(d, 2),
+                "lag_frames": lag,
+                "lag_ms": round(lag * 1000 / 30),
+                "corr": corr,
+                "peak_ratio": 3,
+                "face": 1,
+            }
+            for t, d in ranges
+        ]
+        good = rows if strong else []
+        return {
+            "windows": rows,
+            "used": len(good),
+            "lag_ms": round(lag * 1000 / 30) if good else None,
+            "spread_frames": 0 if good else None,
+            "signal": "jawOpen",
+            "low_confidence": False,
+        }
+
+    return measure
+
+
+def _lip_run(ctx, delay_ms: float = 0.0):
+    """A cam presenter, two 12 s pieces of it full frame, the cam 2 s ahead of the take clock."""
     from rushes.stages import qa
 
-    rows = [
-        {"t": i * 7, "duration": 6, "lag_frames": -4, "lag_ms": lag_ms, "corr": 0.4, "peak_ratio": 3, "face": 1} for i in range(2)
-    ]
-    measured = {
-        "windows": rows,
-        "used": 2,
-        "lag_ms": lag_ms,
-        "spread_frames": 0,
-        "signal": "jawOpen",
-        "low_confidence": False,
-    }
-    monkeypatch.setattr("rushes.models.model_path", lambda _name: Path("face-landmarker.task"))
-    monkeypatch.setattr("rushes.sync_probe.measure", lambda *_a, **_k: measured)
-    ctx = ctx_factory()
     r = qa.QARun(ctx=ctx, Q={}, master=Path("master.mp4"), probe={})
+    pieces = [
+        {"rush": "main", "src0": 10.0, "src1": 22.0, "out0": 0.0, "out1": 12.0, "f0": 0, "f1": 360},
+        {"rush": "main", "src0": 40.0, "src1": 52.0, "out0": 12.0, "out1": 24.0, "f0": 360, "f1": 720},
+    ]
     r._arts |= {
-        "work/edl.json": {"out_fps": 30.0},
+        "work/edl.json": {"out_fps": 30.0, "pieces": pieces},
         "out/master.json": {"intro_frames": 0},
-        "work/layout.json": {"appearances": [{"body": [0, 360]}]},
-        "work/ingest.json": {"main": "main.mp4", "cam": "cam.mp4", "video_delays": {"cam": {"video_delay_ms": 300}}},
+        "work/layout.json": {"appearances": [{"body": [0, 720]}]},
+        "work/ingest.json": {
+            "main": "main.mp4",
+            "cam": "cam.mp4",
+            "offsets": {"cam": 2.0},
+            "video_delays": {"cam": {"video_delay_ms": delay_ms}},
+        },
     }
+    return r
+
+
+def test_lip_sync_windows_map_master_time_back_to_the_source_through_the_edl():
+    """A body across a cut gives one window per piece (never one across the cut), each with its take time."""
+    from rushes.stages import qa
+
+    pieces = [
+        {"rush": "main", "src0": 10.0, "src1": 18.0, "out0": 0.0, "out1": 8.0, "f0": 0, "f1": 240},
+        {"rush": "main", "src0": 30.0, "src1": 34.0, "out0": 8.0, "out1": 12.0, "f0": 240, "f1": 360},  # 4 s: too short
+        {"rush": "main", "src0": 50.0, "src1": 70.0, "out0": 12.0, "out1": 32.0, "f0": 360, "f1": 960},
+    ]
+    got = qa.lip_sync_windows({"appearances": [{"body": [0, 960]}]}, {"pieces": pieces}, 30.0, 0.5)
+    assert got == [(0.5, 8.0, 10.0), (16.5, 12.0, 54.0)]  # (master start, seconds, take start); 12 s around the centre
+
+
+@pytest.mark.parametrize(("master", "source", "passes"), [(-10, -10, True), (-10, -4, False), (-4, -4, True), (-2, -4, True)])
+def test_lip_sync_fails_only_on_what_the_render_adds(ctx_factory, monkeypatch, master, source, passes):
+    """#425: a source whose own probe reads far off (-333 ms) with an exact render passes; a render that shifts the
+    picture by 200 ms fails, whatever the source reads; two frames (67 ms) is the tolerance."""
+    from rushes.stages import qa
+
+    seen = []
+    measure = _probe_reading({"master.mp4": master, "cam.mp4": source})
+    monkeypatch.setattr("rushes.models.model_path", lambda _name: Path("face-landmarker.task"))
+    monkeypatch.setattr(
+        "rushes.sync_probe.measure",
+        lambda video, *a, **k: seen.append((Path(video).name, k["ranges"])) or measure(video, *a, **k),
+    )
+    r = _lip_run(ctx_factory())
     qa.lip_sync_gate(r)
-    assert r.gates["lip_sync"] is passes
-    if not passes:
-        assert r.info["lip_sync"]["suggested_override"] == "rushes.cam.video_delay_ms = 400"
+    assert r.gates["lip_sync"] is passes, r.info["lip_sync"]
+    assert seen == [("master.mp4", [(0.0, 12.0), (12.0, 12.0)]), ("cam.mp4", [(12.0, 12.0), (42.0, 12.0)])]
+    info = r.info["lip_sync"]
+    assert info["master_lag_ms"] == round(master * 1000 / 30) and info["source_lag_ms"] == round(source * 1000 / 30)
+    assert info["render_shift_ms"] == round((master - source) * 1000 / 30)
+    assert "suggested_override" not in info  # the source's own reading is ingest's advice, never a QA fix
+
+
+def test_lip_sync_expects_the_picture_delay_ingest_applied(ctx_factory, monkeypatch):
+    """A 300 ms picture delay moves the master's reading 300 ms earlier than the source's: that is no render error."""
+    from rushes.stages import qa
+
+    monkeypatch.setattr("rushes.models.model_path", lambda _name: Path("face-landmarker.task"))
+    monkeypatch.setattr("rushes.sync_probe.measure", _probe_reading({"master.mp4": -4, "cam.mp4": 5}))
+    r = _lip_run(ctx_factory(), delay_ms=300)
+    qa.lip_sync_gate(r)
+    assert r.gates["lip_sync"] is True and r.info["lip_sync"]["expected_difference_ms"] == -300
+    monkeypatch.setattr("rushes.sync_probe.measure", _probe_reading({"master.mp4": 5, "cam.mp4": 5}))
+    r = _lip_run(ctx_factory(), delay_ms=300)  # the delay was asked for but the render did not apply it
+    qa.lip_sync_gate(r)
+    assert r.gates["lip_sync"] is False and r.info["lip_sync"]["render_shift_ms"] == 300
+
+
+def test_lip_sync_is_not_checked_without_a_confident_source_reading(ctx_factory, monkeypatch):
+    from rushes.stages import qa
+
+    real = _probe_reading({"master.mp4": -10})
+    weak = _probe_reading({"cam.mp4": -4}, strong=False)
+    monkeypatch.setattr("rushes.models.model_path", lambda _name: Path("face-landmarker.task"))
+    monkeypatch.setattr(
+        "rushes.sync_probe.measure", lambda v, *a, **k: (real if Path(v).name == "master.mp4" else weak)(v, *a, **k)
+    )
+    r = _lip_run(ctx_factory())
+    qa.lip_sync_gate(r)
+    assert "lip_sync" not in r.gates and r.info["lip_sync"]["status"] == "not checked"
 
 
 def test_lip_sync_gate_uses_edl_presenter_when_talking_head_has_no_layout_appearances(tmp_path, monkeypatch):
@@ -254,9 +342,9 @@ def test_lip_sync_gate_uses_edl_presenter_when_talking_head_has_no_layout_appear
     }
     seen = {}
 
-    def measure(_master, **kwargs):
-        seen["ranges"] = kwargs["ranges"]
-        return measured
+    def measure(video, **kwargs):
+        seen[Path(video).name] = kwargs["ranges"]
+        return measured | {"windows": [measured["windows"][0] | {"t": kwargs["ranges"][0][0]}]}
 
     monkeypatch.setattr("rushes.models.model_path", lambda _name: Path("face-landmarker.task"))
     monkeypatch.setattr("rushes.sync_probe.measure", measure)
@@ -270,6 +358,7 @@ def test_lip_sync_gate_uses_edl_presenter_when_talking_head_has_no_layout_appear
             "pieces": [{"rush": "main", "src0": 1.0, "src1": 9.0, "out0": 0.0, "out1": 8.0, "f0": 0, "f1": 240}],
         },
         "out/master.json": {"intro_frames": 0},
+        "work/ingest.json": {"main": "main.mp4"},
         "work/picture.json": {"layout": "single"},
         "work/layout.json": {"appearances": []},
         "work/analysis.json": {
@@ -283,7 +372,7 @@ def test_lip_sync_gate_uses_edl_presenter_when_talking_head_has_no_layout_appear
     }
     qa.lip_sync_gate(r)
     assert r.gates["lip_sync"] is True
-    assert seen["ranges"] == [(0.0, 8.0)]
+    assert seen == {"master.mp4": [(0.0, 8.0)], "main.mp4": [(1.0, 8.0)]}
 
 
 # ------------------------------------------------------------------------------------------------ overlays
