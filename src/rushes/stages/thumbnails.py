@@ -636,10 +636,20 @@ def _subject_source(candidate: dict, still_records: list[dict], role: str) -> di
     return source
 
 
+def table(settings: dict, name: str) -> dict:
+    """The ``[thumbnails.<name>]`` table out of ``ctx.profile.section("thumbnails")``: a profile file loads it
+    flattened (``band.series_text``), a value set as a whole (``--set``, an API caller) is a dict; both merge, the
+    flattened keys winning."""
+    out = dict(settings.get(name) or {}) if isinstance(settings.get(name), dict) else {}
+    prefix = name + "."
+    out.update({key[len(prefix) :]: value for key, value in settings.items() if key.startswith(prefix)})
+    return out
+
+
 def thumbnail_style(setting: str, rows: list[dict], has_face: bool) -> str:
-    """``face`` or ``band``: ``auto`` takes the headline band when the take has no presenter frame that passes the
-    face gates (no face, or none flattering), else the face-led design."""
-    if setting in ("face", "band"):
+    """``face``, ``band`` or ``poster``: ``auto`` takes the headline band when the take has no presenter frame that
+    passes the face gates (no face, or none flattering), else the face-led design."""
+    if setting in ("face", "band", "poster"):
         return setting
     flattering = has_face and any(frame_flattering(row)[0] for row in rows)
     return "face" if flattering else "band"
@@ -701,15 +711,26 @@ def _band_thumbnails(
     canvas: tuple[int, int],
     work: Path,
     count: int,
+    style: str = "band",
 ) -> tuple[list[dict], float]:
-    """The headline-band style (`rushes.thumbs.band`): one real frame per candidate, one band, one line."""
+    """The headline-band style (`rushes.thumbs.band`): one real frame per candidate, one band, one line; or, with
+    ``style = "poster"``, the same frames with one to three big words straight on the picture (`rushes.thumbs.poster`)."""
     from ..thumbs.band import fallback_headlines, headline_words, render_band  # noqa: PLC0415
     from ..thumbs.cutout import detect_faces  # noqa: PLC0415
+    from ..thumbs.poster import render_poster, resolve_font  # noqa: PLC0415
 
     settings = ctx.profile.section("thumbnails")
-    band = dict(settings.get("band") or {})
+    band = table(settings, "band")
+    poster = table(settings, "poster")
+    if style == "poster":  # the poster's fixed text plays the series text's part
+        band = {"series_text": str(poster.get("text") or "")}
+        look = str(poster.get("look") or "bold")
+        brand_font = str(ctx.p("brand_values.font", "") or "")
+        font_path, font_note = resolve_font(str(poster.get("font") or brand_font), ctx.profile.path.parent, look)
     frames = _band_frames(rows, rush, exposure, broll, work, count, int(settings.get("min_phash_distance", 10)))
     notes: list[str] = []
+    if style == "poster" and font_note:
+        notes.append(font_note)
     if not frames:
         notes.append("no usable real frame: the procedural plate was used")
         plate = _procedural_plate(ctx, title, canvas, work, 0)
@@ -751,15 +772,32 @@ def _band_thumbnails(
         else:
             line_words, accent = fallbacks[(index - 1) % len(fallbacks)]
         render_started = time.monotonic()
-        result = render_band(
-            np.asarray(image, np.uint8),
-            canvas,
-            line_words,
-            accent,
-            faces=faces,
-            position=str(band.get("position") or "auto"),
-            accent=str(band.get("accent") or "auto"),
-        )
+        if style == "poster":
+            result = render_poster(
+                np.asarray(image, np.uint8),
+                canvas,
+                line_words,
+                accent,
+                faces=faces,
+                look=look,
+                position=str(poster.get("position") or "auto"),
+                accent=str(poster.get("accent") or "auto"),
+                font=font_path,
+                number=str(poster.get("number") or ""),
+                crop=str(poster.get("crop") or "frame"),
+                max_words=int(poster.get("max_words") or 3),
+            )
+            line_words = list(result.brief["text"]["words"])  # the words it kept (at most max_words)
+        else:
+            result = render_band(
+                np.asarray(image, np.uint8),
+                canvas,
+                line_words,
+                accent,
+                faces=faces,
+                position=str(band.get("position") or "auto"),
+                accent=str(band.get("accent") or "auto"),
+            )
         render_seconds += time.monotonic() - render_started
         output = ctx.o(f"thumbnail_{index}.jpg")
         output.parent.mkdir(parents=True, exist_ok=True)
@@ -769,7 +807,7 @@ def _band_thumbnails(
         headline = " ".join(line_words)
         prior_headlines.append(headline)
         prior_directions.append({"headline": headline, "plate": item["kind"], "subject_side": None, "mood": None})
-        reasons = [f"band gate failed: {name.replace('_', ' ')}" for name, ok in result.gates.items() if not ok]
+        reasons = [f"{style} gate failed: {name.replace('_', ' ')}" for name, ok in result.gates.items() if not ok]
         if creative.source == "fallback" and not series:
             reasons.append("no creative model answered: the headline comes from the edit's own cards or title")
         if item["kind"] == "procedural":
@@ -780,7 +818,7 @@ def _band_thumbnails(
                 "brief": str(brief_file),
                 "source_t": item["t"],
                 "subject_role": None,
-                "layout": "band",
+                "layout": style,
                 "text": headline,
                 "creative": _creative_record(creative),
                 "cutout": None,
@@ -852,7 +890,7 @@ def _staged_thumbnails(
     if not concepts.concepts:
         return None, f"no concept: {concepts.reason}"
     settings = ctx.profile.section("thumbnails")
-    score_limits = settings.get("score") or {}
+    score_limits = table(settings, "score")
     limits = {
         **staged_module.LIMITS,
         **{key: float(score_limits[key]) for key in ("min_text_px_320", "min_text_contrast") if key in score_limits},
@@ -1066,9 +1104,9 @@ def thumbnails(ctx: Ctx) -> None:
     style_setting = str(settings.get("style", "face") or "face")
     still_candidates: list[dict] = []
     still_records: list[dict] = []
-    if style_setting == "band":  # the headline band is a full-bleed real frame: it has no place for a cut-out still
+    if style_setting in ("band", "poster"):  # a full-bleed real frame: no place for a cut-out still
         if ctx.p("thumbnails.subject_still", []):
-            log("WARNING: thumbnails: thumbnails.subject_still is not used by the headline band style (style = band)")
+            log(f"WARNING: thumbnails: thumbnails.subject_still is not used by the {style_setting} style")
     else:
         report(0.0, "checking the supplied subject stills")
         face_samples = [sample for sample in presenter.get("faces") or [] if sample.get("box")]
@@ -1100,8 +1138,8 @@ def thumbnails(ctx: Ctx) -> None:
         rows.insert(0, {"t": float(manual) + offset, "manual": True, "limits": limits})
     # A supplied still that passed is a flattering face, so auto keeps the face-led design.
     style = "face" if still_candidates else thumbnail_style(style_setting, rows, bool(presenter.get("faces")))
-    if style == "band":
-        report(PICK_SHARE, "picked frames for the headline band")
+    if style in ("band", "poster"):
+        report(PICK_SHARE, f"picked frames for the {'headline band' if style == 'band' else 'poster'}")
         band_started = time.monotonic()
         cards, render_seconds = _band_thumbnails(
             ctx,
@@ -1117,6 +1155,7 @@ def thumbnails(ctx: Ctx) -> None:
             canvas=(width, height),
             work=work,
             count=count,
+            style=style,
         )
         timings = {
             "pick": band_started - pick_started + (time.monotonic() - band_started - render_seconds),
@@ -1368,7 +1407,7 @@ def thumbnails(ctx: Ctx) -> None:
         feed_score = score_candidate(
             rendered.image,
             layout_from_render(assembled.brief, rendered, face_present=bool(candidate["face_present"]) and has_matte),
-            settings.get("score"),
+            table(settings, "score") or None,
         )
         score_seconds += time.monotonic() - scored_at
         gates.update(feed_score["gates"])

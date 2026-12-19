@@ -1,0 +1,1 @@
+A `graphics.callouts` entry can be placed at a moment of the recording (`at`, in seconds) instead of a spoken phrase, so footage with little or no speech gets its labels and figures too; a moment the edit leaves out is skipped with the reason.

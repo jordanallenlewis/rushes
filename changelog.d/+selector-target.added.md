@@ -1,0 +1,1 @@
+With `cut.selector = "earned-value"`, `cut.selector_target_s` brings a long talk to about a set length (for example 60 s from a 30 minute interview): each chapter keeps its share of the runtime, filled with its highest-value whole sentences, the opening and the ending kept.

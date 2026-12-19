@@ -4,6 +4,8 @@ Engines:
   words        kept sentences -> pieces cut on word boundaries with breath/beat padding (needs a transcript)
   silence      ffmpeg silencedetect on the master audio (no transcript needed)
   auto-editor  auto-editor's audio analysis, read back from its v3 timeline export
+  highlights   the best cut.target_s seconds by picture activity, sound and speech (rushes.highlights; no transcript
+               needed, whole sentences kept)
   none         keep everything
 
 Every engine's result goes through the same validator: whole sentences only, no boundary inside a kept word, no pause
@@ -19,7 +21,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .. import decisions, privacy, selector
+from .. import decisions, highlights, privacy, selector
 from .. import edges as edgelib
 from .. import holds as holdslib
 from .. import trims as trimlib
@@ -35,7 +37,7 @@ from ..pipeline import Ctx, StageFailed, stage
 from ..templates import load_spec
 from ..templates import resolve as resolve_template
 from ..timeline import frame_pieces, from_dicts, master_offset_s, planned_bumpers, to_output
-from ..util import jload, log, run, stderr_of, which
+from ..util import jload, jsave, log, run, stderr_of, which
 
 CUT_FLAGS = {"retake", "filler", "editor", "fragment", "false_start", "tangent", "aside_to_editor", "scan"}
 
@@ -117,6 +119,33 @@ def silence_pieces(wav: Path, duration: float, E: dict, db: float) -> list[dict]
         else:
             out.append({"src0": a, "src1": b, "sids": []})
     return out
+
+
+def highlight_pieces(ctx: Ctx, duration: float, sents: list[dict]) -> list[dict]:
+    """The highlights engine (``rushes.highlights``): ``cut.target_s`` seconds of the best shots by picture activity
+    (work/analysis.json), sound (work/voice.wav) and speech, never splitting a sentence. Writes work/highlights.json."""
+    main: dict = {}
+    if ctx.w("analysis.json").exists():
+        try:
+            main = (jload(ctx.w("analysis.json")).get("rushes") or {}).get("main") or {}
+        except Exception:  # noqa: BLE001 - without the picture signal the sound and the speech still choose
+            main = {}
+    env = trimlib.envelope_file(ctx.w("voice.wav"), edgelib.HOP) if ctx.w("voice.wav").exists() else None
+    sig = highlights.signals(duration, activity=main.get("activity") or [], envelope=env, hop=edgelib.HOP, sentences=sents)
+    score, used = highlights.scores(sig)
+    target = float(ctx.p("cut.target_s", 60.0))
+    lo, hi = float(ctx.p("cut.shot_min_s", 2.0)), float(ctx.p("cut.shot_max_s", 6.0))
+    scenes = [float(x["t"]) for x in main.get("scenes") or []]
+    pieces = highlights.choose(duration, score, target_s=target, shot_min_s=lo, shot_max_s=hi, scenes=scenes, sentences=sents)
+    jsave(
+        ctx.w("highlights.json"),
+        {"target_s": target, "shot_s": [lo, hi], "weights": used, "shots": pieces, "source_s": round(duration, 3)},
+    )
+    log(
+        f"cut (highlights): {len(pieces)} shots, {sum(p['src1'] - p['src0'] for p in pieces):.1f}s of {duration:.1f}s "
+        f"(target {target:g}s; signals {', '.join(f'{k} {v:.2f}' for k, v in used.items()) or 'none: the take start'})"
+    )
+    return [{k: p[k] for k in ("src0", "src1", "sids")} for p in pieces]
 
 
 def auto_editor_pieces(src: Path, ctx: Ctx, E: dict, db: float) -> list[dict]:
@@ -1021,6 +1050,14 @@ def build_edl(
         pieces = build_pieces(words, kept, sents, E)
     elif eng == "silence":
         pieces = silence_pieces(ctx.w("voice.wav"), ing["duration"], E, db)
+        if not pieces:  # a quiet take with no words: everything reads as silence; keep it rather than end empty
+            pieces = [{"src0": 0.0, "src1": ing["duration"], "sids": [s["id"] for s in sents]}]
+            warn_edges.append(
+                f"silence engine: nothing in the take is louder than cut.silence_db ({db:g} dB), so the whole take is "
+                'kept; lower cut.silence_db, or set cut.engine = "highlights" to choose the best moments'
+            )
+    elif eng == "highlights":
+        pieces = highlight_pieces(ctx, ing["duration"], sents)
     elif eng == "auto-editor":
         pieces = auto_editor_pieces(ctx.w("voice.wav"), ctx, E, db)
     else:
@@ -1213,6 +1250,8 @@ def build_edl(
         intro_s, outro_s = planned_bumpers(prefix_intro, ctx.p("render.outro"), out_fps)
         if intro_s or outro_s:
             edl["master_offset_s"], edl["master_tail_s"] = intro_s, outro_s
+        if eng == "highlights" and (fade := float(ctx.p("cut.edge_fade", 0.0))):
+            edl["fade_in_s"] = edl["fade_out_s"] = fade  # shots start and end mid-action: fade up from and down to black
     if intro is not None:
         edl["intro"] = intro
     if scan_dropped := sorted(prohibit & {s["id"] for s in sents}):
@@ -1340,7 +1379,7 @@ def end_card_hold(ctx: Ctx) -> float:
         "work/qa-heal.json",
     ],
     tool="ffmpeg",
-    writes=["work/auto-editor.v3", "work/selection.json", "out/timeline.edl", "out/timeline.otio"],
+    writes=["work/auto-editor.v3", "work/selection.json", "work/highlights.json", "out/timeline.edl", "out/timeline.otio"],
 )
 def cut(ctx: Ctx) -> None:
     """Build the EDL (word-boundary, silence or auto-editor engine), validate it, place chapters, export an editable timeline."""

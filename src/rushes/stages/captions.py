@@ -1532,6 +1532,33 @@ def accent_marks(words: Sequence[Sequence], C: dict) -> set[int]:
 
 
 HIGHLIGHTS = ("spoken", "keywords", "both")
+ANIMATIONS = ("none", "fade", "pop", "bounce", "rise")
+
+
+def display_case(chunks: list[list[list]], C: dict) -> list[list[list]]:
+    """The burned-in text in ``captions.case`` (upper or lower; the cue files keep the words as spoken)."""
+    case = str(C.get("case") or "as_spoken")
+    if case not in ("upper", "lower"):
+        return chunks
+    f = str.upper if case == "upper" else str.lower
+    return [[[*w[:2], f(str(w[2])), *w[3:]] for w in c] for c in chunks]
+
+
+def entrance(C: dict, x: int, y: int, fs: int) -> tuple[str, int]:
+    """A caption's entrance (``captions.animate``) drawn at ``\\pos(x, y)`` (bottom centre): (ASS override tags, fade-in
+    ms; 0 = the default). fade = a slow 250 ms fade-in; pop = from 80 % scale to full in 120 ms; bounce = from 70 %
+    past full (112 %) and back in 220 ms; rise = up from 0.6 font sizes lower over 180 ms while it fades in. The
+    baseline it settles on is the placed one. none: no tags (the 80 ms block fades stay)."""
+    anim = str(C.get("animate") or "none")
+    if anim == "fade":
+        return "", 250
+    if anim == "pop":
+        return "\\fscx80\\fscy80\\t(0,120,\\fscx100\\fscy100)", 0
+    if anim == "bounce":
+        return "\\fscx70\\fscy70\\t(0,110,\\fscx112\\fscy112)\\t(110,220,\\fscx100\\fscy100)", 0
+    if anim == "rise":
+        return f"\\move({x},{y + round(0.6 * fs)},{x},{y},0,180)", 180
+    return "", 0
 
 
 def highlight_mode(C: dict) -> str:
@@ -1572,6 +1599,7 @@ def build_subs(
     (``frame_ms``), so the gap libass shows between cues is exactly the frames ``cue_frames`` planned. ``cx`` centres the
     block elsewhere than the middle (a Short keeps it clear of the right-hand platform buttons)."""
     C, B = ctx_cfg["captions"], ctx_cfg["brand"]
+    chunks = display_case(chunks, C)
     rules = rules or reading_rules(C)
     frs = cue_frames(chunks, rules, runtime, pictures)
     tails = picture_tails(chunks, rules, runtime, pictures, frs)
@@ -1619,6 +1647,19 @@ def build_subs(
         x = round(W * float(p["cx"])) if p and p.get("cx", 0.5) != 0.5 else (W // 2 if cx is None else cx)
         return f"{{\\an2\\pos({x},{y}){blur if glow else soft}}}", "CapHalo" if glow else "Cap"
 
+    def enter(pos: str, fade_out: int = 0, fade_in: int = 0) -> str:
+        """``pos`` with the cue's entrance (``captions.animate``) and its fades (``fade_in`` / ``fade_out`` ms, the
+        block fades; an animated fade-in replaces ``fade_in``); rise replaces the fixed position with a move."""
+        m = re.match(r"\{\\an2\\pos\((-?\d+),(-?\d+)\)", pos)
+        tags, fin = entrance(C, int(m.group(1)), int(m.group(2)), fs) if m else ("", 0)
+        if m and "\\move(" in tags:
+            pos = pos.replace(m.group(0), "{\\an2", 1)
+        fin = fin or fade_in
+        fad = f"{{\\fad({fin},{fade_out})}}" if fin or fade_out else ""
+        return pos[:-1] + tags + "}" + fad
+
+    word_mode = str(C.get("show") or "cue") == "word"
+
     ass_c = lambda h: f"&H00{h[4:6]}{h[2:4]}{h[0:2]}&"  # noqa: E731  (ASS colours are BGR)
     mode = highlight_mode(C)
     explicit = str(C.get("highlight") or "auto") in HIGHLIGHTS
@@ -1664,7 +1705,7 @@ def build_subs(
                 )
             )
         marks = accent_marks([x for ln in lines for x in ln], C) if mode != "spoken" else set()
-        if mode == "keywords":
+        if mode == "keywords" and not word_mode:
             if marks:
                 rows, k = [], 0
                 for ln in lines:
@@ -1678,8 +1719,7 @@ def build_subs(
                 text = "\\N".join(esc(" ".join(x[2] for x in ln)) for ln in lines)
             fin = 0 if ci > 0 and touch[ci - 1] else 80
             fout = 0 if ci in tails or ci < len(touch) and touch[ci] else 80
-            fad = f"{{\\fad({fin},{fout})}}" if fin or fout else ""
-            subs.append(pysubs2.SSAEvent(start=ms(f0), end=ms(f1), style=sty, layer=1, text=pos + fad + text))
+            subs.append(pysubs2.SSAEvent(start=ms(f0), end=ms(f1), style=sty, layer=1, text=enter(pos, fout, fin) + text))
             if ci in tails:
                 tpos, tsty = at(ci, True)
                 tout = 0 if ci < len(touch) and touch[ci] else 80
@@ -1695,6 +1735,12 @@ def build_subs(
             s1 = at_f(flat[i + 1][0]) if i + 1 < len(flat) else f1
             if s1 <= s0:
                 continue
+            if word_mode:  # only the spoken word, each one entering on its own (keywords keep their colour)
+                one = esc(w[2])
+                text = f"{{\\1c{mark_ass}}}{one}" if i in marks else one
+                subs.append(pysubs2.SSAEvent(start=ms(s0), end=ms(s1), style=sty, layer=1, text=enter(pos) + text))
+                last = text
+                continue
             parts, k = [], 0
             for ln in lines:
                 seg = []
@@ -1705,7 +1751,8 @@ def build_subs(
                     seg.append(f"{{\\1c{tint}}}{esc(x[2])}{{\\1c{txt_ass}}}" if tint else esc(x[2]))
                     k += 1
                 parts.append(" ".join(seg))
-            subs.append(pysubs2.SSAEvent(start=ms(s0), end=ms(s1), style=sty, layer=1, text=pos + "\\N".join(parts)))
+            lead = enter(pos) if i == 0 else pos  # the line enters once; the active word then only changes colour
+            subs.append(pysubs2.SSAEvent(start=ms(s0), end=ms(s1), style=sty, layer=1, text=lead + "\\N".join(parts)))
             last = "\\N".join(parts)
         if ci in tails and flat and last:  # a picture change inside the last word: same line, same lit word, new baseline
             tpos, tsty = at(ci, True)
@@ -2238,13 +2285,14 @@ def captions(ctx: Ctx) -> None:
     pictures = picture_changes(bspans)  # a cue never shows a sliver over the B-roll before or after its own
     frs = cue_frames(chunks, rules, runtime, pictures)
     times = cue_times(chunks, rules, runtime, pictures)
+    shown = display_case(chunks, C)  # placement measures the text as it is burned in (captions.case)
     cue_list = [
         {
             "t0": times[ci][0],
             "t1": times[ci][1],
             "lines": [" ".join(x[2] for x in ln) for ln in split_lines(c, C["max_chars"], C["lines"])],
         }
-        for ci, c in enumerate(chunks)
+        for ci, c in enumerate(shown)
     ]
     analysis = read_artifact(ctx.w("analysis.json"), "analysis") if ctx.w("analysis.json").exists() else None
     ovs = overlays_mod.floating(overlays_mod.load(ctx))  # a B-roll (base layer) is picture, not a box to avoid
@@ -2254,7 +2302,7 @@ def captions(ctx: Ctx) -> None:
     lay = load_layout(ctx)
     pinned = [(float(b["out0"]), float(b["out1"])) for b in bspans]  # the B-roll is the content: captions stay low
     segs = load_segments(ctx)  # the base picture's camera moves: faces sit where the moved frame shows them
-    rewrap = lambda ci, m: [" ".join(x[2] for x in ln) for ln in split_lines(chunks[ci], m, C["lines"])]  # noqa: E731
+    rewrap = lambda ci, m: [" ".join(x[2] for x in ln) for ln in split_lines(shown[ci], m, C["lines"])]  # noqa: E731
     faces = layout_faces(analysis, pieces, lay, segs=segs, hidden=broll_hidden(bspans, fps))
     brand = cfg["brand"]  # boxes follow the text as the style's own font draws it (libass), not a per-character guess
     measure = text_measurer(str(brand.get("font") or "DejaVu Sans"), bool(C.get("bold", False)), str(brand.get("font_dir") or ""))

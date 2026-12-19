@@ -127,6 +127,35 @@ Band gates: one line, at most two accent words, no face box under the band, text
 headline readable at 168x94 (an OCR round trip when an OCR engine is installed, else at least 9 px glyph height).
 A failed gate makes the card `needs_a_look`. The brief is `rushes.thumb-band/1`.
 
+## Poster style
+
+`thumbnails.style = "poster"` puts one to three big words straight on one real frame, with no band, for footage that
+carries the video (an action shot, a landscape, a screen recording). It picks its frames the way the band does and has
+three looks (`thumbnails.poster.look`), so channels of different kinds get different thumbnails:
+
+| Look | Grade | Type |
+|---|---|---|
+| `bold` | contrast 1.1, saturation 1.15, the picture darkened behind the whole block of words, fading out past it | heavy (Anton), white with accent words, on two balanced lines when that makes them clearly bigger |
+| `outline` | the same, with a darker shade | the accent words as hollow letters in a bright glowing stroke, the rest solid white |
+| `thin` | dimmed to 62 %, a little desaturated, a vignette | light, widely spaced type (Inter regular) under a thin accent rule |
+
+- **Words:** at most `max_words` (default 3), upper case. `thumbnails.poster.text = "OUTSIDE THE *STATION*"` fixes
+  the headline (asterisks mark accent words); otherwise the creative headline, else the edit's own cards or title. A
+  longer headline keeps its accent words and the words around them.
+- **Font:** `thumbnails.poster.font` takes `anton` or `inter` (bundled), a font file relative to the profile, or an
+  installed family (looked up with fontconfig's `fc-match`). Empty: the brand font (`brand.toml` `font`) when one is
+  set, so the thumbnail and the captions share a face; else the look's own. A font that cannot be found falls back
+  to the look's own with a notice on the card.
+- **Crop:** `frame` (the whole frame; a face stays in the crop) or `detail`: a close-up on the busiest part of the
+  frame (the highest blurred gradient energy: sparks, a tool, a menu), 60 % of its height.
+- **Number:** `thumbnails.poster.number = "3"` draws a badge with a step or episode number in the accent colour, in
+  the left corner away from the words.
+- **Accent:** the frame's dominant saturated hue, or `#RRGGBB`, lifted towards white until it reaches 4.5:1 against the
+  brightest picture behind the words.
+
+Poster gates: no face box under the words, text contrast at least 4.5:1, and the headline readable at 168x94 (OCR when
+installed, else at least 9 px glyph height). The brief is `rushes.thumb-poster/1`.
+
 ## Gates
 
 The retained gates are independent of the deleted layout system:
