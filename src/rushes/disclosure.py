@@ -51,6 +51,8 @@ OUTBOUND = {
     "rushes.examples:_download": "no take data: downloads example footage",
     "rushes.models:_download": "no take data: downloads model weights",
     "rushes.tools:fetch_node": "no take data: downloads a tool",
+    "rushes.agent.codex:Codex": "not checked: the user starts their own agent program, whose model sees what the Rushes tools return (issue 618)",
+    "rushes.agent.codex:build_argv": "not checked: the user starts their own agent program, whose model sees what the Rushes tools return (issue 618)",
     "rushes.engines.remote:*": "a remote worker the user runs (follow-up issue 514)",
 }
 
