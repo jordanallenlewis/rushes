@@ -261,6 +261,12 @@ SPEC: dict[str, dict[str, tuple]] = {
             {"enum": ["auto", "whisper.cpp", "faster-whisper", "sidecar", "none"]},
         ),
         "model": (S, "Model name for faster-whisper (tiny, base, small, medium, large-v3, large-v3-turbo, distil-*) .", {}),
+        "english_only": (
+            B,
+            "With transcribe.language = en, load the English-only model of tiny, base, small or medium (small -> "
+            "small.en). false: the multilingual model as named.",
+            {},
+        ),
         "whisper_cpp_model": (S, "Path to a ggml model for whisper.cpp (env RUSHES_WHISPER_MODEL overrides).", {}),
         "language": (S, "Spoken language code, or auto.", {}),
         "vocabulary": (

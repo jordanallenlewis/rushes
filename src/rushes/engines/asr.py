@@ -84,6 +84,33 @@ def speech_clips(audio, sample_rate: int = 16000) -> list[dict]:
 
 ASR: Port[AsrReq, AsrRes] = Port("asr", result=AsrRes)
 
+# Hugging Face commits of the faster-whisper model names Rushes uses, so a run downloads (or finds in the cache) the
+# weights it was tested with, not whatever the repository's main branch holds that day. faster-whisper 1.2.1 maps the
+# name to its repo (utils._MODELS; large-v3-turbo now redirects to dropbox-dash/faster-whisper-large-v3-turbo). Checked
+# 2026-12-18 against the Hub API; a name not listed (a distil-* model, a repo id or a local folder) is not pinned.
+MODEL_REVISIONS = {
+    "tiny": "d90ca5fe260221311c53c58e660288d3deb8d356",
+    "tiny.en": "0d3d19a32d3338f10357c0889762bd8d64bbdeba",
+    "base": "ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66",
+    "base.en": "3d3d5dee26484f91867d81cb899cfcf72b96be6c",
+    "small": "536b0662742c02347bc0e980a01041f333bce120",
+    "small.en": "d1d751a5f8271d482d14ca55d9e2deeebbae577f",
+    "medium": "08e178d48790749d25932bbc082711ddcfdfbc4f",
+    "medium.en": "a29b04bd15381511a9af671baec01072039215e3",
+    "large-v3": "edaa852ec7e145841d8ffdb056a99866b5f0a478",
+    "large-v3-turbo": "0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf",
+    "turbo": "0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf",
+}
+ENGLISH_ONLY = ("tiny", "base", "small", "medium")  # sizes that have an English-only .en model
+
+
+def model_for(model: str, language: str, english_only: bool = True) -> str:
+    """The faster-whisper model to load: the English-only ``.en`` variant of tiny/base/small/medium when the take is
+    English (it spelled a names-heavy fixture better: small 0.286 -> small.en 0.214 word error rate with the same
+    vocabulary), else the name as given. Auto-detected language keeps the multilingual model."""
+    lang = language.split("-")[0].lower()
+    return f"{model}.en" if english_only and lang == "en" and model in ENGLISH_ONLY else model
+
 
 def cuda_devices() -> int:
     try:
@@ -180,12 +207,17 @@ def faster_whisper(req: AsrReq, ctx: EngineCtx) -> AsrRes:
     import soundfile as sf  # noqa: PLC0415
 
     device, ctype = ("cuda", "float16") if ctx.backend == "cuda" else ("cpu", "int8")
-    ctx.log(f"faster-whisper {req.model} on {device}/{ctype}")
+    pin = MODEL_REVISIONS.get(req.model)
+    ctx.log(f"faster-whisper {req.model}{f'@{pin[:8]}' if pin else ' (unpinned)'} on {device}/{ctype}")
     from ..stages.transcribe import _quiet_hub  # noqa: PLC0415  (no HF_TOKEN nag while the model loads)
 
     with _quiet_hub():
         model = _aligned_model_class(WhisperModel)(
-            req.model, device=device, compute_type=ctype, download_root=os.environ.get("RUSHES_MODELS")
+            req.model,
+            device=device,
+            compute_type=ctype,
+            download_root=os.environ.get("RUSHES_MODELS"),
+            revision=MODEL_REVISIONS.get(req.model),
         )
     try:
         # Decode here and hand over samples: given a path, faster-whisper decodes through PyAV, whose keyword API

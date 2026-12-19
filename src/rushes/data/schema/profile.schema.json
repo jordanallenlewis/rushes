@@ -510,6 +510,10 @@
      "type": "string",
      "description": "Model name for faster-whisper (tiny, base, small, medium, large-v3, large-v3-turbo, distil-*) ."
     },
+    "english_only": {
+     "type": "boolean",
+     "description": "With transcribe.language = en, load the English-only model of tiny, base, small or medium (small -> small.en). false: the multilingual model as named."
+    },
     "whisper_cpp_model": {
      "type": "string",
      "description": "Path to a ggml model for whisper.cpp (env RUSHES_WHISPER_MODEL overrides)."
