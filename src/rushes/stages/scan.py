@@ -9,6 +9,8 @@ screen is blurred by the render instead of failing the run: the stage writes ``w
 
 from __future__ import annotations
 
+import re
+from collections.abc import Iterable
 from pathlib import Path
 
 from .. import disclosure, privacy
@@ -18,12 +20,15 @@ from ..detect import PII, gitleaks, luhn, scan_text  # noqa: F401 - the text det
 from ..pipeline import TAKE_EDITS, Ctx, StageFailed, stage
 from ..privacy import transcript_digest
 from ..timeline import from_dicts, video_offset_s
-from ..util import log, run
+from ..util import log, run, stderr_of
 
-# One frame every 3 s of kept footage. A hit stands until the neighbouring samples (one step either side): text that
-# appears or goes away between two samples is then still covered. Finding the exact onset by bisection would cost
-# several OCR passes per edge; the conservative window costs nothing but some extra blur.
+# OCR samples of each kept piece (`sample_times`): its first and last frame, a frame every ``[scan] ocr_step`` seconds
+# (default 3), and a frame after every picture change (a scroll, pan, zoom or cut-away: `scene_times`). A hit stands
+# until the neighbouring samples, which did not see the text (`hit_windows`): text that appears or goes away between
+# two samples is then still covered. Finding the exact onset by bisection would cost several OCR passes per edge.
 OCR_STEP = 3.0
+SCENE_THRESHOLD = 0.04  # ffmpeg scene score that counts as a picture change (screen scrolls score about 0.05-0.3)
+SCENE_GAP = 1.0  # at most one scene sample per second: a moving camera must not turn into OCR on every frame
 OCR_WIDTH = 1280
 
 
@@ -65,9 +70,62 @@ def members(ctx: Ctx, edl: dict) -> list[tuple[str, str, float]]:
     return out
 
 
+def sample_times(src0: float, src1: float, step: float, frame: float, scenes: Iterable[float] = ()) -> list[float]:
+    """When to OCR a kept piece ``[src0, src1)``: its first frame, every ``step`` s, its last frame, and each scene
+    change inside it. Sorted; samples closer than half a frame are one."""
+    last = max(src0, src1 - frame)
+    ts = {src0}
+    t = src0 + step
+    while t < last:
+        ts.add(t)
+        t += step
+    ts |= {x for x in scenes if src0 <= x < last}
+    out: list[float] = []
+    for t in sorted(ts):
+        if not out or t - out[-1] >= frame / 2:
+            out.append(t)
+    if last - out[-1] < frame / 2:  # the piece's own edges are always the exact samples
+        out[-1] = last if len(out) > 1 else out[-1]
+    if out[-1] != last:
+        out.append(last)
+    return out
+
+
+def hit_windows(samples: list[float], step: float) -> list[tuple[float, float, float]]:
+    """``(t, from, to)`` per sample: a hit at ``t`` stands from the previous sample to the next one (one ``step``
+    beyond the first and the last), so text seen at ``t`` and not at its neighbours is covered wherever it was."""
+    return [
+        (t, samples[k - 1] if k else t - step, samples[k + 1] if k + 1 < len(samples) else t + step)
+        for k, t in enumerate(samples)
+    ]
+
+
+def scene_times(src: str, t0: float, t1: float, offset: float, threshold: float) -> list[float]:
+    """Take times in ``[t0, t1)`` where the rush's picture changes (ffmpeg's scene score over ``threshold``, on a
+    small proxy), at most one per `SCENE_GAP`."""
+    if threshold <= 0 or t1 <= t0:
+        return []
+    a = max(0.0, t0 + offset)
+    err = stderr_of(
+        ["ffmpeg", "-hide_banner", "-nostats", "-ss", f"{a:.3f}", "-t", f"{t1 + offset - a:.3f}", "-i", src, "-an"]
+        + ["-vf", f"scale=160:-2,select='gt(scene,{threshold:g})',showinfo", "-f", "null", "-"]
+    )
+    out: list[float] = []
+    for m in re.finditer(r"pts_time:\s*([0-9.]+)", err):
+        t = a + float(m.group(1)) - offset
+        if t0 <= t < t1 and (not out or t - out[-1] >= SCENE_GAP):
+            out.append(t)
+    return out
+
+
+def ocr_settings(ctx: Ctx) -> tuple[float, float]:
+    """``(step, scene threshold)`` from ``[scan] ocr_step`` and ``ocr_scene``."""
+    return float(ctx.p("scan.ocr_step", OCR_STEP) or OCR_STEP), float(ctx.p("scan.ocr_scene", SCENE_THRESHOLD) or 0.0)
+
+
 def ocr_frames(ctx: Ctx, edl: dict) -> tuple[list[dict], dict[str, str]]:
-    """OCR hits on every member, and the OCR coverage per member: ``sampled`` (a frame every OCR_STEP of kept
-    footage), or ``failed`` when no OCR engine is installed (never read as "nothing found")."""
+    """OCR hits on every member, and the OCR coverage per member: ``sampled`` (`sample_times` of every kept piece),
+    or ``failed`` when no OCR engine is installed (never read as "nothing found")."""
     rushes = members(ctx, edl)
     eng = _ocr_engine()
     if eng is None:
@@ -76,23 +134,25 @@ def ocr_frames(ctx: Ctx, edl: dict) -> tuple[list[dict], dict[str, str]]:
     d = ctx.w("scan_frames")
     d.mkdir(exist_ok=True)
     scan_args = (bool(ctx.p("scan.secrets")), bool(ctx.p("scan.pii")), ctx.p("scan.words"))
+    step, scene = ocr_settings(ctx)
+    frame = 1.0 / float(edl.get("fps") or edl.get("out_fps") or 30.0)
     hits = []
     for role, src, video_offset in rushes:  # the frame shown at Take time t is the rush's VIDEO time t + offset
         tag = "" if role == "main" else f"{role}-"
         for i, p in enumerate(edl["pieces"]):
-            t = p["src0"] + 0.5
-            while t < p["src1"]:
-                f = d / f"{tag}f{i:04d}_{t:.1f}.png"
+            s0, s1 = float(p["src0"]), float(p["src1"])
+            ts = sample_times(s0, s1, step, frame, scene_times(src, s0, s1, video_offset, scene))
+            for t, lo, hi in hit_windows(ts, step):
+                f = d / f"{tag}f{i:04d}_{t:.3f}.png"
                 run(
-                    ["ffmpeg", "-v", "error", "-y", "-ss", f"{max(0.0, t + video_offset):.2f}", "-i", src, "-frames:v", "1"]
+                    ["ffmpeg", "-v", "error", "-y", "-ss", f"{max(0.0, t + video_offset):.3f}", "-i", src, "-frames:v", "1"]
                     + ["-vf", f"scale={OCR_WIDTH}:-2", f]
                 )
-                hits += _ocr_hits(eng, f, t, role, scan_args)
-                t += OCR_STEP
+                hits += _ocr_hits(eng, f, t, role, scan_args, (lo, hi))
     return hits, {role: "sampled" for role, _, _ in rushes}
 
 
-def _ocr_hits(eng, f, t: float, role: str, scan_args: tuple) -> list[dict]:
+def _ocr_hits(eng, f, t: float, role: str, scan_args: tuple, window: tuple[float, float]) -> list[dict]:
     res = eng(str(f))
     txts = list(getattr(res, "txts", None) or [])
     boxes = list(getattr(res, "boxes", None) if getattr(res, "boxes", None) is not None else [])
@@ -103,14 +163,12 @@ def _ocr_hits(eng, f, t: float, role: str, scan_args: tuple) -> list[dict]:
         box = _norm_box(boxes[k], w, h) if k < len(boxes) else None
         for hit in scan_text(line, *scan_args):
             found.add((hit["rule"], hit["match"]))
-            hits.append(
-                dict(hit, source="ocr", rush=role, src_t=round(t, 2), span=[round(t - OCR_STEP, 2), round(t + OCR_STEP, 2)])
-            )
+            hits.append(dict(hit, source="ocr", rush=role, src_t=round(t, 3), span=[round(window[0], 3), round(window[1], 3)]))
             if box:
                 hits[-1]["box"] = box
     for hit in scan_text(" ".join(txts), *scan_args):  # patterns that cross lines: no box, so not blurrable
         if (hit["rule"], hit["match"]) not in found:
-            hits.append(dict(hit, source="ocr", rush=role, src_t=round(t, 2)))
+            hits.append(dict(hit, source="ocr", rush=role, src_t=round(t, 3)))
     return hits
 
 
@@ -183,7 +241,22 @@ def build_redactions(ctx: Ctx, edl: dict, hits: list[dict], blur_hits: bool) -> 
                     rule=h["rule"],
                     kind=h["kind"],
                 )
-    return boxes
+    return _merge(boxes)
+
+
+def _merge(boxes: list[dict]) -> list[dict]:
+    """One box per run of overlapping windows of the same box: denser OCR samples read the same text many times."""
+    out: list[dict] = []
+    last: dict[tuple, dict] = {}
+    for b in sorted(boxes, key=lambda b: (b["t0"], b["t1"])):
+        key = tuple(sorted((k, v) for k, v in b.items() if k not in ("t0", "t1")))
+        prev = last.get(key)
+        if prev is not None and b["t0"] <= prev["t1"]:
+            prev["t1"] = max(prev["t1"], b["t1"])
+            continue
+        last[key] = dict(b)
+        out.append(last[key])
+    return out
 
 
 def _rebuild(ctx: Ctx, edl: dict, drop: set[int]) -> bool:
@@ -197,12 +270,14 @@ def _rebuild(ctx: Ctx, edl: dict, drop: set[int]) -> bool:
     return True
 
 
-def _ocr_detector() -> str:
+def _ocr_detector(ctx: Ctx) -> str:
     """The OCR engine and its version, and the sampling step: part of every OCR coverage record."""
     from importlib.metadata import PackageNotFoundError, version  # noqa: PLC0415
 
     try:
-        return f"rapidocr {version('rapidocr')}, a frame every {OCR_STEP:g} s"
+        step, scene = ocr_settings(ctx)
+        changes = f", scene changes over {scene:g}" if scene > 0 else ""
+        return f"rapidocr {version('rapidocr')}, first and last frame, a frame every {step:g} s{changes}"
     except PackageNotFoundError:
         return "rapidocr absent"
 
@@ -220,7 +295,7 @@ def _records(ctx: Ctx, edl: dict, ocr_cov: dict[str, str]) -> list[dict]:
         state = ocr_cov.get(role, "off")
         digest = rush_hash(Path(src), hashes_memo(ctx.outdir)) if Path(src).exists() else None
         out.append(
-            {"source": digest, "member": role, "modality": "ocr", "interval": spans, "detector": _ocr_detector(),
+            {"source": digest, "member": role, "modality": "ocr", "interval": spans, "detector": _ocr_detector(ctx),
              "policy": disclosure.policy_revision(ctx), "state": state}
         )  # fmt: skip
     return out

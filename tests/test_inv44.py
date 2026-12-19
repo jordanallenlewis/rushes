@@ -114,8 +114,10 @@ def test_every_redaction_reaches_the_member_it_names(boxes):
         edits = [{"rush": r, "t0": t, "t1": t + n, "x": 0.1, "y": 0.1, "w": 0.2, "h": 0.2} for r, t, n in boxes]
         (take / "edits.json").write_text(json.dumps({"redact": edits}))
         out = build_redactions(ctx, read_artifact(ctx.w("edl.json"), "edl"), [], True)
-        want = sorted("main" if r in ("main", "primary") else "cam" for r, _, _ in boxes)
-        assert sorted(b["rush"] for b in out) == want
+        for r, t, n in boxes:  # overlapping boxes of one member merge; each window is still covered on its member
+            role = "main" if r in ("main", "primary") else "cam"
+            assert any(b["rush"] == role and b["t0"] <= t + 1e-6 and b["t1"] >= min(t + n, 3.0) - 1e-6 for b in out), (r, t, n)
+        assert {b["rush"] for b in out} == {"main" if r in ("main", "primary") else "cam" for r, _, _ in boxes}
 
 
 @settings(max_examples=12, deadline=None, suppress_health_check=[HealthCheck.too_slow])
