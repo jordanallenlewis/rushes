@@ -1,0 +1,1 @@
+The `asr` and `cuda` extras now need faster-whisper 1.2 or later (1.1 has no model `revision`) and install `requests`, which faster-whisper imports without declaring it; with huggingface-hub 1.0 or later nothing else brought it, so `pip install "rushes[asr]"` alone could not import faster-whisper.

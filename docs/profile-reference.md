@@ -120,6 +120,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 |---|---|---|---|
 | `engine` | string | `auto`, `whisper.cpp`, `faster-whisper`, `sidecar`, `none` | ASR engine. auto = sidecar transcript if present, else whisper.cpp, else faster-whisper, else none. |
 | `model` | string |  | Model name for faster-whisper (tiny, base, small, medium, large-v3, large-v3-turbo, distil-*) . |
+| `english_only` | boolean |  | With transcribe.language = en, load the English-only model of tiny, base, small or medium (small -> small.en). false: the multilingual model as named. |
 | `whisper_cpp_model` | string |  | Path to a ggml model for whisper.cpp (env RUSHES_WHISPER_MODEL overrides). |
 | `language` | string |  | Spoken language code, or auto. |
 | `vocabulary` | array |  | Names and terms the recogniser should spell right (people, products, places). Sent to the recogniser with the lint.proper spellings in every 30 s window (faster-whisper hotwords, whisper.cpp carried prompt); at most 40 terms. |

@@ -34,6 +34,7 @@ Whisper models tend to drop fillers and repeats, so filler handling does not rel
 |---|---|---|
 | `transcribe.engine` | `"auto"` | `auto` uses a sidecar file if present, else whisper.cpp (when `whisper-cli` and a model are configured), else faster-whisper, else none. Also `whisper.cpp`, `faster-whisper`, `sidecar`, `none`. |
 | `transcribe.model` | `"small"` | faster-whisper model name (tiny, base, small, medium, large-v3, large-v3-turbo, distil-*). |
+| `transcribe.english_only` | `true` | With `transcribe.language = en`, faster-whisper loads the English-only model of `tiny`, `base`, `small` or `medium` (`small` -> `small.en`; on a generated names-heavy clip with the same vocabulary its word error rate was 0.214 against 0.286). `false`: the multilingual model as named. `transcribe.json` `model` says which ran. Every model name the built-in profiles load is pinned to a Hugging Face commit, so a run gets the weights Rushes was tested with. |
 | `transcribe.whisper_cpp_model` | `""` | Path to a ggml model for whisper.cpp. The environment variable `RUSHES_WHISPER_MODEL` overrides it. |
 | `transcribe.language` | `"en"` | Spoken language code, or `auto`. |
 | `transcribe.vocabulary` | `[]` | Names and terms the recogniser should spell right. Sent with the `lint.proper` spellings to every 30 s window (faster-whisper `hotwords`, whisper.cpp `--prompt` with `--carry-initial-prompt`); at most 40 terms. Listed in `transcribe.json` `vocabulary`. |

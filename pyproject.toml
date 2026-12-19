@@ -57,7 +57,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-asr = ["faster-whisper>=1.1"]                       # MIT; CPU int8 or CUDA
+asr = ["faster-whisper>=1.2", "requests>=2.32"]   # MIT; CPU int8 or CUDA. requests (Apache-2.0): faster-whisper imports it undeclared, and huggingface-hub 1.0+ no longer brings it
 cut = ["auto-editor>=29"]                           # Unlicense
 audio = ["ffmpeg-normalize>=1.30", "pyloudnorm>=0.1.1"]  # MIT, MIT
 cinetic = ["skia-python>=87.6", "uharfbuzz>=0.39"]  # BSD-3-Clause, Apache-2.0; Cinetic Studio itself is installed from its upstream (graphics/cinetic)
@@ -75,7 +75,7 @@ llm-anthropic = ["anthropic>=0.40"]                 # MIT
 generate-local = ["diffusers>=0.32", "torch>=2.2"] # Apache-2.0, BSD-3-Clause
 gpu = ["torch>=2.2"]                                # BSD-3-Clause; skin and bokeh frames on a GPU (CUDA, ROCm, MPS, XPU builds from pytorch.org)
 agent = ["mcp>=2.3,<3"]                             # MIT (tree: MIT/BSD/Apache-2.0); `rushes mcp`, agent adapters (spike)
-cuda = ["faster-whisper>=1.1", "onnxruntime-gpu>=1.18"]   # NVIDIA: CTranslate2 CUDA + ONNX Runtime CUDA EP
+cuda = ["faster-whisper>=1.2", "requests>=2.32", "onnxruntime-gpu>=1.18"]   # NVIDIA: CTranslate2 CUDA + ONNX Runtime CUDA EP
 rocm = ["onnxruntime-rocm>=1.18; platform_system == 'Linux'"]  # AMD ROCm EP (wheels from AMD's index; see docs/hardware.md)
 directml = ["onnxruntime-directml>=1.18; platform_system == 'Windows'"]
 apple = ["onnxruntime>=1.18"]                        # CoreML EP ships in the default macOS wheel

@@ -45,7 +45,7 @@ input files), and the token is sent over **plain HTTP** unless a TLS proxy is in
    for CTranslate2 4.x, which the CUDA 13 wheels of `onnxruntime-gpu` do not include:
 
    ```bash
-   uv pip install --python worker-venv --no-deps "faster-whisper>=1.1"
+   uv pip install --python worker-venv --no-deps "faster-whisper>=1.2"
    uv pip install --python worker-venv "ctranslate2>=4,<5" "huggingface-hub>=0.21" "tokenizers>=0.13,<1" av tqdm \
        nvidia-cublas-cu12
    ```

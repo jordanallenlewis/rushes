@@ -380,6 +380,14 @@ def _ensure_hub_filter() -> None:
 _ensure_hub_filter()
 
 
+def faster_whisper_model(ctx: Ctx) -> str:
+    """The model faster-whisper loads: ``transcribe.model``, as its English-only variant for English takes."""
+    from ..engines.asr import model_for  # noqa: PLC0415
+
+    language = str(ctx.p("transcribe.language", "en"))
+    return model_for(str(ctx.p("transcribe.model", "small")), language, bool(ctx.p("transcribe.english_only", True)))
+
+
 def faster_whisper(
     ctx: Ctx, wav16: Path, prompt: str | None = None, *, language_out: dict[str, str] | None = None, context: str | None = None
 ) -> list[dict]:
@@ -399,7 +407,7 @@ def faster_whisper(
         )
     req = AsrReq(
         wav16,
-        str(ctx.p("transcribe.model", "small")),
+        faster_whisper_model(ctx),
         str(ctx.p("transcribe.language", "en")),
         prompt,
         context,
@@ -563,6 +571,7 @@ def transcribe(ctx: Ctx) -> None:
             "verbatim": bool(prompt),
             "vocabulary": vocabulary if eng in ("whisper.cpp", "faster-whisper") else [],
             **({"decode": language_record["decode"]} if language_record.get("decode") else {}),
+            **({"model": faster_whisper_model(ctx)} if eng == "faster-whisper" else {}),
             "unheard": unheard,
             **({"alignment": align_quality(words)} if timing == "aligned" else {}),
             **_align_record(ctx, why),
