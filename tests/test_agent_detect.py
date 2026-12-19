@@ -139,6 +139,20 @@ def test_every_adapter_for_a_real_program_is_in_the_table():
     assert len(ids) == len(set(ids)) and set(ADAPTERS) - {"fake"} <= set(ids)
 
 
+def test_doctor_shows_codex_as_usable(path, monkeypatch, capsys):
+    """The row's "adapter" comes from ADAPTERS, so Codex, which now has one, is not "not usable" any more."""
+    program(path, "codex", 'if [ "$1" = login ]; then exit 0; fi; echo "codex-cli 0.177.3"')
+    monkeypatch.setattr(detect, "KNOWN", tuple(c for c in detect.KNOWN if c.id == "codex"))
+    monkeypatch.setattr(detect.agents, "__defaults__", (detect.KNOWN, 5.0))
+    monkeypatch.setenv(llm.DETECT_ENV, "0")
+    main(["doctor", "--json"])
+    row = json.loads(capsys.readouterr().out)["data"]["agents"][0]
+    assert row["id"] == "codex" and row["adapter"] is True and row["login"] == "signed-in"
+    main(["doctor"])
+    out = capsys.readouterr().out
+    assert "agent programs: codex 0.177.3 (signed in)" in out and "not usable" not in out
+
+
 def test_local_model_respects_every_opt_out(monkeypatch):
     def never(*a, **k):
         raise AssertionError("probed although detection is off")
