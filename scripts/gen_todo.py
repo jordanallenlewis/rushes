@@ -113,9 +113,9 @@ def row(item: dict, repo: str) -> str:
     return out + (f"  \n  {s}" if s else "")
 
 
-def render(items: list[dict], repo: str) -> str:
+def render(items: list[dict], repo: str, live: bool = False) -> str:
+    """The list as Markdown. ``live`` (printed now) also names the open pull requests; the committed file only links to them."""
     issues = sorted((i for i in items if "pull_request" not in i), key=sort_key)
-    prs = sorted((i for i in items if "pull_request" in i), key=lambda i: i["number"])
     lines = [
         "# To do",
         "",
@@ -133,11 +133,12 @@ def render(items: list[dict], repo: str) -> str:
     unlabeled = [i for i in issues if priority_of(i) is None]
     if unlabeled:
         lines += ["## Not yet prioritised", ""] + [row(i, repo) for i in unlabeled] + [""]
-    if prs:
-        lines += ["## Open pull requests", "", "Review these or build on them before starting overlapping work.", ""]
-        for p in prs:
-            lines.append(f"- [#{p['number']}](https://github.com/{repo}/pull/{p['number']}) {p['title']}")
-        lines.append("")
+    lines += ["## Open pull requests", ""]
+    prs = sorted((i for i in items if "pull_request" in i), key=lambda i: i["number"]) if live else []
+    lines += [f"- [#{p['number']}](https://github.com/{repo}/pull/{p['number']}) {p['title']}" for p in prs] or [
+        f"See the [live list](https://github.com/{repo}/pulls) before starting work that could overlap."
+    ]
+    lines.append("")
     return "\n".join(lines).rstrip() + "\n"
 
 
@@ -167,7 +168,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"gen_todo: could not read issues: {exc}", file=sys.stderr)
         return 1
     # The tracking issue is a view of the list, not work.
-    text = render([i for i in items if i["title"] != ISSUE_TITLE], args.repo)
+    text = render([i for i in items if i["title"] != ISSUE_TITLE], args.repo, live=args.stdout)
     if args.stdout:
         sys.stdout.write(text)
     else:

@@ -6,12 +6,7 @@ from it.
 ## You need
 
 - A recording of the conversation: a wide-shot video, and optionally a separate audio recorder file.
-- Rushes with transcription:
-
-  ```bash
-  pipx install "rushes[asr,align]"
-  rushes models fetch --core
-  ```
+- Rushes installed for your own footage ([install](../how-to/install.md#pick-your-install)).
 
 ## Steps
 

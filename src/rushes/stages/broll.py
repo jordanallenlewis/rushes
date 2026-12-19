@@ -619,6 +619,8 @@ def broll(ctx: Ctx) -> None:
     }
     write_artifact(ctx.w("broll.json"), "broll", doc)
     log(f"broll: {len(p.spans)} span(s), {len(p.dropped)} candidate(s) dropped")
+    for w in p.warnings:
+        log(f"broll: WARNING: {w}")
 
 
 def opaque_s(sp: dict, fps: float) -> float:

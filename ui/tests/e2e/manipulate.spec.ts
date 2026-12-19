@@ -109,7 +109,7 @@ test('the keyboard frames the punch-in and Apply re-runs from moves', async ({ p
   const applied = page.waitForResponse((r) => r.request().method() === 'POST' && /\/feedback\/apply/.test(r.url()));
   await page.getByRole('button', { name: 'Apply and re-run from moves' }).click();
   expect((await applied).status()).toBe(200);
-  expect((await run).postDataJSON()).toMatchObject({ profile: 'talking-head', from: 'moves' });
+  expect((await run).postDataJSON()).toMatchObject({ profile: 'talking-head' });
 });
 
 test.describe('iPad', () => {

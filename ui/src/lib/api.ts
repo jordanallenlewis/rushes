@@ -18,6 +18,7 @@ import type {
   WordsOut,
   FrameIndex,
   FeedbackApplied,
+  DirectionAnswer,
   NewTake,
   ProfileQuestion,
   ProfileRow,
@@ -172,6 +173,10 @@ export class Client {
   /** `rushes feedback apply`: writes edits.json; it starts no run (the studio re-runs from the earliest stage). */
   applyFeedback(take: string, profile: string): Promise<FeedbackApplied> {
     return this.post<FeedbackApplied>(`api/takes/${enc(take)}/feedback/apply`, {}, { profile });
+  }
+  /** `rushes feedback parse`: a typed direction as proposed changes in plain words; it writes no feedback or edits. */
+  parseDirection(take: string, profile: string, body: { text: string; at?: number; id?: string; propose?: boolean }): Promise<DirectionAnswer> {
+    return this.post<DirectionAnswer>(`api/takes/${enc(take)}/feedback/parse`, body, { profile });
   }
   signoff(take: string, profile: string): Promise<SignoffStatus> {
     return this.get<SignoffStatus>(`api/takes/${enc(take)}/signoff`, { profile });

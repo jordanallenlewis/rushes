@@ -1,5 +1,7 @@
 # Rushes documentation
 
+Rushes is a free, open-source video editor that runs AI on your own machine: you steer every edit, or let it run hands-off. It runs on a CPU and is faster with a GPU.
+
 The docs follow the [Diátaxis](https://diataxis.fr/) layout: a tutorial to learn, how-to guides for tasks, reference
 to look things up, explanations for the reasons.
 
@@ -60,6 +62,7 @@ to look things up, explanations for the reasons.
 | Page | What |
 |---|---|
 | [architecture.md](architecture.md) | Layers, the stage contract, the files every stage writes |
+| [explanation/surfaces.md](explanation/surfaces.md) | Command line, browser studio, desktop app or hosted: what each is for, its pros and cons, and what exists today |
 | [explanation/pipeline-order.md](explanation/pipeline-order.md) | Why the stages run in this order: a layered picture, derived outputs built from layers, the master as a leaf |
 | [explanation/caching.md](explanation/caching.md) | How Rushes decides what to re-run: stage keys, the range cache, remote workers |
 | [explanation/matting.md](explanation/matting.md) | Mattes on video: engines, temporal filtering, how stability and halo are judged |
@@ -73,7 +76,8 @@ to look things up, explanations for the reasons.
 
 | Page | What |
 |---|---|
-| [../ROADMAP.md](../ROADMAP.md) | What ships in each release and what comes next |
+| [ROADMAP.md](ROADMAP.md) | What 1.0 promises, which milestones gate it, where to help |
+| [../ROADMAP.md](../ROADMAP.md) | The open issues in every milestone |
 | [../CHANGELOG.md](../CHANGELOG.md) | Every change, per release |
 | [design/DESIGN.md](design/DESIGN.md) | The design for v0.2 to v1.0: principles, architecture, every stage, budgets, risks |
 | [design/PLAN.md](design/PLAN.md) | The phased implementation plan with tasks and acceptance tests |
