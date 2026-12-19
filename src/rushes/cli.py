@@ -1950,8 +1950,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("agent", help="run your own logged-in agent CLI with the Rushes tools (spike)")
     p.add_argument("--prompt", required=True, help="what to ask the agent")
-    p.add_argument("--adapter", help="claude-code (default; or RUSHES_AGENT) or fake")
-    p.add_argument("--max-turns", type=int, default=8, help="turn limit passed to the agent (default 8)")
+    p.add_argument("--adapter", help="claude-code (default; or RUSHES_AGENT), codex or fake")
+    p.add_argument(
+        "--max-turns",
+        type=int,
+        default=8,
+        help="turn limit passed to the agent (default 8); codex has no turn limit, so only --timeout bounds it",
+    )
     p.add_argument("--timeout", type=float, default=3600.0, help="stop the session after this many seconds (default 3600)")
     p.add_argument("--model", help="model name passed to the agent program")
     p.add_argument("--cwd", help="working folder of the session (default: the current folder)")

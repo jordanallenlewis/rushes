@@ -94,6 +94,7 @@ selected, with `rushes agent --adapter NAME` or the `RUSHES_AGENT` variable:
 | Adapter | What it runs |
 |---|---|
 | `claude-code` (default) | your `claude` CLI (Claude Code), headless |
+| `codex` | your `codex` CLI (Codex CLI), `codex exec` one-shot |
 | `fake` | no model: plays a JSON script of tool calls through a real MCP client against `rushes mcp` (tests, dry runs) |
 
 The fake's script is a JSON list of `[tool, arguments]`, or `{"calls": [...], "pass_env": ["NAME", ...]}`. The server
@@ -101,7 +102,8 @@ it starts gets only the MCP SDK's safe default environment plus `RUSHES_*` and `
 variables by name. The script is your own file, so a `pass_env` in it forwards whatever you list, credentials
 included: do not list one.
 
-Other agents (Codex CLI, a local model) fit the same port. No vendor code is in core: the MCP SDK is the optional
+Other agents (a local model, another CLI) fit the same port. The two CLI adapters share one session runner
+(`rushes.agent.headless`); each adds only its command line and its output parser. No vendor code is in core: the MCP SDK is the optional
 extra `rushes[agent]` (`mcp`, MIT; its dependency tree is MIT, BSD-3-Clause, Apache-2.0, PSF-2.0 and MIT-0), and a
 plain `rushes run` never imports it or any adapter.
 
@@ -141,6 +143,51 @@ your user-level memory file. Each stream-json line becomes an `AgentEvent`.
 To use the tools from an interactive Claude Code session instead, add the server yourself:
 `claude mcp add rushes -- python -m rushes mcp --root <session folder>`.
 
+### Codex CLI
+
+```sh
+pip install "rushes[agent]"
+rushes agent --adapter codex --prompt "Run the talking-head profile on ./take and tell me whether QA passed"
+```
+
+The adapter runs (flags from `codex exec --help`, Codex CLI 0.177.3):
+
+```sh
+codex exec --json --color never --ephemeral --ignore-user-config --ignore-rules \
+  --skip-git-repo-check --sandbox read-only \
+  --disable shell_tool --disable unified_exec --disable web_search_request --disable web_search \
+  -c 'approval_policy="never"' -c 'project_doc_max_bytes=0' \
+  -c 'mcp_servers.rushes.command="<python>"' \
+  -c 'mcp_servers.rushes.args=["-m", "rushes", "mcp", "--root", "<session folder>"]' \
+  -c 'mcp_servers.rushes.default_tools_approval_mode="approve"' \
+  -
+```
+
+with the prompt on stdin (`-`), under the same rules as Claude Code: a fresh, empty temporary folder, its own process
+group, stopped after `rushes agent --timeout` seconds, the environment passed on untouched.
+
+- `--ignore-user-config` skips your `$CODEX_HOME/config.toml`, so none of your own MCP servers, profiles or approval
+  settings apply. Codex still uses its own login.
+- `--ignore-rules` skips user and project execpolicy rules; `project_doc_max_bytes=0` loads no project instruction
+  file (and the empty folder has none).
+- `codex exec` has no flag for an MCP server or an approval policy, so they are `-c` overrides (the help marks `-c`
+  deprecated; it is the only way in 0.177.3). `exec` refuses every approval request it gets, so the Rushes tools are
+  set to run without asking (`default_tools_approval_mode="approve"`) and `approval_policy="never"`.
+
+What it **cannot** restrict, unlike Claude Code's `--tools ""`:
+
+- **The built-in shell.** Codex has no flag that removes its built-in tools. The adapter turns off the features named
+  above (names from the program's feature list), but does not count on it: assume the model still has a shell. It runs
+  in the read-only sandbox, which blocks writes and network access, **not reads**: a shell command can read any file
+  you can.
+- **Turns.** Codex has no turn limit. `--max-turns` is not passed to it; only `--timeout` bounds a Codex session.
+- **Your `$CODEX_HOME`.** Only `config.toml` is skipped. Other files there (for example your global instructions
+  file) may still load.
+
+A shell command the model runs shows up as a `tool_use` named `shell`, so a session that used it says so. Each
+`codex exec --json` line becomes an `AgentEvent`; the parser is tested against a hand-written sample built from the
+event names in the program, not against a recorded session.
+
 ## Credentials and subscriptions
 
 - Rushes never reads, stores, proxies or logs a credential or token. The agent CLI keeps its own login; the adapter
@@ -151,8 +198,8 @@ To use the tools from an interactive Claude Code session instead, add the server
   credential variables. Three sessions then run under a Python audit hook in every Rushes process (the agent command,
   the MCP server and each tool's `rushes` child):
   - a fake-adapter session through every read tool;
-  - the Claude Code adapter with a stand-in `claude` that starts `rushes mcp` itself, from the `--mcp-config` it was
-    given and with its full environment, and makes a tool call;
+  - the Claude Code and Codex adapters, each with a stand-in program (`claude`, `codex`) that starts `rushes mcp`
+    itself, from the server config it was given and with its full environment, and makes a tool call;
   - the `llm.*` exfiltration attack through `set`, which is refused before any child starts.
 
   No credential file is opened and no credential variable is read. A static check keeps credential names out of
@@ -167,6 +214,6 @@ consumer subscription.
 
 ## Limits of the spike
 
-- One-shot sessions only (`claude -p`); a multi-turn session inside an app (stream-json input) is D2's question.
+- One-shot sessions only (`claude -p`, `codex exec`); a multi-turn session inside an app (stream-json input) is D2's question.
 - Tool calls block until the command finishes (or its timeout); progress events (D1) are not forwarded yet.
 - No review-loop feedback tool yet (R3).
