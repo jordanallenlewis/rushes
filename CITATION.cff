@@ -9,8 +9,8 @@ license: Apache-2.0
 repository-code: "https://github.com/jordanallenlewis/rushes"
 url: "https://github.com/jordanallenlewis/rushes"
 abstract: >-
-  Rushes is a free, open-source video editor that runs AI on your own GPU: you steer every edit, or let it run hands-off.
-  It turns raw footage into a finished video with cuts, captions, B-roll, motion graphics and sound, plus Shorts, thumbnails and
+  Rushes is a free, open-source video editor that runs AI on your own machine: you steer every edit, or let it run hands-off.
+  It runs on a CPU and is faster with a GPU. It turns raw footage into a finished video with cuts, captions, B-roll, motion graphics and sound, plus Shorts, thumbnails and
   metadata, checked by quality gates. Every decision can be inspected and changed.
 keywords:
   - video editing

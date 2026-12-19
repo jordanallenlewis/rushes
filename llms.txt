@@ -1,7 +1,7 @@
 # Rushes
 
-> Rushes is a free, open-source video editor that runs AI on your own GPU: you steer every edit, or let it run hands-off.
-> It is Apache-2.0 licensed, uses local models and uploads nothing. Give it a folder of raw footage (a screen
+> Rushes is a free, open-source video editor that runs AI on your own machine: you steer every edit, or let it run hands-off.
+> It runs on a CPU and is faster with a GPU. It is Apache-2.0 licensed, uses local models and uploads nothing unless you configure it to. Give it a folder of raw footage (a screen
 > recording, an interview, a talking-head take, a vlog, a podcast, gameplay) and it cuts silences, retakes and filler
 > words at word boundaries, adds captions, zooms, B-roll, motion graphics and sound, levels the audio, checks the
 > result with quality gates, and makes vertical Shorts, thumbnails, a title, a description and chapters. Every

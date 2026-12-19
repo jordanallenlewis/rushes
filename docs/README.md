@@ -1,6 +1,6 @@
 # Rushes documentation
 
-Rushes is a free, open-source video editor that runs AI on your own GPU: you steer every edit, or let it run hands-off.
+Rushes is a free, open-source video editor that runs AI on your own machine: you steer every edit, or let it run hands-off. It runs on a CPU and is faster with a GPU.
 
 The docs follow the [Diátaxis](https://diataxis.fr/) layout: a tutorial to learn, how-to guides for tasks, reference
 to look things up, explanations for the reasons.
