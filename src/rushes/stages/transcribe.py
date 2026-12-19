@@ -397,7 +397,14 @@ def faster_whisper(
             kind="missing_tool",
             fix='pip install "rushes[asr]" or put a transcript.json in the take folder',
         )
-    req = AsrReq(wav16, str(ctx.p("transcribe.model", "small")), str(ctx.p("transcribe.language", "en")), prompt, context)
+    req = AsrReq(
+        wav16,
+        str(ctx.p("transcribe.model", "small")),
+        str(ctx.p("transcribe.language", "en")),
+        prompt,
+        context,
+        str(ctx.p("transcribe.batched", "auto")),
+    )
     try:
         bound = ctx.engines.select("asr")
     except RushesError as e:  # e.g. hardware.accel = cuda with no local CUDA and no worker offering it
@@ -412,6 +419,8 @@ def faster_whisper(
         raise StageFailed(f"transcribe: {e.message}", kind=e.envelope_kind, fix=e.fix) from e
     if language_out is not None and result.language:
         language_out["language"] = result.language
+    if language_out is not None and result.decode:
+        language_out["decode"] = result.decode
     return list(result.words)
 
 
@@ -553,6 +562,7 @@ def transcribe(ctx: Ctx) -> None:
             "timing": timing,
             "verbatim": bool(prompt),
             "vocabulary": vocabulary if eng in ("whisper.cpp", "faster-whisper") else [],
+            **({"decode": language_record["decode"]} if language_record.get("decode") else {}),
             "unheard": unheard,
             **({"alignment": align_quality(words)} if timing == "aligned" else {}),
             **_align_record(ctx, why),

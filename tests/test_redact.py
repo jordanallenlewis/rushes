@@ -200,7 +200,7 @@ def test_cut_policy_maps_redactions_through_the_rewritten_edl(ocr_ctx, monkeypat
     ocr_ctx.profile.values["scan.on_hit"] = "cut"
     write_artifact(ocr_ctx.w("sentences.json"), "sentences", [{"id": 1, "t0": 1.0, "t1": 2.0, "text": f"the key is {FAKE_KEY}"}])
 
-    def fake_build_edl(ctx, extra_cut=None):  # the first piece (source 1-4) goes: only 6-8 remains, at output 0-2
+    def fake_build_edl(ctx, extra_cut=None, prohibit=None):  # the first piece (source 1-4) goes: only 6-8 remains, at output 0-2
         edl = read_artifact(ctx.w("edl.json"), "edl")
         ps = frame_pieces([(6.0, 8.0)], 30.0)
         edl["pieces"] = [

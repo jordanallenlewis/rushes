@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   pr-event:
-    runs-on: ${{ (github.repository_id != '1489458432' || vars.CI_HOSTED == 'true') && 'ubuntu-latest' || fromJSON('["self-hosted","linux","x64","box-public"]') }}
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Hand over to the PR bot
