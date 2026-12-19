@@ -46,6 +46,15 @@ def _fingerprinted(module: str) -> bool:
 
 
 def _origin(module: str) -> Path | None:
+    """The source file of ``module``, found without running it. ``find_spec("a.b.c")`` imports ``a.b``, so a name taken
+    from ``from .skin_torch import f`` would load torch here, and a broken torch would end a run that never uses it."""
+    parent, _, name = module.rpartition(".")
+    if parent:
+        package = _origin(parent)
+        if package is None or package.name != "__init__.py":
+            return None  # `name` is a function or constant of a plain module, not a module
+        found = (package.parent / name / "__init__.py", package.parent / f"{name}.py")
+        return next((p for p in found if p.is_file()), None)
     try:
         spec = importlib.util.find_spec(module)
     except (ImportError, ValueError):
