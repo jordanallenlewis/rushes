@@ -325,3 +325,53 @@ def test_release_floor_never_moves_into_the_next_word():
 def test_release_floor_across_a_scene_cut_still_fails():
     with pytest.raises(StageFailed, match="No room for the release"):
         _release_join(1.02, 1.04, scenes=[1.04])
+
+
+def _env(n, spans, base=-60.0):
+    env = np.full(n, base)
+    for a, b, db in spans:
+        env[round(a * 100) : round(b * 100)] = db
+    return env
+
+
+def test_a_hesitation_the_aligner_glued_to_the_kept_word_is_cut_at_its_own_pause():
+    # nasa-gavin-60 after #518: "direction." 36.40-36.80 then "Uh," aligned 36.80-37.46 with no gap, though the audio
+    # pauses 36.96-37.28 inside that span; the repeat "and so," is trimmed. The cut was refused ("Stranded hesitation").
+    words = [
+        dict(i=0, w="direction.", t0=0.4, t1=0.8),
+        dict(i=1, w="Uh,", t0=0.8, t1=1.46),
+        dict(i=2, w="and", t0=1.56, t1=1.64),
+        dict(i=3, w="so,", t0=1.68, t1=1.78),
+        dict(i=4, w="so", t0=2.0, t1=2.06),
+        dict(i=5, w="these", t0=2.16, t1=2.34),
+    ]
+    env = _env(300, [(0.4, 0.62, -22), (0.66, 0.94, -35), (1.3, 1.66, -24), (1.68, 1.78, -24), (2.0, 2.4, -24)])
+    pieces = [dict(src0=0.0, src1=1.6667), dict(src0=1.9667, src1=3.0)]
+    removed = {2, 3}
+    protect_joins(pieces, words, {0, 1}, {0: 0, 1: 1, 2: 1, 3: 1, 4: 1, 5: 1}, removed, set(), env, 30, 0.15)
+    assert {1, 2, 3} <= removed
+    assert 0.8 + trims.TAIL <= pieces[0]["src1"] <= 1.3  # the release kept, the "uh" sound (1.30 on) left out
+
+
+def test_a_hesitation_glued_to_the_kept_word_with_no_pause_still_fails():
+    words = [dict(i=0, w="direction.", t0=0.4, t1=0.8), dict(i=1, w="Uh,", t0=0.8, t1=1.0), dict(i=2, w="so", t0=2.0, t1=2.1)]
+    env = _env(300, [(0.4, 1.5, -22), (2.0, 2.4, -24)])  # the "uh" runs on from the word: no quiet to cut at
+    with pytest.raises(StageFailed, match="Stranded hesitation"):
+        protect_joins(
+            [dict(src0=0, src1=1.0), dict(src0=1.9, src1=3)], words, {0, 1}, {0: 0, 1: 0, 2: 1}, set(), set(), env, 30, 0.15
+        )
+
+
+def test_an_aligned_filler_opening_a_dropped_sentence_leaves_room_for_the_release():
+    # the sample take after #518: "boundary." ends at 17.84, the dropped retake opens with "Um," whose letters the
+    # aligner could not place (gap 17.84-21.16). Its sound is at 18.82, not at the gap's start: the release fits.
+    words = [
+        dict(i=0, w="boundary.", t0=0.5, t1=1.0),
+        dict(i=1, w="Um,", t0=1.9, t1=1.98, gap_t0=1.0, gap_t1=3.0),
+        dict(i=2, w="long", t0=3.0, t1=3.3),
+        dict(i=3, w="Long", t0=5.0, t1=5.3),
+    ]
+    env = _env(700, [(0.5, 1.0, -20), (1.0, 1.08, -35), (1.9, 2.1, -25), (3.0, 3.5, -20), (5.0, 5.5, -20)])
+    pieces = [dict(src0=0.0, src1=1.1), dict(src0=4.95, src1=6.0)]
+    protect_joins(pieces, words, {0, 2}, {0: 0, 1: 1, 2: 1, 3: 2}, set(), set(), env, 30, 0.15)
+    assert 1.0 + trims.TAIL <= pieces[0]["src1"] < 1.9

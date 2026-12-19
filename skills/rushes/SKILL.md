@@ -17,6 +17,20 @@ rushes doctor --json
 Note `suggested_hardware_profile` and missing tools. CPU always works. If transcription tools are missing, install
 `pip install "rushes[asr]"`, or provide a `transcript.json` sidecar in the take folder.
 
+`data.best_tools` lists the first-choice tool for each job below and the command that installs a missing one. Install what
+the video needs before the first run, or tell the person what they go without. Use these tools through their profile
+keys; never draw a card or make a sound with another program when one of them can do it.
+
+| Job | First choice | Turned on by | Without it |
+|---|---|---|---|
+| Titles, lower thirds, stat and end cards | Cinetic | `graphics.enabled = true` (`graphics.engine = "auto"`) | HyperFrames |
+| Moving backdrops behind full-screen cards | LUMEN | `graphics.backdrop = "lumen"` | plain surface |
+| Sound effects | earshot | `sound.sfx = "subtle"` (`sound.sfx_source = "auto"`) | built-in sounds |
+| Voice clean-up | DeepFilterNet | `audio.denoise = "auto"` | ffmpeg |
+| Background blur and cut-outs | BiRefNet | `bokeh.enabled` and `matte.enabled = true` | no blur |
+| Generated B-roll and music | WanGP | `generate.enabled = true` and a `generate` prompt on the insert | the insert is left out |
+| Thumbnails | a local scene model | `thumbnails.provider_plate = true` (default) | frames from the video |
+
 ## 2. Pick or create the profile
 
 ```bash
@@ -51,6 +65,7 @@ Exit code 0 means every stage passed, including the QA gate. Every `--json` outp
 | `work/edl.json` | kept pieces, `cut_sentences`, runtime |
 | `work/audio.json` | loudness before/after, gates |
 | `out/qa.json` | every gate with measured value and threshold |
+| `out/features.json` `tools` | which tool did each job; for each `fallback` row, do its `fix` or say why not |
 | `out/contact.jpg` | one image showing the whole master |
 | `out/meta.json` | title, description, chapters, tags, privacy |
 
@@ -88,6 +103,7 @@ Never pass `--privacy public --confirm-public` unless the person explicitly aske
 
 ## Rules
 
+- A job done by a fallback while `ready` is true (`out/features.json` `tools`) is not finished: apply the `fix` and re-run.
 - Deterministic first: prefer profile rules and edits.json over asking a model. If `[llm]` is enabled, its output is
   validated by code; do not bypass validation.
 - Do not delete the take's original media. Everything Rushes writes is under `_rushes/`.

@@ -53,6 +53,17 @@ components:
   - apple
   - vulkan
   notes: Call as an external binary only (never link), which keeps the core permissive whatever the build. No libvmaf filter in the Debian build.
+  invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_encoders.py; {q} is the quality, {q10} = q + 10, {vt} = 100 - 2q
+    entry: rushes.hardware:encoder_args
+    checked: "2026-12-18"
+    encoders:
+      cpu/libx264: {"-c:v": libx264, "-crf": "{q}", "-preset": medium, "-pix_fmt": yuv420p}
+      cpu/libsvtav1: {"-c:v": libsvtav1, "-crf": "{q10}", "-preset": "8"}
+      cuda/h264_nvenc: {"-c:v": h264_nvenc, "-preset": p5, "-rc": vbr, "-cq": "{q}", "-b:v": "0"}
+      vaapi/h264_vaapi: {"-c:v": h264_vaapi, "-qp": "{q}"}
+      qsv/h264_qsv: {"-c:v": h264_qsv, "-global_quality": "{q}"}
+      videotoolbox/h264_videotoolbox: {"-c:v": h264_videotoolbox, "-q:v": "{vt}"}
+      amf/h264_amf: {"-c:v": h264_amf, "-rc": cqp, "-qp_i": "{q}", "-qp_p": "{q}"}
 - id: typed-ffmpeg
   stage: foundation
   name: typed-ffmpeg
@@ -80,6 +91,7 @@ components:
   - qsv
   - apple
   notes: Type-checked filter graphs; ffmpeg-python is stale. Last commit 2026-12-03.
+  contract: {none: "not called by Rushes: no import of typed_ffmpeg; filter graphs are hand-built strings"}
 - id: opentimelineio
   stage: foundation
   name: OpenTimelineIO
@@ -102,6 +114,7 @@ components:
   hardware_profiles:
   - cpu
   notes: ASWF project. The edit decision list exported as OTIO lets a human open any auto-edit in Resolve/Kdenlive/Premiere.
+  contract: {pending: timeline}
 - id: ffprobe-start-time-offsets-ffmpeg-axcorr
   stage: ingest
   name: ffprobe start_time offsets + ffmpeg axcorrelate
@@ -123,6 +136,7 @@ components:
   hardware_profiles:
   - cpu
   notes: Same-clock OBS files need no correlation; separate devices do.
+  contract: {pending: ingest}
 - id: audalign
   stage: ingest
   name: audalign
@@ -147,6 +161,7 @@ components:
   hardware_profiles:
   - cpu
   notes: First release 2021, 30 releases, last 2026-11-11. ad.align / fine_align / target_align (Python API, no CLI). Handles clap or correlation and drift.
+  contract: {none: "not called by Rushes: no import; offsets come from ffprobe start_time and own numpy lag search (sync_probe.py)"}
 - id: whisper-cpp
   stage: transcribe
   name: whisper.cpp
@@ -172,6 +187,11 @@ components:
   - cuda
   - apple
   notes: The one ASR runtime with first-class backends on all four hardware profiles. Model large-v3-turbo.
+  invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_whisper_cpp.py
+    entry: rushes.stages.transcribe:whisper_cpp
+    checked: "2026-12-18"
+    argv: {"-ojf": true, "-ml": "1", "-sow": true, "-l": "{language}"}
+    context: [--prompt with --carry-initial-prompt (primer and vocabulary, when there are any), -t (the stage's CPU share, at most 4)]
 - id: faster-whisper
   stage: transcribe
   name: faster-whisper
@@ -194,6 +214,12 @@ components:
   - cpu
   - cuda
   notes: CTranslate2 backend; CUDA float16 or CPU int8. The Python-only ASR path (no compiler needed).
+  invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_faster_whisper.py
+    entry: rushes.engines.asr:faster_whisper
+    checked: "2026-12-18"
+    precision: {cuda: float16, cpu: int8}
+    flags: {word_timestamps: true, vad_filter: false, condition_on_previous_text: false, hallucination_silence_threshold: 2.0}
+    context: [initial_prompt (the verbatim primer, when there are no hotwords), hotwords (primer and vocabulary)]
 - id: parakeet-tdt-0-6b-v3-via-onnx-asr
   stage: transcribe
   name: Parakeet TDT 0.6B v3 via onnx-asr
@@ -220,6 +246,7 @@ components:
   - rocm
   - apple
   notes: About 18x real time on CPU (self-reported), word timestamps by default, 25 European languages. Weights fetched, not vendored.
+  contract: {none: "not called by Rushes: no onnx_asr import; ASR engine is only faster-whisper"}
 - id: whisperx
   stage: transcribe
   name: WhisperX (alignment + diarization)
@@ -246,6 +273,7 @@ components:
   - rocm
   - apple
   notes: About 65 ms word-boundary error (TIMIT). PyTorch; ROCm via AMD gfx1150 wheels.
+  contract: {none: "not called by Rushes: no import"}
 - id: crisperwhisper
   stage: transcribe
   name: CrisperWhisper (verbatim, fillers)
@@ -273,6 +301,7 @@ components:
   - rocm
   - cpu
   notes: 'Best filler/repeat recall and ~30 ms boundaries, but NC weights: never default, never vendored.'
+  contract: {none: "not called by Rushes: no reference beyond docs; plugin only"}
 - id: auto-editor
   stage: cut
   name: auto-editor
@@ -295,6 +324,7 @@ components:
   - cpu
   notes: Since 2020, 163 releases; bus factor 1. Asymmetric --margin, speed-up instead of cut, exports Resolve/Premiere/FCP/ Kdenlive/EDL timelines. Ships official agent skills (5 SKILL.md, Unlicense).
     Does not detect fillers or retakes.
+  contract: {pending: cut}
 - id: retake-false-start-detector
   stage: retakes
   name: Retake / false-start detector (home)
@@ -319,6 +349,7 @@ components:
   hardware_profiles:
   - cpu
   notes: TRUE GAP. Deterministic "last take wins" sentence-similarity + editor-talk lexicon, then the local LLM for tangents.
+  contract: {none: "Rushes' own code, no third-party call (stages/retakes.py)"}
 - id: local-llm-via-llama-cpp-server
   stage: plan
   name: Local LLM via llama.cpp server (OpenAI-compatible)
@@ -349,6 +380,7 @@ components:
   - cuda
   - apple
   notes: Rushes calls one OpenAI-compatible endpoint; the user picks local or cloud. Validation of every model output is code.
+  contract: {pending: llm}
 - id: video-use-packed-transcript-hard-rules
   stage: plan
   name: video-use packed transcript + hard rules
@@ -372,6 +404,7 @@ components:
   hardware_profiles:
   - cpu
   notes: Only 23 commits; transcribe.py hard-requires ElevenLabs, so do not adopt the tool, only the MIT rules and timeline_view.
+  contract: {none: "vendored into Rushes and tested as its own code"}
 - id: screen-studio-effects
   stage: screen
   name: Screen-Studio-Effects (zoom spring + cursor interpolation math)
@@ -395,6 +428,7 @@ components:
   hardware_profiles:
   - cpu
   notes: Tiny project; vendor, don't depend. Constants ported from Cap.
+  contract: {none: "not called by Rushes: no vendored math or call found"}
 - id: openscreen
   stage: screen
   name: OpenScreen (maintained fork)
@@ -417,6 +451,7 @@ components:
   hardware_profiles:
   - cpu
   notes: Headless `openscreen export x.openscreen -o out.mp4 --json`. Linux records cursor position only, no clicks. Importing an arbitrary existing recording is not documented.
+  contract: {none: "not called by Rushes: no call"}
 - id: cap
   stage: screen
   name: Cap
@@ -441,6 +476,7 @@ components:
   - cpu
   notes: Mature (2023, 194 authors) Screen-Studio-style recorder; GUI app, not headless for existing footage. Read crates/rendering/src/zoom_spring.rs for the algorithm, never copy. Recordly (AGPL) and
     Screenity (GPL, Chrome extension) same verdict.
+  contract: {none: "not called by Rushes: reference only"}
 - id: input-event-logger
   stage: screen
   name: Input event logger (home)
@@ -465,6 +501,7 @@ components:
   hardware_profiles:
   - cpu
   notes: TRUE GAP. No mature tool takes cursor/click logs + an existing video and emits a zoom path. Writes JSONL {t, x, y, button} against the recorder's start time.
+  contract: {none: "Rushes' own code, no third-party call, no pynput/evdev call"}
 - id: sam-3
   stage: picture
   name: SAM 3
@@ -493,6 +530,7 @@ components:
   - rocm
   - cpu
   notes: Text prompt "person" -> track. Custom licence, so plugin not core.
+  contract: {none: "not called by Rushes: only generic out-of-process plugin adapter; no sam3 call in tree"}
 - id: matanyone-2
   stage: picture
   name: MatAnyone 2
@@ -520,6 +558,7 @@ components:
   - cuda
   - rocm
   notes: 'Best open video matte (VideoMatte240K MAD 4.04 vs RVM portrait 10.89). 22 GB at 2K: run at ~1080p and upsample alpha.'
+  contract: {none: "not called by Rushes: only generic plugin adapter and bench mentions; no call in tree"}
 - id: birefnet
   stage: picture
   name: BiRefNet (via rembg)
@@ -545,6 +584,14 @@ components:
   - rocm
   - apple
   notes: Never use rembg's default bria-rmbg (CC BY-NC). Use -m birefnet-portrait / birefnet-hr-matting and -dc decontamination. No temporal variant, so video needs a deterministic alpha filter (home code).
+  invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_birefnet.py
+    entry: rushes.engines.matte_birefnet:_new_session
+    checked: "2026-12-18"
+    session:
+      cpu: {low_memory: true}
+      cuda: {low_memory: false, graph_optimization: all}
+    provider_options:
+      CUDAExecutionProvider: {cudnn_conv_use_max_workspace: "0", arena_extend_strategy: kSameAsRequested}
 - id: video-depth-anything
   stage: picture
   name: Video Depth Anything (Small)
@@ -571,6 +618,7 @@ components:
   - rocm
   - cpu
   notes: Last commit 2025-10. Only the Small model is permissive; gate Base/Large behind an explicit NC flag.
+  contract: {pending: depth}
 - id: mediapipe
   stage: picture
   name: MediaPipe
@@ -596,6 +644,7 @@ components:
   - cpu
   - apple
   notes: Face landmarks + blendshapes for skin masks, expression picking and reframing.
+  contract: {pending: face}
 - id: onnxconverter-common
   stage: picture
   name: ONNX Converter Common
@@ -617,6 +666,7 @@ components:
   hardware_profiles:
   - cuda
   notes: Builds a keep-IO-types fp16 copy of BiRefNet once; the source hash, converter version and converted hash guard its cache.
+  contract: {pending: matte}
 - id: colour-science-ffmpeg-lut3d
   stage: picture
   name: colour-science + ffmpeg lut3d (+ OpenColorIO)
@@ -640,6 +690,7 @@ components:
   - vulkan
   notes: Pipeline = measure (face-patch white balance, luma) -> generate .cube with colour-science -> apply with ffmpeg lut3d. OCIO only when ACES/camera log footage is involved. Ship no third-party LUT
     packs (licences vary).
+  contract: {pending: picture-filters}
 - id: skin-retouch
   stage: picture
   name: Skin retouch (home, deterministic)
@@ -663,6 +714,7 @@ components:
   hardware_profiles:
   - cpu
   notes: TRUE GAP. Open retouch tools are generative (GFPGAN/CodeFormer, which change identity) or GUI. Frequency separation + Lab redness pull through a MediaPipe mask, faint by default.
+  contract: {none: "Rushes' own code, no third-party call (picture/skin.py)"}
 - id: gyroflow
   stage: picture
   name: Gyroflow
@@ -689,6 +741,7 @@ components:
   - cuda
   - apple
   notes: Gyro-data stabilization for action cams/phones; has a CLI. Optional.
+  contract: {none: "not called by Rushes: no call"}
 - id: deepfilternet3
   stage: audio
   name: DeepFilterNet3
@@ -711,6 +764,7 @@ components:
   - cpu
   - cuda
   notes: ~22x real time on one desktop core. No permissive CPU successor beats it (DPDFNet is NC-ND).
+  contract: {pending: audio}
 - id: earshot
   stage: sfx
   name: earshot (sound effects from words)
@@ -732,6 +786,7 @@ components:
   hardware_profiles:
   - cpu
   notes: Optional local:earshot provider for the sfx capability (docs/generate.md). CPU only, no model download for make.
+  contract: {pending: sfx}
 - id: ffmpeg-voice-chain
   stage: audio
   name: ffmpeg voice chain (highpass, adeclick, deesser, acompressor, alimiter)
@@ -753,6 +808,7 @@ components:
   hardware_profiles:
   - cpu
   notes: No mature open dedicated mouth-click / breath / plosive tool exists; adeclick + expander + 80-100 Hz highpass.
+  contract: {pending: audio}
 - id: lsp-plugins
   stage: audio
   name: LSP Plugins
@@ -774,6 +830,7 @@ components:
   hardware_profiles:
   - cpu
   notes: Run via `lv2apply -i in.wav -o out.wav <URI>`; user-installed.
+  contract: {none: "not called by Rushes: no lv2apply call"}
 - id: pedalboard
   stage: audio
   name: pedalboard (Spotify)
@@ -797,6 +854,7 @@ components:
   - cpu
   - apple
   notes: 'Best Python audio graph and VST3 host, but GPL: never import from the core.'
+  contract: {none: "not called by Rushes: no call (GPL, plugin only)"}
 - id: ffmpeg-normalize
   stage: audio
   name: ffmpeg-normalize
@@ -818,6 +876,7 @@ components:
   hardware_profiles:
   - cpu
   notes: '161 releases. Per-profile targets: -14 LUFS YouTube/Shorts reference, -16 for speech-heavy long form.'
+  contract: {pending: audio}
 - id: pyloudnorm
   stage: audio
   name: pyloudnorm
@@ -839,6 +898,7 @@ components:
   hardware_profiles:
   - cpu
   notes: In-process LUFS for gates.
+  contract: {none: "not called by Rushes: only listed in hardware.py capability probe; loudness via ffmpeg ebur128 and audiolab"}
 - id: silero-vad
   stage: audio
   name: silero-vad
@@ -860,6 +920,7 @@ components:
   hardware_profiles:
   - cpu
   notes: Ducking = VAD mask -> smoothed gain envelope (attack ~50 ms, release 300-500 ms, -12 to -18 dB) applied with ffmpeg volume=eval=frame. More robust than sidechaincompress when the voice has bleed.
+  contract: {none: "not called by Rushes: no import; VAD is own numpy mask in audiolab/chain"}
 - id: python-audio-separator
   stage: audio
   name: python-audio-separator (Demucs/Roformer)
@@ -887,6 +948,7 @@ components:
   - rocm
   - apple
   notes: Plugin because weight licences vary per model.
+  contract: {none: "not called by Rushes: no call"}
 - id: youtube-audio-library
   stage: music
   name: YouTube Audio Library
@@ -910,6 +972,7 @@ components:
   - cpu
   notes: The only source YouTube says won't be Content-ID claimed. No API; never redistributed by Rushes. Pixabay Music, Musopen recordings and Incompetech carry content-id-risk; FMA only per-track CC BY/CC0;
     BBC RemArc excluded (NC).
+  contract: {none: "not called by Rushes: asset download only, no call"}
 - id: ace-step-1-5
   stage: music
   name: ACE-Step 1.5 (local music generation)
@@ -935,6 +998,7 @@ components:
   - apple
   - cpu
   notes: 'Only commercially plausible local generator (MusicGen and YuE weights are NC). Provenance unproven: optional.'
+  contract: {none: "not called by Rushes: no call"}
 - id: wangp
   stage: broll
   name: WanGP (user-run generation server for B-roll, stills, music and voice)
@@ -962,6 +1026,7 @@ components:
   - rocm
   notes: Never bundled or redistributed (its licence forbids embedding in paid products). docs/how-to/wangp.md. Issue
     259.
+  contract: {pending: generate}
 - id: kenney-audio-packs
   stage: sfx
   name: Kenney audio packs
@@ -983,6 +1048,7 @@ components:
   hardware_profiles:
   - cpu
   notes: 'Only CC0 audio may ship in the public repo. Sonniss GDC (royalty-free, no redistribution, no ML training), Mixkit and ZapSplat: point to, never ship.'
+  contract: {none: "not called by Rushes: asset pack only"}
 - id: cinetic
   stage: motion
   name: Cinetic Studio (optional card renderer, graphics/cinetic)
@@ -1006,6 +1072,7 @@ components:
   hardware_profiles:
   - cpu
   notes: 'Never vendored: graphics/cinetic imports kinetic.py and lettering.py from the user''s install at run time ($RUSHES_CINETIC_DIR or an agent skills folder). Its Python tools make no network calls; its Remotion kit (not used) fetches sounds and logos only when asked. Credit Cinetic (MIT) when it draws your cards.'
+  contract: {pending: graphics}
 - id: lumen
   stage: motion
   name: LUMEN (generative shader backdrops)
@@ -1031,6 +1098,7 @@ components:
   - vulkan
   notes: Optional local:lumen provider (docs/generate.md). Its own page is driven headless (Playwright Chromium, network
     refused, seeded); SwiftShader on CPU, about 0.2 s per 960x540 frame. Nothing vendored.
+  contract: {pending: graphics}
 - id: hyperframes
   stage: motion
   name: HyperFrames
@@ -1058,6 +1126,7 @@ components:
   - cpu
   notes: 'HTML/CSS/GSAP seeked in headless Chrome + ffmpeg. ~450 blocks; Apache skills. Corporate open-core (HeyGen); media-use skill has PostHog telemetry and provider hooks: disable. Needs Node >= 22.19 (check with
     rushes doctor). Not yet benchmarked inside Rushes.'
+  contract: {pending: graphics}
 - id: node
   stage: motion
   name: Node.js (a private runtime for HyperFrames)
@@ -1102,6 +1171,7 @@ components:
   notes: HyperFrames needs Node >= 22.19 and Debian 13 ships Node 20, so `rushes tools install hyperframes` offers this
     pinned build, verified against the sha256 above and unpacked into the user data folder (~/.local/share/rushes/node/<version>).
     RUSHES_NODE always wins; then the node recorded at install, this private build, node on PATH.
+  contract: {pending: graphics}
 - id: remotion
   stage: motion
   name: Remotion
@@ -1126,6 +1196,7 @@ components:
   hardware_profiles:
   - cpu
   notes: Largest ecosystem (Elements, remocn MIT, @remotion/captions MIT, official skills). Not OSI-open, so never a core dep of a public MIT project.
+  contract: {none: "not called by Rushes: no call"}
 - id: revideo
   stage: motion
   name: Revideo
@@ -1147,6 +1218,7 @@ components:
   hardware_profiles:
   - cpu
   notes: Last commit 2026-07-15; slower than HyperFrames. Watch list only. Motion Canvas (MIT, 3.17.2 from 2024) editor-first.
+  contract: {none: "not called by Rushes: watch only"}
 - id: manim-community
   stage: motion
   name: Manim Community
@@ -1168,6 +1240,7 @@ components:
   hardware_profiles:
   - cpu
   notes: Diagrams/maths animation for explainers; `manim render -qk scene.py Scene`.
+  contract: {none: "not called by Rushes: no call"}
 - id: mlt-melt
   stage: motion
   name: MLT / melt (Kdenlive engine)
@@ -1190,6 +1263,7 @@ components:
   hardware_profiles:
   - cpu
   notes: 'The only full AND mature open NLE engine (since 2003). Optional backend: write .kdenlive/MLT XML so a human can open the auto-edit in Kdenlive; auto-editor already exports Kdenlive.'
+  contract: {none: "not called by Rushes: no call"}
 - id: dotlottie-web-lottie-web
   stage: motion
   name: dotlottie-web / lottie-web
@@ -1211,6 +1285,7 @@ components:
   hardware_profiles:
   - cpu
   notes: Use only Lottie animations whose licence allows commercial use (LottieFiles "Simple License" per file).
+  contract: {none: "not called by Rushes: no call"}
 - id: pysubs2-libass
   stage: captions
   name: pysubs2 + libass
@@ -1232,6 +1307,7 @@ components:
   hardware_profiles:
   - cpu
   notes: Burn ASS with ffmpeg ass=; always also export SRT/VTT for platform caption tracks. Per-word highlight = one Dialogue per word-state, \kt needs libass >= 0.17.0.
+  contract: {pending: captions}
 - id: pycaps
   stage: captions
   name: pycaps
@@ -1254,6 +1330,7 @@ components:
   hardware_profiles:
   - cpu
   notes: Self-described very alpha, 208 commits; good template idea. Watch list.
+  contract: {none: "not called by Rushes: watch list"}
 - id: hardware-encoder-auto-select
   stage: render
   name: Hardware encoder auto-select (ffmpeg)
@@ -1280,6 +1357,7 @@ components:
   - cpu
   notes: 'Profiles: amd-linux = hevc_vaapi/av1_vaapi (e.g. Radeon 780M/890M list AV1 EncSlice); nvidia = *_nvenc; intel = *_qsv; apple = *_videotoolbox; cpu = libx264/libsvtav1. Upload masters at high bitrate
     (YouTube 4K30 SDR 35-45 Mbps H.264 reference; HEVC/AV1 accepted).'
+  contract: {covered_by: ffmpeg}
 - id: svt-av1
   stage: render
   name: SVT-AV1
@@ -1301,6 +1379,7 @@ components:
   hardware_profiles:
   - cpu
   notes: CPU-only profile's quality encoder.
+  contract: {covered_by: ffmpeg}
 - id: ffmpeg-detectors
   stage: qa
   name: ffmpeg detectors (ebur128, blackdetect, freezedetect, silencedetect, signalstats, astats)
@@ -1322,6 +1401,7 @@ components:
   hardware_profiles:
   - cpu
   notes: Plus ffprobe stream checks and a per-platform spec check (resolution, fps, duration, size).
+  contract: {pending: qa}
 - id: vmaf-ffmpeg-quality-metrics
   stage: qa
   name: VMAF / ffmpeg-quality-metrics
@@ -1344,6 +1424,7 @@ components:
   - cpu
   - cuda
   notes: Debian ffmpeg lacks the libvmaf filter.
+  contract: {pending: qa}
 - id: gitleaks
   stage: qa
   name: gitleaks (secrets on OCR text)
@@ -1368,6 +1449,7 @@ components:
   hardware_profiles:
   - cpu
   notes: '`gitleaks stdin --report-format json < ocr.txt`. TruffleHog is AGPL and verifies secrets over the network: exclude.'
+  contract: {pending: scan}
 - id: microsoft-presidio
   stage: qa
   name: Microsoft Presidio (PII on OCR text and transcript)
@@ -1389,6 +1471,7 @@ components:
   hardware_profiles:
   - cpu
   notes: presidio-image-redactor can also blur detected regions.
+  contract: {none: "not called by Rushes: no import; PII scan is own regex (scan.py)"}
 - id: rapidocr
   stage: qa
   name: RapidOCR (+ Tesseract)
@@ -1414,6 +1497,7 @@ components:
   - cuda
   - apple
   notes: ONNX, light. PaddleOCR 3.8 (Apache) more accurate but heavy.
+  contract: {pending: scan}
 - id: pytesseract
   stage: thumbnails
   name: pytesseract (Tesseract Python adapter)
@@ -1435,6 +1519,7 @@ components:
   hardware_profiles:
   - cpu
   notes: The Apache-2.0 Python adapter calls the Apache-2.0 Tesseract program as a subprocess; neither is vendored.
+  contract: {pending: thumbnails}
 - id: imagehash
   stage: thumbnails
   name: ImageHash
@@ -1456,6 +1541,7 @@ components:
   hardware_profiles:
   - cpu
   notes: Optional convenience implementation; scipy is already a core dependency.
+  contract: {none: "not called by Rushes: own _phash in stages/thumbnails.py, library not imported"}
 - id: caption-metadata-lint
   stage: qa
   name: Caption / metadata lint (home)
@@ -1478,6 +1564,7 @@ components:
   hardware_profiles:
   - cpu
   notes: TRUE GAP. No open checker for caption CPS/line length, chapter rules (00:00, >=3, >=10 s), title<=100, description<=5000, tags<=500 chars, no < > in title/description, platform caption limits.
+  contract: {none: "Rushes' own code, no third-party call (lint.py)"}
 - id: playwright
   stage: cards
   name: Playwright (external page capture)
@@ -1499,6 +1586,7 @@ components:
   hardware_profiles:
   - cpu
   notes: Fresh credential-free browser context per capture; 4K device scale, dark mode, timeout; cached by URL and date.
+  contract: {pending: cards}
 - id: deepgaze-iie
   stage: thumbnail
   name: DeepGaze IIE (saliency)
@@ -1522,6 +1610,7 @@ components:
   - cpu
   - cuda
   notes: 'State of the art on MIT300 but unlicensed: plugin only until the authors add a licence.'
+  contract: {none: "not called by Rushes: no call; plugin only"}
 - id: thumbnail-scorecard
   stage: thumbnail
   name: Thumbnail scorecard (home)
@@ -1544,6 +1633,7 @@ components:
   - cpu
   notes: 'TRUE GAP. No credible open CTR predictor exists (TubeCLIP is CC BY-NC). Deterministic: render at 320x180 and 168x94, OCR every word, WCAG contrast, face area 20-35 %, <=5 words, timestamp-corner
     clear, saliency on the focal object. Outcome signal = YouTube Test & Compare (Studio only, no API).'
+  contract: {none: "Rushes' own code, no third-party call (thumbs/score.py)"}
 - id: real-esrgan-ncnn-vulkan
   stage: thumbnail
   name: Real-ESRGAN-ncnn-vulkan
@@ -1566,6 +1656,7 @@ components:
   - vulkan
   - cpu
   notes: For screenshots and backgrounds only, never faces (invents skin texture). Stale but works on any Vulkan GPU.
+  contract: {none: "not called by Rushes: no call"}
 - id: youtube-search-suggest-keyword-probe
   stage: package
   name: YouTube search-suggest keyword probe
@@ -1587,6 +1678,7 @@ components:
   hardware_profiles:
   - cpu
   notes: Undocumented; may change. Use for keyword presence in the first 40 title characters, not as truth.
+  contract: {none: "not called by Rushes: no HTTP call to suggest endpoint"}
 - id: chapter-copy-generator
   stage: package
   name: Chapter + copy generator (home)
@@ -1608,6 +1700,7 @@ components:
   hardware_profiles:
   - cpu
   notes: TRUE GAP (thin). Local LLM first, Claude fallback; 5 scored title variants; best-practice text from the yt-* skills.
+  contract: {none: "Rushes' own code, no third-party call"}
 - id: google-api-python-client
   stage: publish
   name: google-api-python-client (YouTube Data API v3)
@@ -1632,6 +1725,7 @@ components:
   notes: 'As of Nov 2026 privacyStatus defaults to PUBLIC if omitted and unverified projects are no longer forced private: always send privacyStatus=private explicitly and read it back. videos.insert has
     its own 100/day bucket; thumbnails.set 50, captions.insert 400, playlistItems.insert 50; status.publishAt for scheduling (private only); containsSyntheticMedia write-only; hasPaidProductPlacement must
     be set. End screens, cards and Test & Compare are Studio-only (no API).'
+  contract: {pending: publish}
 - id: postiz
   stage: publish
   name: Postiz (multi-platform scheduler)
@@ -1657,6 +1751,7 @@ components:
   - cpu
   notes: Covers TikTok/Reels/LinkedIn/X/YouTube etc. Each user needs their own approved developer app per platform; TikTok unaudited clients post private only; Instagram needs a publicly reachable video
     URL (conflicts with no-exposure setups).
+  contract: {none: "not called by Rushes: no call"}
 - id: openshorts
   stage: shorts
   name: OpenShorts (core)
@@ -1683,6 +1778,7 @@ components:
   - cpu
   - cuda
   notes: Only open tool with a SCREENCAST layout. Layout auto-pick/silent clips still want Gemini; no tagged releases. Plugin until it tags releases.
+  contract: {none: "not called by Rushes: no call"}
 - id: autoclip
   stage: shorts
   name: AutoClip
@@ -1708,6 +1804,7 @@ components:
   - cpu
   - cuda
   notes: Since 2025-08, 29 authors, 45 tags, local Ollama/LM Studio + Whisper/SenseVoice. Not PyPI "autoclip" (unrelated).
+  contract: {none: "not called by Rushes: no call"}
 - id: youtube-analytics-api-reporting-api
   stage: analytics
   name: YouTube Analytics API + Reporting API (via google-api-python-client) + analytix
@@ -1730,6 +1827,7 @@ components:
   - cpu
   notes: Retention curve = elapsedVideoTimeRatio x audienceWatchRatio/relativeRetentionPerformance (one video per call). Impressions + CTR only in Reporting API channel_reach_* reports (video_thumbnail_impressions_ctr).
     48-72 h delay.
+  contract: {none: "not called by Rushes: no analytix/Analytics API call (publish/youtube.py is upload only)"}
 - id: retention-to-transcript-learner
   stage: analytics
   name: Retention-to-transcript learner (home)
@@ -1753,6 +1851,7 @@ components:
   - cpu
   notes: TRUE GAP. Map curve drops to output-time words via the EDL, tag the edit decision at that point (cut type, view, overlay, pause length), and accumulate per-profile stats that tune plan/cut defaults.
     No open project does this.
+  contract: {none: "Rushes' own code, no third-party call, absent"}
 - id: listmonk
   stage: repurpose
   name: listmonk (newsletter)
@@ -1775,6 +1874,7 @@ components:
   hardware_profiles:
   - cpu
   notes: Nothing is sent without the owner's approval; Rushes only writes drafts.
+  contract: {none: "not called by Rushes: no call"}
 - id: dvc
   stage: assets
   name: DVC (large-asset versioning)
@@ -1796,6 +1896,7 @@ components:
   hardware_profiles:
   - cpu
   notes: Brand kit = git folder (brand.json tokens, fonts manifest with URL+sha256, LUTs, intro/outro, sfx manifest with licence per file); DVC only when binaries get big. Skip a DAM.
+  contract: {none: "not called by Rushes: no call"}
 - id: pyannote-audio
   stage: diarize
   name: pyannote.audio
@@ -1825,6 +1926,7 @@ components:
   - rocm
   - apple
   notes: 'Precision-2 is a paid hosted API: never default.'
+  contract: {none: "not called by Rushes: no call"}
 - id: speaker-driven-camera-switcher
   stage: multicam
   name: Speaker-driven camera switcher (home)
@@ -1846,6 +1948,7 @@ components:
   hardware_profiles:
   - cpu
   notes: TRUE GAP. Existing options are paid, AGPL-licensed or only a README. Diarization segments + min shot length + reaction/wide-shot rules -> EDL/OTIO.
+  contract: {none: "Rushes' own code, no third-party call, absent"}
 - id: pyscenedetect
   stage: broll
   name: PySceneDetect
@@ -1873,6 +1976,7 @@ components:
   hardware_profiles:
   - cpu
   notes: Mature (since 2014). `scenedetect -i in.mp4 detect-adaptive list-scenes`.
+  contract: {none: "not called by Rushes: no call"}
 - id: open-clip-siglip-2
   stage: broll
   name: open_clip + SigLIP 2 (local footage retrieval)
@@ -1900,6 +2004,7 @@ components:
   - rocm
   - apple
   notes: Embed sampled frames of the user's own library, match transcript phrases. Stock APIs (Pexels 200/h, Pixabay 100/min) allow per-project lookup only; never ship a pre-indexed stock library.
+  contract: {none: "not called by Rushes: no call"}
 - id: vid-stab
   stage: stabilize
   name: vid.stab (ffmpeg vidstab filters)
@@ -1923,6 +2028,7 @@ components:
   hardware_profiles:
   - cpu
   notes: Two-pass vidstabdetect/vidstabtransform. Used through the ffmpeg binary, so the core stays permissive.
+  contract: {none: "not called by Rushes: no vidstabdetect/vidstabtransform in src"}
 - id: beat-this
   stage: music-sync
   name: beat_this (CPJKU)
@@ -1950,6 +2056,7 @@ components:
   - cuda
   - apple
   notes: Best open beat/downbeat tracker. madmom (models NC, last release 2018) and essentia (AGPL) excluded from core.
+  contract: {none: "not called by Rushes: no call"}
 - id: highlight-scorer
   stage: gameplay
   name: Highlight scorer (home)
@@ -1973,6 +2080,7 @@ components:
   - cpu
   notes: 'TRUE GAP. Signals: ebur128 loudness spikes, librosa onset/RMS, VAD-excited speech, chat-rate spikes (if a chat log is given), kill-feed OCR (RapidOCR), PySceneDetect cuts. Deterministic score
     -> clip windows.'
+  contract: {none: "Rushes' own code, no third-party call, absent"}
 - id: rf-detr
   stage: reframe
   name: RF-DETR (Apache sizes) + MediaPipe + One-Euro smoothing
@@ -1998,6 +2106,7 @@ components:
   - cuda
   - apple
   notes: 'Ultralytics YOLO is AGPL: plugin only. Crop path = detect -> One-Euro filter -> dead zone -> ffmpeg crop.'
+  contract: {none: "not called by Rushes: no call (face detection is yunet/mediapipe)"}
 - id: kokoro-82m
   stage: voiceover
   name: Kokoro-82M (optional TTS)
@@ -2022,6 +2131,7 @@ components:
   - cuda
   - apple
   notes: Stock voices only. Voice cloning = opt-in plugin with a recorded consent record and watermark; never third parties.
+  contract: {none: "not called by Rushes: no call"}
 - id: auto-editor-official-skills
   stage: skills
   name: auto-editor official skills
@@ -2044,6 +2154,7 @@ components:
   hardware_profiles:
   - cpu
   notes: Accurate CLI procedure from the tool's author. Best vendorable skill found.
+  contract: {none: "not called by Rushes: skill/doctrine, excluded or roadmap-only entry; no call in src/rushes"}
 - id: hyperframes-skills
   stage: skills
   name: HyperFrames skills (hyperframes, hyperframes-cli, hyperframes-registry; .agents motion-doctrine, captions-overlay)
@@ -2069,6 +2180,7 @@ components:
   hardware_profiles:
   - cpu
   notes: Deep (87 files in hyperframes) with scripts and tests.
+  contract: {none: "not called by Rushes: skill/doctrine, excluded or roadmap-only entry; no call in src/rushes"}
 - id: remotion-official-skills
   stage: skills
   name: Remotion official skills
@@ -2092,6 +2204,7 @@ components:
   hardware_profiles:
   - cpu
   notes: 14 skills, best-practices router with 129 rule files. High quality; cannot be vendored.
+  contract: {none: "not called by Rushes: skill/doctrine, excluded or roadmap-only entry; no call in src/rushes"}
 - id: video-use-rules-timeline-view
   stage: skills
   name: video-use rules + timeline_view
@@ -2116,6 +2229,7 @@ components:
   hardware_profiles:
   - cpu
   notes: 30 ms fades, subtitles last, word-boundary snapping, captions on output-time offsets.
+  contract: {none: "vendored into Rushes and tested as its own code"}
 - id: scarlet-editing-intent-skills
   stage: skills
   name: Scarlet editing-intent skills (talking-head, frame-screen, music-under-speech, dialogue-pass, punch-in, hook, b-roll...)
@@ -2143,6 +2257,7 @@ components:
   hardware_profiles:
   - cpu
   notes: '19-71 lines each, tied to Scarlet''s tools; useful numbers (duck ~-18 dB, 0.3 s down, 0.8 s up). Scarlet itself is 25 days old: watch as a whole-framework candidate.'
+  contract: {none: "not called by Rushes: skill/doctrine, excluded or roadmap-only entry; no call in src/rushes"}
 - id: youtube-strategy-skills
   stage: skills
   name: YouTube strategy skills (thecraighewitt/skills -> installed yt-*)
@@ -2167,6 +2282,7 @@ components:
   hardware_profiles:
   - cpu
   notes: Advice frameworks (150-240 lines), not procedures; good as the prompt doctrine behind package.py.
+  contract: {none: "not called by Rushes: skill/doctrine, excluded or roadmap-only entry; no call in src/rushes"}
 - id: kenneth-liao-ai-launchpad-skills
   stage: skills
   name: kenneth-liao ai-launchpad skills (installed kl-*, yt-title/thumbnail-kenneth-liao)
@@ -2191,6 +2307,7 @@ components:
   hardware_profiles:
   - cpu
   notes: kl-hook and yt-title-kenneth-liao duplicate yt-*; yt-thumbnail-kenneth-liao generates the creator's face via Gemini (conflicts with real-photo rule). Keep kl-repurpose-video locally only.
+  contract: {none: "not called by Rushes: skill/doctrine, excluded or roadmap-only entry; no call in src/rushes"}
 - id: charlie947-social-media-skills
   stage: skills
   name: charlie947 social-media-skills (installed yt-thumbnail-charlie947)
@@ -2213,6 +2330,7 @@ components:
   hardware_profiles:
   - cpu
   notes: Only builds a Gemini prompt from the creator's photo, i.e. a generated likeness.
+  contract: {none: "not called by Rushes: skill/doctrine, excluded or roadmap-only entry; no call in src/rushes"}
 - id: animation-sfx-skills
   stage: skills
   name: Animation / SFX skills (claude-animation-skills reels, game-sfx, ui-sound-design, audio-design, game-feel, blender)
@@ -2236,6 +2354,7 @@ components:
   hardware_profiles:
   - cpu
   notes: Deterministic code-generated reels and offline SFX synth. zach-3d-films is a duplicate alias of zach-d-films.
+  contract: {none: "not called by Rushes: skill/doctrine, excluded or roadmap-only entry; no call in src/rushes"}
 - id: scarlet
   stage: framework
   name: Scarlet
@@ -2260,6 +2379,7 @@ components:
   hardware_profiles:
   - cpu
   notes: Closest whole-framework fit (talking-head + frame-screen skills, local Whisper) but first commit 2026-11-13.
+  contract: {none: "not called by Rushes: skill/doctrine, excluded or roadmap-only entry; no call in src/rushes"}
 - id: openmontage
   stage: framework
   name: OpenMontage
@@ -2281,6 +2401,7 @@ components:
   hardware_profiles:
   - cpu
   notes: Malware typosquats, 150-advisory audit open, talking-head pipeline beta, hands-on result weak (handson_openmontage.md).
+  contract: {none: "not called by Rushes: skill/doctrine, excluded or roadmap-only entry; no call in src/rushes"}
 - id: davinci-resolve-mcp
   stage: framework
   name: davinci-resolve-mcp
@@ -2303,6 +2424,7 @@ components:
   - cuda
   - apple
   notes: Authors .drt timelines offline; hero-video finishing path only.
+  contract: {none: "not called by Rushes: no call"}
 - id: pytorch
   stage: bokeh
   name: PyTorch
@@ -2330,6 +2452,7 @@ components:
     ROCm, Apple MPS, Intel XPU); `hardware.accel = "cpu"` or no GPU keeps the numpy path. Runs skin evening's
     per-frame filters on CUDA, ROCm or Apple MPS (`skin.device`), the same frames as the numpy path to float32 rounding.
     Also used by generate-local.
+  contract: {pending: skin}
 
 # Model weights fetched by `rushes models fetch <id>` (never hosted by Rushes; every file is an upstream release with a
 # sha256 and size pin; a wrong hash stores nothing). tier: core = permissive licence; plugin = needs --accept-licence.
@@ -2482,6 +2605,25 @@ models:
     Apache-2.0; LICENSE and NOTICE kept in the export repo), not an upstream release; upstream publishes PyTorch weights
     only. Input [1, 32, 3, H, W] (H, W multiples of 14), output [1, 32, H, W] relative disparity. URL pinned to an HF
     commit. Base and Large stay unregistered (CC-BY-NC-4.0).
+- id: ced-base-onnx
+  name: CED-Base audio tagger (AudioSet, 527 classes; ONNX export published by the model's authors)
+  licence: Apache-2.0
+  tier: core
+  used_by: rushes style audio (audiotag/ced-base engine) sound classes for kind and mood
+  files:
+  - name: model.onnx
+    url: https://huggingface.co/mispeech/ced-base/resolve/db3e14a8db4c21b56b165261c39649741a900e7f/model.onnx
+    sha256: 1cb33c4300b6c52ae099a5af72058982e673ec79862855961b8b8c10eeaba74c
+    size: 86870208
+  - name: config.json
+    url: https://huggingface.co/mispeech/ced-base/resolve/db3e14a8db4c21b56b165261c39649741a900e7f/config.json
+    sha256: ac55e3cecfd75f3cd2e1b1a22ad3f74b4b197655efd7e3a14dd5228293b32dfb
+    size: 25059
+  notes: Weights Apache-2.0 per the authors' model card (mispeech/ced-base, revision db3e14a, 2026-03-30). The CED
+    training code on GitHub (RicherMans/CED) is GPL-3.0 and is not used; Rushes runs only the ONNX graph, which takes a
+    16 kHz waveform and returns 527 sigmoid scores (labels in config.json id2label). Checked 2026-12-18 against LAION-CLAP
+    (Apache-2.0 weights, needs a text tower and tokenizer), BEATs and EfficientAT (MIT, no ONNX from the authors), PANNs (weights CC-BY-4.0)
+    and Dasheng (Apache-2.0, an encoder without a class head). URL pinned to an HF commit.
 - id: depth-anything-v2-small
   name: Depth Anything V2 Small ONNX (onnx-community export)
   licence: Apache-2.0

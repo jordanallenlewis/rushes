@@ -1,0 +1,15 @@
+name: CI full tier (label)
+# Adding the label `full-ci` to a pull request runs the full tier of ci.yml on it at once (ci.yml itself ignores
+# label events; its header, "Labels", says why). Any other label starts no job here: the one job below is skipped,
+# and because it is skipped the called workflow never starts, so it takes no concurrency group and cancels nothing.
+# The checks this writes are named `full-ci / <job>`, never the required check names, so neither a skipped nor a
+# running full-tier job can stand in for a required check of the fast-tier run on the same commit.
+on:
+  pull_request:
+    types: [labeled]
+permissions: {}
+jobs:
+  full-ci:
+    if: github.event.label.name == 'full-ci'
+    permissions: {contents: read, pull-requests: read}  # the most any ci.yml job asks for (secrets: gitleaks lists the PR's commits)
+    uses: ./.github/workflows/ci.yml  # zizmor: ignore[self-repository] the documented local form; actionlint checks it

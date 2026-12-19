@@ -214,13 +214,7 @@ class McpClient:
             headers["Authorization"] = f"Bearer {self.token}"
         if self.session:
             headers["Mcp-Session-Id"] = self.session
-        payload = json.dumps(body)
-        from ..disclosure import refusal  # noqa: PLC0415
-        from ..llm import is_loopback  # noqa: PLC0415
-
-        if not is_loopback(self.base) and (why := refusal("generation server off loopback", text=payload)):
-            raise WanGPError(f"refused before any outbound call: {why}")
-        req = urllib.request.Request(f"{self.base}/mcp", payload.encode(), headers, method="POST")
+        req = urllib.request.Request(f"{self.base}/mcp", json.dumps(body).encode(), headers, method="POST")
         wait = timeout or self.timeout
         try:
             with _opener(self.base).open(req, timeout=_left(self.deadline, wait)) as response:

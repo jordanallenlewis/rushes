@@ -4,9 +4,6 @@ Prohibited means the sentences the scan drops (``[scan] on_hit = "cut"``) togeth
 ``redact`` boxes of edits.json and blurred OCR hits). The scan persists both in ``work/scan.json`` in source seconds,
 with the transcript digest its sentence ids belong to. The cut applies the drops after every user keep, so a keep
 cannot bring a dropped sentence back and a cut re-run keeps it out; joins and other readers use ``prohibited_spans``.
-
-What may leave the machine is decided in ``rushes.disclosure``; this module only holds the take's prohibited spans, so
-the stages that read them (cut, audio, thumbnails) do not carry the text detectors in their code fingerprint.
 """
 
 from __future__ import annotations

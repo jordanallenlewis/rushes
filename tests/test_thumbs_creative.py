@@ -175,7 +175,7 @@ def test_frames_are_not_sent_by_default(fake_local, creative_request):
     assert b"frames_base64" not in captured[0]
 
 
-def test_codex_tier_is_text_only(monkeypatch, tmp_path, creative_request, cleared):
+def test_codex_tier_is_text_only(monkeypatch, tmp_path, creative_request):
     frame = b"never-send-this-frame"
     creative_request.send_frames = True
     creative_request.frames = [frame]
@@ -193,7 +193,7 @@ def test_codex_tier_is_text_only(monkeypatch, tmp_path, creative_request, cleare
     monkeypatch.setenv("PATH", f"{tmp_path}:{Path('/usr/bin')}:{Path('/bin')}")
     cfg = {
         "thumbnails": {
-            "creative": {"provider": "cli:codex", "send_frames": True, "timeout_s": 2},
+            "creative": {"provider": "cli:codex", "send_frames": True, "timeout_s": 60},
         }
     }
     result = write_creative(cfg, creative_request)

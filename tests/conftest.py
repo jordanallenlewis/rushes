@@ -20,6 +20,10 @@ os.environ.pop("RUSHES_SERIAL", None)
 # CI runs deterministic only: no test probes a developer's local LLM server (tests that want one turn this on and
 # start their own fake, tests/fake_llm.py)
 os.environ["RUSHES_LLM_DETECT"] = "0"
+# nor does `rushes doctor` start the agent programs (claude, codex, ...) a developer has on PATH
+os.environ["RUSHES_AGENT_DETECT"] = "0"
+# nor do a developer's own device and AI choices (~/.config/rushes/settings.toml) reach a test
+os.environ["RUSHES_SETTINGS"] = str(ROOT / "tests" / "no-settings.toml")
 
 
 def _import_every_stage() -> None:
@@ -112,8 +116,11 @@ def _isolated_user_cache(tmp_path, monkeypatch, request):
 
     reset_probes()  # cached local-LLM endpoint answers never cross tests either
     monkeypatch.setenv("RUSHES_LLM_DETECT", "0")
+    monkeypatch.setenv("RUSHES_AGENT_DETECT", "0")
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg-cache"))
     monkeypatch.setenv("RUSHES_CACHE", str(tmp_path / "user-cache"))
+    monkeypatch.setenv("RUSHES_SETTINGS", str(tmp_path / "settings.toml"))
+    monkeypatch.setenv("RUSHES_LEASE_DIR", str(tmp_path / "leases"))  # never the developer's real GPU lease
     real = request.node.get_closest_marker("slow") is not None
     monkeypatch.setenv("RUSHES_MODELS", _REAL_MODELS if real else str(tmp_path / "models"))
     if request.node.get_closest_marker("node") is not None:
@@ -290,16 +297,3 @@ def pytest_collection_modifyitems(config, items):
     deselected = [i for i in items if owner[i.nodeid.split("::")[0]] != index - 1]
     config.hook.pytest_deselected(items=deselected)
     items[:] = keep
-
-
-@pytest.fixture
-def cleared(ctx_factory):
-    """A run bound for disclosure checks (rushes.disclosure) whose transcript is clean: remote model calls may go."""
-    from rushes.artifacts import write_artifact
-    from rushes.disclosure import bound
-
-    ctx = ctx_factory()
-    ctx.work.mkdir(parents=True, exist_ok=True)
-    write_artifact(ctx.w("sentences.json"), "sentences", [{"id": 0, "t0": 0.0, "t1": 1.0, "text": "a clean line"}])
-    with bound(ctx):
-        yield ctx

@@ -1,0 +1,1 @@
+Every run says which tool did each job and why the first choice did not (`out/features.json` `tools`, printed at the end of the run and shown by `rushes doctor`); motion graphics use Cinetic wherever it is installed.

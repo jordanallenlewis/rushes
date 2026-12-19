@@ -21,7 +21,6 @@ master; qa still fails the run and ``rushes publish`` still refuses a master tha
 from __future__ import annotations
 
 import contextlib
-import contextvars
 import copy
 import functools
 import hashlib
@@ -38,7 +37,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 
-from . import overlays, procs
+from . import lease, overlays, procs
 from .artifacts import read_artifact, stale_reason, write_artifact
 from .cache import RunLock, hashes_memo, rush_hashes, stage_key
 from .contract import RushesError
@@ -273,9 +272,6 @@ class Stage:
 
 
 REGISTRY: dict[str, Stage] = {}
-# the run a stage executes for: ``rushes.privacy`` checks every disclosure against it (a module-level variable here, so
-# the privacy code is never part of every stage's code fingerprint)
-RUN: contextvars.ContextVar["Ctx | None"] = contextvars.ContextVar("rushes_run", default=None)
 
 
 def stage(
@@ -357,6 +353,9 @@ class Ctx:
     # called by the engine layer before an engine runs on a backend (``BoundEngine.attempt``): the runner re-admits the
     # stage on that backend's lane when it is not the one it was placed on (a remote worker's fallback, ADR 0020)
     on_backend: Callable[[Any, str], None] | None = field(default=None, repr=False)
+    # ``park(why)``: a context manager the runner sets for a running stage that waits for something outside the run (a
+    # GPU another run holds, ``rushes.lease``); the stage gives up its lane slot and memory claim meanwhile
+    park: Callable[[str], contextlib.AbstractContextManager] | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         """Per-take profile values (edits.json ``profile``, written by ``rushes feedback apply`` or by hand) are
@@ -555,10 +554,12 @@ def _run_inputs(ctx: Ctx, st: Stage) -> dict[str, str]:
 
 def _ran_engine_fp(ctx: Ctx, st: Stage, record: dict) -> str | None:
     """The engine part of the key for what actually ran, when it is not what the key planned: the planned engine was
-    a remote worker's (``remote:<backend>`` in front) and the stage record says the work ended on another engine or
-    backend (a busy or failing worker: a local fallback, possibly a different local engine). None otherwise. A mixed
+    a remote worker's (``remote:<backend>`` in front), or a local GPU another Rushes run held (a ``device_busy``
+    notice, ``rushes.lease``), and the stage record says the work ended on another engine or backend (a busy or
+    failing worker: a local fallback, possibly a different local engine; a busy GPU: the CPU). None otherwise. A mixed
     result (some ranges on the worker, the rest here after a fallback) is keyed by the last engine and backend that
-    ran, so it is redone on the worker once it is free."""
+    ran, so it is redone on the worker or GPU once it is free. (Other local fallbacks, such as running out of GPU
+    memory, keep the planned key: they would happen again.)"""
     if not st.engine:
         return None
     used = [e for e in record.get("engines") or [] if e.get("family") == st.engine]
@@ -569,7 +570,8 @@ def _ran_engine_fp(ctx: Ctx, st: Stage, record: dict) -> str | None:
         planned = ctx.engines.select(st.engine, probe=True)
     except RushesError:
         return None
-    if not planned.backend.startswith("remote:"):
+    gpu_busy = any(n.get("kind") == "device_busy" for n in record.get("notices") or [])  # another run held the GPU
+    if not planned.backend.startswith("remote:") and not gpu_busy:
         return None
     if last.get("engine") == planned.manifest.id and last.get("backend") == planned.backend:
         return None
@@ -586,7 +588,8 @@ def _ran_engine_fp(ctx: Ctx, st: Stage, record: dict) -> str | None:
 
 def _planned_worker_busy(ctx: Ctx, st: Stage) -> bool:
     """The remote worker the stage key plans for is busy right now: its health answers busy (a gate's 503) or says
-    ``busy`` (the worker's ``--busy-cmd``). Never waits."""
+    ``busy`` (the worker's ``--busy-cmd``); or the local GPU it plans for is reserved by another Rushes run
+    (``rushes.lease``). Never waits."""
     if not st.engine:
         return False
     RemoteEngine = importlib.import_module("rushes.engines.remote").RemoteEngine
@@ -595,7 +598,10 @@ def _planned_worker_busy(ctx: Ctx, st: Stage) -> bool:
         bound = ctx.engines.select(st.engine, probe=True)
     except RushesError:
         return False
-    return isinstance(bound.engine, RemoteEngine) and bool(bound.engine.client.busy_reason())
+    if isinstance(bound.engine, RemoteEngine) and bound.engine.client.busy_reason():
+        return True
+    device = lease.device_id(bound.backend)
+    return device is not None and lease.busy(device)
 
 
 def cache_key(ctx: Ctx, st: Stage, engine_fp: str | None = None) -> str:
@@ -795,7 +801,6 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
         daemon=True,
     )
     heartbeat.start()
-    run_token = RUN.set(ctx)  # disclosure checks (rushes.privacy) are made against this run
     try:
         st.fn(ctx)
         ok, err, info = True, None, {}
@@ -812,7 +817,6 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
             {"kind": "internal", "fix": "read the traceback in state.json, then report a bug"},
         )
     finally:
-        RUN.reset(run_token)
         heartbeat_stop.set()
         heartbeat.join()
         ctx.stage = None
@@ -924,19 +928,20 @@ def run(ctx: Ctx, start: str | None = None, stop: str | None = None, force: bool
             )
             return _run(ctx, restart, retry_stop, False, None, force_audio=bool(heal.get("audio")))
     finally:
-        _release_when_done(lock, stragglers(ctx))
+        _release_when_done(lock, [ctx])
 
 
 @contextmanager
 def run_lock(outdir: Path, *ctxs: Ctx) -> Iterator[RunLock]:
     """Hold ``outdir``'s run lock around ``_run`` calls on ``ctxs`` (``rushes draft``): released at the end, or, when
-    an interrupted ``_run`` left stage threads behind, only once they have ended (``_release_when_done``)."""
+    an interrupted ``_run`` left stage threads behind, only once they have ended (``_release_when_done``). The runs'
+    GPU leases go with it."""
     lock = RunLock(outdir)
     lock.__enter__()
     try:
         yield lock
     finally:
-        _release_when_done(lock, [t for c in ctxs for t in stragglers(c)])
+        _release_when_done(lock, list(ctxs))
 
 
 def stragglers(ctx: Ctx) -> list:
@@ -944,21 +949,29 @@ def stragglers(ctx: Ctx) -> list:
     return list(ctx._shared.get("stragglers") or [])
 
 
-def _release_when_done(lock: RunLock, threads: list) -> None:
-    """Release the run lock now, or, when an interrupted run left stage threads that did not end in time (a long C
-    call: ONNX, OpenCV), from a reaper once they have: no second run may start in the folder while they can still write
-    there. The reaper is not a daemon thread, so the process waits for it on exit; a second Ctrl-C ends the process,
-    and its threads and lock with it."""
-    alive = [t for t in threads if t.is_alive()]
+def _release_when_done(lock: RunLock, ctxs: list[Ctx]) -> None:
+    """Release the run lock and the runs' GPU leases (``rushes.lease``) now, or, when an interrupted run left stage
+    threads that did not end in time (a long C call: ONNX, OpenCV), from a reaper once they have: no second run may
+    start in the folder, or on the GPU, while they can still write there or use it. The reaper is not a daemon thread,
+    so the process waits for it on exit; a second Ctrl-C ends the process, and its threads, lock and leases with it."""
+
+    def release() -> None:
+        try:
+            for c in ctxs:
+                lease.close_run(c)
+        finally:
+            lock.__exit__(None, None, None)
+
+    alive = [t for c in ctxs for t in stragglers(c) if t.is_alive()]
     if not alive:
-        lock.__exit__(None, None, None)
+        release()
         return
     log(f"run: waiting for {', '.join(t.name for t in alive)} to end before the run folder is free (Ctrl-C again to quit now)")
 
     def reap() -> None:
         for t in alive:
             t.join()
-        lock.__exit__(None, None, None)
+        release()
 
     threading.Thread(target=reap, name="rushes-run-reaper", daemon=False).start()
 
@@ -1032,7 +1045,8 @@ HEAVY_ENGINE_FAMILIES = frozenset({"matte", "depth", "asr"})
 def _cold_start_remote(ctx: Ctx, stages: dict[str, Stage], names: list[str]):  # noqa: ANN201 - remote.Client | None
     """Give one configured worker its bounded cold-start window before any heavy stage chooses a lane."""
     heavy = [st.engine for n in names if (st := stages[n]).engine in HEAVY_ENGINE_FAMILIES and engine_in_use(ctx, st)]
-    if not heavy or ctx.p("hardware.remote", "auto") == "off" or ctx.p("hardware.accel", "auto") == "cpu":
+    remote = ctx.p("hardware.remote", "auto")
+    if not heavy or remote == "off" or (ctx.p("hardware.accel", "auto") == "cpu" and remote != "on"):
         return None
     remote_api = importlib.import_module("rushes.engines.remote")
     try:
@@ -1131,9 +1145,33 @@ def _ensure_preflight_models(ctx: Ctx, stage_name: str, candidates: list[tuple[d
                 raise err from e
 
 
+def _check_chosen_devices(ctx: Ctx, stages: dict[str, Stage], names: list[str]) -> None:
+    """A device the user chose by name is gone (``rushes.devices.missing``). With ``hardware.missing = "stop"`` and only
+    the CPU left, the run ends here, before any work, instead of going on many times slower; otherwise it warns."""
+    heavy = [n for n in names if stages[n].engine in HEAVY_ENGINE_FAMILIES and engine_in_use(ctx, stages[n])]
+    if not heavy:
+        return
+    gone, left = importlib.import_module("rushes.devices").missing(ctx.p)
+    if not gone:
+        return
+    why = "; ".join(gone)
+    if left or ctx.p("hardware.missing", "fallback") != "stop":
+        log(f"WARNING: {why}; this run uses {left or 'the CPU, which can be far slower'} instead")
+        return
+    err = StageFailed(
+        f"{why}. Only the CPU is left, which can be far slower, so nothing was started",
+        kind="engine_unavailable",
+        fix="bring the device back and run again, or choose again with `rushes setup` (Settings in the studio); "
+        "--set hardware.missing=fallback runs without it once",
+    )
+    err.stage = heavy[0]
+    raise err
+
+
 def preflight_plan(ctx: Ctx, stages: dict[str, Stage], names: list[str]) -> dict[str, dict]:
     """Resolve heavy stages' engines, concrete models and every possible lane before ingest or any stage starts."""
     client = _cold_start_remote(ctx, stages, names)
+    _check_chosen_devices(ctx, stages, names)
     cold = dict(getattr(client, "cold_start", {})) if client is not None else {}
     out: dict[str, dict] = {}
     ctx._shared["stage_plan"] = out
@@ -1310,15 +1348,20 @@ def write_features(ctx: Ctx) -> None:
     summary, never a reason to fail the run."""
     if (load_state(ctx).get("stages", {}).get("qa") or {}).get("status") != "done":
         return
-    from . import features  # noqa: PLC0415
+    from . import features, toolreport  # noqa: PLC0415
 
     try:
-        doc = features.write(ctx.outdir, features.expected(ctx.p("qa.expect_features")))
+        rows = toolreport.collect(ctx.outdir, ctx.p)
+        doc = features.write(ctx.outdir, features.expected(ctx.p("qa.expect_features")), rows)
     except Exception as e:  # noqa: BLE001 - a summary must never fail finished work
         log(f"WARNING: out/features.json not written ({type(e).__name__}: {e})")
         return
     for name in (doc.get("expect") or {}).get("missing", []):
         log(f"features: WARNING: {features.message(name)}")
+    for row in rows:
+        log(f"tools: {toolreport.line(row)}")
+    for row in toolreport.attention(rows):
+        ctx.events.notice("warning", f"tools: {toolreport.line(row)}", fix=row["fix"] or None)
 
 
 def _run(
@@ -1339,6 +1382,7 @@ def _run(
     ctx._shared.pop("utilization", None)
     ctx._shared.pop("utilization_recorder", None)
     ctx._shared.pop("utilization_warning", None)
+    lease.open_run(ctx)  # held until the run lock goes (``_release_when_done``), across a QA repair re-run too
     try:
         plans = preflight_plan(ctx, stages, names)
     except RushesError as e:
@@ -1395,7 +1439,13 @@ def _run(
         sctx = ctx if mode == "serial" else ctx.for_stage(n)
         if mode == "serial":
             ctx.failed = n
-        sctx.on_backend = lambda bound, b: ex.relane(n, backend_placement(ctx, bound, b, cost=stages[n].cpu_cost))
+
+        def on_backend(bound: Any, b: str) -> None:
+            lease.for_stage(sctx, b)  # a local GPU is reserved for the rest of the run (rushes.lease)
+            ex.relane(n, backend_placement(ctx, bound, b, cost=stages[n].cpu_cost))
+
+        sctx.on_backend = on_backend
+        sctx.park = lambda why: ex.parked(n, why)  # a GPU wait frees the stage's slot and memory claim
         try:
             compute = importlib.import_module(".compute", __package__)
             with compute.share(pl.threads or ctx.compute_threads()):
@@ -1403,6 +1453,7 @@ def _run(
                 return run_stage(sctx, stages[n], force=rerun, lane=pl.lane)
         finally:
             sctx.on_backend = None
+            sctx.park = None
 
     slots = cpu_slots(ctx)
     children = procs.Children()  # what the stage and placement threads start (an interruption stops them)

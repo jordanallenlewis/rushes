@@ -9,6 +9,7 @@ from __future__ import annotations
 import contextlib
 import ipaddress
 import json
+import math
 import mimetypes
 import os
 import shutil
@@ -33,7 +34,7 @@ from .. import projects
 from ..contract import RushesError, envelope
 from ..profiles import ProfileError
 from ..setkeys import is_safe_set_key
-from ..util import jload
+from ..util import jload, log
 from . import guard, home, spec
 from . import media as media_mod
 from .guard import Refused, check_host, check_origin, confine, cookie_name, safe_name, token_ok
@@ -505,6 +506,25 @@ def build_app(cfg: Config) -> Starlette:
         # registered (before its process takes its locks), and no run of the take starts while apply holds it
         with runs.hold(take):
             return await cli([*argv, *profile_flags()])
+
+    @handle("feedback parse")
+    async def feedback_parse_ep(request: Request) -> Response:
+        """A typed direction as a proposed change (#453): `rushes feedback parse`; it writes no feedback or edits. A
+        small body (413 past SMALL_BODY, never read whole); the text and ``at`` are checked again by the command."""
+        t = take_dir(request.path_params["take"])
+        body = await _small_body(request)
+        prof = profile_of(request.query_params.get("profile") or body.get("profile"))
+        argv = ["feedback", "parse", str(t), "--profile", prof, f"--text={_text(body.get('text'), 'text')}"]
+        if body.get("at") is not None:
+            at = body["at"]
+            if not isinstance(at, (int, float)) or isinstance(at, bool) or not math.isfinite(at) or at < 0:
+                raise RushesError("usage", "at must be a finite number of seconds, 0 or more", fix='"at": 12.5')
+            argv.append(f"--at={float(body['at'])}")
+        if body.get("id") is not None:
+            argv.append(f"--id={_text(body['id'], 'id')}")  # one token: a value starting with - stays a value
+        if body.get("propose") is True:
+            argv.append("--propose")
+        return await cli([*argv, *profile_flags()])
 
     # -------------------------------------------------------------------------------- outputs and frame history
 
@@ -1111,6 +1131,131 @@ def build_app(cfg: Config) -> Starlette:
         data = {"take": SAMPLE_TAKE, "path": str(root / SAMPLE_TAKE), "created": created}
         return _ok("serve example", data, 201 if created else 200)
 
+    # -------------------------------------------------------------------------------- AI services
+
+    def llm_section(value: str | None) -> tuple[str, dict, bool]:
+        """(profile, its [llm], whether the profile names its own provider, which then wins over the settings)."""
+        from .. import settings  # noqa: PLC0415
+        from ..profiles import BUILTIN, load  # noqa: PLC0415
+
+        prof = profile_of(value)
+        p = load(prof, extra=profile_flags()[1::2])
+        shared = (str((BUILTIN / "base.toml").resolve()), str(settings.path()))
+        return prof, p.section("llm"), p.source.get("llm.provider") not in shared
+
+    @handle("serve ai")
+    async def ai_ep(request: Request) -> Response:
+        from . import ai  # noqa: PLC0415
+
+        prof, llm_cfg, own = await anyio.to_thread.run_sync(llm_section, request.query_params.get("profile"))
+        return _ok("serve ai", {**await anyio.to_thread.run_sync(ai.services, llm_cfg, prof), "own": own})
+
+    @handle("serve ai choose")
+    async def ai_choose_ep(request: Request) -> Response:
+        from . import ai  # noqa: PLC0415
+
+        body = await _small_body(request)
+        unknown = sorted(set(body) - {"service", "model"})
+        if unknown:
+            raise RushesError("usage", f"unknown field {unknown[0]!r}", fix='send "service" and, for a provider, "model"')
+        service, model = body.get("service"), body.get("model")
+        known = ("none", *ai.TEST_SERVICES)
+        if service not in known:
+            raise RushesError("usage", f"service {service!r}", fix=f'"service": one of {", ".join(known)}')
+        if model is not None and (not isinstance(model, str) or len(model) > 200 or not model.isprintable()):
+            raise RushesError("usage", "model is not a model name", fix="one line of text, at most 200 characters")
+        await anyio.to_thread.run_sync(ai.choose, service, (model or "").strip() or None)
+        return _ok("serve ai choose", {"service": service})
+
+    ai_testing = threading.Lock()
+
+    @handle("serve ai test")
+    async def ai_test_ep(request: Request) -> Response:
+        from . import ai  # noqa: PLC0415
+
+        body = await _small_body(request)
+        unknown = sorted(set(body) - {"service", "profile"})
+        if unknown:
+            raise RushesError("usage", f"unknown field {unknown[0]!r}", fix='send "service" and optionally "profile"')
+        service = body.get("service")
+        if service not in ai.TEST_SERVICES:
+            raise RushesError("usage", f"service {service!r}", fix=f'"service": one of {", ".join(ai.TEST_SERVICES)}')
+        prof, llm_cfg, _own = await anyio.to_thread.run_sync(llm_section, body.get("profile"))
+        if not ai_testing.acquire(blocking=False):
+            raise _Answer(429, "usage", "another test is running", "wait for it to finish, then test again")
+        try:
+            return _ok("serve ai test", {**await anyio.to_thread.run_sync(ai.test, llm_cfg, service), "profile": prof})
+        finally:
+            ai_testing.release()
+
+    # -------------------------------------------------------------------------------- first run and settings
+
+    @handle("serve setup")
+    async def setup_ep(request: Request) -> Response:
+        from .. import settings  # noqa: PLC0415
+
+        return _ok("serve setup", {"done": settings.exists()})
+
+    @handle("serve setup")
+    async def setup_done_ep(request: Request) -> Response:
+        from .. import settings  # noqa: PLC0415
+
+        if body := await _small_body(request):
+            raise RushesError("usage", f"unknown field {sorted(body)[0]!r}", fix="send {}")
+        await anyio.to_thread.run_sync(settings.write, {})  # skipped steps write nothing: every default stands
+        return _ok("serve setup", {"done": True})
+
+    @handle("serve hardware")
+    async def hardware_ep(request: Request) -> Response:
+        from .. import devices  # noqa: PLC0415
+
+        return _ok("serve hardware", await anyio.to_thread.run_sync(devices.report))
+
+    @handle("serve hardware")
+    async def hardware_choose_ep(request: Request) -> Response:
+        from .. import devices  # noqa: PLC0415
+
+        body = await _small_body(request)
+        unknown = sorted(set(body) - {"gpu", "worker", "reserve"})
+        if unknown:
+            raise RushesError("usage", f"unknown field {unknown[0]!r}", fix='send "gpu", "worker" and "reserve"')
+        for k in ("gpu", "worker"):
+            if body.get(k) is not None and not isinstance(body[k], bool):
+                raise RushesError("usage", f"{k} must be true or false", fix=f'send "{k}": true or false')
+        if body.get("reserve") not in (None, "run", "studio"):
+            raise RushesError("usage", f"reserve {body['reserve']!r}", fix='"reserve": "run" or "studio"')
+
+        def save() -> dict:
+            devices.choose(gpu=body.get("gpu"), worker=body.get("worker"), reserve=body.get("reserve"))
+            devices.hold_for_studio()
+            return devices.report()
+
+        return _ok("serve hardware", await anyio.to_thread.run_sync(save))
+
+    @handle("serve hardware release")
+    async def hardware_release_ep(request: Request) -> Response:
+        from .. import lease  # noqa: PLC0415
+
+        if body := await _small_body(request):
+            raise RushesError("usage", f"unknown field {sorted(body)[0]!r}", fix="send {}")
+        return _ok("serve hardware release", await anyio.to_thread.run_sync(lease.release_everything))
+
+    checking = threading.Lock()
+
+    @handle("serve setup check")
+    async def setup_check_ep(request: Request) -> Response:
+        from .. import devices  # noqa: PLC0415
+        from . import ai  # noqa: PLC0415
+
+        if body := await _small_body(request):
+            raise RushesError("usage", f"unknown field {sorted(body)[0]!r}", fix="send {}")
+        if not checking.acquire(blocking=False):
+            raise _Answer(429, "usage", "another check is running", "wait for it to finish, then check again")
+        try:
+            return _ok("serve setup check", await anyio.to_thread.run_sync(devices.check, ai.check_row))
+        finally:
+            checking.release()
+
     # -------------------------------------------------------------------------------- UI
 
     async def placeholder(request: Request) -> Response:
@@ -1121,6 +1266,15 @@ def build_app(cfg: Config) -> Starlette:
         Route("/api/profile/questions", profile_questions_ep),
         Route("/api/profile/draft", profile_draft_ep, methods=["POST"]),
         Route("/api/profile/save", profile_save_ep, methods=["POST"]),
+        Route("/api/ai", ai_ep),
+        Route("/api/ai/test", ai_test_ep, methods=["POST"]),
+        Route("/api/ai/choose", ai_choose_ep, methods=["POST"]),
+        Route("/api/setup", setup_ep, methods=["GET"]),
+        Route("/api/setup", setup_done_ep, methods=["POST"]),
+        Route("/api/setup/check", setup_check_ep, methods=["POST"]),
+        Route("/api/hardware", hardware_ep, methods=["GET"]),
+        Route("/api/hardware", hardware_choose_ep, methods=["POST"]),
+        Route("/api/hardware/release", hardware_release_ep, methods=["POST"]),
         Route("/api/takes", takes_ep, methods=["GET"]),
         Route("/api/takes", take_new_ep, methods=["POST"]),
         Route("/api/takes/example", example_ep, methods=["POST"]),
@@ -1145,6 +1299,7 @@ def build_app(cfg: Config) -> Starlette:
         Route("/api/takes/{take}/feedback", feedback_get_ep, methods=["GET"]),
         Route("/api/takes/{take}/feedback", feedback_post_ep, methods=["POST"]),
         Route("/api/takes/{take}/feedback/apply", feedback_apply_ep, methods=["POST"]),
+        Route("/api/takes/{take}/feedback/parse", feedback_parse_ep, methods=["POST"]),
         Route("/api/takes/{take}/outputs", outputs_ep),
         Route("/api/takes/{take}/frames", frames_ep),
         Route("/api/takes/{take}/signoff", signoff_status_ep),
@@ -1170,11 +1325,18 @@ def build_app(cfg: Config) -> Starlette:
 
     @contextlib.asynccontextmanager
     async def lifespan(app: Starlette):  # noqa: ANN202
+        from .. import devices, lease  # noqa: PLC0415
+
+        try:  # hardware.reserve = "studio": from now until the studio closes
+            await anyio.to_thread.run_sync(devices.hold_for_studio)
+        except ProfileError as e:
+            log(f"WARNING: {e}; the GPU is not reserved for the studio")
         await anyio.to_thread.run_sync(empty_trash, root)  # trashed projects past their undo window go now ...
         async with anyio.create_task_group() as tg:
             tg.start_soon(_empty_trash, root)  # ... and every hour
             yield
             tg.cancel_scope.cancel()
+        lease.release_all_of(lease.STUDIO)
         runs.shutdown()  # no orphan run keeps a folder locked after the server stops
 
     app = Starlette(routes=routes, lifespan=lifespan)

@@ -9,16 +9,66 @@ screen is blurred by the render instead of failing the run: the stage writes ``w
 
 from __future__ import annotations
 
-from pathlib import Path
+import re
+import subprocess
 
-from .. import disclosure, privacy
+from .. import privacy
 from .. import redact as redact_mod
 from ..artifacts import read_artifact, write_artifact
-from ..detect import PII, gitleaks, luhn, scan_text  # noqa: F401 - the text detectors, re-exported
 from ..pipeline import TAKE_EDITS, Ctx, StageFailed, stage
 from ..privacy import transcript_digest
+from ..secrets import SECRETS
 from ..timeline import from_dicts, video_offset_s
-from ..util import log, run
+from ..util import log, run, which
+
+PII = [
+    ("email", r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"),
+    ("phone", r"(?<!\d)(\+?\d{1,3}[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}(?!\d)"),
+    ("card-number", r"(?<!\d)(?:\d[ -]?){13,19}(?!\d)"),
+]
+
+
+def luhn(digits: str) -> bool:
+    d = [int(c) for c in re.sub(r"\D", "", digits)]
+    if len(d) < 13:
+        return False
+    s = sum(d[-1::-2]) + sum(sum(divmod(2 * x, 10)) for x in d[-2::-2])
+    return s % 10 == 0
+
+
+def scan_text(text: str, secrets: bool = True, pii: bool = True, words: list[str] | None = None) -> list[dict]:
+    hits = []
+    for kind, pats in (("secret", SECRETS if secrets else []), ("pii", PII if pii else [])):
+        for name, p in pats:
+            for m in re.finditer(p, text, re.I if name == "spoken-password" else 0):
+                if name == "card-number" and not luhn(m.group(0)):
+                    continue
+                hits.append({"kind": kind, "rule": name, "match": m.group(0)})
+    for p in words or []:
+        for m in re.finditer(p, text, re.I):
+            hits.append({"kind": "word", "rule": p, "match": m.group(0)})
+    return hits
+
+
+def gitleaks(text: str) -> list[dict]:
+    if not which("gitleaks"):
+        return []
+    r = subprocess.run(
+        ["gitleaks", "stdin", "--no-banner", "--report-format", "json", "--report-path", "-", "--exit-code", "0"],
+        input=text,
+        capture_output=True,
+        text=True,
+    )
+    try:
+        import json  # noqa: PLC0415
+
+        return [
+            {"kind": "secret", "rule": f"gitleaks:{f.get('RuleID')}", "match": f.get("Secret", "")[:8] + "..."}
+            for f in json.loads(r.stdout or "[]")
+        ]
+    except ValueError:
+        return []
+
 
 # One frame every 3 s of kept footage. A hit stands until the neighbouring samples (one step either side): text that
 # appears or goes away between two samples is then still covered. Finding the exact onset by bisection would cost
@@ -197,35 +247,6 @@ def _rebuild(ctx: Ctx, edl: dict, drop: set[int]) -> bool:
     return True
 
 
-def _ocr_detector() -> str:
-    """The OCR engine and its version, and the sampling step: part of every OCR coverage record."""
-    from importlib.metadata import PackageNotFoundError, version  # noqa: PLC0415
-
-    try:
-        return f"rapidocr {version('rapidocr')}, a frame every {OCR_STEP:g} s"
-    except PackageNotFoundError:
-        return "rapidocr absent"
-
-
-def _records(ctx: Ctx, edl: dict, ocr_cov: dict[str, str]) -> list[dict]:
-    """Coverage records (INV-54): source digest, member, modality, interval, detector and version, policy revision,
-    state. The transcript's comes from ``rushes.privacy``; each picture rush gets one for OCR (``off`` / ``sampled``
-    / ``failed``) over the kept pieces it was sampled on."""
-    from ..cache import hashes_memo, rush_hash  # noqa: PLC0415
-
-    tr = {k: v for k, v in disclosure.transcript_coverage(ctx).items() if k != "hits"}
-    spans = [[float(p["src0"]), float(p["src1"])] for p in edl["pieces"]]
-    out = [tr]
-    for role, src, _ in members(ctx, edl):
-        state = ocr_cov.get(role, "off")
-        digest = rush_hash(Path(src), hashes_memo(ctx.outdir)) if Path(src).exists() else None
-        out.append(
-            {"source": digest, "member": role, "modality": "ocr", "interval": spans, "detector": _ocr_detector(),
-             "policy": disclosure.policy_revision(ctx), "state": state}
-        )  # fmt: skip
-    return out
-
-
 def _refuse_exports(ctx: Ctx) -> None:
     """A restricted project keeps no editable-timeline export (it references the original media)."""
     why = privacy.restricted(ctx)
@@ -263,9 +284,7 @@ def scan(ctx: Ctx) -> None:
     edl = read_artifact(ctx.w("edl.json"), "edl")
     all_sents = read_artifact(ctx.w("sentences.json"), "sentences")
     if not ctx.p("scan.enabled", True):
-        off = {role: "off" for role, _, _ in members(ctx, edl)}
         res = {"enabled": False, "hits": [], "review": [], "redacted": []}
-        res["coverage"] = {"transcript": "off", "ocr": off, "records": _records(ctx, edl, off)}
         write_artifact(ctx.w("scan.json"), "scan", dict(res, **_prohibited(ctx, all_sents, set(), [])))
         _rebuild(ctx, edl, set())
         edl = read_artifact(ctx.w("edl.json"), "edl")
@@ -313,7 +332,7 @@ def scan(ctx: Ctx) -> None:
     hits = [h if h not in redacted else dict(safe[redacted.index(h)], blurred=True) for h in hits]
     res = {"enabled": True, "policy": policy, "hits": hits, "review": review if policy != "warn" else [], "redacted": safe}
     res.update(_prohibited(ctx, all_sents, drop, redacted))
-    res["coverage"] = {"transcript": "complete", "ocr": ocr_cov, "records": _records(ctx, edl, ocr_cov)}
+    res["coverage"] = {"transcript": "complete", "ocr": ocr_cov}  # every sentence's text; OCR per member
     write_artifact(ctx.w("scan.json"), "scan", res)
     boxes = build_redactions(ctx, edl, boxes_from, blur)
     write_artifact(ctx.w("redact.json"), "redact", {"boxes": boxes})

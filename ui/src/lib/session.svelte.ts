@@ -270,6 +270,21 @@ export class Session {
     }
   }
 
+  /** After Apply: the changes it applied, or found already applied, leave the studio and the feedback file, so neither
+   * a reload nor the next save brings them back (a re-run gives kept pieces new ids, so an applied `cut:` change would
+   * name a piece that no longer exists). Per-take profile values are in edits.json by then, so they go too. Saved at
+   * once; not an undo step (undo cannot take back an Apply). False when the save failed. */
+  async dropApplied(ids: Iterable<string>): Promise<boolean> {
+    const done = new Set(ids);
+    const left = this.changes.filter((c) => !done.has(c.id) && !c.profile);
+    if (left.length === this.changes.length) return true;
+    this.changes = left;
+    this.undoStack = [];
+    this.redoStack = [];
+    this.canUndo = this.canRedo = false;
+    return this.saveFeedback();
+  }
+
   /** Output duration known so far (EDL runtime, else the peaks' duration). */
   get duration(): number {
     return this.edl?.runtime ?? this.peaks?.duration ?? 0;

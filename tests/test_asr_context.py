@@ -1,0 +1,183 @@
+"""ASR context and flags (DESIGN P0.8: OSS-01, 02, 10, 11): the primer and the vocabulary reach every recogniser window,
+hallucinations in long pauses are checked, and whisper-cli carries its prompt and uses the stage's CPU share."""
+
+from __future__ import annotations
+
+import inspect
+import json
+import sys
+import types
+
+import numpy as np
+import pytest
+import soundfile as sf
+
+from rushes.engines.asr import ASR, HALLUCINATION_SILENCE_S, AsrReq
+from rushes.engines.ports import EngineCtx
+from rushes.engines.remote import encode_value
+from rushes.stages import transcribe as tr
+
+PRIMER = tr.VERBATIM_PROMPTS["en"]
+
+
+def _capture(monkeypatch, tmp_path):
+    wav = tmp_path / "voice16.wav"
+    sf.write(wav, np.zeros(1600, np.float32), 16000, subtype="PCM_16")
+    seen: dict = {}
+
+    class WhisperModel:
+        def __init__(self, *a, **k):
+            pass
+
+        def transcribe(self, audio, **kw):
+            seen.update(kw)
+            return iter([]), types.SimpleNamespace(language="en")
+
+    monkeypatch.setitem(sys.modules, "faster_whisper", types.SimpleNamespace(WhisperModel=WhisperModel))
+    run = ASR.engines()["asr/faster-whisper"].fn
+    return wav, seen, lambda req: run(req, EngineCtx("cpu", tmp_path, {}, lambda m: None))
+
+
+def test_context_goes_to_every_window_as_hotwords(monkeypatch, tmp_path):
+    """faster-whisper 1.2.1 with condition_on_previous_text off resets the prompt after each 30 s window, so the
+    initial prompt alone primes only the first; hotwords are in every window's prompt."""
+    wav, seen, run = _capture(monkeypatch, tmp_path)
+    ctx_text = tr.asr_context(PRIMER, ["Siobhan Nguyen", "GISTEMP"])
+    run(AsrReq(wav, "tiny", "en", PRIMER, ctx_text))
+    assert seen["hotwords"] == ctx_text and seen["initial_prompt"] is None  # the primer is in the hotwords already
+    assert seen["hallucination_silence_threshold"] == HALLUCINATION_SILENCE_S == 2.0
+    assert seen["word_timestamps"] is True and seen["vad_filter"] is False and seen["condition_on_previous_text"] is False
+
+
+def test_without_context_the_old_request_is_unchanged(monkeypatch, tmp_path):
+    wav, seen, run = _capture(monkeypatch, tmp_path)
+    run(AsrReq(wav, "tiny", "en", PRIMER))
+    assert seen["initial_prompt"] == PRIMER and seen["hotwords"] is None
+
+
+def test_the_installed_faster_whisper_takes_these_arguments():
+    fw = pytest.importorskip("faster_whisper")
+    params = inspect.signature(fw.WhisperModel.transcribe).parameters
+    assert {"hotwords", "hallucination_silence_threshold", "initial_prompt", "condition_on_previous_text"} <= set(params)
+    # the upstream behaviour this relies on: hotwords are added to the prompt of every window (get_prompt)
+    src = inspect.getsource(fw.WhisperModel.get_prompt)
+    assert "hotwords" in src and "previous_tokens" in src
+
+
+def test_hotwords_are_optional_on_the_wire(tmp_path):
+    """A worker on an older build ignores the field instead of refusing the job."""
+    wav = tmp_path / "a.wav"
+    wav.write_bytes(b"x")
+    doc = encode_value(AsrReq(wav, "tiny", "en", "p", "p, X."), {})
+    assert doc["fields"]["hotwords"] == "p, X." and "hotwords" in doc["optional"]
+
+
+def test_vocabulary_pack_dedupes_caps_and_keeps_order(ctx_factory):
+    vocab = ["Siobhan Nguyen", "GISTEMP", "  gistemp ", "Ollama"]
+    ctx = ctx_factory(**{"transcribe.vocabulary": vocab, "lint.proper": {"rushes": "Rushes", "ollama": "Ollama"}})
+    assert tr.asr_vocabulary(ctx) == (["Siobhan Nguyen", "GISTEMP", "Ollama", "Rushes"], 0)
+    many = ctx_factory(**{"transcribe.vocabulary": [f"Term{i}" for i in range(tr.VOCAB_MAX + 5)]})
+    terms, dropped = tr.asr_vocabulary(many)
+    assert len(terms) == tr.VOCAB_MAX and dropped == 5 and terms[0] == "Term0"
+    assert tr.asr_vocabulary(ctx_factory()) == ([], 0)
+
+
+def test_context_text():
+    assert tr.asr_context(None, []) is None
+    assert tr.asr_context(PRIMER, []) == PRIMER
+    assert tr.asr_context(None, ["A", "B c"]) == "A, B c."
+    assert tr.asr_context(PRIMER, ["A"]) == PRIMER + " A."
+
+
+def test_whisper_cli_carries_the_context_and_uses_the_stage_share(ctx_factory, monkeypatch, tmp_path):
+    model = tmp_path / "ggml-small.bin"
+    model.write_bytes(b"x")
+    monkeypatch.setenv("RUSHES_WHISPER_BIN", "/bin/true")
+    monkeypatch.setenv("RUSHES_WHISPER_MODEL", str(model))
+    ctx = ctx_factory(**{"transcribe.language": "en"})
+    calls = []
+
+    def fake_run(argv, **_k):
+        calls.append([str(a) for a in argv])
+        ctx.w("whisper.json").parent.mkdir(parents=True, exist_ok=True)
+        ctx.w("whisper.json").write_text(json.dumps({"transcription": []}))
+
+    monkeypatch.setattr(tr, "run", fake_run)
+    from rushes import compute
+
+    with compute.share(3):
+        tr.whisper_cpp(ctx, tmp_path / "v.wav", PRIMER, context=tr.asr_context(PRIMER, ["GISTEMP"]))
+    argv = calls[0]
+    assert argv[argv.index("--prompt") + 1] == PRIMER + " GISTEMP." and "--carry-initial-prompt" in argv
+    assert argv[argv.index("-t") + 1] == "3"
+    with compute.share(16):
+        tr.whisper_cpp(ctx, tmp_path / "v.wav")
+    assert calls[-1][calls[-1].index("-t") + 1] == str(tr.WHISPER_CPP_THREADS_MAX)  # ggml spin-waits when oversubscribed
+    calls.pop()
+    assert "-mc" not in argv  # whisper.cpp v1.9.6: a zero text context drops the carried prompt as well
+    tr.whisper_cpp(ctx, tmp_path / "v.wav")
+    assert "--prompt" not in calls[1] and "--carry-initial-prompt" not in calls[1]
+
+
+@pytest.mark.parametrize(
+    ("name", "preset"),
+    [
+        ("ggml-small.en.bin", "small.en"),
+        ("ggml-large-v3-turbo.bin", "large.v3.turbo"),
+        ("ggml-large-v3-turbo-q5_0.bin", "large.v3.turbo"),
+        ("ggml-medium.en-q5_0.bin", "medium.en"),
+        ("ggml-base.bin", "base"),
+        ("my-finetune.bin", None),
+    ],
+)
+def test_dtw_preset_from_the_model_file(name, preset):
+    assert tr.dtw_preset(f"/models/{name}") == preset
+
+
+def test_whisper_cli_dtw_times_replace_the_heuristic(ctx_factory, monkeypatch, tmp_path):
+    """-dtw needs -nfa (v1.9.6 drops DTW when flash attention is on, its default); word starts come from t_dtw."""
+    model = tmp_path / "ggml-small.en.bin"
+    model.write_bytes(b"x")
+    monkeypatch.setenv("RUSHES_WHISPER_BIN", "/bin/true")
+    monkeypatch.setenv("RUSHES_WHISPER_MODEL", str(model))
+    ctx = ctx_factory(**{"transcribe.language": "en"})
+    tok = lambda text, a, b, dtw: {"text": text, "offsets": {"from": a, "to": b}, "t_dtw": dtw}  # noqa: E731
+    doc = {"transcription": [{"tokens": [tok(" Hello", 0, 900, 42), tok(" wor", 900, 1400, 95), tok("ld", 1400, 1800, 99),
+                                         tok(" again", 1800, 2000, -1)]}]}  # fmt: skip
+    calls = []
+
+    def fake_run(argv, **_k):
+        calls.append([str(a) for a in argv])
+        ctx.w("whisper.json").parent.mkdir(parents=True, exist_ok=True)
+        ctx.w("whisper.json").write_text(json.dumps(doc))
+
+    monkeypatch.setattr(tr, "run", fake_run)
+    words = tr.whisper_cpp(ctx, tmp_path / "v.wav", dtw=True)
+    argv = calls[0]
+    assert argv[argv.index("-dtw") + 1] == "small.en" and "-nfa" in argv
+    assert [(w["w"], w["t0"], w["t1"]) for w in words] == [("Hello", 0.42, 0.9), ("world", 0.95, 1.8), ("again", 1.8, 2.0)]
+    heuristic = tr.whisper_cpp(ctx, tmp_path / "v.wav")  # aligned later by CTC: no DTW, no flash-attention cost
+    assert "-dtw" not in calls[1] and "-nfa" not in calls[1] and heuristic[0]["t0"] == 0.0
+
+
+def test_whisper_cli_dtw_words_of_several_tokens_stay_ordered(ctx_factory, monkeypatch, tmp_path):
+    """Real small.en output on the NASA take: " 20" + "23" had heuristic offsets 0-7 s but DTW 10.26 s; the word must
+    end after it starts and before the next word starts."""
+    model = tmp_path / "ggml-small.en.bin"
+    model.write_bytes(b"x")
+    monkeypatch.setenv("RUSHES_WHISPER_BIN", "/bin/true")
+    monkeypatch.setenv("RUSHES_WHISPER_MODEL", str(model))
+    ctx = ctx_factory(**{"transcribe.language": "en"})
+    tok = lambda text, a, b, dtw: {"text": text, "offsets": {"from": a, "to": b}, "t_dtw": dtw}  # noqa: E731
+    doc = {"transcription": [{"tokens": [tok(" 20", 0, 3500, 1026), tok("23", 3500, 7000, 1086),
+                                         tok(" was", 12040, 12060, 1204), tok(" hot", 12060, 14000, 1230)]}]}  # fmt: skip
+
+    def fake_run(argv, **_k):
+        ctx.w("whisper.json").parent.mkdir(parents=True, exist_ok=True)
+        ctx.w("whisper.json").write_text(json.dumps(doc))
+
+    monkeypatch.setattr(tr, "run", fake_run)
+    words = tr.whisper_cpp(ctx, tmp_path / "v.wav", dtw=True)
+    assert [(w["w"], w["t0"]) for w in words] == [("2023", 10.26), ("was", 12.04), ("hot", 12.3)]
+    assert words[0]["t1"] == pytest.approx(10.88) and words[1]["t1"] == pytest.approx(12.06)
+    assert all(a["t0"] < a["t1"] <= b["t0"] for a, b in zip(words, words[1:]))

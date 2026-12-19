@@ -255,11 +255,6 @@ class OpenAICompatibleProvider(Provider):
         headers = {"content-type": "application/json"}
         if key := self._env(request.settings, "api_key_env"):
             headers["authorization"] = f"Bearer {key}"
-        if not is_loopback(base):
-            from ..disclosure import refusal  # noqa: PLC0415
-
-            if why := refusal("image API off loopback", text=json.dumps(body)):
-                raise RuntimeError(f"refused before any outbound call: {why}")
         req = urllib.request.Request(endpoint, data=json.dumps(body).encode(), headers=headers)
         try:
             opener = (

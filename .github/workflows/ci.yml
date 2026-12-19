@@ -10,22 +10,32 @@ name: CI
 #   suite, the end-to-end edits of the sample take, the time/CPU budgets, and the coverage gate enforced.
 # Every pull request reaches main through the merge queue, so nothing lands without the full tier.
 #
-# Where jobs run: GitHub-hosted ubuntu-latest (the repository variable CI_HOSTED is "true", and always on a fork).
-# Deleting CI_HOSTED sends this repository's jobs back to the maintainer's self-hosted pool (label box-public). The
-# steps work on both.
+# Labels: this workflow does NOT listen to `labeled`. Every label edit (priority, milestone, automerge, hold, ...)
+# would start a whole run and, through the concurrency group, cancel the one in flight; and a job skipped by an `if:`
+# still writes a check run under its name, so a skipped newer `lint` would hide a failed older `lint` on the same
+# commit (a skipped required check counts as passing). The label `full-ci` starts the full tier through
+# ci-full-label.yml, which calls this file (workflow_call) under the job name `full-ci`: its checks read
+# `full-ci / lint` etc., never the required names. Later pushes to a labelled PR run the full tier here directly
+# (FULL_CI below reads the PR's labels). tests/test_tooling.py keeps this rule.
+#
+# Where jobs run: always GitHub-hosted. A pull request from a fork runs code nobody has reviewed and cannot read the
+# repository's variables, so the choice is written here and not in a variable. tests/test_tooling.py keeps it.
 on:
   push: {branches: [main]}
   pull_request:
-    types: [opened, synchronize, reopened, labeled]  # labeled: adding `full-ci` starts a full run
+    types: [opened, synchronize, reopened]  # never labeled/unlabeled/edited: see "Labels" above
   merge_group:
   workflow_dispatch:
+  workflow_call:  # from ci-full-label.yml only, when a PR gets the label `full-ci`
 permissions: {}
 concurrency:
-  group: ci-${{ github.ref }}
+  # A called run carries the caller's event (pull_request, action `labeled`): its own group, so it never cancels the
+  # PR's fast-tier run, whose checks are the required ones; re-adding `full-ci` cancels the older full run.
+  group: ci-${{ github.ref }}${{ github.event.action == 'labeled' && '-full-ci' || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   lint:
-    runs-on: ${{ (github.repository_id != '1489458432' || vars.CI_HOSTED == 'true') && 'ubuntu-latest' || fromJSON('["self-hosted","linux","x64","box-public"]') }}
+    runs-on: ubuntu-latest
     permissions: {contents: read}
     timeout-minutes: 15
     steps:
@@ -46,7 +56,7 @@ jobs:
     # The test suite in 3 slices per Python (tests/conftest.py, RUSHES_TEST_SHARD). The job `test` below aggregates them
     # under the names the ruleset requires, `test (3.11)` and `test (3.13)`.
     name: shard (${{ matrix.python }}, ${{ matrix.shard }}/3)
-    runs-on: ${{ (github.repository_id != '1489458432' || vars.CI_HOSTED == 'true') && 'ubuntu-latest' || fromJSON('["self-hosted","linux","x64","box-public"]') }}
+    runs-on: ubuntu-latest
     permissions: {contents: read}
     timeout-minutes: 60
     env:
@@ -59,7 +69,11 @@ jobs:
         python: ["3.11", "3.13"]
         shard: [1, 2, 3]
         include:
-          - {python: "3.11", extras: "--extra matte --extra face --extra audio --extra cinetic", coverage: true}  # the cheap model/extra tests run here
+          # The cheap model/extra tests run here, with coverage. Coverage is collected on 3.13, never 3.11: CPython 3.11
+          # guards sys.settrace with one process-wide flag, so under coverage's per-thread trace hook a thread that starts
+          # while another installs its hook dies in threading._bootstrap_inner before its target runs (RuntimeError
+          # "Cannot install a trace function while another trace function is being installed"; #215, #556). 3.12 removed it.
+          - {python: "3.13", extras: "--extra matte --extra face --extra audio --extra cinetic", coverage: true}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {persist-credentials: false, fetch-depth: 0}
@@ -105,7 +119,6 @@ jobs:
         env:
           RUSHES_TEST_SHARD: ""  # all budget tests, not one slice
           RUSHES_E2E_BUDGET_S: ${{ runner.environment == 'self-hosted' && '300' || '' }}
-          RUSHES_DRAFT_CPU_RATIO: ${{ runner.environment == 'self-hosted' && '0.4' || '' }}
         run: uv run pytest -q -m budget
       - name: Keep this slice's coverage data for the aggregator
         if: ${{ matrix.coverage && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
@@ -121,10 +134,10 @@ jobs:
 
   test:
     # The required checks `test (3.11)` and `test (3.13)` (the ruleset names them): green only when all three slices of
-    # that Python passed. The 3.11 one also merges the slices' coverage data into coverage.xml for the coverage job.
+    # that Python passed. The 3.13 one also merges the slices' coverage data into coverage.xml for the coverage job.
     needs: shard
     if: ${{ always() }}
-    runs-on: ${{ (github.repository_id != '1489458432' || vars.CI_HOSTED == 'true') && 'ubuntu-latest' || fromJSON('["self-hosted","linux","x64","box-public"]') }}
+    runs-on: ubuntu-latest
     permissions: {contents: read}
     timeout-minutes: 10
     strategy:
@@ -137,23 +150,57 @@ jobs:
           echo "slices: $RESULT"
           [ "$RESULT" = success ] || exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: ${{ matrix.python == '3.11' && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
+        if: ${{ matrix.python == '3.13' && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
         with: {persist-credentials: false}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: ${{ matrix.python == '3.11' && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
+        if: ${{ matrix.python == '3.13' && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
         with: {pattern: "coverage-data-*", merge-multiple: true}
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        if: ${{ matrix.python == '3.11' && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
+        if: ${{ matrix.python == '3.13' && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
         with: {enable-cache: false}
       - name: Combine the coverage data
-        if: ${{ matrix.python == '3.11' && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
+        if: ${{ matrix.python == '3.13' && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
         run: |
           uvx --from 'coverage==7.18.0' coverage combine .coverage.shard*
           uvx --from 'coverage==7.18.0' coverage xml -o coverage.xml
       - name: Keep the coverage report for the coverage job
-        if: ${{ matrix.python == '3.11' && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
+        if: ${{ matrix.python == '3.13' && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: {name: coverage-xml, path: coverage.xml, if-no-files-found: error, retention-days: 7}
+
+  lowest:
+    # The declared floors, not the lock: each extra listed here installed at its lowest direct versions
+    # (uv --resolution lowest-direct) on the oldest Python, and the tests that load the real libraries run against them.
+    # The lock (every other job) cannot show that a floor in pyproject.toml is too low: faster-whisper>=1.1 allowed a
+    # version without WhisperModel(revision=...), and 1.2 imports requests, which no dependency of the asr extra brought.
+    # Not a required check yet; add an extra here with the tests that load it.
+    name: lowest (${{ matrix.extra }})
+    runs-on: ubuntu-latest
+    permissions: {contents: read}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {extra: asr, tests: "tests/test_asr_model_pin.py tests/test_transcribe_audio.py"}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with: {python-version: "3.11", enable-cache: true, cache-dependency-glob: pyproject.toml}
+      - name: System tools (ffmpeg; preinstalled on the self-hosted image)
+        run: command -v ffmpeg > /dev/null || { sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg; }
+      - name: Install the extra at its declared floors
+        env: {EXTRA: "${{ matrix.extra }}"}
+        run: |
+          uv venv --python 3.11 .venv-lowest
+          uv pip install --python .venv-lowest --resolution lowest-direct -e ".[$EXTRA]" --group dev
+          uv pip list --python .venv-lowest | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Tests that load the real libraries
+        env: {TESTS: "${{ matrix.tests }}"}
+        run: |
+          read -ra files <<< "$TESTS"
+          .venv-lowest/bin/python -m pytest -q -n auto -m "not budget and not e2e and not smoke" "${files[@]}"
 
   coverage:
     # Lines a change adds or modifies under src/ must be at least 80% covered by the tests (diff-cover; lines outside
@@ -164,7 +211,7 @@ jobs:
     # summary and a warning) and the merge queue decides.
     if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
     needs: test
-    runs-on: ${{ (github.repository_id != '1489458432' || vars.CI_HOSTED == 'true') && 'ubuntu-latest' || fromJSON('["self-hosted","linux","x64","box-public"]') }}
+    runs-on: ubuntu-latest
     permissions: {contents: read}
     timeout-minutes: 15
     steps:
@@ -190,7 +237,7 @@ jobs:
           fi
 
   ui:
-    runs-on: ${{ (github.repository_id != '1489458432' || vars.CI_HOSTED == 'true') && 'ubuntu-latest' || fromJSON('["self-hosted","linux","x64","box-public"]') }}
+    runs-on: ubuntu-latest
     permissions: {contents: read}
     timeout-minutes: 30
     defaults: {run: {working-directory: ui}}
@@ -221,7 +268,7 @@ jobs:
     name: secrets
     # The scrub check (personal data, private hostnames/paths, tracking links, key patterns) and gitleaks over the
     # pull request's commits.
-    runs-on: ${{ (github.repository_id != '1489458432' || vars.CI_HOSTED == 'true') && 'ubuntu-latest' || fromJSON('["self-hosted","linux","x64","box-public"]') }}
+    runs-on: ubuntu-latest
     permissions: {contents: read, pull-requests: read}  # gitleaks-action lists a PR's commits
     timeout-minutes: 15
     steps:
@@ -237,7 +284,7 @@ jobs:
   workflow-lint:
     # actionlint (syntax, expressions, shellcheck of run steps) and zizmor (workflow security: injection, credential
     # persistence, dangerous triggers, unpinned actions). Every third-party action is pinned by full commit SHA.
-    runs-on: ${{ (github.repository_id != '1489458432' || vars.CI_HOSTED == 'true') && 'ubuntu-latest' || fromJSON('["self-hosted","linux","x64","box-public"]') }}
+    runs-on: ubuntu-latest
     permissions: {contents: read}
     timeout-minutes: 10
     steps:

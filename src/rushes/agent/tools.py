@@ -136,6 +136,13 @@ _T: list[ToolSpec] = [
         lambda a: ["stages"],
     ),
     ToolSpec(
+        "rushes_doctor",
+        "What this machine can run: hardware, missing tools, and data.best_tools, the first-choice tool for each editing job "
+        "with the command that installs it. Call it before the first run.",
+        dict,
+        lambda a: ["doctor"],
+    ),
+    ToolSpec(
         "rushes_run",
         "Run the pipeline on a take (cached: re-runs only what changed). `from`/`to` bound the stages, `only` runs just those.",
         lambda: {
