@@ -134,6 +134,14 @@ def test_cli_parse_without_a_model_says_it_was_not_applied(tmp_path, capsys):
     assert "NOT applied" in d["message"] and "no language model" in d["message"]
 
 
+@pytest.mark.parametrize("args", [["--at", "nan"], ["--at", "inf"], ["--at", "-2"], ["--text", "x" * 3000]])
+def test_cli_parse_refuses_a_non_finite_playhead_or_an_overlong_text(tmp_path, capsys, args):
+    take, run, _ = _synthetic_run(tmp_path)
+    argv = ["feedback", "parse", str(take), "--out", str(run), "--text", "remove this", *args]
+    rc, env = _cli(capsys, *argv)
+    assert rc != 0 and env["error"]["kind"] == "usage"
+
+
 def test_cli_parse_hands_what_it_does_not_understand_to_the_model(tmp_path, capsys, monkeypatch):
     take, run, p = _synthetic_run(tmp_path)
     cap = p["captions"][0]

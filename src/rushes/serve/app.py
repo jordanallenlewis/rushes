@@ -9,6 +9,7 @@ from __future__ import annotations
 import contextlib
 import ipaddress
 import json
+import math
 import mimetypes
 import os
 import shutil
@@ -508,14 +509,16 @@ def build_app(cfg: Config) -> Starlette:
 
     @handle("feedback parse")
     async def feedback_parse_ep(request: Request) -> Response:
-        """A typed direction as a proposed change (#453): `rushes feedback parse`; it writes nothing."""
+        """A typed direction as a proposed change (#453): `rushes feedback parse`; it writes no feedback or edits. A
+        small body (413 past SMALL_BODY, never read whole); the text and ``at`` are checked again by the command."""
         t = take_dir(request.path_params["take"])
-        body = await _body(request)
+        body = await _small_body(request)
         prof = profile_of(request.query_params.get("profile") or body.get("profile"))
         argv = ["feedback", "parse", str(t), "--profile", prof, f"--text={_text(body.get('text'), 'text')}"]
         if body.get("at") is not None:
-            if not isinstance(body["at"], (int, float)) or isinstance(body["at"], bool):
-                raise RushesError("usage", "at must be a number of seconds", fix='"at": 12.5')
+            at = body["at"]
+            if not isinstance(at, (int, float)) or isinstance(at, bool) or not math.isfinite(at) or at < 0:
+                raise RushesError("usage", "at must be a finite number of seconds, 0 or more", fix='"at": 12.5')
             argv.append(f"--at={float(body['at'])}")
         if body.get("id") is not None:
             argv.append(f"--id={_text(body['id'], 'id')}")  # one token: a value starting with - stays a value

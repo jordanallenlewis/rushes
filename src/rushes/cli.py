@@ -1668,8 +1668,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="apply <take>/feedback.json (approve / reject / change by decision id) to edits.json, each change with its "
         "id; a decision changed since review is a conflict: exit 0, listed in data.conflicts (check it). save --file "
         "checks a feedback document and writes it; show prints the current one; parse --text turns a typed direction "
-        "about a decision (--id) or the playhead (--at) into a proposed change, written nowhere (--propose hands what "
-        "it does not understand to the profile's language model; without one it says it was not applied)",
+        "about a decision (--id) or the playhead (--at) into a proposed change; it writes no feedback or edits, "
+        "only the review pack it reads (--propose hands what it does not understand to the profile's language model; "
+        "without one it says it was not applied)",
     )
     p.add_argument("action", choices=["apply", "save", "show", "parse"])
     p.add_argument("take")

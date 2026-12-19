@@ -406,6 +406,21 @@ def test_feedback_parse_turns_a_direction_into_a_proposed_change(reviewed):
     assert r.status_code == 400 and r.json()["error"]["kind"] == "usage"
 
 
+def test_feedback_parse_refuses_hostile_input(reviewed):
+    """A non-finite or negative playhead, a text past the cap, and a body past the small-body cap are usage errors,
+    never a 500 and never echoed back or handed to a model."""
+    root, _ = reviewed
+    c = make_client(root)
+    u = "/api/takes/take1/feedback/parse?profile=talking-head"
+    for raw in (b'{"text": "remove this", "at": NaN}', b'{"text": "remove this", "at": Infinity}', b'{"text": "x", "at": -1}'):
+        r = c.post(u, content=raw, headers={**AUTH, "content-type": "application/json"})
+        assert r.status_code == 400 and r.json()["error"]["kind"] == "usage", r.text
+    r = c.post(u, json={"text": "x" * 3000, "at": 1.0}, headers=AUTH)
+    assert r.status_code == 400 and "characters" in r.json()["error"]["message"] and "xxxx" not in r.text
+    r = c.post(u, json={"text": "x " * (1 << 20), "at": 1.0}, headers=AUTH)
+    assert r.status_code == 413
+
+
 def test_file_responses_close_their_descriptor_on_every_path(root):
     """Range errors, HEAD and full sends: no descriptor is left open (one per request would exhaust the server)."""
     out = root / RUN / "out"

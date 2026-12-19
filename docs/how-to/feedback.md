@@ -79,7 +79,9 @@ rushes run my-take --profile talking-head                         # re-runs only
 
 ## Typed directions
 
-`rushes feedback parse` turns one direction in plain words into proposed feedback entries. It writes nothing; the
+`rushes feedback parse` turns one direction in plain words into proposed feedback entries. It writes no feedback
+or edits (it rebuilds the review pack it reads, as `rushes review-pack` does), and refuses a direction over 2000
+characters or an `--at` that is not a finite number of seconds; the
 studio's Shape panel uses it, and you add the entries you want to `feedback.json`:
 
 ```sh

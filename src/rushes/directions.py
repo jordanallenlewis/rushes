@@ -18,12 +18,15 @@ code checks every proposal like a feedback entry).
 from __future__ import annotations
 
 import copy
+import math
 import re
 from pathlib import Path
 from typing import Any
 
 from . import feedback as fb
 
+MAX_TEXT = 2000  # characters: a direction is a sentence or two; anything longer is not a direction (and with
+# --propose it would go to the language model whole)
 NOT_APPLIED = "NOT applied"
 KEPT = "It stays a note for whoever drives Rushes."
 # where the captions' last line sits (captions.position, a share of the height from the top) for a named place
@@ -411,13 +414,20 @@ def parse_to_run(
 ) -> dict:
     """``rushes feedback parse``: the current review pack of the run, then ``parse``; with ``llm`` and a language model
     set up in the profile (``[llm]``; never from edits.json), what the parser does not understand goes to the model
-    through ``feedback.propose``, each proposal checked like a feedback entry. Writes nothing."""
+    through ``feedback.propose``, each proposal checked like a feedback entry. Refuses a text over ``MAX_TEXT``
+    characters and an ``at`` that is not a finite number of seconds. Writes no feedback and no edits; building the pack
+    rewrites ``work/draft/review.json`` and ``review.md``, as ``rushes review-pack`` and GET review-pack do."""
     from . import review_pack  # noqa: PLC0415
     from .artifacts import read_artifact  # noqa: PLC0415
+    from .contract import RushesError  # noqa: PLC0415
     from .llm import Provider  # noqa: PLC0415
     from .overlays import live  # noqa: PLC0415
     from .profiles import with_take_values  # noqa: PLC0415
 
+    if len(text) > MAX_TEXT:
+        raise RushesError("usage", f"the direction is over {MAX_TEXT} characters", fix="say it in a sentence or two")
+    if at is not None and not (math.isfinite(at) and at >= 0):
+        raise RushesError("usage", f"at must be a finite number of seconds, 0 or more (got {at})", fix="--at 12.5")
     take, run = Path(ctx.take), Path(ctx.outdir)
     pack = review_pack.build(
         run,

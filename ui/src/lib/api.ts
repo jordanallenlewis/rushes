@@ -174,7 +174,7 @@ export class Client {
   applyFeedback(take: string, profile: string): Promise<FeedbackApplied> {
     return this.post<FeedbackApplied>(`api/takes/${enc(take)}/feedback/apply`, {}, { profile });
   }
-  /** `rushes feedback parse`: a typed direction as proposed changes in plain words; it writes nothing. */
+  /** `rushes feedback parse`: a typed direction as proposed changes in plain words; it writes no feedback or edits. */
   parseDirection(take: string, profile: string, body: { text: string; at?: number; id?: string; propose?: boolean }): Promise<DirectionAnswer> {
     return this.post<DirectionAnswer>(`api/takes/${enc(take)}/feedback/parse`, body, { profile });
   }
