@@ -506,6 +506,23 @@ def build_app(cfg: Config) -> Starlette:
         with runs.hold(take):
             return await cli([*argv, *profile_flags()])
 
+    @handle("feedback parse")
+    async def feedback_parse_ep(request: Request) -> Response:
+        """A typed direction as a proposed change (#453): `rushes feedback parse`; it writes nothing."""
+        t = take_dir(request.path_params["take"])
+        body = await _body(request)
+        prof = profile_of(request.query_params.get("profile") or body.get("profile"))
+        argv = ["feedback", "parse", str(t), "--profile", prof, f"--text={_text(body.get('text'), 'text')}"]
+        if body.get("at") is not None:
+            if not isinstance(body["at"], (int, float)) or isinstance(body["at"], bool):
+                raise RushesError("usage", "at must be a number of seconds", fix='"at": 12.5')
+            argv.append(f"--at={float(body['at'])}")
+        if body.get("id") is not None:
+            argv.append(f"--id={_text(body['id'], 'id')}")  # one token: a value starting with - stays a value
+        if body.get("propose") is True:
+            argv.append("--propose")
+        return await cli([*argv, *profile_flags()])
+
     # -------------------------------------------------------------------------------- outputs and frame history
 
     @handle("serve outputs")
@@ -1145,6 +1162,7 @@ def build_app(cfg: Config) -> Starlette:
         Route("/api/takes/{take}/feedback", feedback_get_ep, methods=["GET"]),
         Route("/api/takes/{take}/feedback", feedback_post_ep, methods=["POST"]),
         Route("/api/takes/{take}/feedback/apply", feedback_apply_ep, methods=["POST"]),
+        Route("/api/takes/{take}/feedback/parse", feedback_parse_ep, methods=["POST"]),
         Route("/api/takes/{take}/outputs", outputs_ep),
         Route("/api/takes/{take}/frames", frames_ep),
         Route("/api/takes/{take}/signoff", signoff_status_ep),

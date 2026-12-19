@@ -673,10 +673,10 @@ route('GET', '/api/takes/{take}/review-pack', (req, res, p, url) => {
 const fbKey = (p) => p.take; // like serve: one feedback file per take (<take>/feedback.json), whatever the profile
 const notYet = (res, cmd) => fail(res, 501, cmd, 'usage', 'feedback is not available yet (R3)', 'it comes with the R3 feedback step');
 // The rushes.feedback/1 shape (schema/artifacts/feedback.json), checked as strictly as the real file: no unknown keys.
-const FB_ID = /^(cut|removed|chapter|caption|move|music|ambience|sfx|graphic:[a-z0-9-]+|overlay:[a-z0-9-]+):[0-9a-f]{7,}(-[0-9]+)?$/;
-const FB_DEC_KEYS = new Set(['id', 'action', 'rev', 'key', 'text', 'title', 'params', 'hold', 'place', 'note', 'edges']);
+const FB_ID = /^(cut|removed|chapter|caption|move|cover|broll|card|layout|intro|music|ambience|sfx|graphic:[a-z0-9-]+|overlay:[a-z0-9-]+):[0-9a-f]{7,}(-[0-9]+)?$/;
+const FB_DEC_KEYS = new Set(['id', 'action', 'rev', 'key', 'text', 'title', 'params', 'hold', 'place', 'note', 'edges', 'time']);
 const FB_PLACES = new Set(['top-left', 'top-right', 'bottom-left', 'bottom-right', 'top-center', 'bottom-center', 'center']);
-const FB_CHANGE = { caption: ['text'], chapter: ['title'], graphic: ['params', 'hold', 'place'], overlay: ['params'], move: ['params'], cut: ['edges'] };
+const FB_CHANGE = { caption: ['text'], chapter: ['title'], graphic: ['params', 'hold', 'place', 'time'], overlay: ['params'], move: ['params'], cut: ['edges'], broll: ['hold', 'time'] };
 // rushes.feedback.move_params_errors: a move's framing is {centre: [x, y] (0-1), scale (1-3)}
 const MOVE_SCALE_MAX = 3;
 function moveParamsErrors(p) {
@@ -710,7 +710,7 @@ function feedbackErrors(b, pack = null) {
     if (!FB_ID.test(d.id ?? '')) errs.push(`decision ${i}: id ${d.id} is not a review-pack id`);
     if (!['approve', 'reject', 'change'].includes(d.action)) errs.push(`decision ${i}: action ${d.action}`);
     if (d.place !== undefined && !FB_PLACES.has(d.place)) errs.push(`decision ${i}: place ${d.place}`);
-    const given = ['text', 'title', 'params', 'hold', 'place', 'edges'].filter((f) => f in d);
+    const given = ['text', 'title', 'params', 'hold', 'place', 'edges', 'time'].filter((f) => f in d);
     if (d.action === 'change') {
       const allowed = FB_CHANGE[String(d.id).split(':', 1)[0]] ?? [];
       if (!given.length || given.some((f) => !allowed.includes(f))) errs.push(`decision ${i}: change ${given.join(',') || '(nothing)'} not taken by ${d.id}`);
@@ -779,7 +779,29 @@ route('POST', '/api/takes/{take}/feedback/apply', (req, res, p, url) => {
   const rerunFrom = changed && touched.length ? ORDER.find((x) => touched.includes(x)) : null;
   send(res, 200, env('feedback apply', { applied, approved: (fb.decisions ?? []).filter((d) => d.action === 'approve').map((d) => ({ id: d.id })), already: [], conflicts: [], changes, profile_changes: Object.fromEntries(changes.filter((c) => c.path.startsWith('profile.')).map((c) => [c.path.slice(8), c.value])), for_agent: { notes: fb.notes ?? [], text: fb.text ?? null, unmapped: [] }, proposals: [], profile_proposal: {}, edits_changed: changed, edits: path.join(ROOT, p.take, 'edits.json'), dry_run: false, rerun_from: rerunFrom, next: changed ? `rushes run ${p.take}${rerunFrom ? ` --from ${rerunFrom}` : ''}` : null, warnings: [] }));
 });
-route('GET', '/api/takes/{take}/signoff', (req, res, p, url) => takeOk(res, p.take, prof(url)) && send(res, 200, env('signoff status', signoffData(p.take, prof(url)))));
+// Like serve (`rushes feedback parse`, #453): a typed direction as proposed changes. The mock knows a few of the
+// parser's forms (remove this, put this back, the captions or the camera to a place); the rest is NOT applied, as
+// serve answers with no language model set up.
+route('POST', '/api/takes/{take}/feedback/parse', async (req, res, p, url) => {
+  if (!CAPS.feedback) return notYet(res, 'feedback parse');
+  if (!takeOk(res, p.take, prof(url))) return;
+  const b = (await body(req)) ?? {};
+  if (typeof b.text !== 'string') return fail(res, 400, 'feedback parse', 'usage', 'text must be a string', '"text": "..."');
+  const pf = path.join(runDir(p.take, prof(url)), 'work', 'draft', 'review.json');
+  const pack = exists(pf) ? arrangeFixture(readJson(pf)) : { cuts: [], removed: [] };
+  const all = Object.values(pack).filter(Array.isArray).flat().filter((x) => x && typeof x.id === 'string');
+  const low = b.text.toLowerCase();
+  const ok = (changes) => send(res, 200, env('feedback parse', { understood: true, via: 'rules', changes, message: changes.map((c) => c.say).join('; '), text: b.text }));
+  const sel = all.find((x) => x.id === b.id);
+  const m = low.match(/captions?.*\b(top|middle|bottom)\b/);
+  if (m) return ok([{ profile: { 'captions.position': { top: 0.2, middle: 0.55, bottom: 0.915 }[m[1]] }, say: `Put the captions at the ${m[1]}`, stage: 'broll', t: null }]);
+  if (/\b(put (this|it) back|bring (this|it) back|restore)\b/.test(low) && sel?.id.startsWith('removed:')) return ok([{ decision: { id: sel.id, rev: sel.rev, action: 'reject' }, say: `Put back “${sel.text}”`, stage: 'cut', t: null }]);
+  const onScreen = (x) => typeof x.out0 === 'number' && x.out0 <= (b.at ?? -1) && (b.at ?? -1) < x.out1;
+  const target = sel ?? all.find((x) => x.id.startsWith('cut:') && onScreen(x));
+  if (/^(please )?(remove|delete|get rid of|cut)\b|\b(remove|delete|get rid of|cut) (this|it|that|the [a-z]+)\b/.test(low) && target) return ok([{ decision: { id: target.id, rev: target.rev, action: 'reject' }, say: `Remove ${target.id.startsWith('cut:') ? `piece ${target.n}` : 'it'}`, stage: target.id.startsWith('cut:') ? 'cut' : null, t: target.out0 ?? null }]);
+  send(res, 200, env('feedback parse', { understood: false, via: null, changes: [], text: b.text, message: 'NOT applied: Rushes did not understand this; it understands longer or shorter by some seconds, remove this, put this back, and move the camera or the captions to a place. There is no language model set up ([llm] in the profile) to read it. It stays a note for whoever drives Rushes.' }));
+});
+route('GET', '/api/takes/{take}/signoff',(req, res, p, url) => takeOk(res, p.take, prof(url)) && send(res, 200, env('signoff status', signoffData(p.take, prof(url)))));
 route('POST', '/api/takes/{take}/signoff/{group}', async (req, res, p) => {
   const b = (await body(req)) ?? {};
   const profile = b.profile ?? 'talking-head';

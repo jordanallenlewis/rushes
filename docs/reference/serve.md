@@ -70,7 +70,8 @@ and `contract`. The HTTP status follows the error kind:
 | `WS /api/events/{take}?profile=` | `work/events.ndjson`: replayed from the top, then followed |
 | `GET /api/takes/{take}/review-pack` | `rushes review-pack` |
 | `GET /api/takes/{take}/signoff`, `POST .../signoff/{cut,look,package}` | `rushes signoff status`, `rushes signoff <group>` |
-| `GET, POST /api/takes/{take}/feedback`, `POST .../feedback/apply {force?, dry_run?}` | `rushes feedback show`, `rushes feedback save` (checked, then written to `<take>/feedback.json`), `rushes feedback apply` (starts no run) |
+| `GET, POST /api/takes/{take}/feedback`, `POST .../feedback/apply {force?, dry_run?}` | `rushes feedback show`, `rushes feedback save` (checked, then written to `<take>/feedback.json`), `rushes feedback apply` (starts no run; `rerun_from` names the stage to re-run from) |
+| `POST /api/takes/{take}/feedback/parse {text, at?, id?, propose?}` | `rushes feedback parse` (a typed direction as proposed changes in plain words; writes nothing) |
 | `GET /api/takes/{take}/outputs?profile=` | the files directly under `out/`: path, size, mtime, kind |
 | `GET /api/takes/{take}/frames?stage=` | the stage's kept live frames (`work/live/<stage>/<k>.jpg`, the `kept` of its `frame` events) |
 | `GET /api/takes/{take}/qa` | `out/qa.json` |

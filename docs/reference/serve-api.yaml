@@ -541,6 +541,26 @@ paths:
         "200": {$ref: "#/components/responses/Envelope"}
         "400": {$ref: "#/components/responses/Error"}
         "409": {$ref: "#/components/responses/Error"}
+  /api/takes/{take}/feedback/parse:
+    post:
+      tags: [cli]
+      summary: "rushes feedback parse <take> --text T [--at S] [--id ID] [--propose]: a typed direction as proposed changes {understood, via, changes: [{decision | profile, say, stage, t}], message}; writes nothing"
+      description: >-
+        A small deterministic parser understands longer or shorter by N seconds, remove this, put this back and moving
+        the camera or the captions to a place, about the selected decision (id) or the playhead (at, output seconds).
+        With propose, what it does not understand goes to the profile's language model ([llm]); without one, message
+        says it was NOT applied.
+      parameters: [{$ref: "#/components/parameters/take"}, {$ref: "#/components/parameters/profile"}]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text]
+              properties: {text: {type: string}, at: {type: number}, id: {type: string}, propose: {type: boolean}}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
   /api/takes/{take}/outputs:
     get:
       tags: [serve]

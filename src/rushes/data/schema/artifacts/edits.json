@@ -350,16 +350,42 @@
           "hide": {
             "const": true,
             "description": "veto the span: the broll stage leaves it out"
+          },
+          "hold": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "description": "the span's length in seconds, set in review (rushes feedback change on a broll: id)"
+          },
+          "time": {
+            "type": "number",
+            "minimum": 0,
+            "description": "the span's start in output seconds, set in review"
           }
         },
         "required": [
           "insert",
-          "t",
-          "hide"
+          "t"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "anyOf": [
+          {
+            "required": [
+              "hide"
+            ]
+          },
+          {
+            "required": [
+              "hold"
+            ]
+          },
+          {
+            "required": [
+              "time"
+            ]
+          }
+        ]
       },
-      "description": "B-roll vetoes (rushes feedback reject of a broll: id): the broll stage leaves out the span of that insert anchored at take time t"
+      "description": "B-roll review entries (rushes feedback on a broll: id): hide leaves out the span of that insert anchored at take time t (a reject); hold and time set its length and start (a change)"
     },
     "cards": {
       "type": "array",

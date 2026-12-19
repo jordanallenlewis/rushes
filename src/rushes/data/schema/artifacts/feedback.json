@@ -58,7 +58,7 @@
           "hold": {
             "type": "number",
             "exclusiveMinimum": 0,
-            "description": "change: a graphic's hold in seconds"
+            "description": "change: a graphic's hold, or a B-roll span's length, in seconds"
           },
           "place": {
             "enum": [
@@ -79,7 +79,7 @@
           "time": {
             "type": "number",
             "minimum": 0,
-            "description": "change: move a graphic to this output time in seconds"
+            "description": "change: move a graphic, or a B-roll span's start, to this output time in seconds"
           },
           "move": {
             "type": "object",

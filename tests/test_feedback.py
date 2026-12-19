@@ -463,6 +463,8 @@ def feedback_for(draw, p):
                     d["place"] = draw(st.sampled_from(["top-right", "bottom-left"]))
             elif sec == "cuts":  # a dragged edge
                 d["edges"] = draw(st.sampled_from([{"src0": max(0.0, e["src0"] - 1.0)}, {"src1": e["src1"] - 0.2}]))
+            elif sec == "broll":  # a span's length and start
+                d["hold"] = draw(st.sampled_from([3.0, 6.5]))
             elif sec == "moves":  # a move's framing (sample packs place moves and screen-reframe covers)
                 d["params"] = draw(st.sampled_from([{"scale": 1.2}, {"centre": [0.4, 0.5]}]))
             else:

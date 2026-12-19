@@ -60,6 +60,30 @@ test('before / after without the stage pictures shows the server reason, the fix
   await expect(page.getByRole('slider', { name: 'Before / after wipe' })).toBeVisible();
 });
 
+// Typed directions (#453): the parser's proposal shows in plain words before Apply; what it does not understand is
+// kept as a note and the studio says plainly that it was NOT applied.
+test('a typed direction about the picked decision becomes a proposed change in plain words', async ({ page }) => {
+  const list = page.getByRole('region', { name: 'Decisions', exact: true });
+  const piece = list.locator('li.dec').filter({ hasText: 'Piece 2' });
+  await piece.locator('button.body').click();
+  await page.getByLabel('Direction for the agent').fill('Remove this.');
+  await page.getByRole('button', { name: 'Propose' }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Proposed: Remove piece 2. Press Apply to make it so.' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Shape the video' })).toContainText('Remove piece 2');
+  await expect(piece.getByRole('button', { name: /^Reject/ })).toHaveAttribute('aria-pressed', 'false'); // proposed, not voted
+  await page.getByRole('button', { name: /^Save feedback/ }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Feedback saved' })).toBeVisible();
+  const fb = await page.evaluate(async () => (await (await fetch('/api/takes/sample-take/feedback?profile=talking-head')).json()).data);
+  expect(fb.decisions).toContainEqual(expect.objectContaining({ id: 'cut:6b42507e1c', action: 'reject', note: '[proposed] Remove piece 2' }));
+});
+
+test('a direction nothing understands stays a note and says it was not applied', async ({ page }) => {
+  await page.getByLabel('Direction for the agent').fill('Make it feel more cinematic');
+  await page.getByRole('button', { name: 'Propose' }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'NOT applied' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Shape the video' })).toContainText('direction: Make it feel more cinematic');
+});
+
 // Apply after a reject or a restore (#454): apply names the stage, and the studio re-runs from it, with a toast.
 test('rejecting a piece and restoring a removed sentence, then Apply, re-runs from the cut', async ({ page }) => {
   const list = page.getByRole('region', { name: 'Decisions', exact: true });

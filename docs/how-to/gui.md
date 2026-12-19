@@ -133,6 +133,23 @@ A drag that passes no sentence's middle would change nothing, so the studio leav
 **Apply and re-run from cut** writes the change (a `cut:` decision with `edges`, see [Give feedback on a
 draft](feedback.md)) and re-runs the cut; the captions, sound, B-roll and graphics follow the new cut.
 
+## Type a direction
+
+In the review view, the **Shape** panel has a box for a direction in plain words. "This" is the decision you picked
+in the list, while the playhead is on it; otherwise it is what is on screen at the playhead. Rushes reads these
+itself:
+
+- "2 seconds longer", "half a second shorter": a graphic or a B-roll insert stays on screen longer or shorter; a piece
+  of the cut ends later or earlier (whole sentences, as when you drag its edge).
+- "remove this", "put this back": leave it out, or bring back the sentence the cut left out there.
+- "move the camera to the top left", "put the captions at the top".
+
+**Propose** adds the change to the proposed edits and says what it will do, for example *Keep the map insert on
+screen 2 s longer (5.5 s)*. Nothing changes until **Apply**, and you can drop it like any other change. When a
+language model is set up in the profile (`[llm]`), it reads what Rushes does not; its proposals show the same way.
+Otherwise the studio keeps your words as a note and says plainly that they were **NOT applied**. See
+[Give feedback on a draft](feedback.md#typed-directions).
+
 ## If the page says the UI is not built
 
 A pip-installed Rushes ships the built studio. In a source checkout, build it once (Node 22 or newer):

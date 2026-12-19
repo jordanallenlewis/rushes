@@ -114,8 +114,19 @@
     const vis = list.map((x, i) => ({ x, i })).filter(({ x }) => !kinds || kinds.has(x.kind));
     const at = vis.findIndex(({ i }) => i === cur);
     const target = vis[Math.min(vis.length - 1, Math.max(0, (at < 0 ? (d > 0 ? -1 : 0) : at) + d))];
-    if (target) seek(target.x.t0 + 0.001);
+    if (target) pick(target.x);
   }
+  // The decision the reviewer picked (a click in the list, the arrow keys): what "this" means in a typed direction
+  // while the playhead stays on it. Otherwise "this" is what is on screen at the playhead (the server decides).
+  let picked = $state<string | null>(null);
+  function pick(d: Decision) {
+    seek(d.t0 + 0.001);
+    picked = d.id;
+  }
+  const selected = $derived.by(() => {
+    const d = picked ? list.find((x) => x.id === picked) : undefined;
+    return d && t >= d.t0 - 1e-3 && t < Math.max(d.t1, d.t0 + 0.25) ? d.id : null;
+  });
   // Scrubbing the timeline moves the video; the video playing moves the timeline.
   let lastSet = 0;
   $effect(() => {
@@ -630,10 +641,10 @@
             {/each}
           </ul>
         {/if}
-        <ShapePanel {s} current={curD} {fps} ondraft={() => { draftOk = true; draftN++; source = 'draft'; }} />
+        <ShapePanel {s} current={curD} {selected} at={t} {fps} ondraft={() => { draftOk = true; draftN++; source = 'draft'; }} />
       </div>
 
-      <DecisionList {list} current={cur} fb={s.fb} bind:kinds onseek={(d) => seek(d.t0 + 0.001)} {onvote} />
+      <DecisionList {list} current={cur} fb={s.fb} bind:kinds onseek={pick} {onvote} />
     </div>
   {/if}
 

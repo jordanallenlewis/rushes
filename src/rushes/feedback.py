@@ -23,8 +23,8 @@ decision            reject                                               change
 ``sfx:``            ``profile["sound.sfx_mute"]`` gets the id            (not supported)
 ``music:``          ``profile["sound.music"] = "none"`` (every section)  (not supported: swap with ``sound.music``)
 ``ambience:``       ``profile["sound.ambience"] = "none"``               (not supported: ``sound.ambience``)
-``broll:``          ``broll`` ``{insert, t, hide}`` (the broll stage     (not supported)
-                    leaves that span out)
+``broll:``          ``broll`` ``{insert, t, hide}`` (the broll stage     ``broll`` ``{insert, t, hold, time}``: the span's
+                    leaves that span out)                                length (``hold``, s) and start (``time``, output s)
 ``card:``           ``cards`` ``{url, t, hide}`` (the cards stage        (not supported)
                     leaves that source card out)
 ``intro:``          ``profile["intro.place"] = "start"``                (not supported)
@@ -73,7 +73,7 @@ CHANGE_FIELDS = {
     "overlays": ("params",),
     "moves": ("params",),
     "sound": (),
-    "broll": (),
+    "broll": ("hold", "time"),
     "cards": (),
     "intro": (),
     "layout": ("move",),
@@ -358,11 +358,15 @@ def _map(sec: str, e: dict, entry: dict, ed: dict, pack: dict, graphics_anchors:
         ed.setdefault("profile", {})["intro.place"] = "start"
         ed["profile"] = dict(sorted(ed["profile"].items()))
         return [{"path": "profile.intro.place", "op": "set", "value": "start"}], None
-    if sec == "broll":  # a veto in take time: the broll stage leaves out that insert's span anchored there
-        if act != "reject":
-            return [], "a B-roll span takes only approve or reject"
-        new = {"insert": str(e["insert"]), "t": round(float(e["src"]), 3), "hide": True}
-        items = [b for b in ed.get("broll") or [] if not (b.get("insert") == new["insert"] and ms(float(b["t"])) == ms(new["t"]))]
+    if sec == "broll":  # in take time: the broll stage leaves out (or re-times) that insert's span anchored there
+        new = {"insert": str(e["insert"]), "t": round(float(e["src"]), 3)}
+        same = [b for b in ed.get("broll") or [] if b.get("insert") == new["insert"] and ms(float(b["t"])) == ms(new["t"])]
+        if act == "reject":
+            new["hide"] = True
+        else:  # a length (s) and / or a start (output s), on top of one set earlier
+            old = next((b for b in same if not b.get("hide")), {})
+            new |= {f: round(float(entry[f] if f in entry else old[f]), 3) for f in ("hold", "time") if f in entry or f in old}
+        items = [b for b in ed.get("broll") or [] if b not in same]
         ed["broll"] = sorted([*items, new], key=lambda b: (float(b["t"]), canon(b)))
         return [{"path": "broll", "op": "set", "value": new}], None
     if sec == "cards":
@@ -648,9 +652,9 @@ def propose(provider: Any, pack: dict, for_agent: dict, profile: Any = None) -> 
     system = (
         "You turn a reviewer's notes on a video edit into structured decisions. Use only decision ids from the list. "
         "action is approve, reject or change; change takes text (captions), title (chapters), params/hold/place "
-        "(graphics), params (overlays), move {out0, out1} (face beats, layout: ids) or edges {src0, src1} (a kept piece's "
-        "new start or end in take seconds, cut: ids). Removed sentences, camera moves, B-roll spans and source cards "
-        "take only approve or reject. "
+        "(graphics), params (overlays), move {out0, out1} (face beats, layout: ids), hold/time (a B-roll span's length "
+        "in seconds and start in output seconds, broll: ids) or edges {src0, src1} (a kept piece's new start or end in "
+        "take seconds, cut: ids). Removed sentences, camera moves and source cards take only approve or reject. "
     )
     user = "Decisions:\n" + "\n".join(lines)
     if profile is not None:

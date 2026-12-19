@@ -436,6 +436,8 @@ export interface ChangeFields {
   place?: 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right' | 'top-center' | 'bottom-center' | 'center';
   /** A kept piece's dragged start and/or end, take seconds (cut: ids). */
   edges?: { src0?: number; src1?: number };
+  /** A graphic's or a B-roll span's start, output seconds. */
+  time?: number;
 }
 export interface FeedbackDecision extends ChangeFields {
   id: string;
@@ -443,6 +445,15 @@ export interface FeedbackDecision extends ChangeFields {
   key?: unknown[];
   action: 'approve' | 'reject' | 'change';
   note?: string;
+}
+/** `rushes feedback parse` data: a typed direction as proposed changes (#453). Nothing is written. */
+export interface DirectionAnswer {
+  understood: boolean;
+  /** rules: the deterministic parser; model: the profile's language model proposed it; null: not understood. */
+  via: 'rules' | 'model' | null;
+  changes: { decision?: FeedbackDecision; profile?: Record<string, unknown>; say: string; stage: string | null; t: number | null }[];
+  /** In plain words: what it will do, or why it was NOT applied. */
+  message: string;
 }
 /** `rushes feedback apply` data (the parts the studio reads). */
 export interface FeedbackApplied {
