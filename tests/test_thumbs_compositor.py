@@ -496,3 +496,24 @@ def test_screen_panel_keeps_a_dark_interface_dark_and_its_own_colours(tmp_path):
     # no colour cast: the neutral background keeps its hue balance (no purple tint)
     background = inner[luma(src) < 0.13]
     assert float(np.abs(background.mean(0) - src[luma(src) < 0.13].mean(0)).max()) < 0.03
+
+
+def test_lifting_a_dark_face_keeps_its_highlights_and_shadows():
+    """A lift moves the midtone. It must not stretch the face: highlights stay off white, shadows off black."""
+    from rushes.thumbs.compositor import _match_plate_grade
+
+    h, w = 240, 240
+    ramp = np.linspace(0.18, 0.62, w, dtype=np.float32)
+    rgb = np.repeat(np.repeat(ramp[None, :, None], h, 0), 3, 2) * np.float32([1.0, 0.82, 0.72])
+    alpha = np.ones((h, w), np.float32)
+    face = np.zeros((h, w), np.float32)
+    face[20:150] = 1
+    plate = np.full((h, w, 3), 0.45, np.float32)
+    out, *_ = _match_plate_grade(rgb, plate, alpha, face, 0.6)
+
+    def light(img):
+        return cv2.cvtColor(np.float32(img), cv2.COLOR_RGB2LAB)[60:110, :, 0]
+
+    before, after = np.percentile(light(rgb), [5, 50, 95]), np.percentile(light(out), [5, 50, 95])
+    assert after[1] > before[1]
+    assert after[2] - after[0] < 1.15 * (before[2] - before[0])

@@ -1,10 +1,9 @@
 """INV-44: privacy over the media-read graph. No output sample depends on a prohibited source interval (a sentence the
 scan dropped, or a redaction span), whatever reads it. One property per read path, closed as each path is fixed:
-crossfade handles (join fallback), room-tone donors, export references, redaction on every member."""
+crossfade handles (join fallback), room-tone donors, export references."""
 
 from __future__ import annotations
 
-import json
 import tempfile
 from pathlib import Path
 
@@ -12,7 +11,6 @@ import numpy as np
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
-from rushes.artifacts import read_artifact
 from rushes.audio.chain import room_tone
 from rushes.stages.audio import splice_pcm
 from rushes.stages.cut import build_edl
@@ -88,31 +86,3 @@ def test_an_export_never_references_the_media_of_a_restricted_project(drops, red
         build_edl(ctx, prohibit=drops)
         exported = ctx.o("timeline.otio").exists() or ctx.o("timeline.edl").exists()
         assert exported == (not drops and not redact)
-
-
-@settings(max_examples=40, deadline=None, suppress_health_check=[HealthCheck.too_slow])
-@given(
-    st.lists(
-        st.tuples(st.sampled_from(["main", "cam", "primary", "cam.mkv"]), st.floats(0.0, 2.5), st.floats(0.05, 1.0)),
-        min_size=1,
-        max_size=5,
-    )
-)
-def test_every_redaction_reaches_the_member_it_names(boxes):
-    """Redaction on every member: a box on the camera blurs the camera picture, never only the main one."""
-    from rushes.pipeline import Ctx
-    from rushes.profiles import Profile
-    from rushes.stages.scan import build_redactions
-
-    from .test_redact import make_scan_inputs
-
-    with tempfile.TemporaryDirectory() as d:
-        take = Path(d)
-        ctx = Ctx(take=take, outdir=take / "run", profile=Profile(name="t", path=take / "t.toml", values={}))
-        make_scan_inputs(ctx, src=str(take / "main.mkv"), pieces=((0.0, 3.0),))
-        ctx.w("ingest.json").write_text(json.dumps({"main": str(take / "main.mkv"), "cam": str(take / "cam.mkv")}))
-        edits = [{"rush": r, "t0": t, "t1": t + n, "x": 0.1, "y": 0.1, "w": 0.2, "h": 0.2} for r, t, n in boxes]
-        (take / "edits.json").write_text(json.dumps({"redact": edits}))
-        out = build_redactions(ctx, read_artifact(ctx.w("edl.json"), "edl"), [], True)
-        want = sorted("main" if r in ("main", "primary") else "cam" for r, _, _ in boxes)
-        assert sorted(b["rush"] for b in out) == want

@@ -1,0 +1,1 @@
+`rushes style audio <folder>` imports an audio library. One `licence.json` per folder covers every file under it. Each file is tagged with its kind, BPM, first beat, first downbeat and mood, and the tags go into `rushes-tags.csv`, a table you can correct; your corrections win and survive a re-import. Untagged or unlicensed files are listed and never used.

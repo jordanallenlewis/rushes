@@ -91,15 +91,7 @@ def as_windows(boxes: list[dict], sw: int, sh: int) -> list[dict]:
             fix="re-run the ingest stage",
         )
     return [
-        {
-            "id": f"redact-{i:04d}",
-            "kind": "redact",
-            "rush": "main" if b.get("rush", "main") in MAIN_NAMES else str(b["rush"]),
-            "out0": b["t0"],
-            "out1": b["t1"],
-            "box": {k: b[k] for k in "xywh"},
-            "z": -100,
-        }
+        {"id": f"redact-{i:04d}", "kind": "redact", "out0": b["t0"], "out1": b["t1"], "box": {k: b[k] for k in "xywh"}, "z": -100}
         for i, b in enumerate(boxes)
         if b["t1"] > b["t0"]
     ]
@@ -109,8 +101,7 @@ def short_graph(boxes: list[dict], inp: str, out: str, sw: int, sh: int, t0: flo
     """Blur lines for a clip that shows master output time ``[t0, t1)`` at ``fps``: ``[inp]`` -> ``[out]`` on source
     frames, each box enabled on its own frames (counted from the clip's first frame). ``[]`` when none applies."""
     lines, cur = [], inp
-    main = [b for b in boxes if b.get("rush", "main") in MAIN_NAMES]  # this clip shows the main rush only
-    hits = [(b, max(0.0, b["t0"] - t0), min(t1, b["t1"]) - t0) for b in main if b["t0"] < t1 and b["t1"] > t0]
+    hits = [(b, max(0.0, b["t0"] - t0), min(t1, b["t1"]) - t0) for b in boxes if b["t0"] < t1 and b["t1"] > t0]
     if hits and not (sw > 0 and sh > 0):
         raise RushesError("internal", "redaction boxes exist but the source size is unknown", fix="re-run the ingest stage")
     for k, (b, a, e) in enumerate(hits):

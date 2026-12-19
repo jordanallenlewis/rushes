@@ -31,7 +31,9 @@ _CHUNK = 1 << 20
 _SRC: dict[tuple[str, int, int], tuple[str, list[str]]] = {}  # (file, size, mtime_ns) -> (sha, imported modules)
 # These modules control runtime resource use and diagnostics only. Their callers are still fingerprinted, but changing
 # pool sizing or sampling must not invalidate cached media whose bytes are independent of those choices.
-_CODE_FINGERPRINT_EXCLUDE = frozenset({"rushes.compute", "rushes.utilization"})
+# Scheduling only: compute sizing, utilization sampling and the GPU lease (when and where work runs, never its bytes; a
+# busy-GPU fallback keys its result by the engine that ran) re-key no stage.
+_CODE_FINGERPRINT_EXCLUDE = frozenset({"rushes.compute", "rushes.utilization", "rushes.lease", "rushes.toolreport"})
 # The generation layer (rushes#259) keys what it makes itself: every generated asset is cached under the hash of its
 # request (capability, provider, model, prompt, size, seed, settings), and a stage that asks for one carries the
 # generate.* settings in its key. Its transport code (HTTP, polling, auth) never changes the bytes of a given request,
@@ -46,6 +48,15 @@ def _fingerprinted(module: str) -> bool:
 
 
 def _origin(module: str) -> Path | None:
+    """The source file of ``module``, found without running it. ``find_spec("a.b.c")`` imports ``a.b``, so a name taken
+    from ``from .skin_torch import f`` would load torch here, and a broken torch would end a run that never uses it."""
+    parent, _, name = module.rpartition(".")
+    if parent:
+        package = _origin(parent)
+        if package is None or package.name != "__init__.py":
+            return None  # `name` is a function or constant of a plain module, not a module
+        found = (package.parent / name / "__init__.py", package.parent / f"{name}.py")
+        return next((p for p in found if p.is_file()), None)
     try:
         spec = importlib.util.find_spec(module)
     except (ImportError, ValueError):
@@ -200,6 +211,15 @@ _UMASK_LOCK = threading.Lock()
 SHARING_ATTEMPTS = 12
 
 
+def _on_windows() -> bool:
+    return sys.platform == "win32"
+
+
+# The retry's clock and platform check are this module's own names, so a test can fake them here without replacing
+# time.sleep or sys.platform for every other thread in the process (a polling thread then spun on the faked sleep).
+_sleep = time.sleep
+
+
 def _sharing_retry(op: Callable[[], T], path: Path, what: str, attempts: int = SHARING_ATTEMPTS) -> T:
     """``op()``, retried on a Windows sharing violation (PermissionError) up to ``attempts`` times with backoff.
 
@@ -210,7 +230,7 @@ def _sharing_retry(op: Callable[[], T], path: Path, what: str, attempts: int = S
         try:
             return op()
         except PermissionError as e:
-            if sys.platform != "win32":
+            if not _on_windows():
                 raise
             if i == attempts - 1:
                 raise PermissionError(
@@ -219,7 +239,7 @@ def _sharing_retry(op: Callable[[], T], path: Path, what: str, attempts: int = S
                     f"(Windows sharing violation; {e.strerror or e})",
                     str(path),
                 ) from e
-            time.sleep(delay)
+            _sleep(delay)
             delay = min(delay * 2, 0.4)
     raise AssertionError("unreachable")  # pragma: no cover
 

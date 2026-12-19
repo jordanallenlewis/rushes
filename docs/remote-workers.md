@@ -45,7 +45,7 @@ input files), and the token is sent over **plain HTTP** unless a TLS proxy is in
    for CTranslate2 4.x, which the CUDA 13 wheels of `onnxruntime-gpu` do not include:
 
    ```bash
-   uv pip install --python worker-venv --no-deps "faster-whisper>=1.1"
+   uv pip install --python worker-venv --no-deps "faster-whisper>=1.2"
    uv pip install --python worker-venv "ctranslate2>=4,<5" "huggingface-hub>=0.21" "tokenizers>=0.13,<1" av tqdm \
        nvidia-cublas-cu12
    ```
@@ -124,14 +124,14 @@ machine without any GPU:
   this machine cannot run it (BiRefNet's runtime or model missing): then it goes to a worker that offers
   `matte/birefnet`.
 
-`hardware.accel = "cpu"` keeps everything local. `hardware.accel = "cuda"` (or another model backend) uses the worker
+`hardware.accel = "cpu"` keeps everything local, unless `hardware.remote = "on"`. `hardware.accel = "cuda"` (or another model backend) uses the worker
 only when it offers that backend.
 
 Five profile keys control the worker per profile; the URL and the token stay in the environment, never in a profile:
 
 | Key | Default | Meaning |
 |---|---|---|
-| `hardware.remote` | `"auto"` | `auto` uses the worker when `RUSHES_REMOTE_URL` is set. `off` keeps every engine on this machine, even with the variable set. |
+| `hardware.remote` | `"auto"` | `auto` uses the worker when `RUSHES_REMOTE_URL` is set. `off` keeps every engine on this machine, even with the variable set. `on` (what `rushes setup` writes when you choose the worker) also uses it with `hardware.accel = "cpu"`, which then only speaks for this machine, and lets `hardware.missing` stop a run whose worker is gone. |
 | `hardware.remote_families` | `[]` | Families the worker may run, e.g. `["matte"]`. Empty = every family with a GPU backend. With `RUSHES_REMOTE_FAMILIES` also set, a family must be in both. |
 | `hardware.remote_busy` | `"wait"` | What a run does when the worker is busy: `wait`, `fallback` or `fail` (see below). |
 | `hardware.remote_wait_max` | `1800` | Seconds a run may wait in total for a busy worker before it falls back. |
@@ -157,6 +157,9 @@ the wake command is not run. `hardware.remote_busy` decides what happens:
     time at the engine's DESIGN 13 budget, for example "about 2.5 min". It is a budget: a real CPU can be much slower.
 - `fail` stops the stage with `engine_unavailable`, a "remote worker busy" message and the fix. Nothing runs on this
   machine.
+
+The same policy applies when another Rushes run on this machine holds its GPU (a `device_busy` notice; see "One run
+per GPU" in [hardware.md](hardware.md)), so `fail` also stops a stage then. The two waits have budgets of their own.
 
 Why `wait` is the default: a worker is configured because the GPU is wanted, and a busy GPU is usually free again soon.
 Without a wait, a heavy engine such as BiRefNet silently becomes hours of CPU work that holds the machine. With a
