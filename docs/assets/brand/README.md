@@ -17,6 +17,7 @@ is custom lowercase lettering with the same lean. Use these files as they are.
 | `apple-touch-icon-180.png`, `icon-512.png`, `icon-512-dark.png` | App and home-screen icons |
 | `github-avatar-500.png` | Square avatar for the project's accounts |
 | `og-image-1200x630.png` | Link preview image (also the GitHub social preview, uploaded in Settings): the web studio mid-run. The player shows NASA GSFC/SVS globe B-roll (public domain) from the example edit; no person appears, per the media decision in `docs/assets/demo/MANIFEST.md`. |
+| `social-preview.png` | 1280x640 GitHub social preview (same card as the og image, cropped to GitHub's ratio). GitHub's API cannot set it: upload it by hand under Settings, General, Social preview. |
 
 ## Usage rules
 
