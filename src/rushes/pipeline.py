@@ -21,7 +21,6 @@ master; qa still fails the run and ``rushes publish`` still refuses a master tha
 from __future__ import annotations
 
 import contextlib
-import contextvars
 import copy
 import functools
 import hashlib
@@ -273,9 +272,6 @@ class Stage:
 
 
 REGISTRY: dict[str, Stage] = {}
-# the run a stage executes for: ``rushes.privacy`` checks every disclosure against it (a module-level variable here, so
-# the privacy code is never part of every stage's code fingerprint)
-RUN: contextvars.ContextVar["Ctx | None"] = contextvars.ContextVar("rushes_run", default=None)
 
 
 def stage(
@@ -805,7 +801,6 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
         daemon=True,
     )
     heartbeat.start()
-    run_token = RUN.set(ctx)  # disclosure checks (rushes.privacy) are made against this run
     try:
         st.fn(ctx)
         ok, err, info = True, None, {}
@@ -822,7 +817,6 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
             {"kind": "internal", "fix": "read the traceback in state.json, then report a bug"},
         )
     finally:
-        RUN.reset(run_token)
         heartbeat_stop.set()
         heartbeat.join()
         ctx.stage = None

@@ -1025,16 +1025,12 @@ def build_edl(
         pieces = auto_editor_pieces(ctx.w("voice.wav"), ctx, E, db)
     else:
         pieces = [{"src0": 0.0, "src1": ing["duration"], "sids": [s["id"] for s in sents]}]
-    if eng != "words":  # these engines read without the word filter: they declare their pieces, minus the scan drops
-        pieces = privacy.without_spans(pieces, [(float(s["t0"]), float(s["t1"])) for s in sents if s["id"] in prohibit])
     if unmatched:
         log(
             f"cut: {len(unmatched)} edits.json keep_trims entries name no trim (listed in trims.json unmatched_vetoes): "
             + ", ".join(unmatched[:8])
         )
     forbidden = [(w["t0"], w["t1"]) for w in words if sent_of.get(w["i"]) not in kept] if eng == "words" else []
-    if eng != "words":  # piece growth (min_piece, slivers) never reaches back into a scan drop
-        forbidden += [(float(s["t0"]), float(s["t1"])) for s in sents if s["id"] in prohibit]
     forbidden += [(t["cut0"], t["cut1"]) for t in found if t["action"] == "cut"]
     edge_info: dict = {}
     heal = jload(ctx.w("qa-heal.json")) if ctx.w("qa-heal.json").exists() else {}
@@ -1052,10 +1048,6 @@ def build_edl(
         )  # fmt: skip
     pieces = merge_small(pieces, E, forbidden)
     snap(pieces, ing["fps"], ing["duration"])
-    drops = [(float(s["t0"]), float(s["t1"])) for s in sents if s["id"] in prohibit]
-    pieces = privacy.without_spans(
-        pieces, [(math.floor(a * ing["fps"]) / ing["fps"], math.ceil(b * ing["fps"]) / ing["fps"]) for a, b in drops]
-    )
     kept_words = [w for w in words if sent_of.get(w["i"]) in kept and w["i"] not in removed]
     pieces = drop_slivers(pieces, kept_words, ing["fps"], ing["duration"], forbidden)
     if not pieces:

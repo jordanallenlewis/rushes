@@ -1,1 +1,0 @@
-Transcript text is no longer sent to a hosted model, a model server on another machine or the `codex` CLI while local checks find a secret, personal data or a redaction in the take; Rushes keeps its local or rules result instead. `work/scan.json` records what was checked, per rush and modality.

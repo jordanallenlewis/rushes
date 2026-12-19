@@ -199,8 +199,6 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `pii` | boolean |  | Look for e-mail addresses, phone numbers and card numbers. |
 | `words` | array |  | Extra words or phrases that must not be published (regexes, case-insensitive). |
 | `ocr` | boolean |  | Also OCR kept frames (needs the rushes[ocr] extra). |
-| `ocr_step` | number | 0.25..10 | Seconds between OCR samples of a kept piece (its first and last frame and every picture change are read too). Lower is safer and slower. |
-| `ocr_scene` | number | 0..1 | Picture-change score (ffmpeg scene, 0-1) that adds an OCR sample, so a scroll, pan or zoom gets a read; 0 = off. |
 | `redact` | boolean |  | Blur a secret or personal datum found on screen (OCR) in the render instead of failing the run. |
 | `redact_pad` | number | 0..0.2 | Margin added around a blurred on-screen hit, as a share of the frame. |
 | `on_hit` | string | `fail`, `warn`, `cut` | fail = stop before render; warn = report and continue; cut = drop the sentence and continue. |
@@ -534,7 +532,6 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `matte_min_area` | number | 0..1 | matte_empty gate: the least share of the frame the subject must cover (alpha >= 0.5) on frames where the face track has a face. |
 | `overlay_margin` | number | 0..0.25 | overlay_safe gate: every overlay (camera picture-in-picture, graphics) keeps at least this share of the frame clear on each side, measured on its visible part (a camera card's shadow room may reach the edge); vertical masters also keep clear of each vertical platform's UI bands. |
 | `overlay_min_variance` | number | 0.. | overlays_not_blank gate: minimum greyscale variance inside a visible graphics box at its sampled frames. |
-| `reocr_step` | number | 0..30 | privacy_reocr gate: with [scan] ocr on, seconds between re-reads of the master; no secret or personal datum may be readable in it. 0 = off. |
 | `min_text_px` | number | 0.. | overlay_text_size gate: the smallest text any overlay may draw (cards, chapter strip), as a font size in px at 1080 lines, scaled with the master height (30 = the lower third's second line). |
 | `overlay_min_edge_density` | number | 0..1 | overlays_not_blank gate: minimum share of strong horizontal or vertical detail edges inside a visible graphics box. |
 | `min_vmaf` | number | 0..100 | VMAF (only when ffmpeg has libvmaf; informational, never a gate): qa.json info.vmaf flags below_threshold when the lowest VMAF of any mezzanine piece against the same master frames is under this. Not measured when the fit gives the master another shape than the mezzanine. |
@@ -567,7 +564,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `height` | integer | 64.. | Thumbnail height. |
 | `presenter_source` | string | `auto`, `main`, `cam` | Presenter source for thumbnail cut-outs: auto prefers a dedicated camera rush with a usable face track, main uses the primary rush, and cam requests the camera but falls back to main when it is unavailable. |
 | `subject_still` | array |  | One or more approved stills of the presenter (a deliberate thumbnail photo: good expression, even light). Each is checked like a video frame (face found, eyes open and to camera, mouth closed or smiling, sharp face, room for the whole head, size) and, when it passes, is used ahead of the take's frames; one that fails is left out and the reason is recorded in out/thumbnails.json. Relative paths are read beside the profile, then in the take folder. The face is never generated or reshaped. |
-| `provider_plate` | boolean |  | Staged scenes and generated plates. When a local image model that follows the prompt can run (even with generate.enabled false) and a concept model answers, thumbnails are staged scenes with the real presenter placed in them; otherwise, with media generation enabled, one background plate per validated generic topic is tried before usable real footage and the deterministic procedural fallback. false turns both off. |
+| `provider_plate` | boolean |  | Generate one background plate per validated generic topic when media generation is enabled; provider plates are tried before usable real footage and the deterministic procedural fallback. |
 | `max_candidates` | integer | 3..240 | Maximum low-resolution candidates sent to face, expression and pose scoring on the first pass. Cheap sharpness, neighbour motion and luma metrics keep the sharpest frame of every equal slice of the take (a smile lasts a second or two), then fill by rank within a per-shot and per-sentence share; later relax steps may score more when the reduced set cannot satisfy the unchanged quality gates. |
 | `work_height` | integer | 0..4320 | thumbnails: work resolution in lines (0 = no limit). Candidate frames are decoded and scored at most this tall; the frames kept as candidates are extracted again at the source's full resolution for the cut-out and the final composite. |
 | `skin_finish` | number | 0..0.2 | Subtle thumbnail-only frequency-separated skin finish with local Lab tone evening (0 = off; capped at 0.2, pores retained, beard/eyes/brows/lips protected, never generative). |
@@ -621,12 +618,6 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | Key | Type | Allowed | What it does |
 |---|---|---|---|
 | `signoff` | boolean |  | Hold the final render until cut, look and package are signed off for the current stage keys (`rushes signoff`, docs/how-to/sign-off.md); `rushes run --no-signoff` overrides it for one run. |
-
-## [style]
-
-| Key | Type | Allowed | What it does |
-|---|---|---|---|
-| `targets` | object |  | Measurable targets of the house style, scored per run by `rushes style-match` (docs/how-to/house-style.md). Metric -> { value, tolerance, weight }, e.g. cuts_per_min = { value = 9, tolerance = 1.5 }. value: the target; tolerance: how far off still scores full marks (default 15 % of value), the score falls to 0 at three tolerances out; weight: its share of the run's score (default 1). Metrics: runtime_s, cuts_per_min, mean_piece_s, zooms_per_min, broll_per_min, broll_share, graphics_per_min, sfx_per_min, music_share, caption_words_per_cue. Read by no stage: it never changes an edit, only how a run is scored. Empty = no targets. |
 
 ## [llm]
 

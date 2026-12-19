@@ -14,7 +14,7 @@ With an intro clip and `intro.place = "after_hook"`, cut also chooses the hook b
 
 ## Why this tool
 
-The default `words` engine cuts on word boundaries from the transcript, so it never slices through a word and it can drop whole sentences. Every engine's result goes through the same validator: whole sentences only, no boundary inside a kept word, no pause left above `max_pause`, no stutter pieces, frame-accurate boundaries. A cut that fails validation stops the run and is written to `work/edl.json` under `reject`. The `silence`, `auto-editor` and `none` engines build their pieces without the transcript, so a sentence the scan dropped (`scan.on_hit = "cut"`) is cut out of their pieces as well, and no piece grows back into it.
+The default `words` engine cuts on word boundaries from the transcript, so it never slices through a word and it can drop whole sentences. Every engine's result goes through the same validator: whole sentences only, no boundary inside a kept word, no pause left above `max_pause`, no stutter pieces, frame-accurate boundaries. A cut that fails validation stops the run and is written to `work/edl.json` under `reject`.
 
 | Engine | When to use it |
 |---|---|

@@ -2,18 +2,15 @@
 
 Generated from `components/registry.yaml` by `python -m rushes.contracts`. Do not edit by hand.
 
-9 of 40 components that Rushes calls have an invocation contract (22%). See [invocation contracts](../explanation/invocation-contracts.md).
+6 of 32 components that Rushes calls have an invocation contract (19%). See [invocation contracts](../explanation/invocation-contracts.md).
 
 | Component | State | Detail |
 |---|---|---|
 | birefnet | contract | rushes.engines.matte_birefnet:_new_session |
 | faster-whisper | contract | rushes.engines.asr:faster_whisper |
 | ffmpeg | contract | rushes.hardware:encoder_args |
-| video-depth-anything | contract | rushes.engines.depth:vda_small |
 | whisper-cpp | contract | rushes.stages.transcribe:whisper_cpp |
-| ctranslate2 | covered by | faster-whisper |
 | hardware-encoder-auto-select | covered by | ffmpeg |
-| libass | covered by | ffmpeg |
 | svt-av1 | covered by | ffmpeg |
 | deepfilternet3 | pending | audio |
 | ffmpeg-normalize | pending | audio |
@@ -21,24 +18,19 @@ Generated from `components/registry.yaml` by `python -m rushes.contracts`. Do no
 | pysubs2-libass | pending | captions |
 | playwright | pending | cards |
 | auto-editor | pending | cut |
+| video-depth-anything | pending | depth |
 | mediapipe | pending | face |
-| onnxruntime | pending | foundation |
-| opencv-python-headless | pending | foundation |
-| flux2-klein | pending | generate |
 | wangp | pending | generate |
 | cinetic | pending | graphics |
 | hyperframes | pending | graphics |
 | lumen | pending | graphics |
 | node | pending | graphics |
 | ffprobe-start-time-offsets-ffmpeg-axcorr | pending | ingest |
-| claude-code-cli | pending | llm |
-| codex-cli | pending | llm |
 | local-llm-via-llama-cpp-server | pending | llm |
 | onnxconverter-common | pending | matte |
 | colour-science-ffmpeg-lut3d | pending | picture-filters |
 | google-api-python-client | pending | publish |
 | ffmpeg-detectors | pending | qa |
-| tesseract | pending | qa |
 | vmaf-ffmpeg-quality-metrics | pending | qa |
 | gitleaks | pending | scan |
 | rapidocr | pending | scan |

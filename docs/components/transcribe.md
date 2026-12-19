@@ -62,15 +62,3 @@ About 65 ms word-boundary error (TIMIT). PyTorch; ROCm via AMD gfx1150 wheels.
 
 Best filler/repeat recall and ~30 ms boundaries, but NC weights: never default, never vendored.
 
-## CTranslate2 (the faster-whisper inference engine)
-
-- **Tier:** core
-- **Licence:** MIT
-- **Pinned:** `4.9.2`  **Update source:** `pypi:ctranslate2`
-- **Repo:** https://github.com/OpenNMT/CTranslate2  **Home:** https://opennmt.net/CTranslate2/
-- **Install:** `pip install 'rushes[asr]' (a dependency of faster-whisper)`
-- **Used by:** transcribe  **Formats:** all  **Hardware:** cpu, cuda
-- **Fallback:** faster-whisper on CPU int8
-
-Rushes probes it directly for the CUDA libraries it was built for before it offers ASR on a GPU.
-

@@ -297,16 +297,3 @@ def pytest_collection_modifyitems(config, items):
     deselected = [i for i in items if owner[i.nodeid.split("::")[0]] != index - 1]
     config.hook.pytest_deselected(items=deselected)
     items[:] = keep
-
-
-@pytest.fixture
-def cleared(ctx_factory):
-    """A run bound for disclosure checks (rushes.disclosure) whose transcript is clean: remote model calls may go."""
-    from rushes.artifacts import write_artifact
-    from rushes.disclosure import bound
-
-    ctx = ctx_factory()
-    ctx.work.mkdir(parents=True, exist_ok=True)
-    write_artifact(ctx.w("sentences.json"), "sentences", [{"id": 0, "t0": 0.0, "t1": 1.0, "text": "a clean line"}])
-    with bound(ctx):
-        yield ctx

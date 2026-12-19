@@ -4,9 +4,6 @@ Prohibited means the sentences the scan drops (``[scan] on_hit = "cut"``) togeth
 ``redact`` boxes of edits.json and blurred OCR hits). The scan persists both in ``work/scan.json`` in source seconds,
 with the transcript digest its sentence ids belong to. The cut applies the drops after every user keep, so a keep
 cannot bring a dropped sentence back and a cut re-run keeps it out; joins and other readers use ``prohibited_spans``.
-
-What may leave the machine is decided in ``rushes.disclosure``; this module only holds the take's prohibited spans, so
-the stages that read them (cut, audio, thumbnails) do not carry the text detectors in their code fingerprint.
 """
 
 from __future__ import annotations
@@ -80,15 +77,3 @@ def remove_exports(ctx: Ctx) -> list[str]:
     for n in gone:
         ctx.o(n).unlink()
     return gone
-
-
-def without_spans(pieces: list[dict], spans: list[tuple[float, float]]) -> list[dict]:
-    """``pieces`` (source ``src0``/``src1``) with every span cut out: a piece over a span splits around it. For
-    producers that build pieces without the word filter (the silence, auto-editor and pass-through cut engines)."""
-    out = []
-    for p in pieces:
-        parts = [(float(p["src0"]), float(p["src1"]))]
-        for a, b in spans:
-            parts = [q for s0, s1 in parts for q in ((s0, min(s1, a)), (max(s0, b), s1)) if q[1] > q[0]]
-        out += [dict(p, src0=s0, src1=s1) for s0, s1 in parts]
-    return out

@@ -388,37 +388,6 @@ def _cached(path: Path, prompt: str, seed: int | None, notices: list[str], ctx: 
     return GenResult(path, str(metadata["provider"]), metadata.get("model"), True, notices, prompt, seed)
 
 
-def _local_only(settings: dict[str, Any]) -> None:
-    """While ``generate.enabled`` is false, let ``auto`` try the providers that run on this machine (``auto`` adds
-    local providers only); ``generate.provider = "none"`` still means no generation."""
-    if not settings.get("enabled", False) and str(settings.get("provider") or "auto") != "none":
-        settings.update(enabled=True, provider="auto", preference=[])
-
-
-def image_ready(ctx: Any = None, *, local_only: bool = False, prompted: bool = False) -> tuple[str | None, list[str]]:
-    """The first image provider (other than the deterministic plate) that can run now, or None and why each that
-    was asked cannot. Cheap: nothing is generated. ``local_only`` and ``prompted`` as in ``image``."""
-    settings = _settings(ctx)
-    if local_only:
-        _local_only(settings)
-    reasons: list[str] = []
-    for provider in _provider_order(settings):
-        if provider.kind == ProviderKind.NONE or not provider.supports(Capability.IMAGE):
-            continue
-        if prompted and not provider.follows_prompt:
-            continue
-        own = _provider_settings(settings, provider)
-        if provider.available(own):
-            return provider.id, reasons
-        if reason := provider.unavailable_reason(own):
-            reasons.append(f"{provider.id}: {reason}")
-    if not reasons:
-        reasons.append(
-            "no local image model is installed" if local_only or settings.get("enabled") else "generate.enabled is false"
-        )
-    return None, reasons
-
-
 def image(
     prompt: str,
     size: tuple[int, int],
@@ -429,14 +398,8 @@ def image(
     refs: Iterable[Path | str] = (),
     cache_dir: Path | str | None = None,
     known_names: Iterable[str] = (),
-    local_only: bool = False,
-    prompted: bool = False,
 ) -> GenResult:
-    """Generate an image, trying configured providers in order and always ending at the deterministic plate.
-
-    ``local_only``: while ``generate.enabled`` is false, still try the providers that run on this machine (never an
-    API or a CLI), each saying why when it cannot run. ``generate.provider = "none"`` still turns generation off.
-    ``prompted``: skip providers that do not draw what the prompt describes (a shader backdrop)."""
+    """Generate an image, trying configured providers in order and always ending at the deterministic plate."""
     known_names = tuple(known_names)
     try:
         width, height = int(size[0]), int(size[1])
@@ -450,8 +413,6 @@ def image(
         raise ValueError(f"generation reference does not exist: {missing[0]}")
     settings = _settings(ctx)
     settings["accent_colours"] = _accents(ctx)
-    if local_only:
-        _local_only(settings)
     notices: list[str] = []
     try:
         safe_prompt = _safe_prompt(prompt, known_names)
@@ -474,8 +435,6 @@ def image(
     for provider in providers:
         if provider is None or not provider.supports(Capability.IMAGE):
             continue
-        if prompted and not provider.follows_prompt and provider.kind != ProviderKind.NONE:
-            continue
         if provider.limits.max_size and (width > provider.limits.max_size[0] or height > provider.limits.max_size[1]):
             notices.append(
                 f"{provider.id} supports at most {provider.limits.max_size[0]}x{provider.limits.max_size[1]}; tried the next provider"
@@ -483,8 +442,6 @@ def image(
             continue
         attempt_settings = _provider_settings(settings, provider)
         if not provider.available(attempt_settings):
-            if reason := provider.unavailable_reason(attempt_settings):
-                notices.append(f"{provider.id} unavailable: {reason}")
             continue
         refs_for_provider = sent_refs[: provider.limits.max_refs] if provider.limits.max_refs else ()
         if sent_refs and not refs_for_provider:
@@ -954,22 +911,16 @@ def sound(
 def provider_status(settings: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """Provider inventory for ``rushes doctor`` and diagnostics."""
     settings = settings or {}
-    out: list[dict[str, Any]] = []
-    for provider in sorted(all_providers(), key=lambda item: item.id):
-        own = _provider_settings(_nested_provider_settings(settings), provider)
-        available = provider.available(own)
-        reason = None if available else provider.unavailable_reason(own)
-        out.append(
-            {
-                "id": provider.id,
-                "kind": provider.kind.value,
-                "available": available,
-                "capabilities": [capability.value for capability in sorted(provider.capabilities, key=str)],
-                "unsupported": [capability.value for capability in Capability if not provider.supports(capability)],
-                **({"reason": reason} if reason else {}),
-            }
-        )
-    return out
+    return [
+        {
+            "id": provider.id,
+            "kind": provider.kind.value,
+            "available": provider.available(_provider_settings(_nested_provider_settings(settings), provider)),
+            "capabilities": [capability.value for capability in sorted(provider.capabilities, key=str)],
+            "unsupported": [capability.value for capability in Capability if not provider.supports(capability)],
+        }
+        for provider in sorted(all_providers(), key=lambda item: item.id)
+    ]
 
 
 Capabilities = Capability
@@ -986,7 +937,6 @@ __all__ = [
     "ProviderKind",
     "all_providers",
     "image",
-    "image_ready",
     "music",
     "plate_prompt",
     "profile_settings",
