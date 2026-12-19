@@ -227,7 +227,7 @@ def faster_whisper(req: AsrReq, ctx: EngineCtx) -> AsrRes:
         # initial_prompt reaches only the first 30 s; hotwords go into every window's prompt (WhisperModel.get_prompt).
         # vad_filter stays off: VAD drops the short sounds (uh, um) the trims need.
         samples = audio.mean(axis=1)
-        kw = {
+        opts = {  # the invocation contract (components/registry.yaml, tests/contracts/test_faster_whisper.py)
             "language": None if req.language == "auto" else req.language,
             "word_timestamps": True,
             "vad_filter": False,
@@ -235,21 +235,30 @@ def faster_whisper(req: AsrReq, ctx: EngineCtx) -> AsrRes:
             "initial_prompt": None if req.hotwords else req.prompt,  # with hotwords the primer is already in them
             "hotwords": req.hotwords,
         }
-        if req.batched == "on" or (req.batched == "auto" and device == "cuda"):
+        batched = req.batched == "on" or (req.batched == "auto" and device == "cuda")
+        if not batched:  # the batched pipeline has no hallucination_silence_threshold (upstream sets it to None)
+            opts["hallucination_silence_threshold"] = HALLUCINATION_SILENCE_S
+        if ctx.diagnostics is not None:  # what ran: never the prompt's or the hotwords' text
+            flags = {k: v for k, v in opts.items() if k not in ("initial_prompt", "hotwords")} | {
+                "initial_prompt": bool(opts["initial_prompt"]),
+                "hotwords": bool(opts["hotwords"]),
+            }
+            ctx.diagnostics({"ran": {"component": "faster-whisper", "model": req.model, "device": device,
+                                     "compute_type": ctype, "flags": flags}})  # fmt: skip
+        if batched:
             from faster_whisper import BatchedInferencePipeline  # noqa: PLC0415
 
             clips = speech_clips(samples)
             decode = f"batched: {len(clips)} clips"
             ctx.log(f"faster-whisper {decode} of at most {CLIP_MAX_S:g} s, batch {BATCH_SIZE}")
-            # the batched pipeline has no hallucination_silence_threshold (upstream sets it to None)
             segs, info = (
-                BatchedInferencePipeline(model).transcribe(samples, clip_timestamps=clips, batch_size=BATCH_SIZE, **kw)
+                BatchedInferencePipeline(model).transcribe(samples, clip_timestamps=clips, batch_size=BATCH_SIZE, **opts)
                 if clips
                 else ([], types.SimpleNamespace(language=req.language))
             )
         else:
             decode = "sequential"
-            segs, info = model.transcribe(samples, hallucination_silence_threshold=HALLUCINATION_SILENCE_S, **kw)
+            segs, info = model.transcribe(samples, **opts)
         words = []
         for s in segs:
             for w in s.words or []:
