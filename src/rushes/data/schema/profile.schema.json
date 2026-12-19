@@ -510,6 +510,10 @@
      "type": "string",
      "description": "Model name for faster-whisper (tiny, base, small, medium, large-v3, large-v3-turbo, distil-*) ."
     },
+    "english_only": {
+     "type": "boolean",
+     "description": "With transcribe.language = en, load the English-only model of tiny, base, small or medium (small -> small.en). false: the multilingual model as named."
+    },
     "whisper_cpp_model": {
      "type": "string",
      "description": "Path to a ggml model for whisper.cpp (env RUSHES_WHISPER_MODEL overrides)."
@@ -1159,7 +1163,7 @@
    "properties": {
     "library": {
      "type": "string",
-     "description": "Folder of your own music, ambience and SFX (searched recursively); each audio needs a <name>.licence.json next to it (licence, source, author, title, kind, optional mood, bpm, beat0). Empty = the bundled CC0 starter pack only."
+     "description": "Folder of your own music, ambience and SFX (searched recursively); each audio needs a <name>.licence.json next to it (licence, source, author, title, kind, optional mood, bpm, beat0) or a licence.json in its folder; rushes style audio tags the folder into rushes-tags.csv. Empty = the bundled CC0 starter pack only."
     },
     "music": {
      "type": "string",
@@ -3329,6 +3333,16 @@
     "engine": {
      "type": "string",
      "description": "asr engine id, or auto (the first allowed engine whose backend probe passes)."
+    }
+   }
+  },
+  "audiotag": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "engine": {
+     "type": "string",
+     "description": "audiotag engine id, or auto (the first allowed engine whose backend probe passes)."
     }
    }
   },

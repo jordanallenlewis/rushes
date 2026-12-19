@@ -13,6 +13,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from ..hardware import ENCODERS, EncoderChoice, delivery_encoder
+from ..holds import split as split_holds
 from ..media import Colour, fps_rational
 from ..pipeline import Ctx, StageFailed
 from ..stages.picture import fit_chain
@@ -23,15 +24,27 @@ from .camera import Seg, move_filter
 from .compose import apply_dissolves, ass_filter, run_chain
 
 
-def piece_starts(pieces: list[Piece], fps: float, offset: float = 0.0) -> list[tuple[int, int]]:
-    """``(first source frame, frames)`` per piece on the CFR stream at ``fps``; pieces with no frames are skipped."""
+def piece_starts(
+    pieces: list[Piece], fps: float, offset: float = 0.0, holds: bool = True
+) -> list[tuple[int, int] | tuple[int, int, bool]]:
+    """``(first source frame, frames)`` per piece on the CFR stream at ``fps``; pieces with no frames are skipped. A
+    piece with held stretches (``Piece.hold``, the main rush only: ``holds``) gives ``(frame, frames, held)`` runs."""
     f = float(fps_rational(fps))  # the rate the conform actually runs at
-    return [(max(0, round((p.src0 + offset) * f)), p.frames) for p in pieces if p.frames > 0]
+    out: list[tuple[int, int] | tuple[int, int, bool]] = []
+    for p in pieces:
+        if p.frames <= 0:
+            continue
+        start = max(0, round((p.src0 + offset) * f))
+        if holds and p.hold:
+            out += [(a, n, held) for _k, a, n, held in split_holds(start, p.frames, p.hold)]
+        else:
+            out.append((start, p.frames))
+    return out
 
 
 def cut_chain(
     inp: str,
-    runs: list[tuple[int, int]],
+    runs: list[tuple[int, int] | tuple[int, int, bool]],
     fps: float,
     out: str,
     prefix: str,
@@ -43,11 +56,11 @@ def cut_chain(
     r = fps_rational(fps)
     k = len(runs)
     g = [f"[{inp}]split={k}" + "".join(f"[{prefix}s{i}]" for i in range(k))] if k > 1 else [f"[{inp}]null[{prefix}s0]"]
-    for i, (a, n) in enumerate(runs):
-        g.append(run_chain(f"{prefix}s{i}", a, n, fps, f"{prefix}p{i}", colour, tail_clone=tail_clone))
+    for i, (a, n, *held) in enumerate(runs):
+        g.append(run_chain(f"{prefix}s{i}", a, n, fps, f"{prefix}p{i}", colour, tail_clone=tail_clone, hold=any(held)))
     labels = [f"[{prefix}p{i}]" for i in range(k)]
     if dissolves:  # cut covers: the joins at these output frames pass through two blended frames
-        labels = apply_dissolves(g, labels, [n for _a, n in runs], 0, dissolves, prefix)
+        labels = apply_dissolves(g, labels, [r[1] for r in runs], 0, dissolves, prefix)
     joined = "".join(labels)
     g.append(
         f"{joined}concat=n={k}:v=1:a=0,setpts=N/({r.numerator}/{r.denominator})/TB[{out}]"
@@ -92,7 +105,11 @@ def video_graph(
         m = int(W * pp["margin"])
         x = {"bottom-right": f"W-w-{m}", "bottom-left": f"{m}", "top-right": f"W-w-{m}", "top-left": f"{m}"}[pp["corner"]]
         y = {"bottom-right": f"H-h-{m}", "bottom-left": f"H-h-{m}", "top-right": f"{m}", "top-left": f"{m}"}[pp["corner"]]
-        g.append(cut_chain("1:v", piece_starts(pieces, fps, pp["offset"]), fps, "camcut", "c", colour, tail_clone=cam_tail_clone))
+        g.append(
+            cut_chain(
+                "1:v", piece_starts(pieces, fps, pp["offset"], holds=False), fps, "camcut", "c", colour, tail_clone=cam_tail_clone
+            )
+        )
         cam_pre = "".join("," + x for x in plan.get("cam_pre") or [])
         g.append(f"[camcut]null{cam_pre},scale={cw}:-2:flags=lanczos[cam]")
         g.append(f"[out][cam]overlay={x}:{y}:eof_action=pass[pip]")

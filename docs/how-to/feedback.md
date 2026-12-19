@@ -71,7 +71,9 @@ rushes run my-take --profile talking-head                         # re-runs only
 | `changes` | every change, flat: `source` (the decision id), `path`, `op` (`add`, `remove`, `set`), `value`; profile changes also carry `scope` |
 | `approved`, `already` | approvals, and entries the applied-log already holds |
 | `conflicts` | decisions whose `rev` is no longer the one you pinned: "changed since you reviewed it", not applied |
-| `for_agent` | `notes` (each with `near`: the decisions on screen at that time), `text`, and `unmapped` (decisions with nothing in take time to hold an edit, with the reason) |
+| `notes` | one entry per note: `status` (`applied`, `needs_pick` with `options`, `no_target`, `blocked` with the `lock`, `not_understood`, `already`), its `intent`, `scope` and `changes` or `key`/`value` |
+| `always` | the keys "always" notes wrote into the profile file: `key`, `value`, `file`, `provenance` |
+| `for_agent` | the notes not applied (each with `near`: the decisions on screen at that time), `text`, and `unmapped` (decisions with nothing in take time to hold an edit, with the reason) |
 | `proposals` | only with `--propose` (below) |
 | `profile_proposal` | only with `--propose`: per-take profile values proposed from whole-video style notes (`{}` when none) |
 | `profile_changes`, `edits_changed`, `edits`, `log`, `next` | the per-take profile values set, whether `edits.json` changed, the two file paths, the `rushes run` command to run next |
@@ -122,6 +124,31 @@ A direction it does not read goes, with `--propose`, to the language model throu
 --propose` (the profile's `[llm]`); its proposals are checked like any feedback entry and returned the same way. When
 there is no language model, or it proposes nothing, `understood` is false and `message` starts with "NOT applied". The
 studio then keeps the words as a note for whoever drives Rushes.
+
+## Notes in plain words
+
+A note is `{"t": <output seconds>, "text": "...", "scope": "video" | "always"}` (`video` is the default). A small
+phrasebook (`rushes.notes`) applies the common ones without a model:
+
+| Note | What it does |
+|---|---|
+| "cut this", "don't need that" | cuts the sentence on screen at `t` (several in the piece: `needs_pick`) |
+| "put it back", "don't cut this" | keeps the sentence removed at the cut nearest `t` (within 1.5 s) |
+| "hide this caption", "no zoom here", "remove the lower third", "no b-roll here" | hides that caption, move, graphic or b-roll |
+| "captions too big / too small / higher / lower" | `captions.size` x0.85 / x1.15, `captions.position` -0.03 / +0.03 |
+| "music too loud / can't hear the music", "no music" | `sound.music_under_db` +3 / -3 dB, `sound.music = "none"` |
+| "pauses too long" / "feels rushed" | `cut.max_pause` x0.8 / x1.25 |
+| "too many zooms", "too many sound effects", "no sound effects" | `moves.max_per_min`, `sound.sfx_max_per_min` halved, `sound.sfx = "off"` |
+
+A style note changes the value the profile gives the key, so applying it twice sets the same value. With scope
+`video` it sets a per-take value in `edits.json`. With scope `always` it writes the key into your profile file and
+locks it (`locks`, `[provenance]`: which note, which take, when; `rushes profile explain` shows `[locked]` and the
+note). A built-in profile is never edited: make your own with `rushes profile new`. A note for this video on a locked
+key is `blocked` and names the lock. The file keeps its comments: only the key's line, its provenance and `locks`
+change.
+
+Notes the phrasebook does not understand are listed (`not_understood`), never guessed; `--propose` asks the LLM port
+for them.
 
 ## Rules
 
