@@ -121,6 +121,18 @@ A change shows at once on the picture and joins the proposed edits. **Apply and 
 feedback, applies it and re-runs from the earliest stage it touches (for example `captions` for the band, `moves`
 for a crop). The same feedback can be written by hand: see [Give feedback on a draft](feedback.md).
 
+## Lengthen or shorten a piece of the cut
+
+In the review view, **Edit cuts** shows a grip at the start and end of every kept piece on the timeline. Drag one
+outwards over words the cut left out and they come back; drag it inwards over words the piece holds and they go.
+
+The cut keeps or leaves out whole sentences, so a sentence counts once the edge passes its middle. The proposed edits
+say what the drag does in plain words, for example *Piece 3 starts 2.50 s earlier: brings back "The first thing you
+need to know is that."* An edge stops at the piece next to it and at the ends of the recording, and the studio says so.
+A drag that passes no sentence's middle would change nothing, so the studio leaves the edge where it is and tells you.
+**Apply and re-run from cut** writes the change (a `cut:` decision with `edges`, see [Give feedback on a
+draft](feedback.md)) and re-runs the cut; the captions, sound, B-roll and graphics follow the new cut.
+
 ## If the page says the UI is not built
 
 A pip-installed Rushes ships the built studio. In a source checkout, build it once (Node 22 or newer):

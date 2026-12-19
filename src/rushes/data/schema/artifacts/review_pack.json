@@ -199,6 +199,33 @@
           },
           "text": {
             "type": "string"
+          },
+          "sentences": {
+            "type": "array",
+            "description": "the piece's sentences with their take times: a dragged edge (feedback edges) keeps a sentence when it passes the sentence's middle",
+            "items": {
+              "type": "object",
+              "required": [
+                "sid",
+                "src0",
+                "src1"
+              ],
+              "properties": {
+                "sid": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "src0": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "src1": {
+                  "type": "number",
+                  "minimum": 0
+                }
+              },
+              "additionalProperties": false
+            }
           }
         },
         "additionalProperties": false

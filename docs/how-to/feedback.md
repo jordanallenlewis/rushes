@@ -27,7 +27,7 @@ Copy ids (and, to be safe, `rev` and `key`) from `work/draft/review.json`:
 
 | Decision | `reject` does | `change` takes |
 |---|---|---|
-| `cut:` (a kept piece) | cuts its sentences (`edits.json` `cut`, and out of `keep`) | nothing: reject it, or keep a removed sentence |
+| `cut:` (a kept piece) | cuts its sentences (`edits.json` `cut`, and out of `keep`) | `edges`: `{"src0": s, "src1": s}` (either or both), the piece's new start and end in take seconds (a dragged edge). The cut keeps or drops whole sentences, so a removed sentence whose middle the new edge passes comes back (`keep`), a sentence of the piece whose middle it leaves out goes (`cut`), and a cut filler it passes is kept (`keep_trims`). An edge stops at the piece next to it and at the ends of the recording (a warning says so); an edge that passes no sentence's middle changes nothing and is listed under `for_agent.unmapped` with why |
 | `removed:` (a sentence left out) | keeps it (`keep`, and out of `cut`) | nothing |
 | `chapter:` | drops it from the chapter list (no chapters left: `plan.chapters = false`) | `title` |
 | `intro:` | sets `intro.place = "start"` | — |

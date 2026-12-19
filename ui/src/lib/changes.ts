@@ -2,9 +2,9 @@
 //
 // The feedback file takes `change` only where `rushes feedback apply` can apply it: a caption's text, a chapter's
 // title, a graphic's params / hold / place, an overlay owner's params (safe profile keys), a camera move's framing
-// (params centre / scale). Per-take profile values (the captions band's `captions.position`) go in the file's own
-// `profile` (reviewed keys only), which apply writes to edits.json. Every other edit the reviewer makes by hand (a cut
-// point dragged, a caption shifted, a pick in the agent panel, a direction) is still written down, so the agent
+// (params centre / scale), a kept piece's dragged edges (edges src0 / src1, take seconds; lib/cutEdges.ts). Per-take profile values (the captions band's `captions.position`) go in the file's own
+// `profile` (reviewed keys only), which apply writes to edits.json. Every other edit the reviewer makes by hand (a
+// caption shifted, a pick in the agent panel, a direction) is still written down, so the agent
 // driving Rushes sees it and can act on it or talk about it: as a note at its output time, or as a line of the free
 // text when it has no time. Those lines start with PROPOSED, so a reload turns them back into changes instead of
 // plain notes; `[set k=v ...]` on such a line names profile values a run would pass.
@@ -39,6 +39,7 @@ const SECTION_FIELDS: Record<string, (keyof ChangeFields)[]> = {
   graphic: ['params', 'hold', 'place'],
   overlay: ['params'],
   move: ['params'],
+  cut: ['edges'],
 };
 /** The stage a profile key belongs to (what re-runs when it changes). */
 export const stageOfKey = (k: string) => k.split('.', 1)[0];
@@ -88,7 +89,7 @@ export function changesFrom(f: Feedback | null | undefined): Change[] {
   for (const d of f.decisions ?? []) {
     if (d.action !== 'change') continue;
     const fb: ChangeFields = {};
-    for (const k of ['text', 'title', 'params', 'hold', 'place'] as const) if (d[k] !== undefined) (fb as Record<string, unknown>)[k] = d[k];
+    for (const k of ['text', 'title', 'params', 'hold', 'place', 'edges'] as const) if (d[k] !== undefined) (fb as Record<string, unknown>)[k] = d[k];
     out.push({ id: d.id, ...(d.rev ? { rev: d.rev } : {}), label: d.note ?? 'change', fb });
   }
   for (const [k, v] of Object.entries(f.profile ?? {})) out.push({ id: `profile:${k}`, label: `${k} ${String(v)}`, profile: { [k]: v }, stage: stageOfKey(k) });

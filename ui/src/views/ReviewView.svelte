@@ -20,6 +20,7 @@
     gripX,
   } from '../lib/arrange';
   import type { MoveEntry } from '../lib/types';
+  import { dragEdge } from '../lib/cutEdges';
 
   let { s }: { s: Session } = $props();
 
@@ -151,6 +152,8 @@
       if (s.fb.dirty && !(await s.saveFeedback())) return;
       const r = await app.client.applyFeedback(s.take, s.profile);
       if (r?.conflicts?.length) app.toast('info', `${r.conflicts.length} decision(s) changed since you reviewed them; not applied: ${r.conflicts.map((c) => c.id).join(', ')}`);
+      const unmapped = r?.for_agent?.unmapped ?? [];
+      if (unmapped.length) app.toast('info', `Not applied: ${unmapped.map((u) => u.reason).join('; ')}`);
       if (rerunFrom) {
         await app.client.run(s.take, { profile: s.profile, from: rerunFrom });
         app.toast('ok', `Feedback applied: re-running from ${rerunFrom}`);
@@ -162,14 +165,22 @@
       saving = false;
     }
   }
+  // Edit cuts (#602): a dragged edge becomes a `cut:` change with `edges` (take seconds), which apply turns into the
+  // sentences it keeps or leaves out. A drag that would change nothing is refused here, with the reason.
   function oncutdrag(i: number, edge: 'in' | 'out', tt: number) {
-    const piece = pack?.cuts.slice().sort((a, b) => a.out0 - b.out0)[i];
+    if (!pack) return;
+    const piece = pack.cuts.slice().sort((a, b) => a.out0 - b.out0)[i];
     if (!piece) return;
-    const delta = tt - (edge === 'in' ? piece.out0 : piece.out1);
+    const take = edge === 'in' ? piece.src0 + (tt - piece.out0) : piece.src1 + (tt - piece.out1);
+    const d = dragEdge(pack, piece, edge, take);
+    if (!d) return app.toast('info', 'That edge stays where it is: the cut keeps or leaves out whole sentences. Drag past the middle of a sentence.');
+    if (d.clamped) app.toast('info', `The ${edge === 'in' ? 'start' : 'end'} ${d.clamped}.`);
     s.edit((fb, changes) => {
-      const prev = changes.find((c) => c.id === piece.id)?.value as { in?: number; out?: number } | undefined;
-      const value = { ...(prev ?? {}), [edge]: Math.round(((prev?.[edge] ?? 0) + delta) * 1000) / 1000 };
-      return { fb, changes: [...changes.filter((c) => c.id !== piece.id), { id: piece.id, rev: piece.rev, value, t: edge === 'in' ? piece.out0 : piece.out1, stage: 'cut', label: `piece ${piece.n} ${edge === 'in' ? 'start' : 'end'} ${delta >= 0 ? '+' : ''}${delta.toFixed(2)} s` }] };
+      const prev = changes.find((c) => c.id === piece.id);
+      const edges = { ...(prev?.fb?.edges ?? {}), ...d.edges };
+      const said = { ...((prev?.value as Record<string, string> | undefined) ?? {}), [edge]: d.label }; // one line per edge
+      const label = [said.in, said.out].filter(Boolean).join('; ');
+      return { fb, changes: [...changes.filter((c) => c.id !== piece.id), { id: piece.id, rev: piece.rev, fb: { edges }, t: edge === 'in' ? piece.out0 : piece.out1, stage: 'cut', label, value: said }] };
     });
   }
 

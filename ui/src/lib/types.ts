@@ -308,6 +308,8 @@ export interface CutEntry extends EntryBase {
   frames: number;
   sids: number[];
   text: string;
+  /** Each sentence's take time: a dragged edge keeps a sentence when it passes its middle. */
+  sentences?: { sid: number; src0: number; src1: number }[];
 }
 export interface RemovedEntry extends EntryBase {
   sid: number;
@@ -327,6 +329,8 @@ export interface TrimEntry extends EntryBase {
   src1: number;
   cut0?: number | null;
   cut1?: number | null;
+  /** The trim's anchor (trim:<rush>:<ms0>-<ms1>): what edits.json keep_trims names. */
+  ref?: string;
 }
 /** move: a camera move the moves stage placed (push-in, punch-in, ken-burns). Output time. */
 export interface MoveEntry extends EntryBase {
@@ -430,6 +434,8 @@ export interface ChangeFields {
   params?: Record<string, unknown>;
   hold?: number;
   place?: 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right' | 'top-center' | 'bottom-center' | 'center';
+  /** A kept piece's dragged start and/or end, take seconds (cut: ids). */
+  edges?: { src0?: number; src1?: number };
 }
 export interface FeedbackDecision extends ChangeFields {
   id: string;
@@ -445,6 +451,8 @@ export interface FeedbackApplied {
   changes: { path: string; op: string; value: unknown; source?: string }[];
   edits_changed: boolean;
   next: string | null;
+  /** Decisions apply could not turn into an edit, each with why (nothing was applied for them). */
+  for_agent?: { unmapped?: { id: string; reason: string }[] };
   warnings: string[];
 }
 export interface FeedbackNote {

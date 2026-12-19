@@ -229,6 +229,8 @@ def pack(
         )
         if S and sids:
             e["text"] = " ".join(str(S[s].get("text", "")) for s in sids if s in S)
+            # each sentence's take time: where a dragged edge must pass to keep or drop it (feedback ``edges``)
+            e["sentences"] = [{"sid": s, "src0": _r(S[s]["t0"]), "src1": _r(S[s]["t1"])} for s in sids if s in S]
         cuts.append(e)
 
     # removed: every sentence not in the kept list (the words engine keeps all but the cut ones; the silence and

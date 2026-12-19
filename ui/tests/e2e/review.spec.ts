@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 
 test.beforeEach(async ({ page }) => {
   await page.goto('#/take/sample-take/talking-head/review');
@@ -58,4 +58,35 @@ test('before / after without the stage pictures shows the server reason, the fix
   await why.getByRole('button', { name: 'Compare with the master instead' }).click();
   await expect(page.getByLabel('Stage to compare')).toHaveValue('render');
   await expect(page.getByRole('slider', { name: 'Before / after wipe' })).toBeVisible();
+});
+
+// Edit cuts (#602): the fixture's piece 3 starts at take 12.6 s (output 7.63 s); the removed sentence 2 runs 9.42-11.07 s.
+async function dragStart(page: Page, piece: number, toOut: number) {
+  await page.getByRole('button', { name: 'Edit cuts' }).click();
+  const lane = (await page.locator('.lane.wave').boundingBox())!;
+  const dur = Number(await page.getByRole('slider', { name: 'Playhead' }).getAttribute('aria-valuemax'));
+  const h = (await page.getByRole('button', { name: `Drag the start of piece ${piece}` }).boundingBox())!;
+  await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(lane.x + (toOut / dur) * lane.width, h.y + h.height / 2, { steps: 6 });
+  await page.mouse.up();
+}
+
+test('dragging a cut edge outwards proposes bringing the removed sentence back, as a decision change', async ({ page }) => {
+  await dragStart(page, 3, 5.1);
+  await expect(page.getByRole('region', { name: 'Shape the video' })).toContainText(/Piece 3 starts \d\.\d\d s earlier: brings back “The first thing you need to kn/);
+  await page.getByRole('button', { name: /^Save feedback/ }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Feedback saved' })).toBeVisible();
+  const fb = await page.evaluate(async () => (await (await fetch('/api/takes/sample-take/feedback?profile=talking-head')).json()).data);
+  const d = fb.decisions.find((x: { id: string }) => x.id === 'cut:67c7441daa');
+  expect(d.action).toBe('change');
+  expect(d.edges.src0).toBeLessThan(10.25);
+  expect(fb.notes.some((n: { text: string }) => n.text.includes('Piece 3'))).toBe(false); // not a note: a decision
+});
+
+test('a cut drag that would change nothing is refused with the reason', async ({ page }) => {
+  // piece 5 starts at take 35.23 s, right after piece 4 (34.6 s): no sentence lies between them
+  await dragStart(page, 5, 16.4);
+  await expect(page.getByRole('status').filter({ hasText: 'That edge stays where it is' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Shape the video' })).not.toContainText('Piece 5');
 });

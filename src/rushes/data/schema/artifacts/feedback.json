@@ -99,6 +99,24 @@
             },
             "additionalProperties": false,
             "description": "change: where a face beat (layout:) should be, in output seconds; snapped to whole sentences"
+          },
+          "edges": {
+            "type": "object",
+            "minProperties": 1,
+            "properties": {
+              "src0": {
+                "type": "number",
+                "minimum": 0,
+                "description": "the piece's new start, take seconds"
+              },
+              "src1": {
+                "type": "number",
+                "minimum": 0,
+                "description": "the piece's new end, take seconds"
+              }
+            },
+            "additionalProperties": false,
+            "description": "change: a kept piece's (cut:) dragged start and/or end in take seconds; a sentence is kept when the piece reaches past its middle, dropped when it does not"
           }
         },
         "additionalProperties": false

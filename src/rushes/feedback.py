@@ -8,7 +8,9 @@ decision: ``approve``, ``reject`` or ``change``, each by its decision ``id``, op
 ==================  ===================================================  ===============================================
 decision            reject                                               change
 ==================  ===================================================  ===============================================
-``cut:``            its sentences into ``cut`` (out of ``keep``)         (not supported)
+``cut:``            its sentences into ``cut`` (out of ``keep``)         ``edges`` ``{src0, src1}`` (take s, a dragged
+                                                                         start / end): the sentences (and cut fillers)
+                                                                         it passes the middle of, kept or cut
 ``removed:``        its sentence into ``keep`` (out of ``cut``)          (not supported)
 ``chapter:``        the chapter list without it (none left: chapters     its title in the chapter list (``title``)
                     off, ``plan.chapters = false``)
@@ -63,7 +65,7 @@ SECTION["card"] = "cards"
 SECTION["intro"] = "intro"
 SECTION["layout"] = "layout"
 CHANGE_FIELDS = {
-    "cuts": (),
+    "cuts": ("edges",),
     "removed": (),
     "chapters": ("title",),
     "captions": ("text",),
@@ -76,7 +78,7 @@ CHANGE_FIELDS = {
     "intro": (),
     "layout": ("move",),
 }
-ALL_CHANGE_FIELDS = ("text", "title", "params", "hold", "place", "time", "move")
+ALL_CHANGE_FIELDS = ("text", "title", "params", "hold", "place", "time", "move", "edges")
 CONFLICT = "changed since you reviewed it"
 MOVE_PARAMS = ("centre", "scale")  # a move's framing: crop centre (frame fractions) and scale (zoom, 1 = wide)
 MOVE_SCALE_MAX = 3.0  # the moves stage caps it again by the source's headroom (moves.max_upscale)
@@ -136,6 +138,12 @@ def check_entry(entry: dict, index: dict[str, tuple[str, dict]]) -> list[str]:
             errs.append(f"decision {i}: change names nothing to change (give {', '.join(allowed)})")
     elif given:
         errs.append(f"decision {i}: {', '.join(given)} only go with action 'change'")
+    if sec == "cuts" and act == "change" and isinstance(entry.get("edges"), dict):
+        g = entry["edges"]
+        if not g:
+            errs.append(f"decision {i}: edges names neither src0 nor src1")
+        elif "src0" in g and "src1" in g and float(g["src0"]) >= float(g["src1"]):
+            errs.append(f"decision {i}: edges src0 {g['src0']:g} s is not before src1 {g['src1']:g} s")
     if sec == "moves" and act == "change" and "params" in entry:
         errs += [f"decision {i}: {m}" for m in move_params_errors(entry["params"])]
     if sec == "overlays" and act == "change":
@@ -372,6 +380,74 @@ def _map(sec: str, e: dict, entry: dict, ed: dict, pack: dict, graphics_anchors:
     return [{"path": f"profile.{k}", "op": "set", "value": v, "scope": f"every {owner} overlay"} for k, v in vals.items()], None
 
 
+def piece_room(pack: dict, e: dict) -> tuple[float, float]:
+    """How far a kept piece's edges can move, in take seconds: from the end of the piece before it to the start of the
+    piece after it on the same rush (the start and end of the source where there is none)."""
+    lo, hi = 0.0, float(pack.get("source_duration") or e["src1"])
+    for c in pack.get("cuts") or []:
+        if c["id"] == e["id"] or c.get("rush") != e.get("rush"):
+            continue
+        if float(c["src1"]) <= float(e["src0"]) + 1e-6:
+            lo = max(lo, float(c["src1"]))
+        elif float(c["src0"]) >= float(e["src1"]) - 1e-6:
+            hi = min(hi, float(c["src0"]))
+    return lo, hi
+
+
+def _mid(x: dict, a: str = "src0", b: str = "src1") -> float:
+    return (float(x[a]) + float(x[b])) / 2
+
+
+def _edges(e: dict, entry: dict, ed: dict, pack: dict) -> tuple[list[dict], str | None, list[str]]:
+    """A kept piece's dragged edges (``edges`` ``{src0, src1}``, take seconds) as sentence keeps and cuts. The cut keeps
+    whole sentences and fits its own edges around them, so a sentence (or a cut filler) whose middle the new edge passes
+    comes back, and a sentence of the piece whose middle it leaves out goes. An edge stops at the neighbouring piece and
+    at the source's ends (said in the warnings). Returns (changes, why nothing was mapped, warnings)."""
+    if not e.get("sids"):
+        return [], "the piece holds no sentence (silence or auto-editor engine): the cut follows the sound there", []
+    lo, hi = piece_room(pack, e)
+    end = float(pack.get("source_duration") or hi)
+    a0, a1 = float(e["src0"]), float(e["src1"])
+    g = entry["edges"]
+    n0, n1 = float(g.get("src0", a0)), float(g.get("src1", a1))
+    warn = []
+    if n0 < lo - 1e-6:
+        warn.append(f"the start stops at {lo:.2f} s, {'the end of the piece before' if lo > 0 else 'the start of the source'}")
+        n0 = lo
+    if n1 > hi + 1e-6:
+        warn.append(
+            f"the end stops at {hi:.2f} s, {'the start of the piece after' if hi < end - 1e-6 else 'the end of the source'}"
+        )
+        n1 = hi
+
+    def comes_back(m: float) -> bool:  # outside the piece now, inside the dragged edges and the room
+        return not a0 <= m <= a1 and lo <= m <= hi and n0 <= m <= n1
+
+    back = sorted({int(r["sid"]) for r in pack.get("removed") or [] if comes_back(_mid(r))})
+    gone = sorted({int(x["sid"]) for x in e.get("sentences") or [] if not n0 <= _mid(x) <= n1})
+    trims = sorted(
+        str(t["ref"])
+        for t in pack.get("trims") or []
+        if t.get("action") == "cut" and t.get("ref") and t.get("cut0") is not None and comes_back(_mid(t, "cut0", "cut1"))
+    )
+    if not (back or gone or trims):
+        why = "the edge passes the middle of no sentence: the cut keeps or drops whole sentences, so it stays where it is"
+        return [], why + " (drag past the middle of a sentence)", warn
+    changes: list[dict] = []
+    if back:
+        _set(ed, "keep", add=set(back))
+        _set(ed, "cut", drop=set(back))
+        changes += [{"path": "keep", "op": "add", "value": back}, {"path": "cut", "op": "remove", "value": back}]
+    if gone:
+        _set(ed, "cut", add=set(gone))
+        _set(ed, "keep", drop=set(gone))
+        changes += [{"path": "cut", "op": "add", "value": gone}, {"path": "keep", "op": "remove", "value": gone}]
+    if trims:
+        ed["keep_trims"] = sorted({*(ed.get("keep_trims") or []), *trims})
+        changes.append({"path": "keep_trims", "op": "add", "value": trims})
+    return changes, None, warn
+
+
 def _to_take(pack: dict, t: float) -> float | None:
     """Output time ``t`` -> take time, through the pack's kept pieces (``cuts``), or None between them."""
     for c in pack.get("cuts") or []:
@@ -459,7 +535,11 @@ def apply(
         if entry["action"] == "approve":
             approved.append({**rec, "changes": []})
             continue
-        ch, why = _map(sec, e, entry, ed, pack, ga)
+        if sec == "cuts" and entry["action"] == "change":
+            ch, why, warn = _edges(e, entry, ed, pack)
+            warnings += [f"{i}: {w}" for w in warn]
+        else:
+            ch, why = _map(sec, e, entry, ed, pack, ga)
         if why:
             unmapped.append({"id": i, "action": entry["action"], "reason": why, "entry": entry})
             continue
@@ -545,8 +625,9 @@ def propose(provider: Any, pack: dict, for_agent: dict, profile: Any = None) -> 
     system = (
         "You turn a reviewer's notes on a video edit into structured decisions. Use only decision ids from the list. "
         "action is approve, reject or change; change takes text (captions), title (chapters), params/hold/place "
-        "(graphics), params (overlays) or move {out0, out1} (face beats, layout: ids). Cuts, removed sentences, camera "
-        "moves, B-roll spans and source cards take only approve or reject. "
+        "(graphics), params (overlays), move {out0, out1} (face beats, layout: ids) or edges {src0, src1} (a kept piece's "
+        "new start or end in take seconds, cut: ids). Removed sentences, camera moves, B-roll spans and source cards "
+        "take only approve or reject. "
     )
     user = "Decisions:\n" + "\n".join(lines)
     if profile is not None:
