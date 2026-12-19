@@ -1380,6 +1380,19 @@ def cmd_feedback(args: argparse.Namespace) -> int:
         _out(args, d, f"feedback saved: {d['path']} ({len(d.get('decisions') or [])} decision(s))")
         return 0
     ctx = Ctx(take=take, outdir=_outdir(take, prof.name, args.out), profile=prof)
+    if args.action == "parse":
+        from . import directions  # noqa: PLC0415
+
+        if not (args.text or "").strip():
+            raise RushesError(
+                "usage",
+                "feedback parse needs --text",
+                fix='rushes feedback parse <take> --text "2 seconds longer" --id <decision id>',
+            )
+        d = directions.parse_to_run(ctx, prof, args.text, at=args.at, selected=args.id, llm=args.propose)
+        lines = [f"proposed: {c['say']} (re-run from {c['stage']})" for c in d["changes"]] or [d["message"]]
+        _out(args, d, "\n".join(lines), warnings=d.get("warnings") or [])
+        return 0
     d = feedback.apply_to_run(ctx, prof, force=args.force, dry_run=args.dry_run, llm=args.propose)
     lines = [f"{'would apply' if d['dry_run'] else 'applied'} {len(d['applied'])}, approved {len(d['approved'])}, "]
     lines[0] += f"already applied {len(d['already'])}, conflicts {len(d['conflicts'])}"
@@ -1659,9 +1672,12 @@ def build_parser() -> argparse.ArgumentParser:
         "feedback",
         help="apply <take>/feedback.json (approve / reject / change by decision id) to edits.json, each change with its "
         "id; a decision changed since review is a conflict: exit 0, listed in data.conflicts (check it). save --file "
-        "checks a feedback document and writes it; show prints the current one",
+        "checks a feedback document and writes it; show prints the current one; parse --text turns a typed direction "
+        "about a decision (--id) or the playhead (--at) into a proposed change; it writes no feedback or edits, "
+        "only the review pack it reads (--propose hands what it does not understand to the profile's language model; "
+        "without one it says it was not applied)",
     )
-    p.add_argument("action", choices=["apply", "save", "show"])
+    p.add_argument("action", choices=["apply", "save", "show", "parse"])
     p.add_argument("take")
     common(p)
     p.add_argument("--out", help="run folder (default <take>/_rushes/<profile>)")
@@ -1669,6 +1685,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--force", action="store_true", help="apply decisions whose rev changed since they were reviewed")
     p.add_argument("--dry-run", action="store_true", help="report what would change, write nothing")
     p.add_argument("--propose", action="store_true", help="ask the LLM port for proposals from notes and text (never applied)")
+    p.add_argument("--text", help="parse: the direction in plain words, e.g. 'hold the map two seconds longer'")
+    p.add_argument("--at", type=float, help="parse: the playhead, output seconds (what 'this' is when nothing is selected)")
+    p.add_argument("--id", help="parse: the selected decision id (what 'this' is)")
     p.set_defaults(fn=cmd_feedback)
 
     p = sub.add_parser(

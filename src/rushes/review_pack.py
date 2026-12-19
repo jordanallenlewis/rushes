@@ -205,6 +205,7 @@ def pack(
     W = {int(w.get("i", k)): w for k, w in enumerate(words or [])}
     stale = set(stale or ())
     warnings: list[str] = []
+    flags = {int(k): list(v) for k, v in (flags or {}).items()}
 
     def entry(key: list, rev_props: object, anchor: str, **fields: object) -> dict:
         return {"key": key, "rev": rev_of(rev_props), "anchor": anchor, **fields}
@@ -229,13 +230,21 @@ def pack(
         )
         if S and sids:
             e["text"] = " ".join(str(S[s].get("text", "")) for s in sids if s in S)
+            # each sentence's take time: where a dragged edge must pass to keep or drop it (feedback ``edges``)
+            # (a split sentence lists its whole time: the rule clips it to the piece); ``reasons``: the cut flags that
+            # drop it when edits.json keep does not hold it (a drag back then only lets go of the keep)
+            e["sentences"] = [
+                {"sid": s, "src0": _r(S[s]["t0"]), "src1": _r(S[s]["t1"])}
+                | ({"reasons": why} if (why := sorted(set(flags.get(s, [])) & CUT_FLAGS)) else {})
+                for s in sids
+                if s in S
+            ]
         cuts.append(e)
 
     # removed: every sentence not in the kept list (the words engine keeps all but the cut ones; the silence and
     # auto-editor engines keep a sentence only when it lies wholly inside a piece), with why it is out
     kept = {int(x) for x in edl.get("kept_sentences") or []}
     out_sids = sorted(set(S) - kept) if "kept_sentences" in edl else sorted(int(x) for x in edl.get("cut_sentences") or [])
-    flags = {int(k): list(v) for k, v in (flags or {}).items()}
     removed = []
     for sid in out_sids:
         s = S.get(sid)
