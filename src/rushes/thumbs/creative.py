@@ -12,6 +12,7 @@ import subprocess
 import tempfile
 import time
 import unicodedata
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -615,8 +616,16 @@ def _minimal_env() -> dict[str, str]:
 
 
 def _ask_codex(
-    system: str, user: str, request: CreativeRequest, timeout_s: float
+    system: str,
+    user: str,
+    request: CreativeRequest,
+    timeout_s: float,
+    *,
+    validate: Callable[[Any, CreativeRequest], list[str]] | None = None,
+    select: Callable[[dict[str, Any], CreativeRequest], dict[str, Any] | None] | None = None,
 ) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+    validate = validate or validate_creative
+    select = select or select_creative
     executable = shutil.which("codex")
     if not executable:
         return None, [{"tier": "cli:codex", "ok": False, "error": "codex executable not found"}]
@@ -654,14 +663,14 @@ def _ask_codex(
                 if not output.is_file():
                     raise LLMError("command completed without a JSON output file")
                 data = extract_json(output.read_text())
-                problems = validate_creative(data, request)
+                problems = validate(data, request)
             except (OSError, subprocess.TimeoutExpired, ValueError, LLMError) as exc:
                 problems = [str(exc)]
                 data = None
         if not problems:
             attempts.append({"tier": "cli:codex", "ok": True, "attempt": attempt + 1})
             assert isinstance(data, dict)
-            return select_creative(data, request), attempts
+            return select(data, request), attempts
         attempts.append({"tier": "cli:codex", "ok": False, "attempt": attempt + 1, "error": "; ".join(problems[:5])[:300]})
         message = (
             user

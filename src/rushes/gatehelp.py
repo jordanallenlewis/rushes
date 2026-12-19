@@ -625,6 +625,27 @@ GATE_HELP: dict[str, GateHelp] = {
         "A bright fringe from the source background rims the subject cut-out.",
         "Raise thumbnails.defringe_px to pull the rim to the subject's colour (thumbnails.max_edge_halo sets the limit).",
     ),
+    # ---- staged-scene thumbnails (out/thumbnails.json, rushes.thumbs.staged)
+    "text_readable_at_320": GateHelp(
+        "At 320 px wide a line of the thumbnail's words is too small or too close in brightness to the scene behind it.",
+        "Re-run for another concept, or turn staged scenes off with thumbnails.provider_plate = false.",
+    ),
+    "face_not_covered": GateHelp(
+        "The words sit over the presenter's face.",
+        "Re-run for another concept; thumbnails.creative.provider chooses the model that writes the concepts.",
+    ),
+    "face_not_burnt_out": GateHelp(
+        "The presenter's face clips to white, or is lighter than a face reads, after matching the scene's light.",
+        "Pick a darker-lit frame (edits.json thumbnail.frame) or turn staged scenes off with thumbnails.provider_plate = false.",
+    ),
+    "no_cutout_halo": GateHelp(
+        "A bright fringe from the source background rims the presenter's cut-out on the generated scene.",
+        "Raise thumbnails.defringe_px (thumbnails.max_edge_halo sets the limit).",
+    ),
+    "words_within_limit": GateHelp(
+        "The staged thumbnail carries more than three words.",
+        "Re-run for another concept; thumbnails.creative.provider chooses the model that writes the concepts.",
+    ),
     # ---- thumbnails feed-size scorer (out/thumbnails.json items[].score, rushes.thumbs.score)
     "readable_at_168": GateHelp(
         "At 168 px wide (the smallest feed tile) the headline is too small, too close in brightness to what is right "

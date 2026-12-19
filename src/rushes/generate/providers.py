@@ -74,6 +74,7 @@ class Provider(ABC):
     capabilities: frozenset[Capability]
     limits: Limits
     quality_rank: int = 0
+    follows_prompt: bool = True  # draws what the prompt describes (False: abstract art or a fixed pattern)
     output_licence: str | None = None  # the terms of what it makes, for provenance records (None: see the provider)
 
     @property
@@ -93,6 +94,10 @@ class Provider(ABC):
     @abstractmethod
     def available(self, settings: dict[str, Any] | None = None) -> bool:
         """Cheap, side-effect-free availability check."""
+
+    def unavailable_reason(self, settings: dict[str, Any] | None = None) -> str | None:
+        """Why the provider cannot run here and how to fix it, for a provider that can say (None: unknown or fine)."""
+        return None
 
     @abstractmethod
     def generate(self, request: Request) -> Generated:

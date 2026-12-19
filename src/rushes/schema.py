@@ -2003,8 +2003,10 @@ SPEC: dict[str, dict[str, tuple]] = {
         ),
         "provider_plate": (
             B,
-            "Generate one background plate per validated generic topic when media generation is enabled; provider "
-            "plates are tried before usable real footage and the deterministic procedural fallback.",
+            "Staged scenes and generated plates. When a local image model that follows the prompt can run (even with "
+            "generate.enabled false) and a concept model answers, thumbnails are staged scenes with the real presenter "
+            "placed in them; otherwise, with media generation enabled, one background plate per validated generic topic "
+            "is tried before usable real footage and the deterministic procedural fallback. false turns both off.",
             {},
         ),
         "max_candidates": (

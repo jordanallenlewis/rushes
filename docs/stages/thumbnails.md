@@ -1,8 +1,11 @@
 # Thumbnails
 
-The thumbnails stage has one path: pick distinct real frames, matte each once, offer grounded visual inputs to a
-validated creative tier, assemble deterministic geometry, and render it with the built-in compositor. It writes
-`out/thumbnail_1.jpg`, `out/thumbnail_2.jpg`, and so on, plus `out/thumbnails.json`.
+The thumbnails stage picks distinct real frames and mattes each once. When this machine can run a local scene model
+and a concept model answers, it then makes **staged scenes** (below): one idea per thumbnail, a generated photographic
+scene, the real presenter placed in it, a few large words. Otherwise it keeps the frame-and-plate recipe: it offers
+grounded visual inputs to a validated creative tier, assembles deterministic geometry, and renders it with the
+built-in compositor. Either way it writes `out/thumbnail_1.jpg`, `out/thumbnail_2.jpg`, and so on, plus
+`out/thumbnails.json`, whose top-level `staged` says which path made them and why.
 
 Presenter source frames receive the same measured, take-wide camera exposure curve recorded by the picture stage before matting and composition. Screen and context frames do not, so a presenter does not become darker merely because the shot is used in a thumbnail or cut-out.
 
@@ -60,6 +63,47 @@ Presenter source frames receive the same measured, take-wide camera exposure cur
 When no creative model answers, the result is deliberately plain: the video's title and selected real frame over the
 procedural plate. It is written successfully and flagged `needs_a_look`. Missing face, landmark, matte, panel, provider,
 or optional OCR support also degrades without aborting the stage; the item explains the fallback.
+
+## Staged scenes
+
+The default for the face-led design when the machine can run it. The method: understand the video, choose ONE idea
+with a visual joke or a tension, write a prompt for a bright photographic scene with room for the person and the
+words, generate it locally, place the presenter's real cut-out in it with clean edges and matching light, set at most
+three large words, check, then rank.
+
+1. **Can it run?** `generate.image_ready` looks for a local image provider that follows the prompt (today
+   `local:flux2-klein`, see [generate](../generate.md); a shader backdrop does not count). Local providers are tried
+   even while `generate.enabled` is false; `generate.provider = "none"` or `thumbnails.provider_plate = false` turns
+   staged scenes off. When none can run, each provider's reason (extra not installed, no 10 GB GPU, weights not
+   fetched, with the command) goes into `thumbnails.json` `staged.reason` and the log, and the recipe is used.
+2. **Concept.** The concept step of the creative tier ([thumbnail-creative](thumbnail-creative.md#concept-step))
+   reads the title, the whole transcript (bounded) and the on-screen text, text only, and returns a few validated
+   concepts, best first. No model, or no valid concept: the recipe, and `staged.reason` says so.
+3. **Scene.** Code writes each scene prompt from the concept and generates it through `generate.image` with the
+   provider's no-real-person, no-text clause, seed = candidate number. A before/after concept generates both panels
+   with the same seed. Every generated scene is checked for a face with the face engine; a scene that shows one is never
+   used (another seed, then the next concept). Prompt, provider, model and seed are in each card's `staged.scenes`, in
+   `work/thumbs/staged_N.json` and, as for every generated asset, in `work/decisions.json`.
+4. **Placement** ([compositor](thumbnail-compositor.md#staged-scenes)). The candidate frame's real cut-out, never
+   generated, reshaped or retouched by a model, stands on the side the concept left free (moved to the other side
+   when the scene put its hero there), face 36 % of the frame high, bust running off the bottom edge. The scene's light
+   is matched with bounded moves that the face takes less of, and the edge is cleaned.
+5. **Words and checks.** At most three words, real type, near the top; then the gates below; then the rank.
+
+Concepts rotate over the candidates (`thumbnails.count`), so three candidates show up to three ideas. A concept with
+`person = "none"` and every before/after is the scene alone.
+
+Staged gates (each a `gates` entry; a failure makes the card `needs_a_look`): `text_readable_at_320` (every line at
+least `thumbnails.score.min_text_px_320` px x-height and 3:1 contrast at 320 px wide; no words passes),
+`face_not_covered` (at most 2 % of the face under the words), `face_not_burnt_out` (at most 0.5 % of face pixels at
+252 or above, mean face L* at most 88), `no_cutout_halo` (`thumbnails.max_edge_halo`), `words_within_limit` (at most
+three). The feed-size gates below apply too, except that no words is not a failed headline and a scene without a
+person is judged as a scene.
+
+**Rank.** Each staged card's `score.study` rates it on what a study of outlier thumbnails found they share:
+before/after or a scene first; no words or a few near the top; no logo or stray lettering (an OCR read outside the
+thumbnail's own words, with the `ocr` extra); colour rather than black; one large subject. `score.total` is the mean
+of the feed-size total and the study total, and `score.rank` orders the candidates by it.
 
 ## Headline-band style
 
@@ -125,7 +169,7 @@ face/matte, or unavailable requested panel/plate makes `needs_a_look` true with 
 | `thumbnails.width`, `height` | `1280`, `720` | Output canvas. |
 | `thumbnails.presenter_source` | `auto` | Prefer a face-bearing camera rush, or explicitly select `main`/`cam`. |
 | `thumbnails.subject_still` | `[]` | Approved stills of the presenter, preferred over take frames when they pass the same gates. A still that passes keeps `style = "auto"` on the face-led design; `style = "band"` does not use them. |
-| `thumbnails.provider_plate` | `true` | With generation enabled, try one generated plate per distinct safe topic before real footage. |
+| `thumbnails.provider_plate` | `true` | Staged scenes when a local scene model can run; else, with generation enabled, one generated plate per distinct safe topic before real footage. `false` turns both off. |
 | `thumbnails.max_candidates` | `120` | Cheap frame pool considered by the picker. |
 | `thumbnails.work_height` | `0` | Work resolution in lines (0 = no limit): frames decoded for picking and the distinctness check are at most this tall; a kept frame is extracted again at full resolution for the cut-out and composite. |
 | `thumbnails.min_phash_distance` | `10` | Minimum distance between selected source frames. |
@@ -153,6 +197,7 @@ once per key as warnings. Other unknown profile keys remain errors.
 ## Outputs
 
 - `out/thumbnail_N.jpg`: rendered candidates in picker order.
-- `work/thumbs/brief_N.json`: full compositor briefs.
+- `work/thumbs/brief_N.json`: full compositor briefs (frame-and-plate recipe).
+- `work/thumbs/staged_N.json`: a staged candidate's concept, scenes (prompt, provider, model, seed), side and metrics.
 - `out/thumbnails.json` (`rushes.thumbnails/2`): items, creative tier/model/attempts, offered assets, matte evidence,
   compositor metrics, gates, the feed-size `score` and `rank`, `needs_a_look` reasons, lane and timings.
