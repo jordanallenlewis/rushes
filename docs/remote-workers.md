@@ -45,7 +45,7 @@ input files), and the token is sent over **plain HTTP** unless a TLS proxy is in
    for CTranslate2 4.x, which the CUDA 13 wheels of `onnxruntime-gpu` do not include:
 
    ```bash
-   uv pip install --python worker-venv --no-deps "faster-whisper>=1.1"
+   uv pip install --python worker-venv --no-deps "faster-whisper>=1.2"
    uv pip install --python worker-venv "ctranslate2>=4,<5" "huggingface-hub>=0.21" "tokenizers>=0.13,<1" av tqdm \
        nvidia-cublas-cu12
    ```
@@ -157,6 +157,9 @@ the wake command is not run. `hardware.remote_busy` decides what happens:
     time at the engine's DESIGN 13 budget, for example "about 2.5 min". It is a budget: a real CPU can be much slower.
 - `fail` stops the stage with `engine_unavailable`, a "remote worker busy" message and the fix. Nothing runs on this
   machine.
+
+The same policy applies when another Rushes run on this machine holds its GPU (a `device_busy` notice; see "One run
+per GPU" in [hardware.md](hardware.md)), so `fail` also stops a stage then. The two waits have budgets of their own.
 
 Why `wait` is the default: a worker is configured because the GPU is wanted, and a busy GPU is usually free again soon.
 Without a wait, a heavy engine such as BiRefNet silently becomes hours of CPU work that holds the machine. With a

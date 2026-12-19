@@ -1,11 +1,8 @@
-# Rushes roadmap
+# Rushes roadmap: issues by milestone
 
-Each minor release has a milestone below. Before 1.0, a minor release can break compatibility with the CLI,
-profiles or output layout. Patch releases fix bugs.
-
-To pick work, start with the highest-priority unclaimed issue in [the backlog](docs/TODO.md) and follow
-[AGENTS.md](AGENTS.md) to claim it. See the [design plan](docs/design/PLAN.md) for implementation details
-and the [changelog](CHANGELOG.md) for released changes.
+What 1.0 promises and which milestones gate it are on the [road to 1.0](docs/ROADMAP.md). This page is the issue list
+for every milestone; to take one, see [Get involved](docs/get-involved.md) and the [changelog](CHANGELOG.md) for
+released changes.
 
 ## Roadmap by version
 
@@ -190,11 +187,6 @@ The 1.0 contract is met, launch assets are ready and the project is announced.
 - [ ] [#234](https://github.com/jordanallenlewis/rushes/issues/234) Semantic highlight scoring and learned feedback (P3)
 
 <!-- roadmap:end -->
-
-## Later
-
-Ideas without a target release include export to editing suites, opt-in stock media and music services,
-generated media, scheduled runs, watch folders and shared workspaces.
 
 ## Needs the maintainer
 
