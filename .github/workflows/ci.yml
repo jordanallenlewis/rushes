@@ -18,9 +18,8 @@ name: CI
 # `full-ci / lint` etc., never the required names. Later pushes to a labelled PR run the full tier here directly
 # (FULL_CI below reads the PR's labels). tests/test_tooling.py keeps this rule.
 #
-# Where jobs run: GitHub-hosted ubuntu-latest (the repository variable CI_HOSTED is "true", and always on a fork).
-# Deleting CI_HOSTED sends this repository's jobs back to the maintainer's self-hosted pool (label box-public). The
-# steps work on both.
+# Where jobs run: always GitHub-hosted. A pull request from a fork runs code nobody has reviewed and cannot read the
+# repository's variables, so the choice is written here and not in a variable. tests/test_tooling.py keeps it.
 on:
   push: {branches: [main]}
   pull_request:
@@ -36,7 +35,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   lint:
-    runs-on: ${{ (github.repository_id != '1489458432' || vars.CI_HOSTED == 'true') && 'ubuntu-latest' || fromJSON('["self-hosted","linux","x64","box-public"]') }}
+    runs-on: ubuntu-latest
     permissions: {contents: read}
     timeout-minutes: 15
     steps:
@@ -57,7 +56,7 @@ jobs:
     # The test suite in 3 slices per Python (tests/conftest.py, RUSHES_TEST_SHARD). The job `test` below aggregates them
     # under the names the ruleset requires, `test (3.11)` and `test (3.13)`.
     name: shard (${{ matrix.python }}, ${{ matrix.shard }}/3)
-    runs-on: ${{ (github.repository_id != '1489458432' || vars.CI_HOSTED == 'true') && 'ubuntu-latest' || fromJSON('["self-hosted","linux","x64","box-public"]') }}
+    runs-on: ubuntu-latest
     permissions: {contents: read}
     timeout-minutes: 60
     env:
@@ -134,7 +133,7 @@ jobs:
     # that Python passed. The 3.11 one also merges the slices' coverage data into coverage.xml for the coverage job.
     needs: shard
     if: ${{ always() }}
-    runs-on: ${{ (github.repository_id != '1489458432' || vars.CI_HOSTED == 'true') && 'ubuntu-latest' || fromJSON('["self-hosted","linux","x64","box-public"]') }}
+    runs-on: ubuntu-latest
     permissions: {contents: read}
     timeout-minutes: 10
     strategy:
@@ -174,7 +173,7 @@ jobs:
     # summary and a warning) and the merge queue decides.
     if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
     needs: test
-    runs-on: ${{ (github.repository_id != '1489458432' || vars.CI_HOSTED == 'true') && 'ubuntu-latest' || fromJSON('["self-hosted","linux","x64","box-public"]') }}
+    runs-on: ubuntu-latest
     permissions: {contents: read}
     timeout-minutes: 15
     steps:
@@ -200,7 +199,7 @@ jobs:
           fi
 
   ui:
-    runs-on: ${{ (github.repository_id != '1489458432' || vars.CI_HOSTED == 'true') && 'ubuntu-latest' || fromJSON('["self-hosted","linux","x64","box-public"]') }}
+    runs-on: ubuntu-latest
     permissions: {contents: read}
     timeout-minutes: 30
     defaults: {run: {working-directory: ui}}
@@ -231,7 +230,7 @@ jobs:
     name: secrets
     # The scrub check (personal data, private hostnames/paths, tracking links, key patterns) and gitleaks over the
     # pull request's commits.
-    runs-on: ${{ (github.repository_id != '1489458432' || vars.CI_HOSTED == 'true') && 'ubuntu-latest' || fromJSON('["self-hosted","linux","x64","box-public"]') }}
+    runs-on: ubuntu-latest
     permissions: {contents: read, pull-requests: read}  # gitleaks-action lists a PR's commits
     timeout-minutes: 15
     steps:
@@ -247,7 +246,7 @@ jobs:
   workflow-lint:
     # actionlint (syntax, expressions, shellcheck of run steps) and zizmor (workflow security: injection, credential
     # persistence, dangerous triggers, unpinned actions). Every third-party action is pinned by full commit SHA.
-    runs-on: ${{ (github.repository_id != '1489458432' || vars.CI_HOSTED == 'true') && 'ubuntu-latest' || fromJSON('["self-hosted","linux","x64","box-public"]') }}
+    runs-on: ubuntu-latest
     permissions: {contents: read}
     timeout-minutes: 10
     steps:
