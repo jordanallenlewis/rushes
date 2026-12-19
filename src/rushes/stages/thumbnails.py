@@ -804,6 +804,7 @@ def _band_thumbnails(
     return cards, render_seconds
 
 
+NO_FACE_CHECK = "no face detector to check the generated scene (install it with `rushes models fetch --core`)"
 SCENE_TRIES = 2  # seeds tried per concept before the next concept (a scene with a face in it is never used)
 
 
@@ -813,11 +814,14 @@ def _staged_request(title: str, words: list[dict], graphics: dict, size: tuple[i
 
 
 def _scene(ctx: Ctx, prompt: str, size: tuple[int, int], seed: int, work: Path) -> tuple[Any, str | None]:
-    """One generated scene, or None and why: no local model drew it, or it shows a face (nobody is generated)."""
+    """One generated scene and, when it cannot be used, why: no local model drew it, it shows a face (nobody is
+    generated), or no face detector could look at it."""
     made = generate_image(prompt, size, ctx=ctx, seed=seed, cache_dir=work / "scenes", local_only=True, prompted=True)
     if made.path is None or made.provider == "none":
         return made, "; ".join(made.notices) or "no local image model drew the scene"
     faces = detect_faces(Image.open(made.path))
+    if faces is None:
+        return made, NO_FACE_CHECK
     if faces:
         return made, "the generated scene shows a face"
     return made, None
@@ -871,6 +875,8 @@ def _staged_thumbnails(
                         problems.append(problem)
                         if result.provider == "none":
                             return None, f"the scene generator failed: {problem}"
+                        if problem == NO_FACE_CHECK:  # no seed or concept can change that
+                            return None, problem
                         break
                     made[panel] = result
                 if len(made) == len(panels):

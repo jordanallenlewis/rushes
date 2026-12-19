@@ -611,6 +611,15 @@ def test_a_generated_scene_with_a_face_is_never_used(ctx_factory, tmp_path, monk
 
 
 @ffmpeg_only
+def test_a_generated_scene_nothing_can_check_for_faces_is_never_used(ctx_factory, tmp_path, monkeypatch):
+    cards, prompts, _requests, ctx = _staged_run(ctx_factory, tmp_path, monkeypatch, _CONCEPTS, faces=lambda image: None)
+    doc = json.loads(ctx.o("thumbnails.json").read_text())
+    assert not doc["staged"]["used"] and "no face detector" in doc["staged"]["reason"]
+    assert len(prompts) == 1  # the next scene could not be checked either
+    assert all(card["layout"] in ("subject", "plain") for card in cards)
+
+
+@ffmpeg_only
 def test_staged_scenes_off_with_provider_plate_false(ctx_factory, tmp_path, monkeypatch):
     cards, prompts, _requests, ctx = _staged_run(
         ctx_factory, tmp_path, monkeypatch, _CONCEPTS, **{"thumbnails.provider_plate": False}
