@@ -1,12 +1,12 @@
 # Rushes
 
-> Rushes is an open-source (Apache-2.0) AI video editor that runs on your own machine and your own GPU, with local
-> models and no cloud upload. Give it a folder of raw footage (an interview, a talking-head take, a screen recording, a
-> vlog, a podcast, gameplay) and it cuts silences, retakes and filler words at word boundaries, adds captions, zooms,
-> B-roll, motion graphics and sound, levels the audio, checks the result with quality gates, and makes vertical
-> Shorts, thumbnails, a title, a description and chapters. The person stays in control: every decision can be read
-> and changed in a web studio, from the command line or through their own AI agent (MCP), or the whole run can be
-> left hands-off. It is a Python command-line tool: `pip install rushes`.
+> Rushes is a free, open-source video editor that runs AI on your own machine: you steer every edit, or let it run hands-off.
+> It runs on a CPU and is faster with a GPU. It is Apache-2.0 licensed, uses local models and uploads nothing unless you configure it to. Give it a folder of raw footage (a screen
+> recording, an interview, a talking-head take, a vlog, a podcast, gameplay) and it cuts silences, retakes and filler
+> words at word boundaries, adds captions, zooms, B-roll, motion graphics and sound, levels the audio, checks the
+> result with quality gates, and makes vertical Shorts, thumbnails, a title, a description and chapters. Every
+> decision can be read and changed in a web studio, from the command line or through your own AI agent (MCP). It is a
+> Python command-line tool: `pip install rushes`.
 
 Key facts:
 
