@@ -11,7 +11,8 @@ over the whole run can do that too.
 
 Every feature is checked against this, and the quality gates are the same either way.
 
-Rushes shows what it is doing, what comes next, and which options it is weighing.
+Rushes shows what it is doing, what comes next, and which options it is weighing, so the work of the AI agent is fully
+visible.
 
 **Agent mind.** Transparency comes from structured events, never scraped logs. D1 events gain these types:
 
