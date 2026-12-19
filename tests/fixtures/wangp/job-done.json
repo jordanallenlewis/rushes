@@ -1,0 +1,59 @@
+{
+ "job_id": "63b93ba25ba64fe7945b98705f191c9d",
+ "workspace_id": null,
+ "agent_context": null,
+ "done": true,
+ "events": [
+  {
+   "kind": "stream",
+   "timestamp": 1797455056.709686,
+   "data": {
+    "stream": "stdout",
+    "text": "Audio file saved to Path: C:\\WanGP\\outputs\\2026-12-16-13h04m16s_seed42_Welcome back. Today we look at how a small home se.wav"
+   }
+  },
+  {
+   "kind": "output",
+   "timestamp": 1797455056.7200305,
+   "data": null
+  },
+  {
+   "kind": "completed",
+   "timestamp": 1797455056.7200305,
+   "data": {
+    "success": true,
+    "cancelled": false,
+    "generated_files": [
+     "C:\\WanGP\\outputs\\2026-12-16-13h04m16s_seed42_Welcome back. Today we look at how a small home se.wav"
+    ],
+    "errors": [],
+    "total_tasks": 1,
+    "successful_tasks": 1,
+    "failed_tasks": 0,
+    "artifacts": []
+   }
+  }
+ ],
+ "result": {
+  "success": true,
+  "cancelled": false,
+  "errors": [],
+  "total_tasks": 1,
+  "successful_tasks": 1,
+  "failed_tasks": 0,
+  "artifacts": [],
+  "gallery_items": [
+   {
+    "media_id": "audio:c2b0914ba48e",
+    "media_type": "audio",
+    "description": "Welcome back. Today we look at how a small home server runs a team of agents.",
+    "role": "final",
+    "task_id": "api_e7e40542e4fb4bc8_1",
+    "duration_seconds": 5.337,
+    "path": "@outputs/2026-12-16-13h04m16s_seed42_Welcome back. Today we look at how a small home se.wav"
+   }
+  ]
+ },
+ "elapsed_seconds": 100.4,
+ "status": "done"
+}

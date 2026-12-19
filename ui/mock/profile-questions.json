@@ -78,6 +78,19 @@
   "help": "Clean phrases or active-word highlighting."
  },
  {
+  "id": "caption_highlight",
+  "label": "Caption highlight",
+  "kind": "choice",
+  "choices": [
+   "auto",
+   "spoken",
+   "keywords",
+   "both"
+  ],
+  "default": "auto",
+  "help": "The spoken word, the keywords, or both; auto follows the caption style."
+ },
+ {
   "id": "camoverlay_style",
   "label": "Camera style",
   "kind": "choice",

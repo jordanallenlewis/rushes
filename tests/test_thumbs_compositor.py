@@ -392,3 +392,128 @@ def test_nasa_portrait_face_zone_is_nonempty_when_landmarker_is_available():
         pytest.skip("MediaPipe face landmarker is unavailable")
     zone, _ = found
     assert zone.any()
+
+
+def test_harden_edge_recentres_a_soft_ramp_and_keeps_solid_pixels():
+    from rushes.thumbs.compositor import harden_edge
+
+    ramp = np.tile(np.linspace(0.0, 1.0, 41, dtype=np.float32), (4, 1))  # a 40 px soft model edge
+    hard = harden_edge(ramp, 2.0)
+    translucent = ((hard > 0.02) & (hard < 0.98)).sum(1)
+    assert translucent.max() <= 3  # about edge_px wide, not 40
+    assert hard[0, 0] == 0.0 and hard[0, -1] == 1.0
+    assert abs(float(hard[0, 20]) - 0.5) < 0.01  # centred on the 0.5 contour
+    assert np.array_equal(harden_edge(ramp, 0.0), ramp)
+
+
+def test_soft_matte_over_a_bright_source_leaves_no_halo_with_a_crisp_edge(tmp_path):
+    cv2 = pytest.importorskip("cv2")
+    _synthetic_assets(tmp_path)
+    # the source background behind the subject was a bright wall, and the model matte is soft: its ramp carries the wall
+    subject = np.asarray(Image.open(tmp_path / "subject.png").convert("RGB")).copy()
+    alpha = np.asarray(Image.open(tmp_path / "subject-alpha.png"), np.float32) / 255
+    soft = cv2.GaussianBlur(alpha, (0, 0), 6)
+    wall = (soft < 0.97) & (soft > 0.0)
+    subject[wall] = (subject[wall] * soft[wall, None] + 245 * (1 - soft[wall, None])).astype(np.uint8)
+    Image.fromarray(subject).save(tmp_path / "subject.png")
+    Image.fromarray(np.uint8(soft * 255)).save(tmp_path / "subject-alpha.png")
+    brief = _brief("thumb_brief_screen_panel.json")
+    brief["subject"]["edge_cleanup"]["light_wrap"] = 0.0
+    soft_halo = render_brief(brief, base_dir=tmp_path).metrics["edge_halo"]
+    brief["subject"]["edge_cleanup"]["edge_px"] = 1.5
+    crisp_halo = render_brief(brief, base_dir=tmp_path).metrics["edge_halo"]
+    assert soft_halo > 4.0
+    assert crisp_halo < soft_halo * 0.5
+
+
+def test_head_bleed_ignores_shoulders_below_the_frame_and_flags_a_cut_head():
+    from rushes.thumbs.compositor import _head_bleeds
+
+    alpha = np.zeros((300, 200), np.float32)
+    alpha[20:300, 40:160] = 1.0  # head and body; the body runs off the canvas bottom
+    assert not _head_bleeds(alpha, (100, 100), (640, 360), chin_y=100 + 140)
+    assert _head_bleeds(alpha, (100, -40), (640, 360), chin_y=-40 + 140)  # the crown above the canvas
+    assert _head_bleeds(alpha, (520, 100), (640, 360), chin_y=100 + 140)  # the head off the right edge
+    assert not _head_bleeds(np.zeros((10, 10), np.float32), (0, 0), (640, 360), chin_y=5)
+    # a shoulder rising above the chin line at the right edge is framing; the head itself stays inside
+    wide = np.zeros((300, 300), np.float32)
+    wide[20:300, 100:200] = 1.0  # head
+    wide[200:300, 0:300] = 1.0  # shoulders, up above the chin line
+    assert _head_bleeds(wide, (400, 0), (640, 360), chin_y=240)
+    assert not _head_bleeds(wide, (400, 0), (640, 360), chin_y=240, head_x=(400 + 90, 400 + 210))
+
+
+def test_rim_on_the_head_is_neutral_not_purple(tmp_path):
+    pytest.importorskip("cv2")
+    _synthetic_assets(tmp_path)
+    brief = _brief("thumb_brief_screen_panel.json")
+    brief["subject"]["rims"].update(hot=[0.78, 0.3, 1.0], cool=[0.78, 0.3, 1.0], opacity=[0.9, 0.9], bounce=0.0)
+    lit = np.asarray(render_brief(brief, base_dir=tmp_path).image, np.float32)
+    dark = copy.deepcopy(brief)
+    dark["subject"]["rims"].update(opacity=[0.0, 0.0])
+    plain = np.asarray(render_brief(dark, base_dir=tmp_path).image, np.float32)
+    added = lit - plain
+    spec = brief["subject"]
+    chin = (
+        spec["placement"][1]
+        + (spec["grade"]["face"]["cy"] + spec["grade"]["face"]["ry"] - spec["head_anchor"][1]) * spec["scale"]
+    )
+    head_rows = added[: max(0, int(chin) - 10)]
+    lifted = head_rows.sum(2) > 6
+    assert lifted.any()
+    tint = head_rows[lifted]
+    assert float(np.median(tint[:, 2] - tint[:, 1])) < 3.0  # no blue/purple cast added on the head
+
+
+def _dark_ui(path: Path) -> np.ndarray:
+    image = Image.new("RGB", (1600, 1000), (22, 24, 30))
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((0, 0, 1600, 70), fill=(36, 40, 52))
+    for y in range(140, 940, 90):
+        draw.rounded_rectangle((80, y, 1100, y + 50), radius=10, fill=(40, 46, 60))
+        draw.rectangle((110, y + 18, 520, y + 32), fill=(200, 204, 214))
+        draw.rounded_rectangle((1180, y, 1520, y + 50), radius=10, fill=(56, 132, 230))
+    image.save(path)
+    return np.asarray(image, np.float32) / 255
+
+
+def test_screen_panel_keeps_a_dark_interface_dark_and_its_own_colours(tmp_path):
+    from rushes.thumbs.compositor import _panel
+
+    source = _dark_ui(tmp_path / "ui.png")
+    spec = {"file": "ui.png", "crop": [0, 0, 1600, 1000], "tilt": 0, "perspective": 0, "x": 0, "y": 0, "width": 1600}
+    spec["glow"] = [0.2, 0.6, 1.0]
+    rgba = _panel(spec, tmp_path)
+    inner = rgba[40:-40, 40:-40, :3]
+    src = source[40:-40, 40:-40]
+    luma = lambda rgb: rgb @ np.float32([0.299, 0.587, 0.114])  # noqa: E731
+    # the background stays as dark as the source (it was lifted to a pale grey before #131)
+    assert float(np.median(luma(inner))) == pytest.approx(float(np.median(luma(src))), abs=0.03)
+    # contrast is kept, not flattened toward mid-grey
+    assert float(np.percentile(luma(inner), 99) - np.percentile(luma(inner), 1)) >= 0.95 * float(
+        np.percentile(luma(src), 99) - np.percentile(luma(src), 1)
+    )
+    # no colour cast: the neutral background keeps its hue balance (no purple tint)
+    background = inner[luma(src) < 0.13]
+    assert float(np.abs(background.mean(0) - src[luma(src) < 0.13].mean(0)).max()) < 0.03
+
+
+def test_lifting_a_dark_face_keeps_its_highlights_and_shadows():
+    """A lift moves the midtone. It must not stretch the face: highlights stay off white, shadows off black."""
+    from rushes.thumbs.compositor import _match_plate_grade
+
+    h, w = 240, 240
+    ramp = np.linspace(0.18, 0.62, w, dtype=np.float32)
+    rgb = np.repeat(np.repeat(ramp[None, :, None], h, 0), 3, 2) * np.float32([1.0, 0.82, 0.72])
+    alpha = np.ones((h, w), np.float32)
+    face = np.zeros((h, w), np.float32)
+    face[20:150] = 1
+    plate = np.full((h, w, 3), 0.45, np.float32)
+    out, *_ = _match_plate_grade(rgb, plate, alpha, face, 0.6)
+
+    def light(img):
+        return cv2.cvtColor(np.float32(img), cv2.COLOR_RGB2LAB)[60:110, :, 0]
+
+    before, after = np.percentile(light(rgb), [5, 50, 95]), np.percentile(light(out), [5, 50, 95])
+    assert after[1] > before[1]
+    assert after[2] - after[0] < 1.15 * (before[2] - before[0])

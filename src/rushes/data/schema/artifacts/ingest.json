@@ -86,7 +86,7 @@
     },
     "broll": {
       "type": "object",
-      "description": "B-roll insert name -> its file as probed (broll.inserts): file, duration, fps, frames, width, height, has_audio, muted",
+      "description": "B-roll insert name -> its file as probed (broll.inserts): file, duration, fps, frames, width, height, has_audio, muted; generated (provider, model, prompt, asset) when the clip was generated from the insert's generate prompt",
       "additionalProperties": {
         "type": "object"
       }

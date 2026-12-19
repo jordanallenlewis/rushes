@@ -9,6 +9,7 @@
     "schema": {"const": "rushes.graphics/1"},
     "engine": {"type": ["string", "null"], "description": "The graphics engine used, null when nothing was rendered."},
     "reason": {"type": ["string", "null"], "description": "Why nothing was rendered (disabled, no cues), else null."},
+    "text_probe": {"type": "string", "description": "How text inside the B-roll under floating cards was read: tesseract, or none (no OCR engine or no B-roll clip: not judged)."},
     "cues": {
       "type": "array",
       "items": {
@@ -37,7 +38,10 @@
           },
           "clip": {"type": "string"},
           "reason": {"type": "string", "description": "Why this graphic was placed at this time."},
+          "engine": {"type": "string", "description": "The engine that drew this card (a card kind the chosen engine does not draw goes to another)."},
           "text_px": {"type": "number", "exclusiveMinimum": 0, "description": "The card's smallest text (font size in output pixels, from its template at the output height)."},
+          "text_overlap": {"type": "number", "minimum": 0, "maximum": 1, "description": "Share of the card's box over text read inside the B-roll under it while it shows (rushes.broll_text). qa's card_broll_text gate fails above 0."},
+          "text_trimmed": {"type": "boolean", "description": "The card was shortened to the stretch with no text-carrying B-roll on screen (graphics.avoid_text)."},
           "end_settled": {"type": "boolean", "description": "The cue is the last picture of the video: its clip holds, settled, to its final frame (no exit animation), so the held last frame of the master is sharp. qa's final_picture_settled gate checks every cue that reaches the end carries it."},
           "want": {
             "type": "object",
@@ -54,6 +58,60 @@
               "tail_frames": {"type": "integer", "minimum": 0}
             },
             "description": "Blank edge frames removed by the one-pass overlays_not_blank repair."
+          },
+          "end_screen": {
+            "type": "object",
+            "description": "The end card is a YouTube end screen (graphics.end_screen): its layout, the side of the video element, the background (last_shot, lumen or surface) and why, the element areas (slots, normalised to the frame) and the sign-off text band above them, the share of the face under the element areas and the frame size. qa's end_screen_clear gate and the package stage's meta.json end_screen read it.",
+            "required": ["layout", "side", "background", "slots", "text_band", "face_under_slots", "frame"],
+            "properties": {
+              "layout": {"enum": ["video+subscribe", "2videos+subscribe"]},
+              "side": {"enum": ["left", "right", "both"]},
+              "background": {"enum": ["last_shot", "lumen", "surface"]},
+              "background_why": {"type": "string"},
+              "slots": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["kind", "x", "y", "w", "h"],
+                  "properties": {
+                    "kind": {"enum": ["video", "subscribe"]},
+                    "x": {"type": "number"}, "y": {"type": "number"}, "w": {"type": "number"}, "h": {"type": "number"}
+                  }
+                }
+              },
+              "text_band": {
+                "type": "object",
+                "properties": {"x": {"type": "number"}, "y": {"type": "number"}, "w": {"type": "number"}, "h": {"type": "number"}}
+              },
+              "face_under_slots": {"type": "number", "minimum": 0},
+              "surface_alpha": {"type": "number", "minimum": 0, "maximum": 1, "description": "background = surface: the rendered clip's lowest alpha over the element areas (end_screen_clear needs it opaque when a face is under them)."},
+              "text_fit": {
+                "type": "object",
+                "description": "How the sign-off title and subtitle sit in the text band (never cut short): the font step the template applies (size), the wrapped line counts, the block height and the band size in output px, and whether it fits (qa's end_screen_clear).",
+                "required": ["size", "title_lines", "subtitle_lines", "fits"],
+                "properties": {
+                  "size": {"type": "number"},
+                  "title_lines": {"type": "integer", "minimum": 0},
+                  "subtitle_lines": {"type": "integer", "minimum": 0},
+                  "height_px": {"type": "number"},
+                  "band_px": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2},
+                  "fits": {"type": "boolean"}
+                },
+                "additionalProperties": false
+              },
+              "frame": {"type": "array", "items": {"type": "integer"}, "minItems": 2, "maxItems": 2}
+            },
+            "additionalProperties": false
+          },
+          "backdrop": {
+            "type": "object",
+            "description": "A full-frame card drawn over a LUMEN shader loop (graphics.backdrop = \"lumen\"): provider, LUMEN version and style, seed, loop length and frames per loop, and the cache key of work/generate/lumen/<cache_key>.mkv.",
+            "properties": {
+              "provider": {"type": "string"}, "model": {"type": "string"}, "upstream": {"type": "string"},
+              "licence": {"type": "string"}, "style": {"type": "string"}, "seed": {"type": "integer"},
+              "loop_s": {"type": "number"}, "frames": {"type": "integer", "minimum": 1}, "cache_key": {"type": "string"}
+            },
+            "additionalProperties": false
           },
           "anchor": {
             "description": "What the cue is tied to in take time: a sentence (sid: lower third, chapter card on the plan's sentence, an edits.json overlay with its ordinal k), the take time of a spoken word (t: link card) or the end of the video (end). Absent when the cue has nothing to tie it to. The review pack anchors the graphic's decision id on it.",

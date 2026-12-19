@@ -13,8 +13,17 @@ P=(
   'trin''ity'
   '\bhq''-'
   'utm''_'                     # tracking parameters
-  'JAL ''Display'              # private fonts
-  'Schib''sted'
+  'Schib''sted'                 # private fonts
+  # Maintainer personal-brand assets: official Rushes material uses only the Rushes identity
+  # (docs/assets/brand/README.md), never a maintainer's own logo, sting, palette or brand fonts.
+  '\bJ''AL\b'                   # personal brand name (also its fonts, e.g. its Display face)
+  'J-''mark'
+  'ja''l-(playground|site|mono)'  # personal logo files
+  'logo''-v3'
+  'J''ALSerif'
+  'headshot''-studio'
+  'intro''_jal'                 # personal intro sting
+  '\b(2e86''ff|ff5a''36|ffc9''14|1021''3f|a2b9''d5|3d5a''85|e2e9''f3|c4d3''e6|7038''3b|7064''2e|183d''75|f2a9''00|7db6''ff)\b'  # personal brand colours
   'BEGIN [A-Z ]*PRIVATE ''KEY'
   'gh[pousr]_[A-Za-z0-9]{3''0,}'
   'github_pat_[A-Za-z0-9_]{2''0,}'
@@ -30,7 +39,9 @@ pat=$(IFS='|'; echo "${P[*]}")
 # they are the only allowed forms of it. Exact-match only: any other use of the name still fails.
 OWN='(github\.com|raw\.githubusercontent\.com|ghcr\.io)/''jor''danallenlewis/rushes(\.git)?([/#:@"'"'"'`)>[:space:]]|$)|Jor''dan Allen( Lewis)?|jor''danallenlewis\.com/\?ut''m_source=[a-z0-9-]+&ut''m_medium=[a-z0-9-]+&ut''m_campaign=rushes|jor''danallenlewis\.github\.io/rushes(/[^[:space:]"'"'"'<>)]*)?([[:space:]"'"'"'<>)]|$)'
 HANDLE='jor''danallenlewis'
-own() { sed -E "s,${OWN},<repo>\\3,Ig"; }
+# The Sponsors page URL names the account's handle: allowed in that exact form (https://github.com/sponsors/<handle>) only.
+SPONSORS='https://github\.com/sponsors/'"${HANDLE}"'([^[:alnum:]_-]|$)'
+own() { sed -E "s,${SPONSORS},https://github.com/sponsors/<owner>\\1,Ig; s,${OWN},<repo>\\3,Ig"; }
 
 # Test fixtures that exist to exercise the secret scanner are allowed their fake keys only.
 mapfile -t files < <(git ls-files --cached --others --exclude-standard 2>/dev/null || find . -type f -not -path './.git/*')
@@ -41,6 +52,9 @@ for f in "${files[@]}"; do
   hits=$(grep -nIiE "$pat" "$f" | own | grep -iE "$pat" || true)
   if [[ "$f" == .github/CODEOWNERS ]]; then  # owners are GitHub handles: the account's handle is allowed there
     hits=$(grep -nIiE "$pat" "$f" | own | sed -E "s,@${HANDLE}([[:space:]]|$),@<owner>\\1,Ig" | grep -iE "$pat" || true)
+  fi
+  if [[ "$f" == .github/FUNDING.yml ]]; then  # the Sponsor button names the account's handle: allowed there, exact form only
+    hits=$(grep -nIiE "$pat" "$f" | own | sed -E "s,^([0-9]+:github: \\[)${HANDLE}\\]$,\\1<owner>],I" | grep -iE "$pat" || true)
   fi
   if [[ "$f" == tests/test_lint_scan.py || "$f" == src/rushes/stages/scan.py ]]; then
     hits=$(grep -viE 'AKIA|BEGIN|gh\[|sk-ant|github_pat' <<<"$hits" || true)

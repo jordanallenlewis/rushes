@@ -46,6 +46,31 @@ if (argv.includes('--signoff')) CAPS.signoff = true;
 const NO_NEW = argv.includes('--no-new-take');
 Object.assign(CAPS, { new_take: !NO_NEW, upload: !NO_NEW && !argv.includes('--no-upload'), example: !NO_NEW, source_media: !NO_NEW });
 const EMPTY = argv.includes('--empty');
+// Projects (#256, #257): rename, delete to the trash, restore. In memory only: the fixture folders are never changed.
+CAPS.projects = !argv.includes('--no-projects');
+const projectNames = new Map(); // take/profile -> manual name
+const hiddenTakes = new Set(); // takes whose card was removed from the list (#268); the take itself is untouched
+const trashed = new Map(); // take/profile -> trash entry (the run folder is hidden from the listing while trashed)
+const TRASH_DAYS = 7;
+function videoTitle(dir) {
+  const f = path.join(dir, 'out', 'meta.json');
+  if (!exists(f)) return null;
+  const m = readJson(f);
+  return (m.snippet?.title ?? m.title ?? '').trim() || null;
+}
+function named(take, profile, dir) {
+  const title = videoTitle(dir); const manual = projectNames.get(`${take}/${profile}`);
+  if (manual) return { name: manual, name_source: 'manual', title };
+  return title ? { name: title, name_source: 'title', title } : { name: take, name_source: 'take', title: null };
+}
+function dirBytes(dir) {
+  let n = 0;
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) n += dirBytes(p); else if (e.isFile()) n += fs.statSync(p).size;
+  }
+  return n;
+}
 const SCENARIO = opt('--scenario', '');
 const SAFE = /^[A-Za-z0-9][A-Za-z0-9._ -]*$/;
 
@@ -133,7 +158,7 @@ function sendFile(req, res, file, extraHeaders = {}) {
 function listTakes() {
   const made = [...created.entries()].filter(([, c]) => c.files.size).map(([take, c]) => {
     const items = [...c.files.values()];
-    return { take, path: path.join(SHOWN, take), videos: items.filter((f) => f.kind === 'video').map((f) => f.name), sources: items.map((f) => ({ file: f.name, role: 'main', size: f.size, duration: 51, width: 1920, height: 1080, fps: 30, from: 'name' })), profiles: [], runs: [] };
+    return { take, path: path.join(SHOWN, take), videos: items.filter((f) => f.kind === 'video').map((f) => f.name), sources: items.map((f) => ({ file: f.name, role: 'main', size: f.size, duration: 51, width: 1920, height: 1080, fps: 30, from: 'name' })), profiles: [], runs: [], hidden: hiddenTakes.has(take) };
   });
   if (EMPTY || !exists(ROOT)) return made;
   return [...made, ...fs
@@ -142,7 +167,7 @@ function listTakes() {
     .map((d) => {
       const dir = path.join(ROOT, d.name);
       const rr = path.join(dir, '_rushes');
-      const profiles = exists(rr) ? fs.readdirSync(rr).filter((p) => fs.statSync(path.join(rr, p)).isDirectory()) : [];
+      const profiles = exists(rr) ? fs.readdirSync(rr).filter((p) => fs.statSync(path.join(rr, p)).isDirectory() && !trashed.has(`${d.name}/${p}`)) : [];
       const videos = fs.readdirSync(dir).filter((f) => /\.(mp4|mov|mkv|m4v)$/i.test(f));
       const mock = exists(path.join(dir, 'mock.json')) ? readJson(path.join(dir, 'mock.json')) : {};
       if (!videos.length && mock.sources) videos.push(...mock.sources.map((x) => x.file));
@@ -150,6 +175,7 @@ function listTakes() {
       return {
         take: d.name,
         path: dir,
+        hidden: hiddenTakes.has(d.name),
         videos,
         ...(mock.sources ? { sources: mock.sources } : {}),
         profiles,
@@ -165,6 +191,7 @@ function listTakes() {
             profile: p, outdir: r, status, master: exists(path.join(r, 'out', 'master.mp4')) || (!!mock.master && !replayed), draft: (!!mock.draft && !replayed) || exists(path.join(r, 'work', 'draft', 'draft.mp4')), running: live?.run_id ?? null,
             // like serve: when the run folder last changed (epoch seconds)
             ...(NO_OUTPUTS ? {} : { updated: live ? live.started : ats.length ? Math.max(...ats) / 1000 : null }),
+            ...named(d.name, p, r),
           };
         }),
       };
@@ -174,6 +201,8 @@ function listTakes() {
 const runs = new Map(); // run_id -> run
 const streams = new Map(); // take/profile -> {events, sockets:Set, liveCount: {stage: k}}
 const feedback = new Map(); // take/profile -> feedback
+const appliedLog = new Map(); // take/profile -> the decision entries applied before (serve: <run>/feedback_log.json)
+const edits = new Map(); // take/profile -> the per-take profile values apply wrote (serve: edits.json profile)
 const signoffs = new Map(); // take/profile -> groups
 
 function stream(take, profile) {
@@ -494,6 +523,150 @@ route('GET', '/api/contract', (req, res) => {
   send(res, 200, env('contract', { rushes_json: 1, serve: { capabilities: { ...CAPS, open_folder: CAPS.open_folder && loop } }, commands: {} }));
 });
 route('GET', '/api/takes', (req, res) => send(res, 200, env('serve takes', listTakes())));
+
+// Like serve: the AI services screen (GET /api/ai, POST /api/ai/test). One of each state, with stand-in agent programs
+// and a pretend local server; the test answers from here and sends nothing anywhere. `--no-ai-services`: an older serve.
+CAPS.ai_services = !argv.includes('--no-ai-services');
+const agent = (id, o) => ({ id, command: id, installed: true, version: '1.0.0', problem: null, login: 'unknown', adapter: false, sends: 'text and frames', ...o });
+let aiChoice = { service: 'local', model: null }; // what POST /api/ai/choose last wrote
+function aiServices(profile) {
+  const on = (id) => aiChoice.service === id;
+  return {
+    profile, provider: on('local') ? 'auto' : aiChoice.service, own: profile === 'podcast-2cam',
+    none: { sends: 'nothing', in_use: on('none') },
+    local: { url: 'http://127.0.0.1:11434/v1', model: 'demo-model', why: 'local endpoint answered at http://127.0.0.1:11434/v1', sends: 'text', in_use: on('local') },
+    providers: [
+      { id: 'anthropic', label: 'Anthropic API', sends: 'text', key_env: 'ANTHROPIC_API_KEY', key_set: false, installed: false, install: 'pip install "rushes[llm-anthropic]"', model: null, in_use: false },
+      { id: 'openai', label: 'OpenAI API', sends: 'text', key_env: 'OPENAI_API_KEY', key_set: true, installed: true, install: null, model: on('openai') ? aiChoice.model : null, in_use: on('openai') },
+    ],
+    agents: [
+      agent('demo-agent', { login: 'signed-in', adapter: true }),
+      agent('other-agent', { login: 'signed-out' }),
+      agent('broken-agent', { version: null, problem: '`--version` exited with code 3' }),
+      agent('absent-agent', { installed: false, version: null }),
+    ],
+    agent_terms_issue: 589,
+  };
+}
+route('GET', '/api/ai', (req, res, p, url) => {
+  if (!CAPS.ai_services) return fail(res, 404, 'serve', 'usage', 'not found: /api/ai', 'update rushes');
+  send(res, 200, env('serve ai', aiServices(url.searchParams.get('profile') || 'talking-head')));
+});
+route('POST', '/api/ai/test', async (req, res) => {
+  const b = await body(req);
+  const ids = ['local', 'anthropic', 'openai'];
+  if (!b || !ids.includes(b.service) || Object.keys(b).some((k) => !['service', 'profile'].includes(k))) return fail(res, 400, 'serve ai test', 'usage', `service ${JSON.stringify(b?.service)}`, `"service": one of ${ids.join(', ')}`);
+  const profile = b.profile || 'talking-head';
+  const out = b.service === 'local'
+    ? { ok: true, sent: true, message: 'answered in 0.4 s', reply: 'ready' }
+    : b.service === 'openai'
+      ? { ok: false, sent: false, message: 'no model to ask: set llm.provider = "openai" and llm.model in the profile' }
+      : { ok: false, sent: false, message: 'ANTHROPIC_API_KEY is not set' };
+  send(res, 200, env('serve ai test', { service: b.service, profile, ...out }));
+});
+route('POST', '/api/ai/choose', async (req, res) => {
+  const b = await body(req);
+  if (!b || !['none', 'local', 'openai'].includes(b.service)) return fail(res, 400, 'serve ai choose', 'usage', `service ${JSON.stringify(b?.service)}`, 'none, local or openai');
+  if (b.service === 'openai' && !b.model) return fail(res, 400, 'serve ai choose', 'usage', 'OpenAI API needs a model name', 'send the model you want to use');
+  aiChoice = { service: b.service, model: b.model ?? null };
+  send(res, 200, env('serve ai choose', { service: b.service }));
+});
+
+// Like serve: the first run and the hardware settings. One GPU Rushes uses, one it does not, a worker and a program
+// using GPU memory; in memory only. `--no-setup`: an older serve. `--empty` starts with the first run not done.
+CAPS.setup = !argv.includes('--no-setup');
+let setupDone = !EMPTY;
+const hardware = {
+  gpus: [
+    { id: 'nvidia-0', name: 'Example GPU 16', memory_gb: 16, backend: 'cuda', usable: true, why: '' },
+    { id: 'intel-0', name: 'Intel GPU', memory_gb: null, backend: null, usable: false, why: 'Found, but no model runtime for it is installed. Video export can still use it.' },
+  ],
+  gpu: { available: true, chosen: true, missing: null },
+  cpu: { cores: 16 },
+  worker: { address: 'http://gpu-box.example:8477', name: 'Example GPU 24', memory_gb: 24, state: 'ok', why: '', chosen: true },
+  reserve: 'run',
+  reserved: { studio: false, run: null },
+  programs: { known: true, big: [{ pid: 4242, name: 'example-game', mib: 4300 }] },
+};
+const setupRoute = (method, where, command, answer) => route(method, where, async (req, res) => {
+  if (!CAPS.setup) return fail(res, 404, 'serve', 'usage', `not found: ${where}`, 'update rushes');
+  const b = method === 'POST' ? await body(req) : {};
+  if (!b) return fail(res, 400, command, 'usage', 'bad JSON', 'send a JSON body');
+  send(res, 200, env(command, answer(b)));
+});
+setupRoute('GET', '/api/setup', 'serve setup', () => ({ done: setupDone }));
+setupRoute('POST', '/api/setup', 'serve setup', () => ({ done: (setupDone = true) }));
+setupRoute('GET', '/api/hardware', 'serve hardware', () => hardware);
+setupRoute('POST', '/api/hardware', 'serve hardware', (b) => {
+  if ('gpu' in b) hardware.gpu.chosen = b.gpu;
+  if ('worker' in b) hardware.worker.chosen = b.worker;
+  if ('reserve' in b) hardware.reserve = b.reserve;
+  hardware.reserved.studio = hardware.gpu.chosen && hardware.reserve === 'studio';
+  return hardware;
+});
+setupRoute('POST', '/api/hardware/release', 'serve hardware release', () => {
+  const released = hardware.reserved.studio ? ['pid 1: the Rushes studio'] : [];
+  hardware.reserved = { studio: false, run: null };
+  return { released, kept: [] };
+});
+setupRoute('POST', '/api/setup/check', 'serve setup check', () => ({
+  rows: [
+    { what: 'Model calculation', where: hardware.gpu.chosen ? 'Example GPU 16' : 'CPU', state: 'ok', text: 'Ran in 1.9 ms' },
+    { what: 'Video export', where: hardware.gpu.chosen ? 'GPU' : 'CPU', state: 'ok', text: '2 s of 1080p video in 0.3 s (h264_nvenc)' },
+    ...(hardware.worker.chosen ? [{ what: 'Worker', where: 'Example GPU 24', state: 'ok', text: 'Answered in 12 ms. No footage was sent.' }] : []),
+    aiChoice.service === 'none' ? { what: 'AI', where: 'No AI', state: 'skipped', text: 'Off. Every step uses its own rules.' } : { what: 'AI', where: 'Local model server', state: 'ok', text: 'Answered in 0.4 s' },
+  ],
+  estimate: { speed: 6.67, encoder: 'h264_nvenc' },
+  ok: true,
+}));
+const hasProject = (take, profile) => typeof profile === 'string' && SAFE.test(profile) && !trashed.has(`${take}/${profile}`) && exists(runDir(take, profile));
+route('POST', '/api/takes/{take}/name', async (req, res, p) => {
+  const b = (await body(req)) ?? {};
+  if (!hasProject(p.take, b.profile)) return fail(res, 400, 'project rename', 'usage', `no project ${JSON.stringify(b.profile)} in ${p.take}`, 'list them with rushes project list <take>');
+  if (b.name != null && typeof b.name !== 'string') return fail(res, 400, 'project rename', 'usage', 'name must be text or null', 'send {"profile", "name"}');
+  const clean = (b.name ?? '').split(/\s+/).filter(Boolean).join(' ');
+  if (clean.length > 120) return fail(res, 400, 'project rename', 'usage', 'the project name is longer than 120 characters', 'shorten it');
+  if (clean) projectNames.set(`${p.take}/${b.profile}`, clean); else projectNames.delete(`${p.take}/${b.profile}`);
+  const n = named(p.take, b.profile, runDir(p.take, b.profile));
+  send(res, 200, env('project rename', { take: p.take, profile: b.profile, name: n.name, source: n.name_source, title: n.title, untitled: n.name_source === 'take' }));
+});
+route('POST', '/api/takes/{take}/delete', async (req, res, p) => {
+  const b = (await body(req)) ?? {};
+  const profiles = b.profiles ?? (b.profile ? [b.profile] : []);
+  if (!Array.isArray(profiles) || !profiles.length) return fail(res, 400, 'project delete', 'usage', 'name the projects to delete', 'send {"profiles": [...]}');
+  for (const prof of profiles) {
+    if (!hasProject(p.take, prof)) return fail(res, 400, 'project delete', 'usage', `no project ${JSON.stringify(prof)} in ${p.take}`, 'list them with rushes project list <take>');
+    const live = [...runs.values()].find((x) => x.take === p.take && x.profile === prof && ['running', 'paused'].includes(x.state));
+    if (live) return fail(res, 409, 'project delete', 'locked', `${p.take}/${prof} is running; it cannot be deleted until it stops`, `POST /api/runs/${live.run_id}/cancel, then delete it`);
+  }
+  const now = Date.now() / 1000;
+  const rows = profiles.map((prof) => ({ profile: prof, name: named(p.take, prof, runDir(p.take, prof)).name, bytes: dirBytes(runDir(p.take, prof)) }));
+  if (b.dry_run !== true) for (const r of rows) {
+    r.trash_id = b.permanent === true ? null : `${r.profile}~${new Date(now * 1000).toISOString().replace(/[-:]/g, '').slice(0, 15)}`;
+    r.expires = b.permanent === true ? null : now + TRASH_DAYS * 86400;
+    trashed.set(`${p.take}/${r.profile}`, { take: p.take, trash_id: r.trash_id, profile: r.profile, name: r.name, bytes: r.bytes, trashed_at: now, expires: r.expires, expired: false, permanent: b.permanent === true });
+  }
+  if (b.hide === true && b.dry_run !== true) hiddenTakes.add(p.take);
+  send(res, 200, env('project delete', { take: p.take, dry_run: b.dry_run === true, permanent: b.permanent === true, bytes: rows.reduce((n, r) => n + r.bytes, 0), projects: rows, ...(b.hide === true && b.dry_run !== true ? { hidden: true } : {}) }));
+});
+route('POST', '/api/takes/{take}/hide', async (req, res, p) => {
+  const b = (await body(req)) ?? {};
+  if (!listTakes().some((t) => t.take === p.take)) return fail(res, 404, 'project hide', 'usage', `not found: take ${p.take}`, 'list takes with GET /api/takes');
+  const hidden = b.hidden ?? true;
+  if (typeof hidden !== 'boolean') return fail(res, 400, 'project hide', 'usage', 'send only hidden: true or false', 'send {"hidden": true}');
+  const changed = hiddenTakes.has(p.take) !== hidden;
+  if (hidden) hiddenTakes.add(p.take); else hiddenTakes.delete(p.take);
+  send(res, 200, env('project hide', { take: p.take, hidden, changed }));
+});
+route('POST', '/api/takes/{take}/restore', async (req, res, p) => {
+  const b = (await body(req)) ?? {};
+  const hit = [...trashed.entries()].find(([, e]) => e.take === p.take && e.trash_id === b.id && !e.permanent);
+  if (!hit) return fail(res, 400, 'project restore', 'usage', `nothing called ${b.id} in the trash of ${p.take}`, 'it may have been emptied');
+  trashed.delete(hit[0]);
+  const n = named(p.take, hit[1].profile, runDir(p.take, hit[1].profile));
+  send(res, 200, env('project restore', { take: p.take, profile: hit[1].profile, trash_id: b.id, name: n.name, source: n.name_source, title: n.title, untitled: n.name_source === 'take' }));
+});
+route('GET', '/api/trash', (req, res) => send(res, 200, env('project trash', { trash: [...trashed.values()].filter((e) => !e.permanent).map(({ permanent, ...e }) => e), days: TRASH_DAYS })));
 route('GET', '/api/runs', (req, res) => send(res, 200, env('serve runs', [...runs.values()].reverse().map(view))));
 route('GET', '/api/runs/{id}', (req, res, p) => {
   const r = runs.get(p.id);
@@ -598,10 +771,10 @@ route('GET', '/api/takes/{take}/review-pack', (req, res, p, url) => {
 const fbKey = (p) => p.take; // like serve: one feedback file per take (<take>/feedback.json), whatever the profile
 const notYet = (res, cmd) => fail(res, 501, cmd, 'usage', 'feedback is not available yet (R3)', 'it comes with the R3 feedback step');
 // The rushes.feedback/1 shape (schema/artifacts/feedback.json), checked as strictly as the real file: no unknown keys.
-const FB_ID = /^(cut|removed|chapter|caption|move|music|ambience|sfx|graphic:[a-z0-9-]+|overlay:[a-z0-9-]+):[0-9a-f]{7,}(-[0-9]+)?$/;
-const FB_DEC_KEYS = new Set(['id', 'action', 'rev', 'key', 'text', 'title', 'params', 'hold', 'place', 'note']);
+const FB_ID = /^(cut|removed|chapter|caption|move|cover|broll|card|layout|intro|music|ambience|sfx|graphic:[a-z0-9-]+|overlay:[a-z0-9-]+):[0-9a-f]{7,}(-[0-9]+)?$/;
+const FB_DEC_KEYS = new Set(['id', 'action', 'rev', 'key', 'text', 'title', 'params', 'hold', 'place', 'note', 'edges', 'time']);
 const FB_PLACES = new Set(['top-left', 'top-right', 'bottom-left', 'bottom-right', 'top-center', 'bottom-center', 'center']);
-const FB_CHANGE = { caption: ['text'], chapter: ['title'], graphic: ['params', 'hold', 'place'], overlay: ['params'], move: ['params'] };
+const FB_CHANGE = { caption: ['text'], chapter: ['title'], graphic: ['params', 'hold', 'place', 'time'], overlay: ['params'], move: ['params'], cut: ['edges'], broll: ['hold', 'time'] };
 // rushes.feedback.move_params_errors: a move's framing is {centre: [x, y] (0-1), scale (1-3)}
 const MOVE_SCALE_MAX = 3;
 function moveParamsErrors(p) {
@@ -635,7 +808,7 @@ function feedbackErrors(b, pack = null) {
     if (!FB_ID.test(d.id ?? '')) errs.push(`decision ${i}: id ${d.id} is not a review-pack id`);
     if (!['approve', 'reject', 'change'].includes(d.action)) errs.push(`decision ${i}: action ${d.action}`);
     if (d.place !== undefined && !FB_PLACES.has(d.place)) errs.push(`decision ${i}: place ${d.place}`);
-    const given = ['text', 'title', 'params', 'hold', 'place'].filter((f) => f in d);
+    const given = ['text', 'title', 'params', 'hold', 'place', 'edges', 'time'].filter((f) => f in d);
     if (d.action === 'change') {
       const allowed = FB_CHANGE[String(d.id).split(':', 1)[0]] ?? [];
       if (!given.length || given.some((f) => !allowed.includes(f))) errs.push(`decision ${i}: change ${given.join(',') || '(nothing)'} not taken by ${d.id}`);
@@ -664,7 +837,10 @@ route('POST', '/api/takes/{take}/feedback', async (req, res, p, url) => {
   if (!takeOk(res, p.take, prof(url))) return;
   const b = await body(req);
   const pf = path.join(runDir(p.take, prof(url)), 'work', 'draft', 'review.json');
-  const bad = feedbackErrors(b, exists(pf) ? arrangeFixture(readJson(pf)) : null);
+  // like serve: an entry the applied-log holds is not checked again (a re-run renamed the piece it named)
+  const log = appliedLog.get(fbKey(p)) ?? new Set();
+  const fresh = Array.isArray(b?.decisions) ? { ...b, decisions: b.decisions.filter((d) => !log.has(JSON.stringify(d))) } : b;
+  const bad = feedbackErrors(fresh, exists(pf) ? arrangeFixture(readJson(pf)) : null);
   if (bad.length) return fail(res, 400, 'feedback save', 'usage', `bad feedback: ${bad.join('; ')}`, 'use the ids and fields of the current review pack');
   const fb = { schema: 'rushes.feedback/1', ...(b.decisions ? { decisions: b.decisions } : { decisions: [] }), notes: b.notes ?? [], ...(b.text ? { text: b.text } : {}), ...(b.profile ? { profile: b.profile } : {}) };
   feedback.set(fbKey(p), fb);
@@ -672,7 +848,7 @@ route('POST', '/api/takes/{take}/feedback', async (req, res, p, url) => {
   send(res, 200, env('feedback save', { path: path.join(ROOT, p.take, 'feedback.json'), ...fb }));
 });
 // Like serve (`rushes feedback apply`): maps the saved feedback onto edits.json and answers what changed; it starts
-// no run (the studio re-runs from the earliest stage a change touches).
+// no run (the studio re-runs the take when edits.json changed; the cache picks the stages).
 route('POST', '/api/takes/{take}/feedback/apply', (req, res, p, url) => {
   if (!CAPS.feedback) return notYet(res, 'feedback apply');
   if (!takeOk(res, p.take, prof(url))) return;
@@ -687,19 +863,64 @@ route('POST', '/api/takes/{take}/feedback/apply', (req, res, p, url) => {
   const pf = path.join(runDir(p.take, prof(url)), 'work', 'draft', 'review.json');
   const pack = exists(pf) ? arrangeFixture(readJson(pf)) : null;
   const ownerOf = (id) => pack?.overlays?.find((o) => o.id === id)?.owner;
+  // like serve: the applied-log (<run>/feedback_log.json) holds every entry applied before; those are skipped
+  const log = appliedLog.get(fbKey(p)) ?? new Set();
+  appliedLog.set(fbKey(p), log);
+  const already = [];
   for (const d of fb.decisions ?? []) {
+    if (log.has(JSON.stringify(d))) {
+      already.push({ id: d.id, action: d.action });
+      continue;
+    }
+    if (d.action !== 'approve') log.add(JSON.stringify(d));
     if (d.action === 'approve') continue;
     if (d.id.startsWith('overlay:') && !ownerOf(d.id)) return fail(res, 400, 'feedback apply', 'usage', `unknown decision id ${JSON.stringify(d.id)}`, 'use the ids of the current pack: rushes review-pack <take>');
-    const ch = d.action === 'reject' ? [{ path: d.id.startsWith('overlay:') ? `profile.${ownerOf(d.id)}.enabled` : d.id.split(':')[0], op: 'set', value: d.id.startsWith('overlay:') ? false : { hide: true } }] : Object.entries(d).filter(([k]) => ['text', 'title', 'params', 'hold', 'place'].includes(k)).flatMap(([k, v]) => (d.id.startsWith('overlay:') && k === 'params' ? Object.entries(v).map(([pk, pv]) => ({ path: `profile.${ownerOf(d.id)}.${pk}`, op: 'set', value: pv, scope: 'this take' })) : [{ path: d.id.split(':')[0], op: 'set', value: { [k]: v } }]));
+    const ch = d.action === 'reject' ? [{ path: d.id.startsWith('overlay:') ? `profile.${ownerOf(d.id)}.enabled` : d.id.split(':')[0], op: 'set', value: d.id.startsWith('overlay:') ? false : { hide: true } }] : Object.entries(d).filter(([k]) => ['text', 'title', 'params', 'hold', 'place', 'edges'].includes(k)).flatMap(([k, v]) => (d.id.startsWith('overlay:') && k === 'params' ? Object.entries(v).map(([pk, pv]) => ({ path: `profile.${ownerOf(d.id)}.${pk}`, op: 'set', value: pv, scope: 'this take' })) : [{ path: d.id.split(':')[0], op: 'set', value: { [k]: v } }]));
     for (const c of ch) c.source = d.id;
     applied.push({ id: d.id, action: d.action, changes: ch });
     changes.push(...ch);
   }
-  for (const [k, v] of Object.entries(fb.profile ?? {})) changes.push({ path: `profile.${k}`, op: 'set', value: v, scope: 'this take', source: 'profile' });
+  const takeValues = edits.get(fbKey(p)) ?? {};
+  for (const [k, v] of Object.entries(fb.profile ?? {})) {
+    if (JSON.stringify(takeValues[k]) === JSON.stringify(v)) continue; // like serve: a value edits.json already holds changes nothing
+    takeValues[k] = v;
+    changes.push({ path: `profile.${k}`, op: 'set', value: v, scope: 'this take', source: 'profile' });
+  }
+  edits.set(fbKey(p), takeValues);
   const changed = changes.length > 0;
-  send(res, 200, env('feedback apply', { applied, approved: (fb.decisions ?? []).filter((d) => d.action === 'approve').map((d) => ({ id: d.id })), already: [], conflicts: [], changes, profile_changes: Object.fromEntries(changes.filter((c) => c.path.startsWith('profile.')).map((c) => [c.path.slice(8), c.value])), for_agent: { notes: fb.notes ?? [], text: fb.text ?? null, unmapped: [] }, proposals: [], edits_changed: changed, edits: path.join(ROOT, p.take, 'edits.json'), dry_run: false, next: changed ? `rushes run ${p.take}` : null, warnings: [] }));
+  // like serve (feedback.rerun_from): the earliest stage what apply wrote touches, a reject included. An overlay's
+  // reject sets <owner>.enabled, which picture reads for the camera overlay; captions.position is read by broll first.
+  const STAGE_OF = { cut: 'cut', removed: 'cut', chapter: 'plan', caption: 'captions', graphic: 'graphics', move: 'moves', broll: 'broll', card: 'cards', layout: 'layout', sfx: 'sfx', music: 'audio', ambience: 'audio' };
+  const stageOf = (id) => (id.startsWith('overlay:') ? (ownerOf(id) === 'camoverlay' ? 'picture' : ownerOf(id)) : STAGE_OF[id.split(':')[0]]);
+  const ORDER = ['ingest', 'analyze', 'transcribe', 'retakes', 'plan', 'cut', 'scan', 'picture', 'broll', 'cards', 'layout', 'audio', 'moves', 'matte', 'skin', 'bokeh', 'camoverlay', 'graphics', 'chapterstrip', 'captions', 'sfx', 'render'];
+  const touched = [...applied.map((a) => stageOf(a.id)), ...(changes.some((c) => c.source === 'profile') ? ['broll'] : [])].filter(Boolean);
+  const rerunFrom = changed && touched.length ? ORDER.find((x) => touched.includes(x)) : null;
+  send(res, 200, env('feedback apply', { applied, approved: (fb.decisions ?? []).filter((d) => d.action === 'approve').map((d) => ({ id: d.id })), already, conflicts: [], changes, profile_changes: Object.fromEntries(changes.filter((c) => c.path.startsWith('profile.')).map((c) => [c.path.slice(8), c.value])), for_agent: { notes: fb.notes ?? [], text: fb.text ?? null, unmapped: [] }, proposals: [], profile_proposal: {}, edits_changed: changed, edits: path.join(ROOT, p.take, 'edits.json'), dry_run: false, rerun_from: rerunFrom, next: changed ? `rushes run ${p.take}` : null, warnings: [] }));
 });
-route('GET', '/api/takes/{take}/signoff', (req, res, p, url) => takeOk(res, p.take, prof(url)) && send(res, 200, env('signoff status', signoffData(p.take, prof(url)))));
+// Like serve (`rushes feedback parse`, #453): a typed direction as proposed changes. The mock knows a few of the
+// parser's forms (remove this, put this back, the captions or the camera to a place); the rest is NOT applied, as
+// serve answers with no language model set up.
+route('POST', '/api/takes/{take}/feedback/parse', async (req, res, p, url) => {
+  if (!CAPS.feedback) return notYet(res, 'feedback parse');
+  if (!takeOk(res, p.take, prof(url))) return;
+  const b = (await body(req)) ?? {};
+  if (typeof b.text !== 'string') return fail(res, 400, 'feedback parse', 'usage', 'text must be a string', '"text": "..."');
+  const pf = path.join(runDir(p.take, prof(url)), 'work', 'draft', 'review.json');
+  const pack = exists(pf) ? arrangeFixture(readJson(pf)) : { cuts: [], removed: [] };
+  const all = Object.values(pack).filter(Array.isArray).flat().filter((x) => x && typeof x.id === 'string');
+  // like the server's grammar, the WHOLE direction must match (after "please" and end punctuation); a question never does
+  const low = b.text.toLowerCase().trim().replace(/[.!]+$/, '').replace(/^please,? |,? please$/, '').trim();
+  const ok = (changes) => send(res, 200, env('feedback parse', { understood: true, via: 'rules', changes, message: changes.map((c) => c.say).join('; '), text: b.text }));
+  const sel = all.find((x) => x.id === b.id);
+  const m = low.match(/^(?:(?:move|put) )?(?:the )?captions (?:to|at|in) the (top|middle|bottom)$/);
+  if (m) return ok([{ profile: { 'captions.position': { top: 0.2, middle: 0.55, bottom: 0.915 }[m[1]] }, say: `Put the captions at the ${m[1]}`, stage: 'broll', t: null }]);
+  if (/^(?:put|bring) (?:this|it|that) back$|^restore (?:this|it|that)$/.test(low) && sel?.id.startsWith('removed:')) return ok([{ decision: { id: sel.id, rev: sel.rev, action: 'reject' }, say: `Put back “${sel.text}”`, stage: 'cut', t: null }]);
+  const onScreen = (x) => typeof x.out0 === 'number' && x.out0 <= (b.at ?? -1) && (b.at ?? -1) < x.out1;
+  const target = sel ?? all.find((x) => x.id.startsWith('cut:') && onScreen(x));
+  if (/^(?:remove|delete|get rid of|cut) (?:this|it|that)$|^take (?:this|it|that) out$/.test(low) && target) return ok([{ decision: { id: target.id, rev: target.rev, action: 'reject' }, say: `Remove ${target.id.startsWith('cut:') ? `piece ${target.n}` : 'it'}`, stage: target.id.startsWith('cut:') ? 'cut' : null, t: target.out0 ?? null }]);
+  send(res, 200, env('feedback parse', { understood: false, via: null, changes: [], text: b.text, message: 'NOT applied: Rushes did not understand this; it understands longer or shorter by some seconds, remove this, put this back, and move the camera or the captions to a place. There is no language model set up ([llm] in the profile) to read it. It stays a note for whoever drives Rushes.' }));
+});
+route('GET', '/api/takes/{take}/signoff',(req, res, p, url) => takeOk(res, p.take, prof(url)) && send(res, 200, env('signoff status', signoffData(p.take, prof(url)))));
 route('POST', '/api/takes/{take}/signoff/{group}', async (req, res, p) => {
   const b = (await body(req)) ?? {};
   const profile = b.profile ?? 'talking-head';

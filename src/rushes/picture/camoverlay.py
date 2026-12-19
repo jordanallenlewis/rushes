@@ -15,13 +15,22 @@ Pure functions the ``camoverlay`` stage strings together; no profile or run fold
 - **Styles**: ``rounded`` (analytic anti-aliased rounded rectangle, a faint inset ring, two-layer soft shadow),
   ``circle`` (same, as a circle) and ``cutout`` (the matte stage's alpha; no ring). The camera picture is only cropped
   and scaled, never generated or altered (ADR 0010).
+- **Cut-out edge** (`cutout_edge`): on the matte's soft edge the camera saw ``I = a F + (1 - a) B``, so drawing its
+  straight colour ``I`` at alpha ``a`` over the screen carries the room's background along (a bright window showing
+  through motion-blurred fingertips, a pale rim round hair). The background ``B`` under the edge is filled in from
+  the room seen beside it, the subject's colour ``F`` is solved for, kept physical (``a F`` in ``[0, a]``) and within
+  the luma range of the subject nearby, and where the matte left the subject side too translucent for what the camera
+  shows its alpha is raised toward the least value that explains it: the same physics and bounds as the bokeh
+  composite. The raise is a smooth, monotonic remap of the matte (`smooth_raise`), so it adds no hard step to the
+  blur of a fast hand (`rushes.picture.alpha_health.added_edge_steps` measures that on every drawn frame).
 """
 
 from __future__ import annotations
 
 import math
 import subprocess
-from collections.abc import Iterable, Iterator, Sequence
+import threading
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from pathlib import Path
 
 import numpy as np
@@ -37,6 +46,15 @@ GAZE_YAW = 0.1  # enter the left/right gaze state only past this magnitude
 GAZE_RELEASE = 0.05  # leave that state only on returning this close to frontal (hysteresis against pose jitter)
 CONSISTENT_HOLD_S = 20.0  # sustained obstruction before an automatic take-wide placement may change
 
+CUTOUT_THREADS = 6  # most cut-out frames drawn at once (each holds a few overlay-sized float copies)
+CUTOUT_EDGE_PAD = 64  # px of room round the cut-out's soft edge that its background fill and envelope read
+RAISE_SIGMA = 0.005  # smooth_raise: Gaussian that spreads the edge's alpha raise, share of the picture's long side
+RAISE_SIGMA_MIN = 1.5  # ... at least this many px
+RAISE_FADE = 0.25  # ... below this much judged edge nearby the spread lift fades out instead of being extrapolated
+RAISE_MAX_LOGIT = 3.0  # ... largest lift in log-odds (0.5 -> 0.95)
+RAISE_FULL = 0.75  # ... the lift fades in (smoothstep) from none at alpha 0 to all of it at this alpha
+A_RAISE_MAX = 0.999  # ... never makes an edge sample hard subject (bokeh's A_MAX)
+
 # Framing, relative to the median face box (so it fits any person, camera and distance).
 ROUNDED_ASPECT = 16 / 9
 DEFAULT_FACE_SHARE = 0.50  # face height / crop height in the rounded frame (profile key camoverlay.face_share)
@@ -46,6 +64,7 @@ CIRCLE_SIZE = 0.7  # circle diameter / rounded width: about the rounded overlay'
 CIRCLE_FACE_Y = 0.46
 CUTOUT_WIDTH = 5.2  # crop width in face widths: the shoulders curve away inside the crop (no straight side cut)
 CUTOUT_HEAD = 1.15  # head room above the face centre, in face heights
+CUTOUT_FEATHER = 0.06  # share of the cut-out's width faded at each side edge so a cropped hand has no hard line
 CUTOUT_MAX_H = 0.5  # the cut-out stands at most half the frame tall
 
 # Look, at 1080p (scaled with the frame width).
@@ -53,6 +72,7 @@ RADIUS = 0.045  # rounded corner radius, share of the overlay width
 RING_PX = 1.5  # inset ring width (the border gate allows 2 px)
 RING_ALPHA = 0.22  # white ring opacity
 SHADOW = 0.35  # shadow opacity
+GAP_CORE = 0.05  # an enclosed region of the cut-out whose alpha reaches below this is a real gap (alpha_health's hole rule)
 SHADOW_PAD = 60  # px of room round the overlay for its shadow (part of the registered box)
 POP_SCALE = 0.92  # box styles pop in from 92 % of their size
 
@@ -490,6 +510,19 @@ def _radius(style: str, w: int, h: int) -> float:
     return min(w, h) / 2 if style == "circle" else RADIUS * w
 
 
+def _side_feather(w: int) -> np.ndarray:
+    """Horizontal ramp (1, w) that fades the cut-out's alpha to 0 over ``CUTOUT_FEATHER`` of its width at the left and
+    right crop edges. The crop is static and sized to the face, so a hand or arm that moves past it would otherwise end
+    in a hard vertical line (the crop box); fading the last few columns reads as the subject leaving the card."""
+    n = max(2, round(CUTOUT_FEATHER * w))
+    ramp = np.ones(w, np.float32)
+    if w >= 2 * n:
+        edge = (np.arange(n, dtype=np.float32) + 0.5) / n
+        ramp[:n] = edge
+        ramp[-n:] = edge[::-1]
+    return ramp[None, :]
+
+
 def shape_alpha(style: str, w: int, h: int, matte: np.ndarray | None = None) -> np.ndarray:
     """The overlay's coverage at w x h: the rounded rectangle or circle, or for ``cutout`` the matte (body carried to
     the bottom edge, so the person never floats)."""
@@ -500,8 +533,91 @@ def shape_alpha(style: str, w: int, h: int, matte: np.ndarray | None = None) -> 
         band = max(2, h // 60)
         above = a[-band - 1]
         np.maximum(a[-band:], above, out=a[-band:], where=above >= 0.95)
-        return a
+        return a * _side_feather(w)
     return _rrect(w, h, _radius(style, w, h))
+
+
+def cutout_edge(img: np.ndarray, matte: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The cut-out's soft edge with the room's background taken out: ``(straight RGB, alpha)``, the camera picture
+    ``img`` (float or uint8, 0..255, H x W x 3) and its matte (0..1). Only samples with ``0 < a < 1`` change;
+    opaque and clear samples are returned exactly.
+
+    On the edge ``I = a F + (1 - a) B``. ``B`` is the room behind the edge, filled from the visible room around it
+    (`push_pull` from the samples the matte calls room, weight fading from 1 at alpha 0 to none at `EDGE_LO`: an edge
+    sample's own colour is part subject and would hand the window back to the fingertip). Consistency
+    (`consistent_alpha_yuv`, bokeh's subject-side step, on luma): a sample with ``0.5 <= a < 1`` further than
+    `CLAMP_TOL` outside the envelope of ``B`` and the room visible nearby cannot be that much room, so its alpha is
+    raised toward the least value that explains it with the subject's own nearby luma range; a dark, motion-blurred
+    hand the matte gave 0.5 over a bright window keeps its body. The raise is applied as one smooth, monotonic remap
+    of the matte (`smooth_raise`), never per sample: a raise that stopped at the 0.5 contour drew the blurred
+    fingertips as block-edged patches (#301), and a per-sample promotion below 0.5 made block-shaped foreground in
+    bokeh. The premultiplied subject ``aF = I - (1 - a) B`` is kept in ``[0, a]`` per
+    channel and its luma within ``a`` times the luma range of the definite subject nearby (`subject_luma_range`, on
+    the subject's own luma: an alpha-0.95 sample would lend the range its 5 % of window; a uniform shift, so the hue
+    is kept), then ``F = aF / a``."""
+    from .bokeh import EDGE_LO, REC709, _bbox, _smoothstep, consistent_alpha_yuv, subject_luma_range  # noqa: PLC0415
+    from .plate import push_pull  # noqa: PLC0415
+
+    rgb = np.asarray(img, np.float32)
+    a = np.clip(np.asarray(matte, np.float32), 0.0, 1.0)
+    band = (a > 0.0) & (a < 1.0)
+    box = _bbox(band, CUTOUT_EDGE_PAD)
+    if box is None:
+        return rgb, a
+    I = rgb[box] / 255.0
+    ab, bb = a[box], band[box]
+    B = push_pull(I, 1.0 - _smoothstep(0.0, EDGE_LO, ab), confidence=1.0)
+    ar = smooth_raise(ab, consistent_alpha_yuv((I @ REC709) * 255.0, ab, (B @ REC709) * 255.0, 0.0, 255.0))
+    av = ar[bb][:, None]
+    fg = np.clip(I[bb] - (1.0 - av) * B[bb], 0.0, av)
+    subject_y = I @ REC709  # the subject's luma, with the near-opaque samples' own edge colour taken out too
+    subject_y[bb] = (fg @ REC709) / np.maximum(av[:, 0], 1e-6)
+    f_lo, f_hi = subject_luma_range(subject_y, ar, bb, 0.0, 1.0)
+    y = fg @ REC709
+    fg = np.clip(fg + (np.clip(y, av[:, 0] * f_lo, av[:, 0] * f_hi) - y)[:, None], 0.0, av)
+    out_rgb, out_a = rgb.copy(), a.copy()
+    region, alpha_region = out_rgb[box], out_a[box]
+    region[bb] = fg / np.maximum(av, 1e-6) * 255.0
+    alpha_region[bb] = av[:, 0]
+    return out_rgb, out_a
+
+
+def _logit(a: np.ndarray) -> np.ndarray:
+    a = np.clip(a, 1e-6, 1.0 - 1e-6)
+    return np.log(a / (1.0 - a))
+
+
+def smooth_raise(alpha: np.ndarray, raised: np.ndarray) -> np.ndarray:
+    """The matte ``alpha`` (0..1) raised toward ``raised`` (the per-sample least alpha the picture needs, ``>= alpha``,
+    from `consistent_alpha_yuv`) without adding a hard step to the soft edge (#301).
+
+    A per-sample raise that applies only where the matte said ``>= 0.5`` ends in a cliff on the 0.5 contour (a
+    motion-blurred fingertip drawn as flat, block-edged patches). Instead the raise is a lift ``s`` in log-odds:
+    ``a' = sigmoid(logit(a) + s * w(a))``. ``s`` is each raised sample's own lift, spread by a normalised Gaussian
+    over the samples that were judged (``0.5 <= a < 1``) and fading out where none is near, so neighbours share
+    nearly the same lift (``d a' / d s <= 1/4``); ``w(a)`` is a smoothstep from 0 at alpha 0 to 1 at 0.5, so the
+    lift reaches below 0.5 only gradually and the matte's faint blur tail keeps its own alpha. For a fixed ``s``
+    the remap is monotonic in ``a`` (the blur's gradient keeps its direction and order), maps 0 to 0 and 1 to 1,
+    never lowers a sample and never reaches 1. Opaque and clear samples are returned exactly."""
+    from scipy import ndimage as ndi  # noqa: PLC0415
+
+    from .bokeh import _smoothstep  # noqa: PLC0415
+
+    a = np.asarray(alpha, np.float32)
+    band = (a > 0.0) & (a < 1.0)
+    judged = band & (a >= 0.5)
+    need = np.where(judged, np.maximum(_logit(np.asarray(raised, np.float32)) - _logit(a), 0.0), 0.0)
+    if not (need > 0).any():
+        return a.copy()
+    need = np.minimum(need, RAISE_MAX_LOGIT)
+    sigma = max(RAISE_SIGMA_MIN, RAISE_SIGMA * max(a.shape))
+    weight = ndi.gaussian_filter(judged.astype(np.float32), sigma, mode="nearest")
+    lift = ndi.gaussian_filter(need.astype(np.float32), sigma, mode="nearest") / np.maximum(weight, RAISE_FADE)
+    shift = lift * _smoothstep(0.0, RAISE_FULL, a)
+    out = a.copy()
+    out[band] = (1.0 / (1.0 + np.exp(-(_logit(a[band]) + shift[band])))).astype(np.float32)
+    out[band] = np.maximum(np.minimum(out[band], A_RAISE_MAX), a[band])
+    return out
 
 
 def ring_alpha(style: str, w: int, h: int, W: int) -> np.ndarray | None:
@@ -525,8 +641,26 @@ def _resize(a: np.ndarray, size: tuple[int, int]) -> np.ndarray:
     return np.stack(chans, -1).astype(np.float32)
 
 
+def real_gaps(A: np.ndarray) -> np.ndarray:
+    """The cut-out's real gaps: regions enclosed by the subject (``A > 0.5``) whose alpha reaches below `GAP_CORE`,
+    the room seen between arm and body (alpha_health's hole rule). Other enclosed regions are soft spots in the
+    matte."""
+    from scipy.ndimage import binary_fill_holes, label, minimum  # noqa: PLC0415
+
+    a = np.asarray(A, np.float32)
+    subject = a > 0.5
+    labels, count = label(binary_fill_holes(subject) & ~subject)
+    if not count:
+        return np.zeros(a.shape, bool)
+    cores = np.asarray(minimum(a, labels, np.arange(1, count + 1)))
+    return np.isin(labels, np.flatnonzero(cores < GAP_CORE) + 1)
+
+
 def _shadow(A: np.ndarray, W: int) -> np.ndarray:
-    """Two-layer soft shadow from the filled outer silhouette, never from variations inside the subject."""
+    """Two-layer soft shadow from the filled outer silhouette, never from variations inside the subject. Inside a real
+    gap (`real_gaps`) the shadow fades with the gap's own alpha (none where the room shows through, all of it at the
+    0.5 edge): cast as if the gap were solid it laid a dark, half-transparent patch inside the person, which qa
+    ``camoverlay_interior_alpha`` counts as a dip (a 0.3.0 benchmark take)."""
     from scipy.ndimage import binary_dilation, binary_fill_holes, gaussian_filter, shift  # noqa: PLC0415
 
     S = W / 1920
@@ -537,7 +671,11 @@ def _shadow(A: np.ndarray, W: int) -> np.ndarray:
     wide = gaussian_filter(shift(small, (3 * S, 0), order=1), 11 * S, truncate=3.0) * SHADOW
     tight = gaussian_filter(shift(small, (1 * S, 0), order=1), 2 * S, truncate=3.0) * SHADOW * 0.5
     sh = 1 - (1 - np.clip(wide, 0, 1)) * (1 - np.clip(tight, 0, 1))
-    return _resize(sh.astype(np.float32), (w, h))
+    sh = _resize(sh.astype(np.float32), (w, h))
+    gaps = real_gaps(A)
+    if gaps.any():
+        sh = np.where(gaps, sh * np.clip(np.asarray(A, np.float32) / 0.5, 0.0, 1.0), sh).astype(np.float32)
+    return sh
 
 
 class Styler:
@@ -554,6 +692,27 @@ class Styler:
         self.shape = None if style == "cutout" else shape_alpha(style, w, h)
         self.ring = ring_alpha(style, w, h, W)
         self._full: tuple[np.ndarray, np.ndarray] | None = None  # (A, shadow) at vis 1, box styles
+        self._edge_lock = threading.Lock()
+        self._edge_frames = 0
+        self._edge_worst: dict | None = None
+        self._edge_failing = 0
+        self._edge_worst_failing: dict | None = None
+
+    @property
+    def edge_steps(self) -> dict | None:
+        """The cut-out's drawn edge against its matte (`added_edge_steps` on every frame drawn): the frame count, the
+        frame with the largest added share (``worst``), how many frames fail `edge_steps_fail` (``failing``) and the
+        worst of those (``worst_failing``, None when none fails); None for the box styles or before a matte frame was
+        drawn. Each frame is judged on its own, so a tiny one-step frame with a large share never hides a real patch."""
+        with self._edge_lock:
+            if not self._edge_worst:
+                return None
+            return {
+                "frames": self._edge_frames,
+                "worst": dict(self._edge_worst),
+                "failing": self._edge_failing,
+                "worst_failing": dict(self._edge_worst_failing) if self._edge_worst_failing else None,
+            }
 
     def frame(
         self,
@@ -571,6 +730,21 @@ class Styler:
         if cam.shape[:2] != (h, w):
             raise ValueError(f"camera frame is {cam.shape[1]}x{cam.shape[0]}, the overlay is {w}x{h}")
         img = cam.astype(np.float32)
+        if self.shape is None and matte is not None:
+            from .alpha_health import added_edge_steps, edge_steps_fail  # noqa: PLC0415
+
+            img, edged = cutout_edge(img, matte)
+            measure = added_edge_steps(np.clip(np.asarray(matte, np.float32), 0.0, 1.0), edged)
+            with self._edge_lock:
+                self._edge_frames += 1
+                if self._edge_worst is None or measure["added_fraction"] > self._edge_worst["added_fraction"]:
+                    self._edge_worst = measure
+                if edge_steps_fail(measure):
+                    self._edge_failing += 1
+                    worst = self._edge_worst_failing
+                    if worst is None or measure["added_fraction"] > worst["added_fraction"]:
+                        self._edge_worst_failing = measure
+            matte = edged
         a = self.shape if self.shape is not None else shape_alpha("cutout", w, h, matte)
         ring = self.ring
         x, y = (float(v) for v in (at or self.at))
@@ -714,6 +888,25 @@ def _mix(a: np.ndarray, b: np.ndarray, wa: float) -> np.ndarray:
     return out
 
 
+def _ordered_map(fn: Callable, items: Iterable, workers: int) -> Iterator:
+    """``map(fn, items)`` on ``workers`` threads, in order, with at most ``2 * workers`` results in flight (bounded
+    memory on a long span)."""
+    if workers <= 1:
+        yield from map(fn, items)
+        return
+    from collections import deque  # noqa: PLC0415
+    from concurrent.futures import ThreadPoolExecutor  # noqa: PLC0415
+
+    with ThreadPoolExecutor(workers, thread_name_prefix="rushes-camoverlay") as pool:
+        pending: deque = deque()
+        for item in items:
+            pending.append(pool.submit(fn, item))
+            if len(pending) >= 2 * workers:
+                yield pending.popleft().result()
+        while pending:
+            yield pending.popleft().result()
+
+
 def dissolve_joins(streams: Iterable[tuple[Iterator[np.ndarray], bool]]) -> Iterator[np.ndarray]:
     """The frames (RGB, or the styled RGBA frames of a card) of consecutive ``(frames, dissolve)`` runs as one stream;
     where ``dissolve`` is set the last frame of the run before and the first of this one are mixed 2/3 + 1/3 and
@@ -734,14 +927,16 @@ def dissolve_joins(streams: Iterable[tuple[Iterator[np.ndarray], bool]]) -> Iter
         yield held
 
 
-def render_run(run: dict, cfg: dict, dst: Path) -> None:
+def render_run(run: dict, cfg: dict, dst: Path) -> dict | None:
     """Write one span as an alpha clip: ProRes 4444 (10-bit 4:4:4 with a 16-bit alpha plane, BT.709 tagged) with
-    exactly ``sum(source frames)`` frames at ``run["fps"]``, the size of the registered box.
+    exactly ``sum(source frames)`` frames at ``run["fps"]``, the size of the registered box. Returns the cut-out's
+    edge measure (`Styler.edge_steps`: hard alpha steps the drawn edge added to the matte), None for the box styles.
 
     ``run``: ``style``; ``size`` [W, H] of the output frame; ``fps``; ``box`` [x, y, w, h] (output px, the clip's
     extent); ``overlay`` [x, y, w, h] (the camera picture inside the box); ``crop`` [x, y, w, h] (camera px);
     ``sources`` [{path, f0, frames, matrix?, range?, alpha?, alpha_f0?, dissolve?}] in output order (``alpha``: the matte file
     for the cut-out, read from its frame ``alpha_f0``, default 0; ``dissolve``: a cut cover, the join with the source before is mixed); ``enter`` / ``exit`` (pop in / out). ``cfg``: ``morph_s``, ``shadow``."""
+    from ..compute import thread_count  # noqa: PLC0415
     from ..media import count_frames, fps_rational  # noqa: PLC0415
 
     W = int(run["size"][0])
@@ -751,6 +946,7 @@ def render_run(run: dict, cfg: dict, dst: Path) -> None:
     style = run["style"]
     n = sum(int(s["frames"]) for s in run["sources"])
     styler = Styler(style, (ow, oh), (bw, bh), (ox, oy), W, bool(cfg.get("shadow", True)))
+    workers = min(CUTOUT_THREADS, thread_count()) if style == "cutout" else 1
     r = fps_rational(fps)
     dst.parent.mkdir(parents=True, exist_ok=True)
     tmp = dst.with_name(f".{dst.stem}.part{dst.suffix}")
@@ -776,14 +972,19 @@ def render_run(run: dict, cfg: dict, dst: Path) -> None:
                 alpha = {"path": src["alpha"], "f0": int(src.get("alpha_f0", 0)), "frames": src["frames"]}
                 mattes = _decode(alpha, run["crop"], (ow, oh), fps, "gray16le")
             graded = {**src, "exposure": cfg.get("exposure") or src.get("exposure")}
-            for j, cam in enumerate(_decode(graded, run["crop"], (ow, oh), fps, "rgb24")):
-                vis = visibility((base + j) / fps, dur, bool(run.get("enter")), bool(run.get("exit")), morph)
-                at = None
-                if move := run.get("move"):
-                    move_frames = max(2, int(move["frames"]))
-                    q = _ease(min(1.0, (base + j) / move_frames))
-                    at = tuple(float(a) + q * (float(b) - float(a)) for a, b in zip(move["from"], move["to"], strict=True))
-                yield styler.frame(cam, vis, next(mattes) if mattes is not None else None, at=at)
+
+            def jobs() -> Iterator[tuple]:
+                for j, cam in enumerate(_decode(graded, run["crop"], (ow, oh), fps, "rgb24")):
+                    vis = visibility((base + j) / fps, dur, bool(run.get("enter")), bool(run.get("exit")), morph)
+                    at = None
+                    if move := run.get("move"):
+                        move_frames = max(2, int(move["frames"]))
+                        q = _ease(min(1.0, (base + j) / move_frames))
+                        at = tuple(float(a) + q * (float(b) - float(a)) for a, b in zip(move["from"], move["to"], strict=True))
+                    yield cam, vis, next(mattes) if mattes is not None else None, at
+
+            # the cut-out's edge (`cutout_edge`) costs about 0.25 s a frame at 4K: frames are drawn on a few threads
+            yield from _ordered_map(lambda job: styler.frame(job[0], job[1], job[2], at=job[3]), jobs(), workers)
 
         # a covered cut is dissolved on the styled RGBA frames, so the silhouette and shadow mix with the picture
         for fr in dissolve_joins((styled(src, base), bool(src.get("dissolve"))) for src, base in zip(run["sources"], starts)):
@@ -802,6 +1003,7 @@ def render_run(run: dict, cfg: dict, dst: Path) -> None:
         tmp.unlink(missing_ok=True)
         raise RuntimeError(f"camera overlay clip has {got} frames, the span needs {n}")
     tmp.replace(dst)
+    return styler.edge_steps
 
 
 def score_region(x: int, y: int, w: int, h: int, W: int, H: int) -> tuple[float, float, float, float]:

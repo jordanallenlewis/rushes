@@ -1,0 +1,91 @@
+"""Cards the Cinetic engine does not draw go to the built-in renderer instead of failing the run (#317).
+
+Needs no Cinetic install and no skia: the engines are stand-ins.
+"""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from rushes.engines import graphics_cinetic as gc
+from rushes.engines.graphics import GRAPHICS, GraphicsReq, fake_engine
+from rushes.engines.ports import EngineError
+from rushes.templates import resolve
+
+from .conftest import has_ffmpeg
+
+
+def test_cinetic_declares_the_kinds_it_draws_and_refuses_the_rest():
+    from rushes.engines.graphics import SUPPORTED_KINDS
+
+    assert SUPPORTED_KINDS["graphics/cinetic"] == frozenset(gc.TEXT_KEYS)
+    for tpl in ("subscribe/clean", "end-screen/clean", "source-card/clean"):
+        with pytest.raises(EngineError) as ei:
+            gc.brief_from_request(GraphicsReq(resolve(tpl), {}, 3.0, 30.0, 640, 360), {})
+        assert ei.value.kind == "bad_input" and "does not draw" in str(ei.value)
+
+
+def test_stage_draws_the_subscribe_card_with_the_builtin_renderer_when_cinetic_is_chosen(ctx_factory, monkeypatch):
+    """A card kind Cinetic does not draw never fails the run: the built-in renderer takes it, with one notice (#317)."""
+    import io
+
+    from rushes.events import Events
+    from rushes.stages import graphics as gstage
+
+    from .test_graphics import _ctx as gctx
+
+    if not has_ffmpeg():
+        pytest.skip("needs ffmpeg")
+    monkeypatch.setattr(gc, "cinetic_status", lambda: {"ok": True, "reason": "", "dir": "", "fix": ""})
+    used: list[tuple[str, str]] = []
+
+    def tracking(eid: str):
+        """A fake engine that records which engine drew which template kind."""
+        eng = fake_engine(eid)
+        inner = eng.fn
+
+        def run(req, ectx):
+            used.append((eid, req.template.parent.name))
+            return inner(req, ectx)
+
+        eng.fn = run
+        return eng
+
+    saved = dict(GRAPHICS._engines)  # noqa: SLF001
+    try:
+        GRAPHICS._engines["graphics/hyperframes"] = tracking("graphics/hyperframes")  # noqa: SLF001
+        cin = tracking("graphics/cinetic")
+        GRAPHICS._engines["graphics/cinetic"] = cin  # noqa: SLF001
+        sents = [
+            {"id": 0, "t0": 1.0, "t1": 4.0, "text": "Hello there."},
+            {"id": 1, "t0": 17.0, "t1": 19.0, "text": "Setup."},
+            {"id": 2, "t0": 27.0, "t1": 29.0, "text": "The first key point."},
+        ]
+        lt = {"template": "lower-third/clean", "at": "first_sentence", "title": "Title", "subtitle": ""}
+        ctx = gctx(
+            ctx_factory,
+            sentences=sents,
+            runtime=40.0,
+            **{"graphics.engine": "graphics/cinetic", "graphics.lower_third": lt, "graphics.subscribe": True},
+        )
+        sink = io.StringIO()
+        ctx.w("salience.json").write_text(json.dumps({"sentences": [{"sid": 2, "score": 0.8}]}))
+        ctx.events = Events(sinks=[sink], throttle_s=0.0, work_file=False)
+        ctx.events.start_run(ctx.outdir, ["graphics"], take="take", profile="t")
+        ctx.events.stage_start("graphics")
+        ctx.stage = "graphics"
+        gstage.graphics(ctx)
+        doc = json.loads(ctx.w("graphics.json").read_text())
+        kinds = {c["kind"] for c in doc["cues"]}
+        assert {"subscribe", "lower-third"} <= kinds, doc
+        assert ("graphics/cinetic", "lower-third") in used
+        assert ("graphics/hyperframes", "subscribe") in used
+        assert all(e != "graphics/cinetic" or k != "subscribe" for e, k in used)
+        evs = [json.loads(x) for x in sink.getvalue().splitlines() if x.strip()]
+        notes = [e for e in evs if e["type"] == "notice" and "does not draw" in e["message"]]
+        assert len(notes) == 1
+    finally:
+        GRAPHICS._engines.clear()  # noqa: SLF001
+        GRAPHICS._engines.update(saved)  # noqa: SLF001

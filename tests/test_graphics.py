@@ -1008,3 +1008,96 @@ def test_card_motion_exits_only_when_something_follows(tmp_path, last):
     held = got["group"].get("filter") in (None, "none") and "-" not in str(got["group"].get("transform", "translate3d(0,0px,0)"))
     assert held is last, got
     assert all(p["visibility"] == "visible" for p in got["parts"])
+
+
+# ------------------------------------------------------------------------------------------------- cards avoid B-roll text (#290)
+def _broll_with_text(ctx, monkeypatch, tmp_path, boxes, out0=0.0, out1=12.0):  # noqa: ANN001
+    """A B-roll span over ``[out0, out1]`` whose clip reads as ``boxes`` of text (no OCR engine needed)."""
+    from rushes.stages.graphics import _BrollText
+
+    clip = tmp_path / "chart.mp4"
+    clip.write_bytes(b"")
+    span = {"id": "broll:0123456789", "key": ["insert", 1000], "insert": "insert", "phrase": "chart", "src": 1.0}
+    span |= {"f0": round(out0 * FPS), "f1": round(out1 * FPS), "out0": out0, "out1": out1, "layout": "screen"}
+    span |= {"playback": "restart", "overrun": "hold", "reason": "test span", "clip": str(clip), "kind": "data"}
+    write_artifact(ctx.w("broll.json"), "broll", {"spans": [span], "dropped": []})
+    monkeypatch.setattr("rushes.screen.tesseract_available", lambda: True)
+
+    def read(self, k):  # noqa: ANN001, ANN202
+        self.probe = "tesseract"
+        return self.read.setdefault(k, list(boxes))
+
+    monkeypatch.setattr(_BrollText, "_boxes", read)
+
+
+def _credit_ctx(ctx_factory, **extra):  # noqa: ANN001, ANN202
+    sents = [{"id": 0, "t0": 1.0, "t1": 4.0, "text": "Hello there."}]
+    lt = {"template": "lower-third/clean", "at": "first_sentence", "title": "Footage", "subtitle": "NASA, public domain"}
+    return _ctx(ctx_factory, sentences=sents, runtime=12.0, **{"graphics.lower_third": lt, **extra})
+
+
+AXIS = [(0.05, 0.9, 0.4, 0.03), (0.55, 0.9, 0.4, 0.03)]  # year labels along the bottom of a line chart
+
+
+@ffmpeg_only
+def test_credit_moves_off_the_axis_labels_of_a_chart(ctx_factory, fake_graphics, monkeypatch, tmp_path):
+    ctx = _credit_ctx(ctx_factory)
+    _broll_with_text(ctx, monkeypatch, tmp_path, AXIS)
+    assert run_stage(ctx, load_stages()["graphics"])
+    doc = read_artifact(ctx.w("graphics.json"), "graphics")
+    [cue] = doc["cues"]
+    box = (cue["box"]["x"], cue["box"]["y"], cue["box"]["w"], cue["box"]["h"])
+    assert not any(_overlap(box, t) for t in AXIS) and cue["text_overlap"] == 0 and doc["text_probe"] == "tesseract"
+    from rushes.stages.graphics import graphics_gates
+
+    assert graphics_gates(doc)[0]["card_broll_text"] is True
+
+
+@ffmpeg_only
+def test_credit_shows_only_while_no_chart_is_on_screen(ctx_factory, fake_graphics, monkeypatch, tmp_path):
+    ctx = _credit_ctx(ctx_factory)  # cue 1.0-6.0 s; text everywhere from 4 s: no corner is clear then
+    _broll_with_text(ctx, monkeypatch, tmp_path, [(0.0, 0.0, 1.0, 1.0)], out0=4.0)
+    assert run_stage(ctx, load_stages()["graphics"])
+    [cue] = read_artifact(ctx.w("graphics.json"), "graphics")["cues"]
+    assert cue["out0"] == pytest.approx(1.0) and cue["out1"] == pytest.approx(4.0) and cue["text_trimmed"] is True
+    assert "text_overlap" not in cue  # no clip with text is on screen while it shows
+
+
+@ffmpeg_only
+def test_credit_is_skipped_when_no_clear_stretch_is_long_enough(ctx_factory, fake_graphics, monkeypatch, tmp_path):
+    ctx = _credit_ctx(ctx_factory)
+    _broll_with_text(ctx, monkeypatch, tmp_path, [(0.0, 0.0, 1.0, 1.0)], out0=2.0)  # 1 s clear, the template needs 2.5
+    assert run_stage(ctx, load_stages()["graphics"])
+    doc = read_artifact(ctx.w("graphics.json"), "graphics")
+    assert doc["cues"] == [] and "text inside the B-roll" in doc["skipped"][0]["reason"]
+
+
+@ffmpeg_only
+def test_card_broll_text_gate_fails_when_avoiding_is_off(ctx_factory, fake_graphics, monkeypatch, tmp_path):
+    from rushes.stages.graphics import graphics_gates
+
+    ctx = _credit_ctx(ctx_factory, **{"graphics.avoid_text": False})
+    _broll_with_text(ctx, monkeypatch, tmp_path, [(0.0, 0.5, 1.0, 0.5)])  # the lower half is text
+    assert run_stage(ctx, load_stages()["graphics"])
+    doc = read_artifact(ctx.w("graphics.json"), "graphics")
+    assert doc["cues"][0]["text_overlap"] > 0
+    gates, info = graphics_gates(doc)
+    assert gates["card_broll_text"] is False and info["card_broll_text"]["covered"][0]["overlap"] > 0
+
+
+def test_card_broll_text_gate_is_not_judged_without_a_probe():
+    from rushes.stages.graphics import graphics_gates
+
+    assert graphics_gates({"cues": [], "skipped": [], "text_probe": "none"}) == ({}, {})
+    assert graphics_gates({"cues": [], "skipped": []}) == ({}, {})
+
+
+def test_clear_window_and_card_blocks():
+    from rushes.broll_text import TEXT_MARGIN, card_blocks, clear_window
+
+    assert clear_window(1.0, 6.0, [(4.0, 12.0)], 2.5) == (1.0, 4.0)
+    assert clear_window(1.0, 6.0, [(2.0, 12.0)], 2.5) is None
+    assert clear_window(1.0, 9.0, [(3.0, 4.0), (5.0, 6.0)], 1.0) == (6.0, 9.0)
+    spans = [{"out0": 0.0, "out1": 3.0}, {"out0": 8.0, "out1": 9.0}]
+    [(a, b, box)] = card_blocks(spans, {0: [(0.1, 0.9, 0.2, 0.03)], 1: [(0.0, 0.0, 0.1, 0.1)]}, 1.0, 6.0)
+    assert (a, b) == (0.0, 3.0) and box[0] == pytest.approx(0.1 - TEXT_MARGIN) and box[2] == pytest.approx(0.2 + 2 * TEXT_MARGIN)

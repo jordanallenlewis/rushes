@@ -13,10 +13,18 @@ Cues (`cues`), all in output time and snapped to the output frame grid:
   registered phrase is spoken, at most once per link and at least ``graphics.min_gap`` seconds after the previous
   link card (a mention too soon waits for the link's next mention); the address is shown without its scheme;
 - **chapter cards** (``graphics.chapter_cards``): at each chapter after the first, "Chapter N" and its title;
-- **end card** (``graphics.end_card``: ``template``, ``title``, ``subtitle``): over the last ``graphics.hold`` seconds,
-  starting no earlier than the end of the last spoken word while the template's ``hold.min`` still fits before the
-  end; ``end-card/clean`` is a full-frame card (title and credit line) that fades in over the last shot
-  (``END_FADE_S``);
+- **end card** (``graphics.end_card``: ``template``, ``title``, ``subtitle``): over the last ``graphics.hold`` seconds of
+  the master, starting no earlier than the last word plus the cut's tail beat (``edl.json`` ``end_card_at``; the cut
+  holds the last picture long enough for the template's ``hold.min`` after it, and the card runs on over that hold);
+  ``end-card/clean`` is a full-frame card (title and credit line) that fades in over the last shot (``END_FADE_S``);
+- **end screen** (``graphics.end_screen``, ``layout`` other than ``none``; #273): a YouTube end screen in the end
+  card's place (an end-card cue drawn with ``end-screen/clean`` and an ``end_screen`` record) over the same window as
+  the end card (``end_card_window``: from the cut's ``end_card_at`` to the end of the held last picture the cut
+  reserved for it), at most ``hold`` (5-20 s) seconds, never over speech and never shorter than 5 s (else none, with a
+  notice; none on a video under 25 s either). The element areas of YouTube Studio's template (`rushes.endscreen`)
+  stay clear, the video element on the side clear of the face (`rushes.endscreen_place`), over the last shot under a
+  soft grade, a LUMEN backdrop, or an opaque plain surface when a face would sit under the elements (`_end_screen`);
+  an optional sign-off line sits above them;
 - **subscribe** (``graphics.subscribe``): one silent three-second subscribe-and-bell click after the first salient
   sentence, or near 30%, clear of B-roll and other graphics and outside the first/last 15 seconds;
 - the edits file's ``overlays`` (``{sid, kind, params}``): a card of that kind at sentence ``sid``.
@@ -49,28 +57,39 @@ import json
 import math
 import re
 import shutil
+import subprocess
 from pathlib import Path
 from typing import Any
 
 from .. import overlays, tools
 from ..align import spell_number
 from ..artifacts import read_artifact, write_artifact
+from ..broll_text import card_blocks, clear_window, text_overlap
 from ..caption_band import KEYS as BAND_KEYS
 from ..caption_band import Band, clear_of, moved, reserved
-from ..engines.graphics import GraphicsReq
+from ..endscreen import MAX_S as END_SCREEN_MAX_S
+from ..endscreen import MIN_S as END_SCREEN_MIN_S
+from ..endscreen import MIN_VIDEO_S, fit_signoff
+from ..endscreen_place import band as end_screen_band
+from ..endscreen_place import choose as end_screen_slots
+from ..endscreen_place import norm as slot_norm
+from ..engines.graphics import SUPPORTED_KINDS, GraphicsReq, fps_arg
+from ..engines.graphics_cinetic import cinetic_status
 from ..engines.ports import EngineError
+from ..generate import lumen
 from ..media import count_frames
 from ..pipeline import TAKE_EDITS, Ctx, StageFailed, stage
 from ..render.camera import moved_box
 from ..render.moves_io import load_segments, moves_input
 from ..templates import BUILTIN_DIR, FONTS_DIR, fill_params, load_spec, resolve, text_px
 from ..templates.lint import MIN_CONTRAST, accent_is_text, lint_template, surface_contrast
-from ..timeline import Piece, from_dicts, output_fps, to_output, to_take, words_in_pieces
+from ..timeline import Piece, from_dicts, master_runtime, output_fps, to_output, to_take, words_in_pieces
 from ..util import log, run
 from .captions import NUMBER_WORDS
 from .cut import plan_sentence
 
 DIR = "graphics"
+CINETIC_CHOICES = ("cinetic", "graphics/cinetic")
 Z = 20  # above a camera picture-in-picture (camoverlay), below captions (burned last)
 MARGIN_X, MARGIN_Y = 0.04, 0.06  # title-safe margins, share of the frame
 FACE_PAD = 0.02  # a face box grows by this much on each side before the overlap test
@@ -79,6 +98,15 @@ SUBSCRIBE_DUR = 3.0
 SUBSCRIBE_EDGE_GUARD = 15.0
 SUBSCRIBE_SALIENCE_MIN = 0.7
 END_FADE_S = 0.5  # a full-frame end card fades in over the last shot for this long (smoothstep)
+BACKDROP_KEYS = ("provider", "model", "upstream", "licence", "style", "seed", "loop_s", "frames", "cache_key")
+END_SCREEN_TEMPLATE = "end-screen/clean"
+END_SCREEN_REPLACES = "replaced by the end screen (graphics.end_screen)"
+END_SCREEN_SHORT = f"YouTube allows end screens only on videos of at least {MIN_VIDEO_S:g} s"
+END_SCREEN_NO_ROOM = f"under {END_SCREEN_MIN_S:g} s of picture after the last word"
+END_SCREEN_OPAQUE = 0.98  # the plain-surface fallback hides the picture: the clip's alpha under the slots at least this
+END_SCREEN_VEIL = {"last_shot": 0.55, "lumen": 0.3, "surface": 1.0}  # the grade's opacity over each background
+END_SCREEN_FACE_MAX = 0.05  # share of the face that may sit under the element areas over the last shot
+BACKDROP_SURFACE_ALPHA = 0.62  # a full-frame card's surface over a LUMEN backdrop: the shader shows, the text still reads
 
 
 # ------------------------------------------------------------------------------------------------- cues
@@ -272,6 +300,20 @@ def _subscribe_cue(
     return {"t": chosen["t"], "anchor": anchor}, reason
 
 
+END_RELEASE_S = 0.3  # without a cut tail beat (``edl.json`` ``end_card_at``) the end card waits this long after the last word
+
+
+def end_card_window(edl: dict, ow: list) -> tuple[float, float]:
+    """``(end, earliest start)`` of the end card in output time: it ends with the master's held last picture (the edit's
+    ``runtime`` plus ``tail_pad_s``) and starts no earlier than the cut's ``end_card_at`` (the last word plus its tail
+    beat), else ``END_RELEASE_S`` after the last word in ``ow`` (``[t0, t1, text]``)."""
+    end = float(edl["runtime"]) + float(edl.get("tail_pad_s") or 0.0)
+    last = max((float(w[1]) for w in ow), default=None)
+    at = edl.get("end_card_at")
+    start = float(at) if at is not None else (last + END_RELEASE_S if last is not None else end)
+    return end, min(start, end)
+
+
 def _cues(ctx: Ctx) -> tuple[list[dict], list[dict]]:
     edl = read_artifact(ctx.w("edl.json"), "edl")
     fps = output_fps(edl)
@@ -334,9 +376,9 @@ def _cues(ctx: Ctx) -> tuple[list[dict], list[dict]]:
         anchors = list(spec.get("anchors") or ["bottom-left"])
         if ov.get("place"):
             anchors = [ov["place"], *[a for a in anchors if a != ov["place"]]]
-        if end_at is not None:  # an end card ends with the video
+        if end_at is not None:  # an end card ends with the master (the held last picture after the edit included)
             t0 = max(0.0, end_at - dur)
-        f0, f1 = round(max(0.0, t0) * fps), min(round((t0 + dur) * fps), round(runtime * fps))
+        f0, f1 = round(max(0.0, t0) * fps), min(round((t0 + dur) * fps), round((runtime if end_at is None else end_at) * fps))
         if (f1 - f0) / fps < lo - 1e-6:
             skipped.append({"kind": kind, "reason": f"{why}: under {lo} s before the end", "t": round(t0, 3)})
             return False
@@ -459,23 +501,42 @@ def _cues(ctx: Ctx) -> tuple[list[dict], list[dict]]:
                 skipped.append({"kind": kind, "reason": f"callout {phrase!r}: never said in the edit"})
 
     ec = ctx.p("graphics.end_card") or {}
-    if ec.get("template") and ec.get("title"):
-        last = max((float(w[1]) for w in ow), default=0.0)  # the card waits for the last word when it can
+    es = ctx.p("graphics.end_screen") or {}
+    end_hold, screen = hold, None
+    if str(es.get("layout") or "none") != "none":  # a YouTube end screen takes the end card's place (#273)
+        if ec.get("template") and ec.get("title"):
+            skipped.append({"kind": "end-card", "reason": f"end: {END_SCREEN_REPLACES}"})
+        ec = {"template": END_SCREEN_TEMPLATE, "title": es.get("title") or "", "subtitle": es.get("subtitle") or ""}
+        end_hold = float(es.get("hold") or 12.0)
+        screen = {k: es.get(k, d) for k, d in (("layout", "none"), ("side", "auto"), ("background", "auto"))}
+        if (length := master_runtime(edl)) < MIN_VIDEO_S:
+            skipped.append({"kind": "end-card", "reason": f"end screen: {END_SCREEN_SHORT} ({length:.1f} s)"})
+            ec = {}
+    # the card (or end screen) waits for the last word's release (the cut's tail beat, ``end_card_at``) and runs on over
+    # the held last picture the cut reserved for it (``tail_pad_s``)
+    end_at, start_at = end_card_window(edl, ow)
+    if screen and ec and (room := end_at - start_at) < END_SCREEN_MIN_S - 1e-6:
+        # never over speech: an end screen too short for YouTube's 5 s is no end screen, and the video ends cleanly
+        skipped.append({"kind": "end-card", "reason": f"end screen: {END_SCREEN_NO_ROOM} ({max(0.0, room):.2f} s)"})
+        ec = {}
+    if ec.get("template") and (ec.get("title") or screen):
         if (
             add(
                 "end-card",
                 ec["template"],
                 {"title": ec["title"], "subtitle": ec.get("subtitle", "")},
-                runtime,
-                "end",
+                start_at,
+                "end screen" if screen else "end",
                 {"end": True},
-                end_at=runtime,
-                cue_hold=min(hold, max(0.0, runtime - last)),
+                end_at=end_at,
+                cue_hold=min(end_hold, max(0.0, end_at - start_at)),
             )
             and out
             and out[-1]["kind"] == "end-card"
         ):
             out[-1]["want"] = {"title": str(ec["title"]), "subtitle": str(ec.get("subtitle") or "")}
+            if screen:
+                out[-1]["end_screen"] = screen
 
     at_sid: dict[int, int] = {}  # cards per sentence so far, in edits.json order: two cards at one sentence differ
     for o in edits.get("overlays") or []:
@@ -663,14 +724,148 @@ def _extra_for(c: dict, extra: dict) -> dict:
     return {k: v for k, v in extra.items() if k != "colors"}
 
 
+def _backdrop(ctx: Ctx, fps: float, W: int, H: int, memo: dict) -> tuple[Path, dict] | None:
+    """The LUMEN loop for full-frame cards (``graphics.backdrop = "lumen"``), drawn once per run in the brand colours
+    (``brand_values.accent_color``, ``outline_color``) and cached in ``work/generate/lumen``; None (plain surface) with
+    a ``notice`` when LUMEN is not installed or cannot draw."""
+    if "loop" in memo:
+        return memo["loop"]
+    settings = lumen.settings_from(ctx)
+    brand = ctx.profile.section("brand_values")
+    colours = [str(brand[k]) for k in ("accent_color", "outline_color") if brand.get(k)]
+    try:
+        seed = lumen.seed_of(settings, str(brand.get("name") or "rushes"))
+        memo["loop"] = lumen.loop(settings, (W, H), fps, seed, colours, ctx.w("generate") / "lumen")
+        log(f"graphics: LUMEN backdrop {memo['loop'][1]['model']} seed {seed}, {memo['loop'][1]['frames']} frames per loop")
+    except (lumen.LumenError, OSError, ValueError) as e:
+        memo["loop"] = None
+        msg = f"graphics: no LUMEN backdrop ({e}); full-frame cards keep their plain surface"
+        log(f"WARNING: {msg}")
+        ctx.events.notice("warning", msg, fix=lumen.INSTALL_CMD)
+    return memo["loop"]
+
+
+def _end_screen(
+    ctx: Ctx, c: dict, faces: list[tuple], fps: float, W: int, H: int, memo: dict
+) -> tuple[dict, tuple[Path, dict] | None]:
+    """The end screen's choices for cue ``c`` (``graphics.end_screen``): the element areas (`rushes.endscreen`, the
+    video element on the side that keeps the speaker's face clear), the sign-off band above them and the background.
+
+    ``background = auto`` is the LUMEN backdrop when ``graphics.backdrop = "lumen"``, else the last shot under a soft
+    grade. Over the last shot, a face that would sit under the element areas (more than ``END_SCREEN_FACE_MAX`` of it,
+    on either side) is hidden: by the LUMEN backdrop when it is installed, else by the template's plain surface. A
+    LUMEN backdrop that cannot draw falls back the same way, with its notice. Returns the record and the LUMEN loop."""
+    es = c["end_screen"]
+    side, ss, cover = end_screen_slots(str(es["layout"]), str(es.get("side") or "auto"), faces, W, H)
+    bg = str(es.get("background") or "auto")
+    why = f"graphics.end_screen.background = {bg}"
+    if bg == "auto":
+        bg = "lumen" if ctx.p("graphics.backdrop", "plain") == "lumen" else "last_shot"
+        why = f"auto: graphics.backdrop = {ctx.p('graphics.backdrop', 'plain')}"
+    if bg == "last_shot" and cover > END_SCREEN_FACE_MAX:
+        bg = "lumen" if lumen.status(lumen.settings_from(ctx))["ok"] else "surface"
+        why = f"{cover:.0%} of the face would sit under the end-screen elements over the last shot"
+    bd = _backdrop(ctx, fps, W, H, memo) if bg == "lumen" else None
+    if bg == "lumen" and bd is None:
+        bg = "surface" if cover > END_SCREEN_FACE_MAX else "last_shot"
+        why += "; LUMEN could not draw"
+    b = end_screen_band(str(es["layout"]), W, H)
+    rec = {
+        "layout": es["layout"],
+        "side": side,
+        "background": bg,
+        "background_why": why,
+        "slots": [slot_norm(s, W, H) for s in ss],
+        "text_band": {"x": round(b[0], 6), "y": round(b[1], 6), "w": round(b[2], 6), "h": round(b[3], 6)},
+        "face_under_slots": round(cover, 4),
+        "frame": [W, H],
+        "band_param": ",".join(f"{v:.4f}" for v in b),
+    }
+    log(f"graphics: end screen {es['layout']}, video {side}, background {bg} ({why})")
+    ctx.events.decided(
+        "end screen",
+        why,
+        chosen={"layout": es["layout"], "side": side, "background": bg, "face_under_slots": round(cover, 4)},
+        criteria=["face clear of the element areas", "graphics.end_screen.side", "graphics.end_screen.background"],
+    )
+    return rec, bd
+
+
+def _see_through(surface: str) -> str:
+    """The template's surface colour at `BACKDROP_SURFACE_ALPHA` of its own opacity, as ``#rrggbbaa``."""
+    m = re.fullmatch(r"#([0-9a-fA-F]{6})([0-9a-fA-F]{2})?", str(surface or ""))
+    rgb, alpha = (m.group(1), int(m.group(2) or "ff", 16)) if m else ("0f1216", 255)
+    return f"#{rgb.lower()}{round(alpha * BACKDROP_SURFACE_ALPHA):02x}"
+
+
+def _slot_alpha(clip: Path, frame: int, slots: list[dict], W: int, H: int) -> float:
+    """Lowest alpha (0-1) of ``clip``'s frame ``frame`` over the element areas ``slots`` (normalised boxes): how much of
+    the picture under them the end screen hides. 0.0 when the frame cannot be read."""
+    import numpy as np  # noqa: PLC0415
+
+    w, h = max(16, W // 8), max(9, H // 8)
+    try:
+        buf = run(
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-nostdin",
+                "-i",
+                clip,
+                "-map",
+                "0:v:0",
+                "-vf",
+                f"select=eq(n\\,{int(frame)}),alphaextract,scale={w}:{h}:flags=area",
+                "-frames:v",
+                "1",
+                "-f",
+                "rawvideo",
+                "-pix_fmt",
+                "gray",
+                "-",
+            ],
+            capture_output=True,
+        ).stdout
+    except (OSError, subprocess.CalledProcessError):
+        return 0.0
+    if len(buf) < w * h:
+        return 0.0
+    a = np.frombuffer(buf[: w * h], np.uint8).reshape(h, w)
+    low = 1.0
+    for s in slots:
+        x0, y0 = int(math.floor(s["x"] * w)), int(math.floor(s["y"] * h))
+        x1, y1 = int(math.ceil((s["x"] + s["w"]) * w)), int(math.ceil((s["y"] + s["h"]) * h))
+        cut = a[max(0, y0) : min(h, y1), max(0, x0) : min(w, x1)]
+        if cut.size:
+            low = min(low, float(cut.min()) / 255.0)
+    return low
+
+
+def _over_backdrop(clip: Path, loop: Path, frames: int, fps: float, W: int, H: int) -> None:
+    """Composite the card clip over the LUMEN loop (scaled to the frame, repeated from its first frame as often as the
+    cue needs: the loop is seamless) into the same ProRes 4444 clip, exactly ``frames`` long."""
+    tmp = clip.with_name(f"{clip.stem}.backdrop.mov")
+    graph = (
+        f"[0:v]scale={W}:{H}:flags=lanczos,setsar=1,format=yuva444p10le[b];"
+        "[1:v]setsar=1[c];[b][c]overlay=format=auto,format=yuva444p10le"
+    )
+    run(
+        ["ffmpeg", "-v", "error", "-y", "-stream_loop", "-1", "-r", fps_arg(fps), "-i", loop, "-i", clip]
+        + ["-filter_complex", graph, "-frames:v", str(frames), "-an", "-c:v", "prores_ks", "-profile:v", "4444"]
+        + ["-pix_fmt", "yuva444p10le", tmp]
+    )
+    tmp.replace(clip)
+
+
 def _record(ctx: Ctx, doc: dict) -> None:
     write_artifact(ctx.w("graphics.json"), "graphics", doc)
 
 
 @stage(
     "graphics",
-    version=4,
-    reads=["graphics", "brand_values", "render.width", "render.height", *BAND_KEYS],
+    version=6,
+    reads=["graphics", "brand_values", "render.width", "render.height", "generate.providers", *BAND_KEYS],
     inputs=_inputs,
     outputs=["work/graphics.json"],
     engine="graphics",
@@ -680,7 +875,7 @@ def _record(ctx: Ctx, doc: dict) -> None:
         "work/qa-heal.json",
         *(f"work/overlays/{o}.json" for o in sorted(_PRIOR_OVERLAY_OWNERS)),  # only the earlier owners (not chapterstrip)
     ],
-    writes=["work/graphics/**", "work/overlays/graphics.json"],
+    writes=["work/graphics/**", "work/overlays/graphics.json", "work/generate/lumen/**"],
 )
 def graphics(ctx: Ctx) -> None:
     """Designed cards (lower third, link, chapter, end) as alpha clips placed clear of the face and other overlays."""
@@ -696,6 +891,12 @@ def graphics(ctx: Ctx) -> None:
     edit_frames = round(float(edl["runtime"]) * fps)
     W, H = int(ctx.p("render.width")), int(ctx.p("render.height"))
     todo, skipped = _cues(ctx)
+    for sk in skipped:
+        if str(sk.get("reason", "")).startswith("end screen: "):  # configured but not shown: say so, never silently
+            msg = f"graphics: no {sk['reason']}; the video ends on its last shot"
+            log(f"WARNING: {msg}")
+            fix = "keep at least 5 s of picture after the last word (cut.tail)" if END_SCREEN_NO_ROOM in msg else None
+            ctx.events.notice("warning", msg, fix=fix)
     shutil.rmtree(gdir, ignore_errors=True)
     if not todo:
         _record(ctx, {"engine": None, "reason": "no cues", "cues": [], "skipped": skipped})
@@ -707,21 +908,35 @@ def graphics(ctx: Ctx) -> None:
             raise StageFailed(
                 f"template {tdir} fails the lint: {'; '.join(errs[:5])}", kind="gate_failed", fix="fix the template"
             )
+    eng = None
     try:
         eng = ctx.engines.select("graphics")
     except EngineError as e:
         choice = ctx.p("graphics.engine", "auto") or "auto"
-        st = tools.hyperframes_status()
-        if e.kind != "unavailable" or st["ok"] or choice not in ("auto", "hyperframes", "graphics/hyperframes"):
-            raise  # another engine's problem: its own error, not HyperFrames'
+        if e.kind == "unavailable" and choice in CINETIC_CHOICES:
+            # The optional Cinetic renderer is not installed here: say so, then draw with the built-in renderer.
+            cst = cinetic_status()
+            msg = f"graphics: the Cinetic renderer is not ready ({cst['reason'] or e}); using the built-in renderer"
+            log(f"WARNING: {msg}; to use it: {cst['fix']}")
+            ctx.events.notice("warning", msg, fix=cst["fix"])
+            choice = "graphics/hyperframes"
+            try:
+                eng = ctx.engines.select("graphics", choice=choice)
+            except EngineError as e2:
+                e = e2
+        if eng is None:
+            st = tools.hyperframes_status()
+            if e.kind != "unavailable" or st["ok"] or choice not in ("auto", "hyperframes", "graphics/hyperframes"):
+                raise e from None  # another engine's problem: its own error, not HyperFrames'
 
-        g = tools.graphics_status(st)  # HyperFrames not ready (Node too old, not installed): loud, never silent
-        msg = f"graphics: off, {g['reason']}; {len(todo)} card(s) not drawn"
-        log(f"WARNING: {msg}; run: {g['fix']}")
-        ctx.events.notice("warning", msg, fix=g["fix"])
-        skipped += [{"kind": c["kind"], "reason": f"{c['why']}: {g['reason']}", "t": c["out0"]} for c in todo]
-        _record(ctx, {"engine": None, "reason": msg, "cues": [], "skipped": skipped})
-        return
+            g = tools.graphics_status(st)  # HyperFrames not ready (Node too old, not installed): loud, never silent
+            msg = f"graphics: off, {g['reason']}; {len(todo)} card(s) not drawn"
+            log(f"WARNING: {msg}; run: {g['fix']}")
+            ctx.events.notice("warning", msg, fix=g["fix"])
+            skipped += [{"kind": c["kind"], "reason": f"{c['why']}: {g['reason']}", "t": c["out0"]} for c in todo]
+            _record(ctx, {"engine": None, "reason": msg, "cues": [], "skipped": skipped})
+            return
+    named = (ctx.p("graphics.engine", "auto") or "auto") != "auto"
     brand = ctx.profile.section("brand_values")
     extra: dict[str, Any] = {"scale": H / 1080}
     if brand.get("accent_color"):
@@ -733,6 +948,10 @@ def graphics(ctx: Ctx) -> None:
     heal = json.loads(ctx.w("qa-heal.json").read_text()).get("overlays", {}) if ctx.w("qa-heal.json").exists() else {}
     band = reserved(ctx, "graphics")  # the captions' fixed strip: cards keep out of it, the captions never move
     done = []
+    backdrops: dict = {}
+    builtin: Any = None  # the built-in renderer, picked on the first card the chosen engine does not draw
+    told: set[str] = set()
+    text = _BrollText(ctx) if any(not full_frame(c) for c in todo) else None  # B-roll text under floating cards
     for c in todo:
         fix = heal.get(c["id"]) or {}
         if fix.get("drop"):
@@ -740,18 +959,58 @@ def graphics(ctx: Ctx) -> None:
             continue
         others = _overlay_boxes(ctx, c["out0"], c["out1"])
         notes: list[dict] = []
-        box = place(c, _faces(ctx, pieces, c["out0"], c["out1"], segs), others, W, H, band, notes)
+        blocks = text.blocks(c["out0"], c["out1"]) if text is not None and not full_frame(c) else []
+        avoid = bool(ctx.p("graphics.avoid_text", True))
+        faces = _faces(ctx, pieces, c["out0"], c["out1"], segs)
+        box = place(c, faces, others + ([b for _, _, b in blocks] if avoid else []), W, H, band, notes)
+        if box is None and blocks and avoid:
+            # no corner is clear of the clip's text: show the card only while no text-carrying B-roll is on screen
+            lo = float(load_spec(Path(c["template_dir"])).get("hold", {}).get("min", 1.0))
+            win = clear_window(c["out0"], c["out1"], [(a, b) for a, b, _ in blocks], lo)
+            if win is not None:
+                c["f0"], c["f1"] = max(c["f0"], math.ceil(win[0] * fps - 1e-6)), min(c["f1"], math.floor(win[1] * fps + 1e-6))
+                c["out0"], c["out1"] = round(c["f0"] / fps, _NDIGITS), round(c["f1"] / fps, _NDIGITS)
+                c["text_trimmed"] = True
+                faces = _faces(ctx, pieces, c["out0"], c["out1"], segs)
+                box = place(c, faces, _overlay_boxes(ctx, c["out0"], c["out1"]), W, H, band, notes)
         if box is None:
             why = "no anchor clear of the face, overlays and caption band" if band else "no anchor clear of the face and overlays"
+            if blocks and avoid:
+                why += " and the text inside the B-roll"
             skipped.append({"kind": c["kind"], "reason": f"{c['why']}: {why}", "t": c["out0"]})
             continue
         for n in notes:
             moved(ctx, f"{c['kind']} {c['id']} ({n['anchor']})", n["how"], n["from"], n["to"], band)
         n = c["f1"] - c["f0"]
         settled = c["f1"] >= edit_frames  # the last picture of the video: it holds, never exits mid-motion
+        params = {**c["params"], **_extra_for(c, extra)}
+        screen = None
+        if c.get("end_screen"):
+            screen, bd = _end_screen(ctx, c, _faces(ctx, pieces, c["out0"], c["out1"], segs), fps, W, H, backdrops)
+            # the sign-off wraps (two lines each, balanced) and steps its type down to fit the band; never cut short
+            tb = screen["text_band"]
+            screen["text_fit"] = fit_signoff(
+                c["params"].get("title", ""), c["params"].get("subtitle", ""), (tb["w"] * W, tb["h"] * H), H / 1080
+            )
+            c["params"] = {
+                **c["params"],
+                "band": screen["band_param"],
+                "veil": f"{END_SCREEN_VEIL[screen['background']]:g}",
+                "size": f"{screen['text_fit']['size']:g}",
+            }
+            params |= {k: c["params"][k] for k in ("band", "veil", "size")}
+            if c.get("text_px") is not None:
+                c["text_px"] = float(c["text_px"]) * screen["text_fit"]["size"]
+        elif ctx.p("graphics.backdrop", "plain") == "lumen" and full_frame(c):
+            bd = _backdrop(ctx, fps, W, H, backdrops)
+        else:
+            bd = None
+        if bd is not None and screen is None:
+            surface = (load_spec(Path(c["template_dir"])).get("colors") or {}).get("surface", "")
+            params["colors"] = {**(params.get("colors") or {}), "surface": _see_through(surface)}
         req = GraphicsReq(
             Path(c["template_dir"]),
-            {**c["params"], **_extra_for(c, extra)},
+            params,
             n / fps,
             fps,
             round(box[2] * W),
@@ -759,7 +1018,34 @@ def graphics(ctx: Ctx) -> None:
             start_settled=c["kind"] == "title-card" and c["f0"] == 0,
             end_settled=settled,
         )
-        res, _backend, scratch = eng.attempt(req, ctx)
+        use = eng
+        kind = str(load_spec(Path(c["template_dir"])).get("kind") or "")
+        if eng.manifest.id in SUPPORTED_KINDS and kind not in SUPPORTED_KINDS[eng.manifest.id]:
+            # The chosen engine does not draw this card kind: the built-in renderer does, and the run goes on.
+            if builtin is None:
+                try:
+                    builtin = ctx.engines.select("graphics", choice="graphics/hyperframes")
+                except EngineError as e3:
+                    builtin = e3
+            if isinstance(builtin, EngineError):
+                skipped.append(
+                    {
+                        "kind": c["kind"],
+                        "reason": f"{c['why']}: {eng.manifest.id} does not draw {kind} and {builtin}",
+                        "t": c["out0"],
+                    }
+                )
+                continue
+            use = builtin
+            if kind not in told:
+                told.add(kind)
+                msg = f"graphics: {eng.manifest.id} does not draw {kind} cards; using the built-in renderer for them"
+                if named:  # the profile asked for this engine by name; with "auto" the mix is the plan, not a problem
+                    log(f"WARNING: {msg}")
+                    ctx.events.notice("warning", msg)
+                else:
+                    log(msg)
+        res, _backend, scratch = use.attempt(req, ctx)
         clip = gdir / f"{c['id']}.mov"
         shutil.copyfile(res.clip, clip)
         if scratch is not None:
@@ -767,6 +1053,11 @@ def graphics(ctx: Ctx) -> None:
         got = count_frames(clip)
         if got != n:
             raise StageFailed(f"{clip.name}: {got} frames, the cue needs {n}", kind="gate_failed", fix="report the engine bug")
+        if bd is not None:
+            _over_backdrop(clip, bd[0], n, fps, round(box[2] * W), round(box[3] * H))
+        if screen is not None and screen["background"] == "surface":
+            # the fallback must really hide the face: measure the rendered clip's alpha under the element areas
+            screen["surface_alpha"] = round(_slot_alpha(clip, n - 1, screen["slots"], W, H), 4)
         head, tail = int(fix.get("head_frames", 0)), int(fix.get("tail_frames", 0))
         if head or tail:
             trimmed = _trim_clip(clip, head, tail, n)
@@ -788,34 +1079,100 @@ def graphics(ctx: Ctx) -> None:
         fade = (min(END_FADE_S, (c["out1"] - c["out0"]) / 3), 0.0) if full_frame(c) else None
         overlays.register(ctx, c["id"], "graphic", c["out0"], c["out1"], box, clip, Z, fade=fade, ease="smooth", text_px=tpx)
         bx = {"x": box[0], "y": box[1], "w": box[2], "h": box[3]}
+        overlap = text.overlap(box, c["out0"], c["out1"]) if text is not None and not full_frame(c) else None
         keep = ("id", "kind", "template", "params", "f0", "f1", "out0", "out1", "anchor", "want")
         done.append(
             {
                 **{k: c[k] for k in keep if k in c},
                 "reason": c["why"],
+                "engine": use.manifest.id,
                 "frames": n,
                 "box": bx,
                 "clip": str(clip),
                 **({"auto_trim": {"head_frames": head, "tail_frames": tail}} if head or tail else {}),
                 **({"text_px": tpx} if tpx is not None else {}),
+                **({"text_overlap": round(overlap, 4)} if overlap is not None else {}),
+                **({"text_trimmed": True} if c.get("text_trimmed") else {}),
                 **({"end_settled": True} if settled else {}),
+                **({"backdrop": {k: bd[1][k] for k in BACKDROP_KEYS}} if bd is not None else {}),
+                **({"end_screen": {k: v for k, v in screen.items() if k != "band_param"}} if screen else {}),
             }
         )
         log(f"graphics: {c['id']} {c['out0']:.2f}-{c['out1']:.2f}s at ({box[0]:.2f}, {box[1]:.2f})")
-    _record(ctx, {"engine": eng.manifest.id, "reason": None, "cues": done, "skipped": skipped})
+    probe = text.probe if text is not None else "none"
+    _record(ctx, {"engine": eng.manifest.id, "reason": None, "cues": done, "skipped": skipped, "text_probe": probe})
     log(f"graphics: {len(done)} placed, {len(skipped)} skipped")
+
+
+class _BrollText:
+    """The text in the lower part of the B-roll clips, read (OCR, `rushes.broll_text`) only for the spans a floating card
+    would sit over, once per span. ``probe`` is ``"tesseract"`` once an engine read a clip, else ``"none"`` (no engine,
+    or no B-roll clip: nothing to avoid or check)."""
+
+    def __init__(self, ctx: Ctx) -> None:
+        from ..screen import tesseract_available  # noqa: PLC0415
+        from .broll import load_spans  # noqa: PLC0415
+
+        self.spans = [s for s in load_spans(ctx) if s.get("clip")] if tesseract_available() else []
+        self.read: dict[int, list] = {}
+        self.probe = "none"
+
+    def _boxes(self, k: int) -> list:
+        if k not in self.read:
+            from ..broll_text import frame_reader, span_text  # noqa: PLC0415
+            from ..screen import ocr_boxes  # noqa: PLC0415
+
+            self.read[k] = span_text([self.spans[k]], frame_reader(), ocr_boxes).get(0, [])
+            self.probe = "tesseract"
+        return self.read[k]
+
+    def _under(self, t0: float, t1: float) -> dict[int, list]:
+        return {
+            k: self._boxes(k)
+            for k, s in enumerate(self.spans)
+            if float(s["out0"]) < t1 and t0 < float(s["out1"]) and Path(str(s["clip"])).is_file()
+        }
+
+    def blocks(self, t0: float, t1: float) -> list[tuple[float, float, tuple]]:
+        """``(out0, out1, padded box)`` of the text under the window (`rushes.broll_text.card_blocks`)."""
+        return card_blocks(self.spans, self._under(t0, t1), t0, t1)
+
+    def overlap(self, box: tuple, t0: float, t1: float) -> float | None:
+        """Share of the card ``box`` on the clips' text while it shows; None without a B-roll text probe."""
+        under = self._under(t0, t1)
+        if not under:
+            return None
+        return max(text_overlap(box, b) for b in under.values())
 
 
 def graphics_gates(doc: dict) -> tuple[dict, dict]:
     """qa's gate on work/graphics.json: ``end_card_full_frame``, a configured end card is drawn (not skipped, unless a
     review hid it), covers the whole frame for its duration (not a corner card over the speaker) and shows its
-    configured title and credit line in full (``want``: not shortened, not lost). No end card configured: no gate."""
-    ends = [c for c in doc.get("cues") or [] if c.get("kind") == "end-card"]
-    lost = [
-        s for s in doc.get("skipped") or [] if s.get("kind") == "end-card" and "hidden by edits.json" not in str(s.get("reason"))
+    configured title and credit line in full (``want``: not shortened, not lost). No end card configured: no gate.
+    ``card_broll_text``: no floating card (a footage credit, a lower third) covers text read inside the B-roll under it
+    (``text_overlap`` per cue, `rushes.broll_text`); not judged when no OCR engine read a clip (``text_probe``)."""
+    on_text = [
+        {"id": c.get("id"), "overlap": c["text_overlap"], "t0": c.get("out0"), "t1": c.get("out1")}
+        for c in doc.get("cues") or []
+        if float(c.get("text_overlap") or 0) > 0
     ]
+    gates, info = _end_card_gates(doc)
+    if doc.get("text_probe", "none") != "none":
+        gates["card_broll_text"] = not on_text
+        if on_text:
+            info["card_broll_text"] = {"covered": on_text[:20]}
+    return gates, info
+
+
+def _end_card_gates(doc: dict) -> tuple[dict, dict]:
+    ends = [c for c in doc.get("cues") or [] if c.get("kind") == "end-card"]
+    excused = ("hidden by edits.json", END_SCREEN_REPLACES, END_SCREEN_SHORT, END_SCREEN_NO_ROOM)
+    lost = [
+        s for s in doc.get("skipped") or [] if s.get("kind") == "end-card" and not any(e in str(s.get("reason")) for e in excused)
+    ]
+    gates, info = end_screen_gate(ends)
     if not ends and not lost:
-        return {}, {}
+        return gates, info
     bad = [{"id": None, "why": f"skipped: {s.get('reason')}"} for s in lost]
     for c in ends:
         b = c.get("box") or {}
@@ -830,4 +1187,53 @@ def graphics_gates(doc: dict) -> tuple[dict, dict]:
         for k, v in (c.get("want") or {}).items():
             if v and str(params.get(k, "")) != str(v):
                 bad.append({"id": c.get("id"), "why": f"{k} {params.get(k)!r} is not the configured {v!r}"})
-    return {"end_card_full_frame": not bad}, ({"end_card": {"bad": bad}} if bad else {})
+    return {"end_card_full_frame": not bad, **gates}, ({"end_card": {"bad": bad}} if bad else {}) | info
+
+
+def _boxes_touch(a: dict, b: dict) -> bool:
+    return a["x"] < b["x"] + b["w"] and b["x"] < a["x"] + a["w"] and a["y"] < b["y"] + b["h"] and b["y"] < a["y"] + a["h"]
+
+
+def end_screen_gate(ends: list[dict]) -> tuple[dict, dict]:
+    """``end_screen_clear`` on the end-card cues that are YouTube end screens (``end_screen`` record): it lasts
+    5-20 s, its sign-off text fits its band in full (wrapped to at most two lines each, ``text_fit``; never cut), the
+    band touches no element area, and over the last shot no more than ``END_SCREEN_FACE_MAX`` of
+    the speaker's face sits under the element areas (a LUMEN backdrop hides the picture; the plain-surface fallback only
+    when the rendered clip is at least ``END_SCREEN_OPAQUE`` opaque there, ``surface_alpha``). No end screen: no gate."""
+    screens = [c for c in ends if c.get("end_screen")]
+    if not screens:
+        return {}, {}
+    bad = []
+    for c in screens:
+        es = c["end_screen"]
+        dur = float(c["out1"]) - float(c["out0"])
+        if not END_SCREEN_MIN_S - 1e-6 <= dur <= END_SCREEN_MAX_S + 1e-6:
+            bad.append({"id": c.get("id"), "why": f"{dur:.2f} s long, YouTube end screens last 5-20 s"})
+        band, params = es.get("text_band"), c.get("params") or {}
+        if (fit := es.get("text_fit")) is not None and not fit.get("fits"):
+            bad.append(
+                {
+                    "id": c.get("id"),
+                    "why": f"the sign-off text does not fit its band in full: {fit.get('title_lines')} title and "
+                    f"{fit.get('subtitle_lines')} subtitle lines at font step {fit.get('size')}, "
+                    f"{fit.get('height_px')} px tall in {fit.get('band_px')} px",
+                }
+            )
+        if band and (params.get("title") or params.get("subtitle")):
+            hit = [s["kind"] for s in es.get("slots") or [] if _boxes_touch(band, s)]
+            if hit:
+                bad.append({"id": c.get("id"), "why": f"the sign-off band touches the {', '.join(hit)} element area"})
+        cover = float(es.get("face_under_slots") or 0.0)
+        if cover > END_SCREEN_FACE_MAX + 1e-9:
+            if es.get("background") == "last_shot":
+                bad.append({"id": c.get("id"), "why": f"{cover:.0%} of the face is under the element areas"})
+            elif es.get("background") == "surface" and float(es.get("surface_alpha", 0.0)) < END_SCREEN_OPAQUE:
+                alpha = float(es.get("surface_alpha", 0.0))
+                bad.append(
+                    {
+                        "id": c.get("id"),
+                        "why": f"{cover:.0%} of the face is under the element areas and the plain surface over it is "
+                        f"only {alpha:.0%} opaque",
+                    }
+                )
+    return {"end_screen_clear": not bad}, ({"end_screen": {"bad": bad}} if bad else {})

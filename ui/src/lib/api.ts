@@ -18,10 +18,18 @@ import type {
   WordsOut,
   FrameIndex,
   FeedbackApplied,
+  DirectionAnswer,
   NewTake,
   ProfileQuestion,
   ProfileRow,
   TakeFiles,
+  DeleteResult,
+  TrashEntry,
+  AiServices,
+  AiTestResult,
+  Hardware,
+  HardwareChoice,
+  SetupCheck,
 } from './types';
 
 export class ApiError extends Error {
@@ -134,6 +142,9 @@ export class Client {
       upload: caps.upload === true,
       example: caps.example === true,
       source_media: caps.source_media === true,
+      projects: caps.projects === true,
+      ai_services: caps.ai_services === true,
+      setup: caps.setup === true,
     };
   }
   takes(): Promise<Take[]> {
@@ -170,6 +181,10 @@ export class Client {
   applyFeedback(take: string, profile: string): Promise<FeedbackApplied> {
     return this.post<FeedbackApplied>(`api/takes/${enc(take)}/feedback/apply`, {}, { profile });
   }
+  /** `rushes feedback parse`: a typed direction as proposed changes in plain words; it writes no feedback or edits. */
+  parseDirection(take: string, profile: string, body: { text: string; at?: number; id?: string; propose?: boolean }): Promise<DirectionAnswer> {
+    return this.post<DirectionAnswer>(`api/takes/${enc(take)}/feedback/parse`, body, { profile });
+  }
   signoff(take: string, profile: string): Promise<SignoffStatus> {
     return this.get<SignoffStatus>(`api/takes/${enc(take)}/signoff`, { profile });
   }
@@ -187,6 +202,37 @@ export class Client {
   }
   peaks(take: string, profile: string, n = 1200): Promise<Peaks> {
     return this.get<Peaks>(`api/takes/${enc(take)}/data/peaks`, { profile, n });
+  }
+  /** The AI services a profile's [llm] could use (report only). */
+  aiServices(profile?: string): Promise<AiServices> {
+    return this.get<AiServices>('api/ai', { profile });
+  }
+  /** One short test request to "local" or an API provider id; nothing is sent when it is not set up. */
+  aiTest(service: string, profile?: string): Promise<AiTestResult> {
+    return this.post<AiTestResult>('api/ai/test', profile ? { service, profile } : { service });
+  }
+  /** Use "none", "local" or a provider (with a model name) from now on; a key is never sent. */
+  aiChoose(service: string, model?: string): Promise<{ service: string }> {
+    return this.post('api/ai/choose', model ? { service, model } : { service });
+  }
+  hardware(): Promise<Hardware> {
+    return this.get<Hardware>('api/hardware');
+  }
+  chooseHardware(choice: Partial<HardwareChoice>): Promise<Hardware> {
+    return this.post<Hardware>('api/hardware', choice);
+  }
+  /** Give up every GPU reservation on this computer; stops no run. */
+  releaseHardware(): Promise<{ released: string[]; kept: string[] }> {
+    return this.post('api/hardware/release');
+  }
+  setup(): Promise<{ done: boolean }> {
+    return this.get('api/setup');
+  }
+  setupDone(): Promise<{ done: boolean }> {
+    return this.post('api/setup');
+  }
+  setupCheck(): Promise<SetupCheck> {
+    return this.post<SetupCheck>('api/setup/check');
   }
   openFolder(take: string, profile: string, what: 'out' | 'run' | 'take' = 'out'): Promise<{ path: string }> {
     return this.post(`api/takes/${enc(take)}/open`, { profile, what });
@@ -223,6 +269,14 @@ export class Client {
   profileSave(answers: Record<string, unknown>, overwrite = false): Promise<{ path: string; name: string }> { return this.post('api/profile/save', { answers, overwrite }); }
   newTake(name: string, existOk = false): Promise<NewTake> { return this.post<NewTake>('api/takes', existOk ? { name, exist_ok: true } : { name }); }
   example(): Promise<NewTake> { return this.post<NewTake>('api/takes/example'); }
+  /** Name a project; null drops the manual name (the video's title shows again). */
+  rename(take: string, profile: string, name: string | null): Promise<{ name: string; source: string }> { return this.post(`api/takes/${enc(take)}/name`, { profile, name }); }
+  /** Delete projects of a take to its trash (dry_run: only the names and the space they take). */
+  deleteProjects(take: string, profiles: string[], opts: { dry_run?: boolean; hide?: boolean } = {}): Promise<DeleteResult> { return this.post<DeleteResult>(`api/takes/${enc(take)}/delete`, { profiles, ...opts }); }
+  /** Remove a take's card from the project list (or bring it back); the footage and runs are never touched (#268). */
+  hideTake(take: string, hidden: boolean): Promise<{ take: string; hidden: boolean; changed: boolean }> { return this.post(`api/takes/${enc(take)}/hide`, { hidden }); }
+  restore(take: string, id: string): Promise<{ profile: string; name: string }> { return this.post(`api/takes/${enc(take)}/restore`, { id }); }
+  trash(): Promise<{ trash: TrashEntry[]; days: number }> { return this.get('api/trash'); }
   files(take: string): Promise<TakeFiles> { return this.get<TakeFiles>(`api/takes/${enc(take)}/files`); }
   source(take: string, name: string): string { return this.url(`media/${enc(take)}/source/${enc(name)}`, {}, true); }
   poster(take: string, name: string): string { return this.url(`media/${enc(take)}/source/${enc(name)}/poster.jpg`, {}, true); }

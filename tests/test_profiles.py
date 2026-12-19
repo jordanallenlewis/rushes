@@ -417,3 +417,14 @@ def test_turning_refine_on_warns():
     assert any("matte.refine = colour" in w and "experimental" in w for w in warnings(prof))
     off = load("talking-head", overrides=["matte.enabled=true"])
     assert not any("matte.refine" in w for w in warnings(off))
+
+
+def test_documented_lumen_and_earshot_provider_keys_validate(tmp_path):
+    (tmp_path / "prov.toml").write_text(
+        '[generate.providers."local:lumen"]\nstyle = "bloom"\nseed = 7\nrender_height = 540\npath = "/opt/lumen"\n'
+        '[generate.providers."local:earshot"]\ncharacter = "calm"\ntheme = "ui"\n'
+        "axes = { bright = 0.5, hard = -0.2, ring = 0, size = 0, space = 0.1, width = 1, energy = -1, motion = 0 }\n"
+    )
+    assert not P.validate(P.load("prov", [str(tmp_path)], validate_it=False))
+    (tmp_path / "bad.toml").write_text('[generate.providers."local:lumen"]\nstyle = "nope"\n')
+    assert P.validate(P.load("bad", [str(tmp_path)], validate_it=False))

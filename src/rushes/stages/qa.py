@@ -25,12 +25,12 @@ family function there, or, for a picture-layer stage with its own ``<stage>_gate
 - ``align_family``: ``align_coverage``: the words aligned on the audio (no stretch spread evenly; a warning under
   ``qa.min_align_coverage``).
 - ``picture_layer_gates``: each picture stage's own gate function on its artifact when that stage ran (matte, skin,
-  bokeh, moves: ``moves_smooth``, ``moves_softness``, ``moves_jump_cuts``, ``moves_cut_step``); never re-implemented here.
+  bokeh, moves: ``moves_smooth``, ``moves_softness``, ``moves_jump_cuts``, ``moves_cut_step``, ``moves_soft_pose``); never re-implemented here.
 - ``notice_family``: notices a stage reports (camoverlay; layout: the face share, stretch and close beat; skin and bokeh when on but nothing was processed), listed
   under ``notices``, never a failure.
 - ``overlay_text_family``: ``overlay_text_size``, every card and chapter label at least ``qa.min_text_px`` (px at 1080
   lines, scaled). ``broll_overlay_fade_family``: ``broll_overlays_fade``, an overlay tied to a fading B-roll shot is at
-  its opacity on every frame of the fade. The graphics stage adds ``end_card_full_frame`` (``PICTURE_LAYER_GATES``).
+  its opacity on every frame of the fade. The graphics stage adds ``end_card_full_frame`` and, for a YouTube end screen, ``end_screen_clear`` (``PICTURE_LAYER_GATES``).
 - ``final_picture_family``: ``final_picture_settled``, the video never ends on a half-finished animation: a graphic that
   reaches the end is rendered settled, and a full-frame end card's last frame is as sharp as a second before.
 - ``overlay_gates``: no overlay over a burned caption, no two overlays over each other at the same time, every overlay
@@ -66,6 +66,7 @@ import numpy as np
 from PIL import Image
 
 from .. import edges as edgelib
+from .. import holds as holdslib
 from .. import trims as trimlib
 from ..artifacts import artifact_names, read_artifact, write_artifact
 from ..audiolab import BOOM_SOURCE_RISE, dynamics_gates, lag_samples, measure, speech_dynamics, tone_ratios
@@ -287,8 +288,14 @@ def harshness_check(r: QARun, wav: Path) -> None:
         r.gates["boom"] = out["sub150_ratio"] <= lim["max_boom"] or delta.get("sub150_ratio", 99.0) <= BOOM_SOURCE_RISE
 
 
-def word_end_drops(env: np.ndarray, words: list, joins: list[float]) -> list[dict]:
-    """Measure loss into the last retained 10 ms frame or across the join itself."""
+def word_end_drops(
+    env: np.ndarray, words: list, joins: list[float], source: Callable[[float, int], np.ndarray | None] | None = None
+) -> list[dict]:
+    """Measure loss into the last retained 10 ms frame or across the join itself.
+
+    ``source(t, n)``: the unedited voice's 10 ms levels for the ``n`` frames from edit time ``t`` on, as if the take
+    had run on past the join (``source_levels``). A release fading on its own into the quiet the cut stage chose
+    is not a loss the edit made: only the drop beyond the source's own (``source_db``) counts (#359)."""
     drops = []
     for join in joins:
         word = next((w for w in reversed(words) if w[0] < join), None)
@@ -301,10 +308,47 @@ def word_end_drops(env: np.ndarray, words: list, joins: list[float]) -> list[dic
             continue
         # A cut can fade the last 30 ms of speech or drop abruptly at the first incoming frame.
         drop = float(before.max() - before[-1])
-        if k < len(env):
-            drop = max(drop, float(before[-1] - env[k]))
-        drops.append({"join_s": join, "word_end_s": end, "drop_db": round(drop, 2)})
+        natural = 0.0
+        src = source((k - len(before)) / 100, len(before) + 1) if source else None
+        if src is not None and len(src) == len(before) + 1:
+            natural = float(src[:-1].max() - src[-2])
+        cross = float(before[-1] - env[k]) if k < len(env) else None
+        if cross is not None and src is not None and len(src) == len(before) + 1:
+            # what the next 10 ms would have lost in the source, uncut: a word the cut ends mid-sound keeps its level
+            cross -= max(0.0, float(src[-2] - src[-1]))
+        lost = max(drop - natural, cross if cross is not None else -math.inf)
+        d = {"join_s": join, "word_end_s": end, "drop_db": round(max(0.0, lost), 2)}
+        if src is not None:
+            d["source_db"] = round(natural, 2)
+        drops.append(d)
     return drops
+
+
+def source_levels(ctx: Ctx, pieces: list[dict]) -> Callable[[float, int], np.ndarray | None] | None:
+    """``word_end_drops``' view of the unedited voice (work/voice.wav): edit time ``t`` -> the 10 ms levels of the
+    ``n`` source frames from there, read through the piece that ends at or after ``t`` (past its end the source runs
+    on, which is what the cut took away). None when there is no source voice or the pieces carry no source times."""
+    import soundfile as sf  # noqa: PLC0415
+
+    voice = ctx.w("voice.wav")
+    if not voice.exists() or not pieces or any("src0" not in p or "out0" not in p for p in pieces):
+        return None
+    sr = sf.info(str(voice)).samplerate
+
+    def levels(t: float, n: int) -> np.ndarray | None:
+        p = next((p for p in pieces if float(p["out1"]) >= t), None)
+        if p is None:
+            return None
+        s = float(p["src0"]) + t - float(p["out0"])
+        a = round(s * sr)
+        if a < 0:
+            return None
+        x, _ = sf.read(str(voice), start=a, frames=round(n * 0.01 * sr), dtype="float32", always_2d=True)
+        if len(x) < round(n * 0.01 * sr):
+            return None
+        return trimlib.envelope(x, sr, 0.01)[:n]
+
+    return levels
 
 
 def dialogue_change(master: np.ndarray, voice: np.ndarray, sr: int, words: list) -> float | None:
@@ -362,8 +406,9 @@ def delivery_audio_gates(r: QARun, wav: Path, env: np.ndarray) -> None:
         from .audio import _words_out
 
         words = _words_out(r.ctx, r.edl["pieces"], set(r.edl.get("trimmed_words") or []))
+    end_card_music_gate(r, env, offset, words)
     joins = [p["out1"] for p in r.edl["pieces"][:-1]]
-    drops = word_end_drops(env[round(offset * 100) :], words, joins)
+    drops = word_end_drops(env[round(offset * 100) :], words, joins, source_levels(r.ctx, r.edl["pieces"]))
     if drops:
         r.info["word_end_drops"] = drops
         r.gates["word_endings"] = all(d["drop_db"] <= 15 for d in drops)
@@ -457,8 +502,9 @@ def sting_clear_of_speech_gate(r: QARun, envelope: np.ndarray) -> None:
     span = _intro_master_range(r)
     if span is None or not r.words_out or not len(envelope):
         return
-    boundary = span[0] / r.fps
-    before = [float(w[1]) for w in r.words_out if float(w[1]) <= boundary + 1e-6]
+    boundary = span[0] / r.fps  # master time; the output words are in edit time, after what the master carries in front
+    offset = master_offset_s(r.edl, r.master_json)
+    before = [float(w[1]) + offset for w in r.words_out if float(w[1]) + offset <= boundary + 1e-6]
     if not before:
         return
     word_end = max(before)
@@ -476,6 +522,129 @@ def sting_clear_of_speech_gate(r: QARun, envelope: np.ndarray) -> None:
         "window_level_dbfs": round(level, 1),
         "floor_dbfs": round(floor, 1),
     }
+
+
+END_CARD_RELEASE_S = 0.12  # an end card starts at least this long after the last word (as a sting, #90)
+
+
+def end_card_speech_check(cues: list[dict], words: list, release: float = END_CARD_RELEASE_S) -> tuple[bool | None, dict]:
+    """``end_card_clear_of_speech``: the end card (``graphics.json`` cue of kind ``end-card``, edit time) starts at least
+    ``release`` after the last word before it and no word (``words_out``, ``[t0, t1, text]``) plays under it. ``(None,
+    {})`` without an end card or words."""
+    ends = [c for c in cues if c.get("kind") == "end-card"]
+    if not ends or not words:
+        return None, {}
+    t0, t1 = float(ends[-1]["out0"]), float(ends[-1]["out1"])
+    under = [w for w in words if float(w[1]) > t0 - release + 1e-3 and float(w[0]) < t1]
+    last = max((float(w[1]) for w in words if float(w[0]) < t1), default=None)
+    info = {
+        "card_s": round(t0, 3),
+        "last_word_end_s": round(last, 3) if last is not None else None,
+        "gap_ms": round((t0 - last) * 1000, 1) if last is not None else None,
+        "under": [{"t0": round(float(w[0]), 3), "text": str(w[2]) if len(w) > 2 else ""} for w in under][:10],
+    }
+    return not under, info
+
+
+def end_card_clear_of_speech_gate(r: QARun) -> None:
+    """``end_card_clear_of_speech`` (`end_card_speech_check`) on ``work/graphics.json``; a warning only when the profile
+    allows speech under the end card (``qa.end_card_over_speech``)."""
+    doc = r.art("work/graphics.json", "graphics", {}) or {}
+    ok, info = end_card_speech_check(doc.get("cues") or [], r.words_out)
+    if ok is None:
+        return
+    r.gates["end_card_clear_of_speech"] = ok
+    r.info["end_card_clear_of_speech"] = info
+    if r.Q.get("end_card_over_speech", False):
+        r.warn_only.add("end_card_clear_of_speech")
+
+
+END_CARD_BED_DB = 30.0  # dB: under the end card a music bed plays at most this far under the speech (else: silent)
+END_CARD_CLOSE_DB = 15.0  # dB: the bed's last 50 ms sit at least this far under its level on the card (a fade, not a stop)
+
+
+def music_at_end(aj: dict) -> bool:
+    """The audio stage's mix ends on a music bed (``work/audio.json``): an explicit ``audio.music`` bed in either
+    chain, or the soundscape's track for the last section (``sound.music_where`` may leave the outro without one)."""
+    if "music" in (aj.get("tail") or {}):
+        return bool(aj["tail"]["music"])
+    if (aj.get("stages") or {}).get("music") or any(str(s).startswith("music bed") for s in aj.get("steps") or []):
+        return True
+    music = [d for d in (aj.get("sound") or {}).get("decisions") or [] if d.get("kind") == "music"]
+    return bool(music) and bool(max(music, key=lambda d: float(d.get("t1") or 0.0)).get("chosen"))
+
+
+def end_card_music_check(env: np.ndarray, card: tuple[float, float], words: list, hop: float = 0.01) -> tuple[bool, dict]:
+    """``end_card_music``: with a music bed, the end card (``card``, master time) is not silent and the bed closes
+    cleanly. ``env``: the master's RMS level per ``hop`` (dBFS); ``words``: ``(t0, t1)`` in master time. The card's
+    first half (median, where the closing fade has barely begun) must sit within ``END_CARD_BED_DB`` of the speech's
+    median level, and its last 50 ms ``END_CARD_CLOSE_DB`` under that: the bed faded out instead of stopping."""
+    t0, t1 = card
+    n = len(env)
+
+    def span(a: float, b: float) -> np.ndarray:
+        i, j = max(0, min(n, round(a / hop))), max(0, min(n, round(b / hop)))
+        return env[i:j]
+
+    speech = np.concatenate([span(float(a), float(b)) for a, b in words] or [np.zeros(0)])
+    first = span(t0, t0 + max(0.3, (t1 - t0) / 2))
+    close = span(t1 - 0.05, t1)
+    if not speech.size or not first.size or not close.size:
+        return True, {"skipped": "no speech or no card in the master's audio"}
+    sp, lv, end = float(np.median(speech)), float(np.median(first)), float(np.max(close))
+    audible = lv >= sp - END_CARD_BED_DB
+    clean = end <= lv - END_CARD_CLOSE_DB
+    info = {
+        "card_s": [round(t0, 3), round(t1, 3)],
+        "speech_dbfs": round(sp, 1),
+        "card_dbfs": round(lv, 1),
+        "floor_dbfs": round(sp - END_CARD_BED_DB, 1),
+        "close_dbfs": round(end, 1),
+        "silent": not audible,
+        "abrupt": audible and not clean,
+    }
+    return audible and clean, info
+
+
+def end_card_music_gate(r: QARun, env: np.ndarray, offset: float, words: list) -> None:
+    """``end_card_music`` (`end_card_music_check`) on the delivered audio, when the run has a music bed
+    (``work/audio.json``) and an end card (``work/graphics.json``)."""
+    if not music_at_end(r.art("work/audio.json", "audio", {}) or {}):
+        return
+    cues = [c for c in (r.art("work/graphics.json", "graphics", {}) or {}).get("cues") or [] if c.get("kind") == "end-card"]
+    if not cues or not words:
+        return
+    card = (float(cues[-1]["out0"]) + offset, min(float(cues[-1]["out1"]) + offset, len(env) / 100))
+    ok, info = end_card_music_check(env, card, [(float(w[0]) + offset, float(w[1]) + offset) for w in words])
+    r.gates["end_card_music"] = ok
+    r.info["end_card_music"] = info
+
+
+def sfx_speech_check(events: list[dict], words: list, tol: float = 1e-3) -> tuple[bool | None, dict]:
+    """``sfx_clear_of_speech``: no placed sound (``sfx.json`` events with their ``span``, edit time) overlaps a word
+    (``words_out``). ``(None, {})`` without placed sounds that record a span."""
+    spans = [e for e in events if e.get("span")]
+    if not spans:
+        return None, {}
+    on = []
+    for e in spans:
+        a, b = float(e["span"][0]), float(e["span"][1])
+        hit = next((w for w in words if float(w[0]) < b - tol and a + tol < float(w[1])), None)
+        if hit is not None:
+            on.append({"id": e.get("id"), "ref": e.get("ref"), "span": e["span"], "word": str(hit[2]) if len(hit) > 2 else ""})
+    return not on, {"sounds": len(spans), "on_speech": on[:10]}
+
+
+def sfx_clear_of_speech_gate(r: QARun) -> None:
+    """``sfx_clear_of_speech`` (`sfx_speech_check`) on ``work/sfx.json``."""
+    doc = r.art("work/sfx.json", "sfx", {}) or {}
+    if "sfx" in (r.ctx.p("stages.skip") or []):
+        return
+    ok, info = sfx_speech_check(doc.get("events") or [], r.words_out)
+    if ok is None:
+        return
+    r.gates["sfx_clear_of_speech"] = ok
+    r.info["sfx_clear_of_speech"] = info
 
 
 def flat_frame_indices(frames: np.ndarray, max_std: float = 1.5, max_range: float = 5.0) -> list[int]:
@@ -783,6 +952,7 @@ def broll_picture_gate(r: QARun) -> None:
             "motion": mot,
             "still": bool(pic["still"]) if "still" in pic else mot < still_below,
             "push": pic.get("push"),
+            "focus": bool((pic.get("focus") or {}).get("moves")),
             "bars": bars,
         }
         shown.append(row)
@@ -1177,6 +1347,49 @@ def caption_sentences_check(
     return not bad, {"cues": checked, "crossing": bad[:20]}
 
 
+def caption_picture_gate(r: QARun, cj: dict) -> None:
+    """``caption_picture``: no burned cue shows a flash (under ``MIN_FLASH_S``) over a picture it does not belong to: a
+    B-roll change (``broll.json`` spans, ``captions.picture_changes``) a few frames after the cue starts or before it
+    ends (the captions stage moves such edges onto the change, ``captions.align_to_pictures``). ``info.caption_picture``
+    lists every cue a change splits with the shorter part (``sliver``)."""
+    from .captions import picture_changes, picture_slivers  # noqa: PLC0415
+
+    cues = cj.get("cues") or []
+    spans = (r.art("work/broll.json", "broll", {}) or {}).get("spans") or []
+    if cj.get("mode") in ("emphasis", "off") or not cues or not spans:
+        return
+    split = picture_slivers([(float(c["t0"]), float(c["t1"])) for c in cues], picture_changes(spans), 0.5 / r.fps)
+    rows = [{"t0": cues[k]["t0"], "change": b, "sliver": s, "text": cues[k]["text"].replace("\n", " ")} for k, b, s in split]
+    r.info["caption_picture"] = rows[:20]
+    r.gates["caption_picture"] = not any(x["sliver"] < MIN_FLASH_S for x in rows)
+
+
+def caption_broll_text_gate(r: QARun, cj: dict) -> None:
+    """``caption_broll_text``: no burned cue covers text inside the B-roll under it (a year counter, an axis, a legend:
+    ``rushes.broll_text``, read by the captions stage, ``placement.cues[].text_overlap``) unless the stage recorded
+    that no clear baseline existed (its ``warning``). Skipped, with ``info.caption_broll_text.probe = "none"``, when no
+    OCR engine read the clips."""
+    pl = cj.get("placement") or {}
+    probe = pl.get("text_probe")
+    if probe is None:
+        return
+    rows = [c for c in pl.get("cues") or [] if c.get("text_overlap") is not None]
+    texty = [w for w in pl.get("warnings") or [] if "text inside the B-roll" in str(w)]
+    covered = [
+        {"t0": c["t0"], "t1": c["t1"], "overlap": c["text_overlap"]}
+        for c in rows
+        if float(c["text_overlap"]) > 0 and not any(f"{float(c['t0']):.2f}-" in w for w in texty)
+    ]
+    r.info["caption_broll_text"] = {
+        "probe": probe,
+        "lifted": pl.get("text_lifted", 0),
+        "covered": covered[:20],
+        "no_clear_baseline": texty[:20],
+    }
+    if probe != "none":
+        r.gates["caption_broll_text"] = not covered
+
+
 def caption_sentences_gate(r: QARun) -> None:
     """``caption_sentences`` on the captions stage's cues (`caption_sentences_check`)."""
     from .captions import _wk, output_words, sentence_starts, source_indices  # noqa: PLC0415
@@ -1242,6 +1455,7 @@ def edit_gates(r: QARun) -> None:
         if (plat.get("aspect") == "9:16") == (H > W) and plat.get("max_duration_s"):
             r.gates[f"platform_{name}"] = r.duration <= float(plat["max_duration_s"])
     r.gates["edl_valid"] = not r.edl.get("reject")
+    scene_cut_in_piece_gate(r)
     scan = r.art("work/scan.json", "scan", {"review": []})
     r.gates["scan_clean"] = not scan.get("review")
     if scan.get("redacted"):  # on-screen hits the render blurred: listed with what they were, masked, never the text
@@ -1255,6 +1469,8 @@ def edit_gates(r: QARun) -> None:
     r.info.update(tinfo)
     r.gates["caption_timing"] = ok
     caption_sentences_gate(r)
+    caption_picture_gate(r, cj)
+    caption_broll_text_gate(r, cj)
     if note := caption_fast_notice(tinfo, float(ctx.p("captions.max_cps", 17.0))):
         r.notices.append(note)  # a warning, never a failure: the speech itself outruns the reading speed
     if note := caption_rows_notice(tinfo, int(ctx.p("captions.lines", 1))):
@@ -1263,6 +1479,20 @@ def edit_gates(r: QARun) -> None:
     hard, soft = lint_text(text, ctx.p("lint.banned") or [], ctx.p("lint.soft") or [])
     r.info["lint_hard"], r.info["lint_soft"] = hard, soft
     r.gates["lint"] = not hard
+
+
+def scene_cut_in_piece_gate(r: QARun) -> None:
+    """A kept piece whose source range crosses a hard picture cut into another shot (a transition, a card) with no
+    picture hold over it shows that shot in the master (``rushes.holds``)."""
+    main = ((r.art("work/analysis.json", "analysis", {}) or {}).get("rushes") or {}).get("main") or {}
+    scenes = [float(x["t"]) for x in main.get("scenes") or []]
+    if not scenes:
+        return
+    fps = float(r.edl.get("out_fps") or r.edl.get("fps") or r.fps)
+    pieces = [p for p in r.edl.get("pieces") or [] if p.get("rush", "main") == "main"]
+    bad = holdslib.unheld_crossings(pieces, fps, scenes, main.get("faces") or [], main.get("activity") or [])
+    r.info["scene_cut_in_piece"] = bad[:20]
+    r.gates["scene_cut_in_piece"] = not bad
 
 
 DISFLUENCY_GATES = ("captions_no_fillers", "edit_no_repeats", "edit_no_doubles")
@@ -1588,9 +1818,18 @@ def _alpha_health_pictures(path: Path):  # noqa: ANN202 - iterator of HxWx3 uint
 
 
 def _alpha_health_rows(  # noqa: ANN001
-    name: str, frames, total: int, pictures=None, picture_filter=None, samples: list[np.ndarray] | None = None, visible=None
+    name: str,
+    frames,
+    total: int,
+    pictures=None,
+    picture_filter=None,
+    samples: list[np.ndarray] | None = None,
+    visible=None,
+    strands: bool = False,
 ) -> list[dict]:
-    """Health records for at most 12 evenly spaced frames from one alpha stream; ``samples`` collects those alphas."""
+    """Health records for at most 12 evenly spaced frames from one alpha stream; ``samples`` collects those alphas.
+    ``strands`` adds the unsupported low-alpha strand residue (`rushes.picture.strands.strand_residue`) where the
+    camera picture is known."""
     from ..picture.alpha_health import interior_dips  # noqa: PLC0415
 
     wanted = _sample_indices(total)
@@ -1603,7 +1842,12 @@ def _alpha_health_rows(  # noqa: ANN001
             if picture is not None and picture_filter is not None:
                 picture = picture_filter(alpha, picture)
             mask = visible(i, alpha.shape) if visible else None
-            rows.append({"file": name, "frame": i, **interior_dips(alpha, picture, visible=mask)})
+            row = {"file": name, "frame": i, **interior_dips(alpha, picture, visible=mask)}
+            if strands and picture is not None:
+                from ..picture.strands import strand_residue  # noqa: PLC0415
+
+                row.update(strand_residue(alpha, picture))
+            rows.append(row)
     return rows
 
 
@@ -1656,12 +1900,30 @@ def interior_alpha_family(r: QARun) -> None:
             picture_path = piece_file(r.ctx, matte.get("role") or "main", key)
             pictures = _alpha_health_pictures(picture_path) if picture_path.exists() else None
             matte_rows += _alpha_health_rows(
-                path.name, read_alpha(path), int(rec.get("frames") or 0), pictures, visible=functools.partial(visible, rec)
+                path.name,
+                read_alpha(path),
+                int(rec.get("frames") or 0),
+                pictures,
+                visible=functools.partial(visible, rec),
+                strands=True,
             )
     if matte_rows:
         ok, info = _alpha_health_result(matte_rows, "matte_interior_dips")
         r.gates["matte_interior_dips"] = ok
         r.info["matte_interior_dips"] = info
+    strand_rows = [row for row in matte_rows if "strand_fraction" in row]
+    if strand_rows:
+        from ..picture.strands import RESIDUE_LIMIT  # noqa: PLC0415
+
+        bad = [row for row in strand_rows if float(row["strand_fraction"]) > RESIDUE_LIMIT]
+        worst = max(strand_rows, key=lambda row: float(row["strand_fraction"]))
+        r.gates["matte_strands"] = not bad
+        r.info["matte_strands"] = {
+            "samples": len(strand_rows),
+            "limit": RESIDUE_LIMIT,
+            "worst": {k: worst[k] for k in ("file", "frame", "strand_fraction", "strand_pixels")},
+            "failures": [{k: row[k] for k in ("file", "frame", "strand_fraction", "strand_pixels")} for row in bad[:30]],
+        }
 
     overlay_rows = []
     fragment_rows = []
@@ -2261,17 +2523,28 @@ def caption_band_gate(placement: dict, overlays: list[dict], H: int) -> tuple[bo
     """``caption_band``: with a reserved caption band (``placement["band"]``, ``captions.place = "band"``) every cue's
     baseline is the band's, within ``BAND_TOLERANCE_PX`` x ``H / 1080`` px, and no floating overlay box (full-frame
     pictures and caption-layer entries aside) enters the band while a caption is on screen. A cut-out is checked
-    against each actual cue box instead of the whole band. ``(None, {})`` when no band was reserved (no gate)."""
+    against each actual cue box instead of the whole band. ``(None, {})`` when no band was reserved (no gate).
+
+    One move is the captions stage's own and is not drift: a cue it raised clear of text inside the B-roll under it
+    (``lifted = "broll_text"``, `rushes.broll_text.lift_for_text`: a year counter, an axis, a legend the band would
+    hide), at most ``MAX_LIFT`` above the band's baseline, never lower. Those cues are listed in ``lifted`` and
+    their actual boxes are checked for overlays as well as the band (the room above the band is not reserved, so an
+    overlay placed there after the lift would cover them). ``caption_broll_text`` judges the lift itself."""
+    from ..broll_text import MAX_LIFT  # noqa: PLC0415
+
     if not placement.get("band"):
         return None, {}
     band = Band.from_dict(placement["band"])
     tol = BAND_TOLERANCE_PX * H / 1080
+
+    def text_lift(c: dict) -> bool:
+        rise = band.baseline - float(c["baseline"])
+        return c.get("lifted") == "broll_text" and bool(c.get("box")) and 0 < rise * H <= MAX_LIFT * H + tol
+
     cues = [c for c in placement.get("cues") or [] if "baseline" in c]
-    drift = [
-        {"t0": round(float(c["t0"]), 3), "baseline_px": round(float(c["baseline"]) * H, 1)}
-        for c in cues
-        if abs(float(c["baseline"]) - band.baseline) * H > tol + 1e-6
-    ]
+    off = [c for c in cues if abs(float(c["baseline"]) - band.baseline) * H > tol + 1e-6]
+    lifted = [{"t0": round(float(c["t0"]), 3), "baseline_px": round(float(c["baseline"]) * H, 1)} for c in off if text_lift(c)]
+    drift = [{"t0": round(float(c["t0"]), 3), "baseline_px": round(float(c["baseline"]) * H, 1)} for c in off if not text_lift(c)]
     intrusions = []
     for o in overlays:
         if not o.get("box") or o.get("layer") in {"base", "caption"} or _full_frame(_box(o["box"])):
@@ -2279,9 +2552,11 @@ def caption_band_gate(placement: dict, overlays: list[dict], H: int) -> tuple[bo
         for c in cues:
             t0, t1 = max(float(c["t0"]), float(o["out0"])), min(float(c["t1"]), float(o["out1"]))
             cutout = o.get("kind") == "camera" and o.get("style") == "cutout"
-            target = _box(c["box"]) if cutout and c.get("box") else band.box
-            overlay_box = o.get("content") if cutout and o.get("content") else o["box"]
-            if t1 > t0 and _inter(target, _box(overlay_box)) > EPS_AREA:
+            targets = [_box(c["box"])] if cutout and c.get("box") else [band.box]
+            if not cutout and c.get("box") and text_lift(c):
+                targets.append(_box(c["box"]))
+            overlay_box = _box(o.get("content") if cutout and o.get("content") else o["box"])
+            if t1 > t0 and any(_inter(target, overlay_box) > EPS_AREA for target in targets):
                 intrusions.append({"overlay": o["id"], "owner": o.get("owner"), "t0": round(t0, 3), "t1": round(t1, 3)})
                 break
     info = {
@@ -2290,6 +2565,7 @@ def caption_band_gate(placement: dict, overlays: list[dict], H: int) -> tuple[bo
         "tolerance_px": round(tol, 3),
         "cues": len(cues),
         "drift": drift[:50],
+        "lifted": lifted[:50],
         "intrusions": intrusions[:50],
     }
     return not drift and not intrusions, info
@@ -2555,6 +2831,8 @@ GATE_FAMILIES: list[Callable[[QARun], None]] = [
     lip_sync_gate,
     screen_master_gates,
     edit_gates,
+    end_card_clear_of_speech_gate,
+    sfx_clear_of_speech_gate,
     disfluency_family,
     align_family,
     edges_gates,
@@ -2885,22 +3163,10 @@ def _inputs(ctx: Ctx) -> list[Path]:
     return inputs
 
 
-def shorts_need_mezzanine(ctx: Ctx) -> bool:
-    """A reframed Short (``shorts.fit = "reframe"``) is built from the mezzanine: keep it for the shorts stage."""
-    return (
-        ctx.p("shorts.enabled", True) is not False
-        and int(ctx.p("shorts.count", 0) or 0) > 0
-        and ctx.p("shorts.fit", "reframe") == "reframe"
-        and "shorts" not in (ctx.p("stages.skip") or [])
-    )
-
-
 def cleanup_after_pass(ctx: Ctx) -> None:
-    """ADR 0006: the render's parts go once the master passed, and so does the mezzanine, unless
-    ``render.keep_mezzanine`` is set or a reframed Short still needs it (the shorts stage removes it at its end)."""
+    """ADR 0006: the render's parts go once the master passed. The mezzanine is not qa's to remove: a reframed Short may
+    be reading it beside the render, so the runner removes it at the end of the run (``mezzanine.release_after_run``)."""
     shutil.rmtree(ctx.w("render"), ignore_errors=True)
-    if not ctx.p("render.keep_mezzanine", False) and not shorts_need_mezzanine(ctx):
-        shutil.rmtree(ctx.w(MEZZ_DIR), ignore_errors=True)
 
 
 @stage(
@@ -2910,9 +3176,8 @@ def cleanup_after_pass(ctx: Ctx) -> None:
         *("qa", "audio.target_lufs", "render.width", "render.height", "captions.max_chars", "lint", "platforms"),
         *("captions.min_duration", "captions.max_duration", "captions.max_cps", "captions.min_gap_frames"),
         "captions.max_late",
-        "render.keep_mezzanine",
         "render.intro",
-        *("shorts.enabled", "shorts.count", "shorts.fit", "stages.skip"),
+        "stages.skip",
         "audio.chain",
         "picture.layout",
         *("broll.fit", "broll.max_static_s", "broll.static_motion"),
@@ -2923,7 +3188,7 @@ def cleanup_after_pass(ctx: Ctx) -> None:
     outputs=["out/qa.json"],
     tool="ffmpeg",
     needs=_needs,
-    # on a pass it also removes work/mezz/ and work/render/: a removal, not a write (nothing after qa reads them)
+    # on a pass it also removes work/render/: a removal, not a write (nothing after qa reads it)
     writes=["out/contact.jpg", "work/qa_audio.wav"],
 )
 def qa(ctx: Ctx) -> None:

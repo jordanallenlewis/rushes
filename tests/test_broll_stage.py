@@ -13,7 +13,9 @@ ffmpeg_only = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs f
 
 
 def _ff(*args) -> None:  # noqa: ANN002
-    subprocess.run(["ffmpeg", "-v", "error", "-y", *map(str, args)], check=True, capture_output=True)
+    from .conftest import atomic_ffmpeg
+
+    atomic_ffmpeg(Path(args[-1]), *args[:-1])  # the last argument is the output; written atomically
 
 
 def _aroll(path: Path, seconds: float, size: str = "320x180", colour: str = "blue") -> Path:
@@ -343,7 +345,7 @@ def test_review_pack_lists_the_span_and_a_reject_vetoes_exactly_it(tmp_path, mon
     assert r["edits"]["broll"] == [{"insert": "map", "t": round(sp["src"], 3), "hide": True}]
     assert fb.apply(p, doc, r["edits"], graphics_anchors={})["edits"] == r["edits"]  # idempotent
     errs = fb.check_entry({"id": e["id"], "action": "change", "params": {}}, fb._index(p))
-    assert errs and "approve or reject" in " ".join(errs)
+    assert errs and "it takes hold, time" in " ".join(errs)  # a span's length and start, never params (#453)
 
     ctx = Ctx(take=take, outdir=out, profile=load(str(tmp_path / "br.toml"), hardware="cpu"))
     st = load_stages()
@@ -467,3 +469,36 @@ def test_master_flash_gate_checks_both_sides_of_borders_with_intro(tmp_path):
     broll_picture_gate(r)
     assert not r.gates["broll_no_flash"]
     assert r.info["broll_flash_frames"] == [14, 25, 36]
+
+
+@ffmpeg_only
+def test_material_style_carries_the_aroll_shape_into_the_insert(tmp_path):
+    """transitions.style = material (rushes#297): a yellow panel on the A-roll (left) and one in the insert (right).
+    The insert enters with its panel on the A-roll panel and moves it to its own place; the overlay fade is baked into
+    the clip's alpha, and broll.json records both matched seams."""
+    from rushes.artifacts import read_artifact
+
+    take = _take(tmp_path)
+    _ff("-f", "lavfi", "-i", "color=c=blue:s=320x180:r=30:d=10,drawbox=x=40:y=60:w=60:h=44:color=yellow:t=fill",
+        "-f", "lavfi", "-i", "sine=frequency=300:duration=10", "-shortest", "-c:v", "libx264", "-preset", "ultrafast",
+        "-pix_fmt", "yuv420p", "-c:a", "aac", take / "cam.mp4")  # fmt: skip
+    _ff("-f", "lavfi", "-i", "color=c=0x202040:s=640x360:r=30:d=2,drawbox=x=400:y=150:w=120:h=88:color=yellow:t=fill",
+        "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", take / "screen-map.mp4")  # fmt: skip
+    out = _run(tmp_path, take, "transitions.style=material")
+    sp = read_artifact(out / "work" / "broll.json", "broll")["spans"][0]
+    assert set(sp["seams"]) == {"in", "out"} and sp["seams"]["in"]["frames"] == 12
+    assert sp["fade_in"] == pytest.approx(12 / 30)
+    ov = read_artifact(out / "work" / "overlays" / "broll.json", "overlays")["overlays"][0]
+    assert not (ov.get("fade") or {}).get("in")  # the clip carries the entrance in its alpha
+    fr = _frames(out / "out" / "master.mp4")
+    lead = int(read_artifact(out / "out" / "master.json", "master").get("intro_frames") or 0)
+    f0 = sp["f0"] + lead
+
+    def yellow(f: np.ndarray, x: int, y: int) -> bool:
+        r, g, b = f[y - 2 : y + 3, x - 2 : x + 3].reshape(-1, 3).mean(0)
+        return r > 170 and g > 170 and b < 110
+
+    assert yellow(fr[f0 - 1], 70, 82) and not yellow(fr[f0 - 1], 230, 97)  # the A-roll panel before the seam
+    assert yellow(fr[f0 + 6], 150, 90)  # halfway: the insert's panel is between the two places, fully opaque
+    assert not yellow(fr[f0 + 6], 70, 82)
+    assert yellow(fr[f0 + 20], 230, 97) and not yellow(fr[f0 + 20], 150, 90)  # at rest in its own place

@@ -56,6 +56,25 @@ end_card = { template = "end-card/clean", title = "Thanks for watching", subtitl
   It fades in over the last shot in 0.5 s and covers the whole frame; captions of any last words stay on top. Use the
   subtitle for a footage credit (`subtitle = "Footage: ..."`): qa's `end_card_full_frame` gate fails an end card that
   was skipped, drawn smaller than the frame, or had its title or credit cut short.
+- **YouTube end screen** (instead of an end card): most YouTube videos end on the channel's own end-screen elements
+  (a "watch next" video or playlist and the subscribe button) over the last seconds, with the music carrying under
+  them. `end_screen` draws the background for them and keeps their areas clear:
+
+  ```toml
+  end_screen = { layout = "video+subscribe", side = "auto", hold = 12.0, title = "", subtitle = "", background = "auto" }
+  ```
+
+  `layout` is `video+subscribe` or `2videos+subscribe` (YouTube Studio's templates; `none`, the default, ends the video
+  on its last shot). The last shot keeps playing under a soft grade with a slow drifting light; with
+  `graphics.backdrop = "lumen"` (or `background = "lumen"`) a LUMEN backdrop replaces it. `side = "auto"` puts the video
+  element on the side clear of the speaker's face; a face that would sit under the elements either way is hidden by the
+  LUMEN backdrop when it is installed, else by an opaque plain surface. An optional `title`/`subtitle` sign-off sits in the band
+  above the elements. The end screen starts after the last word and the cut's tail beat, like the end card, and the
+  cut holds the last picture for its `hold` (5-20 s); with less picture than 5 s after the speech, or on a video under 25 s (YouTube's minimum), there is none and a notice says why. The YouTube Data
+  API cannot place end-screen elements, so `out/meta.json` `end_screen` lists each element's position and size (as a
+  percentage of the frame) and the start and end time, and `rushes publish` prints them as a checklist for YouTube
+  Studio (Editor > End screen). qa's `end_screen_clear` gate checks the length, that the title and subtitle show in full (they wrap to at most two lines each and step down a size to fit the band; nothing is shortened), the text and the face (over a plain surface it measures the rendered
+  clip's opacity under the elements). The example channel profile `examples/profiles/example-tutorials.toml` turns it on.
 - **Title card**: `title_card = { template = "title-card/clean", title = "...", subtitle = "...", hold = 3.5 }` opens
   the video. With `lower_third.at = "after_title"` the lower third waits for the first sentence after it.
 - **Stat callouts**: a big figure and a label when a number is spoken, at its first mention that can be shown:
@@ -83,6 +102,47 @@ accent_color = "#F2C14E"    # kept off text where it would read under 4.5:1
 ```
 
 The same font is used by the thumbnails, so cards and thumbnails match.
+
+## 4. Optional: the Cinetic renderer
+
+[Cinetic](https://github.com/Leonxlnx/cinetic) by Leonxlnx (MIT) is a motion-design toolkit for coding agents. Its
+Studio's type tools shape a line with HarfBuzz, centre it optically and bring each word into its final slot. With it,
+`graphics/cinetic` draws the same cards (lower third, chapter, link, stat, title and end cards): words arrive 3 to 4
+frames apart with a short focus shift, one accent stroke opens under the title, and the card leaves in 0.3 s.
+
+Rushes does not include or copy any Cinetic code. Install it from its upstream, then the extra Rushes needs to call it:
+
+```bash
+npx skills add Leonxlnx/cinetic --skill cinetic-studio   # or copy skills/cinetic-studio from the Cinetic repository
+uv pip install 'rushes[cinetic]'                         # skia-python (BSD-3-Clause) and uharfbuzz (Apache-2.0)
+export RUSHES_CINETIC_DIR=/path/to/cinetic-studio         # only if it is not in an agent skills folder
+```
+
+Once it is installed, `graphics.engine = "auto"` (the default) draws with it.
+
+```toml
+[graphics]
+enabled = true
+
+[graphics.params]
+palette = ["#f2c14e", "#ededef", "#8b8b95"]   # the stroke's colours; empty: the brand accent, else the Rushes palette
+endscreen_layout = "video+subscribe"           # or "2videos+subscribe"
+```
+
+- **End screen.** An end card drawn on the whole frame becomes a YouTube end screen: the closing line sits in the band
+  above the end-screen elements, and the areas for the elements you add in YouTube Studio (watch-next videos,
+  subscribe) stay transparent, so the video (and your camera overlay) shows through. YouTube allows end screens of
+  5 to 20 s on videos of at least 25 s.
+- **Fonts.** Cinetic shapes TrueType or OpenType files: the brand's `font_dir` is used when it holds a `.ttf` or
+  `.otf`, else the system's sans-serif (fontconfig).
+- **Cards Cinetic does not draw.** The subscribe click, the end-screen sign-off (`end-screen/clean`) and source cards
+  are drawn by the built-in renderer. With `graphics.engine = "graphics/cinetic"` the run says so once per card
+  kind (a `notice`); it never fails because of it.
+- **Without Cinetic** the built-in renderer draws the cards, and `out/features.json` `tools` says so with the install
+  command. A profile that names `graphics/cinetic` gets a `notice` too. To keep the built-in look, set
+  `graphics.engine = "graphics/hyperframes"`.
+
+Credit: Cinetic is MIT licensed, copyright Leonxlnx; see its LICENSE in your install.
 
 ## Where cards go
 

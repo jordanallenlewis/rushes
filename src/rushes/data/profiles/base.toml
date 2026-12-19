@@ -20,6 +20,8 @@ codec = "h264"
 quality = 20
 max_memory_gb = 0
 remote = "auto"
+missing = "fallback"
+reserve = "run"
 remote_families = []
 remote_busy = "wait"
 remote_wait_max = 1800
@@ -56,8 +58,11 @@ workers = 0
 [transcribe]
 engine = "auto"
 model = "small"
+english_only = true  # English takes load small.en (tiny/base/small/medium)
 whisper_cpp_model = ""
 language = "en"
+vocabulary = []  # names and terms sent to the recogniser (with lint.proper spellings)
+batched = "auto"  # faster-whisper batched decoding over padded speech clips: auto = CUDA only
 sentence_gap = 1.6
 verbatim = "auto"
 align = "auto"
@@ -94,6 +99,8 @@ strip_style = "pill"
 
 [cut]
 engine = "words"
+selector = "off"             # earned-value: drop sentences that do not pay for their screen time (opt-in)
+selector_density = 0.015
 max_pause = 0.9              # a natural rhythm, not maximum tightness: shorter pauses stay as spoken
 pre_roll = 0.35
 post_roll = 0.45
@@ -165,6 +172,8 @@ compress = true
 deess = false
 music = ""
 music_duck_db = 18.0
+music_generate = ""
+music_generate_s = 60.0
 chain = "voice"
 eq = []
 deplosive = true
@@ -202,6 +211,8 @@ sfx = "off"
 sfx_on = ["graphics"]
 sfx_max_per_min = 1
 sfx_mute = []
+sfx_source = "auto"
+sfx_character = "neutral"
 
 [matte]
 enabled = false
@@ -223,6 +234,8 @@ strength = 0.3
 feather = 0.015
 redness = 0.7
 protect_beard = false
+work_height = 0      # lines; 0 = the source size. 1080: a 4K source is retouched at 1080 lines, applied at 4K
+device = "auto"
 
 [bokeh]
 enabled = false
@@ -242,13 +255,25 @@ min_gap_s = 15.0
 lead_s = 0.2
 merge_gap_s = 2.0
 join_guard_s = 0.3
-transition_s = 0.4
+min_on_screen_s = 2.5
+transition_s = 0.2
 fit = "auto"
 push_in = 1.06
 static_motion = 10.0
 max_static_s = 3.0
+focus_fill = 0.7
+focus_max_scale = 3.0
+focus_speed = 0.8
+focus_min_phone_px = 180.0
+screen = "flat"
+screen_max_tilt_deg = 8.0
 
 [broll.inserts]
+
+[transitions]
+style = "dissolve"
+min_match = 0.45
+match_frames = 12
 
 [layout]
 enabled = false
@@ -284,6 +309,7 @@ crop_chrome = true
 style = "subtle"
 cover_screen_cuts = true
 flow = true
+min_cut_step = 0.12
 idle_s = 0.0
 max_per_min = 0.0
 min_gap_s = 0.0
@@ -301,13 +327,16 @@ sources = []
 
 [graphics]
 enabled = false
-engine = "graphics/hyperframes"
+engine = "auto"  # Cinetic where it is installed, else HyperFrames
 style = "clean"
 lower_third = { template = "lower-third/clean", at = "first_sentence", title = "", subtitle = "" }
 link_cards = true
 chapter_cards = true
 subscribe = false
 end_card = { template = "", title = "", subtitle = "" }
+end_screen = { layout = "none", side = "auto", hold = 12.0, title = "", subtitle = "", background = "auto" }
+backdrop = "plain"
+avoid_text = true
 title_card = { template = "", title = "", subtitle = "", hold = 0.0 }
 min_gap = 20.0
 hold = 5.0
@@ -321,6 +350,8 @@ mode = "running"
 burn = true
 clean_repeats = true
 style = "clean"
+highlight = "auto"   # spoken / keywords / both; auto follows style (highlight = spoken, clean = keywords)
+keyword_colour = ""  # highlight = both: the keywords' colour; empty = a light tint opposite the accent
 max_chars = 32
 lines = 2
 size = 0.05          # v0.3: heavier and a touch larger, readable over bright windows (was 0.045, regular weight)
@@ -358,6 +389,7 @@ place = "after_hook"
 width = 1920
 height = 1080
 fps = 0.0
+upscale = false     # a smaller source renders at its own size (no upscaling); true keeps width x height
 audio_bitrate = "384k"
 intro = ""
 outro = ""
@@ -375,6 +407,7 @@ av_sync_ms = 100.0
 max_pause = 1.2
 min_lead_s = 0.1
 min_tail_s = 0.3
+end_card_over_speech = false  # true: speech under the end card is a warning, not a failure
 tail_max_jump = 3.0
 caption_min_contrast = 4.5
 caption_legible_contrast = 3.0  # caption_legibility: text vs the brightest detail under a busy cue, after its scrim
@@ -412,20 +445,39 @@ count = 3
 width = 1280
 height = 720
 presenter_source = "auto"
+subject_still = []
 provider_plate = true
 max_candidates = 120
+work_height = 0                # lines; 0 = no limit. 1080: candidates scored at 1080 lines, the picks re-read at full size
 skin_finish = 0.18
 min_phash_distance = 10
 min_eye_open = 0.92
 max_pucker = 0.15
 max_mouth_open = 0.08
 min_face_sharpness = 0.85
+max_edge_halo = 3.0
 defringe_px = 40.0
+style = "face"
+
+[thumbnails.band]
+position = "auto"
+series_text = ""
+accent = "auto"
 
 [thumbnails.creative]
 provider = "auto"
 send_frames = false
 timeout_s = 300.0
+
+[thumbnails.score]
+ocr = "auto"
+min_text_px_168 = 7.0
+min_text_px_320 = 12.0
+min_text_contrast = 3.0
+min_subject_contrast = 20.0
+min_face_share = 0.3
+min_saliency_share = 0.35
+max_words = 4
 
 [shorts]
 enabled = true
@@ -467,6 +519,10 @@ timeout_s = 300.0
 max_per_run = 0
 providers = {}
 
+[style]
+
+[style.targets]  # metric = { value, tolerance, weight }; scored by rushes style-match, read by no stage
+
 [llm]
 provider = "auto"  # local OpenAI-compatible server on loopback if one answers, else deterministic; "none" to opt out
 base_url = "http://127.0.0.1:8080/v1"
@@ -479,3 +535,4 @@ detect_timeout = 0.5
 api_key_env = ""
 timeout = 300
 max_tokens = 1500
+structured_output = "auto"  # constrain structured replies to their JSON Schema (json_schema / grammar / tool / none)

@@ -12,6 +12,7 @@ import threading
 import warnings
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import Any
 
 from ..artifacts import write_artifact
 from ..contract import RushesError
@@ -47,6 +48,30 @@ def verbatim_prompt(ctx: Ctx, align: str = "none") -> str | None:
         return None
     lang = str(ctx.p("transcribe.language", "en")).split("-")[0].lower()
     return VERBATIM_PROMPTS.get(lang)  # none for auto: a prompt in one language would steer the detection
+
+
+VOCAB_MAX = 40  # terms sent to the recogniser; faster-whisper keeps at most ~223 hotword tokens anyway
+
+
+def asr_vocabulary(ctx: Ctx) -> tuple[list[str], int]:
+    """(terms, dropped): the vocabulary pack the recogniser is steered with (DESIGN 8.4): ``transcribe.vocabulary``
+    first, then the spellings in ``lint.proper``; deduplicated, in order, at most ``VOCAB_MAX``."""
+    terms: list[str] = []
+    seen: set[str] = set()
+    for t in [*(ctx.p("transcribe.vocabulary") or []), *(ctx.p("lint.proper") or {}).values()]:
+        t = " ".join(str(t).split())
+        if t and t.lower() not in seen:
+            seen.add(t.lower())
+            terms.append(t)
+    return terms[:VOCAB_MAX], max(0, len(terms) - VOCAB_MAX)
+
+
+def asr_context(primer: str | None, vocabulary: list[str]) -> str | None:
+    """The text that conditions every recogniser window: the verbatim primer, then the vocabulary as a list."""
+    parts = [primer] if primer else []
+    if vocabulary:
+        parts.append(", ".join(vocabulary) + ".")
+    return " ".join(parts) or None
 
 
 def sidecar_timing(path: Path) -> str:
@@ -245,19 +270,69 @@ def read_sidecar(p: Path) -> list[dict]:
     return words
 
 
-def whisper_cpp(ctx: Ctx, wav16: Path, prompt: str | None = None, *, language_out: dict[str, str] | None = None) -> list[dict]:
+# ggml's worker threads spin-wait at every barrier, so on a busy machine more threads than free cores make the
+# decode stall rather than slow down: small.en on 60 s at load ~65 on 24 cores took 167 s with -t 4 and did not
+# finish in 400 s with -t 8 or -t 15. 4 is whisper-cli's own default.
+WHISPER_CPP_THREADS_MAX = 4
+
+
+# ggml model file name -> whisper-cli's DTW alignment-heads preset (v1.9.6 cli.cpp: tiny ... large.v3.turbo); a
+# quantised file (ggml-small.en-q5_1.bin) has the same heads.
+_DTW_MODEL = re.compile(r"ggml-(tiny|base|small|medium|large-v1|large-v2|large-v3|large-v3-turbo)(\.en)?(?:[-.]q\w+)?\.bin$")
+
+
+def dtw_preset(model: str | Path) -> str | None:
+    """The ``-dtw`` preset for a ggml model file, or None when the name does not say which model it is."""
+    m = _DTW_MODEL.search(Path(model).name)
+    return m.group(1).replace("-", ".") + (m.group(2) or "") if m else None
+
+
+def _whisper_cpp_dtw(ctx: Ctx) -> str | None:
+    """The DTW preset the whisper.cpp run used (for transcribe.json), None for heuristic times."""
+    return dtw_preset(os.environ.get("RUSHES_WHISPER_MODEL") or ctx.p("transcribe.whisper_cpp_model") or "")
+
+
+def whisper_cpp(
+    ctx: Ctx,
+    wav16: Path,
+    prompt: str | None = None,
+    *,
+    language_out: dict[str, str] | None = None,
+    context: str | None = None,
+    dtw: bool = False,
+    ran_out: dict[str, Any] | None = None,
+) -> list[dict]:
+    """whisper-cli. ``context`` (primer + vocabulary) goes in as the initial prompt, carried into every window with
+    ``--carry-initial-prompt`` (v1.9.6: kept ahead of the rolling context; ``-mc 0`` would drop it too, so the context
+    budget is left alone); ``-t`` is this stage's CPU share capped at :data:`WHISPER_CPP_THREADS_MAX`.
+
+    ``dtw`` (the words will not be CTC-aligned, so these times are the cut's): token times from the cross-attention
+    alignment heads (``-dtw <preset>``) instead of the timestamp heuristic. v1.9.6 turns DTW off without an error when
+    flash attention is on, its default, so ``-nfa`` goes with it. On 120 s of a public-domain NASA interview
+    (small.en) the word starts moved from a median 320 ms (p90 965 ms) to 160 ms (p90 370 ms) off the CTC onsets."""
     model = os.environ.get("RUSHES_WHISPER_MODEL") or ctx.p("transcribe.whisper_cpp_model")
     binp = os.environ.get("RUSHES_WHISPER_BIN") or which("whisper-cli")
     if not binp or not model or not Path(model).expanduser().exists():
         raise StageFailed(
             "whisper.cpp needs whisper-cli on PATH (or RUSHES_WHISPER_BIN) and a ggml model (RUSHES_WHISPER_MODEL or [transcribe] whisper_cpp_model)"
         )
+    from ..compute import share  # noqa: PLC0415
+
     lang = ctx.p("transcribe.language", "en")
+    text = context or prompt
+    preset = dtw_preset(model) if dtw else None
+    if dtw and not preset:
+        log(f"transcribe: whisper.cpp word times from its heuristic: {Path(model).name} does not name a DTW preset")
+    flags = ["-ojf", "-ml", "1", "-sow", "-l", lang]  # the invocation contract (tests/contracts/test_whisper_cpp.py)
     run(
-        [binp, "-m", Path(model).expanduser(), "-f", wav16, "-ojf", "-ml", "1", "-sow", "-l", lang, "-of", ctx.w("whisper")]
-        + (["--prompt", prompt] if prompt else []),
+        [binp, "-m", Path(model).expanduser(), "-f", wav16, *flags, "-of", ctx.w("whisper")]
+        + ["-t", str(min(share(), WHISPER_CPP_THREADS_MAX))]
+        + (["--prompt", text, "--carry-initial-prompt"] if text else [])
+        + (["-dtw", preset, "-nfa"] if preset else []),
         capture_output=True,
     )
+    if ran_out is not None:  # what ran: the flags, the model file and whether a prompt went in (never its text)
+        ran_out |= {"component": "whisper-cpp", "model": Path(model).name, "flags": flags, "prompt": bool(text)}
     d = json.loads(ctx.w("whisper.json").read_text())
     detected = str((d.get("result") or {}).get("language") or d.get("language") or "").split("-")[0].lower()
     if language_out is not None and detected:
@@ -273,11 +348,19 @@ def whisper_cpp(ctx: Ctx, wav16: Path, prompt: str | None = None, *, language_ou
                     words[-1]["w"] += tx.strip()
                 continue
             t0, t1 = t["offsets"]["from"] / 1000, t["offsets"]["to"] / 1000
+            at = t.get("t_dtw", -1) if preset else -1
+            at = at / 100 if at is not None and at >= 0 else None  # centiseconds, like the other token times
             if tx.startswith(" ") or not words:
+                if at is not None:
+                    t0 = max(at, words[-1]["t0"] if words else 0.0)
+                    t1 = max(t1, t0 + 0.02)
                 words.append({"w": tx.strip(), "t0": t0, "t1": t1})
-            else:
+            else:  # a later token of the same word ("20" + "23"): its end, never before the word's DTW start
                 words[-1]["w"] += tx
-                words[-1]["t1"] = t1
+                words[-1]["t1"] = max(t1, words[-1]["t0"] + 0.02, at + 0.02 if at is not None else 0.0)
+    if preset:  # heuristic ends can run past the next word's DTW start
+        for a, b in zip(words, words[1:]):
+            a["t1"] = max(a["t0"] + 0.02, min(a["t1"], b["t0"]))
     return words
 
 
@@ -341,7 +424,17 @@ def _ensure_hub_filter() -> None:
 _ensure_hub_filter()
 
 
-def faster_whisper(ctx: Ctx, wav16: Path, prompt: str | None = None, *, language_out: dict[str, str] | None = None) -> list[dict]:
+def faster_whisper_model(ctx: Ctx) -> str:
+    """The model faster-whisper loads: ``transcribe.model``, as its English-only variant for English takes."""
+    from ..engines.asr import model_for  # noqa: PLC0415
+
+    language = str(ctx.p("transcribe.language", "en"))
+    return model_for(str(ctx.p("transcribe.model", "small")), language, bool(ctx.p("transcribe.english_only", True)))
+
+
+def faster_whisper(
+    ctx: Ctx, wav16: Path, prompt: str | None = None, *, language_out: dict[str, str] | None = None, context: str | None = None
+) -> list[dict]:
     """faster-whisper through the ``asr`` engine family (ADR 0020): a remote worker with CUDA first when one is
     configured, then this machine's CUDA, then its CPU, with the busy policy and fallbacks recorded."""
     import importlib.util  # noqa: PLC0415
@@ -356,7 +449,14 @@ def faster_whisper(ctx: Ctx, wav16: Path, prompt: str | None = None, *, language
             kind="missing_tool",
             fix='pip install "rushes[asr]" or put a transcript.json in the take folder',
         )
-    req = AsrReq(wav16, str(ctx.p("transcribe.model", "small")), str(ctx.p("transcribe.language", "en")), prompt)
+    req = AsrReq(
+        wav16,
+        faster_whisper_model(ctx),
+        str(ctx.p("transcribe.language", "en")),
+        prompt,
+        context,
+        str(ctx.p("transcribe.batched", "auto")),
+    )
     try:
         bound = ctx.engines.select("asr")
     except RushesError as e:  # e.g. hardware.accel = cuda with no local CUDA and no worker offering it
@@ -371,6 +471,8 @@ def faster_whisper(ctx: Ctx, wav16: Path, prompt: str | None = None, *, language
         raise StageFailed(f"transcribe: {e.message}", kind=e.envelope_kind, fix=e.fix) from e
     if language_out is not None and result.language:
         language_out["language"] = result.language
+    if language_out is not None and result.decode:
+        language_out["decode"] = result.decode
     return list(result.words)
 
 
@@ -461,16 +563,21 @@ def transcribe(ctx: Ctx) -> None:
     exact = eng == "sidecar" and side is not None and sidecar_timing(side) == "sidecar"
     amode, why = align_mode(ctx, eng, exact)  # before the recogniser: the prompt depends on it
     prompt = verbatim_prompt(ctx, amode)
+    vocabulary, vocab_dropped = asr_vocabulary(ctx)
+    if vocab_dropped:
+        log(f"transcribe: vocabulary has {vocab_dropped} more terms than the {VOCAB_MAX} sent to the recogniser")
+    context = asr_context(prompt, vocabulary)
     configured_language = str(ctx.p("transcribe.language", "en"))
     language_record: dict[str, str] = {}
+    ran: dict[str, Any] = {}
     if eng == "sidecar":
         if not side:
             raise StageFailed("engine sidecar: put transcript.json / transcript.srt / transcript.vtt in the take folder")
         words = read_sidecar(side)
     elif eng == "whisper.cpp":
-        words = whisper_cpp(ctx, wav16, prompt, language_out=language_record)
+        words = whisper_cpp(ctx, wav16, prompt, language_out=language_record, context=context, dtw=amode != "ctc", ran_out=ran)
     elif eng == "faster-whisper":
-        words = faster_whisper(ctx, wav16, prompt, language_out=language_record)
+        words = faster_whisper(ctx, wav16, prompt, language_out=language_record, context=context)
     else:
         words = []
         log("transcribe: no ASR available; word-based stages fall back to silence detection (install rushes[asr] or whisper.cpp)")
@@ -507,9 +614,14 @@ def transcribe(ctx: Ctx) -> None:
             "sentences": len(sents),
             "timing": timing,
             "verbatim": bool(prompt),
+            "vocabulary": vocabulary if eng in ("whisper.cpp", "faster-whisper") else [],
+            **({"decode": language_record["decode"]} if language_record.get("decode") else {}),
+            **({"model": faster_whisper_model(ctx)} if eng == "faster-whisper" else {}),
+            **({"dtw": _whisper_cpp_dtw(ctx)} if eng == "whisper.cpp" and amode != "ctc" else {}),
             "unheard": unheard,
             **({"alignment": align_quality(words)} if timing == "aligned" else {}),
             **_align_record(ctx, why),
+            **({"ran": ran} if ran else {}),
             **(
                 {"language": language_record.get("language", "")}
                 if configured_language.split("-")[0].lower() == "auto"

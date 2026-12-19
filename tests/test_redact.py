@@ -17,14 +17,14 @@ from rushes.pipeline import StageFailed
 from rushes.stages import scan as scan_mod
 from rushes.timeline import frame_pieces
 
-from .conftest import has_ffmpeg
+from .conftest import atomic_ffmpeg, has_ffmpeg
 
 FAKE_KEY = "AKIA" + "ABCDEFGHIJKLMNOP"  # split so secret scanners do not flag the fixture
 W, H = 320, 180
 
 
 def ff(*a):
-    subprocess.run(["ffmpeg", "-v", "error", "-y", *map(str, a)], check=True, capture_output=True)
+    atomic_ffmpeg(Path(a[-1]), *a[:-1])  # the last argument is the output; written atomically
 
 
 def lap_var(gray: np.ndarray) -> float:
@@ -39,7 +39,7 @@ def textured_clip(dst: Path, seconds: int = 3, fps: int = 30) -> None:
     frame = np.full((H, W, 3), 90, np.uint8)
     frame[60:100, 100:220] = rng.integers(0, 256, (40, 120, 3), dtype=np.uint8)
     cmd = ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(fps), "-i", "-"]
-    subprocess.run([*cmd, "-c:v", "ffv1", "-pix_fmt", "yuv420p", str(dst)], input=frame.tobytes() * (seconds * fps), check=True)
+    atomic_ffmpeg(dst, *cmd[4:], "-c:v", "ffv1", "-pix_fmt", "yuv420p", input=frame.tobytes() * (seconds * fps))
 
 
 def make_scan_inputs(ctx, *, src: str = "main.mkv", pieces=((0.0, 3.0),)) -> None:
@@ -200,7 +200,7 @@ def test_cut_policy_maps_redactions_through_the_rewritten_edl(ocr_ctx, monkeypat
     ocr_ctx.profile.values["scan.on_hit"] = "cut"
     write_artifact(ocr_ctx.w("sentences.json"), "sentences", [{"id": 1, "t0": 1.0, "t1": 2.0, "text": f"the key is {FAKE_KEY}"}])
 
-    def fake_build_edl(ctx, extra_cut=None):  # the first piece (source 1-4) goes: only 6-8 remains, at output 0-2
+    def fake_build_edl(ctx, extra_cut=None, prohibit=None):  # the first piece (source 1-4) goes: only 6-8 remains, at output 0-2
         edl = read_artifact(ctx.w("edl.json"), "edl")
         ps = frame_pieces([(6.0, 8.0)], 30.0)
         edl["pieces"] = [

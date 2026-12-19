@@ -1,4 +1,4 @@
-"""Core image providers: deterministic, manifest CLI, generic HTTP and optional local diffusion."""
+"""Core providers: deterministic, manifest CLI, generic HTTP, optional local diffusion and optional earshot sound."""
 
 from __future__ import annotations
 
@@ -25,6 +25,7 @@ from PIL import Image
 from ..hardware import detect, model_backend
 from ..llm import is_loopback
 from ..procs import run_group
+from .earshot_sfx import EarshotProvider
 from .providers import Capability, Generated, Limits, Provider, ProviderKind, Request, register
 
 DATA = Path(__file__).resolve().parent.parent / "data" / "generate"
@@ -332,5 +333,9 @@ def install_builtin_providers() -> None:
     register(NoneProvider(), replace=True)
     register(DiffusersProvider(), replace=True)
     register(OpenAICompatibleProvider(), replace=True)
+    register(EarshotProvider(), replace=True)
+    from .lumen import LumenProvider  # noqa: PLC0415 - imports lumen's helpers only, never a browser
+
+    register(LumenProvider(), replace=True)
     for manifest in _manifests():
         register(ManifestCliProvider(manifest), replace=True)

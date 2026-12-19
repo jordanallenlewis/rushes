@@ -11,24 +11,30 @@ minor release.
 
 | Command | Tier | Arguments | Flags | What it does |
 |---|---|---|---|---|
-| `run` | stable | `take` | `--events` `--force` `--from` `--hardware` `--height` `--json` `--no-signoff` `--only` `--out` `--profile` `--profile-path` `--serial` `--set` `--tier` `--to` `-p` | run the pipeline on a take folder |
+| `run` | stable | `take` | `--events` `--force` `--from` `--hardware` `--height` `--json` `--no-signoff` `--only` `--out` `--profile` `--profile-path` `--replay` `--serial` `--set` `--tier` `--to` `-p` | run the pipeline on a take folder |
 | `draft` | beta | `take` | `--force` `--hardware` `--height` `--json` `--out` `--profile` `--profile-path` `--set` `-p` | fast review proxy (480p/720p, no matte/skin/bokeh, placeholder graphics) in work/draft/, never out/ |
+| `eval` | beta | `corpus` | `--force` `--json` `--only` `--out` `--replay` | run a corpus of takes and report each clip's quality criteria (today: the QA gates) |
+| `style` | beta | `action` `folder` | `--classes` `--extends` `--force` `--json` `--name` `--out` | import a brand kit (fonts, colours, logo, .cube LUT) or tag an audio library |
+| `select` | beta | `action` `take` | `--hardware` `--height` `--json` `--out` `--profile` `--profile-path` `--set` `-p` | the earned-value selector: compare writes a blinded A/B pair of cut proxies |
 | `status` | stable | `take` | `--hardware` `--json` `--out` `--profile` `--profile-path` `--set` `-p` | stage table for a take |
 | `stages` | beta | - | `--json` | list stages |
 | `profile` | stable | `action` `name` `other` | `--answers` `--ask` `--description` `--dir` `--extends` `--hardware` `--json` `--keys` `--markdown` `--profile-path` `--set` | list, show, explain, diff, validate, create or suggest profiles |
+| `setup` | beta | - | `--json` `--release` | first run: choose the hardware and the AI service, then a short check (change it any time) |
 | `doctor` | stable | `run` `target` | `--accel` `--json` `--landmarker` `--profile` `--rush` `--wake-remote` | detect hardware, accelerators and tools |
 | `deps` | beta | `action` `ids` | `--dir` `--fail-outdated` `--json` `--tier` `--to` | component registry: check for updates, bump pins, generate docs |
-| `models` | beta | `action` `id` | `--accept-licence` `--core` `--json` | model weights: list, fetch (the only network use, hash-verified), path |
+| `models` | beta | `action` `id` | `--accept-licence` `--core` `--fp16` `--json` | model weights: list, fetch (the only network use, hash-verified), path |
 | `showcase` | beta | `run` | `--json` `--layers` `--length` `--out` | build a deterministic layer-by-layer reel from a passed run |
 | `examples` | beta | `action` `slug` `run` | `--json` | reproducible examples: list, fetch public media by hash, or check a run |
-| `tools` | beta | `action` `tool` | `--force` `--json` `--yes` | pinned Node tools: install (the only network use besides models fetch) or status |
+| `tools` | beta | `action` `tool` | `--force` `--json` `--yes` | pinned outside tools (HyperFrames, LUMEN): install (the only network use besides models fetch) or status |
 | `publish` | stable | `take` | `--confirm-public` `--dry-run` `--hardware` `--json` `--out` `--privacy` `--profile` `--profile-path` `--set` `--short` `-p` | upload the passed master (private by default; privacy read back) |
 | `review` | beta | `take` | `--frames` `--hardware` `--json` `--out` `--profile` `--profile-path` `--set` `-p` | write out/review/: contact sheet, a filmstrip + waveform at each cut, gate table, transcript |
 | `signoff` | beta | `action` `take` | `--hardware` `--json` `--note` `--out` `--profile` `--profile-path` `--sample` `--set` `-p` | sign off cut, look, then package for the current stage keys (the render gate), or show status |
 | `review-pack` | beta | `take` | `--dest` `--hardware` `--json` `--out` `--profile` `--profile-path` `--set` `-p` | write work/draft/review.json + review.md: cuts, chapters, captions, graphics, overlays with stable decision ids |
-| `feedback` | beta | `action` `take` | `--dry-run` `--file` `--force` `--hardware` `--json` `--out` `--profile` `--profile-path` `--propose` `--set` `-p` | apply <take>/feedback.json (approve / reject / change by decision id) to edits.json, each change with its id; a decision changed since review is a conflict: exit 0, listed in data.conflicts (check it). save --file checks a feedback document and writes it; show prints the current one |
+| `style-match` | beta | `take` | `--hardware` `--json` `--out` `--profile` `--profile-path` `--set` `-p` | score a run against the profile's style.targets (cuts per minute, zooms, B-roll, captions ...): each target measured on the review pack, the keys that move it, 0-100 overall |
+| `feedback` | beta | `action` `take` | `--at` `--draft` `--dry-run` `--file` `--force` `--hardware` `--height` `--id` `--json` `--out` `--profile` `--profile-path` `--propose` `--set` `--text` `-p` | apply <take>/feedback.json (approve / reject / change by decision id) to edits.json, each change with its id; a decision changed since review is a conflict: exit 0, listed in data.conflicts (check it). save --file checks a feedback document and writes it; show prints the current one; parse --text turns a typed direction about a decision (--id) or the playhead (--at) into a proposed change; it writes no feedback or edits, only the review pack it reads (--propose hands what it does not understand to the profile's language model; without one it says it was not applied) |
+| `project` | beta | `action` `take` | `--all` `--clear` `--days` `--dry-run` `--empty` `--hide` `--id` `--json` `--name` `--permanent` `--profile` `-p` | a take's projects (run folders): list, rename, delete to the trash, restore, empty the trash, hide the take's card |
 | `cache` | beta | `action` | `--hardware` `--json` `--max-gb` `--profile` `--profile-path` `--set` `-p` | per-piece range cache of heavy engines: info, or gc (prune least recently used) |
-| `bench` | beta | `stage` | `--backend` `--clip` `--crop` `--engines` `--frame` `--json` `--no-remote` `--out` `--seconds` `--seed-mask` `--sheet` `--start` `--utilization` | benchmark every engine and backend of a stage on a clip (matte: speed, memory, stability, halo) |
+| `bench` | beta | `stage` | `--backend` `--clip` `--crop` `--engines` `--frame` `--json` `--no-remote` `--out` `--runs` `--seconds` `--seed-mask` `--sheet` `--start` `--utilization` | benchmark every engine and backend of a stage on a clip (matte: speed, memory, stability, halo), or structured LLM calls over finished runs (llm: share valid on the first try per tier) |
 | `qa` | beta | `take` | `--hardware` `--json` `--out` `--profile` `--profile-path` `--set` `-p` | the QA verdict of a take's run (out/qa.json): pass, failed and warned gates |
 | `mcp` | beta | - | `--json` `--list` `--root` | serve the Rushes tools to an agent over MCP on stdio (spike; needs rushes[agent]) |
 | `agent` | beta | - | `--adapter` `--cwd` `--json` `--max-turns` `--model` `--prompt` `--script` `--timeout` | run your own logged-in agent CLI with the Rushes tools (spike) |

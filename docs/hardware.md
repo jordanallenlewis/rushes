@@ -43,6 +43,78 @@ cgroup limit when Rushes runs in one) bounds the sum of the running stages' memo
 sent to a remote worker still claims its local fallback's memory unless `hardware.remote_busy = "fail"`. Lanes are per
 backend, not per device: the VAAPI encoder lane and a ROCm or Vulkan model lane can run at the same time on one iGPU.
 
+### One run per GPU (device leases)
+
+The first time a run is about to run a model on a local GPU (an engine, or skin's PyTorch filters), it takes the GPU
+lease and keeps it until the run is over, so two Rushes runs (or `rushes serve` and a terminal run) never share the
+GPU. "Over" includes a QA repair re-run, and an interrupted run whose stage thread is still inside a long GPU call: the
+lease goes when that thread ends, with the run folder's lock.
+
+The lease is an OS file lock, `gpu.lock`, in a folder that does not follow `RUSHES_CACHE` or `XDG_CACHE_HOME`:
+`/tmp/rushes-leases-<uid>` (a folder only this user can write) on Linux and macOS, `%LOCALAPPDATA%\rushes\leases` on
+Windows, or `RUSHES_LEASE_DIR` when it is set. It is shared by every Rushes process of the same user on the machine,
+needs no administrator rights, and frees itself when the run ends, is cancelled, crashes or is killed. Runs in
+separate containers, or as different users, do not see each other's lease unless they share that folder (mount the
+same folder and set `RUSHES_LEASE_DIR`). If the folder cannot be used, the run logs a warning and goes on without a
+lease.
+
+There is one lease for the machine's GPUs, whatever the backend (CUDA, ROCm, Vulkan, DirectML, CoreML, MPS). Rushes
+cannot reliably tell which physical card a Vulkan, ROCm or DirectML runtime picks, or follow a CUDA index through
+`CUDA_VISIBLE_DEVICES` and `CUDA_DEVICE_ORDER`, and two names for one card would let two runs share it or stall each
+other. On a machine with several GPUs, two runs therefore take turns even when each would use a different card.
+OpenVINO does not take the lease: Rushes sets no OpenVINO device, so it runs on the CPU.
+
+A second run that finds the GPU reserved says which process holds it and follows the same policy as a busy remote
+worker (so `hardware.remote_busy = "fail"` also fails when another local run holds the GPU):
+
+- `"wait"` waits for at most `hardware.remote_wait_max` seconds per run (all its stages together; this budget is
+  counted apart from the remote worker's), then runs that stage on the engine's next backend (usually the CPU). Later
+  stages of the run do not wait again, though they still take the GPU if it is free by then. While it waits, the stage
+  shows as `waiting` on `lease:gpu` in `work/schedule.json` and gives up its lane slot and memory claim, so the run's
+  other stages go on. It says so when the wait starts and once a minute, and Ctrl-C (or a cancel in `rushes serve`)
+  stops the wait at once.
+- `"fallback"` does that at once.
+- `"fail"` stops the stage with `engine_unavailable`.
+
+A fallback is never quiet: a `WARNING` line, a warning event, and a `device_busy` notice in the stage record and
+`qa.json` with the holder, the seconds waited, the frames and an estimate at the engine's DESIGN 13 budget. Skin falls
+back to its NumPy path. A result made on the CPU because the GPU was busy is keyed by what ran, so a later run redoes
+it on the GPU once it is free (while the GPU is still reserved, the CPU result stands in, as for a busy worker). CPU
+work never takes the lease, and video encoders do not either.
+
+The studio can keep the GPU for longer: with `hardware.reserve = "studio"` (chosen in the studio's Settings or
+`rushes setup`) it is reserved from the moment the studio opens until it closes. The studio's own runs still take turns;
+a run started in a terminal finds the GPU busy, as above. `rushes setup --release`, or "Release the GPU" in Settings,
+gives up every reservation at once, whoever holds it. It stops nothing: a run that is using the GPU goes on, and others
+may then share the GPU with it. On Windows, the reservation of another process ends only with that process.
+
+A `rushes worker` serving another machine does not take the lease: its jobs share the GPU with a local run.
+
+Rushes cannot stop other programs from using the GPU. Before the first model runs on an NVIDIA GPU, and in
+`rushes doctor`, it names other programs using 1 GB or more of its memory (where the driver reports per-process
+memory; a Windows desktop GPU often does not). It never closes them.
+
+### Choosing devices
+
+`rushes setup` (or the studio's first run, and Settings later) asks which devices Rushes may use and writes the answer
+as ordinary profile keys to `~/.config/rushes/settings.toml`, which every profile builds on. A profile that names its
+own value, `--hardware` and `--set` still win.
+
+| Choice | Keys written |
+|---|---|
+| Use this computer's GPU | `hardware.accel` = its backend (`cuda`, `rocm`, `metal`, `directml`) |
+| Do not use it | `hardware.accel = "cpu"`, `hardware.encode = "cpu"` |
+| Use the worker set up by address, or not | `hardware.remote = "on"` or `"off"` |
+| Reserve the GPU while a run is active, or while the studio is open | `hardware.reserve = "run"` or `"studio"` |
+
+Rushes runs models on one GPU at a time. On a machine with several, it uses the first one `CUDA_VISIBLE_DEVICES` (or
+`HIP_VISIBLE_DEVICES`) shows.
+
+A device chosen this way is waited for, not replaced (`hardware.missing = "stop"`): if it is gone when a run starts, and
+only the CPU is left for the model stages, the run ends before any work and names the device. Bring it back, choose
+again, or go on once without it: `rushes run <take> --set hardware.missing=fallback`. A profile that names a GPU itself
+keeps the default, `"fallback"`: the run goes on with a warning.
+
 ## Per-stage backends
 
 | Stage | Backend family | Order tried with `auto` (CPU always last) |
@@ -51,6 +123,7 @@ backend, not per device: the VAAPI encoder lane and a ROCm or Vulkan model lane 
 | transcribe | faster-whisper (CTranslate2), the `asr` engine family | a remote worker's CUDA, CUDA (float16), CPU (int8) |
 | render, shorts | ffmpeg encode | NVENC (`cuda`), VideoToolbox, QSV, VAAPI, AMF, then libx264 / libx265 / SVT-AV1 |
 | picture (plugins), thumbnails, scan OCR | ONNX Runtime execution providers | CUDA, ROCm/MIGraphX, DirectML, CoreML, OpenVINO, CPU |
+| skin, bokeh (static-plate frames) | PyTorch device (`rushes[gpu]`) | CUDA, ROCm (HIP), MPS (bokeh also XPU), then each stage's NumPy CPU path |
 | picture plugins (roadmap) | PyTorch device | CUDA, ROCm (HIP), MPS, CPU |
 | audio | ffmpeg filters, DeepFilterNet | CPU (real-time on one core) |
 

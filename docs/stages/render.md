@@ -47,10 +47,10 @@ Render deletes `out/qa.json` when it starts and writes a failing one (`render.fr
 when one of its gates fails, so `rushes publish` (which also needs render then qa done in `state.json`) never ships an
 ungated master.
 
-## v0.2 status
+## Status
 
 Fast path and window path, frame-exact. Overlays come from `work/overlays/<stage>.json` (`{id, kind, owner, out0, out1, box, clip, z}`, one file per registering stage, cleared when that stage starts,
-box normalised to the frame); the stages that register them (camoverlay, graphics) arrive later in v0.2.
+box normalised to the frame); [camoverlay](camoverlay.md) and [graphics](graphics.md) are two stages that register them.
 
 ## Why this tool
 
@@ -64,7 +64,7 @@ Alternatives:
 | Tool | Licence | Note |
 |---|---|---|
 | SVT-AV1 | BSD-3-Clause-Clear plus AOM patent licence | Used for CPU AV1. |
-| HyperFrames | Apache-2.0 | Roadmap: HTML motion graphics rendered as alpha overlays (needs Node 22). |
+| HyperFrames | Apache-2.0 | Draws the cards of the [graphics](graphics.md) stage as alpha clips, which this stage composites. |
 | Remotion | Source-available | Plugin only. |
 | MLT / melt | LGPL-2.1, some modules GPL | Plugin only; an export target, not the renderer. |
 | MoviePy, Blender VSE | MIT, GPL | Not used (too slow for this job). |
@@ -78,18 +78,27 @@ Alternatives:
 | `render.width` | `1920` | Master width in pixels. |
 | `render.height` | `1080` | Master height in pixels. |
 | `render.fps` | `0.0` | Master frame rate; 0 keeps the source rate. |
+| `render.upscale` | `false` | `false`: a main rush smaller than `width` x `height` in both directions is rendered at its own size (see below). `true`: always `width` x `height`. |
 | `render.audio_bitrate` | `"320k"` | AAC bitrate. |
 | `render.intro` | `""` | Intro clip; joined before the edit unless `intro.place = "after_hook"`. |
 | `render.outro` | `""` | Outro clip joined after the edit. |
 | `render.bumper_transition_s` | `0.3` | In-place picture dissolve and presenter-tail overlap at sting edges; `0` requests hard cuts. |
 | `render.export_timeline` | `true` | Read by `cut`, which writes the timeline. |
 | `render.mezzanine` | `"ffv1"` | Mezzanine and window-part codec: `ffv1` (lossless) or `prores` (ProRes 422 HQ, one more near-lossless generation). |
-| `render.keep_mezzanine` | `false` | Keep `work/mezz/` and `work/render/` after the master passes QA. With `false`, window parts go after every render and the mezzanine after a passed QA; a later render links the pieces back from the range cache (the writer does not run again unless its inputs changed), so only the window render is repeated. |
+| `render.keep_mezzanine` | `false` | Keep `work/mezz/` and `work/render/` after the master passes QA. With `false`, window parts go after every render and the mezzanine at the end of a run whose own QA passed and that succeeded (once a reframed Short is done with it); a later render links the pieces back from the range cache (the writer does not run again unless its inputs changed), so only the window render is repeated. |
 | `hardware.accel` | `"auto"` | `auto`, `cpu`, `cuda`, `rocm`, `vulkan`, `vaapi`, `qsv`, `amf`, `metal`, `videotoolbox`, `directml`, `openvino`. |
 | `hardware.codec` | `"h264"` | `h264`, `hevc` or `av1`. |
 | `hardware.quality` | `20` | CRF, CQ or QP scale; lower is better. 18 to 22 is visually lossless for most footage. |
 | `captions.burn` | `true` | Burn captions in. |
 | `brand_values.font_dir` | from the brand file | Font folder passed to libass. |
+
+**No upscaling.** A 640x360 rush under the default 1920x1080 frame renders at 640x360: upscaling costs encode time
+and file size and adds no detail. The frame keeps the profile's aspect ratio, and its sides are the smallest even
+sizes not below the rush's (a 640x480 rush under 1920x1080 gives 854x480). The cap applies only when the main rush
+(after rotation) is smaller in both directions, so a landscape rush under a vertical profile keeps the profile's size.
+It is applied when the run starts, so every stage, the QA `resolution` gate and the cache keys use the same size, and
+`rushes explain` shows `render.width` from `source size (render.upscale = false)`. A profile or platform that needs a
+fixed size sets `render.upscale = true`.
 
 Intro and outro clips are conformed to the master size, frame rate and colour as lossless parts and go through the same single delivery encode.
 
@@ -110,7 +119,7 @@ Set `intro.place = "after_hook"` to open on speech. The audio stage makes the ED
 | encode | cuda, videotoolbox, qsv, vaapi, amf, cpu |
 | decode (declared) | cuda, videotoolbox, qsv, vaapi, cpu |
 
-In v0.1 only the encoder is chosen. Decoding is done in software. Run `rushes doctor` to see which encoders were detected and which passed the live probe.
+Only the encoder is chosen here. Render decodes in software. Run `rushes doctor` to see which encoders were detected and which passed the live probe.
 
 ## How to drive it
 
@@ -125,7 +134,7 @@ rushes run <take> --profile vlog --set render.width=3840 --set render.height=216
 
 ## How to update the tool
 
-Registry ids: `ffmpeg`, `hardware-encoder-auto-select`, `svt-av1`, `opentimelineio`, `hyperframes` (roadmap), `remotion` and `mlt-melt` (plugins).
+Registry ids: `ffmpeg`, `hardware-encoder-auto-select`, `svt-av1`, `opentimelineio`, `hyperframes` (see [graphics](graphics.md)), `remotion` and `mlt-melt` (plugins).
 
 ```
 rushes deps check ffmpeg svt-av1

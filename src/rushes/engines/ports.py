@@ -128,6 +128,8 @@ class Manifest:
     overlap_s: float = 0.0
     mem_gb: float = 1.0
     terms: str = ""  # a plugin's licence terms in plain words: logged when it is loaded, copied into qa.json
+    explicit_only: bool = False  # never picked by `engine = "auto"`: used only when a profile names it
+    preferred: bool = False  # `auto` asks this engine first: the best tool for the job, when it can run here
     first_frame_mask: bool = False  # matte: the engine is seeded with a first-frame subject mask (MatteReq.seed_mask)
 
     def check(self) -> None:
@@ -187,7 +189,7 @@ def engine_fingerprint(m: Manifest, backend: str) -> str:
 # kernels differ per batch shape), and a remote worker may lower it at run time for free GPU memory; the cache treats
 # every width as the same result (review 12-10). Precision, model and stride stay in the key.
 PERFORMANCE_MATERIAL = frozenset({"inference_batch", "inference_batch_limit", "frame_budget"})
-DIAGNOSTIC_KEYS = frozenset({"worker_inference_batches"})  # `run_diagnostics` keys of a stage's engine record
+DIAGNOSTIC_KEYS = frozenset({"worker_inference_batches", "ran"})  # `run_diagnostics` keys of a stage's engine record
 
 
 def engine_cache_material(engine: Any, backend: str, *, params: dict[str, Any] | None = None, req: Any = None) -> dict[str, Any]:
@@ -380,6 +382,8 @@ class Port(Generic[Req, Res]):
         weights: tuple[str, ...] = (),
         mem_gb: float = 1.0,
         version: str | None = None,
+        explicit_only: bool = False,
+        preferred: bool = False,
     ) -> Callable:
         """Decorator for an in-process engine; ``params`` maps parameter name -> JSON Schema.
 
@@ -402,6 +406,8 @@ class Port(Generic[Req, Res]):
                 unit="range" if unit == "range" else "whole",
                 overlap_s=overlap_s,
                 mem_gb=mem_gb,
+                explicit_only=explicit_only,
+                preferred=preferred,
             )
             eng = FnEngine(m, fn)
             self.register(eng)
@@ -517,7 +523,7 @@ class BoundEngine:
         """This stage's in-memory record in ``ctx.state`` (merged into state.json by the runner)."""
         return ctx.state.setdefault("stages", {}).setdefault(ctx.stage or self.manifest.family, {})
 
-    def note_engine(self, ctx: Ctx, backend: str, req: Any = None) -> None:
+    def note_engine(self, ctx: Ctx, backend: str, req: Any = None, ran: dict | None = None) -> None:
         m = self.manifest
         used = self.record(ctx).setdefault("engines", [])
         entry = {
@@ -540,6 +546,8 @@ class BoundEngine:
         diag = getattr(self.engine, "run_diagnostics", None)
         found = diag() if callable(diag) else {}  # what actually ran (a worker's batch widths): never in a key
         found = found if isinstance(found, dict) else {}
+        if ran:  # what the engine says it called (contract "what ran" record, DESIGN 8.3)
+            found = {**found, "ran": dict(ran)}
         extra = set(found) | DIAGNOSTIC_KEYS
         same = [e for e in used if {k: v for k, v in e.items() if k not in extra} == entry]
         if same:
@@ -608,6 +616,7 @@ class BoundEngine:
                     return hit, b, None
             params = self.params(ctx, b)  # resolved for this backend: a fallback to CPU gets the CPU choice
             scratch = Path(tempfile.mkdtemp(prefix=m.id.replace("/", "-") + "-", dir=root))
+            ran: dict[str, Any] = {}
             ectx = EngineCtx(
                 backend=b,
                 scratch=scratch,
@@ -617,21 +626,27 @@ class BoundEngine:
                 threads=ctx.compute_threads(),
                 utilization=getattr(ctx, "remote_utilization", None),
                 cancelled=lambda: bool(ctx._shared.get("cancelled")),
+                diagnostics=lambda found, _ran=ran: _ran.update(found["ran"]) if isinstance(found.get("ran"), dict) else None,
             )
             hook = getattr(ctx, "on_backend", None)
-            if hook is not None:  # the runner re-admits the stage on this backend's lane (ADR 0020)
-                hook(self, b)
             ev = getattr(ctx, "events", None)
-            if ev is not None and not b.startswith("remote:"):  # a local engine: said when it starts, not after its
-                # first piece (a worker's label needs its health answer: note_engine says it once the job ran)
-                ev.device(device_label(self.engine, b), engine=m.id)
             try:
+                if hook is not None:  # the runner takes the device's lease and re-admits the stage on its lane (ADR
+                    # 0020); a device another run holds is ``unavailable`` and falls back like any other refusal
+                    hook(self, b)
+                if ev is not None and not b.startswith("remote:"):  # a local engine: said when it starts, not after
+                    # its first piece (a worker's label needs its health answer: note_engine says it once the job ran)
+                    ev.device(device_label(self.engine, b), engine=m.id)
                 res = self.engine.run(req, ectx)
             except EngineError as e:
                 if e.kind in FALLBACK_KINDS and e.fallback and i + 1 < len(self.backends):
                     nxt = self.backends[i + 1]
                     fallbacks.append({"from": b, "to": nxt, "kind": e.kind} | ({"error": e.cause} if e.cause else {}))
-                    if e.notice is not None:
+                    if e.notice is not None and e.notice.get("kind") == "device_busy":  # another run holds the GPU
+                        from ..lease import fallback_notice  # noqa: PLC0415
+
+                        self._notice(rec, fallback_notice(ctx, e.notice, m.id, req, b, nxt))
+                    elif e.notice is not None:
                         self._notice(rec, {**e.notice, "to": nxt})
                     log(f"{m.id}: {e.kind} on {b} ({e.message}); retrying on {nxt}")
                     shutil.rmtree(scratch, ignore_errors=True)
@@ -644,7 +659,7 @@ class BoundEngine:
             except BaseException:
                 shutil.rmtree(scratch, ignore_errors=True)
                 raise
-            self.note_engine(ctx, b, req)
+            self.note_engine(ctx, b, req, ran)
             return res, b, scratch
 
     @staticmethod

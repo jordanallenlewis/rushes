@@ -92,6 +92,9 @@ def plan_beds(ctx: Ctx, A: dict, words: list[tuple[float, float]], edl: dict) ->
         if music != "none":
             rep["skipped"].append("sound.music: audio.music is set, that bed is used")
             music = "none"
+    elif A.get("music") and music != "none":  # a generated bed (audio.music_generate, rushes#259) is the bed
+        rep["skipped"].append("sound.music: audio.music_generate made the bed, that bed is used")
+        music = "none"
     if music == "none" and amb == "none":
         return None, rep
     cat = catalogue(ctx)

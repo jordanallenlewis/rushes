@@ -13,9 +13,10 @@ Generated from `components/registry.yaml` by `rushes deps docs`. Do not edit by 
 | [screen](screen.md) | Screen-Studio-Effects, OpenScreen, Cap, Input event logger |
 | [picture](picture.md) | SAM 3, MatAnyone 2, BiRefNet, Video Depth Anything, MediaPipe, ONNX Converter Common, colour-science + ffmpeg lut3d, Skin retouch, Gyroflow |
 | [audio](audio.md) | DeepFilterNet3, ffmpeg voice chain, LSP Plugins, pedalboard, ffmpeg-normalize, pyloudnorm, silero-vad, python-audio-separator |
+| [sfx](sfx.md) | earshot, Kenney audio packs |
 | [music](music.md) | YouTube Audio Library, ACE-Step 1.5 |
-| [sfx](sfx.md) | Kenney audio packs |
-| [motion](motion.md) | HyperFrames, Node.js, Remotion, Revideo, Manim Community, MLT / melt, dotlottie-web / lottie-web |
+| [broll](broll.md) | WanGP, PySceneDetect, open_clip + SigLIP 2 |
+| [motion](motion.md) | Cinetic Studio, LUMEN, HyperFrames, Node.js, Remotion, Revideo, Manim Community, MLT / melt, dotlottie-web / lottie-web |
 | [captions](captions.md) | pysubs2 + libass, pycaps |
 | [render](render.md) | Hardware encoder auto-select, SVT-AV1 |
 | [qa](qa.md) | ffmpeg detectors, VMAF / ffmpeg-quality-metrics, gitleaks, Microsoft Presidio, RapidOCR, Caption / metadata lint |
@@ -30,7 +31,6 @@ Generated from `components/registry.yaml` by `rushes deps docs`. Do not edit by 
 | [assets](assets.md) | DVC |
 | [diarize](diarize.md) | pyannote.audio |
 | [multicam](multicam.md) | Speaker-driven camera switcher |
-| [broll](broll.md) | PySceneDetect, open_clip + SigLIP 2 |
 | [stabilize](stabilize.md) | vid.stab |
 | [music-sync](music-sync.md) | beat_this |
 | [gameplay](gameplay.md) | Highlight scorer |
@@ -38,3 +38,4 @@ Generated from `components/registry.yaml` by `rushes deps docs`. Do not edit by 
 | [voiceover](voiceover.md) | Kokoro-82M |
 | [skills](skills.md) | auto-editor official skills, HyperFrames skills, Remotion official skills, video-use rules + timeline_view, Scarlet editing-intent skills, YouTube strategy skills, kenneth-liao ai-launchpad skills, charlie947 social-media-skills, Animation / SFX skills |
 | [framework](framework.md) | Scarlet, OpenMontage, davinci-resolve-mcp |
+| [bokeh](bokeh.md) | PyTorch |

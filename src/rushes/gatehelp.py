@@ -275,6 +275,25 @@ GATE_HELP: dict[str, GateHelp] = {
         "not be shown otherwise); if a merge is forced, a larger captions.max_late or a smaller captions.min_duration "
         "leaves room to show the sentences apart.",
     ),
+    "caption_picture": GateHelp(
+        "A caption flashes over the wrong picture: a B-roll clip starts or ends a few frames after the cue starts or "
+        "before it ends, so the phrase shows briefly over the picture before or after its own. info.caption_picture "
+        "lists every cue a picture change splits.",
+        "Re-run from the captions stage (it moves such cue edges onto the picture change); if a cue cannot move without "
+        "starting more than captions.max_late after its first word, move the B-roll span in edits.json.",
+    ),
+    "caption_broll_text": GateHelp(
+        "A caption covers text inside the B-roll under it (a year counter, a chart's axis values, a legend). "
+        "info.caption_broll_text lists the cues and how much of each caption box sits on the clip's text.",
+        "Re-run from the captions stage (it raises the captions over such a clip just clear of its text); if no baseline "
+        "is clear, pick a B-roll clip without text at the bottom or move the span in edits.json.",
+    ),
+    "card_broll_text": GateHelp(
+        "A card (a footage credit, a lower third) covers text inside the B-roll under it (a chart's axis labels, a year "
+        "counter, a legend). qa.json info.card_broll_text lists the cards and how much of each box sits on the text.",
+        "Set graphics.avoid_text = true (the default) so the card takes a corner clear of the text, or shows only while no "
+        "such clip is on screen; then re-run from the graphics stage. Install tesseract so the text can be read.",
+    ),
     "caption_legibility": GateHelp(
         "A burned caption sits on busy detail it collides with (a B-roll clip's year counter, chart axis or labels in "
         "the caption band) with too little contrast to read. info.caption_legibility lists the cues and what was measured.",
@@ -312,6 +331,34 @@ GATE_HELP: dict[str, GateHelp] = {
         "Inspect the flagged master frames and re-render. For gaps under 1 s, re-run broll to join the shots "
         "or raise broll.min_gap_s to leave a longer pause.",
     ),
+    "broll_seams": GateHelp(
+        'A matched B-roll seam (transitions.style = "material") runs outside its documented frame range or leaves '
+        "its span no fully visible frame; qa.json info.broll_bad_seams lists the spans and sides.",
+        'Set transitions.match_frames within 6-30 frames, or transitions.style = "dissolve" for this video, and '
+        "re-run from the broll stage.",
+    ),
+    "broll_readable": GateHelp(
+        "A data visual (a chart, a map with a legend: by its declared kind or its measured picture detail) is fully "
+        "visible for less than its read time; qa.json info.broll_unreadable lists the spans, read and visible seconds.",
+        "Re-run from the broll stage: it extends a data visual through the following sentences or leaves it out. "
+        "Give the insert (broll.inserts.<name>) a shorter transition_s, a larger max_s or a smaller min_read_s, "
+        "or let the speaker say more over it.",
+    ),
+    "broll_focus_legible": GateHelp(
+        "A screen-recording insert's focus box settles narrower than broll.focus_min_phone_px on a 390 px wide phone, "
+        "so its UI will not read there, or it is left under the caption band (the clip's edge kept the push from lifting "
+        "it clear); qa.json info.broll_focus_small lists the spans, clip times and phone widths "
+        "and info.broll_focus every settled box.",
+        "Give the insert (broll.inserts.<name>.focus or the clip's .focus.json) a tighter box, raise broll.focus_fill "
+        "or broll.focus_max_scale, or lower broll.focus_min_phone_px to accept it.",
+    ),
+    "broll_min_on_screen": GateHelp(
+        "A B-roll insert is on screen for less than its floor (broll.min_on_screen_s, longer for a busy picture, or the "
+        "insert's min_s when larger), so it flashes by before a viewer takes it in; qa.json info.broll_too_short lists "
+        "the spans and info.broll_insert_durations every insert's seconds.",
+        "Re-run from the broll stage: it runs a short insert on to the next phrase boundary past the floor or leaves "
+        "it out. Lower broll.min_on_screen_s only to accept shorter inserts on purpose.",
+    ),
     "broll_no_bars": GateHelp(
         "A B-roll shot shows black bars (a pillarbox or letterbox) around its picture; qa.json info.broll_picture "
         "lists the spans and the bars measured on the master.",
@@ -336,6 +383,14 @@ GATE_HELP: dict[str, GateHelp] = {
         "1.06x or less, softened by a short dissolve. A reviewer framing (edits.json moves) that sets a larger scale on "
         "a punch-in or cut cover makes the jolt again: lower or remove it.",
     ),
+    "moves_soft_pose": GateHelp(
+        "A dissolve (a soft cut or a morph cut) mixes two different poses: the subject's face box differs across the cut "
+        "by more than the match threshold (8 px at 1080p), so two faces or sets of hands show for a few frames; qa.json "
+        "info.moves.mixed_pose_dissolves lists the cuts.",
+        "Re-run from the moves stage: it only dissolves a cut where the pose matches. A reviewer dissolve kept on such a "
+        "cut makes it: remove it. Setting moves.min_cut_step = 0 stops the morph cuts, and moves.flow = false the "
+        "framing steps that get softened.",
+    ),
     "screen_readable": GateHelp(
         "Text in screen-layout segments renders below about 1.2% of the frame height, so normal UI copy is hard to read.",
         'Keep screen.reframe = "auto", raise screen.max_zoom, or use a higher-resolution screen capture; this gate is '
@@ -351,6 +406,12 @@ GATE_HELP: dict[str, GateHelp] = {
         "An emphasis card's text is too faint against its plate, or OCR of the rendered card reads different words.",
         "Re-run from captions; raise contrast (qa.caption_min_contrast is the floor) or shorten the phrase; check the "
         "card's text in work/captions.json.",
+    ),
+    "scene_cut_in_piece": GateHelp(
+        "A kept piece runs across a hard picture cut in the source into another shot (a transition or a card) with no "
+        "picture hold over it, so the master shows that shot; qa.json info.scene_cut_in_piece lists the pieces and cuts.",
+        "Re-run from cut (it holds the presenter's picture over speech that runs on past the cut), cut the sentence in "
+        "edits.json, or cover the span with B-roll (broll.fit).",
     ),
     "no_blank_frames": GateHelp(
         "The master has a flat, empty frame (a blank or black picture) outside the edit's own fade-up and fade-down.",
@@ -383,6 +444,11 @@ GATE_HELP: dict[str, GateHelp] = {
         "A stored subject matte has low-alpha contours well inside the person; qa.json records the affected frame and pixels.",
         "Re-run from matte. On CUDA, set matte.params.precision = fp32 if the BiRefNet health guard cannot recover it.",
     ),
+    "matte_strands": GateHelp(
+        "A stored subject matte keeps thin low-alpha strands away from the person where the camera shows only "
+        "background (ghost outlines after a fast gesture); qa.json records the frame and the strand share.",
+        "Re-run from matte (the finished matte drops such strands; see rushes.picture.strands).",
+    ),
     "camoverlay_interior_alpha": GateHelp(
         "A final cut-out camera clip still has low-alpha contours inside the person.",
         "Re-run from matte and camoverlay; use camoverlay.style = rounded if the source matte cannot be made clean.",
@@ -398,11 +464,65 @@ GATE_HELP: dict[str, GateHelp] = {
         "Use a template whose smallest font is at least qa.min_text_px at 1080 lines (calc(Npx * var(--s)) in its "
         "index.html), or lower qa.min_text_px only for a design meant to be small; re-run from graphics / chapterstrip.",
     ),
+    "end_screen_clear": GateHelp(
+        "The YouTube end screen is not ready for YouTube Studio's elements: it is not 5-20 s long, its sign-off line "
+        "touches an element area, its sign-off title or credit line does not fit the band in full (more than two lines, or too tall), or the speaker's face sits under an element area; qa.json info.end_screen says which.",
+        'Re-run from graphics with graphics.end_screen.side = "auto" (the video element goes to the side clear of the '
+        'face) or graphics.end_screen.background = "lumen", keep graphics.end_screen.hold within 5-20 s, or set '
+        'graphics.end_screen.layout = "none". For long sign-off text shorten graphics.end_screen.subtitle (or '
+        "graphics.end_screen.title).",
+    ),
     "end_card_full_frame": GateHelp(
         "The end card is not a full-frame closing card: it was skipped, drawn as a small card over the speaker, or its "
         "title or credit line was cut short; qa.json info.end_card says which.",
         'Use a full-frame end card template (graphics.end_card.template = "end-card/clean") and keep its title and '
         "subtitle within the template's lengths; re-run from graphics.",
+    ),
+    "end_card_clear_of_speech": GateHelp(
+        "The end card starts before the last spoken word has finished (or within a breath of it), so speech plays under "
+        "the card; qa.json info.end_card_clear_of_speech lists the card start, the last word and the words under it.",
+        "Re-run from the cut stage: it keeps the card's hold (the template's hold.min) of master after the last word; "
+        "or allow a closing line read over the card with qa.end_card_over_speech = true, or drop graphics.end_card.",
+    ),
+    "end_card_music": GateHelp(
+        "The music bed does not carry under the end card: the card plays over silence or room tone, or the music stops "
+        "abruptly at the end instead of fading out; qa.json info.end_card_music has the card's level, the speech's "
+        "level and the level of the last 50 ms.",
+        "Re-run from the audio stage: with a music bed (sound.music, or audio.music) it runs on under the held tail "
+        "(the cut's tail_pad_s) and fades out at the end. Raise the bed with a lower sound.music_gap_db, or drop the "
+        "music (sound.music = none) if the video should end without it.",
+    ),
+    "sfx_clear_of_speech": GateHelp(
+        "A placed sound effect overlaps a spoken word, so it can mask the voice; qa.json info.sfx_clear_of_speech lists "
+        "the sounds, their spans and the word each one lands on.",
+        'Re-run from the sfx stage (it places sounds in gaps), or set sound.sfx = "off", or narrow sound.sfx_on to the '
+        "picture-event groups that stay clear of speech.",
+    ),
+    "one_line": GateHelp(
+        "The headline band's text does not fit on one line; the band style shows its headline on a single line.",
+        "Shorten the headline (up to six words), or set thumbnails.band.series_text to a shorter fixed headline; "
+        "re-run the thumbnails stage.",
+    ),
+    "accent_words_max_2": GateHelp(
+        "More than two words of the headline band are in the accent colour, so no word stands out.",
+        "Wrap at most two words in asterisks in thumbnails.band.series_text, or leave it empty so the creative "
+        "headline picks its own accents; re-run the thumbnails stage.",
+    ),
+    "band_clear_of_faces": GateHelp(
+        "The headline band covers a face in the frame; qa.json info shows how many faces are under it.",
+        "Set thumbnails.band.position to top or bottom (whichever covers no face), or auto to let it pick; "
+        "re-run the thumbnails stage.",
+    ),
+    "text_contrast_7": GateHelp(
+        "The headline band's text or accent colour has less than 7:1 contrast against the band's background.",
+        "Set thumbnails.band.accent to auto, or to a lighter #RRGGBB (it is lifted towards white until it reaches 7:1); "
+        "re-run the thumbnails stage.",
+    ),
+    "legible_at_168": GateHelp(
+        "The headline is too small to read when the thumbnail is shown 168 px wide in a feed (OCR does not read it, or "
+        "its capitals are under 9 px tall).",
+        "Use fewer or shorter words in thumbnails.band.series_text so the line sets larger, or set thumbnails.band.position "
+        "to the side with less detail; re-run the thumbnails stage.",
     ),
     "final_picture_settled": GateHelp(
         "The video ends on a half-finished animation: a card that reaches the end of the edit exits mid-motion and the held "
@@ -428,9 +548,10 @@ GATE_HELP: dict[str, GateHelp] = {
         "Move the overlay (camoverlay.corner, graphics anchors), or the caption band itself (captions.position).",
     ),
     "caption_band": GateHelp(
-        "The burned captions did not keep one fixed position: a cue left the caption baseline, or an overlay (lower "
-        "third, callout, camera card, chapter strip, card) entered the reserved caption band while a caption showed. "
-        "info.caption_band lists the drifting cues and the intruding overlays.",
+        "The burned captions did not keep one fixed position: a cue left the caption baseline (other than the captions "
+        "stage's own lift over text inside the B-roll), or an overlay (lower third, callout, camera card, chapter "
+        "strip, card) entered the reserved caption band, or a lifted caption, while a caption showed. "
+        "info.caption_band lists the drifting cues, the lifted cues and the intruding overlays.",
         "Re-run from the stage that placed the intruder (graphics, camoverlay, chapterstrip, cards) so it keeps clear of "
         "the band; an overlay forced into place by an edit (graphics place) needs another anchor. To give the band "
         'room, lower captions.lines or captions.size; captions.place = "auto" returns to captions that move.',
@@ -450,6 +571,12 @@ GATE_HELP: dict[str, GateHelp] = {
     "cutout_bottom_edge": GateHelp(
         "A camera cut-out floats above the frame bottom, leaving the person's source crop ending in a visible horizontal cut.",
         "Re-run from camoverlay. If it still floats, lower camoverlay.size so the captions have room beside the cut-out.",
+    ),
+    "cutout_edge_steps": GateHelp(
+        "A camera cut-out's drawn edge has hard alpha steps its matte did not have (a motion-blurred hand drawn as "
+        "flat, block-edged patches); qa.json info.cutout_edge_steps names the overlay and the share of edge samples.",
+        "Re-run from camoverlay on a build with the smooth edge raise; if it stays, set camoverlay.style = rounded "
+        "for this take and report the frame.",
     ),
     # ---- thumbnails (out/thumbnails.json, per candidate)
     "face_present": GateHelp(
@@ -476,6 +603,10 @@ GATE_HELP: dict[str, GateHelp] = {
         "The compositor clipped headline glyphs at the canvas edge.",
         "Use shorter creative copy or inspect the saved brief before changing thumbnails.width.",
     ),
+    "subject_vertical_edge": GateHelp(
+        "The subject cut-out ends in a long straight vertical edge: the source frame cut the person off at its side.",
+        "Choose a frame where the whole head and shoulders are inside the camera frame, or check matte.engine's cut-out.",
+    ),
     "subject_not_bleeding": GateHelp(
         "The subject cut-out has an unintended straight edge inside the canvas.",
         "Choose another frame or inspect the matte before adjusting thumbnails.defringe_px.",
@@ -483,6 +614,44 @@ GATE_HELP: dict[str, GateHelp] = {
     "distinct_candidate": GateHelp(
         "This candidate is perceptually too close to an earlier thumbnail.",
         "Choose a different expression or source moment; thumbnails.min_phash_distance sets the threshold.",
+    ),
+    "edge_halo": GateHelp(
+        "A bright fringe from the source background rims the subject cut-out.",
+        "Raise thumbnails.defringe_px to pull the rim to the subject's colour (thumbnails.max_edge_halo sets the limit).",
+    ),
+    # ---- thumbnails feed-size scorer (out/thumbnails.json items[].score, rushes.thumbs.score)
+    "readable_at_168": GateHelp(
+        "At 168 px wide (the smallest feed tile) the headline is too small, too close in brightness to what is right "
+        "around it, or OCR could not read half of its words back.",
+        "Use fewer, bigger words or a stroke or darker plate behind the type; the limits are "
+        "thumbnails.score.min_text_px_168 and thumbnails.score.min_text_contrast (thumbnails.score.ocr turns the "
+        "read-back off).",
+    ),
+    "readable_at_320": GateHelp(
+        "At 320 px wide the headline is too small, too low in contrast against what is right around it, or OCR could "
+        "not read half of its words back.",
+        "Use fewer, bigger words or more contrast behind the type; the limits are thumbnails.score.min_text_px_320 and "
+        "thumbnails.score.min_text_contrast.",
+    ),
+    "subject_contrast": GateHelp(
+        "The subject does not stand out from the background along its outline: at feed size the two blend.",
+        "Use a darker or calmer plate, a rim light or a stronger subject grade; thumbnails.score.min_subject_contrast "
+        "sets the limit.",
+    ),
+    "face_share": GateHelp(
+        "The face covers too little of the frame height to read at feed size.",
+        "Place the subject larger or crop tighter; thumbnails.score.min_face_share sets the limit.",
+    ),
+    "saliency_on_focus": GateHelp(
+        "The eye is not drawn to the designed elements (face, focal panel or object, headline): the plate or "
+        "clutter takes too much of the saliency.",
+        "Simplify or darken the plate behind the subject and keep one focal panel; "
+        "thumbnails.score.min_saliency_share sets the limit.",
+    ),
+    "headline_words": GateHelp(
+        "The headline has more words than a feed tile can carry, or none at all.",
+        "Shorten the copy (2 to 4 words) or choose another thumbnails.creative.provider; thumbnails.score.max_words "
+        "sets the limit.",
     ),
 }
 

@@ -8,7 +8,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from rushes.artifacts import read_artifact, write_artifact
@@ -353,13 +353,17 @@ def test_planar_composite_matches_bokeh2_with_stated_soft_edge_tolerance():
 
 @settings(max_examples=30, deadline=None)
 @given(
-    alpha=st.floats(min_value=0.5, max_value=0.94, allow_nan=False, allow_infinity=False),
+    alpha=st.floats(min_value=0.5, max_value=0.99, allow_nan=False, allow_infinity=False),
     foreground=st.floats(min_value=0.15, max_value=0.85, allow_nan=False, allow_infinity=False),
     old_bg=st.floats(min_value=0.1, max_value=0.9, allow_nan=False, allow_infinity=False),
     new_bg=st.floats(min_value=0.1, max_value=0.9, allow_nan=False, allow_infinity=False),
 )
+@example(alpha=0.95, foreground=0.25, old_bg=0.5, new_bg=0.75)  # #120: the mixed definite sample bounded F (3 codes)
+@example(alpha=0.95, foreground=0.15, old_bg=0.2, new_bg=0.5)
+@example(alpha=0.98, foreground=0.15, old_bg=0.1, new_bg=0.9)
 def test_planar_composite_edge_band_recovers_the_premultiplied_foreground(alpha, foreground, old_bg, new_bg):
-    """On the subject side of the soft band, YUV obeys I=aF+(1-a)Bold -> aF+(1-a)Bnew to quantisation."""
+    """On the subject side of the soft band, YUV obeys I=aF+(1-a)Bold -> aF+(1-a)Bnew to quantisation. That includes
+    alpha >= SUBJECT_ALPHA, where the field's own samples bound the foreground: they are unmixed first (#120)."""
     from rushes.picture.bokeh import composite_yuv
     from rushes.picture.yuv import layout, rgb_to_yuv
 
@@ -375,6 +379,21 @@ def test_planar_composite_edge_band_recovers_the_premultiplied_foreground(alpha,
     got = composite_yuv(base, a, new, old, (8, 8), "bt709", "tv", lay)
     want = rgb_to_yuv(expected, "bt709", "tv", lay)
     assert max(int(np.abs(x.astype(np.int16) - y.astype(np.int16)).max()) for x, y in zip(got, want)) <= 2
+
+
+def test_subject_luma_range_unmixes_definite_samples_below_alpha_one():
+    """A definite sample at alpha 0.95 over a bright background is brighter than the subject; its foreground is."""
+    from rushes.picture.bokeh import subject_luma_range
+
+    y = np.full((16, 16), 16 + 0.95 * 40 + 0.05 * 200, np.float32)
+    a = np.full((16, 16), 0.95, np.float32)
+    band = np.zeros((16, 16), bool)
+    band[8, 8] = True
+    old = np.full((16, 16), 216.0, np.float32)
+    mixed = subject_luma_range(y, a, band, 16.0, 235.0)
+    unmixed = subject_luma_range(y, a, band, 16.0, 235.0, background=old)
+    assert float(mixed[0][0]) == pytest.approx(64.0, abs=0.01)
+    assert float(unmixed[0][0]) == pytest.approx(56.0, abs=0.01) and float(unmixed[1][0]) == pytest.approx(56.0, abs=0.01)
 
 
 def test_planar_composite_keeps_constant_regions_exact():
@@ -515,7 +534,26 @@ def test_bokeh_pool_pending_count_scales_with_frame_layout(monkeypatch):
     monkeypatch.setattr(bokeh, "frame_workers", lambda: 6)
     monkeypatch.setattr(bokeh.hardware, "mem_headroom_bytes", lambda: 64 * 2**30)
     assert bokeh._pool_limits((1920, 1080), (960, 540), yuv420) == (6, 12)
-    assert bokeh._pool_limits((7680, 4320), (960, 540), yuv444) == (6, 1)
+    assert bokeh._pool_limits((7680, 4320), (960, 540), yuv444) == (6, 12)
+    monkeypatch.setattr(bokeh.hardware, "mem_headroom_bytes", lambda: 4 * 2**30)
+    assert bokeh._pool_limits((7680, 4320), (960, 540), yuv444) == (2, 2)  # little room: fewer workers
+    monkeypatch.setattr(bokeh.hardware, "mem_headroom_bytes", lambda: 2**28)
+    assert bokeh._pool_limits((7680, 4320), (960, 540), yuv444) == (1, 1)  # never none
+
+
+def test_bokeh_pool_keeps_every_core_busy_at_4k(monkeypatch):
+    """#318: a 4K piece on a 24-core machine with room had its frames in flight capped at 1 GiB (about 7 frames), so
+    about 6 of 24 cores worked. The pool now takes every worker the CPU share gives, with two frames each in flight."""
+    from rushes.picture.yuv import layout
+    from rushes.stages import bokeh
+
+    yuv420 = layout("yuv420p")
+    assert yuv420 is not None
+    monkeypatch.setattr(bokeh.hardware, "mem_headroom_bytes", lambda: 30 * 2**30)
+    assert bokeh._pool_limits((3840, 2160), (960, 540), yuv420, 23) == (23, 46)
+    pool, base, alpha, encode, depth = bokeh._thread_plan(23, with_depth=False)
+    assert pool == 23 and base == encode == 5 and alpha == 15 and depth == 1
+    assert bokeh._thread_plan(1, with_depth=True) == (1, 1, 3, 1, 3)
 
 
 def test_refine_alpha_keeps_a_dark_edge_the_matte_missed():
@@ -1153,3 +1191,36 @@ def test_planar_composite_leaves_a_band_alpha_the_visible_background_explains():
     base = rgb_to_yuv(frame, "bt709", "tv", lay)
     _, used = composite_yuv(base, a, plate, plate, (W, H), "bt709", "tv", lay, keep=a >= 1.0, return_alpha=True)
     assert np.array_equal(used, a)
+
+
+def test_flicker_measured_off_thread_is_the_same_number():
+    """#318: the flicker pairs are computed on an executor, off the thread feeding the frame pool; the sum is still
+    taken in frame order, so the gate's number is unchanged."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from rushes.stages.bokeh import _Flicker
+
+    rng = np.random.default_rng(4)
+    frames = [rng.random((54, 96, 3), dtype=np.float32) for _ in range(30)]
+    bg = rng.random((54, 96)) > 0.3
+    still = [i % 7 != 3 for i in range(30)]
+    inline = _Flicker()
+    with ThreadPoolExecutor(2) as pool:
+        offloaded = _Flicker(pool)
+        for img, s in zip(frames, still):
+            inline.add(img, bg, s)
+            offloaded.add(img, bg, s)
+        assert offloaded.value() == inline.value() is not None
+    assert _Flicker().value() is None
+
+
+def test_alpha_float_on_the_workers_matches_read_alpha(tmp_path):
+    """#318: the frame pool converts raw alpha itself; the float frames are read_alpha's exactly."""
+    from rushes.engines.matte import read_alpha
+    from rushes.stages.bokeh import _alpha_float
+
+    frames = [np.linspace(0, 1, 64 * 48, dtype=np.float32).reshape(48, 64) ** (k + 1) for k in range(3)]
+    path = tmp_path / "a.mkv"
+    write_alpha(path, frames, (64, 48), 30.0)
+    for f, raw in zip(read_alpha(path), read_alpha(path, raw=True)):
+        assert np.array_equal(_alpha_float(raw), f)

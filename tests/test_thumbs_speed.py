@@ -140,7 +140,9 @@ def test_picker_decodes_the_rush_in_a_few_passes_not_one_seek_per_frame(tmp_path
     monkeypatch.setattr(P, "grab_many", batched)
     fast = P.pick_frame_scores(_analysis(rows), rush, 3, words=words, measure=measure)
     assert calls["batch"] >= 1 and calls["seek"] <= 2, calls  # a seek only for what the batches did not cover
-    monkeypatch.setattr(P, "grab_many", lambda src, times, w=P.MEASURE_W, threads=0: ([[t], single(src, t, w)] for t in times))
+    monkeypatch.setattr(
+        P, "grab_many", lambda src, times, w=P.MEASURE_W, threads=0, **_k: ([[t], single(src, t, w)] for t in times)
+    )
     slow = P.pick_frame_scores(_analysis(rows), rush, 3, words=words, measure=measure)
     assert [r["t"] for r in fast] == [r["t"] for r in slow]
     assert [r["total"] for r in fast] == pytest.approx([r["total"] for r in slow])
@@ -334,3 +336,26 @@ def test_thumbnails_stage_reports_progress_through_its_phases(ctx_factory, tmp_p
     assert all(v >= 0 for v in raw["timings"].values())
     done = [e for e in evs if e["type"] == "done" and e.get("stage") == "thumbnails"]
     assert done and done[-1]["lane"] == "cpu"
+
+
+@ffmpeg_only
+def test_picker_marks_only_expression_separated_picks_as_distinct(tmp_path):
+    """Review F1: the fill pass keeps frames apart only in time, so only first-pass picks say their expression was
+    measured apart (``expression_distinct``); the stage still checks the picture of the others."""
+    from rushes.thumbs import pick as P
+
+    rush = _ntsc_clip(tmp_path, seconds=10)
+    rows = [_row(i / 2, 0.0, 0.0, box=(0.2, 0.25, 0.3, 0.3)) for i in range(20)]
+
+    def same(_t, _rgb):  # noqa: ANN001, ANN202
+        return {"ear": 0.3, "mar": 0.04, "smile": 0.4, "pucker": 0.0}
+
+    picks = P.pick_frame_scores(_analysis(rows), rush, 3, measure=same)
+    assert len(picks) == 3
+    assert [pick["expression_distinct"] for pick in picks] == [True, False, False]
+
+    def varied(t, _rgb):  # noqa: ANN001, ANN202
+        return {"ear": 0.3, "mar": 0.04, "smile": [0.0, 0.5, 1.0][min(2, int(t // 3.4))], "pucker": 0.0}
+
+    picks = P.pick_frame_scores(_analysis(rows), rush, 3, measure=varied)
+    assert len(picks) == 3 and all(pick["expression_distinct"] for pick in picks)

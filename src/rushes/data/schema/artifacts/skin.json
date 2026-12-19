@@ -56,6 +56,10 @@
         "protect_beard": {
           "type": "boolean"
         },
+        "work_height": {
+          "type": "integer",
+          "minimum": 1
+        },
         "feather": {
           "type": "number",
           "minimum": 0.015,
@@ -63,6 +67,10 @@
         }
       },
       "additionalProperties": false
+    },
+    "device": {
+      "type": "string",
+      "description": "Where the per-frame filters ran: cpu (the NumPy path) or torch:<device> (cuda, mps, cpu): skin.device."
     },
     "models": {
       "type": [

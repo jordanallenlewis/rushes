@@ -1,0 +1,1 @@
+The editable timeline (`out/timeline.otio` or `out/timeline.edl`) is no longer written when the cut is rejected. It is also refused while the project has a scan drop or a redaction, because it would point at the original, unredacted media.

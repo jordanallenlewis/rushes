@@ -6,6 +6,14 @@ Every model output is parsed and validated by code before it is used (see ask_js
   openai             api.openai.com with the key in [llm] api_key_env
   anthropic          the official Anthropic SDK (pip install "rushes[llm-anthropic]"), key in api_key_env or the SDK's own auth
 
+Constrained decoding (``llm.structured_output``): a structured call sends its JSON Schema through the capability the
+provider offers, so the model cannot emit a reply the schema rejects: ``json_schema`` (OpenAI ``response_format``;
+llama.cpp server, vLLM, LM Studio and Ollama's /v1 accept it, Ollama maps it to its ``format`` schema), ``grammar``
+(llama.cpp's own ``json_schema`` request field, compiled to a GBNF grammar), ``tool`` (a forced tool / function call
+whose input schema is the reply schema; the Anthropic default) or ``none`` (free text, today's path). ``auto`` picks
+by provider. A server that refuses the constraint is asked again without it, once per process and endpoint, and the
+reason is recorded. Post-hoc validation stays the guard either way.
+
 Text tiers (ADR 0002): rules run first and always give a result; then ``tiers`` lists who may propose, in order: a
 **local** endpoint (``llm.base_url`` when the provider is openai-compatible, or one detected on loopback), then a
 **hosted** provider when ``llm.provider`` names one. ``ask_tiers`` asks each in turn and returns the first proposal
@@ -37,9 +45,50 @@ class LLMError(Exception):
     pass
 
 
+STRUCTURED_MODES = ("auto", "json_schema", "grammar", "tool", "none")
+# which constraint each provider can carry; "auto" takes the first
+_MODES_BY_PROVIDER = {
+    "openai-compatible": ("json_schema", "grammar", "tool"),
+    "openai": ("json_schema", "tool"),
+    "anthropic": ("tool",),
+}
+_REFUSED: dict[tuple[str, str], str] = {}  # (endpoint, mode) -> why the server refused it (per process)
+REPLY_TOOL = "reply"  # the name of the forced tool / response_format that carries the reply schema
+
+
+def structured_mode(cfg: dict[str, Any]) -> tuple[str, str]:
+    """(mode, why) of the constraint a structured call sends with ``cfg``: one of STRUCTURED_MODES minus auto."""
+    p = cfg.get("provider", "none")
+    offered = _MODES_BY_PROVIDER.get(p, ())
+    want = str(cfg.get("structured_output") or "auto")
+    if want == "none":
+        return "none", "llm.structured_output = none"
+    if want == "auto":
+        return (offered[0], f"{p} default") if offered else ("none", f"provider {p} has no schema support")
+    if want not in offered:
+        return "none", f"llm.structured_output = {want} is not offered by provider {p} (offers: {', '.join(offered)})"
+    return want, f"llm.structured_output = {want}"
+
+
+def _strict_ok(schema: Any) -> bool:
+    """OpenAI strict mode needs every object closed (additionalProperties false) with every property required."""
+    if isinstance(schema, dict):
+        if schema.get("type") == "object" and (
+            schema.get("additionalProperties") is not False
+            or set(schema.get("required") or ()) != set(schema.get("properties") or {})
+        ):
+            return False
+        return all(_strict_ok(v) for v in schema.values())
+    if isinstance(schema, list):
+        return all(_strict_ok(v) for v in schema)
+    return True
+
+
 class Provider:
     def __init__(self, cfg: dict[str, Any]):
         self.cfg = cfg
+        # how the last call was constrained: {"mode": ..., "why": ...}; "why" names any fallback to free text
+        self.constraint: dict[str, str] = {"mode": "none", "why": "no call yet"}
 
     @property
     def enabled(self) -> bool:
@@ -48,7 +97,9 @@ class Provider:
             return detect_local(self.cfg)[0] is not None
         return p != "none"
 
-    def complete(self, system: str, user: str) -> str:
+    def complete(self, system: str, user: str, schema: dict | None = None) -> str:
+        """The reply text. With ``schema`` the reply is constrained to it when the provider can (see
+        ``structured_mode``); ``self.constraint`` records the mode used and why."""
         p = self.cfg.get("provider", "none")
         if p == "none":
             raise LLMError('no LLM provider configured ([llm] provider = "none")')
@@ -56,18 +107,26 @@ class Provider:
             url, model, why = detect_local(self.cfg)
             if url is None:
                 raise LLMError(f"no LLM provider: llm.provider = auto and {why}")
-            return Provider(local_cfg(self.cfg, url, model)).complete(system, user)
+            local = Provider(local_cfg(self.cfg, url, model))
+            try:
+                return local.complete(system, user, schema)
+            finally:
+                self.constraint = local.constraint
+        mode, why = structured_mode(self.cfg) if schema is not None else ("none", "free-text call")
+        if mode == "tool" and (schema or {}).get("type") != "object":
+            mode, why = "none", "a tool call needs an object schema; free text"
+        self.constraint = {"mode": mode, "why": why}
         if p in ("openai-compatible", "openai"):
-            return self._openai(system, user, p)
+            return self._openai(system, user, p, schema if mode != "none" else None, mode)
         if p == "anthropic":
-            return self._anthropic(system, user)
+            return self._anthropic(system, user, schema if mode == "tool" else None)
         raise LLMError(f"unknown provider {p}")
 
     def _key(self) -> str | None:
         env = self.cfg.get("api_key_env") or ""
         return os.environ.get(env) if env else None
 
-    def _openai(self, system: str, user: str, p: str) -> str:
+    def _openai(self, system: str, user: str, p: str, schema: dict | None = None, mode: str = "none") -> str:
         base = (self.cfg.get("base_url") or "").rstrip("/") if p == "openai-compatible" else "https://api.openai.com/v1"
         if not self.cfg.get("model") and p == "openai":
             raise LLMError("[llm] model is required for provider openai")
@@ -81,20 +140,43 @@ class Provider:
             # reasoning models (Qwen3 and the like on llama.cpp / vLLM) otherwise spend max_tokens thinking and return an
             # empty answer; servers without chat templates ignore the field
             req_body["chat_template_kwargs"] = {"enable_thinking": bool(self.cfg.get("thinking", False))}
-        body = json.dumps(req_body).encode()
+        refused = _REFUSED.get((base, mode)) if schema is not None else None
+        if refused:
+            self.constraint = {"mode": "none", "why": refused}
+            schema = None
+        if schema is not None:
+            req_body.update(_openai_constraint(schema, mode))
         headers = {"content-type": "application/json"}
         key = self._key()
         if key:
             headers["authorization"] = f"Bearer {key}"
-        req = urllib.request.Request(f"{base}/chat/completions", data=body, headers=headers)
         opener = _DIRECT if is_loopback(base) else urllib.request.build_opener()
-        try:
+
+        def post(doc: dict) -> dict:
+            req = urllib.request.Request(f"{base}/chat/completions", data=json.dumps(doc).encode(), headers=headers)
             with opener.open(req, timeout=int(self.cfg.get("timeout", 300))) as r:
-                choice = json.loads(r.read())["choices"][0]
+                return json.loads(r.read())["choices"][0]
+
+        try:
+            try:
+                choice = post(req_body)
+            except urllib.error.HTTPError as e:
+                if schema is None or e.code not in (400, 404, 415, 422, 501):
+                    raise
+                detail = e.read(300).decode("utf-8", "replace").strip()
+                why = f"{p} at {base} refused {mode} constraint (HTTP {e.code}: {detail[:160]}); free text instead"
+                with _PROBE_LOCK:
+                    _REFUSED[(base, mode)] = why
+                log(f"llm: {why}")
+                self.constraint = {"mode": "none", "why": why}
+                choice = post({k: v for k, v in req_body.items() if k not in _CONSTRAINT_KEYS})
         except Exception as e:  # noqa: BLE001
             raise LLMError(f"{p} request to {base} failed: {e}") from e
         msg = choice.get("message") or {}
         content = msg.get("content") or ""
+        calls = msg.get("tool_calls") or []
+        if self.constraint["mode"] == "tool" and calls:
+            content = ((calls[0] or {}).get("function") or {}).get("arguments") or content
         if not content.strip() and msg.get("reasoning_content"):
             raise LLMError(
                 f"{p} model at {base} answered with reasoning only (finish_reason {choice.get('finish_reason')}): "
@@ -102,7 +184,7 @@ class Provider:
             )
         return content
 
-    def _anthropic(self, system: str, user: str) -> str:
+    def _anthropic(self, system: str, user: str, schema: dict | None = None) -> str:
         try:
             import anthropic  # noqa: PLC0415
         except ImportError as e:
@@ -110,48 +192,120 @@ class Provider:
         if not self.cfg.get("model"):
             raise LLMError("[llm] model is required for provider anthropic (e.g. claude-opus-5-5)")
         key = self._key()
-        client = (
-            anthropic.Anthropic(api_key=key, timeout=float(self.cfg.get("timeout", 300)))
-            if key
-            else anthropic.Anthropic(timeout=float(self.cfg.get("timeout", 300)))
-        )
+        opts: dict[str, Any] = {"timeout": float(self.cfg.get("timeout", 300))}
+        if "max_retries" in self.cfg:  # the studio's connection test must end within its timeout, not three of them
+            opts["max_retries"] = int(self.cfg["max_retries"])
+        client = anthropic.Anthropic(api_key=key, **opts) if key else anthropic.Anthropic(**opts)
+        extra: dict[str, Any] = {}
+        if schema is not None:  # a forced tool call: its input is the reply, constrained to the schema
+            extra = {
+                "tools": [{"name": REPLY_TOOL, "description": "Give the reply.", "input_schema": schema}],
+                "tool_choice": {"type": "tool", "name": REPLY_TOOL},
+            }
         try:
             msg = client.messages.create(
                 model=self.cfg["model"],
                 max_tokens=int(self.cfg.get("max_tokens", 1500)),
                 system=system,
                 messages=[{"role": "user", "content": user}],
+                **extra,
             )
         except anthropic.APIError as e:
             raise LLMError(f"anthropic request failed: {e}") from e
         if msg.stop_reason == "refusal":
             raise LLMError("anthropic declined the request (stop_reason=refusal)")
+        for b in msg.content:
+            if getattr(b, "type", "") == "tool_use" and getattr(b, "name", "") == REPLY_TOOL:
+                return json.dumps(b.input)
+        if schema is not None:
+            self.constraint = {"mode": "none", "why": "anthropic answered without the reply tool call; free text used"}
         return "".join(b.text for b in msg.content if getattr(b, "type", "") == "text")
+
+
+_CONSTRAINT_KEYS = ("response_format", "json_schema", "tools", "tool_choice")
+
+
+def _openai_constraint(schema: dict, mode: str) -> dict[str, Any]:
+    """The request fields that carry ``schema`` in ``mode`` on an OpenAI-shaped chat completion."""
+    if mode == "json_schema":
+        spec = {"name": REPLY_TOOL, "schema": schema, "strict": _strict_ok(schema)}
+        return {"response_format": {"type": "json_schema", "json_schema": spec}}
+    if mode == "grammar":  # llama.cpp server: compiled to a GBNF grammar
+        return {"json_schema": schema}
+    if mode == "tool":
+        fn = {"name": REPLY_TOOL, "description": "Give the reply.", "parameters": schema}
+        return {
+            "tools": [{"type": "function", "function": fn}],
+            "tool_choice": {"type": "function", "function": {"name": REPLY_TOOL}},
+        }
+    return {}
+
+
+def schema_problems(data: Any, schema: dict) -> list[str]:
+    """Every way ``data`` breaks ``schema``, as short lines naming the path ("at chapters: [...] is too short")."""
+    v = jsonschema.validators.validator_for(schema)(schema)
+    out = []
+    for e in sorted(v.iter_errors(data), key=lambda e: [str(x) for x in e.absolute_path]):
+        at = "/".join(str(x) for x in e.absolute_path)
+        n = len(e.instance) if isinstance(e.instance, (list, str)) else 0
+        if e.validator == "minItems":
+            what = f"{n} items, need at least {e.validator_value}"
+        elif e.validator == "maxItems":
+            what = f"{n} items, at most {e.validator_value}"
+        elif e.validator == "enum":  # candidate-id enums can be long: name a few
+            vals = list(e.validator_value)
+            what = f"{e.instance!r} is not one of {vals[:12]}" + (f" (+{len(vals) - 12} more)" if len(vals) > 12 else "")
+        else:
+            what = e.message
+        out.append((f"at {at}: " if at else "") + what[:200])
+    return out
+
+
+@dataclass
+class JsonAnswer:
+    data: Any
+    tries: int  # model calls it took (1 = valid first time)
+    constraint: dict[str, str]  # {"mode", "why"} of the last call
 
 
 def ask_json(
     provider: Provider, system: str, user: str, schema: dict, check: Callable[[Any], list[str]] | None = None, retries: int = 1
 ) -> Any:
-    """Ask for JSON, validate it against a JSON Schema and an optional code check; one repair round with the reasons.
-    Raises LLMError when the output never validates (callers then use their deterministic fallback)."""
+    """Ask for JSON constrained to (and validated against) a JSON Schema and an optional code check; on failure one
+    repair round that shows the model its previous reply and the failed rules. Raises LLMError when the output never
+    validates (callers then use their deterministic fallback)."""
+    return ask_json_detail(provider, system, user, schema, check, retries).data
+
+
+def ask_json_detail(
+    provider: Provider, system: str, user: str, schema: dict, check: Callable[[Any], list[str]] | None = None, retries: int = 1
+) -> JsonAnswer:
+    """``ask_json`` with how it went: the number of tries and the constraint used."""
     msg = user
     last: list[str] = []
     for attempt in range(retries + 1):
-        txt = provider.complete(system, msg)
+        txt = provider.complete(system, msg, schema)
         try:
             data = extract_json(txt)
-            jsonschema.validate(data, schema)
-            problems = check(data) if check else []
-        except (ValueError, jsonschema.ValidationError) as e:
+            problems = schema_problems(data, schema)
+            if check:
+                try:  # the code rules too, so one repair round can fix everything at once
+                    problems += check(data)
+                except (KeyError, TypeError, AttributeError, IndexError, ValueError):
+                    if not problems:
+                        raise
+        except ValueError as e:
             problems = [str(e).splitlines()[0]]
             data = None
         if not problems:
-            return data
+            return JsonAnswer(data, attempt + 1, dict(getattr(provider, "constraint", None) or {"mode": "none", "why": ""}))
         last = problems
         log(f"llm: reply failed validation (attempt {attempt + 1}): {problems[:3]}")
         msg = (
             user
-            + "\n\nYour previous reply was rejected by the validator. Fix these and reply with JSON only:\n- "
+            + "\n\nYour previous reply was rejected by the validator:\n"
+            + txt.strip()[:4000]
+            + "\n\nFix these and reply with JSON only:\n- "
             + "\n- ".join(problems[:10])
         )
     raise LLMError(f"LLM output failed validation: {last[:5]}")
@@ -172,6 +326,7 @@ def reset_probes() -> None:
     with _PROBE_LOCK:
         _PROBES.clear()
         _ANNOUNCED.clear()
+        _REFUSED.clear()
 
 
 def is_loopback(url: str) -> bool:
@@ -224,10 +379,11 @@ def detect_timeout(cfg: dict[str, Any]) -> float:
     return max(0.05, float(cfg.get("detect_timeout", 0.5)))
 
 
-def detect_local(cfg: dict[str, Any]) -> tuple[str | None, str | None, str]:
+def detect_local(cfg: dict[str, Any], *, announce: bool = True) -> tuple[str | None, str | None, str]:
     """(base_url, model id, why) of the first loopback OpenAI-compatible endpoint that answers; (None, None, why)
     when detection is off or nothing answers. Candidates: ``llm.base_url`` then ``llm.local_urls``; any that is not
-    on the loopback interface is skipped (detection never reaches another machine)."""
+    on the loopback interface is skipped (detection never reaches another machine). ``announce=False`` is for a caller
+    that only reports: the "text proposals are sent there" line would be untrue."""
     if os.environ.get(DETECT_ENV, "1").strip().lower() in ("0", "false", "no", "off"):
         return None, None, f"local detection off ({DETECT_ENV}=0)"
     if cfg.get("detect", True) is False:
@@ -246,9 +402,11 @@ def detect_local(cfg: dict[str, Any]) -> tuple[str | None, str | None, str]:
     for u in seen:
         up, model = probe(u, t, strict=True)
         if up:
-            with _PROBE_LOCK:
-                first = (u, model) not in _ANNOUNCED
-                _ANNOUNCED.add((u, model))
+            first = False
+            if announce:
+                with _PROBE_LOCK:
+                    first = (u, model) not in _ANNOUNCED
+                    _ANNOUNCED.add((u, model))
             if first:  # once per run: where transcripts will go
                 log(f"llm: local model server detected at {u} (model {model}); text proposals are sent there")
             return u, model, f"local endpoint answered at {u}"
@@ -305,7 +463,7 @@ class TierAnswer:
     data: Any  # the validated proposal, or None (callers keep their rules result)
     tier: str | None  # "local" / "hosted", or None
     why: str
-    attempts: list[dict] = field(default_factory=list)  # {tier, why, ok, error, url, model}
+    attempts: list[dict] = field(default_factory=list)  # {tier, why, ok, error, url, model, tries, constraint}
     url: str | None = None  # the server that answered (None: hosted SDK or no answer)
     model: str | None = None  # the model name sent
 
@@ -348,14 +506,41 @@ def ask_tiers(
                 t.provider.cfg = {**t.provider.cfg, "model": model}
         model = t.provider.cfg.get("model") or None
         try:
-            data = ask_json(t.provider, system, user, schema, check, retries=retries)
+            got = ask_json_detail(t.provider, system, user, schema, check, retries=retries)
         except LLMError as e:
             msg = str(e)[:300]
-            attempts.append({"tier": t.name, "why": t.why, "ok": False, "error": msg, "url": t.url, "model": model})
-            log(f"{label}: {t.name} tier proposal rejected ({msg})")
+            attempts.append(
+                {
+                    "tier": t.name,
+                    "why": t.why,
+                    "ok": False,
+                    "error": msg,
+                    "url": t.url,
+                    "model": model,
+                    "constraint": dict(t.provider.constraint),
+                }  # fmt: skip
+            )
+            log(f"{label}: {t.name} tier proposal rejected ({msg}; constraint {t.provider.constraint['mode']})")
             continue
-        attempts.append({"tier": t.name, "why": t.why, "ok": True, "url": t.url, "model": model})
-        why = f"{t.name} tier proposal passed validation ({t.why})"
-        return TierAnswer(data, t.name, why, attempts, url=t.url, model=model)
+        attempts.append(
+            {
+                "tier": t.name,
+                "why": t.why,
+                "ok": True,
+                "url": t.url,
+                "model": model,
+                "tries": got.tries,
+                "constraint": got.constraint,
+            }  # fmt: skip
+        )
+        why = f"{t.name} tier proposal passed validation ({t.why}; constraint {got.constraint['mode']}: {got.constraint['why']})"
+        return TierAnswer(got.data, t.name, why, attempts, url=t.url, model=model)
     fails = "; ".join(f"{a['tier']}: {a['error']}" for a in attempts)
     return TierAnswer(None, None, f"no valid model proposal ({fails})" + (f"; {note}" if note else ""), attempts)
+
+
+# The reply cache wraps both entry points (``rushes.reply_cache``): recorded per run, answered from it under --replay.
+from . import reply_cache as _reply_cache  # noqa: E402
+
+ask_json = _reply_cache.cached_ask_json(ask_json)
+ask_tiers = _reply_cache.cached_ask_tiers(ask_tiers)

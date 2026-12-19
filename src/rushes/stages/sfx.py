@@ -3,20 +3,29 @@
 The audio stage runs before moves and graphics (and the draft tier shares it), so it cannot hear their events. This
 pass runs after captions: it reads the events the run placed, keeps only the event groups allowed by
 ``sound.sfx_on`` (graphics only by default), then applies the cap (``soundscape.cap_events``), places each SFX
-centred under the voice and re-applies the master's true-peak limiter,
+centred under the voice, never on a word (``soundscape.clear_of_speech``: moved into a pause near its event or
+dropped), and re-applies the master's true-peak limiter,
 and writes ``work/mix_sfx.wav``. ``work/sfx.json`` (``rushes.sfx/1``) records every SFX with its R2 decision id
 (``sfx:<h>``: event kind + rush + the take time of the event), the asset with its licence, and ``mix``: the master
 audio the render muxes. With nothing placed ``mix`` is ``work/mix.wav`` itself, so ``sound.sfx = "off"`` delivers
 exactly the audio of a run without this stage. Plain cuts never get a sound.
+
+With a sound-effect generator installed (``sound.sfx_source``: ``auto`` uses a local one such as the optional earshot
+provider; docs/generate.md) each placed sound is generated from its plain-words prompt (``soundscape.SFX_PROMPTS``) in
+the profile's ``sound.sfx_character``: as long as the pack sound, or shorter to fit the pause around its event
+(``soundscape.fit_length``), and placed inside that pause. Its provenance (provider, version, prompt, seed, length,
+cache key) is recorded on the event and in ``assets``. A generator failure keeps the pack sound for that event.
 """
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 
 import numpy as np
 import soundfile as sf
 
+from .. import generate
 from ..artifacts import artifact_names, read_artifact, write_artifact
 from ..audio import soundrun
 from ..audio import soundscape as ss
@@ -25,6 +34,8 @@ from ..decision_id import assign_ids, ms, rev_of
 from ..pipeline import Ctx, stage
 from ..timeline import from_dicts, output_fps
 from ..util import jload, log
+
+GENERATED_KEYS = ("provider", "model", "version", "prompt", "seed", "length_s", "cache_key")
 
 OUT = "mix_sfx.wav"
 
@@ -52,12 +63,16 @@ def _anchor(pieces: list, t: float) -> tuple[str, int] | None:
 
 @stage(
     "sfx",
-    version=2,
+    version=3,
     reads=[
         "sound.sfx",
         "sound.sfx_on",
         "sound.sfx_max_per_min",
         "sound.sfx_mute",
+        "sound.sfx_source",
+        "sound.sfx_character",
+        "generate.preference",
+        "generate.providers",
         "sound.library",
         "plugins.allow",
         "audio.true_peak",
@@ -130,7 +145,17 @@ def sfx(ctx: Ctx) -> None:
     from .audio import _words_out
 
     words = _words_out(ctx, edl["pieces"], set(edl.get("trimmed_words") or []))
+    made = _generated(ctx, clean, sounds, sr, words, len(mix) / sr)
+    clean, off_speech = ss.clear_of_speech(clean, sounds, sr, words, len(mix) / sr)  # never on the dialogue
+    doc["skipped"] = sorted([*doc["skipped"], *off_speech], key=lambda e: e["t"])
+    if not clean:
+        doc["reason"] = "every sound would land on speech"
+        write_artifact(ctx.w("sfx.json"), "sfx", doc)
+        log(f"sfx: nothing placed ({doc['reason']})")
+        return
     out, recs = ss.mix_sfx(mix, sr, clean, sounds, ref, float(P["under_db"]), words)
+    for rec in recs:
+        rec["span"] = [round(v, 4) for v in ss.sfx_span(float(rec["t"]), sounds[rec["asset"]], sr)]
     y, gr = master_limit(out, sr, float(ctx.p("audio.true_peak", -1.5)))
     sf.write(str(ctx.w(OUT)), y, sr, subtype="FLOAT")
     for r in recs:
@@ -145,7 +170,8 @@ def sfx(ctx: Ctx) -> None:
     doc |= {
         "mix": f"work/{OUT}",
         "events": [{**r, "t": round(r["t"], 4)} for r in recs],
-        "assets": [cat[aid].record() for aid in sorted({e["asset"] for e in clean})],
+        "assets": [cat[aid].record() for aid in sorted({e["asset"] for e in clean} - set(made))]
+        + [made[key] for key in sorted(made) if key in {e["asset"] for e in clean}],
         "limiter_max_db": round(float(gr.max()), 2),
         "ref_m": round(ref, 1),
         "under_db": float(P["under_db"]),
@@ -153,3 +179,56 @@ def sfx(ctx: Ctx) -> None:
     write_artifact(ctx.w("sfx.json"), "sfx", doc)
     ctx.state.setdefault("stages", {}).setdefault("sfx", {})["made"] = [f"work/{OUT}"]  # missing later = a re-run
     log(f"sfx: {len(recs)} sound(s) placed ({style}, cap {cap}/min), {len(doc['skipped'])} skipped")
+
+
+def _seed(event_id: str) -> int:
+    """A stable seed for one event, within 0..2**31-1: the sound-effect generator takes a signed 32-bit integer."""
+    return int(hashlib.sha256(event_id.encode()).hexdigest()[:8], 16) & 0x7FFFFFFF
+
+
+def _generated(ctx: Ctx, placed: list[dict], sounds: dict, sr: int, words: list[tuple[float, float]], end: float) -> dict:
+    """Swap each placed pack sound for a generated one where a sound-effect provider is installed and allowed
+    (``sound.sfx_source``), sized to the pause around its event; updates ``placed`` and ``sounds`` in place and returns
+    the generated assets' provenance records by asset key. No provider: nothing changes."""
+    source = str(ctx.p("sound.sfx_source", "auto") or "auto")
+    if not any(p.available() for p in generate.sound_providers(source, generate.profile_settings(ctx))):
+        return {}
+    character = str(ctx.p("sound.sfx_character", "neutral") or "neutral")
+    made: dict[str, dict] = {}
+    for e in placed:
+        aid = e["asset"]
+        prompt = ss.SFX_PROMPTS.get(aid)
+        if prompt is None:
+            continue
+        pack = sounds[aid]
+        native = len(pack) / sr
+        on_speech = ss.sound_on_speech(float(e["t"]), pack, sr, words)
+        length, gap = ss.fit_length(float(e["t"]), native, words, end) if on_speech else (native, None)
+        res = generate.sound(prompt, length, ctx=ctx, seed=_seed(e["id"]), provider=source, character=character, sample_rate=sr)
+        for notice in res.notices:
+            log(f"sfx: {notice}")
+        if res.path is None or res.record is None:
+            continue
+        key = f"{aid}@{res.record['cache_key'][:12]}"
+        y = sf.read(str(res.path), dtype="float32", always_2d=True)[0]
+        sounds[key] = y
+        if gap is not None:
+            t = ss.place_in(float(e["t"]), y, sr, gap)
+            if abs(t - float(e["t"])) > 1e-6:
+                e["moved_s"] = round(t - float(e["t"]), 4)
+                e["t"] = t
+        e["asset"] = key
+        e["generated"] = {k: res.record.get(k) for k in GENERATED_KEYS} | {"fit_to_pause": gap is not None}
+        made[key] = {
+            "id": key,
+            "kind": "sfx",
+            "origin": "generated",
+            "file": res.path.name,
+            "licence": res.record.get("licence"),
+            "source": f"generated by {res.provider} ({res.record.get('model')})",
+            "author": None,
+            "title": prompt,
+            "licensed": True,
+            "generated": e["generated"],
+        }
+    return made

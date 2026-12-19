@@ -20,7 +20,7 @@ from pathlib import Path
 import numpy as np
 from scipy import signal
 
-from .dsp import STEP_S, ballistics, ctrl, integrated_loudness, momentary, rms_env_db, step_of, to_samples, undb
+from .dsp import STEP_S, ballistics, close_out, ctrl, integrated_loudness, momentary, rms_env_db, step_of, to_samples, undb
 
 SPEECH_PAD = 0.1  # s: chain.SPEECH_PAD, how far speech activity widens each word (chain imports this module's users)
 
@@ -61,6 +61,17 @@ SFX_STYLES = {
 }
 PRIORITY = {"graphic": 0, "transition": 1, "punch-in": 2, "push-in": 3, "ken-burns": 3}
 SFX_SPACING = 1.5  # s: two SFX never closer than this
+# What a sound-effect generator is asked for in place of each pack sound (sound.sfx_source, rushes.generate.sound).
+SFX_PROMPTS = {
+    "whoosh-soft": "a soft whoosh",
+    "swish-soft": "a soft swish",
+    "click-soft": "a soft click",
+    "pop-soft": "a soft pop",
+    "whoosh-low": "a low, deep whoosh",
+}
+SFX_SLIDE_S = 0.3  # s: a sound may move this far from its picture event to stay clear of speech
+SFX_SPEECH_GUARD_S = 0.05  # s: and keeps this far from a word on either side (also the room a generated sound leaves)
+SFX_FIT_MIN_S = 0.08  # s: no shorter sound is generated to fit a pause (a pause shorter than this keeps the pack length)
 WINDOW_S = 60.0
 
 
@@ -145,9 +156,21 @@ def licence_problem(meta: dict | None, allowed_plugins: set[str] | frozenset[str
     return None
 
 
+FOLDER_KEYS = ("licence", "source", "author", "terms")  # what a folder's licence.json gives each file under it
+
+
 def read_asset(
-    path: Path, origin: str, allowed_plugins: set[str] | frozenset[str] = frozenset(), kind: str | None = None
+    path: Path,
+    origin: str,
+    allowed_plugins: set[str] | frozenset[str] = frozenset(),
+    kind: str | None = None,
+    root: Path | None = None,
+    table: dict[str, dict] | None = None,
 ) -> Asset:
+    """``root``: the library folder, whose ``licence.json`` files cover the audio under them (``audio.library``);
+    ``table``: its tag table (relative file -> row), when it has one: then an untagged file is refused."""
+    from . import library  # noqa: PLC0415 - library imports this module
+
     path = Path(path)
     lf = licence_file(path)
     meta: dict | None = None
@@ -159,7 +182,15 @@ def read_asset(
                 meta, problem = None, f"{lf.name} is not a JSON object"
         except ValueError as e:
             problem = f"{lf.name} is not valid JSON ({e})"
+    elif root is not None and (doc := library.folder_licence(path, root)) is not None:
+        problem = doc.get("problem")
+        meta = None if problem else {k: doc[k] for k in FOLDER_KEYS if k in doc}
     problem = problem or licence_problem(meta, allowed_plugins)
+    if table is not None and root is not None:
+        row = table.get(path.resolve().relative_to(Path(root).resolve()).as_posix())
+        problem = problem or library.untagged(row)
+        if row and not problem:
+            meta = (meta or {}) | library.table_meta(row)  # the table is the creator's: its tags win
     want = str((meta or {}).get("sha256") or "")
     if not problem and want and Asset("", path, "music", origin).sha256() != want.lower():
         problem = (
@@ -179,8 +210,11 @@ def slug(s: str) -> str:
 def scan(folder: Path | None, origin: str, allowed_plugins: set[str] | frozenset[str] = frozenset()) -> list[Asset]:
     if folder is None or not Path(folder).is_dir():
         return []
+    from .library import read_table  # noqa: PLC0415 - library imports this module
+
     files = sorted(p for p in Path(folder).rglob("*") if p.suffix.lower() in AUDIO_EXT and p.is_file())
-    return [read_asset(p, origin, allowed_plugins) for p in files]
+    table = read_table(Path(folder))
+    return [read_asset(p, origin, allowed_plugins, root=Path(folder), table=table) for p in files]
 
 
 def catalogue(pack: Path, library: Path | None, allowed_plugins: set[str] | frozenset[str] = frozenset()) -> list[Asset]:
@@ -343,18 +377,23 @@ def choose(
 
 
 # ------------------------------------------------------------------------------------------------ beats
-def beat_grid(y: np.ndarray, sr: int, lo_bpm: float = 60.0, hi_bpm: float = 180.0) -> tuple[float, float] | None:
-    """(bpm, first beat in s) by a small onset tracker: spectral-flux onset envelope, autocorrelation tempo (parabolic
-    peak), comb phase. None when nothing periodic is found."""
+def onset_envelope(y: np.ndarray, sr: int, hop: int = 512) -> np.ndarray:
+    """Spectral-flux onset strength per hop (frame k: around sample ``(k + 1) * hop + 1024 - hop``), local mean removed."""
     x = y.mean(1) if y.ndim > 1 else y
-    hop = 512
-    if len(x) < sr * 4:
-        return None
     _, _, z = signal.stft(x, sr, nperseg=2048, noverlap=2048 - hop, boundary=None, padded=False)
     mag = np.log1p(100 * np.abs(z))
     flux = np.maximum(0.0, np.diff(mag, axis=1)).sum(0)
     flux = flux - np.convolve(flux, np.ones(16) / 16, mode="same")
-    flux = np.maximum(flux, 0)
+    return np.maximum(flux, 0)
+
+
+def beat_grid(y: np.ndarray, sr: int, lo_bpm: float = 60.0, hi_bpm: float = 180.0) -> tuple[float, float] | None:
+    """(bpm, first beat in s) by a small onset tracker: spectral-flux onset envelope, autocorrelation tempo (parabolic
+    peak), comb phase. None when nothing periodic is found."""
+    hop = 512
+    if len(y) < sr * 4:
+        return None
+    flux = onset_envelope(y, sr, hop)
     if not flux.any():
         return None
     fr = sr / hop
@@ -521,13 +560,10 @@ def music_bed(
     # the head fade ends at the first word, the tail fade starts after the last (from the words themselves: an edit
     # that opens or closes on a word has no gap there)
     first = min((float(a) for a, _ in words), default=1.5)
-    last = max((float(b) for _, b in words), default=runtime - 1.5)
     head = (0.0, max(0.2, min(XFADE_MAX, first)))
-    tail0 = max(last, runtime - 3.0)
-    tail = (min(tail0, runtime - 0.2), runtime)
-    kh, kt = round(head[1] * sr), round((tail[1] - tail[0]) * sr)
+    kh = round(head[1] * sr)
     bed[:kh] *= _ramp(kh, True)[:, None] ** 2
-    bed[n - kt :] *= _ramp(kt, False)[:, None] ** 2
+    tail = close_out(bed, sr, words)
     info["fades"] = [  # the head and tail fades only where music plays
         *([{"kind": "in", "t0": head[0], "t1": round(head[1], 4)}] if runs and runs[0]["chosen"] else []),
         *info["fades"],
@@ -666,6 +702,96 @@ def cap_events(
 def accent_peak(y: np.ndarray, sr: int) -> int:
     """Centre of the loudest 10 ms, ignoring isolated sample spikes in a sweep."""
     return int(np.argmax(rms_env_db(y, max(1, round(sr * 0.01)))))
+
+
+def pause_at(
+    t: float, words: list[tuple[float, float]], end: float, guard: float = SFX_SPEECH_GUARD_S
+) -> tuple[float, float] | None:
+    """The pause around output time ``t`` between the words (``(t0, t1)``, output time), less ``guard`` on each side
+    that borders a word; ``(0, end)`` without words; None when ``t`` is inside a word or the pause is used up."""
+    if any(a <= t < b for a, b in words):
+        return None
+    lo = max((b + guard for _a, b in words if b <= t), default=0.0)
+    hi = min((a - guard for a, _b in words if a > t), default=end)
+    return (lo, hi) if hi > lo else None
+
+
+def sound_on_speech(
+    t: float, y: np.ndarray, sr: int, words: list[tuple[float, float]], guard: float = SFX_SPEECH_GUARD_S
+) -> bool:
+    """Whether ``y`` placed peaking on ``t`` (``mix_sfx``) plays under a word or within ``guard`` of one
+    (the same test ``clear_of_speech`` applies)."""
+    a, b = sfx_span(t, y, sr)
+    return any(w0 - guard < b and a < w1 + guard for w0, w1 in words)
+
+
+def fit_length(
+    t: float, native_s: float, words: list[tuple[float, float]], end: float
+) -> tuple[float, tuple[float, float] | None]:
+    """The length to generate for a sound on ``t`` whose pack sound is ``native_s`` long: the pack length, or the room
+    in the pause around ``t`` (``pause_at``) when that is shorter and at least ``SFX_FIT_MIN_S``; with the pause to fit
+    (None: no pause to fit)."""
+    gap = pause_at(t, words, end)
+    if gap is None or not words:
+        return native_s, None
+    room = gap[1] - gap[0]
+    if room >= native_s:
+        return native_s, gap
+    return (room, gap) if room >= SFX_FIT_MIN_S else (native_s, None)
+
+
+def place_in(t: float, y: np.ndarray, sr: int, gap: tuple[float, float]) -> float:
+    """The event time for ``y`` (peaking on it, ``mix_sfx``) nearest ``t`` that keeps the whole sound inside ``gap``."""
+    y = y.mean(1) if y.ndim > 1 else y
+    lead = accent_peak(y, sr) / sr
+    start = min(max(t - lead, gap[0]), gap[1] - len(y) / sr)
+    return start + lead
+
+
+def sfx_span(t: float, y: np.ndarray, sr: int) -> tuple[float, float]:
+    """Output time the sound ``y`` (peaking on its event at ``t``, ``mix_sfx``) occupies."""
+    y = y.mean(1) if y.ndim > 1 else y
+    a = t - accent_peak(y, sr) / sr
+    return a, a + len(y) / sr
+
+
+def clear_of_speech(
+    placed: list[dict],
+    sounds: dict[str, np.ndarray],
+    sr: int,
+    words: list[tuple[float, float]],
+    end: float,
+    slide: float = SFX_SLIDE_S,
+    guard: float = SFX_SPEECH_GUARD_S,
+) -> tuple[list[dict], list[dict]]:
+    """Keep every sound off the dialogue: a sound whose span (``sfx_span``) touches a word (``words``, output-time
+    ``(t0, t1)``, padded by ``guard``) moves to the nearest time within ``slide`` of its event where it lands in a pause,
+    else it is dropped with the reason, as is one that would run past the edit's audio (``end``) or start before it.
+    Returns (kept, each with ``t`` moved and ``moved_s`` when it moved; dropped)."""
+    busy = sorted((a - guard, b + guard) for a, b in words)
+    kept: list[dict] = []
+    dropped: list[dict] = []
+    for e in placed:
+        y = np.asarray(sounds[e["asset"]], np.float32)
+        a0, b0 = sfx_span(float(e["t"]), y, sr)
+        length, lead = b0 - a0, float(e["t"]) - a0
+
+        def clear(a: float, length: float = length) -> bool:
+            # 1 us slack: a sound fitted flush to a pause (``fit_length``, ``place_in``) is whole samples long
+            return a >= -1e-6 and a + length <= end + 1e-6 and not any(x < a + length - 1e-6 and a + 1e-6 < y_ for x, y_ in busy)
+
+        starts = [a0] + [y_ for _, y_ in busy] + [x - length for x, _ in busy]  # flush against a word, either side
+        ok = sorted((abs(a - a0), a) for a in starts if abs(a - a0) <= slide + 1e-9 and clear(a))
+        if not ok:
+            why = "would land on speech" if a0 >= 0.0 and b0 <= end + 1e-9 else "would run outside the edit's audio"
+            dropped.append({**e, "reason": f"{why} (no pause within {slide:g} s of the event)"})
+            continue
+        a = ok[0][1]
+        moved = round(a - a0, 4)
+        kept.append(
+            {**e, "t": a + lead} | ({"moved_s": round(float(e.get("moved_s", 0.0)) + moved, 4)} if abs(moved) > 1e-6 else {})
+        )
+    return kept, dropped
 
 
 def mix_sfx(

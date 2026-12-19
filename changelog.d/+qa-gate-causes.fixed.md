@@ -1,1 +1,0 @@
-Background blur no longer leaves hard-edged sharp patches in narrow gaps beside the subject, faint see-through spots inside the subject are filled, and the skin texture and cut-out checks no longer fail on clean footage.

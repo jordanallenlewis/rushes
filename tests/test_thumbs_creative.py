@@ -193,7 +193,7 @@ def test_codex_tier_is_text_only(monkeypatch, tmp_path, creative_request):
     monkeypatch.setenv("PATH", f"{tmp_path}:{Path('/usr/bin')}:{Path('/bin')}")
     cfg = {
         "thumbnails": {
-            "creative": {"provider": "cli:codex", "send_frames": True, "timeout_s": 2},
+            "creative": {"provider": "cli:codex", "send_frames": True, "timeout_s": 60},
         }
     }
     result = write_creative(cfg, creative_request)
@@ -215,8 +215,7 @@ def test_fragments_are_dropped_and_concrete_fact_wins(creative_request):
     )
     number = _option(
         lines=[
-            {"text": "12", "emphasis": False, "color": "white"},
-            {"text": "SAMPLES", "emphasis": True, "color": "hot"},
+            {"text": "12 SAMPLES", "emphasis": True, "color": "hot"},
             {"text": "RETURNED", "emphasis": False, "color": "white"},
         ],
         claim="Apollo returned 12 samples",
@@ -265,8 +264,7 @@ def test_numerals_must_match_source_tokens_verbatim(creative_request):
     creative_request.transcript_excerpt += " It returned 12 samples in the 1800s."
     good = _option(
         lines=[
-            {"text": "12", "emphasis": False, "color": "hot"},
-            {"text": "SAMPLES", "emphasis": True, "color": "white"},
+            {"text": "12 SAMPLES", "emphasis": True, "color": "hot"},
             {"text": "RETURNED", "emphasis": False, "color": "white"},
         ],
         claim="returned 12 samples",
@@ -274,8 +272,7 @@ def test_numerals_must_match_source_tokens_verbatim(creative_request):
     assert not validate_creative(_response(good), creative_request)
     bad = _option(
         lines=[
-            {"text": "1800", "emphasis": False, "color": "hot"},
-            {"text": "SAMPLES", "emphasis": True, "color": "white"},
+            {"text": "1800 SAMPLES", "emphasis": True, "color": "hot"},
             {"text": "RETURNED", "emphasis": False, "color": "white"},
         ],
         claim="samples returned",
@@ -417,3 +414,36 @@ def test_codex_tier_closes_stdin_and_kills_its_group(tmp_path, monkeypatch):
         time.sleep(0.1)
     else:
         pytest.fail("the grandchild survived the timeout")
+
+
+def test_a_number_never_sits_alone_on_a_small_line(creative_request):
+    creative_request.transcript_excerpt += " It returned 12 samples."
+    lone = _option(
+        lines=[
+            {"text": "12", "emphasis": False, "color": "white"},
+            {"text": "SAMPLES", "emphasis": True, "color": "hot"},
+            {"text": "RETURNED", "emphasis": False, "color": "white"},
+        ],
+        claim="returned 12 samples",
+    )
+    problems = validate_creative(_response(lone), creative_request)
+    assert any("'12' sits alone on a small line" in problem for problem in problems)
+    together = _option(
+        lines=[
+            {"text": "12 SAMPLES", "emphasis": True, "color": "hot"},
+            {"text": "RETURNED", "emphasis": False, "color": "white"},
+        ],
+        claim="returned 12 samples",
+    )
+    assert not validate_creative(_response(together), creative_request)
+
+
+def test_plain_fallback_keeps_a_number_with_its_noun():
+    from rushes.thumbs.creative import plain_creative
+
+    request = CreativeRequest(title="2 Degrees", transcript_excerpt="", onscreen_text=[], frame_notes="", canvas={})
+    lines = plain_creative(request)["lines"]
+    assert [line["text"] for line in lines] == ["2 DEGREES"]
+    request = CreativeRequest(title="Why 2 Degrees Matters", transcript_excerpt="", onscreen_text=[], frame_notes="", canvas={})
+    texts = [line["text"] for line in plain_creative(request)["lines"]]
+    assert "2" not in texts and any("2 DEGREES" in text for text in texts)

@@ -19,13 +19,21 @@ from pathlib import Path
 
 import numpy as np
 
+from .. import decisions, privacy, selector
 from .. import edges as edgelib
+from .. import holds as holdslib
 from .. import trims as trimlib
 from ..artifacts import read_artifact, write_artifact
+from ..contract import RushesError
+from ..decision_id import decision_key, ms
+from ..endscreen import MAX_S as END_SCREEN_MAX_S
+from ..endscreen import MIN_S as END_SCREEN_MIN_S
 from ..intro import place_intro
 from ..lint import chapters as lint_chapters
 from ..media import conformed_frame_count, probe, video_stream
 from ..pipeline import Ctx, StageFailed, stage
+from ..templates import load_spec
+from ..templates import resolve as resolve_template
 from ..timeline import frame_pieces, from_dicts, master_offset_s, planned_bumpers, to_output
 from ..util import jload, log, run, stderr_of, which
 
@@ -157,6 +165,32 @@ def snap(pieces: list[dict], fps: float, duration: float) -> None:
         p["src0"], p["src1"] = round(p["src0"], 4), round(p["src1"], 4)
 
 
+SRC_ROUND = 0.00005  # piece times are stored rounded to 0.1 ms
+
+
+def _sound_start(env: np.ndarray, w: dict, after: float, thr: float) -> float:
+    """Where discarded word ``w``'s sound starts. An aligned filler only knows the gap it sits in (``gap_t0``/``gap_t1``,
+    its letters' times are not its sound): there it is the first voiced frame after the first quiet one from ``after``
+    (the kept word's release), so a gap starting at the kept word's end does not leave the release no room. The gap
+    start when nothing in it is quiet."""
+    t0 = trimlib.sound_span(w)[0]
+    if "gap_t1" not in w:
+        return t0
+    t1 = float(w["gap_t1"])
+    i0, i1 = max(0, math.ceil(max(after, t0) / edgelib.HOP)), min(len(env), math.floor(t1 / edgelib.HOP) + 1)
+    quiet = np.flatnonzero(env[i0:i1] <= thr)
+    if not len(quiet):
+        return t0
+    return max(t0, _voice_after(env, (i0 + int(quiet[0])) * edgelib.HOP, t1, thr))
+
+
+def _voice_after(env: np.ndarray, t: float, until: float, thr: float) -> float:
+    """The first voiced 10 ms frame (over ``thr``) from quiet time ``t`` up to ``until``; ``t`` when none is."""
+    i0, i1 = max(0, math.ceil(t / edgelib.HOP)), min(len(env), math.floor(until / edgelib.HOP) + 1)
+    hot = np.flatnonzero(env[i0:i1] > thr)
+    return round((i0 + int(hot[0])) * edgelib.HOP, 4) if len(hot) else t
+
+
 def protect_joins(
     pieces: list[dict],
     words: list[dict],
@@ -168,8 +202,19 @@ def protect_joins(
     fps: float,
     gap: float,
     scenes: list[float] | None = None,
+    notes: list[dict] | None = None,
 ) -> None:
-    """Choose quiet source frames after the release. Never borrow time from discarded speech."""
+    """Choose quiet source frames after the release. Never borrow time from discarded speech.
+
+    The breath between two sentences (``gap``) is a preference: where discarded speech or a scene cut leaves less room
+    before the next phrase, the breath shrinks to what fits and a note goes to ``notes`` (#358); QA judges the join.
+
+    The release after the last kept word shrinks the same way, down to its floor: the word's aligned end plus
+    ``rushes.trims.TAIL``, the post-roll that keeps the 40 ms the ``word_endings`` gate measures inside the word's own
+    sound. Where even the floor does not fit, the next piece starts later if that stays clear of its first word's
+    onset (``kind: "start"``); else the removed words in between are kept (``kind: "untrim"``, their indices in
+    ``untrimmed``, taken out of ``removed``); only a scene cut or discarded speech of a dropped sentence still fails.
+    Each fallback, and a release shorter than the one measured, leaves a note (``kind: "release"``)."""
     floor = edgelib.speech_relative_floor(env)
 
     def audible(w: dict) -> bool:
@@ -196,44 +241,125 @@ def protect_joins(
             and not (len(suffix) == 1 and trimlib.norm(suffix[0]["w"]) == "so" and edgelib.SENTENCE_END.search(suffix[0]["w"]))
             and not any(w["i"] in protected for w in suffix)
         ):
-            if not i or suffix[0]["t0"] - left[i - 1]["t1"] < trimlib.TAIL + 1 / fps:
+            on = suffix[0]["t0"]
+            if i and on - left[i - 1]["t1"] < trimlib.TAIL + 1 / fps:
+                # The aligner can butt a hesitation onto the kept word ("direction." 36.40-36.80, "Uh," 36.80-37.46)
+                # while the audio has a pause inside the hesitation's own span: its sound starts after that quiet.
+                v = trimlib.valley(env, edgelib.HOP, left[i - 1]["t1"] + trimlib.TAIL, suffix[0]["t1"], floor + edgelib.VOICED_DB)
+                if v is not None:
+                    on = _voice_after(env, v, suffix[0]["t1"], floor + edgelib.VOICED_DB)
+            if not i or on - left[i - 1]["t1"] < trimlib.TAIL + 1 / fps:
                 raise StageFailed(f"Stranded hesitation at {suffix[0]['t0']:.2f}s", fix="Keep the complete phrase in edits.json.")
             removed.update(w["i"] for w in suffix)
             left = left[:i]
-            p["src1"] = math.floor(suffix[0]["t0"] * fps) / fps
+            # The suffix's sound can start well before its aligned letter onset (an unwritten "uh" run into "and"):
+            # the piece ends before that sound, at the quiet frame between it and the kept word, never inside it.
+            if (v := trimlib.valley(env, edgelib.HOP, left[-1]["t1"], on, floor + edgelib.VOICED_DB)) is not None:
+                on = min(on, edgelib.onset_back(env, on, floor, lo=v))
+            p["src1"] = math.floor(on * fps) / fps
         last = left[-1]
-        end, start = last["t1"], right["t0"]
+        # A hard picture cut inside the last word whose voice has already ended there: the recogniser's word end
+        # overshoots the cut, and the piece ends on it so the next shot never shows (#400).
+        cut = edgelib.overshoot_cut(scenes or [], last, env, floor)
+        end, start = (last["t1"] if cut is None else cut), right["t0"]
         between = words[last["i"] + 1 : right["i"]]
-        if between and between[0]["i"] in removed:
-            # An earlier trim already measured where the removed word starts; its sound span can be the whole
-            # surrounding gap (gap_t0), which would leave no room for the kept word's release.
-            limit = min(q["src0"], p["src1"] + 0.00005)
-        elif between:
-            limit = min(q["src0"], trimlib.sound_span(between[0])[0] - 0.005)
-        else:
-            limit = q["src0"]
-        scene = edgelib.next_scene(scenes or [], end)
-        if scene is not None:
-            limit = min(limit, scene)
         breath = gap if sent_of[last["i"]] != sent_of[right["i"]] else 0.0
-        # Preserve the requested post-roll where possible, with up to 80 ms to find a quieter frame.
-        release = max(end + trimlib.TAIL, edgelib.voice_end(env, end, floor, hi=limit, max_fwd=0.16))
-        need = max(release, end + breath - (start - q["src0"]))
-        hi = math.floor(min(limit, max(p["src1"], need) + 0.08) * fps + 1e-6)
-        # The post-roll is required; the decay past it is preferred but may not run into a measured bound.
-        lo = max(math.ceil((end + trimlib.TAIL) * fps - 1e-6), min(math.ceil(release * fps - 1e-6), hi))
-        if hi < lo:
-            raise StageFailed(
-                f"No room for the release of '{last['w']}' at {end:.2f}s", fix="Keep the adjacent phrase in edits.json."
-            )
-        first = min(hi, max(lo, math.ceil(max(need, p["src1"] - 0.03) * fps - 1e-6)))
-        p["src1"] = round(min(range(first, hi + 1), key=level) / fps, 4)
+        if cut is not None:
+            p["src1"] = round(cut, 4)
+        else:
+            if between and between[0]["i"] in removed:
+                # An earlier trim already measured where the removed word starts; its sound span can be the whole
+                # surrounding gap (gap_t0), which would leave no room for the kept word's release.
+                limit = min(q["src0"], p["src1"] + 0.00005)
+            elif between:
+                limit = min(q["src0"], _sound_start(env, between[0], end + trimlib.TAIL, floor + edgelib.VOICED_DB) - 0.005)
+            else:
+                limit = q["src0"]
+            scene = edgelib.next_scene(scenes or [], end)
+            if scene is not None:
+                limit = min(limit, scene)
+            # Preserve the requested post-roll where possible, with up to 80 ms to find a quieter frame.
+            release = max(end + trimlib.TAIL, edgelib.voice_end(env, end, floor, hi=limit, max_fwd=0.16))
+            # The ending's floor: never cut before the word's aligned end plus the post-roll (see the docstring).
+            floor_f = math.ceil((end + trimlib.TAIL) * fps - 1e-6)
+            want_f = math.ceil(release * fps - 1e-6)
+            # Piece times are stored to 0.1 ms: a bound on frame k may read up to 50 us below it, not a frame less (#420).
+            if math.floor(limit * fps + SRC_ROUND * fps + 1e-6) < floor_f:
+                # Bounds other than the next piece's own start: the discarded word's measured trim or sound, a scene cut.
+                other = min(limit if limit < q["src0"] - SRC_ROUND else start, scene if scene is not None else start)
+                onset_f = min(math.floor((start - trimlib.HEAD) * fps + 1e-6), math.floor(other * fps + 1e-6))
+                if q["src0"] - SRC_ROUND <= limit and floor_f <= onset_f:
+                    # 1. The next piece starts later, never into its first word's onset.
+                    q["src0"] = round(min(want_f, onset_f) / fps, 4)
+                    limit = q["src0"]
+                    kind = "start"
+                elif (
+                    between
+                    and scene is None
+                    and all(w["i"] in removed and sent_of.get(w["i"]) in kept for w in between)
+                    and q["src0"] >= (end + trimlib.TAIL) - SRC_ROUND
+                ):
+                    # 2. Keep the removed words in between: the join runs on through them to the next piece's start.
+                    removed.difference_update(w["i"] for w in between)
+                    p["src1"] = q["src0"]
+                    if notes is not None:
+                        notes.append(
+                            {
+                                "kind": "untrim",
+                                "word": last["w"],
+                                "t": round(end, 2),
+                                "untrimmed": [w["i"] for w in between],
+                                "kept": " ".join(w["w"] for w in between),
+                            }
+                        )
+                    continue
+                else:
+                    # 3. A scene cut, or speech of a dropped sentence, sits inside the word's ending: nothing to give.
+                    raise StageFailed(
+                        f"No room for the release of '{last['w']}' at {end:.2f}s",
+                        fix="Keep the adjacent phrase in edits.json.",
+                    )
+            else:
+                kind = "release"
+            need = max(release, end + breath - (start - q["src0"]))
+            hi = math.floor(min(limit, max(p["src1"], need) + 0.08) * fps + SRC_ROUND * fps + 1e-6)
+            # The post-roll is required; the decay past it is preferred but may not run into a measured bound.
+            lo = max(floor_f, min(want_f, hi))
+            first = min(hi, max(lo, math.ceil(max(need, p["src1"] - 0.03) * fps - 1e-6)))
+            p["src1"] = round(min(range(first, hi + 1), key=level) / fps, 4)
+            # A join that runs on in the source (the next piece starts where this one ends) loses no release.
+            cut_short = hi < want_f and q["src0"] - p["src1"] > 0.5 / fps
+            if notes is not None and (kind == "start" or cut_short):
+                notes.append(
+                    {
+                        "kind": kind,
+                        "word": last["w"],
+                        "t": round(end, 2),
+                        "release_s": round(p["src1"] - end, 3),
+                        "wanted_s": round(release - end, 3),
+                    }
+                )
         if start - q["src0"] + p["src1"] - end < breath - 0.0001:
-            earliest = trimlib.sound_span(between[-1])[1] + 0.005 if between else p["src1"]
+            if between and between[-1]["i"] in removed:
+                # As for the release above: the trim measured where the removed word ends (the piece start it chose);
+                # its sound span can be the whole surrounding gap, which would leave no room for any breath.
+                earliest = min(q["src0"], trimlib.sound_span(between[-1])[1] + 0.005)
+            else:
+                earliest = trimlib.sound_span(between[-1])[1] + 0.005 if between else p["src1"]
             earliest = max([earliest] + [s for s in scenes or [] if s <= start])
             target = math.floor((start - breath + p["src1"] - end) * fps + 1e-6) / fps
             if target < earliest - 0.0001:
-                raise StageFailed(f"No breath after '{last['w']}' at {end:.2f}s", fix="Keep the adjacent phrase in edits.json.")
+                # Never into the discarded sound or across a scene cut: the breath shrinks to what fits.
+                target = min(q["src0"], math.ceil(earliest * fps - 1e-6) / fps)
+                if notes is not None:
+                    notes.append(
+                        {
+                            "word": last["w"],
+                            "t": round(end, 2),
+                            "breath_s": round(start - target + p["src1"] - end, 3),
+                            "wanted_s": breath,
+                        }
+                    )
             q["src0"] = round(target, 4)
 
 
@@ -582,7 +708,10 @@ def unaligned_notice(ctx: Ctx, tr: dict) -> None:
         problem = "this transcript was made without alignment"
         fix = "rushes doctor names what filler cuts need here; then rushes run <take> --from transcribe"
     ctx.model_notices.add(trimlib.UNALIGNED_TOLD)
-    msg = f"cut: filler, repeat and false-start cuts stay in: word times are not aligned (timing {tr.get('timing') or 'asr'}"
+    msg = (
+        "cut: filler, repeat and false-start cuts stay in: word times are not aligned, and without alignment the "
+        f"recogniser leaves most fillers out (timing {tr.get('timing') or 'asr'}"
+    )
     msg += f"; {problem})" if problem else ")"
     log(f"{'WARNING' if level == 'warning' else 'note'}: {msg}; {fix}")
     missing = rec.get("missing") or ([rec["model"]] if rec.get("model") else [])
@@ -618,6 +747,10 @@ def word_trims(
             previous = []
     refs = [str(x) for x in ed.get("keep_trims", [])]
     unmatched = trimlib.annotate(found, "main", keep=refs, kinds=kinds, previous=previous)
+    if kinds and timing not in ("aligned", "sidecar"):
+        # also when nothing was found: an unaligned recogniser gets no verbatim prompt and drops most fillers, so "no
+        # trims" there means "not looked for", never "none in the take" (#75)
+        unaligned_notice(ctx, {**tr, "timing": timing})
     if not any(t["action"] == "cut" for t in found):
         return found, set(), timing, unmatched
     if timing == "aligned":  # per word: a trim is cut only when its words and both neighbours aligned
@@ -625,8 +758,7 @@ def word_trims(
             near = range(max(0, t["w0"] - 1), min(len(words), t["w1"] + 2))
             if t["action"] == "cut" and not all(words[k].get("aligned", True) for k in near):
                 t["action"], t["why"] = "keep", "unaligned"
-    if timing not in ("aligned", "sidecar"):
-        unaligned_notice(ctx, {**tr, "timing": timing})
+    if timing not in ("aligned", "sidecar"):  # told above
         for t in found:
             if t["action"] == "cut":
                 t["action"], t["why"] = "keep", "unaligned"
@@ -662,7 +794,23 @@ def write_trims(
     unmatched: list[str] | None = None,
     share: float | None = None,
 ) -> None:
-    keys = ("anchor", "id", "rush", "reason", "w0", "w1", "t0", "t1", "words", "action", "why", "vetoed_by", "cut0", "cut1")
+    keys = (
+        "anchor",
+        "id",
+        "rush",
+        "reason",
+        "w0",
+        "w1",
+        "t0",
+        "t1",
+        "words",
+        "action",
+        "why",
+        "vetoed_by",
+        "cut0",
+        "cut1",
+        "moved",
+    )
     items = [{k: t[k] for k in keys if k in t} for t in found]
     spans = sorted({(t["cut0"], t["cut1"]) for t in found if t["action"] == "cut"})
     doc = {
@@ -703,10 +851,48 @@ def edge_face_samples(ctx: Ctx) -> list[dict]:
         return []
 
 
+def hold_foreign_shots(ctx: Ctx, pieces: list[dict], out_fps: float) -> list[dict]:
+    """Kept speech that runs on over another shot (a transition, a card): hold the presenter's picture over it
+    (``rushes.holds``), and log each hold in ``work/decisions.json`` and the event stream."""
+    p = ctx.w("analysis.json")
+    if not p.exists():
+        return []
+    try:
+        main = (jload(p).get("rushes") or {}).get("main") or {}
+        scenes = [float(x["t"]) for x in main.get("scenes") or []]
+        faces, activity = list(main.get("faces") or []), list(main.get("activity") or [])
+    except Exception:  # noqa: BLE001 - holds are a safeguard, never a reason to stop the cut
+        return []
+    held = holdslib.mark_holds(pieces, out_fps, scenes, faces, activity)
+    for h in held:
+        q = pieces[h["piece"]]
+        where = ", ".join(f"{a:.2f}-{b:.2f}s" for a, b in h["spans"])
+        why = (
+            f"speech runs on over another shot in the source ({' and '.join(h['reasons'])}) at {where}: "
+            f"held the presenter's picture for {h['frames']} frames"
+        )
+        did = decision_key("hold", [ms(float(q["src0"])), ms(float(q["src1"])), h["hold"]])
+        decisions.record(
+            ctx.work,
+            {"id": did, "stage": "cut", "kind": "hold", "reason": why, "src0": q["src0"], "src1": q["src1"], **h},
+        )
+        ctx.events.decided("picture hold", why, chosen=h["hold"], decision_id=did, rejected=["show the other shot"])
+    return held
+
+
 PARTLY_KEPT = re.compile(r"sentence (\d+) is only partly kept")
 
 
-def build_edl(ctx: Ctx, extra_cut: set[int] | None = None, _degraded: tuple[str, ...] = ()) -> dict:
+def build_edl(
+    ctx: Ctx,
+    extra_cut: set[int] | None = None,
+    _degraded: tuple[str, ...] = (),
+    _selector: bool = True,
+    prohibit: set[int] | None = None,
+) -> dict:
+    """The EDL. ``prohibit``: the scan's dropped sentences (default: the ones persisted in work/scan.json); they are
+    applied after every keep and after the selector, so neither edits.json nor a selection can bring them back
+    (``rushes.privacy``)."""
     ing = read_artifact(ctx.w("ingest.json"), "ingest")
     words = read_artifact(ctx.w("words.json"), "words")
     sents = read_artifact(ctx.w("sentences.json"), "sentences")
@@ -718,9 +904,8 @@ def build_edl(ctx: Ctx, extra_cut: set[int] | None = None, _degraded: tuple[str,
         log("cut: no transcript; using the silence engine")
         eng = "silence"
     ed = ctx.edits()
-    warn_edges: list[str] = []
-    cut = {k for k, v in flags.items() if CUT_FLAGS & set(v)} | {int(x) for x in ed.get("cut", [])} | set(extra_cut or ())
-    keep_ids = {int(x) for x in ed.get("keep", [])}
+    prohibit = privacy.scan_drops(ctx, sents) if prohibit is None else set(prohibit)
+    keep_ids = {int(x) for x in ed.get("keep", [])} - prohibit  # a keep never reaches a prohibited sentence
     env, floor, frag, key_sids = None, edgelib.FLOOR_MIN, {"start": None, "end": None}, set()
     if eng == "words" and ctx.w("voice.wav").exists():
         env = trimlib.envelope_file(ctx.w("voice.wav"), edgelib.HOP)
@@ -732,76 +917,96 @@ def build_edl(ctx: Ctx, extra_cut: set[int] | None = None, _degraded: tuple[str,
         float(ctx.p("cut.key_pause", E["max_pause"])),
         float(ctx.p("cut.key_post", E["post_roll"])),
     )
-    for side, sid in frag.items():
-        if sid is None:
-            continue
-        txt = next(x["text"] for x in sents if x["id"] == sid)
-        if side == "start":  # indeterminate: never dropped; edges_clean fails until keep says the first word is whole
-            warn_edges.append(
-                f"the voice already sounds at the first frame of the recording: sentence {sid} ({txt!r}) may begin mid-word; "
-                f"if it is whole, say so with edits.json keep: [{sid}]"
-            )
-        elif sid in keep_ids:
-            warn_edges.append(f"kept sentence {sid} ({txt!r}) although the recording cuts it off at its end (edits.json keep)")
-        else:
-            warn_edges.append(
-                f"dropped sentence {sid} ({txt!r}): the recording cuts it off at its end with the voice still sounding; "
-                f"keep it with edits.json keep: [{sid}]"
-            )
-            cut.add(sid)
-    if eng == "words":  # never end mid-sentence when a complete sentence is in reach
-        falls = None
-        voice = None
-        if ctx.w("voice.wav").exists():
-            import soundfile as sf  # noqa: PLC0415
+    falls = None
+    voice = None
+    if eng == "words" and ctx.w("voice.wav").exists():
+        import soundfile as sf  # noqa: PLC0415
 
-            y, rate = sf.read(ctx.w("voice.wav"), dtype="float32", always_2d=False)
-            y = y if y.ndim == 1 else y.mean(axis=1)
+        y, rate = sf.read(ctx.w("voice.wav"), dtype="float32", always_2d=False)
+        y = y if y.ndim == 1 else y.mean(axis=1)
 
-            voice = (y, rate)
+        voice = (y, rate)
 
-            def falls(w: dict) -> bool | None:
-                return edgelib.pitch_falls(y, rate, w["t0"], w["t1"])
+        def falls(w: dict) -> bool | None:
+            return edgelib.pitch_falls(y, rate, w["t0"], w["t1"])
 
-        trimmed = edgelib.incomplete_ending(
-            sents,
-            words,
-            within=float(ctx.p("cut.end_complete_within_s", 0)),
-            keep=keep_ids,
-            cut=cut,
-            end_t=ing["duration"],
-            falls=falls,
-        )
-        if trimmed:
-            last = next(x for x in sents if x["id"] == trimmed[-1])
-            warn_edges.append(
-                "ending trimmed to the last complete sentence: the source ends mid-sentence "
-                f"(dropped sentence{'s' if len(trimmed) > 1 else ''} {', '.join(map(str, trimmed))}, ending {last['text'][-40:]!r}); "
-                f"keep {'them' if len(trimmed) > 1 else 'it'} with edits.json keep: [{', '.join(map(str, trimmed))}]"
-            )
-            cut.update(trimmed)
-    if env is not None:
-        drop, review = edgelib.silent_sentences(words, sents, env, floor)
-        for sid in drop:  # no sound at all under words nothing aligned: the recogniser made them up (flag no_voice)
-            if sid not in keep_ids and sid not in cut:
-                cut.add(sid)
-                warn_edges.append(
-                    f"dropped sentence {sid} (no_voice): no sound under it and no word aligned; keep it with edits.json keep: [{sid}]"
-                )
-        for sid in review:  # only quiet next to the floor: may be real quiet speech the aligner missed; never dropped
-            warn_edges.append(
-                f"review sentence {sid}: no word aligned and its voice is very quiet (kept; cut it with edits.json cut if it is not speech)"
-            )
     english = str(ctx.p("transcribe.language", "en")).split("-")[0] == "en"
-    if eng == "words" and english:
-        for j, s in enumerate(sents):
-            adjacent = sents[max(0, j - 1) : j] + sents[j + 1 : j + 2]
-            if not any(other["id"] in cut for other in adjacent):
+
+    sids = {s["id"] for s in sents}
+
+    def decide(selected: set[int]) -> tuple[set[int], list[str]]:
+        """The cut sentences and edge warnings, with the selector's drops ``selected`` applied before user keeps."""
+        warn_edges: list[str] = []
+        cut = {k for k, v in flags.items() if CUT_FLAGS & set(v)} | {int(x) for x in ed.get("cut", [])}
+        cut |= set(extra_cut or ()) | selected
+        for side, sid in frag.items():
+            if sid is None:
                 continue
-            tokens = {trimlib.norm(w["w"]) for w in words[s["w0"] : s["w1"] + 1]}
-            if tokens and tokens <= {"uh", "um", "er", "and", "so"} and tokens != {"and"}:
-                cut.add(s["id"])
-    cut -= keep_ids
+            txt = next(x["text"] for x in sents if x["id"] == sid)
+            if side == "start":  # indeterminate: never dropped; edges_clean fails until keep says the first word is whole
+                warn_edges.append(
+                    f"the voice already sounds at the first frame of the recording: sentence {sid} ({txt!r}) may begin mid-word; "
+                    f"if it is whole, say so with edits.json keep: [{sid}]"
+                )
+            elif sid in keep_ids:
+                warn_edges.append(
+                    f"kept sentence {sid} ({txt!r}) although the recording cuts it off at its end (edits.json keep)"
+                )
+            else:
+                warn_edges.append(
+                    f"dropped sentence {sid} ({txt!r}): the recording cuts it off at its end with the voice still sounding; "
+                    f"keep it with edits.json keep: [{sid}]"
+                )
+                cut.add(sid)
+        if eng == "words":  # never end mid-sentence when a complete sentence is in reach
+            trimmed = edgelib.incomplete_ending(
+                sents,
+                words,
+                within=float(ctx.p("cut.end_complete_within_s", 0)),
+                keep=keep_ids,
+                cut=cut,
+                end_t=ing["duration"],
+                falls=falls,
+            )
+            if trimmed:
+                last = next(x for x in sents if x["id"] == trimmed[-1])
+                warn_edges.append(
+                    "ending trimmed to the last complete sentence: the source ends mid-sentence "
+                    f"(dropped sentence{'s' if len(trimmed) > 1 else ''} {', '.join(map(str, trimmed))}, ending {last['text'][-40:]!r}); "
+                    f"keep {'them' if len(trimmed) > 1 else 'it'} with edits.json keep: [{', '.join(map(str, trimmed))}]"
+                )
+                cut.update(trimmed)
+        if env is not None:
+            drop, review = edgelib.silent_sentences(words, sents, env, floor)
+            for sid in drop:  # no sound at all under words nothing aligned: the recogniser made them up (flag no_voice)
+                if sid not in keep_ids and sid not in cut:
+                    cut.add(sid)
+                    warn_edges.append(
+                        f"dropped sentence {sid} (no_voice): no sound under it and no word aligned; keep it with edits.json keep: [{sid}]"
+                    )
+            for sid in review:  # only quiet next to the floor: may be real quiet speech the aligner missed; never dropped
+                warn_edges.append(
+                    f"review sentence {sid}: no word aligned and its voice is very quiet (kept; cut it with edits.json cut if it is not speech)"
+                )
+        if eng == "words" and english:
+            for j, s in enumerate(sents):
+                adjacent = sents[max(0, j - 1) : j] + sents[j + 1 : j + 2]
+                if not any(other["id"] in cut for other in adjacent):
+                    continue
+                tokens = {trimlib.norm(w["w"]) for w in words[s["w0"] : s["w1"] + 1]}
+                if tokens and tokens <= {"uh", "um", "er", "and", "so"} and tokens != {"and"}:
+                    cut.add(s["id"])
+        cut -= keep_ids
+        cut |= prohibit & sids  # privacy drops after every keep, so the selector already sees them gone (INV-49)
+        return cut, warn_edges
+
+    cut, warn_edges = decide(set())
+    use_selector = _selector and selector.enabled(ctx, eng)
+    if use_selector:
+        cut, warn_edges = selector.apply(ctx, sents, cut, warn_edges, decide, keep_ids)
+    else:
+        ctx.w("selection.json").unlink(missing_ok=True)  # only a selection the cut applied is on disk
+    cut |= prohibit & sids  # and after the selector: a selection never brings one back
     kept = {s["id"] for s in sents if s["id"] not in cut}
     db = float(ctx.p("cut.silence_db", -35))
     sent_of = {i: s["id"] for s in sents for i in range(s["w0"], s["w1"] + 1)}
@@ -851,7 +1056,35 @@ def build_edl(ctx: Ctx, extra_cut: set[int] | None = None, _degraded: tuple[str,
         protected = {i for i, sid in sent_of.items() if not english or sid in keep_ids}
         protected.update(i for t in found if t.get("why") == "veto" for i in range(t["w0"], t["w1"] + 1))
         gap = min(0.15, float(ctx.p("cut.min_gap", 0.2)))
-        protect_joins(pieces, words, kept, sent_of, removed, protected, env, ing["fps"], gap, scenes)
+        short_breaths: list[dict] = []
+        protect_joins(pieces, words, kept, sent_of, removed, protected, env, ing["fps"], gap, scenes, short_breaths)
+        for b in short_breaths:
+            kind = b.get("kind", "breath")
+            if kind == "breath":
+                what, chosen = "short breath", b["breath_s"]
+                why = (
+                    f"after '{b['word']}' at {b['t']:.2f}s only {b['breath_s']:.2f}s of the {b['wanted_s']:.2f}s breath "
+                    "fits before the next phrase (discarded speech or a scene cut fills the rest); kept the adjacent phrase"
+                )
+            elif kind == "untrim":
+                what, chosen = "kept trim", b["kept"]
+                why = (
+                    f"the release of '{b['word']}' at {b['t']:.2f}s has no room before the removed '{b['kept']}': "
+                    "kept those words so the ending stays whole"
+                )
+                for t in found:
+                    if t["action"] == "cut" and any(t["w0"] <= k <= t["w1"] for k in b["untrimmed"]):
+                        t["action"], t["why"] = "keep", "tight"
+            else:
+                what, chosen = "short release", b["release_s"]
+                why = f"the release of '{b['word']}' at {b['t']:.2f}s keeps {b['release_s']:.2f}s of {b['wanted_s']:.2f}s"
+                why += (
+                    "; the next piece starts later to make room for the word's ending"
+                    if kind == "start"
+                    else " (discarded speech or a scene cut follows)"
+                )
+            warn_edges.append(f"{what} {why}")
+            ctx.events.decided(what, why, chosen=chosen, rejected=["fail the cut"], confidence=1.0)
     out_fps = float(ctx.p("render.fps", 0) or 0) or float(ing["fps"])  # frame indices at the output rate
     E["frame"] = 1.0 / max(float(ing["fps"]), out_fps)
     pieces = place(pieces, out_fps)  # no piece with zero output frames
@@ -872,6 +1105,9 @@ def build_edl(ctx: Ctx, extra_cut: set[int] | None = None, _degraded: tuple[str,
         edge_info["start_open"] = frag["start"] is not None
         edge_info["start_keep"] = frag["start"] is not None and frag["start"] in keep_ids
     warn += warn_edges + list(_degraded)
+    restricted = privacy.restricted(ctx, prohibit) if ctx.p("render.export_timeline", True) else None
+    if restricted:
+        warn.append(f"no editable-timeline export: the project is restricted ({restricted}); {privacy.EXPORT_FIX}")
     if edge_info and edge_info["lead_s"] < lead_in - 0.05:
         warn.append(
             f"lead-in beat {edge_info['lead_s']:.2f}s, under cut.lead_in {lead_in}s: the source has no room before the first word"
@@ -906,6 +1142,7 @@ def build_edl(ctx: Ctx, extra_cut: set[int] | None = None, _degraded: tuple[str,
     chs, ch_probs = chapters_out(plan, pieces, sents, kept, total, ctx) if plan.get("chapters") else ([], [])
     if ch_probs:
         warn.append("chapters dropped: " + "; ".join(ch_probs))
+    hold_foreign_shots(ctx, pieces, out_fps)
     edl = {
         "schema": "rushes.edl/2",
         "engine": eng,
@@ -948,6 +1185,16 @@ def build_edl(ctx: Ctx, extra_cut: set[int] | None = None, _degraded: tuple[str,
             )
             else 0.0
         )
+        card_s = end_card_hold(ctx)
+        if card_s:
+            # the end card starts after the last word's tail beat and holds at least hold.min. Its hold is reserved
+            # even when cut.lead_pad is off on a signed-off edit: that turns off holding the picture to stretch the
+            # edit's own beats, not the time a configured card needs (without it graphics would pull the card back
+            # over the speech to fit hold.min)
+            short = tail_beat + card_s - edge_info["tail_s"]
+            tail_pad = max(tail_pad, math.ceil(short * out_fps - 1e-6) / out_fps if short > 1e-6 else 0.0)
+        if card_s:
+            edl["end_card_at"] = round(total - edge_info["tail_s"] + tail_beat, 4)  # output time the end card may start
         edl["tail_pad_s"] = round(tail_pad, 4)  # the render holds the last picture this long after the edit
         edl["fade_out_s"] = fade if fade and short_tail and not tail_pad else 0.0  # a tail pad holds the picture
         edl["master_tail_s"] = round(outro_s + tail_pad, 4)  # everything the master carries after the edit
@@ -960,6 +1207,8 @@ def build_edl(ctx: Ctx, extra_cut: set[int] | None = None, _degraded: tuple[str,
             edl["master_offset_s"], edl["master_tail_s"] = intro_s, outro_s
     if intro is not None:
         edl["intro"] = intro
+    if scan_dropped := sorted(prohibit & {s["id"] for s in sents}):
+        edl["scan_dropped"] = scan_dropped  # the scan rebuilds when its drops differ from these
     if removed:
         edl["trimmed_words"] = sorted(removed)  # word-level trims (work/trims.json): captions leave these words out
     if dropped := trimlib.caption_only(found) - set(removed):
@@ -971,10 +1220,6 @@ def build_edl(ctx: Ctx, extra_cut: set[int] | None = None, _degraded: tuple[str,
     for t in found:
         if t["action"] == "cut" and "explanation" in t:
             ctx.events.decided("word trim", t["explanation"], chosen=t["words"], decision_id=t["id"])
-    if ctx.p("render.export_timeline", True):
-        off = master_offset_s(edl)
-        if not write_otio(pieces, out_fps, ing["main"], ctx.o("timeline.otio"), intro, intro_file, off):
-            write_cmx_edl(pieces, out_fps, Path(ing["main"]).name, ctx.o("timeline.edl"), intro, intro_file, off)
     log(
         f"cut ({eng}): {len(pieces)} pieces, {ing['duration']:.1f}s -> {total:.1f}s, {len(cut)} sentences cut, "
         f"{len(chs)} chapters"
@@ -993,12 +1238,24 @@ def build_edl(ctx: Ctx, extra_cut: set[int] | None = None, _degraded: tuple[str,
                 ctx,
                 (extra_cut or set()) | gone,
                 (*_degraded, f"dropped sentences {sorted(gone)}: no sound under them (only partly kept)"),
+                _selector,
+                prohibit,
             )
+    privacy.remove_exports(ctx)  # an earlier run's export describes another EDL
+    if rej and use_selector:  # INV-49: the selector never fails a cut; the baseline is restored and the reason kept
+        log("cut: the earned-value selection does not validate; restoring the baseline cut: " + "; ".join(rej[:3]))
+        return build_edl(
+            ctx, extra_cut, (*_degraded, "earned-value selection rejected by the validator: baseline kept"), False, prohibit
+        )
     if rej:
         raise StageFailed(
             "EDL rejected by the validator:\n  " + "\n  ".join(rej),
             fix="a word is only partly inside the edit: check edits.json keep/cut for that sentence, or raise cut.pre_roll",
         )
+    if ctx.p("render.export_timeline", True) and not restricted:  # only a validated, unrestricted EDL is exported
+        off = master_offset_s(edl)
+        if not write_otio(pieces, out_fps, ing["main"], ctx.o("timeline.otio"), intro, intro_file, off):
+            write_cmx_edl(pieces, out_fps, Path(ing["main"]).name, ctx.o("timeline.edl"), intro, intro_file, off)
     return edl
 
 
@@ -1027,6 +1284,24 @@ def _cut_inputs(ctx: Ctx) -> list[Path]:
     return files
 
 
+def end_card_hold(ctx: Ctx) -> float:
+    """Seconds a configured end card (``graphics.end_card``) needs after the speech: its template's ``hold.min``, or a
+    YouTube end screen's ``hold`` (5-20 s, ``graphics.end_screen``); 0 when graphics are off or neither is configured. The cut keeps that much master after the last word's tail beat."""
+    if not ctx.p("graphics.enabled", False):
+        return 0.0
+    es = ctx.p("graphics.end_screen") or {}
+    if str(es.get("layout") or "none") != "none":  # a YouTube end screen (#273) takes the end card's place: its hold
+        return min(END_SCREEN_MAX_S, max(END_SCREEN_MIN_S, float(es.get("hold") or 12.0)))
+    ec = ctx.p("graphics.end_card") or {}
+    if not (ec.get("template") and ec.get("title")):
+        return 0.0
+    try:
+        spec = load_spec(resolve_template(str(ec["template"])))
+    except RushesError:
+        return 0.0  # the graphics stage reports the bad template
+    return max(0.0, float((spec.get("hold") or {}).get("min", 1.0)))
+
+
 @stage(
     "cut",
     version=5,
@@ -1043,6 +1318,9 @@ def _cut_inputs(ctx: Ctx) -> list[Path]:
         "render.fps",
         "qa.min_lead_s",
         "qa.min_tail_s",
+        "graphics.enabled",
+        "graphics.end_card",
+        "graphics.end_screen",
         "review.signoff",
         "transcribe.language",
     ],
@@ -1054,7 +1332,7 @@ def _cut_inputs(ctx: Ctx) -> list[Path]:
         "work/qa-heal.json",
     ],
     tool="ffmpeg",
-    writes=["work/auto-editor.v3", "out/timeline.edl", "out/timeline.otio"],
+    writes=["work/auto-editor.v3", "work/selection.json", "out/timeline.edl", "out/timeline.otio"],
 )
 def cut(ctx: Ctx) -> None:
     """Build the EDL (word-boundary, silence or auto-editor engine), validate it, place chapters, export an editable timeline."""

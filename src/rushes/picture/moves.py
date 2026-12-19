@@ -58,6 +58,8 @@ STATIC_PX = 30.0  # from this much a jump gets a static reframe when possible
 MATCH_PX = 8.0  # maximum displacement of any face box edge at 1080p for a dissolve
 DISSOLVE_FRAMES = 2  # the two frames around the cut are mixed (a morph cut): no frame is added or lost
 EDGE_S = 1.0  # the face is compared over this long before and after the cut
+JOIN_REACH_S = 0.5  # a join is measured only from face samples this close to it (no distant sample stands in for one)
+SOFT_EDGE_S = 0.25  # a soft cut's dissolve mixes the frames at the join, so its poses are compared this close to the cut
 OPEN_S = 2.5  # a cut-in lands on a salient sentence that starts within this many seconds of the piece start
 PUSH_LEAD_S = 1.0  # a push-in starts at least this long before the salient sentence it builds toward
 STRONG = 0.75  # a moment at least this strong takes the larger punch-in scale
@@ -65,6 +67,7 @@ PUNCH_GAP = 0.02  # two punch-in scales differ by at least this
 EYE_LINE = 0.4  # eyes sit this far down the face box
 THIRD = 1 / 3  # where the eye line lands in the crop
 JITTER_RATIO = 0.5  # largest second difference / largest first difference of a smooth path
+MAX_RATE = 0.005  # largest scale or crop-centre change per frame of a smooth camera move (15 %/s at 30 fps; #538)
 WINDOW_S = 60.0
 VETO_TOL = 0.0015  # a veto's take time (3 decimals in edits.json) matches the move starting within this
 CUT_FLAGS = {"retake", "filler", "false_start", "fragment"}
@@ -72,6 +75,11 @@ CUT_FLAGS = {"retake", "filler", "false_start", "fragment"}
 HARD_MAX = 0.06  # the largest instant scale step the planner makes at a cut: a hard punch is at most 1.06x
 SOFT_FROM = 0.055  # a cut that steps the scale this much or more is softened by a short dissolve
 SOFT_FRAMES = 4  # that dissolve's frames (2 when a piece beside the cut is too short)
+MORPH_MAX_PX = MATCH_PX  # above this face jump a plain crossfade ghosts two faces: no morph (a cover or a clean cut instead)
+MORPH_PER_MIN = 6  # at most this many morph cuts in any 60 s of the edit, so a minute of A-roll never shimmers throughout
+MORPH_FRAMES = 8  # a morph cut: the frames around a visible jump nothing else covers are blended over this many
+MIN_GLIDE_S = 1.5  # a framing change that is not deliberate is a slow move over at least this long, never a step
+DELIBERATE_STEP = 0.12  # qa report: a scale step under this at a visible jump reads as an accident, not a new shot
 MAX_CUT_STEP = 0.07  # qa: a larger instant scale step at a cut reads as a jolt (the old 1.10x punch stepped 0.10)
 # flow (``moves.flow``): slow continuous push-ins, pull-outs and drifts on the face pieces no other move takes
 FLOW_STEP = 0.05  # the scale step a flow move makes at a visible jump cut (at least MIN_STEP, under SOFT_FROM)
@@ -258,6 +266,9 @@ def plan(
             "no face track (no face engine): decorative subject moves were skipped; screen cuts are still covered"
         )
         faces = []
+    # face tracks by rush id: a join is measured only where both sides have a track of their own (cfg ``rush_faces``
+    # adds the other rushes' tracks; today the stage supplies the main rush's only)
+    tracks = {r: t for r, t in {"main": faces, **(cfg.get("rush_faces") or {})}.items() if t}
     if salience is None:
         out.warnings.append(
             "no salience (work/salience.json): moves follow what is said, so none were placed"
@@ -495,6 +506,9 @@ def plan(
         if m["kind"] in ("punch-in", "cut-cover"):  # the vetoed piece shows wide, and so does the next: no cut reframes
             vetoed_punch.add(m["piece"])
     moves = kept
+    min_step = float(cfg.get("min_cut_step") or 0.0)  # moves.min_cut_step: 0 keeps the small hard punches
+    if min_step > 0:
+        moves = _no_small_steps(out, pieces, info, moves, fps, frames, opaque, head, rev_of, ms, min_step)
     opaque_cut = lambda f: hidden_cut(opaque, f)  # noqa: E731
     # Check the final camera path, including review edits. Cards show the unscaled source.
     total = max([frames, *(g.f1 for g in segments(moves))])
@@ -527,10 +541,14 @@ def plan(
         else:
             kept_d.append(d)
     dissolves = kept_d
+    if min_step > 0:
+        dissolves += _morph_cuts(
+            out, pieces, info, tracks, moves, dissolves, fps, frames, opaque, vetoed, vetoed_dissolve, rev_of, ms, min_step
+        )
     dis_at = {d["f"] for d in dissolves}
     screen_cuts = {int(pieces[k]["f0"]) for k in range(1, len(pieces)) if info[k]["kind"] == info[k - 1]["kind"] == "screen"}
     skip = {int(d["f"]) for d in dissolves} | screen_cuts | clean
-    soft = _soften(out, pieces, moves, skip, fps, frames, opaque, vetoed, rev_of, ms)
+    soft = _soften(out, pieces, tracks, moves, skip, fps, frames, opaque, vetoed, rev_of, ms)
     soft_at = {d["f"]: d["frames"] for d in soft}
     dissolves += soft
 
@@ -543,7 +561,8 @@ def plan(
         why = None
         screen_cut = i["kind"] == "screen" and prev["kind"] == "screen"
         hidden = hidden_cut(opaque, f)
-        if i["chapter"] and not screen_cut:
+        morphed = any(d["f"] == f and d.get("morph") for d in dissolves)
+        if i["chapter"] and not screen_cut and not morphed:
             why = "chapter start"
         elif k in vetoed_punch:
             why = "vetoed in review"
@@ -803,6 +822,8 @@ def _plan_flow(out, pieces, info, moves, chosen, fps, S, cap, head, taken, per_m
                 why = f"closer than {gap_s:g} s to another move"
             elif not all(sum(a <= x < a + WINDOW_S for x in trial) <= per_min for a in trial):
                 why = f"over moves.max_per_min ({per_min:g} per minute)"
+            elif not all(smoothness(m)[0] for m in _stroke_moves(st, pieces, info, R, fps, head, idle, S_of)):
+                why = f"{b - t} frames is too short to move smoothly (moves_smooth)"  # #604: the gate would reject it
             if why:
                 out.considered.append(_skip(pieces[parts[0]["k"]], kind, f"flow at {out_t:.2f} s: {why}"))
                 if strokes:
@@ -832,6 +853,12 @@ def _plan_flow(out, pieces, info, moves, chosen, fps, S, cap, head, taken, per_m
         out_moves += planned
         fixed += segments(planned)
     return out_moves
+
+
+def _short(m: dict) -> str:
+    """Why a move that would take a cut's step is left out (#538): the reason a held clean cut is recorded with."""
+    n = int(m["f1"]) - int(m["f0"])
+    return f"{n} frame{'s' * (n != 1)} is too short to change the framing smoothly (moves_smooth): a clean cut instead"
 
 
 def _frame_at(t: float, pieces: list[dict], R: list[int], fps: float) -> int | None:
@@ -918,12 +945,16 @@ def _stroke_moves(st, pieces, info, R, fps, head, idle, S_of) -> list[dict]:  # 
     return out
 
 
-def _soften(out, pieces, moves, skip, fps, frames, opaque, vetoed, rev_of, ms) -> list[dict]:  # noqa: ANN001
+def _soften(out, pieces, tracks, moves, skip, fps, frames, opaque, vetoed, rev_of, ms) -> list[dict]:  # noqa: ANN001, PLR0913
     """Soft cuts: a cut whose framing steps ``SOFT_FROM`` or more (a hard punch in or back out, a static cut cover)
     gets a short dissolve (``SOFT_FRAMES``, 2 beside a short piece) so the scale change mixes over a few frames instead
     of landing on one. The framing change still covers the jump cut; the dissolve only softens it, so a review veto
     removes the dissolve and leaves the cut covered. Cuts in ``skip`` (a dissolve already, screen cuts) or hidden under
-    B-roll get none."""
+    B-roll get none (a face cut ``clean`` kept hard is in ``skip``). Only where the subject's pose matches across the
+    cut (#426): a dissolve mixes the frames either side, so where the face box differs by more than ``MATCH_PX``
+    (measured within ``SOFT_EDGE_S`` of the join, the way ``_morph_cuts`` gates on a match) the scale change lands as a
+    clean hard cut and the reason goes in ``considered``. A kept dissolve records ``pose_px`` (qa's ``moves_soft_pose``
+    re-checks it)."""
     total = max([frames, *(g.f1 for g in segments(moves))]) if moves else frames
     if not moves or not total:
         return []
@@ -941,11 +972,24 @@ def _soften(out, pieces, moves, skip, fps, frames, opaque, vetoed, rev_of, ms) -
         side = SOFT_FRAMES // 2 if room >= 3 * (SOFT_FRAMES // 2) else 1 if room >= 3 else 0
         if not side:
             continue
+        gap = _join_gap(pieces, tracks, k)
+        if gap is None or gap > MATCH_PX:
+            why = (
+                "the pose across the cut is unmeasured (no face on a side, or a piece of another rush)" if gap is None
+                else f"the pose differs across the cut (the face box moves {gap:.0f} px at 1080p, over the "
+                f"{MATCH_PX:.0f} px a dissolve can hide)"
+            )  # fmt: skip
+            out.considered.append(
+                _skip(pieces[k], "dissolve", f"clean cut: {why}, so the {step * 100:.0f}% scale change lands as a hard cut")
+            )
+            continue
         o = float(pieces[k]["out0"])
         d = {"kind": "dissolve", "piece": k, "f": f, "f0": f - side, "f1": f + side, "frames": 2 * side,
              "out0": _round(o - side / fps), "out1": _round(o + side / fps), "score": 1.0, "soften": True,
              "reason": f"{2 * side}-frame soft cut: the framing steps {step * 100:.0f}% at the cut (a hard punch), mixed "
              "over a few frames instead of one"}  # fmt: skip
+        d["pose_px"] = round(gap, 1)
+        d["reason"] += f"; the pose matches across the cut (face box within {gap:.0f} px)"
         _anchor(d, pieces[k], fps, rev_of, ms)
         soft.append(d)
     from ..review_pack import assign_ids  # noqa: PLC0415
@@ -964,11 +1008,42 @@ def _soften(out, pieces, moves, skip, fps, frames, opaque, vetoed, rev_of, ms) -
 # ------------------------------------------------------------------------------------------------ cut covers
 
 
-def _boxes_match(a: list[float], b: list[float]) -> bool:
-    """All four edges must nearly coincide, including changes of height or width."""
+def _box_gap(a: list[float], b: list[float]) -> float:
+    """The largest displacement of any of the four edges of two face boxes, in pixels at 1080p."""
     x, y, w, h = a
     u, v, r, s = b
-    return max(abs(x - u) * 1920, abs(y - v) * 1080, abs(x + w - u - r) * 1920, abs(y + h - v - s) * 1080) <= MATCH_PX
+    return max(abs(x - u) * 1920, abs(y - v) * 1080, abs(x + w - u - r) * 1920, abs(y + h - v - s) * 1080)
+
+
+def _boxes_match(a: list[float], b: list[float]) -> bool:
+    """All four edges must nearly coincide, including changes of height or width."""
+    return _box_gap(a, b) <= MATCH_PX
+
+
+def _near_box(track: list[dict], t0: float, t1: float, at: float) -> list[float] | None:
+    """The median face box of the samples of ``track`` inside ``[t0, t1)`` around the join at ``at`` (a strict window:
+    ``_face`` falls back to the nearest sample anywhere, which is no measurement of this join). Those within
+    ``SOFT_EDGE_S`` of the join count when there are any; ``None`` without a sample there, or without a face in most."""
+    inside = [s for s in track if t0 <= float(s["t"]) < t1]
+    close = [s for s in inside if abs(float(s["t"]) - at) <= SOFT_EDGE_S + 1e-9]
+    use = close or inside
+    return _face(use, t0, t1)[0] if use else None
+
+
+def _join_gap(pieces, tracks: dict[str, list[dict]], k: int) -> float | None:  # noqa: ANN001
+    """The one place that decides whether the join at cut ``k`` is measurable, and how far the subject's face box
+    differs across it (px at 1080p, the largest move of any of the four edges), within ``SOFT_EDGE_S`` of the join where
+    a dissolve mixes the frames. ``tracks`` maps a rush id to that rush's own face track. Each side is looked up in the
+    track of ITS OWN rush; a side whose rush has no track, or has no face at that moment, makes the join unmeasured
+    (``None``). Every dissolve needs this measure: unmeasured means no dissolve (a clean cut), never 0 px."""
+    p0, p1 = pieces[k - 1], pieces[k]
+    left_t, right_t = tracks.get(str(p0.get("rush", "main"))), tracks.get(str(p1.get("rush", "main")))
+    if not left_t or not right_t:
+        return None
+    a0, b0 = float(p0["src1"]), float(p1["src0"])
+    left = _near_box(left_t, max(float(p0["src0"]), a0 - JOIN_REACH_S), a0, a0)
+    right = _near_box(right_t, b0, min(float(p1["src1"]), b0 + JOIN_REACH_S), b0)
+    return None if left is None or right is None else _box_gap(left, right)
 
 
 def _face_jump(a: list[float] | None, b: list[float] | None) -> float:
@@ -996,6 +1071,141 @@ def _move_anchor(d: dict, p: dict, fps: float, ms) -> None:  # noqa: ANN001
     d["rush"] = str(p.get("rush", "main"))
     d["src0"] = _round(src)
     d["key"] = [d["kind"], d["rush"], ms(src)]
+
+
+def _no_small_steps(out, pieces, info, moves, fps, frames, opaque, head, rev_of, ms, min_step) -> list[dict]:  # noqa: ANN001, PLR0913
+    """No framing step too small to read as deliberate (#195): an instant scale change at a face cut under
+    ``min_step`` (``moves.min_cut_step``; the 4-6% hard punches, a push-in's reset to wide) reads as an accident, not a new shot. Such a
+    step becomes no step: a held punch-in or static cut cover that makes it is left out; a move that starts on the cut
+    starts from the scale and centre the frame before it ends on and eases to its own end (a slow push-in or
+    pull-out); a still piece after it gets a slow pull-out back to its framing over at least ``MIN_GLIDE_S`` (the
+    piece's still run where shorter). Jump cuts this leaves bare get a morph cut (``_morph_cuts``). Screen cuts keep
+    their plan; under B-roll or a card only a held punch is left out (it would still step where the speaker returns)."""
+    from ..review_pack import assign_ids  # noqa: PLC0415
+
+    def set_rev(m: dict) -> None:  # before assign_ids, which breaks a full tie on rev
+        m["rev"] = rev_of([m["scale0"], m["scale1"], m["ease"], m["f1"] - m["f0"], m["centre"], m.get("path")])
+
+    moves = list(moves)
+    for k in range(1, len(pieces)):
+        if info[k]["kind"] != "face" or info[k - 1]["kind"] != "face":
+            continue
+        f = int(pieces[k]["f0"])
+        hidden = hidden_cut(opaque, f) is not None  # a punch held past the B-roll still steps where the speaker returns
+        for _ in range(3):  # leaving a hold out can expose the step of what lies under it
+            total = max([frames, f + 1, *(g.f1 for g in segments(moves))])
+            sc, cx, cy = sample(segments(moves), total)
+            step = abs(sc[f] - sc[f - 1])
+            if step < 1e-4 or step >= min_step - 1e-9:
+                break
+            at = [m for m in moves if int(m["f0"]) == f and not m.get("path")]
+            held = [m for m in at if m["kind"] in ("punch-in", "cut-cover") and m.get("ease") == "hold"]
+            why = f"a {step * 100:.0f}% step at the cut reads as an accident, not a new shot"
+            if hidden and not held:
+                break
+            if held:
+                for m in held:
+                    moves.remove(m)
+                    out.considered.append(_skip(pieces[k], m["kind"], why))
+                continue
+            if at:
+                m = at[0]
+                was = {x: m[x] for x in ("kind", "scale0", "centre", "upscale", "reason")}
+                m["scale0"], m["centre"] = _round(sc[f - 1]), [[_round(cx[f - 1]), _round(cy[f - 1])], m["centre"][1]]
+                if abs(m["scale1"] - m["scale0"]) > 1e-9:
+                    m["kind"] = "push-in" if m["scale1"] > m["scale0"] else "pull-out"
+                m["upscale"] = _round(max(m["scale0"], m["scale1"]) / head)
+                m["reason"] += f"; starts at the framing before the cut ({why})"
+                if not smoothness(m)[0]:  # too short to take the step smoothly (#538): it keeps its plan, the cut stays
+                    m.update(was)
+                    out.considered.append(_skip(pieces[k], m["kind"], f"{why}, but {_short(m)}"))
+                    break
+                set_rev(m)
+            else:
+                p = pieces[k]
+                nxt = min([int(m["f0"]) for m in moves if f < int(m["f0"]) < int(p["f1"])] + [int(p["f1"])])
+                f1 = min(nxt, max(f + round(MIN_GLIDE_S * fps), f + 1))
+                c1 = (cx[f1 - 1], cy[f1 - 1]) if f1 - 1 < len(cx) else (0.5, 0.5)
+                kind = "pull-out" if sc[f - 1] > sc[f] else "push-in"
+                m = _move(kind, k, p, f, f1, sc[f - 1], sc[f1 - 1] if f1 - 1 < len(sc) else 1.0,
+                          (cx[f - 1], cy[f - 1]), c1, "ease-out", f"slow {kind} back to the piece's framing ({why})",
+                          FLOW_SCORE, head)  # fmt: skip
+                if not smoothness(m)[0]:  # #538: a glide clamped this short would be the step it hides; hold instead
+                    out.considered.append(_skip(p, kind, f"{why}, but {_short(m)}"))
+                    break
+                _move_anchor(m, p, fps, ms)
+                m["_ord"] = [m["f0"]]
+                set_rev(m)
+                assign_ids([m], lambda _m: "move")
+                m.pop("_ord", None)
+                moves.append(m)
+    moves.sort(key=lambda m: m["f0"])
+    return moves
+
+
+def _morph_cuts(
+    out, pieces, info, tracks, moves, dissolves, fps, frames, opaque, vetoed, vetoed_dissolve, rev_of, ms, min_step
+) -> list[dict]:  # noqa: ANN001, PLR0913
+    """Morph cuts (#195): a same-angle cut where the face visibly jumps (at least ``SEE_PX``, or a retake / filler /
+    false start was cut there) and nothing else covers it (no B-roll or card hides it, no dissolve already, the framing
+    does not change by ``DELIBERATE_STEP``: a chapter start or a clean cut kept to avoid mixing displaced faces
+    included) blends the ``MORPH_FRAMES`` frames around the join, so the pose change reads as one motion instead of a
+    jump. A jump over ``MORPH_MAX_PX`` (a crossfade would show two faces) or a minute already holding ``MORPH_PER_MIN``
+    morph cuts leaves the cut clean, with the reason in ``considered`` (#426). No frame is added or lost and the audio is untouched; a piece too short for it gets a shorter one (at least 4
+    frames) or none. A review veto removes it like any dissolve."""
+    total = max([frames, *(g.f1 for g in segments(moves))]) if moves else frames
+    sc = sample(segments(moves), total)[0] if moves and total else [1.0] * max(1, total)
+    have = {int(d["f"]) for d in dissolves}
+    got: list[dict] = []
+    for k in range(1, len(pieces)):
+        i, prev = info[k], info[k - 1]
+        f = int(pieces[k]["f0"])
+        if i["kind"] != "face" or prev["kind"] != "face" or f in have or hidden_cut(opaque, f) is not None:
+            continue
+        if k in vetoed_dissolve or (0 < f < len(sc) and abs(sc[f] - sc[f - 1]) >= min_step - 1e-9):
+            continue
+        delta = _face_jump(prev["edge1"], i["edge0"])
+        if delta < SEE_PX and not i["after"]:
+            continue
+        gap = _join_gap(pieces, tracks, k)  # the largest move of any face-box edge, as the soft cuts measure it
+        if gap is None or gap > MORPH_MAX_PX:
+            why = (
+                "the pose across the cut is unmeasured" if gap is None
+                else f"the face box moves {gap:.0f} px, over the {MORPH_MAX_PX:.0f} px a crossfade can hide without "
+                "showing two faces"
+            )  # fmt: skip
+            out.considered.append(_skip(pieces[k], "dissolve", f"no morph cut: {why}; the cut stays clean"))
+            continue
+        room = min(f - int(pieces[k - 1]["f0"]), int(pieces[k]["f1"]) - f)
+        side = min(MORPH_FRAMES // 2, room // 3)
+        if side < 2:
+            continue
+        o_now = float(pieces[k]["out0"])
+        if sum(1 for g in got if o_now - 60.0 < float(g["out0"]) + 1e-9) >= MORPH_PER_MIN:
+            out.considered.append(
+                _skip(pieces[k], "dissolve", f"no morph cut: {MORPH_PER_MIN} morph cuts already in the last 60 s, more "
+                      "would read as a constant shimmer; the cut stays clean")
+            )  # fmt: skip
+            continue
+        o = float(pieces[k]["out0"])
+        d = {"kind": "dissolve", "piece": k, "f": f, "f0": f - side, "f1": f + side, "frames": 2 * side,
+             "out0": _round(o - side / fps), "out1": _round(o + side / fps), "score": round(min(1.0, delta / (2 * STATIC_PX)), 3),
+             "morph": True, "jump_px": round(delta, 1), "pose_px": round(gap, 1),
+             "reason": f"{2 * side}-frame morph cut: the face jumps {delta:.0f} px at the cut (1080p) and nothing else "
+             "covers it; the frames around the join blend into one motion"}  # fmt: skip
+        _anchor(d, pieces[k], fps, rev_of, ms)
+        got.append(d)
+    from ..review_pack import assign_ids  # noqa: PLC0415
+
+    assign_ids(got, lambda m: "cover")
+    kept = []
+    for d in got:
+        d.pop("_ord", None)
+        if vetoed("dissolve", d["src0"]):
+            out.considered.append(_skip(pieces[d["piece"]], "dissolve", f"vetoed in review ({d['id']})"))
+        else:
+            kept.append(d)
+    return kept
 
 
 def _plan_covers(out, pieces, info, moves, fps, frames, S, cap, head):  # noqa: ANN001, ANN202, PLR0913
@@ -1353,23 +1563,36 @@ def _monotonic(values: list[float]) -> bool:
     return all(x >= -1e-12 for x in d) or all(x <= 1e-12 for x in d)
 
 
+def _rate(values: list[float]) -> float:
+    return max((abs(b - a) for a, b in zip(values, values[1:])), default=0.0)
+
+
+def smoothness(m: dict) -> tuple[bool, float]:
+    """The one smoothness rule (#538), ``moves_smooth`` per move and the planner's check before it emits a move: the
+    sampled scale and centre are monotonic, not stepped (jitter at most ``JITTER_RATIO``) and, for a camera move, change
+    at most ``MAX_RATE`` per frame (a screen reframe's zoom has its own caps). ``(ok, jitter)``."""
+    segs = segments([m])
+    f0, f1 = min(g.f0 for g in segs), max(g.f1 for g in segs)
+    sc, cx, cy = sample([Seg(g.f0 - f0, g.f1 - f0, g.s0, g.s1, g.c0, g.c1, g.ease) for g in segs], f1 - f0)
+    j = max(_jitter(sc), _jitter(cx), _jitter(cy))
+    fast = m.get("kind") != "screen-reframe" and max(_rate(sc), _rate(cx), _rate(cy)) > MAX_RATE + 1e-9
+    return all(_monotonic(v) for v in (sc, cx, cy)) and j <= JITTER_RATIO and not fast, j
+
+
 def gates(doc: dict) -> tuple[dict[str, bool], dict]:
     """qa gates on ``work/moves.json``: ``moves_smooth`` (per move the sampled scale and centre are monotonic and not
     stepped), ``moves_softness`` (effective upscale at most ``max_upscale``; any upscale above 1.0 is reported in
     ``info``), ``moves_jump_cuts`` (PF1: every jump cut that is not exempt changes the scale by ``MIN_STEP``) and
     ``moves_cut_step`` (the instant scale step at every cut at most ``MAX_CUT_STEP``: a bigger one reads as a jolt;
-    screen cuts, screen-reframe frames and cuts hidden under B-roll are not measured)."""
+    screen cuts, screen-reframe frames and cuts hidden under B-roll are not measured) and ``moves_soft_pose`` (#426: no
+    dissolve, soft or morph, whose two sides' face boxes differ by more than ``MATCH_PX``: two faces)."""
     moves = doc.get("moves") or []
     head = float(doc.get("headroom") or 1.0)
     max_up = float(doc.get("max_upscale") or 1.0)
     jitter: dict[str, float] = {}
     smooth = True
     for m in moves:
-        segs = segments([m])
-        f0, f1 = min(g.f0 for g in segs), max(g.f1 for g in segs)
-        sc, cx, cy = sample([Seg(g.f0 - f0, g.f1 - f0, g.s0, g.s1, g.c0, g.c1, g.ease) for g in segs], f1 - f0)
-        j = max(_jitter(sc), _jitter(cx), _jitter(cy))
-        ok = all(_monotonic(v) for v in (sc, cx, cy)) and j <= JITTER_RATIO
+        ok, j = smoothness(m)
         if not ok:
             jitter[str(m.get("id"))] = round(j, 4)
             smooth = False
@@ -1407,11 +1630,23 @@ def gates(doc: dict) -> tuple[dict[str, bool], dict]:
         and not {int(c["f"]) - 1, int(c["f"])} & screen_f
     ]
     jarring = [f for f, st in steps if st > MAX_CUT_STEP + 1e-9]
+    uncovered = uncovered_jumps(doc, sc)
+    mixed, unmeasured = [], []  # a dissolve (soft or morph) over a pose the face box says differs: two faces
+    for d in doc.get("dissolves") or []:
+        if not (d.get("soften") or d.get("morph")):
+            continue
+        px = d.get("pose_px")
+        if isinstance(px, bool) or not isinstance(px, int | float) or not math.isfinite(px):
+            unmeasured.append(int(d["f"]))  # absent or not a number: no proof, it must not pass silently
+        elif px > MATCH_PX + 1e-9:
+            mixed.append(int(d["f"]))
+    mixed, unmeasured = sorted(mixed), sorted(unmeasured)
     g = {
         "moves_smooth": smooth,
         "moves_softness": up <= max_up + 1e-9,
         "moves_jump_cuts": not same,
         "moves_cut_step": not jarring,
+        "moves_soft_pose": not mixed and not unmeasured,
     }
     info = {
         "moves": {
@@ -1425,15 +1660,44 @@ def gates(doc: dict) -> tuple[dict[str, bool], dict]:
             "max_cut_step": round(max((st for _f, st in steps), default=0.0), 4),
             "cut_step_limit": MAX_CUT_STEP,
             "jarring_cuts": jarring,
+            "uncovered_jumps": uncovered,
+            "mixed_pose_dissolves": mixed,
+            "unmeasured_pose_dissolves": unmeasured,
         }
     }
     return g, info
+
+
+def uncovered_jumps(doc: dict, sc: list[float] | None = None) -> list[dict]:
+    """The jump cuts a viewer still sees (#195): the face visibly jumps (``jump_px`` at least ``SEE_PX``) and nothing
+    covers it: no B-roll or card hides it, no dissolve mixes it, and the framing does not change by a deliberate size
+    (``DELIBERATE_STEP``; a smaller punch reads as an accident). Exempt cuts count too (a chapter start, a clean cut
+    kept to avoid mixing displaced faces, no room). ``{f, out, jump_px, step, why}``; qa reports them as notices."""
+    if sc is None:
+        total = max([int(doc.get("frames") or 0), *(g.f1 for m in doc.get("moves") or [] for g in segments([m]))])
+        sc = sample(segments(doc.get("moves") or []), total)[0] if total else []
+    drawn = {int(d["f"]) for d in doc.get("dissolves") or []}
+    out = []
+    for c in doc.get("cuts") or []:
+        f, jump, why = int(c["f"]), c.get("jump_px"), str(c.get("exempt") or "")
+        if jump is None or float(jump) < SEE_PX or c.get("screen") or why.startswith("hidden under") or c.get("card"):
+            continue
+        if f in drawn or c.get("soft"):
+            continue
+        step = abs(sc[f] - sc[f - 1]) if 0 < f < len(sc) else 0.0
+        if not why and step >= DELIBERATE_STEP - 1e-9:
+            continue
+        reason = why or f"the framing steps only {step * 100:.0f}%: reads as an accident, not a new shot"
+        out.append({"f": f, "out": c.get("out"), "jump_px": float(jump), "step": round(step, 4), "why": reason})
+    return out
 
 
 def notices(doc: dict) -> list[str]:
     """qa notices: an effective upscale above 1.0 (softer than the source) with its value, and planning warnings."""
     _g, info = gates(doc)
     out = [f"moves: {w}" for w in doc.get("warnings") or []]
+    for u in info["moves"]["uncovered_jumps"]:
+        out.append(f"moves: visible jump cut at {float(u['out'] or 0):.2f} s (the face moves {u['jump_px']:.0f} px): {u['why']}")
     if info["moves"]["upscaled"]:
         out.append(f"moves: effective upscale {info['moves']['max_upscale']:.3f}x past the source resolution")
     return out

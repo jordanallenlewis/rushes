@@ -2,7 +2,7 @@
 import { ApiError, Client } from './api';
 import type { Capabilities } from './types';
 
-export type View = 'takes' | 'new' | 'run' | 'review' | 'outputs';
+export type View = 'takes' | 'new' | 'setup' | 'settings' | 'run' | 'review' | 'outputs';
 export interface Route {
   view: View;
   take: string | null;
@@ -17,6 +17,9 @@ export function parseHash(hash: string): Route {
     return { view: 'takes', take: null, profile: 'talking-head' };
   }
   if (parts[0] === 'new') return { view: 'new', take: parts[1] || null, profile: 'talking-head' };
+  if (parts[0] === 'setup') return { view: 'setup', take: null, profile: 'talking-head' };
+  // #/ai is the settings page's AI part (and all of it on a serve without the setup)
+  if (parts[0] === 'settings' || parts[0] === 'ai') return { view: 'settings', take: null, profile: 'talking-head' };
   if (parts[0] === 'take' && parts[1]) {
     const view = parts[3] === 'review' ? 'review' : parts[3] === 'outputs' ? 'outputs' : 'run';
     return { view, take: parts[1], profile: parts[2] || 'talking-head' };
@@ -26,6 +29,7 @@ export function parseHash(hash: string): Route {
 
 export function hashFor(r: Partial<Route>): string {
   if (r.view === 'new') return r.take ? `#/new/${encodeURIComponent(r.take)}` : '#/new';
+  if (r.view === 'setup' || r.view === 'settings') return `#/${r.view}`;
   if (!r.take || r.view === 'takes') return '#/';
   return `#/take/${encodeURIComponent(r.take)}/${encodeURIComponent(r.profile ?? 'talking-head')}/${r.view ?? 'run'}`;
 }
@@ -35,6 +39,8 @@ export interface Toast {
   kind: 'info' | 'ok' | 'error';
   text: string;
   fix?: string;
+  /** One follow-up action, such as Undo after a delete; the toast then stays longer. */
+  action?: { label: string; run: () => void };
 }
 
 class AppState {
@@ -71,10 +77,10 @@ class AppState {
     location.hash = hashFor({ ...this.route, ...r });
   }
 
-  toast(kind: Toast['kind'], text: string, fix?: string): void {
+  toast(kind: Toast['kind'], text: string, fix?: string, action?: Toast['action']): void {
     const id = ++this.n;
-    this.toasts = [...this.toasts, { id, kind, text, fix }];
-    setTimeout(() => this.dismiss(id), kind === 'error' ? 8000 : 3500);
+    this.toasts = [...this.toasts, { id, kind, text, fix, action }];
+    setTimeout(() => this.dismiss(id), action ? 12000 : kind === 'error' ? 8000 : 3500);
   }
   dismiss(id: number): void {
     this.toasts = this.toasts.filter((t) => t.id !== id);

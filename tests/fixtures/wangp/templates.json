@@ -1,0 +1,83 @@
+{
+ "tasks": [
+  {
+   "task": "gen_image",
+   "description": "Create images from text",
+   "default_template": "Qwen Image 2.1 Turbo 8 Steps",
+   "template_count": 17
+  },
+  {
+   "task": "edit_image",
+   "description": "Edit images using reference images",
+   "default_template": "Qwen Image 2.1 Turbo 8 Steps",
+   "template_count": 17
+  },
+  {
+   "task": "gen_video",
+   "description": "Generate video from a prompt, including dialogue with audio-capable models",
+   "default_template": "MiniMax H3 FL2VA Pruned PDD 8 Steps",
+   "template_count": 12
+  },
+  {
+   "task": "gen_video_with_speech",
+   "description": "Generate video driven by an existing speech clip",
+   "default_template": "MiniMax H3 FL2VA Pruned PDD 8 Steps With Sound",
+   "template_count": 11
+  },
+  {
+   "task": "gen_video_with_refs",
+   "description": "Generate video conditioned on reference images or videos for subjects, appearance or motion; supported media depend on the template",
+   "default_template": "MiniMax H3 Ref2VA Pruned PDD 8 Steps",
+   "template_count": 12
+  },
+  {
+   "task": "gen_song",
+   "description": "Generate music or songs",
+   "default_template": "ACE-Step 1.5 Turbo LM 1.7B",
+   "template_count": 7
+  },
+  {
+   "task": "gen_speech_from_description",
+   "description": "Generate speech using a text-described voice",
+   "default_template": "Qwen3 1.7B",
+   "template_count": 3
+  },
+  {
+   "task": "gen_speech_from_sample",
+   "description": "Generate speech using a voice sample",
+   "default_template": "Index TTS 2",
+   "template_count": 6
+  },
+  {
+   "task": "gen_3d",
+   "description": "Create a 3D asset for the 3D gallery from a picture or a text description",
+   "default_template": "TRELLIS.2 + SUPRA-Tex PBR 4B + 2.1B",
+   "template_count": 9
+  },
+  {
+   "task": "texture_3d",
+   "description": "Texture a mesh of the 3D gallery from a picture of the same object",
+   "default_template": "SUPRA-Tex",
+   "template_count": 4
+  },
+  {
+   "task": "gen_world",
+   "description": "Generate an explorable world (Worlds gallery), walk through it or continue it; also shows a picture from another viewpoint",
+   "default_template": "Hy-Nomas World Model 8B",
+   "template_count": 5
+  },
+  {
+   "task": "swap_video",
+   "description": "Replace people or characters in an existing video",
+   "default_template": "Viggle Remake Swap",
+   "template_count": 3
+  },
+  {
+   "task": "edit_video",
+   "description": "Change objects, setting, weather, light or style in an existing video",
+   "default_template": "Viggle Remake Edit",
+   "template_count": 4
+  }
+ ],
+ "usage": "task alone lists its templates, to choose an alternative; task with template (a name, or default for the configured default) returns its full settings. Sound effects have no task: find their models with wangp_models (specialities such as 'sound effects')."
+}

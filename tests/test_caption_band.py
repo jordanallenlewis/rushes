@@ -226,6 +226,56 @@ def test_gate_allows_a_cutout_in_the_band_only_when_actual_caption_boxes_miss_it
     assert ok is False and info["intrusions"][0]["overlay"] == "cam-cutout"
 
 
+def _text_lifted(baselines, lifted):
+    """A placement whose cues at ``lifted`` were raised by the captions stage over text inside the B-roll
+    (``rushes.broll_text.lift_for_text``), each with its actual box at the raised baseline."""
+    pl = _placement(baselines)
+    for i in lifted:
+        c = pl["cues"][i]
+        two_lines = "A readable caption that wraps\nonto a second line"
+        c["lifted"], c["box"] = "broll_text", list(cue_box({"text": two_lines}, c["baseline"], BASE, W, H))
+    return pl
+
+
+def test_gate_accepts_the_captions_own_lift_over_text_inside_the_broll():
+    """NASA benchmark 0.3.0 (run c68968b0130d): five cues over a B-roll chart were raised from 0.915 to 0.8623 to keep
+    its axis text readable (#249) and the gate failed them as drift. The lift is the captions stage's own recorded
+    decision; any other move, a lift past MAX_LIFT or a cue pushed down still fails."""
+    from rushes.broll_text import MAX_LIFT
+    from rushes.stages.qa import caption_band_gate
+
+    ok, info = caption_band_gate(_text_lifted([0.915, 0.8623, 0.8623, 0.915], [1, 2]), [], H)
+    assert ok is True and info["drift"] == []
+    assert [d["t0"] for d in info["lifted"]] == [1.0, 2.0] and info["lifted"][0]["baseline_px"] == pytest.approx(931.3)
+    ok, info = caption_band_gate(_placement([0.915, 0.8623]), [], H)  # the same move without the stage's record
+    assert ok is False and [d["t0"] for d in info["drift"]] == [1.0]
+    too_far = 0.915 - MAX_LIFT - 0.01
+    ok, info = caption_band_gate(_text_lifted([0.915, too_far], [1]), [], H)
+    assert ok is False and [d["t0"] for d in info["drift"]] == [1.0]
+    pl = _text_lifted([0.915, 0.95], [1])  # a "lift" downward is no lift
+    assert caption_band_gate(pl, [], H)[0] is False
+
+
+def test_gate_checks_a_lifted_cue_box_for_overlays_above_the_band():
+    """The room above the band is not reserved: an overlay there misses the band but covers a lifted cue."""
+    from rushes.stages.qa import caption_band_gate
+
+    pl = _text_lifted([0.915, 0.8623], [1])
+    box = pl["cues"][1]["box"]
+    band_top = pl["band"]["y"]
+    assert box[1] < band_top - 0.02  # the raised two-line cue reaches above the band
+    above = overlay((box[0], box[1] - 0.01, box[2], band_top - 0.005 - (box[1] - 0.01)), out0=0.0, out1=3.0, id="callout")
+    assert not Band.from_dict(pl["band"]).hits(_tuple(above["box"]))  # clear of the band itself
+    ok, info = caption_band_gate(pl, [above], H)
+    assert ok is False and [i["overlay"] for i in info["intrusions"]] == ["callout"]
+    assert info["intrusions"][0]["t0"] == pytest.approx(1.0)  # only while the lifted cue shows
+    assert caption_band_gate(_placement([0.915, 0.915]), [above], H)[0] is True  # unlifted cues: clear
+
+
+def _tuple(b):
+    return (b["x"], b["y"], b["w"], b["h"])
+
+
 def test_gate_is_absent_without_a_band():
     from rushes.stages.qa import caption_band_gate
 

@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import contextvars
 import importlib
+import importlib.metadata
 import importlib.util
 import json
 import os
@@ -75,6 +76,19 @@ def _cmd(args: list[str], timeout: int = 10) -> str:
         return r.stdout + r.stderr
     except (OSError, subprocess.TimeoutExpired):
         return ""
+
+
+def _cmd_bounded(args: list[str], timeout: int = 10) -> str:
+    """`_cmd` that returns after ``timeout`` (plus a second) whatever happens: `subprocess.run` waits for a killed
+    process to end, and a tool stuck in the kernel (nvidia-smi on a wedged driver) never does. The stuck call is left
+    in a daemon thread; the caller gets ``""``."""
+    import threading  # noqa: PLC0415
+
+    out: list[str] = []
+    t = threading.Thread(target=lambda: out.append(_cmd(args, timeout)), name="rushes-cmd", daemon=True)
+    t.start()
+    t.join(timeout + 1)
+    return out[0] if out else ""
 
 
 def _pci_vendors() -> set[str]:
@@ -173,6 +187,37 @@ def detect(probe_encoders: bool = True) -> dict:
         "onnxruntime_providers": ort,
         "ctranslate2_cuda_devices": ct2_cuda,
     }
+
+
+# Every PyPI build of OpenCV installs the same top-level ``cv2`` package; with two of them the last one installed wins.
+OPENCV_DISTRIBUTIONS = (
+    "opencv-python",
+    "opencv-python-headless",
+    "opencv-contrib-python",
+    "opencv-contrib-python-headless",
+)
+
+
+def opencv_distributions(names: Iterator[str] | list[str] | None = None) -> list[str]:
+    """The OpenCV distributions installed in this environment (``names``: installed distribution names, for tests)."""
+    if names is None:
+        names = (dist.metadata["Name"] or "" for dist in importlib.metadata.distributions())
+    found = {re.sub(r"[-_.]+", "-", name).lower() for name in names}
+    return [name for name in OPENCV_DISTRIBUTIONS if name in found]
+
+
+def opencv_conflict(dists: list[str]) -> str | None:
+    """A doctor warning when more than one OpenCV distribution shares the ``cv2`` module, else None."""
+    if len(dists) < 2:
+        return None
+    keep = "opencv-python-headless" if "opencv-python-headless" in dists else dists[0]
+    return (
+        f"{len(dists)} OpenCV distributions are installed ({', '.join(dists)}) and all install the same cv2 module, so "
+        "the one installed last wins (here, typically: mediapipe pulls opencv-contrib-python, rapidocr "
+        "opencv-python-headless). Rushes uses core OpenCV only and works on any of them, but other code that needs a "
+        "contrib module may not, and uninstalling one of them breaks cv2 for the rest; to repair cv2, run: "
+        f"pip install --force-reinstall --no-deps {keep}"
+    )
 
 
 def decoder_args(accel: str, caps: dict) -> list[str]:
@@ -989,6 +1034,27 @@ def gpu_memory_mib(backend: str) -> tuple[int, int] | None:
     return int(float(vals[0])), int(float(vals[1]))
 
 
+def gpu_programs(backend: str, exclude: tuple[int, ...] = ()) -> list[dict]:
+    """Other programs using memory on the GPU a model backend runs on (`ort_device`; cuda: nvidia-smi), largest first:
+    ``{"pid", "name", "mib"}``. Empty when the driver does not say (other backends, no tool, a Windows WDDM GPU that
+    reports no per-process memory). This process and ``exclude`` are left out. Best effort, never raises."""
+    if model_backend(backend) != "cuda" or not which("nvidia-smi"):
+        return []
+    out = _cmd_bounded(["nvidia-smi", "-i", ort_device(backend), "--query-compute-apps=pid,process_name,used_memory",
+                        "--format=csv,noheader,nounits"], timeout=5)  # fmt: skip
+    skip = {os.getpid(), *exclude}
+    found = []
+    for line in out.splitlines():
+        parts = [p.strip() for p in line.split(",")]
+        if len(parts) < 3 or not parts[0].isdigit() or not re.fullmatch(r"\d+(?:\.\d+)?", parts[-1]):
+            continue
+        pid = int(parts[0])
+        if pid not in skip:
+            name = re.split(r"[\\/]", ",".join(parts[1:-1]))[-1] or "unknown"
+            found.append({"pid": pid, "name": name, "mib": int(float(parts[-1]))})
+    return sorted(found, key=lambda p: -p["mib"])
+
+
 def available_backends(caps: dict) -> list[str]:
     """Model-runtime backends the detected onnxruntime providers offer, best first, CPU last."""
     have = set(caps.get("onnxruntime_providers", []))
@@ -1147,3 +1213,47 @@ def _entry(engine_id: str, backend: str, mem_gb: float, cap_mem: float, cpus: in
     if backend in UNTESTED_BACKENDS:
         warnings.append(f"{engine_id} on {backend}: implemented, untested (no runner has confirmed this backend yet)")
     return {"engine": engine_id, "backend": backend, "workers": workers_for(mem_gb, cap_mem, cpus), "warnings": warnings}
+
+
+def shared_memory_gpu(device) -> bool:  # noqa: ANN001 - torch.device | None
+    """Whether ``device`` is a GPU whose memory is host RAM: Apple's MPS (unified memory), or an integrated GPU (an
+    AMD APU under ROCm, an integrated CUDA device)."""
+    if device is None:
+        return False
+    if device.type == "mps":
+        return True
+    if device.type != "cuda":
+        return False
+    try:
+        import torch  # noqa: PLC0415
+
+        props = torch.cuda.get_device_properties(device)
+    except Exception:  # noqa: BLE001 - unknown: count it as dedicated, the RSS check still applies
+        return False
+    if hasattr(props, "is_integrated"):  # the driver's own answer (an AMD APU under ROCm reports 1); a discrete GPU 0
+        return bool(props.is_integrated)
+    # an older PyTorch without the field: ROCm reports an APU's memory as the share of system RAM it may map (GTT)
+    return bool(getattr(torch.version, "hip", None)) and props.total_memory / 1024**3 >= 0.4 * total_ram_gb()
+
+
+def cap_shared_gpu_memory(device, gb: float) -> float | None:  # noqa: ANN001 - torch.device | None
+    """On a GPU that shares host RAM (`shared_memory_gpu`), cap this process's PyTorch allocations at ``gb`` (past it
+    PyTorch raises an out-of-memory error instead of taking RAM the host needs: those pages are not charged to the
+    process's cgroup). Returns the fraction set, or None (a dedicated GPU, no GPU, or a backend without the setting)."""
+    if not shared_memory_gpu(device):
+        return None
+    try:
+        import torch  # noqa: PLC0415
+
+        if device.type == "mps":
+            total = float(torch.mps.recommended_max_memory())
+            frac = min(1.0, max(1e-6, gb * 1024**3 / total))  # exactly ``gb``: no floor above it
+            torch.mps.set_per_process_memory_fraction(frac)
+            return frac
+        index = device.index if device.index is not None else torch.cuda.current_device()  # the setter needs one
+        total = float(torch.cuda.get_device_properties(index).total_memory)
+        frac = min(1.0, max(1e-6, gb * 1024**3 / total))  # exactly ``gb``: no floor above it
+        torch.cuda.set_per_process_memory_fraction(frac, index)
+        return frac
+    except Exception:  # noqa: BLE001 - the cap is a guard; the memory headroom check still bounds the pieces
+        return None

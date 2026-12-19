@@ -8,7 +8,7 @@ Builds the edit decision list (EDL): the list of source time ranges that make up
 
 With an intro clip and `intro.place = "after_hook"`, cut also chooses the hook boundary. A `work/salience.json` hook sentence wins when it is kept and ends by 20 seconds; otherwise the hook is the first one or two complete sentences whose end is at least 4 seconds and at most 20 seconds. The insertion frame is the first frame after the sentence's last word and may never fall inside a word. If no such sentence exists, the intro stays at the start and the EDL records why. The decision and its reason are stored in `edl.json` `intro`, exported as an intro clip in the editable timeline, and listed as a vetoable `intro:` review-pack decision.
 
-## v0.1 status
+## Status
 
 **Full** for the three engines: word-boundary cutting from the transcript, silence detection, and auto-editor. Speaker-driven multicam switching (cut to whoever is talking, for podcasts and interviews) is on the roadmap.
 
@@ -31,7 +31,7 @@ Alternatives:
 |---|---|---|
 | auto-editor | Unlicense | Used as an engine. |
 | OpenTimelineIO | Apache-2.0 | Used for the timeline export when installed (otherwise a CMX3600 EDL is written). |
-| Silero VAD | MIT | Possible future detector. Not used in v0.1. |
+| Silero VAD | MIT | Possible future detector. Not used today. |
 | pyannote.audio | MIT code; weights CC-BY-4.0, gated | Roadmap: speaker turns for multicam switching. |
 
 ## Profile keys it reads
@@ -74,6 +74,7 @@ Pacing rules (findings 52 and 53): the video never starts the instant the speake
 - **Lead-in beat.** The first piece uses `cut.lead_in` before the voice's onset, subject to `qa.min_lead_s`. An explicit longer `cut.lead_in` is preserved. The onset is found by walking back from the first kept word along the envelope to the start of the voiced run, so a recogniser time that is 0.6 s late (or a number such as "2023", which the aligner now spells out: "twenty twenty three") cannot start the video inside the word. The start is never before the scene start `analyze` found (a black question card ends there) and never inside speech the cut removes. A piece whose first word lies in a later scene never starts before that scene either.
 - **Tail beat.** The last piece ends `cut.tail` after the voice's last sound, held back by the source's end, by cut speech, by the next sentence the recogniser missed (`edges.next_voice`: voice that starts 0.4 s or more after a finished last word; the tail stops 0.07 s before it) and by the next scene start `analyze` found after the last word (`edges.scene_end`): a hard picture cut there is another shot, often another exposure or grade, and must not show for the last frames. When the scene cut shortens the beat (`scene_follows`), the render holds the last frame, silent, for the rest of it (`tail_pad_s`). No piece ends in the scene after the one its last word is in. `edl.json` records `lead_s`, `tail_s` and the facts under `edges` (`onset`, `scene_start`, `voice_end`, `last_word_t1`, `sentence_end`, `source_end_s`, `voice_follows`, `next_voice`). Where the source has less room than the beats, the EDL warns and the render fades the picture up or down (`fade_in_s`, `fade_out_s`, `cut.edge_fade`); the audio stage already fades the voice at both ends over the room tone or the music bookend.
 - **A recording that stops mid-sentence.** A last sentence whose last word ends within 0.15 s of the source's end with the voice still 10 dB over the floor is a fragment. It is dropped with an EDL warning (`dropped sentence N ... keep it with edits.json keep: [N]`); `keep` overrides it (`edges.override`). The mirror case is indeterminate and never dropped: voice already sounding at the source's first frame may be a whole first word or half of one, so the cut warns, records `edges.start_open`, and `edges_clean` fails until `edits.json` `keep` names that sentence (`edges.start_keep`); the held lead-in picture cannot prove a word whole. A sentence with no aligned word and no sound under it (at most 5 % of its frames over -60 dBFS: a recogniser's invention over a black card) is dropped as `no_voice`; one that is only quiet next to the floor is kept and listed as a review warning. A validator "partly kept" rejection drops a sentence only when there is no sound under it (repeated until nothing new fails); otherwise, or when `keep` names it, the run fails with the sentence and word. `transcribe` first splits such a run-on last sentence at its last pause of 0.5 s or more, so the complete thought before it is kept ("... longer time series.") and only the cut-off part goes.
+- **No room for a breath between sentences.** At a join between two sentences the cut leaves up to 0.15 s of quiet (`cut.min_gap`, at most 0.15 s) between the first sentence's release and the next one's first word. Where removed speech (for example a filler whose sound fills the whole pause) or a scene cut leaves less, the breath shrinks to what fits instead of failing the run: the EDL gets a `short breath ...` warning and a `decided` event, and QA judges the join.
 - **Pauses.** Pauses up to `cut.max_pause` stay as spoken; longer ones keep `pre_roll + post_roll`. After a key point the pause stays up to `cut.key_pause`. Key points come behind a small interface (`edges.KeyPoints`): the plan's per-sentence `salience` when `plan.json` has it, else rules (a sentence that asks or introduces with a colon, and one followed, after a pause of 0.5 s or more, by a stressed word: its first 0.3 s peak 6 dB over the speech's median level).
 
 - **One master timeline.** The held lead-in picture is joined in front of the edit like an intro, so the master is `master_offset_s` (`rushes.timeline`) longer in front. Every external track adds that single frame-exact offset: SRT/VTT cues, published chapters and `meta.json` runtime (`package`), the CMX and OTIO exports; a rendered `master.json` (`intro_frames`) wins over the plan. A stage that inserts time before the edit (an intro sting) adds to `edl.json` `master_offset_s` and everything follows. Burned captions and graphics stay in edit time inside the windows.
@@ -85,7 +86,7 @@ Every number is a profile key; `short-vertical` keeps its tighter values.
 - Input: `work/ingest.json`, `work/words.json`, `work/sentences.json`, `work/flags.json`, `work/plan.json`, `work/analysis.json` (scene starts), `work/voice.wav` (the envelope), optional `work/salience.json`, the intro clip when hook-first is requested, and `edits.json` in the take folder.
 - `work/edl.json` (`rushes.edl/2`, schema in `src/rushes/data/schema/artifacts/edl.json`): `pieces` (`rush`, source start and end, output start and end, output-rate frame indices `f0`/`f1`, sentence ids), `out_fps`, `runtime`, `cut_sentences`, `kept_sentences`, `chapters` (with output-time `t`), `warnings`, `reject`. An after-hook intro adds `intro` and leaves its exact frame span between two pieces; `runtime` and every later output time include that span. The EDL also records `edges`, `lead_s`, `tail_s`, `lead_pad_s`, `tail_pad_s`, `fade_in_s`, `fade_out_s`, and the master-time offsets `master_offset_s` (the held first picture or an intro clip joined in front; an after-hook sting is already inside `runtime` and every cue time) and `master_tail_s` (tail pad and outro).
 - `work/trims.json` (`rushes.trims/1`): every word-level trim candidate (see above). `edl.json` gains `trimmed_words` (word indices) when a trim is cut.
-- `out/timeline.otio` when OpenTimelineIO is installed, otherwise `out/timeline.edl`.
+- `out/timeline.otio` when OpenTimelineIO is installed, otherwise `out/timeline.edl`. Written only for a validated EDL, and never for a restricted project (a sentence the scan dropped, or a redaction box): the timeline points at the original media, which still holds what was dropped or blurred. The cut then warns and the scan removes an earlier export; export the rendered master instead.
 
 Which sentences are cut: those flagged by `retakes` (retake, filler, editor, fragment, false start, tangent, aside), plus `cut` ids from `edits.json`, plus sentences `scan` asked to drop, minus `keep` ids from `edits.json`.
 
@@ -106,6 +107,14 @@ Rules first and deterministic (`src/rushes/trims.py`):
   impacts of those we're seeing those impacts" drops "we are seeing the impacts of those". Parallel phrases with new
   content ("we're seeing heat waves, we're seeing floods") are left alone.
 
+**What filler cuts need.** A transcript that holds the fillers and aligned word times: `transcribe.align = "auto"`
+with the aligner installed (`pip install "rushes[align]"`, `rushes models fetch --core`; `rushes doctor` says whether
+it can run), which also turns on the verbatim prompt that makes the recogniser write "um" down; the default
+`transcribe.model = "small"` or larger for real takes. Without
+alignment the run shows a `notice` whenever `cut.fillers`, `cut.repeats` or `cut.false_starts` is `remove`, even when
+it found no trim: an unaligned recogniser leaves most fillers out, so "no trims" there does not mean the take has none.
+See [transcribe](transcribe.md#verbatim-words-and-aligned-times-word-level-cuts).
+
 Trims are found only inside sentences the cut keeps. They are cut only on aligned (or JSON sidecar) word times
 (`transcribe.align`): whisper's own times can be a second off, and `.srt`/`.vtt` sidecar words are only spread over
 their cue. Alignment is judged per word: a trim is cut only when its words and the kept word on each side say
@@ -124,6 +133,22 @@ envelope, nearest the kept speech, with `min_gap` of quiet left when there is ro
 The planner follows the voiced run back from the first removed word and forward from the last, bounded by the
 neighbouring kept words when speech runs together. These limits take priority over padding. The cut rounds away
 from the removed voice and reserves half of `audio.crossfade_ms` on each side where space permits.
+
+Both sides of the removal are bounded by the deepest quiet frame between the kept word and the removed sound (at or
+under the voiced level): the removed sound's voiced run is walked from its aligned time only back to that valley, and
+the kept word's sound only forward to it. Sound within 0.2 s after a kept word's last letter, before the removed
+sound starts, is that word's release (a decay over the voiced level, or a final stop's burst after its closure, as in
+"climate") and stays in the piece; the next kept word's acoustic onset, often before its aligned letter onset, stays
+too. A cut never lands inside either kept word, and a filler whose neighbour's decay only looked continuous with it is
+removed instead of kept as `tight`.
+
+A repeat whose first copy has no clean cut (glued to the word before it: "and so, so these") moves the removal: to the
+first copy with the connector before it ("and so", when that is and, so or a filler sound), else to the second copy.
+The trim keeps its anchor and id, so a veto still names it, and `trims.json` records the words actually removed
+(`w0`..`w1`, `words`) with `moved: connector` or `moved: second`.
+
+A dangling "and" / "so" / filler suffix the cut drops before a section break ends its piece at the quiet frame before
+the suffix's sound, which can start well before its aligned time (an unwritten "uh" run into "and").
 
 Touching trims are one removal. Its cut points are put on frames (the removal widens to the next frame, so snapping
 leaves them be), and no removed word may stay half or more outside it, beyond a slack of two frames that is never
@@ -174,6 +199,30 @@ On the README demo take (NASA GSFC interview, 52.3 s; hand-labelled fixture in
 `tests/fixtures/disfluency/`): 13 candidates, every labelled filler and false start, all 13 cut, precision 1.0,
 recall 1.0; 52.3 s -> 43.7 s.
 
+## Earned-value selection (opt-in)
+
+With `cut.selector = "earned-value"`, the words engine first builds today's cut: the baseline, after every edge
+pass and privacy drop. It then asks the selector (`rushes.direct.select`) which of the baseline's sentences do not
+pay for their screen time. The selector solves this exactly, per chapter, with one unit per sentence.
+
+- **Value:** salience from `plan` (emotion for turns, emphasis and punchlines; information for numbers and key
+  points), plus story for every kept sentence, and almost nothing for a fragment. Screen time costs
+  `cut.selector_density` per second.
+- **Fixed sentences:** the first and last sentences and user keeps are never dropped.
+- **Linked sentences:** a sentence that starts with "this", "it" or "they" needs the one before it. A sentence
+  that starts with "but", "only" or "unless" stays with the claim before it.
+- **Repeats:** near-repeats in a chapter cost the weaker telling.
+
+The drops go in before user keeps, the edge passes run again, and the result is intersected with the baseline, so
+the selector can only ever remove sentences. Privacy drops still apply after every keep. If the result fails
+validation, the cut falls back to the baseline and says so in the warnings. `work/selection.json` lists the drops
+and the digests of what they were computed from. The screen-tutorial profile ignores the flag.
+
+`rushes select compare <take>` renders both cuts as cut-only proxies, A and B in random order, in
+`work/compare/` (`key.json` says which is which), so you can pick without knowing which one the selector made. Each
+cut goes through the scan stage exactly as the master does (`rushes.safe_output`): its scan drops apply, a
+`fail` policy hit stops the compare with the scan's fix, and its redaction boxes are blurred in its proxy.
+
 ## GPU and hardware
 
 CPU only.
@@ -213,7 +262,7 @@ rushes deps bump auto-editor
 
 ### Held last picture and master time (PACE review round)
 
-- When speech the cut removes runs straight on after the last kept word (no silence to give `cut.tail`), the render holds the last picture over silence for the missing part of the tail beat (`edl.json` `tail_pad_s`, frames in `master.json` `tail_pad_frames`); `cut.lead_pad = false` turns this and the lead hold off.
+- When speech the cut removes runs straight on after the last kept word (no silence to give `cut.tail`), the render holds the last picture over silence for the missing part of the tail beat (`edl.json` `tail_pad_s`, frames in `master.json` `tail_pad_frames`); `cut.lead_pad = false` turns this and the lead hold off. It does not turn off the hold a configured end card needs: the card still gets `hold.min` after the tail beat (`end_card_at`).
 - Voice the transcript has no words for after the last kept word (a clip of a longer talk often ends on the first sound of the next word) is treated the same way: when the last 0.1 s of the planned tail holds 30 ms or more of it, the tail stops 0.07 s before that run of voice (again if the new last 0.1 s still holds some, never into the last word) and, when that leaves less than `cut.tail`, the render holds the last picture over silence for the rest of the beat (`edges.voice_follows`). The edit never ends on that voice, so `edges_clean`'s last-instant check on the finished voice passes without a re-run. When the last kept word ends its thought (a full stop, not a dangling word such as "in" or "to") and that voice starts after a sentence pause (0.4 s or more after the last word's voice ends), it is the next sentence the recogniser has no words for, not the rest of this one: it does not count as unaccounted voice (`edges.unaccounted_s`), its onset is recorded as `edges.next_voice`, and the tail stops 0.07 s before it (with the silent hold when that leaves less than `cut.tail`), however much of that sentence the source happens to hold.
 - Voice at the recording's first frame (the first 30 ms over the floor + 10 dB, with no quiet or ramp before it): the start is flagged whatever the recogniser wrote (a capital letter proves nothing, a recording can begin mid-word) as a vetoable review warning plus a QA notice; it never fails `edges_clean` (a whole word looks the same), and `edits.json` `keep` says the first sentence is whole. A start after a beat of quiet or a ramp is never flagged.
 - `no_voice` drops need digital silence (at most 2 % of the span over -80 dBFS and no aligned word); quiet speech is only reviewed.

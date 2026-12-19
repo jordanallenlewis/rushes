@@ -1,4 +1,5 @@
-"""The agent port (D1b spike): Rushes tools over MCP, the Claude Code adapter, the fake adapter, parity, credentials."""
+"""The agent port (D1b spike): Rushes tools over MCP, the Claude Code and Codex adapters, the fake adapter, parity,
+credentials."""
 
 import json
 import os
@@ -18,6 +19,10 @@ from rushes.contract import RushesError, contract
 from .conftest import SAMPLE_ARGS, has_ffmpeg
 
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "agent" / "claude-stream.ndjson"
+# hand-written from the event names in the Codex CLI program, not recorded (fixtures/agent/README.md)
+CODEX_FIXTURE = FIXTURE.with_name("codex-exec.handwritten.jsonl")
+# (adapter, program, a sample of its output) for the rules every headless adapter keeps
+HEADLESS = [("claude-code", "claude", FIXTURE), ("codex", "codex", CODEX_FIXTURE)]
 SRC = Path(__file__).resolve().parents[1] / "src"
 
 
@@ -608,9 +613,9 @@ def test_claude_argv_flags(tmp_path):
     assert "env" not in srv  # nothing is injected into the server's environment
 
 
-def _fake_claude(bin_dir: Path, body: str) -> None:
+def _fake_claude(bin_dir: Path, body: str, exe_name: str = "claude") -> None:
     bin_dir.mkdir(parents=True, exist_ok=True)
-    exe = bin_dir / "claude"
+    exe = bin_dir / exe_name
     exe.write_text("#!/bin/sh\n" + body)
     exe.chmod(exe.stat().st_mode | stat.S_IXUSR)
 
@@ -647,7 +652,93 @@ def test_claude_adapter_failure_and_missing_cli(tmp_path, monkeypatch):
     assert e.value.kind == "missing_tool"
 
 
-def test_claude_adapter_timeout_stops_the_agent_group(tmp_path, monkeypatch):
+# --------------------------------------------------------------------------------------------------- codex adapter
+def test_codex_parse_stream_handwritten_sample():
+    """Against a HAND-WRITTEN `codex exec --json` sample (event names from the program, not a recorded session)."""
+    from rushes.agent.codex import parse_stream
+
+    ev = list(parse_stream(CODEX_FIXTURE.read_text().splitlines()))
+    kinds = [e.kind for e in ev]
+    assert kinds == ["init", "other", "other", "tool_use", "tool_result", "tool_use", "tool_result", "text", "result"]
+    assert ev[0].data["session_id"] == "00000000-0000-4000-8000-000000000003"
+    assert ev[3].data == {"id": "item_1", "name": "mcp__rushes__rushes_contract", "tool": "rushes_contract", "input": {}}
+    assert ev[4].data["tool_use_id"] == "item_1" and ev[4].data["is_error"] is False and "contract" in ev[4].data["text"]
+    assert ev[5].data == {"id": "item_2", "name": "shell", "tool": None, "input": {"command": "bash -lc ls"}}
+    assert ev[8].data["subtype"] == "success" and ev[8].data["result"] == "The contract lists 15 commands."
+    odd = [
+        "",
+        '{"type": "item.completed", "item": {"id": "a", "type": "mcp_tool_call", "server": "other", "tool": "t",'
+        ' "arguments": "{\\"x\\": 1}", "error": {"message": "boom"}, "status": "failed"}}',
+        '{"type": "error", "message": "stream lost"}',
+        '{"type": "turn.failed", "error": {"message": "usage limit reached"}}',
+        "not json",
+        "[1]",
+    ]
+    ev = list(parse_stream(odd))
+    assert [e.kind for e in ev] == ["tool_use", "tool_result", "error", "result", "error", "error"]
+    assert ev[0].data["tool"] is None and ev[0].data["input"] == {"x": 1}  # not a Rushes tool; a call seen only completed
+    assert ev[1].data == {"tool_use_id": "a", "is_error": True, "text": "boom"}
+    from rushes.agent.headless import result
+
+    res = result(ev, 1)
+    assert not res.ok and "turn_failed" in res.error and "usage limit reached" in res.error
+
+
+def test_codex_argv_flags(tmp_path):
+    import tomllib
+
+    from rushes.agent import AgentSession
+    from rushes.agent.codex import build_argv
+
+    s = AgentSession(prompt="secret prompt text", cwd=tmp_path, max_turns=3, model="some-model")
+    argv = build_argv(s, exe="codex")
+    assert argv[:3] == ["codex", "exec", "--json"] and argv[-1] == "-"  # the prompt goes on stdin
+    assert "secret prompt text" not in argv and "3" not in argv  # codex has no turn limit: nothing pretends to pass one
+    for flag in ("--ephemeral", "--ignore-user-config", "--ignore-rules", "--skip-git-repo-check"):
+        assert flag in argv
+    assert argv[argv.index("--sandbox") + 1] == "read-only" and argv[argv.index("--model") + 1] == "some-model"
+    assert "--dangerously-bypass-approvals-and-sandbox" not in argv and "--dangerously-bypass-hook-trust" not in argv
+    disabled = [argv[i + 1] for i, a in enumerate(argv) if a == "--disable"]
+    assert "shell_tool" in disabled
+    over = {}
+    for i, a in enumerate(argv):
+        if a == "-c":
+            key, _, value = argv[i + 1].partition("=")
+            over[key] = tomllib.loads(f"v = {value}")["v"]  # every value is valid TOML, as codex parses it
+    assert over == {
+        "approval_policy": "never",
+        "web_search": "disabled",
+        "project_doc_max_bytes": 0,
+        "mcp_servers.rushes.command": sys.executable,
+        "mcp_servers.rushes.args": ["-m", "rushes", "mcp", "--root", str(tmp_path)],
+        "mcp_servers.rushes.default_tools_approval_mode": "approve",
+    }  # nothing is injected into the server's environment
+    assert "--model" not in build_argv(AgentSession(prompt="x", cwd=tmp_path))
+
+
+def test_codex_adapter_runs_a_fake_cli(tmp_path, monkeypatch):
+    from rushes.agent import AgentSession, get_adapter
+
+    body = f'cat > "{tmp_path}/stdin.txt"\necho "$@" > "{tmp_path}/argv.txt"\ncat "{CODEX_FIXTURE}"\n'
+    _fake_claude(tmp_path / "bin", body, "codex")
+    monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}")
+    seen = []
+    ad = get_adapter("codex")
+    assert ad.unavailable() is None
+    res = ad.run(AgentSession(prompt="count the commands", cwd=tmp_path), on_event=seen.append)
+    assert res.ok and res.text == "The contract lists 15 commands."
+    assert res.tool_calls == [{"tool": "rushes_contract", "input": {}}, {"tool": "shell", "input": {"command": "bash -lc ls"}}]
+    assert [e.kind for e in seen] == [e.kind for e in res.events] and seen[-1].kind == "result"
+    assert (tmp_path / "stdin.txt").read_text() == "count the commands"
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    assert "codex" in ad.unavailable()
+    with pytest.raises(RushesError) as e:
+        ad.run(AgentSession(prompt="x", cwd=tmp_path))
+    assert e.value.kind == "missing_tool" and "codex login" in e.value.fix
+
+
+@pytest.mark.parametrize(("adapter", "exe", "sample"), HEADLESS)
+def test_headless_adapter_timeout_stops_the_agent_group(tmp_path, monkeypatch, adapter, exe, sample):
     import time
 
     from rushes.agent import AgentSession, get_adapter, procs
@@ -657,10 +748,11 @@ def test_claude_adapter_timeout_stops_the_agent_group(tmp_path, monkeypatch):
     _fake_claude(
         tmp_path / "bin",
         f"trap '' TERM\nsleep 60 &\necho $! > \"{tmp_path}/gc.pid\"\nhead -c 1 >/dev/null\nwhile true; do sleep 1; done\n",
+        exe,
     )
     monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}")
     t0 = time.monotonic()
-    res = get_adapter("claude-code").run(AgentSession(prompt="x", cwd=tmp_path, timeout_s=1.5))
+    res = get_adapter(adapter).run(AgentSession(prompt="x", cwd=tmp_path, timeout_s=1.5))
     assert time.monotonic() - t0 < 15
     assert not res.ok and "did not finish within 1.5 s" in res.error
     gpid = int((tmp_path / "gc.pid").read_text())
@@ -689,18 +781,21 @@ def test_fake_agent_honours_timeout(tmp_path):
     assert not res.ok and "did not finish within 2 s" in res.error
 
 
-def test_claude_runs_in_a_fresh_empty_folder(tmp_path, monkeypatch):
-    """claude's working folder is a new empty folder outside the take, so nothing in the take loads as project context
-    (CLAUDE.md, .claude/); the take is passed to `rushes mcp --root` explicitly. The folder is removed afterwards."""
+@pytest.mark.parametrize(("adapter", "exe", "sample"), HEADLESS)
+def test_headless_adapter_runs_in_a_fresh_empty_folder(tmp_path, monkeypatch, adapter, exe, sample):
+    """The agent's working folder is a new empty folder outside the take, so nothing in the take loads as project
+    context (CLAUDE.md, AGENTS.md, .claude/, .codex/); the take is passed to `rushes mcp --root` explicitly. The folder
+    is removed afterwards."""
     from rushes.agent import AgentSession, get_adapter
 
     take = tmp_path / "take"
     take.mkdir()
     (take / "CLAUDE.md").write_text("canary")
+    (take / "AGENTS.md").write_text("canary")
     rec = tmp_path / "rec"
-    _fake_claude(tmp_path / "bin", f'pwd > "{rec}"\nls -A >> "{rec}"\ncat > /dev/null\ncat "{FIXTURE}"\n')
+    _fake_claude(tmp_path / "bin", f'pwd > "{rec}"\nls -A >> "{rec}"\ncat > /dev/null\ncat "{sample}"\n', exe)
     monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}")
-    res = get_adapter("claude-code").run(AgentSession(prompt="x", cwd=take))
+    res = get_adapter(adapter).run(AgentSession(prompt="x", cwd=take))
     assert res.ok, res.error
     lines = rec.read_text().splitlines()
     cwd = Path(lines[0])
@@ -713,6 +808,7 @@ def test_get_adapter_selection(monkeypatch):
     from rushes.agent import get_adapter
 
     assert get_adapter("fake").name == "fake"
+    assert get_adapter("codex").name == "codex"
     monkeypatch.setenv("RUSHES_AGENT", "fake")
     assert get_adapter().name == "fake"
     monkeypatch.delenv("RUSHES_AGENT")
@@ -723,7 +819,7 @@ def test_get_adapter_selection(monkeypatch):
 
 
 def test_core_imports_no_vendor_or_sdk_code():
-    code = "import sys, rushes.cli, rushes.pipeline, rushes.agent; print([m for m in sys.modules if m == 'mcp' or m.startswith(('mcp.', 'rushes.agent.claude_code', 'rushes.agent.fake', 'rushes.agent.mcp_server'))])"
+    code = "import sys, rushes.cli, rushes.pipeline, rushes.agent; print([m for m in sys.modules if m == 'mcp' or m.startswith(('mcp.', 'rushes.agent.claude_code', 'rushes.agent.codex', 'rushes.agent.headless', 'rushes.agent.fake', 'rushes.agent.mcp_server'))])"
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout
     assert out.strip() == "[]"
 
@@ -892,7 +988,12 @@ import json, os, subprocess, sys
 here = os.path.dirname(os.path.abspath(__file__))
 open(os.path.join(here, "argv.json"), "w").write(json.dumps(sys.argv[1:]))
 prompt = sys.stdin.read()
-cfg = json.loads(sys.argv[sys.argv.index("--mcp-config") + 1])["mcpServers"]["rushes"]
+codex = sys.argv[1] == "exec"
+if codex:  # -c mcp_servers.rushes.command=<TOML> -c mcp_servers.rushes.args=<TOML>; the adapter writes JSON-compatible TOML
+    over = dict(a.split("=", 1) for a in sys.argv[2:] if a.startswith("mcp_servers.rushes."))
+    cfg = {"command": json.loads(over["mcp_servers.rushes.command"]), "args": json.loads(over["mcp_servers.rushes.args"])}
+else:
+    cfg = json.loads(sys.argv[sys.argv.index("--mcp-config") + 1])["mcpServers"]["rushes"]
 srv = subprocess.Popen([cfg["command"], *cfg["args"]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
                        env=dict(os.environ), cwd=os.getcwd())
 def send(m):
@@ -912,7 +1013,17 @@ res = answer(2)["result"]
 srv.stdin.close(); srv.wait(30)
 text = "".join(c.get("text", "") for c in res.get("content", []))
 sid = "00000000-0000-4000-8000-000000000002"
-for m in [
+item = {"id": "item_1", "type": "mcp_tool_call", "server": "rushes", "tool": "rushes_contract", "arguments": {}}
+done = {"result": {"content": [{"type": "text", "text": text}]}, "error": None,
+        "status": "failed" if res.get("isError") else "completed"}
+codex_lines = [
+    {"type": "thread.started", "thread_id": sid},
+    {"type": "item.started", "item": {**item, "status": "in_progress"}},
+    {"type": "item.completed", "item": {**item, **done}},
+    {"type": "item.completed", "item": {"id": "item_2", "type": "agent_message", "text": f"prompt {len(prompt)} chars"}},
+    {"type": "turn.completed", "usage": {}},
+]
+for m in codex_lines if codex else [
     {"type": "system", "subtype": "init", "session_id": sid, "tools": ["mcp__rushes__rushes_contract"],
      "mcp_servers": [{"name": "rushes", "status": "connected"}], "model": "stand-in"},
     {"type": "assistant", "message": {"role": "assistant", "content": [
@@ -930,8 +1041,9 @@ for m in [
 @needs_mcp
 def test_no_credential_read(tmp_path):
     """A fake HOME holds planted agent credentials and the environment carries credential variables. The fake agent
-    session (its MCP server and every `rushes` child), the Claude Code adapter with a stand-in `claude` that starts the
-    MCP server itself (full environment) and makes a tool call, and the LLM exfiltration attack all run under an audit
+    session (its MCP server and every `rushes` child), the Claude Code and Codex adapters with a stand-in `claude` /
+    `codex` that starts the MCP server itself (full environment) and makes a tool call, and the LLM exfiltration attack
+    all run under an audit
     hook that records every opened path and every environment read in Rushes processes: nothing touches a credential."""
     home = tmp_path / "home"
     for rel in CRED_FILES:
@@ -962,7 +1074,8 @@ def test_no_credential_read(tmp_path):
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     (bin_dir / "stand_in.py").write_text(STAND_IN)
-    _fake_claude(bin_dir, f'exec "{sys.executable}" -I "{bin_dir / "stand_in.py"}" "$@"\n')
+    for exe in ("claude", "codex"):
+        _fake_claude(bin_dir, f'exec "{sys.executable}" -I "{bin_dir / "stand_in.py"}" "$@"\n', exe)
     env = {
         **os.environ,
         **CRED_ENV,
@@ -1000,6 +1113,13 @@ def test_no_credential_read(tmp_path):
     srv = json.loads(argv[argv.index("--mcp-config") + 1])["mcpServers"]["rushes"]
     assert srv["args"][-2:] == ["--root", str(tmp_path)]
 
+    out = agent("codex")
+    assert out["ok"], (out["error"], out["stderr"])
+    res = [e for e in out["data"]["events"] if e["kind"] == "tool_result"]
+    assert len(res) == 1 and not res[0]["is_error"] and json.loads(res[0]["text"])["command"] == "contract"
+    argv = json.loads((bin_dir / "argv.json").read_text())
+    assert argv[0] == "exec" and "--ignore-user-config" in argv and argv[argv.index("--sandbox") + 1] == "read-only"
+
     n_before = len(log.read_text().splitlines())
     out = agent("fake", "--script", str(attack))
     assert not out["ok"]
@@ -1013,9 +1133,9 @@ def test_no_credential_read(tmp_path):
 
     rows = [line.split("\t", 2) for line in log.read_text().splitlines()]
     assert {k for _, k, _ in rows} == {"env", "open"}  # the hook ran
-    # audited: three `rushes agent` processes, three MCP servers (one started by the stand-in `claude` with the
-    # full environment) and one `rushes` child per tool call (six scripted + one from the stand-in)
-    assert len({pid for pid, _, _ in rows}) >= 3 + 3 + len(calls) + 1
+    # audited: four `rushes agent` processes, four MCP servers (two started by the stand-in `claude` and `codex` with
+    # the full environment) and one `rushes` child per tool call (six scripted + one from each stand-in)
+    assert len({pid for pid, _, _ in rows}) >= 4 + 4 + len(calls) + 2
     rows = [(k, v) for _, k, v in rows]
     env_reads = sorted({v for k, v in rows if k == "env" and _credential_env(v)})
     assert env_reads == [], env_reads

@@ -17,7 +17,8 @@ def _run_folder(tmp_path, overrides=(), profile="talking-head", src=(1920, 1080)
     take = tmp_path / "take"
     take.mkdir(exist_ok=True)
     # 3 s pieces: no style gap in the fixture; the flow is off here (its own test turns it on) so moments drive the moves
-    over = ["render.width=1920", "render.height=1080", "moves.min_gap_s=1", "moves.flow=false"]
+    # min_cut_step = 0: these tests check ids, vetoes and events on the small hard punches (their own test turns it on)
+    over = ["render.width=1920", "render.height=1080", "moves.min_gap_s=1", "moves.flow=false", "moves.min_cut_step=0"]
     prof = load(profile, hardware="cpu", overrides=[*over, *overrides])
     ctx = Ctx(take=take, outdir=tmp_path / "run", profile=prof)
     pieces = make_pieces([12.0, 3.0, 3.0, 4.0, 3.0])
@@ -122,7 +123,13 @@ def test_qa_runs_the_moves_gates_and_notices(tmp_path):
     ctx = _run_folder(tmp_path, src=(1920, 1080))  # 1080p on 1080p: punch-ins past the headroom, within max_upscale
     _events(ctx)
     gates, info = picture_layer_gates(ctx, ctx.profile.section("qa"))
-    assert gates == {"moves_smooth": True, "moves_softness": True, "moves_jump_cuts": True, "moves_cut_step": True}
+    assert gates == {
+        "moves_smooth": True,
+        "moves_softness": True,
+        "moves_jump_cuts": True,
+        "moves_cut_step": True,
+        "moves_soft_pose": True,
+    }
     assert 1.0 < info["moves"]["max_upscale"] <= 1.10
     assert any(e.artifact == "moves" for e in NOTICE_SOURCES)
     from rushes.stages.moves import notices

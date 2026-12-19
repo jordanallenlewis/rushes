@@ -10,7 +10,8 @@ Per span it writes ``work/broll/span-NNNN.mkv``: exactly the span's frames at th
 from its playback position (``restart`` or ``continue``), past its end held on the last frame (``hold``) or looped with
 a crossfade (``loop``), fitted to the master frame with ``picture.fit``, lossless FFV1. Each clip is registered as a
 base-layer overlay (``layer = "base"``: full frame, under the camera card, graphics and captions; captions and qa do
-not treat it as a floating box) with a ``broll.transition_s`` crossfade in and out. The voice is the A-roll's audio
+not treat it as a floating box) with a ``broll.transition_s`` crossfade in and out, or, with ``transitions.style =
+"material"``, a matched seam chosen from the frames (``rushes.picture.transitions``) baked into the clip's alpha. The voice is the A-roll's audio
 throughout; a B-roll's own sound is never mixed.
 """
 
@@ -21,13 +22,17 @@ import shutil
 from pathlib import Path
 
 from .. import broll as B
+from .. import broll_focus as F
 from .. import overlays
 from ..artifacts import read_artifact, schema_id, write_artifact
+from ..caption_band import KEYS as BAND_KEYS
+from ..caption_band import reserved
 from ..hardware import mezzanine_encoder
-from ..media import cfr_filter, count_frames, output_colour, probe, video_stream
+from ..media import cfr_filter, count_frames, fps_rational, output_colour, probe, video_stream
+from ..picture import transitions as T
 from ..pipeline import Ctx, StageFailed, stage
 from ..render import ff
-from ..render.camera import Seg, move_filter
+from ..render.camera import Seg, move_filter, sample, zoom_box
 from ..timeline import from_dicts, output_fps
 from ..util import filter_script_flag, log, run
 from .picture import fit_chain
@@ -55,14 +60,36 @@ def broll_edits(ctx: Ctx) -> list[Path]:
     return [p]
 
 
+def insert_files(ctx: Ctx, ing: dict) -> dict[str, dict]:
+    """ingest.json's B-roll records with ``file`` pointing into this run folder. A generated clip (rushes#259) is
+    found by its ``generated.asset`` below the work folder, never by the absolute path ingest wrote: a take-store
+    restore brings the clip into this run folder, and the path ingest recorded belongs to the run that made it."""
+    out = {}
+    for name, rec in (ing.get("broll") or {}).items():
+        asset = str((rec.get("generated") or {}).get("asset") or "")
+        if asset:
+            work = ctx.work.resolve()
+            f = (work / asset).resolve()
+            if not f.is_relative_to(work):
+                raise StageFailed(f"broll insert {name!r}: generated asset {asset!r} is outside the work folder")
+            rec = {**rec, "file": str(f)}
+        out[name] = rec
+    return out
+
+
 def _inputs(ctx: Ctx) -> list[Path]:
     paths = [ctx.w(n) for n in ("ingest.json", "edl.json", "words.json", "sentences.json")]
     try:
         ing = json.loads(ctx.w("ingest.json").read_text())
     except (OSError, ValueError):
         ing = {}
-    files = [Path(b["file"]) for b in (ing.get("broll") or {}).values() if Path(b.get("file", "")).is_file()]
-    return paths + files + broll_edits(ctx)
+    try:
+        recs = insert_files(ctx, ing)
+    except StageFailed:
+        recs = {}
+    files = [Path(b["file"]) for b in recs.values() if Path(b.get("file", "")).is_file()]
+    sidecars = [f for f in (F.sidecar(c) for c in files) if f is not None]  # focus tracks (rushes.broll_focus)
+    return paths + files + sidecars + broll_edits(ctx)
 
 
 def load_spans(ctx) -> list[dict]:  # noqa: ANN001
@@ -139,8 +166,19 @@ def clip_filter(
         chain = chain.replace("[in]", f"[in]{crop}", 1)
     g.append(chain)
     push = pic.get("push")
-    mv = move_filter([Seg(0, n, float(push[0]), float(push[1]))], 0, n) if push else ""  # eased, centred, sub-pixel
-    g.append(f"[fit]{mv + ',' if mv else ''}format=yuv420p[v]")
+    focus = (pic.get("focus") or {}).get("moves")
+    if focus:  # the focus push: eased moves onto the boxes that matter (rushes.broll_focus), same renderer
+        mv = move_filter(F.segments(focus), 0, n)
+    else:
+        mv = move_filter([Seg(0, n, float(push[0]), float(push[1]))], 0, n) if push else ""  # eased, centred, sub-pixel
+    scr = pic.get("screen") or {}
+    entry = F.screen_entry(str(scr.get("mode") or "flat"), n, fps, W, H, float(scr.get("max_tilt_deg") or 0.0), "mv", "se")
+    if entry:
+        g.append(f"[fit]{mv or 'null'}[mv]")
+        g.append(entry)
+        g.append("[se]format=yuv420p[v]")
+    else:
+        g.append(f"[fit]{mv + ',' if mv else ''}format=yuv420p[v]")
     return inputs, ";".join(g)
 
 
@@ -162,6 +200,29 @@ def window_frames(sp: dict, clip_frames: int, fps: float, width: int = MEASURE_W
     ).stdout
     k = len(raw) // (width * h)
     return np.frombuffer(raw[: k * width * h], np.uint8).reshape(k, h, width), (sw, sh)
+
+
+def sample_frames(path: str, duration: float, n: int = 6, width: int = B.DETAIL_W):  # noqa: ANN201
+    """``n`` gray frames spread evenly over a clip (at ``(k + 0.5) / n`` of it), ``width`` px wide: what ``B.detail``
+    measures."""
+    import numpy as np  # noqa: PLC0415
+
+    out = []
+    for k in range(n):
+        t = max(0.0, float(duration)) * (k + 0.5) / n
+        vf = f"scale={width}:-2:flags=area,format=gray"
+        raw = run(
+            ["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{t:.3f}", "-i", str(path), "-frames:v", "1", "-vf", vf]
+            + ["-f", "rawvideo", "-"],
+            capture_output=True,
+        ).stdout
+        h = len(raw) // width
+        if h >= 2:
+            out.append(np.frombuffer(raw[: h * width], np.uint8).reshape(h, width))
+    if not out:
+        return np.zeros((0, 2, 2), np.uint8)
+    h = min(f.shape[0] for f in out)
+    return np.stack([f[:h] for f in out])
 
 
 def render_clip(
@@ -193,10 +254,186 @@ def render_clip(
     gf.unlink(missing_ok=True)
 
 
+def aroll_frame(path: str, t: float, fit: str, size: tuple[int, int]):  # noqa: ANN201
+    """The A-roll picture at take time ``t``, fitted like the master (``picture.fit``), as a small RGB frame for
+    finding its key region (``T.ANALYSIS_W`` wide); None when it cannot be read."""
+    import numpy as np  # noqa: PLC0415
+
+    w = T.ANALYSIS_W
+    h = max(2, round(size[1] * w / size[0] / 2) * 2)
+    graph = "[0:v]null[in];" + fit_chain(fit, w, h) + ";[out]format=rgb24[v]"
+    raw = run(
+        ["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{max(0.0, t):.3f}", "-i", str(path), "-frames:v", "1"]
+        + ["-filter_complex", graph, "-map", "[v]", "-f", "rawvideo", "-"],
+        capture_output=True,
+        check=False,
+    ).stdout
+    if len(raw) < w * h * 3:
+        return None
+    return np.frombuffer(raw[: w * h * 3], np.uint8).reshape(h, w, 3)
+
+
+def clip_rgb(clip: Path, f0: int, count: int, size: tuple[int, int], colour):  # noqa: ANN001, ANN201
+    """Frames ``[f0, f0 + count)`` of a span clip as full-size RGB (``(count, H, W, 3)`` uint8)."""
+    import numpy as np  # noqa: PLC0415
+
+    W, H = size
+    vf = f"trim=start_frame={f0}:end_frame={f0 + count},scale=in_color_matrix={colour.matrix}:in_range=tv,format=rgb24"
+    raw = run(
+        ["ffmpeg", "-v", "error", "-nostdin", "-i", str(clip), "-vf", vf, "-f", "rawvideo", "-"], capture_output=True
+    ).stdout
+    k = len(raw) // (W * H * 3)
+    if k != count:
+        raise StageFailed(f"broll: {clip.name}: read {k} of {count} seam frames", kind="internal")
+    return np.frombuffer(raw, np.uint8).reshape(count, H, W, 3)
+
+
+def bake_seams(clip: Path, n: int, fps: float, rate: str, colour, head: list, tail: list) -> None:  # noqa: ANN001
+    """Rewrite span clip ``clip`` (``n`` frames) with its matched seams baked in as alpha (lossless FFV1 yuva420p):
+    ``head`` replaces its first frames, ``tail`` its last, each a list of ``(rgb, alpha)`` uint8 frames."""
+    import cv2  # type: ignore[import-not-found]  # noqa: PLC0415
+
+    work = clip.with_name(clip.stem + ".seams")
+    shutil.rmtree(work, ignore_errors=True)
+    work.mkdir(parents=True)
+    inputs = ["-i", str(clip)]
+    g, labels = [], []
+    to_yuva = f"scale=out_color_matrix={colour.matrix}:out_range=tv,format=yuva420p,setsar=1,setpts=PTS-STARTPTS"
+    for name, frames in (("head", head), ("tail", tail)):
+        for k, (rgb, alpha) in enumerate(frames):
+            bgra = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGRA)
+            bgra[..., 3] = alpha
+            cv2.imwrite(str(work / f"{name}-{k:03d}.png"), bgra, [cv2.IMWRITE_PNG_COMPRESSION, 1])
+    k_in = 1
+    if head:
+        inputs += ["-framerate", rate, "-start_number", "0", "-i", str(work / "head-%03d.png")]
+        g.append(f"[{k_in}:v]{to_yuva}[h]")
+        labels.append("[h]")
+        k_in += 1
+    g.append(
+        f"[0:v]{cfr_filter(fps)},trim=start_frame={len(head)}:end_frame={n - len(tail)},format=yuva420p,setsar=1,"
+        "setpts=PTS-STARTPTS[m]"
+    )
+    labels.append("[m]")
+    if tail:
+        inputs += ["-framerate", rate, "-start_number", "0", "-i", str(work / "tail-%03d.png")]
+        g.append(f"[{k_in}:v]{to_yuva}[t]")
+        labels.append("[t]")
+    g.append(f"{''.join(labels)}concat=n={len(labels)}:v=1:a=0,{cfr_filter(fps)}[v]")
+    enc = mezzanine_encoder("ffv1", "yuva420p")
+    tmp = clip.with_name(clip.stem + ".part" + clip.suffix)
+    cmd = ["ffmpeg", "-v", "error", "-y", "-nostdin", *inputs, "-filter_complex", ";".join(g), "-map", "[v]", "-an"]
+    cmd += [*enc.cargs, *colour.args(), "-pix_fmt", "yuva420p", "-fps_mode", "passthrough", "-frames:v", str(n), str(tmp)]
+    r = ff.ffmpeg(cmd)
+    shutil.rmtree(work, ignore_errors=True)
+    if r.returncode != 0:
+        tmp.unlink(missing_ok=True)
+        raise StageFailed(f"broll: {clip.name} seams failed:\n{r.stderr[-1500:]}")
+    got = count_frames(tmp)
+    if got != n:
+        tmp.unlink(missing_ok=True)
+        raise StageFailed(f"broll: {clip.name} with seams has {got} frames, the span needs {n}", kind="gate_failed")
+    tmp.replace(clip)
+
+
+def _focus_box(entries: list[dict], clip_s: float, src, crop, how: str, size, state) -> tuple | None:  # noqa: ANN001
+    """The focus box (``rushes.broll_focus`` track entries: clip pixels, each held until the next) that shows at clip
+    second ``clip_s``, as it lands in the output frame: fitted (``F.to_frame``), then moved by ``state`` (``(scale,
+    cx, cy)``, the clip's push or focus move on that frame) and clipped to the frame. None without one (or for a
+    whole-picture entry, ``w`` or ``h`` 0)."""
+    rows = [e for e in entries if float(e["t"]) <= clip_s + 1e-6]
+    if not rows or min(rows[-1]["box"][2:4]) <= 0:
+        return None
+    x, y, w, h = zoom_box(F.to_frame(rows[-1]["box"], src, crop, how, size), *state)
+    x0, y0, x1, y1 = max(0.0, x), max(0.0, y), min(1.0, x + w), min(1.0, y + h)
+    return (x0, y0, x1 - x0, y1 - y0) if x1 > x0 and y1 > y0 else None
+
+
+def _region(frame, box):  # noqa: ANN001, ANN202
+    """The key region of an output-sized frame: its focus box when it has one, else the salient region."""
+    return T.focus_region(frame, box) if box else T.salient_region(frame)
+
+
+def matched_seams(
+    ctx: Ctx,
+    sp: dict,
+    dst: Path,
+    fps: float,
+    size: tuple[int, int],
+    fit: str,
+    colour,
+    ing: dict,
+    pieces,
+    src: tuple[int, int],
+    cap: int,
+    entries: list[dict],
+    clip_frames: int,
+) -> dict:  # noqa: ANN001
+    """``transitions.style = "material"``: bake a matched seam into span ``sp``'s clip on each side that fades to the
+    A-roll and whose frames match (``transitions.min_match``). Returns ``{"in": seam, "out": seam}`` for the sides
+    that got one (``frames`` long, with its score and regions); a side without a match keeps its fade. ``cap``: the
+    most frames a seam may take (a data visual keeps its read time). ``entries``: the insert's focus track
+    (``rushes.broll_focus.track``: its profile ``focus`` box, else its ``.focus.json``); the A-roll's comes from the
+    main rush's ``.focus.json``. A span with a 3D screen entry (``broll.screen``) keeps that entry on its way in."""
+    from ..timeline import to_take  # noqa: PLC0415
+
+    n = int(sp["f1"]) - int(sp["f0"])
+    m = min(T.seam_frames(int(ctx.p("transitions.match_frames", 12) or 12), n), int(cap))
+    if m < T.MIN_FRAMES:
+        return {}
+    min_match = float(ctx.p("transitions.min_match", 0.45))
+    main = str(ing["main"])
+    pic = sp.get("picture") or {}
+    how = {"cover": "crop", "blur": "blur"}.get(pic.get("fit") or "", fit)
+    crop = pic.get("box") if pic.get("fit") else None
+    moves = (pic.get("focus") or {}).get("moves")
+    push = pic.get("push")
+    segs = F.segments(moves) if moves else ([Seg(0, n, float(push[0]), float(push[1]))] if push else [])
+    sc, cx, cy = sample(segs, n)  # the clip's own move on every frame (the whole picture without one)
+    try:
+        a_entries = F.track(None, main)[0]
+    except ValueError as e:
+        log(f"broll: the main rush's focus track is not used: {e}")
+        a_entries = []
+    mv = video_stream(probe(main)) or {}
+    a_src = (int(mv.get("width") or size[0]), int(mv.get("height") or size[1]))
+    sides = {}
+    for side in ("in", "out"):
+        if sp.get(f"join_{side}") or (side == "in" and pic.get("screen")):
+            continue
+        t_out = float(sp["out0"]) - 1 / fps if side == "in" else float(sp["out1"])
+        t_take = to_take(pieces, max(0.0, t_out))
+        a = aroll_frame(main, t_take, fit, size) if t_take is not None else None
+        if a is None:
+            continue
+        first = 0 if side == "in" else n - m
+        bs = clip_rgb(dst, first, m, size, colour)
+        k = 0 if side == "in" else n - 1  # the insert's frame at rest next to the seam
+        clip_s = F.clip_frame_at(sp, k, clip_frames) / fps
+        rb = _region(bs[0] if side == "in" else bs[-1], _focus_box(entries, clip_s, src, crop, how, size, (sc[k], cx[k], cy[k])))
+        ra = _region(a, _focus_box(a_entries, float(t_take), a_src, None, fit, size, (1.0, 0.5, 0.5)))
+        seam = T.choose(ra, rb, min_match)
+        if seam is None:
+            log(f"broll: {sp['id']} seam {side}: no match above transitions.min_match {min_match:g}; plain transition")
+            continue
+        frames = []
+        for j in range(m):
+            u = j / m if side == "in" else 1.0 - (j + 1) / m
+            frames.append(T.layer(bs[j], u, seam))
+        sides[side] = (seam, frames)
+        log(f"broll: {sp['id']} seam {side}: matched ({seam.a.source} -> {seam.b.source}, score {seam.score:.2f}, {m} frames)")
+    if not sides:
+        return {}
+    head = sides["in"][1] if "in" in sides else []
+    tail = sides["out"][1] if "out" in sides else []
+    bake_seams(dst, n, fps, str(fps_rational(fps)), colour, head, tail)
+    return {side: s.as_dict() | {"frames": m} for side, (s, _f) in sides.items()}
+
+
 @stage(
     "broll",
     version=2,
-    reads=["broll", "render.width", "render.height", "picture.fit"],
+    reads=["broll", "transitions", "render.width", "render.height", "picture.fit", *BAND_KEYS],
     inputs=_inputs,
     outputs=["work/broll.json"],
     tool="ffmpeg",
@@ -215,8 +452,8 @@ def broll(ctx: Ctx) -> None:
     ing = read_artifact(ctx.w("ingest.json"), "ingest")
     edl = read_artifact(ctx.w("edl.json"), "edl")
     fps = output_fps(edl, ing)
-    found = ing.get("broll") or {}
-    usable = {k: v for k, v in inserts.items() if k in found}
+    found = insert_files(ctx, ing)
+    usable = {k: (B.generated_insert(v) if found[k].get("generated") else v) for k, v in inserts.items() if k in found}
     for k in sorted(set(inserts) - set(usable)):
         log(f"broll: insert {k!r} has no file in the take (ingest found none); left out")
     if not usable:
@@ -226,9 +463,34 @@ def broll(ctx: Ctx) -> None:
     sents = read_artifact(ctx.w("sentences.json"), "sentences") if ctx.w("sentences.json").exists() else []
     vetoes = (read_artifact(ctx.w("edits_broll.json"), "edits_broll") if ctx.w("edits_broll.json").exists() else {}).get("broll")
     clip_frames = {k: round(float(found[k]["duration"]) * fps) for k in usable}
-    cfg = {k: ctx.p(f"broll.{k}") for k in ("max_per_min", "min_gap_s", "lead_s", "merge_gap_s", "join_guard_s")}
+    cfg = {
+        k: ctx.p(f"broll.{k}") for k in ("max_per_min", "min_gap_s", "lead_s", "merge_gap_s", "join_guard_s", "min_on_screen_s")
+    }
     pieces = from_dicts(edl["pieces"], fps)
-    p = B.plan(words, sents, pieces, edl.get("chapters") or [], float(edl["runtime"]), fps, usable, cfg, vetoes, clip_frames)
+    xfade = float(ctx.p("broll.transition_s", 0.2) or 0.0)
+    # what each insert's picture holds to read: a dense chart or map is a data visual whatever its declared kind
+    dense = {k: B.detail(sample_frames(found[k]["file"], float(found[k]["duration"]))) for k in usable}
+    reads = {k: B.read_time(d) for k, d in dense.items()}
+    for k in sorted(usable):
+        log(
+            f"broll: insert {k!r} picture detail {dense[k]:.3f}"
+            + (f": a data visual, read time {reads[k]:g} s" if reads[k] else "")
+        )
+    p = B.plan(
+        words,
+        sents,
+        pieces,
+        edl.get("chapters") or [],
+        float(edl["runtime"]),
+        fps,
+        usable,
+        cfg,
+        vetoes,
+        clip_frames,
+        reads,
+        xfade,
+        details=dense,
+    )
     for k, c in enumerate(p.considered):  # agent mind: one considering + decided pair per span (placed or not)
         ctx.events.considering(c["subject"], c["candidates"], c["criteria"], c["scores"])
         ctx.events.decided(
@@ -242,34 +504,97 @@ def broll(ctx: Ctx) -> None:
         ctx.events.progress(piece=k, pieces=len(p.considered))
     W, H = int(ctx.p("render.width")), int(ctx.p("render.height"))
     fit = str(ctx.p("picture.fit") or "pad")
-    xfade = float(ctx.p("broll.transition_s", 0.4) or 0.0)
     colour = output_colour(video_stream(probe(ing["main"])))
     out_dir = ctx.w(DIR)
     shutil.rmtree(out_dir, ignore_errors=True)
     out_dir.mkdir(parents=True)
+    style = str(ctx.p("transitions.style", "dissolve") or "dissolve")
     look = {
         "fit": str(ctx.p("broll.fit", "auto") or "auto"),
         "push_in": float(ctx.p("broll.push_in", B.PUSH_IN)),
         "static_motion": float(ctx.p("broll.static_motion", B.STATIC_MOTION)),
     }
+    focus_cfg = {k: ctx.p(f"broll.{k}") for k in ("focus_fill", "focus_max_scale", "focus_speed")}
+    band = reserved(ctx, "broll")
+    band_box = band.box if band is not None else None
+    tracks = {}
+    for k in sorted(usable):
+        try:
+            tracks[k] = F.track(usable[k].get("focus"), found[k]["file"])
+        except ValueError as e:
+            raise StageFailed(
+                f"broll insert {k!r}: {e}", fix="fix the focus box (broll.inserts.<name>.focus) or the clip's .focus.json"
+            ) from None
+        if tracks[k][1]:
+            log(f"broll: insert {k!r} focus track from {tracks[k][1]} ({len(tracks[k][0])} box(es))")
+    screen_default = str(ctx.p("broll.screen", "flat") or "flat")
+    max_tilt = float(ctx.p("broll.screen_max_tilt_deg", F.MAX_TILT_DEG))
     for n, sp in enumerate(p.spans):
         sp["file"] = found[sp["insert"]]["file"]
+        if found[sp["insert"]].get("generated"):  # provenance: this span shows generated media (rushes#259)
+            sp["generated"] = found[sp["insert"]]["generated"]
         frames, src_size = window_frames(sp, clip_frames[sp["insert"]], fps)
         dur = (int(sp["f1"]) - int(sp["f0"])) / fps
         sp["picture"] = B.picture_plan(B.bar_shares(frames), B.motion(frames, fps), dur, src_size, (W, H), look)
+        pic = sp["picture"]
+        entries = tracks[sp["insert"]][0]
+        if entries:
+            how = {"cover": "crop", "blur": "blur"}.get(pic.get("fit") or "", fit)
+            content = F.content_box(src_size, pic.get("box"), how, (W, H))
+            foc = F.plan(
+                entries, sp, clip_frames[sp["insert"]], fps, content, band_box, focus_cfg, src_size, pic.get("box"), how, (W, H)
+            )
+            if foc is not None:
+                pic["focus"] = foc | {"source": tracks[sp["insert"]][1]}
+                if foc["moves"]:
+                    pic["push"] = None  # the focus moves the picture: no still push-in on top
+                for row in foc["left_out"]:
+                    log(f"broll: {sp['id']} focus box at clip {row['t']} s left out: {row['reason']}")
+        mode = str(usable[sp["insert"]].get("screen") or screen_default)
+        if mode != "flat":
+            pic["screen"] = {
+                "mode": mode,
+                "max_tilt_deg": max_tilt,
+                "frames": F.entry_frames(mode, fps, int(sp["f1"]) - int(sp["f0"])),
+            }
         dst = out_dir / f"span-{n:04d}.mkv"
         render_clip(sp, clip_frames[sp["insert"]], fps, fit, (W, H), colour, xfade, dst)
         dur = (int(sp["f1"]) - int(sp["f0"])) / fps
         want = xfade if sp.get("transition_s") is None else float(sp["transition_s"])
-        fade = min(want, dur / 3)
+        fade = 0.0 if style == "cut" else min(want, dur / 3)
         fin = 0.0 if sp.get("join_in") else fade  # a butt join with another span cuts shot to shot: no fade to A-roll
         fout = 0.0 if sp.get("join_out") else fade
         ease = sp.get("ease") or "linear"
+        seams = {}
+        if style == "material":
+            cap = int(sp["f1"]) - int(sp["f0"])
+            if sp.get("read_s"):  # a seam may run longer than the fade only by the slack over the read time
+                plain = opaque_s({**sp, "fade": fade, "fade_in": fin, "fade_out": fout}, fps)
+                cap = round(fade * fps) + max(0, int((plain - float(sp["read_s"])) * fps / 2))
+            seams = matched_seams(
+                ctx, sp, dst, fps, (W, H), fit, colour, ing, pieces, src_size, cap, entries, clip_frames[sp["insert"]]
+            )
+        # a matched side carries its own alpha in the clip: no overlay fade there, but its frames still count as a
+        # transition (not opaque) for read time, moves, bokeh and captions
+        ofin = 0.0 if "in" in seams else fin
+        ofout = 0.0 if "out" in seams else fout
+        fin = seams["in"]["frames"] / fps if "in" in seams else fin
+        fout = seams["out"]["frames"] / fps if "out" in seams else fout
         oid = f"broll-{n:04d}"
         overlays.register(
-            ctx, oid, "broll", sp["out0"], sp["out1"], (0.0, 0.0, 1.0, 1.0), dst, Z, layer="base", fade=(fin, fout), ease=ease
+            ctx, oid, "broll", sp["out0"], sp["out1"], (0.0, 0.0, 1.0, 1.0), dst, Z, layer="base", fade=(ofin, ofout), ease=ease
         )
-        sp |= {"clip": str(dst), "overlay": oid, "fade": round(fade, 6), "fade_in": round(fin, 6), "fade_out": round(fout, 6)}
+        sp |= {
+            "clip": str(dst),
+            "overlay": oid,
+            "fade": round(max(fade, fin, fout), 6),
+            "fade_in": round(fin, 6),
+            "fade_out": round(fout, 6),
+        }
+        if seams:
+            sp["seams"] = seams
+        if sp.get("read_s"):
+            sp["opaque_s"] = opaque_s(sp, fps)
         end = min(clip_frames[sp["insert"]], int(sp.get("clip_f1") or clip_frames[sp["insert"]]))
         shown = round((end - int(sp["clip_f0"])) / float(sp.get("speed") or 1.0))
         sp["overrun_frames"] = max(0, int(sp["f1"]) - int(sp["f0"]) - shown)
@@ -281,19 +606,96 @@ def broll(ctx: Ctx) -> None:
         "reason": None if p.spans else "no phrase of any insert placed a span",
         "fps": fps,
         "transition_s": xfade,
-        "inserts": {k: B.insert_cfg(v) | {"file": found[k]["file"], "frames": clip_frames[k]} for k, v in usable.items()},
+        "min_on_screen_s": float(cfg["min_on_screen_s"] if cfg["min_on_screen_s"] is not None else B.DEFAULTS["min_on_screen_s"]),
+        "focus_min_phone_px": float(ctx.p("broll.focus_min_phone_px", F.FOCUS_MIN_PHONE_PX)),
+        "inserts": {
+            k: B.insert_cfg(v, reads[k])
+            | {"file": found[k]["file"], "frames": clip_frames[k], "detail": dense[k]}
+            | ({"generated": found[k]["generated"]} if found[k].get("generated") else {})
+            for k, v in usable.items()
+        },
         "spans": p.spans,
         "dropped": p.dropped,
     }
     write_artifact(ctx.w("broll.json"), "broll", doc)
     log(f"broll: {len(p.spans)} span(s), {len(p.dropped)} candidate(s) dropped")
+    for w in p.warnings:
+        log(f"broll: WARNING: {w}")
+
+
+def opaque_s(sp: dict, fps: float) -> float:
+    """Seconds span ``sp`` is fully visible as rendered (``B.opaque_frames``, its own fade in and out)."""
+    one = {**sp, "fade": float(sp.get("fade_in", sp.get("fade") or 0.0))}
+    a = B.opaque_frames(one, fps)
+    two = {**sp, "fade": float(sp.get("fade_out", sp.get("fade") or 0.0))}
+    b = B.opaque_frames(two, fps)
+    if not a or not b:
+        return 0.0
+    return round(max(0, min(a[1], b[1]) - max(a[0], b[0])) / fps, 3)
 
 
 def broll_gates(doc: dict) -> tuple[dict, dict]:
-    """qa's gate on work/broll.json: ``broll_no_flash``, no A-roll run under `FLASH_S` between two B-roll spans (nor a
-    butt join that fades to the A-roll), which flashes the speaker between two shots."""
+    """qa's gates on work/broll.json: ``broll_no_flash``, no A-roll run under `FLASH_S` between two B-roll spans (nor a
+    butt join that fades to the A-roll), which flashes the speaker between two shots; ``broll_readable``, every data
+    visual fully visible (fades not counted) for at least its read time; ``broll_min_on_screen``, every span on screen
+    for at least its floor (``broll.min_on_screen_s``, or the span's own recorded floor; a montage shot, which cuts
+    straight to the next picture, has none), with every insert's duration
+    in ``info.broll_insert_durations``. A broll.json written before the floor existed is not judged on it.
+    ``broll_focus_legible``: every focus box a span settles on is at least ``broll.focus_min_phone_px`` wide on a
+    390 px phone (``rushes.broll_focus``; ``info.broll_focus``, ``info.broll_focus_small``). ``broll_seams``: every
+    matched seam (``transitions.style = "material"``) within ``T.MIN_FRAMES``..``T.MAX_FRAMES`` frames, leaving its
+    span an opaque middle."""
     spans = doc.get("spans") or []
-    if len(spans) < 2:
-        return {}, {}
-    bad = B.flashes(spans, float(doc.get("fps") or 30.0))
-    return {"broll_no_flash": not bad}, ({"broll_flashes": bad} if bad else {})
+    fps = float(doc.get("fps") or 30.0)
+    gates: dict = {}
+    info: dict = {}
+    if spans and doc.get("min_on_screen_s") is not None:
+        base = float(doc["min_on_screen_s"])
+        rows = []
+        for s in spans:
+            floor = 0.0 if base <= 0 or s.get("montage") else float(s.get("min_on_screen_s") or base)
+            secs = round((int(s["f1"]) - int(s["f0"])) / fps, 3)
+            rows.append({"id": s.get("id"), "insert": s.get("insert"), "seconds": secs, "min_on_screen_s": round(floor, 3)})
+        info["broll_insert_durations"] = rows
+        short = [r for r in rows if r["seconds"] < r["min_on_screen_s"] - 1.5 / fps]
+        gates["broll_min_on_screen"] = not short
+        if short:
+            info["broll_too_short"] = short
+    short = [
+        {"id": s.get("id"), "read_s": s["read_s"], "opaque_s": opaque_s(s, fps)}
+        for s in spans
+        if s.get("read_s") and opaque_s(s, fps) < float(s["read_s"]) - 1.5 / fps
+    ]
+    if any(s.get("read_s") for s in spans):
+        gates["broll_readable"] = not short
+        if short:
+            info["broll_unreadable"] = short
+    if any(((s.get("picture") or {}).get("focus") or {}).get("settled") for s in spans):
+        min_px = float(doc.get("focus_min_phone_px", F.FOCUS_MIN_PHONE_PX))
+        small = F.illegible(spans, min_px)
+        gates["broll_focus_legible"] = not small
+        info["broll_focus"] = [
+            {"id": s.get("id"), "insert": s.get("insert"), "settled": s["picture"]["focus"]["settled"]}
+            for s in spans
+            if ((s.get("picture") or {}).get("focus") or {}).get("settled")
+        ]
+        if small:
+            info["broll_focus_small"] = small
+    seams = [(s, side, v) for s in spans for side, v in sorted((s.get("seams") or {}).items())]
+    if seams:  # matched seams (transitions.style = "material"): within their frame range, an opaque middle left
+        bad = []
+        for s, side, v in seams:
+            frames = int(v.get("frames") or 0)
+            both = sum(int(x.get("frames") or 0) for x in (s.get("seams") or {}).values())
+            if not T.MIN_FRAMES <= frames <= T.MAX_FRAMES or both >= int(s["f1"]) - int(s["f0"]):
+                bad.append({"id": s.get("id"), "side": side, "frames": frames, "span_frames": int(s["f1"]) - int(s["f0"])})
+        gates["broll_seams"] = not bad
+        info["broll_seams"] = len(seams)
+        if bad:
+            info["broll_bad_seams"] = bad
+    if len(spans) >= 2:
+        bad = B.flashes(spans, fps)
+        gates["broll_no_flash"] = not bad
+        if bad:
+            info["broll_flashes"] = bad
+    return gates, info

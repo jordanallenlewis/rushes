@@ -1,0 +1,1 @@
+A doubled word ("and so so these") is now removed even when each single-word removal leaves a piece shorter than `cut.min_piece`: a short piece is better than the same word twice in the edit. `trims.json` records it as `moved: min_piece_short`.

@@ -28,6 +28,7 @@ __all__ = [
     "OVAL",
     "SWS_FLAGS",
     "face_box",
+    "dither_round",
     "face_width",
     "luma",
     "mask_edge_width",
@@ -446,6 +447,23 @@ def retouch_layer_resolve(
     return resolved, (d, prepared.box)
 
 
+def dither_round(x: np.ndarray, y0: int = 0, x0: int = 0) -> np.ndarray:
+    """``x`` rounded to whole codes with a fixed screen-space dither (interleaved gradient noise; ``(y0, x0)`` is the
+    array's top-left pixel in the frame, so the pattern stays put from frame to frame).
+
+    The retouch changes skin by a fraction of a code. Plain rounding turns such a smooth change into flat one-code
+    plateaus with hard borders wherever it crosses half a code (issue 89); with the dither the written change averages to
+    the computed one over a few pixels, with no contour. An unchanged integer sample stays exactly itself (the
+    thresholds lie in [0, 1))."""
+    h, w = x.shape[:2]
+    yy = np.arange(y0, y0 + h, dtype=np.float64)[:, None]
+    xx = np.arange(x0, x0 + w, dtype=np.float64)[None, :]
+    t = np.modf(52.9829189 * np.modf(0.06711056 * xx + 0.00583715 * yy)[0])[0].astype(np.float32)
+    if x.ndim == 3:
+        t = t[..., None]
+    return np.floor(np.asarray(x, np.float32) + t)
+
+
 def retouch_layer_render(
     prepared: PreparedRetouch,
 ) -> tuple[np.ndarray, np.ndarray | None, tuple[int, int, int, int]]:
@@ -457,7 +475,7 @@ def retouch_layer_render(
     if roi is None or mt is None or mr is None or d is None:
         return out, None, prepared.box
     layer = (np.float32(prepared.full * prepared.strength) * (mt * d[..., :3] + mr * d[..., 3:])).astype(np.float32)
-    out[y0:y1, x0:x1] = np.clip(np.rint(roi + layer), 0, prepared.full).astype(frame.dtype)
+    out[y0:y1, x0:x1] = np.clip(dither_round(roi + layer, y0, x0), 0, prepared.full).astype(frame.dtype)
     return out, layer, (x0, y0, x1, y1)
 
 
@@ -470,6 +488,35 @@ def retouch_layer_finish(
     resolved, state = retouch_layer_resolve(prepared, prev, carry)
     out, layer, box = retouch_layer_render(resolved)
     return out, layer, box, state
+
+
+def retouch_layer_upscale(prepared: PreparedRetouch, frame: np.ndarray, mask: np.ndarray) -> PreparedRetouch:
+    """A retouch prepared (and carry-resolved) on a downscaled copy of ``frame``, moved onto ``frame`` itself.
+
+    The change fields are smooth by construction (evening, never detail), so they are resized to the box they cover at
+    full resolution; ``mask`` is the full-resolution mask (H, W, 2) that weights them there, as on a frame retouched
+    at its own size. Rendering, dither, splice and the gates then all work on full-resolution pixels."""
+    if prepared.deltas is None:
+        return PreparedRetouch(frame, None, None, None, None, (0, 0, 0, 0), prepared.full, prepared.strength)
+    H, W = frame.shape[:2]
+    h, w = prepared.frame.shape[:2]
+    sx, sy = W / w, H / h
+    x0, y0, x1, y1 = prepared.box
+    X0, Y0 = int(np.floor(x0 * sx)), int(np.floor(y0 * sy))
+    X1, Y1 = min(W, int(np.ceil(x1 * sx))), min(H, int(np.ceil(y1 * sy)))
+    deltas = _resize2_fast(prepared.deltas, (Y1 - Y0, X1 - X0))
+    m = np.asarray(mask, np.float32)
+    if m.ndim == 2:
+        m = np.dstack([m, m])
+    roi = frame[Y0:Y1, X0:X1].astype(np.float32)
+    mt, mr = m[Y0:Y1, X0:X1, 0:1], m[Y0:Y1, X0:X1, 1:2]
+    return PreparedRetouch(frame, roi, mt, mr, deltas, (X0, Y0, X1, Y1), prepared.full, prepared.strength)
+
+
+def mask_resize(mask: np.ndarray, shape: tuple[int, int]) -> np.ndarray:
+    """A mask (or matte) resized (bilinear) to ``shape`` (H, W), as between a frame and its work copy; values below
+    ``MASK_FLOOR`` stay exactly 0, so untouched is still exactly untouched."""
+    return _floor(np.clip(_resize2_fast(np.asarray(mask, np.float32), shape), 0, 1))
 
 
 def retouch_layer_prepare(frame: np.ndarray, mask: np.ndarray, face_w: float, strength: float, redness: float) -> PreparedRetouch:

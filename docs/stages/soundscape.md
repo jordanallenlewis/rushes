@@ -20,6 +20,9 @@ reserved for a rare, meaningful graphic beat—not routine camera motion.
     starts.
   - **Section changes.** A change is an equal-power crossfade inside a word gap of at least 0.5 s (at most 2 s long,
     50 ms clear of the words). The head fade ends at the first word, and the tail fade starts after the last word.
+    The bed runs on past the edit through the held last picture under the end card (`edl.json` `tail_pad_s`) and
+    fades out over the master's last 3 s, starting no earlier than the last word, so the music resolves under the card
+    instead of stopping with the speech (`qa`'s `end_card_music` gate checks it).
   - **Bookends.** With `sound.music_where = "bookends"`, only the intro and the outro get music, and the body gets
     `none` (its decision says why). The intro and the outro last at most `sound.bookend_max_s` (20 s). The bed fades out
     with an equal-power fade in the word gap that ends the intro, and fades back in the same way in the gap before the
@@ -40,6 +43,12 @@ reserved for a rare, meaningful graphic beat—not routine camera motion.
     graphic, then transition, then punch-in, then move. A plain cut never gets a sound.
   - **Mix.** The sounds go in centred, then the master true-peak limiter runs again. The result is `work/mix_sfx.wav`,
     which the render muxes. With nothing placed, the render keeps `work/mix.wav` itself.
+  - **Generated sounds (optional).** With a sound-effect provider installed, such as the optional earshot provider
+    ([generate.md](../generate.md#sound-effects)), `sound.sfx_source = "auto"` generates each placed sound from a
+    plain-words prompt in the profile's `sound.sfx_character`. It is as long as the pack sound, or shorter to fit the
+    pause around its event, and it is placed inside that pause. The event and `assets` in `work/sfx.json` record the
+    provider, its version, prompt, seed and length. Without a provider, or with `sound.sfx_source = "pack"`, the pack
+    sounds are used exactly as before.
 
 The master stays at the platform's loudness: the beds are mixed before the gain solve and the true-peak limiter, so
 -14 LUFS / -1 dBTP holds with them in. With a bed on, the `pause_floor` gate measures the voice's own floor, because
@@ -68,6 +77,35 @@ Every audio file needs a licence file next to it, `<name>.licence.json`:
 
 `kind` is `music`, `ambience` or `sfx`. `mood` is one of calm, warm, upbeat and focus. `bpm` and `beat0` (the first
 beat, in seconds) are optional.
+
+### Import a library folder
+
+Writing a licence file per file is slow for a pack of hundreds of sounds. Instead, `rushes style audio <folder>` imports
+the whole folder:
+
+- **One licence declaration per folder.** A `licence.json` (`licence`, `source`, `author`, optional `terms`) covers
+  every audio file under its folder. A deeper `licence.json` or a file's own `<name>.licence.json` wins.
+- **Auto-tags.** The kind comes from the length (under 6 s: sfx), a beat or a changing level (music), or a steady level
+  (ambience). BPM and the first beat come from the beat tracker, refitted to the onset peaks, and the first downbeat
+  from the bar phase with the strongest onsets. The mood comes from the tempo: under 64 bpm focus, 64-85 calm,
+  85-100 warm, 100 and over upbeat. A tag the tagger is unsure of stays blank.
+- **Sound classes (optional).** With the `audiotag` extra (`pip install "rushes[audiotag]"`) and the model
+  (`rushes models fetch ced-base-onnx`), an audio tagger scores each file against AudioSet's 527 sound classes.
+  The tagger is CED-Base: Apache-2.0 weights, run locally with ONNX Runtime.
+  - A confident class vote sets the kind. Music labels, sound-effect labels such as Whoosh or Plop, and ambience
+    labels such as Rain, Inside or Pink noise each speak for one kind.
+  - For music it also sets the mood, from genre and mood labels: Happy and Exciting are upbeat, Tender and Ambient
+    are calm, Soul and Folk are warm, Electronic and Background are focus. This gives a beatless pad a mood.
+  - BPM and the beat grid still come from the beat tracker.
+  - The top three classes go in the `classes` column. `--classes off` skips the tagger, and without it the tags come
+    from DSP alone. The command says which.
+- **`rushes-tags.csv`**, one row per file, in the folder. Edit a row to correct it. A row that differs from what the
+  tagger wrote is yours: it is marked `by = creator`, it wins over the tagger, and a re-import keeps it. Music uses
+  the first downbeat as its beat grid.
+- **Untagged and unlicensed files** are listed by the command. A file with no kind, or music with no mood, is untagged:
+  in a folder with a table, the soundscape treats it like an unlicensed file and never chooses it.
+
+Then set `sound.library` to the folder.
 
 Accepted licences are CC0, public domain, or any other licence with its `terms` written out (a purchased or written
 grant). A licence marked `NC` (non-commercial) is refused.

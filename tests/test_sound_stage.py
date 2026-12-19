@@ -31,6 +31,7 @@ def _values(**over):
     v["audio.target_lufs"] = -14.0
     v["qa.max_true_peak"] = -1.0
     v["qa.min_crest"] = 6.0  # the synthetic voice is denser than speech
+    v["sound.sfx_source"] = "pack"  # the pack sounds these tests measure, even where a sound generator is installed
     return v | over
 
 
@@ -377,9 +378,10 @@ def test_review_pack_lists_sound_decisions_with_the_stage_ids(ctx_factory, take)
     x, words = take
     ctx = _ctx(ctx_factory, x, words)
     assert run_stage(ctx, load_stages()["audio"])
-    doc = {"engine": "test", "reason": None, "cues": [_gfx(0, 3.0), _gfx(1, 11.0)], "skipped": []}
+    doc = {"engine": "test", "reason": None, "cues": [_gfx(0, 3.85), _gfx(1, 11.4)], "skipped": []}  # in pauses
     write_artifact(ctx.w("graphics.json"), "graphics", doc)
     assert run_stage(ctx, load_stages()["sfx"])
+    assert len(read_artifact(ctx.w("sfx.json"), "sfx")["events"]) == 1  # the cap keeps one, placed in its pause
     p = build(ctx.outdir)  # validated against rushes.review_pack/1 on write
     snd = p["sound"]
     assert p["counts"]["sound"] == len(snd)

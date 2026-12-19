@@ -368,6 +368,14 @@ def _fp16_model(model: Path) -> tuple[Path, str]:
             return dest, digest
 
 
+def prepare_fp16(model: Path) -> Path:
+    """Build (or verify) the cached fp16 copy of a fetched BiRefNet model that CUDA runs load, and return its path.
+
+    The conversion takes about a minute of CPU; done here (``rushes models fetch <id> --fp16``) it happens once when a
+    GPU worker image is built instead of on the first job of every fresh worker (issue 61)."""
+    return _fp16_model(Path(model))[0]
+
+
 def _trt_cache_dir(model: Path, source_sha: str) -> Path:
     from ..models import models_dir  # noqa: PLC0415
 
@@ -729,6 +737,9 @@ def birefnet(req: MatteReq | MatteLowReq | MatteLowBatchReq, ctx: EngineCtx) -> 
     get = getattr(sess, "get_providers", None)
     ctx.log(f"onnxruntime providers on {ctx.backend}: {', '.join(get()) if callable(get) else 'unknown'}")
     ctx.log(f"effective precision on {ctx.backend}: {precision}")
+    if ctx.diagnostics is not None:
+        ctx.diagnostics({"ran": {"component": "birefnet", "model": name, "precision": precision, "cuda_algo": cuda_algo,
+                                 "trt": trt, "providers": list(get()) if callable(get) else []}})  # fmt: skip
     if precision == "fp16" and (why := _FP16_FALLBACKS.get(str(_model(name)))):
         ctx.log(f"warning: {why}")
         if ctx.warn is not None:

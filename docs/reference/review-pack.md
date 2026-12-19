@@ -48,7 +48,7 @@ Times are seconds. `src*` is take (source) time, `out*` and `t*` are output time
 
 | Key | Entry | Fields |
 |---|---|---|
-| `cuts` | a kept piece of the EDL | `rush`, `src0`, `src1`, `out0`, `out1`, `f0`, `f1`, `frames`, `sids` (its sentences), `text` |
+| `cuts` | a kept piece of the EDL | `rush`, `src0`, `src1`, `out0`, `out1`, `f0`, `f1`, `frames`, `sids` (its sentences), `text`, `sentences` (each sentence's `sid`, `src0`, `src1`: its whole take time, which a split sentence runs past the piece; a dragged edge must pass the middle of the part inside the piece. `reasons`, when there are any: the cut flags that drop it unless `edits.json` `keep` holds it) |
 | `removed` | a sentence outside the edit | `sid`, `src0`, `src1`, `text`, `reasons` |
 | `trims` | a word-level trim inside a kept sentence (`work/trims.json`: filler, repeat, false start), cut or kept | `rush`, `reason`, `text` (its words), `action` (`cut`/`keep`), `why`, `src0`, `src1` (the words), `cut0`, `cut1` (the span removed, cut only), `ref` (the `trim:<rush>:<ms0>-<ms1>` anchor) |
 | `chapters` | a chapter | `t`, `title`, `plan_sid` (the planned sentence, its anchor), `sid` (the kept sentence it opens on), `src` |

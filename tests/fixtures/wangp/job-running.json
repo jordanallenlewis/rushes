@@ -1,0 +1,35 @@
+{
+ "job_id": "63b93ba25ba64fe7945b98705f191c9d",
+ "workspace_id": null,
+ "agent_context": null,
+ "done": false,
+ "events": [
+  {
+   "kind": "started",
+   "timestamp": 1797454961.7919314,
+   "data": {
+    "tasks": 1
+   }
+  },
+  {
+   "kind": "status",
+   "timestamp": 1797454962.0172985,
+   "data": "Loading..."
+  }
+ ],
+ "progress": {
+  "phase": "loading_model",
+  "status": "Loading - Preparing Models",
+  "progress": 10,
+  "current_step": null,
+  "total_steps": null,
+  "raw_phase": "Loading - Preparing Models",
+  "unit": "phases",
+  "task_id": "api_e7e40542e4fb4bc8_1",
+  "task_index": 1,
+  "task_count": 1,
+  "window_index": null,
+  "window_count": null
+ },
+ "result": null
+}

@@ -1,7 +1,9 @@
 """A fake local OpenAI-compatible LLM server (llama.cpp ``llama-server`` shape) for tier tests.
 
 ``GET /v1/models`` lists one model; ``POST /v1/chat/completions`` answers with the next queued reply (the last one
-repeats). Every request's path, headers and JSON body are recorded on ``server.requests``.
+repeats). Every request's path, headers and JSON body are recorded on ``server.requests``. ``respond`` (a callable
+taking the request body) replaces the queue, e.g. to emulate a model under constrained decoding; ``refuse_schema``
+makes the server answer HTTP 400 to any request that carries a schema constraint (an older server).
 """
 
 from __future__ import annotations
@@ -17,6 +19,8 @@ class FakeLLM:
         self.replies = list(replies or [])
         self.model = model
         self.models_doc = models_doc  # override the /v1/models answer (an unrelated service, a malformed list)
+        self.respond = None  # callable(body) -> reply text, used instead of the queue when set
+        self.refuse_schema = False
         self.thinks = False  # a reasoning model: thinks (empty content) unless chat_template_kwargs turns it off
         self.requests: list[dict] = []
         fake = self
@@ -47,12 +51,19 @@ class FakeLLM:
                 if self.path != "/v1/chat/completions":
                     self._send(404, {"error": "not found"})
                     return
-                reply = fake.replies.pop(0) if len(fake.replies) > 1 else (fake.replies[0] if fake.replies else "{}")
+                if fake.refuse_schema and {"response_format", "json_schema", "tools"} & set(body):
+                    self._send(400, {"error": {"message": "response_format is not supported"}})
+                    return
+                if fake.respond is not None:
+                    reply = fake.respond(body)
+                else:
+                    reply = fake.replies.pop(0) if len(fake.replies) > 1 else (fake.replies[0] if fake.replies else "{}")
                 if fake.thinks and (body.get("chat_template_kwargs") or {}).get("enable_thinking") is not False:
                     msg = {"role": "assistant", "content": "", "reasoning_content": "Thinking Process: ..."}
                     self._send(200, {"choices": [{"message": msg, "finish_reason": "length"}]})
                     return
-                self._send(200, {"choices": [{"message": {"role": "assistant", "content": reply}}]})
+                msg = reply if isinstance(reply, dict) else {"role": "assistant", "content": reply}  # a dict: the message
+                self._send(200, {"choices": [{"message": msg}]})
 
             def log_message(self, *a):
                 pass

@@ -1,0 +1,1 @@
+B-roll seams can be chosen from the frames: `transitions.style = "material"` carries the A-roll's key region (its focus box, or the most salient shape) into the insert's matching region with a colour-matched scale-and-move instead of the plain fade; `transitions.min_match` and `transitions.match_frames` tune it, and qa's `broll_seams` gate checks it (#297).

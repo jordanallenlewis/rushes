@@ -18,6 +18,7 @@ from pathlib import Path
 
 from .. import redact as redact_mod
 from ..hardware import EncoderChoice
+from ..holds import split as split_holds
 from ..media import (
     Colour,
     audio_streams,
@@ -42,12 +43,14 @@ SEEK_MARGIN_S = 2.0  # seek this far before the first needed frame: decode only,
 
 @dataclass(frozen=True)
 class Source:
-    """A run of frames from one file: frames ``[start, start + frames)`` of its CFR-conformed stream."""
+    """A run of frames from one file: frames ``[start, start + frames)`` of its CFR-conformed stream, or with ``hold``
+    frame ``start`` repeated ``frames`` times (a still over kept speech that runs on over another shot, ``rushes.holds``)."""
 
     path: str
     start: int
     frames: int
     tail_clone: int = TAIL_CLONE
+    hold: bool = False
 
 
 @dataclass
@@ -71,6 +74,7 @@ class WindowSources:
     colour: Colour | None = None  # decided once per render; None: untagged default for the output height
     redact: dict[str, dict] = field(default_factory=dict)  # id -> blur box (redact.as_windows), box in source coordinates
     src_size: tuple[int, int] | None = None  # source frame size the redaction boxes are normalised to
+    cam_size: tuple[int, int] | None = None  # the camera rush's frame size, for its own redaction boxes
     # a derived picture (a Short): the fit makes the base ``base_size`` (default width x height), then ``post`` (filters
     # on the assembled base, frames stamped in output time) makes it width x height before overlays and captions
     base_size: tuple[int, int] | None = None
@@ -88,8 +92,14 @@ class WindowSources:
         for at, s in getattr(self, which) or []:
             a, b = max(f0, at), min(f1, at + s.frames)
             if b > a:
-                out.append(Source(s.path, s.start + (a - at), b - a, s.tail_clone))
+                out.append(Source(s.path, s.start if s.hold else s.start + (a - at), b - a, s.tail_clone, s.hold))
         return out
+
+
+def held_runs(at: int, path: str, start: int, frames: int, hold, tail_clone: int = TAIL_CLONE) -> list[tuple[int, Source]]:
+    """One piece placed on output frame ``at``, read from frame ``start`` of ``path``, as ``(output frame, Source)``
+    runs: its own frames, and each held stretch (``Piece.hold``) as a still (``rushes.holds.split``)."""
+    return [(at + k, Source(path, a, n, tail_clone, held)) for k, a, n, held in split_holds(start, frames, hold)]
 
 
 def _fan(src: str, names: list[str]) -> str:
@@ -179,16 +189,19 @@ def run_chain(
     colour: Colour | None = None,
     *,
     tail_clone: int = TAIL_CLONE,
+    hold: bool = False,
 ) -> str:
     """``[inp]`` -> exactly ``frames`` frames from index ``start`` of the CFR stream -> ``[out]`` (PTS from 0).
 
     ``tpad`` clones the last frame through the caller's delay-aware tail allowance so a run that ends on or just past
     the file's last frame is never short;
-    ``colour`` tags the frames with the master's colour (and converts full range to limited)."""
+    ``colour`` tags the frames with the master's colour (and converts full range to limited).
+    ``hold``: frame ``start`` alone, cloned to ``frames`` frames (a still)."""
     tag = f",{colour.tag()}" if colour else ""
+    end, still = (start + 1, f",tpad=stop_mode=clone:stop={frames - 1}") if hold else (start + frames, "")
     return (
         f"[{inp}]{cfr_filter(fps)},tpad=stop_mode=clone:stop={max(0, int(tail_clone))},"
-        f"trim=start_pts={start}:end_pts={start + frames},setpts=PTS-STARTPTS{tag}[{out}]"
+        f"trim=start_pts={start}:end_pts={end},setpts=PTS-STARTPTS{still}{tag}[{out}]"
     )
 
 
@@ -199,6 +212,8 @@ def output_pts(rate: str, f0: int) -> str:
     r = Fraction(rate)
     return f"settb=1/{r.numerator},setpts=(N+{f0})*{r.denominator}"
 
+
+MIN_FADE_S = 1e-6  # a shorter fade is no fade
 
 EASE_STEPS = 6  # an eased fade is this many linear pieces through the smoothstep curve
 
@@ -247,13 +262,18 @@ def fade_filters(o: dict) -> str:
     fd = o.get("fade") or {}
     a, b = float(fd.get("in") or 0), float(fd.get("out") or 0)
     smooth = fd.get("ease") == "smooth"
+    out0, out1 = float(o["out0"]), float(o["out1"])
+    shown = out1 - max(out0, 0.0)  # the stretch of the span that lies on the timeline (a Short starts mid-span)
     out = ""
-    if a > 0:
-        t0 = float(o["out0"])
-        out += _eased(t0, a, "in") if smooth else f",fade=t=in:st={t0:.6f}:d={a:.6f}:alpha=1"
-    if b > 0:
-        t0 = float(o["out1"]) - b
-        out += _eased(t0, b, "out") if smooth else f",fade=t=out:st={t0:.6f}:d={b:.6f}:alpha=1"
+    if a > 0 and out0 >= 0:  # a span that began before the timeline is already on screen at frame 0: no fade-in
+        d = min(a, shown)
+        if d > MIN_FADE_S:
+            out += _eased(out0, d, "in") if smooth else f",fade=t=in:st={out0:.6f}:d={d:.6f}:alpha=1"
+    if b > 0 and out1 > 0:
+        d = min(b, shown)
+        if d > MIN_FADE_S:
+            t0 = out1 - d
+            out += _eased(t0, d, "out") if smooth else f",fade=t=out:st={t0:.6f}:d={d:.6f}:alpha=1"
     return out
 
 
@@ -303,7 +323,7 @@ def compose_window(w: Window, sources: WindowSources, ass: Path | None, enc: Enc
         at = lo
         for k, r in enumerate(runs):  # per run: exact frames, then the plan (fit, LUT...) to a common W x H for concat
             i, pfx = add(r.path, r.start), f"{which}{k}_"
-            g.append(run_chain(f"{i}:v", r.start, r.frames, fps, f"{pfx}in", S.col, tail_clone=r.tail_clone))
+            g.append(run_chain(f"{i}:v", r.start, r.frames, fps, f"{pfx}in", S.col, tail_clone=r.tail_clone, hold=r.hold))
             g.append(_labels(per_run(at, r.frames) if callable(per_run) else per_run, pfx))
             labels.append(f"[{pfx}out]")
             counts.append(r.frames)
@@ -320,7 +340,7 @@ def compose_window(w: Window, sources: WindowSources, ass: Path | None, enc: Enc
         return which
 
     pre = "".join("," + f for f in S.pre)
-    blurs = [i for i in w.overlays if i in S.redact]
+    blurs = [i for i in w.overlays if i in S.redact and S.redact[i].get("rush", "main") == "main"]
     head, last = [], "in"  # redaction blurs run on the source picture, before the plan and the fit
     if blurs:
         if not S.src_size:
@@ -328,6 +348,14 @@ def compose_window(w: Window, sources: WindowSources, ass: Path | None, enc: Enc
         for k, oid in enumerate(blurs):
             head += redact_mod.blur_filters(last, f"rb{k}", S.redact[oid]["box"], *S.src_size, f"rd{k}")
             last = f"rb{k}"
+    cam_blurs = [i for i in w.overlays if i in S.redact and S.redact[i].get("rush") == "cam"]
+    cam_head, cam_last = [], "in"  # the camera's own boxes, on the camera picture before its grade and scale
+    if cam_blurs and S.cam and S.pip:
+        if not S.cam_size:
+            raise StageFailed("camera redaction boxes need the camera size", kind="internal", fix="re-run the ingest stage")
+        for k, oid in enumerate(cam_blurs):
+            cam_head += redact_mod.blur_filters(cam_last, f"cb{k}", S.redact[oid]["box"], *S.cam_size, f"cd{k}")
+            cam_last = f"cb{k}"
 
     def base_chain(at: int, frames: int) -> str:  # the move (if any) after the plan, before the fit's one scale
         mv = move_filter(S.moves, at, frames)
@@ -348,7 +376,7 @@ def compose_window(w: Window, sources: WindowSources, ass: Path | None, enc: Enc
         x = f"W-w-{m}" if pp["corner"].endswith("right") else f"{m}"
         y = f"H-h-{m}" if pp["corner"].startswith("bottom") else f"{m}"
         cp = "".join("," + f for f in S.cam_pre)
-        cam = picture("cam", f"[in]null{cp},scale={cw}:-2:flags=lanczos,setsar=1[out]")
+        cam = picture("cam", ";".join([*cam_head, f"[{cam_last}]null{cp},scale={cw}:-2:flags=lanczos,setsar=1[out]"]))
         g.append(f"[{cur}][{cam}]overlay={x}:{y}:eof_action=pass[pip]")
         cur = "pip"
     for k, oid in enumerate(i for i in w.overlays if i not in S.redact):
@@ -627,7 +655,8 @@ def encode_delivery(
 ) -> None:
     """The single lossy encode: the lossless picture (an ffconcat list of parts, or one file), re-stamped on the
     exact CFR grid, plus the finished audio padded or cut to the picture's duration; colour tags on the output.
-    ``fades``: ``edge_fades`` filters, applied on the re-stamped picture."""
+    ``fades``: ``edge_fades`` filters, applied on the re-stamped picture. Runs under the stall watchdog
+    (`rushes.render.ff.delivery_encode`): a stuck encode is retried or fails, it never hangs the run."""
     r = fps_rational(fps)
     rate = f"{r.numerator}/{r.denominator}"
     vf = [output_pts(rate, 0), *(fades or []), "format=yuv420p", *enc.vf_tail]
@@ -635,9 +664,12 @@ def encode_delivery(
     demux = ["-f", "concat", "-safe", "0"] if Path(src).suffix == ".ffconcat" else []
     cmd = ["ffmpeg", "-v", "error", "-y", *enc.pre, *demux, "-i", str(src), "-i", str(audio), "-map", "0:v", "-map", "1:a"]
     cmd += ["-vf", ",".join(vf), *enc.cargs, *(colour.args() if colour else []), "-r", rate, "-frames:v", str(frames)]
-    cmd += ["-af", "apad", "-c:a", "aac", "-b:a", audio_bitrate, "-ar", "48000", "-ac", "2", "-t", f"{frames / float(r):.6f}"]
-    cmd += ["-movflags", "+faststart", str(tmp)]
-    res = ff.ffmpeg(cmd)
+
+    def build(bitrate: str) -> list[str]:
+        aud = ["-af", "apad", "-c:a", "aac", "-b:a", bitrate, "-ar", "48000", "-ac", "2", "-t", f"{frames / float(r):.6f}"]
+        return [*cmd, *aud, "-movflags", "+faststart", str(tmp)]
+
+    res = ff.delivery_encode(build, audio_bitrate, f"delivery encode with {enc.encoder}")
     if res.returncode != 0:
         tmp.unlink(missing_ok=True)
         raise StageFailed(f"delivery encode with {enc.encoder} failed:\n{res.stderr[-1500:]}")

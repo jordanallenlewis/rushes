@@ -410,17 +410,9 @@ def test_public_nasa_face_tone_matches_v9a_without_clipping(tmp_path, public_ass
     rendered = render_brief(result.brief, base_dir=tmp_path, strict=True)
     automatic = np.asarray(rendered.image)
 
-    def face_metrics(image: np.ndarray, points: np.ndarray | None = None) -> tuple[float, float, float, float]:
-        points = detect_landmarks(image) if points is None else points
+    def face_metrics(image: np.ndarray, points: np.ndarray) -> tuple[float, float, float, float]:
         mask = np.zeros(image.shape[:2], np.uint8)
-        if points is not None:
-            cv2.fillConvexPoly(mask, cv2.convexHull(points.astype(np.int32)), 1)
-        else:
-            cascade = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
-            faces = cascade.detectMultiScale(cv2.cvtColor(image, cv2.COLOR_RGB2GRAY), 1.1, 5)
-            assert len(faces)
-            x, y, width, height = max(faces, key=lambda box: box[2] * box[3])
-            cv2.ellipse(mask, (x + width // 2, y + height // 2), (width // 2, height // 2), 0, 0, 360, 1, -1)
+        cv2.fillConvexPoly(mask, cv2.convexHull(points.astype(np.int32)), 1)
         values = cv2.cvtColor(image, cv2.COLOR_RGB2GRAY)[mask > 0]
         lab = cv2.cvtColor(image, cv2.COLOR_RGB2LAB).astype(np.float32)
         chroma = np.linalg.norm(lab[..., 1:3] - 128, axis=2)[mask > 0]
@@ -449,3 +441,26 @@ def test_public_nasa_face_tone_matches_v9a_without_clipping(tmp_path, public_ass
     assert reference_p90 - 18 <= auto_p90 <= reference_p90
     assert auto_chroma == pytest.approx(reference_chroma, rel=0.15)
     assert rendered.metrics["skin_clipped_fraction"] <= 0.005
+
+
+def test_panel_crop_zooms_to_fewer_larger_elements():
+    from rushes.thumbs.assemble import _ranked_panel_crops
+
+    # a 4K screen with the same dense widgets everywhere: the best crop is a tighter region (bigger in the panel)
+    image = Image.new("RGB", (3840, 2160), (20, 22, 28))
+    draw = ImageDraw.Draw(image)
+    for y in range(40, 2120, 60):
+        for x in range(40, 3800, 240):
+            draw.rounded_rectangle((x, y, x + 200, y + 36), radius=8, fill=(60 + (x // 40) % 140, 150, 220))
+    best = _ranked_panel_crops(image)[0]
+    widest = round(2160 * 16 / 10)
+    assert best[2] - best[0] < 0.6 * widest
+    assert best[2] - best[0] >= 1200
+
+    # a screen whose structure sits in one corner and is empty elsewhere: the crop follows the content
+    image = Image.new("RGB", (3840, 2160), (20, 22, 28))
+    draw = ImageDraw.Draw(image)
+    for y in range(1300, 2100, 50):
+        draw.rectangle((2400, y, 3760, y + 20), fill=(220, 220, 230))
+    x0, y0, x1, y1 = _ranked_panel_crops(image)[0]
+    assert x1 > 2400 and y1 > 1300

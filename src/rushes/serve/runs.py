@@ -20,8 +20,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterator
 
-from ..cache import RunLock
+from ..cache import INHERITED_LOCK_ENV, RunLock
 from ..contract import RushesError
+from ..lease import STUDIO_ENV
 
 try:
     import fcntl
@@ -122,12 +123,27 @@ def _lock_held(outdir: Path) -> bool:
         os.close(fd)
 
 
+def _key(outdir: Path) -> str:
+    """A run folder as the registry compares it (links resolved: the API and the CLI may spell it differently)."""
+    return os.path.realpath(outdir)
+
+
 class Runs:
+    """The runs this server accepted.
+
+    Lock order (every path that starts, deletes or rewrites a run folder follows it, so none can slip between
+    another's check and its action): first this registry (``_lock``, and the holds it records: ``hold`` for a take,
+    ``hold_folders`` for run folders), then the folders' run locks (``RunLock``), several in sorted path order. ``start``
+    takes the registry, refuses a held or registered folder, takes the folder's run lock and hands it to the run's
+    process (no gap until the run ends); the API delete holds the folders in the registry for the whole delete, and the
+    CLI delete (``projects.delete``) then takes their run locks."""
+
     def __init__(self, cwd: Path):
         self.cwd = cwd
         self._runs: dict[str, Run] = {}
         self._lock = threading.Lock()
         self._held: dict[str, int] = {}  # takes a server-side writer (feedback apply) holds: no run of them starts
+        self._held_dirs: dict[str, int] = {}  # run folders a delete holds (``_key``): no run of them starts
         self.prefix = [sys.executable, "-m", "rushes"]  # the CLI (tests put a stand-in here)
 
     def list(self) -> list[Run]:
@@ -170,11 +186,40 @@ class Runs:
                 if not self._held[take]:
                     del self._held[take]
 
+    def _live_in(self, outdir: Path) -> Run | None:
+        """The live run this server accepted for ``outdir``; the caller holds ``_lock``."""
+        k = _key(outdir)
+        return next((r for r in self._runs.values() if r.state in LIVE and _key(r.outdir) == k), None)
+
+    @contextlib.contextmanager
+    def hold_folders(self, outdirs: list[Path]) -> Iterator[None]:
+        """Hold run folders for a delete or restore in this server: ``locked`` when a run this server accepted is live in one
+        (registered under the same lock as ``start``, so also before its process runs), and no run of them starts until
+        the block ends. Registry first, run locks after (the CLI delete inside the block takes those)."""
+        keys = sorted({_key(od) for od in outdirs})
+        with self._lock:
+            for od in outdirs:
+                if mine := self._live_in(od):
+                    raise RushesError(
+                        "locked",
+                        f"{mine.take}/{mine.profile} is running (run {mine.run_id} of this server); it cannot be changed until it stops",
+                        fix=f"wait for it, or POST /api/runs/{mine.run_id}/cancel, then try again",
+                    )
+            for k in keys:
+                self._held_dirs[k] = self._held_dirs.get(k, 0) + 1
+        try:
+            yield
+        finally:
+            with self._lock:
+                for k in keys:
+                    self._held_dirs[k] -= 1
+                    if not self._held_dirs[k]:
+                        del self._held_dirs[k]
+
     def start(self, take: str, profile: str, outdir: Path, argv: list[str], events: bool = True) -> Run:
         """Start ``rushes <argv> --json --events fd:N``. ``locked`` when this server or any process holds the folder."""
         with self._lock:
-            mine = next((r for r in self._runs.values() if r.outdir == outdir and r.state in LIVE), None)
-            if mine:
+            if mine := self._live_in(outdir):
                 raise RushesError(
                     "locked",
                     f"run {mine.run_id} of this server holds {outdir}",
@@ -182,25 +227,48 @@ class Runs:
                 )
             if take in self._held:
                 raise RushesError("locked", f"feedback is being applied to {take}", fix="wait a moment and start the run again")
-            err = _locked(outdir)
-            if err:
-                raise err
-            run = Run(uuid.uuid4().hex[:12], take, profile, outdir, list(argv))
-            run.log = tempfile.TemporaryFile()  # noqa: SIM115 (lives as long as the run record)
-            cmd = [*self.prefix, *argv, "--json"]
+            if _key(outdir) in self._held_dirs:
+                raise RushesError("locked", f"{take}/{profile} is being deleted", fix="wait for the delete, then start a new run")
+            # The folder's run lock is taken here and handed to the run's process (POSIX), so from this moment until
+            # the run ends no delete or other run can take the folder. Windows cannot hand it on: there it is probed.
+            lock: RunLock | None = None
+            if os.name == "posix":
+                lock = RunLock(outdir)
+                lock.__enter__()  # RushesError("locked") when another process holds it
+            else:
+                err = _locked(outdir)
+                if err:
+                    raise err
             r_fd = w_fd = None
-            if os.name == "posix" and events:
-                r_fd, w_fd = os.pipe()
-                cmd += ["--events", f"fd:{w_fd}"]
-            run.proc = subprocess.Popen(  # noqa: S603 (our own CLI, argv built from validated fields)
-                cmd,
-                cwd=self.cwd,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=run.log,
-                pass_fds=(w_fd,) if w_fd is not None else (),
-                start_new_session=os.name == "posix",
-            )
+            try:
+                run = Run(uuid.uuid4().hex[:12], take, profile, outdir, list(argv))
+                run.log = tempfile.TemporaryFile()  # noqa: SIM115 (lives as long as the run record)
+                cmd = [*self.prefix, *argv, "--json"]
+                if os.name == "posix" and events:
+                    r_fd, w_fd = os.pipe()
+                    cmd += ["--events", f"fd:{w_fd}"]
+                env = {**os.environ, STUDIO_ENV: str(os.getpid())}  # a GPU this studio reserves is open to its runs
+                if lock is not None:
+                    env[INHERITED_LOCK_ENV] = str(lock.transfer())
+                run.proc = subprocess.Popen(  # noqa: S603 (our own CLI, argv built from validated fields)
+                    cmd,
+                    cwd=self.cwd,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
+                    stderr=run.log,
+                    pass_fds=tuple(fd for fd in (w_fd, lock and lock.transfer()) if fd is not None),
+                    start_new_session=os.name == "posix",
+                    env=env,
+                )
+            except BaseException:
+                if lock is not None:
+                    lock.__exit__(None, None, None)
+                for fd in (r_fd, w_fd):
+                    if fd is not None:
+                        os.close(fd)
+                raise
+            if lock is not None:
+                lock.disown()  # the run's process holds the folder now; it frees when that process exits
             if w_fd is not None:
                 os.close(w_fd)
             self._runs[run.run_id] = run

@@ -29,10 +29,19 @@ the camera instead.
   same area as the rounded frame.
 - **Styles**: `rounded` (default; an analytic anti-aliased rounded rectangle with a faint 1.5 px inset ring at 1080p
   and a two-layer soft shadow), `circle`, and `cutout` (the person without the room, from the matte stage's alpha,
-  standing on the bottom edge). Under consistent geometry, one missing visible matte makes the whole take use the
+  standing on the bottom edge; its shadow is cast from the filled silhouette but fades out inside a real gap between
+  arm and body, so the room seen there never turns into a dark patch). Under consistent geometry, one missing visible matte makes the whole take use the
   same rounded fallback rather than changing shape or size between groups. `keep_foreground = "auto"` unions the
-  matte stage's cached stationary attached-object mask (for example a desk microphone) into the cut-out alpha. The
-  camera picture is only cropped and scaled; a face is never generated or altered (ADR 0010).
+  matte stage's cached stationary attached-object mask (for example a desk microphone) into the cut-out alpha. On the
+  cut-out's soft edge the camera saw the person mixed with the room behind them (`I = a F + (1 - a) B`), so its
+  straight colour would carry the room onto the screen: a bright window through motion-blurred fingertips, a pale rim
+  round hair and shoulders. The room behind the edge is filled in from the room visible beside it and taken out, the
+  edge colour kept physical and within the luma range of the person nearby, and a subject-side edge sample the matte
+  left too translucent for what the camera shows (a dark, blurred hand over a window) is raised toward the least alpha
+  that explains it: the bokeh composite's edge physics. That raise is one smooth, monotonic remap of the matte (a
+  lift in log-odds, spread over the edge and fading in from alpha 0), so a motion blur keeps its gradient and gains no
+  hard step where the raise ends. Opaque and clear samples are never changed. The camera picture is
+  otherwise only cropped and scaled; a face is never generated or altered (ADR 0010).
 - **Captions**: rounded and circle cards retain the reserved-band lift. A cut-out remains bottom-anchored; centred
   captions that miss it horizontally do not move, and colliding captions use one sideways or narrower layout for the
   continuous cut-out span. Only when the configured size leaves no such lane is the cut-out scaled down, still on the
@@ -53,8 +62,9 @@ camera that is skipped is not shown at all: when fewer than half the pieces show
 `warning` and qa lists it under `notices` in `out/qa.json` (a notice, never a failed gate).
 
 **Cost.** Box styles are cheap: the shape, ring and shadow are made once per span and reused while it is fully shown.
-The cut-out reads the matte for every frame and recomputes its shadow every frame (about 0.03 s a frame at 1080p and
-roughly four times that at 4K, on top of the matte stage itself, which is the heavy part: see [matte](matte.md)).
+The cut-out reads the matte for every frame and recomputes its shadow and its edge every frame (about 0.25 s of CPU a
+frame for a 4K cut-out, drawn on up to six threads; on top of the matte stage itself, which is the heavy part: see
+[matte](matte.md)).
 Clips are not range-cached; they are rendered again whenever the stage re-runs.
 
 ## Profile keys it reads
@@ -93,7 +103,8 @@ Clips are not range-cached; they are rendered again whenever the stage re-runs.
   whenever the matte stage's alpha files can.
 
 QA adds `overlay_geometry_stable` (one size and position except recorded eased changes), `cutout_bottom_edge` (every
-cut-out reaches the registered frame bottom) and, for a foreground-clamped cut-out, `overlay_alpha_stable`
+cut-out reaches the registered frame bottom), `cutout_edge_steps` (the drawn cut-out edge adds no hard alpha steps to
+its matte; measured on every drawn frame and recorded per overlay as `edge_steps`) and, for a foreground-clamped cut-out, `overlay_alpha_stable`
 (static-region frame-to-frame alpha change at most 0.002).
 
 ## How to drive it

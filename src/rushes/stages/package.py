@@ -16,11 +16,13 @@ from __future__ import annotations
 import re
 
 from ..artifacts import read_artifact, write_artifact
+from ..endscreen import MIN_VIDEO_S
+from ..endscreen_place import studio_elements
 from ..lint import lint_text, youtube_metadata
 from ..llm import ask_tiers, local_endpoint
 from ..phrases import NEUTRAL_TITLE, human_title, proposal_problems, rules_title, sentence_case
 from ..pipeline import Ctx, StageFailed, stage
-from ..timeline import master_chapters, master_runtime
+from ..timeline import master_chapters, master_offset_s, master_runtime
 from ..util import log, mmss, norm_words
 from .captions import caption_skip, output_words
 
@@ -88,10 +90,34 @@ def describe(template: str, lead: str, chapters: list[dict], links: dict, credit
     return d
 
 
+def end_screen_meta(ctx: Ctx, edl: dict) -> dict | None:
+    """``meta.json`` ``end_screen``: the YouTube end screen the graphics stage drew (``work/graphics.json``), in master
+    time, with each element's box for YouTube Studio (the Data API cannot place end-screen elements). None without one."""
+    p = ctx.w("graphics.json")
+    doc = read_artifact(p, "graphics") if p.exists() else {}
+    cue = next((c for c in (doc or {}).get("cues") or [] if c.get("kind") == "end-card" and c.get("end_screen")), None)
+    if cue is None:
+        return None
+    es = cue["end_screen"]
+    W, H = es.get("frame") or (16, 9)
+    off, total = master_offset_s(edl), master_runtime(edl)
+    start, end = round(float(cue["out0"]) + off, 3), round(float(cue["out1"]) + off, 3)
+    return {
+        "layout": es["layout"],
+        "start_s": start,
+        "end_s": end,
+        "duration_s": round(end - start, 3),
+        "ends_before_video_end_s": round(max(0.0, total - end), 3),
+        "elements": studio_elements(es.get("slots") or [], int(W), int(H)),
+        "min_video_s": MIN_VIDEO_S,
+        "note": "The YouTube Data API cannot set end-screen elements: add them in YouTube Studio > Editor > End screen.",
+    }
+
+
 @stage(
     "package",
     reads=["package", "llm", "brand_values", "publish", "lint", "platforms"],
-    inputs=["work/edl.json", "work/words.json", "work/plan.json"],
+    inputs=["work/edl.json", "work/words.json", "work/plan.json", "work/graphics.json"],
     outputs=["out/meta.json"],
     writes=["work/copy.json", "work/titles.json", "out/description.txt"],
     mem_gb=0.5,
@@ -224,6 +250,8 @@ def package(ctx: Ctx) -> None:
         "chapters": chapters,
         "runtime": master_runtime(edl),
     }
+    if (screen := end_screen_meta(ctx, edl)) is not None:
+        meta["end_screen"] = screen
     write_artifact(ctx.o("meta.json"), "meta", meta)
     ctx.o("description.txt").write_text(title + "\n\n" + desc + "\n")
     log(f"package: '{title}' ({len(desc)} chars, {len(tags)} tags, privacy {privacy})")

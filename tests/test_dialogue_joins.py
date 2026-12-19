@@ -143,6 +143,48 @@ def test_clipped_word_at_join_fails(ctx_factory):
     assert not r.gates["word_endings"]
 
 
+def _source_join_run(ctx_factory, source, pieces):
+    """QA's word_endings on a master spliced from ``source`` (work/voice.wav) along ``pieces`` (source seconds)."""
+    ctx = ctx_factory()
+    ctx.work.mkdir(parents=True, exist_ok=True)
+    sf.write(ctx.w("voice.wav"), source, SR, subtype="FLOAT")
+    master, out, edl = [], 0.0, []
+    for a, b in pieces:
+        master.append(source[round(a * SR) : round(b * SR)])
+        edl.append({"src0": a, "src1": b, "out0": out, "out1": out + b - a})
+        out += b - a
+    audio = np.concatenate(master)
+    sf.write(ctx.w("qa_audio.wav"), audio, SR, subtype="FLOAT")
+    r = QARun(ctx, {}, ctx.o("master.mp4"), {})
+    r._arts = {"work/edl.json": {"pieces": edl}, "work/words_out.json": [[0.5, 1.0], [1.06, 1.5]]}
+    delivery_audio_gates(r, ctx.w("qa_audio.wav"), envelope(audio, SR))
+    return r
+
+
+def test_natural_release_into_a_quiet_join_passes(ctx_factory):
+    # #359: the word's own release decays about 24 dB in the 40 ms before the quiet frame the cut stage chose. The
+    # source does the same uncut, so nothing is lost at the join.
+    source = np.full(3 * SR, 0.0005, np.float32)
+    source[round(0.5 * SR) : SR] = 0.1
+    n = round(0.06 * SR)
+    source[SR : SR + n] = 0.1 * np.exp(-np.arange(n) / (0.006 * SR))
+    source[round(1.9 * SR) : round(2.4 * SR)] = 0.1
+    r = _source_join_run(ctx_factory, source, [(0.0, 1.06), (1.9, 2.5)])
+    assert r.gates["word_endings"], r.info["word_end_drops"]
+    d = r.info["word_end_drops"][0]
+    assert d["source_db"] > 15 and d["drop_db"] < 15
+
+
+def test_word_still_sounding_at_the_join_fails(ctx_factory):
+    # the source keeps the word going past the piece end: the join cuts it off
+    source = np.full(3 * SR, 0.0005, np.float32)
+    source[round(0.5 * SR) : round(1.3 * SR)] = 0.1
+    source[round(1.9 * SR) : round(2.4 * SR)] = 0.1
+    r = _source_join_run(ctx_factory, source, [(0.0, 1.06), (1.8, 2.5)])
+    assert r.info["word_end_drops"][0]["drop_db"] > 15
+    assert not r.gates["word_endings"]
+
+
 @pytest.mark.parametrize("bad", [True, False])
 def test_nasa_master_gates(ctx_factory, bad):
     ctx = ctx_factory()
@@ -205,6 +247,131 @@ def test_decay_past_the_measured_trim_is_preferred_not_required():
     assert _filler_join(116, 1.12)[0]["src1"] == 1.12
 
 
-def test_trim_inside_the_post_roll_still_fails():
+def test_removed_filler_filling_the_pause_shortens_the_breath():
+    # #358 (screen-tutorial, NASA citizen-science stream): "days." ends a sentence, a removed "Uh," whose sound span is
+    # the whole pause follows, then "you" opens the next sentence. The full breath does not fit; the cut keeps the
+    # phrase with the breath that fits and notes it, instead of failing the run.
+    words = [
+        dict(i=0, w="days.", t0=13.38, t1=13.64),
+        dict(i=1, w="Uh,", t0=14.0, t1=14.04, gap_t0=13.64, gap_t1=14.2),
+        dict(i=2, w="you", t0=14.2, t1=14.26),
+    ]
+    pieces = [dict(src0=12.0, src1=13.7471), dict(src0=14.1808, src1=15.0)]
+    env = np.full(1600, -60.0)
+    env[1338:1366] = -20
+    env[1420:1500] = -20
+    args = ({0, 1}, {0: 0, 1: 1, 2: 1}, {1}, set(), env, 30000 / 1001, 0.15)
+    protect_joins(pieces, words, *args)  # no StageFailed("No breath after ...")
+    assert pieces[1]["src0"] <= 14.1808 and pieces[0]["src1"] >= 13.64 + trims.TAIL
+    notes = []
+    protect_joins([dict(src0=12.0, src1=13.7471), dict(src0=14.1808, src1=15.0)], words, *args, notes=notes)
+    assert len(notes) == 1 and notes[0]["word"] == "days." and 0 < notes[0]["breath_s"] < 0.15
+
+
+def test_trim_inside_the_post_roll_keeps_the_removed_word():
+    # #420: the measured trim (1.06 s) sits inside the release floor (1.0 + TAIL). The ending stays whole: the removed
+    # "uh," is kept, the join runs on through it, and a note says so, instead of failing the run.
+    words = [
+        dict(i=0, w="climate,", t0=0.5, t1=1.0),
+        dict(i=1, w="uh,", t0=1.6, t1=1.7, gap_t0=1.0, gap_t1=2.9),
+        dict(i=2, w="with", t0=3.0, t1=3.5),
+    ]
+    pieces = [dict(src0=0, src1=1.06), dict(src0=3, src1=4)]
+    env = np.full(400, -60.0)
+    env[50:105] = -20
+    env[300:350] = -20
+    removed, notes = {1}, []
+    protect_joins(pieces, words, {0}, {0: 0, 1: 0, 2: 0}, removed, set(), env, 50, 0.15, notes=notes)
+    assert removed == set() and pieces[0]["src1"] == pieces[1]["src0"] == 3
+    assert notes == [{"kind": "untrim", "word": "climate,", "t": 1.0, "untrimmed": [1], "kept": "uh,"}]
+
+
+def _release_join(p_end, q_start, scenes=None, fps=50, end=1.0, onset=3.0):
+    words = [dict(i=0, w="impacts", t0=end - 0.42, t1=end), dict(i=1, w="in", t0=onset, t1=onset + 0.04)]
+    pieces = [dict(src0=0.0, src1=p_end), dict(src0=q_start, src1=onset + 1.0)]
+    env = np.full(round((onset + 2) * 100), -60.0)
+    env[round((end - 0.42) * 100) : round((end + 0.16) * 100)] = -20  # the word with a 160 ms decay
+    env[round(onset * 100) : round((onset + 0.5) * 100)] = -20
+    notes = []
+    protect_joins(pieces, words, {0}, {0: 0, 1: 0}, set(), set(), env, fps, 0.15, scenes, notes)
+    return pieces, notes
+
+
+def test_release_floor_on_a_rounded_piece_start_fits():
+    # #420 (a tighter-pacing profile on a one-minute interview take): the next piece starts right where the previous
+    # one ends, on the release floor's frame (46.52 + TAIL -> frame 1397 at 29.97 fps), stored to 0.1 ms just below
+    # it. That rounding is not a missing frame: the cut keeps the ending and the take runs on, with no note.
+    fps = 30000 / 1001
+    pieces, notes = _release_join(46.6132, 46.6132, fps=fps, end=46.52, onset=46.9)
+    assert pieces[0]["src1"] >= 46.52 + trims.TAIL - 0.0001 and pieces[0]["src1"] <= pieces[1]["src0"] + 0.0001
+    assert pieces[1]["src0"] <= 46.9 - trims.HEAD and notes == []
+
+
+def test_release_floor_moves_the_next_piece_start():
+    # The next piece starts 40 ms after the word ends, inside the floor; its first word starts much later, so the
+    # piece starts later instead and the release keeps the word's ending.
+    pieces, notes = _release_join(1.02, 1.04)
+    assert pieces[0]["src1"] >= 1.0 + trims.TAIL and pieces[1]["src0"] >= pieces[0]["src1"]
+    assert pieces[1]["src0"] <= 3.0 - trims.HEAD
+    assert [n["kind"] for n in notes] == ["start"] and notes[0]["release_s"] >= trims.TAIL
+
+
+def test_release_floor_never_moves_into_the_next_word():
+    # The next word starts inside the floor: its start can't move, nothing was removed, so the cut still fails.
     with pytest.raises(StageFailed, match="No room for the release"):
-        _filler_join(105, 1.06)
+        _release_join(1.02, 1.03, onset=1.06)
+
+
+def test_release_floor_across_a_scene_cut_still_fails():
+    with pytest.raises(StageFailed, match="No room for the release"):
+        _release_join(1.02, 1.04, scenes=[1.04])
+
+
+def _env(n, spans, base=-60.0):
+    env = np.full(n, base)
+    for a, b, db in spans:
+        env[round(a * 100) : round(b * 100)] = db
+    return env
+
+
+def test_a_hesitation_the_aligner_glued_to_the_kept_word_is_cut_at_its_own_pause():
+    # nasa-gavin-60 after #518: "direction." 36.40-36.80 then "Uh," aligned 36.80-37.46 with no gap, though the audio
+    # pauses 36.96-37.28 inside that span; the repeat "and so," is trimmed. The cut was refused ("Stranded hesitation").
+    words = [
+        dict(i=0, w="direction.", t0=0.4, t1=0.8),
+        dict(i=1, w="Uh,", t0=0.8, t1=1.46),
+        dict(i=2, w="and", t0=1.56, t1=1.64),
+        dict(i=3, w="so,", t0=1.68, t1=1.78),
+        dict(i=4, w="so", t0=2.0, t1=2.06),
+        dict(i=5, w="these", t0=2.16, t1=2.34),
+    ]
+    env = _env(300, [(0.4, 0.62, -22), (0.66, 0.94, -35), (1.3, 1.66, -24), (1.68, 1.78, -24), (2.0, 2.4, -24)])
+    pieces = [dict(src0=0.0, src1=1.6667), dict(src0=1.9667, src1=3.0)]
+    removed = {2, 3}
+    protect_joins(pieces, words, {0, 1}, {0: 0, 1: 1, 2: 1, 3: 1, 4: 1, 5: 1}, removed, set(), env, 30, 0.15)
+    assert {1, 2, 3} <= removed
+    assert 0.8 + trims.TAIL <= pieces[0]["src1"] <= 1.3  # the release kept, the "uh" sound (1.30 on) left out
+
+
+def test_a_hesitation_glued_to_the_kept_word_with_no_pause_still_fails():
+    words = [dict(i=0, w="direction.", t0=0.4, t1=0.8), dict(i=1, w="Uh,", t0=0.8, t1=1.0), dict(i=2, w="so", t0=2.0, t1=2.1)]
+    env = _env(300, [(0.4, 1.5, -22), (2.0, 2.4, -24)])  # the "uh" runs on from the word: no quiet to cut at
+    with pytest.raises(StageFailed, match="Stranded hesitation"):
+        protect_joins(
+            [dict(src0=0, src1=1.0), dict(src0=1.9, src1=3)], words, {0, 1}, {0: 0, 1: 0, 2: 1}, set(), set(), env, 30, 0.15
+        )
+
+
+def test_an_aligned_filler_opening_a_dropped_sentence_leaves_room_for_the_release():
+    # the sample take after #518: "boundary." ends at 17.84, the dropped retake opens with "Um," whose letters the
+    # aligner could not place (gap 17.84-21.16). Its sound is at 18.82, not at the gap's start: the release fits.
+    words = [
+        dict(i=0, w="boundary.", t0=0.5, t1=1.0),
+        dict(i=1, w="Um,", t0=1.9, t1=1.98, gap_t0=1.0, gap_t1=3.0),
+        dict(i=2, w="long", t0=3.0, t1=3.3),
+        dict(i=3, w="Long", t0=5.0, t1=5.3),
+    ]
+    env = _env(700, [(0.5, 1.0, -20), (1.0, 1.08, -35), (1.9, 2.1, -25), (3.0, 3.5, -20), (5.0, 5.5, -20)])
+    pieces = [dict(src0=0.0, src1=1.1), dict(src0=4.95, src1=6.0)]
+    protect_joins(pieces, words, {0, 2}, {0: 0, 1: 1, 2: 1, 3: 2}, set(), set(), env, 30, 0.15)
+    assert 1.0 + trims.TAIL <= pieces[0]["src1"] < 1.9

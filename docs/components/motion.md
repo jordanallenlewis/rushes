@@ -2,11 +2,35 @@
 
 Generated from `components/registry.yaml`. Licence tiers: **core** (may be a hard dependency or a called program), **plugin** (opt-in, user-installed, out of process), **reference** (ideas only), **exclude** (not used).
 
+## Cinetic Studio (optional card renderer, graphics/cinetic)
+
+- **Tier:** core (flags: attribution)
+- **Licence:** MIT
+- **Pinned:** `v3.0.0`  **Update source:** `github:Leonxlnx/cinetic`
+- **Repo:** https://github.com/Leonxlnx/cinetic  **Home:** https://github.com/Leonxlnx/cinetic
+- **Install:** `user-installed from upstream: npx skills add Leonxlnx/cinetic --skill cinetic-studio (or copy skills/cinetic-studio), then the rushes[cinetic] extra (skia-python, uharfbuzz)`
+- **Used by:** motion  **Formats:** all  **Hardware:** cpu
+- **Fallback:** HyperFrames (the built-in renderer)
+
+Never vendored: graphics/cinetic imports kinetic.py and lettering.py from the user's install at run time ($RUSHES_CINETIC_DIR or an agent skills folder). Its Python tools make no network calls; its Remotion kit (not used) fetches sounds and logos only when asked. Credit Cinetic (MIT) when it draws your cards.
+
+## LUMEN (generative shader backdrops)
+
+- **Tier:** core
+- **Licence:** MIT
+- **Pinned:** `3c544000253721f4da8be28c70e85ddb7911cb3f`  **Update source:** `manual:Leonxlnx/lumenshaders (no releases; bump PIN and TREE_DIGEST in rushes/generate/lumen.py)`
+- **Repo:** https://github.com/Leonxlnx/lumenshaders  **Home:** https://lumenshaders.vercel.app
+- **Install:** `rushes tools install lumen   (the upstream tree at the pinned commit, digest-checked; needs rushes[cards])`
+- **Used by:** motion, thumbnail  **Formats:** all  **Hardware:** cpu, vulkan
+- **Fallback:** the template's plain surface (graphics.backdrop = plain) and the gradient plate (none provider)
+
+Optional local:lumen provider (docs/generate.md). Its own page is driven headless (Playwright Chromium, network refused, seeded); SwiftShader on CPU, about 0.2 s per 960x540 frame. Nothing vendored.
+
 ## HyperFrames
 
 - **Tier:** core (flags: node22, telemetry)
 - **Licence:** Apache-2.0
-- **Pinned:** `v0.10.25`  **Update source:** `npm:hyperframes`
+- **Pinned:** `0.10.46`  **Update source:** `npm:hyperframes`
 - **Repo:** https://github.com/heygen-com/hyperframes  **Home:** https://hyperframes.heygen.com
 - **Install:** `npm i -D hyperframes   (Node >= 22.19)`
 - **Used by:** motion, captions, thumbnail, intro  **Formats:** all  **Hardware:** cpu
@@ -78,7 +102,7 @@ The only full AND mature open NLE engine (since 2003). Optional backend: write .
 
 - **Tier:** core
 - **Licence:** MIT
-- **Pinned:** `0.83.2`  **Update source:** `npm:@lottiefiles/dotlottie-web`
+- **Pinned:** `0.84.0`  **Update source:** `npm:@lottiefiles/dotlottie-web`
 - **Repo:** https://github.com/LottieFiles/dotlottie-web  **Home:** https://lottiefiles.com
 - **Install:** `npm (inside a HyperFrames composition)`
 - **Used by:** motion  **Formats:** all  **Hardware:** cpu

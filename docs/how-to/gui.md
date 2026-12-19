@@ -44,6 +44,40 @@ example, *26 stages: 25 cached, 1 re-run*) instead of pretending the pipeline co
 **Hands-on** stops for the cut, look and package. The sentence under the control resolves that choice for the current
 profile; **What's this?** opens the full sign-off guide.
 
+## Name and delete projects
+
+A project is named after the title Rushes chose for the finished video. Until a run has a title, the take's folder
+name stands in, marked *Untitled*. To name it yourself, open the project's menu (**...** on its card, or **More** in
+the studio) and choose **Rename**; your name stays even when a later run picks a new title, and **Use the video's
+title** in the same dialog goes back. The take folder and profile stay visible under the name, for debugging.
+
+To delete a project, choose **Delete** in the same menu, or press **Select** on the project list, tick several and
+press **Delete**. The dialog names every project and the disk space its renders and working files take. Only the run
+folders (`<take>/_rushes/<profile>`) go; the footage stays, so the take can be run again. A take with a running run is
+left out whole until the run is stopped, and a delete of several projects is all or nothing. Deleted projects wait in `<take>/_rushes/.trash/` for 7 days: press **Undo** on the
+notice, or **Restore** under **Recently deleted** at the bottom of the list. `rushes serve` empties older entries when
+it starts and every hour.
+
+To clear a take from the list altogether (a test or abandoned project), choose **Remove from list** in its menu, or tick
+**Also remove from the project list** in the delete dialog. Rushes records the take as hidden in its own file
+(`hidden-takes.json` in `~/.config/rushes`), never in the take folder, so the footage and runs are untouched. A **Hidden**
+button appears on the project list while any take is hidden; open it and choose **Show in list** to bring a card back.
+
+Agents and scripts do the same from the command line (or the matching API endpoints):
+
+```bash
+rushes project list my-take                               # names, sources and sizes
+rushes project rename my-take -p talking-head --name "Team demo"
+rushes project delete my-take -p talking-head --dry-run   # what would go and the space it frees
+rushes project delete my-take --all                       # to the trash; --permanent skips it (no undo)
+rushes project hide my-take                              # remove its card from the list; the footage and runs stay
+rushes project unhide my-take                            # bring the card back (`rushes project hidden .` lists them)
+rushes project delete my-take --all --hide               # delete the runs and remove the card
+rushes project trash .                                    # the trash of every take here
+rushes project restore my-take --id talking-head~20261216T101500
+rushes project trash . --empty                            # remove entries older than 7 days (--days 0: all)
+```
+
 ## Open it from another computer on your network
 
 Rushes listens on 127.0.0.1 only, unless you pass this machine's private LAN address:
@@ -84,8 +118,47 @@ or focus it (Tab) and use the arrow keys (on the band and a crop, Shift takes bi
 | The preview | pinch or Ctrl+wheel to zoom, two fingers to pan; `0` or the zoom label fits it again | nothing: only your view |
 
 A change shows at once on the picture and joins the proposed edits. **Apply and re-run from <stage>** saves your
-feedback, applies it and re-runs from the earliest stage it touches (for example `captions` for the band, `moves`
-for a crop). The same feedback can be written by hand: see [Give feedback on a draft](feedback.md).
+feedback, applies it and runs the take again; the run redoes every stage that is out of date, starting at the
+earliest one the change touches (for example `captions` for the band, `moves` for a crop), or earlier when an earlier
+Apply's run did not finish. What was applied leaves the proposed edits. When nothing in the edit changed (only
+approvals, or every change was refused or had changed since you reviewed it), nothing re-runs and the studio says so. The same feedback can be written by hand: see [Give feedback on a draft](feedback.md).
+
+## Lengthen or shorten a piece of the cut
+
+In the review view, **Edit cuts** shows a grip at the start and end of every kept piece on the timeline. Drag one
+outwards over words the cut left out and they come back; drag it inwards over words the piece holds and they go.
+
+The cut keeps or leaves out whole sentences, so a sentence counts once the edge passes its middle. The proposed edits
+say what the drag does in plain words, for example *Piece 3 starts 2.50 s earlier: brings back "The first thing you
+need to know is that."* An edge stops at the piece next to it and at the ends of the recording, and the studio says so.
+A sentence split over two pieces counts by its part inside the piece you drag. A drag that passes no sentence's middle
+would change nothing, so the studio leaves the edge where it is and tells you; a drag that would leave out every
+sentence of the piece is refused too (reject the piece instead). Dragging a grip back to where it was drops the
+change. **Apply and re-run from cut** writes the change (a `cut:` decision with `edges`, see [Give feedback on a
+draft](feedback.md)) and runs the take again; the captions, sound, B-roll and graphics follow the new cut. What was
+applied leaves the proposed edits, so after the run you can drag the new piece again, or drag it back: Rushes then
+undoes the earlier change in `edits.json` instead of adding the opposite.
+
+## Type a direction
+
+In the review view, the **Shape** panel has a box for a direction in plain words. "This" is the decision you picked
+in the list, while the playhead is on it; otherwise it is what is on screen at the playhead. Rushes reads these
+itself:
+
+- "2 seconds longer", "half a second shorter": a graphic or a B-roll insert stays on screen longer or shorter; a piece
+  of the cut ends later or earlier (whole sentences, as when you drag its edge).
+- "remove this", "put this back": leave it out, or bring back the sentence the cut left out there.
+- "move the camera to the top left", "put the captions at the top".
+- "make the map 5 seconds long", "remove the lower third": a decision named by its name instead of "this".
+
+The whole direction must be one of these forms ("please" is fine). A sentence with more in it, such as "do not remove
+this" or "why did you remove this?", or a name that is not in the video, is not read as a change.
+
+**Propose** adds the change to the proposed edits and says what it will do, for example *Keep the map insert on
+screen 2 s longer (5.5 s)*. Nothing changes until **Apply**, and you can drop it like any other change. When a
+language model is set up in the profile (`[llm]`), it reads what Rushes does not; its proposals show the same way.
+Otherwise the studio keeps your words as a note and says plainly that they were **NOT applied**. See
+[Give feedback on a draft](feedback.md#typed-directions).
 
 ## If the page says the UI is not built
 

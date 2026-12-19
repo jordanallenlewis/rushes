@@ -13,14 +13,17 @@
   rushes review <take-dir> --profile ...            review pack for agents: strips at each cut, gate table
   rushes signoff cut|look|package|status <take-dir>  staged sign-off before the final render (review.signoff)
   rushes review-pack <take-dir> --profile ...       every decision of the edit with a stable id (work/draft/review.json)
+  rushes style-match <take-dir> --profile ...       score the edit against the profile's style.targets
   rushes feedback apply <take-dir> --profile ...    map <take>/feedback.json (decisions by id) onto edits.json
   rushes feedback save <take-dir> --file F          check a feedback file against the pack and write it (show reads it)
   rushes publish <take-dir> --profile ...           upload (private by default, read back)
   rushes cache info|gc [--max-gb N]                 the per-piece range cache of heavy engines; gc prunes it
-  rushes tools install|status hyperframes           pinned Node tools (install is a network use; run never is)
+  rushes project list|rename|delete|restore|trash|hide|unhide|hidden   a take's projects: name, delete (7 days), restore, hide its card
+  rushes tools install|status hyperframes|lumen     pinned outside tools (install is a network use; run never is)
   rushes showcase <run>                             deterministic layer-by-layer reel from a passed run
 
   rushes bench matte --clip PATH [--engines ...]    speed, memory, stability and halo per engine and backend
+  rushes bench llm --runs DIR ...                   share of structured LLM calls valid on the first try, per tier
 
   rushes contract                                   the JSON contract: commands, flags, error kinds, exit codes
   rushes qa <take-dir> --profile ...                the QA verdict of a run (out/qa.json)
@@ -39,6 +42,7 @@ import json
 import os
 import stat
 import sys
+import tempfile
 import traceback
 from pathlib import Path
 
@@ -79,10 +83,10 @@ def cmd_run(args: argparse.Namespace) -> int:
     from .pipeline import STAGE_NAMES, Ctx, load_state, run  # noqa: PLC0415
 
     if getattr(args, "tier", "full") == "draft":
-        if args.from_ or args.to or args.only or args.events or args.no_signoff:
+        if args.from_ or args.to or args.only or args.events or args.no_signoff or getattr(args, "replay", None):
             raise RushesError(
                 "usage",
-                "--tier draft runs its own stage set; --from, --to, --only, --events and --no-signoff are for the full tier",
+                "--tier draft runs its own stage set; --from, --to, --only, --events, --no-signoff and --replay are for the full tier",
                 fix="drop them",
             )
         return cmd_draft(args)
@@ -96,6 +100,10 @@ def cmd_run(args: argparse.Namespace) -> int:
         if s and s not in STAGE_NAMES:
             raise RushesError("usage", f"unknown stage {s}; stages: {' '.join(STAGE_NAMES)}", fix="use one of `rushes stages`")
     ctx = Ctx(take=take, outdir=_outdir(take, prof.name, args.out), profile=prof, no_signoff=args.no_signoff, serial=args.serial)
+    from .reply_cache import ReplyStore  # noqa: PLC0415
+
+    replay = {None: "record", "on": "replay", "strict": "strict"}[getattr(args, "replay", None)]
+    ctx._shared["reply_cache"] = store = ReplyStore(ctx.work / "reply-cache", replay)
     from .profiles import warnings as profile_warnings  # noqa: PLC0415
     from .util import log  # noqa: PLC0415
 
@@ -125,6 +133,9 @@ def cmd_run(args: argparse.Namespace) -> int:
         "stages": {k: v.get("status") for k, v in st["stages"].items()},
         "master": str(ctx.outdir / "out" / "master.mp4") if (ctx.outdir / "out" / "master.mp4").exists() else None,
     }
+    if replay != "record":
+        summary["replay"] = store.summary()
+        log(f"replay: {summary['replay']['hits']} recorded model replies used, {summary['replay']['misses']} misses")
     util = ctx._shared.get("utilization")
     if util is not None:
         summary["utilization"] = util
@@ -161,6 +172,17 @@ def _sigterm_interrupts() -> None:
         signal.signal(signal.SIGTERM, interrupt)
 
 
+def cmd_eval(args: argparse.Namespace) -> int:
+    from . import eval as ev  # noqa: PLC0415
+
+    corpus = ev.load_corpus(Path(args.corpus))
+    out = Path(args.out).resolve() if args.out else ev.default_out(corpus)
+    replay = {None: "record", "on": "replay", "strict": "strict"}[args.replay]
+    doc = ev.evaluate(corpus, out, replay=replay, force=args.force, only=args.only)
+    _out(args, doc, ev.table(doc) + f"\nresult: {out / 'eval.json'}")
+    return 0
+
+
 def cmd_draft(args: argparse.Namespace) -> int:
     from .draft import DEFAULT_HEIGHT, run_draft  # noqa: PLC0415
     from .pipeline import Ctx  # noqa: PLC0415
@@ -182,6 +204,90 @@ def cmd_draft(args: argparse.Namespace) -> int:
     data = {"outdir": str(ctx.outdir), "draft": rec["video"]["file"], **rec}
     v = rec["video"]
     _out(args, data, f"DRAFT: {v['file']} ({v['width']}x{v['height']}, {rec['seconds']['total']} s; review only, never out/)")
+    return 0
+
+
+def cmd_style(args: argparse.Namespace) -> int:
+    from .style import import_kit  # noqa: PLC0415
+    from .util import log  # noqa: PLC0415
+
+    out = Path(args.out).expanduser() if args.out else Path.home() / ".config" / "rushes" / "profiles"
+    name = args.name or Path(args.folder).resolve().name
+    data = import_kit(Path(args.folder).expanduser(), out, name=name, extends=args.extends, force=args.force)
+    for w in data["warnings"]:
+        log(f"style import: {w}")
+    for b in data["backups"]:
+        log(f"style import: kept the replaced file as {b}")
+    _out(args, data, f"PROFILE: {data['profile']} (brand: {data['brand']}); see it with: rushes profile explain {name}")
+    return 0
+
+
+def cmd_select(args: argparse.Namespace) -> int:
+    from .pipeline import Ctx  # noqa: PLC0415
+    from .select_compare import compare  # noqa: PLC0415
+
+    take = Path(args.take).resolve()
+    if not take.is_dir():
+        raise RushesError("usage", f"take folder not found: {take}", fix="pass the folder that holds the take's video file")
+    prof = _load(args)
+    data = compare(Ctx(take=take, outdir=_outdir(take, prof.name, args.out), profile=prof), int(args.height))
+    if data["identical"]:
+        _out(args, data, "SAME: the earned-value selector keeps the same sentences as today's cut; nothing to compare")
+    else:
+        _out(args, data, f"A: {data['A']}\nB: {data['B']}\nwatch both, pick one, then open the key: {data['key']}")
+    return 0
+
+
+def _audiotag(folder: Path, scratch: Path, engine: str):  # noqa: ANN202
+    """(``path -> {label: score}`` from the audiotag engine, or None; ``{engine, note}``: which engine ran, or why none
+    did, so the tags come from DSP alone)."""
+    used: dict = {"engine": None, "note": "off (--classes off): DSP tags only"}
+    if engine == "off":
+        return None, used
+    from . import profiles  # noqa: PLC0415
+    from .engines.audiotag import AudiotagReq  # noqa: PLC0415
+    from .engines.ports import EngineError  # noqa: PLC0415
+    from .pipeline import Ctx  # noqa: PLC0415
+    from .util import log  # noqa: PLC0415
+
+    over = [f'audiotag.engine="{engine}"', 'hardware.remote="off"']  # a library import runs on this machine
+    ctx = Ctx(take=folder, outdir=scratch, profile=profiles.load("base", overrides=over))
+    used["note"] = "no audio files"
+    state: dict = {}
+
+    def classify(path: Path) -> dict[str, float] | None:
+        if "off" in state:
+            return None
+        try:
+            state.setdefault("bound", ctx.engines.select("audiotag"))
+            res = state["bound"].run(AudiotagReq(path), ctx).classes
+            used.update(engine=state["bound"].engine.manifest.id, note=f"{state['bound'].engine.manifest.id}")
+            return res
+        except (EngineError, RushesError) as e:
+            if getattr(e, "kind", "") == "bad_input":
+                log(f"style audio: {path.name}: {e.message}; tagged by DSP alone")
+                return None
+            state["off"] = True
+            used.update(engine=None, note=f"none ({e.message}; fix: {e.fix or 'see rushes doctor'}): DSP tags only")
+            return None
+
+    return classify, used
+
+
+def cmd_style_audio(args: argparse.Namespace) -> int:
+    from .audio.library import import_library  # noqa: PLC0415
+
+    folder = Path(args.folder).expanduser()
+    if not folder.is_dir():
+        raise RushesError("usage", f"audio library folder not found: {folder}", fix="pass the folder that holds the audio")
+    with tempfile.TemporaryDirectory(prefix="rushes-style-audio-") as scratch:
+        classify, classes = _audiotag(folder, Path(scratch), args.classes)
+        data = import_library(folder, classify=classify) | {"classes": classes}
+    lines = [f"{k}: {len(data[k])}" for k in ("tagged", "corrected", "untagged", "unlicensed")]
+    lines += [f"  {f['file']}: {f['problem']}" for k in ("untagged", "unlicensed") for f in data[k]]
+    lines.append(f"CLASSES: {data['classes']['note']}")
+    lines.append(f'TABLE: {data["table"]} (edit a row to correct it; set sound.library = "{folder}")')
+    _out(args, data, "\n".join(lines))
     return 0
 
 
@@ -442,6 +548,27 @@ def _sync_video(target: Path, requested: str | None) -> tuple[Path, str | None]:
     return max(matches, key=lambda p: p.stat().st_size), role
 
 
+def cmd_setup(args: argparse.Namespace) -> int:
+    from . import devices, firstrun, settings  # noqa: PLC0415
+
+    if args.release:
+        r = firstrun.release()
+        _out(args, r, firstrun.release_text(r))
+        return 0
+    if args.json:
+        from .profiles import load  # noqa: PLC0415
+        from .serve import ai  # noqa: PLC0415
+
+        services = ai.services(load("talking-head").section("llm"), "talking-head")
+        _out(args, {"done": settings.exists(), "hardware": devices.report(), "ai": services}, "")
+        return 0
+    if not sys.stdin.isatty():
+        fix = "run it in a terminal, use the studio (rushes serve --open), or see the state with rushes setup --json"
+        raise RushesError("usage", "rushes setup asks questions and needs a terminal", fix=fix)
+    firstrun.run()
+    return 0
+
+
 def cmd_doctor_sync(args: argparse.Namespace) -> int:
     from .media import fps_of, probe, video_stream  # noqa: PLC0415
     from .sync_probe import FPS, NATURAL_LEAD_MS, measure  # noqa: PLC0415
@@ -492,6 +619,8 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         detect,
         max_memory_gb,
         memory_source,
+        opencv_conflict,
+        opencv_distributions,
         ort_providers,
         stage_plan,
         suggest_profile,
@@ -500,11 +629,13 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     from .profiles import load  # noqa: PLC0415
 
     caps = detect(probe_encoders=True)
-    accel = args.accel or "auto"
+    accel, encode = args.accel or "auto", "auto"
     try:  # the encoder the render will use: hardware.encode apart from accel (ADR 0020, finding 23)
-        encode = str(load(args.profile or "talking-head").get("hardware.encode", "auto") or "auto")
+        chosen = load(args.profile or "talking-head")
+        accel = args.accel or str(chosen.get("hardware.accel", "auto") or "auto")
+        encode = str(chosen.get("hardware.encode", "auto") or "auto")
     except ProfileError:
-        encode = "auto"
+        pass
     enc = delivery_encoder(encode, accel, "h264", caps)
     plan = {
         "render/shorts encode": f"{enc[1]} ({enc[0]})",
@@ -532,6 +663,8 @@ def cmd_doctor(args: argparse.Namespace) -> int:
             plan_warnings += [f"per-stage plan unavailable: profile {args.profile or 'talking-head'} is invalid: {e}"]
     core_missing = _missing_core_models()
     core_warn = [f"core models missing ({', '.join(core_missing)}): {CORE_CMD}"] if core_missing else []
+    opencv = opencv_distributions()
+    opencv_warn = [w] if (w := opencv_conflict(opencv)) else []
     fillers, fill_warn = _filler_alignment(prof)
     mem_gb, mem_from = memory_source()
     budget = max_memory_gb(prof.get("hardware.max_memory_gb", 0) if prof else 0, total_gb=mem_gb)
@@ -544,6 +677,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         "max_memory_gb": round(budget, 1),
         "memory_limit": {"gb": round(mem_gb, 1), "source": mem_from},
         "core_models": {"missing": core_missing, "fix": CORE_CMD},
+        "opencv": {"distributions": opencv, "conflict": bool(opencv_warn)},
         "filler_alignment": fillers,
         "hyperframes": _hyperframes_status(),
         "remote": remote.as_dict(),
@@ -552,21 +686,47 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 
     generate_settings = prof.section("generate") if prof is not None else {}
     data["generate"] = provider_status(generate_settings)
+    from .agent import detect as agent_detect  # noqa: PLC0415
+
+    data["agents"] = agent_detect.agents()
+    data["local_model"] = agent_detect.local_model(prof.section("llm") if prof is not None else None)
     if getattr(args, "run", None):
         from .examples_check import example_hint  # noqa: PLC0415
 
         data["example_check"] = example_hint(Path(args.run))
     data["graphics"] = _graphics_status(data["hyperframes"])
+    from .toolreport import machine  # noqa: PLC0415
+
+    best = machine(prof.get if prof is not None else lambda key, default=None: default)
+    data["best_tools"] = {name: {"ready": ok, "fix": "" if ok else how} for name, (ok, how) in best.items()}
+    from .hardware import gpu_programs  # noqa: PLC0415
+    from .lease import gpu_program_lines  # noqa: PLC0415
+
+    data["gpu_programs"] = gpu_programs("cuda")  # other programs on the GPU, where the driver says; never closed
+    gpu_warn = gpu_program_lines(data["gpu_programs"])
+    from . import devices, lease  # noqa: PLC0415
+
+    gone = devices.missing(prof.get, ask_worker=False)[0] if prof is not None else []  # devices chosen by name (rushes setup)
+    gpu_warn += [f"{w}; choose again with rushes setup, or bring it back" for w in gone]
+    by = lease.holder(lease.LEASE) if lease.busy(lease.LEASE) else None
+    data["reservation"] = {"held_by": by, "reserve": prof.get("hardware.reserve", "run") if prof is not None else "run"}
     if args.json:
         if not caps["tools"]["ffmpeg"]:
             err = RushesError("missing_tool", "ffmpeg not found", fix="install ffmpeg 6+ and put it on PATH")
             return emit(envelope("doctor", False, data, err))
-        _out(args, data, "", warnings=list(caps.get("device_hints") or []) + core_warn + fill_warn + plan_warnings)
+        _out(
+            args,
+            data,
+            "",
+            warnings=list(caps.get("device_hints") or []) + gpu_warn + core_warn + opencv_warn + fill_warn + plan_warnings,
+        )
         return 0
     L = [f"rushes {__version__} on {caps['os']} {caps['machine']}, {caps['cpu_count']} CPUs"]
     L.append("GPUs: " + (", ".join(f"{k}: {'; '.join(v['devices'])}" for k, v in caps["gpus"].items()) or "none (CPU baseline)"))
     L.append(f"Vulkan: {'yes' if caps['vulkan'] else 'no'}   VAAPI device: {caps['vaapi_device'] or 'none'}")
-    L.extend(f"  warning: {h}" for h in caps.get("device_hints") or [])
+    L.extend(f"  warning: {h}" for h in [*(caps.get("device_hints") or []), *gpu_warn])
+    if by:
+        L.append(f"GPU reserved by {by} (give up every reservation: rushes setup --release)")
     ff = caps["ffmpeg"]
     if ff.get("present"):
         L.append(f"ffmpeg: {ff['version']}")
@@ -588,6 +748,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
             f"{p['id']} ({'/'.join(p['capabilities'])}{'' if p['available'] else ', unavailable'})" for p in data["generate"]
         )
     )
+    L.extend(agent_detect.lines(data["agents"], data["local_model"]))
     if caps["node"]:
         L.append(f"node: {caps['node']} (HyperFrames motion graphics need >= 22.19)")
     hf = data["hyperframes"]
@@ -597,7 +758,13 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     )
     g = data["graphics"]
     L.append("graphics: on" if g["on"] else f"graphics: off, {g['reason']}; run `{g['fix']}`")
+    L.append(
+        "first-choice tools: " + ", ".join(f"{n}{'' if t['ready'] else ' (not ready)'}" for n, t in data["best_tools"].items())
+    )
+    L.extend(f"  {n}: {t['fix']}" for n, t in data["best_tools"].items() if not t["ready"])
     L.extend(core_warn or ["core models: all fetched"])
+    L.append("opencv: " + (", ".join(opencv) or "not installed"))
+    L.extend(f"  warning: {w}" for w in opencv_warn)
     L.append(
         "filler cuts (word alignment): "
         + (
@@ -744,6 +911,17 @@ def _offer_private_node(args: argparse.Namespace, why: str) -> None:
 def cmd_tools(args: argparse.Namespace) -> int:
     from . import tools  # noqa: PLC0415
 
+    if args.tool == "lumen":
+        from .generate import lumen  # noqa: PLC0415
+
+        st = lumen.install(force=args.force) if args.action == "install" else lumen.status()
+        text = (
+            f"lumen {st['pin'][:12]} ({st['upstream']}, MIT): "
+            + ("ready" if st["ok"] else f"not ready: {st['reason']}")
+            + f"\n  folder: {st['dir']}"
+        )
+        _out(args, st, text)
+        return 0 if st["ok"] or args.action == "status" else EXIT["missing_tool"]
     if args.action == "install":
         node, why = tools.find_node(tools.install_dir())
         if node is None:
@@ -773,6 +951,10 @@ def cmd_models(args: argparse.Namespace) -> int:
         )
         return 0
     if args.action == "fetch" and args.core:
+        if args.fp16:
+            raise RushesError(
+                "usage", "--fp16 goes with one BiRefNet model id, not --core", fix="rushes models fetch <id> --fp16"
+            )
         if args.id:
             raise RushesError(
                 "usage", f"models fetch takes a model id or --core, not both ({args.id} --core)", fix="drop one of them"
@@ -785,7 +967,22 @@ def cmd_models(args: argparse.Namespace) -> int:
         p = models.model_path(args.id)
         _out(args, {"id": args.id, "path": str(p)}, str(p))
         return 0
+    if args.fp16:
+        from .engines.matte_birefnet import MODELS as BIREFNET  # noqa: PLC0415
+
+        if args.action != "fetch" or args.id not in BIREFNET.values():
+            raise RushesError(
+                "usage",
+                f"--fp16 builds the fp16 copy of a fetched BiRefNet model; {args.id} has none",
+                fix=f"name one of: {', '.join(sorted(BIREFNET.values()))}",
+            )
     p = models.fetch(args.id, accept_licence=args.accept_licence)
+    if args.fp16:
+        from .engines.matte_birefnet import prepare_fp16  # noqa: PLC0415
+
+        fp16 = prepare_fp16(p)
+        _out(args, {"id": args.id, "path": str(p), "fp16": str(fp16)}, f"{p}\nfp16: {fp16}")
+        return 0
     _out(args, {"id": args.id, "path": str(p)}, str(p))
     return 0
 
@@ -882,6 +1079,12 @@ def cmd_bench(args: argparse.Namespace) -> int:
 
     builtin_ports()
     out = Path(args.out or "bench-out")
+    if args.stage == "llm":
+        if not args.runs:
+            raise RushesError("usage", "bench llm needs --runs", fix="pass --runs OUT_DIR [OUT_DIR ...] of finished runs")
+        res = _bench.llm_first_try([Path(r) for r in args.runs])
+        _out(args, res, _bench.llm_table(res))
+        return 0
     if not args.clip and not args.utilization:
         raise RushesError("usage", "bench needs --clip (or --utilization for the synthetic clip)", fix="pass --clip PATH")
     clip = Path(args.clip) if args.clip else _bench.synthetic_clip(out / "synthetic-1080p.mp4")
@@ -914,6 +1117,7 @@ def cmd_bench(args: argparse.Namespace) -> int:
 
 def cmd_publish(args: argparse.Namespace) -> int:
     from .artifacts import read_artifact  # noqa: PLC0415
+    from .endscreen_place import checklist  # noqa: PLC0415
     from .publish.gate import check_publishable  # noqa: PLC0415
     from .publish.youtube import PublishError, build_body, upload  # noqa: PLC0415
     from .util import jload  # noqa: PLC0415
@@ -944,22 +1148,108 @@ def cmd_publish(args: argparse.Namespace) -> int:
             snippet=dict(meta["snippet"], title=s["title"][:100] or meta["snippet"]["title"], description=s["text"][:4900]),
         )
     privacy = args.privacy or prof.get("publish.privacy", "private")
+    screen = None if args.short else meta.get("end_screen")  # YouTube Studio only: the API cannot place its elements
     try:
         body, part = build_body(meta, privacy, args.confirm_public)
         if args.dry_run or prof.get("publish.target") == "none":
-            _out(args, {"dry_run": True, "part": part, "body": body}, json.dumps({"part": part, "body": body}, indent=1))
+            dry = {"dry_run": True, "part": part, "body": body, **({"end_screen": screen} if screen else {})}
+            _out(args, dry, "\n".join([json.dumps({"part": part, "body": body}, indent=1), *checklist(screen)]))
             return 0
         res = upload(meta, privacy, args.confirm_public)
     except PublishError as e:
         raise RushesError(
             "publish_refused", str(e), fix="resolve the refusal (privacy, --confirm-public, credentials) and retry"
         ) from e
-    _out(args, res, f"uploaded {res['video_id']} privacy {res['read_back']} (requested {res['requested']})")
+    if screen:
+        res = {**res, "end_screen": screen}
+    lines = [f"uploaded {res['video_id']} privacy {res['read_back']} (requested {res['requested']})", *checklist(screen)]
+    _out(args, res, "\n".join(lines))
     return 0
 
 
 def _gb(n: int) -> str:
     return f"{n / 1e9:.2f} GB"
+
+
+def cmd_project(args: argparse.Namespace) -> int:
+    """A take's projects (run folders): list, rename, delete (to the trash), restore, trash (list or empty)."""
+    from . import projects  # noqa: PLC0415
+
+    folder = Path(args.take).resolve()
+    if not folder.is_dir():
+        raise RushesError("usage", f"folder not found: {folder}", fix="pass a take folder (trash: or a folder of takes)")
+    profiles = list(args.profile or [])
+    if args.action == "trash":
+        takes = projects.takes_under(folder)
+        if args.empty:
+            if args.days < 0:
+                raise RushesError(
+                    "usage", f"--days must be >= 0, got {args.days}", fix="rushes project trash DIR --empty --days 7"
+                )
+            done = [projects.purge(t, days=args.days) for t in takes]
+            gone = [e for d in done for e in d["removed"]]
+            data = {"removed": gone, "bytes": sum(d["bytes"] for d in done)}
+            _out(args, data, f"emptied {len(gone)} project(s) from the trash, freed {_gb(data['bytes'])}")
+            return 0
+        items = [e for t in takes for e in projects.trash_list(t)]
+        lines = [
+            f"{e['take']}/{e['trash_id']}  {e['name']}  {_gb(e['bytes'])}{'  expired' if e['expired'] else ''}" for e in items
+        ]
+        _out(args, {"trash": items, "days": projects.TRASH_DAYS}, "\n".join(lines) or "the trash is empty")
+        return 0
+    if args.action in ("hide", "unhide"):
+        from . import hidden  # noqa: PLC0415
+
+        d = hidden.hide(folder) if args.action == "hide" else hidden.unhide(folder)
+        state = (
+            ("is now hidden from the project list" if d["changed"] else "was already hidden")
+            if d["hidden"]
+            else ("is back in the project list" if d["changed"] else "was not hidden")
+        )
+        _out(args, d, f"{d['take']} {state} (the footage and its runs are untouched)")
+        return 0
+    if args.action == "hidden":
+        from . import hidden  # noqa: PLC0415
+
+        paths = hidden.list_hidden(folder)
+        _out(args, {"hidden": paths}, "\n".join(paths) or "no hidden takes")
+        return 0
+    if args.action == "list":
+        rows = projects.list_projects(folder)
+        lines = [f"{r['profile']:<20} {r['name']}{' (untitled)' if r['untitled'] else ''}  {_gb(r['bytes'])}" for r in rows]
+        _out(args, {"take": folder.name, "projects": rows}, "\n".join(lines) or "no projects yet")
+        return 0
+    if args.action == "rename":
+        if len(profiles) != 1:
+            raise RushesError(
+                "usage", "rename takes one -p <profile>", fix='rushes project rename <take> -p talking-head --name "..."'
+            )
+        if (args.name is None) == (not args.clear):
+            raise RushesError(
+                "usage", "pass --name NAME or --clear", fix='rushes project rename <take> -p talking-head --name "..."'
+            )
+        d = projects.rename(folder, profiles[0], None if args.clear else args.name)
+        _out(args, d, f"{d['profile']}: {d['name']} ({d['source']})")
+        return 0
+    if args.action == "restore":
+        if not args.id:
+            raise RushesError("usage", "restore needs --id", fix="list the trash with `rushes project trash <take>`")
+        d = projects.restore(folder, args.id)
+        _out(args, d, f"restored {d['profile']}: {d['name']}")
+        return 0
+    if args.all:
+        profiles = [r["profile"] for r in projects.list_projects(folder, sizes=False)]
+        if not profiles:
+            raise RushesError("usage", f"{folder.name} has no projects", fix="list them with `rushes project list <take>`")
+    d = projects.delete(folder, profiles, permanent=args.permanent, dry_run=args.dry_run)
+    if args.hide and not args.dry_run:
+        from . import hidden  # noqa: PLC0415
+
+        d["hidden"] = hidden.hide(folder)["hidden"]
+    verb = "would free" if args.dry_run else ("deleted, freed" if args.permanent else "moved to the trash")
+    tail = "" if args.dry_run or args.permanent else f" (restorable for {projects.TRASH_DAYS} days: rushes project restore)"
+    _out(args, d, f"{verb} {_gb(d['bytes'])}: {', '.join(r['profile'] for r in d['projects'])}{tail}")
+    return 0
 
 
 def cmd_cache(args: argparse.Namespace) -> int:
@@ -1179,6 +1469,30 @@ def cmd_review_pack(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_style_match(args: argparse.Namespace) -> int:
+    from . import review_pack, style_match  # noqa: PLC0415
+    from .overlays import live  # noqa: PLC0415
+    from .pipeline import Ctx  # noqa: PLC0415
+
+    take = Path(args.take).resolve()
+    prof = _load(args)
+    ctx = Ctx(take=take, outdir=_outdir(take, prof.name, args.out), profile=prof)
+    p = review_pack.build(
+        ctx.outdir,
+        take=take,
+        max_chars=int(prof.get("captions.max_chars", 32)),
+        lines=int(prof.get("captions.lines", 1)),
+        live=lambda owner: live(ctx, owner),
+    )
+    try:
+        r = style_match.score(p, prof.get("style.targets") or {})
+    except ValueError as e:
+        raise RushesError("usage", str(e), fix="see style.targets in docs/profile-reference.md") from None
+    r["profile"], r["pack"] = prof.name, p["path"]
+    _out(args, r, style_match.text_report(r), warnings=p["warnings"])
+    return 0
+
+
 def cmd_feedback(args: argparse.Namespace) -> int:
     from . import feedback  # noqa: PLC0415
     from .pipeline import Ctx  # noqa: PLC0415
@@ -1205,16 +1519,55 @@ def cmd_feedback(args: argparse.Namespace) -> int:
         _out(args, d, f"feedback saved: {d['path']} ({len(d.get('decisions') or [])} decision(s))")
         return 0
     ctx = Ctx(take=take, outdir=_outdir(take, prof.name, args.out), profile=prof)
-    d = feedback.apply_to_run(ctx, prof, force=args.force, dry_run=args.dry_run, llm=args.propose)
+    if args.action == "parse":
+        from . import directions  # noqa: PLC0415
+
+        if not (args.text or "").strip():
+            raise RushesError(
+                "usage",
+                "feedback parse needs --text",
+                fix='rushes feedback parse <take> --text "2 seconds longer" --id <decision id>',
+            )
+        d = directions.parse_to_run(ctx, prof, args.text, at=args.at, selected=args.id, llm=args.propose)
+        lines = [f"proposed: {c['say']} (re-run from {c['stage']})" for c in d["changes"]] or [d["message"]]
+        _out(args, d, "\n".join(lines), warnings=d.get("warnings") or [])
+        return 0
+    if args.draft and (args.dry_run or args.propose):
+        raise RushesError(
+            "usage", "--draft renders the v2 proxy of what was applied", fix="drop --dry-run / --propose, or drop --draft"
+        )
+    if args.draft:
+        try:
+            d = feedback.apply_and_draft(ctx, prof, lambda: _load(args), height=args.height or 480, force=args.force)
+        except RushesError as e:
+            e.stage = e.stage or ctx.failed
+            raise
+    else:
+        d = feedback.apply_to_run(ctx, prof, force=args.force, dry_run=args.dry_run, llm=args.propose)
     lines = [f"{'would apply' if d['dry_run'] else 'applied'} {len(d['applied'])}, approved {len(d['approved'])}, "]
     lines[0] += f"already applied {len(d['already'])}, conflicts {len(d['conflicts'])}"
     lines += [f"  {c['source']}: {c['op']} {c['path']} {json.dumps(c['value'])}" for c in d["changes"]]
     fa = d["for_agent"]
     lines += [f"  conflict {c['id']}: {c['message']}" for c in d["conflicts"]]
     lines += [f"  not mapped {u['id']}: {u['reason']}" for u in fa["unmapped"]]
-    lines += [f"  note at {n['t']} s ({', '.join(n['near']) or 'nothing on screen'}): {n['text']}" for n in fa["notes"]]
+    for n in d["notes"]:
+        what = n.get("why") or ", ".join(f"{c['op']} {c['path']} {json.dumps(c['value'])}" for c in n.get("changes") or [])
+        what = what or (f"{n['key']} = {json.dumps(n['value'])}" if "key" in n else "")
+        lines.append(
+            f"  note at {n['t']:g} s [{n.get('scope', 'video')}] {n['status']}: {n['text']}" + (f" ({what})" if what else "")
+        )
+    lines += [f"  always: {a['key']} = {json.dumps(a['value'])} locked in {a['file']}" for a in d["always"]]
+    if d["repeats"]["repeated"]:
+        lines.append(f"  repeat-note rate: {d['repeats']['rate']:.0%} (video {d['repeats']['video']} of this profile)")
+    lines += [f'  proposal: {p["why"]} ("{p["note"]["text"]}")' for p in d["repeats"]["proposals"]]
     lines += [f"  text: {fa['text']}"] if fa["text"] else []
     lines += [f"  proposed {p['id']}: {p['action']}" for p in d["proposals"]]
+    lines += [f"  proposed profile {k} = {json.dumps(v)}" for k, v in d["profile_proposal"].items()]
+    if "v2" in d:
+        v = d["v2"]
+        lines.append(f"V2: {v['file']} ({v['width']}x{v['height']}, {d['seconds']['total']} s; review proxy, never out/)")
+        lines.append(f"look first ({len(d['review'])} moments, most likely wrong first; the edit is unchanged):")
+        lines += [f"  {r['t0']:.1f}-{r['t1']:.1f} s: {'; '.join(r['why'])} ({r['clip']})" for r in d["review"]]
     if d["next"]:
         lines.append(f"next: {d['next']}")
     _out(args, d, "\n".join(lines), warnings=d["warnings"])
@@ -1291,6 +1644,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--tier", choices=["full", "draft"], default="full", help="full (default) or draft: the same as `rushes draft`"
     )
     p.add_argument("--height", type=int, choices=[480, 720], help="--tier draft: proxy height (default 480)")
+    p.add_argument(
+        "--replay",
+        nargs="?",
+        const="on",
+        choices=["on", "strict"],
+        help="answer model calls from work/reply-cache (a miss asks the model and is recorded; =strict fails instead)",
+    )
     p.set_defaults(fn=cmd_run)
 
     p = sub.add_parser(
@@ -1302,6 +1662,44 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--height", type=int, choices=[480, 720], default=480, help="proxy height (default 480)")
     p.add_argument("--force", action="store_true", help="ignore the cache")
     p.set_defaults(fn=cmd_draft)
+
+    p = sub.add_parser("eval", help="run a corpus of takes and report each clip's quality criteria (today: the QA gates)")
+    p.add_argument("corpus", help="a rushes.corpus/1 TOML file (examples/corpus/public.toml)")
+    common(p, profile=False)
+    p.add_argument("--out", help="results folder (default <corpus folder>/_eval/<corpus name>)")
+    p.add_argument("--only", nargs="+", metavar="CLIP", help="run only these clip ids")
+    p.add_argument("--force", action="store_true", help="ignore the stage cache")
+    p.add_argument(
+        "--replay", nargs="?", const="on", choices=["on", "strict"], help="answer model calls from each clip's reply cache"
+    )
+    p.set_defaults(fn=cmd_eval)
+
+    p = sub.add_parser("style", help="import a brand kit (fonts, colours, logo, .cube LUT) or tag an audio library")
+    style_commands = p.add_subparsers(dest="action", required=True)
+    q = style_commands.add_parser("import", help="write brand-<name>.toml, <name>.toml and <name>.tokens.json")
+    q.add_argument("folder")
+    q.add_argument("--name", help="profile name (default: the folder's name)")
+    q.add_argument("--extends", default="talking-head", help="profile the new one builds on (default talking-head)")
+    q.add_argument("--out", help="where to write (default ~/.config/rushes/profiles)")
+    q.add_argument("--force", action="store_true", help="replace a profile of that name (its files are kept as .bak-<time>)")
+    q.add_argument("--json", action="store_true")
+    q.set_defaults(fn=cmd_style)
+    q = style_commands.add_parser("audio", help="tag an audio library folder (kind, BPM, downbeat, mood) into rushes-tags.csv")
+    q.add_argument("folder")
+    q.add_argument("--classes", default="auto", help="audiotag engine for sound classes: auto (default), an engine id, or off")
+    q.add_argument("--json", action="store_true")
+    q.set_defaults(fn=cmd_style_audio)
+
+    p = sub.add_parser("select", help="the earned-value selector: compare writes a blinded A/B pair of cut proxies")
+    select_commands = p.add_subparsers(dest="action", required=True)
+    q = select_commands.add_parser(
+        "compare", help="today's cut and the earned-value cut as proxies A and B in random order; key.json says which"
+    )
+    q.add_argument("take")
+    common(q)
+    q.add_argument("--out", help="run folder (default <take>/_rushes/<profile>)")
+    q.add_argument("--height", type=int, choices=[360, 480, 720], default=360, help="proxy height (default 360)")
+    q.set_defaults(fn=cmd_select)
 
     p = sub.add_parser("status", help="stage table for a take")
     p.add_argument("take")
@@ -1329,6 +1727,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--markdown", action="store_true", help="schema: print the reference as markdown")
     p.add_argument("--json", action="store_true")
     p.set_defaults(fn=cmd_profile)
+
+    p = sub.add_parser("setup", help="first run: choose the hardware and the AI service, then a short check (change it any time)")
+    p.add_argument("--release", action="store_true", help="give up every GPU reservation on this computer; stops no run")
+    p.add_argument("--json", action="store_true", help="show the devices, services and choices; ask and change nothing")
+    p.set_defaults(fn=cmd_setup)
 
     p = sub.add_parser("doctor", help="detect hardware, accelerators and tools")
     p.add_argument("run", nargs="?", help="run folder: show an examples check hint when it belongs to a known example")
@@ -1365,6 +1768,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("id", nargs="?")
     p.add_argument("--accept-licence", action="store_true", help="fetch: accept a non-permissive (plugin-tier) model licence")
     p.add_argument("--core", action="store_true", help="fetch: every missing model of the core set (small, permissive)")
+    p.add_argument(
+        "--fp16",
+        action="store_true",
+        help="fetch: also build the fp16 copy a CUDA run loads (BiRefNet models; for GPU worker images, so no job converts it)",
+    )
     p.add_argument("--json", action="store_true")
     p.set_defaults(fn=cmd_models)
 
@@ -1391,9 +1799,11 @@ def build_parser() -> argparse.ArgumentParser:
     q.add_argument("--json", action="store_true")
     q.set_defaults(fn=cmd_examples)
 
-    p = sub.add_parser("tools", help="pinned Node tools: install (the only network use besides models fetch) or status")
+    p = sub.add_parser(
+        "tools", help="pinned outside tools (HyperFrames, LUMEN): install (the only network use besides models fetch) or status"
+    )
     p.add_argument("action", choices=["install", "status"])
-    p.add_argument("tool", nargs="?", default="hyperframes", choices=["hyperframes"], help="default: hyperframes")
+    p.add_argument("tool", nargs="?", default="hyperframes", choices=["hyperframes", "lumen"], help="default: hyperframes")
     p.add_argument("--force", action="store_true", help="install: reinstall even when the pinned install is complete")
     p.add_argument(
         "--yes",
@@ -1444,12 +1854,25 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(fn=cmd_review_pack)
 
     p = sub.add_parser(
+        "style-match",
+        help="score a run against the profile's style.targets (cuts per minute, zooms, B-roll, captions ...): each "
+        "target measured on the review pack, the keys that move it, 0-100 overall",
+    )
+    p.add_argument("take")
+    common(p)
+    p.add_argument("--out", help="run folder (default <take>/_rushes/<profile>)")
+    p.set_defaults(fn=cmd_style_match)
+
+    p = sub.add_parser(
         "feedback",
         help="apply <take>/feedback.json (approve / reject / change by decision id) to edits.json, each change with its "
         "id; a decision changed since review is a conflict: exit 0, listed in data.conflicts (check it). save --file "
-        "checks a feedback document and writes it; show prints the current one",
+        "checks a feedback document and writes it; show prints the current one; parse --text turns a typed direction "
+        "about a decision (--id) or the playhead (--at) into a proposed change; it writes no feedback or edits, "
+        "only the review pack it reads (--propose hands what it does not understand to the profile's language model; "
+        "without one it says it was not applied)",
     )
-    p.add_argument("action", choices=["apply", "save", "show"])
+    p.add_argument("action", choices=["apply", "save", "show", "parse"])
     p.add_argument("take")
     common(p)
     p.add_argument("--out", help="run folder (default <take>/_rushes/<profile>)")
@@ -1457,7 +1880,33 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--force", action="store_true", help="apply decisions whose rev changed since they were reviewed")
     p.add_argument("--dry-run", action="store_true", help="report what would change, write nothing")
     p.add_argument("--propose", action="store_true", help="ask the LLM port for proposals from notes and text (never applied)")
+    p.add_argument("--text", help="parse: the direction in plain words, e.g. 'hold the map two seconds longer'")
+    p.add_argument("--at", type=float, help="parse: the playhead, output seconds (what 'this' is when nothing is selected)")
+    p.add_argument("--id", help="parse: the selected decision id (what 'this' is)")
+    p.add_argument(
+        "--draft", action="store_true", help="apply: then render the v2 review proxy (work/draft/draft.mp4) in the same call"
+    )
+    p.add_argument("--height", type=int, choices=[480, 720], help="--draft: proxy height (default 480)")
     p.set_defaults(fn=cmd_feedback)
+
+    p = sub.add_parser(
+        "project",
+        help="a take's projects (run folders): list, rename, delete to the trash, restore, empty the trash, hide the take's card",
+    )
+    p.add_argument("action", choices=["list", "rename", "delete", "restore", "trash", "hide", "unhide", "hidden"])
+    p.add_argument("take", help="the take folder (trash: a take folder or a folder of takes)")
+    p.add_argument("--profile", "-p", action="append", default=[], help="the project's profile (repeatable for delete)")
+    p.add_argument("--name", help="rename: the new name (wins over the video's title)")
+    p.add_argument("--clear", action="store_true", help="rename: drop the manual name; the video's title shows again")
+    p.add_argument("--all", action="store_true", help="delete: every project of the take")
+    p.add_argument("--dry-run", action="store_true", help="delete: only report what would go and the space it frees")
+    p.add_argument("--permanent", action="store_true", help="delete: remove now, no trash and no undo")
+    p.add_argument("--hide", action="store_true", help="delete: also remove the take's card from the project list")
+    p.add_argument("--id", help="restore: the trash id (from `rushes project trash`)")
+    p.add_argument("--empty", action="store_true", help="trash: delete entries older than --days")
+    p.add_argument("--days", type=float, default=7.0, help="trash --empty: age in days (default 7; 0 = everything)")
+    p.add_argument("--json", action="store_true", help="machine-readable output")
+    p.set_defaults(fn=cmd_project)
 
     p = sub.add_parser("cache", help="per-piece range cache of heavy engines: info, or gc (prune least recently used)")
     p.add_argument("action", choices=["info", "gc"])
@@ -1466,9 +1915,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(fn=cmd_cache)
 
     p = sub.add_parser(
-        "bench", help="benchmark every engine and backend of a stage on a clip (matte: speed, memory, stability, halo)"
+        "bench",
+        help="benchmark every engine and backend of a stage on a clip (matte: speed, memory, stability, halo), "
+        "or structured LLM calls over finished runs (llm: share valid on the first try per tier)",
     )
-    p.add_argument("stage", choices=["matte"])
+    p.add_argument("stage", choices=["matte", "llm"])
+    p.add_argument("--runs", nargs="+", help="llm: run folders whose plan/package records are read")
     p.add_argument("--clip", help="the benchmark clip (default with --utilization: a synthetic 1080p clip)")
     p.add_argument("--engines", nargs="+", help="engine ids, optionally with params: matte/birefnet:model=portrait")
     p.add_argument("--backend", action="append", help="only this backend (repeatable; remote:cuda = the remote worker's)")
@@ -1498,8 +1950,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("agent", help="run your own logged-in agent CLI with the Rushes tools (spike)")
     p.add_argument("--prompt", required=True, help="what to ask the agent")
-    p.add_argument("--adapter", help="claude-code (default; or RUSHES_AGENT) or fake")
-    p.add_argument("--max-turns", type=int, default=8, help="turn limit passed to the agent (default 8)")
+    p.add_argument("--adapter", help="claude-code (default; or RUSHES_AGENT), codex or fake")
+    p.add_argument(
+        "--max-turns",
+        type=int,
+        default=8,
+        help="turn limit passed to the agent (default 8); codex has no turn limit, so only --timeout bounds it",
+    )
     p.add_argument("--timeout", type=float, default=3600.0, help="stop the session after this many seconds (default 3600)")
     p.add_argument("--model", help="model name passed to the agent program")
     p.add_argument("--cwd", help="working folder of the session (default: the current folder)")

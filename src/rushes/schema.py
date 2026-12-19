@@ -16,6 +16,21 @@ if TYPE_CHECKING:
 
 S, I, F, B, L, D = "string", "integer", "number", "boolean", "array", "object"
 
+# style.targets metrics; rushes.style_match.METRICS measures them (a test keeps the two equal). Listed here, not imported,
+# so the scoring code stays out of every stage's code fingerprint.
+STYLE_METRICS = [
+    "runtime_s",
+    "cuts_per_min",
+    "mean_piece_s",
+    "zooms_per_min",
+    "broll_per_min",
+    "broll_share",
+    "graphics_per_min",
+    "sfx_per_min",
+    "music_share",
+    "caption_words_per_cue",
+]
+
 # section -> key -> (type, description, extra JSON-schema keywords)
 SPEC: dict[str, dict[str, tuple]] = {
     "stages": {
@@ -76,9 +91,24 @@ SPEC: dict[str, dict[str, tuple]] = {
         "remote": (
             S,
             "Remote GPU worker (docs/remote-workers.md): auto uses the worker named by RUSHES_REMOTE_URL when one is set; "
-            "off keeps every engine on this machine, whatever the environment says. The URL and token stay in "
-            "environment variables, never in a profile.",
-            {"enum": ["auto", "off"]},
+            "off keeps every engine on this machine, whatever the environment says; on = you chose that worker: it is used "
+            "whatever hardware.accel says about this machine, and hardware.missing applies when it does not answer. The "
+            "URL and token stay in environment variables, never in a profile.",
+            {"enum": ["auto", "on", "off"]},
+        ),
+        "missing": (
+            S,
+            "What a run does at its start when a device you chose by name (hardware.accel = a GPU backend such as cuda, "
+            "or hardware.remote = on) is not there and only the CPU is left for the model stages: stop = end before any "
+            "stage and name the device; fallback = go on with a warning. rushes setup and the studio write stop.",
+            {"enum": ["stop", "fallback"]},
+        ),
+        "reserve": (
+            S,
+            "How long this computer's GPU is reserved for Rushes: run = while a run is active; studio = for as long as "
+            "the studio is open (its own runs still take turns). Other programs can still use the GPU. The studio reads "
+            "it from settings.toml.",
+            {"enum": ["run", "studio"]},
         ),
         "remote_families": (
             L,
@@ -88,16 +118,17 @@ SPEC: dict[str, dict[str, tuple]] = {
         ),
         "remote_busy": (
             S,
-            "What a run does when the remote worker is busy (its owner is using the GPU): wait = retry until it is free, "
-            "for at most hardware.remote_wait_max seconds per run, then run on this machine with a warning; fallback = "
-            "run on this machine at once, with a warning, a notice in state.json and qa.json and a time estimate; "
-            "fail = stop the stage (engine_unavailable). Never part of a stage key.",
+            "What a run does when the GPU it would use is busy: the remote worker's (its owner is using it) or this "
+            "machine's (another Rushes run holds its lease). wait = retry until it is free, for at most "
+            "hardware.remote_wait_max seconds per run, then run on the next backend (this machine, or its CPU) with a "
+            "warning; fallback = do that at once, with a warning, a notice in state.json and qa.json and a time "
+            "estimate; fail = stop the stage (engine_unavailable). Never part of a stage key.",
             {"enum": ["wait", "fallback", "fail"]},
         ),
         "remote_wait_max": (
             F,
-            "Seconds a run may wait in total for a busy remote worker (hardware.remote_busy = wait) before it falls "
-            "back to this machine.",
+            "Seconds a run may wait in total for a busy remote worker or a local GPU another Rushes run holds "
+            "(hardware.remote_busy = wait) before it falls back to the next backend; later stages do not wait again.",
             {"minimum": 0},
         ),
         "remote_cold_start_s": (
@@ -141,7 +172,11 @@ SPEC: dict[str, dict[str, tuple]] = {
         "providers": (
             D,
             "Settings keyed by provider id. Each provider receives only its own model, endpoint environment names, "
-            "request fields, supported sizes, and optional timeout override.",
+            "request fields, supported sizes, and optional timeout override. local:wangp also takes url (the WanGP "
+            "server, e.g. http://127.0.0.1:8000; or base_url_env), templates (capability -> WanGP template name; unset = the tested defaults), fps "
+            "(clip frame rate) and voice (a voice description for voice lines). local:lumen takes style, seed, render_height and "
+            "path (a checkout of your own); local:earshot takes axes (bright, hard, ring, size, space, width, energy, motion, each "
+            "-1 to 1), character and theme.",
             {
                 "additionalProperties": {
                     "type": D,
@@ -153,6 +188,24 @@ SPEC: dict[str, dict[str, tuple]] = {
                         "sizes": {"type": L, "items": {"type": S, "pattern": "^(?:[1-9][0-9]*x[1-9][0-9]*|auto)$"}},
                         "fields": {"type": L, "items": {"type": S}},
                         "timeout_s": {"type": F, "minimum": 1},
+                        "url": {"type": S},
+                        "templates": {"type": D, "additionalProperties": {"type": S}},
+                        "fps": {"type": F, "minimum": 1, "maximum": 120},
+                        "voice": {"type": S},
+                        "style": {"enum": ["chrome", "silk", "bloom", "aura", "rays", "halftone", "glyphs", "reeded", "mosaic"]},
+                        "seed": {"type": I},
+                        "render_height": {"type": I, "minimum": 16, "maximum": 4320},
+                        "path": {"type": S},
+                        "axes": {
+                            "type": D,
+                            "additionalProperties": False,
+                            "properties": {
+                                k: {"type": F, "minimum": -1, "maximum": 1}
+                                for k in ("bright", "hard", "ring", "size", "space", "width", "energy", "motion")
+                            },
+                        },
+                        "character": {"type": S},
+                        "theme": {"type": S},
                     },
                 }
             },
@@ -238,8 +291,27 @@ SPEC: dict[str, dict[str, tuple]] = {
             {"enum": ["auto", "whisper.cpp", "faster-whisper", "sidecar", "none"]},
         ),
         "model": (S, "Model name for faster-whisper (tiny, base, small, medium, large-v3, large-v3-turbo, distil-*) .", {}),
+        "english_only": (
+            B,
+            "With transcribe.language = en, load the English-only model of tiny, base, small or medium (small -> "
+            "small.en). false: the multilingual model as named.",
+            {},
+        ),
         "whisper_cpp_model": (S, "Path to a ggml model for whisper.cpp (env RUSHES_WHISPER_MODEL overrides).", {}),
         "language": (S, "Spoken language code, or auto.", {}),
+        "vocabulary": (
+            L,
+            "Names and terms the recogniser should spell right (people, products, places). Sent to the recogniser with "
+            "the lint.proper spellings in every 30 s window (faster-whisper hotwords, whisper.cpp carried prompt); "
+            "at most 40 terms.",
+            {"items": {"type": S}},
+        ),
+        "batched": (
+            S,
+            "faster-whisper batched decoding over padded speech clips of at most 30 s: auto = on CUDA only (on a CPU it "
+            "is slower than one window after another), on, off.",
+            {"enum": ["auto", "on", "off"]},
+        ),
         "sentence_gap": (F, "A pause longer than this (s) also ends a sentence once it has 4+ words.", {"minimum": 0}),
         "verbatim": (
             S,
@@ -316,6 +388,20 @@ SPEC: dict[str, dict[str, tuple]] = {
             S,
             "words = cut on word boundaries from the transcript; silence = ffmpeg silencedetect; auto-editor = auto-editor's audio analysis; none = keep everything.",
             {"enum": ["words", "silence", "auto-editor", "none"]},
+        ),
+        "selector": (
+            S,
+            "earned-value = after today's cut, drop the sentences whose value (salience, story, a fragment's emptiness) "
+            "does not pay for their screen time; it only ever removes sentences from today's cut, user keeps and privacy "
+            "drops win, and a cut that fails validation falls back to today's (work/selection.json lists the drops). "
+            "Words engine only; ignored by screen-tutorial. off = today's cut.",
+            {"enum": ["off", "earned-value"]},
+        ),
+        "selector_density": (
+            F,
+            "With cut.selector = earned-value: the price of one second of screen time in value points. Higher drops more; "
+            "at 0.015 an ordinary on-topic sentence pays for about 8 s, a fragment for about 1.5 s.",
+            {"minimum": 0, "maximum": 1},
         ),
         "max_pause": (F, "Pauses longer than this (s) are tightened.", {"minimum": 0.1}),
         "pre_roll": (F, "Seconds kept before speech starts (breath).", {"minimum": 0}),
@@ -480,6 +566,18 @@ SPEC: dict[str, dict[str, tuple]] = {
         "deess": (B, "ffmpeg deesser on the voice.", {}),
         "music": (S, "Path to a music bed (licence recorded in the take's manifest); empty = none.", {}),
         "music_duck_db": (F, "Music level under speech, in dB below the voice.", {"minimum": 0, "maximum": 40}),
+        "music_generate": (
+            S,
+            "When music is empty: the style of an instrumental bed for the generation provider to make (genre, "
+            "instruments, mood, tempo; needs generate.enabled and a provider with music, e.g. local:wangp). Labelled "
+            "generated in audio.json; no bed when no provider can make it. Empty = none.",
+            {},
+        ),
+        "music_generate_s": (
+            F,
+            "Length of the generated bed in seconds (it loops under longer videos).",
+            {"minimum": 5, "maximum": 600},
+        ),
         "joins": (
             S,
             "How the kept pieces join: crossfade = equal-power crossfade over the pieces' own handles (room tone never "
@@ -602,8 +700,8 @@ SPEC: dict[str, dict[str, tuple]] = {
         "library": (
             S,
             "Folder of your own music, ambience and SFX (searched recursively); each audio needs a <name>.licence.json "
-            "next to it (licence, source, author, title, kind, optional mood, bpm, beat0). Empty = the bundled CC0 "
-            "starter pack only.",
+            "next to it (licence, source, author, title, kind, optional mood, bpm, beat0) or a licence.json in its "
+            "folder; rushes style audio tags the folder into rushes-tags.csv. Empty = the bundled CC0 starter pack only.",
             {},
         ),
         "music": (
@@ -690,6 +788,20 @@ SPEC: dict[str, dict[str, tuple]] = {
             'SFX decision ids to leave out (from the review pack, e.g. "sfx:0123456789").',
             {"items": {"type": S, "pattern": "^sfx:[0-9a-f]{10,64}(-[0-9]+)?$"}},
         ),
+        "sfx_source": (
+            S,
+            "Where each SFX comes from: auto = generated by an installed local sound-effect provider (the optional "
+            "earshot provider, docs/generate.md), sized to fit the pause around its event, else the pack sound; pack = "
+            "always the pack or library sound; or a provider id such as local:earshot. Without a provider installed "
+            "auto is the same as pack.",
+            {"pattern": "^(auto|pack|[a-z]+:[A-Za-z0-9._-]+)$"},
+        ),
+        "sfx_character": (
+            S,
+            "The character of generated SFX: neutral, calm (softer, darker), crisp (brighter, harder) or retro "
+            "(narrow, dry, a little lo-fi). The pack sounds do not change with it.",
+            {"enum": ["neutral", "calm", "crisp", "retro"]},
+        ),
     },
     "matte": {
         "enabled": (
@@ -756,6 +868,22 @@ SPEC: dict[str, dict[str, tuple]] = {
             "skin: keep the jaw, chin and moustache region out of tone evening (a generic full-beard prior); the hair guard "
             "already keeps stubble untouched.",
             {},
+        ),
+        "work_height": (
+            I,
+            "skin: work resolution in lines (0 = the source's own). On a taller source the landmarks, the mask and the "
+            "retouch run on a copy at most this tall; the retouch's change (smooth by design) is scaled back up and "
+            "applied to the full-resolution frame under the mask scaled to it. Output stays at the source size and the "
+            "skin_* qa gates measure it there. 1080 makes a 4K take several times faster.",
+            {"minimum": 0, "maximum": 4320},
+        ),
+        "device": (
+            S,
+            "skin: where the per-frame filters run. auto = a GPU through PyTorch when the gpu extra is installed and "
+            "one is found (CUDA, ROCm, Apple MPS), else the NumPy CPU path (also when hardware.accel = cpu); torch = "
+            "PyTorch on its best device, its CPU included; cpu = always the NumPy path. Both give the same frames "
+            "to float32 rounding.",
+            {"enum": ["auto", "cpu", "torch"]},
         ),
     },
     "bokeh": {
@@ -915,6 +1043,40 @@ SPEC: dict[str, dict[str, tuple]] = {
                 "properties": {"template": {"type": S}, "title": {"type": S}, "subtitle": {"type": S}},
             },
         ),
+        "end_screen": (
+            D,
+            "YouTube end screen over the last seconds, in place of the end card: layout (none = the video ends on its "
+            "last shot; video+subscribe or 2videos+subscribe = the areas YouTube Studio's end-screen elements cover stay "
+            "clear), side (where the video element goes in video+subscribe: auto keeps faces out of the element areas), "
+            "hold (5-20 s), title and subtitle (an optional sign-off line above the elements), background (auto = the "
+            "LUMEN backdrop when graphics.backdrop is lumen, else the last shot under a soft grade; last_shot; lumen). "
+            "The element positions and times go to out/meta.json end_screen for placing in YouTube Studio.",
+            {
+                "additionalProperties": False,
+                "properties": {
+                    "layout": {"type": S, "enum": ["none", "video+subscribe", "2videos+subscribe"]},
+                    "side": {"type": S, "enum": ["auto", "left", "right"]},
+                    "hold": {"type": F, "minimum": 5, "maximum": 20},
+                    "title": {"type": S},
+                    "subtitle": {"type": S},
+                    "background": {"type": S, "enum": ["auto", "last_shot", "lumen"]},
+                },
+            },
+        ),
+        "backdrop": (
+            S,
+            "Backdrop of a full-frame card (the end card): plain = the template's own surface; lumen = a looping LUMEN "
+            "shader backdrop in the brand colours behind a translucent surface (`rushes tools install lumen`; style, seed "
+            'and render_height in [generate.providers."local:lumen"]). Without LUMEN the card stays plain, with a notice.',
+            {"enum": ["plain", "lumen"]},
+        ),
+        "avoid_text": (
+            B,
+            "Keep a floating card (a footage credit, a lower third) clear of text inside the B-roll under it (a chart's axis "
+            "labels, a year counter, a legend; read by OCR when tesseract is installed): the card takes another corner, or "
+            "shows only while no such clip is on screen. false = place it as before; qa's card_broll_text gate still reports.",
+            {},
+        ),
         "min_gap": (F, "Seconds at least between two link cards (a mention too soon waits for the next one).", {"minimum": 0}),
         "hold": (F, "Seconds a card stays, clamped to its template's hold window.", {"minimum": 0.5, "maximum": 60}),
     },
@@ -935,25 +1097,35 @@ SPEC: dict[str, dict[str, tuple]] = {
         "inserts": (
             D,
             "Insert name -> { file, phrases, kind, min_s, max_s, min_read_s, window, at_s, years, cumulative, "
-            'playback, overrun, layout, transition_s }, e.g. "map" = { file = "screen-*", phrases = ["the map"] }. '
+            'playback, overrun, layout, transition_s, focus, screen }, e.g. "map" = { file = "screen-*", phrases = ["the map"] }. '
             "file: glob in the take folder (kept out of ingest.main and ingest.cam); phrases: spoken words that place "
             "it (case-insensitive, the last word a prefix); kind: data (a chart or map to read: stays up min_read_s, "
             "eased in and out) or footage; min_s / max_s: span length (default 4 / 14); min_read_s: a data span runs "
-            "on through the next sentences to at least this, or is left out (default 8 for data, -1 = default); "
+            "on through the next sentences to at least this fully visible (fades not counted), or is left out (default 8 for "
+            "data, capped at max_s, -1 = default); any insert whose picture is dense with text, axes or outlines is a "
+            "data visual too and stays up its measured read time (2.5-8 s), above max_s if need be, unless min_read_s is set (0 or more: it wins, for a fast montage); "
             "window: which part of the clip shows: auto (a time hint, a spoken year, the end of a cumulative "
             "animation, else the start), start or end; at_s: clip second the window starts at (-1 = none); years: "
             "[first, last] year the clip runs through, so a spoken year or decade picks the window; cumulative: the "
             "animation builds up to its end (auto shows the end); playback: restart (from the clip start each time) "
             "or continue; overrun: hold (freeze the last frame), slow (stretch the window down to half speed, then "
             "hold) or loop (crossfaded); layout: screen+cam (the speaker in the camoverlay card over it) or screen "
-            "(B-roll only); transition_s: this insert's crossfade (data: 1 s eased; -1 = default).",
+            "(B-roll only); transition_s: this insert's crossfade (data: 0.2 s eased; -1 = default); generate: a prompt "
+            "for a clip made by the generation provider (generate.enabled) when file matches nothing (or is unset), "
+            "generate_s long (default 5 s): kind footage, always screen+cam, labelled generated in broll.json, left "
+            "out when no provider can make it. focus: [x, y, w, h] in clip pixels, the part of a screen recording "
+            "that matters; the picture pushes in on it (broll.focus_fill) clear of the caption band (a <clip>.focus.json "
+            "sidecar of {t, x, y, w, h} entries gives a track instead; this box wins); screen: flat, tilt or fan, this "
+            "insert's entry (default broll.screen).",
             {
                 "additionalProperties": {
                     "type": "object",
                     "additionalProperties": False,
-                    "required": ["file", "phrases"],
+                    "required": ["phrases"],
                     "properties": {
                         "file": {"type": S},
+                        "generate": {"type": S},
+                        "generate_s": {"type": F, "minimum": 1, "maximum": 30},
                         "phrases": {"type": L, "items": {"type": S}},
                         "min_s": {"type": F, "minimum": 0.5},
                         "max_s": {"type": F, "minimum": 0.5},
@@ -967,6 +1139,8 @@ SPEC: dict[str, dict[str, tuple]] = {
                         "playback": {"type": S, "enum": ["restart", "continue"]},
                         "overrun": {"type": S, "enum": ["hold", "slow", "loop"]},
                         "layout": {"type": S, "enum": ["screen+cam", "screen"]},
+                        "focus": {"type": L, "items": {"type": F, "minimum": 0}, "minItems": 4, "maxItems": 4},
+                        "screen": {"type": S, "enum": ["flat", "tilt", "fan"]},
                     },
                 }
             },
@@ -979,6 +1153,14 @@ SPEC: dict[str, dict[str, tuple]] = {
             F,
             "broll: a span never starts within this many seconds of a cut join (it moves to just after it).",
             {"minimum": 0, "maximum": 2},
+        ),
+        "min_on_screen_s": (
+            F,
+            "broll: every span stays on screen at least this long (seconds; 0 = no floor), up to 1.5 s longer for a "
+            "busy or detailed picture, or the insert's min_s when larger. A short span runs on to the next phrase "
+            "boundary or is left out; the broll_min_on_screen gate flags any shorter. With min_gap_s 0, a span that runs "
+            "into the next insert instead cuts straight to it (a montage shot, no floor).",
+            {"minimum": 0, "maximum": 10},
         ),
         "transition_s": (F, "broll: crossfade in and out of each span (seconds, inside the span).", {"minimum": 0, "maximum": 2}),
         "fit": (
@@ -1004,6 +1186,59 @@ SPEC: dict[str, dict[str, tuple]] = {
             F,
             "broll_not_static gate: the longest a still B-roll picture may stay on screen without a push-in (seconds).",
             {"minimum": 0},
+        ),
+        "focus_fill": (
+            F,
+            "broll: a focus box (an insert's focus or its clip's .focus.json) is pushed in on until it fills this share "
+            "of the frame on its binding axis, centred above the caption band, the crop kept inside the clip.",
+            {"minimum": 0.2, "maximum": 0.95},
+        ),
+        "focus_max_scale": (
+            F,
+            "broll: a focus push never scales the picture past this (a tiny box stays small: the "
+            "broll_focus_legible gate says so).",
+            {"minimum": 1, "maximum": 6},
+        ),
+        "focus_speed": (
+            F,
+            "broll: the fastest a focus move may pan (frame widths per second) or zoom (natural-log scale per second) "
+            "on any frame; every move eases in and out.",
+            {"minimum": 0.05, "maximum": 4},
+        ),
+        "focus_min_phone_px": (
+            F,
+            "broll_focus_legible gate: a focus box the push settles on must be at least this wide on a 390 px wide "
+            "phone (0 = off).",
+            {"minimum": 0, "maximum": 390},
+        ),
+        "screen": (
+            S,
+            "broll: how an insert enters: flat (as it is), tilt (the recording plane eases flat from "
+            "broll.screen_max_tilt_deg over 0.6 s) or fan (its top strip and content settle from apart in depth over "
+            "12-20 frames); both over a blurred fill of itself. An insert's own screen wins.",
+            {"enum": ["flat", "tilt", "fan"]},
+        ),
+        "screen_max_tilt_deg": (F, "broll: the tilt entry's starting angle (degrees).", {"minimum": 0, "maximum": 12}),
+    },
+    "transitions": {
+        "style": (
+            S,
+            "How a B-roll insert joins the A-roll: dissolve (the opacity fade of broll.transition_s), cut (no fade), or "
+            "material (a matched seam chosen from the frames: the insert's key region starts on the A-roll's key region, "
+            "a focus box (the insert's focus, else <clip>.focus.json) or the most salient blob, in its colour, and eases to rest while it fades "
+            "up; the way out is the same move backwards). A side whose frames do not match keeps the dissolve.",
+            {"enum": ["dissolve", "cut", "material"]},
+        ),
+        "min_match": (
+            F,
+            "material: the lowest match score (0..1: how clearly both regions stand out, times shape, size and colour "
+            "similarity) that gets a matched seam; below it the side keeps the dissolve. Two focus boxes always match.",
+            {"minimum": 0, "maximum": 1},
+        ),
+        "match_frames": (
+            I,
+            "material: frames a matched seam takes (6-30; at most a third of the span, and a data visual keeps its read time).",
+            {"minimum": 6, "maximum": 30},
         ),
     },
     "layout": {
@@ -1148,6 +1383,15 @@ SPEC: dict[str, dict[str, tuple]] = {
             "longer than idle_s. Counted in max_per_min and min_gap_s; never carries an SFX.",
             {},
         ),
+        "min_cut_step": (
+            F,
+            "moves: the smallest instant scale change at a face cut that reads as a deliberate new framing. A smaller "
+            "one (a 4-6% hard punch, a push-in's reset to wide) reads as an accident and becomes none: a held punch-in "
+            "or cut cover is left out, a move starts from the framing before the cut and eases on; a visible jump cut "
+            "nothing else covers then gets a morph cut (an 8-frame blend across the join, audio untouched). 0 = keep "
+            "the small hard punches.",
+            {"minimum": 0, "maximum": 0.5},
+        ),
         "idle_s": (
             F,
             "moves: with flow, the longest a face piece stays still, and the planned length of one flow move. 0 = the "
@@ -1277,6 +1521,21 @@ SPEC: dict[str, dict[str, tuple]] = {
             "clean = phrase appears; highlight = active word emphasised (vertical formats).",
             {"enum": ["clean", "highlight"]},
         ),
+        "highlight": (
+            S,
+            "What running captions emphasise: spoken = the active word follows the speech word by word (from the "
+            "aligned word times); keywords = the accent_numbers / accent_words marks; both = the active word plus "
+            "the keywords in keyword_colour (an active keyword shows the active colour). Colour only, so the centred "
+            "line never reflows. auto follows style (highlight = spoken, clean = keywords). Shorts always show the "
+            "active word (both keeps the keywords there too).",
+            {"enum": ["auto", "spoken", "keywords", "both"]},
+        ),
+        "keyword_colour": (
+            S,
+            'highlight = both: the keywords\' colour, "#RRGGBB"; empty = a light tint opposite the accent colour, '
+            "distinct from the active word.",
+            {"pattern": "^(#[0-9A-Fa-f]{6})?$"},
+        ),
         "max_chars": (I, "Maximum characters per caption line.", {"minimum": 8, "maximum": 80}),
         "lines": (I, "Lines per caption (1 or 2).", {"minimum": 1, "maximum": 2}),
         "size": (F, "Font size as a share of the frame height.", {"minimum": 0.01, "maximum": 0.2}),
@@ -1359,13 +1618,15 @@ SPEC: dict[str, dict[str, tuple]] = {
         "scrim_opacity": (F, "The scrim's opacity (0..1).", {"minimum": 0, "maximum": 1}),
         "accent_numbers": (
             B,
-            "Running captions, clean style: paint every number (a word with a digit, or a number word such as two or "
-            "ten) in the brand accent colour (#FFD34D without one). The weight never changes, so the line never reflows.",
+            "Running captions, highlight = keywords or both (the clean style): paint every number (a word with a digit, "
+            "or a number word such as two or ten) in the brand accent colour (#FFD34D without one; keyword_colour with "
+            "highlight = both). The weight never changes, so the line never reflows.",
             {},
         ),
         "accent_words": (
             L,
-            'Running captions, clean style: phrases painted in the accent colour wherever a cue holds them whole, e.g. ["a fifth", "sea level rise"].',
+            "Running captions, highlight = keywords or both (the clean style): phrases painted in the accent colour "
+            '(keyword_colour with highlight = both) wherever a cue holds them whole, e.g. ["a fifth", "sea level rise"].',
             {"items": {"type": S}},
         ),
         "emphasis_build": (B, "Emphasis mode: reveal the exact phrase one spoken word at a time.", {}),
@@ -1393,6 +1654,12 @@ SPEC: dict[str, dict[str, tuple]] = {
         "width": (I, "Master width in pixels.", {"minimum": 16, "maximum": 7680}),
         "height": (I, "Master height in pixels.", {"minimum": 16, "maximum": 4320}),
         "fps": (F, "Master frame rate; 0 = keep the source rate.", {"minimum": 0, "maximum": 240}),
+        "upscale": (
+            B,
+            "false = a source smaller than width x height in both directions renders at its own size (same aspect as "
+            "width x height, no side below the source's); true = always render at width x height.",
+            {},
+        ),
         "audio_bitrate": (S, "AAC bitrate of the master (stereo; YouTube recommends 384k).", {}),
         "intro": (S, "Path to an intro clip joined before the edit (empty = none).", {}),
         "outro": (S, "Path to an outro clip joined after the edit (empty = none).", {}),
@@ -1435,6 +1702,11 @@ SPEC: dict[str, dict[str, tuple]] = {
             F,
             "edges_clean gate: the master runs at least this long (s) after its last word, so it never ends on the word.",
             {"minimum": 0},
+        ),
+        "end_card_over_speech": (
+            B,
+            "end_card_clear_of_speech gate as a warning only: allow speech under the end card (a closing line read over it).",
+            {},
         ),
         "tail_max_jump": (
             F,
@@ -1603,7 +1875,100 @@ SPEC: dict[str, dict[str, tuple]] = {
                 },
             },
         ),
+        "score": (
+            D,
+            "Feed-size scorer limits (rushes.thumbs.score): every candidate is measured at 168 px and 320 px wide and "
+            "each measurement is a gate in out/thumbnails.json (readable_at_168, readable_at_320, subject_contrast, "
+            "face_share, saliency_on_focus, headline_words).",
+            {
+                "additionalProperties": False,
+                "properties": {
+                    "ocr": {
+                        "type": S,
+                        "enum": ["auto", "off"],
+                        "description": "auto reads the headline back from each feed-size tile with Tesseract when it is "
+                        "installed (at least half the words must come back); off judges readability by glyph height "
+                        "and contrast only.",
+                    },
+                    "min_text_px_168": {
+                        "type": F,
+                        "minimum": 1,
+                        "description": "Smallest headline glyph height, in pixels of a 168 px wide tile (gate readable_at_168).",
+                    },
+                    "min_text_px_320": {
+                        "type": F,
+                        "minimum": 1,
+                        "description": "Smallest headline glyph height, in pixels of a 320 px wide tile (gate readable_at_320).",
+                    },
+                    "min_text_contrast": {
+                        "type": F,
+                        "minimum": 1,
+                        "maximum": 21,
+                        "description": "WCAG contrast ratio between the glyphs and the pixels right around them at "
+                        "each feed width (gates readable_at_168, readable_at_320).",
+                    },
+                    "min_subject_contrast": {
+                        "type": F,
+                        "minimum": 0,
+                        "description": "Median CIELAB delta E across the subject outline between subject and "
+                        "background at 320 px (gate subject_contrast).",
+                    },
+                    "min_face_share": {
+                        "type": F,
+                        "minimum": 0,
+                        "maximum": 1,
+                        "description": "Share of the frame height the face covers (gate face_share; skipped when the "
+                        "candidate has no face).",
+                    },
+                    "min_saliency_share": {
+                        "type": F,
+                        "minimum": 0,
+                        "maximum": 1,
+                        "description": "Share of the spectral-residual saliency at 320 px that falls on the designed "
+                        "elements: the face and focal panel (the object when there is no face) and the headline "
+                        "(gate saliency_on_focus).",
+                    },
+                    "max_words": {
+                        "type": I,
+                        "minimum": 1,
+                        "maximum": 12,
+                        "description": "Most headline words a candidate may carry (gate headline_words).",
+                    },
+                },
+            },
+        ),
         "count": (I, "Number of thumbnail candidates.", {"minimum": 0, "maximum": 12}),
+        "style": (
+            S,
+            "Thumbnail style: face is the face-led design (the presenter cut out over a plate with a headline); band "
+            "is the headline band (one full-bleed real frame, one solid band, one line of condensed type with up to "
+            "two accent words), for commentary, news, reviews, tips lists and series; auto takes band when no "
+            "presenter frame passes the face gates, else face.",
+            {"enum": ["face", "band", "auto"]},
+        ),
+        "band": (
+            D,
+            "The headline-band style (thumbnails.style = band).",
+            {
+                "additionalProperties": False,
+                "properties": {
+                    "position": {
+                        "type": S,
+                        "enum": ["auto", "top", "bottom"],
+                        "description": "Where the band sits: auto takes the side that covers no face and the least detail.",
+                    },
+                    "series_text": {
+                        "type": S,
+                        "description": "A fixed headline for a recurring series (one line, up to six words); wrap the accent words in asterisks, e.g. 'THIS WEEK IN *CODE*'. Empty: the creative headline.",
+                    },
+                    "accent": {
+                        "type": S,
+                        "pattern": "^(auto|#[0-9a-fA-F]{6})$",
+                        "description": "Accent colour of the keywords: auto takes the frame's dominant saturated hue; #RRGGBB fixes it. Either is lifted towards white until it reaches 7:1 contrast on the band.",
+                    },
+                },
+            },
+        ),
         "width": (I, "Thumbnail width.", {"minimum": 64}),
         "height": (I, "Thumbnail height.", {"minimum": 64}),
         "presenter_source": (
@@ -1611,6 +1976,15 @@ SPEC: dict[str, dict[str, tuple]] = {
             "Presenter source for thumbnail cut-outs: auto prefers a dedicated camera rush with a usable face track, "
             "main uses the primary rush, and cam requests the camera but falls back to main when it is unavailable.",
             {"enum": ["auto", "main", "cam"]},
+        ),
+        "subject_still": (
+            L,
+            "One or more approved stills of the presenter (a deliberate thumbnail photo: good expression, even light). "
+            "Each is checked like a video frame (face found, eyes open and to camera, mouth closed or smiling, sharp face, "
+            "room for the whole head, size) and, when it passes, is used ahead of the take's frames; one that fails is "
+            "left out and the reason is recorded in out/thumbnails.json. Relative paths are read beside the profile, then "
+            "in the take folder. The face is never generated or reshaped.",
+            {"items": {"type": S, "minLength": 1}},
         ),
         "provider_plate": (
             B,
@@ -1625,6 +1999,13 @@ SPEC: dict[str, dict[str, tuple]] = {
             "smile lasts a second or two), then fill by rank within a per-shot and per-sentence share; later relax "
             "steps may score more when the reduced set cannot satisfy the unchanged quality gates.",
             {"minimum": 3, "maximum": 240},
+        ),
+        "work_height": (
+            I,
+            "thumbnails: work resolution in lines (0 = no limit). Candidate frames are decoded and scored at most this "
+            "tall; the frames kept as candidates are extracted again at the source's full resolution for the cut-out "
+            "and the final composite.",
+            {"minimum": 0, "maximum": 4320},
         ),
         "skin_finish": (
             F,
@@ -1661,6 +2042,12 @@ SPEC: dict[str, dict[str, tuple]] = {
             "Picked frames: face-crop focus (variance of the Laplacian) over the take's sharp-face level (90th "
             "percentile); softer faces rank below every sharp one and fail gate frame_flattering.",
             {"minimum": 0, "maximum": 1.5},
+        ),
+        "max_edge_halo": (
+            F,
+            "Largest mean brightness lift (luma 0-255) the composite may show in a 6 px ring just outside the cut-out "
+            "over the plate there: a bright fringe carried over from the source background (gate edge_halo).",
+            {"minimum": 0, "maximum": 255},
         ),
         "defringe_px": (
             F,
@@ -1731,6 +2118,31 @@ SPEC: dict[str, dict[str, tuple]] = {
             {},
         ),
     },
+    "style": {
+        "targets": (
+            D,
+            "Measurable targets of the house style, scored per run by `rushes style-match` (docs/how-to/house-style.md). "
+            "Metric -> { value, tolerance, weight }, e.g. cuts_per_min = { value = 9, tolerance = 1.5 }. value: the "
+            "target; tolerance: how far off still scores full marks (default 15 % of value), the score falls to 0 at "
+            "three tolerances out; weight: its share of the run's score (default 1). Metrics: runtime_s, cuts_per_min, "
+            "mean_piece_s, zooms_per_min, broll_per_min, broll_share, graphics_per_min, sfx_per_min, music_share, "
+            "caption_words_per_cue. Read by no stage: it never changes an edit, only how a run is scored. Empty = no "
+            "targets.",
+            {
+                "propertyNames": {"enum": STYLE_METRICS},
+                "additionalProperties": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["value"],
+                    "properties": {
+                        "value": {"type": F, "minimum": 0},
+                        "tolerance": {"type": F, "minimum": 0},
+                        "weight": {"type": F, "minimum": 0},
+                    },
+                },
+            },
+        ),
+    },
     "llm": {
         "provider": (
             S,
@@ -1773,6 +2185,14 @@ SPEC: dict[str, dict[str, tuple]] = {
         "api_key_env": (S, "Environment variable holding the API key (never put keys in profiles).", {}),
         "timeout": (I, "Request timeout in seconds.", {"minimum": 1}),
         "max_tokens": (I, "Maximum tokens per reply.", {"minimum": 64}),
+        "structured_output": (
+            S,
+            "How a structured call constrains the reply to its JSON Schema: auto = by provider (openai-compatible and "
+            "openai: json_schema, anthropic: tool); json_schema = OpenAI response_format (llama.cpp, vLLM, LM Studio, "
+            "Ollama /v1); grammar = llama.cpp's json_schema field (GBNF); tool = a forced tool call; none = free text, "
+            "validated after. A server that refuses the constraint gets free text, with the reason in the stage record.",
+            {"enum": ["auto", "json_schema", "grammar", "tool", "none"]},
+        ),
     },
 }
 
@@ -1787,6 +2207,16 @@ TOP: dict[str, tuple] = {
         {"items": {"type": S}},
     ),
     "changelog": (L, "One line per edit, newest last, so the format's evolution stays readable.", {"items": {"type": S}}),
+    "locks": (
+        L,
+        'Keys the creator settled for every video (an "always" note writes one); profile explain marks them [locked].',
+        {"items": {"type": S}},
+    ),
+    "provenance": (
+        D,
+        "Where imported values came from: dotted key -> source (written by rushes style import; profile explain shows it).",
+        {"additionalProperties": {"type": S}},
+    ),
 }
 
 BRAND: dict[str, tuple] = {

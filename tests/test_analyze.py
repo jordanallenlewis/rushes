@@ -92,6 +92,21 @@ def test_activity_detects_scene_change(ctx_factory, tmp_path, fake_face):
     assert by_s[2.0] > by_s[1.0] and by_s[2.0] > by_s[3.0]  # the cut is the busiest second
 
 
+@pytest.mark.parametrize("cut", [61, 62, 63, 64, 66, 67])
+def test_scene_frame_is_exact_between_samples(ctx_factory, tmp_path, fake_face, cut):
+    """A cut that is not on a sample time: the 5 fps proxy's nearest-frame sample can already show the next shot, so
+    the refined frame is searched over every source frame either sample can hold, never a frame before the change."""
+    graph = (
+        f"testsrc2=size=320x180:rate=30,trim=end_frame={cut}[a];smptebars=size=320x180:rate=30:d=2[b];[a][b]concat=n=2:v=1:a=0"
+    )
+    main = _clip(tmp_path / "cut.mp4", graph, 4)
+    ctx = _ctx(ctx_factory, main, 4.0, **{"face.engine": "face/fake"})
+    assert run_stage(ctx, load_stages()["analyze"])
+    r = read_artifact(ctx.w("analysis.json"), "analysis")["rushes"]["main"]
+    assert [s["frame"] for s in r["scenes"]] == [cut], r["scenes"]
+    assert r["scenes"][0]["t"] == pytest.approx(cut / 30, abs=1e-3)
+
+
 def test_take_without_face_engine_records_reason(ctx_factory, tmp_path, monkeypatch):
     """Review focus 2: no face extra installed (or no face visible) must not fail the stage."""
     monkeypatch.setattr(FACE, "_engines", {})

@@ -101,6 +101,11 @@ SMILE_TEETH = 0.5  # mouthSmile at or above this, with a wide mouth (MAR <= SMIL
 SMILE_MAR_MAX = 0.18  # a smile spreads the lips: wider than ~5.5x the gap; a taller gap is speech
 SMILE_GRIN_MAR_MAX = 0.45  # with the jaw measured as nearly closed, a smile with teeth may have a tall lip gap
 SMILE_JAW_MAX = 0.12  # and the jaw stays nearly closed (jawOpen); a dropped jaw is mid-word
+# Lips parted past SMILE_MAR_MAX (teeth showing) are a grin only with a strong lip-corner lift and a jaw that stays up.
+# Speech parts the lips too, with a hint of a smile and the jaw dropping. Public NASA take: grins at 23.4 s (mouthSmile
+# 0.76, jawOpen 0.04) and 26.4 s (0.74, 0.07); mid-word at 45.4 s (0.56, 0.05) and 60.8 s (0.51, 0.12).
+SMILE_GRIN_LIFT = 0.65  # mouthSmile needed when the lips are parted past SMILE_MAR_MAX
+SMILE_GRIN_JAW_MAX = 0.10  # jawOpen allowed when the lips are parted past SMILE_MAR_MAX
 UNMEASURED = 0.1  # a frame whose eyes were not measured ranks below every measured one
 LIMITS = {
     "min_eye_open": MIN_EYE_OPEN,
@@ -131,11 +136,15 @@ def relax_steps(limits: dict | None = None) -> list[dict]:
 
 def real_smile(smile: float | None, mar: float | None, jaw: float | None = None) -> bool:
     """Lips apart in a smile (wide mouth, corners up), not mid-word: mouthSmile high, the mouth much wider than its
-    gap is tall, and the jaw nearly closed (when measured)."""
+    gap is tall, and the jaw nearly closed (when measured). Lips parted past ``SMILE_MAR_MAX`` need the stronger
+    corner lift ``SMILE_GRIN_LIFT`` and the jaw under ``SMILE_GRIN_JAW_MAX``, so a mid-word open mouth with a slight
+    smile is not taken for a grin."""
     if smile is None or mar is None or float(smile) < SMILE_TEETH:
         return False
     if jaw is not None:  # the jaw blendshape tells a grin from speech; a grin shows teeth, so its lip gap is tall
-        return float(jaw) <= SMILE_JAW_MAX and float(mar) <= SMILE_GRIN_MAR_MAX
+        if float(mar) <= SMILE_MAR_MAX:
+            return float(jaw) <= SMILE_JAW_MAX
+        return float(mar) <= SMILE_GRIN_MAR_MAX and float(smile) >= SMILE_GRIN_LIFT and float(jaw) <= SMILE_GRIN_JAW_MAX
     return float(mar) <= SMILE_MAR_MAX
 
 
@@ -195,10 +204,18 @@ _WARNED: set[str] = set()
 
 
 # ------------------------------------------------------------------------------------------------- frames
-def grab_rgb(src: Path | str, t: float, w: int = MEASURE_W) -> np.ndarray | None:
-    """The frame at rush time ``t`` as RGB, ``w`` px wide (never upscaled)."""
+def scale_filter(w: int, work_height: int = 0) -> str:
+    """The ffmpeg scale to at most ``w`` px wide (never upscaled), and with ``work_height`` (``thumbnails.work_height``,
+    0 = no limit) also at most that many lines tall, aspect kept."""
+    if work_height <= 0:
+        return f"scale='min({w},iw)':-2"
+    return f"scale='max(2,min(min({w},iw),trunc({int(work_height)}*iw/ih/2)*2))':-2"
+
+
+def grab_rgb(src: Path | str, t: float, w: int = MEASURE_W, work_height: int = 0) -> np.ndarray | None:
+    """The frame at rush time ``t`` as RGB, ``w`` px wide (never upscaled; at most ``work_height`` tall when set)."""
     cmd = ["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{max(0.0, t):.3f}", "-i", str(src), "-frames:v", "1"]
-    cmd += ["-vf", f"scale='min({w},iw)':-2", "-f", "image2pipe", "-c:v", "png", "-"]
+    cmd += ["-vf", scale_filter(w, work_height), "-f", "image2pipe", "-c:v", "png", "-"]
     raw = subprocess.run(cmd, capture_output=True).stdout
     if not raw:
         return None
@@ -319,18 +336,20 @@ def grab_many(
     w: int = MEASURE_W,
     threads: int = 0,
     decode_args: list[str] | None = None,
+    work_height: int = 0,
 ) -> Iterator[tuple[list[float], np.ndarray | None]]:
     """``(times, rgb)`` for every distinct frame behind ``times`` (rush seconds), in frame order: the same pixels as
     ``grab_rgb(src, t, w)`` for each of those times, from **one** sequential decode that keeps only the frames asked
     for (a seek per frame decodes a whole GOP of a 4K rush each time). A variable-rate rush, or a decode that ends
-    early, falls back to one ``grab_rgb`` per remaining time. ``threads``: the decoder's threads (0 = ffmpeg's own)."""
+    early, falls back to one ``grab_rgb`` per remaining time. ``threads``: the decoder's threads (0 = ffmpeg's own).
+    ``work_height``: frames at most this tall as well (0 = no limit)."""
     want = sorted({round(float(t), 3) for t in times})
     if not want:
         return
     fps = _cfr(str(src))
     if fps is None or len(want) == 1:
         for t in want:
-            yield [t], grab_rgb(src, t, w)
+            yield [t], grab_rgb(src, t, w, work_height)
         return
     by_index: dict[int, list[float]] = {}
     for t in want:
@@ -346,7 +365,15 @@ def grab_many(
         "-i",
         str(src),
     ]
-    cmd += ["-map", "0:v:0", "-an", "-vf", f"select='{_select(order)}',scale='min({w},iw)':-2", "-fps_mode", "passthrough"]
+    cmd += [
+        "-map",
+        "0:v:0",
+        "-an",
+        "-vf",
+        f"select='{_select(order)}',{scale_filter(w, work_height)}",
+        "-fps_mode",
+        "passthrough",
+    ]
     cmd += ["-frames:v", str(len(order)), "-f", "image2pipe", "-c:v", "ppm", "-"]
     done = 0
     import tempfile  # noqa: PLC0415
@@ -367,11 +394,11 @@ def grab_many(
             log(f"thumbnails: one decode read {done} of {len(order)} frames ({why or 'the rush ended'}); seeking the rest")
     if done == 0 and decode_args:
         log("thumbnails: hardware candidate decode unavailable; retrying in software")
-        yield from grab_many(src, times, w, threads, [])
+        yield from grab_many(src, times, w, threads, [], work_height)
         return
     for k in order[done:]:  # past the decodable end (or the decode failed): what one seek per time gives
         for t in by_index[k]:
-            yield [t], grab_rgb(src, t, w)
+            yield [t], grab_rgb(src, t, w, work_height)
 
 
 def quality(rgb: np.ndarray) -> dict:
@@ -489,6 +516,7 @@ def cheap_preselect(
     threads: int = 0,
     decode_args: list[str] | None = None,
     on_progress: Callable[[float, str], None] | None = None,
+    work_height: int = 0,
 ) -> tuple[list[tuple[float, float]], list[tuple[float, float]]]:
     """Low-resolution sharpness, neighbour motion and exposure pre-selection.
 
@@ -502,9 +530,9 @@ def cheap_preselect(
     times = sorted(by_time)
     decoded: dict[float, np.ndarray] = {}
     decode = (
-        grab_many(rush, [round(t + offset, 3) for t in times], PRESELECT_W, threads, decode_args)
+        grab_many(rush, [round(t + offset, 3) for t in times], PRESELECT_W, threads, decode_args, work_height)
         if decode_args
-        else grab_many(rush, [round(t + offset, 3) for t in times], PRESELECT_W, threads)
+        else grab_many(rush, [round(t + offset, 3) for t in times], PRESELECT_W, threads, work_height=work_height)
     )
     for keys, rgb in decode:
         if rgb is None:
@@ -649,13 +677,13 @@ def frame_flattering(record: dict | None, limits: dict | None = None) -> tuple[b
     return True, None
 
 
-def frame_scores(src: Path | str, times: list[float], w: int = SCORE_W) -> dict[float, dict]:
+def frame_scores(src: Path | str, times: list[float], w: int = SCORE_W, work_height: int = 0) -> dict[float, dict]:
     """``quality`` of the frame at each rush time (one sequential decode, `grab_many`)."""
     by_key: dict[float, list[float]] = {}
     for t in times:
         by_key.setdefault(round(float(t), 3), []).append(t)
     out = {}
-    for keys, rgb in grab_many(src, list(times), w):
+    for keys, rgb in grab_many(src, list(times), w, work_height=work_height):
         if rgb is not None:
             q = quality(rgb)
             for k in keys:
@@ -1174,12 +1202,14 @@ def pick_frame_scores(
     on_progress: Callable[[float, str], None] | None = None,
     max_candidates: int = 48,
     decode_args: list[str] | None = None,
+    work_height: int = 0,
 ) -> list[dict]:
     """The same picks as :func:`pick_frames`, with the auditable components used to rank every returned frame.
     ``limits``: ``min_eye_open``, ``max_pucker``, ``min_face_sharpness``, ``max_mouth_open`` (``LIMITS`` by default).
     ``need``: how many picks must meet the limits (default ``n``); when fewer do, the limits relax step by step
     (`relax_steps`) and every record carries the ``limits`` and ``relax_step`` it was chosen under. ``threads``: the
-    decoder's threads (0 = ffmpeg's own). ``on_progress(fraction, what)``: called as frames are read and measured."""
+    decoder's threads (0 = ffmpeg's own). ``on_progress(fraction, what)``: called as frames are read and measured.
+    ``work_height`` (``thumbnails.work_height``): every frame decoded for scoring is at most this tall (0 = no limit)."""
     if n <= 0:
         return []
     r = _rush_entry(analysis, rush)
@@ -1203,6 +1233,7 @@ def pick_frame_scores(
                 max_candidates,
                 list(r.get("scenes") or []),
                 decode_args,
+                work_height,
             )
             summary = ", ".join(f"{float(row['t']):.3f}s={float(row['total']):.4f}" for row in picked[:6])
             if summary:
@@ -1217,7 +1248,7 @@ def pick_frame_scores(
         return []
     step = max(1, len(times) // CANDIDATES)
     cand = sorted({snap_to_pause(t, words) for t in times[::step]})
-    scores = frame_scores(rush, [round(t + off, 3) for t in cand])
+    scores = frame_scores(rush, [round(t + off, 3) for t in cand], work_height=work_height)
     bonus = {round(t + off, 3): (PAUSE_BONUS if pause_at(t, words) else 1.0) for t in cand}
     ranked = sorted(scores, key=lambda t: -scores[t]["q"] * bonus.get(t, 1.0))
     selected = _spaced(ranked, n, MIN_GAP_S) or ranked[:1]
@@ -1248,6 +1279,7 @@ def _pick_faces(
     max_candidates: int = 48,
     scenes: list[dict] | None = None,
     decode_args: list[str] | None = None,
+    work_height: int = 0,
 ) -> list[dict]:
     all_faces = faces
     whole_head_faces = whole_head_filter(all_faces)
@@ -1280,6 +1312,7 @@ def _pick_faces(
         threads=threads,
         decode_args=decode_args,
         on_progress=on_progress,
+        work_height=work_height,
     )
     cand = [(lk, t) for lk, t in initial if lk >= MIN_LOOK]
     fallback_cand = list(initial)
@@ -1326,7 +1359,7 @@ def _pick_faces(
         if not by_rush:
             return
         seen[1] += len(by_rush)
-        for keys, rgb in grab_many(rush, list(by_rush), MEASURE_W, threads):
+        for keys, rgb in grab_many(rush, list(by_rush), MEASURE_W, threads, work_height=work_height):
             seen[0] += len(keys)
             if on_progress is not None:  # the first pass is most of the work; refinement adds a little at the end
                 on_progress(min(0.99, seen[0] / max(1, seen[1])), f"measured {seen[0]} of {seen[1]} candidate frames")
@@ -1338,7 +1371,7 @@ def _pick_faces(
 
     def known(t: float) -> None:
         if round(t, 3) not in qual:
-            fill(t, grab_rgb(rush, round(t + off, 3)))
+            fill(t, grab_rgb(rush, round(t + off, 3), work_height=work_height))
 
     def m_at(t: float) -> dict | None:
         known(t)
@@ -1476,6 +1509,7 @@ def _pick_faces(
         # waits for the second pass (it cannot prove a distinct expression, and ranks below every measured frame).
         picks: list[tuple[float, dict, float]] = []
         picked_m: list[dict | None] = []
+        proven: list[bool] = []  # this pick's expression was measured apart from every earlier pick
         for _score, t, m, record, lk in ranked:
             if meas and not m:
                 continue
@@ -1485,6 +1519,7 @@ def _pick_faces(
             ):
                 picks.append((t, record, lk))
                 picked_m.append(m)
+                proven.append(bool(meas) and bool(m) and all(d is not None for d in distances))
             if len(picks) == n:
                 break
         if len(picks) < n:
@@ -1492,6 +1527,7 @@ def _pick_faces(
                 if all(t != old[0] for old in picks) and all(abs(t - old[0]) >= MIN_GAP_S for old in picks):
                     picks.append((t, record, lk))
                     picked_m.append(m)
+                    proven.append(False)  # apart in time only: the stage must still see a different picture
                 if len(picks) == n:
                     break
         if meas and ear:
@@ -1505,7 +1541,8 @@ def _pick_faces(
                 total, better, _m = scored(best, lk, closed_mouth_fallback=closed_fallback)
                 refined.append((best, better, lk) if total > 0 else (t, record, lk))
             picks = refined
-        for _t, record, _lk in picks:
+        for i, (_t, record, _lk) in enumerate(picks):
+            record["expression_distinct"] = proven[i]
             record["limits"] = dict(lim)
             record["relax_step"] = step_i
             if head_cropped:

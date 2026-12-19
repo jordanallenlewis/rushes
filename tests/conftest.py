@@ -20,6 +20,23 @@ os.environ.pop("RUSHES_SERIAL", None)
 # CI runs deterministic only: no test probes a developer's local LLM server (tests that want one turn this on and
 # start their own fake, tests/fake_llm.py)
 os.environ["RUSHES_LLM_DETECT"] = "0"
+# nor does `rushes doctor` start the agent programs (claude, codex, ...) a developer has on PATH
+os.environ["RUSHES_AGENT_DETECT"] = "0"
+# nor do a developer's own device and AI choices (~/.config/rushes/settings.toml) reach a test
+os.environ["RUSHES_SETTINGS"] = str(ROOT / "tests" / "no-settings.toml")
+
+
+def _import_every_stage() -> None:
+    """Stage modules bind media helpers by name when first imported (``from ..media import probe``). Import them all
+    before any test runs: a stage imported for the first time inside a test that monkeypatches ``rushes.media`` would
+    keep that fake for the rest of the worker's session (a profile-builder test's fake probe, with no duration, once
+    made the shared sample run fail at ingest for every later test on its worker)."""
+    from rushes.pipeline import load_stages
+
+    load_stages()
+
+
+_import_every_stage()
 
 
 @pytest.fixture
@@ -29,6 +46,42 @@ def sample_take(tmp_path: Path) -> Path:
     for f in ("take.mp4", "transcript.json"):
         shutil.copy(SAMPLE / f, d / f)
     return d
+
+
+def _part_name(dst: Path) -> Path:
+    """A scratch name beside ``dst`` (same directory, so os.replace is atomic) that keeps its extension for ffmpeg."""
+    return dst.with_name(f".{dst.stem}.{os.getpid()}.part{dst.suffix}")
+
+
+def atomic_copy(src: Path, dst: Path) -> Path:
+    """Copy ``src`` to ``dst`` so a reader sees either nothing or the whole file, never a prefix."""
+    part = _part_name(dst)
+    try:
+        shutil.copy(src, part)
+        os.replace(part, dst)
+    finally:
+        part.unlink(missing_ok=True)
+    return dst
+
+
+def atomic_ffmpeg(dst: Path, *args, input: bytes | None = None) -> Path:  # noqa: A002
+    """Run ffmpeg writing ``dst`` through a temp name in the same directory, then os.replace() it into place, so no
+    test (or ingest) ever probes a half-written container. ``args`` are the ffmpeg arguments up to the output file;
+    ``input`` is fed to ffmpeg's stdin."""
+    import subprocess
+
+    part = _part_name(Path(dst))
+    try:
+        subprocess.run(
+            ["ffmpeg", "-v", "error", "-y", *map(str, args), str(part)],
+            check=True,
+            capture_output=True,
+            input=input,
+        )
+        os.replace(part, dst)
+    finally:
+        part.unlink(missing_ok=True)
+    return Path(dst)
 
 
 def has_ffmpeg() -> bool:
@@ -63,8 +116,11 @@ def _isolated_user_cache(tmp_path, monkeypatch, request):
 
     reset_probes()  # cached local-LLM endpoint answers never cross tests either
     monkeypatch.setenv("RUSHES_LLM_DETECT", "0")
+    monkeypatch.setenv("RUSHES_AGENT_DETECT", "0")
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg-cache"))
     monkeypatch.setenv("RUSHES_CACHE", str(tmp_path / "user-cache"))
+    monkeypatch.setenv("RUSHES_SETTINGS", str(tmp_path / "settings.toml"))
+    monkeypatch.setenv("RUSHES_LEASE_DIR", str(tmp_path / "leases"))  # never the developer's real GPU lease
     real = request.node.get_closest_marker("slow") is not None
     monkeypatch.setenv("RUSHES_MODELS", _REAL_MODELS if real else str(tmp_path / "models"))
     if request.node.get_closest_marker("node") is not None:
@@ -146,7 +202,7 @@ def _build_sample_run(base: Path) -> None:
     take = base / "take"
     take.mkdir(parents=True)
     for f in ("take.mp4", "transcript.json"):
-        shutil.copy(SAMPLE / f, take / f)
+        atomic_copy(SAMPLE / f, take / f)
     calls: list[str] = []
     refuse = _blocked(calls)
     buf = io.StringIO()
@@ -215,3 +271,29 @@ def sample_run(_sample_run_base, tmp_path, monkeypatch) -> SampleRun:
     monkeypatch.setenv("RUSHES_CACHE", str(dst / "usercache"))
     info = json.loads((dst / "session.json").read_text())
     return SampleRun(dst / "take", dst / "out", info["rc"], info["envelope"], info["network"], info["seconds"], dst)
+
+
+def pytest_collection_modifyitems(config, items):
+    """CI sharding without a plugin: RUSHES_TEST_SHARD="2/3" keeps only the second of three deterministic slices.
+
+    Whole files go to the lightest shard first (largest file first, weight = number of tests), so module fixtures stay
+    together and every shard computes the same split. Every test lands in exactly one shard; unset = run everything.
+    """
+    spec = os.environ.get("RUSHES_TEST_SHARD", "")
+    if not spec:
+        return
+    index, count = (int(x) for x in spec.split("/"))
+    assert 1 <= index <= count, f"RUSHES_TEST_SHARD={spec!r}"
+    files: dict[str, list] = {}
+    for item in items:
+        files.setdefault(item.nodeid.split("::")[0], []).append(item)
+    load = [0] * count
+    owner: dict[str, int] = {}
+    for name, its in sorted(files.items(), key=lambda kv: (-len(kv[1]), kv[0])):
+        k = load.index(min(load))
+        owner[name] = k
+        load[k] += len(its)
+    keep = [i for i in items if owner[i.nodeid.split("::")[0]] == index - 1]
+    deselected = [i for i in items if owner[i.nodeid.split("::")[0]] != index - 1]
+    config.hook.pytest_deselected(items=deselected)
+    items[:] = keep

@@ -25,7 +25,8 @@
           "out1": {"type": "number", "minimum": 0},
           "f0": {"type": "integer", "minimum": 0, "description": "first output frame, round(out0 * out_fps) with Python round-half-even; the stored value is authoritative (render cuts by it, never recomputes it)"},
           "f1": {"type": "integer", "minimum": 0, "description": "end output frame (exclusive), round(out1 * out_fps) with Python round-half-even; authoritative: the piece has exactly f1 - f0 frames (always > 0)"},
-          "sids": {"type": "array", "items": {"type": "integer"}}
+          "sids": {"type": "array", "items": {"type": "integer"}},
+          "hold": {"type": "array", "items": {"type": "array", "items": {"type": "integer", "minimum": 0}, "minItems": 2, "maxItems": 2}, "description": "held stretches [k0, k1) as frame offsets inside the piece: kept speech runs on over another shot in the source, so the picture holds the last frame before it (the first after it when it opens the piece) (rushes.holds)"}
         }
       }
     },
@@ -65,7 +66,8 @@
     "edges": {"type": "object", "description": "how the edit begins and ends (cut, words engine): onset, scene_start, scene_end (the next scene start after the last word: the tail stops before it), scene_follows, first_word_t0, voice_end, last_word_t1, sentence_end, lead_s, tail_s, source_end_s, and override (an edge fragment kept by edits.json keep)"},
     "lead_s": {"type": "number", "minimum": 0, "description": "quiet before the first word in the edit (s)"},
     "tail_s": {"type": "number", "description": "from the last word to the end of the last piece (s)"},
-    "tail_pad_s": {"type": "number", "minimum": 0, "description": "seconds the render holds the last picture (silent) after the edit, where the speech runs straight on in the source and leaves no room for cut.tail"},
+    "tail_pad_s": {"type": "number", "minimum": 0, "description": "seconds the render holds the last picture (silent) after the edit, where the speech runs straight on in the source and leaves no room for cut.tail, or for a configured end card's hold.min after the tail beat"},
+    "end_card_at": {"type": "number", "minimum": 0, "description": "output time (s) a configured end card may start: the last word plus the tail beat (cut.tail); the card runs on over the held last picture"},
     "master_offset_s": {"type": "number", "minimum": 0, "description": "seconds the master carries in front of the edit (the held lead-in picture or the render.intro clip); external tracks (SRT/VTT, chapters, CMX/OTIO, runtime) add it"},
     "master_tail_s": {"type": "number", "minimum": 0, "description": "seconds the master carries after the edit (render.outro)"},
     "lead_pad_s": {"type": "number", "minimum": 0, "description": "seconds the render holds the first picture (silent) in front of the edit, joined like an intro (master.json intro_frames), where the source had no room for cut.lead_in"},

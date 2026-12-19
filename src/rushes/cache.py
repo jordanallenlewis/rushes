@@ -12,10 +12,10 @@ import sys
 import tempfile
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 from .contract import RushesError
 
@@ -25,14 +25,38 @@ except ImportError:  # Windows
     fcntl = None  # type: ignore[assignment]
     import msvcrt
 
+T = TypeVar("T")
+
 _CHUNK = 1 << 20
 _SRC: dict[tuple[str, int, int], tuple[str, list[str]]] = {}  # (file, size, mtime_ns) -> (sha, imported modules)
 # These modules control runtime resource use and diagnostics only. Their callers are still fingerprinted, but changing
 # pool sizing or sampling must not invalidate cached media whose bytes are independent of those choices.
-_CODE_FINGERPRINT_EXCLUDE = frozenset({"rushes.compute", "rushes.utilization"})
+# Scheduling only: compute sizing, utilization sampling and the GPU lease (when and where work runs, never its bytes; a
+# busy-GPU fallback keys its result by the engine that ran) re-key no stage.
+_CODE_FINGERPRINT_EXCLUDE = frozenset({"rushes.compute", "rushes.utilization", "rushes.lease", "rushes.toolreport"})
+# The generation layer (rushes#259) keys what it makes itself: every generated asset is cached under the hash of its
+# request (capability, provider, model, prompt, size, seed, settings), and a stage that asks for one carries the
+# generate.* settings in its key. Its transport code (HTTP, polling, auth) never changes the bytes of a given request,
+# so it re-keys no stage, and a stage that only may generate does not carry the whole layer in its code fingerprint.
+_CODE_FINGERPRINT_EXCLUDE_PACKAGES = ("rushes.generate",)
+
+
+def _fingerprinted(module: str) -> bool:
+    if module in _CODE_FINGERPRINT_EXCLUDE:
+        return False
+    return not any(module == p or module.startswith(p + ".") for p in _CODE_FINGERPRINT_EXCLUDE_PACKAGES)
 
 
 def _origin(module: str) -> Path | None:
+    """The source file of ``module``, found without running it. ``find_spec("a.b.c")`` imports ``a.b``, so a name taken
+    from ``from .skin_torch import f`` would load torch here, and a broken torch would end a run that never uses it."""
+    parent, _, name = module.rpartition(".")
+    if parent:
+        package = _origin(parent)
+        if package is None or package.name != "__init__.py":
+            return None  # `name` is a function or constant of a plain module, not a module
+        found = (package.parent / name / "__init__.py", package.parent / f"{name}.py")
+        return next((p for p in found if p.is_file()), None)
     try:
         spec = importlib.util.find_spec(module)
     except (ImportError, ValueError):
@@ -80,7 +104,7 @@ def fingerprint_modules(module: str) -> dict[str, str]:
             continue
         sha, imports = _read_source(path, m)
         seen[m] = sha
-        todo += [n for n in imports if (n == root or n.startswith(root + ".")) and n not in _CODE_FINGERPRINT_EXCLUDE]
+        todo += [n for n in imports if (n == root or n.startswith(root + ".")) and _fingerprinted(n)]
         parent = m.rpartition(".")[0]
         if parent:  # importing a.b.c runs a/__init__ and a/b/__init__
             todo.append(parent)
@@ -180,23 +204,60 @@ def _fsync_dir(d: Path) -> None:
 _UMASK_LOCK = threading.Lock()
 
 
-def _replace(tmp: Path, path: Path, *, attempts: int = 12) -> None:
-    """``os.replace`` that rides out a reader holding ``path`` open on Windows.
+# Windows sharing violations: a reader opening a file while another handle replaces it, or ``os.replace`` onto a file
+# a reader holds open, fails with "Access is denied" (PermissionError) for a moment. Both sides of every atomically
+# written file that is polled while a run writes it (state.json, progress and artifact JSON) ride it out with a short
+# bounded backoff (about 2 s in all). Elsewhere a PermissionError is real and raised at once.
+SHARING_ATTEMPTS = 12
 
-    Windows refuses to replace a file another handle has open ("Access is denied") until that handle closes; readers
-    of state and progress files hold them only for a moment, so retry with a short backoff (about 2 s in all).
-    Elsewhere, and for any other error, this is ``os.replace``.
+
+def _on_windows() -> bool:
+    return sys.platform == "win32"
+
+
+# The retry's clock and platform check are this module's own names, so a test can fake them here without replacing
+# time.sleep or sys.platform for every other thread in the process (a polling thread then spun on the faked sleep).
+_sleep = time.sleep
+
+
+def _sharing_retry(op: Callable[[], T], path: Path, what: str, attempts: int = SHARING_ATTEMPTS) -> T:
+    """``op()``, retried on a Windows sharing violation (PermissionError) up to ``attempts`` times with backoff.
+
+    After the last try the PermissionError is raised again with a message naming the file and the bound.
     """
     delay = 0.005
     for i in range(attempts):
         try:
-            os.replace(tmp, path)
-            return
-        except PermissionError:
-            if sys.platform != "win32" or i == attempts - 1:
+            return op()
+        except PermissionError as e:
+            if not _on_windows():
                 raise
-            time.sleep(delay)
+            if i == attempts - 1:
+                raise PermissionError(
+                    e.errno,
+                    f"{what} {path}: still locked by another reader or writer after {attempts} tries "
+                    f"(Windows sharing violation; {e.strerror or e})",
+                    str(path),
+                ) from e
+            _sleep(delay)
             delay = min(delay * 2, 0.4)
+    raise AssertionError("unreachable")  # pragma: no cover
+
+
+def _replace(tmp: Path, path: Path, *, attempts: int = SHARING_ATTEMPTS) -> None:
+    """``os.replace`` that rides out a reader holding ``path`` open on Windows (see ``_sharing_retry``)."""
+    _sharing_retry(lambda: os.replace(tmp, path), path, "cannot replace", attempts)
+
+
+def read_text_shared(path: str | Path, *, encoding: str | None = None, attempts: int = SHARING_ATTEMPTS) -> str:
+    """``Path.read_text`` for a file another thread or process may be replacing atomically right now.
+
+    On Windows opening ``path`` while ``os.replace`` swaps it in fails with a sharing violation for a moment; retry
+    it like the writer does (``_sharing_retry``). Use it (or ``util.jload``) for state.json and any artifact that is
+    read while a run writes it.
+    """
+    path = Path(path)
+    return _sharing_retry(lambda: path.read_text(encoding=encoding), path, "cannot read", attempts)
 
 
 @contextmanager
@@ -212,9 +273,9 @@ def atomic_write(path: Path) -> Iterator[Path]:
     tmp = Path(name)
     try:
         yield tmp
-        if path.exists():
+        try:  # stat, not exists() then stat(): a concurrent cache GC may delete the target in between (#494)
             mode = path.stat().st_mode & 0o7777
-        else:
+        except FileNotFoundError:
             with _UMASK_LOCK:  # os.umask is process-wide: read it while no other thread can see the 0 (ADR 0020)
                 umask = os.umask(0)
                 os.umask(umask)
@@ -265,12 +326,52 @@ def file_lock(path: Path) -> Iterator[None]:
         os.close(fd)
 
 
+# A run started by ``rushes serve`` inherits the folder's lock, already taken by the server when it accepted the run
+# (so no delete or second run can get in between the acceptance and the run's own lock): the open descriptor's number
+# is in this variable, and the first ``RunLock`` of that same file adopts it instead of opening the file again.
+INHERITED_LOCK_ENV = "RUSHES_RUN_LOCK_FD"
+
+
+def _inherited_lock(path: Path) -> int | None:
+    """The inherited descriptor of ``path``'s lock file, or None (no variable, a bad number, another file)."""
+    raw = os.environ.get(INHERITED_LOCK_ENV)
+    if not raw:
+        return None
+    try:
+        fd = int(raw)
+        held, here = os.fstat(fd), os.stat(path)
+    except (ValueError, OSError):
+        return None
+    if (held.st_dev, held.st_ino) != (here.st_dev, here.st_ino):
+        return None
+    os.environ.pop(INHERITED_LOCK_ENV, None)  # adopted once; never handed on to this process's own children
+    os.set_inheritable(fd, False)
+    return fd
+
+
 class RunLock:
-    """Advisory exclusive lock on ``<outdir>/.lock``; a second holder gets ``RushesError("locked")``."""
+    """Advisory exclusive lock on ``<outdir>/.lock``; a second holder gets ``RushesError("locked")``.
+
+    ``transfer()`` (POSIX) hands a taken lock to a child process: the descriptor goes to the child (``pass_fds``) with
+    ``INHERITED_LOCK_ENV`` naming it, the child's own ``RunLock`` of the folder adopts it, and the parent closes its copy
+    without unlocking, so the folder is locked without a gap from the parent's ``__enter__`` until the child is done.
+    """
 
     def __init__(self, outdir: Path):
         self.path = Path(outdir) / ".lock"
         self._fd: int | None = None
+
+    def transfer(self) -> int:
+        """The held descriptor, for ``pass_fds``; this object no longer releases it (``disown`` closes the copy)."""
+        if self._fd is None:
+            raise RuntimeError("RunLock.transfer before __enter__")
+        return self._fd
+
+    def disown(self) -> None:
+        """Close this process's copy of a transferred lock without unlocking: the child's copy keeps it locked."""
+        if self._fd is not None:
+            os.close(self._fd)
+            self._fd = None
 
     def _holder(self) -> str:
         try:
@@ -282,9 +383,11 @@ class RunLock:
 
     def __enter__(self) -> RunLock:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o644)
+        fd = _inherited_lock(self.path) if fcntl is not None else None
+        if fd is None:
+            fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o644)
         try:
-            if fcntl is not None:
+            if fcntl is not None:  # on an inherited descriptor that holds the lock this succeeds at once
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             else:
                 msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)

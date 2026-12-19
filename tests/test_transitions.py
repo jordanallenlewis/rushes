@@ -1,0 +1,199 @@
+"""Matched seams (rushes#297): pure transitions of two frames and t, the region match, focus boxes, the bake and gate."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+
+import numpy as np
+import pytest
+
+from rushes.picture import transitions as T
+
+W, H = 192, 108
+GREY = (90, 90, 90)
+RED = (220, 40, 40)
+
+
+def frame(bg=GREY, box=None, colour=RED, circle=None):  # noqa: ANN001, ANN201
+    f = np.zeros((H, W, 3), np.uint8)
+    f[:] = bg
+    if box:
+        x, y, w, h = box
+        f[y : y + h, x : x + w] = colour
+    if circle:
+        cx, cy, r = circle
+        yy, xx = np.mgrid[0:H, 0:W]
+        f[(xx - cx) ** 2 + (yy - cy) ** 2 <= r * r] = colour
+    return f
+
+
+def iou(p, q) -> float:  # noqa: ANN001
+    left, top = max(p[0], q[0]), max(p[1], q[1])
+    right, bottom = min(p[0] + p[2], q[0] + q[2]), min(p[1] + p[3], q[1] + q[3])
+    inter = max(0.0, right - left) * max(0.0, bottom - top)
+    return inter / (p[2] * p[3] + q[2] * q[3] - inter)
+
+
+A = frame(box=(20, 30, 40, 30))  # a red panel on the left
+B = frame(bg=(30, 30, 60), box=(120, 50, 48, 36), colour=(230, 60, 50))  # a similar panel on the right, darker scene
+
+
+def seam() -> T.Seam:
+    s = T.choose(T.salient_region(A), T.salient_region(B), 0.3)
+    assert s is not None
+    return s
+
+
+def test_enter_and_leave_are_exact_at_the_ends() -> None:
+    s = seam()
+    assert np.array_equal(T.enter(A, B, 0.0, s), A)
+    assert np.array_equal(T.enter(A, B, 1.0, s), B)
+    assert np.array_equal(T.leave(B, A, 0.0, s), B)
+    assert np.array_equal(T.leave(B, A, 1.0, s), A)
+    mid = T.enter(A, B, 0.5, s)
+    assert not np.array_equal(mid, A) and not np.array_equal(mid, B)
+
+
+def test_salient_region_finds_the_shape() -> None:
+    r = T.salient_region(A)
+    assert r is not None
+    assert iou((r.x, r.y, r.w, r.h), (20 / W, 30 / H, 40 / W, 30 / H)) > 0.6
+    assert r.colour[0] > 150 and r.colour[1] < 100  # red
+    c = T.salient_region(frame(circle=(140, 60, 20), colour=(250, 240, 80)))
+    assert c is not None and abs(c.centre[0] - 140 / W) < 0.05 and abs(c.centre[1] - 60 / H) < 0.05
+
+
+def test_flat_frame_has_no_region_and_no_seam() -> None:
+    assert T.salient_region(frame()) is None
+    assert T.choose(T.salient_region(frame()), T.salient_region(B), 0.0) is None
+
+
+def test_match_scoring_and_threshold() -> None:
+    a, b = T.salient_region(A), T.salient_region(B)
+    s = T.match_score(a, b)
+    assert 0.3 < s <= 1.0
+    # a thin bar of another colour is a worse match for the panel than the panel-like shape
+    bar = T.salient_region(frame(bg=(30, 30, 60), box=(10, 50, 170, 6), colour=(40, 200, 90)))
+    assert T.match_score(a, bar) < s
+    assert T.choose(a, b, s) is not None  # at the threshold: matched
+    assert T.choose(a, b, s + 0.01) is None  # above it: the side keeps its plain transition
+
+
+def test_seam_starts_on_the_outgoing_region() -> None:
+    """Early in the seam the insert's panel is drawn over the A-roll panel; at rest it is back in its own place."""
+    s = seam()
+    m = T.transform(0.0, s, (W, H))
+    bx, by = s.b.centre
+    p = m @ np.array([bx * W, by * H, 1.0])
+    assert abs(p[0] / W - s.a.centre[0]) < 1e-6 and abs(p[1] / H - s.a.centre[1]) < 1e-6
+    assert np.allclose(T.transform(1.0, s, (W, H)), [[1, 0, 0], [0, 1, 0]])
+    rgb, alpha = T.layer(B, 0.05, s)
+    ax, ay = (round(v) for v in (s.a.centre[0] * W, s.a.centre[1] * H))
+    assert alpha[ay, ax] > 0
+    assert rgb[ay, ax][0] > 150  # the panel's red covers the A-roll panel
+
+
+def test_colour_eases_from_the_outgoing_colour() -> None:
+    s = seam()
+    rgb0, _ = T.layer(B, 1e-6, s)
+    ax, ay = (round(v) for v in (s.a.centre[0] * W, s.a.centre[1] * H))
+    # at the start the insert's region carries the A-roll region's colour (within rounding)
+    assert np.allclose(rgb0[ay, ax].astype(float), s.a.colour, atol=6)
+
+
+def test_focus_boxes_map_box_to_box() -> None:
+    green = frame(bg=(10, 10, 10), box=(100, 20, 60, 40), colour=(20, 200, 40))
+    a = T.focus_region(A, (20 / W, 30 / H, 40 / W, 30 / H))
+    b = T.focus_region(green, (100 / W, 20 / H, 60 / W, 40 / H))
+    assert a.source == b.source == "focus"
+    s = T.choose(a, b, 0.99)  # colours differ, the author's boxes still match
+    assert s is not None and s.score == 1.0
+    assert np.array_equal(T.enter(A, green, 0.0, s), A) and np.array_equal(T.enter(A, green, 1.0, s), green)
+    too_small = T.focus_region(green, (0.5, 0.5, 0.01, 0.01))
+    assert T.choose(T.focus_region(A, (0, 0, 1, 1)), too_small, 0.0) is None  # beyond MAX_SCALE
+
+
+def test_focus_boxes_come_from_the_one_focus_loader(tmp_path) -> None:  # noqa: ANN001
+    """Seams read focus boxes through rushes.broll_focus (one parser): the profile box wins over the sidecar, each
+    box holds until the next, and it lands in the output through the fit and the clip's move on that frame."""
+    from rushes import broll_focus as F
+    from rushes.stages.broll import _focus_box
+
+    clip = tmp_path / "ui.mp4"
+    clip.write_bytes(b"")
+    (tmp_path / "ui.focus.json").write_text(
+        json.dumps([{"t": 2.0, "x": 960, "y": 540, "w": 384, "h": 216}, {"t": 0.0, "x": 192, "y": 108, "w": 384, "h": 216}])
+    )
+    entries, source = F.track(None, clip)
+    assert source == "ui.focus.json"
+    still = (1.0, 0.5, 0.5)
+    assert _focus_box(entries, 1.0, (1920, 1080), None, "pad", (1920, 1080), still) == pytest.approx((0.1, 0.1, 0.2, 0.2))
+    assert _focus_box(entries, 9.0, (1920, 1080), None, "pad", (1920, 1080), still) == pytest.approx((0.5, 0.5, 0.2, 0.2))
+    # a 4:3 clip fitted inside 16:9 (pillarbox), and pushed in 2x about the centre
+    assert _focus_box(entries, 0.0, (1440, 1080), None, "pad", (1920, 1080), still)[0] == pytest.approx(0.125 + 0.75 * 192 / 1440)
+    assert _focus_box(entries, 9.0, (1920, 1080), None, "pad", (1920, 1080), (2.0, 0.5, 0.5)) == pytest.approx(
+        (0.5, 0.5, 0.4, 0.4)
+    )
+    profile, src = F.track([0, 0, 960, 540], clip)
+    assert src == "profile"
+    assert _focus_box(profile, 5.0, (1920, 1080), None, "pad", (1920, 1080), still) == pytest.approx((0.0, 0.0, 0.5, 0.5))
+    assert _focus_box(F.track([0, 0, 0, 0], clip)[0], 0.0, (1920, 1080), None, "pad", (1920, 1080), still) is None
+
+
+def test_seam_frames_range() -> None:
+    assert T.seam_frames(12, 300) == 12
+    assert T.seam_frames(100, 300) == T.MAX_FRAMES
+    assert T.seam_frames(12, 24) == 8  # a third of the span
+    assert T.seam_frames(12, 15) == 0  # too short for a matched seam
+
+
+def test_default_style_is_dissolve() -> None:
+    from rushes.profiles import load
+
+    assert load("talking-head").get("transitions.style") == "dissolve"  # the output without the key is unchanged
+
+
+def test_broll_seams_gate() -> None:
+    from rushes.stages.broll import broll_gates
+
+    span = {"id": "broll:a", "f0": 0, "f1": 90, "out0": 0.0, "out1": 3.0}
+    gates, info = broll_gates({"fps": 30, "spans": [span]})
+    assert "broll_seams" not in gates  # no matched seam: the gate is not judged (dissolve output unchanged)
+    ok = span | {"seams": {"in": {"frames": 12}, "out": {"frames": 12}}}
+    gates, info = broll_gates({"fps": 30, "spans": [ok]})
+    assert gates["broll_seams"] and info["broll_seams"] == 2
+    bad = span | {"seams": {"in": {"frames": 40}}}
+    gates, info = broll_gates({"fps": 30, "spans": [bad]})
+    assert not gates["broll_seams"] and info["broll_bad_seams"][0]["side"] == "in"
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="no ffmpeg")
+def test_bake_seams_writes_alpha_and_keeps_frames(tmp_path) -> None:  # noqa: ANN001
+    from rushes.media import output_colour
+    from rushes.stages.broll import bake_seams, clip_rgb
+
+    n, fps = 30, 30.0
+    clip = tmp_path / "span-0000.mkv"
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"color=c=red:s={W}x{H}:r=30", "-frames:v", str(n)]
+        + ["-c:v", "ffv1", "-pix_fmt", "yuv420p", str(clip)],
+        check=True,
+    )
+    colour = output_colour(None)
+    bs = clip_rgb(clip, 0, 8, (W, H), colour)
+    s = seam()
+    head = [T.layer(bs[k], k / 8, s) for k in range(8)]
+    tail = [T.layer(bs[k], 1.0 - (k + 1) / 8, s) for k in range(8)]
+    bake_seams(clip, n, fps, "30", colour, head, tail)
+    raw = subprocess.run(
+        ["ffmpeg", "-v", "error", "-i", str(clip), "-vf", "alphaextract,format=gray", "-f", "rawvideo", "-"],
+        capture_output=True,
+        check=True,
+    ).stdout
+    alpha = np.frombuffer(raw, np.uint8).reshape(-1, H, W)
+    assert alpha.shape[0] == n
+    assert alpha[0].max() == 0  # the first frame is all A-roll
+    assert alpha[n // 2].min() >= 250  # the middle is the insert, opaque
+    assert alpha[-1].max() == 0  # and the last frame is back on the A-roll

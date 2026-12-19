@@ -179,11 +179,39 @@ def test_capped_work_resolution_matches_full_resolution_retouch():
         1,
     ).astype(np.float32)
     mask = np.dstack([mask, mask])
-    reference = retouch_layer_reference(stored, mask, face_w, 0.5, 0.7)[0]
-    current = retouch_layer(stored, mask, face_w, 0.5, 0.7)[0]
+    reference, ref_layer, ref_box, _ = retouch_layer_reference(stored, mask, face_w, 0.5, 0.7)
+    current, cur_layer, cur_box, _ = retouch_layer(stored, mask, face_w, 0.5, 0.7)
+    assert ref_box == cur_box
+    assert float(np.abs(ref_layer - cur_layer).max()) <= 0.1  # the correction field itself: within a tenth of a code
+    # Written through the same fixed dither, a field difference of a few hundredths of a code flips a sample by one
+    # code with about that probability (plain rounding did the same, only at the half-code crossings).
     delta = np.abs(reference.astype(np.int16) - current.astype(np.int16))
     assert delta.max() <= 1
-    assert np.percentile(delta, 99.9) == 0
+    assert float((delta > 0).mean()) <= 0.01
+
+
+def test_dither_round_writes_a_sub_code_change_without_hard_edged_plateaus():
+    """Issue 89: a smooth retouch of a fraction of a code, rounded plainly, becomes flat one-code plateaus whose borders
+    are hard lines. The dithered rounding averages to the computed change over a few pixels, has no long contour, keeps
+    unchanged samples exactly, and uses the same pattern for the same frame position."""
+    from rushes.picture.skin import dither_round
+
+    h, w = 96, 256
+    base = np.full((h, w), 120.0, np.float32)
+    change = np.tile(np.linspace(0.0, 0.9, w, dtype=np.float32), (h, 1))  # a smooth ramp from 0 to 0.9 codes
+    plain = np.rint(base + change) - base
+    dithered = dither_round(base + change, 40, 300) - base
+    # plain rounding: one hard step from 0 to 1 at 0.5 codes, a straight vertical contour down the whole height
+    steps = np.abs(np.diff(plain, axis=1)) > 0
+    assert steps.any(axis=1).all() and int(steps.sum(axis=1).max()) == 1
+    # dithered: the local mean follows the ramp (no step), every sample is within one code of the base
+    local = ndi.uniform_filter(dithered, 8, mode="nearest")
+    assert float(np.abs(local - change)[:, 8:-8].max()) < 0.2
+    assert set(np.unique(dithered)) <= {0.0, 1.0}
+    assert np.array_equal(dither_round(base, 40, 300), base)  # no change stays exactly the source
+    assert np.array_equal(dither_round(base + change, 40, 300), dithered + base)  # fixed pattern per position
+    negative = dither_round(base - change, 0, 0) - base
+    assert abs(float(negative.mean()) + float(change.mean())) < 0.02
 
 
 def test_protect_beard_keeps_the_lower_face_out_of_tone_evening():
@@ -766,6 +794,119 @@ def test_piece_concurrency_follows_the_cpu_share():
     assert piece_concurrency(PIECE_THREADS * 2, 10) == 2
     assert piece_concurrency(64, 10) == PIECES_AT_ONCE
     assert piece_concurrency(64, 2) == 2 and piece_concurrency(64, 0) == 1
+
+
+def test_pieces_at_once_fit_the_memory_left():
+    """A 4K piece is several GB (an out-of-memory took the host down when four ran at once with the GPU path): the
+    pieces in flight are bounded by the memory this process may still take, not only by its cores."""
+    from rushes.stages.skin import MEMORY_SHARE, PIECE_GB_4K, memory_concurrency, piece_memory_gb
+
+    k4 = (3840, 2160)
+    assert piece_memory_gb(k4) == PIECE_GB_4K["numpy"]
+    assert piece_memory_gb(k4, processes=True) == PIECE_GB_4K["process"]
+    assert piece_memory_gb((1920, 1080), processes=True) == PIECE_GB_4K["process"] / 4  # scales with the pixels
+    per = piece_memory_gb(k4, processes=True)
+    assert memory_concurrency(4, per, headroom_gb=64.0) == 4  # plenty left: the cores decide
+    assert memory_concurrency(4, per, headroom_gb=per * 2 / MEMORY_SHARE) == 2
+    assert memory_concurrency(4, per, headroom_gb=1.0) == 1  # never below one piece
+    # measured: four NumPy 4K pieces peaked at 16.9 GB in a 17 GB cgroup that had ~12.5 GB left when they started
+    assert memory_concurrency(4, piece_memory_gb(k4), headroom_gb=12.5) == 3
+
+
+def test_a_shared_memory_gpu_counts_its_buffers_against_host_ram(monkeypatch):
+    """An integrated GPU (an APU under ROCm) allocates from host RAM outside the process's RSS: its buffers are added."""
+    import types
+
+    import rushes.stages.skin as mod
+
+    dev = types.SimpleNamespace(type="cuda")
+    monkeypatch.setattr(mod, "shared_memory_gpu", lambda device: device is dev)
+    k4 = (3840, 2160)
+    assert mod.piece_memory_gb(k4, device=dev, processes=True) == mod.PIECE_GB_4K["process"] + mod.SHARED_GPU_GB_4K
+    monkeypatch.undo()
+    assert mod.shared_memory_gpu(None) is False
+    assert mod.shared_memory_gpu(types.SimpleNamespace(type="cpu")) is False
+    assert mod.shared_memory_gpu(types.SimpleNamespace(type="mps")) is True  # Apple: unified memory
+    mps = types.SimpleNamespace(type="mps")
+    assert mod.piece_memory_gb(k4, device=mps, processes=True) == mod.PIECE_GB_4K["process"] + mod.SHARED_GPU_GB_4K
+
+
+def test_a_shared_memory_gpu_gets_a_hard_cap(monkeypatch):
+    """On a GPU that shares host RAM the PyTorch allocator is capped (its pages are charged to no cgroup); a dedicated
+    GPU or no GPU is left alone."""
+    import sys
+    import types
+
+    import rushes.hardware as hw
+    from rushes.stages.skin import SHARED_GPU_CAP_GB_4K, SHARED_GPU_GB_4K, shared_gpu_cap_gb
+
+    assert shared_gpu_cap_gb((3840, 2160)) == SHARED_GPU_CAP_GB_4K > 2 * SHARED_GPU_GB_4K  # room for a transient buffer
+    assert shared_gpu_cap_gb((640, 360)) == 1.0  # never below 1 GB
+    calls = []
+    cuda = types.SimpleNamespace(
+        get_device_properties=lambda d: types.SimpleNamespace(total_memory=32 * 1024**3, is_integrated=True),
+        set_per_process_memory_fraction=lambda frac, d: calls.append((frac, d)) if isinstance(d, int) else 1 / 0,
+        current_device=lambda: 0,
+    )
+    monkeypatch.setitem(sys.modules, "torch", types.SimpleNamespace(cuda=cuda, version=types.SimpleNamespace(hip="7.2")))
+    dev = types.SimpleNamespace(type="cuda", index=None)  # torch.device("cuda"): the setter needs an index
+    assert hw.cap_shared_gpu_memory(dev, 8.0) == 0.25 and calls == [(0.25, 0)]
+    assert hw.cap_shared_gpu_memory(None, 8.0) is None
+    big = types.SimpleNamespace(  # a large unified-memory machine: the cap is the requested size, not a floor above it
+        get_device_properties=lambda d: types.SimpleNamespace(total_memory=512 * 1024**3, is_integrated=True),
+        set_per_process_memory_fraction=lambda frac, d: calls.append((frac, d)),
+        current_device=lambda: 0,
+    )
+    monkeypatch.setitem(sys.modules, "torch", types.SimpleNamespace(cuda=big, version=types.SimpleNamespace(hip=None)))
+    assert hw.cap_shared_gpu_memory(dev, 1.0) == 1 / 512
+    mps_calls = []
+    mps = types.SimpleNamespace(recommended_max_memory=lambda: 64 * 1024**3, set_per_process_memory_fraction=mps_calls.append)
+    monkeypatch.setitem(sys.modules, "torch", types.SimpleNamespace(mps=mps))
+    assert hw.cap_shared_gpu_memory(types.SimpleNamespace(type="mps"), 16.0) == 0.25 and mps_calls == [0.25]
+    discrete = types.SimpleNamespace(  # a 24 GB discrete AMD GPU on a 32 GB host: the driver says not integrated
+        get_device_properties=lambda d: types.SimpleNamespace(total_memory=24 * 1024**3, is_integrated=0),
+        set_per_process_memory_fraction=lambda frac, d: calls.append((frac, d)),
+        current_device=lambda: 0,
+    )
+    monkeypatch.setitem(sys.modules, "torch", types.SimpleNamespace(cuda=discrete, version=types.SimpleNamespace(hip="7.2")))
+    monkeypatch.setattr(hw, "total_ram_gb", lambda *a: 32.0)
+    n = len(calls)
+    assert hw.shared_memory_gpu(dev) is False and hw.cap_shared_gpu_memory(dev, 8.0) is None and len(calls) == n
+    monkeypatch.setattr(hw, "shared_memory_gpu", lambda device: False)  # a dedicated GPU: untouched
+    assert hw.cap_shared_gpu_memory(dev, 8.0) is None and len(calls) == 2
+
+
+@ffmpeg_only
+def test_low_memory_retouches_one_piece_at_a_time(ctx_factory, tmp_path, fake_models, monkeypatch):
+    """With little memory left the stage runs the pieces one at a time even when the cores allow more."""
+    import threading
+    import time
+
+    import rushes.hardware as hw
+    import rushes.stages.skin as mod
+
+    main = _face_clip(tmp_path / "take.mkv", 40)
+    spans = [(0.0, 0.3), (0.35, 0.6), (0.65, 1.0), (1.05, 1.3)]
+    monkeypatch.setattr(mod, "piece_concurrency", lambda budget, pieces: min(3, pieces))
+    monkeypatch.setattr(hw, "mem_headroom_bytes", lambda *a, **k: 64 * 1024**2)  # 64 MB left
+    live, peak, lock = [0], [0], threading.Lock()
+    real = mod._retouch_piece
+
+    def counted(*a, **k):  # noqa: ANN002, ANN003, ANN202
+        with lock:
+            live[0] += 1
+            peak[0] = max(peak[0], live[0])
+        try:
+            time.sleep(0.2)
+            return real(*a, **k)
+        finally:
+            with lock:
+                live[0] -= 1
+
+    monkeypatch.setattr(mod, "_retouch_piece", counted)
+    ctx, _ = _ctx(ctx_factory, main, 1.33, spans)
+    assert run_stage(ctx, load_stages()["skin"])
+    assert peak[0] == 1
 
 
 @ffmpeg_only

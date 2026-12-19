@@ -6,13 +6,13 @@
 
 Produces a word-timed transcript in master-audio time, then groups the words into sentences. A sentence ends at `.`, `?` or `!`, or at a long pause after at least four words, because unscripted speech runs on. Later stages cut, caption and chapter by sentence id, so this stage defines the units the whole pipeline works with.
 
-## v0.1 status
+## Status
 
-**Full.** Three engines work: whisper.cpp, faster-whisper, and a sidecar transcript you supply. On the roadmap: WhisperX forced alignment (tighter word boundaries and speaker labels) and Parakeet through onnx-asr (a CPU-friendly engine that leaves the GPU free).
+**Full.** Three engines work: whisper.cpp, faster-whisper, and a sidecar transcript you supply. English words can be force-aligned on the audio for tighter boundaries (`transcribe.align`, below). Planned: speaker labels, and Parakeet through onnx-asr (a CPU-friendly engine that leaves the GPU free).
 
 ## Why this tool
 
-- **whisper.cpp** (MIT, Whisper weights MIT) runs on every hardware profile and is the default when a model is configured. `large-v3-turbo` is the recommended model.
+- **whisper.cpp** (MIT, Whisper weights MIT) runs on every hardware profile and is the default when a model is configured. `large-v3-turbo` is the recommended model. When the words will not be CTC-aligned (`transcribe.align` resolves to `none`), Rushes asks whisper-cli for DTW token times (`-dtw <preset>` from the model file name, with `-nfa`, since whisper.cpp v1.9.6 turns DTW off when flash attention is on): on 120 s of the public-domain NASA interview (small.en) word starts moved from a median 320 ms (p90 965 ms) to 160 ms (p90 370 ms) off the CTC onsets. A model file whose name does not say which Whisper it is (no `ggml-small.en.bin`-style name) keeps the heuristic times, with a log line.
 - **faster-whisper** (MIT) is the Python fallback: CPU int8, or CUDA float16. A remainder window under 2 mel frames at the end of the audio (left when a segment ends just before the end) is too short to align and gets no words.
 - **Sidecar** lets you reuse a transcript you already trust.
 
@@ -20,7 +20,7 @@ Alternatives:
 
 | Tool | Licence | Note |
 |---|---|---|
-| WhisperX | BSD-2-Clause (alignment models vary) | Roadmap: word alignment and diarization. |
+| WhisperX | BSD-2-Clause (alignment models vary) | Not used: Rushes has its own word alignment (`transcribe.align`). Candidate for speaker labels. |
 | Parakeet TDT 0.6B v3 via onnx-asr | MIT code; weights CC-BY-4.0 | Roadmap: CPU ASR. Weights need attribution. |
 | CrisperWhisper | Code MIT; weights CC-BY-NC-4.0 | Plugin only (non-commercial weights). Keeps verbatim fillers ("um"). Opt-in on the roadmap, never a default. |
 
@@ -34,13 +34,16 @@ Whisper models tend to drop fillers and repeats, so filler handling does not rel
 |---|---|---|
 | `transcribe.engine` | `"auto"` | `auto` uses a sidecar file if present, else whisper.cpp (when `whisper-cli` and a model are configured), else faster-whisper, else none. Also `whisper.cpp`, `faster-whisper`, `sidecar`, `none`. |
 | `transcribe.model` | `"small"` | faster-whisper model name (tiny, base, small, medium, large-v3, large-v3-turbo, distil-*). |
+| `transcribe.english_only` | `true` | With `transcribe.language = en`, faster-whisper loads the English-only model of `tiny`, `base`, `small` or `medium` (`small` -> `small.en`; on a generated names-heavy clip with the same vocabulary its word error rate was 0.214 against 0.286). `false`: the multilingual model as named. `transcribe.json` `model` says which ran. Every model name the built-in profiles load is pinned to a Hugging Face commit, so a run gets the weights Rushes was tested with. |
 | `transcribe.whisper_cpp_model` | `""` | Path to a ggml model for whisper.cpp. The environment variable `RUSHES_WHISPER_MODEL` overrides it. |
 | `transcribe.language` | `"en"` | Spoken language code, or `auto`. |
+| `transcribe.vocabulary` | `[]` | Names and terms the recogniser should spell right. Sent with the `lint.proper` spellings to every 30 s window (faster-whisper `hotwords`, whisper.cpp `--prompt` with `--carry-initial-prompt`); at most 40 terms. Listed in `transcribe.json` `vocabulary`. |
+| `transcribe.batched` | `"auto"` | faster-whisper batched decoding (`BatchedInferencePipeline`) over speech clips of at most 30 s, found with faster-whisper's own VAD and padded by 400 ms so short fillers stay in. `auto`: on CUDA only (on a CPU it was slower than decoding one window after another); `on`; `off`. `transcribe.json` `decode` says which ran. |
 | `transcribe.sentence_gap` | `1.6` | A pause longer than this (seconds) also ends a sentence once it has 4 or more words. |
 | `transcribe.verbatim` | `"auto"` | `on`: prime the recogniser with a disfluent prompt so it writes fillers ("uh", "um") down instead of dropping them and stretching the next word over them. `auto`: on when `cut.fillers`, `cut.repeats` or `cut.false_starts` is `remove`. `off`. No prompt for `transcribe.language = auto` (a prompt in one language would steer the detection). |
 | `transcribe.align` | `"auto"` | `ctc`: force-align the words on the audio (wav2vec2-base-960h, Apache-2.0, on onnxruntime; English), 20 ms word onsets. `none`: the recogniser's times. `auto`: `ctc` when word-level trims are on and the model is fetched (for a `.srt`/`.vtt` sidecar too; a JSON sidecar's times are taken as exact). |
 | `hardware.accel` | `"auto"` | Used to pick the faster-whisper device. |
-| `lint.proper` | `{}` | Spelling fixes applied to words: lower-case word to correct form. |
+| `lint.proper` | `{}` | Spelling fixes applied to words: lower-case word to correct form. The correct forms also go to the recogniser as vocabulary. |
 
 Environment: `RUSHES_WHISPER_BIN` (path to `whisper-cli`), `RUSHES_WHISPER_MODEL`, `RUSHES_MODELS` (faster-whisper model download folder).
 
@@ -50,7 +53,7 @@ Environment: `RUSHES_WHISPER_BIN` (path to `whisper-cli`), `RUSHES_WHISPER_MODEL
 - `work/words.json`: `{schema, words: [{i, w, t0, t1}]}`.
 - `work/sentences.json`: `{schema, sentences: [{id, w0, w1, t0, t1, text}]}`.
 - `work/transcript.txt`: one line per sentence, `[id] start-end text`. Use this to read sentence ids for `edits.json`.
-- `work/transcribe.json`: engine used, counts, `timing` (`aligned`, `asr`, `sidecar`, `none`), `verbatim` and, when aligned, `alignment` (`words`, `aligned`, `coverage`, `unaligned_s`, `spread_s`). Aligned words keep the recogniser's times in `asr_t0`/`asr_t1`. `unheard` lists words the recogniser wrote that the audio does not hold (alignment found no letters for them where they would be, and every word around them aligns without them; a misheard word is never dropped): they are left out of `words.json`, so no caption, trim, chapter or description shows them. `work/voice16.wav` is the 16 kHz copy fed to the engine.
+- `work/transcribe.json`: engine used, counts, `timing` (`aligned`, `asr`, `sidecar`, `none`), `verbatim`, `dtw` (the whisper.cpp DTW preset used, or null for heuristic times; only when not CTC-aligned) and, when aligned, `alignment` (`words`, `aligned`, `coverage`, `unaligned_s`, `spread_s`). Aligned words keep the recogniser's times in `asr_t0`/`asr_t1`. `unheard` lists words the recogniser wrote that the audio does not hold (alignment found no letters for them where they would be, and every word around them aligns without them; a misheard word is never dropped): they are left out of `words.json`, so no caption, trim, chapter or description shows them. `work/voice16.wav` is the 16 kHz copy fed to the engine.
 
 Sidecar formats: JSON as `[{"w", "t0", "t1"}]` or `{"words": [...]}`; SRT and VTT cue text is spread evenly across the cue, so word timing from those is approximate.
 
@@ -61,7 +64,21 @@ If no engine is available the stage writes an empty transcript and logs a warnin
 Whisper drops most fillers and stretches the neighbouring words over them; on the README demo take (52.3 s, 11
 fillers, 2 false starts) whisper.cpp large-v3-turbo wrote 0 fillers and drifted up to 1.4 s from the audio. With
 `transcribe.verbatim` it wrote all 11, and the CTC alignment put every word back on its onset. Both are what
-`cut.fillers = "remove"` needs, so both switch on with it (`auto`). Alignment needs onnxruntime (the `align`
+`cut.fillers = "remove"` needs, so both switch on with it (`auto`). Filler cuts need **both**: aligned word times and the
+verbatim prompt, and `auto` sends the prompt only when the words will be aligned. So with `transcribe.align = "none"`
+(or no aligner installed) the recogniser drops the fillers and there is nothing to cut: on the sample take
+(`examples/sample-take`, one "Um."), faster-whisper `tiny`, `base` and `small` all wrote no filler without the prompt
+and all three wrote it with the prompt. The run then says so with a notice, even when no trim was found. The model
+size matters less than the prompt; the default `small` (or larger) is the safe choice for real takes, and `tiny` is
+for quick tests.
+
+The primer and the vocabulary reach **every** 30 s window, not only the first. faster-whisper (1.2.1) with
+`condition_on_previous_text` off resets the prompt after each window, so an initial prompt alone primes only the
+first 30 s; Rushes sends both as `hotwords`, which go into every window's prompt. whisper.cpp gets them as `--prompt`
+with `--carry-initial-prompt`. On a 5-minute public-domain NASA interview (faster-whisper `small`, CPU), the fillers
+written after 0:30 went from 0 of 44 with the initial prompt to 42 of 44; on a generated names-heavy clip the word
+error rate fell from 0.54 to 0.29 with the names as vocabulary. faster-whisper also skips likely hallucinations in
+silences over 2 s (`hallucination_silence_threshold`). Alignment needs onnxruntime (the `align`
 extra, also in `rushes[all]`) and the model, which is in the core set:
 
 ```
@@ -155,7 +172,7 @@ is read and its emissions kept), so about 2.8 GB for an hour; streaming the audi
 | whisper.cpp | cuda, vulkan, metal, rocm, cpu |
 | faster-whisper | cuda, cpu |
 
-whisper.cpp uses whatever backend the `whisper-cli` binary was built with; Rushes does not choose it. For faster-whisper, `hardware.accel = auto` or `cuda` uses a CUDA device when CTranslate2 can see one (float16), otherwise CPU int8. A GPU start-up failure falls back to CPU. Run `rushes doctor` to see what was detected.
+whisper.cpp uses whatever backend the `whisper-cli` binary was built with; Rushes does not choose it. For faster-whisper, `hardware.accel = auto` or `cuda` uses a CUDA device when CTranslate2 can see one (float16), otherwise CPU int8. A GPU start-up failure falls back to CPU. Run `rushes doctor` to see what was detected. whisper.cpp gets at most 4 CPU threads: its threads spin-wait, so on a busy machine more threads stall the decode instead of speeding it up.
 
 ## How to drive it
 

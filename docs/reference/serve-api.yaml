@@ -154,10 +154,141 @@ paths:
         "401": {$ref: "#/components/responses/Unauthorized"}
         "409": {$ref: "#/components/responses/Error"}
         "415": {$ref: "#/components/responses/Error"}
+  /api/ai:
+    get:
+      tags: [serve]
+      summary: "AI services for a profile's [llm], report only: {profile, provider, none, local: {url, model, why, sends, in_use}, providers: [{id, label, sends, key_env, key_set, installed, install, model, in_use}], agents: [rushes doctor agents rows + sends], agent_terms_issue}. key_set says whether the variable is set, never its value"
+      parameters:
+        - {name: profile, in: query, required: false, schema: {type: string, default: talking-head}}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+  /api/ai/test:
+    post:
+      tags: [serve]
+      summary: "One short text request to the local model server or an API provider of the table: {service, ok, sent, message, reply?, profile}. Nothing is sent when the service is not set up (sent false). One test at a time (429)"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [service]
+              additionalProperties: false
+              properties:
+                service: {type: string, description: "local, or a provider id from GET /api/ai"}
+                profile: {type: string, default: talking-head}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "415": {$ref: "#/components/responses/Error"}
+        "429": {$ref: "#/components/responses/Error"}
+  /api/ai/choose:
+    post:
+      tags: [serve]
+      summary: "Use one AI service on this computer from now on: writes llm.* to settings.toml. A provider needs its key's variable set and a model name; the key itself is never read here or written"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [service]
+              additionalProperties: false
+              properties:
+                service: {type: string, description: "none, local, or a provider id from GET /api/ai"}
+                model: {type: string, maxLength: 200}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "415": {$ref: "#/components/responses/Error"}
+  /api/setup:
+    get:
+      tags: [serve]
+      summary: "Whether the first run was finished or skipped on this computer (settings.toml exists): {done}"
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+    post:
+      tags: [serve]
+      summary: "Finish or skip the first run: {done: true}. Writes no choice"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "415": {$ref: "#/components/responses/Error"}
+  /api/setup/check:
+    post:
+      tags: [serve]
+      summary: "A short test of what is chosen: {rows: [{what, where, state: ok|failed|skipped, text}], estimate: {speed, encoder} or null (measured now), ok}. One at a time (429)"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "415": {$ref: "#/components/responses/Error"}
+        "429": {$ref: "#/components/responses/Error"}
+  /api/hardware:
+    get:
+      tags: [serve]
+      summary: "This computer's GPUs and CPU and the worker set up by address: {gpus: [{id, name, memory_gb, backend, usable, why}], gpu: {available, chosen, missing}, cpu: {cores}, worker: {address, name, memory_gb, state: ok|busy|missing, why, chosen} or null, reserve: run|studio, reserved: {studio, run}, programs: {known, big: [{pid, name, mib}]}}"
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+    post:
+      tags: [serve]
+      summary: "Choose the devices Rushes may use and how long the GPU is reserved: writes hardware.* to settings.toml; the answer is GET /api/hardware's. A field left out stays as it is"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                gpu: {type: boolean}
+                worker: {type: boolean}
+                reserve: {type: string, enum: [run, studio]}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "415": {$ref: "#/components/responses/Error"}
+  /api/hardware/release:
+    post:
+      tags: [serve]
+      summary: "Give up every GPU reservation on this computer, whoever holds it: {released, kept}. Stops no run and no other program"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "415": {$ref: "#/components/responses/Error"}
   /api/takes:
     get:
       tags: [serve]
-      summary: "Take folders under --root: [{take, path, videos, profiles, runs: [{profile, outdir, status, master, draft, running}]}]"
+      summary: "Take folders under --root: [{take, path, hidden, videos, profiles, runs: [{profile, outdir, status, master, draft, running, name, name_source, title}]}]"
       responses:
         "200":
           description: envelope, command "serve takes"
@@ -236,6 +367,115 @@ paths:
         "200": {$ref: "#/components/responses/Envelope"}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "404": {$ref: "#/components/responses/Error"}
+  /api/takes/{take}/name:
+    post:
+      tags: [serve]
+      summary: "Rename a project (a run folder): rushes project rename. {take, profile, name, source, title, untitled}"
+      description: |
+        A project's display name is the name given here (stored in the run folder's project.json; it wins over every
+        later automatic title), else the finished video's title (out/meta.json snippet.title, from the package stage),
+        else the take folder's name (untitled). name null or blank drops the manual name. At most 120 characters,
+        one line.
+      parameters: [{$ref: "#/components/parameters/take"}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [profile]
+              properties:
+                profile: {type: string}
+                name: {type: [string, "null"]}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/Error"}
+  /api/takes/{take}/delete:
+    post:
+      tags: [serve]
+      summary: "Delete projects of a take: rushes project delete. {take, dry_run, permanent, bytes, projects: [{profile, name, bytes, trash_id, expires}]}"
+      description: |
+        Moves each run folder (_rushes/<profile>) into the take's trash (_rushes/.trash/<trash_id>), restorable for 7
+        days (POST /restore); then it is deleted (rushes serve empties expired entries at start and hourly; also
+        rushes project trash --empty). The take's footage, edits.json and feedback.json are never touched; links are
+        removed, never followed. bytes is the disk space the projects take (freed for good once the trash empties, or
+        now with permanent). dry_run only reports. A running project (this server's run, from the moment it is
+        accepted, or any process holding the run lock) is 409 locked and nothing is moved; a run of a project being
+        deleted is 409 locked until the delete ends. Any failure (a move, a trash record) puts every project back.
+      parameters: [{$ref: "#/components/parameters/take"}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                profiles: {type: array, items: {type: string}, minItems: 1, maxItems: 64}
+                profile: {type: string, description: "one project (instead of profiles)"}
+                dry_run: {type: boolean, default: false}
+                permanent: {type: boolean, default: false, description: "delete now: no trash, no undo"}
+                hide: {type: boolean, default: false, description: "also remove the take's card from the project list (POST /hide undoes it); the response has hidden: true"}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+  /api/takes/{take}/hide:
+    post:
+      tags: [serve]
+      summary: "Remove a take's card from the project list, or bring it back: rushes project hide|unhide. {take, hidden, changed}"
+      description: |
+        The take is recorded as hidden in Rushes' own index (hidden-takes.json under the user's config folder), never in
+        the take folder: the footage, the runs and every file stay exactly as they were. GET /api/takes keeps listing a
+        hidden take with hidden: true, so a client can offer a Hidden filter. Idempotent: changed says whether anything
+        moved.
+      parameters: [{$ref: "#/components/parameters/take"}]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                hidden: {type: boolean, default: true, description: "false brings the card back"}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/Error"}
+  /api/takes/{take}/restore:
+    post:
+      tags: [serve]
+      summary: "Undo a delete: rushes project restore. {take, profile, trash_id, name, source, title, untitled}"
+      description: 409 locked when a run folder of that profile exists again, or a run of it is live; no run of the
+        profile starts while the restore is under way.
+      parameters: [{$ref: "#/components/parameters/take"}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id]
+              properties:
+                id: {type: string, description: the trash_id the delete returned}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+  /api/trash:
+    get:
+      tags: [serve]
+      summary: "Deleted projects still in the trash under --root: rushes project trash. {trash: [{take, trash_id, profile, name, bytes, trashed_at, expires, expired}], days}"
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
   /api/takes/{take}/upload/{name}:
     put:
       tags: [serve]
@@ -432,6 +672,26 @@ paths:
         "200": {$ref: "#/components/responses/Envelope"}
         "400": {$ref: "#/components/responses/Error"}
         "409": {$ref: "#/components/responses/Error"}
+  /api/takes/{take}/feedback/parse:
+    post:
+      tags: [cli]
+      summary: "rushes feedback parse <take> --text T [--at S] [--id ID] [--propose]: a typed direction as proposed changes {understood, via, changes: [{decision | profile, say, stage, t}], message}; writes no feedback or edits, only the review pack it reads (work/draft/review.json, as GET review-pack does). Body at most 64 KB (413), text at most 2000 characters, at a finite number of seconds, 0 or more"
+      description: >-
+        A small deterministic parser understands longer or shorter by N seconds, remove this, put this back and moving
+        the camera or the captions to a place, about the selected decision (id) or the playhead (at, output seconds).
+        With propose, what it does not understand goes to the profile's language model ([llm]); without one, message
+        says it was NOT applied.
+      parameters: [{$ref: "#/components/parameters/take"}, {$ref: "#/components/parameters/profile"}]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text]
+              properties: {text: {type: string}, at: {type: number}, id: {type: string}, propose: {type: boolean}}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
   /api/takes/{take}/outputs:
     get:
       tags: [serve]
@@ -722,6 +982,7 @@ components:
       properties:
         take: {type: string, description: the id (folder name)}
         path: {type: string}
+        hidden: {type: boolean, description: "the card was removed from the project list (POST /hide); the take itself is untouched"}
         videos: {type: array, items: {type: string}}
         sources:
           type: array
@@ -754,6 +1015,9 @@ components:
               draft: {type: boolean}
               running: {type: [string, "null"], description: the run_id of this server's live run}
               updated: {type: [number, "null"], description: when the run folder last changed (epoch seconds)}
+              name: {type: string, description: "the project's display name: the manual name, else the video's title, else the take's name"}
+              name_source: {enum: [manual, title, take], description: "take: no title yet (the studio shows it as untitled)"}
+              title: {type: [string, "null"], description: "the finished video's title (out/meta.json), when the package stage wrote it"}
     RunRequest:
       type: object
       properties:

@@ -26,6 +26,7 @@ Every Short carries a review id (``short:<h>``, anchored on the take time it sta
 
 from __future__ import annotations
 
+import dataclasses
 import re
 import shutil
 from pathlib import Path
@@ -39,9 +40,10 @@ from .. import redact as redact_mod
 from ..artifacts import read_artifact, write_artifact
 from ..contract import RushesError
 from ..hardware import mezzanine_encoder, mezzanine_pix_fmt
+from ..holds import piece_holds
 from ..media import audio_streams, count_frames, fps_rational, output_colour, probe, video_stream
 from ..pipeline import MEZZANINE_KEYS, Ctx, StageFailed, mezzanine_writer, stage
-from ..render.compose import Source, WindowSources, _esc, compose_window, concat_windows, encode_delivery, run_chain
+from ..render.compose import Source, WindowSources, _esc, compose_window, concat_windows, encode_delivery, held_runs, run_chain
 from ..render.fastpath import cut_chain, delivery_choices, encode, piece_starts
 from ..render.windows import limit_runs, overlay_frames, split_windows
 from ..shorts_layout import caption_band, layout_gates, place_overlays, safe_box
@@ -64,6 +66,13 @@ PIP_DROPPED = (
     "picture.layout = pip: the camera picture-in-picture is not carried into a reframed Short "
     "(use the camoverlay stage, whose camera card is re-placed for vertical)"
 )
+
+
+def short_highlight(ctx: Ctx) -> str:
+    """A Short always follows the speech word by word: ``captions.highlight = both`` keeps its keyword marks there too
+    and an explicit ``spoken`` stays explicit; anything else is ``auto`` (the highlight style)."""
+    h = str(ctx.p("captions.highlight", "auto") or "auto")
+    return h if h in ("spoken", "both") else "auto"
 
 
 def find_windows(spans: list[dict], min_s: float, max_s: float, count: int) -> list[dict]:
@@ -195,21 +204,7 @@ def _inputs(ctx: Ctx) -> list[Path]:
     except Exception:  # noqa: BLE001 - a broken manifest is reported by the stage itself
         clips = []
     intro = [Path(str(ctx.p("render.intro"))).expanduser()] if ctx.p("render.intro") else []
-    return [ctx.w(f) for f in fixed] + overlays_mod.files(ctx) + clips + intro + [ctx.o("qa.json"), ctx.take / "edits.json"]
-
-
-def drop_mezzanine(ctx: Ctx) -> None:
-    """The mezzanine qa kept for the reframe (``qa.shorts_need_mezzanine``) goes once the shorts stage is through
-    with it: after a run, and on a cache hit or ``stages.skip`` (``idle``), unless ``render.keep_mezzanine``. Only
-    after a passed master: a failed or ungated one keeps it for the re-render (``--only shorts`` hits included)."""
-    if ctx.p("render.keep_mezzanine", False):
-        return
-    try:
-        passed = read_artifact(ctx.o("qa.json"), "qa").get("pass") is True
-    except (OSError, ValueError, RushesError):  # no verdict (yet), or an unreadable one: keep it
-        passed = False
-    if passed:
-        shutil.rmtree(ctx.w(mezzanine.DIR), ignore_errors=True)
+    return [ctx.w(f) for f in fixed] + overlays_mod.files(ctx) + clips + intro + [ctx.take / "edits.json"]
 
 
 @stage(
@@ -223,22 +218,21 @@ def drop_mezzanine(ctx: Ctx) -> None:
             "camoverlay.enabled",
             "graphics.enabled",
             "render.intro",
-            "render.keep_mezzanine",
             *MEZZANINE_KEYS,
         ),
     ],
     inputs=_inputs,
     outputs=["out/shorts.json"],
     tool="ffmpeg",
-    idle=drop_mezzanine,
-    # the reframe reads the mezzanine qa keeps for it and qa's verdict, so shorts follow qa (ADR 0020)
+    # the reframe reads the layers the master is built from (mezzanine, overlays), never the master: Shorts run beside
+    # the render (docs/explanation/pipeline-order.md); the runner removes the mezzanine after the run
     needs=[
         *(
             f"work/{f}"
             for f in ("edl.json", "ingest.json", "words_out.json", "captions.json", "mix.wav", "picture.json", "sentences.json")
         ),
         *("work/redact.json", "work/analysis.json", "work/mezz.json", "work/mezz/**", "work/overlays/*.json"),
-        *("work/camoverlay/**", "work/graphics/**", "work/broll/**", "work/layout/**", "out/qa.json"),
+        *("work/camoverlay/**", "work/graphics/**", "work/broll/**", "work/layout/**"),
     ],
     writes=[
         "work/short*.ass",
@@ -256,7 +250,6 @@ def shorts(ctx: Ctx) -> None:
     n = int(S["count"]) if S.get("enabled", True) is not False else 0
     if n <= 0:
         write_artifact(ctx.o("shorts.json"), "shorts", [])
-        drop_mezzanine(ctx)
         return
     edl, ing = read_artifact(ctx.w("edl.json"), "edl"), read_artifact(ctx.w("ingest.json"), "ingest")
     sents = read_artifact(ctx.w("sentences.json"), "sentences")
@@ -289,7 +282,6 @@ def shorts(ctx: Ctx) -> None:
     if not wins:
         log(f"shorts: no window of whole sentences between {S['min_s']} and {S['max_s']} s")
     write_artifact(ctx.o("shorts.json"), "shorts", res)
-    drop_mezzanine(ctx)
 
 
 def _face_band(samples: list[dict], sh: int, ch: int, H: int, y0: int = 0) -> tuple[int, int] | None:
@@ -416,7 +408,11 @@ def render_fit(ctx: Ctx, k: int, T0: float, T1: float, aud: Path) -> dict:
     for p in edl["pieces"]:
         a, b = max(p["out0"], T0), min(p["out1"], T1)
         if b - a > 0.04:
-            sub.append({"src0": p["src0"] + a - p["out0"], "src1": p["src0"] + b - p["out0"]})
+            s0 = p["src0"] + a - p["out0"]
+            held = [  # the piece's held stretches (rushes.holds), in source time
+                (p["src0"] + k0 / fps, p["src0"] + k1 / fps) for k0, k1 in p.get("hold") or ()
+            ]
+            sub.append({"src0": s0, "src1": p["src0"] + b - p["out0"], "held": held})
         for edge in (float(p["out0"]), float(p["out1"])):
             if T0 < edge < T1:
                 joins.add(edge - T0)
@@ -426,6 +422,7 @@ def render_fit(ctx: Ctx, k: int, T0: float, T1: float, aud: Path) -> dict:
         H,
         {
             "style": "highlight",
+            "highlight": short_highlight(ctx),
             "max_chars": min(int(ctx.p("captions.max_chars")), 18),
             "lines": 2,
             "size": 0.05,
@@ -438,6 +435,10 @@ def render_fit(ctx: Ctx, k: int, T0: float, T1: float, aud: Path) -> dict:
     fd = caption_fontsdir(ctx)
     main_off = video_offset_s(ing, "main")
     sp = frame_pieces([(x["src0"], x["src1"]) for x in sub], fps)  # frame-exact, like the master
+    sp = [
+        dataclasses.replace(q, hold=tuple(piece_holds(x["src0"], q.frames, fps, [(u, v, "") for u, v in x["held"]])))
+        for q, x in zip(sp, sub, strict=True)
+    ]
     intro = _intro_run(ctx, edl, F0, F1)
     fit_boxes, fit_t1 = _fit_redactions(boxes, T0, T1, F0, F1, intro_frame_range(edl), f)
     blur = redact_mod.short_graph(fit_boxes, "bin", "bout", *src_size, T0, fit_t1, fps)
@@ -518,12 +519,16 @@ def render_reframe(ctx: Ctx, k: int, win: dict, S0: int, S1: int, spans: list[di
         if b <= a:
             continue
         m = mezz.get(i)
-        src = (
-            Source(str(m), a - p.f0, b - a)
+        runs = (
+            held_runs(p.f0, str(m), 0, p.frames, p.hold)
             if m
-            else Source(ing["main"], max(0, round((p.src0 + off) * f)) + a - p.f0, b - a, main_tail)
+            else held_runs(p.f0, ing["main"], max(0, round((p.src0 + off) * f)), p.frames, p.hold, main_tail)
         )
-        base.append((a - S0, src))
+        for at, src in runs:  # the part of each run inside the Short (a held still stays the same frame)
+            x, y = max(at, a), min(at + src.frames, b)
+            if y > x:
+                start = src.start if src.hold else src.start + x - at
+                base.append((x - S0, Source(src.path, start, y - x, src.tail_clone, src.hold)))
     intro = _intro_run(ctx, edl, S0, S1)
     if intro is not None:
         base.append(intro)
@@ -611,7 +616,13 @@ def render_reframe(ctx: Ctx, k: int, win: dict, S0: int, S1: int, spans: list[di
         ctx,
         W,
         H,
-        {"style": "highlight", "max_chars": min(int(ctx.p("captions.max_chars")), CAP_CHARS), "lines": 2, "size": CAP_SIZE},
+        {
+            "style": "highlight",
+            "highlight": short_highlight(ctx),
+            "max_chars": min(int(ctx.p("captions.max_chars")), CAP_CHARS),
+            "lines": 2,
+            "size": CAP_SIZE,
+        },
     )
     cfg["captions"]["position"] = band["baseline"]
     ass = ctx.w(f"short{k}.ass")

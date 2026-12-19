@@ -60,6 +60,10 @@ class GraphicsRes:
 
 GRAPHICS: Port[GraphicsReq, GraphicsRes] = Port("graphics")
 
+# Engines that draw only some template kinds register them here (engine id -> kinds). An engine absent from the map
+# draws every kind. The graphics stage renders any other kind with the built-in renderer instead of failing the run.
+SUPPORTED_KINDS: dict[str, frozenset[str]] = {}
+
 
 def expected_frames(duration: float, fps: float) -> int:
     return max(1, round(duration * fps))

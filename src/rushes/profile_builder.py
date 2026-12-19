@@ -76,6 +76,14 @@ _QUESTIONS = (
         "caption_style", "Caption style", "choice", ("clean", "highlight"), "clean", "Clean phrases or active-word highlighting."
     ),
     Question(
+        "caption_highlight",
+        "Caption highlight",
+        "choice",
+        ("auto", "spoken", "keywords", "both"),
+        "auto",
+        "The spoken word, the keywords, or both; auto follows the caption style.",
+    ),
+    Question(
         "camoverlay_style",
         "Camera style",
         "choice",
@@ -155,7 +163,15 @@ def _normalise(given: dict[str, Any]) -> dict[str, Any]:
         raise ProfileBuilderError(f"Unknown {word} " + ", ".join(repr(x) for x in unknown))
     answer = defaults() | given
     profile_slug(answer["name"])
-    for key in ("base_profile", "caption_position", "caption_style", "camoverlay_style", "camoverlay_corner", "pacing"):
+    for key in (
+        "base_profile",
+        "caption_position",
+        "caption_style",
+        "caption_highlight",
+        "camoverlay_style",
+        "camoverlay_corner",
+        "pacing",
+    ):
         _choice(answer, key)
     for key in ("name", "description", "brand_font_family", "brand_font_file", "accent_colour", "intro", "outro"):
         answer[key] = _text(answer, key)
@@ -192,6 +208,7 @@ def _overrides(answer: dict[str, Any]) -> dict[str, Any]:
     out: dict[str, Any] = {
         "captions.position": _POSITION[answer["caption_position"]],
         "captions.style": answer["caption_style"],
+        "captions.highlight": answer["caption_highlight"],
         "camoverlay.style": answer["camoverlay_style"],
         "camoverlay.corner": answer["camoverlay_corner"],
         "ingest.audio_track": answer["audio_track"],

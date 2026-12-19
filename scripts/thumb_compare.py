@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -63,6 +64,13 @@ def _face_metrics(
         rx, ry = max(2, round(head_height * 0.42)), max(2, round(head_height * 0.56))
         face_size = head_height / rgb.shape[0]
     else:
+        if not hasattr(cv2, "CascadeClassifier"):  # OpenCV 5 moved the Haar cascades out of the core build
+            print(
+                "thumb_compare: face metrics skipped: this OpenCV build has no Haar cascades; pass --landmarks with "
+                "the face extra installed (pip install 'rushes[face]')",
+                file=sys.stderr,
+            )
+            return None, None, None, None, None
         cascade = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
         faces = cascade.detectMultiScale(cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY), 1.1, 5)
         if not len(faces):

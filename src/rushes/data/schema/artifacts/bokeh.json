@@ -219,6 +219,10 @@
           "minimum": 0,
           "description": "Band pixel-frames whose composite left [0, 1] before clipping."
         },
+        "frames_on": {
+          "type": "string",
+          "description": "What composited the frames: cpu (numpy), or the torch GPU device (cuda:<name>, rocm:<name>, mps, xpu) for the static-plate path."
+        },
         "skipped": {
           "type": "string",
           "description": "Why this piece passed through (no matte, no face, outside the rush)."

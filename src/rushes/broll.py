@@ -14,6 +14,14 @@ Rules, in order:
    ``[min_s, max_s]``, to the chapter it starts in and to the runtime; a data span still shorter than ``min_read_s``
    is left out (too quick to read). ``footage`` inserts keep the sentence and ``min_s``. A start within
    ``join_guard_s`` of a cut join moves to just after the join. Edges snap to output frames.
+   **On-screen floor** (``broll.min_on_screen_s``, 2.5 s): no span is shorter than ``on_screen_floor`` (the floor, a
+   little longer for a busy or detailed picture), nor than the insert's ``min_s`` when that is larger; a smaller
+   ``max_s`` is raised to it. A span that ends before its floor runs on to the next phrase boundary (a sentence end
+   or a pause of ``PAUSE_S``) past the floor, padded to the floor only when no boundary is in reach; one that still
+   cannot reach it (a chapter, a section break or the video ends) is left out, never cut short. So is a short span
+   whose floor would run into the next insert's phrase: it is dropped rather than flash by, unless the profile lets
+   pictures run back to back (``min_gap_s`` 0): then it is a **montage** shot that cuts straight to the next picture
+   (it ends where that one starts; no floor, never dropped for being short).
 3. **Merge.** Spans of one insert that overlap or sit within ``merge_gap_s`` of each other become one (at most
    ``max_s`` long).
 4. **Spacing.** In time order, a span is kept only ``min_gap_s`` or more after the previous kept span ends, and while
@@ -28,7 +36,9 @@ to fill it (``slow``, never below ``MIN_SPEED``, then holds) or loops (``loop``)
 ``transition_s`` (1 s by default, smoothstep); footage keeps ``broll.transition_s`` and a linear crossfade.
 
 Ids are R2 decision ids, ``broll:<hash>`` over the insert name and the Take time of the first matched word: the
-length and window choices never change them, so a review veto still finds its span.
+length and window choices never change them, so a review veto still finds its span. A review change (edits.json
+``broll`` ``{insert, t, hold, time}``) sets that span's length in seconds and its start in output seconds last, inside
+the room between the spans next to it, so every other span keeps its place.
 """
 
 from __future__ import annotations
@@ -48,11 +58,29 @@ DEFAULTS = {
     "lead_s": 0.2,
     "merge_gap_s": 2.0,
     "join_guard_s": 0.3,
+    "min_on_screen_s": 2.5,
 }
+# The floor rises with how much a picture holds: BUSY_EXTRA_S more at DATA_DETAIL detail and above, linearly below it
+# (a smooth globe at 0.01 gets about 0.25 s more). Data visuals also keep their read time, which is longer.
+BUSY_EXTRA_S = 1.5
+PAUSE_S = 0.25  # a silence this long between two kept words is a phrase boundary a span may end on
 FLASH_S = 1.0  # a return to the speaker shorter than this between two B-roll spans is a flicker: the spans butt-join
 MIN_SPEED = 0.5  # ``slow`` overrun: the slowest a window plays before it holds
-DATA_READ_S = 8.0  # a data visual's default min_read_s
-DATA_TRANSITION_S = 1.0  # and its eased crossfade
+DATA_READ_S = 8.0  # a declared data visual's default min_read_s
+DATA_TRANSITION_S = 0.2  # and its eased crossfade: about six frames (a long one is a muddy double exposure)
+# A picture's read time from what it shows (``detail``): any insert whose clip is dense with fine high-contrast detail
+# (text, axes, legends, a map's outlines) is a data visual, whatever its declared kind, and stays fully visible (fades
+# not counted) for at least ``read_time(detail)``: READ_FLOOR_S, plus READ_PER_DETAIL s per unit of detail over
+# DATA_DETAIL, at most READ_MAX_S. Speaker footage and a smooth globe measure about 0.01-0.02, a chart 0.12 and up.
+DATA_DETAIL = 0.06
+READ_FLOOR_S = 2.5
+READ_PER_DETAIL = 20.0
+READ_MAX_S = 8.0
+DETAIL_W = 640  # detail is measured on gray frames this wide
+STROKE = 60.0  # a luma step this large between neighbouring pixels is a stroke edge (text, a line, an outline)
+BLOCK = 8  # detail = share of BLOCK x BLOCK blocks that hold some stroke edges but are not all texture
+CLAUSE_WORDS = frozenset({"a", "an", "the", "in", "on", "of", "at", "to", "for", "with", "by", "from", "and", "or", "into"})
+CLAUSE_GAP_S = 0.8  # a function word at most this far before the phrase belongs to it ("in heat waves")
 YEAR = re.compile(r"^(\d{4})('?s)?[.,!?;:]*$")  # "2023", "1950s", "1950's,"; never "2,000" or "2.5"
 INSERT_DEFAULTS = {
     "kind": "data",
@@ -68,6 +96,8 @@ INSERT_DEFAULTS = {
     "years": [],
     "cumulative": False,
     "transition_s": None,
+    "focus": None,
+    "screen": None,
 }
 KINDS = ("data", "footage")
 WINDOWS = ("auto", "start", "end")
@@ -120,18 +150,31 @@ class Plan:
     spans: list[dict] = field(default_factory=list)
     dropped: list[dict] = field(default_factory=list)
     considered: list[dict] = field(default_factory=list)  # agent-mind records (``considering`` / ``decided``)
+    warnings: list[str] = field(default_factory=list)  # review changes that could not be placed as set
 
 
-def insert_cfg(raw: dict | None) -> dict:
-    """An insert's settings with the defaults filled in."""
+def insert_cfg(raw: dict | None, measured: float | None = None) -> dict:
+    """An insert's settings with the defaults filled in. ``measured``: the read time its picture needs
+    (``read_time``; 0 or None: not a data visual by what it shows). A data visual's read time wins over a smaller
+    ``max_s`` (``max_s`` is raised to it): shown for less, it cannot be read."""
     c = {**INSERT_DEFAULTS, **(raw or {})}
     c["min_s"], c["max_s"] = float(c["min_s"]), float(c["max_s"])
     if c["max_s"] < c["min_s"]:
         c["max_s"] = c["min_s"]
-    data = c["kind"] == "data"
-    if c["min_read_s"] is None or float(c["min_read_s"]) < 0:
-        c["min_read_s"] = DATA_READ_S if data else 0.0
-    c["min_read_s"] = min(float(c["min_read_s"]), c["max_s"])
+    seen = float(measured or 0.0)
+    # a min_read_s the profile sets (0 or more) is the editor's call (a fast montage of busy screens): it wins over the
+    # measured read time; unset or -1 keeps the measured floor
+    declared = c["min_read_s"] is not None and float(c["min_read_s"]) >= 0
+    c["read_measured_s"] = round(seen, 3)
+    c["read_declared"] = declared
+    if declared:
+        seen = 0.0
+    data = c["kind"] == "data" or seen > 0
+    if not declared:
+        c["min_read_s"] = DATA_READ_S if c["kind"] == "data" else 0.0
+    c["min_read_s"] = max(min(float(c["min_read_s"]), c["max_s"]), seen)
+    c["max_s_set"] = c["max_s"]
+    c["max_s"] = max(c["max_s"], c["min_read_s"])
     if c["at_s"] is not None and float(c["at_s"]) < 0:
         c["at_s"] = None
     if c["transition_s"] is not None and float(c["transition_s"]) < 0:
@@ -139,7 +182,91 @@ def insert_cfg(raw: dict | None) -> dict:
     if c["transition_s"] is None and data:
         c["transition_s"] = DATA_TRANSITION_S
     c["ease"] = "smooth" if data else "linear"
+    c["data"] = data
     return c
+
+
+def generated_insert(raw: dict | None) -> dict:
+    """An insert whose clip was generated (``generate`` prompt, rushes#259) as placement uses it: footage unless the
+    profile says otherwise, and always ``screen+cam``, so the speaker's own camera stays on screen in its card while a
+    generated clip shows. Generated media illustrates; it never stands in for real footage of the speaker."""
+    c = {k: v for k, v in (raw or {}).items() if k not in ("generate", "generate_s")}
+    c.setdefault("kind", "footage")
+    c["layout"] = "screen+cam"
+    return c
+
+
+def detail(frames) -> float:  # noqa: ANN001 - (n, h, w) gray uint8 / float array
+    """How much there is to read in a picture, 0..1: the median over the frames of the share of ``BLOCK``-pixel blocks
+    that hold stroke edges (a luma step of ``STROKE`` or more) on 3-45 % of their pixels, as text, axes, legends and
+    outlines do; a flat block has none, a block of pure texture more. Pure and deterministic (no OCR)."""
+    import numpy as np  # noqa: PLC0415
+
+    f = np.asarray(frames, dtype=np.float32)
+    if f.ndim != 3 or f.shape[1] < BLOCK + 1 or f.shape[2] < BLOCK + 1:
+        return 0.0
+    out = []
+    for x in f:
+        g = np.maximum(np.abs(np.diff(x, axis=1))[:-1, :], np.abs(np.diff(x, axis=0))[:, :-1]) > STROKE
+        h, w = (g.shape[0] // BLOCK) * BLOCK, (g.shape[1] // BLOCK) * BLOCK
+        share = g[:h, :w].reshape(h // BLOCK, BLOCK, w // BLOCK, BLOCK).mean(axis=(1, 3))
+        out.append(float(((share > 0.03) & (share < 0.45)).mean()))
+    return round(float(np.median(out)), 4)
+
+
+def read_time(d: float) -> float:
+    """Seconds a picture of detail ``d`` must be fully visible to be read: 0 under ``DATA_DETAIL`` (not a data
+    visual), else ``READ_FLOOR_S`` plus ``READ_PER_DETAIL`` s per unit of detail over it, at most ``READ_MAX_S``."""
+    if d < DATA_DETAIL:
+        return 0.0
+    return round(min(READ_MAX_S, READ_FLOOR_S + READ_PER_DETAIL * (d - DATA_DETAIL)), 2)
+
+
+def on_screen_floor(base: float, d: float | None = None) -> float:
+    """Seconds a B-roll span of a picture of detail ``d`` stays on screen at least: ``base``
+    (``broll.min_on_screen_s``; 0 = no floor) plus up to ``BUSY_EXTRA_S`` for a busy or detailed picture."""
+    if base <= 0:
+        return 0.0
+    return round(base + BUSY_EXTRA_S * min(1.0, max(0.0, float(d or 0.0)) / DATA_DETAIL), 2)
+
+
+def _boundary_after(kept: list[Kept], k: int, t: float, sent_of: dict[int, int]) -> float | None:
+    """The output end of the first phrase boundary at or after ``t``, from kept word ``k`` on: a word that ends its
+    sentence, or is followed by a pause of ``PAUSE_S`` or more (or by nothing). None when there is none."""
+    for j in range(k, len(kept)):
+        w = kept[j]
+        if w.out1 < t - 1e-9:
+            continue
+        nxt = kept[j + 1] if j + 1 < len(kept) else None
+        if nxt is None or nxt.out0 - w.out1 >= PAUSE_S - 1e-9:
+            return w.out1
+        sid = sent_of.get(w.i)
+        if sid is not None and sent_of.get(nxt.i) != sid:
+            return w.out1
+    return None
+
+
+def fades_s(ic: dict, xfade: float) -> float:
+    """The fade in plus the fade out a span of insert settings ``ic`` gets (``xfade``: ``broll.transition_s``), plus
+    the two frames' margin ``opaque_frames`` keeps after a fade-in: none of it counts as read time."""
+    t = xfade if ic.get("transition_s") is None else float(ic["transition_s"])
+    return 2 * max(0.0, t)
+
+
+def clause_start(kept: list[Kept], k: int, sent_of: dict[int, int]) -> int:
+    """The kept index the phrase starting at kept word ``k`` is said from: back over up to three function words
+    (``CLAUSE_WORDS``) of the same sentence said just before it ("in heat waves"), so the picture changes as the
+    spoken item starts, with its caption, not mid-phrase."""
+    j = k
+    while (
+        j > 0
+        and k - j < 3
+        and kept[j - 1].tok in CLAUSE_WORDS
+        and sent_of.get(kept[j - 1].i) == sent_of.get(kept[k].i)
+        and kept[j].out0 - kept[j - 1].out1 <= CLAUSE_GAP_S
+    ):
+        j -= 1
+    return j
 
 
 def _sentence_end(kept: list[Kept], k: int, sent_of: dict[int, int]) -> float:
@@ -185,7 +312,14 @@ def _record(subject: str, chosen: dict | None, reason: str, decision_id: str | N
     return {
         "subject": subject,
         "candidates": [{"insert": cand["insert"], "out0": cand["out0"], "out1": cand["out1"]}, {"insert": None}],
-        "criteria": ["phrase spoken", "sentence length", "min_s / max_s", "chapter and join edges", "spacing", "review vetoes"],
+        "criteria": [
+            "phrase spoken",
+            "sentence length",
+            "min_s / max_s / min_on_screen_s",
+            "chapter and join edges",
+            "spacing",
+            "review vetoes",
+        ],
         "scores": [1.0 if chosen else 0.0, 0.0 if chosen else 1.0],
         "chosen": chosen,
         "reason": reason,
@@ -206,15 +340,22 @@ def plan(
     cfg: dict | None = None,
     vetoes: list[dict] | None = None,
     clip_frames: dict[str, int] | None = None,
+    reads: dict[str, float] | None = None,
+    xfade: float = 0.2,
+    details: dict[str, float] | None = None,
 ) -> Plan:
     """Place the B-roll spans of ``inserts`` (name -> settings) on the output of ``pieces`` (see the module rules).
 
     ``words``: words.json (take time, ``i``); ``sentences``: ``{id, w0, w1}`` word-index ranges; ``chapters``: the
-    EDL's (output ``t``); ``vetoes``: edits.json ``broll`` entries ``{insert, t, hide}``; ``clip_frames``: each insert
-    clip's length in output frames (``continue`` playback carries the position across spans)."""
+    EDL's (output ``t``); ``vetoes``: edits.json ``broll`` entries ``{insert, t, hide}`` (or ``hold`` s / ``time`` take s); ``clip_frames``: each insert
+    clip's length in output frames (``continue`` playback carries the position across spans); ``reads``: each insert's
+    measured read time (``read_time``, from its picture); ``xfade``: ``broll.transition_s``, the fade a span without its
+    own ``transition_s`` gets (fades never count as read time); ``details``: each insert's measured picture detail
+    (``detail``), which lengthens its on-screen floor."""
     c = {**DEFAULTS, **{k: v for k, v in (cfg or {}).items() if v is not None}}
     guard, lead, merge_gap = float(c["join_guard_s"]), float(c["lead_s"]), float(c["merge_gap_s"])
     min_gap, per_min = float(c["min_gap_s"]), float(c["max_per_min"])
+    on_screen = float(c["min_on_screen_s"])
     total = round(float(runtime) * fps)
     out = Plan()
     if total <= 0 or not inserts:
@@ -236,26 +377,34 @@ def plan(
     # 1-2: every match becomes a candidate span
     cands: list[dict] = []
     for name in sorted(inserts):
-        ic = insert_cfg(inserts[name])
+        ic = insert_cfg(inserts[name], (reads or {}).get(name))
+        fade_s = fades_s(ic, xfade) + 2 / fps if ic["min_read_s"] > 0 else 0.0
+        screen = on_screen_floor(on_screen, (details or {}).get(name))
+        floor = max(ic["min_s"], screen)  # the stricter of the profile floor and the insert's own min_s
+        floor_note = f"min_on_screen_s ({screen:g} s)" if screen > ic["min_s"] else f"min_s ({ic['min_s']:g} s)"
         for phrase in ic["phrases"]:
             pt = phrase_tokens(phrase)
             for k in range(len(kept) - len(pt) + 1 if pt else 0):
                 if not matches(pt, toks[k : k + len(pt)]):
                     continue
                 w = kept[k]
-                f0 = _guard(max(0, round((w.out0 - lead) * fps)), joins, guard, fps)
+                c0 = clause_start(kept, k, sent_of)
+                t0 = kept[c0].out0 - lead
+                f0 = _guard(max(0, round(t0 * fps)), joins, guard, fps)
                 end = _sentence_end(kept, k + len(pt) - 1, sent_of)
                 own_end = end  # a later match merged into an earlier span extends it to this sentence's end only
                 start = f0 / fps
                 length = "to the end of its sentence"
                 read = float(ic["min_read_s"])
+                need = read + fade_s if read > 0 else 0.0  # on screen: the read time fully visible, plus its fades
+                mx = max(ic["max_s"], need, floor)  # the fades never come out of the read time; nor below the floor
                 nfr = int((clip_frames or {}).get(name) or 0)
                 useful = (nfr / fps / (MIN_SPEED if ic["overrun"] == "slow" else 1.0)) if nfr else ic["max_s"]
                 if read > 0:
-                    limit = min(start + ic["max_s"], chapter_end(start), float(runtime))  # output time
+                    limit = min(start + mx, chapter_end(start), float(runtime))  # output time
                     more = _sentences_after(kept, k + len(pt) - 1, sent_of)
                     n_on = 0
-                    while end - start < read - 1e-9 and n_on < len(more) and more[n_on][0] <= limit + 1e-9:
+                    while end - start < need - 1e-9 and n_on < len(more) and more[n_on][0] <= limit + 1e-9:
                         end = more[n_on][0]
                         n_on += 1
                     if n_on:
@@ -265,15 +414,24 @@ def plan(
                         said = any(
                             matches(q, toks[i : i + len(q)]) for q in map(phrase_tokens, ic["phrases"]) for i in range(a, b + 1)
                         )
-                        if not said or e > min(limit, start + max(read, useful)) + 1e-9:
+                        if not said or e > min(limit, start + max(need, useful)) + 1e-9:
                             break
                         end, n_topic = e, n_topic + 1
                     if n_topic:
                         length += f"; on through {n_topic} more sentence(s) that speak of it again"
-                    if end - start < read - 1e-9 and end < limit - 1e-9:
-                        end = start + read  # no sentence end in reach: pad to min_read_s
+                    if end - start < need - 1e-9 and end < limit - 1e-9:
+                        end = start + need  # no sentence end in reach: pad to min_read_s
                         length += f"; padded to min_read_s ({read:g} s)"
-                end = min(max(end, start + ic["min_s"]), start + ic["max_s"], chapter_end(start), float(runtime))
+                limit = min(start + mx, chapter_end(start), float(runtime))
+                if end < start + floor - 1e-9:  # end on the next phrase boundary past the floor, never mid-phrase
+                    snap = _boundary_after(kept, k + len(pt) - 1, start + floor, sent_of)
+                    if snap is not None and snap <= limit + 1e-9:
+                        end = snap
+                        length += f"; on to a phrase boundary to stay up {floor_note}"
+                    else:
+                        end = start + floor
+                        length += f"; padded to {floor_note}"
+                end = min(end, limit)
                 f1 = min(total, round(end * fps))
                 f1 = min([f1, *(a for a, _b in gaps if f0 < a < f1)])
                 cand = {"insert": name, "phrase": phrase, "src": round(w.src, 6), "word_out": round(w.out0, 6)}
@@ -282,23 +440,41 @@ def plan(
                     "f1": f1,
                     "out0": round(f0 / fps, 6),
                     "out1": round(f1 / fps, 6),
-                    "max_f": round((min(ic["max_s"], max(read, useful)) if read > 0 else ic["max_s"]) * fps),
+                    "max_f": round(max(min(mx, max(need, useful)) if read > 0 else ic["max_s"], floor) * fps),
                     "own_f": min(f1, round(own_end * fps)) if read > 0 else f1,
                 }
                 cand |= {"layout": ic["layout"], "playback": ic["playback"], "overrun": ic["overrun"], "kind": ic["kind"]}
                 cand |= {"transition_s": ic["transition_s"], "ease": ic["ease"], "length": length}
+                if ic["read_measured_s"] > 0 and ic["read_declared"]:
+                    cand["length"] += (
+                        f"; its picture measures a read time of {ic['read_measured_s']:g} s,"
+                        f" the profile's min_read_s {ic['min_read_s']:g} s wins"
+                    )
+                cand |= {"min_on_screen_s": round(floor, 3), "floor_f": round(floor * fps)}
+                if floor > max(ic["max_s"], need) + 1e-9:
+                    cand["length"] += f"; max_s {ic['max_s_set']:g} s raised to {floor_note}"
+                if read > 0:
+                    cand |= {"read_s": round(read, 3), "need_f": round(need * fps)}
+                    if ic["read_measured_s"] > 0 and not ic["read_declared"]:
+                        cand["length"] += f"; a data visual by its picture: read time {ic['read_measured_s']:g} s"
+                    if ic["max_s"] > ic["max_s_set"] + 1e-9:
+                        cand["length"] += f"; max_s {ic['max_s_set']:g} s raised to its read time"
                 cand["key"] = [name, ms(w.src)]
                 cand["id"] = decision_key("broll", cand["key"])
-                if f1 - f0 < round(ic["min_s"] * fps):
-                    why = "the chapter or the video ends" if f0 < total else "no clean start before the end"
-                    out.dropped.append(cand | {"reason": f"shorter than min_s ({ic['min_s']:g} s): {why}"})
+                if f1 - f0 < round(floor * fps):
+                    why = "the chapter, a section break or the video ends" if f0 < total else "no clean start before the end"
+                    out.dropped.append(cand | {"reason": f"cannot stay up {floor_note} inside its phrase: {why}"})
                     continue
-                if f1 - f0 < round(read * fps):
+                if f1 - f0 < round(need * fps):
                     out.dropped.append(
-                        cand | {"reason": f"shorter than min_read_s ({read:g} s), too quick to read: the chapter or video ends"}
+                        cand
+                        | {
+                            "reason": f"shorter than min_read_s ({read:g} s) fully visible, too quick to read: the chapter "
+                            "or video ends"
+                        }
                     )
                     continue
-                cand["reason"] = f"{phrase!r} spoken at {w.out0:.2f} s; runs {length}"
+                cand["reason"] = f"{phrase!r} spoken at {w.out0:.2f} s; runs {cand['length']}"
                 cands.append(cand)
     cands.sort(key=lambda x: (x["f0"], x["insert"], x["src"]))
     # dedupe: one candidate per (insert, anchor word); two phrases on the same words keep the first
@@ -309,6 +485,36 @@ def plan(
             continue
         seen.add((x["insert"], x["src"]))
         uniq.append(x)
+    # 2b: narration order. A data visual that cannot be read before the next B-roll's item is spoken is left out. A
+    # span that cannot stay up its on-screen floor before the next one is a montage shot when the profile lets
+    # pictures run back to back (``min_gap_s`` 0): it cuts straight to the next picture, so the speaker never flashes
+    # between and the floor (which keeps a picture up before the speaker returns) does not apply; with spacing asked
+    # for, it is left out (it would flash by). Latest first, so a later one that is itself left out frees the room;
+    # the later one never moves earlier.
+    kept_c: list[dict] = []
+    for x in sorted(uniq, key=lambda x: (x["f0"], x["insert"]), reverse=True):
+        room = max(int(x.get("need_f") or 0), int(x.get("floor_f") or 0))
+        if room:
+            nxt = [y for y in kept_c if y["insert"] != x["insert"] and x["f0"] < y["f0"] < x["f0"] + room]
+            if nxt:
+                y = min(nxt, key=lambda y: y["f0"])
+                if x.get("need_f") and x["need_f"] >= room:
+                    why = f"too quick to read: needs {x['read_s']:g} s fully visible"
+                elif min_gap <= 0:
+                    x["f1"] = min(x["f1"], y["f0"])  # a montage shot: up until the next picture, never left out
+                    x["out1"] = round(x["f1"] / fps, 6)
+                    x["own_f"] = min(x["own_f"], x["f1"])
+                    x["max_f"] = min(x["max_f"], x["f1"] - x["f0"])
+                    x |= {"montage": True, "min_on_screen_s": 0.0, "floor_f": 0}
+                    x["reason"] += f"; a montage shot: cuts straight to {y['insert']!r} at {y['word_out']:.2f} s (no floor)"
+                    kept_c.append(x)
+                    continue
+                else:
+                    why = f"would flash by: needs {x['min_on_screen_s']:g} s on screen"
+                out.dropped.append(x | {"reason": f"{why}, but {y['insert']!r} is spoken at {y['word_out']:.2f} s"})
+                continue
+        kept_c.append(x)
+    uniq = sorted(kept_c, key=lambda x: (x["f0"], x["insert"], x["src"]))
     # 3: merge one insert's nearby spans
     merged: list[dict] = []
     for x in uniq:
@@ -336,14 +542,70 @@ def plan(
             out.dropped.append(x | {"reason": f"over broll.max_per_min ({per_min:g} per minute)"})
             continue
         taken.append(x)
-    # 5: review vetoes last, so every other span keeps its place and id
-    vs = [(str(v.get("insert")), float(v["t"])) for v in vetoes or [] if v.get("hide", True)]
+
+    # 5: review vetoes and changes last, so every other span keeps its place and id
+    def set_in_review(v: dict) -> bool:
+        return not v.get("hide") and ("hold" in v or "time" in v)
+
+    vs = [(str(v.get("insert")), float(v["t"])) for v in vetoes or [] if not set_in_review(v)]
     spans = []
     for x in taken:
         if any(n == x["insert"] and abs(t - x["src"]) < VETO_TOL for n, t in vs):
             out.dropped.append(x | {"reason": f"vetoed in review ({x['id']})"})
             continue
         spans.append(x)
+
+    # 5a: a length (``hold``, s) or start (``time``, take s: it follows its words through any later recut) set in
+    # review, inside the room between its neighbours and never under the span's on-screen floor (min_on_screen_s)
+    def out_frame(t: float) -> int | None:
+        p = next((p for p in pieces if p.src0 - 1e-6 <= t < p.src1), None)
+        return None if p is None else p.f0 + round((t - p.src0) * fps)
+
+    for k, x in enumerate(spans):
+        v = next(
+            (
+                v
+                for v in vetoes or []
+                if set_in_review(v) and v.get("insert") == x["insert"] and abs(float(v["t"]) - x["src"]) < VETO_TOL
+            ),
+            None,
+        )
+        if v is None:
+            continue
+        lo = spans[k - 1]["f1"] if k else 0
+        hi = spans[k + 1]["f0"] if k + 1 < len(spans) else total
+        floor = max(1, int(x["floor_f"]) if x.get("floor_f") is not None else round(on_screen * fps))
+        f0 = x["f0"]
+        if "time" in v:
+            at = out_frame(float(v["time"]))
+            if at is None:
+                out.warnings.append(
+                    f"{x['id']}: the start set in review (take {float(v['time']):g} s) is no longer in the edit; "
+                    "it keeps its own start"
+                )
+            else:
+                f0 = at
+        n = round(float(v["hold"]) * fps) if "hold" in v else x["f1"] - x["f0"]
+        if n < floor:
+            out.warnings.append(
+                f"{x['id']}: the length set in review ({n / fps:g} s) is under its on-screen floor "
+                f"({floor / fps:g} s, broll.min_on_screen_s); it gets the floor"
+            )
+            n = floor
+        if hi - lo < floor:
+            out.warnings.append(f"{x['id']}: no room for its on-screen floor between its neighbours; the change is left out")
+            continue
+        if not lo <= f0 <= hi - floor:
+            out.warnings.append(
+                f"{x['id']}: the start set in review stops at {min(max(lo, f0), hi - floor) / fps:g} s, "
+                f"{'the span before' if f0 < lo else 'its floor before the next span or the end'}"
+            )
+        f0 = min(max(lo, f0), hi - floor)
+        f1 = min(hi, f0 + n)
+        stop = " (stopped at the next span)" if f1 < f0 + n and hi < total else " (stopped at the end)" if f1 < f0 + n else ""
+        x |= {"f0": f0, "f1": f1, "out0": round(f0 / fps, 6), "out1": round(f1 / fps, 6), "own_f": f1}
+        x["max_f"] = max(int(x["max_f"]), f1 - f0)
+        x["reason"] += f"; set in review: {(f1 - f0) / fps:g} s from {f0 / fps:g} s{stop}"
     # 5b: butt joins. A sliver of A-roll (under FLASH_S) between two spans flashes the speaker:
     # the earlier span runs on to the next one's first frame, unless an output gap (a section break) lies between.
     for a, b in zip(spans, spans[1:]):
@@ -397,11 +659,11 @@ def plan(
         x["window"] = win
         x["reason"] += f"; window: {win['reason']}"
         pos[x["insert"]] = p + need
-        x.pop("max_f", None)
-        x.pop("own_f", None)
+        for k in ("max_f", "own_f", "need_f", "floor_f"):
+            x.pop(k, None)
     for x in out.dropped:
-        x.pop("max_f", None)
-        x.pop("own_f", None)
+        for k in ("max_f", "own_f", "need_f", "floor_f"):
+            x.pop(k, None)
     out.spans = spans
     for x in spans:
         out.considered.append(
@@ -577,6 +839,6 @@ def picture_plan(bars: dict[str, float], mot: float, dur_s: float, src: tuple[in
 
 
 def still_spans(shown: list[dict], max_static_s: float) -> list[dict]:
-    """qa: the spans (``{"id", "seconds", "still", "push"}``) that show a still picture without a push-in for longer
-    than ``max_static_s``."""
-    return [s for s in shown if s["seconds"] > max_static_s and s["still"] and not s.get("push")]
+    """qa: the spans (``{"id", "seconds", "still", "push", "focus"}``) that show a still picture without a push-in
+    (or a focus push) for longer than ``max_static_s``."""
+    return [s for s in shown if s["seconds"] > max_static_s and s["still"] and not s.get("push") and not s.get("focus")]

@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING
 import jsonschema
 
 from ..contract import RushesError
-from ..hardware import available_backends, model_backend
+from ..hardware import MODEL_BACKENDS, available_backends, model_backend
 from ..util import log
 from .ports import ENGINE_BACKENDS, PORTS, BoundEngine, Engine, EngineError, Port
 
@@ -83,7 +83,8 @@ def _resolve(  # noqa: ANN202
             stage=stage,
         )
     if choice == "auto":
-        cands = list(engines.values())
+        cands = [e for e in engines.values() if not e.manifest.explicit_only]
+        cands.sort(key=lambda e: not e.manifest.preferred)  # stable: the rest keep their registration order
     elif choice in engines:
         cands = [engines[choice]]
     elif "/" not in choice and f"{family}/{choice}" in engines:  # short name: matte.engine = "birefnet"
@@ -138,10 +139,10 @@ def plan_family(port: Port, profile, caps: dict | None = None, offered: Callable
     return eng.manifest.id, backends, eng.manifest
 
 
-def select(family: str, ctx: Ctx, *, remote: str | None = None, probe: bool = False) -> BoundEngine:
+def select(family: str, ctx: Ctx, *, remote: str | None = None, probe: bool = False, choice: str | None = None) -> BoundEngine:
     """The engine for ``family`` with its probed backends. ``remote`` overrides ``hardware.remote`` (``"off"`` never
     asks a remote worker). ``probe`` is for cache keys: a busy worker is neither waited for nor failed on, and stays
-    in front."""
+    in front. ``choice`` overrides ``<family>.engine`` (a stage's fallback from an optional engine to the built-in one)."""
     allow = set(ctx.p("plugins.allow") or [])
     if allow:
         from .subprocess_adapter import discover  # noqa: PLC0415
@@ -158,7 +159,7 @@ def select(family: str, ctx: Ctx, *, remote: str | None = None, probe: bool = Fa
             else "install the extra or plugin that provides one, or skip the stage",
             stage=ctx.stage,
         )
-    choice = ctx.p(f"{family}.engine", "auto") or "auto"
+    choice = choice or ctx.p(f"{family}.engine", "auto") or "auto"
     accel = ctx.p("hardware.accel", "auto") or "auto"
     # Transport code is loaded only when selection runs.  Keeping the import out of the static stage-code graph means
     # an HTTP/lease change does not invalidate cached stage pixels.
@@ -193,6 +194,9 @@ def select(family: str, ctx: Ctx, *, remote: str | None = None, probe: bool = Fa
         for n in notices:  # the busy notice could not name where the work goes: another engine, on this machine
             if n.get("to") == "a local engine":
                 n["to"] = f"{eng.manifest.id} on {backends[0]}"
+    if not probe and (n := _chosen_gpu_gone(eng, backends, accel)) is not None:
+        notices.append(n)
+        ctx.events.notice("warning", n["message"], fix="rushes doctor shows why", stage=ctx.stage)
     bound = BoundEngine(eng, backends)
     bound.notices = notices
     check_params(port, bound, ctx)
@@ -205,6 +209,19 @@ def select(family: str, ctx: Ctx, *, remote: str | None = None, probe: bool = Fa
         except RushesError:
             pass  # nothing runs here: a refusal fails the stage, as before
     return bound
+
+
+def _chosen_gpu_gone(eng: Engine, backends: tuple[str, ...], accel: str) -> dict | None:
+    """``hardware.accel`` names a GPU this engine can use, but nothing except the CPU is left: said in the run and kept
+    in the stage record, never a quiet move to a much slower device."""
+    accel = model_backend(accel)
+    if accel not in MODEL_BACKENDS or accel in ("cpu", "openvino") or accel not in eng.manifest.backends:
+        return None
+    if tuple(backends) != ("cpu",):
+        return None
+    eid = eng.manifest.id
+    msg = f"the chosen GPU (hardware.accel = {accel}) cannot run {eid} here; running it on the CPU, which can be far slower"
+    return {"kind": "device_missing", "engine": eid, "from": accel, "to": "cpu", "message": msg}
 
 
 def check_params(port: Port, bound: BoundEngine, ctx: Ctx) -> None:
@@ -240,5 +257,5 @@ class Engines:
     def __init__(self, ctx: Ctx):
         self._ctx = ctx
 
-    def select(self, family: str, *, remote: str | None = None, probe: bool = False) -> BoundEngine:
-        return select(family, self._ctx, remote=remote, probe=probe)
+    def select(self, family: str, *, remote: str | None = None, probe: bool = False, choice: str | None = None) -> BoundEngine:
+        return select(family, self._ctx, remote=remote, probe=probe, choice=choice)
