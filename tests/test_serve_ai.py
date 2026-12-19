@@ -22,7 +22,7 @@ from .test_agent_detect import program  # noqa: E402
 from .test_serve_api import AUTH, make_client  # noqa: E402
 
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="the stand-in programs are shell scripts")
-SECRET = "sk-test-not-a-real-key-0123456789"
+SECRET = "placeholder-value-for-tests"
 
 
 class FakeModelServer(BaseHTTPRequestHandler):
