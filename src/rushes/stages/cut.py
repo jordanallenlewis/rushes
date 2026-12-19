@@ -395,6 +395,42 @@ def protect_joins(
             q["src0"] = round(target, 4)
 
 
+def tighten_joins(
+    pieces: list[dict],
+    words: list[dict],
+    kept: set[int],
+    sent_of: dict[int, int],
+    removed: set[int],
+    env: np.ndarray,
+    fps: float,
+    E: dict,
+) -> None:
+    """Hold every join to the pause the cut allows anywhere else (``cut.max_pause``, after a key point ``cut.key_pause``).
+
+    ``build_pieces`` tightens the pauses it can see, but a word dropped later (a stranded "and" before a cut) leaves the
+    pause that stood before it at the end of the piece, and the edit then fails QA's ``pauses``. A join over the limit
+    goes back to the post-roll after its last word and the pre-roll before its next one, in place. The last word keeps
+    its measured release, and a join within the limit is not touched."""
+    floor = edgelib.speech_relative_floor(env)
+    keys = E.get("key_sids") or set()
+    heard = [w for w in words if sent_of.get(w["i"]) in kept and w["i"] not in removed]
+    for p, q in zip(pieces, pieces[1:]):
+        last = next((w for w in reversed(heard) if p["src0"] <= w["t0"] < p["src1"]), None)
+        first = next((w for w in heard if q["src0"] - 0.03 <= w["t0"] < q["src1"]), None)
+        if last is None or first is None or first["i"] <= last["i"]:
+            continue
+        key = sent_of[last["i"]] in keys and sent_of[first["i"]] != sent_of[last["i"]]
+        most = max(E["max_pause"], E.get("key_pause", 0.0)) if key else E["max_pause"]
+        if (p["src1"] - last["t1"]) + (first["t0"] - q["src0"]) <= most + 1 / fps:
+            continue
+        post = max(E["post_roll"], E.get("key_post", 0.0)) if key else E["post_roll"]
+        release = edgelib.voice_end(env, last["t1"], floor, hi=p["src1"], max_fwd=0.16)
+        end = math.ceil(max(last["t1"] + max(post, trimlib.TAIL), release) * fps - 1e-6) / fps
+        start = math.floor((first["t0"] - max(E["pre_roll"], trimlib.HEAD)) * fps + 1e-6) / fps
+        p["src1"] = round(min(p["src1"], end), 4)
+        q["src0"] = round(max(q["src0"], start), 4)
+
+
 def drop_slivers(
     pieces: list[dict], words: list[dict], fps: float, duration: float, forbidden: list[tuple[float, float]] | None = None
 ) -> list[dict]:
@@ -1106,6 +1142,7 @@ def build_edl(
         gap = min(0.15, float(ctx.p("cut.min_gap", 0.2)))
         short_breaths: list[dict] = []
         protect_joins(pieces, words, kept, sent_of, removed, protected, env, ing["fps"], gap, scenes, short_breaths)
+        tighten_joins(pieces, words, kept, sent_of, removed, env, ing["fps"], E)
         for b in short_breaths:
             kind = b.get("kind", "breath")
             if kind == "breath":
