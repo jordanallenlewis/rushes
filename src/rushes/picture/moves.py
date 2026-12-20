@@ -12,7 +12,7 @@ peak: ``rushes.picture.prosody``) reaches the style's ``min_salience``:
 - **push-in**: on a face piece long enough for it, a slow eased push (``ease-in-out``) toward the face that starts at
   least ``PUSH_LEAD_S`` before a salient sentence and ends on the piece's last frame (it resets at the cut). Its end
   scale stays ``MIN_STEP`` below the next punch-in, so the cut after it still changes framing.
-- **ken-burns**: the same slow push, centred, on screen pieces (a face track that shows no face) while a salient
+- **ken-burns**: the same slow push, centred, on confirmed screen pieces while a salient
   sentence is said, capped where on-screen text would go soft (``text_cap``, from OCR line heights); without that
   evidence only lossless moves (scale up to the headroom), so an equal-size screen gets none.
 
@@ -301,11 +301,14 @@ def plan(
     cut = [int(x) for x in cut_sids or []]
     W = sorted(words or [], key=lambda w: float(w["t0"]))
 
+    # Older callers supplied only face tracks. The stage always supplies an explicit set, even when empty.
+    screens = set(cfg["screen_pieces"]) if "screen_pieces" in cfg else None
     info = []
     for k, p in enumerate(pieces):
         a, b = float(p["src0"]), float(p["src1"])
         box, frontal = _face(faces, a, b)
-        kind = "face" if box else "screen"
+        screen = k in screens if screens is not None else not box
+        kind = "screen" if screen else "face" if box else "camera"
         edge0 = _face(faces, a, min(b, a + EDGE_S))[0] or box  # the face just after the cut / just before the next one
         edge1 = _face(faces, max(a, b - EDGE_S), b)[0] or box
         pw = [w for w in W if a - 1e-6 <= float(w["t0"]) < b]
@@ -364,7 +367,7 @@ def plan(
                 else:
                     cands.append({"kind": "push-in", "k": k, "score": mo["score"], "mo": mo, "t": i["o1"] - length,
                                   "length": length})  # fmt: skip
-        else:
+        elif i["kind"] == "screen":
             mo = over(i)
             if mo and dur >= S.push_dur[0]:  # the push starts just before the sentence (or its part in this piece)
                 t_m = i["o0"] + max(0.0, mo["t0"] - i["a"])

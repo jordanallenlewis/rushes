@@ -308,6 +308,7 @@ cta = ["subscribe", "thanks for watching", "thank you for watching", "let me kno
 visual = ["according to", "quote", "for example", "step one", "number one", "percent", "the chart", "the graph"]
 
 [screen]
+source = "auto"
 reframe = "auto"
 max_zoom = 2.5
 crop_chrome = true

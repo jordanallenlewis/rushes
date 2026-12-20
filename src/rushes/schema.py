@@ -1385,6 +1385,13 @@ SPEC: dict[str, dict[str, tuple]] = {
         ),
     },
     "screen": {
+        "source": (
+            S,
+            "Main picture type. Auto checks each piece for stable, sharp UI detail and leaves uncertain footage "
+            "as camera. Choose screen or camera to override detection. A separate camera file or picture.layout "
+            "set to pip always makes the main recording a screen.",
+            {"enum": ["auto", "screen", "camera"]},
+        ),
         "reframe": (
             S,
             "Screen layouts: auto removes stable browser/OS chrome and follows readable cursor, changed-region, OCR "
