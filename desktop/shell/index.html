@@ -1,0 +1,27 @@
+<!doctype html>
+<!-- The app's start page: what it says before the studio is there, and when it cannot be. The studio itself is never in
+     this folder: the window loads it from the engine (docs/desktop.md, "Always in sync"). -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark light" />
+    <title>Rushes</title>
+    <link rel="stylesheet" href="boot.css" />
+  </head>
+  <body>
+    <main>
+      <svg class="mark" width="44" height="44" viewBox="71 70 376 376" aria-hidden="true">
+        <path fill="currentColor" d="M80.4 404.1L140.9 92.7L240.2 92.7L230.1 144.4C271.3 99.2 326.8 79.7 377.3 86.2C419.6 90.5 437.5 120.7 429.9 159.5C424.5 187.6 415.5 211.3 405.7 228.6C395.9 245.8 377 254.4 356.2 250.1L310.4 241.5C267.3 241.5 230.8 263.1 204.6 297.6L179.5 427L80.4 404.1Z" />
+      </svg>
+      <h1 id="title" tabindex="-1">Opening Rushes</h1>
+      <p id="detail" role="status"></p>
+      <div id="busy" class="busy" hidden><span></span></div>
+      <code id="command" hidden></code>
+      <pre id="log" hidden></pre>
+      <label id="tick" hidden><input type="checkbox" /><span></span></label>
+      <div id="buttons"></div>
+    </main>
+    <script src="boot.js"></script>
+  </body>
+</html>

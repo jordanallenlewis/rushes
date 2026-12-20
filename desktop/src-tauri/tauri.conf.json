@@ -1,0 +1,49 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Rushes",
+  "identifier": "cloud.rushes.desktop",
+  "build": {
+    "frontendDist": "../shell"
+  },
+  "app": {
+    "windows": [],
+    "security": {
+      "csp": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src ipc: http://ipc.localhost; base-uri 'none'; form-action 'none'",
+      "capabilities": ["boot"]
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["app", "dmg", "nsis", "appimage", "deb"],
+    "publisher": "Rushes",
+    "homepage": "https://github.com/jordanallenlewis/rushes",
+    "license": "Apache-2.0",
+    "copyright": "Rushes contributors, Apache-2.0",
+    "category": "Video",
+    "shortDescription": "Open-source AI video editor",
+    "longDescription": "Rushes is a free, open-source video editor that runs AI on your own machine: you steer every edit, or let it run hands-off.",
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
+    "externalBin": ["binaries/rushes-uv"],
+    "resources": { "resources/engine/*": "engine/" },
+    "createUpdaterArtifacts": false,
+    "macOS": {
+      "minimumSystemVersion": "12.0",
+      "hardenedRuntime": true
+    },
+    "windows": {
+      "webviewInstallMode": { "type": "downloadBootstrapper" },
+      "nsis": { "installMode": "currentUser" }
+    },
+    "linux": {
+      "deb": { "section": "video", "recommends": ["ffmpeg"] }
+    }
+  },
+  "plugins": {
+    "deep-link": { "desktop": { "schemes": ["rushes"] } },
+    "updater": {
+      "pubkey": "",
+      "endpoints": ["https://github.com/jordanallenlewis/rushes/releases/latest/download/latest.json"],
+      "windows": { "installMode": "passive" }
+    }
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "boot",
+  "description": "The start page inside the app may ask what to show and press its own buttons. There is no `remote` entry: the studio is loaded from the engine on 127.0.0.1 and gets no access to the app or the system through Tauri, exactly like in a browser.",
+  "local": true,
+  "windows": ["main"],
+  "permissions": ["allow-boot-state", "allow-boot-action"]
+}

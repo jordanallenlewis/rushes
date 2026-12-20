@@ -1,0 +1,190 @@
+//! What every part of the app shares: where things are, the saved state, and the running engine.
+
+use rushes_desktop_core::engine::{Engine, Invocation, Ready, STOP_GRACE};
+use rushes_desktop_core::environment::{self, Os};
+use rushes_desktop_core::managed::{Bundle, Engines};
+use rushes_desktop_core::restarts::Restarts;
+use rushes_desktop_core::state::State;
+use rushes_desktop_core::{http, runs};
+use std::ffi::OsString;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Write};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tauri::{AppHandle, Manager};
+
+use crate::boot::Screen;
+
+/// A lock that a panic elsewhere does not poison: the app must still be able to stop the engine then.
+pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+pub struct Shared {
+    /// This app's version, as SemVer.
+    pub version: String,
+    /// The engine this app brings: the wheel, its requirements and engine.json.
+    pub resources: PathBuf,
+    /// The engine this app brings, read from there. `None` in a build that was not staged.
+    pub bundle: Option<Bundle>,
+    /// The `uv` program beside the app's own.
+    pub uv: PathBuf,
+    pub engines: Engines,
+    pub logs: PathBuf,
+    pub home: Option<PathBuf>,
+    /// Where projects go until the user picks a folder.
+    pub default_root: PathBuf,
+    state_path: PathBuf,
+    pub state: Mutex<State>,
+    pub engine: Mutex<Option<Engine>>,
+    /// The running engine's version, for the saved state.
+    pub engine_version: Mutex<String>,
+    /// The running engine's port, 0 without one: the window may go there and nowhere else.
+    pub port: AtomicU16,
+    /// Counts engine starts, so the thread that watches an older one ends.
+    pub launch: AtomicU64,
+    pub restarts: Mutex<Restarts>,
+    /// The studio page to show once the engine is there.
+    pub route: Mutex<Option<String>>,
+    pub screen: Mutex<Screen>,
+    /// Held while the app starts an engine: one start at a time.
+    pub starting: Mutex<()>,
+    /// The window shows a failure, so leaving now is not a good start (state::State::begin_start).
+    pub failed: AtomicBool,
+    pub quitting: AtomicBool,
+    /// The background update check was started.
+    pub updating: AtomicBool,
+}
+
+impl Shared {
+    pub fn new(app: &AppHandle) -> Result<Shared, Box<dyn std::error::Error>> {
+        let paths = app.path();
+        let data = paths.app_local_data_dir()?;
+        let logs = paths.app_log_dir()?;
+        fs::create_dir_all(&data)?;
+        fs::create_dir_all(&logs)?;
+        let resources = paths.resource_dir()?.join("engine");
+        let uv = std::env::current_exe()?
+            .with_file_name(if cfg!(windows) { "rushes-uv.exe" } else { "rushes-uv" });
+        let home = paths.home_dir().ok();
+        let videos = paths.video_dir().ok().or_else(|| home.clone()).unwrap_or_else(|| data.clone());
+        let state_path = data.join("state.json");
+        Ok(Shared {
+            version: app.package_info().version.to_string(),
+            bundle: Bundle::read(&resources).ok(),
+            resources,
+            uv,
+            engines: Engines::new(data),
+            logs,
+            home,
+            default_root: videos.join("Rushes"),
+            state: Mutex::new(State::load(&state_path)),
+            state_path,
+            engine: Mutex::new(None),
+            engine_version: Mutex::new(String::new()),
+            port: AtomicU16::new(0),
+            launch: AtomicU64::new(0),
+            restarts: Mutex::new(Restarts::default()),
+            route: Mutex::new(None),
+            screen: Mutex::new(Screen::default()),
+            starting: Mutex::new(()),
+            failed: AtomicBool::new(false),
+            quitting: AtomicBool::new(false),
+            updating: AtomicBool::new(false),
+        })
+    }
+
+    /// Change the saved state. A disk that cannot be written to is noted, never fatal.
+    pub fn change(&self, f: impl FnOnce(&mut State)) {
+        let mut state = lock(&self.state);
+        f(&mut state);
+        if let Err(e) = state.save(&self.state_path) {
+            self.log(&format!("the app's state was not saved: {e}"));
+        }
+    }
+
+    /// A line in app.log.
+    pub fn log(&self, line: &str) {
+        let seconds = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(self.logs.join("app.log")) {
+            let _ = writeln!(file, "{seconds} {line}");
+        }
+    }
+
+    /// The engine's log, with the one of the start before kept beside it.
+    pub fn engine_log(&self) -> io::Result<File> {
+        let path = self.logs.join("engine.log");
+        let _ = fs::rename(&path, self.logs.join("engine.before.log"));
+        File::create(path)
+    }
+
+    /// PATH as the engine gets it.
+    pub fn path(&self) -> OsString {
+        let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+        let home = self.home.clone().unwrap_or_default();
+        let folders = environment::program_folders(Os::current(), &home, local.as_deref());
+        let mut path = std::env::var_os("PATH").unwrap_or_default();
+        for (key, value) in self.appimage_changes() {
+            if key == "PATH" {
+                path = value.unwrap_or_default().into();
+            }
+        }
+        environment::extended_path(&path, &folders)
+    }
+
+    fn appimage_changes(&self) -> Vec<(String, Option<String>)> {
+        let appdir = std::env::var("APPDIR").unwrap_or_default();
+        let vars = std::env::vars_os().filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)));
+        environment::without_appimage(vars, &appdir)
+    }
+
+    /// `invocation` with the environment a program outside the app needs.
+    pub fn outside(&self, mut invocation: Invocation) -> Invocation {
+        invocation.env_remove.extend(environment::NEVER_INHERITED.iter().map(OsString::from));
+        for (key, value) in self.appimage_changes() {
+            match value {
+                _ if key == "PATH" => {}
+                Some(value) => invocation.env.push((key.into(), value.into())),
+                None => invocation.env_remove.push(key.into()),
+            }
+        }
+        invocation.env.push(("PATH".into(), self.path()));
+        invocation
+    }
+
+    pub fn ready(&self) -> Option<Ready> {
+        lock(&self.engine).as_ref().map(|e| e.ready.clone())
+    }
+
+    /// How many runs the engine has going now. 0 without an engine, or when it does not answer.
+    pub fn live_runs(&self) -> usize {
+        let Some(ready) = self.ready() else { return 0 };
+        http::get(&ready, "/api/runs", Duration::from_secs(2))
+            .ok()
+            .and_then(|answer| runs::parse(&answer.body))
+            .map_or(0, |all| all.iter().filter(|r| r.is_live()).count())
+    }
+
+    /// Stop the engine, which cancels its runs.
+    pub fn stop_engine(&self) {
+        self.launch.fetch_add(1, Ordering::SeqCst);
+        self.port.store(0, Ordering::SeqCst);
+        let engine = lock(&self.engine).take();
+        if let Some(mut engine) = engine {
+            if !engine.stop(STOP_GRACE) {
+                self.log("the engine did not stop by itself and was ended");
+            }
+        }
+    }
+
+    /// The app ends.
+    pub fn close(&self) {
+        self.quitting.store(true, Ordering::SeqCst);
+        self.stop_engine();
+        if !self.failed.load(Ordering::SeqCst) {
+            self.change(|state| state.starting = None); // it ran until it was closed: not a failed start
+        }
+    }
+}
