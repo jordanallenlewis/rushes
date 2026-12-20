@@ -2444,7 +2444,7 @@ components:
   licence: MIT (Resolve itself proprietary, Studio-only scripting)
   licence_flags: []
   licence_fit_for_core: plugin
-  pinned_version: "11.3.3"
+  pinned_version: "11.6.0"
   update_source:
     type: github
     id: samuelgursky/davinci-resolve-mcp
