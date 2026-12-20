@@ -97,11 +97,14 @@ class Provider:
             return detect_local(self.cfg)[0] is not None
         return p != "none"
 
-    def complete(self, system: str, user: str, schema: dict | None = None) -> str:
+    def complete(self, system: str, user: str, schema: dict | None = None, *, take_free: bool = False) -> str:
         """The reply text. With ``schema`` the reply is constrained to it when the provider can (see
-        ``structured_mode``); ``self.constraint`` records the mode used and why."""
+        ``structured_mode``); ``self.constraint`` records the mode used and why. ``take_free``: the payload is a fixed
+        sentence holding nothing from any take (the studio's connection test), so there is no take to check it against."""
         p = self.cfg.get("provider", "none")
-        if p in ("openai", "anthropic") or (p == "openai-compatible" and not is_loopback(self.cfg.get("base_url") or "")):
+        if not take_free and (
+            p in ("openai", "anthropic") or (p == "openai-compatible" and not is_loopback(self.cfg.get("base_url") or ""))
+        ):
             from .disclosure import refusal  # noqa: PLC0415
 
             target = "hosted model" if p != "openai-compatible" else "model endpoint off loopback"
