@@ -41,16 +41,19 @@ from ..caption_band import band_for, emphasis_cfg, resolve, vertical_limit
 from ..captions_place import BOX_PAD, HALO_BLUR, HALO_OUTLINE, SOFT_BLUR, cue_box, intersection, place_cues, text_measurer
 from ..contract import RushesError
 from ..fonts import BOLD, REGULAR
-from ..lint import MIN_FLASH_S
+from ..lint import MAX_CPS, MIN_FLASH_S
 from ..lint import captions as lint_captions
+from ..phrases import is_function
 from ..pipeline import Ctx, stage
 from ..render.camera import moved_box
 from ..render.moves_io import load_segments, moves_input
 from ..timeline import from_dicts, master_offset_s, output_fps, to_take, video_offset_s, words_in_pieces
 from ..util import log
+from ..vocab import correct, names_in, unique
 from .broll import broll_input, load_spans
 from .layout import layout_input
 from .layout import load as load_layout
+from .transcribe import NAME_KEYS, listed_names, names_key, run_names
 
 STOP = set(
     "and the of to my i a an in on at for with but or so that this is was it as from by be are like your our their his her".split()
@@ -483,6 +486,87 @@ def remove_filler_commas(ow: list[list], src: list[int], words: list[dict], skip
             ow[i][2] = ow[i][2][:-1]
 
 
+# A phrase never ends on these, so a comma after one is a pause the recogniser wrote down ("the, changes").
+_NEVER_LAST = frozenset("a an the my your our their".split())
+# These end a phrase only before a new clause ("what we have, and"; "log in, then").
+_SELDOM_LAST = _PREPOSITIONS | _AUXILIARIES
+_DETERMINERS = frozenset("a an the my your our their his her its".split())
+# An aside between two commas opens with one of these ("of course", "for example", "in fact", "you know", "I mean").
+_ASIDES = frozenset("of for in as you i say if to by at however indeed perhaps well".split())
+_CLAUSE_STARTS = _SUBORDINATORS | _SUBJECTS | _INTRO | _AUXILIARIES | _DETERMINERS | frozenset("and but or nor yet let's".split())
+
+
+def _pause_comma(ow: list[list], i: int) -> bool:
+    """Whether the comma after word ``i`` stands where the sentence cannot have one: after a word that needs the next."""
+    left, right = bare(ow[i][2]), bare(ow[i + 1][2])
+    if right in _ASIDES and any(str(w[2]).endswith(",") for w in ow[i + 1 : i + 4]):
+        return False
+    if left in _NEVER_LAST:
+        return True
+    if left not in _SELDOM_LAST or right in _CLAUSE_STARTS or str(ow[i + 1][2])[:1].isupper():
+        return False
+    start = i
+    while start > 0 and not re.search(r"[,;:.?!…]$", ow[start - 1][2]):
+        start -= 1
+    opens = {bare(w[2]) for w in ow[start : min(start + 2, i)]}
+    return not opens & (_SUBORDINATORS | _PREPOSITIONS)  # "if you can, do it", "to log in, press"
+
+
+def remove_pause_commas(ow: list[list]) -> None:
+    """Drop the commas an English recogniser writes where the speaker only paused: after a word the sentence cannot stop
+    on ("the, changes in, aerosols"), and the next one in the same halting phrase ("lots of, weather, monitoring")
+    unless the words are a list (an "and" or "or", or one more comma, follows)."""
+    last = -9  # the latest word that lost a comma
+    for i in range(len(ow) - 1):
+        if not str(ow[i][2]).endswith(","):
+            continue
+        rest = []
+        for w in ow[i + 1 : i + 6]:
+            rest.append(w)
+            if _ends_sentence(w[2]):
+                break
+        in_list = any(bare(w[2]) in {"and", "or"} or str(w[2]).endswith(",") for w in rest)
+        goes_on = bare(ow[i + 1][2]) not in _CLAUSE_STARTS | _PREPOSITIONS and not str(ow[i + 1][2])[:1].isupper()
+        if _pause_comma(ow, i) or (i - last <= 2 and goes_on and not in_list):
+            ow[i][2] = ow[i][2][:-1]
+            last = i
+
+
+# Names that are also everyday words: a capital on one is never taken for a slip.
+_NAME_OR_WORD = frozenset("may march august will mark bill rose grace hope frank jack earth sun moon".split())
+
+
+def settle_capitals(ow: list[list], starts: Collection[int] = (), names: Sequence[str] = ()) -> None:
+    """Lower the capitals an English recogniser leaves inside a sentence, only with evidence that the word is no name: it
+    is a function word ("All", "Other"), or the transcript writes it small at least as often as with a capital. A
+    capitalised sentence opener (``OPENERS``) that may follow a lost full stop keeps its capital, except after a comma
+    or a word no sentence ends on. ``starts`` are the positions where the transcript starts a sentence."""
+    if not cased_transcript(ow):
+        return
+    known = {bare(t) for n in names for t in n.split()} | _NAME_OR_WORD | {"i"}
+    text = [str(w[2]) for w in ow]
+    capital = {
+        i
+        for i in range(1, len(ow))
+        if i not in starts and re.match(r"[A-Z][a-z'’]*\W*$", text[i]) and re.search(r"[\w,]$", text[i - 1])
+    }
+    small = Counter(bare(t) for t in text if t[:1].islower())
+    large = Counter(bare(text[i]) for i in capital)
+    for i in capital:
+        b = bare(text[i])
+        if b in known or b.startswith("i'") or _restart(ow[i - 1], ow[i]):
+            continue
+        if b in OPENERS:
+            lower = text[i - 1].endswith(",") or bare(text[i - 1]) in _NEVER_LAST | _PREPOSITIONS
+        elif is_function(b):
+            lower = True
+        else:  # "New York": a capital beside another is part of a name
+            beside = any(k in capital and not is_function(bare(text[k])) for k in (i - 1, i + 1))
+            lower = not beside and small[b] >= large[b]
+        if lower:
+            ow[i][2] = text[i][0].lower() + text[i][1:]
+
+
 def source_indices(words: list[dict], pieces: list[dict], trimmed: set[int] | frozenset[int] = frozenset()) -> list[int]:
     """The source word index (``i``) behind each entry of ``output_words`` (the same ``trimmed``): a word's fate does
     not depend on its neighbours, so the kept words in take order line up one to one with the output words."""
@@ -541,7 +625,7 @@ class Reading:
 
     min_s: float = 0.83  # shortest cue (5/6 s)
     max_s: float = 7.0  # longest cue
-    max_cps: float = 17.0  # reading speed, characters per second (spaces count)
+    max_cps: float = MAX_CPS  # reading speed, characters per second (spaces count)
     gap_frames: int = 2  # smallest gap between consecutive cues
     fps: float = 30.0  # output frame rate: cue times snap to its frames
     pause_s: float = 0.5  # a pause longer than this ends a phrase
@@ -1783,10 +1867,13 @@ def build_subs(
         wrap = (placed[ci].get("wrap") if placed else None) or C["max_chars"]  # a cue narrowed beside a B-roll card
         lines = split_lines(c, wrap, C["lines"])
         f0, f1 = frs[ci][0], frs[ci][1]
+        # both cues sit on a scrim that runs on over the gap between them: these words stay on it, never an empty plate
+        run_on = ci < len(touch) and touch[ci] and whole(ci) and whole(ci + 1)
+        if run_on:
+            f1 = frs[ci + 1][0]
         pos, sty = at(ci)
         if scrim(ci) > 0:  # behind the text (layer 0): runs on across a back-to-back cue that has one too, never blinks
             on = ci > 0 and touch[ci - 1] and whole(ci - 1)
-            run_on = ci < len(touch) and touch[ci] and whole(ci + 1)
             x, y, w, h = placed[ci]["box"]
             shape = scrim_mod.rounded_rect(W * x, H * y, W * (x + w), H * (y + h), fs * SCRIM_RADIUS)
             s0, s1, fin_ms, fout_ms = f0, f1, 0 if on else 80, 0 if run_on else 80
@@ -1796,13 +1883,12 @@ def build_subs(
                 s1 = max(s0 + 1, min(f1, round(float(placed[ci]["scrim_t1"]) * rules.fps)))
                 lead, tail = placed[ci].get("scrim_fade") or (0.08, 0.08)
                 fin_ms, fout_ms = round(1000 * float(lead)), round(1000 * float(tail))
-                run_on = False
             fad = f"\\fad({fin_ms},{fout_ms})" if mode == "keywords" else ""
             alpha = f"&H{round(255 * (1 - scrim(ci))):02X}&"
             subs.append(
                 pysubs2.SSAEvent(
                     start=ms(s0),
-                    end=ms(frs[ci + 1][0] if run_on else s1),
+                    end=ms(s1),
                     style=sty,
                     layer=0,
                     text=f"{{\\an7\\pos(0,0)\\bord0\\shad0\\blur{round(fs * SCRIM_BLUR, 1)}"
@@ -2064,19 +2150,48 @@ def _probe(ctx: Ctx, cues: list[dict], pieces: list, bspans: list[dict] | None =
     return scrim_mod.composite_activity(frame_at, [(float(b["out0"]), float(b["out1"])) for b in bspans])
 
 
-def _lift_for_broll_text(
-    placed: list[dict] | None, bspans: list[dict], ovs: list[dict], activity: Callable | None, C: dict, W: int, H: int
-) -> str:
-    """Raise the cues over a B-roll span whose own text (a year counter, an axis, a legend) sits under them
-    (``rushes.broll_text``), then re-measure the picture behind the moved boxes. Returns the text probe used:
-    ``"tesseract"``, or ``"none"`` (no OCR engine installed, no B-roll or no placed cues: nothing moves)."""
-    from ..broll_text import frame_reader, lift_for_text, span_text  # noqa: PLC0415
-    from ..captions_place import _overlay_boxes  # noqa: PLC0415
+def _read_broll_text(bspans: list[dict]) -> tuple[dict | None, list[str]]:
+    """``(text boxes per span, names)`` read in the B-roll clips (``broll_text.span_text``), or ``(None, [])`` without a
+    clip or an OCR engine. The names are those in the rows that read clearly."""
+    from ..broll_text import frame_reader, span_text, text_rows  # noqa: PLC0415
     from ..screen import ocr_boxes, tesseract_available  # noqa: PLC0415
 
-    if not placed or not any(b.get("clip") for b in bspans) or not tesseract_available():
+    if not any(b.get("clip") for b in bspans) or not tesseract_available():
+        return None, []
+    rows: list[str] = []
+
+    def ocr(img) -> tuple[list[dict], str]:  # noqa: ANN001
+        boxes, engine = ocr_boxes(img)
+        rows.extend(text_rows(boxes))
+        return boxes, engine
+
+    text = span_text(bspans, frame_reader(), ocr)
+    return text, unique(n for row in rows for n in names_in(row))
+
+
+def _lift_for_broll_text(
+    placed: list[dict] | None,
+    bspans: list[dict],
+    ovs: list[dict],
+    activity: Callable | None,
+    C: dict,
+    W: int,
+    H: int,
+    text: dict | None = None,
+) -> str:
+    """Raise the cues over a B-roll span whose own text (a year counter, an axis, a legend) sits under them
+    (``rushes.broll_text``; ``text``: the boxes when already read), then re-measure the picture behind the moved boxes.
+    Returns the text probe used: ``"tesseract"``, or ``"none"`` (no OCR engine installed, no B-roll or no placed cues:
+    nothing moves)."""
+    from ..broll_text import lift_for_text  # noqa: PLC0415
+    from ..captions_place import _overlay_boxes  # noqa: PLC0415
+
+    if not placed:
         return "none"
-    text = span_text(bspans, frame_reader(), ocr_boxes)
+    if text is None:
+        text, _names = _read_broll_text(bspans)
+    if text is None:
+        return "none"
     n = lift_for_text(placed, bspans, text, lambda t0, t1: _overlay_boxes(ovs, t0, t1), C, W, H)
     for p in placed:
         if p.get("lifted") == "broll_text" and activity is not None:
@@ -2323,9 +2438,12 @@ def _emphasis_captions(
 
 @stage(
     "captions",
-    version=3,
-    key_values=lambda ctx, values: {**values, "keep": ctx.edits().get("keep", [])},
-    reads=["captions", "transcribe.language", "brand_values", "render.width", "render.height", "platforms"],
+    version=4,
+    key_values=lambda ctx, values: {**names_key(ctx, values), "keep": ctx.edits().get("keep", [])},
+    reads=[
+        *("captions", "transcribe.language", "brand_values", "render.width", "render.height", "platforms"),
+        *("transcribe.vocabulary", "lint.proper", *NAME_KEYS),
+    ],
     inputs=_inputs,
     outputs=["work/words_out.json", "work/captions.ass"],
     needs=[
@@ -2359,6 +2477,17 @@ def captions(ctx: Ctx) -> None:
     record = read_artifact(ctx.w("transcribe.json"), "transcribe") if ctx.w("transcribe.json").exists() else {}
     lang = resolved_transcript_language(str(ctx.p("transcribe.language", "en")), record)
 
+    sents = read_artifact(ctx.w("sentences.json"), "sentences") if ctx.w("sentences.json").exists() else []
+    bspans = load_spans(ctx)
+    # the text in the B-roll is read first: the names in it spell the words the cues are made of
+    reads_broll = mode == "running" and bool(ow) and str(C.get("place", "band")) in ("auto", "band")
+    broll_text, read_names = _read_broll_text(bspans) if reads_broll else (None, [])
+    listed, seen = listed_names(ctx), [*run_names(ctx), *names_in(str(edl.get("topic") or "")), *read_names]
+    joined = correct(ow, src_idx, listed, seen)
+    if lang == "en":
+        settle_capitals(ow, sentence_starts(src_idx, sents), [*listed, *seen])
+        remove_pause_commas(ow)
+
     def write_caption_words(display: list[list]) -> None:
         # Chunks share ow's tokens. Change punctuation after grouping and stutter removal, before hand edits.
         if lang == "en" and trimmed:
@@ -2385,10 +2514,9 @@ def captions(ctx: Ctx) -> None:
             ing_ok,
         )
         return
-    sents = read_artifact(ctx.w("sentences.json"), "sentences") if ctx.w("sentences.json").exists() else []
     cut_at = [p.out1 for p in pieces[:-1]]
     chunks = chunk_words(ow, int(C["max_chars"]), int(C["lines"]), rules, cut_at, runtime, sentence_starts(src_idx, sents))
-    legacy_src_idx = source_indices(words, edl["pieces"])
+    legacy_src_idx = [i for i in source_indices(words, edl["pieces"]) if i not in joined]
     ov = ctx.edits().get("captions") or []  # edits.json caption overrides (rushes feedback apply writes them)
     spans = chunk_spans(chunks, src_idx)
     legacy_spans = chunk_spans(chunks, legacy_src_idx)
@@ -2415,7 +2543,6 @@ def captions(ctx: Ctx) -> None:
         spans=spans,
         legacy_spans=legacy_spans,
     )
-    bspans = load_spans(ctx)
     pictures = picture_changes(bspans)  # a cue never shows a sliver over the B-roll before or after its own
     frs = cue_frames(chunks, rules, runtime, pictures)
     times = cue_times(chunks, rules, runtime, pictures)
@@ -2448,7 +2575,7 @@ def captions(ctx: Ctx) -> None:
         if auto
         else None
     )
-    text_probe = _lift_for_broll_text(placed, bspans, ovs, activity, placing, W, H)
+    text_probe = _lift_for_broll_text(placed, bspans, ovs, activity, placing, W, H, broll_text)
     mode_, limit_, _op = scrim_mod.scrim_cfg(C)
     for p in placed or []:  # a soft dark box behind a cue over busy detail (B-roll graphics in the band)
         p["scrim"] = scrim_mod.scrim_for(p.get("busy"), C)

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib.util
 import os
 import re
 from dataclasses import dataclass
@@ -13,6 +12,7 @@ import cv2  # type: ignore[import-not-found]
 import numpy as np
 from PIL import Image, ImageFont
 
+from ..mediapipe_runtime import mediapipe_available
 from .compositor import FONT
 
 
@@ -70,7 +70,7 @@ _PRIVACY_PATTERNS = (
 
 def detect_landmarks(frame_rgb: np.ndarray) -> np.ndarray | None:
     """Return the first MediaPipe face's 478 frame-pixel landmarks, if available."""
-    if importlib.util.find_spec("mediapipe") is None:
+    if not mediapipe_available():
         return None
     try:
         from ..models import model_path  # noqa: PLC0415

@@ -57,6 +57,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+from ..mediapipe_runtime import mediapipe_available
 from ..util import log
 from . import pictures
 
@@ -768,9 +769,7 @@ def expression(points: np.ndarray, blend: dict[str, float] | None = None) -> dic
 
 
 def _landmarker_measure() -> Measure | None:
-    import importlib.util  # noqa: PLC0415
-
-    if importlib.util.find_spec("mediapipe") is None:
+    if not mediapipe_available():
         return None
     try:
         from ..models import model_path  # noqa: PLC0415
@@ -1187,7 +1186,7 @@ def presenter_faces(rush: dict, windows: list[tuple[float, float]] | None) -> li
     boxes = [sample for sample in track if sample.get("box")]
     if not boxes:
         return []
-    if windows is not None and not any(start <= sample["t"] <= end for sample in boxes for start, end in windows):
+    if windows is not None and not any(start <= sample["t"] < end for sample in boxes for start, end in windows):
         return []
     # YuNet can briefly lock onto a small, stationary detail. Require all four signs
     # (rare, stationary, small and weak) before discarding an otherwise valid track.
