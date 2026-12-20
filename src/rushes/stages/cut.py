@@ -1436,6 +1436,9 @@ def build_edl(
     )
     if clean and english and eng == "words" and ctx.p("cut.repeats") == "remove":
         dropped.update(trimlib.repeated_auxiliaries(words, found, sent_of, kept - keep_ids))
+    if clean:
+        veto = {k for t in found if t.get("why") == "veto" for k in range(t["w0"], t["w1"] + 1)}
+        dropped |= trimlib.broken_words(words) - protected - veto
     dropped.difference_update(removed)
     if dropped:
         edl["caption_dropped_words"] = sorted(dropped)

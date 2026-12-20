@@ -51,6 +51,7 @@ from ..events import tick
 from ..frame_pool import frame_workers, ordered_frame_pipeline
 from ..hardware import cap_shared_gpu_memory, mezzanine_encoder, mezzanine_pix_fmt, shared_memory_gpu
 from ..media import cfr_filter, fps_rational, output_colour, probe, video_stream
+from ..mediapipe_runtime import mediapipe_available
 from ..picture import skin as picture_skin
 from ..picture.skin import (
     CARRY,
@@ -303,13 +304,12 @@ def skin_device(setting: str = "auto", accel: str = "auto"):  # noqa: ANN201 - (
     device = pick_device(setting)
     if device is None:
         return None, "cpu"
-    log(f"skin: per-frame filters on torch:{device.type}")
     return device, f"torch:{device.type}"
 
 
-def _reserve_gpu(ctx: Ctx, device, name: str):  # noqa: ANN001, ANN202 - (torch.device | None, name)
-    """Hold the run's GPU lease (`rushes.lease`) before the frames go to ``device``: skin runs PyTorch itself, not
-    through an engine. A GPU another run holds is waited for, then (or at once) skin takes the NumPy path with a
+def _reserve_gpu(ctx: Ctx, device, name: str, stage_name: str = "skin"):  # noqa: ANN001, ANN202 - (torch.device | None, name)
+    """Hold the run's GPU lease (`rushes.lease`) before the frames go to ``device``: skin and bokeh run PyTorch directly, not
+    through an engine. A GPU another run holds is waited for, then (or at once) the stage takes the NumPy path with a
     ``device_busy`` warning, per ``hardware.remote_busy``; ``fail`` stops the stage."""
     from .. import lease  # noqa: PLC0415
     from ..engines.ports import EngineError  # noqa: PLC0415
@@ -319,11 +319,12 @@ def _reserve_gpu(ctx: Ctx, device, name: str):  # noqa: ANN001, ANN202 - (torch.
     except EngineError as e:
         if not e.fallback or e.notice is None:
             raise StageFailed(
-                e.message, kind="engine_unavailable", fix=e.fix or "", detail="The selected retouching tool is unavailable."
+                e.message, kind="engine_unavailable", fix=e.fix or "", detail=f"The selected {stage_name} device is unavailable."
             ) from None
-        note = lease.fallback_notice(ctx, e.notice, "skin", None, name, "cpu")
-        notices = ctx.state.setdefault("stages", {}).setdefault(ctx.stage or "skin", {}).setdefault("notices", [])
-        notices.append(note)
+        note = lease.fallback_notice(ctx, e.notice, stage_name, None, name, "cpu")
+        record = ctx.state.setdefault("stages", {}).setdefault(stage_name, {})
+        record.setdefault("notices", []).append(note)
+        record["frames_on"] = "cpu"
         return None, "cpu"
     return device, name
 
@@ -356,11 +357,11 @@ def open_models(ctx: Ctx):  # noqa: ANN201
     is optional: without it the face oval and the hair guard bound the mask, and the record says so."""
     from ..models import model_path  # noqa: PLC0415
 
-    if importlib.util.find_spec("mediapipe") is None:
+    if not mediapipe_available():
         raise StageFailed(
-            "skin needs mediapipe for face landmarks",
+            "skin needs mediapipe<0.10.34 for face landmarks",
             fix="install the face extra: pip install 'rushes[face]'",
-            detail="The tool that finds faces is missing.",
+            detail="The face landmark runtime is missing or unsupported.",
         )
     try:
         lm_path = model_path(LANDMARKER_MODEL)
@@ -1614,8 +1615,23 @@ def skin_gates(doc: dict) -> tuple[dict[str, bool], dict]:
 _link = link_into_place
 
 
+def _planned_device(ctx: Ctx):  # noqa: ANN202
+    return skin_device(str(ctx.p("skin.device", "auto") or "auto"), str(ctx.p("hardware.accel", "auto")))
+
+
+def _key_values(ctx: Ctx, values: dict) -> dict:
+    if not ctx.p("skin.enabled", False):
+        return values
+    try:
+        _, name = _planned_device(ctx)
+    except StageFailed:
+        name = "unavailable"  # report a missing requested torch installation inside the stage
+    return {**values, "frames_on": name}
+
+
 @stage(
     "skin",
+    key_values=_key_values,
     reads=[
         "skin",
         *MEZZANINE_KEYS,
@@ -1692,10 +1708,11 @@ def skin(ctx: Ctx) -> None:
     work_height = max(0, int(ctx.p("skin.work_height", 0) or 0))
     if work_shape(fmt["size"], work_height) is not None:  # only when it changes the pixels (cache keys stay otherwise)
         params["work_height"] = work_height
-    device, device_name = skin_device(str(ctx.p("skin.device", "auto") or "auto"), str(ctx.p("hardware.accel", "auto")))
+    device, device_name = _planned_device(ctx)
     if device is not None and device.type != "cpu":
         device, device_name = _reserve_gpu(ctx, device, device_name)
     if device_name != "cpu":  # progress and done events say what runs the frames, not the stage's default cpu lane
+        log(f"skin: per-frame filters on {device_name}")
         ctx.events.set_lane(f"cpu + gpu:{device_name}")
     writer = writes_mezzanine(ctx, "skin")
     shutil.rmtree(out_dir, ignore_errors=True)

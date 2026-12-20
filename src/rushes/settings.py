@@ -50,6 +50,14 @@ def read() -> dict[str, Any]:
 def write(updates: dict[str, Any]) -> dict[str, Any]:
     """Set flat profile keys (None removes one) and return what the file now holds; ``write({})`` only makes sure the
     file exists. The result is checked against the profile schema first, then written in one atomic replace."""
+    from .cache import file_lock  # noqa: PLC0415
+
+    # one writer at a time: the read-merge-replace below would otherwise drop a concurrent save
+    with file_lock(path().with_name(path().name + ".lock")):
+        return _write(updates)
+
+
+def _write(updates: dict[str, Any]) -> dict[str, Any]:
     from .profiles import Profile, ProfileError, unflatten, validate  # noqa: PLC0415
 
     values = {k: v for k, v in {**read(), **updates}.items() if v is not None}

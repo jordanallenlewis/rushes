@@ -13,11 +13,11 @@ Invariants:
 
 from __future__ import annotations
 
-import importlib.util
 from pathlib import Path
 
 import numpy as np
 
+from ..mediapipe_runtime import mediapipe_available
 from .matte import MATTE, OVERLAP_S, TEMPORAL, MatteReq, MatteRes, Model, low_size, run_matte
 from .ports import EngineCtx, EngineError
 
@@ -60,8 +60,8 @@ def _model(name: str) -> Path:
 
 def unavailable_reason(model: str = "multiclass") -> str:
     """Why ``matte/mediapipe`` with ``model`` cannot run here (with the fix), or ""."""
-    if importlib.util.find_spec("mediapipe") is None:
-        return "matte/mediapipe needs mediapipe: install the matte extra (pip install 'rushes[matte]')"
+    if not mediapipe_available():
+        return "matte/mediapipe needs mediapipe<0.10.34: install the matte extra (pip install 'rushes[matte]')"
     try:
         _model(model)
     except EngineError as e:
@@ -80,6 +80,8 @@ def unavailable_reason(model: str = "multiclass") -> str:
     mem_gb=1.0,  # measured peak 0.5 GB at 1080p
 )
 def mediapipe_matte(req: MatteReq, ctx: EngineCtx) -> MatteRes:
+    if not mediapipe_available():
+        raise EngineError("unavailable", "requires mediapipe<0.10.34")
     import mediapipe as mp  # noqa: PLC0415 - optional extra
     from mediapipe.tasks.python import BaseOptions, vision  # noqa: PLC0415
     from PIL import Image  # noqa: PLC0415
@@ -127,7 +129,7 @@ def mediapipe_matte(req: MatteReq, ctx: EngineCtx) -> MatteRes:
 
 @mediapipe_matte.prober
 def _probe(backend: str) -> bool:
-    return backend == "cpu" and importlib.util.find_spec("mediapipe") is not None
+    return backend == "cpu" and mediapipe_available()
 
 
 @mediapipe_matte.models

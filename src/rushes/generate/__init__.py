@@ -23,6 +23,7 @@ from PIL import Image, ImageOps, PngImagePlugin
 from ..cache import atomic_write
 from ..decision_id import decision_key
 from ..decisions import record as record_decision
+from ..llm import is_loopback
 from ..util import user_cache_dir
 from .builtin import install_builtin_providers
 from .providers import (
@@ -388,21 +389,33 @@ def _cached(path: Path, prompt: str, seed: int | None, notices: list[str], ctx: 
     return GenResult(path, str(metadata["provider"]), metadata.get("model"), True, notices, prompt, seed)
 
 
-def _local_only(settings: dict[str, Any]) -> None:
-    """While ``generate.enabled`` is false, let ``auto`` try the providers that run on this machine (``auto`` adds
-    local providers only); ``generate.provider = "none"`` still means no generation."""
-    if not settings.get("enabled", False) and str(settings.get("provider") or "auto") != "none":
+def _image_providers(settings: dict[str, Any], local_only: bool) -> list[Provider]:
+    if not local_only:
+        return _provider_order(settings)
+    if not settings.get("enabled", False) and settings.get("provider") != "none":
         settings.update(enabled=True, provider="auto", preference=[])
+    result = []
+    for provider in _provider_order(settings):
+        if provider.kind == ProviderKind.NONE:
+            result.append(provider)
+        elif provider.kind == ProviderKind.LOCAL:
+            # Local providers can be backed by a server, including a URL supplied through the environment.
+            try:
+                base = _endpoint_identity(_provider_settings(settings, provider))
+                if base and not is_loopback(base):
+                    continue
+            except ValueError:  # malformed URL
+                continue
+            result.append(provider)
+    return result
 
 
 def image_ready(ctx: Any = None, *, local_only: bool = False, prompted: bool = False) -> tuple[str | None, list[str]]:
     """The first image provider (other than the deterministic plate) that can run now, or None and why each that
     was asked cannot. Cheap: nothing is generated. ``local_only`` and ``prompted`` as in ``image``."""
     settings = _settings(ctx)
-    if local_only:
-        _local_only(settings)
     reasons: list[str] = []
-    for provider in _provider_order(settings):
+    for provider in _image_providers(settings, local_only):
         if provider.kind == ProviderKind.NONE or not provider.supports(Capability.IMAGE):
             continue
         if prompted and not provider.follows_prompt:
@@ -434,8 +447,8 @@ def image(
 ) -> GenResult:
     """Generate an image, trying configured providers in order and always ending at the deterministic plate.
 
-    ``local_only``: while ``generate.enabled`` is false, still try the providers that run on this machine (never an
-    API or a CLI), each saying why when it cannot run. ``generate.provider = "none"`` still turns generation off.
+    ``local_only``: try only local providers (servers must be on loopback), even when ``generate.enabled`` is false.
+    ``generate.provider = "none"`` still turns generation off.
     ``prompted``: skip providers that do not draw what the prompt describes (a shader backdrop)."""
     known_names = tuple(known_names)
     try:
@@ -450,8 +463,6 @@ def image(
         raise ValueError(f"generation reference does not exist: {missing[0]}")
     settings = _settings(ctx)
     settings["accent_colours"] = _accents(ctx)
-    if local_only:
-        _local_only(settings)
     notices: list[str] = []
     try:
         safe_prompt = _safe_prompt(prompt, known_names)
@@ -463,7 +474,7 @@ def image(
     sent_refs = requested_refs if settings.get("send_frames", False) else ()
     if requested_refs and not sent_refs:
         notices.append("reference frames were not sent because generate.send_frames is false")
-    providers = [get("none")] if blocked else _provider_order(settings)
+    providers = [get("none")] if blocked else _image_providers(settings, local_only)
     maximum = max(0, int(settings.get("max_per_run", 0) or 0))
     shared = getattr(ctx, "_shared", None)
     if maximum and isinstance(shared, dict) and int(shared.get("generate_count", 0)) >= maximum:

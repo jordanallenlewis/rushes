@@ -158,3 +158,24 @@ def test_the_real_model_tells_room_tone_from_music(pack):
         for n in ("room-air", "calm-pad", "pop-soft")
     }
     assert kinds == {"room-air": "ambience", "calm-pad": "music", "pop-soft": "sfx"}
+
+
+def test_style_audio_ignores_take_edits(tmp_path):
+    (tmp_path / "edits.json").write_text("{")
+    assert main(["style", "audio", str(tmp_path)]) == 0
+
+
+@pytest.mark.parametrize("failure", ["session", "run"])
+def test_runtime_failure_falls_back_to_dsp(fake_model, tmp_path, monkeypatch, capsys, failure):
+    def fail(*args):
+        raise RuntimeError("provider failed")
+
+    if failure == "session":
+        monkeypatch.setattr(at, "_session", fail)
+    else:
+        monkeypatch.setattr(FakeSession, "run", fail)
+    sf.write(tmp_path / "short.wav", np.zeros(at.SR), at.SR)
+    assert main(["style", "audio", str(tmp_path)]) == 0
+    out = capsys.readouterr().out
+    assert "provider failed" in out and "DSP tags only" in out
+    assert lib.read_table(tmp_path)["short.wav"]["kind"] == "sfx"

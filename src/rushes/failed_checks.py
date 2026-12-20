@@ -24,6 +24,7 @@ _EDIT_TIMES = {
     "edit_no_doubles": "disfluency.doubles.0.t",
     "sfx_clear_of_speech": "sfx_clear_of_speech.on_speech.0.span.0",
     "end_card_clear_of_speech": "end_card_clear_of_speech.card_s",
+    "card_reading_time": "card_reading_time.short.0.t0",
     "broll_overlays_fade": "broll_overlay_fades.0.t",
 }
 _MASTER_TIMES = {
@@ -82,6 +83,7 @@ _MEASURES = {
     "bokeh_halo": ("bokeh.worst_halo_excess", "bokeh.limits.halo_margin"),
     "sting_clear_of_speech": ("sting_clear_of_speech.gap_ms", 120),
     "end_card_clear_of_speech": ("end_card_clear_of_speech.gap_ms", 120),
+    "card_reading_time": ("card_reading_time.short.0.seconds", "card_reading_time.short.0.need_s"),
     "end_card_music": ("end_card_music.card_dbfs", "end_card_music.floor_dbfs"),
 }
 

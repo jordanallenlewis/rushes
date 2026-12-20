@@ -81,6 +81,20 @@ The picture probe samples the picture under the captions at 320 px wide: the mai
 
 **Scrim over busy detail (`captions.scrim`).** A B-roll clip can carry its own graphics in the caption band (a year counter, a timeline axis, a chart's labels); the caption's glyphs would sit on them. With `captions.scrim = "auto"` (the default) a cue whose box holds detail (strong-edge share above `captions.scrim_busy`, 0.12; a speaker's band measures about 0.05) gets a scrim: a soft, rounded, dark box (`captions.scrim_opacity`, 0.55, in `brand.outline_color`) drawn behind the text on its own layer. Back-to-back cues with a scrim share one, so it never blinks between them. The baseline never moves. `"always"` puts it behind every cue, `"off"` never. `placement.cues` records each cue's measured `busy` and its `scrim` opacity, `placement.scrim` the count. Code: `rushes.caption_scrim`.
 
+**The text follows the sentence, not the recogniser's guesses.** Before the words become cues:
+
+- **Names** are spelled the way the run shows them (`rushes.vocab`). `transcribe.vocabulary` and `lint.proper` are
+  trusted. Names in the title, the cards, the callouts, the B-roll phrases, the plan's topic and the text read in the
+  B-roll clips (below) are guesses: they replace only words with the same letters that cannot be an ordinary phrase
+  ("ice sat" becomes ICESat; "El Nino" becomes El Niño; "salt" never becomes SALT). A word that sounds like a name but
+  has other letters ("voyages" for Voyager) is not changed here; listing the name lets the recogniser hear it.
+- **Commas** the recogniser wrote for a pause go (English): after a word the sentence cannot stop on ("the, changes
+  in, aerosols"), and inside the same halting phrase. Commas of lists, clauses and asides stay.
+- **Capitals** inside a sentence go (English) when the word is no name: a function word ("All", "Other") or one the
+  transcript mostly writes small. A noun it only ever writes with a capital is left alone.
+- **A word broken off and said again** ("a fi- It's the fifth") is shown once, whole. The cut lists it in
+  `caption_dropped_words`; `captions.clean_repeats = false` shows every word.
+
 ## Why this tool
 
 - **pysubs2** (MIT) writes ASS. **libass** (ISC) burns it through the ffmpeg `ass` filter, so there is no browser or extra renderer.
@@ -118,7 +132,8 @@ The picture probe samples the picture under the captions at 320 px wide: the mai
   - consecutive cues are at least `captions.min_gap_frames` (2) output frames apart; a gap under 0.5 s closes to exactly
     that (chained cues). Cue times snap to the output frame grid, and the ASS event edges are written frame-exactly
     (a whole centisecond 2-12 ms before the frame time), so libass shows exactly the planned blank frames at any rate
-    up to 60 fps (tested by rendering at 24, 29.97 and 60 fps);
+    up to 60 fps (tested by rendering at 24, 29.97 and 60 fps). The gap is for cue files and bare text: where two
+    chained cues both sit on a scrim, the burned-in words stay until the next ones, so the plate is never empty;
   - reading speed is at most `captions.max_cps` (17 characters per second, spaces counted). A cue extends into the gap
     after it to meet its minimum and its reading speed; when the gap is too short it merges with the neighbour across
     the smaller pause, if the merged text still fits the line limit, the pause is under 1.2 s, the two are not two
@@ -163,7 +178,7 @@ Alternatives:
 
 ## Profile keys it reads
 
-`[captions]`, `brand_values`, `render.width`, `render.height`, `platforms`. Also reads `work/analysis.json`, `work/ingest.json`, the main rush and every stage's overlay file.
+`[captions]`, `brand_values`, `render.width`, `render.height`, `platforms`, `transcribe.language`, and for the names `transcribe.vocabulary`, `lint.proper`, `package.title`, `graphics.title_card`, `graphics.lower_third`, `graphics.end_card`, `graphics.end_screen`, `graphics.callouts` and `broll.inserts`. Also reads `work/analysis.json`, `work/ingest.json`, the main rush and every stage's overlay file.
 
 | Key | Default | Meaning |
 |---|---|---|

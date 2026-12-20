@@ -6,9 +6,9 @@ Generated from `components/registry.yaml`. Licence tiers: **core** (may be a har
 
 - **Tier:** core (flags: weights-separate)
 - **Licence:** Apache-2.0 (Nano/Small/Medium/Large + segmentation); other sizes Roboflow Platform Model License
-- **Pinned:** `rfdetr 1.13.1`  **Update source:** `pypi:rfdetr`
+- **Pinned:** `1.13.2`  **Update source:** `pypi:rfdetr`
 - **Repo:** https://github.com/roboflow/rf-detr  **Home:** https://rfdetr.roboflow.com
-- **Install:** `pip install rfdetr mediapipe`
+- **Install:** `pip install rfdetr "mediapipe<0.10.34"`
 - **Used by:** reframe, shorts  **Formats:** vertical  **Hardware:** cpu, cuda, apple
 - **Fallback:** MediaPipe face/pose only
 

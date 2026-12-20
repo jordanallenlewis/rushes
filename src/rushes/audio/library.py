@@ -17,11 +17,13 @@ from __future__ import annotations
 import csv
 import io
 import json
+import math
 from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
 
+from ..cache import atomic_write
 from . import soundscape as ss
 
 TAGS = "rushes-tags.csv"
@@ -204,6 +206,17 @@ def untagged(row: dict | None) -> str | None:
         return f"no row in {TAGS} (run rushes style audio on the folder)"
     if not row.get("kind"):
         return f"untagged: fill its kind in {TAGS}"
+    if row["kind"] not in ss.KINDS:
+        return f"invalid kind in {TAGS}: expected {', '.join(ss.KINDS)}"
+    for field in ("bpm", "beat0", "downbeat0"):
+        if row.get(field) in (None, ""):
+            continue
+        try:
+            value = float(row[field])
+        except ValueError:
+            return f"invalid {field} in {TAGS}: expected a number"
+        if not math.isfinite(value) or value < 0 or (field == "bpm" and value == 0):
+            return f"invalid {field} in {TAGS}: expected a finite {'positive' if field == 'bpm' else 'non-negative'} number"
     if row["kind"] == "music" and not row.get("mood"):
         return f"untagged: fill its mood in {TAGS}"
     return None
@@ -223,7 +236,8 @@ def write_table(folder: Path, rows: list[dict]) -> None:
     w.writeheader()
     for r in sorted(rows, key=lambda r: r["file"]):
         w.writerow({k: r.get(k, "") for k in COLUMNS})
-    (Path(folder) / TAGS).write_text(buf.getvalue())
+    with atomic_write(Path(folder) / TAGS) as tmp:
+        tmp.write_text(buf.getvalue())
 
 
 def table_meta(row: dict) -> dict:
@@ -269,5 +283,6 @@ def import_library(
             state = "untagged" if why == untagged(row) else "unlicensed"
         out[state].append({"file": rel, **({"problem": why} if why else {})})
     write_table(folder, rows)
-    auto_f.write_text(json.dumps(auto, indent=1, sort_keys=True) + "\n")
+    with atomic_write(auto_f) as tmp:
+        tmp.write_text(json.dumps(auto, indent=1, sort_keys=True) + "\n")
     return out | {"table": str(folder / TAGS)}

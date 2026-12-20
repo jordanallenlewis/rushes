@@ -11,6 +11,7 @@ Engines (``audiotag.engine``, default ``auto``):
   on CPU or a GPU provider. Without onnxruntime or the model it is unavailable and the import tags by DSP alone.
 
 Invariants:
+- Report ONNX failures as engine errors so import can use DSP. Test: tests/test_audiotag.py::test_runtime_failure_falls_back_to_dsp
 - Exclude sub-second tails from the average after a full window. Test: tests/test_audiotag.py::test_scores_average_the_windows_and_drop_a_short_tail
 - Pad short audio to at least one second after resampling. Test: tests/test_audiotag.py::test_mono16k_resamples_and_pads
 """
@@ -112,10 +113,16 @@ def scores(x: np.ndarray, run, labels: list[str]) -> dict[str, float]:  # noqa: 
 def ced_base(req: AudiotagReq, ctx: EngineCtx) -> AudiotagRes:
     if not _ort_present():
         raise EngineError("unavailable", "onnxruntime is not installed", fix="pip install 'rushes[audiotag]'")
-    sess, labels = _session(str(_model()), ctx.backend)
-    name = sess.get_inputs()[0].name
     try:
         x = mono16k(Path(req.audio))
     except Exception as e:  # noqa: BLE001 - soundfile raises several types for unreadable files
         raise EngineError("bad_input", f"cannot read {Path(req.audio).name}: {e}") from e
-    return AudiotagRes(scores(x, lambda b: sess.run(None, {name: b.astype(np.float32)})[0], labels))
+    model = _model()
+    try:
+        sess, labels = _session(str(model), ctx.backend)
+        name = sess.get_inputs()[0].name
+        return AudiotagRes(scores(x, lambda b: sess.run(None, {name: b.astype(np.float32)})[0], labels))
+    except (MemoryError, EngineError):
+        raise
+    except Exception as e:
+        raise EngineError("unavailable", f"CED on {ctx.backend}: {e}") from e

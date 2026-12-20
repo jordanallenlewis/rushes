@@ -63,7 +63,12 @@ def flag_sentences(
     return flags
 
 
-@stage("retakes", reads=["retakes", "llm"], inputs=["work/sentences.json"], outputs=["work/flags.json"])
+@stage(
+    "retakes",
+    reads=["retakes", "llm", "scan.secrets", "scan.pii", "scan.words"],
+    inputs=["work/sentences.json"],
+    outputs=["work/flags.json"],
+)
 def retakes(ctx: Ctx) -> None:
     """Flag retakes (last take wins), false starts, pure-filler sentences and talk aimed at the editor."""
     sents = read_artifact(ctx.w("sentences.json"), "sentences")

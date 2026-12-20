@@ -21,6 +21,7 @@ from .. import disclosure, privacy
 from .. import redact as redact_mod
 from ..artifacts import read_artifact, write_artifact
 from ..detect import PII, gitleaks, luhn, scan_text  # noqa: F401 - the text detectors, re-exported
+from ..media import fps_of, probe, video_stream
 from ..pipeline import TAKE_EDITS, Ctx, StageFailed, stage
 from ..privacy import transcript_digest
 from ..timeline import from_dicts, video_offset_s
@@ -129,7 +130,7 @@ def ocr_settings(ctx: Ctx) -> tuple[float, float]:
 
 def ocr_frames(ctx: Ctx, edl: dict) -> tuple[list[dict], dict[str, str]]:
     """OCR hits on every member, and the OCR coverage per member: ``sampled`` (`sample_times` of every kept piece),
-    or ``failed`` when no OCR engine is installed (never read as "nothing found")."""
+    or ``failed`` when the engine or a requested frame is missing (never read as "nothing found")."""
     rushes = members(ctx, edl)
     eng = _ocr_engine()
     if eng is None:
@@ -139,21 +140,30 @@ def ocr_frames(ctx: Ctx, edl: dict) -> tuple[list[dict], dict[str, str]]:
     d.mkdir(exist_ok=True)
     scan_args = (bool(ctx.p("scan.secrets")), bool(ctx.p("scan.pii")), ctx.p("scan.words"))
     step, scene = ocr_settings(ctx)
-    frame = 1.0 / float(edl.get("fps") or edl.get("out_fps") or 30.0)
+    main_frame = 1.0 / float(edl.get("fps") or edl.get("out_fps") or 30.0)
     hits = []
+    coverage = {role: "sampled" for role, _, _ in rushes}
     for role, src, video_offset in rushes:  # the frame shown at Take time t is the rush's VIDEO time t + offset
         tag = "" if role == "main" else f"{role}-"
+        frame = main_frame if role == "main" else 1.0 / fps_of(video_stream(probe(src)) or {})
         for i, p in enumerate(edl["pieces"]):
             s0, s1 = float(p["src0"]), float(p["src1"])
             ts = sample_times(s0, s1, step, frame, scene_times(src, s0, s1, video_offset, scene))
             for t, lo, hi in hit_windows(ts, step):
                 f = d / f"{tag}f{i:04d}_{t:.3f}.png"
+                f.unlink(missing_ok=True)
+                # FFmpeg takes the first frame at or after -ss. Seek halfway between frame
+                # timestamps so rounding a frame boundary up cannot skip the intended frame.
+                seek = max(0.0, t + video_offset - frame / 2)
                 run(
-                    ["ffmpeg", "-v", "error", "-y", "-ss", f"{max(0.0, t + video_offset):.3f}", "-i", src, "-frames:v", "1"]
+                    ["ffmpeg", "-v", "error", "-y", "-ss", f"{seek:.6f}", "-i", src, "-frames:v", "1"]
                     + ["-vf", f"scale={OCR_WIDTH}:-2", f]
                 )
+                if not f.is_file() or not f.stat().st_size:
+                    coverage[role] = "failed"
+                    continue
                 hits += _ocr_hits(eng, f, t, role, scan_args, (lo, hi))
-    return hits, {role: "sampled" for role, _, _ in rushes}
+    return hits, coverage
 
 
 def _ocr_hits(eng, f, t: float, role: str, scan_args: tuple, window: tuple[float, float]) -> list[dict]:
@@ -382,7 +392,7 @@ def scan(ctx: Ctx) -> None:
     safe = [  # a blurred hit never keeps its text in the artifacts: the rule and what it was, masked
         {
             "kind": h["kind"],
-            "rule": h["rule"],
+            "rule": "custom word" if h["kind"] == "word" else h["rule"],
             "masked": MASKED,
             "src_t": h["src_t"],
             "source": "ocr",

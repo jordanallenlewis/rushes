@@ -261,7 +261,7 @@ def _alpha_stats_samples(
     static: list[bool],
     face: list[bool],
     wanted: set[int] | None = None,
-    small: list[np.ndarray] | None = None,
+    small: _DropoutWindow | None = None,
 ) -> tuple[dict, list[np.ndarray]]:
     """``stability`` (pixels crossing 0.5 per frame, over consecutive pairs of static frames) and ``area`` (share with
     alpha >= 0.5, over frames with a face) of an alpha file; None where no frame qualifies. Rounded to 5 places.
@@ -292,6 +292,49 @@ def alpha_stats(path: Path, static: list[bool], face: list[bool]) -> dict:
     return _alpha_stats_samples(path, static, face)[0]
 
 
+class _DropoutWindow:
+    """Scan each frame once with up to HISTORY frames of context on either side."""
+
+    def __init__(self, rush: Path, s0: int, fps: float, tail_clone: int, *, repair: bool = True):
+        self.rush, self.s0, self.fps, self.tail_clone = rush, s0, fps, tail_clone
+        self.grids: list[np.ndarray] = []
+        self.offset = self.start = 0
+        self.measured: dict = {"dropouts": []}
+        self.repairs: dict[int, np.ndarray] = {}
+        self.repair = repair
+
+    def append(self, grid: np.ndarray) -> None:
+        self.grids.append(grid)
+        if len(self.grids) == 3 * dropout.HISTORY:
+            self._scan(2 * dropout.HISTORY)
+            del self.grids[: dropout.HISTORY]
+            self.offset += dropout.HISTORY
+            self.start = dropout.HISTORY
+
+    def _scan(self, stop: int) -> None:
+        repairs: dict[int, np.ndarray] = {}
+        result = _dropouts(
+            self.grids,
+            self.rush,
+            self.s0 + self.offset,
+            self.fps,
+            self.tail_clone,
+            repairs if self.repair else None,
+            focus=range(self.start, stop),
+        )
+        for item in result["dropouts"]:
+            item["frame"] += self.offset
+            self.measured["dropouts"].append(item)
+        if missed := result.get("dropouts_unmeasured"):
+            self.measured["dropouts_unmeasured"] = self.measured.get("dropouts_unmeasured", 0) + missed
+        self.repairs.update((i + self.offset, part) for i, part in repairs.items())
+
+    def finish(self) -> dict:
+        self._scan(len(self.grids))
+        self.grids.clear()
+        return self.measured
+
+
 def _dropouts(
     alphas: list[np.ndarray],
     rush: Path,
@@ -299,6 +342,8 @@ def _dropouts(
     fps: float,
     tail_clone: int,
     repairs: dict[int, np.ndarray] | None = None,
+    *,
+    focus: range | None = None,
 ) -> dict:
     """Record fields for the ``matte_dropout`` gate: the frames of a finished matte (``alphas``, every frame on the
     small grid) on which a part of the subject is gone although the camera shows it. The rush is decoded only around
@@ -318,7 +363,7 @@ def _dropouts(
         return [kept[k] for k in range(a, b)]
 
     kept: dict[int, np.ndarray] = {}
-    found, unmeasured = dropout.scan(alphas, pictures, repairs)
+    found, unmeasured = dropout.scan(alphas, pictures, repairs, focus=focus)
     for item in found:
         assert source_shape is not None
         item["source_shape"] = list(source_shape)
@@ -399,7 +444,7 @@ def _stabilize_foreground(
     fps: float,
     static: list[bool],
     face: list[bool],
-    small: list[np.ndarray] | None = None,
+    small: _DropoutWindow | None = None,
 ) -> dict | None:
     """Union a static mask into one scoped alpha and measure the alpha written for its marked pixels."""
     from PIL import Image  # noqa: PLC0415
@@ -443,8 +488,6 @@ def _stabilize_foreground(
     coverage: list[float] = []
     flicker: list[float] = []
     previous_alpha = None
-    if small is not None:
-        small.clear()  # the alpha written here replaces the one measured before
     for alpha in read_alpha(dst):
         if small is not None:
             small.append(dropout.sample(alpha, dropout.grid(*alpha.shape)))
@@ -994,7 +1037,6 @@ def matte(ctx: Ctx) -> None:
         log(f"matte: refine {method} over {bound.manifest.id} (matte.refine = {ctx.p('matte.refine', 'off')})")
     width, height = int(stream["width"]), int(stream["height"])
     fallback_lock = threading.Lock()
-    completed = threading.Event()
 
     def request(s0: int, s1: int, stride: int) -> MatteReq:
         return MatteReq(rush=rush_path, f0=s0, f1=s1, fps=out_fps, seed_mask=None, stride=stride, tail_clone=tail_clone)
@@ -1009,25 +1051,22 @@ def matte(ctx: Ctx) -> None:
         )
 
     def has_remote_work(active: BoundEngine) -> bool:
-        if completed.is_set():
-            return True
         return active.manifest.unit == "range" and any(
             run_range(active, request(item[5], item[6], item[10]), ctx, cache_only=True) is not None for item in runnable
         )
 
-    def check_dropouts(key: str, s0: int, alphas: list[np.ndarray]) -> None:
-        """Scan as soon as this piece is final. A whole take of 640-wide float grids can exceed 10 GiB."""
-        repairs: dict[int, np.ndarray] = {}
-        measured = _dropouts(alphas, rush_path, s0, out_fps, tail_clone, repairs)
+    def check_dropouts(key: str, s0: int, alphas: _DropoutWindow) -> None:
+        measured = alphas.finish()
+        repairs = alphas.repairs
         if repairs:
             path = out_dir / f"{key}.mkv"
             frames = recs[key]["frames"]
             _repair_dropouts(path, repairs, out_fps, frames)
             static, face = _frame_flags(rush, s0, frames, out_fps, offset)
-            alphas.clear()
+            alphas = _DropoutWindow(rush_path, s0, out_fps, tail_clone, repair=False)
             stats, _ = _alpha_stats_samples(path, static, face, small=alphas)
             recs[key].update(stats)
-            measured = _dropouts(alphas, rush_path, s0, out_fps, tail_clone)
+            measured = alphas.finish()
             ctx.events.notice(
                 "notice", f"matte: piece {key} had a dropout on frame(s) {sorted(repairs)}, put back after the scan"
             )
@@ -1081,9 +1120,7 @@ def matte(ctx: Ctx) -> None:
                 ):
                     limit = _pipeline_bytes(p.frames, width, height, overlap) if client is not None else matte_budget()
                     with frame_budget(limit, frame_pool):
-                        result = active.run(request(s0, s1, stride), ctx)
-                        completed.set()  # includes range-cache hits and peers finishing out of order
-                        return result
+                        return active.run(request(s0, s1, stride), ctx)
 
         def stop_peers(future: Future) -> None:
             if future.cancelled():
@@ -1167,7 +1204,7 @@ def matte(ctx: Ctx) -> None:
                     counts["hits" if hit else "misses"] += 1
                 static, face = _frame_flags(rush, s0, p.frames, out_fps, offset)
                 pending_mask = foreground_enabled and "camoverlay" in consumers
-                small = None if pending_mask else []
+                small = None if pending_mask else _DropoutWindow(rush_path, s0, out_fps, tail_clone)
                 stats, sampled = _alpha_stats_samples(dst, static, face, sample_plan.get(key), small)
                 foreground_samples += sampled
                 recs[key] = {"engine": active.manifest.id, "backend": active.backend, "fps": out_fps, "frames": p.frames}
@@ -1177,7 +1214,6 @@ def matte(ctx: Ctx) -> None:
                     recs[key]["refine_blockiness"] = checks["blockiness"]
                 if small is not None:
                     check_dropouts(key, s0, small)
-                    small.clear()
                 log(f"matte: piece {key} {p.frames} frames, stability {stats['stability']}, area {stats['area']}")
                 m = p.frames // 2 / out_fps
                 ctx.events.frame(
@@ -1216,7 +1252,7 @@ def matte(ctx: Ctx) -> None:
                     static, face = _frame_flags(rush, s0, p.frames, out_fps, offset)
                     src = out_dir / f"{key}.mkv"
                     tmp = ctx.w("scratch") / f"foreground-{os.getpid()}-{key}.mkv"
-                    small = []
+                    small = _DropoutWindow(rush_path, s0, out_fps, tail_clone)
                     result = _stabilize_foreground(src, tmp, mask, (width, height), out_fps, static, face, small)
                     if result is None:
                         _alpha_stats_samples(src, static, face, small=small)
@@ -1274,7 +1310,7 @@ def matte(ctx: Ctx) -> None:
                 ):
                     stopped = EngineError(
                         "unavailable",
-                        "The matte worker is unreachable, but finished pieces are saved.",
+                        "The matte worker is unreachable, but some finished work is saved.",
                         fix="Start the worker and run again to continue from the saved pieces.",
                         stage=ctx.stage,
                     )
