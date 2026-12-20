@@ -416,6 +416,7 @@ def whisper_cpp(
     context: str | None = None,
     dtw: bool = False,
     ran_out: dict[str, Any] | None = None,
+    stem: str = "whisper",
 ) -> list[dict]:
     """whisper-cli. ``context`` (primer + vocabulary) goes in as the initial prompt, carried into every window with
     ``--carry-initial-prompt`` (v1.9.6: kept ahead of the rolling context; ``-mc 0`` would drop it too, so the context
@@ -423,7 +424,8 @@ def whisper_cpp(
 
     ``dtw`` (the words will not be CTC-aligned, so these times are the cut's): token times from the cross-attention
     alignment heads (``-dtw <preset>``) instead of the timestamp heuristic. v1.9.6 turns DTW off without an error when
-    flash attention is on, its default, so ``-nfa`` goes with it. On 120 s of a public-domain NASA interview
+    flash attention is on, its default, so ``-nfa`` goes with it. ``stem``: the work file whisper-cli writes
+    (``work/<stem>.json``; qa reads the master into its own). On 120 s of a public-domain NASA interview
     (small.en) the word starts moved from a median 320 ms (p90 965 ms) to 160 ms (p90 370 ms) off the CTC onsets."""
     model = _whisper_cpp_model(ctx)
     binp = os.environ.get("RUSHES_WHISPER_BIN") or which("whisper-cli")
@@ -441,7 +443,7 @@ def whisper_cpp(
         log(f"transcribe: whisper.cpp word times from its heuristic: {Path(model).name} does not name a DTW preset")
     flags = ["-ojf", "-ml", "1", "-sow", "-l", lang]  # the invocation contract (tests/contracts/test_whisper_cpp.py)
     run(
-        [binp, "-m", Path(model).expanduser(), "-f", wav16, *flags, "-of", ctx.w("whisper")]
+        [binp, "-m", Path(model).expanduser(), "-f", wav16, *flags, "-of", ctx.w(stem)]
         + ["-t", str(min(share(), WHISPER_CPP_THREADS_MAX))]
         + (["--prompt", text, "--carry-initial-prompt"] if text else [])
         + (["-dtw", preset, "-nfa"] if preset else []),
@@ -449,7 +451,7 @@ def whisper_cpp(
     )
     if ran_out is not None:  # what ran: the flags, the model file and whether a prompt went in (never its text)
         ran_out |= {"component": "whisper-cpp", "model": Path(model).name, "flags": flags, "prompt": bool(text)}
-    d = json.loads(ctx.w("whisper.json").read_text())
+    d = json.loads(ctx.w(f"{stem}.json").read_text())
     detected = str((d.get("result") or {}).get("language") or d.get("language") or "").split("-")[0].lower()
     if language_out is not None and detected:
         language_out["language"] = detected
@@ -681,15 +683,16 @@ def _inputs(ctx: Ctx) -> list[Path]:
     return [ctx.w("voice.wav")] + ([side] if side else [])
 
 
-def asr_engine(ctx: Ctx) -> str:
-    """``transcribe.engine`` resolved: sidecar, whisper.cpp, faster-whisper or none."""
+def asr_engine(ctx: Ctx, sidecar: bool = True) -> str:
+    """``transcribe.engine`` resolved: sidecar, whisper.cpp, faster-whisper or none. ``sidecar=False``: a recogniser
+    only (qa transcribing the master), so a sidecar transcript in the take folder is not a choice."""
     eng = ctx.p("transcribe.engine", "auto")
-    if eng != "auto":
+    if eng != "auto" and (sidecar or eng != "sidecar"):
         return str(eng)
     wm = _whisper_cpp_model(ctx)
     import importlib.util  # noqa: PLC0415
 
-    if _sidecar(ctx.take):
+    if sidecar and _sidecar(ctx.take):
         return "sidecar"
     if (which("whisper-cli") or os.environ.get("RUSHES_WHISPER_BIN")) and wm:
         return "whisper.cpp"

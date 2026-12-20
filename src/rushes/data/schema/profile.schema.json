@@ -3046,6 +3046,15 @@
      "description": "overlays_not_blank gate: minimum greyscale variance inside a visible graphics box at its sampled frames.",
      "minimum": 0
     },
+    "retranscribe": {
+     "type": "boolean",
+     "description": "master_speech gates: transcribe the finished master again and compare it with the plan (clipped or doubled words at joins, kept false starts, captions, word times). Needs a speech engine; skipped with a note without one."
+    },
+    "max_word_shift_frames": {
+     "type": "number",
+     "description": "master_speech_timing gate: the most frames a word may be heard from its planned time.",
+     "minimum": 0
+    },
     "reocr_step": {
      "type": "number",
      "description": "privacy_reocr gate: with [scan] ocr on, seconds between re-reads of the master; no secret or personal datum may be readable in it. 0 = off.",

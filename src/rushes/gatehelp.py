@@ -292,6 +292,22 @@ GATE_HELP: dict[str, GateHelp] = {
         "times in a transcript.json sidecar, or accept it by lowering qa.min_align_coverage / raising "
         "qa.max_align_spread.",
     ),
+    "master_speech": GateHelp(
+        "A word is clipped, doubled or left in at a cut.",
+        "cut.min_gap",
+        "Transcribed again, the master misses or repeats a word at a join, or still has words the plan removed (a false start).",
+        "Read out/qa.json info.master_speech (one line per join) and the pictures in out/qa_joins/; widen the cut "
+        "there (edits.json, or a larger cut.min_gap), cut the false start, then re-run from cut.",
+        rerun_from="cut",
+    ),
+    "master_speech_timing": GateHelp(
+        "Some words are heard away from where the plan put them.",
+        "qa.max_word_shift_frames",
+        "Transcribed again, the master has caption words the speech no longer matches, or words more than "
+        "qa.max_word_shift_frames from their planned time.",
+        "Read out/qa.json info.master_speech (caption_mismatch, shifted); re-run transcribe if the words were "
+        "misheard, or raise qa.max_word_shift_frames.",
+    ),
     "captions": GateHelp(
         "Some captions are too long or hard to read in time.",
         "captions.max_chars",

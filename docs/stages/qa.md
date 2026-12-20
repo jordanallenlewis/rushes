@@ -73,6 +73,8 @@ Every gate is a measurement against a number, so the same master always gets the
 | `edit_no_repeats` | Only when a word-level trim key is `remove`: no phrase of three or more words said twice in a row ("we need to, we need to"), and, with `cut.false_starts` / `cut.repeats` on, no false start or repeated phrase the cut's own rules find (`rushes.trims.leftovers`), with the transcript's sentences read as the cut read them. Judged on the words that are heard, not on the captions, so `captions.clean_repeats` never hides a repeat. |
 | `edit_no_doubles` | Only when a word-level trim key is `remove`: no doubled word ("so so these are"). Judged on the words that are heard. A warning while `cut.repeats` keeps them or when the cut had no clean place for them (`work/trims.json` `why`), else a failure. |
 | `align_coverage` | Only when transcribe aligned the words (`work/transcribe.json` `timing: aligned`): at most `qa.max_align_spread` seconds of words placed in equal parts with no timing (`work/words.json` `placed: spread`; in a words.json from before `placed`, a run of three or more unaligned words of one length, end to end). A warning only when under `qa.min_align_coverage` of the words aligned (the rest keep the recogniser's times; word-level trims there stay in, `why: unaligned`). `info.alignment` holds `coverage`, `unaligned_s` and `spread_s`. |
+| `master_speech` | Only with `qa.retranscribe` on: the finished master is transcribed again (whisper.cpp or faster-whisper, never a sidecar) and lined up word by word with the words the plan keeps. Fails on a planned word right at a join that is not heard or is heard twice (a clipped first or last word) and on heard words the plan removed (a kept false start or retake). `info.master_speech.lines` has one short line per failing join; `out/qa_joins/` a picture of either side of each flagged join. Skipped with a note when no speech engine is installed. |
+| `master_speech_timing` | With `master_speech`, a warning: caption words the speech no longer matches (`caption_mismatch`) and words heard more than `qa.max_word_shift_frames` from their planned time (`shifted`). |
 | `lint` | No hard match from `lint.banned` in the caption text. Soft matches (`lint.soft`) are reported only. |
 | `matte_stability` | Only when the matte stage matted pieces: each piece's matte flickers at most `qa.matte_stability` (share of pixels crossing alpha 0.5 per frame, static-camera frames). |
 | `matte_dropout` | Only when the matte stage matted pieces: no part of the subject disappears from the matte for a few frames while the camera still shows it (every frame is checked). |
@@ -149,6 +151,8 @@ Alternatives:
 | `qa.min_vmaf` | `90.0` | VMAF level under which `info.vmaf.below_threshold` is set (only with libvmaf; informational). |
 | `qa.min_align_coverage` | `0.9` | Share of words that must align on the audio, else `align_coverage` warns. |
 | `qa.max_align_spread` | `1.0` | Seconds of words spread evenly (no timing) above which `align_coverage` fails. |
+| `qa.retranscribe` | `false` | Transcribe the finished master again and compare it with the plan (`master_speech`, `master_speech_timing`). Costs one recogniser pass over the master. |
+| `qa.max_word_shift_frames` | `6.0` | Most frames a word may be heard from its planned time before `master_speech_timing` warns. |
 | `lint.banned` | `[]` | Regexes that must never appear in public text. |
 | `lint.soft` | marketing-words regex | Regexes reported but not failed. |
 

@@ -555,6 +555,8 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `matte_min_area` | number | 0..1 | matte_empty gate: the least share of the frame the subject must cover (alpha >= 0.5) on frames where the face track has a face. |
 | `overlay_margin` | number | 0..0.25 | overlay_safe gate: every overlay (camera picture-in-picture, graphics) keeps at least this share of the frame clear on each side, measured on its visible part (a camera card's shadow room may reach the edge); vertical masters also keep clear of each vertical platform's UI bands. |
 | `overlay_min_variance` | number | 0.. | overlays_not_blank gate: minimum greyscale variance inside a visible graphics box at its sampled frames. |
+| `retranscribe` | boolean |  | master_speech gates: transcribe the finished master again and compare it with the plan (clipped or doubled words at joins, kept false starts, captions, word times). Needs a speech engine; skipped with a note without one. |
+| `max_word_shift_frames` | number | 0.. | master_speech_timing gate: the most frames a word may be heard from its planned time. |
 | `reocr_step` | number | 0..30 | privacy_reocr gate: with [scan] ocr on, seconds between re-reads of the master; no secret or personal datum may be readable in it. 0 = off. |
 | `min_text_px` | number | 0.. | overlay_text_size gate: the smallest text any overlay may draw (cards, chapter strip), as a font size in px at 1080 lines, scaled with the master height (30 = the lower third's second line). |
 | `overlay_min_edge_density` | number | 0..1 | overlays_not_blank gate: minimum share of strong horizontal or vertical detail edges inside a visible graphics box. |
