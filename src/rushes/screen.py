@@ -327,17 +327,38 @@ def chrome_present(
             reasons.append(f"system readout: {text}")
     gray, _ = proxy(img)
     edge = edge_map(gray)
+    gh, gw = max(2, gray.shape[0] // 10), max(2, gray.shape[1] // 14)
     bands = (
-        ("top UI strip", edge[: max(2, gray.shape[0] // 10)]),
-        ("bottom UI strip", edge[-max(2, gray.shape[0] // 10) :]),
-        ("left UI strip", edge[:, : max(2, gray.shape[1] // 14)]),
-        ("right UI strip", edge[:, -max(2, gray.shape[1] // 14) :]),
+        ("top UI strip", edge[:gh], (0, 0, img.width, img.height * gh / gray.shape[0])),
+        ("bottom UI strip", edge[-gh:], (0, img.height * (1 - gh / gray.shape[0]), img.width, img.height)),
+        ("left UI strip", edge[:, :gw], (0, 0, img.width * gw / gray.shape[1], img.height)),
+        ("right UI strip", edge[:, -gw:], (img.width * (1 - gw / gray.shape[1]), 0, img.width, img.height)),
     )
-    for name, band in bands:
+    for name, band, area in bands:
         axis = 1 if name.startswith(("top", "bottom")) else 0
-        if band.size and float((band > 55).mean()) > 0.28 and float(np.std(band.mean(axis))) > 10:
+        busy = band.size and float((band > 55).mean()) > 0.28 and float(np.std(band.mean(axis))) > 10
+        if busy and len(_app_words(boxes, area)) < APP_STRIP_WORDS:
             reasons.append(name)
     return bool(reasons), reasons
+
+
+APP_STRIP_WORDS = 2  # app words that make a busy edge strip the app's own navigation, not OS chrome
+
+
+def _app_words(boxes: list[dict], area: tuple[float, float, float, float]) -> list[str]:
+    """Words centred in ``area`` (x0, y0, x1, y1 in pixels) that are not chrome: a nav label or tab name, as opposed
+    to a clock, a browser or menu word, or a system readout. A busy strip with app words in it is the recorded app's
+    own side nav or tab bar; a dock or taskbar strip carries icons, a clock and OS words (#475)."""
+    x0, y0, x1, y1 = area
+    out = []
+    for word in boxes:
+        x, y, w, h = word["box"]
+        text = str(word.get("text") or "").strip()
+        if not (x0 <= x + w / 2 <= x1 and y0 <= y + h / 2 <= y1) or sum(c.isalpha() for c in text) < 3:
+            continue
+        if not (CHROME_WORD.search(text) or CLOCK.match(text) or SYSTEM_READOUT.search(text)):
+            out.append(text)
+    return out
 
 
 def _fit_window(content: Sequence[int], zoom: float, aspect: float, frame_size: tuple[int, int] | None = None) -> tuple[int, int]:
