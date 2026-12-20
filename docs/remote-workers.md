@@ -344,7 +344,8 @@ GPU per backend it offers (`null` when unknown), which the client uses to resolv
   trips the same cooperative cancel flag. Cancellation stops that run's heartbeats before DELETE, retries a failed
   DELETE once, and never cancels another run that shares the process-global client. Thus lease expiry remains the
   backstop when DELETE fails. It stops matte decode and inference no later than the current model call plus the
-  lease-check interval.
+  lease-check interval. A GPU job that does not react runs in its own process, which is ended: an aborted job is gone
+  after at most 20 seconds (`ABORT_MAX_S` in `rushes.worker`).
 - **Sleep.** On Windows the worker holds a "system required" power request while a job runs and releases it when the
   job ends, so the machine cannot sleep mid-job and an idle worker never keeps it awake. If it sleeps or the worker
   is stopped anyway, the broken connection counts as `unavailable` and the run falls back to local backends.

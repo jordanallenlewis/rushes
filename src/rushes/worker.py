@@ -51,6 +51,10 @@ from .events import relay
 
 STREAM_HEARTBEAT_S = 5.0  # detects a disconnected streaming client promptly even when an engine is quiet
 CANCEL_GRACE_S = 10.0  # cooperative child cancellation before a stuck runtime is terminated
+STOP_JOIN_S = 5.0  # ... then this long for the terminated child to end, and again after a kill
+# The longest an aborted job (cancelled, or its lease expired) stays active: a model call that never looks at its flag
+# ends with its child process.
+ABORT_MAX_S = CANCEL_GRACE_S + 2 * STOP_JOIN_S
 MIN_LEASE_S = 2.0
 MAX_LEASE_S = 300.0
 MAX_CHUNK = 256 << 20
@@ -1008,10 +1012,10 @@ class Worker:
             process.join(2)
         if process.is_alive():
             process.terminate()
-            process.join(5)
+            process.join(STOP_JOIN_S)
         if process.is_alive():
             process.kill()
-            process.join(5)
+            process.join(STOP_JOIN_S)
         with contextlib.suppress(Exception):
             child.conn.close()
         with contextlib.suppress(Exception):
