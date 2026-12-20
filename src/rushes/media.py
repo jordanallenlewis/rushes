@@ -55,6 +55,18 @@ def video_stream(pr: dict) -> dict | None:
     )
 
 
+def picture_end(pr: dict) -> float | None:
+    """Seconds from the file's start (what a decode counts from) to the end of its picture: the video stream's start
+    plus its duration. None when the container does not say (the picture is then taken to run as long as the file)."""
+    vs = video_stream(pr)
+    try:
+        dur = float((vs or {})["duration"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    start = float(vs.get("start_time") or 0.0) - float((pr.get("format") or {}).get("start_time") or 0.0)
+    return round(max(0.0, start) + dur, 6)
+
+
 def audio_streams(pr: dict) -> list[dict]:
     return [s for s in pr["streams"] if s.get("codec_type") == "audio"]
 

@@ -32,14 +32,15 @@ def _ff(*args) -> None:
     subprocess.run(["ffmpeg", "-v", "error", "-y", *map(str, args)], check=True, capture_output=True)
 
 
-def _numbered_take(path: Path, seconds: float = 6.0) -> None:
-    """Frame N shows N in binary: bar b (of ``BITS`` across the width) is white when bit b of N is set."""
+def _numbered_take(path: Path, seconds: float = 6.0, sound_s: float | None = None) -> None:
+    """Frame N shows N in binary: bar b (of ``BITS`` across the width) is white when bit b of N is set. ``sound_s``: the
+    sound runs this long (default: as long as the picture)."""
     lum = f"if(bitand(N\\,pow(2\\,floor(X*{BITS}/W)))\\,235\\,16)"
     _ff(
         *("-f", "lavfi", "-i", f"color=c=black:s={W}x{H}:r={RATE}:d={seconds}"),
-        *("-f", "lavfi", "-i", "sine=f=330:sample_rate=48000"),
-        *("-vf", f"geq=lum='{lum}':cb=128:cr=128", "-t", seconds, "-c:v", "libx264", "-preset", "ultrafast"),
-        *("-crf", "10", "-g", "15", "-c:a", "aac", "-shortest", path),
+        *("-f", "lavfi", "-i", f"sine=f=330:sample_rate=48000:d={sound_s or seconds}"),
+        *("-vf", f"geq=lum='{lum}':cb=128:cr=128", "-c:v", "libx264", "-preset", "ultrafast"),
+        *("-crf", "10", "-g", "15", "-c:a", "aac", path),
     )
 
 
@@ -90,17 +91,22 @@ def _render(
     outro: bool = False,
     edl_extra: dict | None = None,
     values: dict | None = None,
+    sound_s: float | None = None,
+    pieces: list[dict] | None = None,
 ) -> tuple[dict, dict, Path]:
+    """Render the numbered take cut into ``pieces``. ``sound_s``: the take's sound runs on this long past its 6 s picture,
+    and the real ingest stage probes it (otherwise ingest.json is written by hand)."""
     import soundfile as sf
 
     from rushes import overlays
     from rushes.media import fps_of, probe, video_stream
     from rushes.stages.cut import timeline
+    from rushes.stages.ingest import ingest
     from rushes.stages.render import render
 
     take = tmp_path / "take"
     take.mkdir()
-    _numbered_take(take / "take.mp4")
+    _numbered_take(take / "take.mp4", sound_s=sound_s)
     prof = load("talking-head", hardware="cpu", overrides=[f"render.width={W}", f"render.height={H}"])
     prof.values.update({"matte.enabled": False, "skin.enabled": False, "bokeh.enabled": False})
     if intro:  # 30 frames at 29.97
@@ -112,14 +118,21 @@ def _render(
     prof.values.update(values or {})
     ctx = Ctx(take=take, outdir=tmp_path / "run", profile=prof)
     fps = fps_of(video_stream(probe(take / "take.mp4")))
-    ing = {"main": str(take / "take.mp4"), "cam": None, "duration": 6.0, "fps": fps, "offsets": {}, "warnings": []}
-    ing |= {"width": W, "height": H, "codec": "h264", "rotation": 0, "audio_streams": 1, "audio_file": None}
-    write_artifact(ctx.w("ingest.json"), "ingest", ing)
-    pieces = [{"src0": 0.5, "src1": 1.7, "sids": [0]}, {"src0": 2.3, "src1": 3.4, "sids": [1]}]
-    pieces += [{"src0": 4.0, "src1": 5.2, "sids": [2]}]
+    if sound_s:
+        ctx.stage = "ingest"
+        ingest(ctx)
+        ing = json.loads(ctx.w("ingest.json").read_text())
+    else:
+        ing = {"main": str(take / "take.mp4"), "cam": None, "duration": 6.0, "fps": fps, "offsets": {}, "warnings": []}
+        ing |= {"width": W, "height": H, "codec": "h264", "rotation": 0, "audio_streams": 1, "audio_file": None}
+        write_artifact(ctx.w("ingest.json"), "ingest", ing)
+    if pieces is None:
+        pieces = [{"src0": 0.5, "src1": 1.7, "sids": [0]}, {"src0": 2.3, "src1": 3.4, "sids": [1]}]
+        pieces += [{"src0": 4.0, "src1": 5.2, "sids": [2]}]
     runtime = timeline(pieces, fps)
     edl = {"engine": "words", "fps": fps, "out_fps": fps, "source": ing["main"], "pieces": pieces, "runtime": runtime}
-    edl |= {"source_duration": 6.0, "cut_sentences": [], "kept_sentences": [0, 1, 2], "chapters": [], "reject": []}
+    edl |= {"source_duration": ing["duration"], "cut_sentences": [], "reject": []}
+    edl |= {"kept_sentences": list(range(len(pieces))), "chapters": []}
     edl["warnings"] = []
     if lead_pad_frames:  # what cut writes when the first word has too little room before it
         edl["lead_pad_s"] = edl["master_offset_s"] = round(lead_pad_frames / fps, 4)
@@ -133,7 +146,7 @@ def _render(
     write_artifact(ctx.w("picture.json"), "picture", plan)
     sr = 48000
     mix = np.zeros(round(runtime * sr), np.float32)
-    for c in CLICKS:
+    for c in (*CLICKS, *((runtime - 0.2,) if sound_s else ())):  # and the last word's sound, past the picture
         mix[round(c * sr) : round(c * sr) + 48] = 0.9
     sf.write(ctx.w("mix.wav"), mix, sr, subtype="FLOAT")
     if windows:  # a small graphic in a corner (away from the bars) takes the window path
@@ -211,3 +224,30 @@ def test_edge_fades_never_black_out_the_bumpers(tmp_path, transition_s):
         assert luma[intro_n] < 20 and luma[total - outro_n - 1] < 30
         up = round(0.5 * fps)
         assert numbers[edit[up][0]] == edit[up][1]  # fully up after fade_in_s
+
+
+@ffmpeg_only
+@pytest.mark.parametrize("windows", [False, True], ids=["fast", "windows"])
+def test_last_picture_held_while_the_sound_runs_past_the_video(tmp_path, windows):
+    """#467: the take's sound runs 1 s past its last video frame and the last piece keeps that stretch (the end of the
+    last line). The master is frame-exact to the EDL, holds the take's last picture through it and carries the sound
+    to its end; ingest records where the picture ends and says it will be held."""
+    from rushes.timeline import from_dicts, output_fps
+
+    pieces = [{"src0": 0.5, "src1": 1.5, "sids": [0]}, {"src0": 2.0, "src1": 6.8, "sids": [1]}]
+    edl, master, mp4 = _render(tmp_path, windows=windows, sound_s=7.0, pieces=pieces)
+    ing = json.loads((tmp_path / "run" / "work" / "ingest.json").read_text())
+    fps = output_fps(edl)
+    last = round(6.0 * fps) - 1  # the take's last video frame
+    assert abs(ing["picture_end"]["main"] - (last + 1) / fps) < 0.5 / fps
+    assert any("held" in w and "picture" in w for w in ing["warnings"]), ing["warnings"]
+    want = sum(p.frames for p in from_dicts(edl["pieces"], fps))
+    assert master["frames"] == want
+    numbers = _frame_numbers(mp4)
+    assert len(numbers) == want
+    p = from_dicts(edl["pieces"], fps)[-1]
+    for j in range(p.frames):
+        assert numbers[p.f0 + j] == min(round(p.src0 * fps) + j, last), f"master frame {p.f0 + j}"
+    end = edl["runtime"] - 0.2
+    (got,) = _clicks_at(mp4, tmp_path, [end])
+    assert abs(got - end) * fps <= 0.5  # the sound past the picture is in the master, where the EDL puts it

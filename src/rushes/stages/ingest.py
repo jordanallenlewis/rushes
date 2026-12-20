@@ -3,6 +3,7 @@
 Invariants:
 - Automatic track selection prefers the raw edit microphone over the mix. Test: tests/test_ingest_tracks.py::test_auto_prefers_the_raw_edit_mic_track_over_the_mix
 - Record an explicit picture delay without looking up a probe model. Test: tests/test_ingest_tracks.py::test_picture_delay_override_wins_and_is_recorded_without_a_probe
+- Record where each picture ends and warn when the sound runs past it (the render holds the last frame). Test: tests/test_render_timing.py::test_last_picture_held_while_the_sound_runs_past_the_video
 """
 
 from __future__ import annotations
@@ -690,4 +691,27 @@ def ingest(ctx: Ctx) -> None:
     else:
         info["offsets"] = {k: 0.0 for k, f in extras.items() if f}
     info["video_delays"] = video_delays(ctx, main, cam, float(info["fps"]))
+    hold_short_pictures(info, {"main": pr} | ({"cam": probe(cam)} if cam else {}))
     write_artifact(ctx.w("ingest.json"), "ingest", info)
+
+
+def hold_short_pictures(info: dict, probes: dict[str, dict]) -> None:
+    """Record where each picture rush's video ends (``picture_end``, rush seconds). A picture that stops before the
+    take's sound does (a final line spoken after the last video frame) has its last frame held to the take's end by
+    every picture read (``timeline.video_tail_clone_frames``); say so, so the freeze is never a surprise."""
+    from ..media import picture_end  # noqa: PLC0415
+    from ..timeline import video_offset_s  # noqa: PLC0415
+
+    ends = {role: end for role, pr in probes.items() if (end := picture_end(pr)) is not None}
+    if not ends:
+        return
+    info["picture_end"] = ends
+    for role, end in ends.items():
+        gap = float(info["duration"]) + video_offset_s(info, role) - end
+        if gap > 1.0 / float(info["fps"]):
+            msg = (
+                f"the {role} picture ends {gap:.2f}s before the take's sound; "
+                "a kept line there shows the last picture held (a freeze frame) until the sound ends"
+            )
+            info["warnings"].append(msg)
+            log("ingest: WARNING: " + msg)

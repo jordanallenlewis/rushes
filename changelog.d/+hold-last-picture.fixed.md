@@ -1,0 +1,1 @@
+When a take's sound runs on past its last video frame, the render now holds the last picture (a freeze frame) until the sound ends, instead of failing on a frame-count mismatch. Ingest records where each picture ends and warns when the sound runs past it.
