@@ -156,3 +156,15 @@ def test_every_offered_engine_says_which_requests_it_takes():
         "rushes.engines.matte:MatteLowReq",
         "rushes.engines.matte:MatteLowBatchReq",
     }
+
+
+def test_a_returned_depth_file_is_trimmed_and_a_list_in_its_place_refused(tmp_path):
+    src = tmp_path / "depth.mkv"
+    mt.write_alpha(src, (np.full((16, 32), i / 8, np.float32) for i in range(6)), (32, 16), 30.0)
+    res = DepthRes(src, 6).trim(2, 3, tmp_path / "cut.mkv")
+    assert res.frames == 3 and [round(float(a.mean()), 2) for a in mt.read_alpha(res.depth)] == [0.25, 0.38, 0.5]
+    listed = tmp_path / "listed.mkv"
+    listed.write_text(f"ffconcat version 1.0\nfile '{src.name}'\n")
+    with pytest.raises(Exception, match="(?i)whitelist|invalid|ffprobe|failed"):
+        DepthRes(listed, 6).trim(2, 3, tmp_path / "no.mkv")
+    assert not (tmp_path / "no.mkv").exists()

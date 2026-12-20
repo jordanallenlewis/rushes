@@ -63,9 +63,9 @@ class DepthRes:
         """Frames ``[lead, lead + keep)`` copied losslessly to ``dst`` (FFV1 is intra-only)."""
         if self.depth is None:
             return replace(self, frames=keep)
-        from ..media import fps_rational, probe, video_stream  # noqa: PLC0415
+        from ..media import fps_rational, probe_media, video_stream  # noqa: PLC0415
 
-        vs = video_stream(probe(self.depth)) or {}
+        vs = video_stream(probe_media(self.depth)) or {}
         size = (int(vs.get("width") or 0), int(vs.get("height") or 0))
         fps = float(fps_rational(_rate(vs)))
         n = write_alpha(dst, itertools.islice(read_alpha(self.depth, raw=True), lead, lead + keep), size, fps, raw=True)
