@@ -31,8 +31,10 @@ import importlib.util
 import os
 import sys
 import types
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from .ports import EngineCtx, EngineError, Port
 
@@ -115,6 +117,16 @@ def model_for(model: str, language: str, english_only: bool = True) -> str:
     vocabulary), else the name as given. Auto-detected language keeps the multilingual model."""
     lang = language.split("-")[0].lower()
     return f"{model}.en" if english_only and lang == "en" and model in ENGLISH_ONLY else model
+
+
+def profile_model(get: Callable[..., Any]) -> str:
+    """`model_for` with the profile's own ``transcribe.*`` values (``get`` is a ``key, default`` lookup: ``ctx.p`` or a
+    profile's ``get``), the one place that names the model a run loads, so plans and the run agree."""
+    return model_for(
+        str(get("transcribe.model", "small") or "small"),
+        str(get("transcribe.language", "en")),
+        bool(get("transcribe.english_only", True)),
+    )
 
 
 def cuda_devices() -> int:

@@ -1184,7 +1184,9 @@ def _plan_model(ctx: Ctx, bound: Any, backend: str) -> tuple[str, tuple[str, ...
     params = bound.params(ctx, backend, record=False)
     ids = required_models(bound.engine, params, backend)
     if bound.manifest.id == "asr/faster-whisper":
-        return str(ctx.p("transcribe.model", "small") or "small"), (), params
+        from .engines.asr import profile_model  # noqa: PLC0415
+
+        return profile_model(ctx.p), (), params
     return (ids[0] if len(ids) == 1 else ", ".join(ids) if ids else "none"), ids, params
 
 
@@ -1451,7 +1453,7 @@ def write_features(ctx: Ctx) -> None:
     from . import features, toolreport  # noqa: PLC0415
 
     try:
-        rows = toolreport.collect(ctx.outdir, ctx.p)
+        rows = toolreport.collect(ctx.outdir, ctx.p, section=ctx.profile.section)
         doc = features.write(ctx.outdir, features.expected(ctx.p("qa.expect_features")), rows)
     except Exception as e:  # noqa: BLE001 - a summary must never fail finished work
         log(f"WARNING: out/features.json not written ({type(e).__name__}: {e})")

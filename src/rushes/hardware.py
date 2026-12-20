@@ -1081,6 +1081,7 @@ def stage_plan(profile, caps: dict, remote=None) -> dict[str, dict]:  # noqa: AN
     ``estimate`` from the DESIGN 13 budgets instead of the CPU warning; otherwise the local plan."""
     from .contract import RushesError  # noqa: PLC0415
     from .engines import PORTS  # noqa: PLC0415
+    from .engines.asr import profile_model  # noqa: PLC0415
     from .engines.ports import device_label, required_models  # noqa: PLC0415
     from .engines.select import plan_family  # noqa: PLC0415
 
@@ -1142,7 +1143,7 @@ def stage_plan(profile, caps: dict, remote=None) -> dict[str, dict]:  # noqa: AN
                 plan[fam] |= _remote_entry(eid, backends[0], worker)
             plan[fam]["lane"] = device_label(planned_engine, backends[0])
             plan[fam]["model"] = (
-                str(profile.get("transcribe.model", "small") or "small")
+                profile_model(profile.get)
                 if eid == "asr/faster-whisper"
                 else model_ids[0]
                 if len(model_ids) == 1

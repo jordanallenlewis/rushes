@@ -2,7 +2,7 @@
 
 Generated from `components/registry.yaml` by `python -m rushes.contracts`. Do not edit by hand.
 
-9 of 40 components that Rushes calls have an invocation contract (22%). See [invocation contracts](../explanation/invocation-contracts.md).
+7 of 40 components that Rushes calls have an invocation contract (18%). See [invocation contracts](../explanation/invocation-contracts.md).
 
 | Component | State | Detail |
 |---|---|---|
@@ -11,13 +11,12 @@ Generated from `components/registry.yaml` by `python -m rushes.contracts`. Do no
 | ffmpeg | contract | rushes.hardware:encoder_args |
 | video-depth-anything | contract | rushes.engines.depth:vda_small |
 | whisper-cpp | contract | rushes.stages.transcribe:whisper_cpp |
-| ctranslate2 | covered by | faster-whisper |
 | hardware-encoder-auto-select | covered by | ffmpeg |
-| libass | covered by | ffmpeg |
 | svt-av1 | covered by | ffmpeg |
 | deepfilternet3 | pending | audio |
 | ffmpeg-normalize | pending | audio |
 | ffmpeg-voice-chain | pending | audio |
+| libass | pending | captions |
 | pysubs2-libass | pending | captions |
 | playwright | pending | cards |
 | auto-editor | pending | cut |
@@ -46,6 +45,7 @@ Generated from `components/registry.yaml` by `python -m rushes.contracts`. Do no
 | pytorch | pending | skin |
 | pytesseract | pending | thumbnails |
 | opentimelineio | pending | timeline |
+| ctranslate2 | pending | transcribe |
 | ace-step-1-5 | none | not called by Rushes: no call |
 | animation-sfx-skills | none | not called by Rushes: skill/doctrine, excluded or roadmap-only entry; no call in src/rushes |
 | audalign | none | not called by Rushes: no import; offsets come from ffprobe start_time and own numpy lag search (sync_probe.py) |

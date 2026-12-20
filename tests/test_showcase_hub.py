@@ -52,6 +52,15 @@ def test_a_new_file_needs_a_new_rev_and_every_place_to_follow(repo):
     assert sc.check(repo, {"hero": 2})[0] == []
 
 
+def test_a_comment_or_plain_mention_is_not_a_reference(repo):
+    for text in ("<!-- a.webp -->\nno picture here", "we mention a.webp in passing", "<img alt='x'>"):
+        (repo / "README.md").write_text(text)
+        assert sc.check(repo)[0] == ["hero: README.md does not show a.webp"], text
+    for text in ("![hero](a.webp)", '<img src="docs/a.webp" width="8">', "| `a.webp` | the hero |", "[x](<a.webp>)"):
+        (repo / "README.md").write_text(text)
+        assert sc.check(repo)[0] == [], text
+
+
 def test_a_changed_subject_asks_for_a_look_without_failing_the_build(repo):
     (repo / "ui/app.ts").write_text("2")
     bad, look = sc.check(repo)
