@@ -122,7 +122,7 @@ jobs:
       - name: ffmpeg and fonts from the OS package manager
         run: |
           case "$RUNNER_OS" in
-            Linux) sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core fontconfig ;;
+            Linux) .github/scripts/apt-install.sh ffmpeg fonts-dejavu-core fontconfig ;;
             macOS) brew install ffmpeg-full && echo "$(brew --prefix ffmpeg-full)/bin" >> "$GITHUB_PATH" ;;  # plain ffmpeg has no libass
             Windows) choco install ffmpeg -y --no-progress && echo "C:/ProgramData/chocolatey/bin" >> "$GITHUB_PATH" ;;
           esac
@@ -163,7 +163,7 @@ jobs:
       - name: ffmpeg and fonts from the OS package manager
         run: |
           case "$RUNNER_OS" in
-            Linux) sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core fontconfig ;;
+            Linux) .github/scripts/apt-install.sh ffmpeg fonts-dejavu-core fontconfig ;;
             macOS) brew install ffmpeg-full && echo "$(brew --prefix ffmpeg-full)/bin" >> "$GITHUB_PATH" ;;  # plain ffmpeg has no libass
             Windows) choco install ffmpeg -y --no-progress && echo "C:/ProgramData/chocolatey/bin" >> "$GITHUB_PATH" ;;
           esac

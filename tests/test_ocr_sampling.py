@@ -156,7 +156,8 @@ def test_reocr_gate_fails_on_text_readable_in_the_master(ctx_factory, tmp_path, 
 @pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
 def test_reocr_gate_reads_the_last_frame_and_passes_a_clean_master(ctx_factory, tmp_path, monkeypatch):
     qa, r = _qa_run(ctx_factory, tmp_path)
-    monkeypatch.setattr(qa, "_reocr_engine", lambda: MasterOCR(last=True))
+    _flash(r.master, 119)
+    monkeypatch.setattr(qa, "_reocr_engine", lambda: lambda path: MasterOCR(last=_bright(path))(path))
     qa.privacy_reocr_gate(r)
     assert r.gates["privacy_reocr"] is False and r.info["privacy_reocr"]["hits"][0]["t"] == 4.0
     monkeypatch.setattr(qa, "_reocr_engine", lambda: MasterOCR())
@@ -188,3 +189,91 @@ def test_reocr_gate_fails_closed_without_ocr_and_stays_off_without_scan_ocr(ctx_
     qa.privacy_reocr_gate(r)
     assert "privacy_reocr" not in r.gates
     assert qa.privacy_reocr_gate in qa.GATE_FAMILIES
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+def test_scan_rejects_stale_frame_past_eof(ctx_factory, tmp_path, monkeypatch):
+    ctx = ctx_factory(**{"scan.ocr_scene": 0})
+    src = tmp_path / "short.mkv"
+    ff("-f", "lavfi", "-i", "color=s=64x36:d=1", src)
+    make_scan_inputs(ctx, src=str(src), pieces=((2, 3),))
+    stale = ctx.w("scan_frames/f0000_2.000.png")
+    stale.parent.mkdir(exist_ok=True)
+    stale.write_bytes(b"stale")
+    monkeypatch.setattr(scan_mod, "_ocr_engine", lambda: lambda _: pytest.fail("OCR received a missing or stale frame"))
+    hits, coverage = scan_mod.ocr_frames(ctx, read_artifact(ctx.w("edl.json"), "edl"))
+    assert not stale.exists() and not hits and coverage == {"main": "failed"}
+
+
+def _flash(path, frame, fps=30):
+    ff(
+        "-f",
+        "lavfi",
+        "-i",
+        f"color=black:s=64x36:r={fps}:d=4",
+        "-vf",
+        f"drawbox=color=white:t=fill:enable='eq(n,{frame})'",
+        "-c:v",
+        "libx264" if path.suffix == ".mp4" else "ffv1",
+        path,
+    )
+
+
+def _bright(path):
+    from PIL import Image
+
+    with Image.open(path) as im:
+        return im.convert("L").getpixel((10, 10)) > 200
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+def test_scan_reads_exact_frame_at_fractional_time(ctx_factory, tmp_path, monkeypatch):
+    ctx = ctx_factory(**{"scan.ocr_scene": 0})
+    src = tmp_path / "flash.mp4"
+    cam = tmp_path / "cam.mp4"
+    _flash(src, 2)
+    _flash(cam, 4, fps=60)
+    ctx.w("ingest.json").write_text(json.dumps({"main": str(src), "cam": str(cam), "duration": 4.0, "fps": 30.0}))
+    make_scan_inputs(ctx, src=str(src), pieces=((2 * FRAME, 0.8),))
+    seen = []
+    monkeypatch.setattr(scan_mod, "_ocr_engine", lambda: lambda path: seen.append(_bright(path)))
+    scan_mod.ocr_frames(ctx, read_artifact(ctx.w("edl.json"), "edl"))
+    assert seen == [True, False, True, False]
+
+
+def test_reocr_masks_custom_patterns():
+    from rushes.stages.qa import reocr_hits
+
+    hits = reocr_hits(MasterOCR(), [(0, Path("last.png"))], (False, False, ["Settings"]), set())
+    assert hits and "Settings" not in json.dumps(hits)
+
+
+def test_qa_depends_on_scan_settings():
+    from rushes.pipeline import REGISTRY
+    from rushes.stages import qa
+
+    assert REGISTRY["qa"].fn is qa.qa
+    assert "scan" in REGISTRY["qa"].reads
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+@pytest.mark.parametrize("error", [True, False])
+def test_reocr_removes_samples(ctx_factory, tmp_path, monkeypatch, error):
+    from rushes.pipeline import REGISTRY
+
+    qa, r = _qa_run(ctx_factory, tmp_path)
+
+    def read(path):
+        assert list(Path(path).parent.glob("*.png")) == [Path(path)]
+        if error:
+            raise ValueError("OCR failed")
+        return MasterOCR()(path)
+
+    monkeypatch.setattr(qa, "_reocr_engine", lambda: read)
+    if error:
+        with pytest.raises(ValueError, match="OCR failed"):
+            qa.privacy_reocr_gate(r)
+    else:
+        qa.privacy_reocr_gate(r)
+    assert not list(r.ctx.w("qa_reocr").glob("*.png"))
+    assert "work/qa_reocr/**" in REGISTRY["qa"].writes

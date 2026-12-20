@@ -16,7 +16,7 @@ work never takes the lease, and neither does OpenVINO (Rushes sets no ``device_t
 A run (`open_run`) takes the lease the first time one of its engines is about to run on a GPU and keeps it until the
 run is over (`close_run`, called with the run lock's release, after any stage thread an interruption left behind has
 ended), so the device stays reserved between its stages and across a QA repair re-run. A closed run takes nothing
-more. Within one process the lease is counted, not re-locked (a draft's two runs share it). A busy device follows
+more. Holds count together only within a run (including both contexts of a draft). A busy device follows
 ``hardware.remote_busy`` / ``hardware.remote_wait_max``, the same policy as a busy remote worker: wait (at most
 ``remote_wait_max`` seconds per run, all waits together), then fall back to the engine's next backend with a warning;
 fall back at once; or fail. Nothing here is part of a cache key.
@@ -34,12 +34,15 @@ from __future__ import annotations
 
 import contextlib
 import os
+import re
+import secrets
 import stat
 import sys
 import tempfile
 import threading
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -54,8 +57,16 @@ SAY_EVERY_S = 60.0  # how often a waiting run says so again (the first time at o
 HOLDER_BYTES = 255  # the holder text is padded to this, so a reader never sees it half rewritten
 BIG_GPU_PROGRAM_MIB = 1024  # another program using at least this much GPU memory is named before a run
 
+
+@dataclass
+class _Hold:
+    fd: int
+    owner: str | None
+    count: int = 1
+
+
 _lock = threading.Lock()
-_held: dict[str, list[int]] = {}  # device -> [descriptor, count] held by this process
+_held: dict[str, _Hold] = {}
 _warned: set[str] = set()  # devices whose other GPU programs (or an unusable lease folder) were named in this process
 
 
@@ -110,13 +121,18 @@ def _in_place(fd: int, path: Path) -> bool:
 
 
 def holder(device: str) -> str:
-    """Who holds ``device``'s lease, as its holder wrote it (``unknown`` when it cannot be read)."""
+    """Who holds ``device``'s lease, omitting legacy project names (``unknown`` when unreadable)."""
     if device == LEASE and reserved_by_studio():
         device = STUDIO
     try:
         with open(_path(device), "rb") as f:
             f.seek(1)
-            return f.read().decode(errors="replace").strip() or "unknown"
+            label = f.read().decode(errors="replace").strip() or "unknown"
+            # Older runs wrote their take and profile here. Never copy those into another project's notices.
+            if device == LEASE and not re.fullmatch(r"pid [0-9]+: run [0-9a-f]{16}", label):
+                pid = re.match(r"pid [0-9]+\b", label)
+                return pid[0] if pid else "unknown"
+            return label
     except OSError:
         return "unknown"
 
@@ -150,16 +166,18 @@ def reserved_by_studio() -> bool:
     return _locked_elsewhere(STUDIO)
 
 
-def try_acquire(device: str, who: str) -> bool:
-    """Take ``device``'s lease for this process now (counted when this process holds it already); False when another
-    process holds it, or an open studio keeps the GPU for its own runs. OSError when the lease file cannot be made or
+def try_acquire(device: str, who: str, *, owner: str | None = None) -> bool:
+    """Take ``device``'s lease now (counted only for the same owner); False when another run
+    holds it, or an open studio keeps the GPU for its own runs. OSError when the lease file cannot be made or
     written (nothing stays locked)."""
     if device == LEASE and device not in held() and reserved_by_studio():
         return False
     with _lock:
         held_ = _held.get(device)
         if held_ is not None:
-            held_[1] += 1
+            if held_.owner != owner:
+                return False
+            held_.count += 1
             return True
         path = _path(device)
         _private_dir(path.parent)
@@ -181,31 +199,32 @@ def try_acquire(device: str, who: str) -> bool:
             finally:
                 os.close(fd)
             raise
-        _held[device] = [fd, 1]
+        _held[device] = _Hold(fd, owner)
         return True
 
 
-def release(device: str) -> None:
+def release(device: str, *, owner: str | None = None) -> None:
     """Give back one hold of ``device``; the lock goes when the last one does."""
     with _lock:
         held = _held.get(device)
-        if held is None:
+        if held is None or held.owner != owner:
             return
-        held[1] -= 1
-        if held[1] > 0:
+        held.count -= 1
+        if held.count > 0:
             return
         del _held[device]
         try:
-            _unlock(held[0])
+            _unlock(held.fd)
         finally:
-            os.close(held[0])
+            os.close(held.fd)
 
 
 def release_all() -> list[str]:
     """Give back every lease this process holds, whatever the count: the devices released."""
     with _lock:
         out = sorted(_held)
-        for fd, _ in _held.values():
+        for hold in _held.values():
+            fd = hold.fd
             try:
                 _unlock(fd)
             finally:
@@ -219,7 +238,7 @@ def hold_studio() -> bool:
     with _lock:
         mine = _held.get(STUDIO)
     if mine is not None:
-        if _in_place(mine[0], _path(STUDIO)):
+        if _in_place(mine.fd, _path(STUDIO)):
             return True
         release(STUDIO)  # someone released every reservation: take it anew
     return try_acquire(STUDIO, "the Rushes studio")
@@ -229,7 +248,7 @@ def studio_held() -> bool:
     """This process is a studio whose reservation stands."""
     with _lock:
         mine = _held.get(STUDIO)
-    return mine is not None and _in_place(mine[0], _path(STUDIO))
+    return mine is not None and _in_place(mine.fd, _path(STUDIO))
 
 
 def release_everything() -> dict[str, list[str]]:
@@ -267,23 +286,23 @@ def release_all_of(device: str) -> None:
         mine = _held.pop(device, None)
     if mine is not None:
         try:
-            _unlock(mine[0])
+            _unlock(mine.fd)
         finally:
-            os.close(mine[0])
+            os.close(mine.fd)
 
 
-def busy(device: str) -> bool:
-    """Another process holds ``device``'s lease right now (never waits; False when this process holds it or the lease
+def busy(device: str, *, owner: str | None = None) -> bool:
+    """Another owner holds ``device``'s lease right now (never waits; False for the same owner or when the lease
     folder cannot be used)."""
     with _lock:
         if device in _held:
-            return False
+            return _held[device].owner != owner
     try:
-        if not try_acquire(device, "a busy check"):
+        if not try_acquire(device, "a busy check", owner=owner):
             return True
     except OSError:
         return False
-    release(device)
+    release(device, owner=owner)
     return False
 
 
@@ -297,6 +316,7 @@ def acquire(
     device: str,
     who: str,
     *,
+    owner: str | None = None,
     wait_s: float = 0.0,
     on_wait: Callable[[str, float], None] | None = None,
     cancelled: Callable[[], bool] | None = None,
@@ -308,7 +328,7 @@ def acquire(
     when it is still held after that; KeyboardInterrupt as soon as ``cancelled()`` says the run is over."""
     t0 = clock()
     said = None
-    while not try_acquire(device, who):
+    while not try_acquire(device, who, owner=owner):
         if cancelled is not None and cancelled():
             raise KeyboardInterrupt(f"waiting for {device} was interrupted")
         now = clock()
@@ -327,7 +347,8 @@ class RunLeases:
     """What one run holds: its devices, the seconds it has waited for them (``hardware.remote_wait_max`` is a budget
     per run), whether it gave up waiting (later stages do not wait again), and whether it is over (``closed``)."""
 
-    def __init__(self) -> None:
+    def __init__(self, owner: str | None = None) -> None:
+        self.owner = owner or secrets.token_hex(8)
         self.devices: list[str] = []
         self.waited = 0.0
         self.gave_up = False
@@ -339,15 +360,15 @@ class RunLeases:
             self.closed = True
             devices, self.devices = self.devices, []
         for device in devices:
-            release(device)
+            release(device, owner=self.owner)
 
 
-def open_run(ctx: Any) -> RunLeases:
+def open_run(ctx: Any, *, owner: str | None = None) -> RunLeases:
     """``ctx``'s run leases, new when it has none or its last run is closed (a Ctx reused for another run)."""
     with _lock:
         run = ctx._shared.get("leases")
         if run is None or run.closed:
-            run = ctx._shared["leases"] = RunLeases()
+            run = ctx._shared["leases"] = RunLeases(owner)
         return run
 
 
@@ -378,7 +399,8 @@ def for_stage(ctx: Any, backend: str) -> None:
     from .engines.remote import policy_from  # noqa: PLC0415
 
     policy = policy_from(ctx.p)
-    who = f"rushes run of {Path(str(ctx.take)).name} ({ctx.profile.name})"
+    owner = run.owner
+    who = f"run {owner}"
 
     def tell(by: str, left: float) -> None:
         msg = f"waiting for the GPU (reserved by {by}); up to {left:.0f} s more (hardware.remote_wait_max)"
@@ -389,17 +411,28 @@ def for_stage(ctx: Any, backend: str) -> None:
         return run.closed or bool(ctx._shared.get("cancelled"))
 
     wait_s = max(0.0, policy.wait_max - run.waited) if policy.mode == "wait" and not run.gave_up else 0.0
+    # Readmission on leaving park can raise after acquire succeeds, before the run owns the hold.
     try:
-        if not try_acquire(device, who):
-            if wait_s <= 0:
-                raise DeviceBusy(device, holder(device))
-            park = getattr(ctx, "park", None)
-            with park(f"lease:{device}") if park is not None else contextlib.nullcontext():
-                t0 = time.monotonic()
-                try:
-                    acquire(device, who, wait_s=wait_s, on_wait=tell, cancelled=gone)
-                finally:
-                    run.waited += time.monotonic() - t0
+        with contextlib.ExitStack() as pending:
+            if not try_acquire(device, who, owner=owner):
+                if wait_s <= 0:
+                    raise DeviceBusy(device, holder(device))
+                park = getattr(ctx, "park", None)
+                with park(f"lease:{device}") if park is not None else contextlib.nullcontext():
+                    t0 = time.monotonic()
+                    try:
+                        acquire(device, who, owner=owner, wait_s=wait_s, on_wait=tell, cancelled=gone)
+                        pending.callback(release, device, owner=owner)
+                    finally:
+                        run.waited += time.monotonic() - t0
+            else:
+                pending.callback(release, device, owner=owner)
+            with run.lock:
+                if gone():
+                    raise KeyboardInterrupt(f"{stage or 'run'}: the run was interrupted")
+                if device not in run.devices:
+                    run.devices.append(device)
+                    pending.pop_all()  # close_run now owns this hold
     except DeviceBusy as e:
         run.gave_up = run.gave_up or policy.mode == "wait"
         if policy.mode == "fail":
@@ -424,14 +457,6 @@ def for_stage(ctx: Any, backend: str) -> None:
             _warned.add(f"dir:{lease_dir()}")
             log(f"WARNING: GPU lease unavailable ({e}); this run does not reserve the GPU (set RUSHES_LEASE_DIR)")
         return
-    with run.lock:
-        if gone():  # the run was cancelled or ended while this thread waited
-            release(device)
-            raise KeyboardInterrupt(f"{stage or 'run'}: the run was interrupted")
-        if device in run.devices:  # two stage threads of the run took it at once: one hold is enough
-            release(device)
-        else:
-            run.devices.append(device)
     warn_gpu_programs(backend)
 
 

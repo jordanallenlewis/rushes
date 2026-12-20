@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+import types
 from pathlib import Path
 
 import numpy as np
@@ -327,6 +328,27 @@ def test_plain_end_card_centres_both_lines_over_an_even_scrim(stand_in, monkeypa
     assert abs((x.min() + x.max()) / 2 - w / 2) < w * 0.03
     assert abs((y.min() + y.max()) / 2 - h / 2) < h * 0.03
     assert held[: h // 2, :, 3].max() == held[h // 2 :, :, 3].max() == 255
+
+
+def test_closing_credit_never_shrinks_below_the_advertised_text_size(monkeypatch):
+    """The closing card's second line is fitted to the template's minimum size, so QA's text size is the real one."""
+
+    class Stop(Exception):
+        pass
+
+    asked = []
+
+    def spy(kinetic, font, text, px, w, h, cy, band, min_px=0.0):
+        asked.append((text, min_px))
+        if len(asked) == 2:
+            raise Stop
+
+    monkeypatch.setitem(sys.modules, "skia", types.ModuleType("skia"))
+    monkeypatch.setattr(gc, "_fit", spy)
+    brief = gc.Brief("end-card", "Thank you", subtitle="Footage and music credits", font="x.ttf", min_px=30.0, duration=2.0)
+    with pytest.raises(Stop):
+        gc.render_brief(brief, 640, 360, 30.0, Path("unused.mov"), object())
+    assert asked[1] == ("Footage and music credits", 30.0)
 
 
 @ffmpeg_only

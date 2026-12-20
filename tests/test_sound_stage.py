@@ -457,3 +457,17 @@ def test_gap_over_under_is_clamped_with_a_notice(ctx_factory, take):
     snd = read_artifact(ctx.w("audio.json"), "audio")["sound"]
     assert any("clamped" in n for n in snd["notices"])
     assert snd["levels"]["music"]["gap_db"] == 12.0 and snd["levels"]["music"]["duck_db"] == 0.0
+
+
+@pytest.mark.parametrize("name", ["music/licence.json", "rushes-tags.csv"])
+def test_library_metadata_invalidates_mix(ctx_factory, take, tmp_path, name):
+    from rushes.pipeline import cache_key
+
+    folder = tmp_path / "library"
+    (folder / "music").mkdir(parents=True)
+    ctx = _ctx(ctx_factory, *take, **{"sound.library": str(folder), "sound.music": "auto"})
+    stage = load_stages()["audio"]
+    (folder / name).write_text("before")
+    before = cache_key(ctx, stage)
+    (folder / name).write_text("after")
+    assert cache_key(ctx, stage) != before

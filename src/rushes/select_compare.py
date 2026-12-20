@@ -64,13 +64,15 @@ def build_cuts(ctx: Ctx) -> dict[str, dict]:
     return edls
 
 
-def render_proxy(src: str, edl: dict, dst: Path, height: int, boxes: list[dict] | None = None) -> None:
+def render_proxy(ingest: dict, voice: Path, edl: dict, dst: Path, height: int, boxes: list[dict] | None = None) -> None:
     """A cut-only proxy: each piece encoded alone (bounded memory on any take length), then joined without
     re-encoding. ``boxes`` (the cut's redaction) are blurred on the source picture before the scale, as in the master."""
     from .redact import frame_size  # noqa: PLC0415
     from .safe_output import blur_lines  # noqa: PLC0415
-    from .timeline import from_dicts  # noqa: PLC0415
+    from .timeline import from_dicts, video_offset_s  # noqa: PLC0415
 
+    src = ingest["main"]
+    offset = video_offset_s(ingest, "main")
     fps = float(edl.get("out_fps") or edl.get("fps") or 30.0)
     sw, sh = frame_size(src) if boxes else (0, 0)
     seg = dst.with_suffix("")
@@ -78,13 +80,15 @@ def render_proxy(src: str, edl: dict, dst: Path, height: int, boxes: list[dict] 
     listing = []
     for i, p in enumerate(from_dicts(edl["pieces"], fps)):
         a, b = p.src0, p.src1
+        start = max(0.0, a + offset)
         f = seg / f"{i:04d}.mp4"
         fade = f"afade=t=in:d={FADE_S},afade=t=out:st={max(0.0, b - a - FADE_S):.3f}:d={FADE_S}"
         blur = blur_lines(boxes or [], p, sw, sh, fps, "0:v", "bl")
         graph = ";".join([*blur, f"[{'bl' if blur else '0:v'}]scale=-2:{height},format=yuv420p[v]"])
         run(
-            ["ffmpeg", "-v", "error", "-nostdin", "-y", "-ss", f"{a:.3f}", "-to", f"{b:.3f}", "-i", src,
-             "-filter_complex", graph, "-map", "[v]", "-map", "0:a?", "-af", f"{fade},aresample=48000",
+            ["ffmpeg", "-v", "error", "-nostdin", "-y", "-ss", f"{start:.6f}", "-to", f"{start + b - a:.6f}", "-i", src,
+             "-ss", f"{a:.6f}", "-to", f"{b:.6f}", "-i", voice,
+             "-filter_complex", graph, "-map", "[v]", "-map", "1:a:0", "-af", f"{fade},aresample=48000",
              "-c:v", "libx264", "-preset", "veryfast", "-crf", "28", "-r", "30", "-c:a", "aac", "-b:a", "128k",
              "-ac", "2", str(f)]
         )  # fmt: skip
@@ -104,11 +108,11 @@ def compare(ctx: Ctx, height: int = 360, rng: random.Random | None = None) -> di
         return {"identical": True, "kept_sentences": base["kept_sentences"]}
     order = list(VARIANTS)
     (rng or secrets.SystemRandom()).shuffle(order)
-    src = read_artifact(ctx.w("ingest.json"), "ingest")["main"]
+    ingest = read_artifact(ctx.w("ingest.json"), "ingest")
     files = {}
     for label, name in zip("AB", order):
         files[label] = root / f"{label}.mp4"
-        render_proxy(src, edls[name], files[label], height, edls[name]["redact"])
+        render_proxy(ingest, ctx.w("voice.wav"), edls[name], files[label], height, edls[name]["redact"])
     key = {
         "created": now(),
         "A": order[0],

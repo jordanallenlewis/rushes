@@ -1254,3 +1254,21 @@ def test_alpha_float_on_the_workers_matches_read_alpha(tmp_path):
     write_alpha(path, frames, (64, 48), 30.0)
     for f, raw in zip(read_alpha(path), read_alpha(path, raw=True)):
         assert np.array_equal(_alpha_float(raw), f)
+
+
+@ffmpeg_only
+def test_bokeh_reserves_gpu_before_compositing(ctx_factory, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from rushes import lease
+    from rushes.picture import bokeh_torch
+
+    main = _clip(tmp_path / "take.mkv", 12)
+    ctx, _ = _ctx(ctx_factory, main, 0.4, [(0.0, 0.4)], **{"hardware.remote_busy": "fallback"})
+    monkeypatch.setattr(bokeh_torch, "torch_device", lambda accel: SimpleNamespace(type="cuda"))
+    monkeypatch.setattr(bokeh_torch, "device_label", lambda device: pytest.fail("used a busy GPU"))
+    lease.open_run(ctx)
+    monkeypatch.setattr(lease, "try_acquire", lambda *a, **kw: False)
+    assert run_stage(ctx, load_stages()["bokeh"])
+    notice = ctx.state["stages"]["bokeh"]["notices"][0]
+    assert notice["kind"] == "device_busy" and notice["engine"] == "bokeh" and notice["to"] == "cpu"

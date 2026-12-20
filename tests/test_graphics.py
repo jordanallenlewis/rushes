@@ -950,6 +950,21 @@ def test_end_card_stage_registers_a_full_frame_card_that_fades_in(ctx_factory, f
     assert not graphics_gates(doc)[0]["end_card_face_clear"]
 
 
+@ffmpeg_only
+def test_end_card_face_clearance_is_measured_at_the_first_text_frame(ctx_factory, fake_graphics, monkeypatch):
+    from rushes.stages import graphics as stage
+
+    seen = []
+    monkeypatch.setattr(stage, "_slot_alpha", lambda clip, frame, slots, W, H: seen.append(frame) or 1.0)
+    sents = [{"id": 0, "t0": 1.0, "t1": 4.0, "text": "Hello there."}]
+    ctx = _ctx(ctx_factory, sentences=sents, runtime=12.0, face=[0.35, 0.1, 0.3, 0.5], **{"graphics.end_card": END})
+    assert run_stage(ctx, load_stages()["graphics"])
+    doc = read_artifact(ctx.w("graphics.json"), "graphics")
+    (cue,) = [c for c in doc["cues"] if c["kind"] == "end-card"]
+    assert cue["params"]["scrim"] == 0.4 and cue["face_under_text"]
+    assert seen == [round(0.4 * FPS)]  # not the midpoint of the clip, after the fade-in
+
+
 def test_end_card_gate_fails_a_lower_third_sized_end_card_or_a_lost_credit():
     from rushes.stages.graphics import graphics_gates
 
