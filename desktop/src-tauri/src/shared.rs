@@ -19,7 +19,9 @@ use crate::boot::Screen;
 
 /// A lock that a panic elsewhere does not poison: the app must still be able to stop the engine then.
 pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 pub struct Shared {
@@ -66,10 +68,17 @@ impl Shared {
         fs::create_dir_all(&data)?;
         fs::create_dir_all(&logs)?;
         let resources = paths.resource_dir()?.join("engine");
-        let uv = std::env::current_exe()?
-            .with_file_name(if cfg!(windows) { "rushes-uv.exe" } else { "rushes-uv" });
+        let uv = std::env::current_exe()?.with_file_name(if cfg!(windows) {
+            "rushes-uv.exe"
+        } else {
+            "rushes-uv"
+        });
         let home = paths.home_dir().ok();
-        let videos = paths.video_dir().ok().or_else(|| home.clone()).unwrap_or_else(|| data.clone());
+        let videos = paths
+            .video_dir()
+            .ok()
+            .or_else(|| home.clone())
+            .unwrap_or_else(|| data.clone());
         let state_path = data.join("state.json");
         Ok(Shared {
             version: app.package_info().version.to_string(),
@@ -107,8 +116,15 @@ impl Shared {
 
     /// A line in app.log.
     pub fn log(&self, line: &str) {
-        let seconds = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-        if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(self.logs.join("app.log")) {
+        let seconds = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        if let Ok(mut file) = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.logs.join("app.log"))
+        {
             let _ = writeln!(file, "{seconds} {line}");
         }
     }
@@ -136,13 +152,16 @@ impl Shared {
 
     fn appimage_changes(&self) -> Vec<(String, Option<String>)> {
         let appdir = std::env::var("APPDIR").unwrap_or_default();
-        let vars = std::env::vars_os().filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)));
+        let vars = std::env::vars_os()
+            .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)));
         environment::without_appimage(vars, &appdir)
     }
 
     /// `invocation` with the environment a program outside the app needs.
     pub fn outside(&self, mut invocation: Invocation) -> Invocation {
-        invocation.env_remove.extend(environment::NEVER_INHERITED.iter().map(OsString::from));
+        invocation
+            .env_remove
+            .extend(environment::NEVER_INHERITED.iter().map(OsString::from));
         for (key, value) in self.appimage_changes() {
             match value {
                 _ if key == "PATH" => {}

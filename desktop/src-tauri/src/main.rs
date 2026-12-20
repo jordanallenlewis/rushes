@@ -15,13 +15,18 @@ use tauri_plugin_deep_link::DeepLinkExt;
 fn main() {
     tauri::Builder::default()
         // first, so a second start ends here and hands its arguments to the window that is already open
-        .plugin(tauri_plugin_single_instance::init(|app, args, _folder| window::opened_again(app, &args)))
+        .plugin(tauri_plugin_single_instance::init(|app, args, _folder| {
+            window::opened_again(app, &args)
+        }))
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .invoke_handler(tauri::generate_handler![boot::boot_state, boot::boot_action])
+        .invoke_handler(tauri::generate_handler![
+            boot::boot_state,
+            boot::boot_action
+        ])
         .on_menu_event(|app, event| menu::chosen(app, event.id().as_ref()))
         .on_window_event(window::on_event)
         .setup(|app| {
@@ -35,11 +40,14 @@ fn main() {
             #[cfg(any(windows, target_os = "linux"))]
             if cfg!(debug_assertions) || std::env::var_os("APPIMAGE").is_some() {
                 if let Err(e) = app.deep_link().register_all() {
-                    handle.state::<Shared>().log(&format!("rushes:// links were not registered: {e}"));
+                    handle
+                        .state::<Shared>()
+                        .log(&format!("rushes:// links were not registered: {e}"));
                 }
             }
             let links = handle.clone();
-            app.deep_link().on_open_url(move |event| window::open_links(&links, &event.urls()));
+            app.deep_link()
+                .on_open_url(move |event| window::open_links(&links, &event.urls()));
             if let Ok(Some(urls)) = app.deep_link().get_current() {
                 window::open_links(&handle, &urls);
             }
@@ -58,7 +66,9 @@ fn main() {
         .expect("the Rushes app could not start")
         .run(|app, event| match event {
             // Quit from the system: the app asks first when a run is going (window::quit), then exits with a code.
-            RunEvent::ExitRequested { api, code: None, .. } => {
+            RunEvent::ExitRequested {
+                api, code: None, ..
+            } => {
                 api.prevent_exit();
                 window::quit(app);
             }

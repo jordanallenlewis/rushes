@@ -6,7 +6,10 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::thread;
 use tauri::webview::{DownloadEvent, NewWindowResponse, PageLoadEvent};
-use tauri::{AppHandle, DragDropEvent, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Window, WindowEvent};
+use tauri::{
+    AppHandle, DragDropEvent, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    Window, WindowEvent,
+};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_opener::OpenerExt;
 
@@ -15,7 +18,11 @@ use crate::shared::{lock, Shared};
 
 const LABEL: &str = "main";
 /// The app's own page (../shell), as Tauri serves it.
-const START_PAGE: &str = if cfg!(windows) { "http://tauri.localhost/index.html" } else { "tauri://localhost/index.html" };
+const START_PAGE: &str = if cfg!(windows) {
+    "http://tauri.localhost/index.html"
+} else {
+    "tauri://localhost/index.html"
+};
 
 pub fn build(app: &AppHandle) -> tauri::Result<()> {
     let (goes, opens, loads, saves) = (app.clone(), app.clone(), app.clone(), app.clone());
@@ -69,7 +76,10 @@ fn is_start_page(url: &Url) -> bool {
 /// The studio of the engine that is running now, and no other server on this computer.
 fn is_studio(app: &AppHandle, url: &Url) -> bool {
     let port = app.state::<Shared>().port.load(Ordering::SeqCst);
-    port != 0 && url.scheme() == "http" && url.host_str() == Some("127.0.0.1") && url.port() == Some(port)
+    port != 0
+        && url.scheme() == "http"
+        && url.host_str() == Some("127.0.0.1")
+        && url.port() == Some(port)
 }
 
 fn open_outside(app: &AppHandle, url: &Url) {
@@ -79,9 +89,12 @@ fn open_outside(app: &AppHandle, url: &Url) {
 }
 
 fn navigate(app: &AppHandle, to: &str) {
-    let (Some(window), Ok(url)) = (window(app), to.parse::<Url>()) else { return };
+    let (Some(window), Ok(url)) = (window(app), to.parse::<Url>()) else {
+        return;
+    };
     if let Err(e) = window.navigate(url) {
-        app.state::<Shared>().log(&format!("the window did not change page: {e}"));
+        app.state::<Shared>()
+            .log(&format!("the window did not change page: {e}"));
     }
 }
 
@@ -90,7 +103,9 @@ pub fn show_studio(app: &AppHandle, url: &str) {
 }
 
 pub fn show_start_page(app: &AppHandle) {
-    let there = window(app).and_then(|w| w.url().ok()).is_some_and(|u| is_start_page(&u) || u.scheme() == "about");
+    let there = window(app)
+        .and_then(|w| w.url().ok())
+        .is_some_and(|u| is_start_page(&u) || u.scheme() == "about");
     if !there {
         navigate(app, START_PAGE);
     }
@@ -110,7 +125,9 @@ pub fn go(app: &AppHandle, route: &str) {
 /// The studio page on screen: what is after the `#`, still percent-encoded.
 pub fn current_route(app: &AppHandle) -> Option<String> {
     let url = window(app)?.url().ok()?;
-    is_studio(app, &url).then(|| url.fragment().map(str::to_string)).flatten()
+    is_studio(app, &url)
+        .then(|| url.fragment().map(str::to_string))
+        .flatten()
 }
 
 pub fn bring_forward(app: &AppHandle) {
@@ -132,14 +149,19 @@ pub fn open_links(app: &AppHandle, urls: &[Url]) {
         match links::route(url.as_str()) {
             Some(route) if route.is_empty() => bring_forward(app),
             Some(route) => go(app, &route),
-            None => app.state::<Shared>().log("a rushes:// link to nothing was ignored"),
+            None => app
+                .state::<Shared>()
+                .log("a rushes:// link to nothing was ignored"),
         }
     }
 }
 
 /// The files and folders among the arguments of a start. Links come through the deep-link plugin.
 pub fn paths_in(args: impl Iterator<Item = String>) -> Vec<PathBuf> {
-    args.filter(|a| !a.starts_with('-') && !a.contains("://")).map(PathBuf::from).filter(|p| p.exists()).collect()
+    args.filter(|a| !a.starts_with('-') && !a.contains("://"))
+        .map(PathBuf::from)
+        .filter(|p| p.exists())
+        .collect()
 }
 
 /// Rushes was started while it is open.
@@ -153,11 +175,14 @@ pub fn opened_again(app: &AppHandle, args: &[String]) {
 
 pub fn choose_folder(app: &AppHandle) {
     let chosen = app.clone();
-    app.dialog().file().set_title("Open a folder of footage").pick_folder(move |folder| {
-        if let Some(path) = folder.and_then(|f| f.into_path().ok()) {
-            open_paths(&chosen, vec![path]);
-        }
-    });
+    app.dialog()
+        .file()
+        .set_title("Open a folder of footage")
+        .pick_folder(move |folder| {
+            if let Some(path) = folder.and_then(|f| f.into_path().ok()) {
+                open_paths(&chosen, vec![path]);
+            }
+        });
 }
 
 /// Open footage where it is. Files dropped on the studio's "Add footage" step go into that project instead, as they
@@ -198,9 +223,17 @@ pub fn open_paths(app: &AppHandle, paths: Vec<PathBuf>) {
 
 fn add_footage(app: &AppHandle, ready: &Ready, project: &str, files: &[PathBuf]) {
     for file in files {
-        let name = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let name = file
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
         if !footage::is_media(file) {
-            say(app, "Not added", &format!("{name} is not a video or audio file."));
+            say(
+                app,
+                "Not added",
+                &format!("{name} is not a video or audio file."),
+            );
             continue;
         }
         // the studio looks at the folder every 2 seconds and lists what arrives
@@ -220,7 +253,9 @@ fn add_footage(app: &AppHandle, ready: &Ready, project: &str, files: &[PathBuf])
 pub fn on_event(window: &Window, event: &WindowEvent) {
     let app = window.app_handle();
     match event {
-        WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) if !paths.is_empty() => open_paths(app, paths.clone()),
+        WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) if !paths.is_empty() => {
+            open_paths(app, paths.clone())
+        }
         WindowEvent::CloseRequested { api, .. } => {
             api.prevent_close();
             quit(app);
@@ -231,10 +266,21 @@ pub fn on_event(window: &Window, event: &WindowEvent) {
 
 /// The name in a download's address.
 fn file_name(url: &Url) -> String {
-    let last = url.path_segments().and_then(|mut s| s.next_back()).unwrap_or_default();
+    let last = url
+        .path_segments()
+        .and_then(|mut s| s.next_back())
+        .unwrap_or_default();
     let name = links::decode(last).unwrap_or_default();
-    let name = name.rsplit(['/', '\\']).next().unwrap_or_default().trim_start_matches('.');
-    if name.is_empty() { "Rushes download".into() } else { name.to_string() }
+    let name = name
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or_default()
+        .trim_start_matches('.');
+    if name.is_empty() {
+        "Rushes download".into()
+    } else {
+        name.to_string()
+    }
 }
 
 /// `name` in `folder`, numbered when it is taken: a download never replaces a file.
@@ -244,7 +290,13 @@ fn free_name(folder: &Path, name: &str) -> PathBuf {
         _ => (name, String::new()),
     };
     (1..)
-        .map(|n| folder.join(if n == 1 { name.to_string() } else { format!("{stem} ({n}){extension}") }))
+        .map(|n| {
+            folder.join(if n == 1 {
+                name.to_string()
+            } else {
+                format!("{stem} ({n}){extension}")
+            })
+        })
         .find(|p| !p.exists())
         .unwrap_or_else(|| folder.join(name))
 }
@@ -253,7 +305,11 @@ fn free_name(folder: &Path, name: &str) -> PathBuf {
 
 /// A message with one button. Not for the main thread.
 pub fn say(app: &AppHandle, title: &str, text: &str) {
-    app.dialog().message(text).title(title).kind(MessageDialogKind::Info).blocking_show();
+    app.dialog()
+        .message(text)
+        .title(title)
+        .kind(MessageDialogKind::Info)
+        .blocking_show();
 }
 
 /// A question with a button that does it and one that does not. Not for the main thread.
@@ -273,7 +329,9 @@ pub fn may_stop_runs(app: &AppHandle, yes: &str, what: &str) -> bool {
         1 => "A run is still going.".to_string(),
         n => format!("{n} runs are still going."),
     };
-    let text = format!("{going} {what} What is finished so far is kept, and the next run continues from there.");
+    let text = format!(
+        "{going} {what} What is finished so far is kept, and the next run continues from there."
+    );
     ask(app, "Stop the run?", &text, yes, "Keep it running")
 }
 
@@ -282,7 +340,9 @@ pub fn quit(app: &AppHandle) {
     let app = app.clone();
     thread::spawn(move || {
         let shared = app.state::<Shared>();
-        if shared.quitting.load(Ordering::SeqCst) || !may_stop_runs(&app, "Stop and quit", "Quitting stops it.") {
+        if shared.quitting.load(Ordering::SeqCst)
+            || !may_stop_runs(&app, "Stop and quit", "Quitting stops it.")
+        {
             return;
         }
         shared.quitting.store(true, Ordering::SeqCst);

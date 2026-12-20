@@ -34,7 +34,9 @@ pub fn route(link: &str) -> Option<String> {
         ["setup"] => Some("/setup".into()),
         ["take", take] => take_route(take, DEFAULT_PROFILE, "run"),
         ["take", take, profile] => take_route(take, profile, "run"),
-        ["take", take, profile, page @ ("run" | "review" | "outputs")] => take_route(take, profile, page),
+        ["take", take, profile, page @ ("run" | "review" | "outputs")] => {
+            take_route(take, profile, page)
+        }
         _ => None,
     }
 }
@@ -47,8 +49,11 @@ pub fn take_route(take: &str, profile: &str, page: &str) -> Option<String> {
 
 /// `[A-Za-z0-9][A-Za-z0-9._-]{0,127}`, for a project also with spaces.
 pub fn safe_name(name: &str, spaces: bool) -> bool {
-    let inner = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') || (spaces && c == ' ');
-    name.len() <= 128 && name.starts_with(|c: char| c.is_ascii_alphanumeric()) && name.chars().all(inner)
+    let inner =
+        |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') || (spaces && c == ' ');
+    name.len() <= 128
+        && name.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && name.chars().all(inner)
 }
 
 /// A percent-encoded part of a URL as text.
@@ -76,7 +81,10 @@ mod tests {
         assert_eq!(to("rushes://new"), "/new");
         assert_eq!(to("rushes://settings/"), "/settings");
         assert_eq!(to("RUSHES:setup"), "/setup");
-        assert_eq!(to("rushes://take/Team%20demo"), "/take/Team%20demo/talking-head/run");
+        assert_eq!(
+            to("rushes://take/Team%20demo"),
+            "/take/Team%20demo/talking-head/run"
+        );
         assert_eq!(to("rushes://take/a/vlog/review?x=1"), "/take/a/vlog/review");
         assert_eq!(to("rushes://"), "");
     }

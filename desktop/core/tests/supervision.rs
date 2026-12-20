@@ -15,7 +15,10 @@ struct Setup {
 }
 
 fn setup(behaviour: &str) -> Setup {
-    let folder = std::env::temp_dir().join(format!("rushes-supervision-{}-{behaviour}", std::process::id()));
+    let folder = std::env::temp_dir().join(format!(
+        "rushes-supervision-{}-{behaviour}",
+        std::process::id()
+    ));
     let _ = fs::remove_dir_all(&folder);
     fs::create_dir_all(&folder).unwrap();
     let invocation = Invocation::new(env!("CARGO_BIN_EXE_fake-engine"))
@@ -26,7 +29,11 @@ fn setup(behaviour: &str) -> Setup {
 
 impl Setup {
     fn start(&self, timeout: Duration) -> Result<Engine, StartError> {
-        Engine::start(&self.invocation, File::create(self.folder.join("log")).unwrap(), timeout)
+        Engine::start(
+            &self.invocation,
+            File::create(self.folder.join("log")).unwrap(),
+            timeout,
+        )
     }
     fn ended_by_stdin(&self) -> bool {
         self.folder.join("ended").exists()
@@ -42,7 +49,9 @@ fn it_starts_on_a_port_of_its_own_and_stops_when_asked() {
     assert!(engine.ended().is_none());
     assert!(engine.stop(SOON), "it was killed");
     assert!(s.ended_by_stdin());
-    assert!(fs::read_to_string(s.folder.join("log")).unwrap().contains("fake engine on"));
+    assert!(fs::read_to_string(s.folder.join("log"))
+        .unwrap()
+        .contains("fake engine on"));
 }
 
 #[test]
@@ -82,14 +91,22 @@ fn a_crash_is_noticed() {
 
 #[test]
 fn every_failed_start_says_why() {
-    assert_eq!(setup("dies").start(SOON).unwrap_err(), StartError::Exited(Some(3)));
     assert_eq!(
-        setup("silent").start(Duration::from_millis(500)).unwrap_err(),
+        setup("dies").start(SOON).unwrap_err(),
+        StartError::Exited(Some(3))
+    );
+    assert_eq!(
+        setup("silent")
+            .start(Duration::from_millis(500))
+            .unwrap_err(),
         StartError::Timeout
     );
     assert_eq!(
         setup("newer").start(SOON).unwrap_err(),
-        StartError::Incompatible { old: Old::App, version: "9.9.9".into() }
+        StartError::Incompatible {
+            old: Old::App,
+            version: "9.9.9".into()
+        }
     );
     let refused = setup("refuses").start(SOON).unwrap_err();
     assert_eq!(refused.to_string(), "needs the serve extra\ninstall it");

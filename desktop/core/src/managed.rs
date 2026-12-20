@@ -90,7 +90,12 @@ impl Engines {
     }
 
     /// Delete what an earlier try left, and return the steps that install the engine in `resources`.
-    pub fn install_steps(&self, bundle: &Bundle, resources: &Path, uv: &Path) -> io::Result<Vec<Step>> {
+    pub fn install_steps(
+        &self,
+        bundle: &Bundle,
+        resources: &Path,
+        uv: &Path,
+    ) -> io::Result<Vec<Step>> {
         let folder = self.folder(&bundle.version);
         if folder.exists() {
             fs::remove_dir_all(&folder)?;
@@ -107,7 +112,10 @@ impl Engines {
         Ok(vec![
             Step {
                 says: "Getting Python",
-                invocation: uv().args(["venv", "--no-project", "--python"]).arg(&bundle.python).arg(&folder),
+                invocation: uv()
+                    .args(["venv", "--no-project", "--python"])
+                    .arg(&bundle.python)
+                    .arg(&folder),
             },
             Step {
                 says: "Getting what the engine needs",
@@ -130,7 +138,10 @@ impl Engines {
 
     /// The last thing an install does.
     pub fn mark_installed(&self, bundle: &Bundle) -> io::Result<()> {
-        fs::write(self.folder(&bundle.version).join(MARKER), &bundle.wheel_sha256)
+        fs::write(
+            self.folder(&bundle.version).join(MARKER),
+            &bundle.wheel_sha256,
+        )
     }
 
     /// Treat a version as not installed, so the next start installs it again.
@@ -197,7 +208,9 @@ mod tests {
         engines.forget("0.4.0");
         assert!(!engines.is_installed("0.4.0", None));
         // and doing it again starts from nothing
-        engines.install_steps(&bundle(), Path::new("res"), Path::new("uv")).unwrap();
+        engines
+            .install_steps(&bundle(), Path::new("res"), Path::new("uv"))
+            .unwrap();
         assert!(!python.exists());
     }
 
@@ -212,15 +225,25 @@ mod tests {
     #[test]
     fn every_package_is_pinned_by_hash_and_comes_from_the_apps_own_list() {
         let engines = Engines::new(folder("steps"));
-        let steps = engines.install_steps(&bundle(), Path::new("res"), Path::new("uv")).unwrap();
+        let steps = engines
+            .install_steps(&bundle(), Path::new("res"), Path::new("uv"))
+            .unwrap();
         let args = |i: usize| -> Vec<String> {
-            steps[i].invocation.args.iter().map(|a| a.to_string_lossy().into_owned()).collect()
+            steps[i]
+                .invocation
+                .args
+                .iter()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect()
         };
         assert_eq!(steps.len(), 3);
         assert!(args(0).contains(&"3.13".to_string()));
         assert!(args(1).contains(&"--require-hashes".to_string()));
         assert!(args(2).contains(&"--no-deps".to_string()));
-        assert!(args(2).last().unwrap().ends_with("rushes-0.4.0-py3-none-any.whl"));
+        assert!(args(2)
+            .last()
+            .unwrap()
+            .ends_with("rushes-0.4.0-py3-none-any.whl"));
         for step in &steps {
             assert!(step.invocation.env.iter().any(|(k, _)| k == "UV_NO_CONFIG"));
         }

@@ -44,7 +44,10 @@ impl Watcher {
     /// The notices for runs that ended since the last listing. A run the user stopped says nothing, and neither does
     /// one that had already ended when the watching began.
     pub fn update(&mut self, runs: &[Run]) -> Vec<Notice> {
-        let now: HashMap<String, bool> = runs.iter().map(|r| (r.run_id.clone(), r.is_live())).collect();
+        let now: HashMap<String, bool> = runs
+            .iter()
+            .map(|r| (r.run_id.clone(), r.is_live()))
+            .collect();
         let Some(before) = self.live.replace(now) else {
             return Vec::new();
         };
@@ -62,7 +65,10 @@ fn notice(run: &Run) -> Option<Notice> {
         "failed" => "Run stopped with a problem",
         _ => return None,
     };
-    Some(Notice { title: title.into(), body: format!("{} ({})", run.take, run.profile) })
+    Some(Notice {
+        title: title.into(),
+        body: format!("{} ({})", run.take, run.profile),
+    })
 }
 
 #[cfg(test)]
@@ -70,7 +76,12 @@ mod tests {
     use super::*;
 
     fn run(id: &str, state: &str) -> Run {
-        Run { run_id: id.into(), state: state.into(), take: "Team demo".into(), profile: "talking-head".into() }
+        Run {
+            run_id: id.into(),
+            state: state.into(),
+            take: "Team demo".into(),
+            profile: "talking-head".into(),
+        }
     }
 
     #[test]
@@ -88,8 +99,12 @@ mod tests {
     fn old_and_stopped_runs_say_nothing() {
         let mut watcher = Watcher::default();
         assert!(watcher.update(&[run("old", "done")]).is_empty());
-        assert!(watcher.update(&[run("old", "done"), run("b", "paused")]).is_empty());
-        assert!(watcher.update(&[run("old", "done"), run("b", "cancelled")]).is_empty());
+        assert!(watcher
+            .update(&[run("old", "done"), run("b", "paused")])
+            .is_empty());
+        assert!(watcher
+            .update(&[run("old", "done"), run("b", "cancelled")])
+            .is_empty());
     }
 
     #[test]

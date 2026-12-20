@@ -11,7 +11,8 @@ pub struct Restarts(Vec<Instant>);
 
 impl Restarts {
     pub fn allow(&mut self, now: Instant) -> bool {
-        self.0.retain(|t| now.saturating_duration_since(*t) < WINDOW);
+        self.0
+            .retain(|t| now.saturating_duration_since(*t) < WINDOW);
         if self.0.len() >= MOST {
             return false;
         }

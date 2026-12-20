@@ -50,7 +50,13 @@ pub fn percent(manifest: &Value) -> u32 {
 }
 
 /// Whether to offer `version`.
-pub fn offer(asked: Asked, manifest: &Value, version: &str, install_id: u64, skip: &[String]) -> bool {
+pub fn offer(
+    asked: Asked,
+    manifest: &Value,
+    version: &str,
+    install_id: u64,
+    skip: &[String],
+) -> bool {
     match asked {
         Asked::User => percent(manifest) > 0, // 0 percent is a release that was called back
         Asked::App => {
@@ -68,7 +74,11 @@ mod tests {
     #[test]
     fn a_rollout_reaches_about_its_share_and_only_grows() {
         let at = |p: u64| json!({"rollout": {"percent": p}});
-        let takes = |p: u64| (0..10_000).filter(|id| offer(Asked::App, &at(p), "0.5.0", *id, &[])).count();
+        let takes = |p: u64| {
+            (0..10_000)
+                .filter(|id| offer(Asked::App, &at(p), "0.5.0", *id, &[]))
+                .count()
+        };
         assert!((800..1200).contains(&takes(10)), "{}", takes(10));
         assert!((4600..5400).contains(&takes(50)), "{}", takes(50));
         assert_eq!((takes(0), takes(100)), (0, 10_000));
@@ -81,7 +91,9 @@ mod tests {
 
     #[test]
     fn other_computers_go_first_next_time() {
-        let same = (0..10_000).filter(|id| place(*id, "0.5.0") < 10 && place(*id, "0.6.0") < 10).count();
+        let same = (0..10_000)
+            .filter(|id| place(*id, "0.5.0") < 10 && place(*id, "0.6.0") < 10)
+            .count();
         assert!(same < 250, "{same}");
     }
 
@@ -91,7 +103,13 @@ mod tests {
         let id = (0..).find(|id| place(*id, "0.5.0") > 50).unwrap();
         assert!(!offer(Asked::App, &first, "0.5.0", id, &[]));
         assert!(offer(Asked::User, &first, "0.5.0", id, &[]));
-        assert!(!offer(Asked::User, &json!({"rollout": {"percent": 0}}), "0.5.0", id, &[]));
+        assert!(!offer(
+            Asked::User,
+            &json!({"rollout": {"percent": 0}}),
+            "0.5.0",
+            id,
+            &[]
+        ));
     }
 
     #[test]
@@ -105,7 +123,11 @@ mod tests {
 
     #[test]
     fn a_rollout_that_makes_no_sense_is_for_nobody() {
-        for bad in [json!({"rollout": 10}), json!({"rollout": {"percent": 1000}}), json!({"rollout": {"percent": "10"}})] {
+        for bad in [
+            json!({"rollout": 10}),
+            json!({"rollout": {"percent": 1000}}),
+            json!({"rollout": {"percent": "10"}}),
+        ] {
             assert_eq!(percent(&bad), 0);
         }
         assert_eq!(percent(&json!({"version": "0.5.0"})), 100);

@@ -9,7 +9,8 @@ use std::path::{Path, PathBuf};
 
 /// The engine's own lists (`VIDEO_EXT` and `AUDIO_EXT` in `src/rushes/serve/app.py`; a test compares them).
 pub const MEDIA: [&str; 14] = [
-    "mp4", "mov", "mkv", "webm", "m4v", "avi", "mts", "wav", "flac", "m4a", "mp3", "aac", "ogg", "opus",
+    "mp4", "mov", "mkv", "webm", "m4v", "avi", "mts", "wav", "flac", "m4a", "mp3", "aac", "ogg",
+    "opus",
 ];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -29,23 +30,33 @@ pub fn is_media(path: &Path) -> bool {
 /// Where dropped or chosen paths lead. The error is a sentence for the user.
 pub fn resolve(paths: &[PathBuf], home: Option<&Path>) -> Result<Footage, String> {
     let first = paths.first().ok_or("Nothing to open.")?;
-    let first = fs::canonicalize(first).map_err(|_| format!("{} cannot be opened.", first.display()))?;
+    let first =
+        fs::canonicalize(first).map_err(|_| format!("{} cannot be opened.", first.display()))?;
     let first = plain(first);
     let folder = if first.is_dir() {
         first
     } else if is_media(&first) {
-        first.parent().ok_or("This file is in no folder.")?.to_path_buf()
+        first
+            .parent()
+            .ok_or("This file is in no folder.")?
+            .to_path_buf()
     } else {
         return Err(format!("{} is not a video or audio file.", name_of(&first)));
     };
     if !is_project(&folder) {
-        return Ok(Footage { root: folder, route: None }); // a folder of projects, or an empty one
+        return Ok(Footage {
+            root: folder,
+            route: None,
+        }); // a folder of projects, or an empty one
     }
     let root = folder
         .parent()
         .ok_or("Footage at the top of a drive cannot be opened. Put it in a folder first.")?;
     if home.is_some_and(|h| plain(h.to_path_buf()) == folder) {
-        return Err("Footage directly in your home folder cannot be opened. Put it in a folder of its own.".into());
+        return Err(
+            "Footage directly in your home folder cannot be opened. Put it in a folder of its own."
+                .into(),
+        );
     }
     let name = name_of(&folder);
     if !safe_name(&name, true) {
@@ -58,18 +69,28 @@ pub fn resolve(paths: &[PathBuf], home: Option<&Path>) -> Result<Footage, String
     } else {
         Some(format!("/new/{}", crate::http::segment(&name)))
     };
-    Ok(Footage { root: root.to_path_buf(), route })
+    Ok(Footage {
+        root: root.to_path_buf(),
+        route,
+    })
 }
 
 fn is_project(folder: &Path) -> bool {
     folder.join("_rushes").is_dir()
         || fs::read_dir(folder)
-            .map(|entries| entries.flatten().any(|e| is_media(&e.path()) && e.path().is_file()))
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .any(|e| is_media(&e.path()) && e.path().is_file())
+            })
             .unwrap_or(false)
 }
 
 fn name_of(path: &Path) -> String {
-    path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned()
+    path.file_name()
+        .unwrap_or(path.as_os_str())
+        .to_string_lossy()
+        .into_owned()
 }
 
 /// Windows spells a resolved path `\\?\C:\...`, which few programs understand.
@@ -99,7 +120,13 @@ mod tests {
     fn a_folder_of_footage_opens_as_a_project_where_it_is() {
         let root = library("project");
         let new = resolve(&[root.join("Team demo")], None).unwrap();
-        assert_eq!(new, Footage { root: root.clone(), route: Some("/new/Team%20demo".into()) });
+        assert_eq!(
+            new,
+            Footage {
+                root: root.clone(),
+                route: Some("/new/Team%20demo".into())
+            }
+        );
         let seen = resolve(&[root.join("seen")], None).unwrap();
         assert_eq!(seen.route.as_deref(), Some("/take/seen/talking-head/run"));
     }
@@ -110,13 +137,18 @@ mod tests {
         let file = resolve(&[root.join("Team demo").join("CAM.MP4")], None).unwrap();
         assert_eq!(file.route.as_deref(), Some("/new/Team%20demo"));
         fs::write(root.join("notes.txt"), "").unwrap();
-        assert!(resolve(&[root.join("notes.txt")], None).unwrap_err().contains("notes.txt"));
+        assert!(resolve(&[root.join("notes.txt")], None)
+            .unwrap_err()
+            .contains("notes.txt"));
     }
 
     #[test]
     fn a_folder_of_projects_becomes_the_library() {
         let root = library("library");
-        assert_eq!(resolve(&[root.clone()], None).unwrap(), Footage { root, route: None });
+        assert_eq!(
+            resolve(std::slice::from_ref(&root), None).unwrap(),
+            Footage { root, route: None }
+        );
     }
 
     #[test]

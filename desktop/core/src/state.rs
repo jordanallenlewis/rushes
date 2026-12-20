@@ -97,13 +97,19 @@ impl State {
             Some(s) if s.app == app => s.tries + 1,
             _ => 1,
         };
-        self.starting = Some(Starting { app: app.into(), tries });
+        self.starting = Some(Starting {
+            app: app.into(),
+            tries,
+        });
     }
 
     /// The studio is on screen: this pair works.
     pub fn studio_shown(&mut self, app: &str, engine: &str) {
         self.starting = None;
-        self.good = Some(Pair { app: app.into(), engine: engine.into() });
+        self.good = Some(Pair {
+            app: app.into(),
+            engine: engine.into(),
+        });
     }
 
     /// The app version to go back to, when this one was installed over it and keeps failing.
@@ -115,7 +121,10 @@ impl State {
 
     /// The engine version that last worked, when it is not the one this app brings.
     pub fn engine_before(&self, engine: &str) -> Option<&str> {
-        self.good.as_ref().map(|g| g.engine.as_str()).filter(|e| *e != engine)
+        self.good
+            .as_ref()
+            .map(|g| g.engine.as_str())
+            .filter(|e| *e != engine)
     }
 
     /// After going back from `app`: do not update to it again.
@@ -133,7 +142,8 @@ pub(crate) mod tests {
 
     /// A new empty folder for one test.
     pub(crate) fn folder(name: &str) -> PathBuf {
-        let path = std::env::temp_dir().join(format!("rushes-desktop-{}-{name}", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("rushes-desktop-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&path);
         fs::create_dir_all(&path).unwrap();
         path
@@ -142,7 +152,10 @@ pub(crate) mod tests {
     #[test]
     fn state_survives_a_restart() {
         let path = folder("state").join("deeper").join("state.json");
-        let mut state = State { root: Some("/takes".into()), ..State::default() };
+        let mut state = State {
+            root: Some("/takes".into()),
+            ..State::default()
+        };
         state.studio_shown("0.4.0", "0.4.0");
         state.save(&path).unwrap();
         assert_eq!(State::load(&path), state);
@@ -160,7 +173,11 @@ pub(crate) mod tests {
     #[test]
     fn a_file_from_another_version_still_loads() {
         let path = folder("older").join("state.json");
-        fs::write(&path, r#"{"install_id": 7, "welcomed": true, "from_the_future": 1}"#).unwrap();
+        fs::write(
+            &path,
+            r#"{"install_id": 7, "welcomed": true, "from_the_future": 1}"#,
+        )
+        .unwrap();
         let state = State::load(&path);
         assert!(state.welcomed && state.auto_update);
         assert_eq!(state.install_id, 7);

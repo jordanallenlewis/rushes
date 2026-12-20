@@ -29,7 +29,8 @@ impl Os {
 
 /// Variables that would change which engine, studio or Python libraries run. `RUSHES_UI_DIR` is the important one: the
 /// app must show the studio of the engine it started, whatever a developer's shell exports.
-pub const NEVER_INHERITED: [&str; 4] = ["RUSHES_UI_DIR", "PYTHONHOME", "PYTHONPATH", "PYTHONSTARTUP"];
+pub const NEVER_INHERITED: [&str; 4] =
+    ["RUSHES_UI_DIR", "PYTHONHOME", "PYTHONPATH", "PYTHONSTARTUP"];
 
 /// Where programs are installed that a desktop session's PATH may not name, most specific first.
 pub fn program_folders(os: Os, home: &Path, local_app_data: Option<&Path>) -> Vec<PathBuf> {
@@ -56,7 +57,9 @@ pub fn program_folders(os: Os, home: &Path, local_app_data: Option<&Path>) -> Ve
 /// `path` with `extra` folders after its own, each once. The user's own order always wins, except for ffmpeg-full on
 /// a Mac, which has to come before the plain ffmpeg beside it.
 pub fn extended_path(path: &OsStr, extra: &[PathBuf]) -> OsString {
-    let own: Vec<PathBuf> = env::split_paths(path).filter(|p| !p.as_os_str().is_empty()).collect();
+    let own: Vec<PathBuf> = env::split_paths(path)
+        .filter(|p| !p.as_os_str().is_empty())
+        .collect();
     let (first, last): (Vec<_>, Vec<_>) = extra
         .iter()
         .filter(|p| !own.contains(p))
@@ -84,14 +87,25 @@ where
             .split(':')
             .filter(|part| !part.is_empty() && !part.starts_with(appdir))
             .collect();
-        changes.push((key, if kept.is_empty() { None } else { Some(kept.join(":")) }));
+        changes.push((
+            key,
+            if kept.is_empty() {
+                None
+            } else {
+                Some(kept.join(":"))
+            },
+        ));
     }
     changes
 }
 
 /// The program `name` in the folders of `path`, as a shell would find it.
 pub fn find_program(name: &str, path: &OsStr) -> Option<PathBuf> {
-    let file = if cfg!(windows) { format!("{name}.exe") } else { name.to_string() };
+    let file = if cfg!(windows) {
+        format!("{name}.exe")
+    } else {
+        name.to_string()
+    };
     env::split_paths(path)
         .filter(|dir| !dir.as_os_str().is_empty())
         .map(|dir| dir.join(&file))
@@ -101,7 +115,8 @@ pub fn find_program(name: &str, path: &OsStr) -> Option<PathBuf> {
 #[cfg(unix)]
 fn is_program(p: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
-    p.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    p.metadata()
+        .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
 }
 
 #[cfg(not(unix))]
@@ -179,14 +194,26 @@ mod tests {
         let path = extended_path(&joined(&["/opt/homebrew/bin", "/usr/bin"]), &folders);
         let found: Vec<_> = env::split_paths(&path).collect();
         assert_eq!(found[0], PathBuf::from("/opt/homebrew/opt/ffmpeg-full/bin"));
-        assert_eq!(found.iter().filter(|p| p.ends_with("homebrew/bin")).count(), 1);
-        assert_eq!(found.last().unwrap(), &PathBuf::from("/Users/me/.local/bin"));
+        assert_eq!(
+            found.iter().filter(|p| p.ends_with("homebrew/bin")).count(),
+            1
+        );
+        assert_eq!(
+            found.last().unwrap(),
+            &PathBuf::from("/Users/me/.local/bin")
+        );
     }
 
     #[test]
     fn windows_finds_what_winget_installed_while_the_app_was_open() {
         let folders = program_folders(Os::Windows, Path::new("home"), Some(Path::new("local")));
-        assert_eq!(folders[0], Path::new("local").join("Microsoft").join("WinGet").join("Links"));
+        assert_eq!(
+            folders[0],
+            Path::new("local")
+                .join("Microsoft")
+                .join("WinGet")
+                .join("Links")
+        );
     }
 
     #[test]
@@ -201,7 +228,10 @@ mod tests {
         assert_eq!(
             without_appimage(vars, "/tmp/.mount_r"),
             [
-                ("LD_LIBRARY_PATH".to_string(), Some("/opt/cuda/lib".to_string())),
+                (
+                    "LD_LIBRARY_PATH".to_string(),
+                    Some("/opt/cuda/lib".to_string())
+                ),
                 ("GTK_PATH".to_string(), None),
             ]
         );
@@ -211,6 +241,8 @@ mod tests {
     #[test]
     fn linux_never_runs_a_command_that_needs_a_password() {
         assert_eq!(ffmpeg_help(Os::Linux, OsStr::new("")).run, None);
-        assert!(ffmpeg_help(Os::Mac, OsStr::new("")).command.contains("ffmpeg-full"));
+        assert!(ffmpeg_help(Os::Mac, OsStr::new(""))
+            .command
+            .contains("ffmpeg-full"));
     }
 }

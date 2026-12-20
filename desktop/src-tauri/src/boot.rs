@@ -5,7 +5,9 @@
 //! one path through, however often it is interrupted.
 
 use rushes_desktop_core::compat::{python_version, Old};
-use rushes_desktop_core::engine::{version_of, Engine, Invocation, Launcher, StartError, START_TIMEOUT};
+use rushes_desktop_core::engine::{
+    version_of, Engine, Invocation, Launcher, StartError, START_TIMEOUT,
+};
 use rushes_desktop_core::environment::{ffmpeg_help, find_program, Os};
 use rushes_desktop_core::http;
 use rushes_desktop_core::managed::Bundle;
@@ -53,17 +55,28 @@ struct Tick {
 
 impl Screen {
     fn new(title: impl Into<String>, detail: impl Into<String>) -> Self {
-        Screen { title: title.into(), detail: detail.into(), ..Screen::default() }
+        Screen {
+            title: title.into(),
+            detail: detail.into(),
+            ..Screen::default()
+        }
     }
 
     fn busy(title: impl Into<String>, detail: impl Into<String>) -> Self {
-        Screen { busy: true, ..Screen::new(title, detail) }
+        Screen {
+            busy: true,
+            ..Screen::new(title, detail)
+        }
     }
 
     /// The first button of a screen is its main one.
     fn button(mut self, id: &'static str, label: impl Into<String>) -> Self {
         let primary = self.buttons.is_empty();
-        self.buttons.push(Button { id, label: label.into(), primary });
+        self.buttons.push(Button {
+            id,
+            label: label.into(),
+            primary,
+        });
         self
     }
 
@@ -162,7 +175,10 @@ pub fn boot_action(app: AppHandle, shared: State<'_, Shared>, id: String, ticked
 
 pub fn show_logs(app: &AppHandle) {
     let shared = app.state::<Shared>();
-    if let Err(e) = app.opener().open_path(shared.logs.to_string_lossy(), None::<&str>) {
+    if let Err(e) = app
+        .opener()
+        .open_path(shared.logs.to_string_lossy(), None::<&str>)
+    {
         shared.log(&format!("the log folder did not open: {e}"));
     }
 }
@@ -174,7 +190,9 @@ pub fn launch(app: &AppHandle) {
     let app = app.clone();
     thread::spawn(move || {
         let shared = app.state::<Shared>();
-        let Ok(_only_one) = shared.starting.try_lock() else { return };
+        let Ok(_only_one) = shared.starting.try_lock() else {
+            return;
+        };
         shared.failed.store(false, Ordering::SeqCst);
         show(&shared, Screen::busy("Opening Rushes", ""));
         window::show_start_page(&app);
@@ -231,7 +249,11 @@ fn start(app: &AppHandle, shared: &Shared) {
     let root = match library(shared) {
         Ok(root) => root,
         Err(e) => {
-            return fail(shared, Screen::new("The projects folder could not be made", e).button("retry", "Try again"));
+            return fail(
+                shared,
+                Screen::new("The projects folder could not be made", e)
+                    .button("retry", "Try again"),
+            );
         }
     };
 
@@ -248,8 +270,11 @@ fn start(app: &AppHandle, shared: &Shared) {
         let Some(bundle) = &shared.bundle else {
             return fail(
                 shared,
-                Screen::new("This build has no engine", "Build the app with scripts/desktop_stage.py, or set RUSHES_DESKTOP_ENGINE.")
-                    .button("retry", "Try again"),
+                Screen::new(
+                    "This build has no engine",
+                    "Build the app with scripts/desktop_stage.py, or set RUSHES_DESKTOP_ENGINE.",
+                )
+                .button("retry", "Try again"),
             );
         };
         match install(shared, bundle) {
@@ -325,39 +350,88 @@ fn library(shared: &Shared) -> Result<PathBuf, String> {
 // ------------------------------------------------------------------------------------------------ engines
 
 fn managed(shared: &Shared, version: &str) -> Choice {
-    Choice { source: Source::Managed, launcher: shared.engines.launcher(version), version: Some(version.into()) }
+    Choice {
+        source: Source::Managed,
+        launcher: shared.engines.launcher(version),
+        version: Some(version.into()),
+    }
 }
 
 /// The engine to use: the user's own, else the one this app installed, else one on the PATH that is the same version.
 /// `None`: install it.
 fn choose(shared: &Shared, own: &Option<PathBuf>) -> Option<Choice> {
-    if let Some(program) = std::env::var_os("RUSHES_DESKTOP_ENGINE").map(PathBuf::from).or_else(|| own.clone()) {
-        return Some(Choice { source: Source::Own, launcher: Launcher::Program(program), version: None });
+    if let Some(program) = std::env::var_os("RUSHES_DESKTOP_ENGINE")
+        .map(PathBuf::from)
+        .or_else(|| own.clone())
+    {
+        return Some(Choice {
+            source: Source::Own,
+            launcher: Launcher::Program(program),
+            version: None,
+        });
     }
-    if let Some(bundle) = shared.bundle.as_ref().filter(|b| shared.engines.is_installed(&b.version, Some(b))) {
+    if let Some(bundle) = shared
+        .bundle
+        .as_ref()
+        .filter(|b| shared.engines.is_installed(&b.version, Some(b)))
+    {
         return Some(managed(shared, &bundle.version));
     }
     let path = shared.path();
     let launcher = Launcher::Program(find_program("rushes", &path)?);
     let version = version_of(&launcher, &[("PATH".into(), path)])?;
-    (version == python_version(&shared.version)).then_some(Choice { source: Source::Path, launcher, version: Some(version) })
+    (version == python_version(&shared.version)).then_some(Choice {
+        source: Source::Path,
+        launcher,
+        version: Some(version),
+    })
 }
 
 /// Start the engine and point the window at it.
-fn open_studio(app: &AppHandle, shared: &Shared, choice: &Choice, root: &std::path::Path) -> Result<(), StartError> {
-    show(shared, Screen::busy("Starting the engine", "The first start after an install takes longest."));
-    let log = shared.engine_log().map_err(|e| StartError::Spawn(e.to_string()))?;
+fn open_studio(
+    app: &AppHandle,
+    shared: &Shared,
+    choice: &Choice,
+    root: &std::path::Path,
+) -> Result<(), StartError> {
+    show(
+        shared,
+        Screen::busy(
+            "Starting the engine",
+            "The first start after an install takes longest.",
+        ),
+    );
+    let log = shared
+        .engine_log()
+        .map_err(|e| StartError::Spawn(e.to_string()))?;
     let invocation = shared.outside(choice.launcher.serve(root));
     let engine = Engine::start(&invocation, log, START_TIMEOUT)?;
     let ready = engine.ready.clone();
     // the page, not only the port: an engine without its studio must not count as a good start
     match http::get(&ready, "/", Duration::from_secs(20)) {
         Ok(answer) if answer.status == 200 => {}
-        Ok(answer) => return Err(StartError::Output(format!("the studio answered {}", answer.status))),
-        Err(e) => return Err(StartError::Output(format!("the studio did not answer: {e}"))),
+        Ok(answer) => {
+            return Err(StartError::Output(format!(
+                "the studio answered {}",
+                answer.status
+            )))
+        }
+        Err(e) => {
+            return Err(StartError::Output(format!(
+                "the studio did not answer: {e}"
+            )))
+        }
     }
-    let version = ready.version.clone().or_else(|| choice.version.clone()).unwrap_or_default();
-    shared.log(&format!("engine {version} ({:?}) runs as process {}", choice.source, engine.pid()));
+    let version = ready
+        .version
+        .clone()
+        .or_else(|| choice.version.clone())
+        .unwrap_or_default();
+    shared.log(&format!(
+        "engine {version} ({:?}) runs as process {}",
+        choice.source,
+        engine.pid()
+    ));
     *lock(&shared.engine_version) = version;
     *lock(&shared.engine) = Some(engine);
     shared.port.store(ready.port, Ordering::SeqCst);
@@ -372,9 +446,15 @@ fn open_studio(app: &AppHandle, shared: &Shared, choice: &Choice, root: &std::pa
 /// After an update whose engine cannot be installed or does not start: the engine from before, when this app can still
 /// show it. The next start tries the new one again.
 fn with_engine_before(app: &AppHandle, shared: &Shared, root: &std::path::Path) -> bool {
-    let Some(bundle) = &shared.bundle else { return false };
-    let before = lock(&shared.state).engine_before(&bundle.version).map(str::to_string);
-    let Some(before) = before.filter(|v| shared.engines.is_installed(v, None)) else { return false };
+    let Some(bundle) = &shared.bundle else {
+        return false;
+    };
+    let before = lock(&shared.state)
+        .engine_before(&bundle.version)
+        .map(str::to_string);
+    let Some(before) = before.filter(|v| shared.engines.is_installed(v, None)) else {
+        return false;
+    };
     if open_studio(app, shared, &managed(shared, &before), root).is_err() {
         return false;
     }
@@ -388,16 +468,26 @@ fn with_engine_before(app: &AppHandle, shared: &Shared, root: &std::path::Path) 
 
 /// Install the engine this app brings. The error is what the last step said.
 fn install(shared: &Shared, bundle: &Bundle) -> Result<(), String> {
-    let title = if lock(&shared.state).good.is_some() { "Finishing the update" } else { "Setting up Rushes" };
+    let title = if lock(&shared.state).good.is_some() {
+        "Finishing the update"
+    } else {
+        "Setting up Rushes"
+    };
     show(shared, Screen::busy(title, ""));
-    let steps = shared.engines.install_steps(bundle, &shared.resources, &shared.uv).map_err(|e| e.to_string())?;
+    let steps = shared
+        .engines
+        .install_steps(bundle, &shared.resources, &shared.uv)
+        .map_err(|e| e.to_string())?;
     for step in steps {
         show(shared, Screen::busy(title, step.says));
         let mut invocation = shared.outside(step.invocation);
         invocation.env.push(("NO_COLOR".into(), "1".into()));
         run_shown(shared, &mut invocation.command())?;
     }
-    shared.engines.mark_installed(bundle).map_err(|e| e.to_string())
+    shared
+        .engines
+        .mark_installed(bundle)
+        .map_err(|e| e.to_string())
 }
 
 /// Run a program and show the last lines it prints.
@@ -436,8 +526,13 @@ fn run_shown(shared: &Shared, command: &mut std::process::Command) -> Result<(),
 fn install_ffmpeg(app: &AppHandle) {
     let shared = app.state::<Shared>();
     let path = shared.path();
-    let Some((program, args)) = ffmpeg_help(Os::current(), &path).run else { return };
-    show(&shared, Screen::busy("Installing FFmpeg", "This can take a few minutes."));
+    let Some((program, args)) = ffmpeg_help(Os::current(), &path).run else {
+        return;
+    };
+    show(
+        &shared,
+        Screen::busy("Installing FFmpeg", "This can take a few minutes."),
+    );
     let invocation = shared.outside(Invocation::new(program).args(args));
     if let Err(e) = run_shown(&shared, &mut invocation.command()) {
         shared.log(&format!("FFmpeg was not installed: {e}")); // the next screen still says it is missing
@@ -450,7 +545,11 @@ fn install_ffmpeg(app: &AppHandle) {
 pub fn studio_shown(app: &AppHandle) {
     let shared = app.state::<Shared>();
     let engine = lock(&shared.engine_version).clone();
-    let before = lock(&shared.state).good.as_ref().map(|g| g.engine.clone()).unwrap_or_default();
+    let before = lock(&shared.state)
+        .good
+        .as_ref()
+        .map(|g| g.engine.clone())
+        .unwrap_or_default();
     shared.change(|s| s.studio_shown(&shared.version, &engine));
     if let Some(bundle) = &shared.bundle {
         shared.engines.prune(&[&bundle.version, &engine, &before]);
@@ -466,12 +565,16 @@ fn watch(app: &AppHandle, this_launch: u64) {
     let mut watcher = Watcher::default();
     loop {
         thread::sleep(Duration::from_millis(1500));
-        if shared.launch.load(Ordering::SeqCst) != this_launch || shared.quitting.load(Ordering::SeqCst) {
+        if shared.launch.load(Ordering::SeqCst) != this_launch
+            || shared.quitting.load(Ordering::SeqCst)
+        {
             return;
         }
         let ready = {
             let mut engine = lock(&shared.engine);
-            let Some(engine) = engine.as_mut() else { return };
+            let Some(engine) = engine.as_mut() else {
+                return;
+            };
             match engine.ended() {
                 None => engine.ready.clone(),
                 Some(status) => {
@@ -480,8 +583,13 @@ fn watch(app: &AppHandle, this_launch: u64) {
                 }
             }
         };
-        let Ok(answer) = http::get(&ready, "/api/runs", Duration::from_secs(5)) else { continue };
-        for notice in runs::parse(&answer.body).map(|all| watcher.update(&all)).unwrap_or_default() {
+        let Ok(answer) = http::get(&ready, "/api/runs", Duration::from_secs(5)) else {
+            continue;
+        };
+        for notice in runs::parse(&answer.body)
+            .map(|all| watcher.update(&all))
+            .unwrap_or_default()
+        {
             if !window::is_in_front(app) {
                 notify(app, &notice.title, &notice.body);
             }
@@ -499,6 +607,7 @@ fn watch(app: &AppHandle, this_launch: u64) {
 
 pub fn notify(app: &AppHandle, title: &str, body: &str) {
     if let Err(e) = app.notification().builder().title(title).body(body).show() {
-        app.state::<Shared>().log(&format!("a notification was not shown: {e}"));
+        app.state::<Shared>()
+            .log(&format!("a notification was not shown: {e}"));
     }
 }

@@ -71,15 +71,26 @@ fn parse(bytes: &[u8]) -> Option<Answer> {
         l.starts_with("transfer-encoding:") && l.contains("chunked")
     });
     let body = &bytes[split + 4..];
-    let body = if chunked { unchunk(body)? } else { body.to_vec() };
-    Some(Answer { status, body: String::from_utf8_lossy(&body).into_owned() })
+    let body = if chunked {
+        unchunk(body)?
+    } else {
+        body.to_vec()
+    };
+    Some(Answer {
+        status,
+        body: String::from_utf8_lossy(&body).into_owned(),
+    })
 }
 
 fn unchunk(mut rest: &[u8]) -> Option<Vec<u8>> {
     let mut whole = Vec::new();
     loop {
         let end = rest.windows(2).position(|w| w == b"\r\n")?;
-        let size = std::str::from_utf8(&rest[..end]).ok()?.split(';').next()?.trim();
+        let size = std::str::from_utf8(&rest[..end])
+            .ok()?
+            .split(';')
+            .next()?
+            .trim();
         let size = usize::from_str_radix(size, 16).ok()?;
         rest = &rest[end + 2..];
         if size == 0 {
@@ -95,7 +106,9 @@ pub fn segment(name: &str) -> String {
     let mut out = String::new();
     for byte in name.bytes() {
         match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(byte as char),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(byte as char)
+            }
             _ => out.push_str(&format!("%{byte:02X}")),
         }
     }
@@ -110,7 +123,10 @@ mod tests {
     use std::thread;
 
     /// A server for one request: gives back what it was sent.
-    fn answering(answer: &'static str, until: &'static [u8]) -> (Ready, thread::JoinHandle<String>) {
+    fn answering(
+        answer: &'static str,
+        until: &'static [u8],
+    ) -> (Ready, thread::JoinHandle<String>) {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let port = listener.local_addr().unwrap().port();
         let server = thread::spawn(move || {
@@ -138,9 +154,18 @@ mod tests {
 
     #[test]
     fn a_question_carries_the_token_and_the_right_host() {
-        let (ready, server) = answering("HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\n{}", b"\r\n\r\n");
+        let (ready, server) = answering(
+            "HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\n{}",
+            b"\r\n\r\n",
+        );
         let answer = get(&ready, "/api/runs", Duration::from_secs(5)).unwrap();
-        assert_eq!(answer, Answer { status: 200, body: "{}".into() });
+        assert_eq!(
+            answer,
+            Answer {
+                status: 200,
+                body: "{}".into()
+            }
+        );
         let sent = server.join().unwrap();
         assert!(sent.starts_with("GET /api/runs HTTP/1.1\r\n"));
         assert!(sent.contains(&format!("Host: 127.0.0.1:{}\r\n", ready.port)));

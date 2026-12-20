@@ -20,7 +20,8 @@ struct AutoUpdate(CheckMenuItem<Wry>);
 
 pub fn build(app: &AppHandle, auto_update: bool) -> tauri::Result<Menu<Wry>> {
     let mac = cfg!(target_os = "macos");
-    let item = |id: &str, text: &str, keys: Option<&str>| MenuItem::with_id(app, id, text, true, keys);
+    let item =
+        |id: &str, text: &str, keys: Option<&str>| MenuItem::with_id(app, id, text, true, keys);
     let line = || PredefinedMenuItem::separator(app);
 
     let about = PredefinedMenuItem::about(
@@ -36,7 +37,14 @@ pub fn build(app: &AppHandle, auto_update: bool) -> tauri::Result<Menu<Wry>> {
     )?;
     let settings = item("settings", "Settings…", Some("CmdOrCtrl+,"))?;
     let check = item("update", "Check for Updates…", None)?;
-    let auto = CheckMenuItem::with_id(app, AUTO_UPDATE, "Look for Updates Automatically", true, auto_update, None::<&str>)?;
+    let auto = CheckMenuItem::with_id(
+        app,
+        AUTO_UPDATE,
+        "Look for Updates Automatically",
+        true,
+        auto_update,
+        None::<&str>,
+    )?;
     let quit = item("quit", "Quit Rushes", Some("CmdOrCtrl+Q"))?;
 
     let menu = Menu::new(app)?;
@@ -125,7 +133,10 @@ pub fn build(app: &AppHandle, auto_update: bool) -> tauri::Result<Menu<Wry>> {
         app,
         "Help",
         true,
-        &[&item("docs", "Documentation", None)?, &item("logs", "Show the Logs", None)?],
+        &[
+            &item("docs", "Documentation", None)?,
+            &item("logs", "Show the Logs", None)?,
+        ],
     )?;
     if !mac {
         help.append_items(&[&line()?, &check, &auto, &line()?, &about])?;
@@ -156,7 +167,10 @@ pub fn chosen(app: &AppHandle, id: &str) {
         // the same engine and the same studio; the address carries the token of this start
         "browser" => {
             if let Some(ready) = app.state::<Shared>().ready() {
-                let _ = app.opener().open_url(ready.studio_url(window::current_route(app).as_deref()), None::<&str>);
+                let _ = app.opener().open_url(
+                    ready.studio_url(window::current_route(app).as_deref()),
+                    None::<&str>,
+                );
             }
         }
         "zoom-in" => zoom(app, |z| z + 10),

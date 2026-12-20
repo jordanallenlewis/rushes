@@ -21,12 +21,20 @@ const EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 
 /// Why this copy cannot update itself, or `None` when it can.
 fn cannot(app: &AppHandle) -> Option<&'static str> {
-    let key = app.config().plugins.0.get("updater").and_then(|u| u["pubkey"].as_str()).unwrap_or("");
+    let key = app
+        .config()
+        .plugins
+        .0
+        .get("updater")
+        .and_then(|u| u["pubkey"].as_str())
+        .unwrap_or("");
     if key.is_empty() {
         return Some("This build has no update key, so it cannot check what it downloads.");
     }
     if cfg!(target_os = "linux") && std::env::var_os("APPIMAGE").is_none() {
-        return Some("This copy was installed as a package, which only your package manager can replace.");
+        return Some(
+            "This copy was installed as a package, which only your package manager can replace.",
+        );
     }
     None
 }
@@ -46,7 +54,16 @@ fn find(app: &AppHandle, asked: Asked, to: Option<&str>) -> Result<Option<Update
     let found = tauri::async_runtime::block_on(updater.check()).map_err(|e| e.to_string())?;
     let shared = app.state::<Shared>();
     let state = lock(&shared.state).clone();
-    Ok(found.filter(|u| to.is_some() || updates::offer(asked, &u.raw_json, &u.version, state.install_id, &state.skip)))
+    Ok(found.filter(|u| {
+        to.is_some()
+            || updates::offer(
+                asked,
+                &u.raw_json,
+                &u.version,
+                state.install_id,
+                &state.skip,
+            )
+    }))
 }
 
 /// Stop the engine, put the downloaded app in place and start it. Comes back only when that fails.
@@ -68,7 +85,9 @@ fn download(update: &Update) -> Result<Vec<u8>, String> {
 }
 
 fn download_page(app: &AppHandle) {
-    let _ = app.opener().open_url(format!("{}/latest", updates::RELEASES), None::<&str>);
+    let _ = app
+        .opener()
+        .open_url(format!("{}/latest", updates::RELEASES), None::<&str>);
 }
 
 /// "Check for Updates" in the menu, and "Update Rushes" on the start page.
@@ -76,18 +95,36 @@ pub fn by_hand(app: &AppHandle) {
     let app = app.clone();
     thread::spawn(move || {
         if let Some(why) = cannot(&app) {
-            if ask(&app, "Updates", &format!("{why} The newest version is on the download page."), "Open the page", "Close") {
+            if ask(
+                &app,
+                "Updates",
+                &format!("{why} The newest version is on the download page."),
+                "Open the page",
+                "Close",
+            ) {
                 download_page(&app);
             }
         } else {
             match find(&app, Asked::User, None) {
-                Ok(None) => say(&app, "Updates", &format!("Rushes {} is the newest version.", app.package_info().version)),
+                Ok(None) => say(
+                    &app,
+                    "Updates",
+                    &format!(
+                        "Rushes {} is the newest version.",
+                        app.package_info().version
+                    ),
+                ),
                 Ok(Some(update)) => {
-                    let text = format!("Rushes {} is available. You have {}.", update.version, update.current_version);
+                    let text = format!(
+                        "Rushes {} is available. You have {}.",
+                        update.version, update.current_version
+                    );
                     if ask(&app, "Update Rushes", &text, "Update and restart", "Later")
                         && may_stop_runs(&app, "Stop it and update", "Updating stops it.")
                     {
-                        if let Err(why) = download(&update).and_then(|file| install(&app, &update, file)) {
+                        if let Err(why) =
+                            download(&update).and_then(|file| install(&app, &update, file))
+                        {
                             say(&app, "The update was not installed", &why);
                         }
                     }
@@ -107,27 +144,46 @@ pub fn go_back(app: &AppHandle) {
     let app = app.clone();
     thread::spawn(move || {
         let shared = app.state::<Shared>();
-        let before = lock(&shared.state).rollback(&shared.version).map(str::to_string);
-        let Some(before) = before else { return crate::boot::launch(&app) };
+        let before = lock(&shared.state)
+            .rollback(&shared.version)
+            .map(str::to_string);
+        let Some(before) = before else {
+            return crate::boot::launch(&app);
+        };
         let result = match cannot(&app) {
             Some(why) => Err(why.to_string()),
             None => find(&app, Asked::User, Some(&before))
-                .and_then(|found| found.ok_or_else(|| format!("Version {before} is no longer on the download page.")))
+                .and_then(|found| {
+                    found.ok_or_else(|| {
+                        format!("Version {before} is no longer on the download page.")
+                    })
+                })
                 .and_then(|update| Ok((download(&update)?, update))),
         };
         let why = match result {
             Ok((file, update)) => {
                 let starting = lock(&shared.state).starting.clone();
                 shared.change(|s| s.skip_version(&shared.version));
-                let Err(why) = install(&app, &update, file) else { return };
+                let Err(why) = install(&app, &update, file) else {
+                    return;
+                };
                 shared.change(|s| s.starting = starting); // still here, so still offered
                 why
             }
             Err(why) => why,
         };
-        let text = format!("{why}\n\nYou can install version {before} yourself from the download page.");
-        if ask(&app, "Rushes could not go back", &text, "Open the page", "Close") {
-            let _ = app.opener().open_url(format!("{}/tag/v{before}", updates::RELEASES), None::<&str>);
+        let text =
+            format!("{why}\n\nYou can install version {before} yourself from the download page.");
+        if ask(
+            &app,
+            "Rushes could not go back",
+            &text,
+            "Open the page",
+            "Close",
+        ) {
+            let _ = app
+                .opener()
+                .open_url(format!("{}/tag/v{before}", updates::RELEASES), None::<&str>);
         }
         crate::boot::launch(&app);
     });
@@ -153,7 +209,10 @@ pub fn in_background(app: &AppHandle) {
                                 thread::sleep(Duration::from_secs(30));
                             }
                             told = update.version.clone();
-                            let text = format!("Rushes {} is downloaded. Restarting takes a moment.", update.version);
+                            let text = format!(
+                                "Rushes {} is downloaded. Restarting takes a moment.",
+                                update.version
+                            );
                             if ask(&app, "Update Rushes", &text, "Restart now", "Later")
                                 && may_stop_runs(&app, "Stop it and update", "Updating stops it.")
                             {

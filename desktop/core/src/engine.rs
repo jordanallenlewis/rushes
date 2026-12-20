@@ -172,7 +172,10 @@ pub enum StartError {
     /// The program could not be run at all.
     Spawn(String),
     /// App and engine do not speak the same API; `old` has to be updated.
-    Incompatible { old: Old, version: String },
+    Incompatible {
+        old: Old,
+        version: String,
+    },
     /// The engine said why it did not start (an error envelope).
     Refused {
         kind: String,
@@ -200,7 +203,9 @@ impl fmt::Display for StartError {
             }
             StartError::Refused { message, fix, .. } if fix.is_empty() => write!(f, "{message}"),
             StartError::Refused { message, fix, .. } => write!(f, "{message}\n{fix}"),
-            StartError::Exited(Some(code)) => write!(f, "The engine stopped at once (exit code {code})"),
+            StartError::Exited(Some(code)) => {
+                write!(f, "The engine stopped at once (exit code {code})")
+            }
             StartError::Exited(None) => write!(f, "The engine stopped at once"),
             StartError::Output(e) => write!(f, "Unexpected answer: {e}"),
             StartError::Timeout => write!(
@@ -254,7 +259,9 @@ pub fn read_answer(text: &str) -> Option<Result<Ready, StartError>> {
         Some("app") => Some(Old::App),
         Some("engine") => Some(Old::Engine),
         // an engine from before --supervised existed calls it an unknown argument
-        _ if envelope.error.kind == "usage" && envelope.error.message.contains("--supervised") => Some(Old::Engine),
+        _ if envelope.error.kind == "usage" && envelope.error.message.contains("--supervised") => {
+            Some(Old::Engine)
+        }
         _ => None,
     };
     Some(Err(match old {
@@ -277,7 +284,11 @@ pub struct Engine {
 
 impl Engine {
     /// Start the engine and wait for its ready line. Its stderr goes to `log`.
-    pub fn start(invocation: &Invocation, log: File, timeout: Duration) -> Result<Engine, StartError> {
+    pub fn start(
+        invocation: &Invocation,
+        log: File,
+        timeout: Duration,
+    ) -> Result<Engine, StartError> {
         let mut child = invocation
             .command()
             .stdin(Stdio::piped())
@@ -316,7 +327,11 @@ impl Engine {
             }
         };
         match answer {
-            Ok(ready) => Ok(Engine { child, stdin, ready }),
+            Ok(ready) => Ok(Engine {
+                child,
+                stdin,
+                ready,
+            }),
             Err(e) => {
                 let _ = child.kill();
                 let _ = child.wait();
@@ -381,7 +396,9 @@ pub fn output(invocation: &Invocation, timeout: Duration) -> Option<String> {
         text
     });
     match wait(&mut child, timeout) {
-        Some(status) if status.success() => Some(String::from_utf8_lossy(&reader.join().ok()?).into_owned()),
+        Some(status) if status.success() => {
+            Some(String::from_utf8_lossy(&reader.join().ok()?).into_owned())
+        }
         Some(_) => None,
         None => {
             let _ = child.kill();
@@ -415,7 +432,10 @@ mod tests {
     fn the_ready_line_gives_the_studio_address() {
         let ready = read_answer(&ready_line(1)).unwrap().unwrap();
         assert_eq!(ready.origin(), "http://127.0.0.1:4181");
-        assert_eq!(ready.studio_url(None), format!("http://127.0.0.1:4181/?t={TOKEN}"));
+        assert_eq!(
+            ready.studio_url(None),
+            format!("http://127.0.0.1:4181/?t={TOKEN}")
+        );
         assert_eq!(
             ready.studio_url(Some("/new")),
             format!("http://127.0.0.1:4181/?t={TOKEN}#/new")
@@ -428,7 +448,10 @@ mod tests {
         let answer = read_answer(&ready_line(99)).unwrap();
         assert_eq!(
             answer,
-            Err(StartError::Incompatible { old: Old::App, version: "0.3.1".into() })
+            Err(StartError::Incompatible {
+                old: Old::App,
+                version: "0.3.1".into()
+            })
         );
     }
 
@@ -437,20 +460,29 @@ mod tests {
         let line = format!(r#"{{"token": "{TOKEN}", "port": 4181, "host": "127.0.0.1"}}"#);
         assert!(matches!(
             read_answer(&line).unwrap(),
-            Err(StartError::Incompatible { old: Old::Engine, .. })
+            Err(StartError::Incompatible {
+                old: Old::Engine,
+                ..
+            })
         ));
     }
 
     #[test]
     fn an_engine_open_to_the_network_is_refused() {
         let line = ready_line(1).replace("\"host\": \"127.0.0.1\"", "\"host\": \"192.168.1.4\"");
-        assert!(matches!(read_answer(&line).unwrap(), Err(StartError::Output(_))));
+        assert!(matches!(
+            read_answer(&line).unwrap(),
+            Err(StartError::Output(_))
+        ));
     }
 
     #[test]
     fn a_weak_token_is_refused() {
         let line = ready_line(1).replace(TOKEN, "short");
-        assert!(matches!(read_answer(&line).unwrap(), Err(StartError::Output(_))));
+        assert!(matches!(
+            read_answer(&line).unwrap(),
+            Err(StartError::Output(_))
+        ));
     }
 
     #[test]
@@ -460,17 +492,30 @@ mod tests {
                 r#"{{"rushes_json": 1, "command": "serve", "ok": false, "data": {data}, "error": {{"kind": "usage", "message": "{message}", "stage": null, "file": null, "fix": "do this"}}, "warnings": []}}"#
             )
         };
-        let by_engine = read_answer(&envelope(r#"{"update": "app", "api": 3, "version": "0.9.0"}"#, "m")).unwrap();
+        let by_engine = read_answer(&envelope(
+            r#"{"update": "app", "api": 3, "version": "0.9.0"}"#,
+            "m",
+        ))
+        .unwrap();
         assert_eq!(
             by_engine,
-            Err(StartError::Incompatible { old: Old::App, version: "0.9.0".into() })
+            Err(StartError::Incompatible {
+                old: Old::App,
+                version: "0.9.0".into()
+            })
         );
-        let before_supervised = read_answer(&envelope("{}", "unrecognized arguments: --supervised 1")).unwrap();
+        let before_supervised =
+            read_answer(&envelope("{}", "unrecognized arguments: --supervised 1")).unwrap();
         assert!(matches!(
             before_supervised,
-            Err(StartError::Incompatible { old: Old::Engine, .. })
+            Err(StartError::Incompatible {
+                old: Old::Engine,
+                ..
+            })
         ));
-        let other = read_answer(&envelope("{}", "--root x is not a folder")).unwrap().unwrap_err();
+        let other = read_answer(&envelope("{}", "--root x is not a folder"))
+            .unwrap()
+            .unwrap_err();
         assert_eq!(other.to_string(), "--root x is not a folder\ndo this");
     }
 
@@ -483,10 +528,24 @@ mod tests {
     #[test]
     fn the_engine_is_asked_for_nothing_but_its_own_studio() {
         let inv = Launcher::Python("py".into()).serve(Path::new("/takes"));
-        let args: Vec<_> = inv.args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
+        let args: Vec<_> = inv
+            .args
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
         assert_eq!(
             args,
-            ["-P", "-m", "rushes", "serve", "--root", "/takes", "--supervised", "1", "--json"]
+            [
+                "-P",
+                "-m",
+                "rushes",
+                "serve",
+                "--root",
+                "/takes",
+                "--supervised",
+                "1",
+                "--json"
+            ]
         );
     }
 }
