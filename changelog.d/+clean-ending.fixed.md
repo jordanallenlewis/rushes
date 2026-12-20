@@ -1,0 +1,1 @@
+The edit now ends on a sentence whose last word is followed by a real pause: a recogniser full stop with the speaker running straight on no longer counts, so the last piece cannot stop inside the next word, and the edges_clean gate fails such an ending.
