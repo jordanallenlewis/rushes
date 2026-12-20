@@ -184,6 +184,41 @@ def test_capped_step_warns_in_auto_and_off(mode, ctx_factory):
         assert "match_max_stops" in run.notices[-1]
 
 
+def test_an_interview_whose_light_changes_matches_across_the_cut(tmp_path, ctx_factory, monkeypatch):
+    """#377, the issue's take through the picture stage, the render graph and QA: a darker, cooler first part, the
+    subject brightens at a cut between two answers and the room follows three seconds later."""
+    from rushes.artifacts import read_artifact
+    from rushes.gatehelp import GATE_HELP
+    from rushes.stages.picture import picture
+
+    rgb = clip([85] * 60 + [125] * 180, [75] * 90 + [110] * 150)
+    rgb[:60, ..., 2] += 8
+    path = video(tmp_path, rgb)
+    faces = [dict(t=i / 5, box=[0.4, 0.2, 0.2, 0.2]) for i in range(120)]
+    rows = samples(rgb[::2], faces, 5, 0)
+    track = dict(faces=faces, light=rows, scenes=[{"t": 6.0}, {"t": 9.0}])
+    inputs = dict(ingest=dict(main=str(path), duration=24, fps=FPS), analysis=dict(rushes=dict(main=track)))
+    monkeypatch.setattr("rushes.stages.picture.read_artifact", lambda path, name: inputs[name])
+    pieces = frame_pieces([(1, 6), (6.5, 20)], FPS)
+    steps, gates = {}, {}
+    for mode in ("off", "match"):
+        values = {"layout": "single", "fit": "pad", "denoise": "off", "lut": "", "eq": "", "exposure": mode}
+        ctx = ctx_factory(**{f"picture.{k}": v for k, v in values.items()}, **{"render.width": 64, "render.height": 36})
+        ctx.work.mkdir(parents=True, exist_ok=True)
+        ctx.w("analysis.json").touch()
+        picture(ctx)
+        doc = read_artifact(ctx.w("picture.json"), "picture")
+        y = pixels(path, video_graph(pieces, FPS, doc, None, None, False))[:, 12:36, 24:40].mean(axis=(1, 2))
+        steps[mode] = abs(y[50] - y[49])  # the delivered pixels on both sides of the cut
+        gates[mode] = gate(ctx_factory, doc, rows, pieces, mode).gates["subject_step"]
+    assert steps["off"] > 25 and steps["match"] < 5
+    assert gates == {"off": False, "match": True}
+    stretches = doc["exposure"]["roles"]["main"]["stretches"]
+    assert stretches[0]["start"][0] > 0 and max(abs(s["start"][0]) for s in stretches) <= 0.9  # recorded and bounded
+    assert all(s["before"]["subject"] and s["after"]["subject"] for s in stretches)
+    assert GATE_HELP["subject_step"].profile_key == "picture.exposure"
+
+
 def test_capped_step_does_not_hide_uncapped_failure(ctx_factory):
     pieces, p, rec, rows = plan(clip([25] * 30 + [175] * 60), [(0, 3), (3, 9)])
     # A short, uncapped dip just before the second join.
