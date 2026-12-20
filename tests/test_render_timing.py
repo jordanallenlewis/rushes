@@ -73,7 +73,24 @@ def _clicks_at(path: Path, tmp: Path, near: list[float]) -> list[float]:
     return out
 
 
-def _render(tmp_path: Path, *, lead_pad_frames: int = 0, intro: bool = False, windows: bool = False) -> tuple[dict, dict, Path]:
+def _bumper(path: Path, seconds: float) -> None:
+    """A bright clip of another size and rate, with its own sound: conformed to ``seconds * 29.97`` frames."""
+    _ff(
+        *("-f", "lavfi", "-i", f"color=c=white:s=160x120:r=25:d={seconds}", "-f", "lavfi", "-i", f"sine=f=880:d={seconds}"),
+        *("-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", "-shortest", path),
+    )
+
+
+def _render(
+    tmp_path: Path,
+    *,
+    lead_pad_frames: int = 0,
+    intro: bool = False,
+    windows: bool = False,
+    outro: bool = False,
+    edl_extra: dict | None = None,
+    values: dict | None = None,
+) -> tuple[dict, dict, Path]:
     import soundfile as sf
 
     from rushes import overlays
@@ -86,13 +103,13 @@ def _render(tmp_path: Path, *, lead_pad_frames: int = 0, intro: bool = False, wi
     _numbered_take(take / "take.mp4")
     prof = load("talking-head", hardware="cpu", overrides=[f"render.width={W}", f"render.height={H}"])
     prof.values.update({"matte.enabled": False, "skin.enabled": False, "bokeh.enabled": False})
-    if intro:  # another size and rate: conformed to 30 frames at 29.97
-        clip = tmp_path / "intro.mp4"
-        _ff(
-            *("-f", "lavfi", "-i", "testsrc=size=160x120:rate=25:d=1", "-f", "lavfi", "-i", "sine=f=880:d=1"),
-            *("-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", "-shortest", clip),
-        )
-        prof.values["render.intro"] = str(clip)
+    if intro:  # 30 frames at 29.97
+        _bumper(tmp_path / "intro.mp4", 1.0)
+        prof.values["render.intro"] = str(tmp_path / "intro.mp4")
+    if outro:
+        _bumper(tmp_path / "outro.mp4", 1.0)
+        prof.values["render.outro"] = str(tmp_path / "outro.mp4")
+    prof.values.update(values or {})
     ctx = Ctx(take=take, outdir=tmp_path / "run", profile=prof)
     fps = fps_of(video_stream(probe(take / "take.mp4")))
     ing = {"main": str(take / "take.mp4"), "cam": None, "duration": 6.0, "fps": fps, "offsets": {}, "warnings": []}
@@ -110,6 +127,7 @@ def _render(tmp_path: Path, *, lead_pad_frames: int = 0, intro: bool = False, wi
         from rushes.timeline import planned_bumpers
 
         edl["master_offset_s"] = planned_bumpers(prof.values["render.intro"], None, fps)[0]
+    edl |= edl_extra or {}
     write_artifact(ctx.w("edl.json"), "edl", edl)
     plan = {"layout": "single", "fit": "pad", "pre": [], "width": W, "height": H, "pip": None, "plugins_skipped": []}
     write_artifact(ctx.w("picture.json"), "picture", plan)
@@ -154,3 +172,42 @@ def test_master_time_is_edl_output_time(tmp_path, windows, lead_pad_frames, intr
     expected = [c + off for c in CLICKS]
     for got, want in zip(_clicks_at(mp4, tmp_path, expected), expected, strict=True):
         assert abs(got - want) * fps <= 0.5, f"click at {got:.4f}s, the EDL places it at {want:.4f}s"
+
+
+def _luma(path: Path) -> np.ndarray:
+    raw = subprocess.run(
+        ["ffmpeg", "-v", "error", "-i", str(path), "-vf", f"scale={W}:{H}", "-f", "rawvideo", "-pix_fmt", "gray", "-"],
+        capture_output=True,
+        check=True,
+    ).stdout
+    return np.frombuffer(raw, np.uint8).reshape(-1, H, W).mean(axis=(1, 2))
+
+
+@ffmpeg_only
+@pytest.mark.parametrize("transition_s", [0.3, 0.0], ids=["crossfade", "hard-cut"])
+def test_edge_fades_never_black_out_the_bumpers(tmp_path, transition_s):
+    """#477: the edit's fade-up and fade-down (edl.json fade_in_s / fade_out_s) shape the edit only. An intro in front
+    and an outro after keep their picture; where the insert crossfade softens a join, no fade is added on top of it,
+    and after a hard cut the edit still fades up from (and down to) black."""
+    from rushes.timeline import from_dicts, output_fps
+
+    values = {"render.bumper_transition_s": transition_s}
+    fades = {"fade_in_s": 0.5, "fade_out_s": 0.5}
+    edl, master, mp4 = _render(tmp_path, intro=True, outro=True, edl_extra=fades, values=values)
+    fps = output_fps(edl)
+    luma, numbers = _luma(mp4), _frame_numbers(mp4)
+    intro_n, total = master["intro_frames"], master["frames"]
+    outro_n = master["bumper_frames"] - intro_n
+    assert (intro_n, outro_n) == (30, 30)
+    mix = round(transition_s * fps / 2)  # frames on each side of a join that share the crossfade
+    bright = luma > 150  # the white 4:3 bumpers, pillarboxed in the 16:9 master
+    assert bright[: intro_n - mix].all(), f"intro frames blacked out: {np.flatnonzero(~bright[: intro_n - mix]).tolist()}"
+    assert bright[total - outro_n + mix :].all(), "outro frames blacked out"
+    edit = [(intro_n + p.f0 + j, round(p.src0 * fps) + j) for p in from_dicts(edl["pieces"], fps) for j in range(p.frames)]
+    if mix:  # the crossfade softens both joins: the edit shows as it is outside them
+        for k, want in edit[mix:-mix]:
+            assert numbers[k] == want, f"master frame {k}: the edit is faded beside a softened bumper join"
+    else:  # hard cuts: the edit itself fades up from black and down to black
+        assert luma[intro_n] < 20 and luma[total - outro_n - 1] < 30
+        up = round(0.5 * fps)
+        assert numbers[edit[up][0]] == edit[up][1]  # fully up after fade_in_s
