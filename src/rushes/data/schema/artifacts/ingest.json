@@ -72,6 +72,11 @@
         "additionalProperties": true
       }
     },
+    "picture_end": {
+      "type": "object",
+      "description": "Per picture rush (main/cam): seconds from the file's start to the end of its video. Where the take's sound runs on past it, every picture read holds the last frame to the take's end.",
+      "additionalProperties": {"type": "number"}
+    },
     "warnings": {
       "type": "array",
       "items": {

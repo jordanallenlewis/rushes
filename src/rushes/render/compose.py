@@ -217,6 +217,7 @@ def output_pts(rate: str, f0: int) -> str:
 
 
 MIN_FADE_S = 1e-6  # a shorter fade is no fade
+FRAME_EPS_S = 1e-4  # far below half a frame at any rate: a frame-exact boundary compared with a frame's own time
 
 EASE_STEPS = 6  # an eased fade is this many linear pieces through the smoothstep curve
 
@@ -636,16 +637,23 @@ def trim_audio(src: Path, start: float, frames: int, fps: float, dst: Path) -> N
     tmp.replace(dst)
 
 
-def edge_fades(fade_in: float, fade_out: float, start_s: float, edit_s: float) -> list[str]:
+def edge_fades(
+    fade_in: float, fade_out: float, start_s: float, edit_s: float, *, intro: bool = False, outro: bool = False
+) -> list[str]:
     """The picture fade-up and fade-down of the edit (``edl.json`` ``fade_in_s`` / ``fade_out_s``: the source had no room
-    for the lead-in or tail beat), as ffmpeg filters on the output timeline: the edit runs ``start_s`` (an intro before it)
-    for ``edit_s`` seconds. Empty when both are 0."""
+    for the lead-in or tail beat), as ffmpeg filters on the output timeline: the edit runs ``start_s`` (an intro or a held
+    lead-in before it) for ``edit_s`` seconds. Empty when both are 0. ``intro`` / ``outro``: a bumper clip plays before
+    / after the edit, so the fade shapes the edit's own frames only (ffmpeg's fade is black outside its span otherwise).
+    """
     out = []
+    end_s = start_s + edit_s
     if fade_in > 0:
-        out.append(f"fade=t=in:st={start_s:.6f}:d={min(fade_in, edit_s / 2):.6f}")
+        on = f":enable='gte(t,{start_s - FRAME_EPS_S:.6f})'" if intro else ""
+        out.append(f"fade=t=in:st={start_s:.6f}:d={min(fade_in, edit_s / 2):.6f}{on}")
     if fade_out > 0:
         d = min(fade_out, edit_s / 2)
-        out.append(f"fade=t=out:st={start_s + edit_s - d:.6f}:d={d:.6f}")
+        on = f":enable='lt(t,{end_s - FRAME_EPS_S:.6f})'" if outro else ""
+        out.append(f"fade=t=out:st={end_s - d:.6f}:d={d:.6f}{on}")
     return out
 
 

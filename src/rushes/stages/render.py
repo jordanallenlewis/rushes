@@ -490,6 +490,15 @@ def window_path(
     listing = rd / "joined.ffconcat"
     concat_windows(parts, fps, listing)
     frames = edit_frames + bumper_frames
+    # the edit's fade-up / fade-down shapes the edit only, never a bumper beside it; where the insert crossfade already
+    # softens that join, it is left out (a dip to black inside the dissolve)
+    roles = {role for role, _clip in ([] if selected else _bumpers(ctx))}
+    intro_before = "intro" in roles and not timeline_intro_frames  # an after-hook sting sits inside the edit
+    fade_in = float(edl.get("fade_in_s") or 0) if not selected or selected[0] == 0 else 0.0
+    fade_out = float(edl.get("fade_out_s") or 0) if not selected or selected[1] == timeline_frames else 0.0
+    if transition_s > 0:
+        fade_in = 0.0 if intro_before else fade_in
+        fade_out = 0.0 if "outro" in roles else fade_out
     dst, used, last = master, None, None
     # one piece over every attempt: a GPU encode that falls back to CPU starts its count again, which the piece (and
     # the stage's high-water mark) keeps from running the fraction backwards
@@ -507,10 +516,12 @@ def window_path(
                     audio_bitrate=audio_bitrate or ctx.p("render.audio_bitrate", "384k"),
                     colour=colour,
                     fades=edge_fades(
-                        float(edl.get("fade_in_s") or 0) if not selected or selected[0] == 0 else 0.0,
-                        float(edl.get("fade_out_s") or 0) if not selected or selected[1] == timeline_frames else 0.0,
+                        fade_in,
+                        fade_out,
                         intro_frames / f,
                         (edit_frames if selected else timeline_frames) / f,
+                        intro=intro_before,
+                        outro="outro" in roles,
                     ),
                 )
                 used = {"accel": choice.accel, "encoder": choice.encoder, "args": list(choice.cargs)}  # what ran

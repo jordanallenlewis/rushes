@@ -230,9 +230,14 @@ def video_tail_clone_frames(ingest: dict, role: str, fps: float) -> int:
     """Last-frame clones every picture consumer allows for ``role`` at ``fps``.
 
     Positive picture delay reads later source frames, including past a recording's nominal end. Keep the baseline
-    rounding guard in addition to the whole shifted-frame span. Negative delay needs no extra tail.
+    rounding guard in addition to the whole shifted-frame span. Negative delay needs no extra tail. A picture that ends
+    before the take does (``ingest.json`` ``picture_end``: the sound runs on past the last video frame) holds its last
+    frame to the take's end, so a piece that keeps the end of the last line is never short.
     """
     shifted = max(0.0, video_delay_ms(ingest, role)) * float(fps) / 1000.0
+    end = (ingest.get("picture_end") or {}).get(role)
+    if end is not None and ingest.get("duration") is not None:
+        shifted = max(shifted, (float(ingest["duration"]) + video_offset_s(ingest, role) - float(end)) * float(fps))
     return TAIL_CLONE + math.ceil(shifted - 1e-9)
 
 
