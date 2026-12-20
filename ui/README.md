@@ -22,7 +22,7 @@ Against a real server: `npm run build`, then `rushes serve --root <takes> --ui u
 ```sh
 npm run check                 # svelte-check
 npx vitest run                # unit and component tests (models, tokens/contrast, licence check, components)
-npx playwright test           # smoke tests against two mock servers (full and without R1/R3 capabilities)
+npx playwright test           # browser tests against mock servers (one per state; older servers without capabilities too)
 RUSHES_E2E_URL='<url serve printed>' RUSHES_E2E_TAKE=<take> RUSHES_E2E_PROFILE=<profile> npx playwright test
                               # the same browser checks against a real rushes serve
 node ../scripts/licence_check_js.mjs --lock package-lock.json   # production licences must be permissive
@@ -35,10 +35,16 @@ node ../scripts/licence_check_js.mjs --lock package-lock.json   # production lic
   autonomy dial.
 - Design tokens: `src/lib/tokens.ts` computes both themes (OKLCH) and every scale; `vite-tokens.ts` turns them into
   the stylesheet `virtual:tokens.css`, the `theme-color` metas and `dist/tokens.json` (the window background per
-  theme, for a native shell). `public/theme.js` puts the saved theme on `<html>` before the first paint. Components
-  use only token variables (`tests/unit/token-discipline.test.ts`).
+  theme, for a native shell). `public/theme.js` puts the saved appearance on `<html>` before the first paint. The
+  appearance and the autonomy level are kept by `src/lib/prefs.ts` in a cookie (shared by every port `rushes serve`
+  and the desktop app start on) and in localStorage. Components use only token variables
+  (`tests/unit/token-discipline.test.ts`); the desktop app's start page copies the palette, and
+  `tests/unit/desktop-start-page.test.ts` keeps it the same.
 - Native shell: the same build runs in a browser tab and in a desktop window. Everything that differs is in
-  `src/lib/platform.ts`. A shell announces itself by defining `window.__RUSHES_SHELL__` before the page's scripts
+  `src/lib/platform.ts`. The desktop app (`desktop/`, [docs/desktop.md](../docs/desktop.md)) is recognised by Tauri's
+  own global and gives the page no hooks: it has a native title bar (so the page has no drag region), fixed native
+  menus that open `#/new`, `#/` and `#/settings`, saves downloads to the Downloads folder and takes dropped files
+  itself. A shell that does more announces itself by defining `window.__RUSHES_SHELL__` before the page's scripts
   run; every field is optional: `overlayTitleBar` (the toolbar and the sidebar's first row carry
   `data-tauri-drag-region`, and on macOS room is kept for the window buttons), `captionButtons` with `minimize`,
   `toggleMaximize` and `close` (the page draws 46 x 32 caption buttons), `material` (`vibrancy` or `mica`: the
@@ -48,6 +54,6 @@ node ../scripts/licence_check_js.mjs --lock package-lock.json   # production lic
   an item has `id`, `title`, `keys`, `accelerator` and `enabled`), `startDrag(path)` and `reveal(path)` (Outputs).
   `<html>` carries `data-os`, `data-chrome`, `data-inactive` and what the shell said, and the stylesheet does the
   rest (`tests/e2e/native-shell.spec.ts` stands in for a shell).
-- `src/views/`: take list, take shell, run view, review view. `src/components/`: everything they are built from.
+- `src/views/`: project list, new project, first run, take shell (run, review, outputs), profiles, hardware, settings. `src/components/`: everything they are built from.
 - `mock/`: a mock of the serve API (`server.mjs`) and the fixture builder (`make-fixture.mjs`); fixtures are derived
   from the CC0 sample take (see `mock/fixtures/MANIFEST.md`).
