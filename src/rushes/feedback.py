@@ -103,6 +103,7 @@ MOVE_SCALE_MAX = 3.0  # the moves stage caps it again by the source's headroom (
 EDIT_STAGE = {"cut": "cut", "keep": "cut", "keep_trims": "cut", "cold_open": "cut", "chapters": "plan", "redact": "scan"}
 EDIT_STAGE |= {"overlays": "graphics", "graphics": "graphics", "captions": "captions", "thumbnail": "thumbnails"}
 EDIT_STAGE |= {"shorts": "shorts", "moves": "moves", "broll": "broll", "cards": "cards", "layout": "layout"}
+EDIT_STAGE |= {"takes": "retakes"}  # #562: a changed take choice re-runs from retakes
 
 
 def rerun_from(changes: list[dict]) -> str | None:
