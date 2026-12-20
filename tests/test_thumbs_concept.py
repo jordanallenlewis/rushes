@@ -118,3 +118,79 @@ def test_no_model_means_no_concept_and_a_reason(monkeypatch, request_):
     assert result.concepts == [] and result.source == "fallback" and result.reason == "no model tier answered"
     off = write_concepts({"thumbnails": {"creative": {"provider": "none"}}}, request_)
     assert off.concepts == [] and off.source == "none"
+
+
+def _six():
+    return [
+        _concept(scene=f"a huge {hero} against a bright yellow wall", words=words)
+        for hero, words in zip(
+            ["globe", "bear", "thermometer", "fan", "iceberg", "clock"],
+            ["already here", "heat waves", "10 degrees colder", "ice age", "fine", "2023"],
+            strict=True,
+        )
+    ]
+
+
+@pytest.mark.parametrize("split", [False, True])
+def test_collects_six_in_order_with_only_the_needed_calls(monkeypatch, request_, split):
+    good = _six()
+    replies = [[good[0], _concept(words="invented")], good[1:]] if split else [good]
+    prompts = []
+
+    def fake(cfg, system, user, schema, check, **kwargs):
+        assert kwargs["retries"] == 0
+        prompts.append(user)
+        reply = {"schema": SCHEMA_ID, "concepts": replies.pop(0)}
+        assert check(reply) == []
+        return TierAnswer(reply, "local", "ok", [{"tier": "local", "ok": True}])
+
+    monkeypatch.setattr(concept_module, "ask_tiers", fake)
+    result = write_concepts({"thumbnails": {"count": 6}}, request_)
+    assert result.concepts == good
+    assert len(result.attempts) == len(prompts) == (2 if split else 1)
+    if split:
+        assert all(good[0][key] in prompts[1] for key in ("idea", "scene", "words"))
+        assert "invented" in prompts[1] and "not in the title" in prompts[1]
+
+
+def test_rewording_a_hero_or_reordering_words_cannot_evade_taken_list(monkeypatch, request_):
+    first, other = _six()[:2]
+    copies = [dict(other, words="HERE already!"), dict(other, scene="Two tiny blue globes on a desk")]
+    prompts = []
+
+    def fake(cfg, system, user, schema, **kwargs):
+        prompts.append(user)
+        reply = {"schema": SCHEMA_ID, "concepts": [first, *copies]}
+        return TierAnswer(reply, "local", "ok", [{"tier": "local", "ok": True}])
+
+    monkeypatch.setattr(concept_module, "ask_tiers", fake)
+    result = write_concepts({}, request_)
+    assert result.concepts == [first]
+    assert [a["accepted"] for a in result.attempts] == [1, 0, 0]
+    assert "hero object already taken" in prompts[2] and "words already taken" in prompts[2]
+
+
+@pytest.mark.parametrize(("seconds", "expected"), [(10, 3), (2, 2)])
+def test_tier_failover_and_repairs_share_the_budget(monkeypatch, request_, seconds, expected):
+    import json
+    from types import SimpleNamespace
+
+    from rushes import llm
+
+    calls = []
+    clock = SimpleNamespace(monotonic=lambda: float(len(calls)))
+    monkeypatch.setattr(concept_module, "time", clock)
+    monkeypatch.setattr(llm, "time", clock)
+    tiers = [llm.Tier(name, llm.Provider({}), "test") for name in ("local", "hosted")]
+    monkeypatch.setattr(llm, "tiers", lambda cfg: (tiers, ""))
+
+    def complete(provider, system, user, schema):
+        calls.append(provider.cfg["timeout"])
+        proposal = _concept() if len(calls) == 2 else _concept(words="invented")
+        return json.dumps({"schema": SCHEMA_ID, "concepts": [proposal]})
+
+    monkeypatch.setattr(llm.Provider, "complete", complete)
+    result = write_concepts({"thumbnails.creative.timeout_s": seconds}, request_)
+    assert result.concepts == [_concept()] and result.source == "hosted"
+    assert calls == [seconds - i for i in range(expected)]
+    assert len(result.attempts) == expected

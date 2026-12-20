@@ -42,7 +42,19 @@ do not merely repeat the title, and no scene describes a person, face, body or h
 or asks for text, signs or logos ("no people" and "without text" are fine). Repeats are dropped; at most six are kept,
 in the model's order. Code, not the model, writes the image prompt: the scene, where the free room is, and a fixed
 finish (`professional commercial photograph, bright punchy lighting, crisp focus, rich saturated colour, no text, no
-people`). One repair round as for headlines; with no valid concept the stage keeps the recipe and records why.
+people`).
+
+Rushes checks variety in proposal order. It compares sets of lowercase words, ignoring punctuation, possessives,
+a trailing plural s on words longer than three letters, and common connecting words when other words remain.
+Equal sets count as repeated wording, including two empty headlines. To estimate the hero object, it takes the
+opening phrase of `scene` (the after panel for a pair), stopping at punctuation or a setting word such as “on”
+or “against”. It removes common styling and filler words and words ending in “ing” or “ly”, then takes the last
+two remaining stems, using the full scene if the phrase yielded none. A shared stem or two empty sets count as
+the same hero. This heuristic can miss synonyms and reject objects that share a modifier.
+
+If fewer concepts pass than requested, the next prompt includes the accepted ideas, scenes and words and the
+validation errors. Up to two further calls share the original timeout, including repairs and tier failover.
+With no usable concept the stage keeps the recipe and records why.
 `thumbnails.creative.provider` chooses the tier as below (`none` turns the concept step off).
 
 ## Tiers and fallback

@@ -90,8 +90,13 @@ three large words, check, then rank.
    is matched with bounded moves that the face takes less of, and the edge is cleaned.
 5. **Words and checks.** At most three words, real type, near the top; then the gates below; then the rank.
 
-Concepts rotate over the candidates (`thumbnails.count`), so three candidates show up to three ideas. A concept with
-`person = "none"` and every before/after is the scene alone.
+Each accepted concept is used once, in proposal order. A concept with `person = "none"` and every before/after
+is the scene alone. If ideas or generated scenes run out, completed cards stay. The remaining slots use the local
+frame-and-plate recipe without another provider call. If that fails too, Rushes reuses the highest-scoring completed
+scene with the next presenter frame when available. All cards are ranked together.
+
+Each staged card records its `staged.concept`. A plate card has no staged concept. The card's `notices` explain
+plate fills and last-resort repeats, and `creative.attempts` includes the concept rounds and their rejections.
 
 Staged gates (each a `gates` entry; a failure makes the card `needs_a_look`): `text_readable_at_320` (every line at
 least `thumbnails.score.min_text_px_320` px x-height and 3:1 contrast at 320 px wide; no words passes),
