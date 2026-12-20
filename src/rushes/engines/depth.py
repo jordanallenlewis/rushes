@@ -235,9 +235,10 @@ def vda_small(req: DepthReq, ctx: EngineCtx) -> DepthRes:
 
     sess = _session(str(_model()), ctx.backend, thread_count(ctx.threads))
     size = model_size(display_size(req.rush), int(ctx.params.get("vda_short_side") or PARAMS["vda_short_side"]["default"]))
+    # scaled inside the decode: a 4K frame never becomes a full-size RGB array here
+    decoded = decode_range(req.rush, req.f0, req.f1, req.fps, ctx.threads, tail_clone=req.tail_clone, size=size)
     small: list[np.ndarray] = [
-        np.asarray(Image.fromarray(rgb).resize(size, Image.BILINEAR))
-        for rgb in decode_range(req.rush, req.f0, req.f1, req.fps, tail_clone=req.tail_clone)
+        rgb if rgb.shape[1::-1] == size else np.asarray(Image.fromarray(rgb).resize(size, Image.BILINEAR)) for rgb in decoded
     ]
     if not small:
         raise EngineError("bad_input", f"{Path(req.rush).name} has no frames in {req.f0}..{req.f1}")

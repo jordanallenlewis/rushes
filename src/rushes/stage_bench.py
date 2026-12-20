@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import tempfile
 import time
@@ -92,13 +93,21 @@ def measure(stage: str, device: str, req: Any, work: Path) -> dict:
         backend = "cpu"
     scratch = Path(tempfile.mkdtemp(prefix=f"{stage}-{device}-", dir=work))
     ctx = EngineCtx(backend=backend, scratch=scratch, params={}, log=lambda s: None, threads=thread_count())
-    t0 = time.perf_counter()
+    t0, cpu0 = time.perf_counter(), _cpu_seconds()
     try:
         res = engine.run(req, ctx)
     except RushesError as e:
         return {**row, "reason": e.message}
     secs = time.perf_counter() - t0
-    return {**row, "name": name, "frames": res.frames, "secs": round(secs, 2), "fps": round(res.frames / secs, 2)}
+    busy = (_cpu_seconds() - cpu0) / (secs * ctx.threads)
+    row |= {"name": name, "frames": res.frames, "secs": round(secs, 2), "fps": round(res.frames / secs, 2)}
+    return {**row, "cpu_share": round(min(1.0, busy), 2)}
+
+
+def _cpu_seconds() -> float:
+    """CPU seconds of this process and the ffmpeg children it has waited for."""
+    t = os.times()
+    return t.user + t.system + t.children_user + t.children_system
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -126,7 +135,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 row = measure(stage, device, reqs[stage], Path(tmp))
                 rows.append(row)
                 if not a.json:
-                    said = f"{row['fps']:8.2f} frames/s  {row['name']}" if "fps" in row else f"       -  {row['reason']}"
+                    said = f"       -  {row.get('reason')}"
+                    if "fps" in row:
+                        said = f"{row['fps']:8.2f} frames/s  {row['cpu_share']:4.0%} of this machine's CPU  {row['name']}"
                     print(f"{stage:<6} {device:<7} {said}", flush=True)
             if a.save and (got := {r["name"]: r["fps"] for r in rows if r["stage"] == stage and "fps" in r}):
                 fr.save_speeds(stage, got)

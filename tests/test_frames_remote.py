@@ -205,9 +205,45 @@ def test_stage_bench_measures_each_device_and_saves(tmp_path, worker, capsys):
     # the client's own probe says no GPU here (the fixture's fake one is the worker's)
     assert stage_bench.main(argv) == 0
     rows = {r["device"]: r for r in json.loads(capsys.readouterr().out)}
+    assert 0 < rows["cpu"]["cpu_share"] <= 1
     assert rows["cpu"]["fps"] > 0 and rows["remote"]["fps"] > 0 and rows["remote"]["name"] == "remote:remote worker"
     assert "PyTorch sees no GPU" in rows["gpu"]["reason"]
     assert frames.speeds("bokeh") == {"cpu": rows["cpu"]["fps"], "remote:remote worker": rows["remote"]["fps"]}
+
+
+def test_depth_scales_inside_the_decode(tmp_path, monkeypatch):
+    """#318: the depth model reads small pictures, so no full-size RGB frame is ever made for it."""
+    from types import SimpleNamespace
+
+    from PIL import Image
+
+    from rushes.engines import EngineCtx, depth
+    from rushes.engines import matte as mt
+
+    clip = tb._clip(tmp_path / "take.mkv", 12)
+    size = depth.model_size(depth.display_size(clip), 28)
+    real, shapes = mt.decode_range, []
+
+    def spy(*a, **k):  # noqa: ANN002, ANN003, ANN202
+        for rgb in real(*a, **k):
+            shapes.append(rgb.shape[1::-1])
+            yield rgb
+
+    sess = SimpleNamespace(
+        get_inputs=lambda: [SimpleNamespace(name="x")],
+        run=lambda out, feeds: [np.ones((1, feeds["x"].shape[1], *feeds["x"].shape[3:]), np.float32)],
+    )
+    monkeypatch.setattr(depth, "decode_range", spy)
+    monkeypatch.setattr(depth, "_model", lambda: tmp_path / "vda.onnx")
+    monkeypatch.setattr(depth, "_session", lambda *a: sess)
+    ctx = EngineCtx(backend="cpu", scratch=tmp_path, params={"vda_short_side": 28}, log=lambda s: None)
+    assert depth.vda_small.fn(depth.DepthReq(clip, 2, 10, 30.0), ctx).frames == 8
+    assert size != depth.display_size(clip) and set(shapes) == {size} and len(shapes) == 8
+    # the same frames, and the picture the model saw before to within the rounding of two bilinear scalers
+    small = list(real(clip, 2, 10, 30.0, size=size))
+    full = [np.asarray(Image.fromarray(f).resize(size, Image.BILINEAR)) for f in real(clip, 2, 10, 30.0)]
+    assert len(small) == len(full) == 8
+    assert max(np.abs(a.astype(int) - b.astype(int)).mean() for a, b in zip(small, full)) < 2.0
 
 
 def test_the_worker_keeps_a_piece_so_the_next_stage_does_not_upload_it(tmp_path, worker):
