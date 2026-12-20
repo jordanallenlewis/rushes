@@ -318,6 +318,23 @@
             },
             "additionalProperties": false
           }
+        },
+        "damaged": {
+          "type": "array",
+          "description": "Damaged source frames (black or banded pictures inside a continuous shot): no edit shows them and no picture statistic uses them.",
+          "items": {
+            "type": "object",
+            "required": ["t0", "t1", "frame", "frames", "fps", "kinds"],
+            "properties": {
+              "t0": {"type": "number", "description": "Take time of the first damaged frame, s."},
+              "t1": {"type": "number", "description": "Take time of the first good frame after them, s."},
+              "frame": {"type": "integer", "minimum": 0, "description": "First damaged frame of the rush at fps."},
+              "frames": {"type": "integer", "minimum": 1},
+              "fps": {"type": "number", "exclusiveMinimum": 0, "description": "The rush's own frame rate."},
+              "kinds": {"type": "array", "items": {"enum": ["banded", "black"]}, "minItems": 1}
+            },
+            "additionalProperties": false
+          }
         }
       },
       "additionalProperties": false,

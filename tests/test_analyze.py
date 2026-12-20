@@ -530,6 +530,54 @@ def test_sample_count_format_duration_does_not_subtract_nonzero_start(tmp_path, 
     assert A._sample_count(tmp_path / "in.mkv", 5.0) == 20
 
 
+def _late_picture(path: Path, rate: str, frames: int, delay: float) -> Path:
+    """A clip cut from a longer one: the sound starts at zero, the first picture ``delay`` seconds later."""
+    _ff(
+        *("-itsoffset", delay, "-f", "lavfi", "-i", f"testsrc=size=96x54:rate={rate}"),
+        *("-f", "lavfi", "-i", "sine=d=1", "-frames:v", frames, "-c:v", "libx264", "-preset", "ultrafast", path),
+    )
+    return path
+
+
+RATES = ["24000/1001", "30000/1001", "60000/1001", "30"]
+
+
+@pytest.mark.parametrize("rate", RATES)
+def test_every_length_and_start_passes_the_sample_count_check(ctx_factory, tmp_path, rate):
+    """#428: "151 samples, expected 150". The count follows ffmpeg's clock: where the picture starts and ends on it."""
+    from rushes.stages import analyze as A
+
+    for frames in range(50, 56):
+        for delay in (0.05, 0.11):
+            for kind in ("mp4", "mkv"):
+                clip = _late_picture(tmp_path / f"late.{kind}", rate, frames, delay)
+                proxy = tmp_path / "proxy.mkv"
+                subprocess.run(A.proxy_args(clip, proxy, 5.0, (96, 54), "cpu"), check=True, capture_output=True)
+                A.validate_proxy(proxy, expected_samples=A.sample_range(clip, 5.0), fps=5.0)
+
+
+@pytest.mark.parametrize("rate", RATES)
+def test_analyze_runs_on_fractional_frame_rates(ctx_factory, tmp_path, fake_face, rate):
+    frames = 56 if rate == "24000/1001" else 52 if rate == "60000/1001" else 51
+    main = _late_picture(tmp_path / "take.mp4", rate, frames, 0.05)
+    ctx = _ctx(ctx_factory, main, 2.0, **{"face.engine": "face/fake"})
+    assert run_stage(ctx, load_stages()["analyze"])
+    rush = read_artifact(ctx.w("analysis.json"), "analysis")["rushes"]["main"]
+    assert rush["samples"] == len(rush["faces"]) > 3
+
+
+def test_a_proxy_two_samples_short_still_fails(tmp_path):
+    from rushes.pipeline import StageFailed
+    from rushes.stages import analyze as A
+
+    clip = _late_picture(tmp_path / "take.mp4", "30000/1001", 150, 0.05)
+    proxy = tmp_path / "proxy.mkv"
+    args = A.proxy_args(clip, proxy, 5.0, (96, 54), "cpu")
+    subprocess.run([*args[:-1], "-frames:v", "23", args[-1]], check=True, capture_output=True)
+    with pytest.raises(StageFailed, match="23 analyze samples; expected 25"):
+        A.validate_proxy(proxy, expected_samples=A.sample_range(clip, 5.0), fps=5.0)
+
+
 def test_proxy_validation_rejects_successful_truncated_output(tmp_path):
     from rushes.pipeline import StageFailed
     from rushes.stages import analyze as A
