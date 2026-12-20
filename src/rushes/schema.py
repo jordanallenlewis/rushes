@@ -1769,6 +1769,11 @@ SPEC: dict[str, dict[str, tuple]] = {
         ),
         "max_black": (F, "Longest allowed black run (s) outside the last 3 s.", {"minimum": 0}),
         "max_freeze": (F, "Longest allowed frozen-picture run (s); 0 = do not check.", {"minimum": 0}),
+        "max_freeze_speech_s": (
+            F,
+            "Longest the picture may stand still under spoken words (s) outside B-roll and the end card; 0 = do not check.",
+            {"minimum": 0},
+        ),
         "av_sync_ms": (F, "Maximum audio/video duration difference (ms).", {"minimum": 0}),
         "max_pause": (F, "Longest pause left between words in the master (s).", {"minimum": 0}),
         "min_tail_s": (
