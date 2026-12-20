@@ -23,8 +23,10 @@ export default defineConfig({
     ? [{ name: 'real', testMatch: /real\.spec\.ts/, use: { baseURL: real } }]
     : [
         { name: 'mock', testIgnore: /(soon|real|run-failed|run-hold|run-states|home\.empty|new-project\.no-capability|projects|setup|review|facelift|hardware-settings|profiles)\.spec\.ts/, use: { baseURL: `http://127.0.0.1:${P}/?t=e2e` } },
-        // it reads the recorded run and its decisions from start to end: a run another file starts would change both
-        { name: 'facelift', testMatch: /facelift\.spec\.ts/, use: { baseURL: `http://127.0.0.1:${P + 11}/?t=e2e` } },
+        // it reads the recorded run and its decisions from start to end: a run another file starts would change both.
+        // Its colour check reads screenshot pixels: text is drawn in greyscale, since subpixel (LCD) text, which
+        // fontconfig turns on for some machines (GitHub's Ubuntu runners), gives every glyph blue and red edges.
+        { name: 'facelift', testMatch: /facelift\.spec\.ts/, use: { baseURL: `http://127.0.0.1:${P + 11}/?t=e2e`, launchOptions: { args: ['--disable-lcd-text'] } } },
         { name: 'soon', testMatch: /(?<!runs\.)soon\.spec\.ts/, use: { baseURL: `http://127.0.0.1:${P + 1}/?t=e2e` } },
         { name: 'soon-runs', testMatch: /runs\.soon\.spec\.ts/, use: { baseURL: `http://127.0.0.1:${P + 2}/?t=e2e` } },
         { name: 'states', testMatch: /run-states\.spec\.ts/, use: { baseURL: `http://127.0.0.1:${P + 5}/?t=e2e` } },
