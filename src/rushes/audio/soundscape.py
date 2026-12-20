@@ -596,6 +596,7 @@ def ambience_bed(
     level_db: float,
     pack_ambience: np.ndarray | None,
     *,
+    exclude: Words | None = None,
     attack: float = 0.05,
     release: float = 0.05,
     hold: float = 0.0,
@@ -612,7 +613,7 @@ def ambience_bed(
     if mode in ("auto", "roomtone"):
         pool: dict = {}
         seed = int(hashlib.sha256(np.ascontiguousarray(voice[::997]).tobytes()).hexdigest()[:8], 16)  # the take's own
-        rt = room_tone(voice, sr, words or None, seconds=n / sr, seed=seed, info=pool)
+        rt = room_tone(voice, sr, words or None, seconds=n / sr, seed=seed, info=pool, exclude=exclude)
         lv = rms_db(rt) if rt.any() else -120.0
         gain = level_db - lv
         info |= {"roomtone_dbfs": round(lv, 1), "roomtone_gain_db": round(gain, 1), "roomtone_pool_s": pool.get("unique_s", 0.0)}

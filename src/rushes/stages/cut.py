@@ -8,8 +8,8 @@ Engines:
                needed, whole sentences kept)
   none         keep everything
 
-Every engine's result goes through the same validator: whole sentences only, no boundary inside a kept word, no pause
-left above max_pause, no stutter pieces, frame-accurate boundaries (so picture and sound stay in sync after the cut).
+The words validator requires whole sentences and word boundaries. Other engines may keep part of a sentence,
+so the scan covers every sentence overlapping a final piece.
 
 Invariants:
 - Persist verified word ends on the edit for output mapping. Test: tests/test_holds.py::test_overshot_word_survives_output_mapping
@@ -522,7 +522,7 @@ def merge_small(pieces: list[dict], E: dict, forbidden: list[tuple[float, float]
     out: list[dict] = []
     for p in pieces:
         if out and p["src0"] - out[-1]["src1"] <= 0.02:
-            out[-1]["src1"] = p["src1"]
+            out[-1]["src1"] = max(out[-1]["src1"], p["src1"])
             out[-1]["sids"] += [s for s in p["sids"] if s not in out[-1]["sids"]]
         else:
             out.append(dict(p, sids=list(p["sids"])))
@@ -1061,6 +1061,8 @@ def build_edl(
     """The EDL. ``prohibit``: the scan's dropped sentences (default: the ones persisted in work/scan.json); they are
     applied after every keep and after the selector, so neither edits.json nor a selection can bring them back
     (``rushes.privacy``)."""
+    privacy.remove_exports(ctx)  # invalidate the previous timeline even if the rebuild fails
+    persisted = prohibit is None
     ing = read_artifact(ctx.w("ingest.json"), "ingest")
     words = read_artifact(ctx.w("words.json"), "words")
     sents = read_artifact(ctx.w("sentences.json"), "sentences")
@@ -1202,8 +1204,13 @@ def build_edl(
         pieces = auto_editor_pieces(ctx.w("voice.wav"), ctx, E, db)
     else:
         pieces = [{"src0": 0.0, "src1": ing["duration"], "sids": [s["id"] for s in sents]}]
-    if eng != "words":  # these engines read without the word filter: they declare their pieces, minus the scan drops
-        pieces = privacy.without_spans(pieces, [(float(s["t0"]), float(s["t1"])) for s in sents if s["id"] in prohibit])
+    excluded = prohibit if eng == "words" else prohibit | ({int(x) for x in ed.get("cut", [])} - keep_ids)
+    drops = [(float(s["t0"]), float(s["t1"])) for s in sents if s["id"] in excluded]
+    if eng != "words":
+        # Union explicit keeps with the engine's selection before subtracting forbidden spans.
+        pieces.extend(dict(src0=s["t0"], src1=s["t1"], sids=[s["id"]]) for s in sents if s["id"] in keep_ids)
+        pieces = privacy.without_spans(pieces, drops)
+        pieces.sort(key=lambda p: p["src0"])
     if unmatched:
         log(
             f"cut: {len(unmatched)} edits.json keep_trims entries name no trim (listed in trims.json unmatched_vetoes): "
@@ -1211,7 +1218,7 @@ def build_edl(
         )
     forbidden = [(w["t0"], w["t1"]) for w in words if sent_of.get(w["i"]) not in kept] if eng == "words" else []
     if eng != "words":  # piece growth (min_piece, slivers) never reaches back into a scan drop
-        forbidden += [(float(s["t0"]), float(s["t1"])) for s in sents if s["id"] in prohibit]
+        forbidden += drops
     forbidden += [(t["cut0"], t["cut1"]) for t in found if t["action"] == "cut"]
     edge_info: dict = {}
     heal = jload(ctx.w("qa-heal.json")) if ctx.w("qa-heal.json").exists() else {}
@@ -1229,17 +1236,11 @@ def build_edl(
         )  # fmt: skip
     pieces = merge_small(pieces, E, forbidden)
     snap(pieces, ing["fps"], ing["duration"])
-    drops = [(float(s["t0"]), float(s["t1"])) for s in sents if s["id"] in prohibit]
     pieces = privacy.without_spans(
         pieces, [(math.floor(a * ing["fps"]) / ing["fps"], math.ceil(b * ing["fps"]) / ing["fps"]) for a, b in drops]
     )
     kept_words = [w for w in words if sent_of.get(w["i"]) in kept and w["i"] not in removed]
     pieces = drop_slivers(pieces, kept_words, ing["fps"], ing["duration"], forbidden)
-    if not pieces:
-        raise StageFailed(
-            "the edit is empty (everything was cut); check edits.json, [retakes] and the transcript",
-            detail="The current cuts leave no video to play. Keep a longer section.",
-        )
     if eng == "words" and env is not None and len(pieces) > 1:
         protected = {i for i, sid in sent_of.items() if not english or sid in keep_ids}
         protected.update(i for t in found if t.get("why") == "veto" for i in range(t["w0"], t["w1"] + 1))
@@ -1278,8 +1279,16 @@ def build_edl(
     E["frame"] = 1.0 / max(float(ing["fps"]), out_fps)
     pieces = place(pieces, out_fps)  # no piece with zero output frames
     if not pieces:
+        if persisted and prohibit:
+            # An empty EDL cannot be published. Reconcile stale drops here so scan can run on a valid edit.
+            from .scan import transcript_hits  # noqa: PLC0415
+
+            cutting = ctx.p("scan.enabled", True) and ctx.p("scan.on_hit", "fail") == "cut"
+            current = set(transcript_hits(ctx, sents)) if cutting else set()
+            if current != prohibit:
+                return build_edl(ctx, extra_cut, _degraded, _selector, current)
         raise StageFailed(
-            "the edit is empty (every kept piece is shorter than one frame)",
+            "the edit is empty (everything was cut or shorter than one frame); check edits.json, [retakes] and the transcript",
             detail="The current cuts leave no video to play. Keep a longer section.",
         )
     total = pieces[-1]["out1"]
@@ -1293,7 +1302,10 @@ def build_edl(
             check_missing_speech(record.get("speech_gaps", []), pieces, words)
     else:
         rej, warn = [], []
-        kept = {s["id"] for s in sents if any(p["src0"] - 0.01 <= s["t0"] and s["t1"] <= p["src1"] + 0.01 for p in pieces)}
+        for p in pieces:
+            p["sids"] = [s["id"] for s in sents if s["t0"] < p["src1"] and s["t1"] > p["src0"]]
+        kept = {sid for p in pieces for sid in p["sids"]}
+        cut = sids - kept
     edge_info = edgelib.edge_report(pieces, edge_info, ing["duration"]) if edge_info else {}
     if edge_info:
         last_kept = max(kept) if kept else None
@@ -1458,7 +1470,6 @@ def build_edl(
                 _selector,
                 prohibit,
             )
-    privacy.remove_exports(ctx)  # an earlier run's export describes another EDL
     if rej and use_selector:  # INV-49: the selector never fails a cut; the baseline is restored and the reason kept
         log("cut: the earned-value selection does not validate; restoring the baseline cut: " + "; ".join(rej[:3]))
         return build_edl(
@@ -1527,6 +1538,11 @@ def end_card_hold(ctx: Ctx) -> float:
     version=6,
     reads=[
         "cut",
+        "scan.enabled",
+        "scan.on_hit",
+        "scan.words",
+        "scan.pii",
+        "scan.secrets",
         "captions.clean_repeats",
         "audio.joins",
         "audio.crossfade_ms",

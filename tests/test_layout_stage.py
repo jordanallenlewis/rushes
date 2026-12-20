@@ -405,3 +405,32 @@ def test_no_beat_where_the_presenter_left_the_camera(ctx_factory, tmp_path):
     assert doc["appearances"]
     assert all(a["out1"] <= 12.0 + 1.0 for a in doc["appearances"]), [(a["out0"], a["out1"]) for a in doc["appearances"]]
     assert any(d.get("dropped") == "no face in the camera" for d in doc["dropped"])
+
+
+@ffmpeg_only
+def test_camera_blurs_before_face_and_card_crops(ctx_factory, tmp_path, monkeypatch):
+    from rushes.artifacts import write_artifact
+    from rushes.picture import camoverlay as cards
+    from rushes.stages.camoverlay import camoverlay
+
+    ctx, _ = _ctx(ctx_factory, tmp_path, **{"camoverlay.enabled": True, "camoverlay.corner": "bottom-left"})
+    box = dict(rush="cam", t0=0.0, t1=SECS, x=0.0, y=0.0, w=1.0, h=1.0)
+    write_artifact(ctx.w("redact.json"), "redact", {"boxes": [box]})
+    doc = _run_layout(ctx)
+    clip = doc["appearances"][0]["clip"]
+    raw = subprocess.check_output(
+        ["ffmpeg", "-v", "error", "-i", clip, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
+    )
+    frames = [np.frombuffer(raw, np.uint8).reshape(360, 640, 3)]
+
+    def capture(run, cfg, dst):
+        src = dict(run["sources"][0], frames=1)
+        frames.extend(cards._decode(src, run["crop"], (320, 180), FPS, "rgb24"))
+        dst.touch()
+
+    monkeypatch.setattr(cards, "render_run", capture)
+    ctx.stage = "camoverlay"
+    camoverlay(ctx)
+    assert len(frames) > 1
+    # Sharp vertical SMPTE bar edges disappear on both pictures.
+    assert all(np.abs(np.diff(frame.astype(int), axis=1)).max() < 40 for frame in frames)
