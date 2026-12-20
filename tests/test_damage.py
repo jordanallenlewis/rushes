@@ -106,16 +106,20 @@ def authored() -> dict[str, np.ndarray]:
     fade = (fade * level[:, None, None]).astype(np.uint8)
     card = a.copy()
     card[40:] = np.where(np.arange(H)[:, None] // 9 % 2, 230, 10)  # full-width rows to the end
+    question = a.copy()  # white lines of text on black, then the same shot again (a real interview, #696)
+    question[30:60] = 0
+    for top in (70, 84, 98):
+        question[30:60, top : top + 5, W // 8 : -W // 8] = 200
     through_black = np.concatenate([a, np.zeros((10, H, W), np.uint8), b])
     ends = a.copy()
     ends[:10] = ends[-10:] = 0
     shaky = np.stack([np.roll(f, (12 if i % 7 == 3 else 0), axis=0) for i, f in enumerate(a)])
     lit = np.concatenate([shot(40), shot(20, gain=1.4), shot(40)])
-    return {"fade": fade, "card": card, "through black": through_black, "ends": ends, "cut": np.concatenate([a, b]),
+    return {"fade": fade, "card": card, "question": question, "through black": through_black, "ends": ends, "cut": np.concatenate([a, b]),
             "shake": shaky, "exposure": lit, "steady": a}  # fmt: skip
 
 
-@pytest.mark.parametrize("name", ["fade", "card", "through black", "ends", "cut", "shake", "exposure", "steady"])
+@pytest.mark.parametrize("name", ["fade", "card", "question", "through black", "ends", "cut", "shake", "exposure", "steady"])
 def test_authored_pictures_are_not_damage(name):
     assert damage.detect(tiny(authored()[name]), FPS) == []
 

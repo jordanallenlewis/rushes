@@ -8,8 +8,10 @@ smeared. `detect` finds them on a small grey copy of every source frame:
   has no such edge, and far more of them than that frame has (so a moving camera's own edges do not count).
 
 Both count only when the same view comes back within `MAX_S`. A picture that does not come back is a cut, a card or a
-fade, never damage, and neither is black at the very start or end of a file. A screen recording can open a page of
-full-width rows and close it again, so there only a black flash of at most `HOLD_S` counts (``camera=False``).
+fade, never damage, and neither is black at the very start or end of a file. A banded picture that stands still for
+`CARD_S` is a card between two parts of one shot (a question in an interview): broken frames differ from one to the next.
+A screen recording can open a page of full-width rows and close it again, so there only a black flash of at most
+`HOLD_S` counts (``camera=False``).
 
 ``analysis.json`` ``damaged`` lists the spans of each rush as source frames and Take time. The cut keeps spans longer
 than `HOLD_S` out of the edit and shows the last good frame over shorter ones (``rushes.holds``); the light samples,
@@ -34,6 +36,7 @@ from .media import fps_rational
 WIDTH, HEIGHT = 32, 180  # the grey copy: coarse across, fine enough down the picture that a band edge stays one row
 MAX_S = 5.0  # the longest stretch that can be damage
 HOLD_S = 0.2  # up to this long, the last good frame stands in unnoticed; longer damage leaves the edit
+CARD_S, CARD_STEP = 0.5, 0.5  # a picture still for this long (mean codes of change per frame) was put there on purpose
 MERGE_S = 0.2  # good frames between two damaged stretches this close are not worth showing
 BLACK_MEAN, BLACK_PIXEL, BLACK_SHARE = 12, 32, 0.005  # full range: mean level, and the share of pixels over a level
 DROP = 15  # the picture before a black frame is at least this much brighter
@@ -91,6 +94,16 @@ def _same_view(views: np.ndarray, ref: np.ndarray) -> np.ndarray:
     return alike | (still.mean(axis=1) >= STILL_SHARE)
 
 
+def _card(frames: np.ndarray, black: np.ndarray, fps: float) -> bool:
+    """Whether a picture that is not black stands still for `CARD_S` in ``frames``."""
+    need = max(2, round(CARD_S * fps))
+    if len(frames) <= need:
+        return False
+    f = np.asarray(frames).astype(np.int16)
+    still = (np.abs(np.diff(f, axis=0)).mean(axis=(1, 2)) <= CARD_STEP) & ~black[1:]
+    return bool((np.convolve(still, np.ones(need, int), "valid") == need).any())
+
+
 def detect(frames: np.ndarray, fps: float, camera: bool = True) -> list[dict]:
     """Damaged stretches of ``frames`` (N, H, W; full-range grey): ``frame``, ``frames`` and ``kinds`` of each."""
     n = len(frames)
@@ -124,6 +137,8 @@ def detect(frames: np.ndarray, fps: float, camera: bool = True) -> list[dict]:
         if not len(back):
             continue
         at = int(c + 1 + back[0])
+        if _card(frames[c:at], black[c:at], fps):
+            continue
         kinds = {"black"} if black[c:at].any() else set()
         if camera and _banded(rows[c:at], rows[ref]).any():
             kinds.add("banded")
