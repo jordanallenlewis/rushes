@@ -69,7 +69,8 @@
   li span { color: var(--c-muted); font-size: var(--fs-sm); }
   label { display: flex; align-items: center; gap: var(--s-8); color: var(--c-muted); font-size: var(--fs-xs); }
   select { min-height: 36px; padding: 0 var(--s-8); border: 1px solid var(--c-line); border-radius: var(--r-sm); background: var(--c-raised); color: var(--c-muted); }
-  select:not([disabled]) { color: var(--c-text); border-color: var(--c-line-strong); }  @media (max-width: 600px) {
+  select:not([disabled]) { color: var(--c-text); border-color: var(--c-line-strong); }
+  @media (max-width: 600px) {
     .scrim { place-items: end stretch; padding: 0; }
     .where-panel { width: auto; max-height: 82vh; padding: var(--s-16); border-radius: var(--r-lg) var(--r-lg) 0 0; }
     li { min-height: 72px; }
