@@ -185,6 +185,67 @@
       "studio"
      ]
     },
+    "where": {
+     "type": "object",
+     "description": "Where one heavy stage runs, over hardware.accel and hardware.remote for that stage only: auto = as those say; cpu = this computer's CPU; gpu = this computer's GPU (the run says so when there is none it can use); remote = the remote worker (as hardware.remote = on, so hardware.missing applies when it does not answer).",
+     "additionalProperties": false,
+     "properties": {
+      "transcribe": {
+       "type": "string",
+       "enum": [
+        "auto",
+        "cpu",
+        "gpu",
+        "remote"
+       ]
+      },
+      "analyze": {
+       "type": "string",
+       "enum": [
+        "auto",
+        "cpu",
+        "gpu",
+        "remote"
+       ]
+      },
+      "matte": {
+       "type": "string",
+       "enum": [
+        "auto",
+        "cpu",
+        "gpu",
+        "remote"
+       ]
+      },
+      "skin": {
+       "type": "string",
+       "enum": [
+        "auto",
+        "cpu",
+        "gpu",
+        "remote"
+       ]
+      },
+      "bokeh": {
+       "type": "string",
+       "enum": [
+        "auto",
+        "cpu",
+        "gpu",
+        "remote"
+       ]
+      },
+      "thumbnails": {
+       "type": "string",
+       "enum": [
+        "auto",
+        "cpu",
+        "gpu",
+        "remote"
+       ]
+      }
+     }
+    },
     "remote_families": {
      "type": "array",
      "description": "Engine families the remote worker may run, e.g. [\"matte\"]. Empty = every family with a GPU backend; RUSHES_REMOTE_FAMILIES, when set, restricts further (a family must be in both).",

@@ -445,6 +445,31 @@ def pick_encoder(pref: str, codec: str = "h264", caps: dict | None = None) -> tu
 
 
 ENCODES = ["auto", "cpu", "cuda", "vaapi", "qsv", "amf", "videotoolbox"]  # hardware.encode values
+WHERE = ("auto", "cpu", "gpu", "remote")  # hardware.where.<stage> values
+WHERE_STAGES = ("transcribe", "analyze", "matte", "skin", "bokeh", "thumbnails")  # stages a device can be chosen for
+
+
+def where_value(key: str, where: str, value: object) -> object:
+    """``hardware.accel`` or ``hardware.remote`` (``key``, its profile ``value``) for a stage whose
+    ``hardware.where.<stage>`` is ``where``. ``remote`` never overrides ``hardware.remote = "off"``: media goes to a
+    worker only when the user's own profile allows one (the stage says it, `where_problem`)."""
+    if where == "cpu":
+        return {"hardware.accel": "cpu", "hardware.remote": "off"}[key]
+    if where == "gpu":
+        return "off" if key == "hardware.remote" else ("auto" if value == "cpu" else value)
+    if where == "remote" and key == "hardware.remote":
+        return "off" if value == "off" else "on"
+    return value
+
+
+def where_problem(where: str, remote: object, backends: tuple[str, ...]) -> str | None:
+    """Why the device chosen for a stage (``hardware.where.<stage>``) is not what runs it, or None. ``remote`` is the
+    profile's own ``hardware.remote``, ``backends`` the stage engine's chosen order."""
+    if where == "remote" and remote == "off":
+        return "the remote worker was chosen for it, but hardware.remote = off keeps every stage on this computer"
+    if where == "gpu" and not any(b != "cpu" and not b.startswith("remote:") for b in backends):
+        return "this computer's GPU was chosen for it, but its engine can use no GPU here"
+    return None
 
 
 def delivery_encoder(encode: str, accel: str, codec: str = "h264", caps: dict | None = None) -> tuple[str, str]:

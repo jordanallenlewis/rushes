@@ -201,6 +201,16 @@ def select(family: str, ctx: Ctx, *, remote: str | None = None, probe: bool = Fa
     if not probe and (n := _chosen_gpu_gone(eng, backends, accel)) is not None:
         notices.append(n)
         ctx.events.notice("warning", n["message"], fix="rushes doctor shows why", stage=ctx.stage)
+    where = str(ctx.p(f"hardware.where.{ctx.stage}", "auto") or "auto") if ctx.stage else "auto"
+    if not probe and where != "auto":
+        from ..hardware import where_problem  # noqa: PLC0415
+
+        why = where_problem(where, ctx.profile.get("hardware.remote", "auto"), tuple(backends))
+        if why is not None:  # the device chosen for this stage cannot run it: said, never a quiet move (#84)
+            n = {"kind": "device_unsupported", "engine": eng.manifest.id, "to": backends[0] if backends else None}
+            n["message"] = f"{ctx.stage}: {why}; it runs on {backends[0] if backends else 'nothing'} instead"
+            notices.append(n)
+            ctx.events.notice("warning", n["message"], fix="choose another device for it in Where steps run", stage=ctx.stage)
     bound = BoundEngine(eng, backends)
     bound.notices = notices
     check_params(port, bound, ctx)

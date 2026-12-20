@@ -78,6 +78,8 @@ def capabilities(parser) -> dict:  # noqa: ANN001
         "frame_history": True,  # GET /frames and /media/.../live/{stage}/{k}.jpg (kept live frames)
         # the camera's corner can be pinned from the studio once camoverlay.corner is a reviewed key (SAFE_SET_KEYS)
         "cam_corner": is_safe_set_key("camoverlay.corner"),
+        # "Where steps run" picks a device per stage: run bodies take "set": ["hardware.where.<stage>=cpu"] (#93)
+        "stage_devices": is_safe_set_key("hardware.where.matte"),
         "draft": "--tier" in run_flags,
         "pause": hasattr(__import__("signal"), "SIGSTOP"),
         "lan": True,

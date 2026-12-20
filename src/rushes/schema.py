@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from .hardware import ACCELS, ENCODES
+from .hardware import ACCELS, ENCODES, WHERE, WHERE_STAGES
 
 if TYPE_CHECKING:
     from .engines import Port
@@ -109,6 +109,16 @@ SPEC: dict[str, dict[str, tuple]] = {
             "the studio is open (its own runs still take turns). Other programs can still use the GPU. The studio reads "
             "it from settings.toml.",
             {"enum": ["run", "studio"]},
+        ),
+        "where": (
+            D,
+            "Where one heavy stage runs, over hardware.accel and hardware.remote for that stage only: auto = as those say; "
+            "cpu = this computer's CPU; gpu = this computer's GPU (the run says so when there is none it can use); "
+            "remote = the remote worker (as hardware.remote = on, so hardware.missing applies when it does not answer).",
+            {
+                "additionalProperties": False,
+                "properties": {s: {"type": S, "enum": list(WHERE)} for s in WHERE_STAGES},
+            },
         ),
         "remote_families": (
             L,

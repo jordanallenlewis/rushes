@@ -466,7 +466,14 @@ class Ctx:
         return self.out / name
 
     def p(self, key: str, default: Any = None) -> Any:
-        return self.profile.get(key, default)
+        value = self.profile.get(key, default)
+        if key in ("hardware.accel", "hardware.remote") and self.stage:
+            where = str(self.profile.get(f"hardware.where.{self.stage}", "auto") or "auto")
+            if where != "auto":  # the device chosen for this stage (#93): every reader of the two keys follows it
+                from .hardware import where_value  # noqa: PLC0415
+
+                return where_value(key, where, value)
+        return value
 
     def compute_threads(self) -> int:
         """This stage's scheduler share of the run's affinity/cgroup-capped CPU budget."""
@@ -489,7 +496,8 @@ class Ctx:
 
                     # hardware.encode picks the encoder apart from hardware.accel (ADR 0020): probe unless it says cpu
                     self._shared["caps"] = detect(
-                        probe_encoders=self.p("hardware.encode", "auto") != "cpu", accel=str(self.p("hardware.accel", "auto"))
+                        probe_encoders=self.p("hardware.encode", "auto") != "cpu",
+                        accel=str(self.profile.get("hardware.accel", "auto")),  # the run's, not one stage's
                     )
             self._caps = self._shared["caps"]
         return self._caps

@@ -145,6 +145,7 @@ export class Client {
       projects: caps.projects === true,
       ai_services: caps.ai_services === true,
       setup: caps.setup === true,
+      stage_devices: caps.stage_devices === true,
     };
   }
   takes(): Promise<Take[]> {

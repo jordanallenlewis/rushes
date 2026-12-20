@@ -48,6 +48,8 @@ Object.assign(CAPS, { new_take: !NO_NEW, upload: !NO_NEW && !argv.includes('--no
 const EMPTY = argv.includes('--empty');
 // Projects (#256, #257): rename, delete to the trash, restore. In memory only: the fixture folders are never changed.
 CAPS.projects = !argv.includes('--no-projects');
+// Like serve (#93): run bodies take hardware.where.<stage> in `set`, so "Where steps run" picks a device per step.
+CAPS.stage_devices = !argv.includes('--no-stage-devices');
 const projectNames = new Map(); // take/profile -> manual name
 const hiddenTakes = new Set(); // takes whose card was removed from the list (#268); the take itself is untouched
 const trashed = new Map(); // take/profile -> trash entry (the run folder is hidden from the listing while trashed)

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import { app } from '../lib/app.svelte';
+  import { deviceSet } from '../lib/stageDevices.svelte';
   import { Session } from '../lib/session.svelte';
   import { bindKeys } from '../lib/keys';
   import { autonomy, runRequestFor } from '../lib/autonomy.svelte';
@@ -90,7 +91,8 @@
     busy = true;
     try {
       startedMode = autonomy.level;
-      await app.client.run(take, { ...runRequestFor(profile, autonomy.level, app.caps.signoff), ...(opts && typeof opts.from === 'string' ? { from: opts.from } : {}), ...(opts?.set?.length ? { set: opts.set } : {}) });
+      const set = [...(app.caps.stage_devices ? deviceSet(take) : []), ...(opts?.set ?? [])];  // the devices chosen per step (#93)
+      await app.client.run(take, { ...runRequestFor(profile, autonomy.level, app.caps.signoff), ...(opts && typeof opts.from === 'string' ? { from: opts.from } : {}), ...(set.length ? { set } : {}) });
       await s.refreshRun(); void runs.refresh(); app.go({ view: 'run' });
     } catch (error) { app.error(error, 'Could not start the run'); }
     finally { busy = false; }
