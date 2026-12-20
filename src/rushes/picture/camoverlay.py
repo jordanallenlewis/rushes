@@ -39,7 +39,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .. import exposure_match
+from .. import exposure_match, redact
 from ..ffpipe import Pipe
 
 STYLES = ("rounded", "circle", "cutout")
@@ -838,6 +838,7 @@ def _decode(src: dict, crop: Sequence[int], size: tuple[int, int], fps: float, p
     seek = ["-ss", f"{ss:.6f}"] if ss > 0 else []
     vf = f"setpts=PTS+{ss:.6f}/TB," if ss > 0 else ""
     vf += f"{cfr_filter(fps)},tpad=stop_mode=clone:stop={tail_clone},trim=start_pts={f0}:end_pts={f0 + n},setpts=PTS-STARTPTS,"
+    vf += redact.camera_filters(src, "cam")
     vf += f"crop={cw}:{chh}:{cx}:{cy},"
     if pix == "rgb24":
         m, r = src.get("matrix") or "bt709", src.get("range") or "tv"
