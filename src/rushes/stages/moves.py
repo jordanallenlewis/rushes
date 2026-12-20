@@ -314,6 +314,73 @@ def join_motion(ing: dict, pieces: list[dict], fps: float, src: tuple[int, int],
     return out
 
 
+REGION_FPS = 4.0  # region events (#412): each piece is sampled this often, in gray, REGION_W wide
+REGION_W = 160
+REGION_SHARE = (0.002, 0.2)  # a frame change over this share range is a local event (more is a pan, a cut or a fade)
+
+
+def _gray_frames(path: Path, t0: float, dur: float, fps: float, width: int, src: tuple[int, int]) -> list[np.ndarray]:
+    """Small gray frames of ``path`` from ``t0`` (seconds, file time) for ``dur`` seconds at ``fps``: one ffmpeg run."""
+    h = max(2, round(src[1] * width / max(1, src[0]) / 2) * 2)
+    vf = f"fps={fps:g},scale={width}:{h}:flags=area,format=gray"
+    cmd = ["ffmpeg", "-v", "error", "-ss", f"{max(0.0, t0):.6f}", "-t", f"{dur:.6f}", "-i", path, "-map", "0:v:0", "-an"]
+    try:
+        raw = run([*cmd, "-vf", vf, "-f", "rawvideo", "-"], capture_output=True).stdout
+    except Exception as e:  # noqa: BLE001 - a piece that cannot be read has no region events
+        log(f"moves: no region events at {t0:.2f}s ({type(e).__name__})")
+        return []
+    n = len(raw) // (width * h)
+    return list(np.frombuffer(raw[: n * width * h], np.uint8).reshape(n, h, width))
+
+
+def region_events(ing: dict, pieces: list[dict], skip: set[int], src: tuple[int, int]) -> list[dict]:
+    """On-screen events for region punch-ins (#412), deterministic: per piece (``skip`` aside), the frames
+    ``REGION_FPS`` apart whose change is local (``REGION_SHARE`` of the picture moves by more than
+    ``rushes.picture.moves.POSE_STEP``); the largest moved area's box, merged over consecutive changed frames into one
+    event ``{t0, t1, box, strength, reason}`` (Take time, source-normalised box, strength 0..1)."""
+    from scipy import ndimage as ndi  # noqa: PLC0415
+
+    path = Path(str(ing.get("main") or ""))
+    if not path.is_file() or not src[0] or not src[1]:
+        return []
+    off = video_offset_s(ing, "main")
+    out: list[dict] = []
+    for k, p in enumerate(pieces):
+        a, b = float(p["src0"]), float(p["src1"])
+        if k in skip or str(p.get("rush", "main")) != "main" or b - a < 1.0:
+            continue
+        frames = _gray_frames(path, a + off, b - a, REGION_FPS, REGION_W, src)
+        run_: list[tuple[float, list[float], float]] = []
+        for j in range(1, len(frames) + 1):
+            hit = None
+            if j < len(frames):
+                moved = np.abs(frames[j].astype(np.int16) - frames[j - 1].astype(np.int16)) > M.POSE_STEP
+                share = float(moved.mean())
+                if REGION_SHARE[0] <= share <= REGION_SHARE[1]:
+                    labels, n = ndi.label(ndi.binary_dilation(moved, iterations=2))
+                    sizes = ndi.sum(moved, labels, range(1, n + 1))
+                    best = moved & (labels == int(np.argmax(sizes)) + 1)  # the moved pixels, not the dilated join
+                    sl = ndi.find_objects(best.astype(np.int32))[0]
+                    hh, ww = moved.shape
+                    box = [sl[1].start / ww, sl[0].start / hh, (sl[1].stop - sl[1].start) / ww, (sl[0].stop - sl[0].start) / hh]
+                    hit = (a + j / REGION_FPS, box, share)
+            if hit is not None:
+                run_.append(hit)
+                continue
+            if run_:  # the run of changed frames ends: one event over their union box
+                x0 = min(r[1][0] for r in run_)
+                y0 = min(r[1][1] for r in run_)
+                x1 = max(r[1][0] + r[1][2] for r in run_)
+                y1 = max(r[1][1] + r[1][3] for r in run_)
+                out.append(
+                    {"t0": round(run_[0][0] - 1 / REGION_FPS, 3), "t1": round(run_[-1][0], 3),
+                     "box": [round(x0, 4), round(y0, 4), round(x1 - x0, 4), round(y1 - y0, 4)],
+                     "strength": round(min(1.0, max(r[2] for r in run_) / 0.05), 3), "reason": "the on-screen action"}
+                )  # fmt: skip
+                run_ = []
+    return out
+
+
 def _candidate_points(pieces: list[dict], screen_pieces: set[int]) -> list[dict]:
     """Share the target budget by duration, reserving one per screen even on edits with over 18 cuts."""
     durations = {k: float(p["out1"]) - float(p["out0"]) for k, p in enumerate(pieces) if k in screen_pieces}
@@ -785,6 +852,10 @@ def moves(ctx: Ctx) -> None:
     screen_doc, screen_moves, screen_pieces = screen_plan(ctx, ing, edl, an, words, head, src, fps, edits=cfg["vetoes"])
     cfg["screen_main"] = bool(screen_pieces)
     cfg["screen_pieces"] = sorted(screen_pieces)
+    if style != "off" and M.STYLES[style].region > 1.0:  # region punch-ins on what happens on screen (#412)
+        cfg["source_size"] = list(src)
+        faced = {k for k, p in enumerate(edl["pieces"]) if faces and M._face(faces, float(p["src0"]), float(p["src1"]))[0]}
+        cfg["region_events"] = region_events(ing, edl["pieces"], set(screen_pieces) | faced, src)  # no face, no screen
     if faces is not None:  # the body across each face cut picks cut, dissolve or punch-in (#695)
         cfg["join_motion"] = join_motion(ing, edl["pieces"], fps, src, set(screen_pieces))
     sal = _read(ctx, "salience")

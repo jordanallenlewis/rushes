@@ -69,6 +69,26 @@ one. The framing change still covers the jump; the dissolve (`dissolves[]` with 
 frames, id `cover:<hash>`) only softens it, so rejecting it in review leaves the cut covered. Two punch-ins are never
 neighbours. qa's `moves_cut_step` measures the instant scale step at every cut and fails above 7% (below).
 
+### Region punch-ins (`moves.style = "energetic"`, #412)
+
+Commentary over game capture needs zooms driven by what happens in the picture, not by what is said. With
+`energetic`, a piece of the main rush with no face and no screen (a camera picture: a game capture) gets a **region
+punch-in** (kind `region-punch-in`) onto the box where something happens. The target is deterministic: the piece is
+sampled 4 times a second in small gray frames, and a run of frames whose change is local (0.2% to 20% of the picture
+moves by more than 24 luma levels; more is a pan, a cut or a fade) is one event, its box the union of the largest
+moved area. The punch is a quick eased zoom in over 0.4 s that lands as the event starts, a hold while it lasts (at
+least 1 s, plus 0.5 s) and the same zoom back out, all inside the piece, so every cut stays wide. The scale fits the
+box with a 30% margin around it, up to 1.5x, and keeps at least 720 source lines (a 1080p source reaches 1.5x, a
+720p one gets none); the crop is clamped inside the picture, so a box at the edge is in view without the crop ever
+passing the source edge. It counts in `max_per_min` and `min_gap_s` like any move, ranks with the moments (score 0.6
+to 0.9 with the event's strength), its reason names the event (`region punch-in 1.50x on the on-screen action at
+3.00 s; holds 2.0 s`) and a review veto removes it (a framing does not apply: it keeps its path). Its path is
+sampled per frame (`path`) with its box (`box`). `moves_smooth` checks the zoom in, the hold and the zoom out each
+on their own, at most 8% of scale per frame; qa's `moves_region_resolution` (present only with a region punch-in)
+fails one that leaves fewer than 720 source lines, or an artifact without `source_size`. `subtle` plans none and its
+`moves.json` is unchanged. Not yet: the reaction punch-in onto the camera picture, the gameplay moments file
+(#411) and OCR changes as targets.
+
 ### Screen reframing (hands-off default)
 
 `screen.reframe = "auto"` is independent of decorative camera moves and remains active with `moves.style = "off"`.

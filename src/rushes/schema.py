@@ -1478,7 +1478,8 @@ SPEC: dict[str, dict[str, tuple]] = {
             S,
             "moves: camera moves on the base picture (never on overlays or captions), placed only on what the speaker "
             "stresses (key points, numbers, turns, punchlines), plus the flow (moves.flow): subtle (slow push-ins, "
-            "punch-ins of at most 1.06x softened by a short dissolve), energetic (bigger pushes, more often) or off. "
+            "punch-ins of at most 1.06x softened by a short dissolve), energetic (bigger pushes, more often, and on a picture with no face and no "
+            "screen a quick region punch-in of up to 1.5x onto where something happens) or off. "
             "Each style is a preset of scale ranges, durations, max_per_min, min_gap_s, min_salience, idle_s and "
             "max_upscale.",
             {"enum": ["subtle", "energetic", "off"]},
