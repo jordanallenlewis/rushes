@@ -26,6 +26,7 @@ _EDIT_TIMES = {
     "end_card_clear_of_speech": "end_card_clear_of_speech.card_s",
     "card_reading_time": "card_reading_time.short.0.t0",
     "broll_overlays_fade": "broll_overlay_fades.0.t",
+    "static_stretch": "static_stretch.stretches.0.t0",
 }
 _MASTER_TIMES = {
     "no_os_chrome": "screen.chrome_time",
@@ -50,6 +51,7 @@ _MASTER_FRAMES = {
 # (measurement, limit) in the same units. qa.* comes from the profile used for this run.
 _MEASURES = {
     "frame_count": ("frame_count.value", "frame_count.expected"),
+    "static_stretch": ("static_stretch.longest_s", "qa.max_static_s"),
     "audio_offset": ("audio_offset_ms.value", "audio_offset_ms.tolerance"),
     "lip_sync": ("lip_sync.render_shift_ms", "lip_sync.tolerance_ms"),
     "true_peak": ("loudness.TP", "qa.max_true_peak"),

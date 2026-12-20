@@ -20,12 +20,17 @@ family function there, or, for a picture-layer stage with its own ``<stage>_gate
   ``info.redactions``, masked), caption lint, caption reading timing (``caption_timing``: cue duration, gaps, reading
   speed), sentence-bounded cues (``caption_sentences``: no cue runs from one sentence into the next), content lint on
   the captions.
+- ``static_stretch_gate``: ``static_stretch``, with ``qa.max_static_s`` set: no stretch longer than that without a
+  picture event (an overlay edge: B-roll, card, graphic, layout change; a camera move that is not the slow flow).
 - ``privacy_reocr_gate``: ``privacy_reocr``, with ``[scan] ocr`` on, the master is OCR'd again every ``qa.reocr_step``
   seconds and no secret or personal datum may be readable in it (``info.privacy_reocr``, masked).
 - ``disfluency_family``: ``captions_no_fillers``, ``edit_no_repeats``, ``edit_no_doubles``: no filler, repeated phrase,
   false start or doubled word that the profile's word-level trims remove is left in the final captions.
 - ``align_family``: ``align_coverage``: the words aligned on the audio (no stretch spread evenly; a warning under
   ``qa.min_align_coverage``).
+- ``master_speech_family``: with ``qa.retranscribe`` on, ``master_speech`` (no clipped or doubled word at a join, no
+  heard word the plan removed) and ``master_speech_timing`` (a warning: captions match the speech, words within
+  ``qa.max_word_shift_frames`` of the plan), from the master transcribed again (``rushes.speech_check``).
 - ``picture_layer_gates``: each picture stage's own gate function on its artifact when that stage ran (matte, skin,
   bokeh, moves: ``moves_smooth``, ``moves_softness``, ``moves_jump_cuts``, ``moves_cut_step``, ``moves_soft_pose``); never re-implemented here.
 - ``notice_family``: notices a stage reports (camoverlay; layout: the face share, stretch and close beat; skin and bokeh when on but nothing was processed), listed
@@ -1627,15 +1632,18 @@ def _reocr_engine():
 
 
 def reocr_hits(eng: Callable, frames: list[tuple[float, Path]], scan_args: tuple, allowed: set) -> list[dict]:
-    """Secrets and personal data readable on ``frames`` (``(master seconds, png)``), line by line and across lines;
-    hits in ``allowed`` (``(rule, match)``) are left out. Each hit says when and what rule, never the text."""
+    """Secrets and personal data readable on ``frames`` (``(master seconds, png)``), line by line and across the lines
+    that wrap onto each other (``scan.wrapped_runs``, as the scan reads them); hits in ``allowed`` (``(rule, match)``)
+    are left out. Each hit says when and what rule, never the text."""
     from ..detect import scan_text  # noqa: PLC0415
+    from .scan import ocr_lines, wrapped_runs  # noqa: PLC0415
 
     out = []
     for t, f in frames:
-        txts = list(getattr(eng(str(f)), "txts", None) or [])
+        txts, boxes = ocr_lines(eng(str(f)), f)
+        texts = txts + [" ".join(txts[k] for k in run_) for run_ in wrapped_runs(txts, boxes)]
         seen = set()
-        for found in [h for line in txts for h in scan_text(line, *scan_args)] + scan_text(" ".join(txts), *scan_args):
+        for found in [h for text in texts for h in scan_text(text, *scan_args)]:
             key = (found["rule"], found["match"])
             if key in seen or key in allowed:
                 continue
@@ -1774,6 +1782,36 @@ def edit_gates(r: QARun) -> None:
     r.gates["lint"] = not hard
 
 
+def static_stretches(events: list[float], runtime: float, limit: float) -> list[dict]:
+    """Stretches ``{t0, t1, s}`` of ``[0, runtime]`` longer than ``limit`` seconds with no picture event in them."""
+    ts = sorted({0.0, runtime, *(t for t in events if 0.0 < t < runtime)})
+    return [{"t0": round(a, 3), "t1": round(b, 3), "s": round(b - a, 3)} for a, b in zip(ts, ts[1:]) if b - a > limit]
+
+
+def static_stretch_gate(r: QARun) -> None:
+    """``static_stretch`` (#409), with ``qa.max_static_s`` above 0: no stretch of the edit longer than that goes by
+    without a picture event, the pattern interrupt that keeps a long talk watched: an overlay starting or ending (a
+    B-roll shot or cut-away, a card, a graphic or callout, a chapter label, a layout change to or from the face or
+    camera), or a camera move starting that is not the slow flow (punch-in, push-in, cut cover, reframe). Plain cuts
+    and flow moves do not count. ``info.static_stretch``: the stretches over the limit (edit time) and the longest."""
+    from .. import overlays as overlays_mod  # noqa: PLC0415
+
+    limit = float(r.Q.get("max_static_s") or 0.0)
+    if limit <= 0:
+        return
+    fps, runtime = r.fps, float(r.edl.get("runtime") or 0.0)
+    events = [float(o[k]) for o in overlays_mod.load(r.ctx) for k in ("out0", "out1")]
+    moves = (r.art("work/moves.json", "moves", {}) or {}).get("moves") or []
+    events += [int(m["f0"]) / fps for m in moves if not m.get("flow")]
+    over = static_stretches(events, runtime, limit)
+    ts = sorted({0.0, runtime, *(t for t in events if 0.0 < t < runtime)})
+    longest = max((b - a for a, b in zip(ts, ts[1:])), default=0.0)
+    r.gates["static_stretch"] = not over
+    r.info["static_stretch"] = {"limit_s": limit, "longest_s": round(longest, 3), "events": len(ts) - 2, "stretches": over}
+    for st in over:
+        log(f"qa: static_stretch: {st['t0']:.1f}-{st['t1']:.1f} s ({st['s']:.0f} s) with no picture change")
+
+
 def scene_cut_in_piece_gate(r: QARun) -> None:
     """A kept piece whose source range crosses a hard picture cut into another shot (a transition, a card), or holds
     damaged frames, with no picture hold over them shows them in the master (``rushes.holds``)."""
@@ -1875,6 +1913,69 @@ def align_family(r: QARun) -> None:
         r.gates["align_coverage"] = q["coverage"] >= cov
         if not r.gates["align_coverage"]:
             r.warn_only.add("align_coverage")
+
+
+def join_sheet(master: Path, t: float, dst: Path) -> None:
+    """Two frames side by side: two frames before master time ``t`` (a join) and two after."""
+    a, b = max(0.0, t - 0.07), t + 0.07
+    run(
+        ["ffmpeg", "-v", "error", "-y", "-ss", f"{a:.3f}", "-i", master, "-ss", f"{b:.3f}", "-i", master]
+        + ["-filter_complex", "[0:v]scale=480:-2[a];[1:v]scale=480:-2[b];[a][b]hstack", "-frames:v", "1", "-q:v", "4", dst]
+    )
+
+
+def master_speech_family(r: QARun) -> None:
+    """``master_speech`` and ``master_speech_timing`` (#561), with ``qa.retranscribe`` on: the master is transcribed
+    again and lined up with the words the plan keeps (``rushes.speech_check``). ``master_speech`` fails on a planned
+    word at a join that is not heard or heard twice (a clipped first or last word) and on heard words the plan removed
+    (a kept false start); ``master_speech_timing`` warns on caption words the speech no longer matches and on words
+    more than ``qa.max_word_shift_frames`` from their planned time. Each flagged join gets a picture of either side
+    (``out/qa_joins/``). Without a recogniser installed the gates are skipped with a note."""
+    from .. import speech_check as SC  # noqa: PLC0415
+
+    if not r.Q.get("retranscribe"):
+        return
+    eng = SC.speech_engine(r.ctx)
+    if eng is None:
+        why = 'no speech engine is installed (pip install "rushes[asr]" or whisper.cpp)'
+        r.info["master_speech"] = {"state": "skipped", "why": why}
+        r.notices.append(f"master_speech: skipped, {why}")
+        return
+    edl = r.edl
+    words = r.art("work/words.json", "words", []) or []
+    words = words.get("words", []) if isinstance(words, dict) else words
+    planned = SC.planned_words(words, edl["pieces"], set(edl.get("trimmed_words") or []))
+    offset = master_offset_s(edl, r.master_json)
+    heard = [[t0 - offset, t1 - offset, w] for t0, t1, w in SC.transcribe_master(r.ctx, r.master, eng) if t1 > offset]
+    cues = (r.art("work/captions.json", "captions", {}) or {}).get("cues") or []
+    captions = [list(w) for c in cues for w in c.get("words") or []]
+    res = SC.compare(
+        heard,
+        planned,
+        SC.removed_words(words, planned),
+        SC.joins(edl["pieces"]),
+        captions,
+        fps=r.fps,
+        max_shift_frames=float(r.Q.get("max_word_shift_frames", 6)),
+    )
+    d = r.ctx.o("qa_joins")
+    shutil.rmtree(d, ignore_errors=True)
+    sheets = []
+    for k, t in enumerate(dict.fromkeys(j["t"] for j in res["joins"]), 1):
+        d.mkdir(parents=True, exist_ok=True)
+        join_sheet(r.master, t + offset, d / f"join_{k:02d}.jpg")
+        sheets.append(f"out/qa_joins/join_{k:02d}.jpg")
+    for line in res["lines"]:
+        log(f"qa: master_speech: {line}")
+    r.gates["master_speech"] = not res["joins"] and not res["kept_removed"]
+    r.gates["master_speech_timing"] = not res["shifted"] and not res["caption_mismatch"]
+    r.warn_only.add("master_speech_timing")
+    r.info["master_speech"] = {
+        "state": "read",
+        "engine": eng,
+        **{k: v[:50] if isinstance(v, list) else v for k, v in res.items()},
+        "sheets": sheets,
+    }
 
 
 def _trim_positions(r: QARun, n: int, skip: set[int], whys: tuple[str, ...]) -> set[int]:
@@ -3237,12 +3338,14 @@ GATE_FAMILIES: list[Callable[[QARun], None]] = [
     lip_sync_gate,
     screen_master_gates,
     edit_gates,
+    static_stretch_gate,
     privacy_reocr_gate,
     end_card_clear_of_speech_gate,
     card_reading_gate,
     sfx_clear_of_speech_gate,
     disfluency_family,
     align_family,
+    master_speech_family,
     edges_gates,
     picture_layer_family,
     broll_picture_gate,  # combines master flashes with the span-plan gate
@@ -3579,6 +3682,13 @@ def cleanup_after_pass(ctx: Ctx) -> None:
     shutil.rmtree(ctx.w("render"), ignore_errors=True)
 
 
+def _uses_asr(ctx: Ctx) -> bool:
+    """qa runs the asr engine only to read the master (``qa.retranscribe``) with faster-whisper."""
+    from ..speech_check import speech_engine  # noqa: PLC0415
+
+    return bool(ctx.p("qa.retranscribe")) and speech_engine(ctx) == "faster-whisper"
+
+
 @stage(
     "qa",
     version=4,
@@ -3593,14 +3703,25 @@ def cleanup_after_pass(ctx: Ctx) -> None:
         "picture.layout",
         *("broll.fit", "broll.max_static_s", "broll.static_motion"),
         *("cut.fillers", "cut.repeats", "cut.false_starts", "cut.filler_words", "cut.max_false_start_words"),
-        *("cut.max_restart_words", "cut.voice_lead_frames", "transcribe.language"),
+        *("cut.max_restart_words", "cut.voice_lead_frames", "transcribe"),
+        # master_speech: the recogniser that reads the master (qa.retranscribe)
+        *("asr", "hardware.accel", "hardware.remote", "hardware.remote_families", "plugins.allow"),
     ],
+    engine="asr",
+    uses_engine=_uses_asr,
     inputs=_inputs,
     outputs=["out/qa.json"],
     tool="ffmpeg",
     needs=_needs,
     # on a pass it also removes work/render/: a removal, not a write (nothing after qa reads it)
-    writes=["out/contact.jpg", "work/qa_audio.wav", "work/qa_reocr/**"],
+    writes=[
+        "out/contact.jpg",
+        "out/qa_joins/**",
+        "work/qa_audio.wav",
+        "work/qa_reocr/**",
+        "work/qa_speech16.wav",
+        "work/qa_whisper*",
+    ],
 )
 def qa(ctx: Ctx) -> None:
     """Deterministic gates on the master (picture, sound, sync, pauses, platform limits, scan, captions, lint, picture

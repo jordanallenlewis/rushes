@@ -9,11 +9,16 @@ screen is blurred by the render instead of failing the run: the stage writes ``w
 Invariants:
 - Sample the first and last frames of each kept piece for OCR. Test: tests/test_ocr_sampling.py::test_text_at_a_piece_edge_is_always_read
 - Cover text visible for at least one sampling interval with OCR hit windows. Test: tests/test_ocr_sampling.py::test_text_on_longer_than_a_step_is_always_read
+- Decode all OCR samples of a rush in one ffmpeg pass, the frame a seek to each would read. Test: tests/test_scan_one_pass.py::test_one_ffmpeg_pass_per_rush_reads_the_same_frames
+- Join OCR lines only where text wraps; a hit across a wrap gets the lines' box. Test: tests/test_ocr_lines.py::test_table_cells_side_by_side_are_not_one_phone_number
 """
 
 from __future__ import annotations
 
+import bisect
 import re
+import shutil
+import subprocess
 from collections.abc import Iterable
 from pathlib import Path
 
@@ -26,7 +31,7 @@ from ..media import fps_of, probe, video_stream
 from ..pipeline import TAKE_EDITS, Ctx, StageFailed, stage
 from ..privacy import transcript_digest
 from ..timeline import from_dicts, video_offset_s
-from ..util import log, mmss, run, stderr_of
+from ..util import log, mmss, stderr_of
 
 # OCR samples of each kept piece (`sample_times`): its first and last frame, a frame every ``[scan] ocr_step`` seconds
 # (default 3), and a frame after every picture change (a scroll, pan, zoom or cut-away: `scene_times`). A hit stands
@@ -147,43 +152,153 @@ def ocr_frames(ctx: Ctx, edl: dict) -> tuple[list[dict], dict[str, str]]:
     for role, src, video_offset in rushes:  # the frame shown at Take time t is the rush's VIDEO time t + offset
         tag = "" if role == "main" else f"{role}-"
         frame = main_frame if role == "main" else 1.0 / fps_of(video_stream(probe(src)) or {})
+        samples = []  # (frame file, take time, window, seek)
         for i, p in enumerate(edl["pieces"]):
             s0, s1 = float(p["src0"]), float(p["src1"])
             ts = sample_times(s0, s1, step, frame, scene_times(src, s0, s1, video_offset, scene))
             for t, lo, hi in hit_windows(ts, step):
                 f = d / f"{tag}f{i:04d}_{t:.3f}.png"
                 f.unlink(missing_ok=True)
-                # FFmpeg takes the first frame at or after -ss. Seek halfway between frame
-                # timestamps so rounding a frame boundary up cannot skip the intended frame.
-                seek = max(0.0, t + video_offset - frame / 2)
-                run(
-                    ["ffmpeg", "-v", "error", "-y", "-ss", f"{seek:.6f}", "-i", src, "-frames:v", "1"]
-                    + ["-vf", f"scale={OCR_WIDTH}:-2", f]
-                )
-                if not f.is_file() or not f.stat().st_size:
-                    coverage[role] = "failed"
-                    continue
-                hits += _ocr_hits(eng, f, t, role, scan_args, (lo, hi))
+                # The first frame at or after the seek, halfway between frame timestamps so rounding a frame boundary
+                # up cannot skip the intended frame.
+                samples.append((f, t, (lo, hi), max(0.0, t + video_offset - frame / 2)))
+        decode_frames(src, [(s[3], s[0]) for s in samples], d)
+        for f, t, window, _seek in samples:
+            if not f.is_file() or not f.stat().st_size:
+                coverage[role] = "failed"
+                continue
+            hits += _ocr_hits(eng, f, t, role, scan_args, window)
     return hits, coverage
 
 
-def _ocr_hits(eng, f, t: float, role: str, scan_args: tuple, window: tuple[float, float]) -> list[dict]:
-    res = eng(str(f))
+def _first_at_or_after(times: list[float]) -> str:
+    """A ``select`` expression true on the first frame at or after each of the sorted frame ``times``: a balanced
+    ``if`` tree, so each frame costs a few comparisons however many samples there are. Other frames are dropped."""
+    if len(times) == 1:
+        a = f"{times[0]:.9f}"
+        return f"gte(t,{a})*if(isnan(prev_t),1,lt(prev_t,{a}))"
+    mid = len(times) // 2
+    return f"if(lt(t,{times[mid]:.9f}),{_first_at_or_after(times[:mid])},{_first_at_or_after(times[mid:])})"
+
+
+def _seek_time(seek: float, start_us: int, tb: tuple[int, int]) -> float:
+    """The earliest frame time ``ffmpeg -ss <seek> -i`` keeps: the seek in microseconds plus the file's start time,
+    rounded to the nearest tick of the stream's time base (as its accurate seek trims), less a hair for float error."""
+    num, den = tb
+    us = round(float(f"{max(0.0, seek):.6f}") * 1_000_000) + start_us
+    ticks = (2 * us * den + num * 1_000_000) // (2 * num * 1_000_000)  # round half up, like av_rescale_q
+    return ticks * num / den - 1e-7
+
+
+def decode_frames(src: str, wanted: list[tuple[float, Path]], d: Path) -> None:
+    """Every ``(video seconds, png)`` in ``wanted`` written with the frame ``ffmpeg -ss <seconds> -i src -frames:v 1``
+    reads, scaled to `OCR_WIDTH`, in ONE ffmpeg pass over the rush (#387): a ``select`` keeps only the sampled frames,
+    ``showinfo`` tells their times. A time past the last frame writes nothing (the caller records the coverage as
+    failed)."""
+    from ..util import filter_script_flag  # noqa: PLC0415
+
+    if not wanted:
+        return
+    info = probe(src)
+    num, den = (int(x) for x in str((video_stream(info) or {}).get("time_base") or "1/1000000").split("/"))
+    start_us = round(float((info.get("format") or {}).get("start_time") or 0.0) * 1_000_000)
+    at = [_seek_time(s, start_us, (num, den)) for s, _ in wanted]
+    gf, err, tmp = d / "select.txt", d / "select.log", d / "pass"
+    gf.write_text(f"[0:v:0]select='{_first_at_or_after(sorted(set(at)))}',scale={OCR_WIDTH}:-2,showinfo[v]")
+    shutil.rmtree(tmp, ignore_errors=True)
+    tmp.mkdir()
+    first = min(s for s, _ in wanted)  # decoding starts at the earliest sample; -copyts keeps the file's own times
+    cmd = ["ffmpeg", "-hide_banner", "-nostats", "-loglevel", "info", "-copyts", "-ss", f"{max(0.0, first):.6f}", "-i", src]
+    cmd += [filter_script_flag(), str(gf), "-map", "[v]", "-an", "-fps_mode", "passthrough"]
+    cmd += ["-start_number", "0", str(tmp / "%06d.png")]
+    try:
+        with err.open("wb") as log_f:
+            code = subprocess.run([str(c) for c in cmd], stdout=subprocess.DEVNULL, stderr=log_f).returncode
+        n = len(list(tmp.glob("*.png")))
+        # exact times from the integer pts in the link's time base (pts_time is printed to 6 significant digits)
+        text = err.read_text("utf-8", "replace")
+        link = re.search(r"showinfo.*? config in time_base:\s*(\d+)/(\d+)", text)
+        ln, ld = (int(link.group(1)), int(link.group(2))) if link else (num, den)
+        times = [int(m.group(1)) * ln / ld for m in re.finditer(r"showinfo.*? n:\s*\d+ pts:\s*(-?\d+)", text)]
+        if code or len(times) != n:
+            log(f"scan: one-pass decode of {Path(src).name} failed (ffmpeg exit {code}); OCR coverage failed")
+            return
+        for a, (_s, f) in zip(at, wanted, strict=True):
+            k = bisect.bisect_left(times, a)
+            if k < n:
+                shutil.copyfile(tmp / f"{k:06d}.png", f)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+        gf.unlink(missing_ok=True)
+        err.unlink(missing_ok=True)
+
+
+def _wraps(a: dict, b: dict) -> bool:
+    """Line box ``b`` continues line box ``a`` (wrapped text): it starts below ``a``, at most a line height under it,
+    and overlaps it across. A cell beside ``a`` (a table row) or a column further over is not a continuation."""
+    line = max(a["h"], b["h"])
+    below = b["y"] >= a["y"] + a["h"] / 2 and b["y"] - (a["y"] + a["h"]) <= line
+    return below and min(a["x"] + a["w"], b["x"] + b["w"]) > max(a["x"], b["x"])
+
+
+def _union(boxes: list[dict]) -> dict:
+    x0, y0 = min(b["x"] for b in boxes), min(b["y"] for b in boxes)
+    x1, y1 = max(b["x"] + b["w"] for b in boxes), max(b["y"] + b["h"] for b in boxes)
+    return {"x": x0, "y": y0, "w": x1 - x0, "h": y1 - y0}
+
+
+def wrapped_runs(txts: list[str], boxes: list[dict | None]) -> list[list[int]]:
+    """Runs of consecutive lines read as one text, for patterns that cross a line: lines that wrap onto each other.
+    Without a box for every line nothing tells a wrap from a neighbour, so all lines are one run (as before)."""
+    if len(boxes) < len(txts) or any(b is None for b in boxes):
+        return [list(range(len(txts)))] if len(txts) > 1 else []
+    runs, cur = [], [0]
+    for k in range(1, len(txts)):
+        if _wraps(boxes[k - 1], boxes[k]):
+            cur.append(k)
+        else:
+            runs.append(cur)
+            cur = [k]
+    runs.append(cur)
+    return [r for r in runs if len(r) > 1]
+
+
+def ocr_lines(res, f) -> tuple[list[str], list[dict | None]]:
+    """An OCR result's line texts and their normalised boxes (fewer boxes than lines when the engine gave none)."""
     txts = list(getattr(res, "txts", None) or [])
-    boxes = list(getattr(res, "boxes", None) if getattr(res, "boxes", None) is not None else [])
+    quads = list(getattr(res, "boxes", None) if getattr(res, "boxes", None) is not None else [])
+    if not quads:
+        return txts, []
     w, h = _image_size(f)
+    return txts, [_norm_box(q, w, h) for q in quads[: len(txts)]]
+
+
+def _ocr_hits(eng, f, t: float, role: str, scan_args: tuple, window: tuple[float, float]) -> list[dict]:
+    txts, boxes = ocr_lines(eng(str(f)), f)
+    span = [round(window[0], 3), round(window[1], 3)]
     found: set[tuple[str, str]] = set()
     hits = []
     for k, line in enumerate(txts):  # per line: the hit gets the line's box (what the render blurs)
-        box = _norm_box(boxes[k], w, h) if k < len(boxes) else None
+        box = boxes[k] if k < len(boxes) else None
         for hit in scan_text(line, *scan_args):
             found.add((hit["rule"], hit["match"]))
-            hits.append(dict(hit, source="ocr", rush=role, src_t=round(t, 3), span=[round(window[0], 3), round(window[1], 3)]))
+            hits.append(dict(hit, source="ocr", rush=role, src_t=round(t, 3), span=span))
             if box:
                 hits[-1]["box"] = box
-    for hit in scan_text(" ".join(txts), *scan_args):  # patterns that cross lines: no box, so not blurrable
-        if (hit["rule"], hit["match"]) not in found:
+    for run_ in wrapped_runs(txts, boxes):  # patterns that cross a wrapped line
+        text, starts = "", []
+        for k in run_:
+            starts.append(len(text) + (1 if text else 0))
+            text = f"{text} {txts[k]}" if text else txts[k]
+        for hit in scan_text(text, *scan_args):
+            if (hit["rule"], hit["match"]) in found:
+                continue
+            found.add((hit["rule"], hit["match"]))
             hits.append(dict(hit, source="ocr", rush=role, src_t=round(t, 3)))
+            at = text.find(hit["match"])
+            on = [k for k, s in zip(run_, starts, strict=True) if s < at + len(hit["match"]) and s + len(txts[k]) > at]
+            if at >= 0 and len(boxes) >= len(txts) and all(boxes[k] for k in on):  # boxed: blurrable like a line hit
+                hits[-1].update(span=span, box=_union([boxes[k] for k in on]))
     return hits
 
 

@@ -298,6 +298,9 @@ why.
   evidence or text that remains too small at `screen.max_zoom` does not stop a hands-off run.
 - `no_os_chrome`: sampled master frames on screen segments contain no detected browser/OS chrome. This is a failure;
   the default `screen.crop_chrome = true` means a hands-off rerun from moves performs the crop again.
+  OS chrome is recognised by what it shows: a clock, browser or menu words, or a busy edge strip (a dock or taskbar).
+  A busy edge strip that OCR reads app words in (a web app's own side nav or bottom tab bar) is the app, not chrome;
+  without OCR (no Tesseract) a busy strip still counts.
 
 ## How to drive it
 
