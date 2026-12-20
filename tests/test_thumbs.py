@@ -502,12 +502,14 @@ _CONCEPTS = [
         "idea": "raw frames become finished thumbnails",
         "claim": "distinct real frames",
         "layout": "before_after",
-        "scene": "a finished glossy blue ball on a plain orange background",
-        "before": "a rough grey clay ball on a plain orange background",
+        "scene": "a finished glossy blue vase on a plain orange background",
+        "before": "a rough grey clay vase on a plain orange background",
         "person": "none",
         "words": "real frames",
     },
 ]
+
+_CONCEPTS.append({**_CONCEPTS[0], "scene": "a clock on a bright red wall", "words": "distinct layouts"})
 
 
 class _FixedScene:
@@ -543,9 +545,10 @@ class _FixedScene:
 
 def _staged_run(ctx_factory, tmp_path, monkeypatch, concepts, faces=None, **values):  # noqa: ANN001, ANN202
     from rushes.generate import providers
+    from rushes.llm import TierAnswer
     from rushes.pipeline import load_stages, run_stage
     from rushes.stages import thumbnails as thumbnail_stage
-    from rushes.thumbs.concept import ConceptResult
+    from rushes.thumbs import concept as concept_module
 
     fixed = _FixedScene()
     providers.register(fixed, replace=True)
@@ -553,11 +556,17 @@ def _staged_run(ctx_factory, tmp_path, monkeypatch, concepts, faces=None, **valu
     MATTE.register(engine)
     seen = []
 
-    def fake_concepts(_cfg, request):  # noqa: ANN001, ANN202
-        seen.append(request)
-        return ConceptResult(list(concepts), "local") if concepts else ConceptResult([], "fallback", [], "no model tier answered")
+    def fake_tier(cfg, system, user, schema, check, **kwargs):
+        seen.append(user)
+        if not concepts:
+            return TierAnswer(None, None, "no model tier answered")
+        reply = {"schema": concept_module.SCHEMA_ID, "concepts": concepts}
+        assert not check(reply)
+        return TierAnswer(reply, "local", "ok", [{"tier": "local", "ok": True}])
 
-    monkeypatch.setattr(thumbnail_stage, "write_concepts", fake_concepts)
+    monkeypatch.setattr(concept_module, "ask_tiers", fake_tier)
+    monkeypatch.setattr(thumbnail_stage, "write_creative", lambda *args: thumbnail_stage.CreativeResult(None, "fallback"))
+    values["thumbnails.creative.provider"] = "auto"
     monkeypatch.setattr(thumbnail_stage, "detect_faces", faces or (lambda image: []))
     try:
         ctx = _stage_ctx(ctx_factory, tmp_path, face=True, **{"matte.engine": "matte/fake-staged", **values})
@@ -574,7 +583,7 @@ def test_staged_scenes_are_the_default_when_a_scene_generator_runs(ctx_factory, 
     doc = json.loads(ctx.o("thumbnails.json").read_text())
     assert doc["staged"]["used"] and "local:fixed-scene" in doc["staged"]["reason"]
     assert [card["layout"] for card in cards] == ["scene", "before_after", "scene"]
-    assert "distinct real frames" in requests[0].transcript_excerpt  # the concept step reads the whole video
+    assert "distinct real frames" in requests[0]  # the concept step reads the whole video
     scene, pair = cards[0], cards[1]
     assert scene["staged"]["side"] in ("left", "right") and scene["cutout"] is not None  # the real cut-out
     assert scene["staged"]["scenes"]["scene"]["provider"] == "local:fixed-scene"
@@ -645,3 +654,37 @@ def test_temperature_plate_follows_words_and_measured_colour(tmp_path):
     assert _temperature_plate(plates, "a", cold) == "b"
     del plates["b"]
     assert _temperature_plate(plates, "a", cold) == "a"
+
+
+@ffmpeg_only
+@pytest.mark.parametrize("limited", [False, True])
+def test_missing_scenes_use_real_recipe_and_rank_together(ctx_factory, tmp_path, monkeypatch, limited):
+    concepts = _CONCEPTS if limited else _CONCEPTS[:1]
+    cards, prompts, asks, _ = _staged_run(
+        ctx_factory, tmp_path, monkeypatch, concepts, **{"generate.max_per_run": 1 if limited else 0}
+    )
+    assert len(asks) == (1 if limited else 3)
+    assert len(prompts) == 1
+    assert cards[0]["staged"]["concept"] == concepts[0]
+    assert len({card["text"].lower() for card in cards}) == 3
+    assert sorted(card["score"]["rank"] for card in cards) == [1, 2, 3]
+    for card in cards[1:]:
+        assert "frame-and-plate" in card["notices"][-1]
+        assert ("max_per_run" if limited else "distinct concepts") in card["notices"][-1]
+        assert "duplicate_distance" in card["gate_results"] and Path(card["file"]).exists()
+    assert all(len(card["creative"]["attempts"]) == len(asks) for card in cards)
+
+
+@ffmpeg_only
+def test_plate_failure_recomposes_without_more_generation(ctx_factory, tmp_path, monkeypatch):
+    def unavailable(*args, **kwargs):
+        raise ValueError("plate unavailable")
+
+    monkeypatch.setattr("rushes.stages.thumbnails._offered_assets", unavailable)
+    cards, prompts, _, _ = _staged_run(ctx_factory, tmp_path, monkeypatch, _CONCEPTS[:1])
+    assert len(cards) == 3 and len(prompts) == 1
+    for card in cards[1:]:
+        assert "repeated the best" in card["notices"][0]
+        assert "plate unavailable" in card["notices"][0]
+        assert card["staged"]["scenes"] == cards[0]["staged"]["scenes"]
+        assert card["source_t"] != cards[0]["source_t"] or "no different presenter frame available" in card["notices"]

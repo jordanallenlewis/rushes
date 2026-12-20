@@ -683,6 +683,7 @@ def _ask_codex(
     request: CreativeRequest,
     timeout_s: float,
     *,
+    retries: int = 1,
     validate: Callable[[Any, CreativeRequest], list[str]] | None = None,
     select: Callable[[dict[str, Any], CreativeRequest], dict[str, Any] | None] | None = None,
 ) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
@@ -699,7 +700,7 @@ def _ask_codex(
         return None, [{"tier": "cli:codex", "ok": False, "error": f"refused before any outbound call: {why}"}]
     attempts: list[dict[str, Any]] = []
     message = user
-    for attempt in range(2):
+    for attempt in range(retries + 1):
         with tempfile.TemporaryDirectory(prefix="rushes-thumb-creative-") as temp:
             workdir = Path(temp)
             output = workdir / "creative.json"

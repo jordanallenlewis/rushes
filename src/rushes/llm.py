@@ -160,7 +160,7 @@ class Provider:
 
         def post(doc: dict) -> dict:
             req = urllib.request.Request(f"{base}/chat/completions", data=json.dumps(doc).encode(), headers=headers)
-            with opener.open(req, timeout=int(self.cfg.get("timeout", 300))) as r:
+            with opener.open(req, timeout=float(self.cfg.get("timeout", 300))) as r:
                 return json.loads(r.read())["choices"][0]
 
         try:
@@ -482,6 +482,14 @@ class TierAnswer:
         return f"the {self.tier} tier{at} (model {self.model or 'default'})"
 
 
+@dataclass
+class TierBudget:
+    """Shared proposal calls and monotonic deadline for callers managing their own repairs."""
+
+    remaining: int
+    deadline: float
+
+
 def ask_tiers(
     cfg: dict[str, Any],
     system: str,
@@ -492,6 +500,7 @@ def ask_tiers(
     label: str = "llm",
     prefer_hosted: bool = False,
     retries: int = 1,
+    budget: TierBudget | None = None,
 ) -> TierAnswer:
     """Ask each tier in order for a proposal that passes ``schema`` and ``check`` (one repair round each); the first
     valid one wins. No tier, every tier down or every reply rejected: ``data`` is None and ``why`` says so."""
@@ -502,6 +511,8 @@ def ask_tiers(
     if not ts:
         return TierAnswer(None, None, f"no model tier ({note})", attempts)
     for t in ts:
+        if budget and (budget.remaining <= 0 or time.monotonic() >= budget.deadline):
+            break
         if t.url:
             up, model = probe(t.url, detect_timeout(cfg), strict=False)
             if not up:
@@ -510,9 +521,15 @@ def ask_tiers(
                 continue
             if model and not t.provider.cfg.get("model"):
                 t.provider.cfg = {**t.provider.cfg, "model": model}
+        if budget:
+            remaining = budget.deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            budget.remaining -= 1
+            t.provider.cfg = {**t.provider.cfg, "timeout": remaining, "max_retries": 0}
         model = t.provider.cfg.get("model") or None
         try:
-            got = ask_json_detail(t.provider, system, user, schema, check, retries=retries)
+            got = ask_json_detail(t.provider, system, user, schema, check, retries=0 if budget else retries)
         except LLMError as e:
             msg = str(e)[:300]
             attempts.append(
