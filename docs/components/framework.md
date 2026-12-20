@@ -30,7 +30,7 @@ Malware typosquats, 150-advisory audit open, talking-head pipeline beta, hands-o
 
 - **Tier:** plugin
 - **Licence:** MIT (Resolve itself proprietary, Studio-only scripting)
-- **Pinned:** `11.3.3`  **Update source:** `github:samuelgursky/davinci-resolve-mcp`
+- **Pinned:** `11.6.0`  **Update source:** `github:samuelgursky/davinci-resolve-mcp`
 - **Repo:** https://github.com/samuelgursky/davinci-resolve-mcp
 - **Install:** `optional finishing plugin on a PC with Resolve Studio`
 - **Used by:** export  **Formats:** all  **Hardware:** cuda, apple

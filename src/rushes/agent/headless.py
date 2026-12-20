@@ -111,13 +111,13 @@ class HeadlessCLI:
                 events.append(ev)
                 if on_event:
                     on_event(ev)
+            rc = p.wait()
             finished = True
         finally:  # a failing consumer, Ctrl-C or the timeout never leaves the agent (or its MCP server) running
             watchdog.cancel()
             if not finished:
                 procs.stop_group(p)
             p.stdout.close()
-        rc = p.wait()
         procs.forget(p)
         writer.join(timeout=5)
         res = result(events, rc)

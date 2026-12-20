@@ -8,6 +8,7 @@ corner of the screen, filler words trimmed and chapters in the description.
 - A screen recording with your voice, and optionally a camera file (any file whose name contains `cam`).
 - Rushes installed with `matte` and `ocr`: `pipx install "rushes[asr,align,face,matte,ocr]"` (set up FFmpeg first, see
   [install](../how-to/install.md)).
+- The core models downloaded once: `rushes models fetch --core` (about 400 MB; the matte and OCR steps need them).
 
 ## Steps
 
