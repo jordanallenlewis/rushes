@@ -338,3 +338,26 @@ def test_every_outbound_call_is_registered_and_gated():
             for part in qual.split("."):
                 obj = getattr(obj, part)
             assert "refusal(" in inspect.getsource(obj), how
+
+
+@pytest.mark.parametrize(("code", "report"), [(1, ""), (2, "[]"), (0, ""), (0, "{}"), (0, "null"), (0, "[{}]")])
+def test_gitleaks_rejects_failed_or_invalid_reports(monkeypatch, code, report):
+    import subprocess
+
+    from rushes import detect
+
+    monkeypatch.setattr(detect, "which", lambda name: name)
+    monkeypatch.setattr(detect.subprocess, "run", lambda *a, **kw: subprocess.CompletedProcess([], code, report))
+    assert detect.gitleaks_scan("clean") == ([], "failed")
+
+
+def test_gitleaks_accepts_valid_reports(monkeypatch):
+    import subprocess
+
+    from rushes import detect
+
+    monkeypatch.setattr(detect, "which", lambda name: name)
+    reports = iter(["[]", json.dumps([{"RuleID": "demo", "Secret": "example value"}])])
+    monkeypatch.setattr(detect.subprocess, "run", lambda *a, **kw: subprocess.CompletedProcess([], 0, next(reports)))
+    assert detect.gitleaks_scan("clean") == ([], "ran")
+    assert detect.gitleaks_scan("example value") == ([{"kind": "secret", "rule": "gitleaks:demo", "match": "example ..."}], "ran")

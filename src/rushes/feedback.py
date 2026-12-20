@@ -52,6 +52,7 @@ from __future__ import annotations
 
 import copy
 import math
+import os
 import time
 from pathlib import Path
 from typing import Any, Callable
@@ -882,6 +883,9 @@ def apply_to_run(ctx: Any, base_profile: Any, *, force: bool = False, dry_run: b
 
     take, run = Path(ctx.take), Path(ctx.outdir)
     doc = load(take)
+    agent = os.environ.get("RUSHES_AGENT_GUARD") == "1"
+    if agent and any(n.get("scope") == "always" for n in doc.get("notes") or []):
+        raise RushesError("usage", 'agent sessions cannot apply "always" notes', fix="apply them yourself in a terminal")
     with RunLock(run), EditsLock(take, shared=False):  # edits.json is the take's: every profile shares it
         pack = review_pack.build(
             run,
@@ -931,7 +935,7 @@ def apply_to_run(ctx: Any, base_profile: Any, *, force: bool = False, dry_run: b
             if n["status"] == "applied"
         ]
         np_ = notes_log_path(base_profile.name)
-        nlog = read_artifact(np_, "notes_log") if np_.exists() else {"videos": {}}
+        nlog = read_artifact(np_, "notes_log") if not agent and np_.exists() else {"videos": {}}
         nlog_new, repeats = notes.record(nlog, str(take.resolve()), doc.get("notes") or [], now(), locks)
         written = res["always"]
         if not dry_run:
@@ -940,7 +944,7 @@ def apply_to_run(ctx: Any, base_profile: Any, *, force: bool = False, dry_run: b
                 write_artifact(ep, "edits", new)
             if recs:
                 write_artifact(lp, "feedback_log", {"applied": [*(log.get("applied") or []), *recs]})
-            if doc.get("notes") and nlog_new["videos"] != nlog["videos"]:
+            if not agent and doc.get("notes") and nlog_new["videos"] != nlog["videos"]:
                 np_.parent.mkdir(parents=True, exist_ok=True)
                 write_artifact(np_, "notes_log", nlog_new)
     conflicts = [f"{c['id']}: {c['message']} (rev {c['pinned']} -> {c['now']}); not applied" for c in res["conflicts"]]

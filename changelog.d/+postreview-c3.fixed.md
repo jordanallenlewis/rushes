@@ -1,0 +1,1 @@
+Rushes now keeps model credentials scoped to their provider, hides sensitive URL details in doctor, and withholds agent results when scanning or transcription fails. Agent timeouts cover process exit, feedback stays local to the take in agent sessions, and hosted feedback proposals use the take’s privacy checks.
