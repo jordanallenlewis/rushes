@@ -43,7 +43,7 @@ from ..templates import resolve as resolve_template
 from ..timeline import frame_pieces, from_dicts, master_offset_s, planned_bumpers, to_output
 from ..util import jload, jsave, log, mmss, run, stderr_of, which
 
-CUT_FLAGS = {"retake", "filler", "editor", "fragment", "false_start", "tangent", "aside_to_editor", "scan"}
+CUT_FLAGS = {"retake", "other_take", "filler", "editor", "fragment", "false_start", "tangent", "aside_to_editor", "scan"}
 
 
 def build_pieces(words: list[dict], kept_sids: set[int], sents: list[dict], E: dict) -> list[dict]:

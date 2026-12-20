@@ -502,6 +502,28 @@
         }
       ],
       "description": "the sentence (id) copied to the head of the edit, whatever cut.cold_open says; off: none"
+    },
+    "takes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "line",
+          "t"
+        ],
+        "properties": {
+          "line": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "t": {
+            "type": "number",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "description": "retakes.script: the take of a script line to keep, by a moment inside it (recording s)"
     }
   },
   "additionalProperties": false

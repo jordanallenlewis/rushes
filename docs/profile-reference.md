@@ -81,6 +81,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | Key | Type | Allowed | What it does |
 |---|---|---|---|
 | `main` | string |  | Glob (relative to the take folder) for the main video; empty = the largest video file (B-roll files of broll.inserts never count). |
+| `clips` | string |  | Glob for several recordings to join, in name order, into the main one (all with the same size, rate and codecs; not with ingest.cam or ingest.audio); empty = one recording. |
 | `cam` | string |  | Glob for a separate camera file (picture-in-picture layouts); empty = none. |
 | `cam_as_main_when_alone` | boolean |  | Use a file matched by ingest.cam as the main video when it is the take's only non-B-roll video. Off by default so profiles that require gameplay or screen footage still fail when only a camera file exists. |
 | `audio` | string |  | Glob for a separate audio recorder file to use as the master audio; empty = the main file's audio. |
@@ -138,6 +139,8 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `filler_words` | array |  | Words that make a sentence pure filler when it has nothing else. |
 | `editor_phrases` | array |  | Regexes for talk aimed at the editor ("let me say that again"); matching sentences are cut. |
 | `cut_fragments` | boolean |  | Also cut 1-3 word fragments that do not end a sentence. |
+| `script` | string |  | A text file in the take folder with the script or its key lines, one per text line: one take of each line is kept and the others are cut (edits.json takes chooses by hand). Empty = no script. |
+| `script_pick` | string | `last`, `best` | Which take of a script line to keep: last (the last complete one) or best (the complete one with the fewest fillers, restarts, other words and long pauses and the steadiest level; equal: the last). |
 | `llm` | boolean |  | Ask the configured LLM to flag false starts and tangents too (validated; deterministic flags always win). |
 
 ## [plan]

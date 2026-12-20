@@ -38,6 +38,7 @@ auto_fetch_core = false
 
 [ingest]
 main = ""
+clips = ""                   # several recordings to join in name order, e.g. "line*"
 cam = ""
 cam_as_main_when_alone = false
 audio = ""
@@ -81,6 +82,8 @@ editor_phrases = [
   "\\bredo (that|this)\\b",
 ]
 cut_fragments = false
+script = ""                  # a text file in the take folder, one line each: keep one take per line
+script_pick = "last"         # or best
 llm = false
 
 [plan]

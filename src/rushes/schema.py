@@ -227,6 +227,12 @@ SPEC: dict[str, dict[str, tuple]] = {
             "broll.inserts never count).",
             {},
         ),
+        "clips": (
+            S,
+            "Glob for several recordings to join, in name order, into the main one (all with the same size, rate and "
+            "codecs; not with ingest.cam or ingest.audio); empty = one recording.",
+            {},
+        ),
         "cam": (S, "Glob for a separate camera file (picture-in-picture layouts); empty = none.", {}),
         "cam_as_main_when_alone": (
             B,
@@ -341,6 +347,18 @@ SPEC: dict[str, dict[str, tuple]] = {
             {"items": {"type": S}},
         ),
         "cut_fragments": (B, "Also cut 1-3 word fragments that do not end a sentence.", {}),
+        "script": (
+            S,
+            "A text file in the take folder with the script or its key lines, one per text line: one take of each line "
+            "is kept and the others are cut (edits.json takes chooses by hand). Empty = no script.",
+            {},
+        ),
+        "script_pick": (
+            S,
+            "Which take of a script line to keep: last (the last complete one) or best (the complete one with the fewest "
+            "fillers, restarts, other words and long pauses and the steadiest level; equal: the last).",
+            {"enum": ["last", "best"]},
+        ),
         "llm": (
             B,
             "Ask the configured LLM to flag false starts and tangents too (validated; deterministic flags always win).",
