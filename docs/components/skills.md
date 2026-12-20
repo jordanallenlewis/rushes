@@ -54,7 +54,7 @@ Deep (87 files in hyperframes) with scripts and tests.
 
 - **Tier:** core (flags: telemetry)
 - **Licence:** MIT
-- **Pinned:** `0.1.1489`  **Update source:** `github:Forward-Future/scarlet`
+- **Pinned:** `0.1.1514`  **Update source:** `github:Forward-Future/scarlet`
 - **Repo:** https://github.com/Forward-Future/scarlet  **Home:** https://github.com/Forward-Future/scarlet
 - **Install:** `vendor as editorial doctrine text with attribution (rewrite tool calls for Rushes)`
 - **Used by:** plan, audio, screen  **Formats:** talking-head, screen-tutorial, podcast, vlog  **Hardware:** cpu
