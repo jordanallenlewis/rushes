@@ -860,6 +860,8 @@ def _remote_request_cache_material(req: object, backend: str, params: dict, adve
 
 
 birefnet.cache_material = _cache_material  # type: ignore[attr-defined]
+# the part of the material that is engine code, not a device's choice: a finished stage's record never keeps an old one
+birefnet.code_material = {"alpha_health": ALPHA_HEALTH_VERSION}  # type: ignore[attr-defined]
 birefnet.request_cache_material = _request_cache_material  # type: ignore[attr-defined]
 birefnet.remote_cache_material = _remote_cache_material  # type: ignore[attr-defined]
 birefnet.remote_request_cache_material = _remote_request_cache_material  # type: ignore[attr-defined]

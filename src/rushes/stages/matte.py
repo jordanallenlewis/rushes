@@ -777,7 +777,7 @@ def _key_values(ctx: Ctx, values: dict) -> dict:
     if raw != "auto":
         return values  # a method named outright runs whatever the engine
     try:
-        engine_id = ctx.engines.select("matte", probe=True).manifest.id
+        engine_id = ctx.chosen_engine or ctx.engines.select("matte", probe=True).manifest.id
     except Exception:  # noqa: BLE001 - no engine here: the stage fails at run time; keep the raw value in the key
         return values
     method = resolve_refine(values["matte.refine"], engine_id)

@@ -198,6 +198,16 @@ PERFORMANCE_MATERIAL = frozenset({"inference_batch", "inference_batch_limit", "f
 DIAGNOSTIC_KEYS = frozenset({"worker_inference_batches", "ran"})  # `run_diagnostics` keys of a stage's engine record
 
 
+def material_fingerprint(m: Manifest, backend: str, material: dict[str, Any]) -> str:
+    """`engine_fingerprint` with the engine's output-affecting choices (`engine_cache_material`) folded in."""
+    base = engine_fingerprint(m, backend)
+    material = {k: v for k, v in material.items() if k not in PERFORMANCE_MATERIAL}
+    if not material:
+        return base
+    blob = {"engine": base, "material": material}
+    return hashlib.sha256(json.dumps(blob, sort_keys=True).encode()).hexdigest()[:16]
+
+
 def engine_cache_material(engine: Any, backend: str, *, params: dict[str, Any] | None = None, req: Any = None) -> dict[str, Any]:
     """Deterministic, backend-specific engine choices outside profile params (precision; an inference batch size is
     carried too, but `PERFORMANCE_MATERIAL` keeps it out of fingerprints)."""
@@ -516,14 +526,8 @@ class BoundEngine:
         engine that depends on an external program's version folds it into ``version``.
         """
         b = backend or self.backend
-        base = engine_fingerprint(self.manifest, b)
         params = self.params(ctx, b, record=False) if ctx is not None else None
-        material = engine_cache_material(self.engine, b, params=params, req=req)
-        material = {k: v for k, v in material.items() if k not in PERFORMANCE_MATERIAL}
-        if not material:
-            return base
-        blob = {"engine": base, "material": material}
-        return hashlib.sha256(json.dumps(blob, sort_keys=True).encode()).hexdigest()[:16]
+        return material_fingerprint(self.manifest, b, engine_cache_material(self.engine, b, params=params, req=req))
 
     def record(self, ctx: Ctx) -> dict[str, Any]:
         """This stage's in-memory record in ``ctx.state`` (merged into state.json by the runner)."""

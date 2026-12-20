@@ -112,8 +112,9 @@ Rushes runs models on one GPU at a time. On a machine with several, it uses the 
 
 A device chosen this way is waited for, not replaced (`hardware.missing = "stop"`): if it is gone when a run starts, and
 only the CPU is left for the model stages, the run ends before any work and names the device. Bring it back, choose
-again, or go on once without it: `rushes run <take> --set hardware.missing=fallback`. A profile that names a GPU itself
-keeps the default, `"fallback"`: the run goes on with a warning.
+again, or go on once without it: `rushes run <take> --set hardware.missing=fallback`. Model stages that are already
+finished do not need the device, so a run that only has other work left goes on without it. A profile that names a GPU
+itself keeps the default, `"fallback"`: the run goes on with a warning.
 
 ## Per-stage backends
 
