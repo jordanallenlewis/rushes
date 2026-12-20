@@ -317,3 +317,57 @@ def test_compute_only_profile_changes_keep_every_stage_key_identical(tmp_path):
     for stage in load_stages().values():
         key_stage = replace(stage, inputs=[], tool=None, engine=None, key_values=None)
         assert cache_key(a, key_stage) == cache_key(b, key_stage), stage.name
+
+
+def test_failed_checks_reach_run_events_status_and_qa(tmp_path, monkeypatch, capsys):
+    from rushes.events import validate
+    from rushes.stages import qa
+
+    def gates(r):
+        r.gates.update(no_black=False, screen_readable=False, no_freeze=False)
+        r.warn_only.add("no_freeze")
+        r.info.update(black_runs=[[23, 25]], screen={"text_height_share": 0.009, "minimum_text_height_share": 0.012})
+        r._arts["work/edl.json"] = {"fps": 30}
+
+    monkeypatch.setattr(qa, "GATE_FAMILIES", [gates])
+    monkeypatch.setattr(qa, "probe", lambda path: {"format": {"duration": 40}})
+    monkeypatch.setattr(qa, "_engines", lambda r: {})
+    monkeypatch.setattr(qa, "contact_sheet", lambda *a: None)
+    take = tmp_path / "take"
+    take.mkdir()
+    run = take / "_rushes" / "talking-head"
+    args = ["run", str(take), "--only", "qa", "--set", "qa.warn_only=[]"]
+    assert main([*args, "--json"]) == 1
+    env = json.loads(capsys.readouterr().out)
+    assert env["error"]["kind"] == "gate_failed", env
+    checks = env["data"]["failed_checks"]
+    assert [c["id"] for c in checks] == ["no_black", "screen_readable"]
+    assert checks[1]["value"] == 0.009 and checks[1]["limit"] == 0.012
+    events = [json.loads(line) for line in (run / "work/events.ndjson").read_text().splitlines()]
+    error = next(e for e in events if e["type"] == "error")
+    validate(error)
+    assert error["failed_checks"] == checks
+    assert main(["qa", str(take), "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["data"]["failed_checks"] == checks
+    assert main(args) == 1
+    stderr = capsys.readouterr().err
+    assert all(c["sentence"] in stderr for c in checks)
+
+    def changed(*extra):
+        assert main(["status", str(take), "--json", *extra]) == 0
+        return json.loads(capsys.readouterr().out)["data"]["qa_inputs_changed"]
+
+    assert not changed()
+    assert changed("--set", "cut.max_pause=1.234")
+    (take / "feedback.json").write_text("{}")
+    assert changed()
+    (take / "feedback.json").unlink()
+    assert not changed()
+    (take / "take.mp4").touch()
+    assert changed()
+    (take / "take.mp4").unlink()
+    (take / "edits.json").write_text(json.dumps({"profile": {"cut.max_pause": 0.9}}))
+    assert changed()
+    (take / "edits.json").unlink()
+    monkeypatch.setattr("rushes.__version__", "next")
+    assert changed()

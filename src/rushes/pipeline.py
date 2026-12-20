@@ -230,11 +230,13 @@ class StageFailed(RushesError):
         title: str = "",
         detail: str = "",
         reportable: bool = False,
+        failed_checks: list[dict] | None = None,
     ):
         super().__init__(kind, message, fix=fix)
         self.title = title
         self.detail = detail
         self.reportable = reportable
+        self.failed_checks = failed_checks
 
 
 _FAILURE_TASKS = {
@@ -278,7 +280,10 @@ def failure_fields(stage: str, kind: str, error: RushesError | None = None) -> d
         "gate_failed": "The result did not pass a quality check.",
         "internal": "An unexpected error interrupted the edit.",
     }.get(kind, "Rushes stopped before this part of the edit was ready.")
-    return {"title": title, "detail": detail, "reportable": kind == "internal" or bool(failure and failure.reportable)}
+    fields = {"title": title, "detail": detail, "reportable": kind == "internal" or bool(failure and failure.reportable)}
+    if failure and failure.failed_checks:
+        fields["failed_checks"] = failure.failed_checks
+    return fields
 
 
 @dataclass
@@ -728,6 +733,23 @@ def _record_produced(ctx: Ctx, name: str, key: str, before: dict[str, list[int]]
         write_artifact(state_path(ctx), "state", st)
 
 
+def qa_inputs(take: Path, profile: Profile) -> str | None:
+    """A cheap comparison for status, using the rush hash memo's file identity without rereading videos."""
+    from . import __version__  # noqa: PLC0415
+
+    files = {}
+    try:
+        for path in take.iterdir():
+            if path.name.startswith(".") or path.is_symlink() or not path.is_file():
+                continue
+            stat = path.stat()
+            files[path.name] = (stat.st_size, stat.st_mtime_ns, stat.st_ino)
+    except OSError:
+        return None
+    inputs = (__version__, profile.values, profile.platforms, files)
+    return hashlib.sha256(json.dumps(inputs, sort_keys=True, default=str).encode()).hexdigest()
+
+
 def state_path(ctx: Ctx) -> Path:
     return ctx.outdir / "state.json"
 
@@ -767,7 +789,7 @@ def mark(ctx: Ctx, name: str, status: str, **info: Any) -> None:
         st = load_state(ctx)
         s = st["stages"].setdefault(name, {})
         s.pop("planned_key", None)  # set again only by a run whose result is keyed by a fallback (run_stage)
-        for attr in ("title", "detail", "reportable"):
+        for attr in ("title", "detail", "reportable", "failed_checks", "qa_inputs"):
             s.pop(attr, None)
         s.update(status=status, at=now(), **info)
         st["history"].append(
@@ -911,6 +933,8 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
         log(f"{st.name}: done in {secs}s")
         ctx.events.done("miss")
     else:
+        if st.name == "qa" and info.get("failed_checks"):
+            info["qa_inputs"] = qa_inputs(ctx.take, ctx._shared.get("saved_profile", ctx.profile))
         mark(ctx, st.name, "failed", key=None, secs=secs, error=err or "", **info)
         log(f"{st.name}: FAILED in {secs}s")
         ctx.events.error(
@@ -920,6 +944,7 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
             title=info["title"],
             detail=info["detail"],
             reportable=info["reportable"],
+            failed_checks=info.get("failed_checks"),
         )
     return ok
 

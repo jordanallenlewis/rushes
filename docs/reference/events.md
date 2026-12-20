@@ -75,7 +75,7 @@ Every event has `schema`, `type`, `seq`, `t` (Unix seconds), `run` and `stage` (
 | `considering` | agent mind: `message` (what is being decided), `candidates`, `criteria`, `scores` (one per candidate) |
 | `decided` | agent mind: `message`, `reason`, `chosen` (null: nothing placed), `rejected`, `confidence` (0-1), `decision_id` (the R2 id, e.g. `move:0123456789`) |
 | `done` | `secs`, `cache`: `hit` (cached result reused), `miss` (the stage ran), `skip` (`stages.skip`); `note` |
-| `error` | `kind` (an [error kind](cli.md#error-kinds-and-exit-codes)), `message`, `fix`, `secs` |
+| `error` | `kind` (an [error kind](cli.md#error-kinds-and-exit-codes)), `message`, `fix`, `secs`, optional [`failed_checks`](cli.md#commands) with the full list of failed checks |
 | `run_end` | `ok`, `failed` (the stage, or `null`), `secs`; when the run could not start: `kind` (`locked`), `message`, `fix` |
 
 New optional fields may be added within version 1. A change to an existing field, or a new required field, means

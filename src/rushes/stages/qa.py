@@ -77,7 +77,8 @@ from ..contract import RushesError
 from ..exposure import decide as exposure_decide
 from ..exposure import decode_frame, measure_arrays, sample_times
 from ..exposure_match import cut_steps
-from ..gatehelp import failure, plain_detail, track_hint
+from ..failed_checks import check_summary, failed_checks
+from ..gatehelp import failure, track_hint
 from ..intro import speech_floor_db
 from ..lint import MIN_FLASH_S, caption_timing, lint_text
 from ..media import count_frames, detect_runs, probe, video_stream
@@ -1350,12 +1351,15 @@ def screen_master_gates(r: QARun) -> None:
     offset = master_offset_s(r.edl, r.master_json)
     picks = np.linspace(0, len(visible) - 1, min(7, len(visible))).round().astype(int)
     times = [offset + (a + b - 1) / (2 * r.fps) for a, b in (visible[i] for i in picks)]
-    frames = [f for t in times if (f := _screen_sample(r.master, t)) is not None]
+    samples = [(t, f) for t in times if (f := _screen_sample(r.master, t)) is not None]
+    frames = [f for _, f in samples]
     box_sets = []
     for frame in frames:
         boxes, _engine = ocr_boxes(frame)
         box_sets.append(boxes)
     gates, info = frame_gates(frames, box_sets)
+    if info.get("chrome_indices"):
+        info["chrome_time"] = samples[info["chrome_indices"][0]][0]
     r.gates.update(gates)
     r.info["screen"] = info | {
         "content_rect": doc.get("content_rect"),
@@ -3399,6 +3403,18 @@ def qa(ctx: Ctx) -> None:
         contact_sheet(str(F), str(ctx.o("contact.jpg")), r.duration)
         ctx.events.preview(ctx.o("contact.jpg"))
     res = {"pass": not failed, "gates": g, "failed": failed, "warned": warned, "info": info, "file": str(F), **_engines(r)}
+    if failed:
+        res["failed_checks"] = failed_checks(
+            failed,
+            info,
+            Q,
+            offset=master_offset_s(r.edl, r.master_json),
+            fps=r.fps,
+            duration=r.duration,
+            platforms=ctx.profile.platforms,
+            size=r.size,
+            profile=ctx.profile.name,
+        )
     if r.notices:
         res["notices"] = r.notices
     write_artifact(ctx.o("qa.json"), "qa", res)
@@ -3414,5 +3430,10 @@ def qa(ctx: Ctx) -> None:
                 ctx._shared["qa_heal"] = heal
         msg, fix = failure("QA", failed, _facts(r), "details: out/qa.json; nothing made from a failing master can be published")
         raise StageFailed(
-            msg, kind="gate_failed", fix=fix + " Then re-run.", title="The final check failed", detail=plain_detail(failed[0])
+            msg,
+            kind="gate_failed",
+            fix=fix + " Then re-run.",
+            title="The final check failed",
+            detail=check_summary(res["failed_checks"]),
+            failed_checks=res["failed_checks"],
         )

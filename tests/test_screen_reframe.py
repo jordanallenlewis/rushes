@@ -384,5 +384,6 @@ def test_screen_qa_gates_readability_and_os_chrome():
     gates, _ = frame_gates([clean], [readable])
     assert gates == {"screen_readable": True, "no_os_chrome": True}
     chrome = readable + [{"text": "New Tab", "box": [30, 20, 100, 20], "confidence": 99}]
-    gates, info = frame_gates([clean], [chrome])
+    gates, info = frame_gates([clean, clean], [readable, chrome])
+    assert info["chrome_indices"] == [1]
     assert not gates["no_os_chrome"] and info["chrome_hits"]

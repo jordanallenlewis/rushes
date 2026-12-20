@@ -465,6 +465,7 @@ class Events:
         title: str = "",
         detail: str = "",
         reportable: bool = False,
+        failed_checks: list[dict] | None = None,
     ) -> None:
         with self._lock:
             s = self._current(stage)
@@ -483,6 +484,7 @@ class Events:
                 title=title or None,
                 detail=detail or None,
                 reportable=reportable or None,
+                failed_checks=failed_checks,
             )
 
     def abort(self, exc: BaseException) -> None:

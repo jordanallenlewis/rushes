@@ -287,8 +287,12 @@ function startRun(take, profile, argvList, filter) {
           { type: 'gate', stage: 'qa', gate: 'master_exists', ok: true, warn_only: false, t: base + .2 },
           { type: 'gate', stage: 'qa', gate: 'video_stream', ok: true, warn_only: false, t: base + .3 },
           { type: 'gate', stage: 'qa', gate: 'bokeh_band_range', ok: false, warn_only: false, t: base + .4 },
+          { type: 'gate', stage: 'qa', gate: 'no_os_chrome', ok: false, warn_only: false, t: base + .45 },
           { type: 'gate', stage: 'qa', gate: 'pause_floor', ok: false, warn_only: true, t: base + .5 },
-          { type: 'error', stage: 'qa', kind: 'gate_failed', message: "QA: The blur's edge band around the person is too wide or too narrow in places. (gates failed: bokeh_band_range; details: out/qa.json; nothing made from a failing master can be published)", fix: 'Lower bokeh.strength, or turn it off with bokeh.enabled = false.', t: base + .6 },
+          { type: 'error', stage: 'qa', kind: 'gate_failed', failed_checks: [
+            { id: 'bokeh_band_range', sentence: 'The blur around the person looks uneven.', time: null, value: 0.04, limit: 0.02, fixable: true, profile_key: 'bokeh.strength', command: null },
+            { id: 'no_os_chrome', sentence: 'The edges of a window are still visible at 0:23.', time: 23, value: 1, limit: 0, fixable: true, profile_key: 'screen.crop_chrome', command: null },
+          ], message: "QA: The blur's edge band around the person is too wide or too narrow in places. (gates failed: bokeh_band_range, no_os_chrome; details: out/qa.json; nothing made from a failing master can be published)", fix: 'Lower bokeh.strength, or turn it off with bokeh.enabled = false.', t: base + .6 },
           { type: 'run_end', stage: null, ok: false, failed: 'qa', t: base + .7 },
         ];
       } else {

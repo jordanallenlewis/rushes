@@ -242,3 +242,14 @@ def test_every_take_tool_reads_a_finished_clean_run(sample_run):
     for tool in ("rushes_status", "rushes_qa_result", "rushes_review", "rushes_review_pack"):
         env = tools.call_tool(tool, {"take": sample_run.take.name, "out": out}, root=root)
         assert env["ok"], (tool, env["error"])
+
+
+def test_qa_tool_includes_failed_checks(tmp_path):
+    take = _take(tmp_path, "A clean sentence.")
+    out = take / "_rushes" / "talking-head" / "out"
+    out.mkdir()
+    (out / "qa.json").write_text(json.dumps({"pass": False, "failed": ["no_freeze"], "info": {"freeze_starts": [23]}}))
+    result = _call(tmp_path, "rushes_qa_result")
+    assert result["ok"], result
+    (check,) = result["data"]["failed_checks"]
+    assert check["id"] == "no_freeze" and check["time"] == 23 and "0:23" in check["sentence"]

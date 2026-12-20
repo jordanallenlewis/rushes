@@ -1,4 +1,5 @@
 import type { RunView } from './runModel';
+import type { FailedCheck } from './types';
 
 export interface RemedyAction {
   label: string;
@@ -107,6 +108,20 @@ export function remedyFor(failedGates: string[], failedStage: string | null, r: 
   }
   const from = failedStage ?? 'qa';
   return { primary: action('Try again', from, [], r, lastSecs), fallback: null };
+}
+
+/** Use a preset only if it targets the setting the server named. A bare retry needs changed inputs. */
+export function checkRemedy(checks: FailedCheck[], gates: string[], r: RunView, lastSecs: Record<string, number>) {
+  const repair = checks.slice(0, 3).find((c) => c.profile_key || c.rerun_from || c.command);
+  if (repair?.rerun_from && !repair.profile_key) {
+    const from = repair.rerun_from;
+    return { remedy: { primary: action(`Re-run from ${plainStage(from)}`, from, [], r, lastSecs), fallback: null } };
+  }
+  const preset = remedyFor(repair ? [repair.id] : gates, 'qa', r, lastSecs);
+  if (preset.primary.set.some((entry) => !checks.length || entry.split('=')[0] === repair?.profile_key)) {
+    return { remedy: preset };
+  }
+  return { remedy: null, repair };
 }
 
 export function costLine(action: RemedyAction): string {

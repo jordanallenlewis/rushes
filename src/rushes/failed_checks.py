@@ -1,0 +1,257 @@
+"""Turn QA evidence into viewer sentences and structured checks. Times are seconds in the master."""
+
+from __future__ import annotations
+
+import math
+import re
+import shlex
+from typing import Any
+
+from .gatehelp import explain, lookup, plain_detail
+from .lint import MIN_FLASH_S
+
+# Only these paths refer to edit time. Add the lead-in exactly once.
+_EDIT_TIMES = {
+    "subject_step": "subject_step.t",
+    "card_broll_text": "card_broll_text.covered.0.t0",
+    "overlay_geometry_stable": "overlay_geometry.unplanned.0.at",
+    "overlay_overlap": "overlays.overlaps.0.t0",
+    "overlay_captions": "overlays.caption_hits.0.t0",
+    "caption_sentences": "caption_sentences.crossing.0.t0",
+    "caption_broll_text": "caption_broll_text.covered.0.t0",
+    "caption_legibility": "caption_legibility.illegible.0.at",
+    "caption_band": "caption_band.drift.0.t0",
+    "captions_no_fillers": "disfluency.fillers.0.t",
+    "edit_no_doubles": "disfluency.doubles.0.t",
+    "sfx_clear_of_speech": "sfx_clear_of_speech.on_speech.0.span.0",
+    "end_card_clear_of_speech": "end_card_clear_of_speech.card_s",
+    "broll_overlays_fade": "broll_overlay_fades.0.t",
+}
+_MASTER_TIMES = {
+    "no_os_chrome": "screen.chrome_time",
+    "no_black": "black_runs.0.0",
+    "no_freeze": "freeze_starts.0",
+    "no_blank_frames": "blank_frames.first.0.time",
+    "privacy_reocr": "privacy_reocr.hits.0.t",
+    "sting_clear_of_speech": "sting_clear_of_speech.boundary_s",
+    "end_card_music": "end_card_music.card_s.0",
+}
+_EDIT_FRAMES = {
+    "moves_jump_cuts": "moves.same_framing_cuts.0",
+    "moves_cut_step": "moves.jarring_cuts.0",
+    "moves_soft_pose": "moves.mixed_pose_dissolves.0",
+    "overlays_not_blank": "overlays.not_blank.blank.0.frame_index",
+}
+_MASTER_FRAMES = {
+    "tail_continuity": "tail_continuity.jumps.0.frame",
+    "broll_no_flash": "broll_flash_frames.0",
+    "insert_start_jump": "insert_edges.insert_start.frame",
+}
+# (measurement, limit) in the same units. qa.* comes from the profile used for this run.
+_MEASURES = {
+    "frame_count": ("frame_count.value", "frame_count.expected"),
+    "audio_offset": ("audio_offset_ms.value", "audio_offset_ms.tolerance"),
+    "lip_sync": ("lip_sync.render_shift_ms", "lip_sync.tolerance_ms"),
+    "true_peak": ("loudness.TP", "qa.max_true_peak"),
+    "no_clipping": ("loudness.clipped", 0),
+    "limiter": ("loudness.limiter_share", "qa.max_limiter_share"),
+    "pause_floor": ("loudness.floor_pause", "qa.max_pause_floor"),
+    "harshness": ("harshness.delta_db", "harshness.max_db"),
+    "lowmid": ("tone.delta.lowmid_ratio", "tone.limits.max_lowmid"),
+    "boom": ("tone.voice.sub150_ratio", "tone.limits.max_boom"),
+    "audible_tail": ("end_silence_s", 0.25),
+    "final_dialogue": ("final_dialogue_change_db", 3),
+    "pauses": ("long_pauses.0", "qa.max_pause"),
+    "subject_step": ("subject_step.after", "qa.max_subject_step"),
+    "screen_readable": ("screen.text_height_share", "screen.minimum_text_height_share"),
+    "no_blank_frames": ("blank_frames.count", 0),
+    "overlay_text_size": ("overlay_text.small.0.text_px", "overlay_text.min_px"),
+    "align_coverage": ("alignment.spread_s", "alignment.max_spread_s"),
+    "moves_softness": ("moves.max_upscale", "moves.allowed_upscale"),
+    "moves_cut_step": ("moves.max_cut_step", "moves.cut_step_limit"),
+    "cutout_edge_steps": ("cutout_edge_steps.worst.added_fraction", "cutout_edge_steps.limit"),
+    "cutout_bottom_edge": ("cutout_bottom_edge.floating.0.bottom_px", "cutout_bottom_edge.floating.0.frame_edge_px"),
+    "overlay_alpha_stable": ("overlay_alpha.max_flicker", "overlay_alpha.limit"),
+    "broll_min_on_screen": ("broll_too_short.0.seconds", "broll_too_short.0.min_on_screen_s"),
+    "broll_readable": ("broll_unreadable.0.opaque_s", "broll_unreadable.0.read_s"),
+    "broll_focus_legible": ("broll_focus_small.0.phone_px", "broll_focus_small.0.min_px"),
+    "caption_broll_text": ("caption_broll_text.covered.0.overlap", 0),
+    "card_broll_text": ("card_broll_text.covered.0.overlap", 0),
+    "insert_start_jump": ("insert_edges.insert_start.ratio", 2),
+    "matte_stability": ("matte.worst_stability", "matte.max_stability"),
+    "bokeh_band_range": ("bokeh.worst_band_bad_share", "bokeh.limits.band_bad_max"),
+    "bokeh_halo": ("bokeh.worst_halo_excess", "bokeh.limits.halo_margin"),
+    "sting_clear_of_speech": ("sting_clear_of_speech.gap_ms", 120),
+    "end_card_clear_of_speech": ("end_card_clear_of_speech.gap_ms", 120),
+    "end_card_music": ("end_card_music.card_dbfs", "end_card_music.floor_dbfs"),
+}
+
+
+def _number(value: Any) -> float | None:
+    return value if type(value) in (int, float) and math.isfinite(value) else None
+
+
+def _get(data: dict, path: str) -> Any:
+    current: Any = data
+    for part in path.split("."):
+        if isinstance(current, dict):
+            current = current.get(part)
+        elif isinstance(current, (list, tuple)) and part.isdigit() and int(part) < len(current):
+            current = current[int(part)]
+        else:
+            return None
+    return current
+
+
+def failed_checks(
+    failed: list[str],
+    info: dict,
+    qa: dict | None = None,
+    *,
+    offset: float = 0,
+    fps: float = 0,
+    duration: float | None = None,
+    platforms: dict | None = None,
+    size: tuple[int, int] | None = None,
+    profile: str = "talking-head",
+) -> list[dict]:
+    """Keep all checks in gate order, including ones unknown to this version."""
+    data = {**info, "qa": qa or {}}
+
+    def number(path: str | float) -> float | None:
+        return _number(_get(data, path) if isinstance(path, str) else path)
+
+    checks = []
+    for gate in failed:
+        h = lookup(gate)
+        key = h.profile_key if h else None
+        step = h.rerun_from if h else None
+        value, limit = (number(x) for x in _MEASURES.get(gate, (f"{gate}.value", f"{gate}.limit")))
+        at = number(_MASTER_TIMES.get(gate, f"{gate}.time"))
+        edit = number(_EDIT_TIMES[gate]) if gate in _EDIT_TIMES else None
+        if fps and gate in _MASTER_FRAMES:
+            frame = number(_MASTER_FRAMES[gate])
+            if frame is not None:
+                at = frame / fps
+        if fps and gate in _EDIT_FRAMES:
+            frame = number(_EDIT_FRAMES[gate])
+            if gate == "moves_soft_pose" and frame is None:
+                frame = number("moves.unmeasured_pose_dissolves.0")
+            if frame is not None:
+                edit = frame / fps
+        if gate == "no_os_chrome":
+            hits = _get(data, "screen.chrome_hits")
+            if isinstance(hits, list):
+                value, limit = len(hits), 0
+                if at is None:
+                    at = number("screen.chrome_hits.0.t")
+        elif gate == "no_black":
+            end = number("black_runs.0.1")
+            value = round(end - at, 3) if end is not None and at is not None else None
+            limit = number("qa.max_black")
+        elif gate == "no_freeze":
+            limit = number("qa.max_freeze")
+        elif gate == "resolution":
+            value, limit = info.get("resolution"), list(size) if size else None
+        elif gate == "av_sync":
+            video, audio = number("durations.0"), number("durations.1")
+            if video is not None and audio is not None:
+                value = round(abs(video - audio) * 1000, 3)
+            limit = number("qa.av_sync_ms")
+        elif gate in ("integrated", "loudness"):
+            value, target, tolerance = number("loudness.I"), number("loudness.target"), number("qa.loudness_tolerance")
+            if target is not None and tolerance is not None:
+                limit = [target - tolerance, target + tolerance]
+        elif gate == "crest":
+            value = min((x for x in (number("loudness.crest"), number("loudness.crest_med")) if x is not None), default=None)
+            limit = number("qa.min_crest")
+        elif gate == "word_endings":
+            for row in info.get("word_end_drops") or []:
+                if (_number(row.get("drop_db")) or 0) > 15:
+                    edit, value, limit = _number(row.get("join_s")), row["drop_db"], 15
+                    break
+        elif gate == "captions_render":
+            for row in info.get(gate) or []:
+                if not row.get("pass"):
+                    at, value, limit = map(_number, (row.get("time"), row.get("contrast"), row.get("minimum")))
+                    break
+        elif gate == "caption_picture":
+            for row in info.get(gate) or []:
+                sliver = _number(row.get("sliver"))
+                if sliver is not None and sliver < MIN_FLASH_S:
+                    edit, value, limit = _number(row.get("change")), sliver, MIN_FLASH_S
+                    break
+        elif gate == "caption_timing":
+            # lint.caption_timing prefixes each diagnostic with the cue start. Never copy the caption itself.
+            first = _get(info, "caption_timing.0")
+            if isinstance(first, str) and (match := re.match(r"(\d+\.\d+)s: (.*)", first)):
+                edit = float(match[1])
+                pair = re.search(
+                    r"(-?\d+\.\d+)(?:s| chars/s|s late after its first word) \((?:min|max) (\d+(?:\.\d+)?)", match[2]
+                )
+                if pair:
+                    value, limit = float(pair[1]), float(pair[2])
+        elif gate == "caption_band" and edit is None:
+            edit = number("caption_band.intrusions.0.t0")
+        elif gate == "edit_no_repeats":
+            edit = min(
+                (t for k in ("repeated", "repeats", "false_starts") if (t := number(f"disfluency.{k}.0.t")) is not None),
+                default=None,
+            )
+        elif gate == "soft_insert_edges" and fps:
+            for row in _get(info, "insert_edges.measured") or []:
+                if row.get("hard") and (frame := _number(row.get("frame"))) is not None:
+                    at = frame / fps
+                    value = _number(row.get("difference"))
+                    break
+        elif gate == "edges_clean":
+            if _get(info, "edges.start.ok") is False:
+                key = "cut.lead_in"
+                value, limit = number("edges.start.lead_s"), number("qa.min_lead_s")
+            else:
+                value, limit = number("edges.end.tail_s"), number("qa.min_tail_s")
+        elif gate == "accent_sync":
+            offsets = info.get("accent_offsets_ms")
+            if isinstance(offsets, list):
+                value = max((abs(v) for v in offsets if _number(v) is not None), default=None)
+            limit = 80
+        elif gate == "overlay_alpha_stable" and value is not None and limit is not None and value <= limit:
+            value, limit = number("overlay_alpha.min_foreground_coverage"), number("overlay_alpha.coverage_min")
+        elif gate == "privacy_reocr" and _get(info, "privacy_reocr.state") == "failed":
+            key = step = None
+        elif gate.startswith("platform_"):
+            value, limit = duration, (platforms or {}).get(gate.removeprefix("platform_"), {}).get("max_duration_s")
+        elif gate in {"skin_change_mean", "skin_texture", "skin_texture_kept", "skin_mask_softness", "skin_shimmer"}:
+            metric = "texture_kept" if gate == "skin_texture" else gate.removeprefix("skin_")
+            value, limit = number(f"skin.worst_{metric}"), number(f"skin.limits.{metric}")
+        if edit is not None:
+            at = edit + offset
+        sentence = plain_detail(gate)
+        if at is not None and at >= 0:
+            at = round(at, 3)
+            minutes, seconds = divmod(int(at), 60)
+            sentence = f"{sentence.rstrip('.')} at {minutes}:{seconds:02d}."
+        else:
+            at = None
+        checks.append(
+            {
+                "id": gate,
+                "sentence": sentence,
+                "time": at,
+                "value": value,
+                "limit": limit,
+                "fixable": bool(key),
+                "profile_key": key,
+                "fix": explain(gate)[1] if h else None,
+                "command": shlex.join(["rushes", "run", ".", "--profile", profile, "--from", step]) if step else None,
+                "rerun_from": step,
+            }
+        )
+    return checks
+
+
+def check_summary(checks: list[dict]) -> str:
+    lines = [c["sentence"] for c in checks[:3]]
+    if len(checks) > 3:
+        lines.append(f"and {len(checks) - 3} more")
+    return "\n".join(lines)

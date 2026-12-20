@@ -951,7 +951,7 @@ def frame_gates(
     frames: Sequence[Image.Image], box_sets: Sequence[list[dict]] | None = None, minimum_text_share: float = 0.012
 ) -> tuple[dict[str, bool], dict[str, Any]]:
     """The two screen QA gates and their evidence for already-rendered master frames."""
-    heights, methods, chrome = [], [], []
+    heights, methods, chrome, chrome_indices = [], [], [], []
     for i, frame in enumerate(frames):
         boxes = box_sets[i] if box_sets is not None and i < len(box_sets) else ocr_boxes(frame)[0]
         h, method = estimated_text_height(frame, boxes)
@@ -961,6 +961,7 @@ def frame_gates(
         bad, reasons = chrome_present(frame, boxes, reject_system_readouts=False)
         if bad:
             chrome.append(reasons)
+            chrome_indices.append(i)
     estimate = float(np.median(heights)) if heights else None
     gates = {
         "screen_readable": estimate is not None and estimate >= minimum_text_share,
@@ -972,5 +973,6 @@ def frame_gates(
         "minimum_text_height_share": minimum_text_share,
         "methods": methods,
         "chrome_hits": chrome,
+        "chrome_indices": chrome_indices,
     }
     return gates, info
