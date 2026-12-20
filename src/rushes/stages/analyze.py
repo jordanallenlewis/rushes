@@ -21,13 +21,13 @@ captions (placement), thumbnails (frame picking), shorts (reframe).
 Invariants:
 - Face tracking must not smooth across a scene cut. Test: tests/test_analyze.py::test_track_window_stops_at_scene_cuts
 - Damaged source frames are no scenes, no activity and no light samples. Test: tests/test_damage.py::test_analyze_records_black_and_banded_frames
+- The expected sample count follows ffmpeg's clock in rational arithmetic, at every frame rate. Test: tests/test_analyze.py::test_every_length_and_start_passes_the_sample_count_check
 - Reject a proxy that contains too few samples even if encoding succeeded. Test: tests/test_analyze.py::test_proxy_validation_rejects_successful_truncated_output
 """
 
 from __future__ import annotations
 
 import json
-import math
 import os  # noqa: F401 - compatibility for callers/tests that patch analyze.os.cpu_count
 import shutil
 import subprocess
@@ -383,8 +383,10 @@ def grey_file(proxy: Path) -> Path:
     return proxy.with_suffix(".gray")
 
 
-def validate_proxy(path: Path, *, expected_samples: int, fps: float) -> None:
-    """Reject a successful FFmpeg run that omitted samples or produced a broken sample timeline."""
+def validate_proxy(path: Path, *, expected_samples: int | range, fps: float) -> None:
+    """Reject a successful FFmpeg run that omitted samples or produced a broken sample timeline. ``expected_samples``: the
+    count, or every count a whole decode can give (`sample_range`)."""
+    allowed = expected_samples if isinstance(expected_samples, range) else range(expected_samples, expected_samples + 1)
     try:
         r = run(
             [
@@ -409,9 +411,10 @@ def validate_proxy(path: Path, *, expected_samples: int, fps: float) -> None:
             fix="check that the rush plays; re-run ingest",
             detail="Check that the main recording plays and shows a picture.",
         ) from e
-    if len(pts) != expected_samples:
+    if len(pts) not in allowed:
+        wanted = " or ".join(map(str, allowed))
         raise StageFailed(
-            f"ffmpeg produced {len(pts)} analyze samples; expected {expected_samples}",
+            f"ffmpeg produced {len(pts)} analyze samples; expected {wanted}",
             fix="check the rush for corrupt frames; re-run ingest",
             detail="Check that the main recording plays and shows a picture.",
         )
@@ -433,7 +436,6 @@ def _proxy(
     fps: float,
     size: tuple[int, int],
     tried: list[str],
-    expected_samples: int,
     slots: threading.Semaphore,
     threads: int | tuple[int, int, int] = FFMPEG_THREADS,
     cancel: threading.Event | None = None,
@@ -451,7 +453,7 @@ def _proxy(
                 proxy_args(rush, out, fps, size, dec, threads, src_fps), text=True, scratch=ctx.w("scratch"), cancel=cancel
             )
             if r.returncode == 0 and out.is_file() and out.stat().st_size > 0:
-                validate_proxy(out, expected_samples=expected_samples, fps=fps)
+                validate_proxy(out, expected_samples=sample_range(rush, fps), fps=fps)
                 tried.append(dec)
                 return out
             if cancel is not None and cancel.is_set():
@@ -573,7 +575,6 @@ def _decode_rush(
     ctx: Ctx,
     rush: Path,
     role: str,
-    expected_samples: int,
     prog: _Progress,
     slots: threading.Semaphore,
     ffmpeg_threads: int | tuple[int, int, int] = FFMPEG_THREADS,
@@ -587,7 +588,7 @@ def _decode_rush(
     size = proxy_size(disp, width)
     used: list[str] = []
     with prog.step(role, "decode"):
-        proxy = _proxy(ctx, rush, role, fps, size, used, expected_samples, slots, ffmpeg_threads, cancel, fps_of(vs))
+        proxy = _proxy(ctx, rush, role, fps, size, used, slots, ffmpeg_threads, cancel, fps_of(vs))
     prog.finish(role, "decode")
     return {
         "rush": rush,
@@ -688,27 +689,39 @@ def damaged_spans(rush: Path, grey: Path, src_fps: float, offset: float, camera:
     return out
 
 
-def _sample_count(rush: Path, fps: float) -> int:
-    """Samples on the source duration, using the fps filter's default nearest rounding.
+def sample_range(rush: Path, fps: float) -> range:
+    """The sample counts a whole decode can give, in exact arithmetic (a float is a sample off now and then, #428).
 
-    A stream duration reported on its timestamp grid may include a positive stream start (notably Matroska's
-    ``DURATION`` tag), so remove that start. A format duration is already the container's duration and is used as-is.
+    The fps filter rounds the first picture's time and the end of the last one to its grid, so the count depends on
+    where the picture starts on ffmpeg's clock and not only on how long it lasts. How long the last frame lasts is the
+    container's guess (milliseconds in Matroska, the next sample's in MP4), so the end may lie one source frame either
+    way: a second count is allowed only where that crosses a sample.
     """
     pr = probe(rush)
     vs = video_stream(pr) or {}
-    raw = vs.get("duration")
-    if raw not in (None, "N/A"):
-        start = vs.get("start_time")
-        raw = max(0.0, float(raw) - max(0.0, float(start or 0.0)))
+    fmt = pr.get("format") or {}
+    start, rate = picture_start(rush), fps_rational(fps)
+    own = Fraction(str(vs.get("start_time") or 0))
+    tagged = str((vs.get("tags") or {}).get("DURATION") or "").split(":")
+    if vs.get("duration_ts") and vs.get("time_base"):
+        end = start + int(vs["duration_ts"]) * Fraction(vs["time_base"])
+    elif vs.get("duration") not in (None, "N/A"):
+        end = start + Fraction(str(vs["duration"]))
+    elif len(tagged) == 3:  # Matroska: when the stream ends, not how long it is
+        hours, minutes, seconds = map(Fraction, tagged)
+        end = start + hours * 3600 + minutes * 60 + seconds - max(Fraction(0), own)
     else:
-        tagged = (vs.get("tags") or {}).get("DURATION")
-        try:
-            hours, minutes, seconds = map(float, str(tagged).split(":"))
-            raw = hours * 3600 + minutes * 60 + seconds - max(0.0, float(vs.get("start_time") or 0.0))
-        except (TypeError, ValueError):
-            fmt = pr.get("format") or {}
-            raw = fmt.get("duration") or 0.0
-    return max(1, math.floor(float(raw) * fps + 0.5))
+        end = Fraction(str(fmt.get("duration") or 0))
+    source = fps_of(vs) if vs.get("avg_frame_rate") or vs.get("r_frame_rate") else 0
+    frame = 1 / fps_rational(source) if source else Fraction(0)
+    counts = [damage.near(max(start, t) * rate) - damage.near(start * rate) for t in (end - frame, end + frame)]
+    return range(max(1, counts[0]), max(1, counts[1]) + 1)
+
+
+def _sample_count(rush: Path, fps: float) -> int:
+    """The likeliest sample count (progress is counted against it)."""
+    counts = sample_range(rush, fps)
+    return counts[len(counts) // 2]
 
 
 def analyze_rush(
@@ -854,7 +867,7 @@ def analyze(ctx: Ctx) -> None:
             prog.finish(role, "face")
 
     def decode_role(role: str, threads: tuple[int, int, int], cancel: threading.Event) -> dict:
-        return _decode_rush(ctx, Path(ing[role]), role, plan[role][0], prog, slots, threads, cancel)
+        return _decode_rush(ctx, Path(ing[role]), role, prog, slots, threads, cancel)
 
     prepared: dict[str, dict] = {}
     if pending:
