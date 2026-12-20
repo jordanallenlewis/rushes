@@ -1,4 +1,9 @@
-"""Health measurements for subject alpha mattes."""
+"""Health measurements for subject alpha mattes.
+
+Invariants:
+- A clean soft silhouette must score zero interior dips. Test: tests/test_alpha_health.py::test_clean_soft_silhouette_has_no_interior_dips
+- Repair weak alpha on dark clothing while preserving visible background inside it. Test: tests/test_alpha_health.py::test_repair_preserves_background_inside_black_pocket
+"""
 
 from __future__ import annotations
 

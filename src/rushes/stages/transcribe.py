@@ -1,4 +1,9 @@
-"""transcribe: word-timed transcript (whisper.cpp, faster-whisper, or a sidecar file) -> words.json + sentences.json."""
+"""transcribe: word-timed transcript (whisper.cpp, faster-whisper, or a sidecar file) -> words.json + sentences.json.
+
+Invariants:
+- Deduplicate vocabulary case-insensitively in first-seen order and count excess terms. Test: tests/test_asr_context.py::test_vocabulary_pack_dedupes_caps_and_keeps_order
+- A multi-token whisper.cpp word starts at its first DTW timestamp and ends by the next word. Test: tests/test_asr_context.py::test_whisper_cli_dtw_words_of_several_tokens_stay_ordered
+"""
 
 from __future__ import annotations
 

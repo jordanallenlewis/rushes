@@ -11,6 +11,10 @@ round every segmentation blur). The bokeh stage therefore blurs a **plate** that
   push-pull fill of the frame's own background when there is no plate, e.g. a moving camera), blended over a soft seam.
 
 Arrays: float32 frames (H, W, C) in any one unit, alphas float (H, W) in [0, 1]. numpy, scipy and Pillow only.
+
+Invariants:
+- Exclude subject colour from the clean plate even where the subject never moves. Test: tests/test_bokeh.py::test_no_subject_colour_in_plate
+- Recover visible background in a soft matte gap without changing the opaque subject. Test: tests/test_bokeh.py::test_unseen_plate_fill_does_not_make_a_seam_across_a_bright_background_gap
 """
 
 from __future__ import annotations

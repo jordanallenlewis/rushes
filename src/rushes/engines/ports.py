@@ -7,6 +7,12 @@ The common case, adding an in-process engine, is one decorated function::
 
 A port refuses an in-process engine whose licence is not permissive (ADR 0003): such engines run out of process
 (``subprocess_adapter``) and only when a profile names them in ``plugins.allow``.
+
+Invariants:
+- Never retry bad input on another backend. Test: tests/test_engines.py::test_bad_input_does_not_fall_back
+- Refuse nonpermissive in-process engines before registration. Test: tests/test_engines.py::test_nonpermissive_inproc_engine_refused
+- Record the backend change and reason when an unavailable GPU falls back to CPU. Test: tests/test_engines.py::test_backend_failure_falls_back_to_cpu_and_records
+- Propagate CPU exceptions and classify GPU memory exhaustion as an engine OOM. Test: tests/test_engines.py::test_inproc_exception_on_cpu_propagates_and_gpu_oom_maps
 """
 
 from __future__ import annotations

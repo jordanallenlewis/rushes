@@ -8,6 +8,10 @@ own RMS envelope (``trims.envelope_file``) and the pitch a short autocorrelation
 strings such as ``"after a 0.8 s pause"``). The planner adds ``LIFT_WEIGHT x lift`` to a sentence's salience, only when
 the salience itself is already above ``SAL_FLOOR``: delivery can tip a borderline point over the line, never make a
 flat sentence a key point.
+
+Invariants:
+- Return zero pitch during silence. Test: tests/test_moves_prosody.py::test_pitch_track_finds_a_steady_tone_and_skips_silence
+- Without audio measurements, only pauses contribute to emphasis. Test: tests/test_moves_prosody.py::test_without_audio_only_pauses_count
 """
 
 from __future__ import annotations

@@ -5,6 +5,10 @@ card numbers (Luhn-checked). gitleaks (MIT) adds its rule set when installed. OC
 is opt-in via [scan] ocr and the rushes[ocr] extra. With [scan] redact (default) a secret or personal datum found on
 screen is blurred by the render instead of failing the run: the stage writes ``work/redact.json`` (output time, see
 ``rushes.redact``) from the OCR hits and from the ``redact`` boxes of ``edits.json``.
+
+Invariants:
+- Sample the first and last frames of each kept piece for OCR. Test: tests/test_ocr_sampling.py::test_text_at_a_piece_edge_is_always_read
+- Cover text visible for at least one sampling interval with OCR hit windows. Test: tests/test_ocr_sampling.py::test_text_on_longer_than_a_step_is_always_read
 """
 
 from __future__ import annotations

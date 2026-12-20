@@ -5,6 +5,10 @@ Window path otherwise: per-piece mezzanine (written by the last enabled pixel-ch
 or source reads with the picture plan, composite windows split where the overlay set changes, captions last per window,
 lossless FFV1 parts joined with explicit durations, one delivery encode. Both are frame-exact: the master has
 ``sum(f1 - f0) = round(runtime * fps)`` frames, checked here (a mismatch fails the stage with ``gate_failed``).
+
+Invariants:
+- Fail rendering if the recorded effects mix is missing. Test: tests/test_sound_stage.py::test_sfx_master_missing_means_a_rerun_and_render_never_falls_back
+- Exclude the effects record from cache inputs when effects are off. Test: tests/test_sound_stage.py::test_render_key_ignores_sfx_record_and_code_when_sfx_is_off
 """
 
 from __future__ import annotations

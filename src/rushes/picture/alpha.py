@@ -5,6 +5,10 @@ subjects do not lag; ``guided_upsample`` lifts a low-resolution matte onto the f
 letting the edge leave the 3x3 uncertainty band of the low-resolution matte.
 
 Arrays: alpha float32 in [0, 1] shaped HxW; luma float32 in [0, 1] shaped HxW.
+
+Invariants:
+- Temporal filtering preserves frame shape and returns float32 alpha in [0, 1]. Test: tests/test_alpha.py::test_output_in_unit_interval
+- Clamp guided upsampling to the interpolated local minimum and maximum. Test: tests/test_alpha.py::test_guided_upsample_respects_clamp
 """
 
 from __future__ import annotations

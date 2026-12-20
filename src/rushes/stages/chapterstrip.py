@@ -5,6 +5,10 @@ prefer the lower third above the caption band instead of browser/application chr
 (``rushes.caption_band``). Vertical masters never draw it. The label's text is ``TEXT_PX`` at 1080 lines (scaled with the
 height), on the cards' type scale: above the lower third's second line, the floor of qa's ``overlay_text_size`` gate
 (``qa.min_text_px``); each overlay records its size (``text_px``).
+
+Invariants:
+- Hide the chapter label while a graphic overlaps it. Test: tests/test_chapterstrip.py::test_strip_hides_for_hook_cards_and_full_screen_broll
+- Changing the font contents invalidates the stage cache. Test: tests/test_chapterstrip.py::test_chapter_strip_font_content_is_part_of_stage_key
 """
 
 from __future__ import annotations

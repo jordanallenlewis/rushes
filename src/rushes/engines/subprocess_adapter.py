@@ -12,6 +12,10 @@ A port may prepare a request before it goes out (``Port(prepare=...)``): the mat
 
 When the engine's port declares a typed result (``Port(result=MatteRes)``), ``res`` is turned into it: every field
 must be present (or have a default), and a ``Path`` field must name a file inside the job's scratch folder.
+
+Invariants:
+- Classify malformed manifest and run responses as protocol errors. Test: tests/test_engines.py::test_subprocess_protocol_garbage_is_protocol_error
+- Pass PATH to plugins while excluding unlisted environment variables. Test: tests/test_engines.py::test_subprocess_env_is_scrubbed
 """
 
 from __future__ import annotations

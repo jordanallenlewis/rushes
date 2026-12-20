@@ -1,7 +1,12 @@
 """Source cards: capture named pages from local material or the network over a blurred A-roll plate.
 
 The card box (``cards.CARD_BOX``) keeps out of the reserved caption band (``rushes.caption_band``): it moves up, or
-shrinks into the room above the band, and the captions keep their one position."""
+shrinks into the room above the band, and the captions keep their one position.
+
+Invariants:
+- Strip URL queries and fragments from both links and phrases in saved card edits. Test: tests/test_cards.py::test_cards_edits_copy_never_persists_a_url_query_token
+- Missing Playwright skips browser-dependent cards and reports the install command. Test: tests/test_cards.py::test_missing_playwright_skips_with_exact_notice
+"""
 
 from __future__ import annotations
 

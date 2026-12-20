@@ -5,6 +5,10 @@ Fast on CPU; good enough for a small corner **Cam overlay**, softer than BiRefNe
 single-class segmenter). Frames go in at ``INFER_WIDTH`` px wide; the confidence mask comes back at that size and
 `rushes.engines.matte.run_matte` lifts it onto the full-resolution luma. Needs the ``matte`` extra (mediapipe) and its
 model (``rushes models fetch mediapipe-selfie-multiclass`` / ``mediapipe-selfie-segmenter``).
+
+Invariants:
+- Map confidence at or below 0.12 to zero and at or above 0.88 to one. Test: tests/test_matte.py::test_mediapipe_confidence_floor_is_removed
+- Repeating a selfie segmentation request on CPU produces identical alpha frames. Test: tests/test_matte.py::test_mediapipe_selfie_variant
 """
 
 from __future__ import annotations

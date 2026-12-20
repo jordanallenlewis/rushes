@@ -13,6 +13,10 @@ the speech itself outrunning it: it keeps its words and is flagged ``fast`` (``l
 its start), never hidden.
 
 The take's edits.json ``captions`` overrides (``{t, text?, hide?}``, `apply_overrides`) then change or hide single cues.
+
+Invariants:
+- Keep repeated words on opposite sides of an edit cut. Test: tests/test_captions_edited_words.py::test_clean_verbatim_keeps_repeat_across_an_edit_cut
+- Before cleanup or overrides, captions contain each kept word once in order. Test: tests/test_captions_edited_words.py::test_captions_show_only_the_edited_words_in_order
 """
 
 from __future__ import annotations

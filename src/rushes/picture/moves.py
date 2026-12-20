@@ -39,6 +39,10 @@ upper third of the crop, clamped inside the picture. Moves are accepted best fir
 Headroom = source pixels per output pixel. Effective upscale = scale / headroom. ``over_headroom = "cap"`` limits the
 scale to ``headroom x max_upscale``; ``"warn"`` keeps it (qa then fails above ``max_upscale``). Every move gets an R2
 decision id ``move:<hash>`` over its Take-time anchor (``review_pack.assign_ids``).
+
+Invariants:
+- Without face tracking, leave presenter shots still and warn why. Test: tests/test_moves.py::test_no_face_engine_places_nothing_and_says_why
+- Move IDs must be unique within a plan and stable across identical plans. Test: tests/test_moves.py::test_ids_are_r2_decision_ids_and_stable
 """
 
 from __future__ import annotations

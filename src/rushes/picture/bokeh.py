@@ -26,6 +26,10 @@
   removed it so the background does not look plastic next to a noisy face.
 
 Arrays: RGB float32 in [0, 1] unless stated. numpy and scipy only.
+
+Invariants:
+- Keep the premultiplied foreground contribution between zero and alpha even with a bad plate. Test: tests/test_bokeh.py::test_composite_is_bounded_when_the_old_background_is_wrong
+- Clamp changed planar samples to the declared TV range. Test: tests/test_bokeh.py::test_planar_composite_clamps_changed_samples_to_tv_range
 """
 
 from __future__ import annotations

@@ -17,6 +17,10 @@ the result says so (``measured`` False).
 
 `recovered` puts the part back in the stream of low-resolution alphas of the matte pipeline; `scan` measures finished
 mattes for the ``matte_dropout`` gate. Both work on one small grid (`sample`): RGB uint8 pictures, float 0..1 alphas.
+
+Invariants:
+- Avoid decoding camera frames when the matte shows no suspected loss. Test: tests/test_matte_dropout.py::test_the_same_motion_with_a_correct_matte_is_clean_and_decodes_nothing
+- A hand that actually disappears from the picture must not count as a matte dropout. Test: tests/test_matte_dropout.py::test_a_hand_that_really_goes_away_for_two_frames_is_not_a_dropout
 """
 
 from __future__ import annotations

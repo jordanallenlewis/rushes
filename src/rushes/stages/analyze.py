@@ -15,6 +15,10 @@ an engine named explicitly that cannot run fails the stage with that fix.
 Writes ``work/analysis.json`` (``rushes.analysis/1``). Informational: no gates; ``face_stats`` and ``frontal`` give
 coverage numbers. Consumers: plan (face share), matte (skip pieces without a face), camoverlay (framing, corners),
 captions (placement), thumbnails (frame picking), shorts (reframe).
+
+Invariants:
+- Face tracking must not smooth across a scene cut. Test: tests/test_analyze.py::test_track_window_stops_at_scene_cuts
+- Reject a proxy that contains too few samples even if encoding succeeded. Test: tests/test_analyze.py::test_proxy_validation_rejects_successful_truncated_output
 """
 
 from __future__ import annotations

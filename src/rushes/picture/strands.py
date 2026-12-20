@@ -18,6 +18,10 @@ carries no evidence of the subject.
 
 All distances are at 1920 px wide and scale with the frame. The work runs at `WORK_WIDTH` and the factor is resized
 back, so a 4K frame costs the same as a 1080p one. `strand_residue` measures what is left, for QA.
+
+Invariants:
+- Remove unsupported ghost lines while preserving the subject core and soft edge. Test: tests/test_strands.py::test_ghost_strand_over_the_background_is_dropped_and_real_alpha_is_kept
+- Large-frame cleanup leaves samples with alpha at least 0.5 unchanged. Test: tests/test_strands.py::test_drop_strands_works_on_a_large_frame_and_changes_only_the_box
 """
 
 from __future__ import annotations

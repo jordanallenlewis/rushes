@@ -23,6 +23,10 @@ decoded, that differ from the source decode outside the grown mask.
 Pass-through with a recorded reason, never a failure: pieces outside the rush's coverage, pieces where the analyze
 face track has no face, and pieces where the landmarker finds no face on any frame (also range-cached). Frames without
 a face inside a processed piece are copied unchanged. Off in the base profile: then only an empty record is written.
+
+Invariants:
+- Disabled skin processing runs no landmark detection and writes no mezzanine. Test: tests/test_skin.py::test_skin_disabled_writes_an_empty_record
+- Mark faceless pieces as skipped and write no processed clip for them. Test: tests/test_skin.py::test_skin_skips_pieces_without_face
 """
 
 from __future__ import annotations

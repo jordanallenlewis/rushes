@@ -1,4 +1,10 @@
-"""retakes: flag dropped takes, false starts, pure filler and editor talk. Deterministic first; an LLM only adds flags."""
+"""retakes: flag dropped takes, false starts, pure filler and editor talk. Deterministic first; an LLM only adds flags.
+
+Invariants:
+- Flag the earlier of two matching takes as a retake. Test: tests/test_cut.py::test_retake_last_take_wins
+- Flag a short unmarked aside immediately before editor talk as editor talk. Test: tests/test_retakes_split.py::test_a_short_aside_before_editor_talk_goes_with_it
+- Preserve an existing filler flag when the next sentence addresses the editor. Test: tests/test_retakes_split.py::test_an_aside_already_flagged_keeps_its_own_flag_and_a_long_sentence_is_not_an_aside
+"""
 
 from __future__ import annotations
 

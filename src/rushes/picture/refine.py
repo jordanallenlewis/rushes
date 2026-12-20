@@ -24,6 +24,10 @@ Only band pixels change; alpha 1 stays exactly 1. Deterministic.
 box) and ``blockiness`` (gradient energy on block borders against inside blocks); the matte stage records both and
 qa fails a refined piece over ``MAX_AREA_LOSS`` or ``MAX_BLOCKINESS``, so a refinement that passes the blur's band
 gate by cutting the subject away or by drawing blocks cannot pass.
+
+Invariants:
+- Colour refinement is repeatable and leaves the input matte untouched. Test: tests/test_refine.py::test_refine_is_deterministic_and_pure
+- Disabled refinement and colour refinement of a binary matte leave alpha unchanged. Test: tests/test_refine.py::test_off_and_no_band_return_the_input
 """
 
 from __future__ import annotations

@@ -25,6 +25,10 @@ Writes one alpha clip per span (``work/camoverlay/cam-NNNN.mov``, ProRes 4444, e
 output rate, the size of its box), registers each through ``overlays.register`` (``work/overlays/camoverlay.json``,
 box = overlay + shadow room, in output time) so graphics and captions keep clear of it, and records everything in
 ``work/camoverlay.json`` (``rushes.camoverlay/1``). Off by default (``camoverlay.enabled = false``).
+
+Invariants:
+- Add both the audio offset and picture delay to the camera start. Test: tests/test_camoverlay.py::test_overlay_source_uses_audio_offset_plus_picture_delay
+- Fall back to rounded cards when cutouts have no matte. Test: tests/test_camoverlay.py::test_cutout_without_any_matte_falls_back_to_rounded
 """
 
 from __future__ import annotations

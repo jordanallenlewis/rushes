@@ -11,6 +11,10 @@ of ``min(1, |Y - (a * Yi + (1 - a) * Yo)| / s)``: 0 = the alpha blends the sourc
 a step can be. ``None`` when no band pixel has both references and a visible step (no edge, or a flat background).
 
 Arrays: alpha and luma float32 HxW in [0, 1]. numpy + scipy only.
+
+Invariants:
+- An opaque frame without an edge has no halo score. Test: tests/test_bench.py::test_halo_score_grows_with_background_in_the_edge_band
+- Extending a matte into contrasting background must increase the halo score. Test: tests/test_bench.py::test_halo_score_grows_with_background_in_the_edge_band
 """
 
 from __future__ import annotations

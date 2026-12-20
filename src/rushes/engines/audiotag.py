@@ -9,6 +9,10 @@ Engines (``audiotag.engine``, default ``auto``):
   ``rushes models fetch ced-base-onnx``), AudioSet's 527 classes. The graph takes a 16 kHz mono waveform and returns
   sigmoid scores; a file is scored in 10 s windows (a tail under 1 s dropped) and the windows are averaged. ONNX Runtime
   on CPU or a GPU provider. Without onnxruntime or the model it is unavailable and the import tags by DSP alone.
+
+Invariants:
+- Exclude sub-second tails from the average after a full window. Test: tests/test_audiotag.py::test_scores_average_the_windows_and_drop_a_short_tail
+- Pad short audio to at least one second after resampling. Test: tests/test_audiotag.py::test_mono16k_resamples_and_pads
 """
 
 from __future__ import annotations

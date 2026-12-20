@@ -6,6 +6,10 @@ documented order) that passes the licence gate and has a backend whose probe pas
 model-runtime backend (``ENGINE_BACKENDS``: cpu, cuda, rocm, ...) restricts engines to that one plus CPU; encoder-only
 values (vaapi, qsv, ...) do not. Subprocess (plugin) engines run only when listed in ``plugins.allow``. The selected
 engine's own params schema checks ``<family>.params`` (``profile_invalid`` on a bad or unknown key).
+
+Invariants:
+- CPU-only acceleration restricts engine selection to CPU. Test: tests/test_engines.py::test_accel_cpu_restricts_backends
+- Automatic selection skips engines that require an explicit choice. Test: tests/test_graphics_cinetic.py::test_auto_never_picks_an_explicit_only_engine
 """
 
 from __future__ import annotations

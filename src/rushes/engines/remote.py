@@ -66,6 +66,10 @@ tries, for at most ``hardware.remote_wait_max`` seconds per process, then falls 
 once, loudly; ``fail`` stops the stage with ``unavailable`` and no fallback. A loud fallback logs a WARNING, emits a
 progress event and records a ``remote_busy`` notice (with a CPU time estimate from the DESIGN 13 budgets) in the stage
 record, which qa lists. The policy is never part of a stage key: it changes when and where a result is made, not what.
+
+Invariants:
+- The fail policy reports a busy worker as unavailable without waiting or falling back. Test: tests/test_remote_busy.py::test_fail_policy_is_unavailable_without_fallback
+- Immediate fallback records the backend change and estimated CPU time when a budget is known. Test: tests/test_remote_busy.py::test_fallback_policy_records_notice_and_estimate
 """
 
 from __future__ import annotations

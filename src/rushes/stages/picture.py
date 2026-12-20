@@ -3,6 +3,10 @@
 Layout (single / picture-in-picture camera), aspect fit (crop / pad / blurred fill), denoise (ffmpeg hqdn3d), a .cube
 LUT (ffmpeg lut3d) and an eq grade. The heavy per-frame work once reserved as ``picture.plugins`` (``bgblur``,
 ``skin``) is its own stages now (bokeh, skin): listing either in ``picture.plugins`` fails with the key to set.
+
+Invariants:
+- Never measure the screen as a camera when a separate camera is configured. Test: tests/test_exposure.py::test_screen_led_main_role_is_never_measured_as_camera
+- Keep the take-wide automatic exposure filter for steady lighting. Test: tests/test_exposure_match.py::test_picture_uses_proxy_and_preserves_steady_filter
 """
 
 from __future__ import annotations

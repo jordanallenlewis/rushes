@@ -36,6 +36,10 @@ track sample has a face (every frame without a face track).
 For cut-out overlays, ``camoverlay.keep_foreground = "auto"`` samples scoped alphas and matching camera pixels across
 the take, caches one stationary attached-foreground mask per rush, unions it into those alphas and clamps its marked
 pixels over time. This keeps desk microphones and arms opaque without widening the matte stage's scoped ranges.
+
+Invariants:
+- Skip faceless pieces without writing a matte file. Test: tests/test_matte.py::test_matte_skips_pieces_without_face
+- Record no engine when no planned range consumes alpha. Test: tests/test_matte.py::test_matte_with_no_alpha_consumer_selects_no_engine
 """
 
 from __future__ import annotations

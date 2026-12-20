@@ -1,4 +1,8 @@
-"""Engine ports and the plugin API (DESIGN 8.6, ADR 0003, 0004, 0011)."""
+"""Engine ports and the plugin API (DESIGN 8.6, ADR 0003, 0004, 0011).
+
+Invariants:
+- Keep test-only ports out of the default profile schema. Test: tests/test_engines.py::test_engine_params_merged_into_profile_schema
+"""
 
 from __future__ import annotations
 

@@ -14,6 +14,10 @@ lossless FFV1, registered as a base-layer overlay (z 6: over the screen and B-ro
 graphics and captions). The transition: with ``layout.transition = "morph"`` and camoverlay on, camoverlay renders
 it (the card grows into the frame, or a fade where no card shows); otherwise the face crossfades in and out over
 ``layout.transition_s``. The voice is the take's audio throughout.
+
+Invariants:
+- Offset the camera start by the requested frame's distance into the piece. Test: tests/test_layout_stage.py::test_face_clip_reads_picture_offset_at_the_exact_output_frame
+- Without a camera rush, leave the layout timeline empty and explain why. Test: tests/test_layout_stage.py::test_off_and_without_a_camera
 """
 
 from __future__ import annotations

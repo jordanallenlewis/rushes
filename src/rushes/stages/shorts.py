@@ -22,6 +22,11 @@ Audio: the finished mix for the window, with 50 ms / 250 ms fades, renormalised 
 
 Every Short carries a review id (``short:<h>``, anchored on the take time it starts at) and its crop path's groups
 (``crop:<h>``), so the review pack lists them and feedback can name one.
+
+Invariants:
+- Reframing a Short must ignore the master punch-in. Test: tests/test_shorts.py::test_punched_in_master_short_keeps_the_face_and_never_moves_twice
+- Shifting the same sentences in output time must preserve the Short ID. Test: tests/test_shorts.py::test_short_id_anchors_on_take_time_not_output_time
+- Preserve channel count and respect the true peak ceiling when mastering a Short. Test: tests/test_shorts.py::test_short_audio_hits_target_loudness_and_true_peak
 """
 
 from __future__ import annotations

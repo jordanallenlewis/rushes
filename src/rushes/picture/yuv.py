@@ -9,6 +9,10 @@ pixel converts back to its own samples (up to rounding of a value that was never
 
 Layouts: ``yuv420p``, ``yuv422p``, ``yuv444p`` and their 9 to 16-bit little-endian variants (``yuv420p10le``, ...).
 `planar_fmt` maps anything else to the nearest of these (ffmpeg converts once, at the decode).
+
+Invariants:
+- Limit eight-bit TV luma to codes 16 through 235. Test: tests/test_bokeh.py::test_grain_clamps_luma_to_tv_range
+- Limit eight-bit TV chroma to codes 16 through 240. Test: tests/test_bokeh.py::test_planar_composite_clamps_changed_samples_to_tv_range
 """
 
 from __future__ import annotations
