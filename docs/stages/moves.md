@@ -113,6 +113,12 @@ The main source file is a stage input, so a changed screen recording invalidates
   rect instead, or the whole frame when that is blank too, and `work/screen.json` `rejected` records the refused view
   with its fill and reason. A held view whose area goes blank on a later sample gives way to the new target whatever
   the scores say.
+- Review decisions apply to screen reframes too (#469). Each hold and pan is a `move:` id of kind `screen-reframe` in
+  the review pack; an edits.json `moves` veto (`rushes feedback apply` of a reject) leaves the view that move shows
+  out (the source shows as recorded; a pan into it or out of it still eases), and a framing (`centre`, `scale`) gives
+  that view the reviewer's crop, the scale kept within the screen zoom cap and the crop inside the picture. Both are
+  applied to the planned views before the holds and pans are built, so the other moves keep their ids; a vetoed view
+  is listed in `work/screen.json` `rejected` and as a decision.
 
 These absolute `screen-reframe` holds and pans replace the older decorative Ken Burns/cut-cover transform on the same
 screen piece. They live in `work/moves.json`, so render still has one authoritative transform path and applies one

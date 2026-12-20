@@ -397,9 +397,24 @@ def _screen_move(
     return move
 
 
-def _moves_for_targets(pieces: list[dict], targets: list[dict], head: float, fps: float) -> list[dict]:
-    """Static holds joined by short eased pans; every screen frame has exactly one absolute transform."""
+def _moves_for_targets(
+    pieces: list[dict], targets: list[dict], head: float, fps: float, shown: list[dict] | None = None
+) -> list[dict]:
+    """Static holds joined by short eased pans; every screen frame has exactly one absolute transform. ``shown`` (when
+    given) gets, per move, the target it holds or pans to. A target vetoed in review (``review`` starting "vetoed")
+    holds no move of its own: its frames show the source as recorded."""
     out = []
+    tags: list[dict] = []
+
+    def add(m: dict, t: dict, hold: bool) -> None:
+        if hold and str(t.get("review", "")).startswith("vetoed"):
+            return
+        if t.get("review"):
+            m["reason"] += f"; {t['review']}"
+            m["rev"] = rev_of([m["scale0"], m["scale1"], m["ease"], m["f1"] - m["f0"], m["centre"]])
+        out.append(m)
+        tags.append(t)
+
     for k in sorted({int(t["piece"]) for t in targets}):
         p = pieces[k]
         pts = sorted((t for t in targets if int(t["piece"]) == k), key=lambda t: t["f"])
@@ -412,28 +427,45 @@ def _moves_for_targets(pieces: list[dict], targets: list[dict], head: float, fps
             transition = max(2, min(round(SCREEN_TRANSITION_S * fps), (int(nxt["f"]) - cur_f) // 2))
             a, b = max(cur_f, int(nxt["f"]) - transition // 2), min(int(p["f1"]), int(nxt["f"]) + transition // 2)
             if a > cur_f:
-                out.append(
-                    _screen_move(
-                        p, k, cur_f, a, cur["zoom"], cur["zoom"], cur["centre"], cur["centre"], "hold", head, cur["score"]
-                    )
-                )
+                c = cur["centre"]
+                add(_screen_move(p, k, cur_f, a, cur["zoom"], cur["zoom"], c, c, "hold", head, cur["score"]), cur, True)
             if b > a:
-                out.append(
-                    _screen_move(
-                        p, k, a, b, cur["zoom"], nxt["zoom"], cur["centre"], nxt["centre"], "ease-in-out", head, nxt["score"]
-                    )
+                m = _screen_move(
+                    p, k, a, b, cur["zoom"], nxt["zoom"], cur["centre"], nxt["centre"], "ease-in-out", head, nxt["score"]
                 )
+                add(m, nxt, False)
             cur_f, cur = b, nxt
         if int(p["f1"]) > cur_f:
-            out.append(
-                _screen_move(
-                    p, k, cur_f, int(p["f1"]), cur["zoom"], cur["zoom"], cur["centre"], cur["centre"], "hold", head, cur["score"]
-                )
-            )
+            c = cur["centre"]
+            add(_screen_move(p, k, cur_f, int(p["f1"]), cur["zoom"], cur["zoom"], c, c, "hold", head, cur["score"]), cur, True)
     assign_ids(out, lambda _m: "move")
     for m in out:
         m.pop("_ord", None)
+    if shown is not None:
+        shown[:] = tags
     return out
+
+
+def _review_targets(targets: list[dict], moves: list[dict], shown: list[dict], edits: list[dict], max_zoom: float) -> list[dict]:
+    """Apply edits.json ``moves`` review decisions on ``screen-reframe`` moves (#469) to the targets they show, in place:
+    a veto leaves that target's view out (the source as recorded), a framing gives it the reviewer's scale (1 to
+    ``max_zoom``) and centre (the crop kept inside the picture). Returns one record per vetoed view."""
+    reviewed = [v for v in edits if v.get("kind") == "screen-reframe"]
+    vetoed = []
+    for m, t in zip(moves, shown):
+        v = next((v for v in reviewed if abs(float(v["t"]) - float(m["src0"])) < M.VETO_TOL), None)
+        if v is None or t.get("review"):
+            continue
+        if v.get("hide"):
+            why = f"vetoed in review ({m['id']})"
+            vetoed.append({"piece": int(t["piece"]), "out_t": round(float(t["out"]), 3), "zoom": round(float(t["zoom"]), 4),
+                           "centre": [round(float(c), 4) for c in t["centre"]], "reason": why})  # fmt: skip
+            t.update(zoom=1.0, centre=[0.5, 0.5], review=why)
+        elif "centre" in v or "scale" in v:
+            s = min(max(1.0, float(v.get("scale", t["zoom"]))), max(1.0, max_zoom))
+            c = clamp_centre(tuple(float(x) for x in v.get("centre", t["centre"])), s)
+            t.update(zoom=round(s, 6), centre=[round(c[0], 6), round(c[1], 6)], review="framed in review")
+    return vetoed
 
 
 def classify_piece(path: Path, offset: float, src: tuple[int, int], p: dict, role: str) -> tuple[dict, Image.Image | None]:
@@ -458,9 +490,19 @@ def classify_piece(path: Path, offset: float, src: tuple[int, int], p: dict, rol
 
 
 def screen_plan(
-    ctx: Ctx, ing: dict, edl: dict, analysis: dict, words: list[dict], head: float, src: tuple[int, int], fps: float
+    ctx: Ctx,
+    ing: dict,
+    edl: dict,
+    analysis: dict,
+    words: list[dict],
+    head: float,
+    src: tuple[int, int],
+    fps: float,
+    *,
+    edits: list[dict] | None = None,
 ) -> tuple[dict, list[dict], set[int]]:
-    """Analyze the screen rush once and return its artifact body, absolute moves, and screen piece indices."""
+    """Analyze the screen rush once and return its artifact body, absolute moves, and screen piece indices. ``edits``:
+    the edits.json ``moves`` review decisions; those on ``screen-reframe`` moves veto or re-frame them (#469)."""
     mode = str(ctx.p("screen.reframe", "auto"))
     base = {
         "enabled": mode != "off",
@@ -629,7 +671,11 @@ def screen_plan(
         for k in sorted(sampled)
         for q in smooth_reframes([x for x in planned if x["piece"] == k], min_interval_s=SCREEN_REFLOW_S, max_zoom=max_zoom)
     ]
-    moves = _moves_for_targets(edl["pieces"], planned, head, fps)
+    shown: list[dict] = []
+    moves = _moves_for_targets(edl["pieces"], planned, head, fps, shown)
+    if any(v.get("kind") == "screen-reframe" for v in edits or []):  # review decisions on the screen reframes (#469)
+        base["rejected"] += _review_targets(planned, moves, shown, edits or [], max_zoom)
+        moves = _moves_for_targets(edl["pieces"], planned, head, fps)
     base["samples"] = [
         {
             "src_t": round(q["src"], 3),
@@ -713,7 +759,7 @@ def moves(ctx: Ctx) -> None:
     cfg["cover_screen_cuts"] = bool(ctx.p("moves.cover_screen_cuts", True))
     cfg["transition_s"] = float(ctx.p("layout.transition_s", 0.25) or 0.0)
     words, sentences = _read(ctx, "words") or [], _read(ctx, "sentences") or []
-    screen_doc, screen_moves, screen_pieces = screen_plan(ctx, ing, edl, an, words, head, src, fps)
+    screen_doc, screen_moves, screen_pieces = screen_plan(ctx, ing, edl, an, words, head, src, fps, edits=cfg["vetoes"])
     cfg["screen_main"] = bool(screen_pieces)
     cfg["screen_pieces"] = sorted(screen_pieces)
     if faces is not None:  # the body across each face cut picks cut, dissolve or punch-in (#695)
@@ -755,6 +801,8 @@ def moves(ctx: Ctx) -> None:
                 cut["exempt"] = "screen reframe holds the salient region across this cut"
                 cut.pop("coverage", None)
     plan.warnings.extend(screen_doc.get("warnings") or [])
+    for r in screen_doc.get("rejected") or []:  # refused screen views (a flat crop, a review veto) are decisions too
+        plan.considered.append(M._skip(edl["pieces"][int(r["piece"])], "screen-reframe", f"{r['reason']} at {r['out_t']:.2f} s"))
     for k, c in enumerate(plan.considered):  # agent mind: one considering + decided pair per choice
         ctx.events.considering(c["subject"], c["candidates"], c["criteria"], c["scores"])
         ctx.events.decided(
