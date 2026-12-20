@@ -16,6 +16,9 @@ import pytest
 
 from rushes.engines import EngineCtx, EngineError, Port, select
 from rushes.engines import remote as rm
+from rushes.engines.asr import AsrReq
+from rushes.engines.graphics import GraphicsReq
+from rushes.engines.matte import MatteReq
 from rushes.engines.ports import PORTS
 from rushes.engines.testing import FakeReq, engine_contract
 from rushes.worker import Worker, make_server
@@ -228,8 +231,6 @@ def test_encode_decode_round_trip(src):
 
 
 def test_matte_temporal_reset_round_trips_and_is_optional_for_an_older_worker(src, monkeypatch):
-    from rushes.engines.matte import MatteReq
-
     req = MatteReq(src, 10, 20, 30.0, temporal_reset=7)
     wire = rm.encode_value(req, {})
     got = rm.decode_value(wire, lambda _kind, _value: src, ("rushes.",))
@@ -253,6 +254,54 @@ def test_matte_temporal_reset_round_trips_and_is_optional_for_an_older_worker(sr
     del wire["fields"]["temporal_reset"]
     monkeypatch.setattr(rm, "resolve_type", lambda _name, _prefixes: MatteReq)
     assert rm.decode_value(wire, lambda _kind, _value: src, ("rushes.",)).temporal_reset == 0
+
+
+@pytest.mark.parametrize(
+    "bad",
+    ["/etc/hostname", "http://10.0.0.1/a.mp4", "concat:/a|/b", r"\\host\share\a.mp4", "a.mp4", 7, None, ["/a"], {"p": "/a"}],
+)
+@pytest.mark.parametrize(
+    "name,field,rest",
+    [
+        ("rushes.engines.depth:DepthReq", "rush", {"f0": 0, "f1": 1, "fps": 30.0}),
+        ("rushes.engines.matte:MatteReq", "rush", {"f0": 0, "f1": 1, "fps": 30.0}),
+        ("rushes.engines.asr:AsrReq", "audio", {}),
+    ],
+)
+def test_decode_refuses_a_path_that_is_not_a_sent_file(src, name, field, rest, bad):
+    wire = {"$type": name, "fields": {**rest, field: bad}}
+    with pytest.raises(EngineError, match=f"{field} must be a file sent with the request") as e:
+        rm.decode_value(wire, lambda kind, v: src, ("rushes.",))
+    assert e.value.kind == "bad_input"
+
+
+def test_decode_checks_optional_nested_and_mapped_paths(src):
+    def decode(wire):
+        return rm.decode_value(wire, lambda kind, v: src, ("rushes.",))
+
+    matte = rm.encode_value(MatteReq(src, 0, 1, 30.0), {})
+    assert decode(matte).seed_mask is None
+    matte["fields"]["seed_mask"] = "/etc/hostname"
+    with pytest.raises(EngineError, match="seed_mask must be a file"):
+        decode(matte)
+    graphics = rm.encode_value(GraphicsReq(src, {}, 1.0, 30.0, 64, 64, assets={"a.png": src}), {})
+    assert decode(graphics).assets == {"a.png": src}
+    graphics["fields"]["assets"] = {"a.png": "/etc/hostname"}
+    with pytest.raises(EngineError, match="assets must be a file"):
+        decode(graphics)
+
+
+@pytest.mark.parametrize("model", ["small", "large-v3-turbo", "distil-large-v3.5", "Systran/faster-whisper-small"])
+def test_decode_keeps_model_names(src, model):
+    assert rm.decode_value(rm.encode_value(AsrReq(src, model=model), {}), lambda kind, v: src, ("rushes.",)).model == model
+
+
+@pytest.mark.parametrize("model", ["/srv/private", "../private", "a/../../b", "~/m", r"C:\m", "C:/m", r"\\host\m", "", "a/b/c"])
+def test_a_model_folder_is_not_taken_from_the_wire(src, model):
+    wire = rm.encode_value(AsrReq(src, model=model), {})
+    with pytest.raises(EngineError, match="model must be a name") as e:
+        rm.decode_value(wire, lambda kind, v: src, ("rushes.",))
+    assert e.value.kind == "unavailable"  # the client then runs it on its own machine
 
 
 def test_decode_refuses_types_outside_prefixes(src):
@@ -279,6 +328,38 @@ def test_remote_run_returns_downloaded_files(worker_factory, src, tmp_path):
     assert isinstance(res, CopyRes) and res.backend == "cuda"  # ran on the worker's CUDA backend
     assert res.out.parent.is_relative_to(ctx.scratch) and res.out.read_bytes() == b"abc" * 2000 + b"!"
     assert not any((w.worker.root / "jobs").iterdir())  # the worker deleted the job after the download
+
+
+@pytest.mark.parametrize(
+    "head",
+    [b"#EXTM3U\n#EXTINF:1,\n/srv/a.ts\n", b"\xef\xbb\xbf\n ffconcat version 1.0\nfile a.mp4\n", b"<?xml version='1.0'?><MPD>"],
+)
+def test_worker_refuses_an_uploaded_playlist(worker_factory, tmp_path, head):
+    src = tmp_path / "take.mp4"  # the name says nothing: ffmpeg goes by the content
+    src.write_bytes(head)
+    w = worker_factory()
+    eng = rm.RemoteEngine(ENGINE, rm.Client(cfg(w.url)))
+    with pytest.raises(EngineError, match="playlist cannot be sent") as e:
+        eng.run(CopyReq(src=src, times=1), ectx(tmp_path, "remote:cuda"))
+    assert e.value.kind == "bad_input"
+
+
+def test_worker_refuses_a_path_written_in_the_request(worker_factory, src, tmp_path, monkeypatch):
+    """What a client that does not follow the protocol could send: the file is on the worker, not in the request."""
+    real = rm.encode_value
+
+    def forged(v, blobs, **kw):
+        wire = real(v, blobs, **kw)
+        if isinstance(v, CopyReq):
+            wire["fields"]["src"] = str(src)
+        return wire
+
+    monkeypatch.setattr(rm, "encode_value", forged)
+    w = worker_factory()
+    eng = rm.RemoteEngine(ENGINE, rm.Client(cfg(w.url)))
+    with pytest.raises(EngineError, match="src must be a file sent with the request") as e:
+        eng.run(CopyReq(src=src, times=1), ectx(tmp_path, "remote:cuda"))
+    assert e.value.kind == "bad_input" and w.worker.stats["runs"] == 0
 
 
 def test_worker_run_releases_job_files_before_returning(src, tmp_path):
@@ -1180,7 +1261,7 @@ def test_matte_split_sends_a_proxy_and_matches_the_local_run(worker_factory, cli
     alpha; the client's lift gives exactly the alpha of a local run on the same model."""
     import numpy as np
 
-    from rushes.engines.matte import MatteReq, read_alpha
+    from rushes.engines.matte import read_alpha
     from rushes.engines.remote import sha256_file
 
     eng = _split_engine()
@@ -1209,7 +1290,7 @@ def test_matte_stride_remote_proxy_contains_only_keyframes(worker_factory, clip,
     import numpy as np
 
     from rushes.engines import matte as mt
-    from rushes.engines.matte import MatteReq, read_alpha
+    from rushes.engines.matte import read_alpha
 
     monkeypatch.setattr(mt, "WARP_DISAGREEMENT", 2.0)  # isolate proxy thinning from adaptive refinement
     eng = _split_engine()
