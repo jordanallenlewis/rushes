@@ -1,1 +1,1 @@
-On-screen text scanning no longer joins table cells that sit side by side, so a row ID beside a date is not read as a phone number that fails the run; a key or number that wraps onto the next line is still found and is blurred over both lines.
+On-screen text scanning, and the QA re-read of the master, no longer join table cells that sit side by side, so a row ID beside a date is not read as a phone number that fails the run; a key or number that wraps onto the next line is still found and is blurred over both lines.

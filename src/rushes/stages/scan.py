@@ -182,7 +182,7 @@ def _union(boxes: list[dict]) -> dict:
     return {"x": x0, "y": y0, "w": x1 - x0, "h": y1 - y0}
 
 
-def _wrapped_runs(txts: list[str], boxes: list[dict | None]) -> list[list[int]]:
+def wrapped_runs(txts: list[str], boxes: list[dict | None]) -> list[list[int]]:
     """Runs of consecutive lines read as one text, for patterns that cross a line: lines that wrap onto each other.
     Without a box for every line nothing tells a wrap from a neighbour, so all lines are one run (as before)."""
     if len(boxes) < len(txts) or any(b is None for b in boxes):
@@ -198,12 +198,18 @@ def _wrapped_runs(txts: list[str], boxes: list[dict | None]) -> list[list[int]]:
     return [r for r in runs if len(r) > 1]
 
 
-def _ocr_hits(eng, f, t: float, role: str, scan_args: tuple, window: tuple[float, float]) -> list[dict]:
-    res = eng(str(f))
+def ocr_lines(res, f) -> tuple[list[str], list[dict | None]]:
+    """An OCR result's line texts and their normalised boxes (fewer boxes than lines when the engine gave none)."""
     txts = list(getattr(res, "txts", None) or [])
     quads = list(getattr(res, "boxes", None) if getattr(res, "boxes", None) is not None else [])
+    if not quads:
+        return txts, []
     w, h = _image_size(f)
-    boxes = [_norm_box(q, w, h) for q in quads[: len(txts)]]
+    return txts, [_norm_box(q, w, h) for q in quads[: len(txts)]]
+
+
+def _ocr_hits(eng, f, t: float, role: str, scan_args: tuple, window: tuple[float, float]) -> list[dict]:
+    txts, boxes = ocr_lines(eng(str(f)), f)
     span = [round(window[0], 3), round(window[1], 3)]
     found: set[tuple[str, str]] = set()
     hits = []
@@ -214,7 +220,7 @@ def _ocr_hits(eng, f, t: float, role: str, scan_args: tuple, window: tuple[float
             hits.append(dict(hit, source="ocr", rush=role, src_t=round(t, 3), span=span))
             if box:
                 hits[-1]["box"] = box
-    for run_ in _wrapped_runs(txts, boxes):  # patterns that cross a wrapped line
+    for run_ in wrapped_runs(txts, boxes):  # patterns that cross a wrapped line
         text, starts = "", []
         for k in run_:
             starts.append(len(text) + (1 if text else 0))

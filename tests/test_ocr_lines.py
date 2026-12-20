@@ -83,3 +83,12 @@ def test_a_table_on_screen_does_not_fail_the_run(ctx_factory, monkeypatch, tmp_p
     ctx.profile.values["scan.redact"] = False
     with pytest.raises(StageFailed):
         scan_mod.scan(ctx)
+
+
+def test_the_master_reread_reads_lines_the_same_way(frame):
+    """QA's privacy_reocr reads the master with the same rule: the table passes, a wrapped number is still read."""
+    from rushes.stages.qa import reocr_hits
+
+    assert reocr_hits(LinesOCR(TABLE), [(0.0, frame)], ARGS, set()) == []
+    wrapped = [("+1 415", quad(0.10, 0.50, 0.40, 0.54)), ("555 0199", quad(0.10, 0.55, 0.35, 0.59))]
+    assert [h["rule"] for h in reocr_hits(LinesOCR(wrapped), [(0.0, frame)], ARGS, set())] == ["phone"]

@@ -1627,15 +1627,18 @@ def _reocr_engine():
 
 
 def reocr_hits(eng: Callable, frames: list[tuple[float, Path]], scan_args: tuple, allowed: set) -> list[dict]:
-    """Secrets and personal data readable on ``frames`` (``(master seconds, png)``), line by line and across lines;
-    hits in ``allowed`` (``(rule, match)``) are left out. Each hit says when and what rule, never the text."""
+    """Secrets and personal data readable on ``frames`` (``(master seconds, png)``), line by line and across the lines
+    that wrap onto each other (``scan.wrapped_runs``, as the scan reads them); hits in ``allowed`` (``(rule, match)``)
+    are left out. Each hit says when and what rule, never the text."""
     from ..detect import scan_text  # noqa: PLC0415
+    from .scan import ocr_lines, wrapped_runs  # noqa: PLC0415
 
     out = []
     for t, f in frames:
-        txts = list(getattr(eng(str(f)), "txts", None) or [])
+        txts, boxes = ocr_lines(eng(str(f)), f)
+        texts = txts + [" ".join(txts[k] for k in run_) for run_ in wrapped_runs(txts, boxes)]
         seen = set()
-        for found in [h for line in txts for h in scan_text(line, *scan_args)] + scan_text(" ".join(txts), *scan_args):
+        for found in [h for text in texts for h in scan_text(text, *scan_args)]:
             key = (found["rule"], found["match"])
             if key in seen or key in allowed:
                 continue
