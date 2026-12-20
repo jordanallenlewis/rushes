@@ -517,3 +517,23 @@ def test_lifting_a_dark_face_keeps_its_highlights_and_shadows():
     before, after = np.percentile(light(rgb), [5, 50, 95]), np.percentile(light(out), [5, 50, 95])
     assert after[1] > before[1]
     assert after[2] - after[0] < 1.15 * (before[2] - before[0])
+
+
+@pytest.mark.parametrize("left", [True, False])
+def test_type_shade_is_smooth_full_height_and_preserves_hue(left):
+    from rushes.thumbs.compositor import _plate_for_type
+
+    mask = np.zeros((360, 640), np.float32)
+    mask[90:210, 20:315] = 1
+    layers = [(Image.new("RGBA", (640, 360)), mask if left else mask[:, ::-1], {})]
+    lines = [{"style": "hot"}]
+    plate = np.random.default_rng(42).uniform(0.42, 1, (360, 640, 3)).astype(np.float32)
+    shaded, contrast = _plate_for_type(plate, layers, lines)
+    assert contrast >= 2.5
+    gain = shaded / plate
+    assert np.max(np.abs(np.diff(gain, axis=1))) < 0.005
+    assert np.max(np.abs(gain - gain[:1, :, :1])) < 1e-6
+    assert gain[0, 0 if left else -1, 0] < 0.5
+    assert gain[0, -1 if left else 0, 0] == 1
+    dark = plate * 0.05
+    np.testing.assert_array_equal(_plate_for_type(dark.copy(), layers, lines)[0], dark)

@@ -626,3 +626,22 @@ def test_staged_scenes_off_with_provider_plate_false(ctx_factory, tmp_path, monk
     )
     assert json.loads(ctx.o("thumbnails.json").read_text())["staged"]["reason"] == "thumbnails.provider_plate is false"
     assert prompts == []
+
+
+def test_temperature_plate_follows_words_and_measured_colour(tmp_path):
+    from rushes.stages.thumbnails import _temperature_plate
+
+    plates = {}
+    for key, colour in [("a", "orange"), ("b", "gray"), ("c", "deepskyblue")]:
+        path = tmp_path / f"{key}.png"
+        Image.new("RGB", (120, 60), colour).save(path)
+        plates[key] = {"path": path}
+    cold = [{"text": "ICE AGE"}, {"text": "COLDER"}]
+    assert _temperature_plate(plates, "a", cold) == "c"
+    assert _temperature_plate(plates, "c", [{"text": "WARMED"}]) == "a"
+    assert _temperature_plate(plates, "a", [{"text": "FASTER"}]) == "a"
+    assert _temperature_plate(plates, "c", [{"text": "HOT AND COLD"}]) == "c"
+    del plates["c"]
+    assert _temperature_plate(plates, "a", cold) == "b"
+    del plates["b"]
+    assert _temperature_plate(plates, "a", cold) == "a"

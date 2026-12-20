@@ -228,11 +228,13 @@ _NUMBER_WORDS = frozenset(
 )
 
 SYSTEM_PROMPT = """You are proposing options for a SMALL creative brief for a video thumbnail.
-Return JSON only, matching rushes.thumb-creative/2 exactly. Supply about 8 genuinely distinct options (6-10). Each option has a 2-4 word headline in ALL CAPS, split over 1-3 lines. Exactly one line is emphasized; it should carry the meaning: keep a number on the same line as its noun (such as 12 RECIPES, never 12 alone on a small line), otherwise use a content word of at least 3 letters, never a connector or generic filler such as AT, OF, TO, IN, IS, A, or THE. It will be set at least 1.8x the support type. The enum values are literal: mood is exactly "warm" or "cool"; color is exactly "white", "hot", or "cyan"; subject_side is exactly "left" or "right". Put the subject on one side and the headline on the other. Each option's claim is a short transcript/title/on-screen fact that directly supports its headline.
+Return JSON only, matching rushes.thumb-creative/2 exactly. Supply about 8 genuinely distinct options (6-10). Each option has a 2-4 word headline in ALL CAPS, split over 1-3 lines. Exactly one line is emphasized; it should carry the meaning: keep a number on the same line as its noun (such as 12 RECIPES, never 12 alone on a small line), otherwise use a content word of at least 3 letters, never a connector or generic filler such as AT, OF, TO, IN, IS, A, or THE. Support lines can be as large as the emphasized line. The enum values are literal: mood is exactly "warm" or "cool"; color is exactly "white", "hot", or "cyan"; subject_side is exactly "left" or "right". Put the subject on one side and the headline on the other. Each option's claim is a short transcript/title/on-screen fact that directly supports its headline.
 
 Be strictly true to the video. EVERY headline word must appear in the supplied title, transcript, or on-screen text. Every numeral token, including a decade such as 1800S, must match a numeral token there verbatim (apart from headline capitalization). Never convert a spelled-out number to digits or digits to a word. Do not add clickbait unsupported by that data. Do not use a person's name unless it appears in the title. Prefer a hook that promises a concrete fact: a number with its noun, a contrast, or a result. Do not merely repeat the title or its first words as a topic label.
 
 Every headline must read as a natural English phrase: either a subject with a predicate or a plain noun phrase. Bad generic examples: "GARDEN QUICKLY BLUE" (word salad) and "HISTORY OF" (dangling fragment). Good generic examples: "3 TREES SURVIVED" (number, noun, result) and "WINTER GARDEN" (plain noun phrase).
+
+For a number with a comparison or change, name what changed. Only these headlines may use a fifth word to include the subject. Use "RIVER 2 METERS HIGHER" or "CITY TRAINS 20 PERCENT FASTER", never just "20 PERCENT FASTER". Avoid a bare measurement followed by a past-tense verb. Put the verb first ("ROSE 2 METERS") or supply a subject ("RIVER ROSE 2 METERS").
 
 Also supply plate_topic: 2-5 lowercase generic words describing only a background scene. It must contain no names, brands, people, frame descriptions, or copied transcript sentences. It is the only text that may be sent to an image provider.
 
@@ -379,6 +381,68 @@ def _topic_label(words: list[str], request: CreativeRequest) -> bool:
     return repeats_title and not (_has_number_noun_pair(words) or has_contrast or has_claim)
 
 
+_UNITS = set(
+    "DEGREE DEGREES C F CELSIUS FAHRENHEIT PERCENT PERCENTAGE POINT POINTS TIMES X "
+    "MM CM M KM FT MPH KPH METER METERS METRE METRES MILE MILES FOOT FEET INCH INCHES KILOMETERS KILOMETRES "
+    "SECOND SECONDS MINUTE MINUTES HOUR HOURS DAY DAYS WEEK WEEKS MONTH MONTHS YEAR YEARS GRAMS POUNDS KG DOLLARS CENTS".split()
+)
+_CHANGES = set(
+    "COLDER COOLER WARMER HOTTER HIGHER LOWER FASTER SLOWER MORE LESS FEWER BIGGER SMALLER "
+    "LONGER SHORTER CHEAPER LARGER GREATER BETTER WORSE UP DOWN WARMED COOLED HEATED "
+    "ROSE FELL GREW SHRANK INCREASED DECREASED DROPPED GAINED LOST RISEN FALLEN".split()
+)
+
+
+def _past_verb(word: str) -> bool:
+    return (len(word) > 3 and word.endswith("ED") and word != "SPEED") or word in {
+        "ROSE",
+        "FELL",
+        "GREW",
+        "SHRANK",
+        "LOST",
+        "WENT",
+        "TOOK",
+        "RAN",
+    }
+
+
+def _measurement_errors(words: list[str]) -> list[str]:
+    numbered_change = any(map(_is_number, words)) and bool(_CHANGES.intersection(words))
+    excluded = (
+        _CONNECTORS
+        | _PREPOSITIONS
+        | _GENERIC_FILLER
+        | _UNITS
+        | _CHANGES
+        | {"NOW", "TODAY", "ALREADY", "THAN", "JUST", "ONLY", "NEARLY", "ALMOST", "ABOUT", "AGO"}
+    )
+    subject = next(
+        (i for i, w in enumerate(words) if not _is_number(w) and w not in excluded and not _past_verb(w)),
+        None,
+    )
+    errors = []
+    limit = 5 if numbered_change and subject is not None else 4
+    if not 2 <= len(words) <= limit:
+        errors.append(f"headline must contain 2-{limit} words, got {len(words)}")
+    for i, (number, unit, verb) in enumerate(zip(words, words[1:], words[2:], strict=False)):
+        if subject is not None and subject < i:
+            break
+        if _is_number(number) and unit in _UNITS and _past_verb(verb):
+            errors.append(f"name the subject before the measurement or put the verb first: {verb} {number} {unit}")
+            return errors
+    # A verb-led measurement ("ROSE 2 METERS") can stand on its own.
+    verb_first = len(words) == 3 and _past_verb(words[0]) and _is_number(words[1]) and words[2] in _UNITS
+    if numbered_change and subject is None and not verb_first:
+        errors.append("name the subject of the comparison or change, e.g. RIVER 2 METERS HIGHER")
+    return errors
+
+
+def allows_fifth_word(headline: str) -> bool:
+    """Share the narrow comparison exception with the feed-size word-count gate."""
+    words = _words(headline.upper())
+    return len(words) == 5 and not _measurement_errors(words)
+
+
 def _option_errors(option: Any, request: CreativeRequest) -> list[str]:
     errors = [
         f"{'.'.join(map(str, error.path)) or '$'}: {error.message}"
@@ -387,10 +451,8 @@ def _option_errors(option: Any, request: CreativeRequest) -> list[str]:
     if errors or not isinstance(option, dict):
         return errors
     lines = option["lines"]
-    counts = [len(_words(line["text"])) for line in lines]
-    total = sum(counts)
-    if not 2 <= total <= 4:
-        errors.append(f"headline must contain 2-4 words, got {total}")
+    words = [word.upper() for line in lines for word in _words(line["text"])]
+    errors.extend(_measurement_errors(words))
     if len(lines) > 1:
         for line in lines:  # a lone number on a small support line reads as a stray figure, not "12 SAMPLES"
             line_words = [word.upper() for word in _words(line["text"])]
@@ -402,7 +464,6 @@ def _option_errors(option: Any, request: CreativeRequest) -> list[str]:
     elif not any(len(word) >= 3 and word.upper() not in _EMPHASIS_STOP for word in _words(lines[emphasized[0]]["text"])):
         errors.append("the emphasized line must contain a content word of at least 3 letters, not a connector or short filler")
 
-    words = [word.upper() for line in lines for word in _words(line["text"])]
     if words and (words[0] in _CONNECTORS or words[-1] in _CONNECTORS):
         errors.append("headline starts or ends on a connector or auxiliary")
     content = [word for word in words if word not in _CONNECTORS]

@@ -62,7 +62,7 @@ def test_fallback_assembly_is_valid_deterministic_and_plain(tmp_path):
     assert not rendered.metrics["text_clipped"]
     assert rendered.metrics["subject_straight_vertical_edge_px"] < inputs.canvas[1] * 0.12
     sizes = [line["start_size"] for line in first.brief["headline"]["lines"]]
-    assert sizes[1] >= sizes[0] * 1.8
+    assert sizes[1] >= sizes[0]
     assert first.brief["subject"]["grade"]["match_plate"] == {"strength": 0.6}
     plain = plain_brief("A PLAIN TITLE", inputs)
     assert plain.brief["subject"]["rims"]["side"] == 1
@@ -384,7 +384,7 @@ def test_public_asset_assembly_geometry_and_render(tmp_path, public_assets, side
         assert line["x"] + line["max_width"] < face_center_x - face_radius or line["x"] > face_center_x + face_radius
 
     sizes = [line["start_size"] for line in result.brief["headline"]["lines"]]
-    assert sizes[1] >= sizes[0] * 1.8
+    assert sizes[1] >= sizes[0]
     emphasis = result.brief["headline"]["lines"][1]
     assert ImageFont.truetype(FONT, emphasis["start_size"]).getlength(emphasis["text"]) >= inputs.canvas[0] * 0.36
 
@@ -464,3 +464,15 @@ def test_panel_crop_zooms_to_fewer_larger_elements():
         draw.rectangle((2400, y, 3760, y + 20), fill=(220, 220, 230))
     x0, y0, x1, y1 = _ranked_panel_crops(image)[0]
     assert x1 > 2400 and y1 > 1300
+
+
+@pytest.mark.parametrize("support", ["WARMED", "COLDER", "TEMPERATURE"])
+def test_support_fits_the_same_column_and_centres_visible_ink(support):
+    headline, bottom = assembler._headline([{"text": "2 DEGREES", "emphasis": True}, {"text": support}], "left", (1280, 720))
+    main, other = headline["lines"]
+    assert main["start_size"] * 0.6 <= other["start_size"] <= main["start_size"]
+    font = ImageFont.truetype(FONT, other["start_size"])
+    assert other["start_size"] == main["start_size"] or font.getlength(support) >= other["max_width"] * 0.98
+    top = main["y"] + ImageFont.truetype(FONT, main["start_size"]).getbbox(main["text"])[1] - main["stroke"]
+    assert (top + bottom) / 2 == pytest.approx(720 * 0.485)
+    assert bottom - top > 720 * 0.38

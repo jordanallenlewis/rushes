@@ -31,6 +31,7 @@ import numpy as np
 from PIL import Image
 
 from .compositor import render_brief
+from .creative import allows_fifth_word
 
 SCHEME = "rushes.thumb-score/1"
 FEED_WIDTHS = (168, 320)
@@ -292,6 +293,8 @@ def score(image: Image.Image | np.ndarray, layout: Layout, limits: Mapping[str, 
     metrics["saliency_share"] = _round(saliency_share(feed, focus))
     metrics["headline_words"] = headline_words(layout.headline)
     max_words = int(lim["max_words"])
+    if max_words == 4 and allows_fifth_word(layout.headline):
+        max_words = 5
     gates = {
         "readable_at_168": readable[168],
         "readable_at_320": readable[320],

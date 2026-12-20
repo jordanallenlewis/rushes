@@ -455,3 +455,31 @@ def test_plain_fallback_keeps_a_number_with_its_noun():
     request = CreativeRequest(title="Why 2 Degrees Matters", transcript_excerpt="", onscreen_text=[], frame_notes="", canvas={})
     texts = [line["text"] for line in plain_creative(request)["lines"]]
     assert "2" not in texts and any("2 DEGREES" in text for text in texts)
+
+
+@pytest.mark.parametrize(
+    ("parts", "problem"),
+    [
+        (["10 DEGREES", "COLDER"], "subject"),
+        (["2 DEGREES", "WARMED"], "verb first"),
+        (["2 METERS", "DROPPED"], "verb first"),
+        (["20 PERCENT", "FASTER"], "subject"),
+        (["2 TIMES", "MORE"], "subject"),
+        (["WARMED", "2 DEGREES"], None),
+        (["ICE AGE", "10 DEGREES", "COLDER"], None),
+        (["RIVER", "2 METERS", "HIGHER"], None),
+        (["CITY TRAINS", "20 PERCENT", "FASTER"], None),
+        (["CITY TRAINS", "RETURNED", "2 SAMPLES"], "2-4 words"),
+        (["LAST ICE AGE", "10 DEGREES", "COLDER"], "2-5 words"),
+    ],
+)
+def test_numbered_changes_need_context(creative_request, parts, problem):
+    creative_request.transcript_excerpt += " " + " ".join(parts)
+    lines = [{"text": part, "color": "white", "emphasis": i == 0} for i, part in enumerate(parts)]
+    response = _response(_option(lines=lines, claim=" ".join(parts)))
+    errors = validate_creative(response, creative_request)
+    if problem:
+        assert problem in " ".join(errors)
+        assert select_creative(response, creative_request) is None
+    else:
+        assert errors == []
