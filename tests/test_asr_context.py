@@ -254,6 +254,37 @@ def test_joined_alignment_is_conservative():
     ]
 
 
+def test_equal_dtw_starts_keep_word_order(ctx_factory, monkeypatch, tmp_path):
+    ctx = ctx_factory()
+    model = tmp_path / "ggml-small.bin"
+    model.touch()
+    monkeypatch.setenv("RUSHES_WHISPER_MODEL", str(model))
+    monkeypatch.setenv("RUSHES_WHISPER_BIN", "whisper-cli")
+    monkeypatch.setattr(tr, "run", lambda *a, **kw: None)
+    tokens = [{"text": " " + w, "offsets": {"from": 0, "to": 500}, "t_dtw": t} for w, t in zip(["do", "not", "go"], [42, 42, -1])]
+    ctx.work.mkdir(parents=True, exist_ok=True)
+    ctx.w("whisper.json").write_text(json.dumps({"transcription": [{"tokens": tokens}]}))
+    words = tr.whisper_cpp(ctx, tmp_path / "v.wav", dtw=True)
+    assert [w["w"] for w in words] == ["do", "not", "go"]
+    assert all(w["t0"] < w["t1"] for w in words)
+    assert all(a["t1"] <= b["t0"] for a, b in zip(words, words[1:]))
+
+
+def test_whisper_model_override_changes_key(ctx_factory, monkeypatch):
+    ctx = ctx_factory(**{"transcribe.engine": "whisper.cpp", "transcribe.align": "off"})
+    monkeypatch.setenv("RUSHES_WHISPER_MODEL", "ggml-small.bin")
+    first = tr._key_values(ctx, {})
+    monkeypatch.setenv("RUSHES_WHISPER_MODEL", "ggml-medium.bin")
+    assert tr._key_values(ctx, {}) != first
+
+
+@pytest.mark.parametrize("ext", ["srt", "vtt"])
+def test_sidecar_preserves_option_spacing(tmp_path, ext):
+    side = tmp_path / f"transcript.{ext}"
+    side.write_text("00:00:00.000 --> 00:00:01.000\nls -l\n")
+    assert [w["w"] for w in tr.join_words(tr.read_sidecar(side))] == ["ls", "-l"]
+
+
 def test_names_the_run_shows_reach_the_recogniser(ctx_factory):
     """#693: the title and the cards name missions and instruments; only those names are in the cache key."""
     from rushes.pipeline import REGISTRY

@@ -119,3 +119,11 @@ def test_alignment_guard_takes_the_batched_frame_list():
     assert model.find_alignment(None, [[1], [2]], None, [1500, 1]) == [["w"], ["w"]]
     assert seen["num_frames"] == [1500, asr.MIN_ALIGN_FRAMES]
     assert model.find_alignment(None, [[1]], None, 1) == [[]]
+
+
+def test_empty_vad_retries_sequentially(monkeypatch, tmp_path):
+    wav, seen, run = _fake(monkeypatch, tmp_path)
+    monkeypatch.setattr(asr, "speech_clips", lambda samples: [])
+    res = run(AsrReq(wav, "tiny", "auto", batched="on"))
+    assert res.decode == "sequential" and res.language == "en"
+    assert seen["sequential"]["hallucination_silence_threshold"] == asr.HALLUCINATION_SILENCE_S

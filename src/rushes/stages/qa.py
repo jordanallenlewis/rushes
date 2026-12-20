@@ -71,6 +71,7 @@ from typing import Any
 import numpy as np
 from PIL import Image
 
+from .. import damage
 from .. import edges as edgelib
 from .. import holds as holdslib
 from .. import trims as trimlib
@@ -90,7 +91,7 @@ from ..pipeline import MEZZ_DIR, STAGE_NAMES, Ctx, StageFailed, load_stages, loa
 from ..render.camera import Seg, transform_at, unzoom_region
 from ..render.moves_io import load_dissolves, load_segments
 from ..screen import frame_gates, ocr_boxes
-from ..timeline import from_dicts, master_offset_s, output_fps, video_delay_ms
+from ..timeline import from_dicts, master_offset_s, output_fps, video_delay_ms, video_offset_s
 from ..util import fhash, log, out, run, stderr_of
 
 Gates = dict[str, bool]
@@ -1772,15 +1773,18 @@ def edit_gates(r: QARun) -> None:
 
 
 def scene_cut_in_piece_gate(r: QARun) -> None:
-    """A kept piece whose source range crosses a hard picture cut into another shot (a transition, a card) with no
-    picture hold over it shows that shot in the master (``rushes.holds``)."""
+    """A kept piece whose source range crosses a hard picture cut into another shot (a transition, a card), or holds
+    damaged frames, with no picture hold over them shows them in the master (``rushes.holds``)."""
     main = ((r.art("work/analysis.json", "analysis", {}) or {}).get("rushes") or {}).get("main") or {}
     scenes = [float(x["t"]) for x in main.get("scenes") or []]
-    if not scenes:
+    if not scenes and not main.get("damaged"):
         return
     fps = float(r.edl.get("out_fps") or r.edl.get("fps") or r.fps)
     pieces = [p for p in r.edl.get("pieces") or [] if p.get("rush", "main") == "main"]
-    bad = holdslib.unheld_crossings(pieces, fps, scenes, main.get("faces") or [], main.get("activity") or [])
+    offset = video_offset_s(r.art("work/ingest.json", "ingest", {}) or {}, "main")
+    bad = holdslib.unheld_crossings(
+        pieces, fps, scenes, main.get("faces") or [], main.get("activity") or [], damage.frame_ranges(main, fps), offset
+    )
     r.info["scene_cut_in_piece"] = bad[:20]
     r.gates["scene_cut_in_piece"] = not bad
 
