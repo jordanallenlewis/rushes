@@ -277,15 +277,19 @@ def scan(
     alphas: Sequence[np.ndarray],
     pictures: Callable[[int, int], Sequence[np.ndarray]],
     repairs: dict[int, np.ndarray] | None = None,
+    *,
+    focus: range | None = None,
 ) -> tuple[list[dict], int]:
     """Dropouts left in a finished matte: ``([{"frame", "share", "runs"}], frames that could not be judged)``.
 
-    Every frame of ``alphas`` (on the grid) is looked at; ``pictures(a, b)`` gives the camera pictures of frames
+    Frames outside ``focus`` supply context only. ``pictures(a, b)`` gives the camera pictures of frames
     ``[a, b)`` on the same grid and is only asked around frames whose subject shrank and grew back.
     If supplied, ``repairs`` collects the reconstructed alpha for each reported frame on the same grid."""
     found: list[dict] = []
     unmeasured = 0
     for i in suspects([_area(a) for a in alphas]):
+        if focus is not None and i not in focus:
+            continue
         a, b = max(0, i - HISTORY), min(len(alphas), i + HISTORY + 1)
         got = find_dropout(alphas[a:b], pictures(a, b), i - a)
         if got is None:

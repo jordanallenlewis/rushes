@@ -507,3 +507,12 @@ def test_camera_blur_tracks_output_frames_on_a_trimmed_source(tmp_path):
     frames = list(_decode(src, (0, 0, W, H), (W, H), 30, "rgb24"))
     before, hidden, after = [lap_var(frame[60:100, 100:220, 0]) for frame in frames]
     assert hidden < 0.1 * min(before, after)
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+def test_redactions_reported_to_qa_mask_custom_patterns(ocr_ctx):
+    ocr_ctx.profile.values["scan.words"] = ["Settings"]
+    scan_mod.scan(ocr_ctx)
+    redacted = read_artifact(ocr_ctx.w("scan.json"), "scan")["redacted"]
+    assert any(h["kind"] == "word" for h in redacted)
+    assert "Settings" not in json.dumps(redacted)

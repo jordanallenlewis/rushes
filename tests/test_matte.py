@@ -1947,7 +1947,7 @@ def test_stale_temporary_files_of_dead_writers_are_removed(tmp_path):
 
 
 @ffmpeg_only
-@pytest.mark.parametrize("scenario", ["returns", "resume", "cached_later", "fallback", "first"])
+@pytest.mark.parametrize("scenario", ["returns", "resume", "cached_later", "fallback", "first", "evicted"])
 def test_matte_worker_reconnect_or_resume(ctx_factory, tmp_path, monkeypatch, scenario):
     import io
     import urllib.request
@@ -1959,7 +1959,13 @@ def test_matte_worker_reconnect_or_resume(ctx_factory, tmp_path, monkeypatch, sc
 
     main = _ramp_clip(tmp_path / "take.mp4")
     mode = "fallback" if scenario == "fallback" else "wait"
-    ctx, _ = _ctx(ctx_factory, main, 2, [(0, 0.2), (0.3, 0.5), (0.6, 0.8)], **{"hardware.remote_busy": mode})
+    ctx, _ = _ctx(
+        ctx_factory,
+        main,
+        2,
+        [(0, 0.2), (0.3, 0.5), (0.6, 0.8)],
+        **{"hardware.remote_busy": mode, "cache.range_max_gb": 0 if scenario == "evicted" else 20},
+    )
     monkeypatch.setattr(stage, "PIPELINE_AHEAD", 0)
     waits, finished, warnings, cpu = [], [], [], []
     monkeypatch.setattr(ctx.events, "notice", lambda kind, msg: warnings.append((kind, msg)))
@@ -2013,7 +2019,7 @@ def test_matte_worker_reconnect_or_resume(ctx_factory, tmp_path, monkeypatch, sc
         returns = True
     stage.matte(ctx)
     assert waits[:3] == [1, 2, 4]
-    if scenario in ("first", "fallback"):
+    if scenario in ("first", "fallback", "evicted"):
         assert sum(waits) == 180 and cpu == [0, 9, 18]
         assert any(kind == "warning" and "0.17" in msg and "min" in msg for kind, msg in warnings)
     else:
@@ -2077,3 +2083,30 @@ def test_matte_memory_growth_across_small_pieces(ctx_factory, tmp_path, monkeypa
     stage.matte(ctx)
     assert len(rss) == 20
     assert rss[19] - rss[1] < 64 * 2**20, rss
+
+
+@ffmpeg_only
+def test_long_piece_keeps_only_a_window_of_dropout_grids(ctx_factory, tmp_path, fake_matte, monkeypatch):
+    import weakref
+
+    from rushes.picture import dropout
+
+    fake_matte(pattern="disc")
+    main = tmp_path / "still.mp4"
+    _ff("-f", "lavfi", "-i", "color=gray:s=160x90:r=30", "-t", "5", main)
+    ctx, _ = _ctx(ctx_factory, main, 5.0, [(0.0, 5.0)])
+    sample = dropout.sample
+    live = weakref.WeakValueDictionary()
+    peaks = []
+
+    def tracked(alpha, shape):
+        grid = sample(alpha, shape)
+        if alpha.ndim == 2:
+            live[id(grid)] = grid
+            peaks.append(len(live))
+        return grid
+
+    monkeypatch.setattr(dropout, "sample", tracked)
+    assert run_stage(ctx, load_stages()["matte"])
+    assert len(peaks) >= 150
+    assert max(peaks) <= 3 * dropout.HISTORY + 2
