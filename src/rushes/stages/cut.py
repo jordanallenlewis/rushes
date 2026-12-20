@@ -40,7 +40,7 @@ from ..media import conformed_frame_count, probe, video_stream
 from ..pipeline import Ctx, StageFailed, stage
 from ..templates import load_spec
 from ..templates import resolve as resolve_template
-from ..timeline import frame_pieces, from_dicts, master_offset_s, planned_bumpers, to_output
+from ..timeline import frame_pieces, from_dicts, master_offset_s, planned_bumpers, to_output, video_offset_s
 from ..util import jload, jsave, log, mmss, run, stderr_of, which
 
 CUT_FLAGS = {"retake", "filler", "editor", "fragment", "false_start", "tangent", "aside_to_editor", "scan"}
@@ -130,9 +130,11 @@ def highlight_frames(ctx: Ctx, duration: float) -> np.ndarray | None:
     cannot be read: the shots are then chosen by the score alone."""
     if not ctx.w("ingest.json").exists():
         return None
-    src = str(jload(ctx.w("ingest.json"))["main"])
+    ing = jload(ctx.w("ingest.json"))
+    src = str(ing["main"])
+    offset = video_offset_s(ing, "main")
     w, h = highlights.LOOK_SIZE
-    vf = f"fps={1 / highlights.STEP:g},scale={w}:{h}:flags=area,format=rgb24"
+    vf = f"setpts=PTS-STARTPTS-({offset})/TB,fps={1 / highlights.STEP:g}:start_time=0,scale={w}:{h}:flags=area,format=rgb24"
     r = run(
         ["ffmpeg", "-v", "error", "-nostdin", "-i", src, "-map", "0:v:0", "-an", "-t", f"{duration:.3f}", "-vf", vf]
         + ["-f", "rawvideo", "-"],
@@ -467,12 +469,23 @@ def tighten_joins(
             continue
         key = sent_of[last["i"]] in keys and sent_of[first["i"]] != sent_of[last["i"]]
         most = max(E["max_pause"], E.get("key_pause", 0.0)) if key else E["max_pause"]
-        if (p["src1"] - last["t1"]) + (first["t0"] - q["src0"]) <= most + 1 / fps:
+        if (p["src1"] - last["t1"]) + (first["t0"] - q["src0"]) <= most + 1e-6:
             continue
         post = max(E["post_roll"], E.get("key_post", 0.0)) if key else E["post_roll"]
         release = edgelib.voice_end(env, last["t1"], floor, hi=p["src1"], max_fwd=0.16)
-        end = math.ceil(max(last["t1"] + max(post, trimlib.TAIL), release) * fps - 1e-6) / fps
-        start = math.floor((first["t0"] - max(E["pre_roll"], trimlib.HEAD)) * fps + 1e-6) / fps
+        pre = max(E["pre_roll"], trimlib.HEAD)
+        post = max(post, trimlib.TAIL, release - last["t1"])
+        end = math.ceil((last["t1"] + post) * fps - 1e-6) / fps
+        start = math.floor((first["t0"] - pre) * fps + 1e-6) / fps
+        if end - last["t1"] + first["t0"] - start > most:
+            # Split the pause proportionally. Reserve the release and the lead-in,
+            # then use the actual frame-aligned end to bound the remaining pre-roll.
+            earliest = math.ceil(max(last["t1"] + trimlib.TAIL, release) * fps - 1e-6) / fps
+            latest = math.floor((first["t0"] - trimlib.HEAD) * fps + 1e-6) / fps
+            budget = min(most * post / (post + pre), most - (first["t0"] - latest))
+            end = max(earliest, math.floor((last["t1"] + budget) * fps + 1e-6) / fps)
+            remaining = most - (end - last["t1"])
+            start = min(latest, math.ceil((first["t0"] - remaining) * fps - 1e-6) / fps)
         p["src1"] = round(min(p["src1"], end), 4)
         q["src0"] = round(max(q["src0"], start), 4)
 
@@ -560,7 +573,7 @@ def place(pieces: list[dict], fps: float, rush: str = "main") -> list[dict]:
 def voiced_words(pieces: list[dict], words: list[dict], scenes: list[float], env, floor: float, frame: float) -> list[dict]:  # noqa: ANN001
     """``words`` with the end of a piece's last word moved to the piece's end where that end is a hard picture cut the
     word's voice has already stopped at (``edges.overshoot_cut``): the recogniser's end overshoots the cut, nothing of
-    the word is lost, and ``validate`` must not read it as a cut inside the word."""
+    the word is lost. Record the corrected ends on the pieces for downstream word mapping."""
     out = list(words)
     for p in pieces:
         end = float(p["src1"])
@@ -569,6 +582,8 @@ def voiced_words(pieces: list[dict], words: list[dict], scenes: list[float], env
                 cut = edgelib.overshoot_cut(scenes, w, env, floor)
                 if cut is not None and abs(end - cut) <= frame + 1e-6:
                     out[k] = {**w, "t1": end}
+                    # Carry the correction with this edit, leaving the source transcript intact.
+                    p.setdefault("word_ends", {})[str(w["i"])] = end
     return out
 
 

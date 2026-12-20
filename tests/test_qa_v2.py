@@ -327,7 +327,8 @@ def test_lip_sync_is_not_checked_without_a_confident_source_reading(ctx_factory,
     assert "lip_sync" not in r.gates and r.info["lip_sync"]["status"] == "not checked"
 
 
-def test_lip_sync_gate_uses_edl_presenter_when_talking_head_has_no_layout_appearances(tmp_path, monkeypatch):
+@pytest.mark.parametrize("cam", [{}, {"cam": "cam.mp4"}])
+def test_lip_sync_gate_uses_edl_presenter_when_talking_head_has_no_layout_appearances(tmp_path, monkeypatch, cam):
     from rushes.pipeline import Ctx
     from rushes.profiles import load
     from rushes.stages import qa
@@ -358,7 +359,7 @@ def test_lip_sync_gate_uses_edl_presenter_when_talking_head_has_no_layout_appear
             "pieces": [{"rush": "main", "src0": 1.0, "src1": 9.0, "out0": 0.0, "out1": 8.0, "f0": 0, "f1": 240}],
         },
         "out/master.json": {"intro_frames": 0},
-        "work/ingest.json": {"main": "main.mp4"},
+        "work/ingest.json": {"main": "main.mp4", **cam},
         "work/picture.json": {"layout": "single"},
         "work/layout.json": {"appearances": []},
         "work/analysis.json": {

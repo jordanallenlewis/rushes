@@ -1093,11 +1093,12 @@ def lip_sync_gate(r: QARun) -> None:
     as advice (``video_delays.<role>.advice``). Skipped when no suitable shot, landmarker or confident pair exists."""
     layout = r.art("work/layout.json", "layout", {}) or {}
     picture = r.art("work/picture.json", "picture", {}) or {}
-    if not layout.get("appearances") and picture.get("layout") == "single":
-        analysis = r.art("work/analysis.json", "analysis", {}) or {}
-        layout = {**layout, "appearances": edl_presenter_appearances(r.edl, analysis, r.fps)}
     ing = r.art("work/ingest.json", "ingest", {}) or {}
     role = "cam" if ing.get("cam") else "main"
+    if not layout.get("appearances") and picture.get("layout") == "single":
+        role = "main"
+        analysis = r.art("work/analysis.json", "analysis", {}) or {}
+        layout = {**layout, "appearances": edl_presenter_appearances(r.edl, analysis, r.fps)}
     windows = lip_sync_windows(layout, r.edl, r.fps, master_offset_s(r.edl, r.master_json))
     if not windows:
         r.info["lip_sync"] = "not checked (no full-frame presenter shot at least 6 s long)"

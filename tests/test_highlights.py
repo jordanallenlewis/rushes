@@ -245,3 +245,49 @@ def test_the_stage_reads_small_frames_and_goes_on_without_them(tmp_path):
     assert frames is not None and abs(len(frames) - 48) <= 1 and frames.shape[1:] == (36, 64, 3)
     ctx.w("ingest.json").write_text(json.dumps({"main": str(tmp_path / "gone.mp4")}))
     assert highlight_frames(ctx, 12.0) is None
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+@pytest.mark.parametrize("offset", [1.0, -0.5])
+def test_offset_grid(tmp_path, offset):
+    import subprocess
+
+    from rushes.stages.cut import highlight_frames
+
+    ctx = _cut_ctx(tmp_path, [], [], 2.0)
+    clip = tmp_path / "grid.mp4"
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=black:s=64x36:r=20:d=3,drawbox=color=white:t=fill:enable='gte(t,1)'",
+            str(clip),
+        ],
+        check=True,
+    )
+    ctx.w("ingest.json").write_text(
+        json.dumps({"main": str(clip), "offsets": {"main": offset - 0.25}, "video_delays": {"main": {"video_delay_ms": 250}}})
+    )
+    frames = highlight_frames(ctx, 2.0)
+    assert frames is not None
+    assert (frames.mean(axis=(1, 2, 3)) > 128).tolist() == [i * highlights.STEP + offset >= 1 for i in range(8)]
+
+
+def test_grown_shot_avoids_dissolve():
+    score = np.zeros(80)
+    score[:12] = 1
+    picture = dict(view=np.ones((80, 2)), detail=np.ones(80), fade=np.arange(80) == 14)
+    shots = highlights.choose(
+        20, score, target_s=3, shot_min_s=2, shot_max_s=3, sentences=[dict(id=0, t0=2, t1=4)], picture=picture
+    )
+    assert shots and all(s["src1"] <= 3.5 or s["src0"] >= 3.75 for s in shots)
+
+
+def test_short_montage_uses_whole_scenes():
+    shots = highlights.choose(20, np.ones(80), target_s=4, shot_min_s=2, shot_max_s=3, scenes=range(1, 20))
+    assert len(shots) == 4
+    assert all(s["src1"] == s["src0"] + 1 and s["src0"].is_integer() for s in shots)

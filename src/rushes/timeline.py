@@ -32,6 +32,7 @@ class Piece:
     f0: int
     f1: int
     hold: tuple[tuple[int, int], ...] = ()  # [k0, k1) frame offsets shown as a still (``rushes.holds``)
+    word_ends: tuple[tuple[int, float], ...] = ()  # corrected transcript ends at hard cuts
 
     @property
     def frames(self) -> int:
@@ -76,8 +77,9 @@ def words_in_pieces(words: list[dict], pieces: list[Piece], min_share: float = 0
     Output times are clipped to the kept part of the word. A zero-length word is kept when its instant is kept.
     """
     out: list[list] = []
+    ends = {i: end for p in pieces for i, end in p.word_ends}
     for w in words:
-        a, b = float(w["t0"]), float(w["t1"])
+        a, b = float(w["t0"]), float(ends.get(w.get("i"), w["t1"]))
         if b <= a:
             o = to_output(pieces, a)
             if o is not None:
@@ -174,6 +176,7 @@ def from_dicts(pieces: list[dict], fps: float = 30.0) -> list[Piece]:
             int(p["f0"]) if "f0" in p else round(float(p["out0"]) * fps),
             int(p["f1"]) if "f1" in p else round(float(p["out1"]) * fps),
             tuple((int(a), int(b)) for a, b in p.get("hold") or ()),
+            tuple((int(i), float(end)) for i, end in (p.get("word_ends") or {}).items()),
         )
         for p in pieces
     ]

@@ -973,7 +973,9 @@ def test_parallel_phrases_are_not_restarts():
 
 def test_restart_respects_max_restart_words():
     w = seq("we are seeing the impacts of those big changes we're seeing those impacts")
-    assert detect(w, max_restart_words=8) == [] or detect(w, max_restart_words=8)[0]["reason"] != "false_start"
+    assert detect(w, max_restart_words=9) == []  # "big changes" never comes back
+    w = seq("we are seeing the impacts of those big changes we're seeing those big changes and their impacts")
+    assert detect(w, max_restart_words=8) == []
     assert detect(w, max_restart_words=9)[0]["reason"] == "false_start"
 
 
@@ -1450,3 +1452,15 @@ def test_kept_restarts_cover_the_first_attempt(tmp_path, clean):
         cues = read_artifact(ctx.w("captions.json"), "captions")["cues"]
         assert cues[0]["t0"] <= ow[0][0] + 1 / 30
         assert all(c["t1"] - c["t0"] >= 0.5 for c in cues)
+
+
+def test_parallel_apples_keep_both_colours():
+    assert detect(seq("I love red apples. I love green apples."), sent_of={i: i // 4 for i in range(8)}) == []
+
+
+@pytest.mark.parametrize("key", [trims.anchor, trims.decision_id])
+def test_opener_veto_survives_extension(key):
+    found = detect(words_of(RAN_ON), sent_of=RAN_ON_SENTS)
+    ref = key("main", RAN_ON[1][1], RAN_ON[7][2])
+    assert trims.annotate(found, "main", keep=[ref]) == []
+    assert found[0]["action"] == "keep" and found[0]["w0"] == 0
