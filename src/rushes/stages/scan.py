@@ -9,6 +9,7 @@ screen is blurred by the render instead of failing the run: the stage writes ``w
 Invariants:
 - Sample the first and last frames of each kept piece for OCR. Test: tests/test_ocr_sampling.py::test_text_at_a_piece_edge_is_always_read
 - Cover text visible for at least one sampling interval with OCR hit windows. Test: tests/test_ocr_sampling.py::test_text_on_longer_than_a_step_is_always_read
+- Join OCR lines only where text wraps; a hit across a wrap gets the lines' box. Test: tests/test_ocr_lines.py::test_table_cells_side_by_side_are_not_one_phone_number
 """
 
 from __future__ import annotations
@@ -167,23 +168,66 @@ def ocr_frames(ctx: Ctx, edl: dict) -> tuple[list[dict], dict[str, str]]:
     return hits, coverage
 
 
+def _wraps(a: dict, b: dict) -> bool:
+    """Line box ``b`` continues line box ``a`` (wrapped text): it starts below ``a``, at most a line height under it,
+    and overlaps it across. A cell beside ``a`` (a table row) or a column further over is not a continuation."""
+    line = max(a["h"], b["h"])
+    below = b["y"] >= a["y"] + a["h"] / 2 and b["y"] - (a["y"] + a["h"]) <= line
+    return below and min(a["x"] + a["w"], b["x"] + b["w"]) > max(a["x"], b["x"])
+
+
+def _union(boxes: list[dict]) -> dict:
+    x0, y0 = min(b["x"] for b in boxes), min(b["y"] for b in boxes)
+    x1, y1 = max(b["x"] + b["w"] for b in boxes), max(b["y"] + b["h"] for b in boxes)
+    return {"x": x0, "y": y0, "w": x1 - x0, "h": y1 - y0}
+
+
+def _wrapped_runs(txts: list[str], boxes: list[dict | None]) -> list[list[int]]:
+    """Runs of consecutive lines read as one text, for patterns that cross a line: lines that wrap onto each other.
+    Without a box for every line nothing tells a wrap from a neighbour, so all lines are one run (as before)."""
+    if len(boxes) < len(txts) or any(b is None for b in boxes):
+        return [list(range(len(txts)))] if len(txts) > 1 else []
+    runs, cur = [], [0]
+    for k in range(1, len(txts)):
+        if _wraps(boxes[k - 1], boxes[k]):
+            cur.append(k)
+        else:
+            runs.append(cur)
+            cur = [k]
+    runs.append(cur)
+    return [r for r in runs if len(r) > 1]
+
+
 def _ocr_hits(eng, f, t: float, role: str, scan_args: tuple, window: tuple[float, float]) -> list[dict]:
     res = eng(str(f))
     txts = list(getattr(res, "txts", None) or [])
-    boxes = list(getattr(res, "boxes", None) if getattr(res, "boxes", None) is not None else [])
+    quads = list(getattr(res, "boxes", None) if getattr(res, "boxes", None) is not None else [])
     w, h = _image_size(f)
+    boxes = [_norm_box(q, w, h) for q in quads[: len(txts)]]
+    span = [round(window[0], 3), round(window[1], 3)]
     found: set[tuple[str, str]] = set()
     hits = []
     for k, line in enumerate(txts):  # per line: the hit gets the line's box (what the render blurs)
-        box = _norm_box(boxes[k], w, h) if k < len(boxes) else None
+        box = boxes[k] if k < len(boxes) else None
         for hit in scan_text(line, *scan_args):
             found.add((hit["rule"], hit["match"]))
-            hits.append(dict(hit, source="ocr", rush=role, src_t=round(t, 3), span=[round(window[0], 3), round(window[1], 3)]))
+            hits.append(dict(hit, source="ocr", rush=role, src_t=round(t, 3), span=span))
             if box:
                 hits[-1]["box"] = box
-    for hit in scan_text(" ".join(txts), *scan_args):  # patterns that cross lines: no box, so not blurrable
-        if (hit["rule"], hit["match"]) not in found:
+    for run_ in _wrapped_runs(txts, boxes):  # patterns that cross a wrapped line
+        text, starts = "", []
+        for k in run_:
+            starts.append(len(text) + (1 if text else 0))
+            text = f"{text} {txts[k]}" if text else txts[k]
+        for hit in scan_text(text, *scan_args):
+            if (hit["rule"], hit["match"]) in found:
+                continue
+            found.add((hit["rule"], hit["match"]))
             hits.append(dict(hit, source="ocr", rush=role, src_t=round(t, 3)))
+            at = text.find(hit["match"])
+            on = [k for k, s in zip(run_, starts, strict=True) if s < at + len(hit["match"]) and s + len(txts[k]) > at]
+            if at >= 0 and len(boxes) >= len(txts) and all(boxes[k] for k in on):  # boxed: blurrable like a line hit
+                hits[-1].update(span=span, box=_union([boxes[k] for k in on]))
     return hits
 
 
