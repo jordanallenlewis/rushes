@@ -21,6 +21,7 @@ from ..generate import image_ready
 from ..hardware import decoder_args
 from ..models import degraded
 from ..pipeline import TAKE_EDITS, Ctx, stage
+from ..screen import main_role
 from ..thumbs import assemble as assemble_module
 from ..thumbs import staged as staged_module
 from ..thumbs import still as subject_still
@@ -158,7 +159,7 @@ def _still_files(ctx: Ctx) -> list[Path]:
 
 def _inputs(ctx: Ctx) -> list[Path]:
     names = ("edl", "ingest", "analysis", "picture", "redact", "scan", "words")
-    optional = [ctx.w(name) for name in ("graphics.json", "broll.json") if ctx.w(name).is_file()]
+    optional = [ctx.w(name) for name in ("graphics.json", "broll.json", "screen.json") if ctx.w(name).is_file()]
     extra = [_matte_fp_file(ctx)] if int(ctx.p("thumbnails.count", 0) or 0) > 0 else []
     return (
         [ctx.w(f"{name}.json") for name in names]
@@ -235,6 +236,18 @@ def presenter_role(ctx: Ctx, ingest: dict, analysis: dict) -> str:
     camera = (analysis.get("rushes") or {}).get("cam") or {}
     camera_ok = bool(ingest.get("cam")) and any(sample.get("box") for sample in camera.get("faces") or [])
     return "cam" if camera_ok and source in ("auto", "cam") else "main"
+
+
+def _screen_pieces(ctx: Ctx, edl: dict, ingest: dict) -> list[dict]:
+    """Reuse moves decisions. Standalone thumbnail runs can predate the moves artifact."""
+    from .moves import classify_piece, decoded_size  # noqa: PLC0415
+
+    screen = read_artifact(ctx.w("screen.json"), "screen") if ctx.w("screen.json").exists() else {}
+    if "decisions" in screen:
+        return [edl["pieces"][d["piece"]] for d in screen["decisions"] if d["source"] == "screen"]
+    role = main_role(ingest, ctx.p("picture.layout", "single"), ctx.p("screen.source", "auto"))
+    path, offset, size = Path(ingest["main"]), video_offset_s(ingest, "main"), decoded_size(ingest)
+    return [p for p in edl["pieces"] if classify_piece(path, offset, size, p, role)[0]["source"] == "screen"]
 
 
 def context_frames(analysis: dict, rush: Path, count: int, words: list[dict] | None = None) -> list[float]:
@@ -1119,11 +1132,13 @@ def _readable_first(cards: list[dict]) -> None:
 
 @stage(
     "thumbnails",
-    version=11,
+    version=12,
     reads=[
         "thumbnails",
         "cut.include",
         "graphics.callouts",
+        "screen.source",
+        "picture.layout",
         "generate",
         "llm",
         "brand_values",
@@ -1143,6 +1158,7 @@ def _readable_first(cards: list[dict]) -> None:
     tool="ffmpeg",
     needs=[
         *(f"work/{name}.json" for name in ("edl", "ingest", "analysis", "picture", "redact", "scan", "words")),
+        "work/screen.json",
         "work/graphics.json",
         "work/broll.json",
         "out/meta.json",
@@ -1311,11 +1327,12 @@ def thumbnails(ctx: Ctx) -> None:
         log(f"INFO: thumbnails: {neutral_note}")
     report(PICK_SHARE, f"picked {distinct_count} distinct candidate frames")
 
-    context_analysis = candidate_analysis(ctx, edl, ingest, redacted, "main")
-    # the main source is only a plate/panel source when it is NOT the presenter's own camera (a second copy of the face behind
-    # the cut-out is a defect, and a talking-head frame is not a screen to show)
-    own_camera = Path(ingest["main"]) == Path(rush) and bool(presenter.get("faces"))
-    context_times = [] if own_camera else context_frames(context_analysis, Path(ingest["main"]), max(3, count), words=words)
+    # Screen panels must come from confirmed pieces, even when a mixed take also has a presenter.
+    screens = _screen_pieces(ctx, edl, ingest)
+    context_analysis = candidate_analysis(ctx, {"pieces": screens}, ingest, redacted, "main")
+    main_track = context_analysis["rushes"]["main"]
+    context_times = context_frames(context_analysis, Path(ingest["main"]), max(3, count), words=words) if screens else []
+    context_times = [t for t in context_times if usable(t - float(main_track.get("offset") or 0), screens, redacted)]
     context_paths = [
         _grab(str(ingest["main"]), at, work / f"context-{position}-{at:.3f}.png") for position, at in enumerate(context_times, 1)
     ]
@@ -1480,7 +1497,7 @@ def thumbnails(ctx: Ctx) -> None:
             plate_id = real_plate_ids[(index - 1) % len(real_plate_ids)]
         else:
             plate_id = "procedural"
-        panel_ids = list(panels) if not own_camera else []
+        panel_ids = list(panels)
         panel_id = panel_ids[(index - 1) % len(panel_ids)] if panel_ids else None
         creative_brief["plate"] = _temperature_plate(plates, plate_id, creative_brief["lines"])
         creative_brief["panel"] = panel_id

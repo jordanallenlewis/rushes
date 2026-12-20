@@ -15,6 +15,7 @@ framing, the scale step per cut) and ``notices`` (effective upscale, planning wa
 
 from __future__ import annotations
 
+from math import ceil
 from pathlib import Path
 
 import numpy as np
@@ -26,7 +27,15 @@ from ..picture import moves as M
 from ..pipeline import Ctx, stage
 from ..render.camera import clamp_centre
 from ..render.moves_io import load_segments, moves_input  # noqa: F401 (re-exported)
-from ..screen import median_chrome_bounds, ocr_boxes, score_salient_region, select_readable_region, smooth_reframes
+from ..screen import (
+    main_role,
+    median_chrome_bounds,
+    ocr_boxes,
+    score_salient_region,
+    screen_evidence,
+    select_readable_region,
+    smooth_reframes,
+)
 from ..timeline import output_fps, video_offset_s
 from ..util import jsonable, log, run
 
@@ -224,13 +233,16 @@ def _inputs(ctx: Ctx) -> list:
     )
 
 
-def _decode_screen_frame(path: Path, t: float, size: tuple[int, int]) -> Image.Image | None:
-    """One display-oriented RGB proxy frame. A bad sample is skipped; the stage still has the other samples."""
-    sw, sh = size
-    if not sw or not sh:
+def _decode_screen_frame(path: Path, t: float, size: tuple[int, int], proxy: bool = False) -> Image.Image | None:
+    """Decode native pixels for classification or an area-scaled proxy for framing."""
+    w, h = size
+    if not w or not h:
         return None
-    w = min(SCREEN_SAMPLE_W, sw)
-    h = max(2, round(sh * w / sw / 2) * 2)
+    filters = []
+    if proxy:
+        w = min(SCREEN_SAMPLE_W, w)
+        h = max(2, round(h * w / size[0] / 2) * 2)
+        filters = ["-vf", f"scale={w}:{h}:flags=area"]
     try:
         raw = run(
             [
@@ -244,8 +256,7 @@ def _decode_screen_frame(path: Path, t: float, size: tuple[int, int]) -> Image.I
                 "-map",
                 "0:v:0",
                 "-an",
-                "-vf",
-                f"scale={w}:{h}:flags=area",
+                *filters,
                 "-frames:v",
                 "1",
                 "-pix_fmt",
@@ -262,36 +273,34 @@ def _decode_screen_frame(path: Path, t: float, size: tuple[int, int]) -> Image.I
     return Image.frombytes("RGB", (w, h), raw) if len(raw) == w * h * 3 else None
 
 
-def _has_face(faces: list[dict], t0: float, t1: float) -> bool:
-    inside = [f for f in faces if t0 <= float(f["t"]) < t1]
-    return bool(inside) and 2 * sum(bool(f.get("box")) for f in inside) > len(inside)
-
-
 def _candidate_points(pieces: list[dict], screen_pieces: set[int]) -> list[dict]:
+    """Share the target budget by duration, reserving one per screen even on edits with over 18 cuts."""
+    durations = {k: float(p["out1"]) - float(p["out0"]) for k, p in enumerate(pieces) if k in screen_pieces}
+    counts = {k: 1 for k, duration in durations.items() if duration > 0}
+    first = {k: min(1.0, durations[k] / 2) for k in counts}
+    capacity = {k: max(1, ceil((durations[k] - first[k] - 0.1) / SCREEN_REFLOW_S)) for k in counts}
+    # Webster apportionment rounds proportional shares to the nearest target, capped by the reflow grid.
+    for _ in range(SCREEN_SAMPLES - len(counts)):
+        available = [k for k in counts if counts[k] < capacity[k]]
+        if not available:
+            break
+        k = max(available, key=lambda k: durations[k] / (counts[k] + 0.5))
+        counts[k] += 1
+
     points = []
-    for k, p in enumerate(pieces):
-        if k not in screen_pieces:
-            continue
-        a, b = float(p["out0"]), float(p["out1"])
-        if b <= a:
-            continue
-        t = a + min(1.0, (b - a) / 2)
-        while t < b - 0.1:
+    for k, count in counts.items():
+        p = pieces[k]
+        for index in np.linspace(0, capacity[k] - 1, count).round():
+            dt = first[k] + float(index) * SCREEN_REFLOW_S
             points.append(
                 {
                     "piece": k,
-                    "out": t,
-                    "src": float(p["src0"]) + (t - a),
-                    "f": int(p["f0"]) + round((t - a) * (int(p["f1"]) - int(p["f0"])) / max(1e-9, b - a)),
+                    "out": float(p["out0"]) + dt,
+                    "src": float(p["src0"]) + dt,
+                    "f": int(p["f0"]) + round(dt * (int(p["f1"]) - int(p["f0"])) / durations[k]),
                 }
             )
-            t += SCREEN_REFLOW_S
-        if not any(q["piece"] == k for q in points):
-            points.append({"piece": k, "out": (a + b) / 2, "src": (float(p["src0"]) + float(p["src1"])) / 2, "f": (int(p["f0"]) + int(p["f1"])) // 2})  # fmt: skip
-    if len(points) <= SCREEN_SAMPLES:
-        return points
-    keep = np.linspace(0, len(points) - 1, SCREEN_SAMPLES).round().astype(int)
-    return [points[i] for i in sorted(set(keep))]
+    return points
 
 
 def _overlay_box(ctx: Ctx, *, legacy: bool = False) -> list[float] | None:
@@ -383,6 +392,27 @@ def _moves_for_targets(pieces: list[dict], targets: list[dict], head: float, fps
     return out
 
 
+def classify_piece(path: Path, offset: float, src: tuple[int, int], p: dict, role: str) -> tuple[dict, Image.Image | None]:
+    """Return the source decision and the first sampled frame for reuse by the reframer."""
+    if role != "auto":
+        return {"source": role, "reason": "explicit", "measures": {}}, None
+    unknown = {"source": "camera", "reason": "insufficient samples", "measures": {}}
+    duration = float(p["src1"]) - float(p["src0"])
+    if duration <= 0 or not path.is_file():
+        return unknown, None
+    t = float(p["src0"]) + min(1.0, duration / 2)
+    dt = min(0.2, (float(p["src1"]) - t) / 2)
+    first = _decode_screen_frame(path, t + offset, src)
+    if first is None:
+        return unknown, None
+    second = _decode_screen_frame(path, t + dt + offset, src)
+    evidence = screen_evidence(first, second) if second is not None else {}
+    if not evidence:
+        return unknown, None
+    source = "screen" if evidence["screen"] else "camera"
+    return {"source": source, "reason": "measured", "measures": evidence, "src_t": t, "interval_s": dt}, first
+
+
 def screen_plan(
     ctx: Ctx, ing: dict, edl: dict, analysis: dict, words: list[dict], head: float, src: tuple[int, int], fps: float
 ) -> tuple[dict, list[dict], set[int]]:
@@ -397,50 +427,56 @@ def screen_plan(
         "content_rect": [0, 0, src[0], src[1]],
         "samples": [],
         "segments": [],
+        "decisions": [],
         "warnings": [],
     }
-    if mode == "off" or not edl.get("pieces") or not Path(str(ing.get("main") or "")).is_file():
-        return base, [], set()
-    main = (analysis.get("rushes") or {}).get("main") or {}
-    faces = main.get("faces") or []
-    known_faces = bool(main.get("face_engine"))
-    screen_pieces = {
-        k for k, p in enumerate(edl["pieces"]) if not known_faces or not _has_face(faces, float(p["src0"]), float(p["src1"]))
-    }
-    points = _candidate_points(edl["pieces"], screen_pieces)
-    if not points:
-        return base, [], set()
-    path = Path(ing["main"])
+
+    path = Path(str(ing.get("main") or ""))
     off = video_offset_s(ing, "main")
-    frames = [_decode_screen_frame(path, q["src"] + off, src) for q in points]
-    valid = [(q, f) for q, f in zip(points, frames) if f is not None]
+    role = main_role(ing, ctx.p("picture.layout", "single"), ctx.p("screen.source", "auto"))
+    first_frames = {}
+    screen_pieces = set()
+    pieces = edl.get("pieces") or []
+    for k, p in enumerate(pieces):
+        if mode == "off":
+            base["decisions"].append(
+                {"piece": k, "f0": p["f0"], "f1": p["f1"], "source": role, "reason": "disabled", "measures": {}}
+            )
+            continue
+        decision, first = classify_piece(path, off, src, p, role)
+        decision.update(piece=k, f0=p["f0"], f1=p["f1"])
+        base["decisions"].append(decision)
+        if decision["source"] != "screen":
+            continue
+        screen_pieces.add(k)
+        if first is not None and first.width <= SCREEN_SAMPLE_W and first.height % 2 == 0:
+            first_frames[k] = first
+
+    if not screen_pieces or not path.is_file():
+        return jsonable(base), [], screen_pieces
+    valid = []
+    for q in _candidate_points(pieces, screen_pieces):
+        frame = first_frames.pop(q["piece"], None)
+        if frame is None:
+            frame = _decode_screen_frame(path, q["src"] + off, src, True)
+        if frame is not None:
+            valid.append((q, frame))
+    sampled = {q["piece"] for q, _ in valid}
+    for k in sorted(screen_pieces - sampled):
+        base["warnings"].append(f"screen analysis could not decode piece {k}")
     if not valid:
-        base["warnings"].append("screen analysis could not decode a sampled frame")
-        return base, [], set()
+        return jsonable(base), [], screen_pieces
+
     # OCR all selected target frames when the optional stack is present; otherwise boxes are empty and geometry wins.
     boxes, engines = [], []
     for _q, frame in valid:
-        ocr_scale = min(1.0, 960 / frame.width)
-        ocr_frame = (
-            frame.resize((960, max(2, round(frame.height * ocr_scale))), Image.Resampling.BOX) if ocr_scale < 1.0 else frame
-        )
-        b, engine = ocr_boxes(ocr_frame) if src[0] >= 1280 else ([], "heuristic")
-        if ocr_scale < 1.0:
-            b = [{**word, "box": [float(value) / ocr_scale for value in word["box"]]} for word in b]
+        b, engine = ocr_boxes(frame) if src[0] >= 1280 else ([], "heuristic")
         boxes.append(b)
         engines.append(engine)
-    chrome_idx = np.linspace(0, len(valid) - 1, min(SCREEN_CHROME_SAMPLES, len(valid))).round().astype(int)
-    chrome_frames = [valid[i][1] for i in sorted(set(chrome_idx))]
-    chrome_boxes = [boxes[i] for i in sorted(set(chrome_idx))]
-    detected = median_chrome_bounds(chrome_frames, chrome_boxes)
+    # One recording-wide vote, including the single-frame fallback for a short recording.
+    indices = np.linspace(0, len(valid) - 1, min(SCREEN_CHROME_SAMPLES, len(valid))).round().astype(int)
+    detected = median_chrome_bounds([valid[i][1] for i in indices], [boxes[i] for i in indices])
     pw, ph = valid[0][1].size
-    explicit_screen = bool(ing.get("cam")) or str(ctx.p("picture.layout", "single")) == "pip"
-    definitely_screen = (
-        explicit_screen or (known_faces and bool(screen_pieces)) or detected["detected"] or sum(map(len, boxes)) >= 3
-    )
-    if not definitely_screen:
-        base["warnings"].append("screen layout was not confirmed (no camera role, face-free track, chrome or OCR UI)")
-        return base, [], set()
     proxy_rect = detected["content"] if base["crop_chrome"] else [0, 0, pw, ph]
     sx, sy = src[0] / pw, src[1] / ph
     base["content_rect"] = [
@@ -449,6 +485,8 @@ def screen_plan(
         round(proxy_rect[2] * sx),
         round(proxy_rect[3] * sy),
     ]
+    for k in sampled:
+        base["decisions"][k]["content_rect"] = base["content_rect"]
     base["chrome"] = {**detected, "content": base["content_rect"]}
     base["ocr_engine"] = "tesseract" if "tesseract" in engines else "heuristic"
     chrome_scale = max(pw / max(1, proxy_rect[2]), ph / max(1, proxy_rect[3]))
@@ -514,8 +552,8 @@ def screen_plan(
             base["warnings"].append(picked["warning"])
     planned = [
         q
-        for k in sorted(screen_pieces)
-        for q in smooth_reframes([x for x in planned if int(x["piece"]) == k], min_interval_s=SCREEN_REFLOW_S, max_zoom=max_zoom)
+        for k in sorted(sampled)
+        for q in smooth_reframes([x for x in planned if x["piece"] == k], min_interval_s=SCREEN_REFLOW_S, max_zoom=max_zoom)
     ]
     moves = _moves_for_targets(edl["pieces"], planned, head, fps)
     base["samples"] = [
@@ -543,7 +581,7 @@ def screen_plan(
         for m in moves
     ]
     # region picking, chrome bounds and OCR answer in numpy scalars: plain Python values in the artifact and the moves
-    return jsonable(base), jsonable(moves), {int(k) for k in screen_pieces}
+    return jsonable(base), jsonable(moves), screen_pieces
 
 
 @stage(
@@ -565,7 +603,7 @@ def screen_plan(
     outputs=["work/moves.json", "work/screen.json"],
     needs=[*(f"work/{n}.json" for n in (*INPUTS, "broll", "cards", "layout")), "work/voice.wav"],
     writes=["work/edits_moves.json"],
-    version=3,
+    version=4,
     tool="ffmpeg",
 )
 def moves(ctx: Ctx) -> None:
@@ -599,9 +637,11 @@ def moves(ctx: Ctx) -> None:
     main = (an.get("rushes") or {}).get("main") or {}
     faces = main.get("faces") if main.get("face_engine") else None
     cfg["cover_screen_cuts"] = bool(ctx.p("moves.cover_screen_cuts", True))
-    cfg["screen_main"] = not any(s.get("box") for s in main.get("faces") or [])
     cfg["transition_s"] = float(ctx.p("layout.transition_s", 0.25) or 0.0)
     words, sentences = _read(ctx, "words") or [], _read(ctx, "sentences") or []
+    screen_doc, screen_moves, screen_pieces = screen_plan(ctx, ing, edl, an, words, head, src, fps)
+    cfg["screen_main"] = bool(screen_pieces)
+    cfg["screen_pieces"] = sorted(screen_pieces)
     sal = _read(ctx, "salience")
     pro = delivery(ctx, sentences, words) if style != "off" and faces is not None and sal is not None else None
     plan = M.plan(
@@ -617,12 +657,10 @@ def moves(ctx: Ctx) -> None:
         salience=(sal or {}).get("sentences") if sal is not None else None,
         prosody=pro,
     )
-    screen_doc, screen_moves, screen_pieces = screen_plan(ctx, ing, edl, an, words, head, src, fps)
     if screen_moves:
+        transformed = {m["piece"] for m in screen_moves}
         plan.moves = [
-            m
-            for m in plan.moves
-            if not (int(m.get("piece", -1)) in screen_pieces and m.get("kind") in ("ken-burns", "cut-cover"))
+            m for m in plan.moves if not (int(m.get("piece", -1)) in transformed and m.get("kind") in ("ken-burns", "cut-cover"))
         ] + screen_moves
         plan.moves.sort(key=lambda m: (int(m["f0"]), int(m["f1"]), str(m["kind"])))
         # The screen path itself covers a cut when its framing changes there. A held salient view is an intentional

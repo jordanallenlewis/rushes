@@ -25,7 +25,7 @@ is placed on something the speaker says, and its reason says what, in the speake
 |---|---|---|
 | **Punch-in** (cut-in) | a salient sentence starts within 2.5 s of a jump cut (a piece start): the framing tightens for that piece (1.04x or 1.06x, never more) and the cut back to wide is covered by the same change. With the flow on, only where the face visibly jumps at the cut (a hard punch only covers a jump cut) | `punch-in on a key point: 'The key thing to take away...' (after a 0.9 s pause, pitch peak)` |
 | **Push-in** | a face piece of at least 6 s with a salient sentence in it: an eased push toward the face that starts at least 1 s before the sentence and ends on the piece's last frame at 1.06x at most, so the cut back to wide steps at most 6% | `push-in before the number '1.5 degrees'; 6% over 7.2 s toward the face` |
-| **Ken Burns** | a screen piece (a face track with no face) of at least 6 s with a salient sentence in it: the push starts 1 s before the sentence (or before its part in this piece) and ends on the piece's last frame | `ken-burns on the screen during a turn in the argument: 'But it turns out that...'` |
+| **Ken Burns** | a confirmed screen piece of at least 6 s with a salient sentence in it: the push starts 1 s before the sentence (or before its part in this piece) and ends on the piece's last frame | `ken-burns on the screen during a turn in the argument: 'But it turns out that...'` |
 
 Every move records its moment (`moment`: sentence id, score, salience reason, cues, text, delivery cues) in
 `work/moves.json`.
@@ -70,8 +70,22 @@ neighbours. qa's `moves_cut_step` measures the instant scale step at every cut a
 ### Screen reframing (hands-off default)
 
 `screen.reframe = "auto"` is independent of decorative camera moves and remains active with `moves.style = "off"`.
-On screen-layout pieces the stage samples the main screen rush once and writes the evidence to `work/screen.json`:
-the median content rectangle across the samples, OCR availability and line heights, and the exact held/eased segments.
+With `screen.source = "auto"`, each edit piece gets its own decision. A separate camera file or
+`picture.layout = "pip"` assigns the main file to the screen. Otherwise set `screen.source` to `"camera"` or
+`"screen"` to override detection. Use `"screen"` for a recording of a full-screen player whose controls stay hidden.
+`screen.reframe = "off"` disables the screen framing and QA path even for an explicit screen.
+
+Auto compares two native frames up to 0.2 seconds apart. It looks for exactly matching pixels, flat runs in both
+directions and sharp steps that persist at the same coordinates. A moving video can also qualify through a stable
+progress track on a flat control strip. Uncertain pieces stay camera footage. Neither a missing face nor OCR or
+chrome detections can turn a camera shot into a screen.
+
+`work/screen.json` records the source, reason and measures in `decisions` for each piece. The measured score reaches
+1 when all required cues for either pattern meet their thresholds. Screen pieces share 18 framing targets by
+duration, at least four seconds apart within a piece. Each piece gets at least one target, even when there are
+more than 18 screen pieces. Up to seven usable targets spread across the screen pieces determine one shared
+content rectangle. With only one usable target, its detected bands alone determine the crop, as before.
+Camera pieces neither contribute to the rectangle nor receive the crop. Only visible screen intervals are sampled for readability and OS chrome in QA.
 The main source file is a stage input, so a changed screen recording invalidates this analysis.
 
 - With `screen.crop_chrome = true`, the shared thumbnail/screen detector removes stable browser tab, address and

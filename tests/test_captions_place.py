@@ -142,6 +142,8 @@ def test_busy_ui_lifts_caption_unless_a_face_is_on_screen():
     assert c["baseline"] == 0.82 or c["box"][1] < 0.75
     [d] = place_cues([cue()], face((0.4, 0.2, 0.2, 0.3)), [], act, CFG, W, H)
     assert d["baseline"] == CFG["position"]  # a camera view: the busy-UI rule is for screen content only
+    [camera, screen] = place_cues([cue(), cue(3, 4)], None, [], act, CFG, W, H, screens=[(3, 5)])
+    assert camera["baseline"] == CFG["position"] and screen["baseline"] == c["baseline"]
 
 
 def test_no_clear_candidate_picks_least_overlap_and_warns():

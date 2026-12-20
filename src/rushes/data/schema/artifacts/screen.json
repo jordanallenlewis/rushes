@@ -21,6 +21,21 @@
     },
     "chrome": {"type": "object", "additionalProperties": true},
     "ocr_engine": {"enum": ["tesseract", "heuristic"]},
+    "decisions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["piece", "f0", "f1", "source", "reason", "measures"],
+        "properties": {
+          "piece": {"type": "integer", "minimum": 0},
+          "f0": {"type": "integer"},
+          "f1": {"type": "integer"},
+          "source": {"enum": ["camera", "screen", "auto"]},
+          "reason": {"type": "string"},
+          "measures": {"type": "object"}
+        }
+      }
+    },
     "samples": {"type": "array", "items": {"type": "object", "additionalProperties": true}},
     "segments": {"type": "array", "items": {"type": "object", "additionalProperties": true}},
     "warnings": {"type": "array", "items": {"type": "string"}}

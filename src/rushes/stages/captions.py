@@ -1890,6 +1890,8 @@ def _inputs(ctx: Ctx) -> list[Path]:
         ctx.w("analysis.json"),
         *other_overlays,
     ]
+    if ctx.w("screen.json").exists():
+        paths.append(ctx.w("screen.json"))
     paths += moves_input(ctx)  # faces move with the camera moves (only when one is placed)
     paths += broll_input(ctx)  # the A-roll face is off screen under a B-roll span (only when one is placed)
     paths += layout_input(ctx)  # inside a face beat the camera face is the face to keep clear of
@@ -1948,6 +1950,13 @@ def broll_hidden(spans: list[dict], fps: float | None = None) -> list[tuple[floa
         if z > a:
             out.append((a, z))
     return out
+
+
+def _screen_spans(ctx: Ctx, pieces: list) -> list[tuple[float, float]]:
+    if not ctx.w("screen.json").exists():
+        return []
+    decisions = read_artifact(ctx.w("screen.json"), "screen").get("decisions", [])
+    return [(pieces[d["piece"]].out0, pieces[d["piece"]].out1) for d in decisions if d["source"] == "screen"]
 
 
 def face_beats(doc: dict | None) -> list[tuple[float, float]]:
@@ -2190,6 +2199,7 @@ def _emphasis_captions(
             box_cfg,
             W,
             H,
+            screens=_screen_spans(ctx, pieces),
         )
         if auto
         else [
@@ -2318,7 +2328,7 @@ def _emphasis_captions(
         *("work/edl.json", "work/words.json", "work/sentences.json", "work/transcribe.json", "work/ingest.json"),
         "work/trims.json",
         "work/analysis.json",
-        *("work/plan.json", "work/salience.json", "work/moves.json", "work/broll.json"),
+        *("work/plan.json", "work/salience.json", "work/moves.json", "work/screen.json", "work/broll.json"),
         *("work/layout.json", "work/overlays/*.json"),
     ],
     writes=["work/captions.json", "work/edits_captions.json", "out/captions.srt", "out/captions.vtt"],
@@ -2427,7 +2437,13 @@ def captions(ctx: Ctx) -> None:
     brand = cfg["brand"]  # boxes follow the text as the style's own font draws it (libass), not a per-character guess
     measure = text_measurer(_caption_family(C, brand), bool(C.get("bold", False)), str(brand.get("font_dir") or ""))
     placing = C | {"_measure": measure} if measure is not None else C
-    placed = place_cues(cue_list, faces, ovs, activity, placing, W, H, pinned=pinned, rewrap=rewrap) if auto else None
+    placed = (
+        place_cues(
+            cue_list, faces, ovs, activity, placing, W, H, pinned=pinned, rewrap=rewrap, screens=_screen_spans(ctx, pieces)
+        )
+        if auto
+        else None
+    )
     text_probe = _lift_for_broll_text(placed, bspans, ovs, activity, placing, W, H)
     mode_, limit_, _op = scrim_mod.scrim_cfg(C)
     for p in placed or []:  # a soft dark box behind a cue over busy detail (B-roll graphics in the band)

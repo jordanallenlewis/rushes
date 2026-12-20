@@ -36,6 +36,59 @@ SYSTEM_READOUT = re.compile(
 )
 
 
+def main_role(ingest: dict, layout: str, source: str) -> str:
+    """A separate camera or PiP assigns the main input to the screen."""
+    return "screen" if ingest.get("cam") or layout == "pip" else source
+
+
+def screen_evidence(first: Image.Image, second: Image.Image) -> dict:
+    """Compare two nearby native frames. Scaling before this test erases single-pixel steps.
+
+    Sample scanlines in both directions. A hard step has quiet neighbours on both sides.
+    Count it only if both levels recur exactly, so frozen featureless blocks contribute
+    no edge evidence. A player can have moving video everywhere except its transport bar.
+    """
+    a, b = (np.asarray(im.convert("L")) for im in (first, second))
+    if a.shape != b.shape or min(a.shape) < 16:
+        return {}
+    same = a == b
+    still = float(same.mean())
+
+    def scan(pixels: np.ndarray, fixed: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        # Keep adjacent pixels along each sampled line, even on a 4K source.
+        step = max(1, len(pixels) // 480)
+        delta = np.abs(np.diff(pixels[::step].astype(np.int16)))
+        left, middle, right = delta[:, :-2], delta[:, 1:-1], delta[:, 2:]
+        flat = (left == 0) & (middle == 0) & (right == 0)
+        hard = (left <= 5) & (middle >= 24) & (right <= 5)
+        stable = hard & fixed[::step, 1:-2] & fixed[::step, 2:-1]
+        return flat, stable, fixed[::step, 1:-2]
+
+    horizontal, x_edges, _ = scan(a, same)
+    vertical, y_edges, fixed = scan(a.T, same.T)
+    uniform = float(min(horizontal.mean(), vertical.mean()))
+    density = float((x_edges.mean() + y_edges.mean()) / 2)
+    # In the vertical scans, look for both edges of a long horizontal progress
+    # track and an exactly still, flat control strip around it.
+    start = int(0.85 * vertical.shape[1])
+    support = y_edges[:, start:].mean(axis=0)
+    rail = float(np.partition(support, -2)[-2])
+    strip = float((vertical[:, start:] & fixed[:, start:]).mean())
+    # Each path needs all its cues. Scores are ratios to the limiting threshold.
+    desktop = min(still / 0.65, uniform / 0.40, density / 0.0008)
+    player = min(rail / 0.55, strip / 0.25)
+    score = max(desktop, player)
+    return {
+        "still": still,
+        "uniform": uniform,
+        "stable_edges": density,
+        "rail": rail,
+        "strip": strip,
+        "score": score,
+        "screen": score >= 1,
+    }
+
+
 @functools.cache
 def tesseract_available() -> bool:
     if not shutil.which("tesseract"):

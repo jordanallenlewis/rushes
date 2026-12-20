@@ -385,6 +385,7 @@ def place_cues(
     H: int,
     pinned: list[tuple[float, float]] | None = None,
     rewrap: Callable[[int, int], list[str]] | None = None,
+    screens: list[tuple[float, float]] | None = None,
 ) -> list[dict]:
     """Copies of ``cues`` (``t0``, ``t1``, ``text`` or ``lines``) with ``baseline`` (share of H), ``cx`` (centre, share
     of W), ``style`` (``plain`` or ``halo``), ``box`` and, when nothing was clear, ``warning``. ``place = "band"`` (the
@@ -413,7 +414,7 @@ def place_cues(
             d |= {"luma": luma, "busy": info.get("busy"), "style": style, "pinned": True}
             out.append(d)
             continue
-        has_face = bool(face_boxes)
+        check_ui = not face_boxes and (screens is None or any(a < t1 and t0 < b for a, b in screens))
         rows = []
         for base in cands if auto else cands[:1]:
             box = cue_box(c, base, cfg, W, H)
@@ -428,7 +429,7 @@ def place_cues(
             pick = rows[0]
         else:
             clear = [r for r in rows if r[2] <= EPS]
-            calm = [r for r in clear if has_face or r[3] <= busy_max]
+            calm = [r for r in clear if not check_ui or r[3] <= busy_max]
             if calm:
                 pick = calm[0]
             elif clear:

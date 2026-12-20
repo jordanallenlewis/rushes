@@ -1296,11 +1296,25 @@ def captions_render_gate(r: QARun, captions: dict) -> None:
 def screen_master_gates(r: QARun) -> None:
     """Gate rendered screen readability and remaining browser/OS chrome on sampled screen segments."""
     doc = r.art("work/screen.json", "screen", None)
-    if not doc or not doc.get("enabled") or not doc.get("segments"):
+    if not doc or not doc.get("enabled"):
         return
+    # Identity framings have no transform segment. Use the piece intervals on new runs.
     spans = doc.get("segments") or []
-    picks = np.linspace(0, len(spans) - 1, min(7, len(spans))).round().astype(int)
-    times = [((int(spans[i]["f0"]) + int(spans[i]["f1"]) - 1) / 2) / r.fps for i in sorted(set(picks))]
+    if "decisions" in doc:
+        spans = [d for d in doc["decisions"] if d["source"] == "screen"]
+    if not spans:
+        return
+    from ..picture.camoverlay import subtract  # noqa: PLC0415
+
+    presenters = (r.art("work/layout.json", "layout", {}) or {}).get("appearances") or []
+    inserts = (r.art("work/broll.json", "broll", {}) or {}).get("spans") or []
+    hidden = [(int(item["f0"]), int(item["f1"])) for item in presenters + inserts]
+    visible = [part for s in spans for part in subtract((s["f0"], s["f1"]), hidden)]
+    if not visible:
+        return
+    offset = master_offset_s(r.edl, r.master_json)
+    picks = np.linspace(0, len(visible) - 1, min(7, len(visible))).round().astype(int)
+    times = [offset + (a + b - 1) / (2 * r.fps) for a, b in (visible[i] for i in picks)]
     frames = [f for t in times if (f := _screen_sample(r.master, t)) is not None]
     box_sets = []
     for frame in frames:

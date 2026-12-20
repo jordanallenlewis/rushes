@@ -2,15 +2,19 @@
 
 import io
 import json
+import subprocess
 
 import pytest
+from PIL import ImageDraw
 
 from rushes.artifacts import read_artifact, write_artifact
 from rushes.events import Events, check_sequence
 from rushes.pipeline import Ctx, cache_key, load_stages, run_stage
 from rushes.profiles import load
 
+from .conftest import has_ffmpeg
 from .test_moves import face_track, make_pieces, salience_for, sentences_for, words_for
+from .test_screen_reframe import fake_desktop
 
 
 def _run_folder(tmp_path, overrides=(), profile="talking-head", src=(1920, 1080)):
@@ -364,3 +368,42 @@ def test_camoverlay_reads_the_card_cuts_from_the_moves_artifact(tmp_path):
         c["card"] = "broll:x"
     write_artifact(ctx.w("moves.json"), "moves", doc)
     assert _card_cuts(ctx) == {"broll:x": {c["f"] for c in cuts[:2]}}
+
+
+def test_faceless_camera_has_no_screen_moves_or_cut_covers(tmp_path):
+    ctx = _run_folder(tmp_path, ["screen.source=camera"], src=(3840, 2160))
+    analysis = read_artifact(ctx.w("analysis.json"), "analysis")
+    for sample in analysis["rushes"]["main"]["faces"]:
+        sample["box"] = None
+    write_artifact(ctx.w("analysis.json"), "analysis", analysis)
+    _events(ctx)
+    doc = read_artifact(ctx.w("moves.json"), "moves")
+    assert not doc["moves"]
+    assert doc["cuts"] and not any(c.get("screen") for c in doc["cuts"])
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+def test_screen_recording_keeps_shared_crop_and_moves(tmp_path, monkeypatch):
+    """Five cuts of a lossless desktop recording, with the framing measured on main."""
+    ctx = _run_folder(tmp_path, src=(1920, 1080))
+    analysis = read_artifact(ctx.w("analysis.json"), "analysis")
+    for sample in analysis["rushes"]["main"]["faces"]:
+        sample["box"] = None
+    write_artifact(ctx.w("analysis.json"), "analysis", analysis)
+    desktop = fake_desktop((1920, 1080), (1100, 530))
+    ImageDraw.Draw(desktop).text((340, 420), "Edit    View    Window    Help", fill="black", font_size=32)
+    desktop.save(tmp_path / "desktop.png")
+    cmd = ["ffmpeg", "-v", "error", "-loop", "1", "-framerate", "2", "-i", str(tmp_path / "desktop.png")]
+    subprocess.run([*cmd, "-t", "40", "-c:v", "libx264rgb", "-crf", "0", "-threads", "2", str(ctx.take / "main.mp4")], check=True)
+    monkeypatch.setattr("rushes.stages.moves.ocr_boxes", lambda _: ([], "heuristic"))
+    _events(ctx)
+    screen = read_artifact(ctx.w("screen.json"), "screen")
+    assert screen["content_rect"] == [0, 150, 1832, 846]
+    assert screen["chrome"]["samples"] == 7
+    assert [d["source"] for d in screen["decisions"]] == ["screen"] * 5
+    moves = read_artifact(ctx.w("moves.json"), "moves")["moves"]
+    assert [(m["f0"], m["f1"]) for m in moves] == [(0, 360), (360, 450), (450, 540), (540, 660), (660, 750)]
+    for m in moves:
+        assert m["kind"] == "screen-reframe" and m["ease"] == "hold"
+        assert m["scale0"] == m["scale1"] == 1.276596
+        assert m["centre"] == [[0.444792, 0.530556]] * 2
