@@ -511,6 +511,21 @@ def place(pieces: list[dict], fps: float, rush: str = "main") -> list[dict]:
         pieces = keep
 
 
+def voiced_words(pieces: list[dict], words: list[dict], scenes: list[float], env, floor: float, frame: float) -> list[dict]:  # noqa: ANN001
+    """``words`` with the end of a piece's last word moved to the piece's end where that end is a hard picture cut the
+    word's voice has already stopped at (``edges.overshoot_cut``): the recogniser's end overshoots the cut, nothing of
+    the word is lost, and ``validate`` must not read it as a cut inside the word."""
+    out = list(words)
+    for p in pieces:
+        end = float(p["src1"])
+        for k, w in enumerate(words):
+            if w["t0"] < end < w["t1"]:
+                cut = edgelib.overshoot_cut(scenes, w, env, floor)
+                if cut is not None and abs(end - cut) <= frame + 1e-6:
+                    out[k] = {**w, "t1": end}
+    return out
+
+
 def validate(
     pieces: list[dict],
     words: list[dict],
@@ -1178,7 +1193,8 @@ def build_edl(
     total = pieces[-1]["out1"]
     if eng == "words":
         spans = [(t["cut0"], t["cut1"]) for t in found if t["action"] == "cut"]
-        rej, warn = validate(pieces, words, kept, sents, E, removed, spans)
+        heard = voiced_words(pieces, words, scenes, env, floor, E["frame"]) if env is not None else words
+        rej, warn = validate(pieces, heard, kept, sents, E, removed, spans)
     else:
         rej, warn = [], []
         kept = {s["id"] for s in sents if any(p["src0"] - 0.01 <= s["t0"] and s["t1"] <= p["src1"] + 0.01 for p in pieces)}

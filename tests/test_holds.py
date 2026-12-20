@@ -17,7 +17,7 @@ import pytest
 from rushes import decisions, edges, holds
 from rushes.render.compose import Source, WindowSources, held_runs, run_chain
 from rushes.render.fastpath import cut_chain, piece_starts
-from rushes.stages.cut import protect_joins
+from rushes.stages.cut import protect_joins, validate, voiced_words
 from rushes.stages.transcribe import sentences_from_words
 from rushes.timeline import Piece, from_dicts
 
@@ -64,6 +64,28 @@ def test_fit_edges_last_piece_ends_on_a_cut_the_word_end_overshoots():
         lead_in=0.3, tail=0.5, post_roll=0.45, forbidden=[],
     )  # fmt: skip
     assert pieces[-1]["src1"] <= 1.92
+
+
+def _validated(end: float, voiced_to: float, scenes: list[float]) -> list[str]:
+    w = words_of([("more", 1.0, 1.3), ("effectively.", 1.5, 2.0), ("Then", 3.1, 3.5)])
+    s = sentences_from_words(w)
+    e = env_of(5.0, [(1.0, voiced_to), (3.1, 3.5)])
+    pieces = [{"src0": 0.9, "src1": end, "sids": [0]}, {"src0": 3.0, "src1": 4.0, "sids": [1]}]
+    frame = 1 / 30
+    heard = voiced_words(pieces, w, scenes, e, edges.floor_db(e), frame)
+    assert [x["t1"] for x in w] == [1.3, 2.0, 3.5]  # the transcript itself is untouched
+    return validate(pieces, heard, {x["id"] for x in s}, s, {"frame": frame, "max_pause": 5.0, "min_piece": 0.1})[0]
+
+
+def test_validate_accepts_a_piece_that_ends_on_an_overshot_cut():
+    # the word's end lies more than a frame past the picture cut the piece ends on; its voice stopped before it
+    assert _validated(1.956, 1.94, [1.96]) == []
+
+
+def test_validate_still_rejects_a_cut_inside_a_voiced_word():
+    assert _validated(1.8, 2.0, [1.804])  # the voice runs on past the picture cut
+    assert _validated(1.8, 2.0, [])  # no picture cut there at all
+    assert _validated(1.7, 1.94, [1.96])  # a cut in the word, but the piece ends well before it
 
 
 def test_protect_joins_inner_piece_ends_on_an_overshot_cut():
