@@ -730,7 +730,9 @@ gives structured feedback and signs off cut, look and package before the expensi
 
 ### v0.3 track: desktop app spike (exploration, after the review loop)
 
-Design note: [desktop-app.md](desktop-app.md). Explore a desktop app that is a UI version of Rushes: whether it unlocks
+D3 is decided: a Tauri app around the local web UI, in `desktop/` ([ADR 0022](adr/0022-desktop-app-tauri-engine-from-one-commit.md)).
+
+Design: [desktop-app.md](desktop-app.md). Explore a desktop app that is a UI version of Rushes: whether it unlocks
 visual iteration in the review step and lets the creator watch progress while the video is made. Sequenced after
 R1-R4; the engine stays headless and every UI or agent action stays possible via CLI/JSON. The app hosts the
 user's own agent session (single pane of glass) through a provider-neutral `agent` port.
