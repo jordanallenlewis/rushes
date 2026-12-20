@@ -27,6 +27,8 @@ Cues (`cues`), all in output time and snapped to the output frame grid:
   an optional sign-off line sits above them;
 - **subscribe** (``graphics.subscribe``): one silent three-second subscribe-and-bell click after the first salient
   sentence, or near 30%, clear of B-roll and other graphics and outside the first/last 15 seconds;
+- **phrase cards** (``graphics.phrase_cards``, ``graphics.type``; #298): per section, the key phrase of its most salient
+  kept sentence, its word groups timed to the spoken words (`rushes.phrase_cards`; qa gate ``phrase_cards``);
 - the edits file's ``overlays`` (``{sid, kind, params}``): a card of that kind at sentence ``sid``.
 
 The edits file's ``graphics`` overrides (``{kind, sid?, k?, t?, end?, params?, hold?, place?, time?, hide?}``, written by
@@ -67,6 +69,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import overlays, tools
+from .. import phrase_cards as PC
 from .. import voice_lead as VL
 from ..align import spell_number
 from ..artifacts import read_artifact, write_artifact
@@ -84,6 +87,7 @@ from ..engines.graphics_cinetic import cinetic_status, face_problem
 from ..engines.ports import EngineError
 from ..generate import lumen
 from ..media import cfr_filter, count_frames
+from ..phrases import frequencies
 from ..pipeline import TAKE_EDITS, Ctx, StageFailed, stage
 from ..render.camera import moved_box
 from ..render.moves_io import load_segments, moves_input
@@ -590,10 +594,75 @@ def _cues(ctx: Ctx) -> tuple[list[dict], list[dict]]:
         else:
             add("subscribe", "subscribe/clean", {}, picked["t"], why, picked["anchor"])
 
+    if ctx.p("graphics.phrase_cards", False):
+        _phrase_cards(ctx, add, out, skipped, edl, ow, sents, pieces, f"phrase-card/{style}", opening)
+
     out.sort(key=lambda c: (c["f0"], c["kind"]))
     for i, c in enumerate(out):
         c["id"] = f"gfx-{i:03d}-{c['kind']}"
     return out, skipped
+
+
+def _phrase_cards(
+    ctx: Ctx,
+    add: Any,
+    out: list[dict],
+    skipped: list[dict],
+    edl: dict,
+    ow: list,
+    sents: list[dict],
+    pieces: list[Piece],
+    template: str,
+    opening: float,
+) -> None:
+    """One spoken-phrase card per section (``graphics.phrase_cards``, `rushes.phrase_cards`): the key phrase of its most
+    salient kept sentence, its word groups timed to the spoken words. A phrase whose window meets another card waits for
+    the section's next sentence; a section without one records why."""
+    fps = output_fps(edl)
+    spec = load_spec(resolve(template))
+    max_chars = int(((spec.get("params") or {}).get("title") or {}).get("maxLength") or 36)
+    m = spec.get("motion") or {}
+    arrive_s = max((float((w or {}).get("duration", 0.0)) for w in (m.get("weights") or {}).values()), default=0.3)
+    exit_s = float((m.get("exit") or {}).get("duration", 0.233))
+    typ = ctx.p("graphics.type") or {}
+    entrance = str(typ.get("entrance") or "words")
+    accent = typ.get("accent", "none")
+    cps, margin = float(ctx.p("captions.max_cps", 17.0) or 17.0), float(ctx.p("qa.card_reading_margin_s", 0.3) or 0.0)
+    kept = {int(x) for x in edl.get("kept_sentences") or []} if "kept_sentences" in edl else None
+    scores = _salience(ctx)
+    tf = frequencies([str(s.get("text", "")) for s in sents])
+    timed = []
+    for s in sents:
+        t0, t1 = to_output(pieces, float(s["t0"])), to_output(pieces, float(s["t1"]))
+        if (kept is None or int(s["id"]) in kept) and t0 is not None and t1 is not None:
+            timed.append((t0, t1, s))
+    for n, (a, b) in enumerate(PC.sections(edl.get("chapters") or [], float(edl["runtime"]), opening), 1):
+        here = sorted((x for x in timed if a - 1e-6 <= x[0] < b - 1e-6), key=lambda x: (-scores.get(int(x[2]["id"]), 0.0), x[0]))
+        why = "no kept sentence" if not here else f"no sentence holds a phrase of {PC.MIN_WORDS}-{PC.MAX_WORDS} words"
+        for t0, t1, s in here:
+            sid = int(s["id"])
+            ws = [w for w in ow if t0 - 1e-3 <= float(w[0]) <= t1 + 1e-3]
+            ph = PC.candidate(str(s.get("text", "")), max_chars, tf)
+            idx = PC.locate(ws, ph.words) if ph else None
+            if idx is None:
+                continue
+            said = [ws[i] for i in idx]
+            text = " ".join(PC.display(w[2]) for w in said)
+            f0, ons, f1 = PC.timing(said, fps, arrive_s, exit_s, len(text) / cps + margin)  # qa's card_reading_time
+            clash = next((c for c in out if c["f0"] < f1 and f0 < c["f1"]), None)
+            if clash is not None or len(text) > max_chars:
+                why = f"the phrase {text!r} would meet the {clash['kind']}" if clash else f"{text!r} is too long"
+                continue
+            acc = str(accent) if str(accent).isdigit() and int(accent) < len(said) else ""
+            params = {"title": text, "onsets": ",".join(f"{o / fps:.4f}" for o in ons), "accent": acc, "entrance": entrance}
+            src = to_take(pieces, float(said[0][0]))
+            why_cue = f"section {n}: key phrase of sentence {sid}"
+            why_cue += f" (salience {scores[sid]:.2f})" if sid in scores else " (no salience: the first sentence with one)"
+            anchor = {"t": round(src, 6)} if src is not None else None
+            if add("phrase-card", template, params, f0 / fps, why_cue, anchor, cue_hold=(f1 - f0) / fps):
+                break
+        else:
+            skipped.append({"kind": "phrase-card", "reason": f"section {n}: {why}"})
 
 
 def cues(ctx: Ctx) -> list[dict]:
@@ -950,7 +1019,7 @@ def _record(ctx: Ctx, doc: dict) -> None:
     version=7,
     reads=[
         *("graphics", "brand_values", "render.width", "render.height", "generate.providers", "cut.voice_lead_frames"),
-        *("qa.overlay_min_variance", "qa.overlay_min_edge_density"),
+        *("qa.overlay_min_variance", "qa.overlay_min_edge_density", "qa.card_reading_margin_s", "captions.max_cps"),
         *BAND_KEYS,
     ],
     inputs=_inputs,
@@ -1228,6 +1297,11 @@ def graphics(ctx: Ctx) -> None:
                 **({"end_settled": True} if settled else {}),
                 **({"backdrop": {k: bd[1][k] for k in BACKDROP_KEYS}} if bd is not None else {}),
                 **({"end_screen": {k: v for k, v in screen.items() if k != "band_param"}} if screen else {}),
+                **(
+                    {"phrase": {"faces": [list(f) for f in faces], "band": list(band.box) if band else None}}
+                    if c["kind"] == "phrase-card"
+                    else {}
+                ),
             }
         )
         log(f"graphics: {c['id']} {c['out0']:.2f}-{c['out1']:.2f}s at ({box[0]:.2f}, {box[1]:.2f})")
@@ -1289,11 +1363,41 @@ def graphics_gates(doc: dict) -> tuple[dict, dict]:
         if float(c.get("text_overlap") or 0) > 0
     ]
     gates, info = _end_card_gates(doc)
+    pg, pinfo = phrase_card_gate(doc)
+    gates, info = gates | pg, info | pinfo
     if doc.get("text_probe", "none") != "none":
         gates["card_broll_text"] = not on_text
         if on_text:
             info["card_broll_text"] = {"covered": on_text[:20]}
     return gates, info
+
+
+def phrase_card_gate(doc: dict) -> tuple[dict, dict]:
+    """``phrase_cards`` on the spoken-phrase cards of work/graphics.json: each holds at most ``MAX_WORDS`` words and at
+    most one accent word, and its box stays inside the title-safe margins, off every face box seen while it shows and out
+    of the caption band (``phrase``: what placement kept clear of). No phrase card: no gate."""
+    cards = [c for c in doc.get("cues") or [] if c.get("kind") == "phrase-card"]
+    if not cards:
+        return {}, {}
+    bad = []
+    eps = 1e-3  # placement rounds a box to whole pixels
+    for c in cards:
+        p, rec, b = c.get("params") or {}, c.get("phrase") or {}, c.get("box") or {}
+        box = tuple(float(b.get(k, 0.0)) for k in ("x", "y", "w", "h"))
+        why = []
+        if (n := len(str(p.get("title") or "").split())) > PC.MAX_WORDS:
+            why.append(f"{n} words, at most {PC.MAX_WORDS}")
+        if len([a for a in str(p.get("accent") or "").split(",") if a.strip()]) > 1:
+            why.append("more than one accent word")
+        x, y, w, h = box
+        if x < MARGIN_X - eps or y < MARGIN_Y - eps or x + w > 1 - MARGIN_X + eps or y + h > 1 - MARGIN_Y + eps:
+            why.append(f"box {b} leaves the title-safe area")
+        if any(_overlaps(box, tuple(f)) for f in rec.get("faces") or []):
+            why.append("box covers the face")
+        if rec.get("band") and _overlaps(box, tuple(rec["band"])):
+            why.append("box enters the caption band")
+        bad += [{"id": c.get("id"), "why": wy} for wy in why]
+    return {"phrase_cards": not bad}, ({"phrase_cards": {"bad": bad}} if bad else {})
 
 
 def _end_card_gates(doc: dict) -> tuple[dict, dict]:

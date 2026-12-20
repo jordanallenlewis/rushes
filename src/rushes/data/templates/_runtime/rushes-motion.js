@@ -30,12 +30,44 @@
     if (V.colors && V.colors[k]) root.style.setProperty("--" + k, V.colors[k]);
   });
 
+  // A [data-split="<weight>"] parameter becomes one span per word ([data-word], a part of that weight), laid out
+  // once in its final place: a word that has not arrived is hidden, never absent, so the line never re-centres as
+  // it fills. The word at V.accent carries the class "accent".
+  function split(el, s, weight) {
+    el.textContent = "";
+    s.split(/\s+/).filter(Boolean).forEach(function (w, i) {
+      if (i) el.appendChild(document.createTextNode(" "));
+      var span = document.createElement("span");
+      span.textContent = w;
+      span.setAttribute("data-part", weight || "light");
+      span.setAttribute("data-word", String(i));
+      if (V.accent !== undefined && V.accent !== "" && String(i) === String(V.accent)) span.className = "accent";
+      el.appendChild(span);
+    });
+  }
+
   Array.prototype.forEach.call(document.querySelectorAll("[data-var]"), function (el) {
     var v = V[el.getAttribute("data-var")];
     var s = v === undefined || v === null ? "" : String(v);
     el.textContent = s;
     if (!s) el.setAttribute("data-empty", "1");
+    else if (el.hasAttribute("data-split")) split(el, s, el.getAttribute("data-split"));
   });
+
+  // Spoken onsets (V.onsets, seconds from the clip's first frame, one per word): each word arrives at its own, the
+  // parts marked [data-onset="first"] (the plate) with the first word. V.entrance: "words" (default), "line" (every
+  // word at the first onset) or "none" (settled from the first frame).
+  var onsets = String(V.onsets === undefined || V.onsets === null ? "" : V.onsets)
+    .split(",").filter(function (x) { return x.trim() !== ""; }).map(Number);
+  var entrance = V.entrance || "words";
+  function onsetOf(el) {
+    if (!onsets.length) return null;
+    if (el.hasAttribute("data-word")) {
+      if (entrance === "line") return onsets[0];
+      return onsets[Math.min(Number(el.getAttribute("data-word")) || 0, onsets.length - 1)];
+    }
+    return el.getAttribute("data-onset") === "first" ? onsets[0] : null;
+  }
 
   var duration = Number(V.duration) || 1;
   var arrive = M.arrive || {};
@@ -53,9 +85,12 @@
     var holder = el.querySelector("[data-var]") || (el.hasAttribute("data-var") ? el : null);
     if (holder && holder.getAttribute("data-empty")) { el.style.visibility = "hidden"; return; }
     var w = weights[el.getAttribute("data-part")] || weights.normal || { travel: 0.04, duration: 0.15 };
-    var start = V.startSettled ? -Number(w.duration) : t;
+    var on = onsetOf(el);
+    var start = V.startSettled || entrance === "none" ? -Number(w.duration) : on !== null ? on : t;
     var peak = el.hasAttribute("data-surface") ? Number(blur.surface) || 0 : Number(blur.text) || 0;
-    parts.push({ el: el, start: start, dur: Number(w.duration), travel: Number(w.travel) * unit, peak: peak });
+    // a spoken word sharpens on a gentler curve than it rises: (1 - x)^2, half its blur gone a third of the way in
+    var focus = el.hasAttribute("data-word");
+    parts.push({ el: el, start: start, dur: Number(w.duration), travel: Number(w.travel) * unit, peak: peak, focus: focus });
   });
   var exitDur = Number(exit.duration) || 0.3;
   var exitAt = V.endSettled ? Infinity : duration - exitDur;
@@ -85,8 +120,9 @@
       } else if (exiting) {
         place(p.el, "", -dir * groupTravel * q, p.peak * q);
       } else {
-        var e = easeIn(clamp((time - p.start) / p.dur));
-        place(p.el, "", dir * p.travel * (1 - e), p.peak * (1 - e));
+        var x = clamp((time - p.start) / p.dur);
+        var e = easeIn(x);
+        place(p.el, "", dir * p.travel * (1 - e), p.peak * (p.focus ? (1 - x) * (1 - x) : 1 - e));
       }
     });
   }

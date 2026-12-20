@@ -43,6 +43,15 @@
           "text_overlap": {"type": "number", "minimum": 0, "maximum": 1, "description": "Share of the card's box over text read inside the B-roll under it while it shows (rushes.broll_text). qa's card_broll_text gate fails above 0."},
           "text_trimmed": {"type": "boolean", "description": "The card was shortened to the stretch with no text-carrying B-roll on screen (graphics.avoid_text)."},
           "face_under_text": {"type": "boolean", "description": "A tracked face overlaps the end card's text band."},
+          "phrase": {
+            "type": "object",
+            "description": "A spoken-phrase card (graphics.phrase_cards): what its placement kept clear of, for qa's phrase_cards gate.",
+            "additionalProperties": false,
+            "properties": {
+              "faces": {"type": "array", "items": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4}, "description": "Face boxes (x, y, w, h) seen while the card shows."},
+              "band": {"type": ["array", "null"], "items": {"type": "number"}, "description": "The caption band (x, y, w, h), null without one."}
+            }
+          },
           "text_surface_alpha": {"type": "number", "minimum": 0, "maximum": 1, "description": "Lowest measured alpha over that band halfway through the clip."},
           "end_settled": {"type": "boolean", "description": "The cue is the last picture of the video: its clip holds, settled, to its final frame (no exit animation), so the held last frame of the master is sharp. qa's final_picture_settled gate checks every cue that reaches the end carries it."},
           "want": {

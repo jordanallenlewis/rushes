@@ -770,6 +770,15 @@ GATE_HELP: dict[str, GateHelp] = {
         "subtitle within the template's lengths; re-run from graphics.",
         rerun_from="graphics",
     ),
+    "phrase_cards": GateHelp(
+        "A spoken-phrase card breaks the phrase-card rules.",
+        "graphics.phrase_cards",
+        "A phrase card holds more than five words or more than one accent word, or its box leaves the title-safe area, "
+        "covers the speaker's face or enters the caption band; qa.json info.phrase_cards lists each card and why.",
+        "Set graphics.type.accent to one word index (or none), keep the phrase-card template's box inside the title-safe "
+        "margins, or turn graphics.phrase_cards off; re-run from graphics.",
+        rerun_from="graphics",
+    ),
     "card_reading_time": GateHelp(
         "A card disappears before its text can be read.",
         "graphics.hold",

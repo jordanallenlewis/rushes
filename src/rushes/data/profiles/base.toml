@@ -355,6 +355,8 @@ style = "clean"
 lower_third = { template = "lower-third/clean", at = "first_sentence", title = "", subtitle = "" }
 link_cards = true
 chapter_cards = true
+phrase_cards = false
+type = { entrance = "words", accent = "none" }
 subscribe = false
 end_card = { template = "", title = "", subtitle = "" }
 end_screen = { layout = "none", side = "auto", hold = 12.0, title = "", subtitle = "", background = "auto" }

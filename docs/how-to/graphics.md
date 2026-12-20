@@ -84,6 +84,20 @@ end_card = { template = "end-card/clean", title = "Thanks for watching", subtitl
   "two degrees fahrenheit" = { title = "+2°F", subtitle = "since the 1800s", hold = 4.5 }
   ```
 
+- **Spoken-phrase cards**: the key phrase of each section (between chapters) said back on screen as the speaker says
+  it, one line of 2-5 words, each word group arriving in its final place within 2 frames of being spoken:
+
+  ```toml
+  [graphics]
+  phrase_cards = true
+  type = { entrance = "words", accent = 1 }   # entrance: words / line / none; accent: a word index or "none"
+  ```
+
+  The phrase comes from the section's most salient kept sentence (`work/salience.json`), picked by the same rules as
+  the video's title. The card holds until the phrase ends (and long enough to read), then leaves in 7 frames; a phrase
+  that would meet another card waits for the section's next sentence. qa's `phrase_cards` gate checks the words, the
+  accent and that the card stays clear of the face, the caption band and the title-safe margins.
+
 Add a card at a specific sentence without touching the profile with `edits.json`:
 
 ```json

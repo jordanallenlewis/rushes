@@ -22,6 +22,17 @@ browser never touches camera or screen footage (ADR 0008).
    or speech pause nearest 30%. If its three-second window meets B-roll, a chapter card or another graphic, it advances
    to the first clear sentence end or pause. Its whole window stays outside the first and last 15 seconds; a video too
    short to do that records a skip reason. The on-screen clicks are always silent and never become SFX events.
+   With `graphics.phrase_cards = true` each section (the stretch between two chapters, the whole video without
+   them) gets one spoken-phrase card (`phrase-card/<style>`, `rushes.phrase_cards`): the best 2-5 word transcript span
+   of its most salient kept sentence (`work/salience.json`; time order without it), never wrapped or cut, shorter copy
+   instead. Each word arrives at the frame it is spoken; a word under 3 frames after its group's onset joins that
+   group, so every word shows within 2 frames of being said. The words rise 1.5 % of the frame height into their final
+   places (the line is laid out once, so it never re-centres) and sharpen from a 6 px blur (half of it gone in about
+   2.5 frames). `graphics.type.entrance = "line"` brings the whole line with its first word, `"none"` shows it settled;
+   `graphics.type.accent` paints one word in the accent colour. The card holds until the phrase ends (at least its
+   reading time, for `card_reading_time`) and leaves in 7 frames. A phrase whose window meets another card waits for the
+   section's next sentence. qa's `phrase_cards` gate checks at most 5 words, at most one accent word, and a box inside
+   title-safe, off the face boxes seen while it shows and out of the caption band.
 2. **Placement**: the template's anchors (corners, best first) are tried in order; the first box (title-safe margins)
    that overlaps neither a face from the analyze face track during the card's window nor any overlay registered by
    another stage or an earlier card wins. No card enters the caption band (`captions.place = "band"`, the default:
@@ -40,7 +51,7 @@ browser never touches camera or screen footage (ADR 0008).
 ## Templates
 
 `<kind>/<style>` folders with `index.html` and `params.json` (`rushes/data/templates`): `lower-third/clean`,
-`link-card/clean`, `chapter-card/clean`, `end-card/clean`, `title-card/clean`, `stat-card/clean`, `subscribe/clean`. Text comes from parameters with neutral defaults; fonts from
+`link-card/clean`, `chapter-card/clean`, `end-card/clean`, `title-card/clean`, `stat-card/clean`, `subscribe/clean`, `phrase-card/clean`. Text comes from parameters with neutral defaults; fonts from
 the brand (`brand_values.font` + `font_dir`) or the bundled Inter (OFL-1.1, `rushes/data/fonts/OFL-inter.txt`); the
 accent colour from `brand_values.accent_color` (kept out of a template that paints text in the accent when it would
 read under 4.5:1 on the surface); the card surface from `brand_values.card_color`, keeping the template's own
@@ -98,6 +109,8 @@ Alternatives: Remotion 4.x (plugin only, source-available), Playwright stills (t
 | `graphics.link_cards` | `true` | Link cards for phrases in `graphics.links`. |
 | `graphics.links` | `{}` | Spoken phrase -> `{ label, url }`. |
 | `graphics.chapter_cards` | `true` | A card at each chapter after the first. |
+| `graphics.phrase_cards` | `false` | One spoken-phrase card per section, its words arriving as they are spoken. |
+| `graphics.type` | `{ entrance = "words", accent = "none" }` | How a phrase card's words arrive (`words`, `line`, `none`) and the index of its one accent word. |
 | `graphics.subscribe` | `false` | One silent three-second subscribe-and-bell click after value has landed. |
 | `graphics.end_card` | `{ template = "", title = "", subtitle = "" }` | End card (off while template or title is empty): `end-card/clean` covers the whole frame for the last `graphics.hold` seconds, starting after the last word and the cut's tail beat (`cut.tail`); the cut holds the last picture so its 3 s minimum always fits there and the card runs on over that hold; the background darkens over 0.4 s; the subtitle carries a credit line. |
 | `graphics.end_screen` | `{ layout = "none", side = "auto", hold = 12.0, title = "", subtitle = "", background = "auto" }` | YouTube end screen in place of the end card (`layout = "video+subscribe"` or `"2videos+subscribe"`): `end-screen/clean` over the end card's window (after the last word and the cut's tail beat, over the held last picture the cut reserves for `hold`), 5-20 s, the last shot under a soft grade (or a LUMEN backdrop, or an opaque surface when a face would sit under the elements) with the element areas of `rushes.endscreen` left clear, the video element on the side clear of the face, an optional sign-off line above them. The positions go to `out/meta.json` `end_screen` for YouTube Studio; qa gate `end_screen_clear`. |

@@ -260,7 +260,7 @@ hyperframes: FnEngine = GRAPHICS.engine(
     backends=("cpu",),
     params={},
     mem_gb=1.0,
-    version=f"hyperframes-{tools.HYPERFRAMES_PIN}+chrome-{tools.CHROME_PIN}+motion2",
+    version=f"hyperframes-{tools.HYPERFRAMES_PIN}+chrome-{tools.CHROME_PIN}+motion3",
 )(_render_hyperframes)
 hyperframes.prober(_hf_probe)
 

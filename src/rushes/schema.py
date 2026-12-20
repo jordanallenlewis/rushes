@@ -1109,6 +1109,26 @@ SPEC: dict[str, dict[str, tuple]] = {
                 }
             },
         ),
+        "phrase_cards": (
+            B,
+            "Spoken-phrase cards: in each section (between chapters) the key phrase (2-5 words) of the most salient kept "
+            "sentence, on one line (phrase-card/<graphics.style>), its word groups arriving as they are spoken (within 2 "
+            "frames), held until the phrase ends, then gone in 7 frames. Off by default; qa gate phrase_cards.",
+            {},
+        ),
+        "type": (
+            D,
+            'How a phrase card\'s words arrive: entrance = "words" (each group as it is spoken, rising and sharpening '
+            'in its final place), "line" (the whole line with its first word) or "none" (settled from the first frame); '
+            'accent = the index of the one word drawn in the accent colour (brand_values.accent_color), or "none".',
+            {
+                "additionalProperties": False,
+                "properties": {
+                    "entrance": {"type": S, "enum": ["words", "line", "none"]},
+                    "accent": {"anyOf": [{"type": I, "minimum": 0, "maximum": 4}, {"type": S, "enum": ["none"]}]},
+                },
+            },
+        ),
         "link_cards": (B, "Show a link card when a phrase in graphics.links is spoken (once per link).", {}),
         "links": (
             D,
