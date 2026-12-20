@@ -121,6 +121,29 @@ def silence_pieces(wav: Path, duration: float, E: dict, db: float) -> list[dict]
     return out
 
 
+def highlight_frames(ctx: Ctx, duration: float) -> np.ndarray | None:
+    """One small RGB frame per score step of the take, for ``highlights.look``; None (said in the log) when the picture
+    cannot be read: the shots are then chosen by the score alone."""
+    if not ctx.w("ingest.json").exists():
+        return None
+    src = str(jload(ctx.w("ingest.json"))["main"])
+    w, h = highlights.LOOK_SIZE
+    vf = f"fps={1 / highlights.STEP:g},scale={w}:{h}:flags=area,format=rgb24"
+    r = run(
+        ["ffmpeg", "-v", "error", "-nostdin", "-i", src, "-map", "0:v:0", "-an", "-t", f"{duration:.3f}", "-vf", vf]
+        + ["-f", "rawvideo", "-"],
+        capture_output=True,
+        check=False,
+    )
+    n = len(r.stdout) // (w * h * 3)
+    if r.returncode != 0 or n == 0:
+        log(
+            f"WARNING: cut (highlights): no small frames of {Path(src).name}; views may repeat: {r.stderr.decode(errors='replace')[-200:]}"
+        )
+        return None
+    return np.frombuffer(r.stdout[: n * w * h * 3], np.uint8).reshape(n, h, w, 3)
+
+
 def highlight_pieces(ctx: Ctx, duration: float, sents: list[dict]) -> list[dict]:
     """The highlights engine (``rushes.highlights``): ``cut.target_s`` seconds of the best shots by picture activity
     (work/analysis.json), sound (work/voice.wav) and speech, never splitting a sentence. Writes work/highlights.json."""
@@ -137,12 +160,23 @@ def highlight_pieces(ctx: Ctx, duration: float, sents: list[dict]) -> list[dict]
     lo, hi = float(ctx.p("cut.shot_min_s", 2.0)), float(ctx.p("cut.shot_max_s", 6.0))
     scenes = [float(x["t"]) for x in main.get("scenes") or []]
     include = ctx.p("cut.include", []) or []
+    frames = highlight_frames(ctx, duration) if duration > target + lo else None  # else the take is kept whole
+    picture = highlights.look(frames) if frames is not None else None
     pieces = highlights.choose(
-        duration, score, target_s=target, shot_min_s=lo, shot_max_s=hi, scenes=scenes, sentences=sents, include=include
+        duration,
+        score,
+        target_s=target,
+        shot_min_s=lo,
+        shot_max_s=hi,
+        scenes=scenes,
+        sentences=sents,
+        include=include,
+        picture=picture,
     )
     jsave(
         ctx.w("highlights.json"),
-        {"target_s": target, "shot_s": [lo, hi], "weights": used, "shots": pieces, "source_s": round(duration, 3)},
+        {"target_s": target, "shot_s": [lo, hi], "weights": used, "shots": pieces, "source_s": round(duration, 3)}
+        | {"variety": picture is not None},
     )
     log(
         f"cut (highlights): {len(pieces)} shots, {sum(p['src1'] - p['src0'] for p in pieces):.1f}s of {duration:.1f}s "
@@ -1449,7 +1483,7 @@ def end_card_hold(ctx: Ctx) -> float:
 
 @stage(
     "cut",
-    version=5,
+    version=6,
     reads=[
         "cut",
         "audio.joins",
