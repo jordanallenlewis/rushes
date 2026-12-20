@@ -99,6 +99,10 @@ Source = "https://github.com/jordanallenlewis/rushes"
 [project.scripts]
 rushes = "rushes.cli:main"
 
+# Keep the real-footage corpus and its consumer together in the source repository.
+[tool.hatch.build.targets.sdist]
+exclude = ["/tests/fixtures/real", "/tests/test_real_footage.py"]
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/rushes"]
 

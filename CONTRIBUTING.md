@@ -84,6 +84,19 @@ uv run rushes profile schema --markdown > docs/profile-reference.md
 
 After changing `components/registry.yaml`: `uv run rushes deps docs`.
 
+### Real footage regressions
+
+When a bug depends on camera noise, compression or a change of view that generated frames miss, add a small
+example to `tests/fixtures/real/`. Review a contact sheet and check the selected frames at full size. Use only
+CC0 or public-domain footage without recognisable people or readable name tags. Copy 1–1.5 seconds of silent
+video from a keyframe. If you must re-encode or crop, compare native frame pairs with
+`rushes.screen.screen_evidence` and record the margins in `MANIFEST.md`. Keep each file under 900 kB and the
+collection under 5 MB.
+
+Record the source, licence, times and SHA-256 in the manifest. Describe what you see in `facts.toml` before
+running the code. Use a single `view` or timed `views` with the lead shot and any fades. The tests discover
+entries automatically. Run `uv run pytest -q tests/test_real_footage.py` and check that the old code fails.
+
 ## Where does X live
 
 | You want to change | Look in |
