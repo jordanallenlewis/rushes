@@ -128,7 +128,7 @@ def _inputs(ctx: Ctx) -> list[Path]:
         from .layout import layout_input  # noqa: PLC0415
 
         if layout_input(ctx):  # refresh_face_clips grades the full-frame camera appearances
-            paths.append(ctx.w("picture.json"))
+            paths.extend([ctx.w("picture.json"), ctx.w("redact.json")])
     return paths + ([Path(ing[role])] if ing.get(role) and Path(ing[role]).is_file() else [])
 
 
@@ -908,6 +908,7 @@ def _matte_reason(matte_doc: dict | None, role: str = "main") -> str | None:
             "work/ingest.json",
             "work/edl.json",
             "work/picture.json",
+            "work/redact.json",
             "work/analysis.json",
             "work/layout.json",
             "work/matte.json",

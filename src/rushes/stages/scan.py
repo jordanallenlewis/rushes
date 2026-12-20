@@ -20,6 +20,7 @@ from pathlib import Path
 from .. import disclosure, privacy
 from .. import redact as redact_mod
 from ..artifacts import read_artifact, write_artifact
+from ..contract import RushesError
 from ..detect import PII, gitleaks, luhn, scan_text  # noqa: F401 - the text detectors, re-exported
 from ..pipeline import TAKE_EDITS, Ctx, StageFailed, stage
 from ..privacy import transcript_digest
@@ -209,14 +210,16 @@ def _bad_manual_box(r) -> str | None:
 def build_redactions(ctx: Ctx, edl: dict, hits: list[dict], blur_hits: bool) -> list[dict]:
     """Boxes for ``work/redact.json``: manual ``redact`` boxes of edits.json plus (when ``blur_hits``) the boxed OCR
     hits, padded by ``scan.redact_pad``; times mapped through the EDL to output seconds, split per kept piece."""
-    pieces = from_dicts(edl["pieces"], float(edl.get("out_fps") or edl.get("fps") or 30.0))
+    fps = float(edl.get("out_fps") or edl.get("fps") or 30.0)
+    pieces = from_dicts(edl["pieces"], fps)
     pad = float(ctx.p("scan.redact_pad", 0.01))
     boxes: list[dict] = []
 
     roles = members(ctx, edl)
 
     def add(span, box, rush="main", **extra):
-        for a, b in redact_mod.to_output_windows(pieces, float(span[0]), float(span[1])):
+        hold_fps = fps if rush in redact_mod.MAIN_NAMES else None
+        for a, b in redact_mod.to_output_windows(pieces, float(span[0]), float(span[1]), hold_fps):
             boxes.append({"rush": rush, "t0": a, "t1": b, **box, **extra})
 
     for i, r in enumerate(ctx.edits().get("redact") or []):
@@ -325,6 +328,18 @@ def _prohibited(ctx: Ctx, sents: list[dict], drop: set[int], redacted: list[dict
     return {"dropped_sentences": sorted(drop), "transcript_digest": transcript_digest(sents), "prohibited": spans}
 
 
+def transcript_hits(ctx: Ctx, sentences: list[dict]) -> dict[int, list[dict]]:
+    """Scan every sentence so a later keep cannot silently restore a hit."""
+    found_in: dict[int, list[dict]] = {}
+    for s in sentences:
+        found = scan_text(s["text"], bool(ctx.p("scan.secrets")), bool(ctx.p("scan.pii")), ctx.p("scan.words"))
+        if ctx.p("scan.secrets"):
+            found += gitleaks(s["text"])
+        if found:
+            found_in[s["id"]] = found
+    return found_in
+
+
 @stage(
     "scan",
     reads=["scan"],
@@ -341,6 +356,15 @@ def _prohibited(ctx: Ctx, sents: list[dict], drop: set[int], redacted: list[dict
 )
 def scan(ctx: Ctx) -> None:
     """Secrets and personal data in the kept transcript (and optionally on screen, via OCR), before any picture work."""
+    try:
+        _scan(ctx)
+    except RushesError:
+        # Even the edits schema can fail before the restrictions have been read.
+        privacy.remove_exports(ctx)
+        raise
+
+
+def _scan(ctx: Ctx) -> None:
     edl = read_artifact(ctx.w("edl.json"), "edl")
     all_sents = read_artifact(ctx.w("sentences.json"), "sentences")
     if not ctx.p("scan.enabled", True):
@@ -348,30 +372,26 @@ def scan(ctx: Ctx) -> None:
         res = {"enabled": False, "hits": [], "review": [], "redacted": []}
         res["coverage"] = {"transcript": "off", "ocr": off, "records": _records(ctx, edl, off)}
         write_artifact(ctx.w("scan.json"), "scan", dict(res, **_prohibited(ctx, all_sents, set(), [])))
+        _refuse_exports(ctx)
         _rebuild(ctx, edl, set())
         edl = read_artifact(ctx.w("edl.json"), "edl")
         write_artifact(ctx.w("redact.json"), "redact", {"boxes": build_redactions(ctx, edl, [], False)})
-        _refuse_exports(ctx)
         return
     sents = {s["id"]: s for s in all_sents}
     policy = ctx.p("scan.on_hit", "fail")
-    found_in: dict[int, list[dict]] = {}
-    for sid, s in sents.items():  # every sentence, not only the kept ones: a later keep must not bring a hit back
-        found = scan_text(s["text"], bool(ctx.p("scan.secrets")), bool(ctx.p("scan.pii")), ctx.p("scan.words"))
-        if ctx.p("scan.secrets"):
-            found += gitleaks(s["text"])
-        if found:
-            found_in[sid] = found
+    found_in = transcript_hits(ctx, all_sents)
     drop = set(found_in) if policy == "cut" else set()
     # The EDL is rebuilt FIRST, so the hits are those of the final edit: a sentence an earlier "cut" kept out comes
     # back when the policy changes (or a drop is lifted), and it must then be flagged like any other.
     # The drops go to scan.json before the rebuild: the rebuilt cut reads them (its exports check the restriction).
     pending = {"enabled": True, "policy": policy, "hits": [], "review": [], "redacted": []}
     write_artifact(ctx.w("scan.json"), "scan", dict(pending, **_prohibited(ctx, all_sents, drop, [])))
+    _refuse_exports(ctx)
     if _rebuild(ctx, edl, drop):
         edl = read_artifact(ctx.w("edl.json"), "edl")
-    kept = set(edl["kept_sentences"])
-    hits = [dict(h, sentence=sid, src_t=sents[sid]["t0"]) for sid in sorted(found_in) if sid in kept for h in found_in[sid]]
+    # Older edits can omit partially kept sentences from kept_sentences. Check the final source intervals.
+    kept = {sid for sid in found_in if any(sents[sid]["t0"] < p["src1"] and sents[sid]["t1"] > p["src0"] for p in edl["pieces"])}
+    hits = [dict(h, sentence=sid, src_t=sents[sid]["t0"]) for sid in sorted(kept) for h in found_in[sid]]
     ocr_cov = {role: "off" for role, _, _ in members(ctx, edl)}
     if ctx.p("scan.ocr"):
         ocr_hits, ocr_cov = ocr_frames(ctx, edl)  # on the final pieces too
@@ -396,9 +416,9 @@ def scan(ctx: Ctx) -> None:
     res.update(_prohibited(ctx, all_sents, drop, redacted))
     res["coverage"] = {"transcript": "complete", "ocr": ocr_cov, "records": _records(ctx, edl, ocr_cov)}
     write_artifact(ctx.w("scan.json"), "scan", res)
+    _refuse_exports(ctx)
     boxes = build_redactions(ctx, edl, boxes_from, blur)
     write_artifact(ctx.w("redact.json"), "redact", {"boxes": boxes})
-    _refuse_exports(ctx)
     for h in hits:
         log(
             f"scan: {h['kind']} {h['rule']} at {h.get('src_t', '?')}s"

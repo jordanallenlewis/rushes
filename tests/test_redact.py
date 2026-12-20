@@ -484,3 +484,26 @@ def test_shorts_are_blurred_too(sample_run):
     ]
     assert main([*args, "--out", str(out), "--json"]) == 0
     assert before >= 20 and top(short) <= 0.3 * before  # a sharp edge before; after, only the blur's soft blob
+
+
+@pytest.mark.parametrize(("hold", "span", "expected"), [([10, 20], (0.9, 1.0), (0.9, 2.0)), ([0, 10], (1.0, 1.1), (0.0, 1.1))])
+def test_held_donor_blurred_through_hold(ctx_factory, hold, span, expected):
+    ctx = ctx_factory()
+    edl = {"source": "take.mkv", "out_fps": 10, "pieces": [dict(src0=0, src1=3, out0=0, out1=3, hold=[hold])]}
+    hit = dict(source="ocr", rush="main", span=span, box=dict(x=0, y=0, w=0.2, h=0.2), rule="test", kind="test")
+    boxes = scan_mod.build_redactions(ctx, edl, [hit], True)
+    assert [(b["t0"], b["t1"]) for b in boxes] == [expected]
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+def test_camera_blur_tracks_output_frames_on_a_trimmed_source(tmp_path):
+    from rushes.picture.camoverlay import _decode
+
+    cam = tmp_path / "cam.mkv"
+    textured_clip(cam, seconds=1)
+    src = dict(path=str(cam), f0=7, frames=3)
+    box = dict(rush="cam", t0=2.0, t1=2.0 + 1 / 30, x=0.0, y=0.0, w=1.0, h=1.0)
+    R.camera_source(src, [box], 59, 30, (W, H))
+    frames = list(_decode(src, (0, 0, W, H), (W, H), 30, "rgb24"))
+    before, hidden, after = [lap_var(frame[60:100, 100:220, 0]) for frame in frames]
+    assert hidden < 0.1 * min(before, after)
