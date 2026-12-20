@@ -195,7 +195,9 @@ def engine_fingerprint(m: Manifest, backend: str) -> str:
 # kernels differ per batch shape), and a remote worker may lower it at run time for free GPU memory; the cache treats
 # every width as the same result (review 12-10). Precision, model and stride stay in the key.
 PERFORMANCE_MATERIAL = frozenset({"inference_batch", "inference_batch_limit", "frame_budget"})
-DIAGNOSTIC_KEYS = frozenset({"worker_inference_batches", "ran"})  # `run_diagnostics` keys of a stage's engine record
+DIAGNOSTIC_KEYS = frozenset(
+    {"worker_inference_batches", "worker_gpu_busy", "ran"}
+)  # `run_diagnostics` keys of a stage's engine record
 
 
 def engine_cache_material(engine: Any, backend: str, *, params: dict[str, Any] | None = None, req: Any = None) -> dict[str, Any]:
