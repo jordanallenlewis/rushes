@@ -633,11 +633,12 @@ components:
   licence: Apache-2.0
   licence_flags: []
   licence_fit_for_core: core
-  pinned_version: "1.4.0"
+  pinned_version: "0.10.33"
+  auto_bump: false  # 0.10.34 and later send usage data to Google with no off switch (INV-54)
   update_source:
     type: pypi
     id: mediapipe
-  install: pip install mediapipe
+  install: pip install "mediapipe<0.10.34"
   used_by:
   - skin
   - picture
@@ -649,7 +650,7 @@ components:
   hardware_profiles:
   - cpu
   - apple
-  notes: Face landmarks + blendshapes for skin masks, expression picking and reframing.
+  notes: Face landmarks + blendshapes for skin masks, expression picking and reframing. Held at 0.10.33, the last release without the usage logger.
   contract: {pending: face}
 - id: onnxconverter-common
   stage: picture

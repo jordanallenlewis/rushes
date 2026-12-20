@@ -54,13 +54,13 @@ Last commit 2025-10. Only the Small model is permissive; gate Base/Large behind 
 
 - **Tier:** core
 - **Licence:** Apache-2.0
-- **Pinned:** `1.4.0`  **Update source:** `pypi:mediapipe`
+- **Pinned:** `0.10.33`  **Update source:** `pypi:mediapipe`
 - **Repo:** https://github.com/google-ai-edge/mediapipe  **Home:** https://ai.google.dev/edge/mediapipe
-- **Install:** `pip install mediapipe`
+- **Install:** `pip install "mediapipe<0.10.34"`
 - **Used by:** skin, picture, thumbnail, shorts  **Formats:** all  **Hardware:** cpu, apple
 - **Fallback:** OpenCV YuNet (rushes analysis)
 
-Face landmarks + blendshapes for skin masks, expression picking and reframing.
+Face landmarks + blendshapes for skin masks, expression picking and reframing. Held at 0.10.33, the last release without the usage logger.
 
 ## ONNX Converter Common
 

@@ -376,9 +376,10 @@ picture stages much faster. See [docs/hardware.md](docs/hardware.md) and
 
 ### Does my footage leave my computer?
 
-No. `rushes run` makes no network call except to a language model endpoint your profile names or a remote worker you
-set up yourself ([SECURITY.md](SECURITY.md)). Model weights are downloaded once, hash-checked, by
-`rushes models fetch`.
+No, unless you set something up that needs it: a hosted AI service, a remote GPU worker, or source cards that open web
+pages you cite. [SECURITY.md](SECURITY.md#what-can-use-the-network) lists every case. Model weights are downloaded once,
+hash-checked, by `rushes models fetch`. Rushes has no telemetry, and it turns off the usage reports ONNX Runtime sends
+to Microsoft by default.
 
 ### Do I need an AI model or an API key?
 

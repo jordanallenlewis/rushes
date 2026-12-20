@@ -61,11 +61,14 @@ asr = ["faster-whisper>=1.2", "requests>=2.32"]   # MIT; CPU int8 or CUDA. reque
 cut = ["auto-editor>=29"]                           # Unlicense
 audio = ["ffmpeg-normalize>=1.30", "pyloudnorm>=0.1.1"]  # MIT, MIT
 cinetic = ["skia-python>=87.6", "uharfbuzz>=0.39"]  # BSD-3-Clause, Apache-2.0; Cinetic Studio itself is installed from its upstream (graphics/cinetic)
-matte = ["onnxruntime>=1.18", "onnxconverter-common>=1.16", "mediapipe>=1.4.0"]  # MIT x2, Apache-2.0
+# mediapipe stays below 0.10.34: later builds send usage data to Google and have no off switch (INV-54; Google's answer:
+# github.com/google-ai-edge/mediapipe/issues/6291). The same models give the same results on 0.10.33. It has no wheels
+# for Linux or Windows on ARM: there faces use YuNet, and the parts that need MediaPipe report it as missing.
+matte = ["onnxruntime>=1.18", "onnxconverter-common>=1.16", "mediapipe>=0.10.14,<0.10.34; platform_machine != 'aarch64' and platform_machine != 'ARM64'"]  # MIT x2, Apache-2.0
 ocr = ["rapidocr>=3.0", "onnxruntime>=1.18", "pytesseract>=0.3.13"]  # Apache-2.0, MIT, Apache-2.0 (tesseract is external)
 audiotag = ["onnxruntime>=1.18"]                    # MIT; rushes style audio sound classes (CED-Base ONNX, Apache-2.0)
 align = ["onnxruntime>=1.18"]                       # MIT; CTC word alignment (wav2vec2-base-960h ONNX, Apache-2.0)
-face = ["onnxruntime>=1.18", "mediapipe>=1.4.0"]  # MIT, Apache-2.0 (YuNet runs on onnxruntime; no OpenCV needed)
+face = ["onnxruntime>=1.18", "mediapipe>=0.10.14,<0.10.34; platform_machine != 'aarch64' and platform_machine != 'ARM64'"]  # MIT, Apache-2.0 (YuNet runs on onnxruntime; no OpenCV needed)
 thumbs = ["pymatting>=1.1.12"]                       # MIT; optional ML foreground estimation (uses numba)
 # graphics: the thumbnail and card scorecard's feed-size OCR. HyperFrames itself is a pinned Node program, installed by
 # `rushes tools install hyperframes` (Node >= 22.19), never a Python dependency.

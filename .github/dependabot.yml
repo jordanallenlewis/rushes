@@ -19,6 +19,9 @@ updates:
     groups:
       python-minor-patch: {update-types: [minor, patch]}
       python-major: {update-types: [major]}
+    ignore:
+      # mediapipe 0.10.34 and later send usage data to Google with no off switch (see pyproject.toml).
+      - {dependency-name: mediapipe}
   - package-ecosystem: npm  # the web UI (ui/package.json + package-lock.json)
     directory: /ui
     schedule: {interval: weekly}
