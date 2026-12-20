@@ -53,7 +53,7 @@ def _withheld(env: dict, *why: str) -> bool:
 
 def test_every_tool_names_its_take_or_is_listed_as_having_none():
     for name, spec in tools.TOOLS.items():
-        assert (name in gate.NO_TAKE) != ("take" in spec.required), name
+        assert (name in gate.NO_TAKE) != ("take" in spec.schema["required"]), name
     assert gate.refusal("rushes_new_tool", {}, {"ok": True})  # an unlisted tool without a take fails closed
 
 

@@ -36,6 +36,7 @@ to look things up, explanations for the reasons.
 | [how-to/write-an-engine.md](how-to/write-an-engine.md) | Add an engine: in process (permissive) or as an opt-in plugin executable |
 | [remote-workers.md](remote-workers.md) | Run heavy engines on another machine's GPU over the LAN |
 | [agents.md](agents.md) | Drive Rushes from an AI agent |
+| [how-to/mcp.md](how-to/mcp.md) | Connect a local MCP client, run a take and fix a failed check |
 | [review.md](review.md) | Check an edit with `rushes review` (filmstrip + waveform at each cut, gate table) |
 | [how-to/nightly.md](how-to/nightly.md) | Try the latest `main`: the rolling nightly wheel and container image, with checksum and attestation checks |
 | [how-to/sign-off.md](how-to/sign-off.md) | Sign off cut, look and package before the final render (`rushes signoff`) |

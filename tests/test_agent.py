@@ -61,6 +61,12 @@ def _args_for(tool: str):
         "stage": st.sampled_from(STAGE_NAMES),
         "only": st.lists(st.sampled_from(STAGE_NAMES), min_size=1, max_size=3),
         "force": st.booleans(),
+        "dry_run": st.booleans(),
+        "draft": st.booleans(),
+        "serial": st.booleans(),
+        "tier": st.sampled_from(["draft", "full"]),
+        "replay": st.sampled_from(["on", "strict"]),
+        "height": st.sampled_from([480, 720]),
         "frames": st.integers(min_value=1, max_value=20),
         "dest": _name,
     }
@@ -98,11 +104,16 @@ def test_every_tool_maps_to_a_parsing_json_command_line(tmp_path, call):
     assert {a.split("=")[0] for a in argv if a.startswith("--")} <= set(cmd["flags"])
     if "take" in args:
         assert Path(ns.take) == (root / args["take"]).resolve()  # resolved, under the root
+    for key, value in args.items():
+        if key not in ("take", "out", "dest", "stage"):
+            assert getattr(ns, "from_" if key == "from" else key) == value
     if tool == "rushes_run_stage":
         assert ns.only == [args["stage"]]
+    if tool == "rushes_export":
+        assert ns.only == ["render"]
+    if tool == "rushes_feedback_apply":
+        assert ns.action == "apply"
     assert argv[0] != "signoff" and "--no-signoff" not in argv  # sign-off is the human's gate, never an agent's
-    for s in args.get("set", []):
-        assert s in ns.set
 
 
 def _free_strings(schema: dict) -> list[tuple[str, bool]]:
@@ -211,6 +222,8 @@ def test_paths_are_confined_to_the_session_folder(tmp_path):
     for tool, args in [
         ("rushes_run", {"take": str(outside)}),  # absolute, elsewhere
         ("rushes_run", {"take": "../elsewhere"}),  # .. escape
+        ("rushes_export", {"take": "take", "out": "link"}),
+        ("rushes_feedback_apply", {"take": "../elsewhere"}),
         ("rushes_run", {"take": "link"}),  # a symlink out of the root
         ("rushes_run", {"take": "take", "out": "/tmp/x"}),
         ("rushes_review_pack", {"take": "take", "dest": "../elsewhere"}),
@@ -473,17 +486,99 @@ def test_mcp_list_prints_the_tool_table(capsys):
     assert "rushes_run_stage" in capsys.readouterr().out
 
 
-@needs_mcp
-def test_mcp_server_lists_tools_over_stdio(tmp_path):
-    from rushes.agent.fake import FakeAgent
+def test_mcp_schemas_match_cli_contract(capsys):
+    from rushes.agent.tools import _OMIT, TOOLS
+
+    assert main(["contract", "--json"]) == 0
+    commands = json.loads(capsys.readouterr().out)["data"]["commands"]
+    assert main(["mcp", "--list", "--json"]) == 0
+    for tool in json.loads(capsys.readouterr().out)["data"]["tools"]:
+        name, schema = tool["name"], tool["inputSchema"]
+        spec = TOOLS[name]
+        cmd = commands[spec.command]
+        cli = cmd["inputSchema"]
+        keys = set(cmd["positionals"]) | {f[2:].replace("-", "_") for f in cmd["flags"] if f.startswith("--")}
+        keys -= {"help", "json", "profile_path"} | _OMIT.get(spec.command, set())
+        required = keys.intersection(cli["required"])
+        if name in ("rushes_run_stage", "rushes_export"):
+            keys -= {"from", "to", "only", "tier", "height"}
+            if name == "rushes_run_stage":
+                keys.add("stage")
+                required.add("stage")
+        if spec.action:
+            assert spec.action in cli["properties"]["action"]["enum"]
+        assert schema["properties"].keys() == keys, name
+        assert set(schema["required"]) == required, name
+        for key, prop in schema["properties"].items():
+            source = cli["properties"]["only"]["items"] if key == "stage" else cli["properties"][key]
+            if key == "name":
+                source = source | {"default": commands["run"]["inputSchema"]["properties"]["profile"]["default"]}
+            # Ignore stricter agent validation, but compare types, defaults (including false vs 0) and choices.
+            for field in ("type", "default", "minItems", "enum"):
+                if field == "enum" and key in ("from", "to", "stage"):
+                    continue
+                assert (field in prop) == (field in source), (name, key, field)
+                assert json.dumps(prop.get(field)) == json.dumps(source.get(field)), (name, key, field)
+            if "items" in source:
+                assert source["items"].items() <= prop["items"].items(), (name, key)
+
+
+def test_a_new_cli_option_reaches_agents_only_on_purpose():
+    """The schemas follow the CLI, so a new flag would appear in a tool by itself. Decide: add it here, or to ``_OMIT``."""
     from rushes.agent.tools import TOOLS
 
-    res = FakeAgent([("rushes_contract", {})]).run_session(cwd=tmp_path)
-    assert res.ok, res.error
-    listed = next(e for e in res.events if e.kind == "init").data["tools"]
-    assert listed == sorted(TOOLS)
-    use = [e for e in res.events if e.kind == "tool_result"]
-    assert len(use) == 1 and use[0].data["envelope"]["command"] == "contract"
+    where = {"take", "profile", "out", "hardware", "set"}
+    run = where | {"force", "serial", "replay"}
+    want = dict.fromkeys(("rushes_status", "rushes_qa_result"), where)
+    want |= dict.fromkeys(("rushes_contract", "rushes_stages", "rushes_doctor"), set())
+    want |= dict.fromkeys(("rushes_profile_show", "rushes_profile_validate"), {"name", "hardware", "set"})
+    want |= {
+        "rushes_run": run | {"from", "to", "only", "tier", "height"},
+        "rushes_run_stage": run | {"stage"},
+        "rushes_export": run,
+    }
+    want |= {"rushes_review": where | {"frames"}, "rushes_review_pack": where | {"dest"}}
+    want["rushes_feedback_apply"] = where | {"force", "dry_run", "draft", "height"}
+    assert {n: set(t.schema["properties"]) for n, t in TOOLS.items()} == want
+
+
+@needs_mcp
+def test_mcp_server_over_stdio(tmp_path):
+    import anyio
+    from mcp import ClientSession
+    from mcp.client.stdio import StdioServerParameters, stdio_client
+
+    from rushes.agent.tools import TOOLS
+
+    from .test_feedback import _doc, _synthetic_run
+
+    take, run, pack = _synthetic_run(tmp_path)
+    cut = pack["cuts"][0]
+    (take / "feedback.json").write_text(json.dumps(_doc({"id": cut["id"], "action": "reject"})))
+    (run / "out").mkdir(exist_ok=True)
+    (run / "out" / "qa.json").write_text(json.dumps({"pass": False, "failed": ["true_peak"]}))
+    args = {"take": take.name, "out": run.name}
+
+    async def session():
+        params = StdioServerParameters(command=sys.executable, args=["-m", "rushes", "mcp", "--root", str(tmp_path)])
+        async with stdio_client(params) as (read, write), ClientSession(read, write) as client:
+            await client.initialize()
+            listed = await client.list_tools()
+            assert {t.name: t.input_schema for t in listed.tools} == {n: t.schema for n, t in TOOLS.items()}
+            qa = await client.call_tool("rushes_qa_result", args)
+            assert not qa.is_error and qa.structured_content["data"]["failed"] == ["true_peak"]
+            preview = await client.call_tool("rushes_feedback_apply", args | {"dry_run": True})
+            assert not preview.is_error and preview.structured_content["data"]["applied"][0]["id"] == cut["id"]
+            assert not (take / "edits.json").exists()
+            bad = await client.call_tool("rushes_export", args | {"out": "../outside"})
+            assert bad.is_error and bad.structured_content["error"]["kind"] == "usage"
+            assert bad.structured_content["error"]["fix"]
+
+    async def bounded_session():
+        with anyio.fail_after(30):
+            await session()
+
+    anyio.run(bounded_session)
 
 
 def test_contract_lists_agent_commands():

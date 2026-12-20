@@ -18,6 +18,7 @@ JSON envelope, unless the privacy check below withholds it. There is no tool log
 | Tool | Command line |
 |---|---|
 | `rushes_contract` | `rushes contract --json` |
+| `rushes_doctor` | `rushes doctor --json` |
 | `rushes_stages` | `rushes stages --json` |
 | `rushes_run` | `rushes run <take> [--from S] [--to S] [--only S ...] [--force] [--profile/--hardware/--set/--out] --json` |
 | `rushes_run_stage` | `rushes run <take> --only <stage> ... --json` |
@@ -27,9 +28,11 @@ JSON envelope, unless the privacy check below withholds it. There is no tool log
 | `rushes_qa_result` | `rushes qa <take> ... --json` (reads `out/qa.json`; `current` is false when qa did not run after the latest render) |
 | `rushes_review` | `rushes review <take> [--frames N] ... --json` |
 | `rushes_review_pack` | `rushes review-pack <take> [--dest DIR] ... --json` (every decision with a stable id) |
+| `rushes_feedback_apply` | `rushes feedback apply <take> ... --json` |
+| `rushes_export` | `rushes run <take> --only render ... --json` |
 
-`rushes mcp --list --json` prints the table with each tool's input schema, without starting a server. Feedback tools
-join when the review loop's feedback command (R3) exists. Sign-off (`rushes signoff`, `rushes run --no-signoff`) is
+`rushes mcp --list --json` prints the table with each tool's input schema, without starting a server.
+See [connect a client](../how-to/mcp.md). Sign-off (`rushes signoff`, `rushes run --no-signoff`) is
 deliberately not a tool: it is the human's gate before the final render, and an agent never signs or skips it.
 
 ## What the agent's model sees
