@@ -312,3 +312,43 @@ def test_blending_in_full_chroma_leaves_the_picture_around_a_card_untouched(tmp_
 
     (y0, c0), (y1, c1) = planes(base), planes(dst)
     assert (y1[:, 70:] == y0[:, 70:]).all() and (c1[:, :, 35:] == c0[:, :, 35:]).all()  # bit for bit beside the card
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+@pytest.mark.parametrize("pix", ["yuv420p", "yuv422p10le"])
+def test_a_card_at_an_odd_offset_keeps_the_colour_of_its_thin_edge(tmp_path, pix):
+    """A box that scales to an odd row or column (a 720p lower third in a 480p draft lands at y=281) is placed on the
+    delivery's chroma grid, rounded down: its two-pixel brand-colour edge keeps its colour instead of sharing every
+    chroma sample with the picture beside it (the 4:4:4 blend of #386 put it at the odd offset and halved it)."""
+    from PIL import Image
+
+    from rushes.hardware import mezzanine_encoder
+    from rushes.render.compose import Source, WindowSources, compose_window
+    from rushes.render.windows import split_windows
+
+    base, png = tmp_path / "base.mkv", tmp_path / "card.png"
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=0x1f1f2b:s=320x180:r=30:d=1", "-c:v", "ffv1"]
+        + ["-pix_fmt", pix, str(base)],
+        check=True,
+        capture_output=True,
+    )
+    img = np.zeros((64, 64, 4), np.uint8)
+    img[:2, :] = img[:, :2] = (255, 184, 28, 255)  # a two-pixel amber top and left edge, like the draft placeholder
+    Image.fromarray(img, "RGBA").save(png)
+    box = {"x": 33 / 320, "y": 41 / 180, "w": 64 / 320, "h": 64 / 180}  # odd x and y
+    ov = {"id": "p", "kind": "graphic", "out0": 0.0, "out1": 1.0, "box": box, "clip": str(png), "z": 0}
+    src = WindowSources(30.0, "30", 320, 180, pix, [(0, Source(str(base), 0, 30))], {"p": ov})
+    (w,) = split_windows(1.0, 30, [ov])
+    dst = tmp_path / "w.mkv"
+    compose_window(w, src, None, mezzanine_encoder("ffv1", pix), dst)
+    raw = subprocess.run(
+        ["ffmpeg", "-v", "error", "-i", str(dst), "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+        capture_output=True,
+        check=True,
+    ).stdout
+    fr = np.frombuffer(raw, np.uint8).reshape(180, 320, 3).astype(int)
+    amber = np.abs(fr - np.array([255, 184, 28])).sum(axis=2) < 60
+    x0, y0 = 32, (40 if "420" in pix else 41)  # rounded down to the chroma grid: 4:2:2 shares chroma only across x
+    assert amber[y0 : y0 + 2, x0 + 8 : x0 + 56].all()  # the top edge, its full colour
+    assert amber[y0 + 8 : y0 + 56, x0 : x0 + 2].all()  # the left edge, its full colour

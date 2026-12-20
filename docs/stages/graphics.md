@@ -49,7 +49,8 @@ browser never touches camera or screen footage (ADR 0008).
    ([generate.md](../generate.md#shader-backdrops-lumen)). The engine's ProRes render is the card's only lossy encode:
    padding a render one frame short, the backdrop and the trim of blank edge frames rewrite the clip losslessly
    (FFV1 with alpha, intra only), and the render blends cards in 4:4:4 and converts to the delivery format once, at
-   the end, so small text and brand colours are never chroma-subsampled before the blend.
+   the end, so small text and brand colours are never chroma-subsampled before the blend. A card lands on the
+   delivery's chroma grid (an even row and column in 4:2:0), rounded down, so a thin edge keeps its colour at any size.
 
 ## Templates
 

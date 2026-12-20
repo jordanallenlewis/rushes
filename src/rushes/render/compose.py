@@ -397,6 +397,10 @@ def compose_window(w: Window, sources: WindowSources, ass: Path | None, enc: Enc
     blend, ov_fmt = ("yuv444p10", "yuva444p10le") if deep else ("yuv444", "yuva444p")
     shown = [i for i in w.overlays if i not in S.redact]
     exact = bool(shown) and "420" in out_fmt
+    # A card sits on the delivery's chroma grid: at an odd row (or column) of a 4:2:0 (4:2:2) picture its edge rows
+    # would share each chroma sample with the picture beside them, and a thin brand-colour edge comes out half its
+    # colour. Rounded down, as the 4:2:0 blend before #386 placed it (a 480p draft puts a 720p lower third at y=281).
+    gx, gy = (2, 2 if "420" in out_fmt else 1) if re.search(r"42[02]", out_fmt) else (1, 1)
     if exact:
         g.append(f"[{cur}]scale=flags=neighbor,format={'yuv444p10le' if deep else 'yuv444p'}[full]")
         cur = "full"
@@ -417,7 +421,7 @@ def compose_window(w: Window, sources: WindowSources, ass: Path | None, enc: Enc
         i = add(str(clip), k0, still=_is_still(str(clip)))
         box = o.get("box") or {"x": 0, "y": 0, "w": 1, "h": 1}
         bw, bh = max(2, round(float(box["w"]) * W / 2) * 2), max(2, round(float(box["h"]) * H / 2) * 2)
-        bx, by = round(float(box["x"]) * W), round(float(box["y"]) * H)
+        bx, by = round(float(box["x"]) * W) // gx * gx, round(float(box["y"]) * H) // gy * gy
         g.append(
             f"[{i}:v]{cfr_filter(fps)},trim=start_pts={k0}:end_pts={k0 + n},{output_pts(S.rate, w.f0)},"
             f"scale={bw}:{bh}:flags=lanczos:{S.col.to_rgb_overlay()},format={ov_fmt}{fade_filters(o)}[ov{k}]"
