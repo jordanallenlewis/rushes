@@ -34,7 +34,10 @@ METRICS: dict[str, tuple[str, tuple[str, ...]]] = {
     "broll_share": ("share of the runtime under B-roll, 0-1", ("broll.max_per_min", "broll.inserts")),
     "graphics_per_min": ("graphics cards (titles, lower thirds, callouts, chapter cards) per minute", ("graphics.min_gap",)),
     "sfx_per_min": ("sound effects per minute", ("sound.sfx", "sound.sfx_max_per_min", "sound.sfx_on")),
-    "music_share": ("share of the runtime with music under it, 0-1", ("sound.music", "sound.music_where")),
+    "music_share": (
+        "share of the runtime with music under it, 0-1",
+        ("sound.music", "sound.music_where", "audio.music", "audio.music_generate"),
+    ),
     "caption_words_per_cue": ("mean words in one caption cue", ("captions.max_chars", "captions.lines", "captions.mode")),
 }
 ZOOM_KINDS = frozenset({"push-in", "punch-in", "ken-burns"})
@@ -58,10 +61,15 @@ def _runtime(pack: dict) -> float:
     return max(ends, default=0.0)
 
 
+def _fresh(entries: list[dict]) -> bool:
+    """A stale stage output cannot establish counts or coverage for the current cut."""
+    return not any(e.get("stale") for e in entries)
+
+
 def measure(pack: dict) -> dict[str, float | None]:
     """Every metric of ``METRICS`` measured on a review pack; ``None`` when the pack lacks what it needs (no runtime, no
     kept piece, no caption cue, or ``work/graphics.json`` listed under the pack's ``missing``). Moves, B-roll, SFX
-    and music a run did not make count as none: the pack lists them only when their stage placed any."""
+    and music a run did not make count as none. Stale sections are unmeasured."""
     runtime = _runtime(pack)
     missing = " ".join(str(m) for m in pack.get("missing") or [])
     out: dict[str, float | None] = dict.fromkeys(METRICS)
@@ -73,19 +81,28 @@ def measure(pack: dict) -> dict[str, float | None]:
     if cuts:
         out["cuts_per_min"] = round((len(cuts) - 1) * per_min, 3)
         out["mean_piece_s"] = round(sum(_span(e) for e in cuts) / len(cuts), 3)
-    zooms = [e for e in pack.get("moves") or [] if e.get("kind") in ZOOM_KINDS]
-    out["zooms_per_min"] = round(len(zooms) * per_min, 3)
+    moves = pack.get("moves") or []
+    if _fresh(moves):
+        zooms = [e for e in moves if e.get("kind") in ZOOM_KINDS]
+        out["zooms_per_min"] = round(len(zooms) * per_min, 3)
     broll = pack.get("broll") or []
-    out["broll_per_min"] = round(len(broll) * per_min, 3)
-    out["broll_share"] = round(min(1.0, sum(_span(e) for e in broll) / runtime), 4)
-    if "work/graphics.json" not in missing:
-        out["graphics_per_min"] = round(len(pack.get("graphics") or []) * per_min, 3)
+    if _fresh(broll):
+        out["broll_per_min"] = round(len(broll) * per_min, 3)
+        out["broll_share"] = round(min(1.0, sum(_span(e) for e in broll) / runtime), 4)
+    graphics = pack.get("graphics") or []
+    if "work/graphics.json" not in missing and _fresh(graphics):
+        out["graphics_per_min"] = round(len(graphics) * per_min, 3)
     sound = pack.get("sound") or []
-    out["sfx_per_min"] = round(sum(1 for e in sound if e.get("kind") == "sfx") * per_min, 3)
-    music = [e for e in sound if e.get("kind") == "music" and str(e.get("choice") or "none") != "none"]
-    out["music_share"] = round(min(1.0, sum(_span(e) for e in music) / runtime), 4)
-    cues = [e for e in pack.get("captions") or [] if e.get("text")]
-    if cues:
+    sfx = [e for e in sound if e.get("kind") == "sfx"]
+    if _fresh(sfx):
+        out["sfx_per_min"] = round(len(sfx) * per_min, 3)
+    music = [e for e in sound if e.get("kind") == "music"]
+    if _fresh(music):
+        duration = sum(_span(e) for e in music if e.get("choice") not in (None, "", "none"))
+        out["music_share"] = round(min(1.0, duration / runtime), 4)
+    captions = pack.get("captions") or []
+    cues = [e for e in captions if e.get("text")]
+    if cues and _fresh(captions):
         words = [len(str(e["text"]).split()) for e in cues]
         out["caption_words_per_cue"] = round(sum(words) / len(words), 3)
     return out

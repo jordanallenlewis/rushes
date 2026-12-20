@@ -13,6 +13,7 @@ import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urlsplit
 
 from .. import procs
 from . import ADAPTERS
@@ -113,6 +114,20 @@ def agents(known: tuple[AgentCLI, ...] = KNOWN, timeout: float = TIMEOUT_S) -> l
         return list(pool.map(lambda c: _inspect(c, timeout), known))
 
 
+def _origin(url: str) -> str | None:
+    try:
+        parts = urlsplit(url)
+        host = parts.hostname
+        if not host or parts.scheme not in ("http", "https"):
+            return None
+        if ":" in host:
+            host = f"[{host}]"
+        port = f":{parts.port}" if parts.port is not None else ""
+        return f"{parts.scheme}://{host}{port}"
+    except ValueError:
+        return None
+
+
 def local_model(cfg: dict[str, Any] | None) -> dict[str, Any]:
     """The model server Rushes would use: ``llm.base_url`` for ``openai-compatible``, else the loopback server
     ``auto`` detects. ``cfg`` is the profile's ``llm`` section; None (the profile could not be read) looks for nothing,
@@ -123,12 +138,17 @@ def local_model(cfg: dict[str, Any] | None) -> dict[str, Any]:
     if provider == "none":
         return {"url": None, "model": None, "why": "local detection off (llm.provider = none)"}
     if provider == "openai-compatible":  # llm.tiers() uses base_url as given and never detects
-        url = (cfg.get("base_url") or "").rstrip("/") or None
+        url = _origin(cfg.get("base_url") or "")
         return {"url": url, "model": cfg.get("model") or None, "why": "llm.provider = openai-compatible"}
     from ..llm import detect_local  # noqa: PLC0415
 
     url, model, why = detect_local(cfg, announce=False)
-    return {"url": url, "model": model, "why": why}
+    # Detection explanations can include the full list of probed URLs.
+    if url:
+        why = "local endpoint answered"
+    elif why.startswith("no local endpoint answered"):
+        why = "no local endpoint answered"
+    return {"url": _origin(url) if url else None, "model": model, "why": why}
 
 
 def lines(rows: list[dict[str, Any]], local: dict[str, Any]) -> list[str]:

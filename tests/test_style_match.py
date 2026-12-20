@@ -225,3 +225,40 @@ def test_contract_lists_style_match():
 
     c = contract(build_parser())["commands"]["style-match"]
     assert {"--json", "--out", "--profile", "--set"} <= set(c["flags"]) and c["positionals"] == ["take"]
+
+
+@pytest.mark.parametrize(
+    "audio,share",
+    [
+        ({"stages": {"music": {"file": "song.wav"}}}, 1),
+        ({"generated_music": {"generated": True}}, 1),
+        ({"generated_music": {"generated": False}}, 0),
+        ({"steps": ["music bed song.wav, ducked, fading out 39-40 s under the held tail"]}, 1),
+    ],
+)
+def test_full_length_music_in_review_pack(tmp_path, audio, share):
+    from rushes import review_pack
+    from rushes.artifacts import write_artifact
+
+    _run_with_edl(tmp_path)
+    write_artifact(tmp_path / "work/audio.json", "audio", {"steps": [], "gates": {}, "pass": True} | audio)
+    assert sm.measure(review_pack.build(tmp_path))["music_share"] == share
+
+
+@pytest.mark.parametrize(
+    "section,index,metrics",
+    [
+        ("moves", 0, ["zooms_per_min"]),
+        ("graphics", 0, ["graphics_per_min"]),
+        ("broll", 0, ["broll_per_min", "broll_share"]),
+        ("captions", 0, ["caption_words_per_cue"]),
+        ("sound", 0, ["sfx_per_min"]),
+        ("sound", -1, ["music_share"]),
+    ],
+)
+def test_stale_section_is_unmeasured(section, index, metrics):
+    pack = _pack()
+    pack[section][index]["stale"] = True
+    result = sm.score(pack, {k: {"value": v} for k, v in sm.measure(_pack()).items()})
+    assert result["unmeasured"] == metrics
+    assert result["score"] == 100

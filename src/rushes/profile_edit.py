@@ -72,16 +72,30 @@ def _set_in_table(lines: list[str], table: str | None, name: str, value: str) ->
 def set_key(path: Path, key: str, value: Any, *, provenance: str, lock: bool = True) -> None:
     """Write ``key = value`` into the profile file ``path`` with its provenance (and lock). Verified before it is
     written; atomic."""
+    set_keys(path, [(key, value, provenance)], lock=lock)
+
+
+def set_keys(
+    path: Path, changes: list[tuple[str, Any, str]], *, lock: bool = True, effective_locks: tuple[str, ...] = ()
+) -> None:
+    """Verify the entire batch in memory before replacing the profile once."""
     from .cache import atomic_write  # noqa: PLC0415
 
     path = Path(path)
     text = path.read_text()
+    for key, value, provenance in changes:
+        text = _edit(path, text, key, value, provenance, lock, effective_locks)
+    with atomic_write(path) as tmp:
+        Path(tmp).write_text(text)
+
+
+def _edit(path: Path, text: str, key: str, value: Any, provenance: str, lock: bool, effective_locks: tuple[str, ...]) -> str:
     before = tomllib.loads(text)
     table, _, name = key.rpartition(".")
     lines = text.splitlines()
     lines = _set_in_table(lines, table or None, name, toml_value(value))
     lines = _set_in_table(lines, "provenance", json.dumps(key), json.dumps(provenance))
-    locks = sorted({*before.get("locks", []), key}) if lock else before.get("locks")
+    locks = sorted({*effective_locks, *before.get("locks", []), key}) if lock else before.get("locks")
     if lock:
         lines = _set_in_table(lines, None, "locks", toml_value(locks))
     new = "\n".join(lines) + "\n"
@@ -94,5 +108,4 @@ def set_key(path: Path, key: str, value: Any, *, provenance: str, lock: bool = T
     got = _flat(after)
     if got != want or (after.get("provenance") or {}) != (before.get("provenance") or {}) | {key: provenance}:
         raise RushesError("usage", f"{path.name}: {key} did not read back as written", fix=fix, file=str(path))
-    with atomic_write(path) as tmp:
-        Path(tmp).write_text(new)
+    return new

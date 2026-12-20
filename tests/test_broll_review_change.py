@@ -128,3 +128,30 @@ def test_edits_json_takes_a_broll_length_and_start(tmp_path):
         (tmp_path / "edits.json").write_text(json.dumps({"schema": "rushes.edits/2", "broll": [bad]}))
         with pytest.raises(RushesError):
             read_artifact(tmp_path / "edits.json", "edits")
+
+
+def test_broll_boundary_maps_to_incoming_piece():
+    p = _pack()
+    p["cuts"][0].update(out1=10, src1=20)
+    p["cuts"].append({"id": "cut:1234567890", "out0": 10, "out1": 30, "src0": 40, "src1": 60})
+    doc = {"decisions": [{"id": p["broll"][0]["id"], "action": "change", "time": 10}]}
+    assert fb.apply(p, doc, {})["edits"]["broll"][0]["time"] == 40
+
+
+def test_review_hold_preserves_read_time_and_fades():
+    words = _words("warming " + "x " * 60, step=0.5)
+    ins = {"w": {**INS["w"], "transition_s": 0.2}}
+    plan = B.plan(
+        words,
+        _sents(words, [len(words) - 1]),
+        frame_pieces([(0, 30)], FPS),
+        [],
+        30,
+        FPS,
+        ins,
+        CFG,
+        [{"insert": "w", "t": 0, "hold": 1}],
+        reads={"w": 5},
+    )
+    span = plan.spans[0]
+    assert span["f1"] - span["f0"] >= round(5.4 * FPS)

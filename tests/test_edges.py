@@ -1663,3 +1663,53 @@ def test_later_piece_speech_onset_survives_a_late_word_time():
     y = splice_pcm(x, sr, pieces, mode="crossfade", words=[(0.2, 0.5), (1.2, 1.6)], first_onset=0.2)
     at = round(0.8 * sr) + round(0.1 * sr)
     assert float(np.max(np.abs(y[at - 80 : at + 208]))) > 0.05
+
+
+# ------------------------------------------------------------------ the last piece never stops inside run-on speech (#691)
+
+# the interview master's end: "...a lot more data." then the speaker runs on ("We've been digitized") after only a 0.1 s dip
+RUN_ON_END = [
+    ("estimates", 622.0, 622.5), ("got", 622.6, 622.8), ("better.", 622.9, 623.14),
+    ("We", 623.5, 623.6), ("have", 623.7, 623.8), ("more", 623.9, 624.1), ("data.", 624.2, 625.0),
+    ("We've", 625.16, 625.2), ("been", 625.2, 625.26), ("digitized,", 625.26, 626.08),
+]  # fmt: skip
+
+
+def _run_on_env():
+    return env_of(640.0, [(622.0, 623.14), (623.5, 625.05), (625.16, 626.08)], floor=-60.0)
+
+
+def test_pause_follows_needs_a_real_pause_not_a_full_stop():
+    e = _run_on_env()
+    assert edges.pause_follows(e, 623.14, -60.0) is True  # 0.36 s of quiet
+    assert edges.pause_follows(e, 625.0, -60.0) is False  # the voice sounds again 0.1 s later
+    assert edges.pause_follows(np.zeros(0), 1.0, -60.0) is True
+
+
+def test_ending_skips_a_full_stop_the_voice_runs_straight_on_from():
+    words = words_of(RUN_ON_END)
+    sents = sentences_from_words(words)
+    e = _run_on_env()
+    last = sents[1]["id"]
+    kept = [s for s in sents if s["id"] <= last]
+    assert edges.incomplete_ending(kept, words, within=15.0) == []  # by its text alone "data." ends the thought
+    drop = edges.incomplete_ending(kept, words, within=15.0, pause=lambda w: edges.pause_follows(e, w["t1"], -60.0))
+    assert drop == [last]  # the edit ends on "better." and its pause instead
+
+
+def test_fit_edges_reports_a_run_on_ending_and_the_gate_fails_it():
+    w = words_of(RUN_ON_END)
+    s = sentences_from_words(w)
+    e = _run_on_env()
+    kept = {x["id"] for x in s if x["id"] <= 1}
+    pieces = build_pieces(w, kept, s, E)
+    info = edges.fit_edges(
+        pieces, w, kept, s, e, edges.floor_db(e), duration=640.0, scene_starts=[], lead_in=0.6, tail=0.8, post_roll=0.45,
+        forbidden=[(625.16, 626.08)],
+    )  # fmt: skip
+    assert info["run_on"] is True and info["sentence_end"] is False
+    edl = {"pieces": pieces, "source_duration": 640.0, "edges": {**info, "override": False}}
+    ok, gate = edges.edges_gate(
+        edl, e, min_tail_s=0.3, master_s=pieces[-1]["src1"] - pieces[0]["src0"] + 3.0, last_word_out_s=1.0, tail_pad_s=3.0
+    )
+    assert not ok and gate["end"]["sentence_ok"] is False

@@ -226,3 +226,73 @@ def test_overshot_word_survives_output_mapping(indexed):
     heard = voiced_words(pieces, words, [1.66], env, edges.floor_db(env), 1 / 30)
     assert heard[0]["t1"] == 1.65 and words[0]["t1"] == 2
     assert words_in_pieces(words, from_dicts(pieces)) == [[0.5, 0.65, "stay"]]
+
+
+
+
+# ------------------------------------------------------------------ #690: a held picture under speech
+
+
+def test_frozen_speech_runs_flags_a_still_under_words_and_skips_authored_stills():
+    words = [(91.0, 93.5), (95.0, 96.0)]
+    freezes = [(91.29, 92.86), (95.2, 95.4), (100.0, 102.0)]
+    # a 1.57 s still under speech is reported; 0.2 s is below the limit; 100-102 s has no speech
+    assert holds.frozen_speech_runs(freezes, words, [], 0.5) == [(91.29, 92.86)]
+    # a freeze a B-roll / end card covers (the edit asked for a picture that stands still) is not a fault
+    assert holds.frozen_speech_runs(freezes, words, [(91.0, 93.0)], 0.5) == []
+    # the part left outside the exempt span counts
+    assert holds.frozen_speech_runs(freezes, words, [(91.0, 92.0)], 0.5) == [(92.0, 92.86)]
+    assert holds.frozen_speech_runs(freezes, words, [], 0) == []  # 0 = do not check
+
+
+def test_qa_frozen_under_speech_gate_fails_the_690_master_and_passes_with_b_roll(monkeypatch):
+    # the #690 master: a 49-frame hold from 91.29 s under speech; freezedetect prints it, the gate must fail
+    from rushes.stages import qa as qa_mod
+
+    stderr = "freeze_start: 91.2912\nfreeze_duration: 1.568233\nfreeze_end: 92.8594\n"
+    monkeypatch.setattr(qa_mod, "detect_runs", lambda *a, **k: stderr)
+    monkeypatch.setattr(qa_mod, "_qa_gray_frames", lambda *a, **k: None)
+    monkeypatch.setattr(qa_mod, "insert_picture_gates", lambda *a, **k: None)
+    broll: dict = {}
+    # the camera fills the frame over edit frames 2600-2900 (86.8-96.8 s): a single-camera take, as in #690
+    arts = {"work/broll.json": broll, "work/layout.json": {"appearances": [{"body": [2600, 2900]}]}}
+
+    def make():
+        return SimpleNamespace(
+            Q={"max_black": 0.5, "max_freeze": 0.0, "max_freeze_speech_s": 0.5},
+            master="m.mp4",
+            duration=499.3,
+            fps=29.97,
+            edl={"master_offset_s": 0.5},
+            master_json={},
+            speech_words=[[90.0, 91.5, "a"], [91.6, 93.0, "b"]],
+            gates={},
+            info={},
+            art=lambda path, *a, **k: arts.get(path),
+        )
+
+    r = make()
+    qa_mod.picture_detector_gates(r)
+    assert r.gates["frozen_under_speech"] is False
+    assert r.gates["no_black"] is True and "no_freeze" not in r.gates
+    assert r.info["frozen_under_speech"][0]["frames"] == 47
+    broll["spans"] = [{"out0": 90.0, "out1": 94.0}]  # edit time 90-94 s = master 90.5-94.5 s covers it
+    r = make()
+    qa_mod.picture_detector_gates(r)
+    assert r.gates["frozen_under_speech"] is True
+    # a screen recording standing still under speech is normal: no camera shot there, nothing to fail
+    broll.pop("spans")
+    arts["work/layout.json"] = {"appearances": [{"body": [0, 600]}]}
+    arts["work/ingest.json"] = {"main": "screen.mp4", "cam": "cam.mp4"}
+    r = make()
+    qa_mod.picture_detector_gates(r)
+    assert r.gates["frozen_under_speech"] is True
+
+
+def test_frozen_speech_runs_counts_only_the_camera_picture():
+    words = [(10.0, 20.0)]
+    freezes = [(11.0, 15.0)]
+    assert holds.frozen_speech_runs(freezes, words, [], 0.5, within=[]) == []  # all screen: never a fault
+    assert holds.frozen_speech_runs(freezes, words, [], 0.5, within=[(14.0, 30.0)]) == [(14.0, 15.0)]
+    assert holds.frozen_speech_runs(freezes, words, [], 0.5, within=[(14.8, 30.0)]) == []  # 0.2 s on camera
+    assert holds.frozen_speech_runs(freezes, words, [], 0.5) == [(11.0, 15.0)]  # no camera map: whole picture

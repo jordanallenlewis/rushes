@@ -42,6 +42,7 @@ MIN_SOURCE_END = 0.15  # gate: the last kept word ends at least this long before
 BUS_HEAD_S = 0.15
 BUS_TAIL_S = 0.1
 SENTENCE_GAP = 0.4  # quiet after a word's voice this long is a sentence pause
+RUN_ON_S = 0.2  # the voice that follows a sentence's last word within this long (no real pause) runs on: it is not an ending
 FOLLOW_GAP = 0.07  # the tail stops this long before voice that follows the last word (a 24 fps frame snap stays clear)
 
 
@@ -199,6 +200,19 @@ def voice_end(
     return min(round(end_k * hop, 4), top)
 
 
+def pause_follows(
+    env: np.ndarray, t: float, floor: float, min_pause: float = RUN_ON_S, margin: float = VOICED_DB, hop: float = HOP
+) -> bool:
+    """Is the voice after the word ending at ``t`` quiet for ``min_pause`` or more before it sounds again? A recogniser's
+    full stop does not make a pause: speech that follows within ``min_pause`` of the voice's end runs on (the cut would
+    stop inside it). Quiet to the end of the recording, or an empty envelope, counts as a pause."""
+    if len(env) == 0:
+        return True
+    ve = voice_end(env, t, floor, margin=margin, hop=hop)
+    nxt = onset_after(env, ve, floor, within=min_pause, margin=margin, hop=hop)
+    return nxt is None or nxt - ve >= min_pause - 1e-6
+
+
 def onset_after(
     env: np.ndarray, t: float, floor: float, within: float = 3.0, margin: float = VOICED_DB, hop: float = HOP
 ) -> float | None:
@@ -332,11 +346,14 @@ def incomplete_ending(
     cut: set[int] | frozenset[int] = frozenset(),
     end_t: float | None = None,
     falls: Callable[[dict], bool | None] | None = None,
+    pause: Callable[[dict], bool] | None = None,
 ) -> list[int]:
     """Ids of the trailing kept sentences to drop so the edit ends on a complete sentence (``sentence_complete``: terminal
     punctuation, or a finished thought followed by a pause). When the last kept sentence is incomplete and an earlier
     complete one ends within ``within`` seconds of the last word, everything after it goes. With none in reach (or
-    ``within`` 0, or a trailing sentence named in ``keep``) nothing changes and ``edges_clean`` judges the ending."""
+    ``within`` 0, or a trailing sentence named in ``keep``) nothing changes and ``edges_clean`` judges the ending.
+    ``pause(word)`` (``pause_follows`` on the voice): a sentence whose last word the voice runs straight on from (the
+    recogniser put a full stop where the speaker drew no breath) is not an ending, whatever its punctuation."""
     live = [s for s in sents if s["id"] not in cut]
     if within <= 0 or not live:
         return []
@@ -344,6 +361,8 @@ def incomplete_ending(
     done = [sentence_complete(sents, pos[s["id"]], words, end_t) for s in live]
     if done[-1] and falls is not None:  # the last sentence must also end on a falling pitch
         done[-1] = sentence_complete(sents, pos[live[-1]["id"]], words, end_t, falls=falls(words[live[-1]["w1"]]))
+    if pause is not None:  # a full stop with the voice running straight on is no ending
+        done = [d and pause(words[s["w1"]]) for d, s in zip(done, live, strict=True)]
     if done[-1]:
         return []
     end_t1 = words[live[-1]["w1"]]["t1"]
@@ -353,6 +372,8 @@ def incomplete_ending(
                 return []
             tail = [s["id"] for s in live[k + 1 :]]
             return [] if any(i in keep for i in tail) else tail
+    if pause is not None:  # no ending with a real pause in reach: fall back to the text's own (the voice may run on)
+        return incomplete_ending(sents, words, within=within, keep=keep, cut=cut, end_t=end_t, falls=falls)
     return []
 
 
@@ -616,6 +637,7 @@ def fit_edges(
     pn["src1"] = float(end)
     nxt = words[wl["i"] + 1] if wl["i"] + 1 < len(words) else None
     text = next((s["text"] for s in sents if s["id"] == sent_of[wl["i"]]), "")
+    run_on = not pause_follows(env, wl["t1"], floor, hop=hop)  # the voice runs straight on from the last word
     info = {
         "onset": round(onset, 4),
         "scene_start": round(scene, 4),
@@ -631,10 +653,14 @@ def fit_edges(
         "inpoint_reason": clean_reason,
         "needs_fade_in": needs_fade,
         # a sentence end: terminal punctuation, a pause before the next word, or (no next word) quiet to the source's end
+        "run_on": run_on,
         "sentence_end": bool(
-            SENTENCE_END.search(text.rstrip())
-            or (nxt is not None and nxt["t0"] - wl["t1"] >= 0.4)
-            or (nxt is None and duration - wl["t1"] >= 0.5 and unaccounted < 0.3)
+            (
+                SENTENCE_END.search(text.rstrip())
+                or (nxt is not None and nxt["t0"] - wl["t1"] >= 0.4)
+                or (nxt is None and duration - wl["t1"] >= 0.5 and unaccounted < 0.3)
+            )
+            and not run_on
         ),
     }
     return edge_report(pieces, info, duration)

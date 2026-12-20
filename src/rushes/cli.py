@@ -266,7 +266,7 @@ def _audiotag(folder: Path, scratch: Path, engine: str):  # noqa: ANN202
     from .util import log  # noqa: PLC0415
 
     over = [f'audiotag.engine="{engine}"', 'hardware.remote="off"']  # a library import runs on this machine
-    ctx = Ctx(take=folder, outdir=scratch, profile=profiles.load("base", overrides=over))
+    ctx = Ctx(take=folder, outdir=scratch, profile=profiles.load("base", overrides=over), apply_take_profile=False)
     used["note"] = "no audio files"
     state: dict = {}
 
@@ -1588,7 +1588,9 @@ def cmd_feedback(args: argparse.Namespace) -> int:
         lines.append(
             f"  note at {n['t']:g} s [{n.get('scope', 'video')}] {n['status']}: {n['text']}" + (f" ({what})" if what else "")
         )
-    lines += [f"  always: {a['key']} = {json.dumps(a['value'])} locked in {a['file']}" for a in d["always"]]
+    for a in d["always"]:
+        action = f"locked in {a['file']}" if "file" in a else "would lock in the profile"
+        lines.append(f"  always: {a['key']} = {json.dumps(a['value'])} {action}")
     if d["repeats"]["repeated"]:
         lines.append(f"  repeat-note rate: {d['repeats']['rate']:.0%} (video {d['repeats']['video']} of this profile)")
     lines += [f'  proposal: {p["why"]} ("{p["note"]["text"]}")' for p in d["repeats"]["proposals"]]
