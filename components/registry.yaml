@@ -2467,7 +2467,7 @@ components:
   licence: BSD-3-Clause
   licence_flags: []
   licence_fit_for_core: core
-  pinned_version: 2.9.1
+  pinned_version: "2.16.0"
   update_source:
     type: pypi
     id: torch
