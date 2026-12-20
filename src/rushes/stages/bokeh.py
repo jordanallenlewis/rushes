@@ -120,6 +120,11 @@ def _inputs(ctx: Ctx) -> list[Path]:
         return paths
     paths += broll_input(ctx)  # B-roll spans (only when one is placed): pieces hidden under one are skipped
     role = _role(ing)
+    if role == "cam":
+        from .layout import layout_input  # noqa: PLC0415
+
+        if layout_input(ctx):  # refresh_face_clips grades the full-frame camera appearances
+            paths.append(ctx.w("picture.json"))
     return paths + ([Path(ing[role])] if ing.get(role) and Path(ing[role]).is_file() else [])
 
 
@@ -895,7 +900,15 @@ def _matte_reason(matte_doc: dict | None, role: str = "main") -> str | None:
     tool="ffmpeg",
     engine="depth",
     needs=[
-        *("work/ingest.json", "work/edl.json", "work/analysis.json", "work/layout.json", "work/matte.json", "work/matte/**"),
+        *(
+            "work/ingest.json",
+            "work/edl.json",
+            "work/picture.json",
+            "work/analysis.json",
+            "work/layout.json",
+            "work/matte.json",
+            "work/matte/**",
+        ),
         *("work/skin.json", "work/skin/**", "work/broll.json"),
     ],
     writes=["work/bokeh/**", "work/layout/**", "work/mezz/**", "work/mezz.json"],

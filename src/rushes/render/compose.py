@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from fractions import Fraction
 from pathlib import Path
 
+from .. import exposure_match
 from .. import redact as redact_mod
 from ..hardware import EncoderChoice
 from ..holds import split as split_holds
@@ -67,6 +68,8 @@ class WindowSources:
     overlays: dict[str, dict] = field(default_factory=dict)  # id -> overlay manifest entry
     pre: list[str] = field(default_factory=list)  # picture plan filters (denoise, LUT, grade)
     cam_pre: list[str] = field(default_factory=list)  # the measured grade for the semantic camera role
+    match: list[tuple] = field(default_factory=list)
+    cam_match: list[tuple] = field(default_factory=list)
     fit: str = "pad"
     cam: list[tuple[int, Source]] | None = None
     pip: dict | None = None
@@ -360,7 +363,7 @@ def compose_window(w: Window, sources: WindowSources, ass: Path | None, enc: Enc
     def base_chain(at: int, frames: int) -> str:  # the move (if any) after the plan, before the fit's one scale
         mv = move_filter(S.moves, at, frames)
         return (
-            ";".join([*head, f"[{last}]null{pre}{',' + mv if mv else ''}[pre]"])
+            ";".join([*head, f"[{last}]null{pre}{exposure_match.filters(S.match, at, frames)}{',' + mv if mv else ''}[pre]"])
             + ";"
             + fit_chain(S.fit, *(S.base_size or (W, H))).replace("[in]", "[pre]")
         )
@@ -376,7 +379,12 @@ def compose_window(w: Window, sources: WindowSources, ass: Path | None, enc: Enc
         x = f"W-w-{m}" if pp["corner"].endswith("right") else f"{m}"
         y = f"H-h-{m}" if pp["corner"].startswith("bottom") else f"{m}"
         cp = "".join("," + f for f in S.cam_pre)
-        cam = picture("cam", ";".join([*cam_head, f"[{cam_last}]null{cp},scale={cw}:-2:flags=lanczos,setsar=1[out]"]))
+
+        def camera_chain(at: int, frames: int) -> str:
+            correction = exposure_match.filters(S.cam_match, at, frames)
+            return ";".join([*cam_head, f"[{cam_last}]null{cp}{correction},scale={cw}:-2:flags=lanczos,setsar=1[out]"])
+
+        cam = picture("cam", camera_chain)
         g.append(f"[{cur}][{cam}]overlay={x}:{y}:eof_action=pass[pip]")
         cur = "pip"
     for k, oid in enumerate(i for i in w.overlays if i not in S.redact):

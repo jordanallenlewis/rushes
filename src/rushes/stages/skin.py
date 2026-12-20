@@ -105,6 +105,11 @@ def _inputs(ctx: Ctx) -> list[Path]:
     except (OSError, ValueError):
         return paths
     role = skin_role(ing, str(ctx.p("skin.rushes", "auto") or "auto"))
+    if role == "cam":
+        from .layout import layout_input  # noqa: PLC0415
+
+        if layout_input(ctx):  # refresh_face_clips grades the full-frame camera appearances
+            paths.append(ctx.w("picture.json"))
     paths += [Path(ing[role])] if role and ing.get(role) and Path(ing[role]).is_file() else []
     try:  # a run that passed through for a missing landmarker re-runs once it is downloaded
         from ..models import model_path  # noqa: PLC0415
@@ -1617,7 +1622,15 @@ _link = link_into_place
     inputs=_inputs,
     outputs=["work/skin.json"],
     tool="ffmpeg",
-    needs=["work/ingest.json", "work/edl.json", "work/analysis.json", "work/matte.json", "work/matte/**", "work/layout.json"],
+    needs=[
+        "work/ingest.json",
+        "work/edl.json",
+        "work/picture.json",
+        "work/analysis.json",
+        "work/matte.json",
+        "work/matte/**",
+        "work/layout.json",
+    ],
     writes=["work/skin/**", "work/layout/**", "work/mezz/**", "work/mezz.json"],
     cpu_cost=4,
 )

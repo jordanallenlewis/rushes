@@ -139,6 +139,7 @@
  "picture.exposure_strength",
  "picture.fit",
  "picture.layout",
+ "picture.match_max_stops",
  "picture.pip_corner",
  "picture.pip_margin",
  "picture.pip_size",

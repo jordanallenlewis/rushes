@@ -76,6 +76,7 @@ from ..caption_band import Band
 from ..contract import RushesError
 from ..exposure import decide as exposure_decide
 from ..exposure import decode_frame, measure_arrays, sample_times
+from ..exposure_match import cut_steps
 from ..gatehelp import failure, plain_detail, track_hint
 from ..intro import speech_floor_db
 from ..lint import MIN_FLASH_S, caption_timing, lint_text
@@ -779,11 +780,37 @@ def picture_detector_gates(r: QARun) -> None:
 
 
 def subject_exposure_family(r: QARun) -> None:
-    """Warn when sampled camera appearances in the delivered master still have unused exposure range."""
+    """Check subject continuity on the graded camera samples and unused range in the delivered master."""
     picture = r.art("work/picture.json", "picture", {}) or {}
     roles = (picture.get("exposure") or {}).get("roles") or {}
     if not roles:
         return
+    analysis = r.art("work/analysis.json", "analysis", {}) or {}
+    rushes = analysis.get("rushes") or {}
+    steps = []
+    for name, record in roles.items():
+        rows = (rushes.get(name) or {}).get("light") or []
+        if rows:
+            pieces = from_dicts(r.edl.get("pieces") or [], r.fps)
+            cuts = cut_steps(record, rows, pieces, r.fps, name)
+            steps.extend(dict(cut, role=name) for cut in cuts if cut["same_setup"])
+    if steps:
+        limit = float(r.Q.get("max_subject_step", 18))
+        mode = picture["exposure"].get("mode")
+        over = [s for s in steps if s["after"] > limit]
+        capped = [s for s in over if mode == "auto" and s.get("capped")]
+        if capped:
+            r.notices.append(
+                "Subject brightness still changes by more than qa.max_subject_step at a cut within one camera setup. "
+                "Automatic exposure correction reached the picture.match_max_stops limit."
+            )
+        # A larger capped step must never hide an independent uncapped failure.
+        failures = [s for s in over if mode != "auto" or not s.get("capped")]
+        worst = max(failures or steps, key=lambda cut: cut["after"])
+        r.info["subject_step"] = worst
+        r.gates["subject_step"] = worst["after"] <= limit
+        if mode == "off" or (capped and not failures):
+            r.warn_only.add("subject_step")
     role = "main" if "main" in roles else "cam"
     if role == "main":
         ranges = [{"src0": float(p.get("out0", 0)), "src1": float(p.get("out1", 0))} for p in r.edl.get("pieces") or []]

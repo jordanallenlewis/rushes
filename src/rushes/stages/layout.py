@@ -26,7 +26,7 @@ from .. import layout as LAY
 from .. import overlays
 from ..artifacts import read_artifact, schema_id, write_artifact
 from ..engines.face import display_size
-from ..exposure import filter_for
+from ..exposure_match import grade, source_filter
 from ..hardware import mezzanine_encoder
 from ..media import count_frames, output_colour, probe, video_stream
 from ..pipeline import Ctx, StageFailed, stage
@@ -163,7 +163,7 @@ def no_face(track: dict, t0: float, t1: float) -> list[tuple[float, float]]:
 
 
 def render_face(
-    sources: list[dict], crop: tuple, size: tuple[int, int], fps: float, colour, dst: Path, exposure: str = ""
+    sources: list[dict], crop: tuple, size: tuple[int, int], fps: float, colour, dst: Path, exposure: str | dict = ""
 ) -> None:  # noqa: ANN001
     """One appearance: the camera ``sources`` (``{path, f0, frames}`` at the output rate, in order) cropped and
     scaled to fill ``size``, lossless FFV1, exactly ``sum(frames)`` frames."""
@@ -186,7 +186,8 @@ def render_face(
         tail_clone = max(0, int(s.get("tail_clone", TAIL_CLONE)))
         vf += f"{cfr_filter(fps)},tpad=stop_mode=clone:stop={tail_clone},trim=start_pts={f0}:end_pts={f0 + int(s['frames'])},"
         vf += f"setpts=PTS-STARTPTS,crop={cw}:{ch}:{cx}:{cy},scale={W}:{H}:flags=lanczos,setsar=1,{colour.tag()}"
-        vf += (f",{exposure}" if exposure else "") + ",format=yuv420p"
+        correction = source_filter(exposure, (s.get("grade_offset", 0) + f0) / fps, int(s["frames"]), fps)
+        vf += (f",{correction}" if correction else "") + ",format=yuv420p"
         chains.append(f"[{k}:v:0]{vf}[s{k}]")
     graph = ";".join(chains)
     graph += ";" + "".join(f"[s{k}]" for k in range(len(sources))) + f"concat=n={len(sources)}:v=1:a=0[v]"
@@ -258,6 +259,7 @@ def cam_sources(
             {
                 "path": str(source),
                 "f0": source_f0,
+                "grade_offset": s0 if processed_source else 0,
                 "frames": z - a,
                 "matrix": col.matrix,
                 "range": col.src_range,
@@ -292,7 +294,7 @@ def refresh_face_clips(ctx: Ctx, prefer: str) -> None:
     size = (int(ctx.p("render.width")), int(ctx.p("render.height")))
     crop = tuple(doc["crop"])
     plan = read_artifact(ctx.w("picture.json"), "picture") if ctx.w("picture.json").exists() else {}
-    exposure = filter_for(((plan.get("exposure") or {}).get("roles") or {}).get("cam"))
+    exposure = grade(plan, "cam")
     for n, appearance in enumerate(appearances):
         b0, b1 = (int(v) for v in appearance.get("body") or (appearance["f0"], appearance["f1"]))
         if b1 <= b0:
@@ -391,7 +393,7 @@ def layout(ctx: Ctx) -> None:
     shutil.rmtree(out_dir, ignore_errors=True)
     out_dir.mkdir(parents=True)
     plan = read_artifact(ctx.w("picture.json"), "picture") if ctx.w("picture.json").exists() else {}
-    exposure = filter_for(((plan.get("exposure") or {}).get("roles") or {}).get("cam"))
+    exposure = grade(plan, "cam")
     for n, a in enumerate(res.appearances):
         f0, f1 = int(a["f0"]), int(a["f1"])
         n_in, n_out = transition_frames(f0, f1, total, xfade, fps) if morph else (0, 0)

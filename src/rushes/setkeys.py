@@ -57,6 +57,7 @@ SAFE_SET_KEYS: frozenset[str] = frozenset(
         "picture.denoise",
         "picture.exposure",
         "picture.exposure_strength",
+        "picture.match_max_stops",
         # audio levels and the voice chain
         "audio.target_lufs",
         "audio.true_peak",

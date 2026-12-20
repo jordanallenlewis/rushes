@@ -28,7 +28,7 @@
     },
     "exposure": {
       "type": "object",
-      "description": "One measured exposure decision per semantic camera role. The recorded curve is constant for the take and role.",
+      "description": "One measured exposure decision per semantic camera role. Matching records take-time stretches with start and end corrections and measured levels.",
       "required": [
         "mode",
         "strength",
@@ -38,6 +38,7 @@
         "mode": {
           "enum": [
             "auto",
+            "match",
             "off"
           ]
         },
@@ -68,6 +69,7 @@
               "mode": {
                 "enum": [
                   "auto",
+                  "match",
                   "off"
                 ]
               },
@@ -88,6 +90,40 @@
               },
               "reason": {
                 "type": "string"
+              },
+              "matched": {"type": "boolean"},
+              "setups": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "setup": {"type": "integer", "minimum": 1},
+                    "reference": {"type": "object"},
+                    "reference_reason": {"type": "string"},
+                    "sustained": {"type": "boolean"}
+                  }
+                }
+              },
+              "reference": {"type": "object"},
+              "reference_reason": {"type": "string"},
+              "offset": {"type": "number"},
+              "match_samples": {"type": "integer"},
+              "max_match_stops": {"type": "number"},
+              "stretches": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["setup", "src0", "src1", "start", "end", "before", "after"],
+                  "properties": {
+                    "setup": {"type": "integer", "minimum": 0},
+                    "src0": {"type": "number"},
+                    "src1": {"type": "number"},
+                    "start": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4},
+                    "end": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4},
+                    "before": {"type": "object"},
+                    "after": {"type": "object"}
+                  }
+                }
               },
               "times": {
                 "type": "array",

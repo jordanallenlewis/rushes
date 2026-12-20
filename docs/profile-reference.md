@@ -222,8 +222,9 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `denoise` | string | `off`, `light`, `medium` | Video denoise (ffmpeg hqdn3d). |
 | `lut` | string |  | Path to a .cube LUT applied to the main video (empty = none). |
 | `eq` | string |  | Extra ffmpeg eq filter arguments for a simple grade, e.g. "contrast=1.03:saturation=1.05". |
-| `exposure` | string | `auto`, `off` | Measured camera exposure: auto applies one bounded take-wide luma curve; off preserves the previous output. |
-| `exposure_strength` | number | 0..1 | Share of the automatic exposure lift (0 to 1; the full lift is capped at 1.2 stops). |
+| `exposure` | string | `auto`, `match`, `off` | Match camera lighting across the edit. Auto matches sustained shifts and otherwise uses the original take-wide curve. Off disables both. |
+| `match_max_stops` | number | 0..1 | Maximum camera exposure adjustment in stops when matching light. |
+| `exposure_strength` | number | 0..1 | Strength of camera matching or the take-wide lift (0 to 1). |
 | `plugins` | array |  | Reserved, keep empty. The former bgblur and skin entries are the bokeh and skin stages now (bokeh.enabled, skin.enabled); listing them fails the picture stage with that fix. |
 
 ## [audio]
@@ -525,6 +526,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `max_pause` | number | 0.. | Longest pause left between words in the master (s). |
 | `min_tail_s` | number | 0.. | edges_clean gate: the master runs at least this long (s) after its last word, so it never ends on the word. |
 | `end_card_over_speech` | boolean |  | end_card_clear_of_speech gate as a warning only: allow speech under the end card (a closing line read over it). |
+| `max_subject_step` | number | 0..255 | Largest allowed subject luma change at a cut, in 8-bit video levels. |
 | `tail_max_jump` | number | 0.. | tail_continuity gate: the largest step in mean luma (8-bit levels; chroma half of it) between two frames of the master's last second that no planned cut, fade or overlay edge explains. |
 | `min_lead_s` | number | 0..5 | edges_clean gate and cut planner: minimum seconds before the first word; the planner pads when the source has less room. |
 | `caption_min_contrast` | number | 1..21 | captions_render gate: minimum measured contrast of an emphasis card's glyphs against its backing plate. |

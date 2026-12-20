@@ -569,12 +569,13 @@ SPEC: dict[str, dict[str, tuple]] = {
         "eq": (S, 'Extra ffmpeg eq filter arguments for a simple grade, e.g. "contrast=1.03:saturation=1.05".', {}),
         "exposure": (
             S,
-            "Measured camera exposure: auto applies one bounded take-wide luma curve; off preserves the previous output.",
-            {"enum": ["auto", "off"]},
+            "Match camera lighting across the edit. Auto matches sustained shifts and otherwise uses the original take-wide curve. Off disables both.",
+            {"enum": ["auto", "match", "off"]},
         ),
+        "match_max_stops": (F, "Maximum camera exposure adjustment in stops when matching light.", {"minimum": 0, "maximum": 1}),
         "exposure_strength": (
             F,
-            "Share of the automatic exposure lift (0 to 1; the full lift is capped at 1.2 stops).",
+            "Strength of camera matching or the take-wide lift (0 to 1).",
             {"minimum": 0, "maximum": 1},
         ),
         "plugins": (
@@ -1772,6 +1773,11 @@ SPEC: dict[str, dict[str, tuple]] = {
             B,
             "end_card_clear_of_speech gate as a warning only: allow speech under the end card (a closing line read over it).",
             {},
+        ),
+        "max_subject_step": (
+            F,
+            "Largest allowed subject luma change at a cut, in 8-bit video levels.",
+            {"minimum": 0, "maximum": 255},
         ),
         "tail_max_jump": (
             F,

@@ -13,7 +13,7 @@ import shutil
 from dataclasses import replace
 from pathlib import Path
 
-from .. import mezzanine
+from .. import exposure_match, mezzanine
 from .. import overlays as overlays_mod
 from .. import redact as redact_mod
 from ..artifacts import read_artifact, write_artifact
@@ -184,6 +184,8 @@ def _tail_pad(
         base=[(wl.f1, Source(str(hold), 0, tail_n))],  # the held picture, under the overlays that run on
         pre=[],
         cam_pre=[],
+        match=[],
+        cam_match=[],
         fit="pad",  # the held frame is already the output size
         cam=None,
         pip=None,
@@ -301,6 +303,8 @@ def window_path(
         overlays={str(o["id"]): o for o in overlays},
         pre=list(plan.get("pre") or []),
         cam_pre=list(plan.get("cam_pre") or []),
+        match=exposure_match.timeline(plan, "main", pieces, fps),
+        cam_match=exposure_match.timeline(plan, "cam", pieces, fps),
         fit=plan.get("fit", "pad"),
         cam=cam,
         pip=plan.get("pip") if cam else None,

@@ -15,7 +15,7 @@ from .. import privacy, redact
 from ..artifacts import read_artifact, write_artifact
 from ..contract import RushesError
 from ..engines.ports import BoundEngine
-from ..exposure import filter_for
+from ..exposure_match import grade, source_filter
 from ..generate import image as generate_image
 from ..generate import image_ready
 from ..hardware import decoder_args
@@ -261,9 +261,10 @@ def _title(ctx: Ctx) -> str:
     return str((meta.get("snippet") or {}).get("title") or "Video")
 
 
-def _grab(src: str, at: float, dst: Path, exposure: str = "", work_height: int = 0) -> Path:
+def _grab(src: str, at: float, dst: Path, exposure: str | dict = "", work_height: int = 0) -> Path:
     """The frame at ``at`` as a PNG; with ``work_height`` at most that many lines tall (aspect kept)."""
     cmd = ["ffmpeg", "-v", "error", "-nostdin", "-y", "-ss", f"{max(0.0, at):.3f}", "-i", src, "-frames:v", "1"]
+    exposure = source_filter(exposure, at)
     filters = [f"scale=out_range=tv,setparams=range=tv,{exposure}"] if exposure else []
     if work_height > 0:
         filters.append(f"scale=-2:'min({int(work_height)},ih)'")
@@ -312,7 +313,7 @@ def expression_note(candidates: list[dict]) -> str | None:
 
 
 def _distinct_frames(
-    rows: list[dict], rush: Path, work: Path, count: int, minimum: int, exposure: str = "", work_height: int = 0
+    rows: list[dict], rush: Path, work: Path, count: int, minimum: int, exposure: str | dict = "", work_height: int = 0
 ) -> list[dict]:
     """Up to ``count`` picked frames that differ in time and picture. With ``work_height`` (``thumbnails.work_height``)
     the distinctness check reads each frame at most that tall and only a kept frame is extracted again at the source's
@@ -698,7 +699,7 @@ def thumbnail_style(setting: str, rows: list[dict], has_face: bool) -> str:
 def _band_frames(
     rows: list[dict],
     rush: Path,
-    exposure: str,
+    exposure: str | dict,
     broll: list[dict],
     work: Path,
     count: int,
@@ -741,7 +742,7 @@ def _band_thumbnails(
     *,
     rows: list[dict],
     rush: Path,
-    exposure: str,
+    exposure: str | dict,
     presenter: dict,
     offset: float,
     words: list[dict],
@@ -1187,7 +1188,7 @@ def thumbnails(ctx: Ctx) -> None:
     offset = float(presenter.get("offset") or 0.0)
     rush = Path(ingest[role])
     plan = read_artifact(ctx.w("picture.json"), "picture") if ctx.w("picture.json").exists() else {}
-    exposure = filter_for(((plan.get("exposure") or {}).get("roles") or {}).get(role))
+    exposure = grade(plan, role)
     words = read_artifact(ctx.w("words.json"), "words") if ctx.w("words.json").exists() else []
     title = _title(ctx)
     graphics = read_artifact(ctx.w("graphics.json"), "graphics") if ctx.w("graphics.json").exists() else {}
