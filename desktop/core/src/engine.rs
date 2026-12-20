@@ -469,7 +469,7 @@ mod tests {
 
     #[test]
     fn an_engine_open_to_the_network_is_refused() {
-        let line = ready_line(1).replace("\"host\": \"127.0.0.1\"", "\"host\": \"192.168.1.4\"");
+        let line = ready_line(1).replace("\"host\": \"127.0.0.1\"", "\"host\": \"192.0.2.4\"");
         assert!(matches!(
             read_answer(&line).unwrap(),
             Err(StartError::Output(_))

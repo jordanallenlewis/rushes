@@ -190,7 +190,7 @@ mod tests {
 
     #[test]
     fn a_mac_finds_the_ffmpeg_with_captions_first() {
-        let folders = program_folders(Os::Mac, Path::new("/Users/me"), None);
+        let folders = program_folders(Os::Mac, Path::new("/mac/me"), None);
         let path = extended_path(&joined(&["/opt/homebrew/bin", "/usr/bin"]), &folders);
         let found: Vec<_> = env::split_paths(&path).collect();
         assert_eq!(found[0], PathBuf::from("/opt/homebrew/opt/ffmpeg-full/bin"));
@@ -198,10 +198,7 @@ mod tests {
             found.iter().filter(|p| p.ends_with("homebrew/bin")).count(),
             1
         );
-        assert_eq!(
-            found.last().unwrap(),
-            &PathBuf::from("/Users/me/.local/bin")
-        );
+        assert_eq!(found.last().unwrap(), &PathBuf::from("/mac/me/.local/bin"));
     }
 
     #[test]
