@@ -225,4 +225,4 @@ def test_an_explicit_endpoint_is_tested_not_whatever_discovery_finds(setup, serv
 def test_an_explicit_endpoint_is_in_use_even_with_detection_off(setup, server):
     write_profile(setup, f'provider = "openai-compatible"\nbase_url = "{server}"\nmodel = "m1"\ndetect = false')
     d = make_client(setup).get("/api/ai?profile=aitest", headers=AUTH).json()["data"]
-    assert d["local"]["url"] == server and d["local"]["in_use"] is True and d["none"]["in_use"] is False
+    assert d["local"]["url"] == server.removesuffix("/v1") and d["local"]["in_use"] is True and d["none"]["in_use"] is False

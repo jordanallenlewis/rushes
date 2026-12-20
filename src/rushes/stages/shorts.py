@@ -45,15 +45,14 @@ from .. import redact as redact_mod
 from ..artifacts import read_artifact, write_artifact
 from ..contract import RushesError
 from ..hardware import mezzanine_encoder, mezzanine_pix_fmt
-from ..holds import piece_holds
 from ..media import audio_streams, count_frames, fps_rational, output_colour, probe, video_stream
 from ..pipeline import MEZZANINE_KEYS, Ctx, StageFailed, mezzanine_writer, stage
 from ..render.compose import Source, WindowSources, _esc, compose_window, concat_windows, encode_delivery, held_runs, run_chain
-from ..render.fastpath import cut_chain, delivery_choices, encode, piece_starts
+from ..render.fastpath import cut_chain, delivery_choices, encode
 from ..render.windows import limit_runs, overlay_frames, split_windows
 from ..shorts_layout import caption_band, layout_gates, place_overlays, safe_box
 from ..shorts_reframe import crop_path, crop_y, sendcmd_lines
-from ..timeline import frame_pieces, from_dicts, intro_frame_range, output_fps, video_offset_s, video_tail_clone_frames
+from ..timeline import from_dicts, intro_frame_range, output_fps, video_offset_s, video_tail_clone_frames
 from ..util import log, norm_words
 from .captions import build_emphasis_subs, build_subs, caption_cfg, chunk_words, faces_in_output, reading_rules
 from .cut import out_time
@@ -422,18 +421,26 @@ def render_fit(ctx: Ctx, k: int, T0: float, T1: float, aud: Path) -> dict:
     fps = output_fps(edl, ing)
     f = float(fps_rational(fps))
     F0, F1 = round(T0 * f), round(T1 * f)
-    sub, joins = [], set()
-    for p in edl["pieces"]:
-        a, b = max(p["out0"], T0), min(p["out1"], T1)
-        if b - a > 0.04:
-            s0 = p["src0"] + a - p["out0"]
-            held = [  # the piece's held stretches (rushes.holds), in source time
-                (p["src0"] + k0 / fps, p["src0"] + k1 / fps) for k0, k1 in p.get("hold") or ()
-            ]
-            sub.append({"src0": s0, "src1": p["src0"] + b - p["out0"], "held": held})
-        for edge in (float(p["out0"]), float(p["out1"])):
+    main_off = video_offset_s(ing, "main")
+    joins, runs, sp = set(), [], []
+    length = 0
+    for p in from_dicts(edl["pieces"], fps):
+        for edge in (p.out0, p.out1):
             if T0 < edge < T1:
                 joins.add(edge - T0)
+        a, b = max(p.f0, F0), min(p.f1, F1)
+        if b <= a:
+            continue
+        # Slice the master's runs, preserving the donor even when it lies outside the Short.
+        start = max(0, round((p.src0 + main_off) * f))
+        for at, src in held_runs(p.f0, ing["main"], start, p.frames, p.hold):
+            x, y = max(at, a), min(at + src.frames, b)
+            if y > x:
+                runs.append((src.start if src.hold else src.start + x - at, y - x, src.hold))
+        # Exposure uses the same original holds on the collapsed A-roll grid.
+        shift = length - a
+        sp.append(dataclasses.replace(p, f0=p.f0 + shift, f1=p.f1 + shift))
+        length += b - a
     cfg = caption_cfg(
         ctx,
         W,
@@ -451,21 +458,15 @@ def render_fit(ctx: Ctx, k: int, T0: float, T1: float, aud: Path) -> dict:
     rules, rt = reading_rules(cfg["captions"], f), T1 - T0
     short_caption_subs(ctx, T0, T1, cfg, W, H, sorted(joins), rt, rules=rules).save(str(ass))
     fd = caption_fontsdir(ctx)
-    main_off = video_offset_s(ing, "main")
-    sp = frame_pieces([(x["src0"], x["src1"]) for x in sub], fps)  # frame-exact, like the master
-    sp = [
-        dataclasses.replace(q, hold=tuple(piece_holds(x["src0"], q.frames, fps, [(u, v, "") for u, v in x["held"]])))
-        for q, x in zip(sp, sub, strict=True)
-    ]
     intro = _intro_run(ctx, edl, F0, F1)
     fit_boxes, fit_t1 = _fit_redactions(boxes, T0, T1, F0, F1, intro_frame_range(edl), f)
     blur = redact_mod.short_graph(fit_boxes, "bin", "bout", *src_size, T0, fit_t1, fps)
     pre = "".join("," + x for x in plan["pre"])
-    pre += exposure_match.filters(exposure_match.timeline(plan, "main", sp, fps), 0, sum(p.frames for p in sp))
+    pre += exposure_match.filters(exposure_match.timeline(plan, "main", sp, fps), 0, length)
     graph = (  # redaction blurs run on the source frame, before the plan and the fit
         cut_chain(
             "0:v",
-            piece_starts(sp, fps, main_off),
+            runs,
             fps,
             "cut",
             "m",
@@ -478,7 +479,7 @@ def render_fit(ctx: Ctx, k: int, T0: float, T1: float, aud: Path) -> dict:
     last = "out"
     if intro is not None:
         at, src = intro
-        before, after = at, sum(x.frames for x in sp) - at
+        before, after = at, length - at
         labels = []
         if before:
             if after:

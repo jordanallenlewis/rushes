@@ -27,7 +27,7 @@ import shutil
 from pathlib import Path
 
 from .. import layout as LAY
-from .. import overlays
+from .. import overlays, redact
 from ..artifacts import read_artifact, schema_id, write_artifact
 from ..engines.face import display_size
 from ..exposure_match import grade, source_filter
@@ -66,7 +66,10 @@ def layout_edits(ctx: Ctx) -> list[Path]:
 
 
 def _inputs(ctx: Ctx) -> list[Path]:
-    paths = [ctx.w(n) for n in ("ingest.json", "edl.json", "words.json", "sentences.json", "analysis.json", "picture.json")]
+    paths = [
+        ctx.w(n)
+        for n in ("ingest.json", "edl.json", "words.json", "sentences.json", "analysis.json", "picture.json", "redact.json")
+    ]
     if ctx.w("salience.json").exists():
         paths.append(ctx.w("salience.json"))
     paths += broll_input(ctx) + layout_edits(ctx)
@@ -189,7 +192,8 @@ def render_face(
         vf = f"setpts=PTS+{ss:.6f}/TB," if ss > 0 else ""
         tail_clone = max(0, int(s.get("tail_clone", TAIL_CLONE)))
         vf += f"{cfr_filter(fps)},tpad=stop_mode=clone:stop={tail_clone},trim=start_pts={f0}:end_pts={f0 + int(s['frames'])},"
-        vf += f"setpts=PTS-STARTPTS,crop={cw}:{ch}:{cx}:{cy},scale={W}:{H}:flags=lanczos,setsar=1,{colour.tag()}"
+        vf += "setpts=PTS-STARTPTS," + redact.camera_filters(s, f"face{k}")
+        vf += f"crop={cw}:{ch}:{cx}:{cy},scale={W}:{H}:flags=lanczos,setsar=1,{colour.tag()}"
         correction = source_filter(exposure, (s.get("grade_offset", 0) + f0) / fps, int(s["frames"]), fps)
         vf += (f",{correction}" if correction else "") + ",format=yuv420p"
         chains.append(f"[{k}:v:0]{vf}[s{k}]")
@@ -236,9 +240,11 @@ def cam_sources(
     ctx: Ctx | None = None,
     prefer: str | None = None,
     tail_clone: int = TAIL_CLONE,
+    boxes: list[dict] | None = None,
 ) -> list[dict]:  # noqa: ANN001
     """The camera frames of output frames ``[f0, f1)``: one source per piece it crosses."""
     out = []
+    cam_size = display_size(cam_path) if boxes else None
     for k, (p, _, _) in enumerate(placed):
         a, z = max(f0, p.f0), min(f1, p.f1)
         if z <= a:
@@ -270,6 +276,8 @@ def cam_sources(
                 "tail_clone": TAIL_CLONE if processed_source else tail_clone,
             }
         )
+        if boxes and cam_size:
+            redact.camera_source(out[-1], boxes, a, fps, cam_size)
     return out
 
 
@@ -299,12 +307,15 @@ def refresh_face_clips(ctx: Ctx, prefer: str) -> None:
     crop = tuple(doc["crop"])
     plan = read_artifact(ctx.w("picture.json"), "picture") if ctx.w("picture.json").exists() else {}
     exposure = grade(plan, "cam")
+    boxes = redact.load(ctx)
     for n, appearance in enumerate(appearances):
         b0, b1 = (int(v) for v in appearance.get("body") or (appearance["f0"], appearance["f1"]))
         if b1 <= b0:
             continue
         dst = Path(appearance.get("clip") or ctx.w(DIR) / f"face-{n:04d}.mkv")
-        sources = cam_sources(placed, b0, b1, fps, cam_path, cam_off, col, ctx=ctx, prefer=prefer, tail_clone=tail_clone)
+        sources = cam_sources(
+            placed, b0, b1, fps, cam_path, cam_off, col, ctx=ctx, prefer=prefer, tail_clone=tail_clone, boxes=boxes
+        )
         render_face(sources, crop, size, fps, col, dst, exposure)
     log(f"layout: refreshed {len(appearances)} full-frame camera clip(s) from {prefer}")
 
@@ -316,7 +327,10 @@ def refresh_face_clips(ctx: Ctx, prefer: str) -> None:
     outputs=["work/layout.json"],
     tool="ffmpeg",
     needs=[
-        *(f"work/{n}.json" for n in ("ingest", "edl", "words", "sentences", "analysis", "salience", "broll", "picture")),
+        *(
+            f"work/{n}.json"
+            for n in ("ingest", "edl", "words", "sentences", "analysis", "salience", "broll", "picture", "redact")
+        ),
     ],
     writes=["work/layout/**", "work/overlays/layout.json", "work/edits_layout.json"],  # face clips, overlay, vetoes
 )
@@ -398,12 +412,13 @@ def layout(ctx: Ctx) -> None:
     out_dir.mkdir(parents=True)
     plan = read_artifact(ctx.w("picture.json"), "picture") if ctx.w("picture.json").exists() else {}
     exposure = grade(plan, "cam")
+    boxes = redact.load(ctx)
     for n, a in enumerate(res.appearances):
         f0, f1 = int(a["f0"]), int(a["f1"])
         n_in, n_out = transition_frames(f0, f1, total, xfade, fps) if morph else (0, 0)
         b0, b1 = f0 + n_in, f1 - n_out  # with the morph, camoverlay draws [f0, b0) and [b1, f1) from the camera itself
         dst = out_dir / f"face-{n:04d}.mkv"
-        sources = cam_sources(placed, b0, b1, fps, cam_path, cam_off, col, tail_clone=tail_clone)
+        sources = cam_sources(placed, b0, b1, fps, cam_path, cam_off, col, tail_clone=tail_clone, boxes=boxes)
         render_face(sources, crop, (W, H), fps, col, dst, exposure)
         d = (f1 - f0) / fps
         fin = 0.0 if (morph or f0 == 0) else min(xfade, d / 3)
