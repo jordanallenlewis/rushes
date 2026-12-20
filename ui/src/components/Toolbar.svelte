@@ -31,7 +31,8 @@
 </header>
 
 <style>
-  .toolbar { flex: none; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: var(--s-6); height: var(--w-toolbar); padding: 0 var(--s-5); border-bottom: 1px solid var(--c-line); background: var(--c-surface); }
+  /* the trailing zone never gives way (its buttons would run under the tabs): the breadcrumb shortens instead */
+  .toolbar { flex: none; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr); align-items: center; gap: var(--s-6); height: var(--w-toolbar); padding: 0 var(--s-5); border-bottom: 1px solid var(--c-line); background: var(--c-surface); }
   .lead { display: flex; align-items: center; gap: var(--s-4); min-width: 0; }
   .crumb { display: flex; align-items: center; gap: var(--s-3); min-width: 0; color: var(--c-faint); }
   .c { flex: 0 1 auto; min-width: 0; overflow: hidden; color: var(--c-muted); text-decoration: none; text-overflow: ellipsis; white-space: nowrap; }

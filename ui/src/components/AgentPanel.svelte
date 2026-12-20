@@ -13,7 +13,8 @@
   // Always visible: what the agent is doing, what is next, what it is preparing, what it is deciding between and
   // why it decided. Fed only by structured events; before the agent emits its own (A6/A7), the pipeline's own
   // events fill Now / Up next, labelled as such. The same view renders a finished run's recorded events (audit).
-  let { s, summary }: { s: Session; summary: RunSummary } = $props();
+  // On Review the decision list has its own "Worth a look" filter, so the panel leaves that section out there.
+  let { s, summary, worthALookSection = true }: { s: Session; summary: RunSummary; worthALookSection?: boolean } = $props();
   let dismissed = $state<string[]>([]);
   let accepted = $state<string[]>([]);
   let openGroups = $state<string[]>([]);
@@ -86,7 +87,7 @@
     </section>
     {/if}
 
-    {#if worth.length}
+    {#if worth.length && worthALookSection}
       <section aria-label="Worth a look">
         <h3 class="label">Worth a look</h3>
         <ol class="worth">
@@ -162,7 +163,7 @@
               {@const confidence = confidenceWord(d.confidence)}
               <div class="decision-group single" class:accepted={accepted.includes(group.id)}>
                 <button class="decision-title" disabled={d.video_t == null} title={d.video_t == null ? 'This decision has no video time.' : 'Pin the nearest rendered frame'} onclick={() => show(d.video_t)}>{d.choice}</button>
-                {@render conf(confidence)}{#if worthIds.has(d.id)}<span class="wl">Also in Worth a look</span>{/if}
+                {@render conf(confidence)}{#if worthIds.has(d.id) && worthALookSection}<span class="wl">Also in Worth a look</span>{/if}
                 <p class="single-why">{d.why}</p>
                 {#if d.rejected.length}<p class="rej">Instead of: {d.rejected.map((x) => x.label + (x.why ? ` (${x.why})` : '')).join('; ')}</p>{/if}
                 <small class="where-from">{group.name}{ago(d.t) ? ` · ${ago(d.t)}` : ''}</small>
@@ -185,7 +186,7 @@
                     {@const confidence = confidenceWord(d.confidence)}
                     <li class="enter">
                       <button class="decision-title" disabled={d.video_t == null} title={d.video_t == null ? 'This decision has no video time.' : 'Pin the nearest rendered frame'} onclick={() => show(d.video_t)}>{d.choice}</button>
-                      {@render conf(confidence)}{#if worthIds.has(d.id)}<span class="wl">Also in Worth a look</span>{/if}
+                      {@render conf(confidence)}{#if worthIds.has(d.id) && worthALookSection}<span class="wl">Also in Worth a look</span>{/if}
                       <p>{d.why}</p>
                       {#if d.rejected.length}<p class="rej">Instead of: {d.rejected.map((x) => x.label + (x.why ? ` (${x.why})` : '')).join('; ')}</p>{/if}
                       <small>{d.stage ? plainStage(d.stage).replace(/^the /, '') : ''}{ago(d.t) ? ` · ${ago(d.t)}` : ''}</small>

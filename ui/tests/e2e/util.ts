@@ -6,6 +6,28 @@ export async function openMode(page: Page): Promise<void> {
   await page.locator('summary', { hasText: 'Mode' }).click();
 }
 
+// Review: the bar under the transport writes a note or a direction; choose the direction, and return its field.
+export async function direct(page: Page) {
+  await page.getByRole('radio', { name: 'Direct' }).click();
+  return page.getByLabel('Direction for the agent');
+}
+
+// Review's primary: "Apply 2 changes". What it re-runs from is in its tooltip.
+export const applyButton = (page: Page) => page.getByRole('button', { name: /^Apply \d+ changes?$/ });
+
+// Review's detail timeline shows a part of the video around the playhead: put the playhead at `t` (a click on the
+// overview, which is the whole video), then say where an output time is on the detail tracks.
+export async function seekOverview(page: Page, t: number): Promise<void> {
+  const dur = Number(await page.getByRole('slider', { name: 'Playhead' }).getAttribute('aria-valuemax'));
+  const o = (await page.getByTestId('overview').boundingBox())!;
+  await page.mouse.click(o.x + Math.min(0.999, t / dur) * o.width, o.y + o.height / 2);
+}
+export async function detailX(page: Page, t: number): Promise<number> {
+  const lane = (await page.locator('.lane.wave').boundingBox())!;
+  const [t0, t1] = await page.locator('.tl .detail').evaluate((el) => [Number((el as HTMLElement).dataset.t0), Number((el as HTMLElement).dataset.t1)]);
+  return lane.x + ((t - t0) / (t1 - t0)) * lane.width;
+}
+
 // The two mock workers share one fixture take: wait until no run holds its folder before starting one (else 409).
 export async function waitIdle(page: Page): Promise<void> {
   await expect

@@ -5,7 +5,8 @@ import { expect, test, type Page } from '@playwright/test';
 // rows that are scrolled away; anything else must be fully visible without scrolling.
 test.use({ viewport: { width: 1920, height: 1080 } });
 
-const SCROLL_LISTS = ['.run .side', '.dl ol', '.agent .scroll', '.notes', '.stepper', '.strip', '.queue', '.decs', '.outputs .side'];
+// (the timeline's detail lanes are such lists sideways: they show the part of the video around the playhead)
+const SCROLL_LISTS = ['.tl .lane','.run .side', '.dl ol', '.agent .scroll', '.pending', '.item', '.stepper', '.strip', '.queue', '.decs', '.outputs .side'];
 
 async function problems(page: Page): Promise<string[]> {
   return page.evaluate((lists) => {
@@ -107,9 +108,10 @@ test('take list: no clipped controls at 1080p', async ({ page }) => {
 test('the check itself catches a clipped control', async ({ page }) => {
   await page.goto('#/take/sample-take/talking-head/review');
   await expect(page.getByRole('region', { name: 'Decisions' }).locator('li.dec').first()).toBeVisible();
-  await page.addStyleTag({ content: '.left > .player { min-height: 900px !important; }' });
+  // a picture that takes more height than the pane has pushes the bar under it out of the pane
+  await page.addStyleTag({ content: '.viewer .stagewrap { flex: none !important; height: 1000px !important; }' });
   await page.waitForTimeout(300);
-  expect((await problems(page)).some((p) => p.includes('Direction for the agent'))).toBe(true);
+  expect((await problems(page)).some((p) => p.includes('Note at the playhead'))).toBe(true);
 });
 
 test.describe('390 px layout', () => {

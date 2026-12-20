@@ -767,7 +767,9 @@ function arrangeFixture(pack) {
   const m = { id: 'move:5d1e7c3a90', rev: '2b7f4c1d', n: 1, anchor: 'take', key: ['punch-in', 'main', 9200], kind: 'punch-in', out0: 8.6, out1: 12.4, src: 9.2, scale0: 1.18, scale1: 1.18, ease: 'hold', reason: '1.18x punch-in at the jump cut: covers the jump cut', ref: 'move:5d1e7c3a90', stale: false, centre: [[0.5, 0.42], [0.5, 0.42]] };
   const g = { id: 'graphic:lower-third:4a7c19e2b0', rev: '1f0c2a9e', n: 1, anchor: 'take', key: ['lower-third', { sid: 0 }], kind: 'lower-third', template: 'lower-third', params: { name: 'Sample Speaker', title: 'Example take' }, out0: 0.5, out1: 6.5, f0: 15, f1: 195, src: 0.8, box: { x: 0.04, y: 0.74, w: 0.36, h: 0.14 }, stale: false };
   const o = { id: 'overlay:camoverlay:9b3e2d7a41', rev: '6c2d8e10', n: 1, anchor: 'take', key: ['camoverlay', 'camoverlay', 0], kind: 'camoverlay', owner: 'camoverlay', out0: 0, out1: pack.runtime, src0: 0.3, src1: 51, box: { x: 0.755, y: 0.6, w: 0.22, h: 0.375 }, stale: false };
-  return { ...pack, graphics: [g], overlays: [o], moves: [m], counts: { ...pack.counts, graphics: 1, overlays: 1, moves: 1 } };
+  // and the second move the fixture agent says it was unsure about (agent-events.json, 62%), so Review has one "Unsure"
+  const m2 = { id: 'move:7a2f10c3d4', rev: '9d1e5b7a', n: 2, anchor: 'take', key: ['punch-in', 'main', 21000], kind: 'punch-in', out0: 21.0, out1: 24.0, src: 26.4, scale0: 1.0, scale1: 1.08, ease: 'ease', reason: '1.08x punch-in: tightens a long pause', ref: 'move:7a2f10c3d4', stale: false, centre: [[0.5, 0.45], [0.5, 0.45]] };
+  return { ...pack, graphics: [g], overlays: [o], moves: [m, m2], counts: { ...pack.counts, graphics: 1, overlays: 1, moves: 2 } };
 }
 route('GET', '/api/takes/{take}/review-pack', (req, res, p, url) => {
   if (!takeOk(res, p.take, prof(url))) return;

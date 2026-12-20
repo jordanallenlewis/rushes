@@ -44,6 +44,12 @@
   let confirmState = $state<null | { title: string; message: string; confirmLabel: string; cancelLabel?: string; destructive?: boolean; action: () => void }>(null);
   const inspectorOpen = $derived(shell.inspector());
   const inspectorKeys = showKeys('Mod+Alt+I')[0];
+  const undoKeys = showKeys('Mod+Z')[0];
+  const redoKeys = showKeys('Mod+Shift+Z')[0];
+  const onReview = $derived(app.route.view === 'review' && !s.loadError);
+  // the open view's own toolbar actions; a phone has no room for them up there, and the view shows them itself
+  const viewHasActions = $derived(onReview && !!shell.slots.actions);
+  const viewActions = $derived(viewHasActions && !shell.phone ? shell.slots.actions : undefined);
 
   // The project's name (#256): the manual name, else the video's title, else the take's name (untitled).
   const row = $derived(runs.row(profile));
@@ -186,7 +192,9 @@
   {/snippet}
   {#snippet trailing()}
     <span class="status-pill {summary.pill.tone}" role="status"><Icon name={statusIcon} size={13} />{pill.main}</span>
-    {#if live && !paused && !s.loadError}<button class="btn bar-action" disabled={busy} onclick={() => control('pause')}><Icon name="pause" />Pause</button>
+    <!-- the open view's own actions (Review: sign-off and Apply) come first; they hold the toolbar's one primary -->
+    {#if viewHasActions}{#if viewActions}{@render viewActions()}{/if}
+    {:else if live && !paused && !s.loadError}<button class="btn bar-action" disabled={busy} onclick={() => control('pause')}><Icon name="pause" />Pause</button>
     {:else if live && paused}<button class="btn primary bar-action" disabled={busy} onclick={() => control('resume')}><Icon name="play" />Resume</button>
     {:else if summary.kind === 'idle' && !s.loadError}<button class="btn primary bar-action" disabled={busy} data-command="run.start" onclick={startFromHeader}><Icon name="play" />Run</button>{/if}
     <button class="btn icon ghost insp-toggle" data-command="panel.inspector" aria-label="{inspectorOpen ? 'Hide' : 'Show'} the inspector" aria-pressed={inspectorOpen} title="{inspectorOpen ? 'Hide' : 'Show'} the inspector ({inspectorKeys})" onclick={() => shell.toggleInspector()}><Icon name="inspector" /></button>
@@ -195,6 +203,13 @@
       {#if moreOpen}
         <div class="menu popover" bind:this={menu} role="menu" tabindex="-1" onkeydown={menuKey}>
           <div class="mode-row"><ModeChip liveMode={modeLive ? runMode : null} inline /></div>
+          {#if app.route.view === 'review'}
+            <button role="menuitem" data-command="review.undo" disabled={!s.canUndo} onclick={() => s.undo()}>Undo<span class="kbd">{undoKeys}</span></button>
+            <button role="menuitem" data-command="review.redo" disabled={!s.canRedo} onclick={() => s.redo()}>Redo<span class="kbd">{redoKeys}</span></button>
+          {/if}
+          <!-- where the view has the toolbar's actions (Review), pausing and starting the run are here -->
+          {#if s.active && viewHasActions}<button role="menuitem" data-command="run.pause" disabled={busy} onclick={() => { closeMore(); void control(paused ? 'resume' : 'pause'); }}>{paused ? 'Resume run' : 'Pause run'}</button>{/if}
+          {#if !hasRun && viewHasActions && !s.active}<button role="menuitem" data-command="run.start" onclick={() => { closeMore(false); void startFromHeader(); }}>Start the run</button>{/if}
           {#if s.active}<button role="menuitem" data-command="run.cancel" onclick={() => { closeMore(false); cancelRun(); }}>Cancel run</button>{/if}
           {#if hasRun}<button role="menuitem" data-command="run.start" onclick={() => { closeMore(false); void startFromHeader(); }}>{run.ended ? 'Run again' : 'Run from the start'}</button>{/if}
           {#if app.caps.open_folder}<button role="menuitem" data-command="run.open-folder" onclick={() => { closeMore(); void openOut(); }}>Open output folder</button>{/if}
@@ -212,7 +227,7 @@
 {#if !s.loadError}<RunNotice {s} {runs} {profile} />{/if}
 
 <div class="body" class:agent={inspectorOpen}>
-  <div class="view">
+  <div class="view" class:flush={onReview}>
     {#if s.loadError}
       <div class="panel missing"><EmptyState icon="warn" title={s.loadError.status === 404 ? `No take called ${take}` : `No profile called ${profile}`}><p>{s.loadError.message}</p>{#if s.loadError.fix}<p class="fix">{s.loadError.fix}</p>{/if}<button class="btn" onclick={() => app.go({ view: 'takes', take: null })}>Back to all takes</button></EmptyState></div>
     {:else if app.route.view === 'review'}<ReviewView {s} />
@@ -220,10 +235,10 @@
     {:else}<RunView {s} {summary} {startRun} master={!!row?.master} />{/if}
   </div>
   <div class="side" class:open={inspectorOpen}>
-    <Inspector label="Run assistant">
+    <Inspector label="Run assistant" fallback={onReview ? 'item' : 'agent'} item={onReview ? shell.slots.item : undefined}>
       {#snippet agent()}
         {#if summary.failure}<FinalCheck failure={summary.failure} />{/if}
-        <div class="agent-panel"><AgentPanel {s} {summary} /></div>
+        <div class="agent-panel"><AgentPanel {s} {summary} worthALookSection={!onReview} /></div>
         <HealthLine notices={run.notices} />
       {/snippet}
     </Inspector>
@@ -263,10 +278,14 @@
   .menu button { display: flex; align-items: center; width: 100%; height: var(--h-sm); padding: 0 var(--s-4); border: 0; border-radius: var(--r-sm); background: transparent; color: var(--c-text); text-align: left; }
   .menu button:hover, .menu button:focus-visible { background: var(--c-hover); }
   .menu button.danger { color: var(--c-danger); }
+  .menu button:disabled { opacity: 0.45; }
+  .menu button .kbd { margin-left: auto; }
   .mode-row { margin-bottom: var(--s-2); padding-bottom: var(--s-2); border-bottom: 1px solid var(--c-line); }
   .menu .phone-profile { display: none; }
   .body { flex: 1; min-height: 0; display: flex; }
   .view { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; padding: var(--s-6); }
+  /* Review fills the pane: its own panes meet the toolbar and the inspector along hairlines */
+  .view.flush { padding: 0; }
   .side { display: none; min-width: 0; min-height: 0; }
   .side.open { display: flex; }
   .agent-panel { flex: 1; min-height: 0; }

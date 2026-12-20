@@ -1,5 +1,6 @@
 // The app shell's own state: the sidebar (open, or a rail of icons), the inspector (open or not per view, its tab and
 // its width), what the status bar says, and the lists the sidebar shows (recent projects, runs that are going).
+import type { Snippet } from 'svelte';
 import { app, type View } from './app.svelte';
 import { scale } from './tokens';
 import type { Run, Take } from './types';
@@ -7,7 +8,7 @@ import type { Run, Take } from './types';
 export const INSPECTOR = { min: 280, max: 420, base: scale.layout.inspector };
 /**
  * Under this window width the sidebar is a rail unless it is opened by hand. The project screens need about 1050 px
- * beside it for the picture, the decisions and the timeline.
+ * beside it for the decisions, the picture and the timeline.
  */
 export const RAIL_BELOW = 1280;
 /** At this width and above the inspector is open the first time a view is shown. */
@@ -56,6 +57,8 @@ class Shell {
   takes = $state.raw<Take[]>([]);
   running = $state.raw<Run[]>([]);
   tasksOpen = $state(false);
+  /** What the open view puts into the project's chrome: its own actions in the toolbar, the inspector's Item tab. */
+  slots = $state.raw<{ actions?: Snippet; item?: Snippet }>({});
   private users = 0;
   private timer: ReturnType<typeof setInterval> | null = null;
 
