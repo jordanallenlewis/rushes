@@ -92,9 +92,9 @@ Alternatives:
 | `cut.fade_ms` | `30` | Audio fade at every cut, in ms. Applied by `audio`. |
 | `cut.silence_db` | `-35.0` | `silence` and `auto-editor` engines: level (dBFS) below which audio counts as silence. |
 | `cut.max_cuts_per_min` | `12.0` | Warn when there are more jump cuts per minute than this. Joins a word-level trim made are counted apart (`trims.json` `joins`, and the cut's log line), not here. |
-| `cut.fillers` | `"keep"` | `remove`: cut filler sounds (uh, um, er; per language) inside kept sentences. `keep`: list them in `work/trims.json` only. `talking-head`, `short-vertical` and `screen-tutorial` set `remove` (with `cut.false_starts`); `vlog` and the rest keep. |
-| `cut.repeats` | `"keep"` | Immediate repeats ("the the"): `keep` or `remove`. |
-| `cut.false_starts` | `"keep"` | An abandoned phrase restarted ("if you are, if you have"): `keep` or `remove`. |
+| `cut.fillers` | `"keep"` | `remove`: cut filler sounds (uh, um, er; per language) inside kept sentences. `keep`: list them in `work/trims.json` only. `talking-head`, `short-vertical` and `screen-tutorial` set `remove` (with `cut.false_starts` and `cut.repeats`); `vlog` and the rest keep. |
+| `cut.repeats` | `"keep"` | Immediate repeats ("the the", "we're, we're, we're"): `keep` or `remove`. |
+| `cut.false_starts` | `"keep"` | An abandoned phrase restarted ("if you are, if you have"), or a word broken off ("New- uh, Washington"): `keep` or `remove`. |
 | `cut.filler_words` | `[]` | Extra words that count as fillers for this speaker (the built-in lists hold sounds only). |
 | `cut.max_false_start_words` | `5` | Longest abandoned run (words) that counts as a false start. |
 | `cut.max_restart_words` | `8` | Longest abandoned run (words) that counts as a false start without a break, when the restart repeats its first words and its content. |
@@ -135,10 +135,16 @@ Rules first and deterministic (`src/rushes/trims.py`):
 - **Fillers:** filler sounds per language (en, de, fr, es, it, pt, nl), plus `cut.filler_words`. A run of fillers is one trim.
 - **Repeats:** the same word or phrase twice in a row ("the the"), except grammatical doubles ("had had", "is is").
   A doubled discourse marker ("so", "well", "now") is a repeat when a function word follows it ("and so so these
-  are"); elsewhere it stays a word ("it was so-so").
+  are"); elsewhere it stays a word ("it was so-so"). "is, is" before a verb in -ing ("the probe is, is sitting") is a
+  repeat too.
 - **False starts:** a run of at most `cut.max_false_start_words` words that the speaker restarts with the same 1-3
   words, ending on a break (a comma or dash, a 0.15 s pause or a filler). With one restarted word the run is at most
   two words ("it's the, it's basically"), so "it's cold and it's wet" is never touched.
+- **Broken-off words:** a word the recogniser marks with a hyphen ("New-") followed by a filler or by the whole word
+  ("cli- climate"). "pre- and post-war" stays.
+- **Repeated on purpose, never cut:** emphasis of any length ("very, very, very", "much, much"), digits read out
+  ("5 5 5"), "again and again and again", a list of three or more items with the same opening whose items end on a
+  comma and a content word ("we saw heat, we saw rain, we saw wind"), and "the year before, and the year before that".
 - **Restarts without a break:** a run of at most `cut.max_restart_words` words restarted with the same first two or
   more words (English contractions expanded, so "we're seeing" restarts "we are seeing") counts as a false start with
   no comma or pause when a content word of the abandoned run comes back just after the restart: "we are seeing the
@@ -146,7 +152,9 @@ Rules first and deterministic (`src/rushes/trims.py`):
   content ("we're seeing heat waves, we're seeing floods") are left alone. Such a restart may cross a sentence end
   the speaker ran straight through (under 0.15 s between the two words): there the recogniser's full stop ("...the
   impacts of those. We're seeing those impacts") is a guess, not a pause. After a real pause the second sentence is a
-  new one and stays. Nothing else crosses a sentence end.
+  new one and stays. Nothing else crosses a sentence end. A hesitation is no sentence end: `transcribe` keeps one
+  sentence when the word before the fillers comes back after them ("other, uh... uh... other sources", however long the
+  pause) and when "uh..." runs on into a lower-case word.
 
 **What filler cuts need.** A transcript that holds the fillers and aligned word times: `transcribe.align = "auto"`
 with the aligner installed (`pip install "rushes[align]"`, `rushes models fetch --core`; `rushes doctor` says whether
@@ -198,10 +206,10 @@ leaves them be), and no removed word may stay half or more outside it, beyond a 
 more than a quarter of the word: else `why: tight`. A kept stretch between removals shorter than `min_piece` keeps the later removal
 (`why: min_piece`), so the edit never stutters. The audio stage fades every join (`fade_ms`, 30 ms) and the render
 extracts each piece and concatenates them losslessly, as for any cut. Captions leave the removed words out
-(`trimmed_words` in the EDL). A filler or doubled word the profile removes but the cut had to keep (`why: tight`,
-`unaligned`, `min_trim` or `min_piece`) is still heard but never written: the EDL lists it in
-`caption_dropped_words` and the captions leave it out. A kept false start stays in the captions (leaving out seconds
-of speech would show a gap where the voice goes on), and qa's `edit_no_repeats` fails on it. The validator rejects an EDL in which a removed word lies half or more inside the
+(`trimmed_words` in the EDL). A filler the profile removes but the cut had to keep (`why: tight`, `unaligned`,
+`min_trim` or `min_piece`) is still heard but never written: the EDL lists it in `caption_dropped_words` and the
+captions leave it out. A repeat or false start the cut had to keep is heard, so the captions show it (unless
+`captions.clean_repeats = true`), and qa reports it from the words that are heard, whatever the captions show. The validator rejects an EDL in which a removed word lies half or more inside the
 pieces, beyond the same slack (two frames, at most a quarter of the word): what passes refine passes here.
 
 An English “and” or “so,” alone in a piece under one second immediately before a removed false start goes with the
@@ -235,7 +243,7 @@ item it named in the last `trims.json` (the item with that anchor or id, or the 
 `vetoed_by`). Without that item nothing says which words or kind the entry meant, so there is no fallback. An entry
 that still names nothing is logged and listed in `trims.json` `unmatched_vetoes`; it is never silently dropped.
 
-When `cut.fillers` or `cut.false_starts` is `remove` only because a built-in profile says so (no profile of yours,
+When `cut.fillers`, `cut.false_starts` or `cut.repeats` is `remove` only because a built-in profile says so (no profile of yours,
 and no `--set`, set it), the cut logs one line naming the profile and the keys that opt out.
 
 On the README demo take (NASA GSFC interview, 52.3 s; hand-labelled fixture in
@@ -285,11 +293,11 @@ rushes run <take> --profile talking-head --set cut.engine=silence --set cut.sile
 rushes run <take> --profile talking-head --set cut.engine=auto-editor --only cut
 ```
 
-`talking-head`, `short-vertical` and `screen-tutorial` remove fillers and false starts inside sentences. Repeats too, or none of them:
+`talking-head`, `short-vertical` and `screen-tutorial` remove fillers, repeats and false starts inside sentences. To keep them:
 
 ```
-rushes run <take> --profile talking-head --set cut.repeats=remove
-rushes run <take> --profile talking-head --set cut.fillers=keep --set cut.false_starts=keep
+rushes run <take> --profile talking-head --set cut.repeats=keep
+rushes run <take> --profile talking-head --set cut.fillers=keep --set cut.false_starts=keep --set cut.repeats=keep
 ```
 
 Override single decisions in `edits.json` in the take folder, using sentence ids from `work/transcript.txt`:

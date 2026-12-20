@@ -798,19 +798,20 @@ TRIM_KEYS = (("filler", "fillers"), ("repeat", "repeats"), ("false_start", "fals
 
 
 def pf5_notice(profile) -> None:  # noqa: ANN001 - rushes.profiles.Profile
-    """One log line when ``cut.fillers`` / ``cut.false_starts`` = remove comes from a built-in profile and no layer of
-    the user's set it: v0.3 turned them on in talking-head, short-vertical and screen-tutorial (PF5), and nobody should be surprised."""
+    """One log line when ``cut.fillers`` / ``cut.false_starts`` / ``cut.repeats`` = remove comes from a built-in profile
+    and no layer of the user's set it: v0.3 (repeats: v0.4) turned them on in talking-head, short-vertical and
+    screen-tutorial (PF5), and nobody should be surprised."""
     from ..profiles import BUILTIN  # noqa: PLC0415
 
     on = []
-    for key in ("cut.fillers", "cut.false_starts"):
+    for key in ("cut.fillers", "cut.false_starts", "cut.repeats"):
         src = str(profile.source.get(key, ""))
         if profile.get(key) == "remove" and src.endswith(".toml") and Path(src).resolve().parent == BUILTIN.resolve():
             on.append((key, Path(src).stem))
     if on:
-        what = " and ".join(k.split(".")[1].replace("_", " ") for k, _ in on)
-        keys = " and ".join(f'{k} = "keep"' for k, _ in on)
-        log(f"cut: the built-in {on[0][1]} profile now removes {what} inside sentences (v0.3); set {keys} to opt out")
+        what = ", ".join(k.split(".")[1].replace("_", " ") for k, _ in on)
+        keys = ", ".join(f'{k} = "keep"' for k, _ in on)
+        log(f"cut: the built-in {on[0][1]} profile now removes {what} inside sentences; set {keys} to opt out")
 
 
 def unaligned_notice(ctx: Ctx, tr: dict) -> None:
@@ -1413,13 +1414,11 @@ def build_edl(
         edl["scan_dropped"] = scan_dropped  # the scan rebuilds when its drops differ from these
     if removed:
         edl["trimmed_words"] = sorted(removed)  # word-level trims (work/trims.json): captions leave these words out
-    clean = ctx.p("captions.clean_repeats", True)
+    clean = ctx.p("captions.clean_repeats", False)
     protected = {i for i, sid in sent_of.items() if sid in keep_ids}
     dropped = trimlib.caption_only(
         found, words, clean_repeats=clean, protected=protected, lang=str(ctx.p("transcribe.language", "en"))
     )
-    if clean and english and eng == "words" and ctx.p("cut.repeats") == "remove":
-        dropped.update(trimlib.repeated_auxiliaries(words, found, sent_of, kept - keep_ids))
     dropped.difference_update(removed)
     if dropped:
         edl["caption_dropped_words"] = sorted(dropped)

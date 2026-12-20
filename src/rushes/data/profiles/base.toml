@@ -357,7 +357,7 @@ hold = 5.0
 [captions]
 mode = "running"
 burn = true
-clean_repeats = true
+clean_repeats = false
 style = "clean"
 highlight = "auto"   # spoken / keywords / both; auto follows style (highlight = spoken, clean = keywords)
 keyword_colour = ""  # highlight = both: the keywords' colour; empty = a light tint opposite the accent

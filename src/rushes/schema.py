@@ -489,10 +489,15 @@ SPEC: dict[str, dict[str, tuple]] = {
             "(needs aligned word times, see transcribe.align); keep = list them in work/trims.json only.",
             {"enum": ["keep", "remove"]},
         ),
-        "repeats": (S, 'Immediate repeats ("the the"): keep or remove.', {"enum": ["keep", "remove"]}),
+        "repeats": (
+            S,
+            'Immediate repeats ("the the", "we\'re, we\'re"): keep or remove. Emphasis ("very, very") and lists stay.',
+            {"enum": ["keep", "remove"]},
+        ),
         "false_starts": (
             S,
-            'False starts (an abandoned phrase restarted: "if you are, if you have"): keep or remove.',
+            'False starts (an abandoned phrase restarted: "if you are, if you have", or a word broken off: "New- uh, '
+            'Washington"): keep or remove. A list of three or more items with the same opening stays.',
             {"enum": ["keep", "remove"]},
         ),
         "filler_words": (
@@ -1560,7 +1565,9 @@ SPEC: dict[str, dict[str, tuple]] = {
         "burn": (B, "Burn captions into the master.", {}),
         "clean_repeats": (
             B,
-            "Conservative stutter cleanup: only for resolved English (configured English, or the detected language "
+            "Show a repeated word or phrase that is still heard only once in the captions. Off by default, so captions "
+            "show what is spoken and never hide a repeat; cut.repeats removes it from the sound. true = conservative "
+            "stutter cleanup: only for resolved English (configured English, or the detected language "
             "when transcribe.language is auto), collapse an immediate case-insensitive repeat of a, an, the, and, "
             "but, or, I, we, he, she, they, our or your (never prepositions, so, it, you or my, which can "
             "legitimately double: sign in in Chrome). Both tokens "

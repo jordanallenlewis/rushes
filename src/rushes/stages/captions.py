@@ -425,8 +425,8 @@ def _punctuate(ow: list[list]) -> list[list]:
 
 
 def caption_skip(edl: dict) -> set[int]:
-    """Word indices the captions leave out: the words a trim removed (``trimmed_words``) and the fillers or restarts the cut had to
-    keep (``caption_dropped_words``: still heard, never written)."""
+    """Word indices the captions leave out: the words a trim removed (``trimmed_words``) and the fillers (with
+    ``captions.clean_repeats`` also the restarts) the cut had to keep (``caption_dropped_words``: heard, not written)."""
     return set(edl.get("trimmed_words") or []) | set(edl.get("caption_dropped_words") or [])
 
 
@@ -2392,7 +2392,7 @@ def captions(ctx: Ctx) -> None:
     ov = ctx.edits().get("captions") or []  # edits.json caption overrides (rushes feedback apply writes them)
     spans = chunk_spans(chunks, src_idx)
     legacy_spans = chunk_spans(chunks, legacy_src_idx)
-    if C.get("clean_repeats", True):
+    if C.get("clean_repeats", False):
         veto = {i for t in items if t.get("why") == "veto" for i in range(t["w0"], t["w1"] + 1)}
         keep = {int(sid) for sid in ctx.edits().get("keep") or []}
         veto.update(i for s in sents if s.get("id") in keep for i in range(s["w0"], s["w1"] + 1))

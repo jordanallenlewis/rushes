@@ -838,7 +838,7 @@
     },
     "repeats": {
      "type": "string",
-     "description": "Immediate repeats (\"the the\"): keep or remove.",
+     "description": "Immediate repeats (\"the the\", \"we're, we're\"): keep or remove. Emphasis (\"very, very\") and lists stay.",
      "enum": [
       "keep",
       "remove"
@@ -846,7 +846,7 @@
     },
     "false_starts": {
      "type": "string",
-     "description": "False starts (an abandoned phrase restarted: \"if you are, if you have\"): keep or remove.",
+     "description": "False starts (an abandoned phrase restarted: \"if you are, if you have\", or a word broken off: \"New- uh, Washington\"): keep or remove. A list of three or more items with the same opening stays.",
      "enum": [
       "keep",
       "remove"
@@ -2477,7 +2477,7 @@
     },
     "clean_repeats": {
      "type": "boolean",
-     "description": "Conservative stutter cleanup: only for resolved English (configured English, or the detected language when transcribe.language is auto), collapse an immediate case-insensitive repeat of a, an, the, and, but, or, I, we, he, she, they, our or your (never prepositions, so, it, you or my, which can legitimately double: sign in in Chrome). Both tokens must be punctuation-free, in the same cue and sentence, no more than 0.3 s apart, with no edit cut between them. Every other word is kept. Caption text overrides stay verbatim."
+     "description": "Show a repeated word or phrase that is still heard only once in the captions. Off by default, so captions show what is spoken and never hide a repeat; cut.repeats removes it from the sound. true = conservative stutter cleanup: only for resolved English (configured English, or the detected language when transcribe.language is auto), collapse an immediate case-insensitive repeat of a, an, the, and, but, or, I, we, he, she, they, our or your (never prepositions, so, it, you or my, which can legitimately double: sign in in Chrome). Both tokens must be punctuation-free, in the same cue and sentence, no more than 0.3 s apart, with no edit cut between them. Every other word is kept. Caption text overrides stay verbatim."
     },
     "style": {
      "type": "string",
