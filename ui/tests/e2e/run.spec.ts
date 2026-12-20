@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { waitIdle } from './util';
+import { openMode, waitIdle } from './util';
 
 async function startExistingRun(page: import('@playwright/test').Page) {
   await page.getByRole('button', { name: 'More: cancel run, output folder, shortcuts' }).click();
@@ -41,9 +41,10 @@ test('run view follows a live run: stages, frame, device, pause and cancel', asy
   await expect(page.getByLabel('Pipeline stages')).toBeVisible();
   await waitIdle(page);
   // This mock serves capabilities.signoff: hands-on sends `signoff: true` and the server takes it.
-  await page.locator('summary', { hasText: 'Mode' }).click();
+  await openMode(page);
   await page.getByRole('radio', { name: 'Hands-on' }).click();
   await page.keyboard.press('Escape');
+  await expect(page.getByRole('menu')).toHaveCount(0);
   const req = page.waitForRequest((r) => r.method() === 'POST' && /\/api\/takes\/[^/]+\/run/.test(r.url()));
   await startExistingRun(page);
   expect((await req).postDataJSON()).toEqual({ profile: 'talking-head', signoff: true });

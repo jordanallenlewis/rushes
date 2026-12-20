@@ -285,6 +285,13 @@ test.describe('command palette', () => {
       await page.keyboard.press('Control+k');
       await expect(rows(page).first()).toBeVisible();
       const listed = await rows(page).evaluateAll((els) => els.map((e) => e.getAttribute('data-command')));
+      // the shortcut sheet lists every command with a key, also the few the palette leaves out (its own toggle)
+      await page.keyboard.press('Escape');
+      await page.keyboard.press('Shift+?');
+      const sheet = page.getByRole('dialog', { name: 'Keyboard shortcuts' });
+      await expect(sheet).toBeVisible();
+      listed.push(...(await sheet.locator('[data-command]').evaluateAll((els) => els.map((e) => e.getAttribute('data-command')))));
+      expect(named.length).toBeGreaterThan(2);
       expect(named.filter((id) => !listed.includes(id))).toEqual([]);
     });
   }
@@ -324,6 +331,168 @@ test.describe('command palette', () => {
 });
 
 // two frames on: a transition first holds its starting frame with a zero-length animation, then starts the real one
+const box = async (page: Page, selector: string) => (await page.locator(selector).first().boundingBox())!;
+
+test.describe('app shell', () => {
+  test.use({ viewport: { width: 1920, height: 1080 } });
+
+  test('the inverted L: sidebar 232, toolbar 44, inspector 320, status bar 28, and no website nav', async ({ page }) => {
+    await review(page);
+    const sidebar = await box(page, 'aside.sidebar');
+    const toolbar = await box(page, 'header.toolbar');
+    const inspector = await box(page, 'aside.inspector');
+    const status = await box(page, 'footer.statusbar');
+    expect(sidebar).toMatchObject({ x: 0, y: 0, width: 232, height: 1080 });
+    expect(toolbar).toMatchObject({ x: 232, y: 0, width: 1920 - 232, height: 44 });
+    expect(inspector.width).toBe(320);
+    expect(inspector.x + inspector.width).toBe(1920);
+    expect(inspector.y).toBe(44);
+    expect(status).toMatchObject({ x: 232, y: 1080 - 28, height: 28 });
+    // one tonal step: the sidebar is the window's background, the content sits on the surface above it
+    const fill = (sel: string) => page.locator(sel).first().evaluate((el) => getComputedStyle(el).backgroundColor);
+    expect(await fill('aside.sidebar')).toBe(rgb(THEMES.dark.bg));
+    expect(await fill('header.toolbar')).toBe(rgb(THEMES.dark.surface));
+    // the old site-style header is gone; Docs lives under Help
+    await expect(page.locator('header.toolbar').getByRole('link', { name: 'Docs' })).toHaveCount(0);
+    await expect(page.locator('header.toolbar').getByRole('link', { name: 'Settings' })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Help', exact: true }).click();
+    await expect(rows(page).filter({ hasText: 'Documentation' })).toHaveCount(1);
+  });
+
+  test('the toolbar: breadcrumbs lead back, the views are one segmented control, keys 1 2 3 switch', async ({ page }) => {
+    await review(page);
+    const bar = page.locator('header.toolbar');
+    const tabs = bar.getByRole('tablist', { name: 'Views of this project' });
+    await expect(tabs.getByRole('tab')).toHaveText(['Run', 'Review', 'Outputs']);
+    await expect(tabs.getByRole('tab', { name: 'Review' })).toHaveAttribute('aria-selected', 'true');
+    expect((await tabs.getByRole('tab', { name: 'Review' }).boundingBox())!.height).toBe(24); // inside the 28 px control
+    expect((await tabs.boundingBox())!.height).toBe(28);
+    // centred in the toolbar
+    const t = (await tabs.boundingBox())!;
+    const b = (await bar.boundingBox())!;
+    expect(Math.abs(t.x + t.width / 2 - (b.x + b.width / 2))).toBeLessThanOrEqual(1);
+    await page.keyboard.press('1');
+    await expect(page).toHaveURL(/\/run$/);
+    await expect(tabs.getByRole('tab', { name: 'Run' })).toHaveAttribute('aria-selected', 'true');
+    await page.keyboard.press('3');
+    await expect(page).toHaveURL(/\/outputs$/);
+    await expect(bar.getByTestId('project-name')).toHaveText('Welcome to the sample take');
+    await bar.getByRole('link', { name: 'Projects' }).click();
+    await expect(page.locator('article[data-take]').first()).toBeVisible();
+    await expect(bar.getByRole('tablist')).toHaveCount(0);
+  });
+
+  test('the sidebar folds to a 52 px rail with Ctrl+\\ and the choice is kept', async ({ page }) => {
+    await home(page);
+    expect((await box(page, 'aside.sidebar')).width).toBe(232);
+    await page.keyboard.press('Control+\\');
+    await expect.poll(async () => (await box(page, 'aside.sidebar')).width).toBe(52);
+    await expect(page.locator('aside.sidebar').getByRole('link', { name: 'Projects', exact: true })).toBeVisible(); // icons stay, with names for a screen reader
+    await page.reload();
+    await expect(page.locator('article[data-take]').first()).toBeVisible();
+    expect((await box(page, 'aside.sidebar')).width).toBe(52);
+    await page.getByRole('button', { name: 'Show the sidebar' }).click();
+    await expect.poll(async () => (await box(page, 'aside.sidebar')).width).toBe(232);
+  });
+
+  test('a narrow window gets the rail by itself; the toggle opens the sidebar for now', async ({ page }) => {
+    await page.setViewportSize({ width: 1200, height: 900 });
+    await home(page);
+    expect((await box(page, 'aside.sidebar')).width).toBe(52);
+    await page.getByRole('button', { name: 'Show the sidebar' }).click();
+    await expect.poll(async () => (await box(page, 'aside.sidebar')).width).toBe(232);
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    await expect.poll(async () => (await box(page, 'aside.sidebar')).width).toBe(232);
+    expect(await page.evaluate(() => localStorage.getItem('rushes.sidebar'))).toBeNull(); // nothing was chosen for wide windows
+  });
+
+  test('the sidebar lists recent projects with their state and opens one', async ({ page }) => {
+    await home(page);
+    const recent = page.getByRole('list', { name: 'Recent projects' });
+    await expect(recent.getByRole('link', { name: /obs-take/ })).toHaveCount(1); // other files add projects to the shared mock
+    const sample = recent.getByRole('link', { name: /Welcome to the sample take/ });
+    await expect(sample).toHaveAccessibleName(/, (Done|Running|Needs review|Stopped|Part done)/);
+    await sample.click();
+    await expect(page).toHaveURL(/#\/take\/sample-take\/talking-head\/(run|review)$/);
+    await expect(sample).toHaveAttribute('aria-current', 'page');
+    // rows are 28 px with 13 px text
+    const row = await sample.evaluate((el) => ({ h: el.getBoundingClientRect().height, fs: getComputedStyle(el).fontSize, radius: getComputedStyle(el).borderRadius }));
+    expect(row).toEqual({ h: 28, fs: '13px', radius: '5px' });
+  });
+
+  test('the inspector closes with Ctrl+Alt+I, per view, and its width goes from 280 to 420', async ({ page }) => {
+    await review(page);
+    await expect(page.locator('aside.inspector')).toBeVisible();
+    await page.keyboard.press('Control+Alt+i');
+    await expect(page.locator('aside.inspector')).toBeHidden();
+    await page.keyboard.press('1');
+    await expect(page).toHaveURL(/\/run$/);
+    await expect(page.locator('aside.inspector')).toBeVisible(); // the Run view keeps its own
+    await page.keyboard.press('2');
+    await expect(page.locator('aside.inspector')).toBeHidden();
+    await page.reload();
+    await expect(decisions(page).locator('li.dec').first()).toBeVisible();
+    await expect(page.locator('aside.inspector')).toBeHidden();
+    await page.getByRole('button', { name: 'Show the inspector' }).click();
+    const edge = page.getByRole('separator', { name: 'Width of the inspector' });
+    await edge.focus();
+    await page.keyboard.press('Home');
+    expect((await box(page, 'aside.inspector')).width).toBe(420);
+    await page.keyboard.press('End');
+    expect((await box(page, 'aside.inspector')).width).toBe(280);
+    await page.keyboard.press('ArrowLeft');
+    expect((await box(page, 'aside.inspector')).width).toBe(290);
+    // dragging the edge: 100 px to the left would pass 420, so it stops there
+    const e = (await edge.boundingBox())!;
+    await page.mouse.move(e.x + e.width / 2, 400);
+    await page.mouse.down();
+    await page.mouse.move(e.x + e.width / 2 - 300, 400, { steps: 5 });
+    await page.mouse.up();
+    expect((await box(page, 'aside.inspector')).width).toBe(420);
+    await edge.dblclick();
+    expect((await box(page, 'aside.inspector')).width).toBe(320);
+  });
+
+  test('the status bar says what the project is doing and gives up to three shortcuts', async ({ page }) => {
+    await review(page);
+    const bar = page.locator('footer.statusbar');
+    await expect(bar.getByRole('status')).toHaveText(/Done|Running|Stopped|Needs you|Paused/);
+    await expect(bar.getByRole('list', { name: 'Shortcuts' }).getByRole('listitem')).toHaveText(['SpacePlay', 'AKeep', 'XReject']);
+    await page.keyboard.press('1');
+    await expect(bar.getByRole('list', { name: 'Shortcuts' }).getByRole('listitem').first()).toHaveText('SpacePreview');
+    expect(await bar.getByRole('listitem').count()).toBeLessThanOrEqual(3);
+    await home(page);
+    await expect(bar.getByRole('status')).toHaveCount(0); // no project open: nothing to report
+    // nothing in the status bar is the only way to do something: it has no controls at all
+    await expect(bar.locator('button, a, input, select')).toHaveCount(0);
+  });
+
+  test('Tasks at the foot of the sidebar opens the runs that are going', async ({ page }) => {
+    await home(page);
+    const tasks = page.getByRole('button', { name: /^Tasks/ });
+    await tasks.click();
+    const pop = page.getByRole('dialog', { name: 'Background tasks' });
+    await expect(pop).toBeVisible();
+    await expect(pop).toContainText(/Nothing is running|Running|Paused/);
+    await page.keyboard.press('Escape');
+    await expect(pop).toBeHidden();
+    await expect(tasks).toBeFocused();
+  });
+
+  test('the page says where it runs: the platform, a browser tab, and whether its window has the focus', async ({ page }) => {
+    await home(page);
+    const data = await page.evaluate(() => ({ ...document.documentElement.dataset }));
+    expect(data.os).toMatch(/^(mac|windows|linux)$/);
+    expect(data.chrome).toBe('browser');
+    // a desktop shell announces itself before the page's scripts run; nothing else in the UI asks about a window
+    await page.addInitScript(() => ((window as unknown as { __RUSHES_SHELL__: object }).__RUSHES_SHELL__ = { overlayTitleBar: true }));
+    await page.reload();
+    await expect(page.locator('article[data-take]').first()).toBeVisible();
+    expect(await page.evaluate(() => ({ chrome: document.documentElement.dataset.chrome, titlebar: document.documentElement.dataset.titlebar }))).toEqual({ chrome: 'native', titlebar: 'overlay' });
+    expect(await page.locator('header.toolbar').getAttribute('data-tauri-drag-region')).toBe('');
+  });
+});
+
 const durations = (page: Page, selector: string) =>
   page.evaluate(async (sel) => {
     for (let i = 0; i < 2; i++) await new Promise<void>((r) => requestAnimationFrame(() => r()));

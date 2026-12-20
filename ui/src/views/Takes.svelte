@@ -10,7 +10,7 @@
   import ProjectMenu from '../components/ProjectMenu.svelte';
   import RenameDialog from '../components/RenameDialog.svelte';
   import { takeSources } from '../lib/sources';
-  import AppHeader from '../components/AppHeader.svelte';
+  import Toolbar from '../components/Toolbar.svelte';
   import EmptyState from '../components/EmptyState.svelte';
   import Icon from '../components/Icon.svelte';
   import SourceList from '../components/SourceList.svelte';
@@ -70,7 +70,7 @@
   ];
 </script>
 
-<AppHeader current="projects" />
+<Toolbar crumbs={[{ label: 'Projects' }]} />
 <main class="home">
   {#if takes === null && !failed}
     <div class="grid" aria-busy="true">{#each [0,1,2] as n (n)}<div class="card panel"><div class="thumb skeleton"></div><div class="line skeleton"></div></div>{/each}</div>

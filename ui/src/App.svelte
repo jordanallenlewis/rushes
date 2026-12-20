@@ -1,8 +1,10 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { app } from './lib/app.svelte';
+  import { app, type Toast } from './lib/app.svelte';
   import { appCommands, helpProvider, projectProvider } from './lib/appCommands.svelte';
   import { commands } from './lib/commands.svelte';
+  import { markPlatform } from './lib/platform';
+  import { shell } from './lib/shell.svelte';
   import Takes from './views/Takes.svelte';
   import TakeShell from './views/TakeShell.svelte';
   import NewProject from './views/NewProject.svelte';
@@ -10,31 +12,48 @@
   import Setup from './views/Setup.svelte';
   import CommandPalette from './components/CommandPalette.svelte';
   import ShortcutSheet from './components/ShortcutSheet.svelte';
+  import Sidebar from './components/Sidebar.svelte';
+  import StatusBar from './components/StatusBar.svelte';
   import Toasts from './components/Toasts.svelte';
 
   onMount(() => {
     void app.init();
-    const off = [commands.register(appCommands(), 'app'), commands.provide('#', projectProvider()), commands.provide('?', helpProvider())];
+    const off = [markPlatform(), shell.init(), commands.register(appCommands(), 'app'), commands.provide('#', projectProvider()), commands.provide('?', helpProvider())];
     return () => off.forEach((f) => f());
+  });
+
+  // a toast that has left the screen stays readable in the status bar
+  let shown: Toast[] = [];
+  $effect(() => {
+    const now = app.toasts;
+    const gone = shown.filter((t) => !now.some((n) => n.id === t.id)).at(-1);
+    if (gone) shell.lastMessage = gone.text;
+    shown = [...now];
   });
 </script>
 
 <svelte:window onkeydown={(e) => commands.dispatch(e)} />
 
-<div class="shell">
-  {#if app.route.view === 'new'}
-    {#key app.route.take ?? ''}<NewProject take={app.route.take} />{/key}
-  {:else if app.route.view === 'setup'}
-    <Setup />
-  {:else if app.route.view === 'settings'}
-    <Settings />
-  {:else if app.route.view === 'takes' || !app.route.take}
-    <Takes />
-  {:else}
-    {#key `${app.route.take}/${app.route.profile}`}
-      <TakeShell take={app.route.take} profile={app.route.profile} />
-    {/key}
-  {/if}
+<div class="app">
+  <Sidebar />
+  <div class="col">
+    <div class="view">
+      {#if app.route.view === 'new'}
+        {#key app.route.take ?? ''}<NewProject take={app.route.take} />{/key}
+      {:else if app.route.view === 'setup'}
+        <Setup />
+      {:else if app.route.view === 'settings'}
+        <Settings />
+      {:else if app.route.view === 'takes' || !app.route.take}
+        <Takes />
+      {:else}
+        {#key `${app.route.take}/${app.route.profile}`}
+          <TakeShell take={app.route.take} profile={app.route.profile} />
+        {/key}
+      {/if}
+    </div>
+    <StatusBar />
+  </div>
 </div>
 
 {#if app.sheet}
@@ -46,9 +65,8 @@
 <Toasts />
 
 <style>
-  .shell {
-    height: 100%;
-    display: flex;
-    flex-direction: column;
-  }
+  /* the inverted L: the sidebar down the left, and beside it the toolbar, the view and the status bar */
+  .app { height: 100%; display: flex; background: var(--c-bg); }
+  .col { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--c-surface); }
+  .view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 </style>

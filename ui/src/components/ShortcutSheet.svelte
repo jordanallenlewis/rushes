@@ -24,7 +24,7 @@
       <section>
         <h3 class="label">{group}</h3>
         {#each list as s (s.id)}
-          <div class="row">
+          <div class="row" data-command={s.id}>
             <span>{s.what}</span>
             <span class="keys">{#each showKeys(s.keys) as k, i (k)}{#if i}<span class="or">or</span>{/if}<kbd class="kbd">{k}</kbd>{/each}</span>
           </div>

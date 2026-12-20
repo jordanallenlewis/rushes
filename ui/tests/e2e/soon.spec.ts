@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { openMode } from './util';
 
 // A server without the R1/R3 capabilities: the controls say "coming soon" instead of failing.
 test('feedback and drafts show as coming soon', async ({ page }) => {
@@ -29,7 +30,7 @@ test('no SCHED fields: no lanes; scrub from captured frames', async ({ page }) =
 
 test('without capabilities.signoff, Hands-on is off: a tap explains, and the run goes as guided', async ({ page }) => {
   await page.goto('#/take/sample-take/talking-head/run');
-  await page.locator('summary', { hasText: 'Mode' }).click();
+  await openMode(page);
   const on = page.getByRole('radio', { name: 'Hands-on' });
   await expect(on).toHaveAttribute('aria-disabled', 'true');
   await on.click({ force: true }); // aria-disabled: Playwright would wait; a real tap reaches it
@@ -37,11 +38,10 @@ test('without capabilities.signoff, Hands-on is off: a tap explains, and the run
   await expect(page.getByRole('radio', { name: 'Guided' })).toHaveAttribute('aria-checked', 'true'); // the default
   await page.evaluate(() => localStorage.setItem('rushes.autonomy', 'hands-on')); // chosen on a newer serve earlier
   await page.reload();
-  await page.locator('summary', { hasText: 'Mode' }).click();
+  await openMode(page);
   await expect(page.getByRole('radio', { name: 'Guided' })).toHaveAttribute('aria-checked', 'true');
   const req = page.waitForRequest((r) => r.method() === 'POST' && /\/api\/takes\/[^/]+\/run/.test(r.url()));
-  await page.getByRole('button', { name: 'More: cancel run, output folder, shortcuts' }).click();
-  await page.getByRole('menuitem', { name: /Run again|Run from the start/ }).click();
+  await page.getByRole('menuitem', { name: /Run again|Run from the start/ }).click(); // the menu is still open
   await page.getByRole('alertdialog').getByRole('button', { name: 'Run again' }).click();
   expect((await req).postDataJSON()).toEqual({ profile: 'talking-head' });
   await page.getByRole('button', { name: 'More: cancel run, output folder, shortcuts' }).click();

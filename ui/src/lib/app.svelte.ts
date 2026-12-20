@@ -50,8 +50,6 @@ class AppState {
   route = $state<Route>(parseHash(typeof location === 'undefined' ? '' : location.hash));
   toasts = $state<Toast[]>([]);
   sheet = $state(false);
-  // Open beside the view on wide screens; on narrower ones (an iPad) it opens as a drawer over the view, closed at first.
-  agentOpen = $state(typeof innerWidth !== 'number' || innerWidth >= 1400);
   private n = 0;
 
   async init(): Promise<void> {

@@ -5,7 +5,7 @@
   import type { Hardware, HardwareChoice as Choice, SetupCheck } from '../lib/types';
   import { SETUP_STEPS, choiceBody, currentChoice, estimateText, hasGpu, type SetupStep } from '../lib/setup';
   import AiChoice from '../components/AiChoice.svelte';
-  import AppHeader from '../components/AppHeader.svelte';
+  import Toolbar from '../components/Toolbar.svelte';
   import EmptyState from '../components/EmptyState.svelte';
   import HardwareChoice from '../components/HardwareChoice.svelte';
   import Icon from '../components/Icon.svelte';
@@ -52,7 +52,7 @@
   const STATE = { ok: { icon: 'check', text: 'Worked' }, failed: { icon: 'warn', text: 'Did not work' }, skipped: { icon: 'dot-lg', text: 'Not tested' } } as const;
 </script>
 
-<AppHeader current="setup" />
+<Toolbar crumbs={[{ label: 'Set up Rushes' }]} />
 {#snippet leaveButton()}<button class="btn ghost leave" onclick={projects}>Skip the setup</button>{/snippet}
 
 <main class="setup">

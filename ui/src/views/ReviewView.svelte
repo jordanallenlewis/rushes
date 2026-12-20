@@ -101,14 +101,14 @@
     load();
     const off = [
       commands.register([
-        { id: 'review.play', title: 'Play or pause', group: 'Review', keys: 'Space / K', icon: 'play', hint: true, when: () => source !== 'ba', run: () => toggle() },
+        { id: 'review.play', title: 'Play or pause', group: 'Review', keys: 'Space / K', icon: 'play', hint: 'Play', when: () => source !== 'ba', run: () => toggle() },
         { id: 'review.back', title: 'Back 5 seconds', group: 'Review', keys: 'J', run: () => seek(t - 5) },
         { id: 'review.forward', title: 'Forward 5 seconds', group: 'Review', keys: 'L', run: () => seek(t + 5) },
         { id: 'review.frame', title: 'One frame back or forward', group: 'Review', keys: ', / .', unlisted: true, run: (e) => seek(t + (e?.key === ',' ? -1 : 1) / fps) },
         { id: 'review.previous', title: 'Previous decision', group: 'Review', keys: 'ArrowUp', run: () => jump(-1) },
         { id: 'review.next', title: 'Next decision', group: 'Review', keys: 'ArrowDown', run: () => jump(1) },
-        { id: 'review.keep', title: 'Keep decision', group: 'Review', keys: 'A', icon: 'check', hint: true, aliases: ['approve', 'accept', 'yes'], when: () => !!curD, run: () => curD && onvote(curD, 'approve') },
-        { id: 'review.reject', title: 'Reject decision', group: 'Review', keys: 'X', icon: 'x', hint: true, aliases: ['decline', 'no', 'remove'], when: () => !!curD, run: () => curD && onvote(curD, 'reject') },
+        { id: 'review.keep', title: 'Keep decision', group: 'Review', keys: 'A', icon: 'check', hint: 'Keep', aliases: ['approve', 'accept', 'yes'], when: () => !!curD, run: () => curD && onvote(curD, 'approve') },
+        { id: 'review.reject', title: 'Reject decision', group: 'Review', keys: 'X', icon: 'x', hint: 'Reject', aliases: ['decline', 'no', 'remove'], when: () => !!curD, run: () => curD && onvote(curD, 'reject') },
         { id: 'review.note', title: 'Note at the playhead', group: 'Review', keys: 'N', icon: 'note', aliases: ['comment', 'annotate'], run: () => noteBox?.focus() },
         { id: 'review.before-after', title: 'Before / after', group: 'Review', keys: 'B', icon: 'split', aliases: ['compare', 'wipe'], run: () => (source = source === 'ba' ? (draftOk ? 'draft' : 'master') : 'ba') },
         { id: 'review.source', title: 'Draft or master', group: 'Review', keys: 'D', icon: 'film', run: () => (source = source === 'draft' ? 'master' : draftOk ? 'draft' : 'master') },

@@ -55,7 +55,9 @@
 
 <style>
   .sw { position: relative; }
-  .cur { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 12px; border-radius: var(--r-xs); border: 1px solid var(--c-line); background: var(--c-surface); color: var(--c-text); font-size: var(--fs-sm); }
+  /* the last crumb of the toolbar: it reads as part of the path and opens the list of runs */
+  .cur { display: inline-flex; align-items: center; gap: var(--s-3); height: var(--h-sm); padding: 0 var(--s-4); border: 0; border-radius: var(--r-sm); background: transparent; color: var(--c-text); font-size: var(--fs-md); white-space: nowrap; }
+  .cur:hover, .cur[aria-expanded='true'] { background: var(--c-hover); }
   .cur .n { color: var(--c-muted); }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--c-faint); flex: none; }
   .dot.live { background: var(--c-text); box-shadow: 0 0 0 3px var(--c-hover); }
@@ -71,7 +73,7 @@
   .id { font-family: 'JetBrains Mono Variable', monospace; }
   .live-tag { font-size: var(--fs-sm); font-weight: 600; color: var(--c-text); }
   @media (pointer: coarse) {
-    .cur { min-height: 44px; }
+    .cur { height: var(--h-touch); }
     .pop { gap: 8px; }
   }
   .empty { margin: 0; padding: 10px 12px; color: var(--c-muted); font-size: var(--fs-sm); }

@@ -5,7 +5,7 @@
   import type { Hardware, HardwareChoice as Choice } from '../lib/types';
   import { choiceBody, currentChoice, holderText } from '../lib/setup';
   import AiChoice from '../components/AiChoice.svelte';
-  import AppHeader from '../components/AppHeader.svelte';
+  import Toolbar from '../components/Toolbar.svelte';
   import Appearance from '../components/Appearance.svelte';
   import EmptyState from '../components/EmptyState.svelte';
   import HardwareChoice from '../components/HardwareChoice.svelte';
@@ -44,7 +44,7 @@
   const reserved = $derived(!hw ? '' : hw.reserved.run ? `The GPU is reserved now by ${holderText(hw.reserved.run)}.` : hw.reserved.studio ? 'The GPU is reserved now for the open studio.' : '');
 </script>
 
-<AppHeader current="settings" />
+<Toolbar crumbs={[{ label: app.caps.setup ? 'Settings' : 'AI services' }]} />
 <main class="settings">
   <div class="intro">
     <div><h1>{app.caps.setup ? 'Settings' : 'AI services'}</h1><p class="dim">{app.caps.setup ? 'What Rushes uses on this computer, for every project.' : 'Rushes works without AI. A service you turn on gets only what its row says.'}</p></div>

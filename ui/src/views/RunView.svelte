@@ -3,6 +3,7 @@
   import { app } from '../lib/app.svelte';
   import type { Session } from '../lib/session.svelte';
   import { commands } from '../lib/commands.svelte';
+  import { shell } from '../lib/shell.svelte';
   import { newestFrame, type KeptFrame } from '../lib/frameStrip';
   import { seek } from '../lib/seek.svelte';
   import { withSchedStatus } from '../lib/runModel';
@@ -58,9 +59,9 @@
   });
 
   onMount(() => commands.register([
-    { id: 'run.preview', title: 'Play or pause the preview', group: 'Run', keys: 'Space', icon: 'play', hint: true, aliases: ['follow live', 'freeze'], run: () => togglePreview() },
-    { id: 'run.details', title: 'Show or hide run details', group: 'Run', keys: 'G', icon: 'list', hint: true, aliases: ['stages', 'pipeline', 'steps'], run: () => (detailsOpen = !detailsOpen) },
-    { id: 'run.sign-off', title: 'Sign off when the run needs you', group: 'Run', keys: 'S', icon: 'check', hint: true, when: () => summary.kind === 'needs-you', run: () => void signOff() },
+    { id: 'run.preview', title: 'Play or pause the preview', group: 'Run', keys: 'Space', icon: 'play', hint: 'Preview', aliases: ['follow live', 'freeze'], run: () => togglePreview() },
+    { id: 'run.details', title: 'Show or hide run details', group: 'Run', keys: 'G', icon: 'list', hint: 'Details', aliases: ['stages', 'pipeline', 'steps'], run: () => (detailsOpen = !detailsOpen) },
+    { id: 'run.sign-off', title: 'Sign off when the run needs you', group: 'Run', keys: 'S', icon: 'check', hint: 'Sign off', when: () => summary.kind === 'needs-you', run: () => void signOff() },
     { id: 'run.rerun-stage', title: 'Re-run the selected stage in Details', group: 'Run', keys: 'R', icon: 'rerun', when: () => detailsOpen && !!selected, run: () => void rerun() },
   ]));
 
@@ -79,7 +80,7 @@
   }
   async function signOff() {
     const group = summary.needsYou?.group;
-    if (!group) { app.agentOpen = true; return; }
+    if (!group) { shell.setInspector(true); shell.setTab('agent'); return; }
     busy = true;
     try {
       s.signoff = await app.client.sign(s.take, s.profile, group, '');

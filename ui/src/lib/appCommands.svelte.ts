@@ -4,6 +4,7 @@ import { commands, type Command, type PaletteItem, type Provider } from './comma
 import { DOCS_URL, FIRST_VIDEO_URL, profileName } from './home';
 import { projectName } from './projects';
 import { leadRun } from './runs';
+import { shell } from './shell.svelte';
 import { appearance } from './theme.svelte';
 
 /** Open a page of the documentation in a new tab or the system browser. */
@@ -21,6 +22,9 @@ export function appCommands(): Command[] {
     { id: 'project.find', title: 'Open a project…', group: 'General', keys: 'Mod+P', icon: 'folder', menu: 'File', aliases: ['switch project', 'jump to'], inFields: true, palette: true, run: () => commands.toggle('#') },
     { id: 'nav.settings', title: 'Settings', group: 'General', keys: 'Mod+,', icon: 'settings', inFields: true, aliases: ['preferences', 'options', 'hardware', 'ai services'], run: () => app.go({ view: 'settings', take: null }) },
     { id: 'nav.setup', title: 'Run the setup again', group: 'General', icon: 'rerun', aliases: ['first run', 'onboarding'], when: () => !!app.caps.setup, run: () => app.go({ view: 'setup', take: null }) },
+    { id: 'view.sidebar', title: 'Show or hide the sidebar', group: 'General', keys: 'Mod+\\', icon: 'sidebar', menu: 'View', aliases: ['navigation', 'rail', 'collapse'], inFields: true, run: () => shell.toggleSidebar() },
+    { id: 'tasks.open', title: 'Tasks: runs that are going', group: 'General', icon: 'tasks', menu: 'Window', aliases: ['background', 'queue', 'running'], run: () => (shell.tasksOpen = !shell.tasksOpen) },
+    { id: 'help.open', title: 'Help', group: 'Help', icon: 'question', menu: 'Help', aliases: ['support', 'how to'], run: () => commands.toggle('?') },
     { id: 'help.docs', title: 'Documentation', group: 'Help', icon: 'external', menu: 'Help', aliases: ['docs', 'help', 'manual', 'guide'], run: () => openExternal(DOCS_URL) },
     { id: 'help.first-video', title: 'Your first video', group: 'Help', icon: 'external', menu: 'Help', aliases: ['tutorial', 'getting started'], run: () => openExternal(FIRST_VIDEO_URL) },
     { id: 'theme.system', title: 'Theme: follow the system', group: 'Appearance', icon: 'monitor', menu: 'View', aliases: ['auto', 'os theme', 'appearance'], when: () => appearance.theme !== 'system', run: () => appearance.setTheme('system') },

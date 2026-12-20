@@ -25,8 +25,8 @@ export interface Command {
   when?: () => boolean;
   /** Also fires while typing in a field (only sensible with Mod). */
   inFields?: boolean;
-  /** Worth one of the three shortcut hints in the status bar. */
-  hint?: boolean;
+  /** Worth one of the three shortcut hints in the status bar; a string is the short word shown there ("Play"). */
+  hint?: boolean | string;
   /** Not listed in the palette (Escape, the palette's own toggle). */
   unlisted?: boolean;
   /** Opens or closes the palette itself: its key also acts while the palette is open. */
@@ -66,8 +66,10 @@ export const PREFIXES = ['>', '#', '@', '?'] as const;
 export type Prefix = (typeof PREFIXES)[number];
 
 /** The name of a key event, in the registry's spelling. */
-export function keyName(e: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey'>, mac = isMac): string {
-  const k = e.key === ' ' ? 'Space' : e.key.length === 1 ? (e.key.toUpperCase() === e.key.toLowerCase() ? e.key : e.key.toUpperCase()) : e.key;
+export function keyName(e: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey'> & { code?: string }, mac = isMac): string {
+  // with Alt held a letter key types another character (Option+I on a Mac): the key's own letter is what counts
+  const letter = e.altKey && e.code && /^Key[A-Z]$/.test(e.code) ? e.code.slice(3) : e.key;
+  const k = letter === ' ' ? 'Space' : letter.length === 1 ? (letter.toUpperCase() === letter.toLowerCase() ? letter : letter.toUpperCase()) : letter;
   const mod = mac ? e.metaKey : e.ctrlKey;
   const other = mac ? e.ctrlKey : e.metaKey; // the modifier that is not ours: never a shortcut of this app
   if (other) return '';
@@ -199,7 +201,7 @@ class Registry {
   }
   /** Up to three shortcut hints for the status bar: the open view's commands marked as hints. */
   get hints(): { keys: string; title: string }[] {
-    return this.available.filter((c) => c.hint && c.keys).slice(0, 3).map((c) => ({ keys: showKeys(c.keys)[0], title: c.title }));
+    return this.available.filter((c) => c.hint && c.keys).slice(0, 3).map((c) => ({ keys: showKeys(c.keys)[0], title: typeof c.hint === 'string' ? c.hint : c.title }));
   }
   /** The menus of a native menu bar, in order, each with the commands that name it. */
   get menus(): { menu: Menu; items: Listed[] }[] {
@@ -236,6 +238,9 @@ class Registry {
     this.open = false;
     const el = this.returnTo;
     this.returnTo = null;
+    // the palette's field stays in the page while it fades out: keys typed meanwhile must not land in it
+    const active = typeof document === 'undefined' ? null : document.activeElement;
+    if (active instanceof HTMLElement && active.closest('[role="dialog"]')) active.blur();
     if (restoreFocus && el && el !== document.body && el.isConnected) el.focus();
   }
 }

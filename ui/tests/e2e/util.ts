@@ -1,5 +1,11 @@
 import { expect, type Page } from '@playwright/test';
 
+// The Mode control is the first row of the toolbar's "more" menu: open the menu, then the row. Escape closes both.
+export async function openMode(page: Page): Promise<void> {
+  await page.getByRole('button', { name: 'More: cancel run, output folder, shortcuts' }).click();
+  await page.locator('summary', { hasText: 'Mode' }).click();
+}
+
 // The two mock workers share one fixture take: wait until no run holds its folder before starting one (else 409).
 export async function waitIdle(page: Page): Promise<void> {
   await expect

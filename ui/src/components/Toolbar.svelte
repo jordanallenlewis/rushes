@@ -1,0 +1,58 @@
+<script lang="ts">
+  // The toolbar of every screen, 44 px, which is also the window's title bar in the desktop app. Three zones: where
+  // you are (the sidebar toggle and the breadcrumbs), the views of this place in the centre, and at the end the one
+  // main action and a "more" menu.
+  import type { Snippet } from 'svelte';
+  import { showKeys } from '../lib/commands.svelte';
+  import { DRAG } from '../lib/platform';
+  import { shell } from '../lib/shell.svelte';
+  import Icon from './Icon.svelte';
+
+  export interface Crumb { label: string; href?: string; title?: string; testid?: string }
+  let { crumbs, label = 'Where you are', tail, centre, trailing }: { crumbs: Crumb[]; label?: string; tail?: Snippet; centre?: Snippet; trailing?: Snippet } = $props();
+  const keys = showKeys('Mod+\\')[0];
+</script>
+
+<header class="toolbar" {...{ [DRAG]: '' }}>
+  <div class="lead">
+    <button class="btn icon ghost side-toggle" data-command="view.sidebar" aria-label="{shell.rail ? 'Show' : 'Hide'} the sidebar" aria-expanded={!shell.rail} title="{shell.rail ? 'Show' : 'Hide'} the sidebar ({keys})" onclick={() => shell.toggleSidebar()}><Icon name="sidebar" /></button>
+    <button class="btn icon ghost nav-open" aria-label="Open navigation" onclick={() => (shell.navOpen = true)}><Icon name="sidebar" /></button>
+    <nav class="crumb" aria-label={label}>
+      {#each crumbs as c, i (i)}
+        {#if i}<Icon name="chevron-right" size={12} />{/if}
+        {#if c.href && i < crumbs.length - 1}<a class="c" href={c.href} title={c.title}>{c.label}</a>
+        {:else}<span class="c" class:here={i === crumbs.length - 1} title={c.title ?? c.label} data-testid={c.testid} aria-current={i === crumbs.length - 1 && !tail ? 'page' : undefined}>{c.label}</span>{/if}
+      {/each}
+      {#if tail}<Icon name="chevron-right" size={12} />{@render tail()}{/if}
+    </nav>
+  </div>
+  {#if centre}<div class="centre">{@render centre()}</div>{/if}
+  <div class="trail">{@render trailing?.()}</div>
+</header>
+
+<style>
+  .toolbar { flex: none; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: var(--s-6); height: var(--w-toolbar); padding: 0 var(--s-5); border-bottom: 1px solid var(--c-line); background: var(--c-surface); }
+  .lead { display: flex; align-items: center; gap: var(--s-4); min-width: 0; }
+  .crumb { display: flex; align-items: center; gap: var(--s-3); min-width: 0; color: var(--c-faint); }
+  .c { flex: 0 1 auto; min-width: 0; overflow: hidden; color: var(--c-muted); text-decoration: none; text-overflow: ellipsis; white-space: nowrap; }
+  a.c { flex: none; }
+  a.c:hover { color: var(--c-text); }
+  .c.here { color: var(--c-text); font-weight: 600; }
+  .centre { display: flex; justify-content: center; min-width: 0; }
+  .trail { grid-column: 3; display: flex; align-items: center; justify-content: flex-end; gap: var(--s-4); min-width: 0; }
+  .nav-open { display: none; }
+  :global(html[data-inactive]) .toolbar { color: var(--c-faint); }
+  :global(html[data-inactive]) .c, :global(html[data-inactive]) .c.here { color: var(--c-faint); }
+  @media (pointer: coarse) { .toolbar { height: auto; min-height: var(--w-toolbar); padding-top: var(--s-2); padding-bottom: var(--s-2); } }
+  @media (max-width: 1099px) {
+    .toolbar { grid-template-columns: minmax(0, 1fr) auto; row-gap: 0; height: auto; min-height: var(--w-toolbar); }
+    .centre { grid-row: 2; grid-column: 1 / -1; padding-bottom: var(--s-4); }
+    .centre > :global(*) { width: 100%; }
+    .trail { grid-column: 2; grid-row: 1; }
+  }
+  @media (max-width: 600px) {
+    .toolbar { padding: max(var(--s-2), env(safe-area-inset-top)) max(var(--s-5), env(safe-area-inset-right)) 0 max(var(--s-5), env(safe-area-inset-left)); }
+    .side-toggle, .centre, .crumb a.c, .crumb > :global(svg) { display: none; }
+    .nav-open { display: inline-flex; }
+  }
+</style>

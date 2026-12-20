@@ -7,7 +7,7 @@
   import { autonomy, runRequestFor } from '../lib/autonomy.svelte';
   import { describeAutonomy } from '../lib/autonomy-text';
   import { pipelineLayout } from '../lib/pipelineGraph';
-  import AppHeader from '../components/AppHeader.svelte';
+  import Toolbar from '../components/Toolbar.svelte';
   import EmptyState from '../components/EmptyState.svelte';
   import Icon from '../components/Icon.svelte';
   import ModeChip from '../components/ModeChip.svelte';
@@ -76,7 +76,7 @@
   const basic = (id: string) => id === 'gameplay' || id === 'podcast-2cam';
 </script>
 
-<AppHeader current="new" />
+<Toolbar crumbs={[{ label: 'Projects', href: '#/' }, { label: 'New project' }]} />
 <main class="new-project"><p class="sr-only" role="status">{announce}</p>
   {#if app.capsLoaded && !app.caps.new_take}
     <div class="unavailable panel"><EmptyState icon="folder" title="New projects are not available"><p>This server can show existing projects, but it cannot create project folders from Studio.</p><a class="btn" href="#/">Back to projects</a></EmptyState></div>
