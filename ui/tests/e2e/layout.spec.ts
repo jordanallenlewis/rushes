@@ -92,7 +92,11 @@ test('review view: no clipped or overlapping controls at 1080p, look drawer clos
 
 test('outputs view: no clipped or overlapping controls at 1080p, run switcher open', async ({ page }) => {
   await page.goto('#/take/sample-take/talking-head/outputs');
-  await expect(page.getByRole('region', { name: 'Thumbnails' }).getByRole('img').first()).toBeVisible();
+  const list = page.getByRole('navigation', { name: 'Outputs' });
+  await expect(list.getByRole('button').first()).toBeVisible();
+  expect(await problems(page)).toEqual([]);
+  await list.getByRole('button', { name: /^Thumbnails/ }).click();
+  await expect(page.locator('.grid3 img').first()).toBeVisible();
   expect(await problems(page)).toEqual([]);
   await page.getByRole('button', { name: /^Run: talking-head/ }).click();
   await expect(page.getByRole('listbox', { name: 'Runs of this take' })).toBeVisible();

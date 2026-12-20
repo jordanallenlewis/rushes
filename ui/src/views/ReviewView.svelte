@@ -17,6 +17,7 @@
   import BeforeAfter from '../components/BeforeAfter.svelte';
   import ShapePanel from '../components/ShapePanel.svelte';
   import Icon from '../components/Icon.svelte';
+  import Transport from '../components/Transport.svelte';
   import EmptyState from '../components/EmptyState.svelte';
   import {
     arrangeable, BASELINE_DEFAULT, baselineOf, cropRect, dragBaseline, dragCentre, earliestStage, FIT, framingOf, marginFor, nearest,
@@ -712,9 +713,7 @@
           </div>
         </div>
 
-        <div class="ctrl">
-          <button class="btn icon ghost play" data-command="review.play" onclick={toggle} aria-label={playing ? 'Pause' : 'Play'} disabled={source === 'ba'}><Icon name={playing ? 'pause' : 'play'} /></button>
-          <span class="tc mono num" data-testid="timecode">{fmtTime(t + off, true)} <span>/ {fmtTime(duration + off, true)}</span></span>
+        <Transport {playing} time={t + off} duration={duration + off} disabled={source === 'ba'} command="review.play" ontoggle={toggle}>
           <div class="seg tools" role="group" aria-label="Tools">
             <button aria-pressed={arrange} data-command="review.arrange" onclick={() => (arrange = !arrange)} disabled={!(boxes.some((b) => b.ar) || pack?.captions.length || pack?.moves?.length) || source === 'ba'} title="Drag graphics, the camera, the captions band and a camera move's crop">Arrange</button>
             <button aria-pressed={editCuts} disabled={!cuts} data-command="review.edit-cuts" onclick={() => (editCuts = !editCuts)} title="Drag the edges of the pieces on the timeline">Edit cuts</button>
@@ -736,7 +735,7 @@
             <button role="tab" aria-selected={source === 'master'} onclick={() => (source = 'master')}>Master</button>
             <button role="tab" aria-selected={source === 'ba'} onclick={() => (source = 'ba')}>Before / after</button>
           </div>
-        </div>
+        </Transport>
 
         <ShapePanel bind:this={bar} {s} {selected} at={t} bind:mode={barMode} ondraft={() => { draftOk = true; draftN++; source = 'draft'; }} onseek={seek} />
       </div>
@@ -825,10 +824,7 @@
   .zoomer .btn { background: var(--c-media-scrim); color: var(--c-on-media); }
   .slot { position: absolute; border: 1.5px dashed var(--edge); border-radius: var(--r-sm); pointer-events: none; }
   .slot.hit { border: 2px solid var(--c-accent); background: color-mix(in srgb, var(--c-accent) 22%, transparent); }
-  /* the transport: 40 px */
-  .ctrl { flex: none; display: flex; align-items: center; gap: var(--s-4); height: 40px; padding: 0 var(--s-4); border-top: 1px solid var(--c-line); background: var(--c-surface); }
-  .tc { font-size: var(--fs-md); white-space: nowrap; }
-  .tc span { color: var(--c-faint); }
+  /* the transport's own controls (the bar itself is the Transport component) */
   .zoom { display: flex; align-items: center; gap: var(--s-1); }
   .zlabel { min-width: 52px; }
   .seg small { color: var(--c-warning); font-size: var(--fs-micro); }
@@ -840,7 +836,6 @@
     .save .rest { display: none; }
   }
   @media (pointer: coarse) {
-    .ctrl { height: auto; padding-top: var(--s-2); padding-bottom: var(--s-2); gap: var(--s-4); }
     .zoom { gap: var(--s-4); }
     .zoomer .btn { min-width: 44px; min-height: 44px; }
   }
@@ -852,10 +847,9 @@
     .viewer { overflow: visible; }
     .stagewrap { flex: none; container-type: normal; }
     .stage { width: 100%; }
-    .ctrl { flex-wrap: wrap; height: auto; padding-top: var(--s-2); padding-bottom: var(--s-2); }
   }
   @media (max-width: 600px) {
-    .ctrl > .sp { display: none; }
+    .sp { display: none; }
     .zoom { margin-left: auto; }
     .skim { display: none; }
   }

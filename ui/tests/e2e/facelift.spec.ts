@@ -1089,6 +1089,120 @@ test.describe('first run', () => {
   });
 });
 
+// Step 7: outputs.
+test.describe('outputs', () => {
+  test.use({ viewport: { width: 1920, height: 1080 } });
+  const open = async (page: Page) => {
+    await page.goto('#/take/sample-take/talking-head/outputs');
+    await expect(page.getByRole('navigation', { name: 'Outputs' }).getByRole('button').first()).toBeVisible();
+  };
+  const row = (page: Page, name: RegExp) => page.getByRole('navigation', { name: 'Outputs' }).getByRole('button', { name });
+
+  test('a 280 px list of 44 px rows beside the preview; one primary; no rows of bordered icon buttons', async ({ page }) => {
+    await open(page);
+    expect((await box(page, 'nav.olist')).width).toBe(280);
+    const heights = await page.locator('nav.olist .orow').evaluateAll((els) => els.map((el) => el.getBoundingClientRect().height));
+    expect(heights.length).toBeGreaterThanOrEqual(6);
+    expect(new Set(heights)).toEqual(new Set([44]));
+    await expect(page.locator('nav.olist .orow .size').first()).toHaveText(/\d (KB|MB|GB)$/);
+    await expect(page.locator('.btn.primary')).toHaveCount(1);
+    await expect(page.locator('.btn.primary')).toHaveText('Export…');
+    // the transport is the one Review uses: 40 px, with the timecode and a scrubber
+    expect((await box(page, 'section.pane .ctrl')).height).toBe(40);
+    await expect(page.locator('section.pane video[controls]')).toHaveCount(0);
+    await expect(page.locator('section.pane').getByRole('slider', { name: 'Position' })).toBeVisible();
+    // no button of the view is a 44 px bordered square, alone or in a row of three
+    const squares = await page.locator('.outputs button, .outputs a').evaluateAll((els) => els.filter((el) => { const b = el.getBoundingClientRect(); const s = getComputedStyle(el); return b.width === 44 && b.height === 44 && parseFloat(s.borderTopWidth) > 0 && s.borderTopColor !== 'rgba(0, 0, 0, 0)'; }).length);
+    expect(squares).toBe(0);
+    // the inspector's Item tab says what the file is
+    const item = page.getByRole('tabpanel');
+    await expect(item).toContainText('master.mp4');
+    await expect(item).toContainText(/out\/master\.mp4/);
+  });
+
+  test('export, reveal and copy the path from the keyboard', async ({ page, context }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    await open(page);
+    await row(page, /^Master/).focus();
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('ArrowUp');
+    await expect(row(page, /^Master/)).toBeFocused();
+    await page.keyboard.press('Control+e');
+    const menu = page.getByRole('menu', { name: 'Quick export' });
+    await expect(menu.getByRole('menuitem')).toHaveText([/YouTube/, /Shorts \/ vertical/, /ProRes master.*soon/, /H\.264 small.*soon/]);
+    await expect(menu.getByRole('menuitem', { name: /YouTube/ })).toBeFocused();
+    await expect(menu.getByRole('menuitem', { name: /ProRes master/ })).toHaveAttribute('aria-disabled', 'true');
+    const [saved] = await Promise.all([page.waitForEvent('download'), page.keyboard.press('Enter')]);
+    expect(saved.suggestedFilename()).toBe('master.mp4');
+    await expect(menu).toHaveCount(0);
+    await page.keyboard.press('Control+e');
+    await page.keyboard.press('Escape');
+    await expect(menu).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Export…' })).toBeFocused();
+
+    const opened = page.waitForRequest((r) => r.method() === 'POST' && /\/api\/takes\/sample-take\/open$/.test(new URL(r.url()).pathname));
+    await page.keyboard.press('Control+Shift+r');
+    expect((await opened).postDataJSON()).toMatchObject({ what: 'out' });
+    await page.keyboard.press('Control+Shift+c');
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toMatch(/out[\\/]master\.mp4$/);
+  });
+
+  test('thumbnails: three across with the result under each, and Space peeks in under 100 ms', async ({ page }) => {
+    await open(page);
+    await row(page, /^Master/).focus();
+    for (let i = 0; i < 12 && !(await row(page, /^Thumbnails/).getAttribute('aria-current')); i++) await page.keyboard.press('ArrowDown');
+    await expect(row(page, /^Thumbnails/)).toBeFocused();
+    const tiles = page.locator('.grid3 .th');
+    await expect(tiles).toHaveCount(3);
+    const tops = await tiles.evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().top)));
+    expect(new Set(tops).size).toBe(1);
+    expect(await tiles.first().evaluate((el) => getComputedStyle(el).borderTopLeftRadius)).toBe('8px');
+    await expect(page.locator('.grid3 .gate.bad')).toHaveText('Fails contrast');
+    // how long from the key to the picture being in the page
+    await page.evaluate(() => {
+      const w = window as unknown as { peekMs?: number };
+      let t0 = 0;
+      addEventListener('keydown', (e) => { if (e.key === ' ') t0 = performance.now(); }, { capture: true });
+      new MutationObserver(() => { if (t0 && w.peekMs === undefined && document.querySelector('.peek img')) w.peekMs = performance.now() - t0; }).observe(document.body, { childList: true, subtree: true });
+    });
+    await page.keyboard.press('Space');
+    const peek = page.getByRole('dialog', { name: /^Peek: thumbnail_1/ });
+    await expect(peek).toBeVisible();
+    expect(await page.evaluate(() => (window as unknown as { peekMs: number }).peekMs)).toBeLessThan(100);
+    await page.keyboard.press('ArrowRight');
+    await expect(page.getByRole('dialog', { name: /^Peek: thumbnail_2/ })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.peek')).toHaveCount(0);
+  });
+
+  test('a row can be dragged out as a file', async ({ page }) => {
+    await open(page);
+    const data = await row(page, /^Master/).evaluate((el) => {
+      const dt = new DataTransfer();
+      el.dispatchEvent(new DragEvent('dragstart', { dataTransfer: dt, bubbles: true, cancelable: true }));
+      return { download: dt.getData('DownloadURL'), link: dt.getData('text/uri-list'), draggable: (el as HTMLElement).draggable };
+    });
+    expect(data.draggable).toBe(true);
+    expect(data.download).toMatch(/^video\/mp4:master\.mp4:http/);
+    expect(data.link).toContain('master.mp4');
+  });
+
+  test('the words are text with a Copy that shows when a part is pointed at; a failed check opens the list', async ({ page }) => {
+    await page.route(/\/api\/takes\/sample-take\/qa(\?|$)/, (route) => route.fulfill({ json: envelope({ gates: { loudness: true, no_os_chrome: false }, pass: false }) }));
+    await open(page);
+    await row(page, /^Title, description, tags/).click();
+    const field = page.locator('.field').first();
+    const copy = field.getByRole('button', { name: 'Copy the title' });
+    await expect(copy).toHaveCSS('opacity', '0');
+    await field.hover();
+    await expect(copy).toHaveCSS('opacity', '1');
+    const checks = page.locator('details.checks');
+    await expect(checks.locator('summary')).toHaveText('1 of 2 checks passed');
+    expect(await checks.evaluate((el) => (el as HTMLDetailsElement).open)).toBe(true);
+    await expect(checks.locator('li.failed')).toContainText('no_os_chrome');
+  });
+});
+
 test.describe('motion', () => {
   const cases: { name: string; selector: string; open: Key; close: Key }[] = [
     { name: 'the tasks popover', selector: '[role="dialog"][aria-label="Background tasks"]', open: { key: '9', ctrlKey: true }, close: { key: 'Escape' } },

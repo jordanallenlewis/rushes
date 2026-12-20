@@ -33,6 +33,10 @@ interface ShellGlobal {
   setMenus?: (menus: { menu: string; items: { id: string; title: string; keys?: string; enabled: boolean }[] }[]) => void;
   /** Called by the shell when a native menu item is chosen. */
   onCommand?: (run: (id: string) => void) => void;
+  /** Start a native drag of a file on disk out of the window (the rows of Outputs). */
+  startDrag?: (path: string) => void;
+  /** Show a file in the file manager, selected. */
+  reveal?: (path: string) => void;
 }
 type WithShell = { __RUSHES_SHELL__?: ShellGlobal; __TAURI_INTERNALS__?: unknown };
 
@@ -62,4 +66,23 @@ export function markPlatform(doc: Document = document, win: Window = window): ()
   win.addEventListener('focus', focus);
   win.addEventListener('blur', focus);
   return () => { win.removeEventListener('focus', focus); win.removeEventListener('blur', focus); };
+}
+
+/**
+ * Dragging a file out of the window. The native shell drags the file on disk itself; a browser gets the download
+ * form of a drag (Chromium saves the file where it is dropped) and the link for everything else.
+ * Returns true when the native shell took the drag.
+ */
+export function dragOut(e: DragEvent, file: { name: string; mime: string; url: string; path: string | null }, shell: ShellGlobal | null = nativeShell): boolean {
+  if (shell?.startDrag && file.path) {
+    e.preventDefault();
+    shell.startDrag(file.path);
+    return true;
+  }
+  const url = new URL(file.url, location.href).toString();
+  e.dataTransfer?.setData('DownloadURL', `${file.mime}:${file.name}:${url}`);
+  e.dataTransfer?.setData('text/uri-list', url);
+  e.dataTransfer?.setData('text/plain', url);
+  if (e.dataTransfer) e.dataTransfer.effectAllowed = 'copy';
+  return false;
 }

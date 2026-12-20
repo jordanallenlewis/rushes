@@ -47,6 +47,7 @@
   const undoKeys = showKeys('Mod+Z')[0];
   const redoKeys = showKeys('Mod+Shift+Z')[0];
   const onReview = $derived(app.route.view === 'review' && !s.loadError);
+  const onOutputs = $derived(app.route.view === 'outputs' && !s.loadError);
   // the open view's own toolbar actions; a phone has no room for them up there, and the view shows them itself
   const viewHasActions = $derived(onReview && !!shell.slots.actions);
   const viewActions = $derived(viewHasActions && !shell.phone ? shell.slots.actions : undefined);
@@ -227,7 +228,7 @@
 {#if !s.loadError}<RunNotice {s} {runs} {profile} />{/if}
 
 <div class="body" class:agent={inspectorOpen}>
-  <div class="view" class:flush={onReview}>
+  <div class="view" class:flush={onReview || onOutputs}>
     {#if s.loadError}
       <div class="panel missing"><EmptyState icon="warn" title={s.loadError.status === 404 ? `No take called ${take}` : `No profile called ${profile}`}><p>{s.loadError.message}</p>{#if s.loadError.fix}<p class="fix">{s.loadError.fix}</p>{/if}<button class="btn" onclick={() => app.go({ view: 'takes', take: null })}>Back to all takes</button></EmptyState></div>
     {:else if app.route.view === 'review'}<ReviewView {s} />
@@ -235,7 +236,7 @@
     {:else}<RunView {s} {summary} {startRun} master={!!row?.master} />{/if}
   </div>
   <div class="side" class:open={inspectorOpen}>
-    <Inspector label="Run assistant" fallback={onReview ? 'item' : 'agent'} item={onReview ? shell.slots.item : undefined}>
+    <Inspector label="Run assistant" fallback={onReview || onOutputs ? 'item' : 'agent'} item={onReview || onOutputs ? shell.slots.item : undefined}>
       {#snippet agent()}
         {#if summary.failure}<FinalCheck failure={summary.failure} />{/if}
         <div class="agent-panel"><AgentPanel {s} {summary} worthALookSection={!onReview} /></div>
