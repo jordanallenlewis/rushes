@@ -51,7 +51,9 @@ browser never touches camera or screen footage (ADR 0008).
 ## Templates
 
 `<kind>/<style>` folders with `index.html` and `params.json` (`rushes/data/templates`): `lower-third/clean`,
-`link-card/clean`, `chapter-card/clean`, `end-card/clean`, `title-card/clean`, `stat-card/clean`, `subscribe/clean`, `phrase-card/clean`. Text comes from parameters with neutral defaults; fonts from
+`lower-third/bar` (the name and role on one line in a bar across the lower edge, under a thin accent rule:
+`lower_third = { template = "lower-third/bar" }`), `link-card/clean`, `chapter-card/clean`, `end-card/clean`,
+`title-card/clean`, `stat-card/clean`, `subscribe/clean`, `phrase-card/clean`. Text comes from parameters with neutral defaults; fonts from
 the brand (`brand_values.font` + `font_dir`) or the bundled Inter (OFL-1.1, `rushes/data/fonts/OFL-inter.txt`); the
 accent colour from `brand_values.accent_color` (kept out of a template that paints text in the accent when it would
 read under 4.5:1 on the surface); the card surface from `brand_values.card_color`, keeping the template's own

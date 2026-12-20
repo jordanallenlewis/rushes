@@ -43,6 +43,12 @@ end_card = { template = "end-card/clean", title = "Thanks for watching", subtitl
 
 - **Lower third**: shown at the first kept sentence for `graphics.hold` seconds (5 by default). An empty title uses the
   brand's name; no title and no brand means no lower third (recorded as skipped). `at = "off"` turns it off.
+  Two looks ship: `lower-third/clean` (a boxed name over a role, in a corner) and `lower-third/bar` (name and role on
+  one line in a bar across the lower edge, under a thin accent rule):
+
+  ```toml
+  lower_third = { template = "lower-third/bar", at = "first_sentence", title = "A name", subtitle = "A role" }
+  ```
 - **Link cards**: when a phrase in `graphics.links` is spoken, a card shows the label and the address (without
   `https://`). Each link appears at most once, at least `graphics.min_gap` seconds after the previous card; a mention
   that comes too soon waits for the next one.

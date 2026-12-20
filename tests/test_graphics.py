@@ -44,9 +44,46 @@ def _copy(name: str, tmp_path: Path) -> Path:
 
 
 # ------------------------------------------------------------------------------------------------- template lint
-@pytest.mark.parametrize("kind", KINDS)
-def test_builtin_templates_lint_clean(kind):
-    assert lint_template(BUILTIN_DIR / kind / "clean") == []
+def _builtin_templates(base: Path = BUILTIN_DIR) -> list[str]:
+    """Every built-in ``<kind>/<style>`` folder (the engine's ``_runtime`` aside)."""
+    return sorted(
+        f"{k.name}/{s.name}"
+        for k in base.iterdir()
+        if k.is_dir() and not k.name.startswith("_")
+        for s in k.iterdir()
+        if s.is_dir()
+    )
+
+
+@pytest.mark.parametrize("name", _builtin_templates())
+def test_builtin_templates_lint_clean(name):
+    assert lint_template(BUILTIN_DIR / name) == []
+
+
+def test_lower_third_bar_is_a_second_style_with_neutral_text(ctx_factory):
+    from rushes.stages.graphics import cues
+    from rushes.templates import load_spec
+
+    bar, clean = load_spec(resolve("lower-third/bar")), load_spec(resolve("lower-third/clean"))
+    assert bar["kind"] == "lower-third" and bar["name"] == "lower-third/bar"
+    assert {k: v["default"] for k, v in bar["params"].items()} == {k: v["default"] for k, v in clean["params"].items()}
+    assert bar["box"] != clean["box"]  # a different look, not a copy
+    sents = [{"id": 0, "t0": 1.0, "t1": 4.0, "text": "Hello there."}]
+    lt = {"template": "lower-third/bar", "at": "first_sentence", "title": "A name", "subtitle": "A role"}
+    (cue,) = cues(_ctx(ctx_factory, sentences=sents, runtime=12.0, **{"graphics.lower_third": lt}))
+    assert cue["template"] == "lower-third/bar" and cue["size"] == (bar["box"]["w"], bar["box"]["h"])
+
+
+def test_template_lint_covers_every_style_folder(tmp_path):
+    """A new style folder is linted without being listed anywhere, and one with a network reference fails."""
+    assert {f"{k}/clean" for k in KINDS} <= set(_builtin_templates())
+    base = tmp_path / "templates"
+    shutil.copytree(BUILTIN_DIR / "lower-third" / "clean", base / "lower-third" / "remote")
+    (base / "_runtime").mkdir()
+    html = base / "lower-third" / "remote" / "index.html"
+    html.write_text(html.read_text().replace("</body>", '<img src="http://cdn.example.com/logo.png"></body>'))
+    assert _builtin_templates(base) == ["lower-third/remote"]
+    assert any("remote URL http://cdn.example.com/logo.png" in e for e in lint_template(base / "lower-third" / "remote"))
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="needs node")
@@ -464,7 +501,7 @@ def test_no_anchor_places_a_card_in_the_caption_band(size, anchor):
     assert box is None or not band.hits(box)
 
 
-@pytest.mark.parametrize("template", ["lower-third/clean", "stat-card/clean", "title-card/clean"])
+@pytest.mark.parametrize("template", ["lower-third/clean", "lower-third/bar", "stat-card/clean", "title-card/clean"])
 def test_every_builtin_card_template_stays_out_of_the_default_caption_band(template):
     from rushes.caption_band import band_for
     from rushes.stages.graphics import place
@@ -1006,16 +1043,16 @@ def test_end_card_gate_fails_a_lower_third_sized_end_card_or_a_lost_credit():
     assert graphics_gates({"cues": [], "skipped": []})[0] == {}  # no end card configured: no gate
 
 
-@pytest.mark.parametrize("kind", [k for k in KINDS if k != "source-card"])
-def test_every_card_template_meets_the_minimum_text_size(kind):
+@pytest.mark.parametrize("name", [n for n in _builtin_templates() if not n.startswith("source-card/")])
+def test_every_card_template_meets_the_minimum_text_size(name):
     """Every graphics card's smallest text is at least the lower third's second line (30 px at 1080 lines)."""
     from rushes.stages.qa import MIN_TEXT_PX
     from rushes.templates import text_px
 
     lt = text_px(resolve("lower-third/clean"), 1.0)
     assert lt == 30.0 and MIN_TEXT_PX == lt
-    assert text_px(resolve(f"{kind}/clean"), 1.0) >= MIN_TEXT_PX
-    assert text_px(resolve(f"{kind}/clean"), 2.0) == 2 * text_px(resolve(f"{kind}/clean"), 1.0)  # scales with height
+    assert text_px(resolve(name), 1.0) >= MIN_TEXT_PX
+    assert text_px(resolve(name), 2.0) == 2 * text_px(resolve(name), 1.0)  # scales with height
 
 
 def test_text_px_reads_scaled_and_plain_font_sizes(tmp_path):
