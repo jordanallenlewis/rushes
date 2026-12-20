@@ -1,6 +1,7 @@
 """Rushes: the open-source AI video editor."""
 
 import os
+import sys
 
 __version__ = "0.3.1"
 
@@ -10,3 +11,19 @@ __version__ = "0.3.1"
 LIBRARY_TELEMETRY_OFF = {"ORT_DISABLE_TELEMETRY": "1", "HF_HUB_DISABLE_TELEMETRY": "1"}
 for _name, _value in LIBRARY_TELEMETRY_OFF.items():
     os.environ.setdefault(_name, _value)
+
+# glibc can raise its mmap threshold to 32 MiB, stranding freed 4K frames in thread arenas.
+# Fix it before loading numeric libraries. Respect any allocator tuning supplied by the caller.
+if (
+    sys.platform == "linux"
+    and not any(k.startswith("MALLOC_") for k in os.environ)
+    and "glibc.malloc." not in os.getenv("GLIBC_TUNABLES", "")
+):
+    import ctypes
+
+    try:
+        _libc = ctypes.CDLL(None)
+        if hasattr(_libc, "gnu_get_libc_version"):
+            _libc.mallopt(-3, 1 << 20)  # M_MMAP_THRESHOLD
+    except (AttributeError, OSError):
+        pass

@@ -1944,3 +1944,136 @@ def test_stale_temporary_files_of_dead_writers_are_removed(tmp_path):
         (tmp_path / n).write_bytes(b"x")
     assert remove_stale_temps(tmp_path) == 2
     assert sorted(p.name for p in tmp_path.iterdir()) == sorted([f".0002.mkv.{live}.tmp", "0000.mkv", ".keep"])
+
+
+@ffmpeg_only
+@pytest.mark.parametrize("scenario", ["returns", "resume", "cached_later", "fallback", "first"])
+def test_matte_worker_reconnect_or_resume(ctx_factory, tmp_path, monkeypatch, scenario):
+    import io
+    import urllib.request
+
+    from rushes.engines import BoundEngine, Engines, Manifest
+    from rushes.engines import remote as rm
+    from rushes.engines.matte import MatteRes
+    from rushes.stages import matte as stage
+
+    main = _ramp_clip(tmp_path / "take.mp4")
+    mode = "fallback" if scenario == "fallback" else "wait"
+    ctx, _ = _ctx(ctx_factory, main, 2, [(0, 0.2), (0.3, 0.5), (0.6, 0.8)], **{"hardware.remote_busy": mode})
+    monkeypatch.setattr(stage, "PIPELINE_AHEAD", 0)
+    waits, finished, warnings, cpu = [], [], [], []
+    monkeypatch.setattr(ctx.events, "notice", lambda kind, msg: warnings.append((kind, msg)))
+    lost_at = 0 if scenario in ("first", "cached_later") else 9
+    returns = scenario == "returns"
+    client = rm.Client(rm.RemoteConfig("fake:", trusted=True), clock=lambda: sum(waits))
+    monkeypatch.setattr(client, "health_or_known", lambda: {})
+    alpha = tmp_path / "result.mkv"
+    write_alpha(alpha, [np.ones((90, 160), np.float32)] * 6, (160, 90), FPS)
+    result = MatteRes(alpha, 6)
+
+    class Fake:
+        manifest = Manifest("matte/test", "matte", "1", "MIT", "inproc", ("cuda", "cpu"), {}, unit="range")
+
+        def run(self, req, ctx):
+            cpu.append(req.f0)
+            return result
+
+    def worker(request, timeout):
+        if request.selector == "/v1/run":
+            msg = json.loads(request.data)
+            start = msg["req"]["fields"]["f0"]
+            if start == lost_at and not (returns and sum(waits) >= 60):
+                raise ConnectionRefusedError
+            finished.append(start)
+            reply = {"ok": True, "job": msg["job"], "res": rm.encode_value(result, {}, files_root=tmp_path)}
+            return io.BytesIO(json.dumps(reply).encode())
+        if request.selector.endswith("/files/result.mkv"):
+            return io.BytesIO(alpha.read_bytes())
+        return io.BytesIO(b"{}")  # input already present, ping or cleanup
+
+    monkeypatch.setattr(urllib.request, "urlopen", worker)
+
+    def select(*args, **kwargs):
+        if kwargs.get("remote") == "off":
+            return BoundEngine(Fake(), ("cpu",))
+        engine = rm.RemoteEngine(Fake(), client)
+        monkeypatch.setattr(engine._cancelled, "wait", waits.append)
+        return BoundEngine(engine, ("remote:cuda", "cpu"))
+
+    monkeypatch.setattr(Engines, "select", select)
+    if scenario == "cached_later":
+        select().run(MatteReq(main, 18, 24, FPS), ctx)
+    if scenario in ("resume", "cached_later"):
+        with pytest.raises(EngineError) as caught:
+            stage.matte(ctx)
+        error = caught.value
+        assert error.kind == "unavailable" and not error.fallback
+        assert "saved" in error.message and "Start the worker" in error.fix and "run again" in error.fix
+        assert sum(waits) == 180 and finished == ([0] if scenario == "resume" else [18])
+        returns = True
+    stage.matte(ctx)
+    assert waits[:3] == [1, 2, 4]
+    if scenario in ("first", "fallback"):
+        assert sum(waits) == 180 and cpu == [0, 9, 18]
+        assert any(kind == "warning" and "0.17" in msg and "min" in msg for kind, msg in warnings)
+    else:
+        assert not cpu and sorted(finished) == [0, 9, 18]
+
+
+def test_matte_keep_alive_stops_on_cancel(monkeypatch):
+    import io
+    import threading
+    import time
+
+    from rushes.engines import remote as rm
+
+    client = rm.Client(rm.RemoteConfig("", heartbeat_s=0.1))
+    engine = rm.RemoteEngine(fake_engine(), client)
+    pinged = threading.Event()
+    calls = []
+
+    def request(method, path, **kwargs):
+        calls.append((method, path))
+        pinged.set()
+        return io.BytesIO(b"{}")
+
+    monkeypatch.setattr(client, "_req", request)
+    with engine.keep_alive():
+        assert pinged.wait(2)
+        engine.cancel_all()
+        count = len(calls)
+        time.sleep(0.25)
+        assert calls == [("GET", "/v1/ping")] * count
+
+
+@ffmpeg_only
+@pytest.mark.skipif(not Path("/proc/self/statm").exists(), reason="needs Linux resident memory counters")
+def test_matte_memory_growth_across_small_pieces(ctx_factory, tmp_path, monkeypatch):
+    """Retaining all 20 pieces' dropout grids would grow RSS by ~190 MiB after piece two."""
+    import os
+    from types import SimpleNamespace
+
+    from rushes.engines import Engines
+    from rushes.engines.matte import MatteRes
+    from rushes.stages import matte as stage
+
+    main = _ramp_clip(tmp_path / "take.mp4", seconds=10)
+    ctx, _ = _ctx(ctx_factory, main, 10, [(i / 2, i / 2 + 0.4) for i in range(20)])
+    alpha = tmp_path / "alpha.mkv"
+    write_alpha(alpha, [np.ones((360, 640), np.float32)] * 12, (640, 360), FPS)
+    rss = []
+
+    def progress(**kwargs):
+        rss.append(int(Path("/proc/self/statm").read_text().split()[1]) * os.sysconf("SC_PAGE_SIZE"))
+
+    bound = SimpleNamespace(
+        backend="cpu",
+        engine=None,
+        manifest=fake_engine().manifest,
+        run=lambda req, ctx: MatteRes(alpha, 12),
+    )
+    monkeypatch.setattr(Engines, "select", lambda *args, **kwargs: bound)
+    monkeypatch.setattr(ctx.events, "progress", progress)
+    stage.matte(ctx)
+    assert len(rss) == 20
+    assert rss[19] - rss[1] < 64 * 2**20, rss

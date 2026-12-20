@@ -70,6 +70,7 @@ record, which qa lists. The policy is never part of a stage key: it changes when
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import hashlib
 import http.client
@@ -106,6 +107,7 @@ CHUNK_BYTES = 32 << 20
 SHA_RE = re.compile(r"^[0-9a-f]{64}$")
 TYPE_PREFIXES: tuple[str, ...] = ("rushes.",)  # request/result types a worker may import
 BUSY_MODES = ("wait", "fallback", "fail")
+RECONNECT_S = 180.0
 POLL_S = 60.0  # seconds between tries when a busy answer gives no retry_after
 # A job's lease outlives a stalled client (a machine thrashing on memory delayed its heartbeats past a 20 s lease
 # and failed a 4K matte 135 s into a piece); the worker allows up to 300 s. Heartbeats stay every 5 s.
@@ -137,6 +139,10 @@ def redact_url(text: str) -> str:
 
 
 # ------------------------------------------------------------------------------------------------- busy
+class WorkerDisconnected(EngineError):
+    """Transport loss, distinct from a worker that replied unavailable (busy, auth, model, etc.)."""
+
+
 class WorkerBusy(EngineError):
     """The worker is there but busy (its owner is using the GPU): ``unavailable``, with the worker's ``reason`` and
     ``retry_after`` (seconds, None when it did not say). `BusyPolicy` decides what a run does about it."""
@@ -547,8 +553,8 @@ class Client:
             return urllib.request.urlopen(req, timeout=timeout)  # noqa: S310 - scheme checked in config_from_env
         except urllib.error.HTTPError as e:
             raise self._http_error(e, method, path) from e
-        except (urllib.error.URLError, OSError, TimeoutError) as e:
-            raise EngineError(
+        except (urllib.error.URLError, OSError, http.client.HTTPException) as e:
+            raise WorkerDisconnected(
                 "unavailable",
                 redact_url(
                     f"remote worker {self.cfg.url} unreachable ({method} {path.split('?')[0]}): {getattr(e, 'reason', e)}"
@@ -578,7 +584,8 @@ class Client:
             return EngineError(kind, redact_url(f"remote worker: {msg}"))
         if e.code == 404 and method == "HEAD":
             return EngineError("bad_input", "not found")
-        return EngineError("unavailable", redact_url(f"remote worker {method} {path.split('?')[0]}: HTTP {e.code} {msg}"))
+        error = WorkerDisconnected if e.code in (502, 503, 504) else EngineError
+        return error("unavailable", redact_url(f"remote worker {method} {path.split('?')[0]}: HTTP {e.code} {msg}"))
 
     def now(self) -> float:
         return (self._clock or _clock)()
@@ -837,7 +844,10 @@ class Client:
                     final = off + len(chunk) >= size
                     q = urllib.parse.urlencode({"offset": off, **({"final": 1} if final else {})})
                     with self._req("PUT", f"/v1/blobs/{sha}?{q}", chunk, timeout=300) as r:
-                        r.read()
+                        try:
+                            r.read()
+                        except (OSError, http.client.HTTPException) as e:
+                            raise WorkerDisconnected("unavailable", "remote worker disconnected during upload") from e
                     off += len(chunk)
                     if final:
                         break
@@ -942,7 +952,7 @@ class Client:
                         redact_url(f"remote worker: {e.get('message') or 'failed without a message'}"),
                         fix=redact_url(e.get("fix") or ""),
                     )
-            raise EngineError("unavailable", "remote worker closed the connection before the result")
+            raise WorkerDisconnected("unavailable", "remote worker closed the connection before the result")
         finally:
             stop.set()
             if leased:
@@ -968,19 +978,17 @@ class Client:
         dst.parent.mkdir(parents=True, exist_ok=True)
         q = urllib.parse.quote(rel)
         with self._req("GET", f"/v1/jobs/{job}/files/{q}", timeout=300) as r, open(dst, "wb") as f:
-            for _ in self._broken_as_unavailable(iter(lambda: r.read(1 << 20), b""), "a download", write=f.write):
-                pass
+            for chunk in self._broken_as_unavailable(iter(lambda: r.read(1 << 20), b""), "a download"):
+                f.write(chunk)
+            if getattr(r, "length", None):
+                raise WorkerDisconnected("unavailable", "remote worker disconnected during download")
 
-    def _broken_as_unavailable(self, it: Iterator[Any], what: str, write: Callable[[Any], Any] | None = None) -> Iterator[Any]:
-        """Items of ``it``; a connection that breaks mid-stream (the worker was stopped, say because its machine
-        started a game) is ``unavailable``, so the run falls back to local backends instead of failing the stage."""
+    def _broken_as_unavailable(self, it: Iterator[Any], what: str) -> Iterator[Any]:
+        """Report a broken stream as unavailable, keeping local file errors separate."""
         try:
-            for item in it:
-                if write is not None:
-                    write(item)
-                yield item
+            yield from it
         except (OSError, http.client.HTTPException) as e:
-            raise EngineError(
+            raise WorkerDisconnected(
                 "unavailable", redact_url(f"remote worker connection broke during {what}: {type(e).__name__}: {e}")
             ) from e
 
@@ -990,6 +998,11 @@ class Client:
                 r.read()
         except (EngineError, OSError, http.client.HTTPException):
             pass  # the worker also deletes jobs nobody collected
+
+    def ping(self) -> None:
+        """Refresh last_request without probing models or changing the cached health answer."""
+        with self._req("GET", "/v1/ping", timeout=3):
+            pass
 
     def heartbeat_job(self, job: str) -> None:
         with self._req("POST", f"/v1/jobs/{job}/heartbeat", b"", timeout=10) as r:
@@ -1300,6 +1313,24 @@ class RemoteEngine:
         """Stop this wrapper's current and not-yet-posted jobs, including a call still uploading its blobs."""
         self.client.cancel_all(self._cancelled, reason)
 
+    @contextlib.contextmanager
+    def keep_alive(self) -> Iterator[None]:
+        """Keep the worker's idle timer fresh between jobs, even during long local frame processing."""
+        stop = threading.Event()
+
+        def ping() -> None:
+            while not stop.wait(max(0.1, self.client.cfg.heartbeat_s)) and not self._cancelled.is_set():
+                with contextlib.suppress(EngineError, OSError, http.client.HTTPException):
+                    self.client.ping()
+
+        thread = threading.Thread(target=ping, daemon=True, name="rushes-matte-ping")
+        thread.start()
+        try:
+            yield
+        finally:
+            stop.set()
+            thread.join(timeout=4)
+
     def _check_cancelled(self, ctx: EngineCtx) -> None:
         if self._cancelled.is_set() or ctx.cancelled():
             raise self.client._cancelled_here(self._cancelled, "the remote job was cancelled before it started")
@@ -1470,6 +1501,28 @@ class RemoteEngine:
         return call.result
 
     def _send_one(self, req: Any, ctx: EngineCtx, wait_s: int, timings: Any) -> Any:
+        """Retry only the interrupted matte transfer, keeping its prepared proxy and any finished peers."""
+        deadline = None
+        delay = 1.0
+        while True:
+            try:
+                if deadline is not None:
+                    self.client.ping()  # short timeout while offline, before attempting another large upload
+                return self._transfer(req, ctx, wait_s, timings, recheck=deadline is not None)
+            except WorkerDisconnected:
+                if self.manifest.family != "matte":
+                    raise
+                now = self.client.now()
+                if deadline is None:
+                    deadline = now + RECONNECT_S
+                    self.notify(f"Matte worker disconnected. Retrying for up to {RECONNECT_S:g} seconds.")
+                if now >= deadline:
+                    raise
+                self._cancelled.wait(min(delay, deadline - now))
+                self._check_cancelled(ctx)
+                delay = min(10.0, delay * 2)
+
+    def _transfer(self, req: Any, ctx: EngineCtx, wait_s: int, timings: Any, *, recheck: bool) -> Any:
         """Upload, run and download exactly one wire request (which may itself contain a tiny-piece batch)."""
         self._check_cancelled(ctx)
         m = self.manifest
@@ -1490,7 +1543,7 @@ class RemoteEngine:
             if timings is not None:
                 timings.add("upload", time.perf_counter() - t0)
 
-        upload(False)
+        upload(recheck)  # a restarted worker may no longer have our inputs
         msg = {
             "rushes_worker": PROTOCOL,
             "rushes_worker_minor": PROTOCOL_MINOR,

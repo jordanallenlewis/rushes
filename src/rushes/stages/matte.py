@@ -40,6 +40,7 @@ pixels over time. This keeps desk microphones and arms opaque without widening t
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import hashlib
 import importlib.util
@@ -69,12 +70,13 @@ from ..engines.matte import (
     write_alpha,
 )
 from ..engines.ports import FALLBACK_KINDS
+from ..engines.remote import RemoteEngine, WorkerDisconnected
 from ..media import fps_rational, probe, video_stream
 from ..picture import dropout
 from ..pipeline import Ctx, StageFailed, stage
 from ..pipeline import cancelled as run_cancelled
 from ..profiles import COARSE_MATTES
-from ..range_cache import DEFAULT_MAX_GB, RangeCache, default_root
+from ..range_cache import DEFAULT_MAX_GB, RangeCache, default_root, run_range
 from ..timeline import Piece, load_pieces, output_fps, video_tail_clone_frames
 from ..util import link_into_place, log, remove_stale_temps
 
@@ -716,6 +718,7 @@ def resolve_refine(value: str | None, engine_id: str) -> str:
 
 def _key_values(ctx: Ctx, values: dict) -> dict:
     """The stage key's profile values with ``matte.refine`` resolved for the engine in front; dropped when ``off``."""
+    values = {k: v for k, v in values.items() if k != "hardware.remote_busy"}  # policy only
     raw = values.get("matte.refine")
     skip = set(values.get("stages.skip") or [])
     consumer = ("bokeh" not in skip and values.get("bokeh.enabled")) or (
@@ -875,6 +878,7 @@ def _refine_piece(
         "plugins.allow",
         "hardware.accel",
         "hardware.remote",
+        "hardware.remote_busy",
         "hardware.remote_families",
         "cache.range_max_gb",
     ],
@@ -986,6 +990,49 @@ def matte(ctx: Ctx) -> None:
         log(f"matte: refine {method} over {bound.manifest.id} (matte.refine = {ctx.p('matte.refine', 'off')})")
     width, height = int(stream["width"]), int(stream["height"])
     fallback_lock = threading.Lock()
+    completed = threading.Event()
+
+    def request(s0: int, s1: int, stride: int) -> MatteReq:
+        return MatteReq(rush=rush_path, f0=s0, f1=s1, fps=out_fps, seed_mask=None, stride=stride, tail_clone=tail_clone)
+
+    def warn_fallback(backend: str) -> None:
+        frames = sum(item[3].frames for item in runnable)
+        minutes = frames / 0.17 / 60  # observed CPU throughput on a 4K interview
+        estimate = f"{math.ceil(minutes)} min" if minutes < 120 else f"{minutes / 60:.1f} hours"
+        ctx.events.notice(
+            "warning",
+            f"Running the matte locally on {backend}. Estimated CPU time for {frames} frames at 0.17 frames/s is {estimate}.",
+        )
+
+    def has_remote_work(active: BoundEngine) -> bool:
+        if completed.is_set():
+            return True
+        return active.manifest.unit == "range" and any(
+            run_range(active, request(item[5], item[6], item[10]), ctx, cache_only=True) is not None for item in runnable
+        )
+
+    def check_dropouts(key: str, s0: int, alphas: list[np.ndarray]) -> None:
+        """Scan as soon as this piece is final. A whole take of 640-wide float grids can exceed 10 GiB."""
+        repairs: dict[int, np.ndarray] = {}
+        measured = _dropouts(alphas, rush_path, s0, out_fps, tail_clone, repairs)
+        if repairs:
+            path = out_dir / f"{key}.mkv"
+            frames = recs[key]["frames"]
+            _repair_dropouts(path, repairs, out_fps, frames)
+            static, face = _frame_flags(rush, s0, frames, out_fps, offset)
+            alphas.clear()
+            stats, _ = _alpha_stats_samples(path, static, face, small=alphas)
+            recs[key].update(stats)
+            measured = _dropouts(alphas, rush_path, s0, out_fps, tail_clone)
+            ctx.events.notice(
+                "notice", f"matte: piece {key} had a dropout on frame(s) {sorted(repairs)}, put back after the scan"
+            )
+        recs[key].update(measured)
+        recs[key]["repaired_dropouts"] = sorted(repairs)  # audit: frames the finished-matte scan repaired
+        for d in recs[key]["dropouts"]:
+            log(f"matte: piece {key} frame {d['frame']} lost {100 * d['share']:.1f} % of the frame the camera still shows")
+
+    frame_pool = ThreadPoolExecutor(ctx.compute_threads(), thread_name_prefix="rushes-matte")
 
     def run_all(active: BoundEngine) -> None:
         nonlocal counts, foreground_record
@@ -993,7 +1040,6 @@ def matte(ctx: Ctx) -> None:
         foreground_record = None
         foreground_samples: list[np.ndarray] = []
         sample_plan = _foreground_sample_plan(work) if foreground_enabled else {}
-        small: dict[str, list[np.ndarray]] = {}
         if method != "off":
             counts = active.record(ctx).setdefault("refine_cache", {"hits": 0, "misses": 0})
         client = getattr(active.engine, "client", None) if active.backend.startswith("remote:") else None
@@ -1030,17 +1076,10 @@ def matte(ctx: Ctx) -> None:
                     src_t0=s0 / out_fps,
                 ):
                     limit = _pipeline_bytes(p.frames, width, height, overlap) if client is not None else matte_budget()
-                    with frame_budget(limit):
-                        req = MatteReq(
-                            rush=rush_path,
-                            f0=s0,
-                            f1=s1,
-                            fps=out_fps,
-                            seed_mask=None,
-                            stride=stride,
-                            tail_clone=tail_clone,
-                        )
-                        return active.run(req, ctx)
+                    with frame_budget(limit, frame_pool):
+                        result = active.run(request(s0, s1, stride), ctx)
+                        completed.set()  # includes range-cache hits and peers finishing out of order
+                        return result
 
         def stop_peers(future: Future) -> None:
             if future.cancelled():
@@ -1123,14 +1162,18 @@ def matte(ctx: Ctx) -> None:
                     hit, checks = _refine_piece(ctx, cache, rhash or "", rush_path, s0, s1, out_fps, dst, method, tail_clone)
                     counts["hits" if hit else "misses"] += 1
                 static, face = _frame_flags(rush, s0, p.frames, out_fps, offset)
-                small[key] = []
-                stats, sampled = _alpha_stats_samples(dst, static, face, sample_plan.get(key), small[key])
+                pending_mask = foreground_enabled and "camoverlay" in consumers
+                small = None if pending_mask else []
+                stats, sampled = _alpha_stats_samples(dst, static, face, sample_plan.get(key), small)
                 foreground_samples += sampled
                 recs[key] = {"engine": active.manifest.id, "backend": active.backend, "fps": out_fps, "frames": p.frames}
                 recs[key] |= {**scope, "src": [s0, s1], **stats}
                 if method != "off":
                     recs[key] |= {"refine": method, "refine_area_loss": checks["area_loss"]}
                     recs[key]["refine_blockiness"] = checks["blockiness"]
+                if small is not None:
+                    check_dropouts(key, s0, small)
+                    small.clear()
                 log(f"matte: piece {key} {p.frames} frames, stability {stats['stability']}, area {stats['area']}")
                 m = p.frames // 2 / out_fps
                 ctx.events.frame(
@@ -1144,7 +1187,7 @@ def matte(ctx: Ctx) -> None:
                 )
                 done = before + p.frames
                 ctx.events.progress(piece=ordinal, pieces=len(work), frames=done, fraction=done / max(1, total))
-            if foreground_enabled and foreground_samples:
+            if foreground_enabled:
                 assert cache is not None and rhash is not None
                 foreground_frames = _foreground_source_samples(rush_path, work, sample_plan, out_fps)
                 mask, foreground_record = _foreground_mask_cached(
@@ -1169,8 +1212,11 @@ def matte(ctx: Ctx) -> None:
                     static, face = _frame_flags(rush, s0, p.frames, out_fps, offset)
                     src = out_dir / f"{key}.mkv"
                     tmp = ctx.w("scratch") / f"foreground-{os.getpid()}-{key}.mkv"
-                    result = _stabilize_foreground(src, tmp, mask, (width, height), out_fps, static, face, small[key])
+                    small = []
+                    result = _stabilize_foreground(src, tmp, mask, (width, height), out_fps, static, face, small)
                     if result is None:
+                        _alpha_stats_samples(src, static, face, small=small)
+                        check_dropouts(key, s0, small)
                         continue
                     if result.pop("frames") != p.frames:
                         tmp.unlink(missing_ok=True)
@@ -1181,35 +1227,11 @@ def matte(ctx: Ctx) -> None:
                         )
                     _link(tmp, src)
                     rec.update(result)
+                    check_dropouts(key, s0, small)
                 log(
                     f"matte: static foreground mask from {foreground_record['samples']} samples, "
                     f"{foreground_record['pixels']} marked pixels ({foreground_record['cache']})"
                 )
-            for item in work:  # on the files as they are now, after every step that may change them
-                key = str(item[1])
-                if key not in small:
-                    continue
-                alphas, s0 = small.pop(key), int(item[5])
-                repairs: dict[int, np.ndarray] = {}
-                measured = _dropouts(alphas, rush_path, s0, out_fps, tail_clone, repairs)
-                if repairs:
-                    path = out_dir / f"{key}.mkv"
-                    frames = recs[key]["frames"]
-                    _repair_dropouts(path, repairs, out_fps, frames)
-                    static, face = _frame_flags(rush, s0, frames, out_fps, offset)
-                    alphas.clear()
-                    stats, _ = _alpha_stats_samples(path, static, face, small=alphas)
-                    recs[key].update(stats)
-                    measured = _dropouts(alphas, rush_path, s0, out_fps, tail_clone)
-                    ctx.events.notice(
-                        "notice", f"matte: piece {key} had a dropout on frame(s) {sorted(repairs)}, put back after the scan"
-                    )
-                recs[key].update(measured)
-                recs[key]["repaired_dropouts"] = sorted(repairs)  # audit: frames the finished-matte scan repaired
-                for d in recs[key]["dropouts"]:
-                    log(
-                        f"matte: piece {key} frame {d['frame']} lost {100 * d['share']:.1f} % of the frame the camera still shows"
-                    )
             pipeline_ok = True
         finally:
             if executor is not None:
@@ -1235,10 +1257,25 @@ def matte(ctx: Ctx) -> None:
                 remote_bound.local = None
                 remote_bound.notices = list(bound.notices)
             try:
-                run_all(remote_bound)
+                engine = remote_bound.engine
+                with engine.keep_alive() if isinstance(engine, RemoteEngine) else contextlib.nullcontext():
+                    run_all(remote_bound)
             except EngineError as error:
                 if error.kind not in FALLBACK_KINDS or not error.fallback:
                     raise
+                if (
+                    isinstance(error, WorkerDisconnected)
+                    and ctx.p("hardware.remote_busy", "wait") != "fallback"
+                    and has_remote_work(remote_bound)
+                ):
+                    stopped = EngineError(
+                        "unavailable",
+                        "The matte worker is unreachable, but finished pieces are saved.",
+                        fix="Start the worker and run again to continue from the saved pieces.",
+                        stage=ctx.stage,
+                    )
+                    stopped.fallback = False
+                    raise stopped from error
                 with fallback_lock:
                     local = bound.local or ctx.engines.select("matte", remote="off")
                     stage_rec = bound.record(ctx)
@@ -1252,11 +1289,15 @@ def matte(ctx: Ctx) -> None:
                         f"{bound.manifest.id}: {error.kind} on {bound.backend} ({error.message}); "
                         f"re-running every matte piece with {local.manifest.id} on {local.backend}"
                     )
+                    warn_fallback(local.backend)
                     bound = local
                     run_all(bound)
         else:
+            if any(n["kind"] in ("remote_busy", "remote_unused") for n in getattr(bound, "notices", ())):
+                warn_fallback(bound.backend)
             run_all(bound)
     finally:
+        frame_pool.shutdown(wait=True, cancel_futures=True)
         release_models()  # ONNX sessions are big (several GB on CPU): not kept past the stage
     if cache is not None:
         cache.gc()
