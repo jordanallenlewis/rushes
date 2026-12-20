@@ -132,3 +132,37 @@ def test_the_redacted_region_is_blurred_in_both_proxies(tmp_path):
             inside = img[int(h * 0.35) : int(h * 0.65), int(w * 0.35) : int(w * 0.65)]
             outside = img[: int(h * 0.2), :]
             assert inside.std() < 0.2 * outside.std(), (label, t, inside.std(), outside.std())
+
+
+@pytest.mark.parametrize("stream", ["video", "audio"])
+def test_compare_seeks_picture_and_scanned_voice_on_their_own_clocks(tmp_path, monkeypatch, stream):
+    ctx = _take(tmp_path)
+    ing = json.loads(ctx.w("ingest.json").read_text())
+    ing.update(offsets={"main": 1.0}, video_delays={"main": {"video_delay_ms": 250}})
+    ctx.w("ingest.json").write_text(json.dumps(ing))
+    calls = []
+    monkeypatch.setattr("rushes.select_compare.run", calls.append)
+    compare(ctx, rng=random.Random(1))
+    key = json.loads((ctx.w("compare") / "key.json").read_text())
+    pieces = json.loads((ctx.w("compare") / key["A"] / "work/edl.json").read_text())["pieces"]
+    for cmd, piece in zip(calls, pieces):
+        inputs = [i for i, arg in enumerate(cmd) if arg == "-i"]
+        if stream == "audio":
+            assert len(inputs) == 2 and str(cmd[inputs[1] + 1]) == str(ctx.w("voice.wav"))
+            assert [cmd[i + 1] for i, arg in enumerate(cmd) if arg == "-map"] == ["[v]", "1:a:0"]
+        i = inputs[stream == "audio"]
+        offset = 1.25 if stream == "video" else 0.0
+        assert float(cmd[i - 3]) == pytest.approx(piece["src0"] + offset, abs=0.0005)
+        assert float(cmd[i - 1]) == pytest.approx(piece["src1"] + offset, abs=0.0005)
+
+
+@pytest.mark.parametrize("failed", [False, True])
+def test_compare_refuses_unresolved_ocr(tmp_path, monkeypatch, failed):
+    ctx = _private_take(tmp_path)
+    ctx.profile.values["scan.ocr"] = True
+    hit = dict(kind="word", rule="word", match="sample", source="ocr", src_t=1.0)
+    result = ([], {"main": "failed"}) if failed else ([hit], {"main": "sampled"})
+    monkeypatch.setattr("rushes.stages.scan.ocr_frames", lambda *_: result)
+    with pytest.raises(RushesError) as err:
+        build_cuts(ctx)
+    assert err.value.stage == "scan"
