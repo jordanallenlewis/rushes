@@ -22,10 +22,14 @@ Rules, in order:
    whose floor would run into the next insert's phrase: it is dropped rather than flash by, unless the profile lets
    pictures run back to back (``min_gap_s`` 0): then it is a **montage** shot that cuts straight to the next picture
    (it ends where that one starts; no floor, never dropped for being short).
+   **Never against the words** (#694): where the span's sentence names known places or things (``PLACES``, and what
+   any insert ``shows``) and none the clip ``shows``, the clip is left out; a span ends before a later sentence like
+   that (or is left out when it then cannot be read). An insert without ``shows`` is not checked.
 3. **Merge.** Spans of one insert that overlap or sit within ``merge_gap_s`` of each other become one (at most
    ``max_s`` long).
 4. **Spacing.** In time order, a span is kept only ``min_gap_s`` or more after the previous kept span ends, and while
-   fewer than ``max_per_min`` spans start in the 60 s before it.
+   fewer than ``max_per_min`` spans start in the 60 s before it. A clip shows once per video (``clip_ids``: inserts
+   of one file are one clip) unless its insert sets ``repeat`` (or ``playback = "continue"``).
 5. **Vetoes** (edits.json ``broll``, from a review reject) come off last, so every other span keeps its place and id.
 
 After placement each span picks its **window** of the clip: ``at_s`` (a clip-time hint) first; else, with
@@ -99,7 +103,16 @@ INSERT_DEFAULTS = {
     "transition_s": None,
     "focus": None,
     "screen": None,
+    "shows": [],
+    "repeat": False,
 }
+# Names a span's words are checked against (#694), with every insert's ``shows``: places a clip of somewhere else
+# contradicts when the speaker names them and none of what the clip shows.
+PLACES = (
+    "Africa", "Alaska", "Alps", "Amazon", "Andes", "Antarctica", "Antarctic", "Arctic", "Asia", "Atlantic", "Australia",
+    "Europe", "Greenland", "Himalaya", "Indian Ocean", "Jupiter", "Mars", "Mediterranean", "North America", "North Pole",
+    "Pacific", "Rockies", "Sahara", "Saturn", "Siberia", "South America", "South Pole", "Southern Ocean", "Venus",
+)  # fmt: skip
 KINDS = ("data", "footage")
 WINDOWS = ("auto", "start", "end")
 PLAYBACK = ("restart", "continue")
@@ -122,6 +135,32 @@ def matches(tokens: list[str], words: list[str]) -> bool:
         return False
     *head, last = tokens
     return all(a == b for a, b in zip(head, words)) and words[len(tokens) - 1].startswith(last)
+
+
+def _said(name: list[str], words: list[str]) -> bool:
+    """Name tokens ``name`` against as many words: each equal, the last also with a plural or possessive ending."""
+    if not name or len(words) < len(name):
+        return False
+    *head, last = name
+    return all(a == b for a, b in zip(head, words)) and words[len(name) - 1] in (last, last + "s", last + "'s")
+
+
+def _same_name(a: str, b: str) -> bool:
+    """Two names for one thing: equal tokens, or one the other's prefix ("Antarctic" and "Antarctica")."""
+    x, y = phrase_tokens(a), phrase_tokens(b)
+    return bool(x and y) and (matches(x, y) or matches(y, x)) and len(x) == len(y)
+
+
+def contradiction(toks: list[str], a: int, b: int, names: list[str], shows: list[str]) -> list[str]:
+    """The ``names`` said in kept words ``toks[a..b]`` when none of them is one the clip ``shows`` (its metadata):
+    the words are about something else. Empty when nothing known is named, one named thing is shown, or the clip has
+    nothing on record (no ``shows``: never judged)."""
+    if not shows:
+        return []
+    said = [n for n in names if any(_said(phrase_tokens(n), toks[i : i + len(phrase_tokens(n))]) for i in range(a, b + 1))]
+    if not said or any(_same_name(n, s) for n in said for s in shows):
+        return []
+    return said
 
 
 @dataclass
@@ -185,6 +224,8 @@ def insert_cfg(raw: dict | None, measured: float | None = None) -> dict:
         c["transition_s"] = DATA_TRANSITION_S
     c["ease"] = "smooth" if data else "linear"
     c["data"] = data
+    c["shows"] = [str(x) for x in c["shows"] or [] if str(x).strip()]
+    c["repeat"] = bool(c["repeat"]) or c["playback"] == "continue"  # resuming across spans asks for more than one
     return c
 
 
@@ -345,6 +386,7 @@ def plan(
     reads: dict[str, float] | None = None,
     xfade: float = 0.2,
     details: dict[str, float] | None = None,
+    clip_ids: dict[str, str] | None = None,
     voice_lead: int = 0,
 ) -> Plan:
     """Place the B-roll spans of ``inserts`` (name -> settings) on the output of ``pieces`` (see the module rules).
@@ -354,8 +396,10 @@ def plan(
     clip's length in output frames (``continue`` playback carries the position across spans); ``reads``: each insert's
     measured read time (``read_time``, from its picture); ``xfade``: ``broll.transition_s``, the fade a span without its
     own ``transition_s`` gets (fades never count as read time); ``details``: each insert's measured picture detail
-    (``detail``), which lengthens its on-screen floor; ``voice_lead``: ``cut.voice_lead_frames``, which then places a
-    span's start instead of ``lead_s`` and ``join_guard_s`` (``rushes.voice_lead``)."""
+    (``detail``), which lengthens its on-screen floor; ``clip_ids``: the clip file each insert shows (inserts of one
+    file are one clip, shown once per video unless ``repeat``; by default each insert is its own clip); ``voice_lead``:
+    ``cut.voice_lead_frames``, which then places a span's start instead of ``lead_s`` and ``join_guard_s``
+    (``rushes.voice_lead``)."""
     c = {**DEFAULTS, **{k: v for k, v in (cfg or {}).items() if v is not None}}
     guard, lead, merge_gap = float(c["join_guard_s"]), float(c["lead_s"]), float(c["merge_gap_s"])
     min_gap, per_min = float(c["min_gap_s"]), float(c["max_per_min"])
@@ -378,6 +422,8 @@ def plan(
         nxt = [x for x in ch_starts if x > t + 1e-9]
         return nxt[0] if nxt else float(runtime)
 
+    # what a span's words may name (#694): the known places and everything an insert shows
+    names = sorted({*PLACES, *(x for v in inserts.values() for x in insert_cfg(v)["shows"])})
     # 1-2: every match becomes a candidate span
     cands: list[dict] = []
     for name in sorted(inserts):
@@ -408,8 +454,25 @@ def plan(
                 mx = max(ic["max_s"], need, floor)  # the fades never come out of the read time; nor below the floor
                 nfr = int((clip_frames or {}).get(name) or 0)
                 useful = (nfr / fps / (MIN_SPEED if ic["overrun"] == "slow" else 1.0)) if nfr else ic["max_s"]
+                # the words must not name something else (#694): its own sentence refuses it, a later one stops it
+                last = k + len(pt) - 1
+                while (
+                    last + 1 < len(kept)
+                    and sent_of.get(kept[last].i) is not None
+                    and sent_of.get(kept[last + 1].i) == sent_of.get(kept[last].i)
+                ):
+                    last += 1
+                against = contradiction(toks, c0, last, names, ic["shows"])
+                stop, stop_note = math.inf, ""
+                for _e, a, b in _sentences_after(kept, k + len(pt) - 1, sent_of):
+                    if kept[a].out0 > start + mx + 1e-9:
+                        break
+                    if said := contradiction(toks, a, b, names, ic["shows"]):
+                        stop = kept[a].out0
+                        stop_note = f"the words move on at {stop:.2f} s to {', '.join(said)}, which it does not show"
+                        break
                 if read > 0:
-                    limit = min(start + mx, chapter_end(start), float(runtime))  # output time
+                    limit = min(start + mx, chapter_end(start), float(runtime), stop)  # output time
                     more = _sentences_after(kept, k + len(pt) - 1, sent_of)
                     n_on = 0
                     while end - start < need - 1e-9 and n_on < len(more) and more[n_on][0] <= limit + 1e-9:
@@ -430,7 +493,7 @@ def plan(
                     if end - start < need - 1e-9 and end < limit - 1e-9:
                         end = start + need  # no sentence end in reach: pad to min_read_s
                         length += f"; padded to min_read_s ({read:g} s)"
-                limit = min(start + mx, chapter_end(start), float(runtime))
+                limit = min(start + mx, chapter_end(start), float(runtime), stop)
                 if end < start + floor - 1e-9:  # end on the next phrase boundary past the floor, never mid-phrase
                     snap = _boundary_after(kept, k + len(pt) - 1, start + floor, sent_of)
                     if snap is not None and snap <= limit + 1e-9:
@@ -439,6 +502,8 @@ def plan(
                     else:
                         end = start + floor
                         length += f"; padded to {floor_note}"
+                if end >= stop - 1e-9:
+                    length += f"; ends where {stop_note}"
                 end = min(end, limit)
                 f1 = min(total, round(end * fps))
                 f1 = min([f1, *(a for a, _b in gaps if f0 < a < f1)])
@@ -471,17 +536,22 @@ def plan(
                     cand["voice"] = VL.record(at, voice_lead, onset, before)
                 cand["key"] = [name, ms(w.src)]
                 cand["id"] = decision_key("broll", cand["key"])
+                if against:
+                    shown = ", ".join(ic["shows"])
+                    why = f"contradicts the words: they name {', '.join(against)}, the clip shows {shown}"
+                    out.dropped.append(cand | {"reason": why})
+                    continue
+                stopped = end >= stop - 1e-9  # the words moving on set its end
                 if f1 - f0 < round(floor * fps):
                     why = "the chapter, a section break or the video ends" if f0 < total else "no clean start before the end"
-                    out.dropped.append(cand | {"reason": f"cannot stay up {floor_note} inside its phrase: {why}"})
+                    out.dropped.append(
+                        cand | {"reason": f"cannot stay up {floor_note} inside its phrase: {stop_note if stopped else why}"}
+                    )
                     continue
                 if f1 - f0 < round(need * fps):
+                    why = stop_note if stopped else "the chapter or video ends"
                     out.dropped.append(
-                        cand
-                        | {
-                            "reason": f"shorter than min_read_s ({read:g} s) fully visible, too quick to read: the chapter "
-                            "or video ends"
-                        }
+                        cand | {"reason": f"shorter than min_read_s ({read:g} s) fully visible, too quick to read: {why}"}
                     )
                     continue
                 cand["reason"] = f"{phrase!r} spoken at {w.out0:.2f} s; runs {cand['length']}"
@@ -538,8 +608,9 @@ def plan(
             continue
         merged.append(x)
     merged.sort(key=lambda x: (x["f0"], x["insert"]))
-    # 4: spacing and the per-minute cap, in time order
+    # 4: spacing and the per-minute cap, in time order; a clip shows once per video unless its insert repeats (#694)
     taken: list[dict] = []
+    shown: dict[str, dict] = {}
     for x in merged:
         prev = taken[-1] if taken else None
         if prev is not None and x["f0"] < prev["f1"]:
@@ -551,7 +622,16 @@ def plan(
         if per_min > 0 and sum(x["f0"] - t["f0"] < WINDOW_S * fps for t in taken) + 1 > per_min:
             out.dropped.append(x | {"reason": f"over broll.max_per_min ({per_min:g} per minute)"})
             continue
+        clip = str((clip_ids or {}).get(x["insert"]) or x["insert"])
+        if clip in shown and not insert_cfg(inserts[x["insert"]])["repeat"]:
+            first = shown[clip]
+            out.dropped.append(
+                x | {"reason": f"already shown at {first['out0']:.2f} s ({first['id']}): a clip shows once per video "
+                     "(repeat = true allows more)"}
+            )  # fmt: skip
+            continue
         taken.append(x)
+        shown.setdefault(clip, x)
 
     # 5: review vetoes and changes last, so every other span keeps its place and id
     def set_in_review(v: dict) -> bool:

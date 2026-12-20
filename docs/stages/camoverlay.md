@@ -50,6 +50,10 @@ the camera instead.
   fades with it (the span's `fade_in` / `fade_out` and curve as the overlay's alpha fade), so it never hangs over the
   dissolve at full opacity; it pops on its own only where the shot cuts to another shot. The overlay names its
   B-roll (`broll`) and qa's `broll_overlays_fade` gate checks the two opacities match on every frame of the fade.
+  The card keeps off the clip's own text (#694): with an OCR engine (the `ocr` extra), each span's clip is read where
+  a card can sit (`rushes.broll_text`), a corner whose card would cover a legend or a label scores as fully busy, so
+  the corner choice takes the side without text, and a span where the chosen corner still covers text gets no card
+  (`pieces.<id>.skipped`). `text_probe` in `camoverlay.json` says how the clips were read (`"none"`: not checked).
 - **Animation**: every appearance pops in and out over `morph_s` (box styles grow from 92 % and fade; the cut-out rises from
   and sinks below the bottom edge). A deliberate consistent-placement change travels between corners with cubic
   easing and no scale pulse. Screen cuts change only the screen reframe in `moves.json`; they never resize the camera.

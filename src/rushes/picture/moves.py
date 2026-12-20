@@ -24,7 +24,9 @@ can get a short soft dissolve (``_soften``); qa's ``moves_cut_step`` fails a cut
 
 A jump cut no move changes the framing across gets a **cut cover** (the quiet category, ``COVER_KINDS``, id prefix
 ``cover:``; never animated, no SFX, outside ``max_per_min`` and ``min_gap_s``). A visible face jump gets a static
-reframe or a clean cut. Only closely matching face boxes may dissolve on the same rush. Screen-main cuts
+reframe or a clean cut. Only closely matching face boxes may dissolve on the same rush, and only where the body did
+not move (``cfg["join_motion"]``, ``pose_distance`` over ``POSE_MATCH``: a straight cut); a big pose jump
+(``POSE_JUMP``) gets the static reframe like a big face jump (#695). Screen-main cuts
 alternate a subtle screen reframe and, when visible, pulse the camera overlay; without safe scale headroom they
 crossfade. A jump the face does not make (under ``SEE_PX``) stays as it is, with the reason in ``cuts``. qa's
 ``moves_jump_cuts`` only checks cuts with no exemption and no dissolve. Each move's ``reason`` quotes the moment
@@ -82,6 +84,11 @@ SOFT_FRAMES = 4  # that dissolve's frames (2 when a piece beside the cut is too 
 MORPH_MAX_PX = MATCH_PX  # above this face jump a plain crossfade ghosts two faces: no morph (a cover or a clean cut instead)
 MORPH_PER_MIN = 6  # at most this many morph cuts in any 60 s of the edit, so a minute of A-roll never shimmers throughout
 MORPH_FRAMES = 8  # a morph cut: the frames around a visible jump nothing else covers are blended over this many
+# the body across a cut (#695, ``cfg["join_motion"]``: ``pose_distance`` of the frames either side of the join): a
+# dissolve mixes them, so where the hands, arms or shoulders moved it shows two poses at once (ghosted hands)
+POSE_STEP = 24  # a pixel whose luma (0..255, small gray frames) changes by more than this has moved
+POSE_MATCH = 0.03  # over this share of the picture moved, no dissolve: a straight cut is cleaner
+POSE_JUMP = 0.08  # from this share on the pose visibly jumps: a deliberate punch-in (static reframe) when there is room
 MIN_GLIDE_S = 1.5  # a framing change that is not deliberate is a slow move over at least this long, never a step
 DELIBERATE_STEP = 0.12  # qa report: a scale step under this at a visible jump reads as an accident, not a new shot
 MAX_CUT_STEP = 0.07  # qa: a larger instant scale step at a cut reads as a jolt (the old 1.10x punch stepped 0.10)
@@ -307,6 +314,7 @@ def plan(
 
     # Older callers supplied only face tracks. The stage always supplies an explicit set, even when empty.
     screens = set(cfg["screen_pieces"]) if "screen_pieces" in cfg else None
+    motion = {int(k): v for k, v in (cfg.get("join_motion") or {}).items() if v is not None}  # #695, by piece index
     info = []
     for k, p in enumerate(pieces):
         a, b = float(p["src0"]), float(p["src1"])
@@ -327,7 +335,7 @@ def plan(
         o0, o1 = float(p["out0"]), float(p["out1"])
         chapter = k > 0 and any(o0 - 1e-6 <= t < o1 for t in chap_t)
         info.append({"k": k, "box": box, "frontal": frontal, "kind": kind, "after": after, "chapter": chapter, "words": pw,
-                     "a": a, "b": b, "o0": o0, "o1": o1, "edge0": edge0, "edge1": edge1})  # fmt: skip
+                     "a": a, "b": b, "o0": o0, "o1": o1, "edge0": edge0, "edge1": edge1, "body": motion.get(k)})  # fmt: skip
 
     # what is said (salience) and how (prosody): every scored sentence is a moment; the salient ones drive the moves
     moments = _moments(S_of, sal, pro)
@@ -530,8 +538,9 @@ def plan(
             continue
         left = zoom_box(a, sc[f - 1], cx[f - 1], cy[f - 1])
         right = zoom_box(b, sc[f], cx[f], cy[f])
-        if not (_boxes_match(a, b) and _boxes_match(left, right)):
-            clean.add(f)
+        body = _body(info, k)
+        if not (_boxes_match(a, b) and _boxes_match(left, right)) or (body is not None and body > POSE_MATCH):
+            clean.add(f)  # displaced faces, or a moved body (#695): no dissolve of any kind mixes the two
     kept_d = []
     for d in dissolves:
         hid = opaque_cut(d["f"])
@@ -599,6 +608,8 @@ def plan(
         cut = {"f": f, "out": _round(pieces[k]["out0"]), "exempt": why, **({"screen": True} if screen_cut else {})}
         if i["kind"] == "face" and prev["kind"] == "face":
             cut["jump_px"] = round(_face_jump(prev["edge1"], i["edge0"]), 1)
+            if _body(info, k) is not None:
+                cut["pose"] = round(float(_body(info, k)), 4)  # the measured body move that picked the treatment
         if f in dis_at and why is None:
             cut["cover"] = "dissolve"
             cut["coverage"] = "crossfade" if screen_cut else "dissolve"
@@ -739,7 +750,7 @@ def _plan_flow(out, pieces, info, moves, chosen, fps, S, cap, head, taken, per_m
         if k < 1 or info[k - 1]["kind"] != "face" or info[k]["kind"] != "face":
             return False, False
         d = _face_jump(info[k - 1]["edge1"], info[k]["edge0"])
-        forced = bool(info[k]["after"])
+        forced = bool(info[k]["after"]) or (_body(info, k) or 0.0) >= POSE_JUMP  # a big pose jump counts too (#695)
         return d >= SEE_PX or forced, d >= STATIC_PX or forced
 
     def step_at(f: int) -> float:
@@ -1015,6 +1026,28 @@ def _soften(out, pieces, tracks, moves, skip, fps, frames, opaque, vetoed, rev_o
 # ------------------------------------------------------------------------------------------------ cut covers
 
 
+def pose_distance(a, b) -> float | None:  # noqa: ANN001 - two (h, w) gray uint8 frames
+    """How far the speaker's pose moves across a join (#695): the share of the picture whose luma changes by more than
+    ``POSE_STEP`` between the last frame before the cut ``a`` and the first after it ``b`` (small gray frames of a
+    fixed camera, so what moves is the speaker: hands, arms, head). None when the two cannot be compared."""
+    import numpy as np  # noqa: PLC0415
+
+    x, y = np.asarray(a, dtype=np.int16), np.asarray(b, dtype=np.int16)
+    if x.shape != y.shape or x.ndim != 2 or not x.size:
+        return None
+    return round(float((np.abs(x - y) > POSE_STEP).mean()), 4)
+
+
+def _body(info: list[dict], k: int) -> float | None:
+    """The measured pose distance at the cut into piece ``k`` (``pose_distance``), None when unmeasured."""
+    v = info[k].get("body")
+    return None if v is None else float(v)
+
+
+def _body_why(body: float) -> str:
+    return f"the body moves at the cut ({body:.0%} of the picture changes), so a dissolve would ghost two poses"
+
+
 def _box_gap(a: list[float], b: list[float]) -> float:
     """The largest displacement of any of the four edges of two face boxes, in pixels at 1080p."""
     x, y, w, h = a
@@ -1175,6 +1208,10 @@ def _morph_cuts(
         if delta < SEE_PX and not i["after"]:
             continue
         gap = _join_gap(pieces, tracks, k)  # the largest move of any face-box edge, as the soft cuts measure it
+        body = _body(info, k)
+        if body is not None and body > POSE_MATCH:
+            out.considered.append(_skip(pieces[k], "dissolve", f"no morph cut: {_body_why(body)}; the cut stays clean"))
+            continue
         if gap is None or gap > MORPH_MAX_PX:
             why = (
                 "the pose across the cut is unmeasured" if gap is None
@@ -1296,23 +1333,31 @@ def _plan_covers(out, pieces, info, moves, fps, frames, S, cap, head):  # noqa: 
             continue  # the framing already changes across this cut
         delta = _face_jump(prev["edge1"], i["edge0"])
         forced = i["after"]  # a retake / filler / false start was cut here: covered whatever the jump
-        if delta < SEE_PX and not forced:
+        body = _body(info, k)
+        big = body is not None and body >= POSE_JUMP  # the pose jumps (gesture, posture) however still the face is
+        if delta < SEE_PX and not forced and not big:
             seen[k] = f"no visible jump (the face moves {delta:.0f} px at 1080p)"
             continue
         p = pieces[k]
         nxt_clash = k + 1 < n and k + 1 in fixed and abs(start[k + 1] - cov) < MIN_STEP - 1e-9
         room = static_ok and k not in fixed and not nxt_clash and abs(cov - end[k - 1]) >= MIN_STEP - 1e-9
-        score = min(1.0, delta / (2 * STATIC_PX))
-        if delta >= STATIC_PX and room:
+        score = min(1.0, max(delta / (2 * STATIC_PX), (body or 0.0) / (2 * POSE_JUMP)))
+        if (delta >= STATIC_PX or big) and room:
             c = _centre(i["box"], cov)
-            why = f"static reframe {cov:.2f}x: the face jumps {delta:.0f} px at the cut (1080p)" + (
-                f"; a {forced} was cut here" if forced else ""
-            )
+            what = f"the face jumps {delta:.0f} px at the cut (1080p)" if delta >= STATIC_PX else ""
+            if big:
+                what += ("; " if what else "") + f"the body moves at the cut ({body:.0%} of the picture changes)"
+            why = f"static reframe {cov:.2f}x: {what}" + (f"; a {forced} was cut here" if forced else "")
             m = _move("cut-cover", k, p, int(p["f0"]), int(p["f1"]), cov, cov, c, c, "hold", why, score, head)
             m["cover"], m["jump_px"] = "static", round(delta, 1)
+            if body is not None:
+                m["pose"] = round(body, 4)
             covers.append(m)
             fixed.add(k)
             start[k] = end[k] = cov
+            continue
+        if body is not None and body > POSE_MATCH:  # a dissolve here would show two poses: a straight cut
+            seen[k] = f"clean cut: {_body_why(body)}" + ("" if room else "; no room for a reframe")
             continue
         f = int(p["f0"])
         if int(p["f1"]) - f < 3 or int(pieces[k - 1]["f1"]) - int(pieces[k - 1]["f0"]) < 3:  # a run too short to mix

@@ -220,12 +220,11 @@ def _inputs(ctx: Ctx) -> list:
     from .layout import layout_input  # noqa: PLC0415
 
     voice = [ctx.w("voice.wav")] if ctx.w("voice.wav").exists() else []  # the delivery cues read the voice track
-    source = []
-    if str(ctx.p("screen.reframe", "auto")) != "off":
-        ing = _read(ctx, "ingest") or {}
-        p = Path(str(ing.get("main") or ""))
-        if p.is_file():
-            source = [p]
+    source = []  # the main rush: screen reframing reads it, and so does the pose at every join (join_motion)
+    ing = _read(ctx, "ingest") or {}
+    p = Path(str(ing.get("main") or ""))
+    if p.is_file():
+        source = [p]
     return (
         [ctx.w(f"{n}.json") for n in INPUTS]
         + voice
@@ -275,6 +274,38 @@ def _decode_screen_frame(path: Path, t: float, size: tuple[int, int], proxy: boo
         log(f"moves: screen sample at {t:.2f}s failed ({type(e).__name__}); skipped")
         return None
     return Image.frombytes("RGB", (w, h), raw) if len(raw) == w * h * 3 else None
+
+
+POSE_W = 160  # the frames either side of a join are compared this wide, in gray (#695)
+
+
+def join_motion(ing: dict, pieces: list[dict], fps: float, src: tuple[int, int], skip: set[int]) -> dict[int, float]:
+    """``{piece k: pose distance at the cut into k}`` (``rushes.picture.moves.pose_distance``) for every join of two
+    main-rush pieces, the screen pieces ``skip`` aside: the last frame before the cut against the first after it, so
+    the planner never dissolves across a moved body and covers a big pose jump. A frame that cannot be read leaves
+    its join unmeasured."""
+    path = Path(str(ing.get("main") or ""))
+    if not path.is_file():
+        return {}
+    off = video_offset_s(ing, "main")
+
+    def gray(t: float):  # noqa: ANN202
+        img = _decode_screen_frame(path, t + off, src, True)
+        if img is None:
+            return None
+        h = max(2, round(img.height * POSE_W / img.width / 2) * 2)
+        return np.asarray(img.convert("L").resize((POSE_W, h), Image.Resampling.BOX))
+
+    out: dict[int, float] = {}
+    for k in range(1, len(pieces)):
+        a, b = pieces[k - 1], pieces[k]
+        if {k - 1, k} & skip or str(a.get("rush", "main")) != "main" or str(b.get("rush", "main")) != "main":
+            continue
+        fa, fb = gray(max(float(a["src0"]), float(a["src1"]) - 1 / fps)), gray(float(b["src0"]))
+        d = M.pose_distance(fa, fb) if fa is not None and fb is not None else None
+        if d is not None:
+            out[k] = d
+    return out
 
 
 def _candidate_points(pieces: list[dict], screen_pieces: set[int]) -> list[dict]:
@@ -606,7 +637,7 @@ def screen_plan(
     outputs=["work/moves.json", "work/screen.json"],
     needs=[*(f"work/{n}.json" for n in (*INPUTS, "broll", "cards", "layout")), "work/voice.wav"],
     writes=["work/edits_moves.json"],
-    version=4,
+    version=5,
     tool="ffmpeg",
 )
 def moves(ctx: Ctx) -> None:
@@ -645,6 +676,8 @@ def moves(ctx: Ctx) -> None:
     screen_doc, screen_moves, screen_pieces = screen_plan(ctx, ing, edl, an, words, head, src, fps)
     cfg["screen_main"] = bool(screen_pieces)
     cfg["screen_pieces"] = sorted(screen_pieces)
+    if faces is not None:  # the body across each face cut picks cut, dissolve or punch-in (#695)
+        cfg["join_motion"] = join_motion(ing, edl["pieces"], fps, src, set(screen_pieces))
     sal = _read(ctx, "salience")
     pro = delivery(ctx, sentences, words) if style != "off" and faces is not None and sal is not None else None
     plan = M.plan(

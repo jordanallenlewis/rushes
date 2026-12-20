@@ -81,8 +81,18 @@ with audio is muted (`muted = true`).
 3. **Merge.** Spans of one insert that overlap, or sit within `broll.merge_gap_s` of each other, become one span (at
    most `max_s` long; a data span at most the clip's length or `min_read_s`, whichever is longer). A later mention
    extends the span to the end of its own sentence.
+   **Never against the words** (#694). An insert's `shows` lists the places and things its clip depicts
+   (`shows = ["Greenland", "Arctic"]`). The names a span's words are checked against are the continents, oceans,
+   poles, big regions and planets of `rushes.broll.PLACES`, plus everything any insert `shows`. Where the span's own
+   sentence names some of them and none the clip shows, the clip is left out ("contradicts the words"). A span that
+   would run on into a sentence like that (a data visual staying up its read time, or a span padded to its floor)
+   ends where that sentence starts, or is left out when it can no longer be read. Naming a shown place next to
+   another one is no contradiction. An insert without `shows` is not checked.
 4. **Spacing.** Spans are kept in time order. A span is kept only if it starts at least `broll.min_gap_s` after the
    previous kept span ends, and while fewer than `broll.max_per_min` spans start in the 60 s before it.
+   **Once per video** (#694). A clip shows once: a later span of a clip already kept is left out ("already shown"),
+   unless its insert sets `repeat = true` or `playback = "continue"` (resuming across spans asks for more than one).
+   Inserts whose files are the same clip count as one clip.
 5. **Vetoes.** Review vetoes (edits.json `broll`) come off last, so rejecting one span removes exactly that id; every
    other span keeps its place and id.
    **Butt joins.** Two kept spans less than 1 s apart (`FLASH_S`) would only flash the speaker:

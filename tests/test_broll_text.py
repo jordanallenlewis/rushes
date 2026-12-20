@@ -70,6 +70,21 @@ def test_cues_over_text_lift_together_clear_of_it():
     assert cues[2]["baseline"] == CFG["position"] and "text_overlap" not in cues[2]  # not over the B-roll
 
 
+def test_a_lift_clears_the_chart_text_above_the_axis_too():
+    """#694: lifting a cue just over the axis labels must not land it on the legend or data labels above them."""
+    spans = [{"out0": 10.0, "out1": 14.0}]
+    axis = [b for _, b, _ in AXIS]
+    probe = [placed(10.0, 11.0)]
+    lift_for_text(probe, spans, {0: axis}, lambda a, b: [], CFG, W, H)
+    top = probe[0]["box"][1]  # where the cue lands clear of the axis alone
+    legend = (0.47, top + 0.004, 0.1, 0.015)  # a legend row right there, in the cue's columns
+    cues = [placed(10.0, 11.0)]
+    lift_for_text(cues, spans, {0: [*axis, legend]}, lambda a, b: [], CFG, W, H)
+    c = cues[0]
+    assert c["text_overlap"] == 0.0 and "warning" not in c, c
+    assert c["box"][1] + c["box"][3] <= legend[1] and c["baseline"] < probe[0]["baseline"]  # above the legend too
+
+
 def test_text_beside_the_captions_moves_nothing():
     cues = [placed(10.0, 11.0)]
     side = [(0.02, 0.86, 0.15, 0.03)]  # a date in the corner
@@ -162,3 +177,26 @@ def test_names_in_the_broll_are_read_with_its_text(monkeypatch, tmp_path):
     monkeypatch.setattr(bt, "frame_reader", lambda: lambda path, seconds: [Image.new("L", (W, H))])
     text, names = _read_broll_text([{"out0": 0.0, "out1": 2.0, "clip": str(clip)}])
     assert names == ["ICESat"] and len(text[0]) == 4
+
+
+def test_the_presenter_inset_keeps_off_a_legend_in_the_broll():
+    """#694: the camera card over a B-roll span takes the corner without text, and hides when both have some."""
+    from rushes.broll_text import covers_text
+    from rushes.picture import camoverlay as C
+    from rushes.stages.camoverlay import avoid_text
+
+    cards = {"right": (0.72, 0.62, 0.25, 0.25), "left": (0.03, 0.62, 0.25, 0.25)}
+    legend = (0.8, 0.7, 0.12, 0.03)  # the chart's legend, under the right card
+    assert covers_text(cards["right"], [legend]) and not covers_text(cards["left"], [legend])
+    assert not covers_text(cards["right"], [(0.4, 0.2, 0.1, 0.03)])  # text elsewhere in the frame
+    groups = [{"t0": 0.0, "t1": 6.0}, {"t0": 20.0, "t1": 26.0}]
+    calm = {"right": [0.0, 0.0], "left": [0.0, 0.0]}
+    scores = avoid_text(calm, cards, [[legend], []])
+    assert scores == {"right": [1.0, 0.0], "left": [0.0, 0.0]} and calm["right"] == [0.0, 0.0]
+    cfg = {"corner": "auto", "busy": 0.05, "calm_ratio": 0.5, "min_dwell": 4.0, "hide_busy": 0.25, "morph_s": 0.35}
+    assert C.choose_corners(groups, scores, cfg)[0] == "left"  # off the legend
+    take_wide = C.corner_decisions(groups, scores, {**cfg, "consistent": True, "busy": float("inf")})
+    assert {d["corner"] for d in take_wide} == {"left"}  # one corner for the take, the one without text
+    both = avoid_text(calm, cards, [[legend, (0.1, 0.7, 0.1, 0.03)], []])
+    assert both["right"][0] == both["left"][0] == 1.0
+    assert C.choose_corners(groups, both, cfg)[0] == "hidden"  # nowhere clear: no card over that chart

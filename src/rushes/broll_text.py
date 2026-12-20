@@ -47,11 +47,12 @@ def sample_offsets(duration: float) -> list[float]:
     return [round(edge + k * (duration - 2 * edge) / (n - 1), 3) for k in range(n)]
 
 
-def text_in_frame(img, ocr: Callable) -> list[Box]:  # noqa: ANN001
-    """Normalised boxes of the text tokens in the lower part of ``img`` (a PIL image), read by ``ocr(img) -> (boxes,
-    engine)`` (``rushes.screen.ocr_boxes``: pixel boxes ``[x, y, w, h]`` with their ``text``)."""
+def text_in_frame(img, ocr: Callable, region: float = TEXT_REGION) -> list[Box]:  # noqa: ANN001
+    """Normalised boxes of the text tokens in the lower part of ``img`` (a PIL image; below ``region`` of its height),
+    read by ``ocr(img) -> (boxes, engine)`` (``rushes.screen.ocr_boxes``: pixel boxes ``[x, y, w, h]`` with their
+    ``text``)."""
     W, H = img.size
-    top = int(H * TEXT_REGION)
+    top = int(H * max(0.0, min(1.0, region)))
     boxes, _engine = ocr(img.crop((0, top, W, H)))
     cand = []
     for b in boxes:
@@ -80,9 +81,11 @@ def text_rows(boxes: Sequence[dict]) -> list[str]:
     return [" ".join(str(b["text"]) for b in sorted(r, key=lambda b: b["box"][0])) for r in rows]
 
 
-def span_text(spans: Sequence[dict], read: Callable[[Path, list[float]], list], ocr: Callable) -> dict[int, list[Box]]:
+def span_text(
+    spans: Sequence[dict], read: Callable[[Path, list[float]], list], ocr: Callable, region: float = TEXT_REGION
+) -> dict[int, list[Box]]:
     """``{span index: text boxes}`` for every B-roll span with a rendered ``clip``: the union of the text found in its
-    sampled frames (``sample_offsets``; ``read(clip, seconds) -> [PIL images]``)."""
+    sampled frames (``sample_offsets``; ``read(clip, seconds) -> [PIL images]``) below ``region`` of the frame."""
     out: dict[int, list[Box]] = {}
     for k, s in enumerate(spans):
         clip = Path(str(s.get("clip") or ""))
@@ -90,7 +93,7 @@ def span_text(spans: Sequence[dict], read: Callable[[Path, list[float]], list], 
             continue
         found: list[Box] = []
         for img in read(clip, sample_offsets(float(s["out1"]) - float(s["out0"]))):
-            found += text_in_frame(img, ocr)
+            found += text_in_frame(img, ocr, region)
         out[k] = found
     return out
 
@@ -123,13 +126,25 @@ def lift_for_text(
         if not cues or not boxes:
             continue
         x0, x1 = min(p["box"][0] for p in cues), max(p["box"][0] + p["box"][2] for p in cues)
-        band_top = min(p["box"][1] for p in cues)
-        hits = [t for t in boxes if t[0] < x1 and x0 < t[0] + t[2] and t[1] + t[3] > band_top - TEXT_MARGIN]
-        if not hits:
-            continue
-        top = min(t[1] for t in hits)
-        # the baseline whose box bottom sits TEXT_MARGIN above the text, for the tallest box among the span's cues
-        need[k] = min(top - TEXT_MARGIN - (p["box"][1] + p["box"][3] - float(p["baseline"])) for p in cues)
+        cols = [t for t in boxes if t[0] < x1 and x0 < t[0] + t[2]]
+        # Every pass clears the text at or under the band where it now sits: a lift over a chart's axis can land the
+        # band on its legend or data labels, so it rises again until none meets it (or past MAX_LIFT: the warning).
+        base: float | None = None
+        while True:
+            band_top = min(p["box"][1] + (0.0 if base is None else base - float(p["baseline"])) for p in cues)
+            hits = [t for t in cols if t[1] + t[3] > band_top - TEXT_MARGIN]
+            if not hits:
+                break
+            top = min(t[1] for t in hits)
+            # the baseline whose box bottom sits TEXT_MARGIN above the text, for the tallest box among the span's cues
+            nb = min(top - TEXT_MARGIN - (p["box"][1] + p["box"][3] - float(p["baseline"])) for p in cues)
+            if base is not None and nb >= base - EPS:
+                break
+            base = nb
+            if default - base > MAX_LIFT + EPS:
+                break
+        if base is not None:
+            need[k] = base
     lifted = 0
     for p in placed:
         ks = [k for k in text if over(p, spans[k])]
@@ -149,6 +164,13 @@ def lift_for_text(
                 lifted += 1
         p["text_overlap"] = round(max(text_overlap(p["box"], text.get(k, [])) for k in ks), 4)
     return lifted
+
+
+def covers_text(card: Box, text: Sequence[Box]) -> bool:
+    """Whether a floating card (the presenter inset over a B-roll span, #694) would cover any of the clip's ``text``
+    (a legend, a label), each box grown by ``TEXT_MARGIN`` on every side."""
+    pad = TEXT_MARGIN
+    return any(intersection(card, (t[0] - pad, t[1] - pad, t[2] + 2 * pad, t[3] + 2 * pad)) > EPS for t in text)
 
 
 def card_blocks(spans: Sequence[dict], text: dict[int, list[Box]], t0: float, t1: float) -> list[tuple[float, float, Box]]:

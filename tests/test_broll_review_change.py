@@ -15,7 +15,7 @@ from rushes.timeline import frame_pieces
 
 from .test_broll import FPS, _sents, _words
 
-INS = {"w": {"kind": "footage", "phrases": ["warming"], "min_s": 4.0, "max_s": 6.0}}
+INS = {"w": {"kind": "footage", "phrases": ["warming"], "min_s": 4.0, "max_s": 6.0, "repeat": True}}
 CFG = {"min_gap_s": 5.0, "max_per_min": 4}
 
 

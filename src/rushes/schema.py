@@ -1200,7 +1200,10 @@ SPEC: dict[str, dict[str, tuple]] = {
             "out when no provider can make it. focus: [x, y, w, h] in clip pixels, the part of a screen recording "
             "that matters; the picture pushes in on it (broll.focus_fill) clear of the caption band (a <clip>.focus.json "
             "sidecar of {t, x, y, w, h} entries gives a track instead; this box wins); screen: flat, tilt or fan, this "
-            "insert's entry (default broll.screen).",
+            'insert\'s entry (default broll.screen); shows: the places and things the clip shows (e.g. ["Greenland", '
+            '"Arctic"]): where the words name known places or what another insert shows and none of these, the clip is '
+            "left out, and a span stops before such a sentence (empty = not checked); repeat: the clip may show more "
+            "than once per video (default false; playback continue implies it; inserts of one file are one clip).",
             {
                 "additionalProperties": {
                     "type": "object",
@@ -1225,6 +1228,8 @@ SPEC: dict[str, dict[str, tuple]] = {
                         "layout": {"type": S, "enum": ["screen+cam", "screen"]},
                         "focus": {"type": L, "items": {"type": F, "minimum": 0}, "minItems": 4, "maxItems": 4},
                         "screen": {"type": S, "enum": ["flat", "tilt", "fan"]},
+                        "shows": {"type": L, "items": {"type": S}},
+                        "repeat": {"type": B},
                     },
                 }
             },

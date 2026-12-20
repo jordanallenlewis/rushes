@@ -43,6 +43,7 @@ import numpy as np
 
 from .. import overlays, redact
 from ..artifacts import read_artifact, write_artifact
+from ..broll_text import covers_text
 from ..caption_band import KEYS as BAND_KEYS
 from ..caption_band import lift_px, moved, reserved
 from ..captions_place import GAP as CAPTION_GAP
@@ -473,7 +474,7 @@ def planned_matte_ranges(ctx: Ctx, role: str, placed: list, fps: float) -> list[
 
 @stage(
     "camoverlay",
-    version=5,
+    version=6,
     reads=["camoverlay", "skin.enabled", "render.width", "render.height", "picture.fit", *BAND_KEYS],
     inputs=_inputs,
     outputs=["work/camoverlay.json"],
@@ -985,6 +986,31 @@ def _broll_fade(b: dict) -> tuple[float, float, str]:
     return fin, fout, str(b.get("ease") or "linear")
 
 
+TEXT_BUSY = 1.0  # a corner whose card would cover the B-roll's own text scores as fully busy (#694)
+
+
+def avoid_text(scores: dict[str, list[float]], cards: dict[str, tuple], text: list[list]) -> dict[str, list[float]]:
+    """``scores`` (per side, per group) with every side whose card (``cards``: normalised box per side) would cover
+    the B-roll's own text in that group (``text``: the clip's text boxes per group, ``rushes.broll_text``) raised to
+    ``TEXT_BUSY``: the corner choice then takes the side without text, and hides the card where both have some."""
+    return {
+        sd: [max(float(v), TEXT_BUSY) if covers_text(cards[sd], text[n]) else float(v) for n, v in enumerate(vals)]
+        for sd, vals in scores.items()
+    }
+
+
+def _card_text(bspans: list[dict], top: float) -> tuple[dict[str, list], str]:
+    """``({span id: text boxes}, probe)``: the text each span's B-roll clip shows below ``top`` of the frame (where a
+    card can sit), read by OCR (``rushes.broll_text.span_text``); ``({}, "none")`` without an OCR engine."""
+    from ..broll_text import frame_reader, span_text  # noqa: PLC0415
+    from ..screen import ocr_boxes, tesseract_available  # noqa: PLC0415
+
+    if not any(b.get("clip") for b in bspans) or not tesseract_available():
+        return {}, "none"
+    got = span_text(bspans, frame_reader(), ocr_boxes, region=top)
+    return {str(bspans[k]["id"]): v for k, v in got.items()}, "tesseract"
+
+
 def trim_sources(srcs: list[dict], head: int, tail: int) -> list[dict]:
     """The card's source runs without their first ``head`` and last ``tail`` frames (copies): each run's start moves on
     by what is dropped from it, its matte start with it, and a run that now starts the card loses its cut-cover flag."""
@@ -1047,6 +1073,14 @@ def _broll_cards(ctx: Ctx, cfg: dict, style: str, ing: dict, bspans: list[dict])
     matte = _read(ctx, "matte")
     geo = _geometry(track, style, cfg, display_size(main_path), W, H)
     regions = {side: C.score_region(*geo[style][side], *geo[style]["size"], W, H) for side in C.SIDES}
+    _keep_band(ctx, geo, cfg, W, H)  # scored where the corner is; drawn clear of the caption band
+    # the clip's own text (a legend, a label) where the card would be drawn: that corner is busy (#694)
+    cards = {
+        sd: (*(v / d for v, d in zip(geo[style][sd], (W, H))), geo[style]["size"][0] / W, geo[style]["size"][1] / H)
+        for sd in C.SIDES
+    }
+    text, text_probe = _card_text(bspans, max(0.0, min(c[1] for c in cards.values()) - 0.05))
+    group_text: list[list] = []
     groups, sources, source_ranges, source_spans = [], [], [], []
     recs, styles, scores = {}, [], {sd: [] for sd in C.SIDES}
     errors = []
@@ -1098,6 +1132,7 @@ def _broll_cards(ctx: Ctx, cfg: dict, style: str, ing: dict, bspans: list[dict])
         source_ranges.append(src_ranges)
         source_spans.append(src_t)
         joins_of.append(sorted(cut_cards.get(str(b["id"]), ())))
+        group_text.append(text.get(str(b["id"]), []))
         styles.append(style)
         clip = Path(str(b.get("clip") or ""))
         sc, err = group_scores(clip, 0.0, [[(0.0, (f1 - f0) / fps)]], regions) if clip.is_file() else ({}, "no B-roll clip")
@@ -1105,11 +1140,11 @@ def _broll_cards(ctx: Ctx, cfg: dict, style: str, ing: dict, bspans: list[dict])
             errors.append(err)
         for sd in C.SIDES:
             scores[sd].append((sc.get(sd) or [0.0])[0])
+    scores = avoid_text(scores, cards, group_text)
     # B-roll islands do not provide a continuous obstruction interval; choose one take-wide corner and keep it.
     decision_cfg = {**cfg, "busy": math.inf} if bool(cfg["consistent"]) else cfg
     decisions = C.corner_decisions(groups, scores, decision_cfg, track, source_spans)
     corners = [d["corner"] for d in decisions]
-    _keep_band(ctx, geo, cfg, W, H)  # scored where the corner is; drawn clear of the caption band
     if bool(cfg["consistent"]) and style == "cutout":
         fallback = None
         for ranges in source_ranges:
@@ -1155,6 +1190,12 @@ def _broll_cards(ctx: Ctx, cfg: dict, style: str, ing: dict, bspans: list[dict])
             continue
         w, h = geo[s]["size"]
         x, y = geo[s][c]
+        if covers_text((x / W, y / H, w / W, h / H), group_text[n]):  # the take-wide corner still meets text here
+            recs[g["broll"]]["skipped"] = "the card would cover text in the B-roll (a legend or a label)"
+            all_groups[-1]["corner"] = "hidden"
+            dissolves += [{"f": f, "broll": g["broll"], "overlay": None, "frames": 0} for f in joins_of[n]]
+            log(f"camoverlay: {g['broll']} no card ({recs[g['broll']]['skipped']})")
+            continue
         bx, by, bw, bh = C.overlay_box(x, y, w, h, W, H)
         run = {"style": s, "size": [W, H], "fps": fps, "box": [bx, by, bw, bh], "overlay": [x - bx, y - by, w, h]}
         # The card belongs to the B-roll but never shares a frame with the large presenter: where the B-roll fades the
@@ -1236,6 +1277,7 @@ def _broll_cards(ctx: Ctx, cfg: dict, style: str, ing: dict, bspans: list[dict])
     }
     if errors:
         doc["score_error"] = "; ".join(dict.fromkeys(errors))
+    doc["text_probe"] = text_probe  # the B-roll's own text the cards keep off (#694): "tesseract", or "none"
     doc |= {"framing": {s: list(g["crop"]) for s, g in geo.items()}, "pieces": recs, "groups": all_groups, "overlays": ovs}
     doc["geometry_changes"] = [d["transition"] for d in decisions if d.get("transition")]
     doc["dissolves"] = sorted(dissolves, key=lambda d: d["f"])

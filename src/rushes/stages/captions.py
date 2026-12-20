@@ -2476,7 +2476,7 @@ def _emphasis_captions(
 
 @stage(
     "captions",
-    version=4,
+    version=5,
     key_values=lambda ctx, values: {**names_key(ctx, values), "keep": ctx.edits().get("keep", [])},
     reads=[
         *("captions", "transcribe.language", "brand_values", "render.width", "render.height", "platforms"),

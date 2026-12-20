@@ -314,6 +314,21 @@ def test_camoverlay_draws_the_aroll_in_its_card_over_a_screen_cam_span(tmp_path,
 
 
 @ffmpeg_only
+def test_no_card_over_text_the_broll_shows_in_both_corners(tmp_path, monkeypatch):
+    """#694: the B-roll's own text (a legend, a label) where either card would sit: no card over that span."""
+    from rushes.artifacts import read_artifact
+    from rushes.stages import camoverlay as CO
+
+    monkeypatch.setenv("RUSHES_VALIDATE_ARTIFACTS", "1")
+    legends = [(0.02, 0.55, 0.3, 0.4), (0.68, 0.55, 0.3, 0.4)]
+    monkeypatch.setattr(CO, "_card_text", lambda bspans, top: ({str(b["id"]): legends for b in bspans}, "tesseract"))
+    out = _run(tmp_path, _take(tmp_path, layout="screen+cam", extra=""), "camoverlay.enabled=true", "camoverlay.style=rounded")
+    co = read_artifact(out / "work" / "camoverlay.json", "camoverlay")
+    assert co["overlays"] == [] and co["text_probe"] == "tesseract"
+    assert [p["skipped"] for p in co["pieces"].values()] == ["the card would cover text in the B-roll (a legend or a label)"]
+
+
+@ffmpeg_only
 def test_layout_screen_draws_no_card(tmp_path):
     from rushes.artifacts import read_artifact
 

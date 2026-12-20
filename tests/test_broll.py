@@ -93,7 +93,7 @@ def test_sting_edges_stop_spans_and_prevent_merging_across_the_gap():
         Piece("main", 0.0, 5.0, 0.0, 5.0, 0, 150),
         Piece("main", 5.0, 10.0, 6.5, 11.5, 195, 345),
     ]
-    inserts = {"w": {"kind": "footage", "phrases": ["warming"], "min_s": 1.0, "max_s": 4.0}}
+    inserts = {"w": {"kind": "footage", "phrases": ["warming"], "min_s": 1.0, "max_s": 4.0, "repeat": True}}
     got = B.plan(
         words,
         sents,
@@ -112,7 +112,7 @@ def test_sting_edges_stop_spans_and_prevent_merging_across_the_gap():
 def test_max_per_min():
     words = _words(" ".join((["warming"] + ["x"] * 25) * 4), step=0.5)
     s = _sents(words, [len(words) - 1])
-    ins = {"w": {"kind": "footage", "phrases": ["warming"], "min_s": 4.0, "max_s": 4.0}}
+    ins = {"w": {"kind": "footage", "phrases": ["warming"], "min_s": 4.0, "max_s": 4.0, "repeat": True}}
     p = _plan(words, s, [(0.0, 60.0)], ins, min_gap_s=1.0, max_per_min=2)
     assert len(p.spans) == 2 and any("max_per_min" in d["reason"] for d in p.dropped)
 
@@ -120,7 +120,7 @@ def test_max_per_min():
 def test_veto_removes_exactly_that_span_and_keeps_every_other_id():
     words = _words(" ".join((["warming"] + ["x"] * 59) * 3), step=0.5)  # a mention every 30 s
     s = _sents(words, [len(words) - 1])
-    ins = {"w": {"kind": "footage", "phrases": ["warming"], "min_s": 4.0, "max_s": 6.0}}
+    ins = {"w": {"kind": "footage", "phrases": ["warming"], "min_s": 4.0, "max_s": 6.0, "repeat": True}}
     pieces = frame_pieces([(0.0, 90.0)], FPS)
     base = B.plan(words, s, pieces, [], 90.0, FPS, ins, {"min_gap_s": 5.0, "max_per_min": 4})
     assert len(base.spans) == 3
@@ -150,7 +150,7 @@ def test_continue_playback_carries_the_clip_position():
     assert [x["clip_f0"] for x in p.spans] == [0, 120, 240]
     p2 = B.plan(words, s, pieces, [], 90.0, FPS, ins, {"min_gap_s": 5.0, "max_per_min": 4}, clip_frames={"w": 200})
     assert [x["clip_f0"] for x in p2.spans] == [0, 120, 0]  # past the clip's end: from the start again
-    ins["w"]["playback"] = "restart"
+    ins["w"] |= {"playback": "restart", "repeat": True}  # from the start each time, shown more than once as asked
     p3 = B.plan(words, s, pieces, [], 90.0, FPS, ins, {"min_gap_s": 5.0, "max_per_min": 4}, clip_frames={"w": 300})
     assert [x["clip_f0"] for x in p3.spans] == [0, 0, 0]
 
@@ -184,7 +184,7 @@ def test_span_invariants(cuts, hits, min_s, extra, gap, per_min):
         t += 3.0 + c
     pieces = frame_pieces(spans, FPS)
     runtime = pieces[-1].out1
-    ins = {"w": {"kind": "footage", "phrases": ["warming"], "min_s": min_s, "max_s": min_s + extra}}
+    ins = {"w": {"kind": "footage", "phrases": ["warming"], "min_s": min_s, "max_s": min_s + extra, "repeat": True}}
     cfg = {"min_gap_s": gap, "max_per_min": per_min, "join_guard_s": 0.3}
     p = B.plan(words, sents, pieces, [], runtime, FPS, ins, cfg)
     joins = [q.out0 for q in pieces[1:]]
@@ -754,3 +754,60 @@ def test_ffmpeg_accepts_fades_of_a_clipped_span(out0, out1):
         ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", src, "-frames:v", "8", "-f", "null", "-"], capture_output=True, text=True
     )
     assert r.returncode == 0, r.stderr
+
+
+# ------------------------------------------------------------- #694: never against the words, once per video
+ICE = {"kind": "footage", "phrases": ["the ice"], "min_s": 3.0, "max_s": 6.0, "shows": ["Greenland", "Arctic"]}
+REST = " ".join(["x"] * 30) + " ."
+
+
+def test_a_clip_is_refused_where_the_words_name_a_place_it_does_not_show():
+    w, s = _story("the ice melts fastest in the alps and antarctica now .", [REST])
+    p = _plan(w, s, [(0.0, 30.0)], {"ice": ICE})
+    assert p.spans == []
+    [d] = p.dropped
+    assert "contradicts" in d["reason"] and "Alps" in d["reason"] and "Greenland" in d["reason"]
+    # the same words over a clip that shows what is named, or one with nothing on record, place it
+    assert len(_plan(w, s, [(0.0, 30.0)], {"ice": {**ICE, "shows": ["Alps", "Antarctica"]}}).spans) == 1
+    assert len(_plan(w, s, [(0.0, 30.0)], {"ice": {**ICE, "shows": []}}).spans) == 1
+    # naming a place the clip shows next to another one is no contradiction
+    w2, s2 = _story("the ice of greenland melts faster than antarctic ice .", [REST])
+    assert len(_plan(w2, s2, [(0.0, 30.0)], {"ice": ICE}).spans) == 1
+
+
+def test_a_data_visual_stops_before_a_sentence_about_something_it_does_not_show():
+    chart = {"phrases": ["sea ice"], "min_s": 4.0, "max_s": 20.0, "min_read_s": 6.0, "shows": ["sea ice", "Arctic"]}
+    grace = {"kind": "footage", "phrases": ["never said"], "shows": ["GRACE", "ice sheet"]}
+    w, s = _story("the sea ice keeps shrinking .", ["it was low .", "then the ice sheets weighed by grace lose mass .", REST])
+    turn = next(x for x in w if x["w"] == "then")
+    # it cannot be read before the words move on to what it does not show: left out, never kept over them
+    p = _plan(w, s, [(0.0, 40.0)], {"chart": chart, "grace": grace})
+    assert p.spans == []
+    assert "too quick to read" in p.dropped[0]["reason"] and "GRACE" in p.dropped[0]["reason"]
+    # a shorter read fits before the turn: it ends there
+    [sp] = _plan(w, s, [(0.0, 40.0)], {"chart": {**chart, "min_read_s": 2.0}, "grace": grace}).spans
+    assert sp["out1"] <= turn["t0"] + 1e-6, (sp["out1"], turn["t0"])
+    # what that sentence names off record: it runs on into it, as before
+    [free] = _plan(w, s, [(0.0, 40.0)], {"chart": chart}).spans
+    assert free["out1"] > turn["t0"]
+
+
+def test_a_clip_shows_once_per_video_unless_repeat_is_asked():
+    words = _words(" ".join((["warming"] + ["x"] * 59) * 3), step=0.5)  # a mention every 30 s
+    s = _sents(words, [len(words) - 1])
+    one = {"kind": "footage", "phrases": ["warming"], "min_s": 4.0, "max_s": 6.0}
+    cfg = {"min_gap_s": 5.0, "max_per_min": 4}
+    once = _plan(words, s, [(0.0, 90.0)], {"w": one}, **cfg)
+    assert len(once.spans) == 1
+    assert sum("already shown" in d["reason"] for d in once.dropped) == 2
+    assert len(_plan(words, s, [(0.0, 90.0)], {"w": {**one, "repeat": True}}, **cfg).spans) == 3
+    assert len(_plan(words, s, [(0.0, 90.0)], {"w": {**one, "playback": "continue"}}, **cfg).spans) == 3  # resumes: asked
+    # two inserts of one clip file are one clip
+    w2 = _words(" ".join(["warming"] + ["x"] * 59 + ["jupiter"] + ["x"] * 59), step=0.5)
+    s2 = _sents(w2, [len(w2) - 1])
+    two = {"a": one, "b": {**one, "phrases": ["jupiter"]}}
+    pieces = frame_pieces([(0.0, 60.0)], FPS)
+    apart = B.plan(w2, s2, pieces, [], 60.0, FPS, two, cfg)
+    assert [x["insert"] for x in apart.spans] == ["a", "b"]
+    same = B.plan(w2, s2, pieces, [], 60.0, FPS, two, cfg, clip_ids={"a": "jupiter.mp4", "b": "jupiter.mp4"})
+    assert len(same.spans) == 1 and any("already shown" in d["reason"] for d in same.dropped)

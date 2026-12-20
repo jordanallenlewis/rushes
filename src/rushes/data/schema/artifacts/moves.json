@@ -190,6 +190,10 @@
             "type": "number",
             "description": "How far the face jumped across the cut it covers, px at 1080p."
           },
+          "pose": {
+            "type": "number",
+            "description": "A cut cover: the share of the picture that moved across the cut (the body's pose distance, #695)."
+          },
           "flow": {
             "type": "boolean",
             "description": "A flow move (moves.flow): part of the slow continuous camera path on face pieces no moment took; never carries an SFX."
@@ -254,6 +258,12 @@
           "jump_px": {
             "type": "number",
             "description": "How far the face jumps across this cut, px at 1080p (cuts with a face on both sides); qa fails a cut that says 'no visible jump' with 6 px or more."
+          },
+          "pose": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "description": "The share of the picture that moves across this cut (the body's pose distance, #695; measured face cuts only): over 0.03 no dissolve, from 0.08 a punch-in when there is room."
           },
           "card": {
             "type": "string",
