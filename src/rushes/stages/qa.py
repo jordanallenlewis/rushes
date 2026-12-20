@@ -849,13 +849,25 @@ def subject_exposure_family(r: QARun) -> None:
         return
     analysis = r.art("work/analysis.json", "analysis", {}) or {}
     rushes = analysis.get("rushes") or {}
+    layout = r.art("work/layout.json", "layout", {}) or {}
+    appearances = layout.get("appearances") or []
+    visible = [(a["f0"], a["f1"]) for a in appearances]
+    if "cam" in roles and picture.get("layout") != "pip":
+        cam = r.art("work/camoverlay.json", "camoverlay", {}) or {}
+        visible.extend((round(o["out0"] * r.fps), round(o["out1"] * r.fps)) for o in cam.get("overlays") or [])
+
     steps = []
     for name, record in roles.items():
         rows = (rushes.get(name) or {}).get("light") or []
         if rows:
             pieces = from_dicts(r.edl.get("pieces") or [], r.fps)
             cuts = cut_steps(record, rows, pieces, r.fps, name)
-            steps.extend(dict(cut, role=name) for cut in cuts if cut["same_setup"])
+            for cut, piece in zip(cuts, pieces[1:]):
+                if name == "cam" and picture.get("layout") != "pip":
+                    if not all(any(a <= f < b for a, b in visible) for f in (piece.f0 - 1, piece.f0)):
+                        continue
+                if cut["same_setup"]:
+                    steps.append(dict(cut, role=name))
     if steps:
         limit = float(r.Q.get("max_subject_step", 18))
         mode = picture["exposure"].get("mode")
@@ -877,8 +889,7 @@ def subject_exposure_family(r: QARun) -> None:
     if role == "main":
         ranges = [{"src0": float(p.get("out0", 0)), "src1": float(p.get("out1", 0))} for p in r.edl.get("pieces") or []]
     else:
-        layout = r.art("work/layout.json", "layout", {}) or {}
-        ranges = [{"src0": float(a["f0"]) / r.fps, "src1": float(a["f1"]) / r.fps} for a in layout.get("appearances") or []]
+        ranges = [{"src0": float(a["f0"]) / r.fps, "src1": float(a["f1"]) / r.fps} for a in appearances]
     if not ranges:
         return  # a small camera card is not a reliable whole-subject exposure sample
     frames = []
@@ -1607,7 +1618,8 @@ def reocr_hits(eng: Callable, frames: list[tuple[float, Path]], scan_args: tuple
             if key in seen or key in allowed:
                 continue
             seen.add(key)
-            out.append({"t": round(t, 2), "kind": found["kind"], "rule": found["rule"], "masked": "[masked]"})
+            rule = "custom word" if found["kind"] == "word" else found["rule"]
+            out.append({"t": round(t, 2), "kind": found["kind"], "rule": rule, "masked": "[masked]"})
     return out
 
 
@@ -1628,20 +1640,70 @@ def privacy_reocr_gate(r: QARun) -> None:
     scan = r.art("work/scan.json", "scan", {}) or {}
     warned = scan.get("policy") == "warn"
     allowed = {(h["rule"], h["match"]) for h in scan.get("hits") or [] if warned and "match" in h}
+    from ..thumbs.pick import _ppm_frames  # noqa: PLC0415
+
     d = r.ctx.w("qa_reocr")
     shutil.rmtree(d, ignore_errors=True)
     d.mkdir(parents=True)
-    run(["ffmpeg", "-v", "error", "-y", "-i", r.master, "-vf", f"fps=1/{step:g},scale=1280:-2", "-start_number", "0"]
-        + [d / "r%06d.png"])  # fmt: skip
-    frames = [(i * step, f) for i, f in enumerate(sorted(d.glob("r*.png")))]
-    last = d / "last.png"
-    run(["ffmpeg", "-v", "error", "-y", "-sseof", "-0.1", "-i", r.master, "-frames:v", "1", "-vf", "scale=1280:-2", last])
-    if last.exists():
-        frames.append((r.duration, last))
     scan_args = (bool(P("scan.secrets")), bool(P("scan.pii")), P("scan.words"))
-    hits = reocr_hits(eng, frames, scan_args, allowed)
+    hits = []
+    count = 0
+    try:
+        # Pipe samples so even a long master needs only one temporary OCR image at a time.
+        cmd = [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-i",
+            r.master,
+            "-vf",
+            f"fps=1/{step:g},scale=1280:-2",
+            "-f",
+            "image2pipe",
+            "-c:v",
+            "ppm",
+            "-",
+        ]
+        with subprocess.Popen(cmd, stdout=subprocess.PIPE) as proc:
+            assert proc.stdout is not None
+            for rgb in _ppm_frames(proc.stdout):
+                f = d / f"r{count:06d}.png"
+                Image.fromarray(rgb).save(f)
+                hits.extend(reocr_hits(eng, [(count * step, f)], scan_args, allowed))
+                f.unlink()
+                count += 1
+            if proc.wait():
+                raise subprocess.CalledProcessError(proc.returncode, cmd)
+        # Decode through EOF, overwriting the same file with each successive frame.
+        last = d / "last.png"
+        run(
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-y",
+                "-sseof",
+                "-1",
+                "-i",
+                r.master,
+                "-vf",
+                "scale=1280:-2",
+                "-fps_mode",
+                "passthrough",
+                "-update",
+                "1",
+                last,
+            ]
+        )
+        if not last.exists():
+            r.gates["privacy_reocr"] = False
+            r.info["privacy_reocr"] = {"state": "failed", "why": "could not read the final frame"}
+            return
+        hits.extend(reocr_hits(eng, [(r.duration, last)], scan_args, allowed))
+    finally:
+        shutil.rmtree(d)
     r.gates["privacy_reocr"] = not hits
-    r.info["privacy_reocr"] = {"state": "read", "step": step, "frames": len(frames), "hits": hits[:50]}
+    r.info["privacy_reocr"] = {"state": "read", "step": step, "frames": count + 1, "hits": hits[:50]}
 
 
 def edit_gates(r: QARun) -> None:
@@ -3423,6 +3485,7 @@ def cleanup_after_pass(ctx: Ctx) -> None:
         *("qa", "audio.target_lufs", "render.width", "render.height", "captions.max_chars", "lint", "platforms"),
         *("captions.min_duration", "captions.max_duration", "captions.max_cps", "captions.min_gap_frames"),
         "captions.max_late",
+        "scan",
         "render.intro",
         "stages.skip",
         "audio.chain",
@@ -3436,7 +3499,7 @@ def cleanup_after_pass(ctx: Ctx) -> None:
     tool="ffmpeg",
     needs=_needs,
     # on a pass it also removes work/render/: a removal, not a write (nothing after qa reads it)
-    writes=["out/contact.jpg", "work/qa_audio.wav"],
+    writes=["out/contact.jpg", "work/qa_audio.wav", "work/qa_reocr/**"],
 )
 def qa(ctx: Ctx) -> None:
     """Deterministic gates on the master (picture, sound, sync, pauses, platform limits, scan, captions, lint, picture

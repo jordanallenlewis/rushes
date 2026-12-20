@@ -4,12 +4,15 @@ is over (after any stage thread it left behind), waits that stop when the run do
 from __future__ import annotations
 
 import _thread
+import contextlib
 import dataclasses
 import os
+import re
 import subprocess
 import sys
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
 import pytest
@@ -190,7 +193,7 @@ def test_a_run_holds_its_gpu_until_it_is_closed_and_then_takes_nothing(ctx_facto
     lease.for_stage(ctx, "cuda")
     lease.for_stage(ctx, "vulkan")  # a second stage of the same run: no second hold
     assert lease.held() == [lease.LEASE] and ctx._shared["leases"].devices == [lease.LEASE]
-    assert lease.holder(lease.LEASE) == f"pid {os.getpid()}: rushes run of take (t)"
+    assert re.fullmatch(rf"pid {os.getpid()}: run [0-9a-f]{{16}}", lease.holder(lease.LEASE))
     lease.close_run(ctx)
     assert lease.held() == []
     with pytest.raises(KeyboardInterrupt):  # a late stage thread of the closed run
@@ -270,12 +273,13 @@ def test_a_busy_gpu_falls_back_loudly(ctx_factory, other_holds, monkeypatch, mod
     rec = ctx.state["stages"]["matte"]
     assert rec["fallbacks"][0] == {"from": "cuda", "to": "cpu", "kind": "unavailable"}
     note = rec["notices"][0]
-    assert note["kind"] == "device_busy" and note["policy"] == mode and note["holder"] == "pid 1: rushes run of other (t)"
+    assert note["kind"] == "device_busy" and note["policy"] == mode and note["holder"] == "pid 1"
+    assert "other (t)" not in note["message"]
     assert note["frames"] == 250 and note["to"] == "cpu" and "250 frames" in note["message"]
     assert [(k, s) for k, _, s in warned] == [("warning", "matte")] and warned[0][1] == note["message"]
     assert any(line.startswith("WARNING: matte: the GPU is reserved by another Rushes run") for line in logged)
     assert lease.held() == []
-    waited = any("waiting for the GPU (reserved by pid 1: rushes run of other (t))" in m for m in said)
+    waited = any("waiting for the GPU (reserved by pid 1)" in m for m in said)
     assert waited == (mode == "wait")
 
 
@@ -462,3 +466,72 @@ def test_a_stuck_nvidia_smi_never_blocks(monkeypatch):
     t = time.monotonic()
     assert hardware._cmd_bounded(["nvidia-smi"], timeout=0) == ""
     assert time.monotonic() - t < 2
+
+
+def test_independent_runs_in_one_process_contend(ctx_factory):
+    first = run_ctx(ctx_factory)
+    second = run_ctx(ctx_factory, **{"hardware.remote_busy": "fail"})
+    lease.for_stage(first, "cuda")
+    with ThreadPoolExecutor(1) as pool:
+        with pytest.raises(EngineError, match="remote_busy = fail"):
+            pool.submit(lease.for_stage, second, "cuda").result()
+    lease.close_run(first)
+    lease.for_stage(second, "cuda")
+    assert second._shared["leases"].devices == [lease.LEASE]
+
+
+def test_interrupted_readmission_releases_gpu(ctx_factory, other_holds):
+    ctx = run_ctx(ctx_factory, **{"hardware.remote_busy": "wait", "hardware.remote_wait_max": 5})
+    other_holds()
+
+    @contextlib.contextmanager
+    def park(why):
+        other_holds.free()
+        yield
+        assert lease.held() == [lease.LEASE]
+        raise KeyboardInterrupt
+
+    ctx.park = park
+    with pytest.raises(KeyboardInterrupt):
+        lease.for_stage(ctx, "cuda")
+    lease.close_run(ctx)
+    assert lease.held() == []
+    other_holds()
+
+
+def test_skin_busy_result_misses_cache_when_gpu_returns(ctx_factory, other_holds, monkeypatch):
+    from rushes import pipeline
+    from rushes.stages import skin
+
+    ctx = run_ctx(ctx_factory, **{"skin.enabled": True, "hardware.remote_busy": "fallback"})
+    cuda = SimpleNamespace(type="cuda")
+    monkeypatch.setattr(skin, "skin_device", lambda *a: (cuda, "torch:cuda"))
+    devices = []
+
+    def retouch(ctx):
+        devices.append(skin._reserve_gpu(ctx, cuda, "torch:cuda")[1])
+
+    st = dataclasses.replace(pipeline.load_stages()["skin"], fn=retouch, outputs=[], inputs=[])
+    other_holds()
+    assert pipeline.run_stage(ctx, st)
+    other_holds.free()
+    assert pipeline.run_stage(ctx, st)
+    assert devices == ["cpu", "torch:cuda"]
+    assert pipeline.run_stage(ctx, st)
+    assert devices == ["cpu", "torch:cuda"]
+    record = pipeline.load_state(ctx)["stages"]["skin"]
+    assert record["key"] == pipeline.cache_key(ctx, st)
+    assert not record.get("notices") and record.get("frames_on") != "cpu"
+
+
+def test_draft_contexts_share_gpu_until_outer_lock_closes(ctx_factory, tmp_path):
+    from rushes.pipeline import run_lock
+
+    shared = ctx_factory(**{"hardware.remote_busy": "fail"})
+    draft = ctx_factory(**{"hardware.remote_busy": "fail"})
+    with run_lock(shared.outdir, shared, draft):
+        lease.for_stage(shared, "cuda")
+        with run_lock(tmp_path / "draft", draft):
+            lease.for_stage(draft, "cuda")
+        assert lease.held() == [lease.LEASE]
+    assert lease.held() == []
