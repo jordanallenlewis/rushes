@@ -265,3 +265,15 @@ def test_names_the_run_shows_reach_the_recogniser(ctx_factory):
     values = {"transcribe": {}, **shown}
     assert st.key_values(ctx, values) == {"transcribe": {}, "transcribe.names": ["ICESat", "AIRS"]}
     assert st.key_values(ctx_factory(), {"transcribe": {}, "package.title": ""}) == {"transcribe": {}}
+
+
+def test_the_five_split_tokens_join_into_written_words():
+    """#369: the pairs faster-whisper splits, with and without its own word boundaries."""
+    want = ["long-term", "post-docs", "2,000", "20,000", "100,000"]
+    pairs = ["long -term", "post -docs", "2 ,000", "20 ,000", "100 ,000"]
+    raw = [dict(w=w, t0=i, t1=i + 1) for i, w in enumerate(" ".join(pairs).split())]
+    out = tr.join_words(raw)
+    assert [w["w"] for w in out] == want
+    assert [(w["t0"], w["t1"]) for w in out] == [(i, i + 2) for i in range(0, 10, 2)]
+    spaced = tr.join_words([dict(w, _space=i % 2 == 0) for i, w in enumerate(raw)])
+    assert [w["w"] for w in spaced] == want
