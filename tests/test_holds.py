@@ -238,6 +238,8 @@ def test_qa_frozen_under_speech_gate_fails_the_690_master_and_passes_with_b_roll
     monkeypatch.setattr(qa_mod, "_qa_gray_frames", lambda *a, **k: None)
     monkeypatch.setattr(qa_mod, "insert_picture_gates", lambda *a, **k: None)
     broll: dict = {}
+    # the camera fills the frame over edit frames 2600-2900 (86.8-96.8 s): a single-camera take, as in #690
+    arts = {"work/broll.json": broll, "work/layout.json": {"appearances": [{"body": [2600, 2900]}]}}
 
     def make():
         return SimpleNamespace(
@@ -250,7 +252,7 @@ def test_qa_frozen_under_speech_gate_fails_the_690_master_and_passes_with_b_roll
             speech_words=[[90.0, 91.5, "a"], [91.6, 93.0, "b"]],
             gates={},
             info={},
-            art=lambda path, *a, **k: broll if path == "work/broll.json" else None,
+            art=lambda path, *a, **k: arts.get(path),
         )
 
     r = make()
@@ -262,3 +264,19 @@ def test_qa_frozen_under_speech_gate_fails_the_690_master_and_passes_with_b_roll
     r = make()
     qa_mod.picture_detector_gates(r)
     assert r.gates["frozen_under_speech"] is True
+    # a screen recording standing still under speech is normal: no camera shot there, nothing to fail
+    broll.pop("spans")
+    arts["work/layout.json"] = {"appearances": [{"body": [0, 600]}]}
+    arts["work/ingest.json"] = {"main": "screen.mp4", "cam": "cam.mp4"}
+    r = make()
+    qa_mod.picture_detector_gates(r)
+    assert r.gates["frozen_under_speech"] is True
+
+
+def test_frozen_speech_runs_counts_only_the_camera_picture():
+    words = [(10.0, 20.0)]
+    freezes = [(11.0, 15.0)]
+    assert holds.frozen_speech_runs(freezes, words, [], 0.5, within=[]) == []  # all screen: never a fault
+    assert holds.frozen_speech_runs(freezes, words, [], 0.5, within=[(14.0, 30.0)]) == [(14.0, 15.0)]
+    assert holds.frozen_speech_runs(freezes, words, [], 0.5, within=[(14.8, 30.0)]) == []  # 0.2 s on camera
+    assert holds.frozen_speech_runs(freezes, words, [], 0.5) == [(11.0, 15.0)]  # no camera map: whole picture
