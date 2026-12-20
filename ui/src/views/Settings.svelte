@@ -1,5 +1,5 @@
 <script lang="ts">
-  // One page for what the first run asked: the hardware and the AI service. A hardware change is saved at once.
+  // One page for what the first run asked, the hardware and the AI service, and for light or dark. A change is saved at once.
   import { tick } from 'svelte';
   import { app } from '../lib/app.svelte';
   import type { Hardware, HardwareChoice as Choice } from '../lib/types';
@@ -9,6 +9,7 @@
   import EmptyState from '../components/EmptyState.svelte';
   import HardwareChoice from '../components/HardwareChoice.svelte';
   import Icon from '../components/Icon.svelte';
+  import ThemePicker from '../components/ThemePicker.svelte';
 
   let hw = $state<Hardware | null>(null); let choice = $state<Choice>({ gpu: true, worker: false, reserve: 'run' });
   let failed = $state(false); let said = $state(''); let busy = $state(false); let started = false; let saving = false; let again = false;
@@ -63,6 +64,10 @@
   <section id="ai" aria-labelledby="ai-title">
     {#if app.caps.setup}<h2 id="ai-title">AI services</h2><p class="dim about">Rushes works without AI. A service you turn on gets only what its row says.</p>{:else}<h2 id="ai-title" class="sr-only">Services</h2>{/if}
     <AiChoice bind:current={ai} />
+  </section>
+  <section aria-labelledby="appearance-title">
+    <h2 id="appearance-title">Appearance</h2>
+    <ThemePicker />
   </section>
 </main>
 

@@ -6,6 +6,7 @@
 //                 and package are signed; review.signoff is a gate key, so serve takes it as its own field, not in set)
 // Per-gate overrides (sign a group automatically) are kept here for the R4/R6 auto-sign endpoint; until it exists
 // they are shown as coming soon.
+import { readPref, writePref } from './prefs';
 import type { RunRequest } from './types';
 
 export type Autonomy = 'hands-off' | 'guided' | 'hands-on';
@@ -13,15 +14,11 @@ export type Autonomy = 'hands-off' | 'guided' | 'hands-on';
 const KEY = 'rushes.autonomy';
 
 class AutonomyState {
-  level = $state<Autonomy>((typeof localStorage !== 'undefined' && (localStorage.getItem(KEY) as Autonomy)) || 'guided');
+  level = $state<Autonomy>((readPref(KEY) as Autonomy | null) || 'guided');
   // Only an explicit choice is stored (set below), so users who never picked a level get the guided default.
   set(v: Autonomy) {
     this.level = v;
-    try {
-      localStorage.setItem(KEY, v);
-    } catch {
-      /* private mode */
-    }
+    writePref(KEY, v);
   }
 }
 export const autonomy = new AutonomyState();
