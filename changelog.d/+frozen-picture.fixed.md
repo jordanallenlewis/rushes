@@ -1,0 +1,1 @@
+Fix a frozen picture under speech: the QA now fails `frozen_under_speech` when the master repeats one frame for more than `qa.max_freeze_speech_s` (0.5 s) under spoken words outside B-roll and the end card, naming the run in `qa.json` (the cut stage holds the presenter over a corrupt source stretch, for example a glitch transition, and nothing flagged the 1.6 s still).

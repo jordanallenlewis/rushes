@@ -160,3 +160,32 @@ def unheld_crossings(
             cuts = interior_cuts(float(p["src0"]), float(p["src1"]), scenes)
             out.append({"piece": i, "cuts": [round(c, 3) for c in cuts], "frames": len(loose)})
     return out
+
+
+def frozen_speech_runs(
+    freezes: Iterable[tuple[float, float]],
+    words: Iterable[Sequence[float]],
+    exempt: Iterable[tuple[float, float]],
+    min_s: float,
+) -> list[tuple[float, float]]:
+    """QA (#690): ``(start, end)`` stretches of the master where the picture stands still while a word is spoken.
+
+    ``freezes`` are the detector's still runs, ``words`` the spoken ``(t0, t1, ...)`` spans on the same clock, ``exempt``
+    the stretches the edit asked to stand still (B-roll, the end card, the held tail). A still run counts when, outside
+    the exempt stretches, at least ``min_s`` of it lies under a word; ``0`` switches the check off. A hold the cut stage
+    made over a corrupt source stretch (above) is such a run: the voice carries on over a frozen presenter.
+    """
+    if min_s <= 0:
+        return []
+    spoken = sorted((float(w[0]), float(w[1])) for w in words)
+    cover = sorted((float(a), float(b)) for a, b in exempt)
+    out: list[tuple[float, float]] = []
+    for f0, f1 in freezes:
+        pieces = [(float(f0), float(f1))]
+        for a, b in cover:  # take the exempt stretches out of the still run
+            pieces = [q for p0, p1 in pieces for q in ((p0, min(p1, a)), (max(p0, b), p1)) if q[1] > q[0]]
+        for p0, p1 in pieces:
+            under = sum(max(0.0, min(p1, w1) - max(p0, w0)) for w0, w1 in spoken)
+            if under >= min_s:
+                out.append((round(p0, 3), round(p1, 3)))
+    return out

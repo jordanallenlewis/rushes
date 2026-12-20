@@ -212,3 +212,53 @@ def test_decisions_record_replaces_by_id(tmp_path):
 
 def test_render_source_default_is_not_held():
     assert Source("x", 0, 1).hold is False
+
+
+# ------------------------------------------------------------------ #690: a held picture under speech
+
+
+def test_frozen_speech_runs_flags_a_still_under_words_and_skips_authored_stills():
+    words = [(91.0, 93.5), (95.0, 96.0)]
+    freezes = [(91.29, 92.86), (95.2, 95.4), (100.0, 102.0)]
+    # a 1.57 s still under speech is reported; 0.2 s is below the limit; 100-102 s has no speech
+    assert holds.frozen_speech_runs(freezes, words, [], 0.5) == [(91.29, 92.86)]
+    # a freeze a B-roll / end card covers (the edit asked for a picture that stands still) is not a fault
+    assert holds.frozen_speech_runs(freezes, words, [(91.0, 93.0)], 0.5) == []
+    # the part left outside the exempt span counts
+    assert holds.frozen_speech_runs(freezes, words, [(91.0, 92.0)], 0.5) == [(92.0, 92.86)]
+    assert holds.frozen_speech_runs(freezes, words, [], 0) == []  # 0 = do not check
+
+
+def test_qa_frozen_under_speech_gate_fails_the_690_master_and_passes_with_b_roll(monkeypatch):
+    # the #690 master: a 49-frame hold from 91.29 s under speech; freezedetect prints it, the gate must fail
+    from rushes.stages import qa as qa_mod
+
+    stderr = "freeze_start: 91.2912\nfreeze_duration: 1.568233\nfreeze_end: 92.8594\n"
+    monkeypatch.setattr(qa_mod, "detect_runs", lambda *a, **k: stderr)
+    monkeypatch.setattr(qa_mod, "_qa_gray_frames", lambda *a, **k: None)
+    monkeypatch.setattr(qa_mod, "insert_picture_gates", lambda *a, **k: None)
+    broll: dict = {}
+
+    def make():
+        return SimpleNamespace(
+            Q={"max_black": 0.5, "max_freeze": 0.0, "max_freeze_speech_s": 0.5},
+            master="m.mp4",
+            duration=499.3,
+            fps=29.97,
+            edl={"master_offset_s": 0.5},
+            master_json={},
+            speech_words=[[90.0, 91.5, "a"], [91.6, 93.0, "b"]],
+            gates={},
+            info={},
+            art=lambda path, *a, **k: broll if path == "work/broll.json" else None,
+        )
+
+    r = make()
+    qa_mod.picture_detector_gates(r)
+    assert r.gates["frozen_under_speech"] is False
+    assert r.gates["no_black"] is True and "no_freeze" not in r.gates
+    assert r.info["frozen_under_speech"][0]["frames"] == 47
+    broll["spans"] = [{"out0": 90.0, "out1": 94.0}]  # edit time 90-94 s = master 90.5-94.5 s covers it
+    r = make()
+    qa_mod.picture_detector_gates(r)
+    assert r.gates["frozen_under_speech"] is True
