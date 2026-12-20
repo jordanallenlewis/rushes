@@ -349,6 +349,40 @@ def _rough_colour(path: Path) -> str:
     return f"mostly {names[int(np.argmax(rgb))]}"
 
 
+def _plate_temperature(path: Path) -> int:
+    """Vote by hue on a small grid, ignoring shadows and near-neutral pixels."""
+    with Image.open(path) as image:
+        hue, saturation, value = np.asarray(image.convert("RGB").resize((64, 64)).convert("HSV")).transpose(2, 0, 1)
+    vivid = (saturation >= 55) & (value >= 45)
+    warm = np.count_nonzero(vivid & ((hue <= 43) | (hue >= 244)))
+    cool = np.count_nonzero(vivid & (hue >= 115) & (hue <= 180))
+    if abs(warm - cool) < hue.size * 0.08:
+        return 0
+    return 1 if warm > cool else -1
+
+
+def _temperature_plate(plates: dict[str, dict], preferred: str, lines: list[dict]) -> str:
+    words = {word for line in lines for word in line["text"].upper().split()}
+    cold = words.intersection({"COLD", "COLDER", "COLDEST", "COOL", "COOLER", "COOLED", "COOLING", "FREEZING", "FROZEN"})
+    hot = words.intersection({"HOT", "HOTTER", "HOTTEST", "HEAT", "HEATED", "WARM", "WARMER", "WARMED", "WARMING"})
+    if bool(cold) == bool(hot) or len(plates) == 1:
+        return preferred
+    wanted = -1 if cold else 1
+    if _plate_temperature(plates[preferred]["path"]) != -wanted:
+        return preferred
+    # Prefer matching footage, then neutral footage, over a conflicting image.
+    neutral = None
+    for key, plate in plates.items():
+        if key == preferred:
+            continue
+        temperature = _plate_temperature(plate["path"])
+        if temperature == wanted:
+            return key
+        if temperature == 0 and neutral is None:
+            neutral = key
+    return neutral or preferred
+
+
 def _plate_description(kind: str, path: Path, what: str) -> str:
     return f"{kind}, {_rough_colour(path)}, {what}"
 
@@ -1361,7 +1395,7 @@ def thumbnails(ctx: Ctx) -> None:
             plate_id = "procedural"
         panel_ids = list(panels) if not own_camera else []
         panel_id = panel_ids[(index - 1) % len(panel_ids)] if panel_ids else None
-        creative_brief["plate"] = plate_id
+        creative_brief["plate"] = _temperature_plate(plates, plate_id, creative_brief["lines"])
         creative_brief["panel"] = panel_id
         if candidate["score"].get("head_cropped"):
             creative_brief["head_cropped"] = True

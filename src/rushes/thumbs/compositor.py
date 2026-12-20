@@ -1111,7 +1111,7 @@ def _blend(canvas: np.ndarray, layer: Image.Image) -> None:
 def _plate_for_type(
     plate: np.ndarray, layers: list[tuple[Image.Image, np.ndarray, dict[str, Any]]], lines: list[dict[str, Any]]
 ) -> tuple[np.ndarray, float]:
-    """Build a plate-derived local pool until bright type clears the background."""
+    """Measure the padded type area, then shade the entire text side just enough for contrast."""
     union = np.maximum.reduce([mask for _, mask, _ in layers])
     ys, xs = np.where(union > 0)
     if not len(xs):
@@ -1120,9 +1120,6 @@ def _plate_for_type(
     pad_x, pad_y = round(width * 0.025), round(height * 0.025)
     x0, x1 = max(0, int(xs.min()) - pad_x), min(width, int(xs.max()) + 1 + pad_x)
     y0, y1 = max(0, int(ys.min()) - pad_y), min(height, int(ys.max()) + 1 + pad_y)
-    region = np.zeros((height, width), np.float32)
-    region[y0:y1, x0:x1] = 1
-    region = cv2.GaussianBlur(region, (0, 0), max(8, min(width, height) * 0.025))
     type_lumas = []
     for line in lines:
         style = line["style"]
@@ -1137,25 +1134,27 @@ def _plate_for_type(
         type_lumas.append(min(0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2] for c in colors) / 255)
     type_luma = min(type_lumas)
 
-    def measure(value: np.ndarray) -> tuple[float, float, float]:
-        luma = cv2.cvtColor(np.float32(np.clip(value, 0, 1)), cv2.COLOR_RGB2GRAY)
-        sample = luma[y0:y1, x0:x1]
-        level, local = float(np.mean(sample)), float(np.std(sample))
-        contrast = (max(type_luma, level) + 0.05) / (min(type_luma, level) + 0.05)
-        return level, local, contrast
+    def measure(value: np.ndarray) -> tuple[np.ndarray, float]:
+        sample = cv2.cvtColor(np.float32(np.clip(value[y0:y1, x0:x1], 0, 1)), cv2.COLOR_RGB2GRAY)
+        level = float(sample.mean())
+        return sample, (max(type_luma, level) + 0.05) / (min(type_luma, level) + 0.05)
 
-    out = plate.copy()
-    level, local, contrast = measure(out)
-    if (level > 0.42 and local > 0.10) or contrast < 2.5:
-        hsv = cv2.cvtColor(out, cv2.COLOR_RGB2HSV)
-        hsv[..., 1] *= 1 - 0.32 * region
-        out = cv2.cvtColor(hsv, cv2.COLOR_HSV2RGB)
-        for _ in range(20):
-            level, _local, contrast = measure(out)
-            if contrast >= 2.5:
-                break
-            out *= 1 - 0.10 * region[..., None]
-    return np.clip(out, 0, 1), measure(out)[2]
+    sample, contrast = measure(plate)
+    if contrast >= 2.5:
+        return plate, contrast
+
+    # Smoothstep across the frame, mirrored for right-hand text. Multiplying all
+    # channels equally preserves hue. Mean luma is linear in the shade strength.
+    distance = np.linspace(0, 1, width, dtype=np.float32)
+    if x0 + x1 > width:
+        distance = distance[::-1]
+    t = np.clip((distance - 0.30) / 0.60, 0, 1)
+    shade = 1 - t * t * (3 - 2 * t)
+    target = (type_luma + 0.05) / 2.5 - 0.05
+    reduction = float((sample * shade[x0:x1]).mean())
+    strength = min(0.96, (float(sample.mean()) - target + 1e-6) / max(reduction, 1e-6))
+    out = plate * (1 - strength * shade[None, :, None])
+    return out, measure(out)[1]
 
 
 PANEL_CLARITY = 0.35  # local-contrast gain on the screenshot panel; tones and colours are kept
@@ -1240,6 +1239,18 @@ def render_brief(brief: dict, *, base_dir: Path | None = None, strict: bool = Fa
         panel_alpha = _put_panel(canvas, _panel(panel, base), panel)
     layers = [_text_layer(size, line) for line in brief["headline"]["lines"]]
     canvas, plate_text_contrast = _plate_for_type(canvas, layers, brief["headline"]["lines"])
+    if plate_text_contrast < 2.5:
+        # A bright detail at the subject end can outlast the falloff.
+        for index, line in enumerate(brief["headline"]["lines"]):
+            size_px = layers[index][2]["font_size"]
+            layers[index] = _text_layer(
+                size,
+                {
+                    **line,
+                    "stroke": max(line["stroke"], round(size_px * 0.045)),
+                    "depth": max(line["depth"], round(size_px * 0.065)),
+                },
+            )
     if brief["headline"]["order"] == "behind":
         for layer, _, _ in layers:
             _blend(canvas, layer)

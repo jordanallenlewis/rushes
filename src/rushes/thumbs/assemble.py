@@ -318,7 +318,10 @@ def _shift_region(region: dict[str, float], x: int, y: int) -> dict[str, float]:
 
 def _font_size_for_width(text: str, target_width: float) -> int:
     sample = ImageFont.truetype(FONT, 100)
-    return max(8, round(100 * target_width / max(float(sample.getlength(text)), 1)))
+    size = max(8, round(100 * target_width / max(float(sample.getlength(text)), 1)))
+    while size > 8 and ImageFont.truetype(FONT, size).getlength(text) > target_width:
+        size -= 1
+    return size
 
 
 def _side_is_cut(alpha: np.ndarray, side: str) -> bool:
@@ -351,93 +354,64 @@ def _mirror_region(region: dict[str, float], width: int) -> dict[str, float]:
     return {**region, "cx": width - region["cx"]}
 
 
-def _headline(lines: list[dict[str, Any]], subject_side: str, canvas: tuple[int, int]) -> tuple[dict[str, Any], float]:
+def _headline(
+    lines: list[dict[str, Any]], subject_side: str, canvas: tuple[int, int], *, panel: bool = False
+) -> tuple[dict[str, Any], float]:
     width, height = canvas
     margin = width * 0.03
     column_width = width * 0.47
     x = margin if subject_side == "right" else width - margin - column_width
-    emphasized = {index for index, line in enumerate(lines) if line.get("emphasis")}
-    if not emphasized:
-        emphasized = {0}
-    emphasis_target = max(width * 0.40, column_width * 0.9)
-    emphasis_sizes = {index: _font_size_for_width(str(lines[index]["text"]), emphasis_target) for index in emphasized}
-    normal_cap = max(8, int(min(emphasis_sizes.values()) / 1.8))
-    sizes = []
-    for index, line in enumerate(lines):
-        target = emphasis_target if index in emphasized else column_width * 0.74
-        size = _font_size_for_width(str(line["text"]), target)
-        sizes.append(emphasis_sizes[index] if index in emphasized else min(size, normal_cap))
+    main = next((i for i, line in enumerate(lines) if line.get("emphasis")), 0)
+    limits = [_font_size_for_width(line["text"], column_width) for line in lines]
+    top = height * 0.03
+    bottom = height * (0.37 if panel else 0.94)
 
-    def dimensions(
-        current_lines: list[dict[str, Any]], current_sizes: list[int]
-    ) -> tuple[list[float], list[float], float, float]:
-        rendered = []
-        for line, size in zip(current_lines, current_sizes, strict=True):
-            bbox = ImageFont.truetype(FONT, size).getbbox(str(line["text"]))
-            rendered.append(float(bbox[3] + max(3, round(size * 0.02)) + max(4, round(size * 0.035))))
-        current_gaps = [
-            max(current_sizes[index], current_sizes[index + 1]) * 0.08 for index in range(max(0, len(current_lines) - 1))
-        ]
-        block = sum(rendered) + sum(current_gaps)
-        start = max(height * 0.03, (height * 0.60 - block) / 2)
-        return rendered, current_gaps, block, start
+    # Fit visible ink, including the stroke and shadow. A common size ceiling
+    # lets short support lines grow with the main line until their width binds.
+    def layout(cap: int) -> tuple[list[dict[str, Any]], float]:
+        specs = []
+        y = 0.0
+        for line, limit in zip(lines, limits, strict=True):
+            size = min(cap, limit)
+            bbox = ImageFont.truetype(FONT, size).getbbox(line["text"])
+            stroke = max(3, round(size * 0.03))
+            depth = max(4, round(size * 0.045))
+            if specs:
+                y += max(size, specs[-1]["start_size"]) * 0.09
+            specs.append(
+                {
+                    "text": line["text"],
+                    "x": x,
+                    "y": y + stroke - bbox[1],
+                    "max_width": column_width,
+                    "start_size": size,
+                    "depth": depth,
+                    "stroke": stroke,
+                }
+            )
+            y += bbox[3] - bbox[1] + 2 * stroke + depth
+        return specs, y
 
-    rendered_heights, gaps, block_height, y = dimensions(lines, sizes)
-    if len(lines) == 2 and block_height < height * 0.5:
-        width_scales = []
-        for line, size in zip(lines, sizes, strict=True):
-            length = ImageFont.truetype(FONT, size).getlength(str(line["text"]))
-            width_scales.append(column_width / max(float(length), 1))
-        grow = min(height * 0.52 / max(block_height, 1), min(width_scales))
-        if grow > 1:
-            sizes = [round(size * grow) for size in sizes]
-            emphasized_size = min(sizes[index] for index in emphasized)
-            sizes = [
-                size if index in emphasized else min(size, max(8, int(emphasized_size / 1.8))) for index, size in enumerate(sizes)
-            ]
-            rendered_heights, gaps, block_height, y = dimensions(lines, sizes)
-    available = height * 0.94 - y
-    if block_height > available:
-        ratio = max(8 / max(sizes), available / block_height)
-        sizes = [max(8, round(size * min(ratio, 1.0))) for size in sizes]
-        emphasized_size = min(sizes[index] for index in emphasized)
-        sizes = [
-            size if index in emphasized else min(size, max(8, int(emphasized_size / 1.8))) for index, size in enumerate(sizes)
-        ]
-        rendered_heights, gaps, block_height, y = dimensions(lines, sizes)
-    support_sizes = [size for index, size in enumerate(sizes) if index not in emphasized]
-    ratio_broken = bool(support_sizes) and min(sizes[index] for index in emphasized) < max(support_sizes) * 1.8
-    if (y + block_height > height * 0.94 or ratio_broken) and len(lines) > 1:
-        kept = min(emphasized)
-        lines = [lines[kept]]
-        sizes = [sizes[kept]]
-        emphasized = {0}
-        rendered_heights, gaps, block_height, y = dimensions(lines, sizes)
-        if y + block_height > height * 0.94:
-            ratio = (height * 0.94 - y) / block_height
-            sizes = [max(8, round(sizes[0] * ratio))]
-            rendered_heights, gaps, block_height, y = dimensions(lines, sizes)
-    specs = []
-    for index, (line, size, rendered_height) in enumerate(zip(lines, sizes, rendered_heights, strict=True)):
+    low, high = 8, limits[main]
+    while low < high:
+        mid = (low + high + 1) // 2
+        if layout(mid)[1] <= bottom - top:
+            low = mid
+        else:
+            high = mid - 1
+    specs, block = layout(low)
+    start = (top + bottom - block) / 2
+    for line, spec in zip(lines, specs, strict=True):
+        spec["y"] += start
         color = str(line.get("color", "hot" if line.get("emphasis") else "white"))
         glow = [1.0, 110 / 255, 30 / 255] if color == "hot" else [40 / 255, 170 / 255, 1.0]
         is_lit = color in {"hot", "cyan"}
-        specs.append(
-            {
-                "text": str(line["text"]),
-                "x": x,
-                "y": y,
-                "max_width": column_width,
-                "start_size": size,
-                "style": color if color in {"white", "hot", "cyan"} else "white",
-                "glow": glow if is_lit else False,
-                "extrude": ([0.47, 0.1, 0.0] if color == "hot" else [0.0, 0.2, 0.3]) if is_lit else [0.0, 0.0, 0.0],
-                "depth": max(4, round(size * 0.035)),
-                "stroke": max(3, round(size * 0.02)),
-            }
+        spec.update(
+            style=color if color in {"white", "hot", "cyan"} else "white",
+            glow=glow if is_lit else False,
+            extrude=([0.47, 0.1, 0.0] if color == "hot" else [0.0, 0.2, 0.3]) if is_lit else [0.0, 0.0, 0.0],
         )
-        y += rendered_height + (gaps[index] if index < len(gaps) else 0)
-    return {"order": "front", "tuck": False, "lines": specs}, y
+    return {"order": "front", "tuck": False, "lines": specs}, start + block
 
 
 def assemble(creative: dict[str, Any], inputs: AssembleInputs) -> AssembleResult:
@@ -596,7 +570,7 @@ def assemble(creative: dict[str, Any], inputs: AssembleInputs) -> AssembleResult
     if visible_cut:
         notes.append("source edge visible: needs a look")
 
-    headline, type_bottom = _headline(lines, side, inputs.canvas)
+    headline, _ = _headline(lines, side, inputs.canvas)
     headline_center_x = canvas_width * (0.25 if side == "right" else 0.75)
     mood = creative.get("mood", "warm")
     warm = mood == "warm"
@@ -708,6 +682,7 @@ def assemble(creative: dict[str, Any], inputs: AssembleInputs) -> AssembleResult
         if choice.crop is None:
             notes.append(choice.reason)
         else:
+            brief["headline"], type_bottom = _headline(lines, side, inputs.canvas, panel=True)
             transform_pad = 120
             panel_width = round(canvas_width * 0.52)
             panel_height = panel_width * 10 / 16

@@ -248,3 +248,10 @@ def test_spectral_residual_matches_opencv_contrib_when_installed():
     ok, reference = create().computeSaliency(cv2.cvtColor(tile, cv2.COLOR_RGB2BGR))
     assert ok
     assert np.abs(S.spectral_residual(tile) - np.asarray(reference, np.float32)).max() < 5e-3
+
+
+def test_only_contextual_comparisons_get_a_fifth_word():
+    comparison = _candidate(headline="ICE AGE 10 DEGREES COLDER")
+    assert S.score(*comparison, OFF)["gates"]["headline_words"]
+    assert not S.score(*comparison, {**OFF, "max_words": 3})["gates"]["headline_words"]
+    assert not S.score(*_candidate(headline="THE CITY TRAINS ARRIVE EARLY"), OFF)["gates"]["headline_words"]
