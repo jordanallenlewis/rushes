@@ -39,6 +39,7 @@ from .picture import fit_chain
 
 DIR = "broll"
 Z = 5  # the base layer's top: under the camera card (10), graphics and captions
+FILL_TOLERANCE = 0.002  # a clip's shape this close to the frame's fills it
 MEASURE_W = 320  # an insert's window is measured (black bars, motion) at this width
 
 
@@ -444,7 +445,7 @@ def matched_seams(
 @stage(
     "broll",
     version=3,
-    reads=["broll", "transitions", "render.width", "render.height", "picture.fit", "moves.headroom_size", *BAND_KEYS],
+    reads=["broll", "transitions", "render.width", "render.height", "picture.fit", *BAND_KEYS],
     inputs=_inputs,
     outputs=["work/broll.json"],
     tool="ffmpeg",
@@ -540,9 +541,6 @@ def broll(ctx: Ctx) -> None:
             log(f"broll: insert {k!r} focus track from {tracks[k][1]} ({len(tracks[k][0])} box(es))")
     screen_default = str(ctx.p("broll.screen", "flat") or "flat")
     max_tilt = float(ctx.p("broll.screen_max_tilt_deg", F.MAX_TILT_DEG))
-    # The draft rounds its width to even pixels. Use the master aspect for
-    # both tiers so rounding never creates a fill or changes the cover cutoff.
-    target_w, target_h = ctx.p("moves.headroom_size") or (W, H)
     fills: dict[str, dict] = {}
     for n, sp in enumerate(p.spans):
         sp["file"] = found[sp["insert"]]["file"]
@@ -550,20 +548,21 @@ def broll(ctx: Ctx) -> None:
             sp["generated"] = found[sp["insert"]]["generated"]
         frames, src_size = window_frames(sp, clip_frames[sp["insert"]], fps)
         dur = (int(sp["f1"]) - int(sp["f0"])) / fps
-        sp["picture"] = B.picture_plan(B.bar_shares(frames), B.motion(frames, fps), dur, src_size, (target_w, target_h), look)
+        sp["picture"] = B.picture_plan(B.bar_shares(frames), B.motion(frames, fps), dur, src_size, (W, H), look)
         pic = sp["picture"]
         box = pic["box"]
         sw, sh = src_size
         if box:
             sw, sh = int(sw * box[2] / 2) * 2, int(sh * box[3] / 2) * 2
-        if sw * target_h != sh * target_w and look["fit"] != "contain":
+        ratio = (sw * H) / (sh * W)
+        # a draft rounds its size to even pixels: that difference (under FILL_TOLERANCE) is no gap to fill
+        if abs(ratio - 1) > FILL_TOLERANCE and look["fit"] != "contain":
             if not pic["fit"]:
                 pic["fit"] = "cover" if look["fit"] == "cover" or (look["fit"] == "auto" and fit == "crop") else "blur"
             if pic["fit"] == "blur":
                 key = sp["insert"]
                 if key not in fills:
                     samples = sample_frames(sp["file"], float(found[key]["duration"]), width=MEASURE_W, border=True, box=box)
-                    ratio = (sw * target_h) / (sh * target_w)
                     fills[key] = B.side_fill(samples, "x" if ratio < 1 else "y", cropped=bool(box))
                     fills[key]["share"] = round((1 - min(ratio, 1 / ratio)) / 2, 4)
                 pic["fill"] = fills[key]
