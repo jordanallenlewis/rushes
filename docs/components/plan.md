@@ -30,7 +30,7 @@ Only 23 commits; transcribe.py hard-requires ElevenLabs, so do not adopt the too
 
 - **Tier:** plugin (flags: cloud-key)
 - **Licence:** Proprietary (Anthropic commercial terms); called as an external program
-- **Pinned:** `2.1.352`  **Update source:** `npm:@anthropic-ai/claude-code`
+- **Pinned:** `2.1.353`  **Update source:** `npm:@anthropic-ai/claude-code`
 - **Repo:** https://github.com/anthropics/claude-code  **Home:** https://docs.anthropic.com/en/docs/claude-code
 - **Install:** `user-installed; Rushes only calls the `claude` executable`
 - **Used by:** plan  **Formats:** all  **Hardware:** cpu
