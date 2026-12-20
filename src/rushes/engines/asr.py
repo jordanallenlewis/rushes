@@ -34,6 +34,7 @@ import types
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .asr_model import ENGLISH_ONLY, model_for, profile_model  # noqa: F401 - re-exported (public names of this engine)
 from .ports import EngineCtx, EngineError, Port
 
 
@@ -106,15 +107,6 @@ MODEL_REVISIONS = {
     "large-v3-turbo": "0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf",
     "turbo": "0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf",
 }
-ENGLISH_ONLY = ("tiny", "base", "small", "medium")  # sizes that have an English-only .en model
-
-
-def model_for(model: str, language: str, english_only: bool = True) -> str:
-    """The faster-whisper model to load: the English-only ``.en`` variant of tiny/base/small/medium when the take is
-    English (it spelled a names-heavy fixture better: small 0.286 -> small.en 0.214 word error rate with the same
-    vocabulary), else the name as given. Auto-detected language keeps the multilingual model."""
-    lang = language.split("-")[0].lower()
-    return f"{model}.en" if english_only and lang == "en" and model in ENGLISH_ONLY else model
 
 
 def cuda_devices() -> int:

@@ -55,10 +55,10 @@ describe('StatusStrip', () => {
     expect(onretry).toHaveBeenCalledOnce();
   });
 
-  it('keeps the complete diagnostic in one closed report and copies it', async () => {
+  it('keeps diagnostics local and copies only public metadata', async () => {
     const run = emptyRun();
     const message = "EDL rejected by the validator:\n  boundary 181.78s falls inside kept word 'effectively.'";
-    const fix = 'check edits.json keep/cut for that sentence, or raise cut.pre_roll';
+    const fix = 'check private-project/edits.json keep/cut for that sentence, or raise cut.pre_roll';
     run.ended = true;
     run.ok = false;
     run.failed = 'cut';
@@ -80,8 +80,12 @@ describe('StatusStrip', () => {
     vi.stubGlobal('navigator', { clipboard: { writeText } });
     try {
       await fireEvent.click(screen.getByRole('button', { name: 'Copy report' }));
-      expect(writeText).toHaveBeenCalledWith(report);
+      expect(writeText).toHaveBeenCalledWith('Stage: cut\nKind: stage_failed');
       expect(await screen.findByText('Report copied')).toBeInTheDocument();
+      writeText.mockRejectedValueOnce(new Error('denied'));
+      await fireEvent.click(screen.getByRole('button', { name: 'Copy report' }));
+      await screen.findByText('Report selected. Use Copy on your device.');
+      expect(getSelection()?.toString()).toBe('Stage: cut\nKind: stage_failed');
     } finally {
       vi.unstubAllGlobals();
     }

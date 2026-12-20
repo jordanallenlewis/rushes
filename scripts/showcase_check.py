@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import sys
 import tomllib
 import urllib.request
@@ -38,6 +39,16 @@ def digest(root: Path, names: list[str]) -> str:
                 continue
             h.update(f.relative_to(root).as_posix().encode() + b"\0" + f.read_bytes())
     return h.hexdigest()
+
+
+def references(text: str) -> list[str]:
+    """What a page really points at: Markdown image and link targets, HTML src/href values and `code` names, with HTML
+    comments left out (a comment that names the file shows nothing)."""
+    text = re.sub(r"<!--.*?-->", "", text, flags=re.S)
+    found = re.findall(r"\]\(\s*<?([^)\s>]+)", text)
+    found += re.findall(r"""\b(?:src|href|poster|srcset)\s*=\s*["']([^"']+)["']""", text)
+    found += re.findall(r"`([^`\n]+)`", text)
+    return found
 
 
 def state(root: Path, ex: dict) -> dict:
@@ -76,7 +87,7 @@ def check(root: Path, site: dict | None = None) -> tuple[list[str], list[str]]:
             if rev != ex["rev"]:
                 bad.append(f"{name}: {place} shows rev {rev}, the best is rev {ex['rev']}")
             text = (root / place).read_text("utf-8") if (root / place).is_file() else ""
-            if "file" in ex and Path(ex["file"]).name not in text:
+            if "file" in ex and not any(Path(ex["file"]).name in r for r in references(text)):
                 bad.append(f"{name}: {place} does not show {ex['file']}")
     return bad, look
 

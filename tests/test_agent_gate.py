@@ -157,6 +157,8 @@ def test_scan_words_are_neither_shown_nor_named(tmp_path, monkeypatch):
 def test_cache_keys_are_not_read_as_phone_numbers_but_numbers_are():
     digest = "a1037945926bcdef"
     assert digest not in gate.outgoing_text({"key": digest, "input": f"edl.json:cut:{digest}"})
+    inputs = {"work/edl.json": f"edl.json:cut:{digest}", "work/other.json": digest}
+    assert digest not in gate.outgoing_text({"inputs": inputs, "qa_inputs": digest})
     for text in ("4111111111111111", "call 415 555 0133", f"key={SECRET}"):
         assert text in gate.outgoing_text({"error": text})
 
@@ -253,3 +255,37 @@ def test_qa_tool_includes_failed_checks(tmp_path):
     assert result["ok"], result
     (check,) = result["data"]["failed_checks"]
     assert check["id"] == "no_freeze" and check["time"] == 23 and "0:23" in check["sentence"]
+
+
+@pytest.mark.parametrize("size", [16, 64])
+def test_hex_user_text_is_scanned(size):
+    value = "a1037945926bcdef" * (size // 16)
+    assert value in gate.outgoing_text({"data": {"text": value}})
+    assert value in gate.outgoing_text({"error": f"found {value} here"})
+
+
+def test_failed_retranscription_with_old_sentences_is_withheld(tmp_path, monkeypatch):
+    take = _take(tmp_path, "clean")
+    run = take / "_rushes" / "talking-head"
+    (run / "work" / "words.json").write_text("[]")
+    (run / "state.json").write_text(json.dumps({"schema": 2, "stages": {"transcribe": {"status": "failed"}}}))
+    _answers(monkeypatch, {"stages": {}})
+    assert _withheld(_call(tmp_path, "rushes_status"), "transcribe did not finish")
+
+
+def test_thumbnail_digest_is_exempt_only_in_the_run_file_index():
+    digest = "a1037945926bcdef" * 4
+    path = f"work/thumbs/candidate-1/generated/none/{digest}.png.json"
+    assert digest not in gate.outgoing_text({"files": {path: {"stage": "thumbnails"}}})
+    assert path in gate.outgoing_text({"text": path})
+
+
+def test_qa_result_on_a_realistic_run_is_not_withheld(tmp_path):
+    from .test_feedback import _synthetic_run
+
+    take, run, _pack = _synthetic_run(tmp_path)
+    (run / "out").mkdir(exist_ok=True)
+    (run / "out" / "qa.json").write_text(json.dumps({"pass": False, "failed": ["true_peak"]}))
+    env = tools.call_tool("rushes_qa_result", {"take": take.name, "out": run.name}, root=tmp_path)
+    assert env["ok"] is True and env["data"]["failed"] == ["true_peak"], env
+    assert not env["data"].get("withheld")

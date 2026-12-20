@@ -16,8 +16,10 @@ is ``no_target``; one with several candidates is ``needs_pick`` (with the option
 
 from __future__ import annotations
 
+import hashlib
 import re
 from collections.abc import Callable
+from pathlib import PurePosixPath, PureWindowsPath
 from typing import Any
 
 SCOPES = ("video", "always")
@@ -84,6 +86,18 @@ def normal(text: str) -> str:
 def intent(text: str) -> str | None:
     """The note's intent, or None when no phrase matches."""
     t = normal(text)
+    if re.search(r"\b(?:not|don'?t|never)\b", t):
+        if re.search(
+            r"\b(?:not|don'?t|never) (?:cut|remove|drop|delete) "
+            r"(?:(?:this|that|it)(?: (?:bit|line|sentence|part))?|the (?:sentence|line|bit|part))[.!?]*$",
+            t,
+        ):
+            return "keep_this"
+        if re.search(r"\b(?:don'?t|do not) need (?:this|that|it)[.!?]*$", t):
+            return "cut_this"
+        if re.search(r"\b(?:don'?t|do not) (?:zoom|punch[- ]in)(?: here)?[.!?]*$", t):
+            return "no_zoom"
+        return "negated" if any(p.search(t) for _, p in _COMPILED) else None
     return next((i for i, p in _COMPILED if p.search(t)), None)
 
 
@@ -117,6 +131,9 @@ def _sentence_at(pack: dict, t: float, sentences: list[dict] | None) -> tuple[li
     if sentences:
         src = float(p["src0"]) + (t - float(p["out0"]))
         S = {int(s["id"]): s for s in sentences}
+        for sid in sids:
+            if sid in S and float(S[sid]["t0"]) <= src < float(S[sid]["t1"]):
+                return [S[sid]], p
         hit = [S[s] for s in sids if s in S and float(S[s]["t0"]) - 0.05 <= src < float(S[s]["t1"]) + 0.05]
         if hit:
             return hit[:1], p
@@ -154,6 +171,8 @@ def resolve(
     i = intent(note["text"])
     if i is None:
         return out | {"status": "not_understood", "why": "no phrase in the phrasebook matches it"}
+    if i == "negated":
+        return out | {"status": "needs_pick", "why": "clarify which change to make before applying a negated note"}
     out["intent"] = i
     if i in STYLE:
         key, op, amount = STYLE[i]
@@ -190,7 +209,8 @@ PROPOSE_AFTER = 2  # earlier videos with the same note: the second repeat raises
 
 def signature(note: dict) -> str:
     """What makes two notes "the same note" across videos: the phrasebook intent, else the normalized text."""
-    return intent(note["text"]) or "text:" + normal(note["text"])
+    match = intent(note["text"])
+    return match if match and match != "negated" else "text:" + normal(note["text"])
 
 
 def record(
@@ -200,7 +220,15 @@ def record(
     (the share of this video's notes that repeat a note from an earlier video), ``repeated`` and ``proposals`` (a
     style note seen in at least ``PROPOSE_AFTER`` earlier videos and not yet locked: write it with scope always).
     Recording the same video again replaces its entry; "earlier" is the order videos were first recorded in."""
-    videos = dict(log.get("videos") or {})
+
+    def video_id(key: str) -> str:
+        if PurePosixPath(key).is_absolute() or PureWindowsPath(key).is_absolute():
+            return hashlib.sha256(key.encode()).hexdigest()
+        return key
+
+    # Convert legacy path keys before constructing either the log or the public repeat report.
+    video = video_id(video)
+    videos = {video_id(k): v for k, v in (log.get("videos") or {}).items()}
     order = list(videos)
     earlier_videos = order[: order.index(video)] if video in videos else order
     seen: dict[str, list[str]] = {}

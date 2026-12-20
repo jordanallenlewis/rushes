@@ -64,6 +64,16 @@ components:
       qsv/h264_qsv: {"-c:v": h264_qsv, "-global_quality": "{q}"}
       videotoolbox/h264_videotoolbox: {"-c:v": h264_videotoolbox, "-q:v": "{vt}"}
       amf/h264_amf: {"-c:v": h264_amf, "-rc": cqp, "-qp_i": "{q}", "-qp_p": "{q}"}
+      cuda/hevc_nvenc: {"-c:v": hevc_nvenc, "-preset": p5, "-rc": vbr, "-cq": "{q}", "-b:v": "0"}
+      cuda/av1_nvenc: {"-c:v": av1_nvenc, "-preset": p5, "-rc": vbr, "-cq": "{q}", "-b:v": "0"}
+      vaapi/hevc_vaapi: {"-c:v": hevc_vaapi, "-qp": "{q}"}
+      vaapi/av1_vaapi: {"-c:v": av1_vaapi, "-qp": "{q}"}
+      qsv/hevc_qsv: {"-c:v": hevc_qsv, "-global_quality": "{q}"}
+      qsv/av1_qsv: {"-c:v": av1_qsv, "-global_quality": "{q}"}
+      videotoolbox/hevc_videotoolbox: {"-c:v": hevc_videotoolbox, "-q:v": "{vt}"}
+      amf/hevc_amf: {"-c:v": hevc_amf, "-rc": cqp, "-qp_i": "{q}", "-qp_p": "{q}"}
+      amf/av1_amf: {"-c:v": av1_amf, "-rc": cqp, "-qp_i": "{q}", "-qp_p": "{q}"}
+      cpu/libx265: {"-c:v": libx265, "-crf": "{q}", "-preset": medium, "-pix_fmt": yuv420p}
 - id: typed-ffmpeg
   stage: foundation
   name: typed-ffmpeg
@@ -220,6 +230,7 @@ components:
     precision: {cuda: float16, cpu: int8}
     flags: {word_timestamps: true, vad_filter: false, condition_on_previous_text: false, hallucination_silence_threshold: 2.0}
     context: [initial_prompt (the verbatim primer, when there are no hotwords), hotwords (primer and vocabulary)]
+    batched: {pipeline: BatchedInferencePipeline, batch_size: 8, omits: [hallucination_silence_threshold]}  # the CUDA default
 - id: parakeet-tdt-0-6b-v3-via-onnx-asr
   stage: transcribe
   name: Parakeet TDT 0.6B v3 via onnx-asr
@@ -1562,7 +1573,7 @@ components:
   licence: BSD-2-Clause
   licence_flags: []
   licence_fit_for_core: core
-  pinned_version: ImageHash 4.3.2
+  pinned_version: "5.0.3"
   update_source:
     type: pypi
     id: ImageHash
@@ -2444,7 +2455,7 @@ components:
   licence: MIT (Resolve itself proprietary, Studio-only scripting)
   licence_flags: []
   licence_fit_for_core: plugin
-  pinned_version: "11.3.3"
+  pinned_version: "11.6.0"
   update_source:
     type: github
     id: samuelgursky/davinci-resolve-mcp
@@ -2568,7 +2579,7 @@ components:
   - cpu
   - cuda
   notes: Rushes probes it directly for the CUDA libraries it was built for before it offers ASR on a GPU.
-  contract: {covered_by: faster-whisper}
+  contract: {pending: transcribe}  # no test of the CTranslate2 calls (its own CUDA probe, set_random_seed) yet
 - id: tesseract
   stage: screen
   name: Tesseract OCR (the executable)
@@ -2613,7 +2624,7 @@ components:
   hardware_profiles:
   - cpu
   notes: Burns the ASS captions pysubs2 writes; used through FFmpeg's subtitles filter.
-  contract: {covered_by: ffmpeg}
+  contract: {pending: captions}  # no test yet that the subtitles filter gets the ASS file as stated
 - id: codex-cli
   stage: thumbnails
   name: Codex CLI (optional generate and creative-thumbnail provider)
@@ -2843,6 +2854,7 @@ models:
   name: CED-Base audio tagger (AudioSet, 527 classes; ONNX export published by the model's authors)
   licence: Apache-2.0
   tier: core
+  pinned_version: db3e14a8db4c21b56b165261c39649741a900e7f
   update_source:
     type: hf
     id: mispeech/ced-base

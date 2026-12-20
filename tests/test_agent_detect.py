@@ -174,7 +174,7 @@ def test_an_openai_compatible_server_is_reported_as_configured(monkeypatch):
     monkeypatch.setattr(llm, "probe", lambda *a, **k: (True, "other-model"))
     cfg = {"provider": "openai-compatible", "base_url": "http://192.0.2.7:8000/v1/", "model": "demo-model"}
     assert detect.local_model(cfg) == {
-        "url": "http://192.0.2.7:8000/v1",
+        "url": "http://192.0.2.7:8000",
         "model": "demo-model",
         "why": "llm.provider = openai-compatible",
     }
@@ -204,3 +204,13 @@ def test_doctor_shows_both(path, monkeypatch, capsys):
     main(["doctor"])
     out = capsys.readouterr().out
     assert "agent programs: demo 1.2.3 (not usable by `rushes agent` yet)" in out and "local model server: none" in out
+
+
+def test_doctor_reports_only_the_model_origin(monkeypatch):
+    url = "http://user:private@[::1]:8000/private?token=private#private"
+    local = detect.local_model({"provider": "openai-compatible", "base_url": url})
+    assert local["url"] == "http://[::1]:8000"
+    assert "private" not in str(detect.lines([], local))
+    monkeypatch.delenv(llm.DETECT_ENV, raising=False)
+    monkeypatch.setattr(llm, "probe", lambda *a, **kw: (False, None))
+    assert "private" not in str(detect.local_model({"base_url": url, "local_urls": []}))
