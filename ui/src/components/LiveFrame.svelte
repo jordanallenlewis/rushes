@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from './Icon.svelte';
   import { app } from '../lib/app.svelte';
   import type { Session } from '../lib/session.svelte';
   import { fmtTime, headline } from '../lib/runModel';
@@ -53,6 +54,8 @@
     const shownStage = pinned ? s.run.stages[pinnedStage ?? latest?.name ?? ''] : latest;
     return (from >= 0 && at >= from) || shownStage?.frame?.captioned === true;
   });
+  // A finished run: the picture is only its last frame, so it offers the video itself.
+  const finished = $derived(!pinned && !s.active && s.run.ended && s.run.ok === true);
   const tOut = $derived(pinned ? pinned.t_out : (latest?.frame?.t_out ?? null));
   // Caption words around the frame's output time: the ones already spoken are lit, the current one highlighted.
   const line = $derived.by(() => {
@@ -76,13 +79,16 @@
         <span class="chip num">{fmtTime(pinned.t_out, true)}</span>
       {:else if latest}
         {#if s.active && !s.run.ended}<span class="chip live" class:on={s.run.current === latest.name}><i></i>Live · {latest.name}</span>
-        {:else}<span class="chip"><i></i>Last frame rendered</span>{/if}
-        {#if tOut !== null}<span class="chip num">{fmtTime(tOut, true)}</span>{/if}
+        {:else if !finished}<span class="chip"><i></i>Last frame rendered</span>{/if}
+        {#if tOut !== null && !finished}<span class="chip num">{fmtTime(tOut, true)}</span>{/if}
       {:else if lastImage}
         <span class="chip">{lastImage.stage} preview</span>
       {/if}
     </div>
-    {#if line.length && !burned}
+    {#if finished}
+      <button class="watch btn" onclick={() => app.go({ view: 'outputs' })}><Icon name="play" />Watch the video</button>
+    {/if}
+    {#if line.length && !burned && !finished}
       <figcaption class="cap" aria-hidden="true">
         {#each line as w, i (i)}<span class={w.state}>{w.text}</span>{' '}{/each}
       </figcaption>
@@ -98,7 +104,7 @@
         {@const err = fe ?? s.run.endError}
         <p class="h">{s.run.ok ? 'Finished' : `Stopped${s.run.failed ? ` at ${s.run.failed}` : ''}`}</p>
         {#if s.run.ok}
-          <p class="sub">Open Review to watch the result.</p>
+          <button class="btn primary" onclick={() => app.go({ view: 'outputs' })}><Icon name="play" />Watch the video</button>
         {:else if err}
           <p class="sub err">{err.message}</p>
           {#if err.fix}<p class="sub">Fix: <code class="mono">{err.fix}</code></p>{/if}
@@ -123,6 +129,7 @@
     .cap { bottom: 6%; }
   }
   .chips .chip { background: color-mix(in srgb, var(--c-bg) 84%, transparent); backdrop-filter: blur(8px); border-color: var(--c-line-strong); color: var(--c-text); }
+  .watch { background: color-mix(in srgb, var(--c-bg) 84%, transparent); border-color: var(--c-line-strong); backdrop-filter: blur(8px); position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); min-height: 48px; }
   .live i { width: 7px; height: 7px; border-radius: 50%; background: var(--c-faint); }
   .pin i { width: 7px; height: 7px; border-radius: 2px; background: var(--c-text); }
   .live.on i { background: var(--c-running); box-shadow: 0 0 8px var(--c-running); animation: pulse 1.6s ease-in-out infinite; }
