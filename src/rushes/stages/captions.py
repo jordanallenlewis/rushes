@@ -46,7 +46,7 @@ from ..lint import captions as lint_captions
 from ..pipeline import Ctx, stage
 from ..render.camera import moved_box
 from ..render.moves_io import load_segments, moves_input
-from ..timeline import from_dicts, master_offset_s, output_fps, to_take, video_offset_s, words_in_pieces
+from ..timeline import Piece, from_dicts, master_offset_s, output_fps, runs, to_take, video_offset_s, words_in_pieces
 from ..util import log
 from .broll import broll_input, load_spans
 from .layout import layout_input
@@ -485,10 +485,11 @@ def remove_filler_commas(ow: list[list], src: list[int], words: list[dict], skip
 
 def source_indices(words: list[dict], pieces: list[dict], trimmed: set[int] | frozenset[int] = frozenset()) -> list[int]:
     """The source word index (``i``) behind each entry of ``output_words`` (the same ``trimmed``): a word's fate does
-    not depend on its neighbours, so the kept words in take order line up one to one with the output words."""
-    ps = from_dicts(pieces)
+    not depend on its neighbours, so the kept words in take order line up one to one with the output words (a cold
+    open's words come first, then the body's: ``timeline.runs``)."""
     return [
         int(w.get("i", k))
+        for ps in runs(from_dicts(pieces))
         for k, w in enumerate(words)
         if not w.get("unheard") and int(w.get("i", k)) not in trimmed and words_in_pieces([w], ps)
     ]
@@ -499,10 +500,19 @@ def caption_stream(words: list[dict], edl: dict, items: list[dict]) -> tuple[lis
     Keep the source index of the displayed word. Never reach back across a cut."""
     skipped = caption_skip(edl)
     pieces = edl.get("pieces") or []
-    ps = from_dicts(pieces)
-    src = source_indices(words, pieces, skipped)
     by_i = {int(w.get("i", i)): w for i, w in enumerate(words)}
-    ow = words_in_pieces([by_i[i] for i in src], ps)
+    ow, src, starts = [], [], set()
+    for ps in runs(from_dicts(pieces)):  # a cold open's copy, then the body: each plays the take once
+        part = [int(w.get("i", k)) for k, w in enumerate(words) if int(w.get("i", k)) not in skipped and not w.get("unheard")]
+        part = [i for i in part if words_in_pieces([by_i[i]], ps)]
+        placed = words_in_pieces([by_i[i] for i in part], ps)
+        starts |= _cover_restarts(placed, part, ps, by_i, edl, items)
+        ow, src = ow + placed, src + part
+    return _punctuate(ow), src, starts
+
+
+def _cover_restarts(ow: list[list], src: list[int], ps: list[Piece], by_i: dict[int, dict], edl: dict, items: list[dict]) -> set:
+    """Move a displayed word's start (in place) back to the first audible attempt before it -> the starts moved to."""
     starts: set[float] = set()
     dropped = set(edl.get("caption_dropped_words") or [])
     if dropped:
@@ -519,7 +529,7 @@ def caption_stream(words: list[dict], edl: dict, items: list[dict]) -> tuple[lis
                     token[0] = earlier[0][0]
             if token[0] < original:
                 starts.add(token[0])
-    return _punctuate(ow), src, starts
+    return starts
 
 
 def sentence_starts(src_idx: Sequence[int], sentences: Sequence[dict]) -> list[int]:
@@ -528,6 +538,10 @@ def sentence_starts(src_idx: Sequence[int], sentences: Sequence[dict]) -> list[i
     firsts = sorted({int(s["w0"]) for s in sentences if "w0" in s})
     out, j = [], 0
     for k in range(1, len(src_idx)):
+        if src_idx[k] <= src_idx[k - 1]:  # the body starts after a cold open's copy
+            out.append(k)
+            j = 0
+            continue
         while j < len(firsts) and firsts[j] <= src_idx[k - 1]:
             j += 1
         if j < len(firsts) and src_idx[k - 1] < firsts[j] <= src_idx[k]:

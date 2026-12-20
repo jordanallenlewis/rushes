@@ -434,6 +434,14 @@ SPEC: dict[str, dict[str, tuple]] = {
             "speech).",
             {"minimum": 0, "maximum": 36000},
         ),
+        "cold_open": (
+            S,
+            "Open on the strongest line from later in the take, copied to the head (it stays in its place too): off, "
+            "auto (one or two complete sentences that stand on their own, by salience) or a phrase from the line to use. "
+            "The intro sting, the title card and chapter 1 then start after it.",
+            {"minLength": 1},
+        ),
+        "cold_open_max_s": (F, "The longest cold open (s).", {"minimum": 2, "maximum": 30}),
         "max_pause": (F, "Pauses longer than this (s) are tightened.", {"minimum": 0.1}),
         "pre_roll": (F, "Seconds kept before speech starts (breath).", {"minimum": 0}),
         "post_roll": (F, "Seconds kept after speech ends (beat).", {"minimum": 0}),

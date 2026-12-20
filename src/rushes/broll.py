@@ -141,7 +141,8 @@ def kept_words(words: list[dict], pieces: list[Piece]) -> list[Kept]:
     for k, w in enumerate(words):
         got = words_in_pieces([w], pieces)
         if got:
-            out.append(Kept(int(w.get("i", k)), float(w["t0"]), float(got[0][0]), float(got[0][1]), norm(w["w"]), str(w["w"])))
+            t0, t1, _ = got[-1]  # in the body: a cold open's copy of the word comes before it
+            out.append(Kept(int(w.get("i", k)), float(w["t0"]), float(t0), float(t1), norm(w["w"]), str(w["w"])))
     return out
 
 

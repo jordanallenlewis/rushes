@@ -807,6 +807,7 @@ def test_cut_fingerprint_leaves_out_the_review_pack():
         "rushes.edges",
         "rushes.decision_id",
         "rushes.intro",
+        "rushes.cold_open",  # cut.cold_open: a change to the pick must refingerprint cut
         "rushes.templates",
         "rushes.endscreen",  # the end screen's 5-20 s hold limits (end_card_hold)
         "rushes.fonts",  # the faces the end screen measures its text with

@@ -71,6 +71,7 @@ from typing import Any
 import numpy as np
 from PIL import Image
 
+from .. import cold_open
 from .. import edges as edgelib
 from .. import holds as holdslib
 from .. import trims as trimlib
@@ -1664,6 +1665,7 @@ def edit_gates(r: QARun) -> None:
             r.gates[f"platform_{name}"] = r.duration <= float(plat["max_duration_s"])
     r.gates["edl_valid"] = not r.edl.get("reject")
     scene_cut_in_piece_gate(r)
+    cold_open_gate(r)
     scan = r.art("work/scan.json", "scan", {"review": []})
     r.gates["scan_clean"] = not scan.get("review")
     if scan.get("redacted"):  # on-screen hits the render blurred: listed with what they were, masked, never the text
@@ -1701,6 +1703,16 @@ def scene_cut_in_piece_gate(r: QARun) -> None:
     bad = holdslib.unheld_crossings(pieces, fps, scenes, main.get("faces") or [], main.get("activity") or [])
     r.info["scene_cut_in_piece"] = bad[:20]
     r.gates["scene_cut_in_piece"] = not bad
+
+
+def cold_open_gate(r: QARun) -> None:
+    """``cold_open_complete``: a cold open plays whole sentences, with no word cut off (``rushes.cold_open.gate``)."""
+    if not r.edl.get("cold_open"):
+        return
+    words, sents = r.art("work/words.json", "words", []), r.art("work/sentences.json", "sentences", [])
+    ok, errs = cold_open.gate(r.edl, words, sents, 1 / r.fps)
+    r.gates["cold_open_complete"] = ok
+    r.info["cold_open"] = {"sids": r.edl["cold_open"]["sids"], "errors": errs[:20]}
 
 
 DISFLUENCY_GATES = ("captions_no_fillers", "edit_no_repeats", "edit_no_doubles")

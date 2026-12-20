@@ -26,6 +26,7 @@
           "f0": {"type": "integer", "minimum": 0, "description": "first output frame, round(out0 * out_fps) with Python round-half-even; the stored value is authoritative (render cuts by it, never recomputes it)"},
           "f1": {"type": "integer", "minimum": 0, "description": "end output frame (exclusive), round(out1 * out_fps) with Python round-half-even; authoritative: the piece has exactly f1 - f0 frames (always > 0)"},
           "sids": {"type": "array", "items": {"type": "integer"}},
+          "cold_open": {"const": true, "description": "a copy of a line that also plays in the body, at the head of the edit (cut.cold_open)"},
           "hold": {"type": "array", "items": {"type": "array", "items": {"type": "integer", "minimum": 0}, "minItems": 2, "maxItems": 2}, "description": "held stretches [k0, k1) as frame offsets inside the piece: kept speech runs on over another shot in the source, so the picture holds the last frame before it (the first after it when it opens the piece) (rushes.holds)"}
         }
       }
@@ -45,7 +46,7 @@
         "place": {"enum": ["start", "after_hook"]},
         "requested": {"const": "after_hook"},
         "fallback": {"type": "boolean"},
-        "source": {"enum": ["rules", "salience"]},
+        "source": {"enum": ["rules", "salience", "cold_open"]},
         "hook_sid": {"type": "integer"},
         "hook_end": {"type": "number", "minimum": 0},
         "at_frame": {"type": "integer", "minimum": 0},
@@ -60,6 +61,23 @@
       },
       "additionalProperties": false,
       "description": "Vetoable intro placement. after_hook leaves a frame gap in pieces for the sting; a short edit records a start fallback and reason."
+    },
+    "cold_open": {
+      "type": "object",
+      "required": ["id", "key", "sids", "source", "reason", "text", "pieces", "end_frame", "end"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^cold_open:[0-9a-f]{10,}$"},
+        "key": {"type": "array"},
+        "sids": {"type": "array", "items": {"type": "integer"}, "minItems": 1},
+        "source": {"enum": ["auto", "phrase", "edits"]},
+        "reason": {"type": "string"},
+        "text": {"type": "string"},
+        "pieces": {"type": "integer", "minimum": 1, "description": "how many pieces at the head are the copy"},
+        "end_frame": {"type": "integer", "minimum": 1},
+        "end": {"type": "number", "exclusiveMinimum": 0, "description": "output time (s) where the line ends: a section edge (sting, title card, chapter 1)"}
+      },
+      "additionalProperties": false,
+      "description": "The line copied to the head of the edit (rushes.cold_open); absent without one"
     },
     "trimmed_words": {"type": "array", "items": {"type": "integer", "minimum": 0}, "description": "indices of transcript words removed inside kept sentences by word-level trims (work/trims.json); absent when there are none"},
     "caption_dropped_words": {"type": "array", "items": {"type": "integer", "minimum": 0}, "description": "indices of filler words (and, only with captions.clean_repeats, repeated words) the profile removes but the cut had to keep (no room or no aligned times: work/trims.json why tight, unaligned, min_trim or min_piece); the captions leave them out, the picture and sound keep them; absent when there are none"},

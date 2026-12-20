@@ -25,7 +25,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .. import decisions, highlights, privacy, selector
+from .. import cold_open, decisions, highlights, privacy, selector
 from .. import edges as edgelib
 from .. import holds as holdslib
 from .. import trims as trimlib
@@ -34,7 +34,7 @@ from ..contract import RushesError
 from ..decision_id import decision_key, ms
 from ..endscreen import MAX_S as END_SCREEN_MAX_S
 from ..endscreen import MIN_S as END_SCREEN_MIN_S
-from ..intro import place_intro
+from ..intro import after_cold_open, place_intro
 from ..lint import chapters as lint_chapters
 from ..media import conformed_frame_count, probe, video_stream
 from ..pipeline import Ctx, StageFailed, stage
@@ -674,6 +674,8 @@ def chapters_out(
 ) -> tuple[list[dict], list[str]]:
     S = {s["id"]: s for s in sents}
     gap, pre = float(ctx.p("plan.chapter_min_gap", 10)), float(ctx.p("cut.pre_roll", 0.25))
+    body = [p for p in pieces if not p.get("cold_open")]
+    start = float(body[0]["out0"]) if body and len(body) < len(pieces) else 0.0  # chapter 1 starts after a cold open
     chs: list[dict] = []
     for c in plan.get("chapters", []):
         title = " ".join(str(c["title"]).split())
@@ -688,16 +690,17 @@ def chapters_out(
         if t is not None:
             t = max(0.0, t - pre)
         else:  # a word trim removed the chapter opener, but its sentence continues
-            t = next((p["out0"] for p in pieces if S[sid]["t0"] < p["src0"] < S[sid]["t1"]), None)
+            t = next((p["out0"] for p in body if S[sid]["t0"] < p["src0"] < S[sid]["t1"]), None)
         if t is None:
             continue
-        t = 0.0 if not chs else round(t, 2)
+        t = round(start, 2) if not chs else round(t, 2)
         if chs and t - chs[-1]["t"] < gap:
             continue
         chs.append({"t": t, "title": title, "id": sid})
     if chs and total - chs[-1]["t"] < gap and len(chs) > 1:
         chs.pop()
-    probs = lint_chapters(chs, total, int(ctx.p("plan.min_chapters", 3)), gap)
+    t0 = chs[0]["t"] if chs else 0.0  # the rules count from the first chapter (timeline.master_chapters publishes 0:00)
+    probs = lint_chapters([{**c, "t": round(c["t"] - t0, 2)} for c in chs], total - t0, int(ctx.p("plan.min_chapters", 3)), gap)
     if probs:
         return [], probs
     return chs, []
@@ -1027,6 +1030,74 @@ def hold_foreign_shots(ctx: Ctx, pieces: list[dict], out_fps: float) -> list[dic
     return held
 
 
+def lift_cold_open(
+    ctx: Ctx,
+    pieces: list[dict],
+    words: list[dict],
+    sents: list[dict],
+    kept: set[int],
+    removed: set[int],
+    spans: list[tuple[float, float]],
+    E: dict,
+    by_id: object,
+    *,
+    env: np.ndarray,
+    floor: float,
+    duration: float,
+    fps: float,
+    out_fps: float,
+    scenes: list[float],
+) -> tuple[list[dict], dict | None, dict, str | None]:
+    """``(pieces, EDL cold_open, edge facts of the new head, warning)``: the chosen line (``rushes.cold_open``) copied in
+    front of the edit. The copies are the body's own pieces, clipped to the line, with fresh outer edges
+    (``edges.fit_edges``) that stay out of the speech around it. Anything the validator refuses leaves the edit as it
+    was and says so."""
+    heard = {
+        int(s["id"]): ws
+        for s in sents
+        if s["id"] in kept and (ws := [w for w in words[s["w0"] : s["w1"] + 1] if w["i"] not in removed])
+    }
+    at = {i: t for i, ws in heard.items() if (t := out_time(pieces, ws[0]["t0"])) is not None}
+    length = {i: (out_time(pieces, heard[i][-1]["t1"]) or t) - t for i, t in at.items()}
+    salience = jload(ctx.w("salience.json")) if ctx.w("salience.json").exists() else None
+    max_s = float(ctx.p("cut.cold_open_max_s", 12.0))
+    total = float(pieces[-1]["out1"])
+    ids, why, source = cold_open.choose(
+        str(ctx.p("cut.cold_open", "off")), by_id, words, sents, kept, at, total, length, salience, max_s
+    )
+    if ids is None:
+        if source == "auto":
+            ctx.events.decided("cold open", why, chosen="off", rejected=["auto"], confidence=1.0)
+        return pieces, None, {}, f"no cold open: {why}" if why else None
+    own = {w["i"] for i in ids for w in heard[i]}
+    first, last = heard[ids[0]][0], heard[ids[-1]][-1]
+    copies = [
+        dict(p, src0=max(p["src0"], first["t0"]), src1=min(p["src1"], last["t1"]), sids=[s for s in p["sids"] if s in ids])
+        for p in pieces
+        if p["src0"] < last["t1"] and p["src1"] > first["t0"]
+    ]
+    forbidden = [(w["t0"], w["t1"]) for w in words if w["i"] not in own] + spans
+    head = edgelib.fit_edges(
+        copies, words, set(ids), sents, env, floor, duration=duration, scene_starts=scenes,
+        lead_in=max(float(ctx.p("cut.lead_in", 0.0)), float(ctx.p("qa.min_lead_s", edgelib.MIN_START_LEAD))), tail=0.0,
+        post_roll=E["post_roll"], forbidden=forbidden, min_lead_s=float(ctx.p("qa.min_lead_s", edgelib.MIN_START_LEAD)),
+        face_samples=edge_face_samples(ctx), fps=fps,
+    )  # fmt: skip
+    snap(copies, fps, duration)
+    for c in copies:
+        c["cold_open"] = True
+    rej, _ = validate(copies, words, set(ids), sents, E, removed, spans)
+    if rej:
+        return pieces, None, {}, f"no cold open: sentence {ids[0]} has no clean cut around it ({rej[0]})"
+    out = place(copies + [dict(p) for p in pieces], out_fps)
+    cold = cold_open.record(ids, why, source, sents, [p for p in out if p.get("cold_open")], out_fps)
+    text = cold["text"]
+    decisions.record(ctx.work, {"id": cold["id"], "stage": "cut", "kind": "cold_open", "reason": why, "sids": ids, "text": text})
+    ctx.events.decided("cold open", why, chosen=text, decision_id=cold["id"], rejected=["open on the first line"], confidence=1.0)
+    keys = ("onset", "scene_start", "first_word_t0", "inpoint_clean", "inpoint_reason", "needs_fade_in")
+    return out, cold, {k: head[k] for k in keys if k in head}, None
+
+
 PARTLY_KEPT = re.compile(r"sentence (\d+) is only partly kept")
 
 
@@ -1291,13 +1362,24 @@ def build_edl(
     else:
         rej, warn = [], []
         kept = {s["id"] for s in sents if any(p["src0"] - 0.01 <= s["t0"] and s["t1"] <= p["src1"] + 0.01 for p in pieces)}
+    cold = None
+    if eng == "words" and env is not None and not rej:
+        cut_spans = [(t["cut0"], t["cut1"]) for t in found if t["action"] == "cut"]
+        pieces, cold, head, note = lift_cold_open(
+            ctx, pieces, words, sents, kept, removed, cut_spans, E, ed.get("cold_open"),
+            env=env, floor=floor, duration=ing["duration"], fps=ing["fps"], out_fps=out_fps, scenes=scenes,
+        )  # fmt: skip
+        edge_info.update(head)
+        total = pieces[-1]["out1"]
+        if note:
+            warn_edges.append(note)
     edge_info = edgelib.edge_report(pieces, edge_info, ing["duration"]) if edge_info else {}
     if edge_info:
         last_kept = max(kept) if kept else None
         if (frag["end"] is not None and frag["end"] in keep_ids) or (last_kept is not None and last_kept in keep_ids):
             edge_info["override"] = True  # the user confirmed the ending (edits.json keep, or feedback restoring a trimmed one)
-        edge_info["start_open"] = frag["start"] is not None
-        edge_info["start_keep"] = frag["start"] is not None and frag["start"] in keep_ids
+        edge_info["start_open"] = frag["start"] is not None and cold is None  # a cold open starts later in the take
+        edge_info["start_keep"] = edge_info["start_open"] and frag["start"] in keep_ids
     warn += warn_edges + list(_degraded)
     restricted = privacy.restricted(ctx, prohibit) if ctx.p("render.export_timeline", True) else None
     if restricted:
@@ -1328,9 +1410,12 @@ def build_edl(
                 detail="Choose an intro clip with playable video.",
             )
         salience = jload(ctx.w("salience.json")) if ctx.w("salience.json").exists() else None
-        pieces, intro = place_intro(
-            words, sents, pieces, out_fps, intro_frames, requested="after_hook", salience=salience, energy=env
-        )
+        if cold is not None:
+            pieces, intro = after_cold_open(pieces, cold, out_fps, intro_frames)
+        else:
+            pieces, intro = place_intro(
+                words, sents, pieces, out_fps, intro_frames, requested="after_hook", salience=salience, energy=env
+            )
         total = max(p["out1"] for p in pieces)
         ctx.events.decided(
             "intro placement",
@@ -1410,6 +1495,8 @@ def build_edl(
             edl["fade_in_s"] = edl["fade_out_s"] = fade  # shots start and end mid-action: fade up from and down to black
     if intro is not None:
         edl["intro"] = intro
+    if cold is not None:
+        edl["cold_open"] = cold
     if scan_dropped := sorted(prohibit & {s["id"] for s in sents}):
         edl["scan_dropped"] = scan_dropped  # the scan rebuilds when its drops differ from these
     if removed:

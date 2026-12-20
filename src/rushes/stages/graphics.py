@@ -418,16 +418,19 @@ def _cues(ctx: Ctx) -> tuple[list[dict], list[dict]]:
     sents = _read(ctx, "sentences", [])
     title_end = 0.0  # where the title card ends (0 without one): lower_third.at = "after_title" waits for it
     tc = ctx.p("graphics.title_card") or {}
+    opening = float((edl.get("cold_open") or {}).get("end") or 0.0)  # the video proper starts after a cold open
+    if edl.get("cold_open") and (edl.get("intro") or {}).get("source") == "cold_open":
+        opening += float(edl["intro"]["duration"])  # and after the sting that follows it
     if tc.get("template") and tc.get("title"):
-        src = to_take(pieces, 0.0)
+        src = to_take(pieces, opening)
         th = tc.get("hold")
         if (
             add(
                 "title-card",
                 tc["template"],
                 {"title": tc["title"], "subtitle": tc.get("subtitle", "")},
-                0.0,
-                "start",
+                opening,
+                "start" if not opening else "after the cold open",
                 {"t": round(src, 6)} if src is not None else None,
                 cue_hold=float(th) if th else None,
             )
@@ -458,7 +461,7 @@ def _cues(ctx: Ctx) -> tuple[list[dict], list[dict]]:
         plan = (_read(ctx, "plan", {}) or {}).get("chapters") or []
         kept = {int(x) for x in edl.get("kept_sentences") or []}
         for i, ch in enumerate(edl.get("chapters") or [], 1):
-            if float(ch["t"]) > 0.5:  # the first chapter opens the video
+            if float(ch["t"]) > opening + 0.5:  # the first chapter opens the video
                 add(
                     "chapter-card",
                     f"chapter-card/{style}",

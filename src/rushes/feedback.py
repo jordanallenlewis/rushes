@@ -73,6 +73,7 @@ SECTION["broll"] = "broll"
 SECTION["card"] = "cards"
 SECTION["intro"] = "intro"
 SECTION["layout"] = "layout"
+SECTION["cold_open"] = "cold_open"
 CHANGE_FIELDS = {
     "cuts": ("edges",),
     "removed": (),
@@ -86,8 +87,10 @@ CHANGE_FIELDS = {
     "cards": (),
     "intro": (),
     "layout": ("move",),
+    "cold_open": ("sid",),
 }
-ALL_CHANGE_FIELDS = ("text", "title", "params", "hold", "place", "time", "move", "edges")
+ALL_CHANGE_FIELDS = ("text", "title", "params", "hold", "place", "time", "move", "edges", "sid")
+COPY = "the piece is the cold open's copy of a line: reject or change the cold_open decision"
 CONFLICT = "changed since you reviewed it"
 MOVE_PARAMS = ("centre", "scale")  # a move's framing: crop centre (frame fractions) and scale (zoom, 1 = wide)
 MOVE_SCALE_MAX = 3.0  # the moves stage caps it again by the source's headroom (moves.max_upscale)
@@ -95,7 +98,7 @@ MOVE_SCALE_MAX = 3.0  # the moves stage caps it again by the source's headroom (
 
 # The stage that reads each edits.json section (``profile`` values go by the stages' declared ``reads``): after apply,
 # a re-run starts at the earliest one the changes touch; the cache still keys every stage after it.
-EDIT_STAGE = {"cut": "cut", "keep": "cut", "keep_trims": "cut", "chapters": "plan", "redact": "scan"}
+EDIT_STAGE = {"cut": "cut", "keep": "cut", "keep_trims": "cut", "cold_open": "cut", "chapters": "plan", "redact": "scan"}
 EDIT_STAGE |= {"overlays": "graphics", "graphics": "graphics", "captions": "captions", "thumbnail": "thumbnails"}
 EDIT_STAGE |= {"shorts": "shorts", "moves": "moves", "broll": "broll", "cards": "cards", "layout": "layout"}
 
@@ -190,6 +193,9 @@ def check_entry(entry: dict, index: dict[str, tuple[str, dict]]) -> list[str]:
             v = entry.get(f)
             if f in entry and not (isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and v >= 0):
                 errs.append(f"decision {i}: {f} must be a finite number of seconds, 0 or more")
+    if sec == "cold_open" and act == "change" and "sid" in entry:
+        if not isinstance(entry["sid"], int) or isinstance(entry["sid"], bool) or entry["sid"] < 0:
+            errs.append(f"decision {i}: sid must be a sentence id (work/transcript.txt)")
     if sec == "moves" and act == "change" and "params" in entry:
         errs += [f"decision {i}: {m}" for m in move_params_errors(entry["params"])]
     if sec == "overlays" and act == "change":
@@ -278,6 +284,11 @@ def _map(sec: str, e: dict, entry: dict, ed: dict, pack: dict, graphics_anchors:
     """Apply one reject/change to ``ed`` in place. Returns the changes (``path``, ``op``, ``value``) or, when the
     decision has nothing in take time to hold an edit, ``([], reason)``."""
     act = entry["action"]
+    if sec == "cold_open":  # another sentence, or none; the line keeps its place in the body either way
+        ed["cold_open"] = "off" if act == "reject" else int(entry["sid"])
+        return [{"path": "cold_open", "op": "set", "value": ed["cold_open"]}], None
+    if sec == "cuts" and e.get("cold_open"):
+        return [], COPY
     if sec == "cuts":
         sids = {int(s) for s in e.get("sids") or []}
         if not sids:
@@ -444,7 +455,7 @@ def piece_room(pack: dict, e: dict) -> tuple[float, float]:
     piece after it on the same rush (the start and end of the source where there is none)."""
     lo, hi = 0.0, float(pack.get("source_duration") or e["src1"])
     for c in pack.get("cuts") or []:
-        if c["id"] == e["id"] or c.get("rush") != e.get("rush"):
+        if c["id"] == e["id"] or c.get("rush") != e.get("rush") or c.get("cold_open"):
             continue
         if float(c["src1"]) <= float(e["src0"]) + 1e-6:
             lo = max(lo, float(c["src1"]))
@@ -541,11 +552,14 @@ def _edges(e: dict, entry: dict, ed: dict, pack: dict) -> tuple[list[dict], str 
     a sentence ``keep`` holds against a cut flag (pack sentence ``reasons``) leaves ``keep``; a filler kept by a veto
     leaves ``keep_trims``. Otherwise a sentence goes into ``keep`` / ``cut`` and a filler into ``keep_trims``.
     Returns (changes, why nothing was mapped, warnings)."""
+    if e.get("cold_open"):
+        return [], COPY, []
     fx = edge_effect(pack, e, entry["edges"])
     if fx["why"]:
         return [], fx["why"], fx["warnings"]
     warn = list(fx["warnings"])
-    others = {int(s) for c in pack.get("cuts") or [] if c["id"] != e["id"] for s in c.get("sids") or []}
+    body = [c for c in pack.get("cuts") or [] if not c.get("cold_open")]
+    others = {int(s) for c in body if c["id"] != e["id"] for s in c.get("sids") or []}
     split = sorted(set(fx["gone"]) & others)
     if split:
         warn.append(f"sentence {', '.join(map(str, split))} also runs in another piece: it leaves that piece too")
