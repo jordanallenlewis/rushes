@@ -209,7 +209,7 @@ def _inputs(ctx: Ctx) -> list[Path]:
 
 @stage(
     "shorts",
-    version=3,
+    version=4,
     reads=[
         *("shorts", "captions", "brand_values", "picture", "platforms"),
         *("hardware.accel", "hardware.encode", "hardware.codec", "hardware.quality", "render.audio_bitrate"),

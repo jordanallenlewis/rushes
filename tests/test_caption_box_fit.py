@@ -10,6 +10,8 @@ import pytest
 
 from rushes import caption_scrim as cs
 from rushes.captions_place import TEXT_SIDE, cue_box, text_measurer
+from rushes.fonts import INTER_DIR
+from rushes.render.compose import ass_filter
 from rushes.stages.captions import Reading, build_subs, chunk_words, split_lines
 
 from .conftest import has_ffmpeg
@@ -46,13 +48,17 @@ def _words(text, start=0.0, step=0.3):
     "lines",
     [["And we have seen", "this rise of temperature,"], ["which is a really big deal"], ["MMMM WWWW"], ["illicit liliil"]],
 )
-def test_box_width_matches_the_rendered_text_within_the_margin(tmp_path, lines):
+@pytest.mark.parametrize("bold", [True, False])
+def test_box_width_matches_the_rendered_text_within_the_margin(tmp_path, lines, bold, monkeypatch):
     """Rendered with libass on black: the bright ink spans the box minus the clearance on each side (the old per-character
     estimate was about 1.5 times too wide for ordinary text)."""
-    measure = text_measurer("DejaVu Sans", True)
-    if measure is None:
-        pytest.skip("DejaVu Sans is not installed")
-    cfg = CAP | {"place": "off"}
+    # On fontconfig systems the render must work even with an empty system font catalogue.
+    config = tmp_path / "fonts.conf"
+    config.write_text("<fontconfig></fontconfig>")
+    monkeypatch.setenv("FONTCONFIG_FILE", str(config))
+    measure = text_measurer("Inter", bold)
+    assert measure is not None
+    cfg = CAP | {"place": "off", "bold": bold}
     subs = build_subs([_words(" ".join(lines))], {"captions": cfg, "brand": {}}, W, H, placed=None)
     subs.events[:] = subs.events[:1]
     subs.events[0].text = "{\\an2\\pos(960,988)}" + "\\N".join(lines)
@@ -61,7 +67,7 @@ def test_box_width_matches_the_rendered_text_within_the_margin(tmp_path, lines):
     subs.save(str(ass))
     raw = subprocess.run(
         ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=black:s=1920x1080:r=25:d=2", "-ss", "1.0"]
-        + ["-vf", f"ass={ass}", "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "gray", "-"],
+        + ["-vf", ass_filter(ass, str(INTER_DIR)), "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "gray", "-"],
         capture_output=True,
         check=True,
     ).stdout
@@ -81,9 +87,8 @@ def test_box_width_matches_the_rendered_text_within_the_margin(tmp_path, lines):
 
 
 def test_a_measured_box_follows_the_font_and_size():
-    measure = text_measurer("DejaVu Sans", True)
-    if measure is None:
-        pytest.skip("DejaVu Sans is not installed")
+    measure = text_measurer("Inter", True)
+    assert measure is not None
     narrow = cue_box({"lines": ["iiiiiiiiii"]}, 0.9, CAP | {"_measure": measure}, W, H)
     wide = cue_box({"lines": ["WWWWWWWWWW"]}, 0.9, CAP | {"_measure": measure}, W, H)
     assert wide[2] > 2 * narrow[2]  # the estimate gives both the same width

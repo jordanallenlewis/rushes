@@ -690,7 +690,7 @@ def _overlay_boxes(ctx: Ctx, out0: float, out1: float) -> list[tuple]:
 
 def _inputs(ctx: Ctx) -> list[Path]:
     names = ("edl", "words", "sentences", "analysis", "ingest", "plan", "salience", "broll")
-    tpl = sorted(p for p in BUILTIN_DIR.rglob("*") if p.is_file()) + sorted(p for p in FONTS_DIR.iterdir() if p.is_file())
+    tpl = sorted(p for p in BUILTIN_DIR.rglob("*") if p.is_file()) + sorted(p for p in FONTS_DIR.rglob("*") if p.is_file())
     others = _overlay_files(ctx)
     fd = ctx.p("brand_values.font_dir")
     brand_fonts = sorted(p for p in Path(fd).iterdir() if p.is_file()) if fd and Path(fd).is_dir() else []

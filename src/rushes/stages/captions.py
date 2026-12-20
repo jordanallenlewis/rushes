@@ -36,6 +36,7 @@ from ..artifacts import read_artifact, schema_id, write_artifact
 from ..caption_band import band_for, emphasis_cfg, resolve, vertical_limit
 from ..captions_place import BOX_PAD, HALO_BLUR, HALO_OUTLINE, SOFT_BLUR, cue_box, intersection, place_cues, text_measurer
 from ..contract import RushesError
+from ..fonts import BOLD, REGULAR
 from ..lint import MIN_FLASH_S
 from ..lint import captions as lint_captions
 from ..pipeline import Ctx, stage
@@ -1473,6 +1474,10 @@ def _color(hexs: str, alpha: int = 0) -> pysubs2.Color:
     return pysubs2.Color(int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16), alpha)
 
 
+def _caption_family(captions: dict, brand: dict) -> str:
+    return str(brand.get("font") or captions.get("font") or "Inter")
+
+
 def build_emphasis_subs(
     cards: list[dict], ctx_cfg: dict, W: int, H: int, placed: list[dict] | None = None, cx: int | None = None
 ) -> pysubs2.SSAFile:
@@ -1484,7 +1489,7 @@ def build_emphasis_subs(
     subs.info.update({"PlayResX": str(W), "PlayResY": str(H), "WrapStyle": "2", "ScaledBorderAndShadow": "yes"})
     fs = max(22, int(round(H * max(0.065, float(C.get("emphasis_size", max(0.065, float(C.get("size", 0.05)) * 1.35)))))))
     st = pysubs2.SSAStyle(
-        fontname=B.get("font") or "Inter",
+        fontname=_caption_family(C, B),
         fontsize=fs,
         primarycolor=_color(B.get("text_color") or "#FFFFFF"),
         outlinecolor=_color(B.get("outline_color") or "#101010"),
@@ -1667,7 +1672,7 @@ def build_subs(
     fs = int(round(H * C["size"]))
     box = float(C.get("box", 0.0) or 0.0)  # translucent box opacity (0 = none: a soft outline and shadow instead)
     st = pysubs2.SSAStyle(
-        fontname=B.get("font") or "DejaVu Sans",
+        fontname=_caption_family(C, B),
         fontsize=fs,
         primarycolor=_color(B.get("text_color") or "#FFFFFF"),
         outlinecolor=_color(B.get("outline_color") or "#101010", 0x40),
@@ -1835,6 +1840,8 @@ PROBE_WIDTH = 320
 def _inputs(ctx: Ctx) -> list[Path]:
     other_overlays = [p for p in overlays_mod.files(ctx) if p.stem != "captions"]  # never key a stage on its own output
     paths = [
+        BOLD,
+        REGULAR,
         ctx.w("edl.json"),
         ctx.w("words.json"),
         ctx.w("trims.json"),
@@ -2126,6 +2133,8 @@ def _emphasis_captions(
     cards = apply_emphasis_vetoes(cards, words, ctx.edits().get("captions") or [])
 
     box_cfg = emphasis_cfg(C, H)
+    brand = cfg["brand"]
+    box_cfg["_measure"] = text_measurer(_caption_family(C, brand), True, str(brand.get("font_dir") or ""))
     baseline = float(box_cfg["position"])
     analysis = read_artifact(ctx.w("analysis.json"), "analysis") if ctx.w("analysis.json").exists() else None
     banded = C.get("place", "band") == "band"  # the card keeps one baseline; the others keep out of its band
@@ -2373,7 +2382,7 @@ def captions(ctx: Ctx) -> None:
     rewrap = lambda ci, m: [" ".join(x[2] for x in ln) for ln in split_lines(shown[ci], m, C["lines"])]  # noqa: E731
     faces = layout_faces(analysis, pieces, lay, segs=segs, hidden=broll_hidden(bspans, fps))
     brand = cfg["brand"]  # boxes follow the text as the style's own font draws it (libass), not a per-character guess
-    measure = text_measurer(str(brand.get("font") or "DejaVu Sans"), bool(C.get("bold", False)), str(brand.get("font_dir") or ""))
+    measure = text_measurer(_caption_family(C, brand), bool(C.get("bold", False)), str(brand.get("font_dir") or ""))
     placing = C | {"_measure": measure} if measure is not None else C
     placed = place_cues(cue_list, faces, ovs, activity, placing, W, H, pinned=pinned, rewrap=rewrap) if auto else None
     text_probe = _lift_for_broll_text(placed, bspans, ovs, activity, placing, W, H)

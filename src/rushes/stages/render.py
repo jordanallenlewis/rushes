@@ -18,6 +18,7 @@ from .. import overlays as overlays_mod
 from .. import redact as redact_mod
 from ..artifacts import read_artifact, write_artifact
 from ..contract import RushesError
+from ..fonts import INTER_DIR
 from ..hardware import EncoderChoice, mezzanine_encoder, mezzanine_pix_fmt
 from ..media import Colour, audio_streams, count_frames, fps_rational, output_colour, probe, video_stream
 from ..pipeline import MEZZANINE_KEYS, Ctx, StageFailed, mezzanine_writer, stage
@@ -43,12 +44,11 @@ from ..util import log
 
 RENDER_DIR = "render"  # work/render/: window parts, the joined picture, filter scripts
 MAX_RUNS = 8  # pieces (open decoders) per window part
-BUNDLED_FONTS = Path(__file__).resolve().parents[1] / "data" / "fonts"
 
 
 def caption_fontsdir(ctx: Ctx) -> str | None:
-    """Brand fonts when configured; emphasis mode otherwise gets the bundled OFL Inter used by its ASS style."""
-    return ctx.p("brand_values.font_dir") or (str(BUNDLED_FONTS) if ctx.p("captions.mode", "running") == "emphasis" else None)
+    """Give libass the same faces used for placement, preserving the brand directory."""
+    return ctx.p("brand_values.font_dir") or str(INTER_DIR)
 
 
 def _without_intro_gap(windows: list[Window], intro: dict | None, fps: float) -> list[Window]:
@@ -523,7 +523,7 @@ def in_source_order(pieces: list[dict]) -> bool:
 
 @stage(
     "render",
-    version=3,
+    version=4,
     reads=[
         *(
             "render",

@@ -97,7 +97,7 @@ def _inputs(ctx: Ctx) -> list[Path]:
     template = resolve("source-card/clean")
     assets = sorted(p for p in template.rglob("*") if p.is_file())
     assets += sorted(p for p in RUNTIME_DIR.iterdir() if p.is_file())
-    assets += sorted(p for p in FONTS_DIR.iterdir() if p.is_file())
+    assets += sorted(p for p in FONTS_DIR.rglob("*") if p.is_file())
     font_dir = ctx.p("brand_values.font_dir")
     if font_dir and Path(font_dir).is_dir():
         assets += sorted(p for p in Path(font_dir).iterdir() if p.is_file())

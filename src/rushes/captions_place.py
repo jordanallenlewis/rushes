@@ -24,15 +24,18 @@ import shutil
 import subprocess
 from collections.abc import Callable
 from functools import lru_cache
+from itertools import groupby
 from pathlib import Path
 
 import numpy as np
 
+from .fonts import BOLD, REGULAR, covering_font, supports
+
 CHAR_W = 0.58  # average glyph advance as a share of the font size (a wide sans)
 WIDTH_MARGIN = 1.08  # safety margin on the estimated text width (real glyph advances vary by font)
-BOLD_W = 1.14  # a bold weight's advance over the regular one (DejaVu Sans Bold / Book, measured on running text)
+BOLD_W = 1.03  # Inter Bold / Regular advance on running text
 LINE_H = 1.2  # line pitch as a share of the font size
-DESCENT = 0.22  # below the baseline, as a share of the font size
+DESCENT = 0.22  # below the baseline, as a share of the font size (Inter: 0.20)
 SOFT_BLUR = 0.04  # plain outline/shadow blur, as a share of the font size (captions.build_subs)
 HALO_OUTLINE = 0.2  # bright-background glow outline, as a share of the font size
 HALO_BLUR = 0.15  # bright-background glow blur, as a share of the font size
@@ -73,6 +76,8 @@ def font_file(family: str, bold: bool, fontsdir: str = "") -> str | None:
                 continue
             if fam.casefold() == family.casefold() and ("bold" in style.casefold()) == bold:
                 return str(f)
+    if family.casefold() == "inter":
+        return str(BOLD if bold else REGULAR)
     if shutil.which("fc-match"):
         try:
             out = subprocess.run(
@@ -94,26 +99,39 @@ def text_measurer(family: str, bold: bool, fontsdir: str = "") -> Callable[[str,
     font that renders it (`font_file`), or None when that font cannot be found (the estimate in `cue_box` stays).
 
     An ASS font size is the height of the font's cell (ascent plus descent), not its em, so a glyph is drawn
-    ``size_px * em / (ascent + descent)`` large: DejaVu Sans at size 54 has a 46 px em."""
+    ``size_px * em / (ascent + descent)`` large."""
     path = font_file(family, bold, fontsdir)
     if path is None:
         return None
     from PIL import ImageFont  # noqa: PLC0415
 
+    primary = Path(path)
+
+    @lru_cache(maxsize=16)
+    def cell(face: Path) -> float:
+        return max(1, sum(ImageFont.truetype(str(face), 1000).getmetrics())) / 1000
+
     try:
-        ref = ImageFont.truetype(path, 1000)
+        cell(primary)
     except OSError:
         return None
-    ascent, descent = ref.getmetrics()
-    cell = max(1, ascent + descent) / 1000.0  # cell height as a multiple of the em
-    fonts: dict[int, ImageFont.FreeTypeFont] = {}
+
+    @lru_cache(maxsize=64)
+    def font(face: Path, eighths: int) -> ImageFont.FreeTypeFont:
+        return ImageFont.truetype(str(face), eighths / 8)
+
+    def advance(face: Path, text: str, size: float) -> float:
+        return float(font(face, max(8, round(8 * size / cell(face)))).getlength(text))
 
     def measure(text: str, size_px: float) -> float:
-        em = max(1.0, size_px / cell)
-        key = round(em * 8)  # eighth-pixel sizes: every cue of one size shares a font object
-        if key not in fonts:
-            fonts[key] = ImageFont.truetype(path, key / 8)
-        return float(fonts[key].getlength(text))
+        if primary not in (REGULAR, BOLD) or text.isascii():
+            return advance(primary, text, size_px)
+        # libass keeps Inter on covered characters and switches faces for missing glyphs.
+        width = 0.0
+        for covered, chars in groupby(text, lambda c: supports(primary, c)):
+            run = "".join(chars)
+            width += advance(primary if covered else covering_font(primary, run), run, size_px)
+        return width
 
     return measure
 

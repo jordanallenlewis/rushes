@@ -103,7 +103,7 @@ def fit_signoff(title: str, subtitle: str, band_px: tuple[float, float], scale: 
     "fits"}``; ``size`` is the font step the template applies (its ``size`` param)."""
     from PIL import ImageFont  # noqa: PLC0415
 
-    from .templates import FONTS_DIR  # noqa: PLC0415
+    from .fonts import BOLD, REGULAR, covering_font  # noqa: PLC0415
 
     title, subtitle = str(title or "").strip(), str(subtitle or "").strip()
     width = float(band_px[0]) * SIGNOFF_WIDTH_SAFETY
@@ -113,9 +113,9 @@ def fit_signoff(title: str, subtitle: str, band_px: tuple[float, float], scale: 
         tl, tok = (0, True)
         sl, sok = (0, True)
         if title:
-            tl, tok = _wrap_lines(title, ImageFont.truetype(str(FONTS_DIR / "Inter-700.woff2"), max(6, round(tpx))), width)
+            tl, tok = _wrap_lines(title, ImageFont.truetype(str(covering_font(BOLD, title)), max(6, round(tpx))), width)
         if subtitle:
-            sl, sok = _wrap_lines(subtitle, ImageFont.truetype(str(FONTS_DIR / "Inter-400.woff2"), max(6, round(spx))), width)
+            sl, sok = _wrap_lines(subtitle, ImageFont.truetype(str(covering_font(REGULAR, subtitle)), max(6, round(spx))), width)
         height = 0.0
         if title or subtitle:
             height = SIGNOFF_RULE_PX * scale + tl * tpx * SIGNOFF_TITLE_LH + sl * spx * SIGNOFF_SUB_LH
