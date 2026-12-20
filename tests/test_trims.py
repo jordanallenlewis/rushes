@@ -807,10 +807,12 @@ def test_cut_fingerprint_leaves_out_the_review_pack():
         "rushes.edges",
         "rushes.decision_id",
         "rushes.intro",
+        "rushes.cold_open",  # cut.cold_open: a change to the pick must refingerprint cut
         "rushes.templates",
         "rushes.endscreen",  # the end screen's 5-20 s hold limits (end_card_hold)
         "rushes.fonts",  # the faces the end screen measures its text with
         "rushes.highlights",  # cut.engine = highlights: a change to the shot picker must refingerprint cut
+        "rushes.damage",  # damaged source frames (#696): what counts as damage to avoid refingerprints cut
         "rushes.holds",  # picture holds over another shot in a kept piece (#400): a hold rule change refingerprints cut
         "rushes.decisions",  # the work/decisions.json writer the holds are logged with
         "rushes.selector",  # cut.selector = earned-value: a change to the selector must refingerprint cut
@@ -839,7 +841,7 @@ def test_pf5_profiles_remove_fillers_and_false_starts():
 
     for name in ("talking-head", "short-vertical", "screen-tutorial"):
         p = load(name, hardware="cpu")
-        assert (p.get("cut.fillers"), p.get("cut.false_starts"), p.get("cut.repeats")) == ("remove", "remove", "keep"), name
+        assert (p.get("cut.fillers"), p.get("cut.false_starts"), p.get("cut.repeats")) == ("remove", "remove", "remove"), name
     for name in ("base", "podcast-2cam", "vlog", "gameplay"):
         p = load(name, hardware="cpu")
         assert (p.get("cut.fillers"), p.get("cut.false_starts")) == ("keep", "keep"), name
@@ -884,7 +886,7 @@ def test_builtin_pf5_default_is_announced(tmp_path, capsys, monkeypatch):
     err = capsys.readouterr().err
     assert err.count("\n") == 1 and "talking-head" in err and "cut.fillers" in err and "keep" in err
     mine = tmp_path / "my-show.toml"
-    mine.write_text('extends = "talking-head"\n[cut]\nfillers = "remove"\nfalse_starts = "remove"\n')
+    mine.write_text('extends = "talking-head"\n[cut]\nfillers = "remove"\nfalse_starts = "remove"\nrepeats = "remove"\n')
     pf5_notice(load(str(mine), hardware="cpu"))
     assert capsys.readouterr().err == ""
     pf5_notice(load("podcast-2cam", hardware="cpu"))  # keeps both: nothing to say
@@ -979,7 +981,9 @@ def test_parallel_phrases_are_not_restarts():
 
 def test_restart_respects_max_restart_words():
     w = seq("we are seeing the impacts of those big changes we're seeing those impacts")
-    assert detect(w, max_restart_words=8) == [] or detect(w, max_restart_words=8)[0]["reason"] != "false_start"
+    assert detect(w, max_restart_words=9) == []  # "big changes" never comes back
+    w = seq("we are seeing the impacts of those big changes we're seeing those big changes and their impacts")
+    assert detect(w, max_restart_words=8) == []
     assert detect(w, max_restart_words=9)[0]["reason"] == "false_start"
 
 
@@ -998,9 +1002,13 @@ def _qa(ctx, caption_words, trims_doc=None):
     from rushes.stages import qa
 
     ow = [[round(0.4 * k, 3), round(0.4 * k + 0.3, 3), w] for k, w in enumerate(caption_words.split())]
-    ctx.w("sentences.json").unlink()  # captions alone: no transcript sentences behind them
+    ctx.w("sentences.json").unlink()  # captions alone: no transcript behind them
+    ctx.w("words.json").unlink()
     ctx.w("words_out.json").write_text(json.dumps({"schema": "rushes.words_out/1", "words": ow}))
-    ctx.w("edl.json").write_text(json.dumps({"schema": "rushes.edl/2", "pieces": [], "runtime": 1.0}))
+    edl = {"engine": "words", "fps": 30.0, "out_fps": 30.0, "source": "take.mp4", "source_duration": 1.0, "runtime": 1.0}
+    edl["pieces"] = [{"rush": "main", "src0": 0.0, "src1": 1.0, "out0": 0.0, "out1": 1.0, "f0": 0, "f1": 30}]
+    edl |= {k: [] for k in ("cut_sentences", "kept_sentences", "chapters", "reject", "warnings")}
+    ctx.w("edl.json").write_text(json.dumps({"schema": "rushes.edl/2", **edl}))
     if trims_doc is not None:
         ctx.w("trims.json").write_text(json.dumps({"schema": "rushes.trims/1", **trims_doc}))
     r = qa.QARun(ctx=ctx, Q={}, master=_P("unused.mp4"), probe={})
@@ -1456,6 +1464,18 @@ def test_kept_restarts_cover_the_first_attempt(tmp_path, clean):
         cues = read_artifact(ctx.w("captions.json"), "captions")["cues"]
         assert cues[0]["t0"] <= ow[0][0] + 1 / 30
         assert all(c["t1"] - c["t0"] >= 0.5 for c in cues)
+
+
+def test_parallel_apples_keep_both_colours():
+    assert detect(seq("I love red apples. I love green apples."), sent_of={i: i // 4 for i in range(8)}) == []
+
+
+@pytest.mark.parametrize("key", [trims.anchor, trims.decision_id])
+def test_opener_veto_survives_extension(key):
+    found = detect(words_of(RAN_ON), sent_of=RAN_ON_SENTS)
+    ref = key("main", RAN_ON[1][1], RAN_ON[7][2])
+    assert trims.annotate(found, "main", keep=[ref]) == []
+    assert found[0]["action"] == "keep" and found[0]["w0"] == 0
 
 
 @pytest.mark.parametrize(("clean", "keep", "want"), [(True, [], [0, 1]), (False, [], []), (True, [0], [])])

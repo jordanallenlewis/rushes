@@ -102,7 +102,7 @@ def test_a_failing_worker_falls_back_here_and_says_so(ctx_factory, tmp_path, mon
     run has a warning event, a fallback and a notice naming where the work went."""
     real, second_done = frames.skin_piece.fn, threading.Event()
 
-    def flaky(req, ctx):  # noqa: ANN001, ANN202
+    def flaky(req: frames.SkinReq, ctx: object) -> frames.PieceRes:  # the worker takes the request type it names
         if req.f0 != 12:
             assert second_done.wait(30)
             raise EngineError("unavailable", "the GPU fell off the bus")
@@ -164,8 +164,54 @@ def test_bokeh_pieces_run_on_the_worker_with_every_gate(ctx_factory, tmp_path, w
     assert gates == bokeh_stage.bokeh_gates(local)[0] and all(gates.values())
 
 
+def test_a_worker_made_bokeh_piece_samples_around_damaged_frames_like_a_local_one(ctx_factory, tmp_path, monkeypatch, worker):
+    """#706 on the worker: the damaged offsets travel with the request, so the worker's piece reads its plate, grain and
+    flicker from the same frames as one made here with the same PyTorch device, and is cached under a key saying so."""
+    import rushes.picture.bokeh_torch as bt
+    from rushes import mezzanine
+    from rushes.artifacts import write_artifact
+
+    main = tb._clip(tmp_path / "take.mkv", 40)
+    dark = tmp_path / "dark.mkv"
+    tb._ff("-i", main, "-vf", "lutyuv=y=16:u=128:v=128:enable='between(n,12,17)'", "-c:v", "ffv1", dark)
+    real, sent = frames.bokeh_piece.fn, []
+
+    def spy(req: frames.BokehReq, ctx: object) -> frames.PieceRes:  # the worker takes the request type it names
+        sent.append(req.damaged)
+        return real(req, ctx)
+
+    monkeypatch.setattr(frames.bokeh_piece, "fn", spy)
+
+    def run(**values):  # noqa: ANN003, ANN202
+        ctx, _ = tb._ctx(ctx_factory, dark, 1.3, [(0.1, 1.2)], **values)
+        doc = read_artifact(ctx.w("analysis.json"), "analysis")
+        fps = float(tb.FPS)
+        doc["rushes"]["main"]["damaged"] = [
+            {"t0": 12 / fps, "t1": 18 / fps, "frame": 12, "frames": 6, "fps": fps, "kinds": ["black"]}
+        ]
+        write_artifact(ctx.w("analysis.json"), "analysis", doc)
+        assert run_stage(ctx, load_stages()["bokeh"], force=True)
+        rec = read_artifact(ctx.w("bokeh.json"), "bokeh")["pieces"]["0000"]
+        out = tb._yuv(ctx.w("mezz") / "0000.mkv", count_frames(ctx.w("mezz") / "0000.mkv"))
+        manifest = mezzanine.load_manifest(ctx)
+        shutil.rmtree(ctx.outdir)
+        return rec, out, manifest
+
+    there, there_out, there_mezz = run(**{"hardware.remote": "auto"})
+    assert worker.worker.stats["runs"] == 1 and sent and sent[0]  # the worker was told which frames are damaged
+    assert there["frames_on"] == "torch:cpu" and there["plate"] == "median"
+    monkeypatch.setattr(bt, "torch_device", lambda *a: CPU)  # this machine composites on the same PyTorch device
+    here, here_out, _ = run(**{"hardware.remote": "off"})
+    assert worker.worker.stats["runs"] == 1 and here["frames_on"] == "torch:cpu"
+    assert {k: v for k, v in there.items() if k != "frames_on"} == {k: v for k, v in here.items() if k != "frames_on"}
+    assert len(there_out) == len(here_out) and all(
+        all(np.array_equal(a, b) for a, b in zip(fa, fb)) for fa, fb in zip(there_out, here_out)
+    )
+    assert there_mezz is not None and there_mezz["pieces"]["0000"].get("file")  # the worker's piece is the mezzanine
+
+
 def test_bokeh_falls_back_to_this_machine_and_says_so(ctx_factory, tmp_path, monkeypatch, worker):
-    def broken(req, ctx):  # noqa: ANN001, ANN202
+    def broken(req: frames.BokehReq, ctx: object) -> frames.PieceRes:  # the worker takes the request type it names
         raise EngineError("oom", "out of GPU memory")
 
     monkeypatch.setattr(frames.bokeh_piece, "fn", broken)

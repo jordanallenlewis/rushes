@@ -2008,6 +2008,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--open", action="store_true", help="open the default browser on the tokenised URL")
     p.add_argument("--ui", help="folder of the built web UI (default: the packaged one, else a placeholder page)")
     p.add_argument("--profile-path", action="append", default=[], help="extra profile directory (repeatable)")
+    p.add_argument(
+        "--supervised",
+        type=int,
+        metavar="API",
+        help="for a program that runs the server, such as the desktop app, and speaks this serve API version: a token for "
+        "this launch only, and the server stops when its standard input closes",
+    )
     p.add_argument("--json", action="store_true", help="errors as a JSON envelope (the ready line is always JSON)")
     p.set_defaults(fn=cmd_serve)
 

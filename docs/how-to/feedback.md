@@ -31,6 +31,7 @@ Copy ids (and, to be safe, `rev` and `key`) from `work/draft/review.json`:
 | `removed:` (a sentence left out) | keeps it (`keep`, and out of `cut`) | nothing |
 | `chapter:` | drops it from the chapter list (no chapters left: `plan.chapters = false`) | `title` |
 | `intro:` | sets `intro.place = "start"` | — |
+| `cold_open:` (the line the video opens on) | no cold open (`edits.json` `cold_open: "off"`); the line stays in its place in the body | `sid`: the id of the sentence to open on instead (`edits.json` `cold_open`), from `work/transcript.txt`. The copied pieces are in `cuts` too, marked `cold_open`: steer them here, a `cut:` decision on one is listed as unmapped |
 | `caption:` | hides the cue (`captions` `{t, hide}`) | `text` |
 | `graphic:<kind>:` | hides the card (`graphics` `{kind, anchor, hide}`) | `params` (merged into the card's text), `hold` (seconds), `place` (`top-left`, `top-right`, `bottom-left`, `bottom-right`, `top-center`, `bottom-center`, `center`), `time` (output seconds) |
 | `overlay:<kind>:` | turns the owner stage off (`profile` `"<owner>.enabled": false`): every overlay of that stage | `params`: keys of the owner's profile section, e.g. `{"style": "circle"}` (again for every overlay of that stage) |
@@ -207,8 +208,10 @@ for them.
   at, its changes, the time). An entry already in the log is reported under `already` and skipped, even when its
   decision has since left the pack (a rejected piece). `rushes feedback save` (the studio's save) skips those entries
   too, so a file that still holds a change applied before a re-run renamed its piece saves. After **Apply**, the
-  studio drops what was applied from its proposed edits and from `feedback.json`. Delete the log to apply everything
-  again.
+  studio drops what was applied from its proposed edits and from `feedback.json`. A note about
+  one moment that found no single target (`no_target`, `needs_pick`) is logged under `unresolved` and keeps that
+  answer: its time belongs to the video it was written on, and the same second of the recut video shows something else.
+  Delete the log to apply everything again.
 - **Sign-offs follow the normal cascade.** Applying feedback only edits `edits.json`. The next run re-keys the stages
   that read what changed, and the sign-offs over those stages go stale ([sign-off.md](sign-off.md)): a rejected piece
   re-opens `cut` (and every later group whose stages read the EDL), a changed caption re-opens `package`.

@@ -64,7 +64,8 @@
 #     <take>/_rushes/_posters/<key>.jpg; 404 "no video stream" for an audio file; 503 missing_tool without ffmpeg.
 #     These routes come before /media/{take}/{profile}/...: a profile named "source" has no media URLs.
 #     capabilities.source_media says they are there.
-# 12. Ready line on stdout: one JSON object {"url", "token", "port", "host", "root", "pid", "lan"}.
+# 12. Ready line on stdout: one JSON object {"url", "token", "port", "host", "root", "pid", "lan", "api",
+#     "api_min", "version"}.
 openapi: 3.1.0
 info:
   title: rushes serve

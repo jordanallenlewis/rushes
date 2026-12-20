@@ -365,6 +365,8 @@ interface EntryBase {
   stale: boolean;
 }
 export interface CutEntry extends EntryBase {
+  /** The cold open's copy of a line that also plays in the body: steered through its cold_open: decision. */
+  cold_open?: boolean;
   rush: string;
   src0: number;
   src1: number;

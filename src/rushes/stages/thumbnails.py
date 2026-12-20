@@ -20,6 +20,7 @@ from PIL import Image, ImageDraw
 from .. import privacy, redact
 from ..artifacts import read_artifact, write_artifact
 from ..contract import RushesError
+from ..damage import hits, take_spans
 from ..detect import scan_text
 from ..engines.ports import BoundEngine
 from ..exposure_match import grade, source_filter
@@ -52,7 +53,7 @@ from ..thumbs.pick import (
 from ..thumbs.pictures import phash as _phash
 from ..thumbs.score import Layout, layout_from_render, rank, study
 from ..thumbs.score import score as score_candidate
-from ..timeline import video_offset_s
+from ..timeline import from_dicts, screen_indices, video_offset_s
 from ..util import log, run
 
 DIR = "thumbs"
@@ -242,8 +243,9 @@ def candidate_analysis(
         if whole_take
         else (lambda t: usable(t, pieces, redacted))
     )
-    rush["faces"] = [sample for sample in rush.get("faces") or [] if allowed(float(sample["t"]))]
-    rush["activity"] = [sample for sample in rush.get("activity") or [] if allowed(float(sample["t"]))]
+    bad = take_spans(rush, pad=0.2)  # damaged source frames make no picture
+    for key in ("faces", "activity"):
+        rush[key] = [s for s in rush.get(key) or [] if allowed(float(s["t"])) and not hits(bad, float(s["t"]), float(s["t"]))]
     return {"fps": analysis.get("fps", 1.0), "rushes": {role: rush}}
 
 
@@ -260,7 +262,9 @@ def _screen_pieces(ctx: Ctx, edl: dict, ingest: dict) -> list[dict]:
 
     screen = read_artifact(ctx.w("screen.json"), "screen") if ctx.w("screen.json").exists() else {}
     if "decisions" in screen:
-        return [edl["pieces"][d["piece"]] for d in screen["decisions"] if d["source"] == "screen"]
+        indices = screen_indices(screen["decisions"], from_dicts(edl["pieces"]))
+        if indices is not None:
+            return [edl["pieces"][i] for i in indices]
     role = main_role(ingest, ctx.p("picture.layout", "single"), ctx.p("screen.source", "auto"))
     path, offset, size = Path(ingest["main"]), video_offset_s(ingest, "main"), decoded_size(ingest)
     return [p for p in edl["pieces"] if classify_piece(path, offset, size, p, role)[0]["source"] == "screen"]

@@ -66,7 +66,7 @@ the AI and stay in control: every decision is yours to change, or you let it run
 |---|---|---|
 | **On your computer** (command line and studio) | Available now, free and open source | Anyone: it runs on a CPU and is faster with a GPU; start at the [quick start](#quick-start-60-seconds) |
 | **Rushes Cloud** ([rushes.cloud](https://rushes.cloud)) | Hosted, opening soon | People without a GPU, or who want to try it first |
-| **Desktop app** | Coming soon: planned, no download yet | Editing on your own computer without a terminal; see the [roadmap](docs/ROADMAP.md) and [which one to use](docs/explanation/surfaces.md) |
+| **Desktop app** (Windows, macOS, Linux) | Coming soon: in development, no download yet | The studio without a terminal; see [the desktop app](docs/desktop.md) and [which one to use](docs/explanation/surfaces.md) |
 
 ## Why Rushes
 

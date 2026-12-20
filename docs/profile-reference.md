@@ -82,6 +82,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | Key | Type | Allowed | What it does |
 |---|---|---|---|
 | `main` | string |  | Glob (relative to the take folder) for the main video; empty = the largest video file (B-roll files of broll.inserts never count). |
+| `clips` | string |  | Glob for several recordings to join, in name order, into the main one (all with the same size, rate and codecs; not with ingest.cam or ingest.audio); empty = one recording. |
 | `cam` | string |  | Glob for a separate camera file (picture-in-picture layouts); empty = none. |
 | `cam_as_main_when_alone` | boolean |  | Use a file matched by ingest.cam as the main video when it is the take's only non-B-roll video. Off by default so profiles that require gameplay or screen footage still fail when only a camera file exists. |
 | `audio` | string |  | Glob for a separate audio recorder file to use as the master audio; empty = the main file's audio. |
@@ -139,6 +140,8 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `filler_words` | array |  | Words that make a sentence pure filler when it has nothing else. |
 | `editor_phrases` | array |  | Regexes for talk aimed at the editor ("let me say that again"); matching sentences are cut. |
 | `cut_fragments` | boolean |  | Also cut 1-3 word fragments that do not end a sentence. |
+| `script` | string |  | A text file in the take folder with the script or its key lines, one per text line: one take of each line is kept and the others are cut (edits.json takes chooses by hand). Empty = no script. |
+| `script_pick` | string | `last`, `best` | Which take of a script line to keep: last (the last complete one) or best (the complete one with the fewest fillers, restarts, other words and long pauses and the steadiest level; equal: the last). |
 | `llm` | boolean |  | Ask the configured LLM to flag false starts and tangents too (validated; deterministic flags always win). |
 
 ## [plan]
@@ -173,6 +176,9 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `selector` | string | `off`, `earned-value` | earned-value = after today's cut, drop the sentences whose value (salience, story, a fragment's emptiness) does not pay for their screen time; it only ever removes sentences from today's cut, user keeps and privacy drops win, and a cut that fails validation falls back to today's (work/selection.json lists the drops). Words engine only; ignored by screen-tutorial. off = today's cut. |
 | `selector_density` | number | 0..1 | With cut.selector = earned-value: the price of one second of screen time in value points. Higher drops more; at 0.015 an ordinary on-topic sentence pays for about 8 s, a fragment for about 1.5 s. |
 | `selector_target_s` | number | 0..36000 | With cut.selector = earned-value: bring the edit to about this many seconds (0 = no target). The selector keeps the sentences whose earned value is highest until the edit is near the target, whole sentences only, the first and last kept; each chapter keeps its share of the runtime. An edit already under it is not touched. For a long talk that must become a short (cut.engine = highlights does this for footage with little speech). |
+| `cold_open` | string |  | Open on the strongest line from later in the take, copied to the head (it stays in its place too): off, auto (one or two complete sentences that stand on their own, by salience) or a phrase from the line to use. The intro sting, the title card and chapter 1 then start after it. |
+| `cold_open_max_s` | number | 2..30 | The longest cold open (s). |
+| `voice_lead_frames` | integer | -12..12 | Frames the voice leads a change to B-roll, a full-frame card or the other layout (4 to 8 reads as natural); negative: the new picture comes first and the voice finishes over it. Replaces broll.lead_s and broll.join_guard_s there. 0 = off. |
 | `max_pause` | number | 0.1.. | Pauses longer than this (s) are tightened. |
 | `pre_roll` | number | 0.. | Seconds kept before speech starts (breath). |
 | `post_roll` | number | 0.. | Seconds kept after speech ends (beat). |
@@ -188,8 +194,8 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `silence_db` | number | ..0 | silence/auto-editor engines: level (dBFS) below which audio counts as silence. |
 | `max_cuts_per_min` | number | 0..600 | Warn when there are more jump cuts per minute than this. |
 | `fillers` | string | `keep`, `remove` | Filler sounds inside kept sentences (uh, um, er; per language): remove = cut them at word boundaries (needs aligned word times, see transcribe.align); keep = list them in work/trims.json only. |
-| `repeats` | string | `keep`, `remove` | Immediate repeats ("the the"): keep or remove. |
-| `false_starts` | string | `keep`, `remove` | False starts (an abandoned phrase restarted: "if you are, if you have"): keep or remove. |
+| `repeats` | string | `keep`, `remove` | Immediate repeats ("the the", "we're, we're"): keep or remove. Emphasis ("very, very") and lists stay. |
+| `false_starts` | string | `keep`, `remove` | False starts (an abandoned phrase restarted: "if you are, if you have", or a word broken off: "New- uh, Washington"): keep or remove. A list of three or more items with the same opening stays. |
 | `filler_words` | array |  | Extra words that count as fillers for this speaker (e.g. "basically"); the built-in lists hold sounds only. |
 | `max_false_start_words` | integer | 1..12 | Longest abandoned run (words) that counts as a false start. |
 | `max_restart_words` | integer | 2..16 | Longest abandoned run (words) that counts as a false start without a break, when the restart repeats its first words and its content ("we are seeing the impacts of those we're seeing those impacts"). |
@@ -457,7 +463,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 |---|---|---|---|
 | `mode` | string | `running`, `emphasis`, `off` | running = full readable captions (the existing default); emphasis = sparse exact spoken-word cards; off = no captions. |
 | `burn` | boolean |  | Burn captions into the master. |
-| `clean_repeats` | boolean |  | Conservative stutter cleanup: only for resolved English (configured English, or the detected language when transcribe.language is auto), collapse an immediate case-insensitive repeat of a, an, the, and, but, or, I, we, he, she, they, our or your (never prepositions, so, it, you or my, which can legitimately double: sign in in Chrome). Both tokens must be punctuation-free, in the same cue and sentence, no more than 0.3 s apart, with no edit cut between them. Every other word is kept. Caption text overrides stay verbatim. |
+| `clean_repeats` | boolean |  | Show a repeated word or phrase that is still heard only once in the captions. Off by default, so captions show what is spoken and never hide a repeat; cut.repeats removes it from the sound. true = conservative stutter cleanup: only for resolved English (configured English, or the detected language when transcribe.language is auto), collapse an immediate case-insensitive repeat of a, an, the, and, but, or, I, we, he, she, they, our or your (never prepositions, so, it, you or my, which can legitimately double: sign in in Chrome). Both tokens must be punctuation-free, in the same cue and sentence, no more than 0.3 s apart, with no edit cut between them. Every other word is kept. Caption text overrides stay verbatim. |
 | `style` | string | `clean`, `highlight` | clean = phrase appears; highlight = active word emphasised (vertical formats). |
 | `highlight` | string | `auto`, `spoken`, `keywords`, `both` | What running captions emphasise: spoken = the active word follows the speech word by word (from the aligned word times); keywords = the accent_numbers / accent_words marks; both = the active word plus the keywords in keyword_colour (an active keyword shows the active colour). Colour only, so the centred line never reflows. auto follows style (highlight = spoken, clean = keywords). Shorts always show the active word (both keeps the keywords there too). |
 | `animate` | string | `none`, `fade`, `pop`, `bounce`, `rise` | How each burned-in caption enters: none (the plain 80 ms fades), fade (a slow 250 ms fade-in, for a calm documentary), pop (from 80 % scale to full in 120 ms), bounce (from 70 % past full and back, 220 ms, playful) or rise (up from just below its baseline while it fades in). Running captions animate each cue as it appears (the active word then only changes colour); with show = word every word enters on its own. |

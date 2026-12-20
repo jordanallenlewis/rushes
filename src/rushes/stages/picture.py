@@ -14,9 +14,11 @@ from __future__ import annotations
 from pathlib import Path
 
 from ..artifacts import read_artifact, write_artifact
+from ..damage import take_spans
 from ..exposure import filter_for, measure
 from ..exposure_match import plan_match, report_static
 from ..pipeline import Ctx, StageFailed, stage
+from ..privacy import without_spans
 from ..timeline import video_offset_s
 from ..util import log
 
@@ -128,7 +130,8 @@ def picture(ctx: Ctx) -> None:
         )
         if mode == "auto" and not result.get("matched"):
             # Nothing to match: the take-wide lift, exactly as without matching.
-            record = measure(path, whole, track, offset, mode, strength)
+            good = without_spans(whole, take_spans(track, pad=0.05))
+            record = measure(path, good, track, offset, mode, strength)
             report_static(result, record)
         else:
             active = bool(result.get("matched"))

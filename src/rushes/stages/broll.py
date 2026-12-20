@@ -471,7 +471,7 @@ def matched_seams(
 @stage(
     "broll",
     version=3,
-    reads=["broll", "transitions", "render.width", "render.height", "picture.fit", *BAND_KEYS],
+    reads=["broll", "transitions", "render.width", "render.height", "picture.fit", "cut.voice_lead_frames", *BAND_KEYS],
     inputs=_inputs,
     outputs=["work/broll.json"],
     tool="ffmpeg",
@@ -528,6 +528,7 @@ def broll(ctx: Ctx) -> None:
         reads,
         xfade,
         details=dense,
+        voice_lead=int(ctx.p("cut.voice_lead_frames", 0)),
     )
     for k, c in enumerate(p.considered):  # agent mind: one considering + decided pair per span (placed or not)
         ctx.events.considering(c["subject"], c["candidates"], c["criteria"], c["scores"])

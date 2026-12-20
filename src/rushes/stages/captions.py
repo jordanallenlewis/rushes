@@ -15,6 +15,7 @@ its start), never hidden.
 The take's edits.json ``captions`` overrides (``{t, text?, hide?}``, `apply_overrides`) then change or hide single cues.
 
 Invariants:
+- Preserve words with tied frame starts. Test: tests/test_captions_animate.py::test_word_mode_keeps_words_on_the_same_frame
 - Keep repeated words on opposite sides of an edit cut. Test: tests/test_captions_edited_words.py::test_clean_verbatim_keeps_repeat_across_an_edit_cut
 - Before cleanup or overrides, captions contain each kept word once in order. Test: tests/test_captions_edited_words.py::test_captions_show_only_the_edited_words_in_order
 """
@@ -47,7 +48,17 @@ from ..phrases import is_function
 from ..pipeline import Ctx, stage
 from ..render.camera import moved_box
 from ..render.moves_io import load_segments, moves_input
-from ..timeline import from_dicts, master_offset_s, output_fps, to_take, video_offset_s, words_in_pieces
+from ..timeline import (
+    Piece,
+    from_dicts,
+    master_offset_s,
+    output_fps,
+    runs,
+    screen_indices,
+    to_take,
+    video_offset_s,
+    words_in_pieces,
+)
 from ..util import log
 from ..vocab import correct, names_in, unique
 from .broll import broll_input, load_spans
@@ -428,8 +439,8 @@ def _punctuate(ow: list[list]) -> list[list]:
 
 
 def caption_skip(edl: dict) -> set[int]:
-    """Word indices the captions leave out: the words a trim removed (``trimmed_words``) and the fillers or restarts the cut had to
-    keep (``caption_dropped_words``: still heard, never written)."""
+    """Word indices the captions leave out: the words a trim removed (``trimmed_words``) and the fillers (with
+    ``captions.clean_repeats`` also the restarts) the cut had to keep (``caption_dropped_words``: heard, not written)."""
     return set(edl.get("trimmed_words") or []) | set(edl.get("caption_dropped_words") or [])
 
 
@@ -437,6 +448,7 @@ _PREPOSITIONS = frozenset("of to in on at for with from by about across into ove
 _AUXILIARIES = frozenset("am is are was were be been being do does did have has had can could will would should must".split())
 _SUBORDINATORS = frozenset("when whenever if as because since while after before although though once until unless where".split())
 _SUBJECTS = frozenset("i we you he she it they there this that these those".split())
+_DETERMINERS = frozenset("a an the my our your their his her its".split())
 _INTRO = frozenset("yes no well so now then first next finally however actually instead meanwhile also look okay right".split())
 
 
@@ -459,12 +471,12 @@ def _one_phrase(ow: list[list], i: int, original: str) -> bool:
     after = bare(ow[i + 2][2]) if i + 2 < len(ow) else ""
     if (right == "that" and after in _AUXILIARIES) or (right in _AUXILIARIES and after in _SUBJECTS):
         return False  # a new clause: "in the end, | that was it", "so tell me, | do you"
-    if right in _PREPOSITIONS or right in {"a", "an", "the", "my", "our", "your", "their"}:
+    if right in _PREPOSITIONS or right in _DETERMINERS:
         for j in range(i - 1, -1, -1):
             token = ow[j]
             if _ends_sentence(token[2]) or token[2].endswith(","):
                 break
-            if bare(token[2]) == right:
+            if bare(token[2]) == right or (right in _DETERMINERS and bare(token[2]) in _DETERMINERS):
                 return False
         return True
     if right in _AUXILIARIES or right == "that":
@@ -569,10 +581,11 @@ def settle_capitals(ow: list[list], starts: Collection[int] = (), names: Sequenc
 
 def source_indices(words: list[dict], pieces: list[dict], trimmed: set[int] | frozenset[int] = frozenset()) -> list[int]:
     """The source word index (``i``) behind each entry of ``output_words`` (the same ``trimmed``): a word's fate does
-    not depend on its neighbours, so the kept words in take order line up one to one with the output words."""
-    ps = from_dicts(pieces)
+    not depend on its neighbours, so the kept words in take order line up one to one with the output words (a cold
+    open's words come first, then the body's: ``timeline.runs``)."""
     return [
         int(w.get("i", k))
+        for ps in runs(from_dicts(pieces))
         for k, w in enumerate(words)
         if not w.get("unheard") and int(w.get("i", k)) not in trimmed and words_in_pieces([w], ps)
     ]
@@ -583,10 +596,19 @@ def caption_stream(words: list[dict], edl: dict, items: list[dict]) -> tuple[lis
     Keep the source index of the displayed word. Never reach back across a cut."""
     skipped = caption_skip(edl)
     pieces = edl.get("pieces") or []
-    ps = from_dicts(pieces)
-    src = source_indices(words, pieces, skipped)
     by_i = {int(w.get("i", i)): w for i, w in enumerate(words)}
-    ow = words_in_pieces([by_i[i] for i in src], ps)
+    ow, src, starts = [], [], set()
+    for ps in runs(from_dicts(pieces)):  # a cold open's copy, then the body: each plays the take once
+        part = [int(w.get("i", k)) for k, w in enumerate(words) if int(w.get("i", k)) not in skipped and not w.get("unheard")]
+        part = [i for i in part if words_in_pieces([by_i[i]], ps)]
+        placed = words_in_pieces([by_i[i] for i in part], ps)
+        starts |= _cover_restarts(placed, part, ps, by_i, edl, items)
+        ow, src = ow + placed, src + part
+    return _punctuate(ow), src, starts
+
+
+def _cover_restarts(ow: list[list], src: list[int], ps: list[Piece], by_i: dict[int, dict], edl: dict, items: list[dict]) -> set:
+    """Move a displayed word's start (in place) back to the first audible attempt before it -> the starts moved to."""
     starts: set[float] = set()
     dropped = set(edl.get("caption_dropped_words") or [])
     if dropped:
@@ -603,7 +625,7 @@ def caption_stream(words: list[dict], edl: dict, items: list[dict]) -> tuple[lis
                     token[0] = earlier[0][0]
             if token[0] < original:
                 starts.add(token[0])
-    return _punctuate(ow), src, starts
+    return starts
 
 
 def sentence_starts(src_idx: Sequence[int], sentences: Sequence[dict]) -> list[int]:
@@ -612,6 +634,10 @@ def sentence_starts(src_idx: Sequence[int], sentences: Sequence[dict]) -> list[i
     firsts = sorted({int(s["w0"]) for s in sentences if "w0" in s})
     out, j = [], 0
     for k in range(1, len(src_idx)):
+        if src_idx[k] <= src_idx[k - 1]:  # the body starts after a cold open's copy
+            out.append(k)
+            j = 0
+            continue
         while j < len(firsts) and firsts[j] <= src_idx[k - 1]:
             j += 1
         if j < len(firsts) and src_idx[k - 1] < firsts[j] <= src_idx[k]:
@@ -1921,14 +1947,25 @@ def build_subs(
         flat = [w for ln in lines for w in ln]
         last = ""
         at_f = lambda t: min(max(round(t * rules.fps), f0), f1)  # noqa: E731,B023  (word edges inside the cue's frames)
+        edges = [f0, *(at_f(w[0]) for w in flat[1:]), f1]
+        if word_mode:
+            # Reserve a frame per word within the cue. Share the final frame if the cue is shorter.
+            for i in range(1, len(flat)):
+                latest = f1 - (len(flat) - i) if len(flat) <= f1 - f0 else max(f0, f1 - 1)
+                edges[i] = min(max(edges[i], edges[i - 1] + 1), latest)
+        pending = []
         for i, w in enumerate(flat):  # word states inside the cue (a late cue starts after its first words)
-            s0 = f0 if i == 0 else at_f(w[0])
-            s1 = at_f(flat[i + 1][0]) if i + 1 < len(flat) else f1
-            if s1 <= s0:
-                continue
-            if word_mode:  # only the spoken word, each one entering on its own (keywords keep their colour)
+            s0, s1 = edges[i], edges[i + 1]
+            if word_mode:
                 one = esc(w[2])
-                text = f"{{\\1c{mark_ass}}}{one}" if i in marks else one
+                pending.append(f"{{\\1c{mark_ass}}}{one}" if i in marks else one)
+            if s1 <= s0:
+                if word_mode and i in marks:
+                    pending[-1] += f"{{\\1c{txt_ass}}}"
+                continue
+            if word_mode:
+                text = " ".join(pending)
+                pending.clear()
                 subs.append(pysubs2.SSAEvent(start=ms(s0), end=ms(s1), style=sty, layer=1, text=enter(pos) + text))
                 last = text
                 continue
@@ -2046,7 +2083,8 @@ def _screen_spans(ctx: Ctx, pieces: list) -> list[tuple[float, float]]:
     if not ctx.w("screen.json").exists():
         return []
     decisions = read_artifact(ctx.w("screen.json"), "screen").get("decisions", [])
-    return [(pieces[d["piece"]].out0, pieces[d["piece"]].out1) for d in decisions if d["source"] == "screen"]
+    indices = screen_indices(decisions, pieces)
+    return [(pieces[i].out0, pieces[i].out1) for i in indices or []]
 
 
 def face_beats(doc: dict | None) -> list[tuple[float, float]]:
@@ -2520,7 +2558,7 @@ def captions(ctx: Ctx) -> None:
     ov = ctx.edits().get("captions") or []  # edits.json caption overrides (rushes feedback apply writes them)
     spans = chunk_spans(chunks, src_idx)
     legacy_spans = chunk_spans(chunks, legacy_src_idx)
-    if C.get("clean_repeats", True):
+    if C.get("clean_repeats", False):
         veto = {i for t in items if t.get("why") == "veto" for i in range(t["w0"], t["w1"] + 1)}
         keep = {int(sid) for sid in ctx.edits().get("keep") or []}
         veto.update(i for s in sents if s.get("id") in keep for i in range(s["w0"], s["w1"] + 1))

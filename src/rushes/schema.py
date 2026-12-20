@@ -237,6 +237,12 @@ SPEC: dict[str, dict[str, tuple]] = {
             "broll.inserts never count).",
             {},
         ),
+        "clips": (
+            S,
+            "Glob for several recordings to join, in name order, into the main one (all with the same size, rate and "
+            "codecs; not with ingest.cam or ingest.audio); empty = one recording.",
+            {},
+        ),
         "cam": (S, "Glob for a separate camera file (picture-in-picture layouts); empty = none.", {}),
         "cam_as_main_when_alone": (
             B,
@@ -352,6 +358,18 @@ SPEC: dict[str, dict[str, tuple]] = {
             {"items": {"type": S}},
         ),
         "cut_fragments": (B, "Also cut 1-3 word fragments that do not end a sentence.", {}),
+        "script": (
+            S,
+            "A text file in the take folder with the script or its key lines, one per text line: one take of each line "
+            "is kept and the others are cut (edits.json takes chooses by hand). Empty = no script.",
+            {},
+        ),
+        "script_pick": (
+            S,
+            "Which take of a script line to keep: last (the last complete one) or best (the complete one with the fewest "
+            "fillers, restarts, other words and long pauses and the steadiest level; equal: the last).",
+            {"enum": ["last", "best"]},
+        ),
         "llm": (
             B,
             "Ask the configured LLM to flag false starts and tangents too (validated; deterministic flags always win).",
@@ -445,6 +463,21 @@ SPEC: dict[str, dict[str, tuple]] = {
             "speech).",
             {"minimum": 0, "maximum": 36000},
         ),
+        "cold_open": (
+            S,
+            "Open on the strongest line from later in the take, copied to the head (it stays in its place too): off, "
+            "auto (one or two complete sentences that stand on their own, by salience) or a phrase from the line to use. "
+            "The intro sting, the title card and chapter 1 then start after it.",
+            {"minLength": 1},
+        ),
+        "cold_open_max_s": (F, "The longest cold open (s).", {"minimum": 2, "maximum": 30}),
+        "voice_lead_frames": (
+            I,
+            "Frames the voice leads a change to B-roll, a full-frame card or the other layout (4 to 8 reads as natural); "
+            "negative: the new picture comes first and the voice finishes over it. Replaces broll.lead_s and "
+            "broll.join_guard_s there. 0 = off.",
+            {"minimum": -12, "maximum": 12},
+        ),
         "max_pause": (F, "Pauses longer than this (s) are tightened.", {"minimum": 0.1}),
         "pre_roll": (F, "Seconds kept before speech starts (breath).", {"minimum": 0}),
         "post_roll": (F, "Seconds kept after speech ends (beat).", {"minimum": 0}),
@@ -500,10 +533,15 @@ SPEC: dict[str, dict[str, tuple]] = {
             "(needs aligned word times, see transcribe.align); keep = list them in work/trims.json only.",
             {"enum": ["keep", "remove"]},
         ),
-        "repeats": (S, 'Immediate repeats ("the the"): keep or remove.', {"enum": ["keep", "remove"]}),
+        "repeats": (
+            S,
+            'Immediate repeats ("the the", "we\'re, we\'re"): keep or remove. Emphasis ("very, very") and lists stay.',
+            {"enum": ["keep", "remove"]},
+        ),
         "false_starts": (
             S,
-            'False starts (an abandoned phrase restarted: "if you are, if you have"): keep or remove.',
+            'False starts (an abandoned phrase restarted: "if you are, if you have", or a word broken off: "New- uh, '
+            'Washington"): keep or remove. A list of three or more items with the same opening stays.',
             {"enum": ["keep", "remove"]},
         ),
         "filler_words": (
@@ -1571,7 +1609,9 @@ SPEC: dict[str, dict[str, tuple]] = {
         "burn": (B, "Burn captions into the master.", {}),
         "clean_repeats": (
             B,
-            "Conservative stutter cleanup: only for resolved English (configured English, or the detected language "
+            "Show a repeated word or phrase that is still heard only once in the captions. Off by default, so captions "
+            "show what is spoken and never hide a repeat; cut.repeats removes it from the sound. true = conservative "
+            "stutter cleanup: only for resolved English (configured English, or the detected language "
             "when transcribe.language is auto), collapse an immediate case-insensitive repeat of a, an, the, and, "
             "but, or, I, we, he, she, they, our or your (never prepositions, so, it, you or my, which can "
             "legitimately double: sign in in Chrome). Both tokens "

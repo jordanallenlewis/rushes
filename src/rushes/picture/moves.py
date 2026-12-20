@@ -74,7 +74,7 @@ JITTER_RATIO = 0.5  # largest second difference / largest first difference of a 
 MAX_RATE = 0.005  # largest scale or crop-centre change per frame of a smooth camera move (15 %/s at 30 fps; #538)
 WINDOW_S = 60.0
 VETO_TOL = 0.0015  # a veto's take time (3 decimals in edits.json) matches the move starting within this
-CUT_FLAGS = {"retake", "filler", "false_start", "fragment"}
+CUT_FLAGS = {"retake", "other_take", "filler", "false_start", "fragment"}
 # hard punches and the per-cut scale step (qa ``moves_cut_step``)
 HARD_MAX = 0.06  # the largest instant scale step the planner makes at a cut: a hard punch is at most 1.06x
 SOFT_FROM = 0.055  # a cut that steps the scale this much or more is softened by a short dissolve

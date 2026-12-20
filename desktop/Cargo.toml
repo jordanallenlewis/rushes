@@ -1,0 +1,18 @@
+[workspace]
+resolver = "2"
+members = ["core", "src-tauri"]
+# `cargo test` and `cargo build` here need no WebKit or WebView2: the app itself is built by the Tauri CLI (README.md).
+default-members = ["core"]
+
+[workspace.package]
+# The one version number of Rushes, as SemVer (0.4.0-rc.1 is 0.4.0rc1 in pyproject.toml). Never edit it here:
+# `python3 scripts/app_version.py set X.Y.Z` writes every copy, and tests/test_desktop_sync.py fails when one differs.
+version = "0.3.1"
+edition = "2021"
+license = "Apache-2.0"
+repository = "https://github.com/jordanallenlewis/rushes"
+
+[profile.release]
+codegen-units = 1
+lto = true
+strip = true

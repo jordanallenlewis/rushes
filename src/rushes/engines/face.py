@@ -30,7 +30,7 @@ import numpy as np
 
 from ..events import tick
 from ..ffpipe import Pipe
-from ..media import fps_rational, probe, video_stream
+from ..media import MEDIA_INPUT, fps_rational, probe_media, video_stream
 from ..mediapipe_runtime import mediapipe_available
 from .ports import EngineCtx, EngineError, FnEngine, Manifest, Port
 
@@ -75,7 +75,7 @@ _WEIGHTS = {YUNET_MODEL: "8f2383e4dd3c", MEDIAPIPE_MODEL: "b4578f35940b"}
 # ------------------------------------------------------------------------------------------------- decoding
 def display_size(path: Path) -> tuple[int, int]:
     """Width and height as ffmpeg decodes the picture (after its automatic rotation)."""
-    vs = video_stream(probe(path))
+    vs = video_stream(probe_media(path))
     if vs is None:
         raise EngineError("bad_input", f"{Path(path).name} has no video stream")
     w, h = int(vs.get("width") or 0), int(vs.get("height") or 0)
@@ -101,7 +101,8 @@ def decode(path: Path, fps: float, width: int, pix_fmt: str = "rgb24") -> Iterat
     ch = {"rgb24": 3, "gray": 1}[pix_fmt]
     r = fps_rational(fps)
     vf = f"fps={r.numerator}/{r.denominator},scale={w}:{h}:flags=area,format={pix_fmt}"
-    cmd = ["ffmpeg", "-v", "error", "-nostdin", "-i", str(path), "-map", "0:v:0", "-an", "-vf", vf, "-f", "rawvideo", "-"]
+    cmd = ["ffmpeg", "-v", "error", "-nostdin", *MEDIA_INPUT, "-i", str(path), "-map", "0:v:0", "-an"]
+    cmd += ["-vf", vf, "-f", "rawvideo", "-"]
     proc = Pipe(cmd, stdout=True)  # stderr to a file: it can never fill a pipe and stall the stream
     n = w * h * ch
     try:

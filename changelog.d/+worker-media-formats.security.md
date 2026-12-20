@@ -1,0 +1,1 @@
+A remote worker opens sent videos only as real media files. Before, a playlist hidden behind a comment or a tag passed the worker's check, and FFmpeg then read another video on the worker's computer. The worker also refuses a request type that the chosen engine does not take. Update Rushes on every computer that runs `rushes.worker`.

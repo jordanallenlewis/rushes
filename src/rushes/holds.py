@@ -20,11 +20,16 @@ last frame before the stretch in its place (the first frame after it when the st
 voice carries on over a still of the presenter and no frame of the other shot reaches the picture. B-roll placed over
 the span still covers it as before. qa ``scene_cut_in_piece`` fails a piece that crosses into a foreign stretch
 without a hold.
+
+Damaged source frames (``rushes.damage``, #696) inside a piece are held the same way, with a presenter or without.
+The cut keeps longer damage out of the pieces, so these are normally a few frames.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
+
+from .damage import piece_offsets
 
 TRANSITION_ACTIVITY = 0.08  # mean luma change per sample over a whole second: a hard cut on every sample (SCENE_MIN)
 FACE_SHARE = 0.5  # a stretch shows the presenter when at least this share of its face samples has a face
@@ -80,6 +85,13 @@ def piece_holds(src0: float, frames: int, fps: float, spans: Iterable[tuple[floa
         k1 = min(frames, max(0, round((b - src0) * fps)))
         if k1 <= k0:
             continue
+        out.append([k0, k1])
+    return _merged(out, frames)
+
+
+def _merged(runs: Iterable[Sequence[int]], frames: int) -> list[list[int]]:
+    out: list[list[int]] = []
+    for k0, k1 in sorted(runs):
         if out and k0 <= out[-1][1]:
             out[-1][1] = max(out[-1][1], k1)
         else:
@@ -114,18 +126,24 @@ def mark_holds(
     scenes: Iterable[float],
     faces: Sequence[dict],
     activity: Sequence[dict] = (),
+    damaged: Sequence[tuple[int, int]] = (),
+    offset: float = 0.0,
 ) -> list[dict]:
     """Set ``hold`` on each placed EDL piece (``f0``/``f1`` at ``fps``) that crosses into a foreign stretch, and return
-    one decision per held piece (for ``work/decisions.json``): its index, source stretches, frames and reasons."""
+    one decision per held piece (for ``work/decisions.json``): its index, source stretches, frames and reasons.
+
+    ``damaged``: frame ranges of the rush at ``fps`` that no picture may show; ``offset``: rush time minus Take time."""
     scenes = sorted(float(s) for s in scenes)
     decisions: list[dict] = []
     for i, p in enumerate(pieces):
         p.pop("hold", None)
         frames = int(p["f1"]) - int(p["f0"])
         spans = foreign_spans(float(p["src0"]), float(p["src1"]), scenes, faces, activity)
-        hold = piece_holds(float(p["src0"]), frames, fps, spans)
+        bad = _damaged_offsets(p, fps, damaged, offset)
+        hold = _merged([*piece_holds(float(p["src0"]), frames, fps, spans), *bad], frames)
         if not hold:
             continue
+        spans += [(float(p["src0"]) + k0 / fps, float(p["src0"]) + k1 / fps, "damaged frames") for k0, k1 in bad]
         p["hold"] = hold
         decisions.append(
             {
@@ -139,14 +157,22 @@ def mark_holds(
     return decisions
 
 
+def _damaged_offsets(p: dict, fps: float, damaged: Sequence[tuple[int, int]], offset: float) -> list[list[int]]:
+    first = max(0, round((float(p["src0"]) + offset) * fps))  # as the render reads it
+    return piece_offsets(damaged, first, int(p["f1"]) - int(p["f0"]))
+
+
 def unheld_crossings(
     pieces: list[dict],
     fps: float,
     scenes: Iterable[float],
     faces: Sequence[dict],
     activity: Sequence[dict] = (),
+    damaged: Sequence[tuple[int, int]] = (),
+    offset: float = 0.0,
 ) -> list[dict]:
-    """QA: pieces whose source range crosses a scene cut into a foreign stretch that no hold covers."""
+    """QA: pieces whose source range crosses a scene cut into a foreign stretch, or holds damaged frames, that no hold
+    covers."""
     scenes = sorted(float(s) for s in scenes)
     out: list[dict] = []
     for i, p in enumerate(pieces):
@@ -154,8 +180,9 @@ def unheld_crossings(
         want = piece_holds(
             float(p["src0"]), frames, fps, foreign_spans(float(p["src0"]), float(p["src1"]), scenes, faces, activity)
         )
+        want += _damaged_offsets(p, fps, damaged, offset)
         have = [(int(a), int(b)) for a, b in p.get("hold") or ()]
-        loose = [k for k0, k1 in want for k in range(k0, k1) if not any(a <= k < b for a, b in have)]
+        loose = {k for k0, k1 in want for k in range(k0, k1) if not any(a <= k < b for a, b in have)}
         if loose:
             cuts = interior_cuts(float(p["src0"]), float(p["src1"]), scenes)
             out.append({"piece": i, "cuts": [round(c, 3) for c in cuts], "frames": len(loose)})

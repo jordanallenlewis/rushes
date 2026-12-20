@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from rushes.engines import asr as asr_mod
-from rushes.engines.asr import ASR, AsrRes
+from rushes.engines.asr import ASR, AsrReq, AsrRes
 from rushes.pipeline import load_stages, placement
 from rushes.stages import transcribe as tr
 from rushes.worker import Worker, make_server
@@ -30,7 +30,7 @@ def fake_whisper(monkeypatch):
     eng = ASR.engines()["asr/faster-whisper"]
     seen: list[str] = []
 
-    def fn(req, ctx):
+    def fn(req: AsrReq, ctx):
         seen.append(ctx.backend)
         assert Path(req.audio).read_bytes() == b"RIFF-fake"
         return AsrRes([dict(w) for w in WORDS], "en")

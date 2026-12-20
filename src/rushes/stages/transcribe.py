@@ -1,6 +1,7 @@
 """transcribe: word-timed transcript (whisper.cpp, faster-whisper, or a sidecar file) -> words.json + sentences.json.
 
 Invariants:
+- Tied DTW starts keep token order without overlaps. Test: tests/test_asr_context.py::test_equal_dtw_starts_keep_word_order
 - Deduplicate vocabulary case-insensitively in first-seen order and count excess terms. Test: tests/test_asr_context.py::test_vocabulary_pack_dedupes_caps_and_keeps_order
 - A multi-token whisper.cpp word starts at its first DTW timestamp and ends by the next word. Test: tests/test_asr_context.py::test_whisper_cli_dtw_words_of_several_tokens_stay_ordered
 """
@@ -23,7 +24,7 @@ from typing import Any
 from ..artifacts import write_artifact
 from ..contract import RushesError
 from ..pipeline import Ctx, StageFailed, stage
-from ..trims import UNALIGNED_TOLD
+from ..trims import UNALIGNED_TOLD, is_filler, norm
 from ..util import jload, log, run, which
 from ..vocab import shown_names, unique
 
@@ -213,6 +214,10 @@ def _key_values(ctx: Ctx, values: dict) -> dict:
     A language without an aligner, no trims, or an aligned install: the profile values as before."""
     from .. import align  # noqa: PLC0415
 
+    if asr_engine(ctx) == "whisper.cpp":
+        model = _whisper_cpp_model(ctx)
+        values = {**values, "whisper_cpp": (model, dtw_preset(model))}
+
     values = names_key(ctx, values)
     if str(ctx.p("transcribe.align", "auto")) != "auto" or not trims_wanted(ctx) or align.language_note(_lang(ctx)):
         return values
@@ -289,8 +294,25 @@ def join_words(words: list[dict]) -> list[dict]:
     return out
 
 
-def sentences_from_words(words: list[dict], gap: float = 1.6, end_t: float | None = None) -> list[dict]:
-    """End a sentence on . ? ! or on a long pause after at least 4 words (unscripted speech runs on). ``end_t`` (the
+def _resumes(words: list[dict], i: int, lang: str) -> bool:
+    """The speaker only hesitated after word ``i`` and goes on with the same sentence: fillers stand there and the word
+    before them comes back after them ("other, uh... uh... other sources"), or a filler trails off ("uh...") before a
+    lower-case word. The recogniser's dots and the long pause around a filler are then no sentence end."""
+    p, n = i, i + 1
+    while p >= 0 and is_filler(words[p]["w"], lang):
+        p -= 1
+    while n < len(words) and is_filler(words[n]["w"], lang):
+        n += 1
+    if p < 0 or n >= len(words) or n == p + 1 or re.search(r"[.?!][\"')]*$", words[p]["w"]):
+        return False
+    if norm(words[p]["w"]) == norm(words[n]["w"]):
+        return True
+    return p < i and bool(re.search(r"(?:\.\.\.|…)$", words[i]["w"])) and words[i + 1]["w"][:1].islower()
+
+
+def sentences_from_words(words: list[dict], gap: float = 1.6, end_t: float | None = None, lang: str = "en") -> list[dict]:
+    """End a sentence on . ? ! or on a long pause after at least 4 words (unscripted speech runs on), except inside a
+    hesitation the speaker resumes from (``_resumes``). ``end_t`` (the
     source's duration): a last sentence that runs to it is split at its last long pause (``edges.split_open_tail``), so
     the cut can drop the cut-off part and keep the complete thought before it."""
     sents, cur = [], []
@@ -298,7 +320,7 @@ def sentences_from_words(words: list[dict], gap: float = 1.6, end_t: float | Non
         cur.append(w)
         nxt = words[i + 1] if i + 1 < len(words) else None
         end = re.search(r"[.?!][\"')]*$", w["w"]) or nxt is None or (nxt["t0"] - w["t1"] > gap and len(cur) >= 4)
-        if end:
+        if end and (nxt is None or not _resumes(words, i, lang)):
             sents.append(
                 {
                     "id": len(sents),
@@ -357,7 +379,10 @@ def read_sidecar(p: Path) -> list[dict]:
         if not toks:
             continue
         step = (t1 - t0) / len(toks)
-        words += [{"w": t, "t0": round(t0 + k * step, 3), "t1": round(t0 + (k + 1) * step - 0.02, 3)} for k, t in enumerate(toks)]
+        words += [
+            {"w": t, "_space": True, "t0": round(t0 + k * step, 3), "t1": round(t0 + (k + 1) * step - 0.02, 3)}
+            for k, t in enumerate(toks)
+        ]
     return words
 
 
@@ -378,9 +403,8 @@ def dtw_preset(model: str | Path) -> str | None:
     return m.group(1).replace("-", ".") + (m.group(2) or "") if m else None
 
 
-def _whisper_cpp_dtw(ctx: Ctx) -> str | None:
-    """The DTW preset the whisper.cpp run used (for transcribe.json), None for heuristic times."""
-    return dtw_preset(os.environ.get("RUSHES_WHISPER_MODEL") or ctx.p("transcribe.whisper_cpp_model") or "")
+def _whisper_cpp_model(ctx: Ctx) -> str:
+    return os.environ.get("RUSHES_WHISPER_MODEL") or ctx.p("transcribe.whisper_cpp_model") or ""
 
 
 def whisper_cpp(
@@ -401,7 +425,7 @@ def whisper_cpp(
     alignment heads (``-dtw <preset>``) instead of the timestamp heuristic. v1.9.6 turns DTW off without an error when
     flash attention is on, its default, so ``-nfa`` goes with it. On 120 s of a public-domain NASA interview
     (small.en) the word starts moved from a median 320 ms (p90 965 ms) to 160 ms (p90 370 ms) off the CTC onsets."""
-    model = os.environ.get("RUSHES_WHISPER_MODEL") or ctx.p("transcribe.whisper_cpp_model")
+    model = _whisper_cpp_model(ctx)
     binp = os.environ.get("RUSHES_WHISPER_BIN") or which("whisper-cli")
     if not binp or not model or not Path(model).expanduser().exists():
         raise StageFailed(
@@ -439,8 +463,8 @@ def whisper_cpp(
             at = t.get("t_dtw", -1) if preset else -1
             at = at / 100 if at is not None and at >= 0 else None  # centiseconds, like the other token times
             if tx[0].isspace() or not words:
-                if at is not None:
-                    t0 = max(at, words[-1]["t0"] if words else 0.0)
+                if preset:
+                    t0 = max(at if at is not None else t0, words[-1]["t0"] + 0.02 if words else 0.0)
                     t1 = max(t1, t0 + 0.02)
                 words.append({"w": tx.strip(), "t0": t0, "t1": t1})
             else:  # a later token of the same word ("20" + "23"): its end, never before the word's DTW start
@@ -448,7 +472,7 @@ def whisper_cpp(
                 words[-1]["t1"] = max(t1, words[-1]["t1"], words[-1]["t0"] + 0.02, at + 0.02 if at is not None else 0.0)
     if preset:  # heuristic ends can run past the next word's DTW start
         for a, b in zip(words, words[1:]):
-            a["t1"] = max(a["t0"] + 0.02, min(a["t1"], b["t0"]))
+            a["t1"] = min(a["t1"], b["t0"])
     return words
 
 
@@ -662,7 +686,7 @@ def asr_engine(ctx: Ctx) -> str:
     eng = ctx.p("transcribe.engine", "auto")
     if eng != "auto":
         return str(eng)
-    wm = os.environ.get("RUSHES_WHISPER_MODEL") or ctx.p("transcribe.whisper_cpp_model")
+    wm = _whisper_cpp_model(ctx)
     import importlib.util  # noqa: PLC0415
 
     if _sidecar(ctx.take):
@@ -751,7 +775,9 @@ def transcribe(ctx: Ctx) -> None:
         b = re.sub(r"[^\w]", "", w["w"]).lower()
         if b in proper:
             w["w"] = w["w"].replace(re.sub(r"[^\w]", "", w["w"]), proper[b])
-    sents = sentences_from_words(words, float(ctx.p("transcribe.sentence_gap", 1.6)), _voice_seconds(ctx))
+    sents = sentences_from_words(
+        words, float(ctx.p("transcribe.sentence_gap", 1.6)), _voice_seconds(ctx), str(ctx.p("transcribe.language", "en"))
+    )
     write_artifact(ctx.w("words.json"), "words", words)
     write_artifact(ctx.w("sentences.json"), "sentences", sents)
     ctx.w("transcript.txt").write_text("\n".join(f"[{s['id']}] {s['t0']:.1f}-{s['t1']:.1f} {s['text']}" for s in sents))
@@ -767,7 +793,7 @@ def transcribe(ctx: Ctx) -> None:
             "vocabulary": vocabulary if eng in ("whisper.cpp", "faster-whisper") else [],
             **({"decode": language_record["decode"]} if language_record.get("decode") else {}),
             **({"model": faster_whisper_model(ctx)} if eng == "faster-whisper" else {}),
-            **({"dtw": _whisper_cpp_dtw(ctx)} if eng == "whisper.cpp" and amode != "ctc" else {}),
+            **({"dtw": dtw_preset(_whisper_cpp_model(ctx))} if eng == "whisper.cpp" and amode != "ctc" else {}),
             "unheard": unheard,
             **({"speech_gaps": gaps} if gaps else {}),
             **({"alignment": align_quality(words)} if timing == "aligned" else {}),

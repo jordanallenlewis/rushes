@@ -21,7 +21,7 @@ import importlib.util
 import json
 import os
 import shutil
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, field, is_dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -36,8 +36,30 @@ GPU_BACKENDS = ("cuda", "rocm", "mps")
 IN_FLIGHT = 2  # pieces at the worker at once: one computes while the other's files travel
 
 
+def _fmt_types() -> dict[str, type]:
+    """The typed values of a piece's format, by key. They travel as plain fields: a worker decodes no type but the
+    engine's own request (#711), and `_wire_fmt` makes them again there."""
+    from ..media import Colour  # noqa: PLC0415
+    from ..picture.yuv import Layout  # noqa: PLC0415
+
+    return {"colour": Colour, "lay": Layout}
+
+
+def _plain_fmt(fmt: dict) -> dict:
+    out = dict(fmt)
+    for key, cls in _fmt_types().items():
+        if isinstance(out.get(key), cls) and is_dataclass(out[key]):
+            out[key] = asdict(out[key])
+    return out
+
+
+class _PlainFmt:
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "fmt", _plain_fmt(self.fmt))  # type: ignore[attr-defined]
+
+
 @dataclass(frozen=True)
-class SkinReq:
+class SkinReq(_PlainFmt):
     """``f0``/``f1``: frame indices of ``rush`` conformed to ``fps`` (end exclusive), as in `MatteReq`."""
 
     rush: Path
@@ -51,7 +73,7 @@ class SkinReq:
 
 
 @dataclass(frozen=True)
-class BokehReq:
+class BokehReq(_PlainFmt):
     """``base`` is the rush or skin's piece and ``b0`` its first frame; ``f0``/``f1`` are the rush frames (grain seeds)."""
 
     base: Path
@@ -64,6 +86,7 @@ class BokehReq:
     fmt: dict
     static: list
     tail_clone: int
+    damaged: list = field(default_factory=list)  # [k0, k1) offsets in the piece: no plate, grain or flicker sample there
 
 
 @dataclass(frozen=True)
@@ -93,7 +116,11 @@ def _torch_kind(device: Any) -> str:
 
 
 def _wire_fmt(fmt: dict) -> dict:
-    return {**fmt, "size": tuple(fmt["size"])}  # JSON made the size a list
+    out = {**fmt, "size": tuple(fmt["size"])}  # JSON made the size a list
+    for key, cls in _fmt_types().items():
+        if isinstance(out.get(key), dict):
+            out[key] = cls(**out[key])
+    return out
 
 
 class _WorkerCtx:
@@ -161,7 +188,7 @@ def bokeh_piece(req: BokehReq, ctx: EngineCtx) -> PieceRes:
         if device is None:
             raise EngineError("unavailable", "bokeh/torch: PyTorch sees no GPU")
     dst, frames = ctx.scratch / "piece.mkv", req.f1 - req.f0
-    info = {"static": req.static, "track": None, "s0": req.f0, "t0": 0.0, "threads": ctx.threads}
+    info = {"static": req.static, "track": None, "damaged": req.damaged, "s0": req.f0, "t0": 0.0, "threads": ctx.threads}
     info |= {"tail_clone": req.tail_clone, "device": device}
     rec = stage._bokeh_piece(
         req.base, req.b0, frames, req.fps, req.alpha, None, dst, req.settings, _wire_fmt(req.fmt), info

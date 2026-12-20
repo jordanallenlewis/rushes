@@ -37,16 +37,17 @@ import subprocess
 import sys
 import threading
 import time
+import typing
 import urllib.parse
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, is_dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
 from . import __version__
 from .engines.ports import PORTS, EngineCtx, EngineError, ProviderCreationError
-from .engines.remote import PROTOCOL, PROTOCOL_MINOR, SHA_RE, decode_value, encode_value, safe_relpath
+from .engines.remote import PROTOCOL, PROTOCOL_MINOR, SHA_RE, decode_value, encode_value, safe_relpath, type_name
 from .events import relay
 
 STREAM_HEARTBEAT_S = 5.0  # detects a disconnected streaming client promptly even when an engine is quiet
@@ -60,6 +61,11 @@ MAX_LEASE_S = 300.0
 MAX_CHUNK = 256 << 20
 MAX_RUN_BODY = 8 << 20  # a run request is JSON with blob references, never file data: a few KB in practice
 JOB_RE = re.compile(r"^[0-9a-f]{32}$")
+
+
+# Lists of other files (HLS, concat, DASH, XSPF), refused early with a clear message. This is not the guard: ffmpeg also
+# finds a list behind a comment or a tag, so every ffmpeg call on a sent file takes `media.MEDIA_INPUT`.
+PLAYLIST_HEADS = (b"#extm3u", b"ffconcat", b"<?xml", b"<mpd")
 
 
 def _rmtree(path: Path, *, attempts: int = 6) -> None:
@@ -421,6 +427,16 @@ def worker_engines(engine_ids: Sequence[str] | None = None) -> dict[str, Any]:
         if eng is not None and eng.manifest.isolation == "inproc":
             out[eid] = eng
     return out
+
+
+def request_types(eng: Any) -> frozenset[str]:
+    """The wire names of the request types ``eng`` takes: the annotation of its function's ``req``. Empty without one,
+    so such an engine takes no typed request from the network."""
+    try:
+        hint = typing.get_type_hints(eng.fn).get("req")
+    except (AttributeError, NameError, TypeError):
+        return frozenset()
+    return frozenset(type_name(t) for t in (typing.get_args(hint) or (hint,)) if isinstance(t, type) and is_dataclass(t))
 
 
 def _child_error(eid: str, backend: str, error: BaseException) -> dict[str, Any]:
@@ -1303,6 +1319,9 @@ class Worker:
                 sha = str(ref.get("$blob") or "")
                 if kind != "$blob" or not SHA_RE.match(sha) or not self.blob(sha).is_file():
                     raise EngineError("bad_input", "request refers to a file that was not uploaded")
+                with self.blob(sha).open("rb") as fh:
+                    if fh.read(256).lstrip(b"\xef\xbb\xbf \t\r\n").lower().startswith(PLAYLIST_HEADS):
+                        raise EngineError("bad_input", "a playlist cannot be sent to a worker: it names other files")
                 name = safe_relpath(str(ref.get("name") or "input")).name
                 dst = inputs / sha[:12] / name
                 dst.parent.mkdir(exist_ok=True)
@@ -1314,7 +1333,7 @@ class Worker:
                 os.utime(self.blob(sha))  # recently used blobs are evicted last
                 return dst
 
-            req = decode_value(msg.get("req"), path_for, self.type_prefixes)
+            req = decode_value(msg.get("req"), path_for, self.type_prefixes, request_types(eng))
             raw_params = msg.get("params")
             params: dict[str, Any] = raw_params if isinstance(raw_params, dict) else {}
             self._check_params(eid, eng, params)

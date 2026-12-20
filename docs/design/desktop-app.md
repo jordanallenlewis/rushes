@@ -1,90 +1,88 @@
-# Desktop app: a UI version of Rushes (design note, exploration)
+# Desktop app: the studio in a window of its own (design)
 
-Status: backlog, an exploration (spike) after the v0.3 review loop (PLAN.md, "v0.3 track: desktop app spike").
-Nothing is built. The spike answers the questions below and ends in a go / no-go with a recommended shape.
+Status: written in `desktop/`, not yet tried on real computers, not released
+([ADR 0022](adr/0022-desktop-app-tauri-engine-from-one-commit.md)).
+Installing, updating, signing: [docs/desktop.md](../desktop.md). Building it: [desktop/README.md](../../desktop/README.md).
 
-## Question
+This page was an exploration of three shapes: a thin GUI over the command line, the local web studio wrapped in a
+desktop shell, or a native toolkit. The second was built. The questions the exploration left open are at the end.
 
-Would an actual desktop app, a UI version of Rushes, unlock visual iteration in the review step and let the creator
-watch the video being made, without weakening the headless, scriptable engine?
+## What has to be true
 
-The intent: a more visual, interactive way to create a video that stays about 99 % automated. The iteration step and
-the progress become visual. The app is a single pane of glass: the agent session that drives Rushes, the entry point
-and everything else run through it.
+1. **One studio.** The app and the browser show the same interface at all times, without anybody keeping them alike.
+2. **Nothing to install first.** No terminal, no Python. Somebody who edits videos opens it and it works.
+3. **No warning on install, no chore on update.** Signed, notarized, updated by itself, and a way back.
+4. **The engine stays headless.** The app has no editing capability that the command line lacks.
 
-## Shape (to decide)
+## Shape
 
-1. **Thin GUI over the existing CLI.** The app starts `rushes` commands and reads their `--json` envelopes and a
-   progress stream on stdout. Smallest change to the engine; the UI is just another client.
-2. **Local web UI served by `rushes serve`, wrapped as a desktop app.** The engine serves a page and a small API on
-   127.0.0.1 only; a desktop shell (Tauri preferred over Electron for size and memory) opens it. The same page works in
-   a browser without the shell. The review loop's optional review page (R6) is the seed of this UI.
-3. **Native toolkit** (Qt, GTK or similar). Best platform feel, most code to keep in step with the engine, and the
-   licence of the toolkit and its bindings must fit the licence rules.
+```
+Rushes app (Rust, Tauri 2)                            engine (Python, from the app's own wheel)
+  start page   shell/, shown until the engine runs
+  window  ---- http://127.0.0.1:PORT/?t=TOKEN ------>  rushes serve --supervised 1
+  core         starts it, reads one ready line,          serves the studio that is in the wheel
+               watches it, stops it by closing stdin     and the API; token and port of this start
+```
 
-Recommendation going in: option 2 (local web UI plus Tauri), unless the spike measures a reason not to (frame-accurate
-playback, latency, packaging pain). In every shape the engine stays headless; the app holds no logic that the engine
-lacks.
+- **Tauri 2**, not Electron: it uses the system's web view, so the app is a few megabytes and there is no browser of
+  ours to keep patched. Its licence fits (MIT / Apache-2.0). The price: three web views instead of one, so the studio
+  must work in WebKit as well.
+- **Two crates.** `core` holds every decision and needs no system libraries to test. `src-tauri` connects them to
+  windows, menus and dialogs, and holds as little as possible.
 
-## What it could unlock
+## Decisions
 
-- **Live progress:** a stage timeline, per-stage previews as they land (stills, short clips), ETA, CPU/GPU use and
-  which backend each engine runs on.
-- **The review loop, visually:** a draft player with the numbered decisions beside it, approve / reject per decision,
-  notes at timestamps, and re-runs of only the affected stages (review-loop.md points 2-4).
-- **Before / after per stage:** side by side or a wipe for matte, skin and bokeh on the same frame.
-- **Profile editing with instant feedback:** change a key, see the draft (or one sample piece at full quality) update.
+**The studio is not in the app.** Tauri apps usually carry their web page. Here the window loads it from the engine, so
+there is no second copy that could be older. That makes rule 1 true by construction and not by discipline. What the app
+does have is a start page, for the time before the engine runs and for when it cannot.
 
-## Agent inside the app
+**The engine is installed by uv, not frozen into the app.** The app carries `uv` (under the name `rushes-uv`, so it is
+never mistaken for the user's), the wheel, and the packages of `uv.lock` with their hashes. The first start installs
+them into a folder for that version. The alternatives were worse:
 
-The app is the entry point for the agent session that drives Rushes. The creator chats with or directs the agent in
-the app; the agent runs Rushes stages; drafts, decisions and progress appear in the same window. The fully automated
-path stays the default, and human input is asked for only at the review and sign-off gates (review-loop.md point 5).
+| Alternative | Why not |
+|---|---|
+| Freeze Python and every package into the app (PyInstaller) | Close to 2 GB in every download and every update; each library inside would have to be signed and notarized; no way to add GPU packages |
+| Use whatever `rushes` is on the PATH | Most people have none, and one of another version breaks rule 1. It is used when its version is exactly the app's |
+| Ask the user to install it | Breaks rule 2 |
 
-**How it connects (design rule).** The app launches the user's own locally installed and logged-in agent CLI (for
-example Claude Code headless, `claude -p` with stream-json output, or the Claude Agent SDK running as the user's own
-client). Rushes is exposed to that agent as tools, through an MCP server or the existing JSON-over-stdio protocol.
+The price is a download on the first start, so the first start needs the internet.
 
-- The app never stores, proxies or handles the user's subscription credentials; login stays inside the agent CLI.
-- The app never offers one person's subscription to others (no shared or hosted sessions).
-- Before any public release, the spike checks the agent vendors' current consumer and SDK terms for third-party apps
-  that drive a user's own subscription, and records the outcome.
+**A start is one line.** The engine chooses a free port and makes the token, and writes both as JSON to its standard
+output. They are never in a command line, where other programs could read them, or in a log. The token is for one start
+and is not saved. The app keeps the engine's standard input open: when it closes, because the app quit or crashed, the
+engine cancels its runs and ends. This works the same on all three systems and leaves no engine behind.
 
-**Provider-neutral port.** Following the ports-and-adapters design, the agent backend is an adapter behind an
-`agent` port: Claude Code first, with others (Codex CLI, a local LLM) possible. No vendor is required by the core and
-no vendor code lives in it.
+**Both sides check the version.** The app states its API version, and the engine refuses one it does not take. The
+engine states its own, and the app refuses one it does not know. The refusal says which of the two is too old, so the
+app can offer the right button. Within one release both always fit; the check is for engines from elsewhere.
 
-**Parity.** Everything the UI or the agent does goes through the same CLI/JSON surface, so a headless agent run and a
-session in the app stay equivalent and produce the same files.
+**The studio's page is a page, not a part of the app.** It gets no access to Tauri: no command, no file, no shell. A
+fault in the page gives an attacker what it would give them in a browser. The window goes to the engine's own address
+and nowhere else; other links open in the browser.
 
-## Engine requirements it implies
+**A staged rollout without a server.** `latest.json` on the GitHub Release says what share of computers a version is
+for. Each computer has a random number, mixes it with the version, and decides for itself. Nobody learns who updated. 0
+percent calls a version back.
 
-- A **progress event stream**: structured events per stage and piece (start, progress, preview written, gate result,
-  done, error), with a schema in the contract, on stdout for the CLI and over the local API for the app.
-- **Draft-tier renders** (R1), **stable decision ids** (R2), **feedback apply** (R3) and **cache-aware partial re-runs**
-  (R4). These overlap with the review loop almost completely, so the review loop ships first and the app is built on
-  top of it.
+**Two ways back.** The app notes each start before anything else happens and clears the note when the studio has loaded.
+A new version with two notes and no studio is offered to be replaced by the last one that worked. For the engine there
+is a smaller way: the one from before is kept, and used when the new one cannot be installed or started.
 
-## Constraints
+**FFmpeg is not included.** The usual builds are GPL and the project ships only permissive parts. The app finds it, or
+offers winget or Homebrew, or shows the command.
 
-- **Agent-first:** everything the UI does must also be possible through the CLI with `--json`. The UI adds no
-  capability of its own.
-- **Neutral project:** no personal branding or presets in the app; the same look for every user.
-- **Cross-platform:** Linux, Windows and macOS. The spike notes packaging per OS (AppImage or deb, MSI, dmg), code
-  signing needs and update behaviour (no auto-update calls without consent).
-- **Network:** the local server binds to 127.0.0.1 only and makes no network calls; the app ships no telemetry.
-- **Licences:** the shell, the frontend libraries and any player component must fit the licence rules (Tauri is
-  MIT / Apache-2.0). A heavy frontend framework needs a reason.
+**No tray icon.** Closing the window stops the engine, after a question when a run is going. An app that keeps running
+out of sight needs a reason, and nobody asked for one yet.
 
-## Spike exit criteria
+## What is open
 
-- A clickable prototype against a real public-domain take: progress view while a run is going, the draft with its
-  decision list, one approve / reject and one note applied, and a partial re-run.
-- Measured latency: draft re-run after a moved graphic, after a rejected cut and after a profile key change, each
-  from click to updated draft, on CPU.
-- Install size and memory of the shell on each OS tried.
-- From inside the prototype, a full session on a real take: start the agent, it runs the first pass, the draft
-  appears with live progress, the user gives two rounds of visual feedback, the agent re-runs only the affected
-  stages, and the user signs off. Time per round measured.
-- The terms check above, recorded.
-- A written go / no-go with the chosen shape and the engine work it needs.
+- **The title bar** follows the system's light or dark mode, not the studio's own setting.
+- **An app that cannot open at all** cannot offer the way back. The release page is the only help.
+- **The `.deb`** does not update itself. An apt repository would fix that.
+- **Windows on Arm and Linux on Arm** have no build.
+- **The agent inside the app.** The exploration wanted the user's own agent CLI to run in the same window, behind the
+  provider-neutral `agent` port, without the app ever touching its login. That belongs to the studio, so both the
+  browser and the app get it ([agent sessions](../explanation/agent-sessions.md)). Before such a session is offered in a
+  release, the vendors' terms for other programs driving a user's own subscription have to be checked.
+- **Measurements.** Memory and start time per system have not been taken.

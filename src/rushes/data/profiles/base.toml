@@ -46,6 +46,7 @@ auto_fetch_core = false
 
 [ingest]
 main = ""
+clips = ""                   # several recordings to join in name order, e.g. "line*"
 cam = ""
 cam_as_main_when_alone = false
 audio = ""
@@ -89,6 +90,8 @@ editor_phrases = [
   "\\bredo (that|this)\\b",
 ]
 cut_fragments = false
+script = ""                  # a text file in the take folder, one line each: keep one take per line
+script_pick = "last"         # or best
 llm = false
 
 [plan]
@@ -114,6 +117,9 @@ include = []                 # highlights engine: [[start, end], ...] seconds th
 selector = "off"             # earned-value: drop sentences that do not pay for their screen time (opt-in)
 selector_density = 0.015
 selector_target_s = 0.0      # earned-value: about this long (s); 0 = no target
+cold_open = "off"            # auto: copy the strongest line from later in the take to the head; or a phrase from it
+cold_open_max_s = 12.0
+voice_lead_frames = 0        # the voice starts this many frames before a new picture (b-roll, card, layout); negative: trails
 max_pause = 0.9              # a natural rhythm, not maximum tightness: shorter pauses stay as spoken
 pre_roll = 0.35
 post_roll = 0.45
@@ -365,7 +371,7 @@ hold = 5.0
 [captions]
 mode = "running"
 burn = true
-clean_repeats = true
+clean_repeats = false
 style = "clean"
 highlight = "auto"   # spoken / keywords / both; auto follows style (highlight = spoken, clean = keywords)
 keyword_colour = ""  # highlight = both: the keywords' colour; empty = a light tint opposite the accent

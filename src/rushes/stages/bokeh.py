@@ -8,6 +8,7 @@ The base is decoded as its stored YUV planes (`rushes.picture.yuv`), never throu
 1. **Plate** (`rushes.picture.plate`): up to `PLATE_SAMPLES` frames spread over the piece, at most `WORK_WIDTH` px
    wide, give one clean plate (temporal median where the subject moved, push-pull fill elsewhere). A piece whose
    camera moves (analyze activity) gets no shared plate: each frame's hole is push-pull filled from that frame.
+   Damaged source frames (``rushes.damage``) are never sampled.
 2. **Depth** (``depth.engine``, the ``depth`` port): ``depth/flat`` (default) blurs the whole plate at one strength;
    ``depth/vda-small`` gives relative disparity, turned into per-pixel defocus behind the subject's plane, with objects
    nearer than the subject by ``bokeh.keep_sharp`` of the span left sharp (`rushes.picture.bokeh.defocus`).
@@ -62,6 +63,7 @@ from .. import hardware, mezzanine
 from ..artifacts import read_artifact, write_artifact
 from ..cache import hashes_memo, rush_hash
 from ..contract import RushesError
+from ..damage import frame_ranges, piece_offsets
 from ..engines.depth import DepthReq, read_depth, release_models
 from ..engines.matte import PREROLL_S, TAIL_CLONE, read_alpha
 from ..events import tick
@@ -440,8 +442,14 @@ def _bokeh_piece(
     grow = grow_for(work[0])
     static, track, s0, t0 = ctx_info["static"], ctx_info["track"], ctx_info["s0"], ctx_info["t0"]
     tail_clone = int(ctx_info.get("tail_clone", TAIL_CLONE))
-    picks = set(np.linspace(0, frames - 1, min(frames, PLATE_SAMPLES)).round().astype(int).tolist())
-    gpicks = set(np.linspace(0, frames - 1, min(frames, GRAIN_SAMPLES)).round().astype(int).tolist())
+    # damaged source frames show no background: no plate, grain or flicker sample comes from one
+    broken = {k for a, b in ctx_info.get("damaged") or () for k in range(a, b)}
+    good = [i for i in range(frames) if i not in broken] or list(range(frames))
+    static = [bool(s) and i not in broken and i - 1 not in broken for i, s in enumerate(static)] if broken else static
+    picks, gpicks = (
+        {good[k] for k in np.linspace(0, len(good) - 1, min(len(good), count)).round().astype(int)}
+        for count in (PLATE_SAMPLES, GRAIN_SAMPLES)
+    )
     rgb_of = lambda pl: yuv_to_rgb(*pl, colour.matrix, colour.src_range, lay)  # noqa: E731
     small_of = lambda pl: yuv_to_rgb_resized(*pl, colour.matrix, colour.src_range, lay, work)  # noqa: E731
 
@@ -988,6 +996,7 @@ def bokeh(ctx: Ctx) -> None:
     n_rush = rush_frames(rush_path, out_fps)
     analysis = read_artifact(ctx.w("analysis.json"), "analysis") if ctx.w("analysis.json").exists() else None
     track = ((analysis or {}).get("rushes") or {}).get(role)
+    damaged = frame_ranges(track, out_fps)
     matte_doc = read_artifact(ctx.w("matte.json"), "matte") if ctx.w("matte.json").exists() else None
     skin_doc = read_artifact(ctx.w("skin.json"), "skin") if ctx.w("skin.json").exists() else None
     from ..engines.face import display_size  # noqa: PLC0415
@@ -1056,6 +1065,7 @@ def bokeh(ctx: Ctx) -> None:
             "base": _sha(job["base"]) if job["skin"] else [rhash, job["s0"], job["s1"]],
             "alpha": _sha(job["alpha"]),
             "depth": [bound.manifest.id, _sha(job["depth"]) if job["depth"] is not None else None],
+            **({"damaged": job["damaged"]} if job["damaged"] else {}),
             **({"frames_on": device_type} if device_type is not None else {}),  # grain draws differ by device
             **{k_: str(v) for k_, v in fmt.items()},
         }
@@ -1076,7 +1086,17 @@ def bokeh(ctx: Ctx) -> None:
         p, s0 = job["p"], job["s0"]
         static = [bool(x) for x in _frame_flags(track, s0, p.frames, out_fps, offset)[0]]
         req = frames_api.BokehReq(
-            job["base"], job["b0"], s0, s0 + p.frames, out_fps, job["alpha"], params, fmt, static, tail_clone
+            job["base"],
+            job["b0"],
+            s0,
+            s0 + p.frames,
+            out_fps,
+            job["alpha"],
+            params,
+            fmt,
+            static,
+            tail_clone,
+            job["damaged"],
         )
         job["future"] = remote.submit(req, job["dst"], **piece_events(job))
 
@@ -1116,6 +1136,7 @@ def bokeh(ctx: Ctx) -> None:
                 info = {
                     "static": _frame_flags(track, s0, p.frames, out_fps, offset)[0],
                     "track": track,
+                    "damaged": job["damaged"],
                     "s0": s0,
                     "threads": ctx.compute_threads(),
                     "tail_clone": tail_clone,
@@ -1219,7 +1240,7 @@ def bokeh(ctx: Ctx) -> None:
             depth = Path(dres.depth) if dres.depth is not None else None
             base, b0 = (skin_file, 0) if skin_file is not None else (rush_path, s0)
             job = {"k": k, "p": p, "key": key, "s0": s0, "s1": s1, "dst": dst, "shown": shown, "alpha": alpha, "depth": depth}
-            job |= {"base": base, "b0": b0, "skin": skin_file is not None}
+            job |= {"base": base, "b0": b0, "skin": skin_file is not None, "damaged": piece_offsets(damaged, s0, p.frames)}
             look_up(job)
             if remote is None:
                 finish(job)

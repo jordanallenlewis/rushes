@@ -200,7 +200,7 @@ def caption_take(tmp_path):
     profile = load(
         "base",
         hardware="cpu",
-        overrides=["captions.place=off", "render.width=640", "render.height=360"],
+        overrides=["captions.place=off", "render.width=640", "render.height=360", "captions.clean_repeats=true"],
     )
     ctx = Ctx(take=take, outdir=out, profile=profile)
     words = [
@@ -428,6 +428,7 @@ def test_saved_override_with_the_legacy_shifted_anchor_still_applies():
         ("people are being, uh, impacted very directly", "People are being impacted very directly."),
         ("emissions, uh, for centuries now", "Emissions for centuries now."),
         ("We saw, um, the change", "We saw the change."),
+        ("my parents, uh, the teachers", "My parents, the teachers."),
         ("We saw, er, erm, the change", "We saw the change."),
         (
             "in heat waves, uh, in intense rainfall, uh, in sea level rise",

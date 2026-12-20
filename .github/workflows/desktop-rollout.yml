@@ -1,0 +1,37 @@
+name: Desktop rollout
+# Change who is offered a desktop release: widen a staged rollout (10, 50, 100 percent), or call a bad one back (0).
+# It edits one number in the release's latest.json; the files and their signatures stay as they are.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "The release, vX.Y.Z"
+        type: string
+        required: true
+      percent:
+        description: "Share of installed apps that are offered it (0 calls it back)"
+        type: number
+        required: true
+permissions: {}
+concurrency:
+  group: desktop-rollout
+  cancel-in-progress: false
+jobs:
+  rollout:
+    name: ${{ inputs.tag }} to ${{ inputs.percent }}%
+    runs-on: ubuntu-latest
+    permissions: {contents: write}  # replaces latest.json on the release
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - name: Change the number
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          PERCENT: ${{ inputs.percent }}
+        run: |
+          set -euo pipefail
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern latest.json
+          python3 scripts/desktop_manifest.py rollout latest.json --percent "$PERCENT" | tee -a "$GITHUB_STEP_SUMMARY"
+          gh release upload "$TAG" latest.json --repo "$GITHUB_REPOSITORY" --clobber

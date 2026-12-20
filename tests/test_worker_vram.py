@@ -177,7 +177,7 @@ def _vram_engine():  # noqa: ANN202
     @mt.MATTE.engine(
         "matte/fakevram", licence="MIT", backends=("cuda", "cpu"), params=dict(mt.TEMPORAL), unit="range", version="1"
     )
-    def fakevram(req, ctx):  # noqa: ANN001, ANN202
+    def fakevram(req: mt.MatteReq | mt.MatteLowReq, ctx):  # noqa: ANN001, ANN202
         if isinstance(req, mt.MatteLowReq):
             return mt.run_matte_low(req, ctx, _vram_model(), in_size=(S, S))
         return mt.run_matte(req, ctx, _vram_model(), work_width=40, in_size=lambda w, h: (S, S))

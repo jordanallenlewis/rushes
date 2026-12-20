@@ -23,7 +23,7 @@ from .. import redact as redact_mod
 from ..artifacts import read_artifact, write_artifact
 from ..contract import RushesError
 from ..failed_checks import failed_checks
-from ..fonts import INTER_DIR
+from ..fonts import BOLD, INTER_DIR, REGULAR
 from ..hardware import EncoderChoice, mezzanine_encoder, mezzanine_pix_fmt
 from ..media import Colour, audio_streams, count_frames, fps_rational, output_colour, probe, video_stream
 from ..pipeline import MEZZANINE_KEYS, Ctx, StageFailed, mezzanine_writer, stage
@@ -51,9 +51,32 @@ RENDER_DIR = "render"  # work/render/: window parts, the joined picture, filter 
 MAX_RUNS = 8  # pieces (open decoders) per window part
 
 
-def caption_fontsdir(ctx: Ctx) -> str | None:
-    """Give libass the same faces used for placement, preserving the brand directory."""
+def caption_fontsdir(ctx: Ctx) -> str:
+    """The primary caption font directory, with brand faces taking precedence."""
     return ctx.p("brand_values.font_dir") or str(INTER_DIR)
+
+
+def burn_fontsdir(ctx: Ctx) -> str:
+    """libass accepts one folder. Include the same Inter fallback used for measurement."""
+    from ..captions_place import font_file  # noqa: PLC0415
+
+    brand = Path(caption_fontsdir(ctx)).expanduser()
+    if brand == INTER_DIR or not brand.is_dir():
+        return str(INTER_DIR)
+    folder = ctx.w(RENDER_DIR) / "fonts"
+    if folder.exists():
+        shutil.rmtree(folder)
+    folder.mkdir(parents=True)
+    for face in brand.iterdir():
+        if face.is_file() and face.suffix.lower() in {".ttf", ".otf", ".ttc"}:
+            shutil.copyfile(face, folder / face.name)
+    for bold, face in ((False, REGULAR), (True, BOLD)):
+        if font_file("Inter", bold, str(brand)) == str(face):
+            target = folder / face.name
+            while target.exists():
+                target = target.with_name("fallback-" + target.name)
+            shutil.copyfile(face, target)
+    return str(folder)
 
 
 def _without_intro_gap(windows: list[Window], intro: dict | None, fps: float) -> list[Window]:
@@ -315,7 +338,7 @@ def window_path(
         fit=plan.get("fit", "pad"),
         cam=cam,
         pip=plan.get("pip") if cam else None,
-        fontsdir=caption_fontsdir(ctx),
+        fontsdir=burn_fontsdir(ctx) if ass else None,
         colour=colour,
         moves=load_moves(ctx),
         dissolves=load_dissolves(ctx),
@@ -534,7 +557,7 @@ def fast_path(ctx: Ctx, ing: dict, edl: dict, plan: dict, ass: Path | None, colo
         fps,
         plan,
         ass,
-        caption_fontsdir(ctx),
+        burn_fontsdir(ctx) if ass else None,
         cam,
         video_offset_s(ing, "main"),
         colour,
