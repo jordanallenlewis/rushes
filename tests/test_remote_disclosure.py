@@ -71,12 +71,13 @@ def test_a_public_worker_is_refused_before_any_request(resolves, monkeypatch):
     sent = []
     monkeypatch.setattr(client, "_open", lambda *a, **k: sent.append(a))
     for call in (
+        lambda: client.has_blob("x"),
         lambda: client._req("GET", "/v1/health", timeout=1),
         lambda: client._req("PUT", "/v1/blobs/x", b"frame", timeout=1),
     ):
         with pytest.raises(EngineError) as e:
             call()
-        assert e.value.kind == "unavailable" and "public address" in e.value.message
+        assert e.value.kind == "failed" and "public address" in e.value.message
         assert "secret" not in e.value.message and "RUSHES_REMOTE_TRUSTED" in e.value.message
     assert sent == []
 
@@ -117,3 +118,18 @@ def test_doctor_says_why_a_public_worker_is_not_used(resolves, monkeypatch):
 def test_the_worker_client_is_a_gated_outbound_path():
     assert disclosure.OUTBOUND["rushes.engines.remote:Client._req"].startswith("gated:")
     assert not any(k.endswith("*") for k in disclosure.OUTBOUND)
+
+
+def test_public_worker_refusal_never_wakes_or_retries(resolves):
+    resolves("203.0.114.7")
+    wakes, waits = [], []
+    client = rm.Client(
+        rm.RemoteConfig("http://example.com", wake_timeout=0),
+        wake=lambda: wakes.append(True),
+        clock=lambda: sum(waits),
+        sleep=waits.append,
+    )
+    with pytest.raises(EngineError) as caught:
+        client.wait_for_cold_start(10)
+    assert not wakes and not waits
+    assert caught.value.kind == "failed"
