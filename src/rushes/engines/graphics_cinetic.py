@@ -348,9 +348,7 @@ def render_brief(b: Brief, width: int, height: int, fps: float, out: Path, kinet
     second_text = b.subtitle or b.eyebrow
     second_font = str(REGULAR) if b.font == str(MEDIUM) else b.font
     second = (
-        _fit(kinetic, second_font, second_text, lay.second_px, W, H, lay.second_y, lay.band, 0 if closing else b.min_px)
-        if second_text
-        else None
+        _fit(kinetic, second_font, second_text, lay.second_px, W, H, lay.second_y, lay.band, b.min_px) if second_text else None
     )
     if closing:
         # Bring the two lines in together once the picture has receded, even for a long credit.

@@ -51,6 +51,7 @@ from ..events import tick
 from ..frame_pool import frame_workers, ordered_frame_pipeline
 from ..hardware import cap_shared_gpu_memory, mezzanine_encoder, mezzanine_pix_fmt, shared_memory_gpu
 from ..media import cfr_filter, fps_rational, output_colour, probe, video_stream
+from ..mediapipe_runtime import mediapipe_available
 from ..picture import skin as picture_skin
 from ..picture.skin import (
     CARRY,
@@ -113,7 +114,7 @@ def _inputs(ctx: Ctx) -> list[Path]:
         from .layout import layout_input  # noqa: PLC0415
 
         if layout_input(ctx):  # refresh_face_clips grades the full-frame camera appearances
-            paths.append(ctx.w("picture.json"))
+            paths.extend([ctx.w("picture.json"), ctx.w("redact.json")])
     paths += [Path(ing[role])] if role and ing.get(role) and Path(ing[role]).is_file() else []
     try:  # a run that passed through for a missing landmarker re-runs once it is downloaded
         from ..models import model_path  # noqa: PLC0415
@@ -356,11 +357,11 @@ def open_models(ctx: Ctx):  # noqa: ANN201
     is optional: without it the face oval and the hair guard bound the mask, and the record says so."""
     from ..models import model_path  # noqa: PLC0415
 
-    if importlib.util.find_spec("mediapipe") is None:
+    if not mediapipe_available():
         raise StageFailed(
-            "skin needs mediapipe for face landmarks",
+            "skin needs mediapipe<0.10.34 for face landmarks",
             fix="install the face extra: pip install 'rushes[face]'",
-            detail="The tool that finds faces is missing.",
+            detail="The face landmark runtime is missing or unsupported.",
         )
     try:
         lm_path = model_path(LANDMARKER_MODEL)
@@ -1645,6 +1646,7 @@ def _key_values(ctx: Ctx, values: dict) -> dict:
         "work/ingest.json",
         "work/edl.json",
         "work/picture.json",
+        "work/redact.json",
         "work/analysis.json",
         "work/matte.json",
         "work/matte/**",

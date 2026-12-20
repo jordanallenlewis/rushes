@@ -68,7 +68,8 @@ def _provider_row(p: APIProvider, cfg: dict[str, Any]) -> dict[str, Any]:
 def services(cfg: dict[str, Any], profile: str) -> dict[str, Any]:
     """Everything the screen lists, for the ``[llm]`` section ``cfg`` of ``profile``."""
     provider = cfg.get("provider", "auto")
-    off = provider == "none" or cfg.get("detect", True) is False
+    # an explicit endpoint is used as given, never detected, so `detect = false` does not switch it off
+    off = provider == "none" or (provider != "openai-compatible" and cfg.get("detect", True) is False)
     # also looked for when it is switched off, so it can be switched on again; `in_use` says whether a run would ask it
     local = detect.local_model({**cfg, "provider": "auto", "detect": True} if off else cfg)
     return {
@@ -122,7 +123,14 @@ def check_row() -> dict[str, Any]:
 def test(cfg: dict[str, Any], service: str) -> dict[str, Any]:
     """One short request to ``service`` ("local" or a ``PROVIDERS`` id). A problem is a result, not an exception;
     nothing is sent when the service is not set up."""
-    if service == "local":
+    if service == "local" and cfg.get("provider") == "openai-compatible":
+        # the endpoint the profile names, as the tiers use it: another server answering must not stand in for it
+        url = (cfg.get("base_url") or "").rstrip("/")
+        if not url:
+            return {"service": service, "ok": False, "sent": False, "message": "llm.base_url is empty"}
+        run = cfg
+        key = os.environ.get(cfg.get("api_key_env") or "")
+    elif service == "local":
         url, model, why = llm.detect_local({**cfg, "detect": True}, announce=False)
         if url is None:
             return {"service": service, "ok": False, "sent": False, "message": why}
@@ -141,7 +149,7 @@ def test(cfg: dict[str, Any], service: str) -> dict[str, Any]:
     run = {**run, "max_tokens": 16, "timeout": TEST_TIMEOUT_S, "max_retries": 0, "thinking": False, "structured_output": "none"}
     t0 = time.monotonic()
     try:
-        reply = llm.Provider(run).complete(_TEST_SYSTEM, _TEST_USER)
+        reply = llm.Provider(run).complete(_TEST_SYSTEM, _TEST_USER, take_free=True)
     except llm.LLMError as e:
         message = str(e).replace(key, "[key]") if key else str(e)
         return {"service": service, "ok": False, "sent": True, "message": message[:300]}

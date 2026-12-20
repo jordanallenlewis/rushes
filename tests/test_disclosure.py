@@ -340,6 +340,43 @@ def test_every_outbound_call_is_registered_and_gated():
             assert "refusal(" in inspect.getsource(obj), how
 
 
+@pytest.mark.parametrize("stage", ["plan", "retakes", "thumbnails"])
+@pytest.mark.parametrize("key, value", [("scan.words", ["café"]), ("scan.secrets", True), ("scan.pii", True)])
+def test_scan_policy_key(ctx_factory, stage, key, value):
+    from rushes.pipeline import cache_key, load_stages
+
+    st = load_stages()[stage]
+    assert cache_key(ctx_factory(), st) != cache_key(ctx_factory(**{key: value}), st)
+
+
+@pytest.mark.parametrize("channel", ["creative", "concept", "api", "wangp"])
+def test_unicode_phrase_visible_to_disclosure(channel, monkeypatch, tmp_path):
+    from rushes.generate.builtin import OpenAICompatibleProvider
+    from rushes.generate.providers import Capability, Request
+    from rushes.generate.wangp import McpClient
+    from rushes.thumbs import concept, creative
+
+    if channel in ("creative", "concept"):
+        request = creative.CreativeRequest("café", "", [], "", {})
+        module = concept if channel == "concept" else creative
+        assert "café" in module.build_prompt(request)[1]
+        return
+
+    def refuse(reason, *, text):
+        assert "café" in text
+        return "blocked"
+
+    monkeypatch.setattr(disclosure, "refusal", refuse)
+    monkeypatch.setenv("TEST_IMAGE_URL", "https://example.invalid")
+    with pytest.raises(RuntimeError, match="blocked"):
+        if channel == "api":
+            OpenAICompatibleProvider().generate(
+                Request(Capability.IMAGE, "café", (64, 36), tmp_path / "out.png", settings={"base_url_env": "TEST_IMAGE_URL"})
+            )
+        else:
+            McpClient("https://example.invalid")._post({"prompt": "café"})
+
+
 @pytest.mark.parametrize(("code", "report"), [(1, ""), (2, "[]"), (0, ""), (0, "{}"), (0, "null"), (0, "[{}]")])
 def test_gitleaks_rejects_failed_or_invalid_reports(monkeypatch, code, report):
     import subprocess

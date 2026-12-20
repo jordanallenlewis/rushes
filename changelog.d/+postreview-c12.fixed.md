@@ -1,0 +1,1 @@
+The studio's AI connection test no longer refuses hosted services for want of a take and tests the configured endpoint itself, an explicit endpoint shows as in use even with detection off, and concurrent settings saves no longer overwrite each other.

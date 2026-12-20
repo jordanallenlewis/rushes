@@ -62,7 +62,7 @@ jobs:
       - name: System tools (ffmpeg, fonts; preinstalled on the self-hosted image)
         run: |
           if command -v ffmpeg > /dev/null && grep -qi dejavu <<< "$(fc-list)"; then ffmpeg -hide_banner -version | head -1
-          else sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core fontconfig; fi
+          else .github/scripts/apt-install.sh ffmpeg fonts-dejavu-core fontconfig; fi
       - run: uv sync --group dev
       - name: Bump this set's pins
         run: read -ra pins <<< "$PINS" && for b in "${pins[@]}"; do uv run rushes deps bump "${b%%=*}" --to "${b#*=}"; done && uv run rushes deps docs

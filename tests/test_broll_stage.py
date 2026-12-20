@@ -604,3 +604,28 @@ def test_blur_softens_only_the_exposed_edges(tmp_path, size, source, reason, edg
     if size == "320x100":
         original = original.swapaxes(0, 1)
     assert abs(frames[0, :, edge + 8 : -edge - 8] - original[:, 8:-8]).mean() < 2
+
+
+@ffmpeg_only
+def test_spans_of_one_insert_with_different_pictures_get_their_own_fill_analysis(tmp_path):
+    """Two windows of one clip show different pictures (a narrow and a wider pillarbox): each span's fill is measured
+    on its own crop box and axis, not copied from the first span of that insert."""
+    from rushes.artifacts import read_artifact
+
+    take = _take(tmp_path, playback="continue")
+    prof = tmp_path / "br.toml"
+    prof.write_text(prof.read_text().replace('phrases = ["warming"]', 'phrases = ["warming", "w17"]'))
+    path = take / "screen-map.mp4"
+    narrow = "color=c=red:s=160x360:r=30:d=3,pad=640:360:240:0:black"
+    wide = "color=c=blue:s=360x360:r=30:d=3,pad=640:360:140:0:black"
+    _ff("-f", "lavfi", "-i", narrow, "-f", "lavfi", "-i", wide, "-filter_complex", "[0][1]concat=n=2:v=1:a=0", "-c:v", "libx264",
+        "-preset", "ultrafast", "-pix_fmt", "yuv420p", path)  # fmt: skip
+    out = _run(tmp_path, take, "picture.fit=blur", "broll.merge_gap_s=0", "broll.min_gap_s=0")
+    spans = read_artifact(out / "work" / "broll.json", "broll")["spans"]
+    assert len(spans) == 2
+    boxes = [sp["picture"]["box"] for sp in spans]
+    assert boxes[0][2] == pytest.approx(0.25, abs=0.01) and boxes[1][2] == pytest.approx(0.5625, abs=0.01)
+    for sp in spans:
+        _x, _y, bw, _h = sp["picture"]["box"]
+        ratio = (640 * bw * H_) / (360 * W_)
+        assert sp["picture"]["fill"]["share"] == pytest.approx((1 - min(ratio, 1 / ratio)) / 2, abs=0.01)

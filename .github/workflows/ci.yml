@@ -83,12 +83,12 @@ jobs:
       - name: System tools (ffmpeg, fonts; preinstalled on the self-hosted image)
         run: |
           if command -v ffmpeg > /dev/null && grep -qi dejavu <<< "$(fc-list)"; then ffmpeg -hide_banner -version | head -1
-          else sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core fontconfig; fi
+          else .github/scripts/apt-install.sh ffmpeg fonts-dejavu-core fontconfig; fi
       - name: libEGL for skia-python (the cinetic extra)
         if: ${{ contains(matrix.extras, 'cinetic') }}
         run: |
           if ldconfig -p | grep -q 'libEGL\.so\.1'; then echo "libEGL present"
-          else sudo apt-get update && sudo apt-get install -y --no-install-recommends libegl1; fi
+          else .github/scripts/apt-install.sh libegl1; fi
       - name: Install
         env: {EXTRAS: "${{ matrix.extras }}"}
         run: |
@@ -190,7 +190,7 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with: {python-version: "3.11", enable-cache: true, cache-dependency-glob: pyproject.toml}
       - name: System tools (ffmpeg; preinstalled on the self-hosted image)
-        run: command -v ffmpeg > /dev/null || { sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg; }
+        run: command -v ffmpeg > /dev/null || { .github/scripts/apt-install.sh ffmpeg; }
       - name: Install the extra at its declared floors
         env: {EXTRA: "${{ matrix.extra }}"}
         run: |

@@ -1,0 +1,1 @@
+Thumbnails now exclude cut and redacted speech, recheck headlines, and refresh when scene models or scan settings change. Generation respects local-only and CPU settings, checks Unicode prompts, and avoids unavailable runtimes and MediaPipe releases that report usage.

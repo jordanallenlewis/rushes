@@ -84,7 +84,7 @@ from ..exposure_match import cut_steps
 from ..failed_checks import check_summary, failed_checks
 from ..gatehelp import failure, track_hint
 from ..intro import speech_floor_db
-from ..lint import MIN_FLASH_S, caption_timing, lint_text
+from ..lint import MAX_CPS, MIN_FLASH_S, caption_timing, card_reading, lint_text
 from ..media import count_frames, detect_runs, probe, video_stream
 from ..pipeline import MEZZ_DIR, STAGE_NAMES, Ctx, StageFailed, load_stages, load_state, stage, tool_fingerprint
 from ..render.camera import Seg, transform_at, unzoom_region
@@ -563,6 +563,24 @@ def end_card_speech_check(cues: list[dict], words: list, release: float = END_CA
     return not under, info
 
 
+def card_reading_gate(r: QARun) -> None:
+    """``card_reading_time`` (``rushes.lint.card_reading``): every card in ``work/graphics.json`` stays up long enough to
+    read its text at the captions' reading speed (``captions.max_cps``). A warning, unless an end card is too short and
+    the profile asks for a failure (``qa.end_card_must_read``)."""
+    cues = (r.art("work/graphics.json", "graphics", {}) or {}).get("cues") or []
+    if not cues:
+        return
+    cps, margin = float(r.ctx.p("captions.max_cps", MAX_CPS)), float(r.Q.get("card_reading_margin_s", 0.3))
+    short = card_reading(cues, cps, margin, 1 / (r.fps or 30.0))
+    strict = bool(r.Q.get("end_card_must_read", False)) and any(c["kind"] == "end-card" for c in short)
+    if strict:  # the card that fails the run comes first
+        short.sort(key=lambda c: c["kind"] != "end-card")
+    else:
+        r.warn_only.add("card_reading_time")
+    r.gates["card_reading_time"] = not short
+    r.info["card_reading_time"] = {"max_cps": cps, "margin_s": margin, "short": short[:20]}
+
+
 def end_card_clear_of_speech_gate(r: QARun) -> None:
     """``end_card_clear_of_speech`` (`end_card_speech_check`) on ``work/graphics.json``; a warning only when the profile
     allows speech under the end card (``qa.end_card_over_speech``)."""
@@ -849,13 +867,25 @@ def subject_exposure_family(r: QARun) -> None:
         return
     analysis = r.art("work/analysis.json", "analysis", {}) or {}
     rushes = analysis.get("rushes") or {}
+    layout = r.art("work/layout.json", "layout", {}) or {}
+    appearances = layout.get("appearances") or []
+    visible = [(a["f0"], a["f1"]) for a in appearances]
+    if "cam" in roles and picture.get("layout") != "pip":
+        cam = r.art("work/camoverlay.json", "camoverlay", {}) or {}
+        visible.extend((round(o["out0"] * r.fps), round(o["out1"] * r.fps)) for o in cam.get("overlays") or [])
+
     steps = []
     for name, record in roles.items():
         rows = (rushes.get(name) or {}).get("light") or []
         if rows:
             pieces = from_dicts(r.edl.get("pieces") or [], r.fps)
             cuts = cut_steps(record, rows, pieces, r.fps, name)
-            steps.extend(dict(cut, role=name) for cut in cuts if cut["same_setup"])
+            for cut, piece in zip(cuts, pieces[1:]):
+                if name == "cam" and picture.get("layout") != "pip":
+                    if not all(any(a <= f < b for a, b in visible) for f in (piece.f0 - 1, piece.f0)):
+                        continue
+                if cut["same_setup"]:
+                    steps.append(dict(cut, role=name))
     if steps:
         limit = float(r.Q.get("max_subject_step", 18))
         mode = picture["exposure"].get("mode")
@@ -877,8 +907,7 @@ def subject_exposure_family(r: QARun) -> None:
     if role == "main":
         ranges = [{"src0": float(p.get("out0", 0)), "src1": float(p.get("out1", 0))} for p in r.edl.get("pieces") or []]
     else:
-        layout = r.art("work/layout.json", "layout", {}) or {}
-        ranges = [{"src0": float(a["f0"]) / r.fps, "src1": float(a["f1"]) / r.fps} for a in layout.get("appearances") or []]
+        ranges = [{"src0": float(a["f0"]) / r.fps, "src1": float(a["f1"]) / r.fps} for a in appearances]
     if not ranges:
         return  # a small camera card is not a reliable whole-subject exposure sample
     frames = []
@@ -1433,7 +1462,7 @@ def caption_timing_gate(ctx: Ctx, fps: float, runtime: float | None = None) -> t
     path = ctx.w("captions.json")
     cues = ((read_artifact(path, "captions") or {}).get("cues") or []) if path.exists() else []
     fps = float(fps or 30.0)
-    max_cps = float(p("max_cps", 17.0))
+    max_cps = float(p("max_cps", MAX_CPS))
     gap_s = int(p("min_gap_frames", 2)) / fps
     errs = caption_timing(
         cues,
@@ -1549,7 +1578,8 @@ def caption_sentences_gate(r: QARun) -> None:
     sents = r.art("work/sentences.json", "sentences", []) or []
     items = (r.art("work/trims.json", "trims", {}) or {}).get("items", [])
     ow, idx, _ = caption_stream(words, r.edl, items)
-    starts = {_wk(ow[k]) for k in sentence_starts(idx, sents) if k < len(ow)}
+    at = {_wk(ow[k])[0] for k in sentence_starts(idx, sents) if k < len(ow)}  # by time: captions respell words
+    starts = {k for k in map(_wk, r.words_out) if k[0] in at}
     gap = int(r.ctx.p("captions.min_gap_frames", 2))
     ok, info = caption_sentences_check(cj.get("cues") or [], r.words_out, starts, r.fps, gap)
     if ok is None:
@@ -1607,7 +1637,8 @@ def reocr_hits(eng: Callable, frames: list[tuple[float, Path]], scan_args: tuple
             if key in seen or key in allowed:
                 continue
             seen.add(key)
-            out.append({"t": round(t, 2), "kind": found["kind"], "rule": found["rule"], "masked": "[masked]"})
+            rule = "custom word" if found["kind"] == "word" else found["rule"]
+            out.append({"t": round(t, 2), "kind": found["kind"], "rule": rule, "masked": "[masked]"})
     return out
 
 
@@ -1628,20 +1659,70 @@ def privacy_reocr_gate(r: QARun) -> None:
     scan = r.art("work/scan.json", "scan", {}) or {}
     warned = scan.get("policy") == "warn"
     allowed = {(h["rule"], h["match"]) for h in scan.get("hits") or [] if warned and "match" in h}
+    from ..thumbs.pick import _ppm_frames  # noqa: PLC0415
+
     d = r.ctx.w("qa_reocr")
     shutil.rmtree(d, ignore_errors=True)
     d.mkdir(parents=True)
-    run(["ffmpeg", "-v", "error", "-y", "-i", r.master, "-vf", f"fps=1/{step:g},scale=1280:-2", "-start_number", "0"]
-        + [d / "r%06d.png"])  # fmt: skip
-    frames = [(i * step, f) for i, f in enumerate(sorted(d.glob("r*.png")))]
-    last = d / "last.png"
-    run(["ffmpeg", "-v", "error", "-y", "-sseof", "-0.1", "-i", r.master, "-frames:v", "1", "-vf", "scale=1280:-2", last])
-    if last.exists():
-        frames.append((r.duration, last))
     scan_args = (bool(P("scan.secrets")), bool(P("scan.pii")), P("scan.words"))
-    hits = reocr_hits(eng, frames, scan_args, allowed)
+    hits = []
+    count = 0
+    try:
+        # Pipe samples so even a long master needs only one temporary OCR image at a time.
+        cmd = [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-i",
+            r.master,
+            "-vf",
+            f"fps=1/{step:g},scale=1280:-2",
+            "-f",
+            "image2pipe",
+            "-c:v",
+            "ppm",
+            "-",
+        ]
+        with subprocess.Popen(cmd, stdout=subprocess.PIPE) as proc:
+            assert proc.stdout is not None
+            for rgb in _ppm_frames(proc.stdout):
+                f = d / f"r{count:06d}.png"
+                Image.fromarray(rgb).save(f)
+                hits.extend(reocr_hits(eng, [(count * step, f)], scan_args, allowed))
+                f.unlink()
+                count += 1
+            if proc.wait():
+                raise subprocess.CalledProcessError(proc.returncode, cmd)
+        # Decode through EOF, overwriting the same file with each successive frame.
+        last = d / "last.png"
+        run(
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-y",
+                "-sseof",
+                "-1",
+                "-i",
+                r.master,
+                "-vf",
+                "scale=1280:-2",
+                "-fps_mode",
+                "passthrough",
+                "-update",
+                "1",
+                last,
+            ]
+        )
+        if not last.exists():
+            r.gates["privacy_reocr"] = False
+            r.info["privacy_reocr"] = {"state": "failed", "why": "could not read the final frame"}
+            return
+        hits.extend(reocr_hits(eng, [(r.duration, last)], scan_args, allowed))
+    finally:
+        shutil.rmtree(d)
     r.gates["privacy_reocr"] = not hits
-    r.info["privacy_reocr"] = {"state": "read", "step": step, "frames": len(frames), "hits": hits[:50]}
+    r.info["privacy_reocr"] = {"state": "read", "step": step, "frames": count + 1, "hits": hits[:50]}
 
 
 def edit_gates(r: QARun) -> None:
@@ -1679,7 +1760,7 @@ def edit_gates(r: QARun) -> None:
     caption_sentences_gate(r)
     caption_picture_gate(r, cj)
     caption_broll_text_gate(r, cj)
-    if note := caption_fast_notice(tinfo, float(ctx.p("captions.max_cps", 17.0))):
+    if note := caption_fast_notice(tinfo, float(ctx.p("captions.max_cps", MAX_CPS))):
         r.notices.append(note)  # a warning, never a failure: the speech itself outruns the reading speed
     if note := caption_rows_notice(tinfo, int(ctx.p("captions.lines", 1))):
         r.notices.append(note)
@@ -3078,6 +3159,7 @@ GATE_FAMILIES: list[Callable[[QARun], None]] = [
     edit_gates,
     privacy_reocr_gate,
     end_card_clear_of_speech_gate,
+    card_reading_gate,
     sfx_clear_of_speech_gate,
     disfluency_family,
     align_family,
@@ -3423,6 +3505,7 @@ def cleanup_after_pass(ctx: Ctx) -> None:
         *("qa", "audio.target_lufs", "render.width", "render.height", "captions.max_chars", "lint", "platforms"),
         *("captions.min_duration", "captions.max_duration", "captions.max_cps", "captions.min_gap_frames"),
         "captions.max_late",
+        "scan",
         "render.intro",
         "stages.skip",
         "audio.chain",
@@ -3436,7 +3519,7 @@ def cleanup_after_pass(ctx: Ctx) -> None:
     tool="ffmpeg",
     needs=_needs,
     # on a pass it also removes work/render/: a removal, not a write (nothing after qa reads it)
-    writes=["out/contact.jpg", "work/qa_audio.wav"],
+    writes=["out/contact.jpg", "work/qa_audio.wav", "work/qa_reocr/**"],
 )
 def qa(ctx: Ctx) -> None:
     """Deterministic gates on the master (picture, sound, sync, pauses, platform limits, scan, captions, lint, picture

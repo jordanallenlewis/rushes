@@ -2,10 +2,21 @@
 
 import re
 
+import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
-from rushes.stages.captions import DANGLING, Reading, bare, chunk_words, cue_sentence_breaks, split_lines
+from rushes.stages.captions import (
+    DANGLING,
+    Reading,
+    bare,
+    chunk_words,
+    cue_sentence_breaks,
+    remove_pause_commas,
+    settle_capitals,
+    split_lines,
+)
+from rushes.trims import broken_words
 
 RULES = Reading()
 
@@ -195,3 +206,91 @@ def test_a_phrase_said_in_one_go_is_not_split_for_being_long():
     """'with our fossil fuel emissions' has no pause and no list: it stays one caption, however early its last word."""
     ws = mk("We changed the climate with our fossil fuel emissions.", step=0.42)
     assert not any(t.replace("\n", " ").endswith("our fossil") for t in texts(chunk_words(ws, 32, 2, Reading(fps=30.0))))
+
+
+def joined(ow):
+    return " ".join(w[2] for w in ow)
+
+
+@pytest.mark.parametrize(
+    ("said", "want"),
+    [
+        ("it drives the, changes in, aerosols we see.", "it drives the changes in aerosols we see."),
+        ("We have, lots of, weather, monitoring.", "We have lots of weather monitoring."),
+        # punctuation the sentence needs stays
+        ("We have, of course, more data.", "We have, of course, more data."),
+        ("When it rains, the road floods.", "When it rains, the road floods."),
+        ("If you can, do it.", "If you can, do it."),
+        ("To log in, press the key.", "To log in, press the key."),
+        ("We saw lots of, rain, snow and wind.", "We saw lots of rain, snow and wind."),
+        ("That is what we have, and it works.", "That is what we have, and it works."),
+        ("Yes it is, Maria.", "Yes it is, Maria."),
+        ("The place we live in, the valley, floods.", "The place we live in, the valley, floods."),
+    ],
+)
+def test_a_pause_is_not_a_comma(said, want):
+    """#693: the recogniser writes a comma where the speaker only paused."""
+    ow = mk(said, step=0.7)
+    remove_pause_commas(ow)
+    assert joined(ow) == want
+
+
+def test_words_said_with_pauses_gain_no_commas():
+    ws = mk("we have lots of weather monitoring that all other records lack", step=0.9)
+    remove_pause_commas(ws)
+    assert "," not in " ".join(texts(chunk_words(ws, 32, 2)))
+
+
+@pytest.mark.parametrize(
+    ("said", "want"),
+    [
+        ("it is in All the Other data.", "it is in all the other data."),
+        ("the effects of That are large.", "the effects of that are large."),
+        ("large effects, That is clear.", "large effects, that is clear."),
+        ("old records show it and new Records do too.", "old records show it and new records do too."),
+        # names, the pronoun, and a sentence that lost its full stop keep their capital
+        ("a new day in New York and I know it.", "a new day in New York and I know it."),
+        ("we love earth but Earth and Earth win.", "we love earth but Earth and Earth win."),
+        ("it may rain in May here.", "it may rain in May here."),
+        ("we saw grace in the Grace data.", "we saw grace in the Grace data."),
+        ("It ended. All is well.", "It ended. All is well."),
+        ("the towns see clear results And people are moved.", "the towns see clear results And people are moved."),
+    ],
+)
+def test_capitals_follow_the_sentence(said, want):
+    ow = mk(said)
+    settle_capitals(ow, names=["Grace"])
+    assert joined(ow) == want
+
+
+def test_capitals_mean_nothing_in_a_title_case_transcript():
+    ow = mk("This Is All In Title Case")
+    settle_capitals(ow)
+    assert joined(ow) == "This Is All In Title Case"
+
+
+@pytest.mark.parametrize(
+    ("said", "left"),
+    [
+        ("2 degrees Fahrenheit a fi- It's the fifth of an ice age", "2 degrees Fahrenheit It's the fifth of an ice age"),
+        ("about a fi- a fifth of it", "about a fifth of it"),
+        ("about a fi- fifth of it", "about a fifth of it"),
+        ("pre- and present day", "pre- and present day"),
+        ("short- and long-term", "short- and long-term"),
+        ("a well- known thing", "a well- known thing"),
+        ("a fi- and then we spoke at length of a fifth", "a fi- and then we spoke at length of a fifth"),
+    ],
+)
+def test_a_word_broken_off_and_said_again_is_shown_once(said, left):
+    """#693: "a fi-" and then "the fifth" in the next cue read as one word split across two cues."""
+    ws = [{"w": w, "t0": i * 0.3, "t1": i * 0.3 + 0.2} for i, w in enumerate(said.split())]
+    drop = broken_words(ws)
+    assert " ".join(w["w"] for i, w in enumerate(ws) if i not in drop) == left
+
+
+@settings(max_examples=100, deadline=None)
+@given(st.lists(st.sampled_from(["fahrenheit", "long-term", "2,000", "a", "fifth,", "of", "ages."]), min_size=1, max_size=30))
+def test_property_a_cue_never_cuts_inside_a_word(tokens):
+    ws = mk(" ".join(tokens))
+    for width in (6, 32):
+        assert " ".join(texts(chunk_words(ws, width, 2))).split() == tokens

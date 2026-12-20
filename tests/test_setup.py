@@ -424,3 +424,30 @@ def test_the_studios_check_answers_with_rows(client, monkeypatch):
     monkeypatch.setattr(devices, "check", lambda f: {"rows": [f()], "estimate": None, "ok": True})
     d = client.post("/api/setup/check", json={}).json()["data"]
     assert d["rows"][0]["what"] == "AI" and json.dumps(d)
+
+
+def test_concurrent_settings_writes_do_not_lose_each_other():
+    import threading  # noqa: PLC0415
+
+    orig = settings.read
+    gate = threading.Barrier(2, timeout=0.5)
+
+    def slow_read():
+        out = orig()
+        try:
+            gate.wait()  # both writers read before either replaces, unless the write holds a lock
+        except threading.BrokenBarrierError:
+            pass
+        return out
+
+    settings.read = slow_read
+    try:
+        a = threading.Thread(target=settings.write, args=({"hardware.accel": "cuda"},))
+        b = threading.Thread(target=settings.write, args=({"llm.provider": "none"},))
+        a.start()
+        b.start()
+        a.join()
+        b.join()  # noqa: E702
+    finally:
+        settings.read = orig
+    assert orig() == {"hardware.accel": "cuda", "llm.provider": "none"}

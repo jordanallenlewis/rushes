@@ -544,7 +544,7 @@ class Client:
         if body is not None:
             headers["Content-Type"] = "application/octet-stream"
         if why := worker_refusal(self.cfg):
-            raise EngineError("unavailable", why, fix="use a worker on your own network, or set RUSHES_REMOTE_TRUSTED=1")
+            raise EngineError("failed", why, fix="use a worker on your own network, or set RUSHES_REMOTE_TRUSTED=1")
         req = urllib.request.Request(self.cfg.url + path, data=body, method=method, headers=headers)
         try:
             return self._open(req, method, path, timeout)

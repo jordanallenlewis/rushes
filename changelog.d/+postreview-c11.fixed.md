@@ -1,0 +1,1 @@
+Fixed three post-merge findings: closing end-card credits no longer shrink below the template minimum text size, end-card face clearance is measured at the first text frame under the fade-in, and B-roll border-fill analysis is kept per insert, crop box and axis instead of once per insert.
