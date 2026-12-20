@@ -1,14 +1,15 @@
 name: CI
 # Required checks on main (the branch ruleset lists these job names; `test` aggregates the `shard` jobs): lint, test (3.11), test (3.13), ui, secrets,
-# coverage, workflow-lint, plus pr-review (pr-review.yml on a pull request, merge-queue.yml in the merge queue).
+# coverage, workflow-lint, plus pr-review (pr-review.yml on a pull request, merge-queue.yml in a merge queue).
 # CONTRIBUTING.md, "How a PR gets merged".
 #
 # Two tiers, same job names in both:
 # - fast (pull requests): every unit test, no video edit (pytest -m "not budget and not e2e and not smoke"); the
 #   coverage gate only reports. Meant to finish in minutes.
-# - full (the merge queue, pushes to main, "Run workflow", and a pull request with the label `full-ci`): the whole
-#   suite, the end-to-end edits of the sample take, the time/CPU budgets, and the coverage gate enforced.
-# Every pull request reaches main through the merge queue, so nothing lands without the full tier.
+# - full (pushes to main, "Run workflow", and a pull request with the label `full-ci`): the whole suite, the
+#   end-to-end edits of the sample take and the time/CPU budgets; with `full-ci` the coverage gate is enforced too.
+# main has no merge queue today (the merge_group parts below only matter if one is switched on), so the full tier sees
+# an unlabelled pull request only after it landed.
 #
 # Labels: this workflow does NOT listen to `labeled`. Every label edit (priority, milestone, automerge, hold, ...)
 # would start a whole run and, through the concurrency group, cancel the one in flight; and a job skipped by an `if:`

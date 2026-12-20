@@ -1,4 +1,5 @@
 name: Merge queue
+# Dormant: main has no merge queue today; this is only needed if one is switched on.
 # The `pr-review` check (required on main) for a merge-queue commit. On a pull request that check comes from
 # pr-review.yml (workflow_run), which never runs for the merge queue, so without this job every queued PR would wait
 # for it until the queue timed out. It is not a rubber stamp: it re-reads the queued PR's own `pr-review` verdict on
