@@ -8,7 +8,21 @@
 // sentence of the piece whose part inside the piece has its middle outside the new edges goes (a sentence split over
 // two pieces is judged on this piece's part only); a filler kept by a veto inside the piece that the new edges leave
 // out loses its veto. An edge that did not move changes nothing.
-import type { CutEntry, RemovedEntry, ReviewPack } from './types';
+import type { CutEntry, EdlPiece, RemovedEntry, ReviewPack } from './types';
+
+/** Timeline indices are only meaningful for the same ordered pieces as the review pack. */
+export function alignedCuts(pack: ReviewPack | null, pieces: EdlPiece[]): CutEntry[] | null {
+  if (!pack || !pieces.length || pack.cuts.length !== pieces.length) return null;
+  const cuts = pack.cuts.slice().sort((a, b) => a.out0 - b.out0);
+  const same = (a: number, b: number) => Math.abs(a - b) <= 1e-6;
+  return pieces.every((p, i) => {
+    const c = cuts[i];
+    return c.rush === (p.rush === 'primary' ? 'main' : p.rush ?? 'main')
+      && same(c.src0, p.src0) && same(c.src1, p.src1) && same(c.out0, p.out0) && same(c.out1, p.out1)
+      && c.f0 === p.f0 && c.f1 === p.f1
+      && c.sids.length === (p.sids?.length ?? 0) && c.sids.every((sid, j) => sid === p.sids?.[j]);
+  }) ? cuts : null;
+}
 
 type Edges = { src0?: number; src1?: number };
 

@@ -574,7 +574,7 @@ def plan(
             continue
         lo = spans[k - 1]["f1"] if k else 0
         hi = spans[k + 1]["f0"] if k + 1 < len(spans) else total
-        floor = max(1, int(x["floor_f"]) if x.get("floor_f") is not None else round(on_screen * fps))
+        floor = max(1, int(x.get("need_f") or 0), int(x["floor_f"]) if x.get("floor_f") is not None else round(on_screen * fps))
         f0 = x["f0"]
         if "time" in v:
             at = out_frame(float(v["time"]))
@@ -589,7 +589,7 @@ def plan(
         if n < floor:
             out.warnings.append(
                 f"{x['id']}: the length set in review ({n / fps:g} s) is under its on-screen floor "
-                f"({floor / fps:g} s, broll.min_on_screen_s); it gets the floor"
+                f"({floor / fps:g} s, including reading time); it gets the floor"
             )
             n = floor
         if hi - lo < floor:

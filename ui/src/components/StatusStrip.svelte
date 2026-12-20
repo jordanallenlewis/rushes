@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import type { RunSummary, RemedyAction } from '../lib/runState';
   import { computeLine, costLine, failureMeta, phases as phaseViews } from '../lib/runState';
   import { leadStage, type RunView } from '../lib/runModel';
@@ -25,7 +26,6 @@
   const icon = $derived(summary.kind === 'failed' ? 'octagon' : summary.kind === 'needs-you' ? 'person' : summary.kind === 'done' ? 'check' : summary.kind === 'running' || summary.kind === 'starting' ? 'dot-lg' : 'pause');
   let whereOpen = $state(false);
   let whereButton = $state<HTMLButtonElement>();
-  let technical = $state<HTMLDetailsElement>();
   let reportText = $state<HTMLPreElement>();
   let copyStatus = $state('');
   const report = $derived.by(() => {
@@ -44,13 +44,26 @@
     ].filter(Boolean).join('\n');
   });
 
+  // Diagnostics, fixes and configuration can contain transcript text or local paths.
+  const publicReport = $derived.by(() => {
+    const t = summary.failure?.technical;
+    const identifier = /^[a-z][a-z0-9_:-]*$/i;
+    return [
+      t?.stage && identifier.test(t.stage) && `Stage: ${t.stage}`,
+      t?.kind && identifier.test(t.kind) && `Kind: ${t.kind}`,
+    ].filter(Boolean).join('\n') || 'Rushes run failed';
+  });
+  let selectReport = $state(false);
+
   async function copyReport() {
     try {
-      await navigator.clipboard.writeText(report);
+      await navigator.clipboard.writeText(publicReport);
+      selectReport = false;
       copyStatus = 'Report copied';
     } catch {
-      if (technical && reportText) {
-        technical.open = true;
+      selectReport = true;
+      await tick();
+      if (reportText) {
         getSelection()?.selectAllChildren(reportText);
         copyStatus = 'Report selected. Use Copy on your device.';
       }
@@ -113,9 +126,10 @@
       <button class="btn sm" onclick={copyReport}><Icon name="copy" size={14} />Copy report</button>
     {/if}
     <p class="meta">Your recording is untouched. Finished steps are kept.</p>
-    <details class="technical" bind:this={technical}>
+    {#if selectReport}<pre class="mono" bind:this={reportText}>{publicReport}</pre>{/if}
+    <details class="technical">
       <summary>Technical details</summary>
-      <pre class="mono" bind:this={reportText}>{report}</pre>
+      <pre class="mono">{report}</pre>
       {#if !summary.failure.technical.reportable}
         <button class="btn sm" onclick={copyReport}><Icon name="copy" size={14} />Copy report</button>
       {/if}

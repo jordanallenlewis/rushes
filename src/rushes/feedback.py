@@ -54,6 +54,7 @@ import copy
 import math
 import os
 import time
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any, Callable
 
@@ -578,7 +579,7 @@ def _edges(e: dict, entry: dict, ed: dict, pack: dict) -> tuple[list[dict], str 
 def _to_take(pack: dict, t: float) -> float | None:
     """Output time ``t`` -> take time, through the pack's kept pieces (``cuts``), or None between them."""
     for c in pack.get("cuts") or []:
-        if float(c["out0"]) - 1e-6 <= t < float(c["out1"]) + 1e-6:
+        if float(c["out0"]) <= t < float(c["out1"]):
             return float(c["src0"]) + (t - float(c["out0"]))
     return None
 
@@ -595,6 +596,21 @@ def _near(pack: dict, t: float) -> list[str]:
     if chs:
         out.append(chs[-1]["id"])
     return out
+
+
+def _superseded(fp: str, decisions: list[dict], log: dict | None) -> bool:
+    """A done decision is not re-applied when this same file holds a decision applied after it (by the applied-log) on
+    the same edit path: the file itself records that it was undone on purpose (drag in, then back out)."""
+    order = {r["entry"]: n for n, r in enumerate((log or {}).get("applied") or [])}
+    if fp not in order:
+        return False
+    paths = {c["path"] for c in (log["applied"][order[fp]].get("changes") or [])}
+    for other in decisions:
+        ofp = entry_fp(other)
+        if ofp != fp and order.get(ofp, -1) > order[fp]:
+            if paths & {c["path"] for c in log["applied"][order[ofp]].get("changes") or []}:
+                return True
+    return False
 
 
 def apply(
@@ -630,8 +646,19 @@ def apply(
                 where=where,
             )
         seen[i] = n
-        if entry_fp(entry) in done:
-            continue
+        fp = entry_fp(entry)
+        if fp in done:
+            # A reverse drag can have a different piece id after a recut. Check the actual set edits.
+            if "edges" not in entry or i not in index or _superseded(fp, decisions, log):
+                continue
+            for change in done[fp].get("changes") or []:
+                current = set((edits or {}).get(change["path"]) or [])
+                items = set(change["value"])
+                if (change["op"] == "add" and not items <= current) or (change["op"] == "remove" and items & current):
+                    del done[fp]
+                    break
+            else:
+                continue
         errs = check_entry(entry, index)
         if errs:
             unknown = i not in index
@@ -648,6 +675,19 @@ def apply(
     ed = copy.deepcopy(edits or {})
     ga = graphics_anchors or {}
     applied, approved, already, conflicts, unmapped, warnings, changes = [], [], [], [], [], [], []
+
+    def map_decision(sec: str, e: dict, entry: dict) -> tuple[list[dict], str | None]:
+        # A decision can write both a chapter list and a profile key. Commit it as a unit.
+        candidate = copy.deepcopy(ed) if locks else ed
+        mapped, reason = _map(sec, e, entry, candidate, pack, ga)
+        for change in mapped:
+            path = change["path"]
+            if path.startswith("profile.") and path.removeprefix("profile.") in locks:
+                return [], f"{path} is locked in the profile"
+        if locks and not reason:
+            ed.update(candidate)
+        return mapped, reason
+
     for entry in decisions:
         i, fp = str(entry["id"]), entry_fp(entry)
         if fp in done:
@@ -670,7 +710,7 @@ def apply(
             ch, why, warn = _edges(e, entry, ed, pack)
             warnings += [f"{i}: {w}" for w in warn]
         else:
-            ch, why = _map(sec, e, entry, ed, pack, ga)
+            ch, why = map_decision(sec, e, entry)
         if why:
             unmapped.append({"id": i, "action": entry["action"], "reason": why, "entry": entry})
             continue
@@ -680,13 +720,13 @@ def apply(
         changes += ch
     for k in sorted(set(feedback.get("profile") or {}) & set(locks)):
         warnings.append(f"profile: {k} is locked in the profile (locks); not set for this take")
-    if feedback.get("profile"):
-        feedback = {**feedback, "profile": {k: v for k, v in feedback["profile"].items() if k not in locks}}
-        bad = profile_errors(feedback["profile"])
+    requested = {k: v for k, v in (feedback.get("profile") or {}).items() if k not in locks}
+    if requested:
+        bad = profile_errors(requested)
         if bad:
             raise _usage(f"{where}: " + "; ".join(bad), fix="drop the key, or set it in the profile file", where=where)
         prof = ed.setdefault("profile", {})
-        for k, v in sorted(feedback["profile"].items()):
+        for k, v in sorted(requested.items()):
             if prof.get(k) != v or k not in prof:
                 prof[k] = v
                 changes.append({"path": f"profile.{k}", "op": "set", "value": v, "scope": "this take", "source": "profile"})
@@ -721,7 +761,7 @@ def apply(
             else:
                 if "reject" in r:
                     sec, e = index[r["reject"]]
-                    ch, why = _map(sec, e, {"id": r["reject"], "action": "reject"}, ed, pack, ga)
+                    ch, why = map_decision(sec, e, {"id": r["reject"], "action": "reject"})
                 else:
                     sids = set(r.get("cut") or r.get("keep") or [])
                     add, drop = ("cut", "keep") if "cut" in r else ("keep", "cut")
@@ -875,7 +915,7 @@ def apply_to_run(ctx: Any, base_profile: Any, *, force: bool = False, dry_run: b
     without the take's own values (they are checked again on top of it). Returns the command's data."""
     from . import review_pack  # noqa: PLC0415
     from .artifacts import _check, schema_id, write_artifact  # noqa: PLC0415
-    from .cache import EditsLock, RunLock  # noqa: PLC0415
+    from .cache import EditsLock, RunLock, file_lock  # noqa: PLC0415
     from .overlays import live  # noqa: PLC0415
     from .profiles import with_take_values  # noqa: PLC0415
     from .signoff import where  # noqa: PLC0415
@@ -894,7 +934,7 @@ def apply_to_run(ctx: Any, base_profile: Any, *, force: bool = False, dry_run: b
             lines=int(ctx.p("captions.lines", 1)),
             live=lambda owner: live(ctx, owner),
         )
-        anchors = graphics_anchors(run)
+        anchors = graphics_anchors(run / "work" / "draft" if "work/draft/work/graphics.json" in pack["inputs"] else run)
         lp = run / LOG_FILE
         log = read_artifact(lp, "feedback_log") if lp.exists() else {"applied": []}
         ep = take / "edits.json"
@@ -935,18 +975,20 @@ def apply_to_run(ctx: Any, base_profile: Any, *, force: bool = False, dry_run: b
             if n["status"] == "applied"
         ]
         np_ = notes_log_path(base_profile.name)
-        nlog = read_artifact(np_, "notes_log") if not agent and np_.exists() else {"videos": {}}
-        nlog_new, repeats = notes.record(nlog, str(take.resolve()), doc.get("notes") or [], now(), locks)
-        written = res["always"]
-        if not dry_run:
-            written = write_always(base_profile, res["always"], take)  # after every check above: nothing half-written
-            if changed:
-                write_artifact(ep, "edits", new)
-            if recs:
-                write_artifact(lp, "feedback_log", {"applied": [*(log.get("applied") or []), *recs]})
-            if not agent and doc.get("notes") and nlog_new["videos"] != nlog["videos"]:
-                np_.parent.mkdir(parents=True, exist_ok=True)
-                write_artifact(np_, "notes_log", nlog_new)
+        writes_notes = bool(doc.get("notes")) and not dry_run and not agent
+        with file_lock(np_.with_suffix(".lock")) if writes_notes else nullcontext():
+            nlog = read_artifact(np_, "notes_log") if not agent and np_.exists() else {"videos": {}}
+            nlog_new, repeats = notes.record(nlog, str(take.resolve()), doc.get("notes") or [], now(), locks)
+            written = res["always"]
+            if not dry_run:
+                written = write_always(base_profile, res["always"], take)  # after every check above: nothing half-written
+                if changed:
+                    write_artifact(ep, "edits", new)
+                if recs:
+                    write_artifact(lp, "feedback_log", {"applied": [*(log.get("applied") or []), *recs]})
+                if not agent and doc.get("notes") and nlog_new["videos"] != nlog["videos"]:
+                    np_.parent.mkdir(parents=True, exist_ok=True)
+                    write_artifact(np_, "notes_log", nlog_new)
     conflicts = [f"{c['id']}: {c['message']} (rev {c['pinned']} -> {c['now']}); not applied" for c in res["conflicts"]]
     stage = rerun_from(res["changes"]) if changed else None  # a reject or a restore re-runs too, from its stage
     return {
@@ -987,10 +1029,11 @@ def apply_and_draft(ctx: Any, base_profile: Any, reload: Callable[[], Any], *, h
     from .pipeline import Ctx  # noqa: PLC0415
     from .util import jsave  # noqa: PLC0415
 
-    def pack(c: Any) -> dict:
+    def pack(c: Any, *, draft: bool = False) -> dict:
         return review_pack.build(
             Path(c.outdir),
             take=Path(c.take),
+            draft=draft,
             max_chars=int(c.p("captions.max_chars", 32)),
             lines=int(c.p("captions.lines", 1)),
             live=lambda owner: live(c, owner),
@@ -1008,7 +1051,7 @@ def apply_and_draft(ctx: Any, base_profile: Any, reload: Callable[[], Any], *, h
         ctx.failed = dctx.failed
     t2 = time.perf_counter()
     v = rec["video"]
-    v2 = pack(dctx)  # the new ids, for the next round of feedback
+    v2 = pack(dctx, draft=True)  # the new ids, for the next round of feedback
     spots = risks.rank(risks.signals(v2, d["notes"], v1), max((float(c["out1"]) for c in v2.get("cuts") or []), default=0.0))
     review = risks.clips(Path(v["file"]), spots, Path(v["file"]).parent / "risks")
     jsave(Path(v["file"]).parent / "risks.json", {"schema": "rushes.risks/1", "video": v["file"], "spots": review})
@@ -1057,11 +1100,13 @@ def write_always(base_profile: Any, always: list[dict], take: Path) -> list[dict
         )
     out = []
     for a in always:
-        with_take_values(base_profile, {a["key"]: a["value"]}, "an always note")  # a bad value is a usage error now
+        with_take_values(base_profile, {a["key"]: a["value"]}, "an always note", respect_locks=False)
         n = a["note"]
         prov = f'note at {int(n["t"]) // 60}:{n["t"] % 60:04.1f} on {Path(take).name}, {now()[:10]}: "{n["text"]}"'
-        profile_edit.set_key(target, a["key"], a["value"], provenance=prov)
         out.append({**a, "file": str(target), "provenance": prov, "locked": True})
+    profile_edit.set_keys(
+        target, [(a["key"], a["value"], a["provenance"]) for a in out], effective_locks=tuple(base_profile.get("locks") or [])
+    )
     return out
 
 
