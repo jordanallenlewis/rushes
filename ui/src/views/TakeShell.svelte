@@ -228,65 +228,65 @@
 {#if confirmState}<ConfirmDialog title={confirmState.title} message={confirmState.message} confirmLabel={confirmState.confirmLabel} cancelLabel={confirmState.cancelLabel} destructive={confirmState.destructive} oncancel={() => closeConfirm()} onconfirm={() => closeConfirm(true)} />{/if}
 
 <style>
-  .bar { display: flex; align-items: center; gap: var(--s-8); min-height: 64px; padding: var(--s-8) var(--s-24); border-bottom: 1px solid var(--c-line); }
-  .brand { display: flex; align-items: center; gap: var(--s-8); padding: var(--s-4); border: 0; background: none; font-size: var(--fs-lg); font-weight: 650; cursor: pointer; }
-  .crumb { display: flex; align-items: center; gap: var(--s-8); min-width: 0; color: var(--c-muted); }
-  .untitled { flex: none; color: var(--c-faint); font-size: var(--fs-xs); font-style: italic; }
+  .bar { display: flex; align-items: center; gap: var(--s-4); min-height: 64px; padding: var(--s-4) var(--s-8); border-bottom: 1px solid var(--c-line); }
+  .brand { display: flex; align-items: center; gap: var(--s-4); padding: var(--s-2); border: 0; background: none; font-size: var(--fs-lg); font-weight: 650; }
+  .crumb { display: flex; align-items: center; gap: var(--s-4); min-width: 0; color: var(--c-muted); }
+  .untitled { flex: none; color: var(--c-faint); font-size: var(--fs-sm); font-style: italic; }
   .menu button.danger { color: var(--c-danger); }
   .take { max-width: 360px; overflow: hidden; color: var(--c-text); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
-  .tabs { display: flex; align-self: stretch; margin-left: var(--s-16); }
-  .tabs button { position: relative; min-width: 72px; border: 0; background: transparent; color: var(--c-muted); cursor: pointer; }
+  .tabs { display: flex; align-self: stretch; margin-left: var(--s-6); }
+  .tabs button { position: relative; min-width: 72px; border: 0; background: transparent; color: var(--c-muted); }
   .tabs button.on { color: var(--c-text); }
-  .tabs button.on::after { content: ''; position: absolute; right: var(--s-8); bottom: -1px; left: var(--s-8); height: 2px; background: var(--c-accent); }
+  .tabs button.on::after { content: ''; position: absolute; right: var(--s-4); bottom: -1px; left: var(--s-4); height: 2px; background: var(--c-accent); }
   .sp { flex: 1; }
-  .conn { color: var(--c-muted); font-size: var(--fs-xs); }
-  .status-pill { display: inline-flex; align-items: center; gap: var(--s-4); min-height: 28px; padding: 0 var(--s-8); border-radius: var(--r-pill); background: var(--c-raised); color: var(--c-muted); font-size: var(--fs-xs); font-weight: 600; white-space: nowrap; }
-  .status-pill.running { background: var(--c-running-tint); color: var(--c-running); }
+  .conn { color: var(--c-muted); font-size: var(--fs-sm); }
+  .status-pill { display: inline-flex; align-items: center; gap: var(--s-2); min-height: 28px; padding: 0 var(--s-4); border-radius: var(--r-xs); background: var(--c-raised); color: var(--c-muted); font-size: var(--fs-sm); font-weight: 600; white-space: nowrap; }
+  .status-pill.running { background: var(--c-hover); color: var(--c-text); }
   .status-pill.success { background: var(--c-success-tint); color: var(--c-success); }
   .status-pill.danger { background: var(--c-danger-tint); color: var(--c-danger); }
-  .status-pill.info { background: var(--c-info-tint); color: var(--c-info); }
+  .status-pill.info { background: var(--c-raised); color: var(--c-muted); }
   .more-wrap { position: relative; }
-  .menu { position: absolute; z-index: 50; top: calc(100% + var(--s-8)); right: 0; width: 230px; padding: var(--s-8); box-shadow: var(--e-2); }
-  .menu button { display: block; width: 100%; min-height: 40px; padding: 0 var(--s-8); border: 0; border-radius: var(--r-sm); background: transparent; text-align: left; cursor: pointer; }
+  .menu { position: absolute; z-index: 50; top: calc(100% + var(--s-4)); right: 0; width: 230px; padding: var(--s-4); box-shadow: var(--e-pop); }
+  .menu button { display: block; width: 100%; min-height: 40px; padding: 0 var(--s-4); border: 0; border-radius: var(--r-sm); background: transparent; text-align: left; }
   .menu button:hover, .menu button:focus { background: var(--c-hover); }
   .menu .phone-profile { display: none; }
-  .body { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr; gap: var(--s-24); padding: var(--s-16) var(--s-24) var(--s-24); }
+  .body { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr; gap: var(--s-8); padding: var(--s-6) var(--s-8) var(--s-8); }
   .body.agent { grid-template-columns: minmax(0, 1fr) 400px; }
   .view { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
-  .side { display: none; min-width: 0; min-height: 0; overflow: hidden; border: 1px solid var(--c-line); border-radius: var(--r-lg); background: var(--c-surface); }
+  .side { display: none; min-width: 0; min-height: 0; overflow: hidden; border: 1px solid var(--c-line); border-radius: var(--r-md); background: var(--c-surface); }
   .side.open { display: flex; flex-direction: column; }
   .agent-panel { flex: 1; min-height: 0; }
   .agent-panel :global(aside) { height: 100%; border: 0; border-radius: 0; }
-  .missing { flex: 1; display: grid; place-items: center; padding: var(--s-24); }
+  .missing { flex: 1; display: grid; place-items: center; padding: var(--s-8); }
   .fix { color: var(--c-muted); }
   .phone-bar { display: none; }
   .phone-tabs { display: contents; }
   @media (max-width: 1399px) {
     .body.agent { grid-template-columns: minmax(0, 1fr); }
-    .side.open { position: fixed; z-index: 30; top: 80px; right: var(--s-16); bottom: var(--s-16); width: min(400px, calc(100vw - 32px)); box-shadow: var(--e-3); }
+    .side.open { position: fixed; z-index: 30; top: 80px; right: var(--s-6); bottom: var(--s-6); width: min(400px, calc(100vw - 32px)); box-shadow: var(--e-dialog); }
   }
   @media (max-width: 1099px) {
-    .bar { flex-wrap: wrap; padding: var(--s-8) var(--s-16); }
+    .bar { flex-wrap: wrap; padding: var(--s-4) var(--s-6); }
     .crumb { flex: 1; }
     .tabs { order: 5; width: 100%; height: 44px; margin: 0; }
     .tabs button { flex: 1; }
-    .body { overflow: auto; padding: var(--s-16); }
+    .body { overflow: auto; padding: var(--s-6); }
     .view { flex: none; min-height: 100%; }
-    .side.open { position: static; width: auto; max-height: 720px; margin-top: var(--s-16); box-shadow: none; }
+    .side.open { position: static; width: auto; max-height: 720px; margin-top: var(--s-6); box-shadow: none; }
   }
   @media (max-width: 600px) {
-    .bar { min-height: 68px; flex-wrap: nowrap; padding: var(--s-8) var(--s-16); }
+    .bar { min-height: 68px; flex-wrap: nowrap; padding: var(--s-4) var(--s-6); }
     .menu .phone-profile { display: block; }
     .menu .agent-toggle { display: none; }
     .brand, .crumb :global(.cur), .tabs, .bar > :global(.mode), .bar > .btn, .conn { display: none; }
     .crumb { display: block; }
     .take { display: block; max-width: none; }
     .bar > .sp, .status-pill .detail { display: none; }
-    .body { display: block; padding: var(--s-16) var(--s-16) calc(88px + env(safe-area-inset-bottom)); overflow-x: hidden; }
+    .body { display: block; padding: var(--s-6) var(--s-6) calc(88px + env(safe-area-inset-bottom)); overflow-x: hidden; }
     .view :global(.status-strip:not(.failed) .actions) { display: none; }
-    .side, .side.open { display: flex; position: static; width: auto; margin-top: var(--s-16); border-radius: var(--r-lg); box-shadow: none; }
-    .phone-bar { position: fixed; z-index: 60; right: 0; bottom: 0; left: 0; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); min-height: calc(72px + env(safe-area-inset-bottom)); padding: var(--s-8) var(--s-8) env(safe-area-inset-bottom); border-top: 1px solid var(--c-line); background: var(--c-surface); }
-    .phone-bar button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s-4); min-height: 56px; border: 0; border-radius: var(--r-md); background: transparent; color: var(--c-muted); font-size: var(--fs-xs); }
+    .side, .side.open { display: flex; position: static; width: auto; margin-top: var(--s-6); border-radius: var(--r-md); box-shadow: none; }
+    .phone-bar { position: fixed; z-index: 60; right: 0; bottom: 0; left: 0; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); min-height: calc(72px + env(safe-area-inset-bottom)); padding: var(--s-4) var(--s-4) env(safe-area-inset-bottom); border-top: 1px solid var(--c-line); background: var(--c-surface); }
+    .phone-bar button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s-2); min-height: 56px; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--c-muted); font-size: var(--fs-sm); }
     .phone-bar button[aria-current='page'] { color: var(--c-text); }
     .phone-bar .primary-control { background: var(--c-accent); color: var(--c-accent-text); font-weight: 600; }
   }

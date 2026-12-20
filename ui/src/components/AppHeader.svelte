@@ -33,16 +33,16 @@
 </MobileSheet>
 
 <style>
-  .app-header { min-height: 68px; display: flex; align-items: center; gap: var(--s-16); padding: var(--s-16) var(--s-32); border-bottom: 1px solid var(--c-line); }
-  .brand { display: inline-flex; align-items: center; gap: var(--s-8); color: var(--c-text); text-decoration: none; font-weight: 650; font-size: var(--fs-lg); }
-  nav { display: flex; align-items: center; gap: var(--s-8); }
-  .nav-link { min-height: 36px; display: inline-flex; align-items: center; padding: 0 var(--s-8); border-radius: var(--r-md); color: var(--c-muted); text-decoration: none; }
+  .app-header { min-height: 68px; display: flex; align-items: center; gap: var(--s-6); padding: var(--s-6) var(--s-9); border-bottom: 1px solid var(--c-line); }
+  .brand { display: inline-flex; align-items: center; gap: var(--s-4); color: var(--c-text); text-decoration: none; font-weight: 650; font-size: var(--fs-lg); }
+  nav { display: flex; align-items: center; gap: var(--s-4); }
+  .nav-link { min-height: 36px; display: inline-flex; align-items: center; padding: 0 var(--s-4); border-radius: var(--r-sm); color: var(--c-muted); text-decoration: none; }
   .nav-link:hover, .nav-link.current { color: var(--c-text); background: var(--c-raised); }
   .sp { flex: 1; }
   .mobile-menu { display: none; }
-  .sheet-nav { display: grid; gap: var(--s-8); }
+  .sheet-nav { display: grid; gap: var(--s-4); }
   @media (max-width: 600px) {
-    .app-header { min-height: 60px; padding: max(var(--s-8), env(safe-area-inset-top)) max(var(--s-16), env(safe-area-inset-right)) var(--s-8) max(var(--s-16), env(safe-area-inset-left)); }
+    .app-header { min-height: 60px; padding: max(var(--s-4), env(safe-area-inset-top)) max(var(--s-6), env(safe-area-inset-right)) var(--s-4) max(var(--s-6), env(safe-area-inset-left)); }
     .brand span, .app-header > nav, .docs, .shortcuts { display: none; }
     .mobile-menu { display: inline-flex; }
   }

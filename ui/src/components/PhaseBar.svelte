@@ -34,24 +34,24 @@
 {#if current}<p class="now-label" aria-hidden="true" data-label={nowLabel}></p>{/if}
 
 <style>
-  .phases { display: flex; gap: var(--s-8); list-style: none; margin: var(--s-16) 0 0; padding: 0; }
+  .phases { display: flex; gap: var(--s-4); list-style: none; margin: var(--s-6) 0 0; padding: 0; }
   li { flex: var(--phase-size, 1); min-width: 0; }
   .segments { display: flex; gap: 3px; height: 7px; }
-  .segments i { flex: 1; overflow: hidden; border-radius: 2px; background: var(--c-hover); }
+  .segments i { flex: 1; overflow: hidden; border-radius: var(--r-xs); background: var(--c-hover); }
   .segments i.done { background: var(--c-muted); }
   .segments i.failed { background: var(--c-danger); }
-  .segments i.running { position: relative; box-shadow: inset 0 0 0 1px var(--c-running); }
-  .segments i.running::after { content: ''; position: absolute; inset: 0 auto 0 0; width: calc(var(--fraction) * 100%); background: var(--c-running); transition: width var(--m-slow) var(--m-ease); }
-  p { display: flex; align-items: center; flex-wrap: wrap; gap: 0 var(--s-4); margin-top: var(--s-8); color: var(--c-muted); font-size: var(--fs-xs); line-height: var(--lh-xs); }
+  .segments i.running { position: relative; box-shadow: inset 0 0 0 1px var(--c-text); }
+  .segments i.running::after { content: ''; position: absolute; inset: 0 auto 0 0; width: calc(var(--fraction) * 100%); background: var(--c-text); transition: width var(--m-panel) var(--ease); }
+  p { display: flex; align-items: center; flex-wrap: wrap; gap: 0 var(--s-2); margin-top: var(--s-4); color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); }
   b { color: inherit; font-weight: 600; }
-  .running b { color: var(--c-running); }
+  .running b { color: var(--c-text); }
   .failed p { color: var(--c-danger); }
   @media (prefers-reduced-motion: reduce) { .segments i.running::after { transition: none; } }
   .now-label { display: none; }
   @media (max-width: 600px) {
-    .phases { gap: var(--s-4); }
+    .phases { gap: var(--s-2); }
     li p { display: none; }
-    .now-label { display: block; margin-top: var(--s-8); color: var(--c-muted); font-size: var(--fs-xs); line-height: var(--lh-xs); }
+    .now-label { display: block; margin-top: var(--s-4); color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); }
     .now-label::after { content: attr(data-label); }
   }
 </style>

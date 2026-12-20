@@ -58,21 +58,21 @@
 </div>
 
 <style>
-  .scrim { position: fixed; z-index: 90; inset: 0; display: grid; place-items: center; padding: var(--s-16); background: rgba(0, 0, 0, .55); }
-  .where-panel { width: min(600px, 100%); max-height: min(720px, calc(100vh - 32px)); overflow: auto; padding: var(--s-24); box-shadow: var(--e-3); }
-  header { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--s-16); }
+  .scrim { position: fixed; z-index: 90; inset: 0; display: grid; place-items: center; padding: var(--s-6); background: rgba(0, 0, 0, .55); }
+  .where-panel { width: min(600px, 100%); max-height: min(720px, calc(100vh - 32px)); overflow: auto; padding: var(--s-8); box-shadow: var(--e-dialog); }
+  header { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--s-6); }
   h2 { font-size: var(--fs-xl); }
   header p, .explain { color: var(--c-muted); font-size: var(--fs-sm); }
-  ul { list-style: none; margin: var(--s-16) 0; padding: 0; }
-  li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--s-16); min-height: 64px; border-bottom: 1px solid var(--c-line); }
+  ul { list-style: none; margin: var(--s-6) 0; padding: 0; }
+  li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--s-6); min-height: 64px; border-bottom: 1px solid var(--c-line); }
   li div { display: flex; flex-direction: column; }
   li span { color: var(--c-muted); font-size: var(--fs-sm); }
-  label { display: flex; align-items: center; gap: var(--s-8); color: var(--c-muted); font-size: var(--fs-xs); }
-  select { min-height: 36px; padding: 0 var(--s-8); border: 1px solid var(--c-line); border-radius: var(--r-sm); background: var(--c-raised); color: var(--c-muted); }
+  label { display: flex; align-items: center; gap: var(--s-4); color: var(--c-muted); font-size: var(--fs-sm); }
+  select { min-height: 36px; padding: 0 var(--s-4); border: 1px solid var(--c-line); border-radius: var(--r-sm); background: var(--c-raised); color: var(--c-muted); }
   select:not([disabled]) { color: var(--c-text); border-color: var(--c-line-strong); }
   @media (max-width: 600px) {
     .scrim { place-items: end stretch; padding: 0; }
-    .where-panel { width: auto; max-height: 82vh; padding: var(--s-16); border-radius: var(--r-lg) var(--r-lg) 0 0; }
+    .where-panel { width: auto; max-height: 82vh; padding: var(--s-6); border-radius: var(--r-md) var(--r-md) 0 0; }
     li { min-height: 72px; }
   }
   @media (pointer: coarse) { select { min-height: 44px; } }

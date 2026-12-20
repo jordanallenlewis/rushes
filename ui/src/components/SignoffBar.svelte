@@ -63,10 +63,10 @@
 
 <style>
   .bar { position: relative; display: flex; align-items: center; gap: 6px; }
-  .pill { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 14px 0 7px; border-radius: var(--r-pill); background: var(--c-surface); border: 1px solid var(--c-line); cursor: pointer; transition-property: border-color, background-color; transition-duration: var(--m-fast); }
+  .pill { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 14px 0 7px; border-radius: var(--r-xs); background: var(--c-surface); border: 1px solid var(--c-line); transition-property: border-color, background-color; transition-duration: var(--m-fast); }
   .pill:hover { background: var(--c-raised); }
   .pill.skeleton { height: 36px; border: none; }
-  .pill i { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-style: normal; font-weight: 700; font-size: 12px; color: var(--c-bg); }
+  .pill i { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-style: normal; font-weight: 700; font-size: var(--fs-sm); color: var(--c-bg); }
   .signed i { background: var(--c-success); }
   .stale i { background: var(--c-warning); }
   .missing i { box-shadow: inset 0 0 0 1.5px var(--c-faint); }
@@ -74,10 +74,10 @@
   .pill small { color: var(--c-muted); font-size: var(--fs-sm); max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .stale small { color: var(--c-warning); }
   .arrow { color: var(--c-faint); display: grid; }
-  .pop { position: absolute; top: 46px; left: 0; z-index: 20; width: 340px; padding: 14px; box-shadow: var(--e-3); display: flex; flex-direction: column; gap: 8px; }
+  .pop { position: absolute; top: 46px; left: 0; z-index: 20; width: 340px; padding: 14px; box-shadow: var(--e-dialog); display: flex; flex-direction: column; gap: 8px; }
   .pop h3 { font-size: var(--fs-lg); }
   .pop p { color: var(--c-muted); font-size: var(--fs-sm); }
-  textarea { background: var(--c-raised); color: var(--c-text); border: 1px solid var(--c-line); border-radius: var(--r-md); padding: 8px; font: inherit; resize: vertical; }
+  textarea { background: var(--c-raised); color: var(--c-text); border: 1px solid var(--c-line); border-radius: var(--r-sm); padding: 8px; font: inherit; resize: vertical; }
   .row { display: flex; justify-content: flex-end; gap: 8px; }
   .muted { color: var(--c-muted); }
   @media (pointer: coarse) {

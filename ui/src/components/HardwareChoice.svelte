@@ -65,34 +65,33 @@
 
 <style>
   .devices { list-style: none; margin: 0; padding: 0; }
-  .device { display: grid; gap: var(--s-8); padding: var(--s-16) var(--s-24); }
+  .device { display: grid; gap: var(--s-4); padding: var(--s-6) var(--s-8); }
   .device + .device { border-top: 1px solid var(--c-line); }
-  .pick { display: flex; align-items: center; gap: var(--s-8); flex-wrap: wrap; }
-  label.pick { cursor: pointer; }
+  .pick { display: flex; align-items: center; gap: var(--s-4); flex-wrap: wrap; }
   .name { font-weight: 600; overflow-wrap: anywhere; }
-  input { width: 18px; height: 18px; flex: none; margin: 0; accent-color: var(--c-accent); cursor: pointer; }
+  input { width: 18px; height: 18px; flex: none; margin: 0; accent-color: var(--c-accent); }
   .dim, .about, .add { color: var(--c-muted); }
   .about { overflow-wrap: anywhere; }
   /* the names line up, with or without a checkbox */
   .device:has(input[type='checkbox']) > :is(.about, .warn, fieldset), .choices > .device:not(:has(input)) > p { margin-left: 26px; }
-  fieldset { border: 0; margin: 0; padding: var(--s-8) 0 0; display: grid; gap: var(--s-8); min-width: 0; }
+  fieldset { border: 0; margin: 0; padding: var(--s-4) 0 0; display: grid; gap: var(--s-4); min-width: 0; }
   legend { padding: 0; font-weight: 500; float: left; }
-  fieldset > label { display: flex; align-items: center; gap: var(--s-8); cursor: pointer; }
-  .warn { display: flex; align-items: start; gap: var(--s-8); color: var(--c-warning); }
+  fieldset > label { display: flex; align-items: center; gap: var(--s-4); }
+  .warn { display: flex; align-items: start; gap: var(--s-4); color: var(--c-warning); }
   .warn :global(svg) { flex: none; margin-top: 3px; }
-  .badge { border: 1px solid var(--c-line); border-radius: var(--r-pill); background: var(--c-raised); color: var(--c-muted); font-size: var(--fs-sm); padding: 2px var(--s-8); }
+  .badge { border: 1px solid var(--c-line); border-radius: var(--r-xs); background: var(--c-raised); color: var(--c-muted); font-size: var(--fs-sm); padding: 2px var(--s-4); }
   .badge.ready { color: var(--c-success); }.badge.warn { display: inline; color: var(--c-warning); }
-  .add { margin-top: var(--s-16); }
-  .add summary { cursor: pointer; width: fit-content; list-style: none; }
+  .add { margin-top: var(--s-6); }
+  .add summary { width: fit-content; list-style: none; }
   .add summary::after { content: ' ▾'; }
   .add[open] summary::after { content: ' ▴'; }
-  .add p { margin-top: var(--s-8); }
+  .add p { margin-top: var(--s-4); }
   .add a { color: var(--c-text); }
   @media (pointer: coarse) {
     label { min-height: 44px; }
-    .add summary { padding: var(--s-8) 0; }
-    .device:has(input) { gap: var(--s-4); padding-top: var(--s-4); }
+    .add summary { padding: var(--s-4) 0; }
+    .device:has(input) { gap: var(--s-2); padding-top: var(--s-2); }
     fieldset { gap: 0; }
   }
-  @media (max-width: 600px) { .device { padding: var(--s-16); } }
+  @media (max-width: 600px) { .device { padding: var(--s-6); } }
 </style>

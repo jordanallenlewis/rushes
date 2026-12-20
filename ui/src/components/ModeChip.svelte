@@ -32,11 +32,11 @@
 
 <style>
   .mode { position: relative; }
-  summary { display: flex; align-items: center; gap: var(--s-4); min-height: 36px; padding: 0 var(--s-8); border: 1px solid var(--c-line); border-radius: var(--r-md); color: var(--c-muted); cursor: pointer; list-style: none; }
+  summary { display: flex; align-items: center; gap: var(--s-2); min-height: 36px; padding: 0 var(--s-4); border: 1px solid var(--c-line); border-radius: var(--r-sm); color: var(--c-muted); list-style: none; }
   summary::-webkit-details-marker { display: none; }
   summary b { color: var(--c-text); font-weight: 500; }
   @media (pointer: coarse) { summary { min-height: 44px; } }
-  .pop { position: absolute; z-index: 45; top: calc(100% + var(--s-8)); right: 0; width: 340px; padding: var(--s-16); display: flex; flex-direction: column; gap: var(--s-8); background: var(--c-raised); }
+  .pop { position: absolute; z-index: 45; top: calc(100% + var(--s-4)); right: 0; width: 340px; padding: var(--s-6); display: flex; flex-direction: column; gap: var(--s-4); background: var(--c-raised); }
   .pop p { margin: 0; color: var(--c-text); font-size: var(--fs-sm); }
   .pop .help { color: var(--c-muted); }
 </style>

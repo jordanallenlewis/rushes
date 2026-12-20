@@ -162,53 +162,51 @@
 {#if whereOpen}<WhereStepsRun {run} {lastSecs} live={app.caps.stage_devices === true} returnTo={whereButton} onclose={() => (whereOpen = false)} />{/if}
 
 <style>
-  .status-strip { position: relative; padding: var(--s-16) var(--s-24); border-radius: var(--r-lg); overflow: hidden; }
+  .status-strip { position: relative; padding: var(--s-6) var(--s-8); border-radius: var(--r-md); overflow: hidden; }
   .status-strip.failed { border-color: var(--c-danger); }
   .status-strip.failed::before { content: ''; position: absolute; inset: 0 auto 0 0; width: 4px; background: var(--c-danger-tint); }
-  .status-strip.needs-you { border-color: var(--c-info); }
-  .top { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: start; gap: var(--s-16); }
-  .headline-wrap { display: flex; min-width: 0; gap: var(--s-8); }
+  .status-strip.needs-you { border-color: var(--c-muted); }
+  .top { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: start; gap: var(--s-6); }
+  .headline-wrap { display: flex; min-width: 0; gap: var(--s-4); }
   .state-icon { display: grid; place-items: center; width: 28px; height: 28px; color: var(--c-muted); }
-  .running .state-icon, .starting .state-icon { color: var(--c-running); }
+  .running .state-icon, .starting .state-icon { color: var(--c-text); }
   .failed .state-icon { color: var(--c-danger); }
-  .needs-you .state-icon { color: var(--c-info); }
+  .needs-you .state-icon { color: var(--c-muted); }
   .done .state-icon { color: var(--c-success); }
   h1 { font-size: var(--fs-2xl); line-height: var(--lh-2xl); font-weight: 600; }
   .sub, .why { color: var(--c-muted); font-size: var(--fs-md); line-height: var(--lh-md); }
-  .sub { margin-top: var(--s-4); }
+  .sub { margin-top: var(--s-2); }
   .timing { text-align: right; }
   .timing b { display: block; font-size: var(--fs-xl); line-height: var(--lh-xl); font-weight: 600; }
   .timing small { display: block; }
   .timing .unknown { color: var(--c-muted); font-size: var(--fs-sm); }
-  .timing small, .meta, .cost, .finishing { color: var(--c-faint); font-size: var(--fs-xs); line-height: var(--lh-xs); }
-  .why, .meta { margin-top: var(--s-8); }
-  .actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-8); margin-top: var(--s-16); }
-  .cost, .finishing { margin-top: var(--s-8); }
+  .timing small, .meta, .cost, .finishing { color: var(--c-faint); font-size: var(--fs-sm); line-height: var(--lh-sm); }
+  .why, .meta { margin-top: var(--s-4); }
+  .actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-4); margin-top: var(--s-6); }
+  .cost, .finishing { margin-top: var(--s-4); }
   .finishing { color: var(--c-danger); }
-  .technical { margin-top: var(--s-16); color: var(--c-muted); font-size: var(--fs-xs); }
-  .failed .btn.sm { margin-top: var(--s-8); }
+  .technical { margin-top: var(--s-6); color: var(--c-muted); font-size: var(--fs-sm); }
+  .failed .btn.sm { margin-top: var(--s-4); }
   .failed .why { overflow-wrap: anywhere; }
   .failed .actions .btn { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
   .repair { min-width: 0; max-width: 100%; }
-  .repair summary { cursor: pointer; }
-  .technical summary { cursor: pointer; }
-  .technical pre { white-space: pre-wrap; user-select: text; margin-top: var(--s-8); padding: var(--s-8); border-radius: var(--r-sm); background: var(--c-raised); overflow-wrap: anywhere; }
-  .needs-grid { display: grid; grid-template-columns: 1fr auto; gap: var(--s-16); align-items: center; }
-  .sign-steps { display: flex; gap: var(--s-8); list-style: none; margin: var(--s-16) 0 0; padding: 0; color: var(--c-muted); font-size: var(--fs-xs); }
+  .technical pre { white-space: pre-wrap; user-select: text; margin-top: var(--s-4); padding: var(--s-4); border-radius: var(--r-sm); background: var(--c-raised); overflow-wrap: anywhere; }
+  .needs-grid { display: grid; grid-template-columns: 1fr auto; gap: var(--s-6); align-items: center; }
+  .sign-steps { display: flex; gap: var(--s-4); list-style: none; margin: var(--s-6) 0 0; padding: 0; color: var(--c-muted); font-size: var(--fs-sm); }
   .sign-steps .signed { color: var(--c-success); }
-  .sign-steps .current { color: var(--c-info); }
+  .sign-steps .current { color: var(--c-muted); }
   .sign-steps .stale { color: var(--c-warning); }
-  .compute { display: flex; align-items: center; gap: var(--s-8); margin-top: var(--s-16); color: var(--c-muted); font-size: var(--fs-md); }
-  .where { min-height: 28px; padding: 0 var(--s-8); border: 1px solid var(--c-line); border-radius: var(--r-pill); background: var(--c-raised); color: var(--c-muted); font: inherit; font-size: var(--fs-sm); cursor: pointer; }
+  .compute { display: flex; align-items: center; gap: var(--s-4); margin-top: var(--s-6); color: var(--c-muted); font-size: var(--fs-md); }
+  .where { min-height: 28px; padding: 0 var(--s-4); border: 1px solid var(--c-line); border-radius: var(--r-xs); background: var(--c-raised); color: var(--c-muted); font: inherit; font-size: var(--fs-sm); }
   @media (pointer: coarse) { .where { min-height: 44px; } }
   @media (max-width: 600px) {
-    .status-strip { padding: var(--s-16); }
+    .status-strip { padding: var(--s-6); }
     .top { grid-template-columns: minmax(0, 1fr) auto; }
     h1 { font-size: var(--fs-xl); line-height: var(--lh-xl); }
     .failed .headline-wrap { grid-column: 1 / -1; }
     .failed .timing { display: none; }
     .timing { grid-column: 1 / -1; text-align: left; }
-    .details { position: absolute; right: var(--s-8); bottom: var(--s-8); font-size: 0; min-width: 44px; }
+    .details { position: absolute; right: var(--s-4); bottom: var(--s-4); font-size: 0; min-width: 44px; }
     .needs-grid { display: block; }
     .sign-steps { flex-wrap: wrap; }
   }

@@ -31,12 +31,12 @@
 
 <style>
   .scrim { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.6); backdrop-filter: blur(3px); z-index: 50; }
-  .sheet { position: fixed; z-index: 51; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(860px, 92vw); max-height: 80vh; overflow: auto; padding: 22px 26px; box-shadow: var(--e-3); }
+  .sheet { position: fixed; z-index: 51; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(860px, 92vw); max-height: 80vh; overflow: auto; padding: 22px 26px; box-shadow: var(--e-dialog); }
   header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
   h2 { font-size: var(--fs-xl); }
   .cols { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 18px 32px; }
   h3 { margin-bottom: 6px; }
   .row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--c-line); color: var(--c-muted); }
   .keys { display: inline-flex; gap: 4px; align-items: center; }
-  .or { color: var(--c-faint); font-size: var(--fs-xs); }
+  .or { color: var(--c-faint); font-size: var(--fs-sm); }
 </style>

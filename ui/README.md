@@ -31,7 +31,12 @@ node ../scripts/licence_check_js.mjs --lock package-lock.json   # production lic
 ## Layout
 
 - `src/lib/`: the typed API client (`api.ts`), the event reducers (`runModel.ts`, `agentModel.ts`), the review model
-  (`reviewModel.ts`), design tokens (`tokens.ts`), sources, keys and the autonomy dial.
+  (`reviewModel.ts`), design tokens (`tokens.ts`), the appearance settings (`theme.svelte.ts`), sources, keys and the
+  autonomy dial.
+- Design tokens: `src/lib/tokens.ts` computes both themes (OKLCH) and every scale; `vite-tokens.ts` turns them into
+  the stylesheet `virtual:tokens.css`, the `theme-color` metas and `dist/tokens.json` (the window background per
+  theme, for a native shell). `public/theme.js` puts the saved theme on `<html>` before the first paint. Components
+  use only token variables (`tests/unit/token-discipline.test.ts`).
 - `src/views/`: take list, take shell, run view, review view. `src/components/`: everything they are built from.
 - `mock/`: a mock of the serve API (`server.mjs`) and the fixture builder (`make-fixture.mjs`); fixtures are derived
   from the CC0 sample take (see `mock/fixtures/MANIFEST.md`).

@@ -115,26 +115,26 @@
 </main>
 
 <style>
-  .setup { position: relative; flex: 1; overflow: auto; padding: var(--s-32) var(--s-32) var(--s-48); }
+  .setup { position: relative; flex: 1; overflow: auto; padding: var(--s-9) var(--s-9) var(--s-11); }
   .col { max-width: 720px; margin-left: auto; margin-right: auto; }
-  ol { list-style: none; margin: 0 0 var(--s-32); padding: 0; display: flex; gap: var(--s-8); }
+  ol { list-style: none; margin: 0 0 var(--s-9); padding: 0; display: flex; gap: var(--s-4); }
   ol li { flex: 1; }
-  ol button { width: 100%; display: flex; align-items: center; gap: var(--s-8); padding: var(--s-8) 0; border: 0; border-top: 2px solid var(--c-line); background: none; color: var(--c-muted); cursor: pointer; }
+  ol button { width: 100%; display: flex; align-items: center; gap: var(--s-4); padding: var(--s-4) 0; border: 0; border-top: 2px solid var(--c-line); background: none; color: var(--c-muted); }
   li.done button { border-color: var(--c-line-strong); }
   li[aria-current] button { border-color: var(--c-accent); color: var(--c-text); font-weight: 600; }
   h1 { font-size: var(--fs-2xl); line-height: var(--lh-2xl); outline: none; }
-  .lede { margin-top: var(--s-8); margin-bottom: var(--s-24); color: var(--c-muted); font-size: var(--fs-lg); line-height: var(--lh-lg); }
-  .actions { display: flex; align-items: center; gap: var(--s-8); flex-wrap: wrap; margin-top: var(--s-24); }
+  .lede { margin-top: var(--s-4); margin-bottom: var(--s-8); color: var(--c-muted); font-size: var(--fs-lg); line-height: var(--lh-lg); }
+  .actions { display: flex; align-items: center; gap: var(--s-4); flex-wrap: wrap; margin-top: var(--s-8); }
   .tall { height: 240px; }
   .rows { list-style: none; margin: 0; padding: 0; }
-  .rows li { display: flex; gap: var(--s-16); padding: var(--s-16) var(--s-24); }
+  .rows li { display: flex; gap: var(--s-6); padding: var(--s-6) var(--s-8); }
   .rows li + li { border-top: 1px solid var(--c-line); }
   .rows p { overflow-wrap: anywhere; }
   .mark { flex: none; margin-top: 3px; color: var(--c-muted); }
   [data-check='ok'] .mark { color: var(--c-success); }[data-check='failed'] .mark { color: var(--c-danger); }
   .dim, .note { color: var(--c-muted); }
-  .note { margin-top: var(--s-16); }
+  .note { margin-top: var(--s-6); }
   .note a { color: var(--c-text); }
   .leave { margin: 0 -14px 0 auto; color: var(--c-muted); }
-  @media (max-width: 600px) { .setup { padding: var(--s-16); }ol { margin-bottom: var(--s-24); }.actions .btn { flex: 1; }.actions .leave { flex: 1 0 100%; margin: 0; }.n { display: none; }.rows li { padding: var(--s-16); }.l { font-size: var(--fs-sm); } }
+  @media (max-width: 600px) { .setup { padding: var(--s-6); }ol { margin-bottom: var(--s-8); }.actions .btn { flex: 1; }.actions .leave { flex: 1 0 100%; margin: 0; }.n { display: none; }.rows li { padding: var(--s-6); }.l { font-size: var(--fs-sm); } }
 </style>

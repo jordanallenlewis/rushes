@@ -201,34 +201,34 @@
 <style>
   .tl { position: relative; padding: 12px 18px 14px; --lab: 76px; }
   .rows { display: grid; grid-template-columns: var(--lab) 1fr; row-gap: 8px; align-items: center; }
-  .lab { font-size: var(--fs-xs); font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--c-faint); }
-  .ruler { position: relative; height: 14px; font: 500 var(--fs-xs) 'JetBrains Mono Variable', monospace; color: var(--c-faint); }
+  .lab { font-size: var(--fs-sm); font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--c-faint); }
+  .ruler { position: relative; height: 14px; font: 500 var(--fs-sm) 'JetBrains Mono Variable', monospace; color: var(--c-faint); }
   .ruler span { position: absolute; transform: translateX(-50%); }
   .ruler span:first-child { transform: none; }
-  .lane { position: relative; border-radius: 8px; background: var(--c-raised); overflow: hidden; }
+  .lane { position: relative; border-radius: var(--r-md); background: var(--c-raised); overflow: hidden; }
   .stages { height: 18px; display: flex; gap: 2px; background: transparent; }
   .wave { height: 64px; cursor: ew-resize; touch-action: none; }
   .wave svg { position: absolute; inset: 0; width: 100%; height: 100%; }
   .wave path { stroke: var(--c-muted); stroke-width: 1.4; vector-effect: non-scaling-stroke; opacity: 0.85; }
   .nowave { position: absolute; inset: 0; display: grid; place-items: center; color: var(--c-faint); font-size: var(--fs-sm); }
   .cut { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--c-line-strong); opacity: 0.9; }
-  .handle { position: absolute; top: 4px; bottom: 4px; width: 8px; margin-left: 2px; border-radius: 4px; border: none; padding: 0; cursor: ew-resize; background: var(--c-line-strong); box-shadow: var(--e-2); touch-action: none; }
+  .handle { position: absolute; top: 4px; bottom: 4px; width: 8px; margin-left: 2px; border-radius: var(--r-xs); border: none; padding: 0; cursor: ew-resize; background: var(--c-line-strong); box-shadow: var(--e-pop); touch-action: none; }
   /* At a join the end of one piece and the start of the next share a time: each handle sits on its own piece's side. */
   .handle.out { margin-left: -10px; }
   .handle::after { content: ''; position: absolute; inset: -8px -12px -8px -2px; }
   .handle.out::after { inset: -8px -2px -8px -12px; }
-  .pin { position: absolute; top: 2px; width: 10px; height: 10px; margin-left: -5px; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); background: var(--c-warning); box-shadow: var(--e-1); }
+  .pin { position: absolute; top: 2px; width: 10px; height: 10px; margin-left: -5px; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); background: var(--c-warning); }
   .words { height: 18px; }
-  .words i { position: absolute; top: 4px; bottom: 4px; border-radius: 3px; background: var(--c-hover); transition: background-color var(--m-base) var(--m-ease); }
+  .words i { position: absolute; top: 4px; bottom: 4px; border-radius: var(--r-xs); background: var(--c-hover); transition: background-color var(--m-base) var(--ease); }
   .words i.lit { background: var(--c-muted); }
   .marks { height: 24px; overflow: visible; background: var(--c-raised); }
-  .mark { position: absolute; top: 5px; height: 14px; min-width: 6px; border-radius: 4px; border: none; padding: 0; cursor: pointer; background: color-mix(in srgb, var(--mc) 55%, transparent); transition-property: transform, background-color; transition-duration: var(--m-fast); }
+  .mark { position: absolute; top: 5px; height: 14px; min-width: 6px; border-radius: var(--r-xs); border: none; padding: 0; background: color-mix(in srgb, var(--mc) 55%, transparent); transition-property: transform, background-color; transition-duration: var(--m-fast); }
   .mark:not(.span) { width: 6px; margin-left: -3px; background: var(--mc); }
   .mark.current { background: var(--mc); box-shadow: 0 0 0 2px var(--c-text); }
   .mark:hover { transform: scaleY(1.25); }
   .headwrap { position: absolute; top: 8px; bottom: 8px; left: calc(18px + var(--lab)); right: 18px; pointer-events: none; }
-  .playhead { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--c-text); border-radius: 1px; box-shadow: 0 0 10px rgba(255, 255, 255, 0.35); }
-  .playhead span { position: absolute; top: -2px; left: 6px; font-size: var(--fs-xs); padding: 1px 5px; border-radius: 4px; background: var(--c-text); color: var(--c-bg); white-space: nowrap; }
+  .playhead { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--c-text); border-radius: var(--r-xs); box-shadow: 0 0 10px rgba(255, 255, 255, 0.35); }
+  .playhead span { position: absolute; top: -2px; left: 6px; font-size: var(--fs-sm); padding: 1px 5px; border-radius: var(--r-xs); background: var(--c-text); color: var(--c-bg); white-space: nowrap; }
   /* Touch: the decision marks are too thin to tap; a tap on the timeline seeks there, and the decision list
      (44 px rows and buttons) is the way to pick one. Cut handles grow to a 44 px grip. */
   @media (pointer: coarse) {
@@ -237,7 +237,7 @@
     .handle.out { margin-left: -44px; }
     .handle::after, .handle.out::after { inset: -8px 0; }
     .handle.out::before { left: auto; right: 2px; }
-    .handle::before { content: ""; position: absolute; left: 2px; width: 10px; top: 0; bottom: 0; border-radius: 4px; background: var(--c-line-strong); box-shadow: var(--e-2); }
+    .handle::before { content: ""; position: absolute; left: 2px; width: 10px; top: 0; bottom: 0; border-radius: var(--r-xs); background: var(--c-line-strong); box-shadow: var(--e-pop); }
   }
   @media (max-width: 600px) {
     .tl { padding: 10px; --lab: 48px; }
@@ -246,6 +246,6 @@
     .ruler span:first-child, .ruler span:last-child { display: block; }
     .ruler span:last-child { transform: translateX(-100%); }
     .headwrap { left: calc(10px + var(--lab)); right: 10px; }
-    .nowave { padding: 0 10px; text-align: center; font-size: var(--fs-xs); }
+    .nowave { padding: 0 10px; text-align: center; font-size: var(--fs-sm); }
   }
 </style>

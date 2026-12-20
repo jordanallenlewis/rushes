@@ -113,7 +113,7 @@
 </figure>
 
 <style>
-  .frame { position: relative; margin: 0; border-radius: var(--r-xl); overflow: hidden; background: var(--c-bg); border: 1px solid var(--c-line); box-shadow: var(--e-3); aspect-ratio: 16 / 9; width: 100%; max-height: 100%; }
+  .frame { position: relative; margin: 0; border-radius: var(--r-md); overflow: hidden; background: var(--c-bg); border: 1px solid var(--c-line); box-shadow: var(--e-dialog); aspect-ratio: 16 / 9; width: 100%; max-height: 100%; }
   img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; outline: none; }
   .chips { position: absolute; left: 0; right: 0; bottom: 0; padding: 28px 14px 12px; display: flex; gap: 8px; background: linear-gradient(to top, color-mix(in srgb, var(--c-bg) 78%, transparent), transparent); pointer-events: none; }
   /* Small frames: the chips go top-right, clear of the burned timecode (top-left) and every caption line (bottom). */
@@ -124,14 +124,14 @@
   .chips .chip { background: color-mix(in srgb, var(--c-bg) 84%, transparent); backdrop-filter: blur(8px); border-color: var(--c-line-strong); color: var(--c-text); }
   .watch { background: color-mix(in srgb, var(--c-bg) 84%, transparent); border-color: var(--c-line-strong); backdrop-filter: blur(8px); position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); min-height: 48px; }
   .live i { width: 7px; height: 7px; border-radius: 50%; background: var(--c-faint); }
-  .pin i { width: 7px; height: 7px; border-radius: 2px; background: var(--c-text); }
-  .live.on i { background: var(--c-running); box-shadow: 0 0 8px var(--c-running); animation: pulse 1.6s ease-in-out infinite; }
-  .cap { position: absolute; left: 50%; bottom: max(6%, 56px); transform: translateX(-50%); width: max-content; max-width: 90%; text-align: center; font-weight: 650; font-size: clamp(16px, 2.1vw, 30px); line-height: 1.25; text-shadow: var(--e-2); }
-  .cap span { transition: color var(--m-base) var(--m-ease); }
+  .pin i { width: 7px; height: 7px; border-radius: var(--r-xs); background: var(--c-text); }
+  .live.on i { background: var(--c-text); box-shadow: 0 0 8px var(--c-text); animation: pulse 1.6s ease-in-out infinite; }
+  .cap { position: absolute; left: 50%; bottom: max(6%, 56px); transform: translateX(-50%); width: max-content; max-width: 90%; text-align: center; font-weight: 650; font-size: clamp(16px, 2.1vw, 30px); line-height: 1.25; text-shadow: var(--e-pop); }
+  .cap span { transition: color var(--m-base) var(--ease); }
   .cap .later { color: var(--c-faint); }
   .cap .said, .cap .now { color: var(--c-text); }
   .wait { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; text-align: center; padding: 24px; }
   .h { font-size: var(--fs-xl); font-weight: 600; }
   .sub { color: var(--c-muted); }
-  .spinner { width: 28px; height: 28px; border-radius: 50%; border: 3px solid var(--c-hover); border-top-color: var(--c-running); animation: spin 0.9s linear infinite; margin-bottom: 4px; }
+  .spinner { width: 28px; height: 28px; border-radius: 50%; border: 3px solid var(--c-hover); border-top-color: var(--c-text); animation: spin 0.9s linear infinite; margin-bottom: 4px; }
 </style>

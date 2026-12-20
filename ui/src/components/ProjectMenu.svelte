@@ -41,8 +41,8 @@
 
 <style>
   .pm { position: relative; margin-left: auto; }
-  .menu { position: absolute; z-index: 40; right: 0; bottom: calc(100% + var(--s-4)); width: 200px; padding: var(--s-4); box-shadow: var(--e-2); }
-  .menu button { display: flex; align-items: center; gap: var(--s-8); width: 100%; min-height: 40px; padding: 0 var(--s-8); border: 0; border-radius: var(--r-sm); background: transparent; color: var(--c-text); text-align: left; cursor: pointer; }
+  .menu { position: absolute; z-index: 40; right: 0; bottom: calc(100% + var(--s-2)); width: 200px; padding: var(--s-2); box-shadow: var(--e-pop); }
+  .menu button { display: flex; align-items: center; gap: var(--s-4); width: 100%; min-height: 40px; padding: 0 var(--s-4); border: 0; border-radius: var(--r-sm); background: transparent; color: var(--c-text); text-align: left; }
   .menu button:hover, .menu button:focus-visible { background: var(--c-hover); }
   .menu button.danger { color: var(--c-danger); }
   @media (pointer: coarse) { .menu button { min-height: 44px; } }

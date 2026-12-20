@@ -116,11 +116,11 @@
 
 <style>
   .fill { flex: 1; }
-  .sources { width: min(440px, 100%); margin: var(--s-16) auto 0; text-align: left; }
-  .run-view { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: var(--s-16); min-height: 0; height: 100%; overflow-y: auto; }
-  .top { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr); gap: var(--s-16); }
+  .sources { width: min(440px, 100%); margin: var(--s-6) auto 0; text-align: left; }
+  .run-view { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: var(--s-6); min-height: 0; height: 100%; overflow-y: auto; }
+  .top { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr); gap: var(--s-6); }
   .preview { min-height: 320px; display: grid; place-items: center; }
   .preview :global(.frame) { max-width: 100%; max-height: 100%; }
   @media (max-width: 1099px) { .run-view { height: auto; grid-template-rows: auto auto auto; overflow: visible; } .preview { min-height: 0; } }
-  @media (max-width: 600px) { .run-view { gap: var(--s-16); } }
+  @media (max-width: 600px) { .run-view { gap: var(--s-6); } }
 </style>

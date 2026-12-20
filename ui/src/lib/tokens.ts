@@ -1,4 +1,15 @@
-// Design tokens are the single source of colour, type, spacing, radii, elevation and motion.
+// Design tokens: the single source of colour, type, spacing, size, radius, elevation and motion for the studio, the
+// desktop shell and anything else that shows Rushes. Nothing here is typed in as a finished colour: both themes are
+// computed from three inputs (base hue, accent, contrast) in OKLCH, so equal lightness looks equally light in dark
+// and light. `tokensCss()` is the stylesheet (vite-tokens.ts serves it as `virtual:tokens.css`), so the page is
+// themed by CSS alone before any script runs; `theme.svelte.ts` only sets attributes on <html>.
+
+export type Mode = 'dark' | 'light';
+export type Contrast = 'normal' | 'more';
+export type ThemeName = Mode;
+
+/** The three inputs. The accent is the text colour: Rushes is monochrome, colour only carries meaning. */
+export const INPUTS = { hue: 270, chroma: 0.006, accent: 'text' } as const;
 
 export interface Palette {
   bg: string;
@@ -7,108 +18,194 @@ export interface Palette {
   hover: string;
   line: string;
   lineStrong: string;
-  text: string;
-  muted: string;
   faint: string;
+  muted: string;
+  text: string;
   accent: string;
   accentText: string;
   accentSoft: string;
-  running: string;
   success: string;
   warning: string;
   danger: string;
   dangerFill: string;
-  info: string;
-  runningTint: string;
   successTint: string;
   warningTint: string;
   dangerTint: string;
-  infoTint: string;
 }
 
-export const studio: Palette = {
-  bg: '#0b0b0c',
-  surface: '#141416',
-  raised: '#1c1c1f',
-  hover: '#26262a',
-  line: '#2e2e33',
-  lineStrong: '#6b6b75',
-  text: '#ededef',
-  muted: '#a9a9b2',
-  faint: '#8b8b95',
-  accent: '#f4f4f5',
-  accentText: '#0b0b0c',
-  accentSoft: '#26262a',
-  running: '#6aa8ff',
-  success: '#4cc38a',
-  warning: '#e8b04b',
-  danger: '#ff6b6b',
-  dangerFill: '#c9363b',
-  info: '#b49cff',
-  runningTint: '#202937',
-  successTint: '#1c2c26',
-  warningTint: '#322a1d',
-  dangerTint: '#352022',
-  infoTint: '#2a2737',
+type Lch = readonly [l: number, c: number, h?: number];
+const C = INPUTS.chroma;
+const NEUTRAL: Record<Mode, Record<'bg' | 'surface' | 'raised' | 'hover' | 'line' | 'lineStrong' | 'faint' | 'muted' | 'text', Lch>> = {
+  dark: { bg: [0.155, C], surface: [0.185, C], raised: [0.215, C], hover: [0.25, C], line: [0.275, C], lineStrong: [0.52, C], faint: [0.66, C], muted: [0.76, C], text: [0.945, 0.003] },
+  light: { bg: [0.985, 0.002], surface: [1, 0], raised: [0.97, 0.003], hover: [0.935, C], line: [0.905, C], lineStrong: [0.62, C], faint: [0.5, C], muted: [0.44, C], text: [0.2, C] },
 };
-
-export const studioLight: Palette = {
-  bg: '#fafafa',
-  surface: '#ffffff',
-  raised: '#fafafa',
-  hover: '#e4e4e7',
-  line: '#e4e4e7',
-  lineStrong: '#71717a',
-  text: '#18181b',
-  muted: '#52525b',
-  faint: '#5f5f68',
-  accent: '#18181b',
-  accentText: '#ffffff',
-  accentSoft: '#e4e4e7',
-  running: '#1d6fe0',
-  success: '#1a7f4b',
-  warning: '#9a6300',
-  danger: '#c62828',
-  dangerFill: '#c9363b',
-  info: '#6b4fd8',
-  runningTint: '#f9fbff',
-  successTint: '#f8fbf9',
-  warningTint: '#fffaf0',
-  dangerTint: '#faeaea',
-  infoTint: '#efecfb',
+const STATUS: Record<Mode, Record<'success' | 'warning' | 'danger', Lch>> = {
+  dark: { success: [0.76, 0.12, 155], warning: [0.82, 0.13, 80], danger: [0.7, 0.16, 25] },
+  light: { success: [0.5, 0.11, 155], warning: [0.53, 0.115, 70], danger: [0.52, 0.17, 25] },
 };
+/** The filled destructive button carries white text in both themes. */
+const DANGER_FILL: Lch = [0.52, 0.17, 25];
+/** Higher contrast (one switch): hairlines move 0.08 in lightness towards the text, tertiary text becomes secondary. */
+const CONTRAST_SHIFT = 0.08;
+/** A status tint is the status colour mixed into the pane colour (CSS: color-mix(in oklch, status 14%, surface)). */
+const TINT = 0.14;
 
-export const THEMES = { studio, light: studioLight } as const;
-export type ThemeName = keyof typeof THEMES;
+function toSrgb(l: number, c: number, h: number): [number, number, number] {
+  const a = c * Math.cos((h * Math.PI) / 180);
+  const b = c * Math.sin((h * Math.PI) / 180);
+  const l_ = (l + 0.3963377774 * a + 0.2158037573 * b) ** 3;
+  const m_ = (l - 0.1055613458 * a - 0.0638541728 * b) ** 3;
+  const s_ = (l - 0.0894841775 * a - 1.291485548 * b) ** 3;
+  return [
+    4.0767416621 * l_ - 3.3077115913 * m_ + 0.2309699292 * s_,
+    -1.2684380046 * l_ + 2.6097574011 * m_ - 0.3413193965 * s_,
+    -0.0041960863 * l_ - 0.7034186147 * m_ + 1.707614701 * s_,
+  ];
+}
+/** OKLCH to an sRGB hex colour (clipped to the gamut). */
+export function oklch(l: number, c: number, h: number = INPUTS.hue): string {
+  const enc = (x: number) => {
+    const v = Math.min(1, Math.max(0, x));
+    return v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055;
+  };
+  return `#${toSrgb(l, c, h).map((x) => Math.round(enc(x) * 255).toString(16).padStart(2, '0')).join('')}`;
+}
+/** Mix two OKLCH colours as CSS color-mix(in oklch) does; a near-neutral colour has no hue of its own. */
+export function mix(a: Lch, b: Lch, amount: number): Lch {
+  const ha = a[1] < 0.01 ? (b[2] ?? INPUTS.hue) : (a[2] ?? INPUTS.hue);
+  const hb = b[1] < 0.01 ? ha : (b[2] ?? INPUTS.hue);
+  const dh = ((hb - ha + 540) % 360) - 180;
+  return [a[0] + (b[0] - a[0]) * amount, a[1] + (b[1] - a[1]) * amount, (ha + dh * amount + 360) % 360];
+}
+
+export function palette(mode: Mode, contrast: Contrast = 'normal'): Palette {
+  const n = { ...NEUTRAL[mode] };
+  if (contrast === 'more') {
+    n.line = [n.line[0] + (mode === 'dark' ? CONTRAST_SHIFT : -CONTRAST_SHIFT), n.line[1]];
+    n.faint = n.muted;
+  }
+  const s = STATUS[mode];
+  const hex = (x: Lch) => oklch(x[0], x[1], x[2]);
+  const tint = (x: Lch) => hex(mix(n.surface, x, TINT));
+  return {
+    bg: hex(n.bg), surface: hex(n.surface), raised: hex(n.raised), hover: hex(n.hover), line: hex(n.line), lineStrong: hex(n.lineStrong),
+    faint: hex(n.faint), muted: hex(n.muted), text: hex(n.text),
+    accent: hex(n.text), accentText: hex(mode === 'dark' ? n.bg : n.surface), accentSoft: hex(n.hover),
+    success: hex(s.success), warning: hex(s.warning), danger: hex(s.danger), dangerFill: hex(DANGER_FILL),
+    successTint: tint(s.success), warningTint: tint(s.warning), dangerTint: tint(s.danger),
+  };
+}
+
+export const dark = palette('dark');
+export const light = palette('light');
+export const THEMES: Record<Mode, Palette> = { dark, light };
+export const MODES: Mode[] = ['dark', 'light'];
+export const CONTRASTS: Contrast[] = ['normal', 'more'];
+
+/** Size / line height / weight. `micro` is the only 11 px text and is always uppercase; Display sizes use Inter's opsz. */
+export const TYPE = {
+  micro: { size: 11, line: 14, weight: 600 },
+  sm: { size: 12, line: 16, weight: 450 },
+  md: { size: 13, line: 18, weight: 450 },
+  lg: { size: 15, line: 20, weight: 550 },
+  xl: { size: 18, line: 24, weight: 600 },
+  '2xl': { size: 22, line: 28, weight: 650 },
+  '3xl': { size: 28, line: 34, weight: 650 },
+} as const;
+/** "Comfortable" density adds 1 px to the three sizes that carry running text. */
+export const COMFORTABLE: (keyof typeof TYPE)[] = ['sm', 'md', 'lg'];
 
 export const scale = {
-  font: { xs: '12px', sm: '12px', md: '14px', lg: '16px', xl: '20px', '2xl': '24px', '3xl': '32px' },
-  lineHeight: { xs: '16px', sm: '16px', md: '20px', lg: '24px', xl: '28px', '2xl': '32px', '3xl': '40px' },
-  // Existing component spacing remains stable; the additive s-* scale below is the new 8-point system.
-  space: { 1: '4px', 2: '8px', 3: '12px', 4: '16px', 5: '20px', 6: '24px', 8: '32px' },
-  spacing: { 4: '4px', 8: '8px', 16: '16px', 24: '24px', 32: '32px', 48: '48px', 64: '64px' },
-  radius: { sm: '6px', md: '10px', lg: '14px', xl: '18px', pill: '999px' },
-  elevation: {
-    1: '0 1px 2px rgba(0,0,0,.35)',
-    2: '0 4px 14px rgba(0,0,0,.35), 0 1px 3px rgba(0,0,0,.3)',
-    3: '0 18px 48px rgba(0,0,0,.5), 0 2px 6px rgba(0,0,0,.35)',
-  },
-  motion: { fast: '150ms', base: '200ms', slow: '250ms', ease: 'cubic-bezier(.2,.8,.2,1)', exit: 'cubic-bezier(.4,0,1,1)' },
+  /** One 4-pt spacing scale: --s-1 .. --s-12. */
+  space: [2, 4, 6, 8, 12, 16, 20, 24, 32, 40, 48, 64],
+  /** Exactly four control heights (the last is the coarse-pointer target). */
+  height: { xs: 24, sm: 28, md: 32, touch: 44 },
+  /** Exactly four radii; panes that touch the window edge or each other have none, dots are 50%. */
+  radius: { xs: 3, sm: 5, md: 8, lg: 12 },
+  motion: { instant: '0ms', fast: '120ms', base: '180ms', exit: '120ms', panel: '240ms', layout: '200ms', progress: '400ms' },
+  ease: { std: 'cubic-bezier(.2,0,0,1)', exit: 'cubic-bezier(.4,0,1,1)', panel: 'cubic-bezier(.32,.72,0,1)' },
+  /** The shell's fixed measures (SPEC 2): sidebar, its rail, toolbar, status bar, inspector. */
+  layout: { sidebar: 232, rail: 52, toolbar: 44, statusbar: 28, inspector: 320 },
 };
 
-const surfaces = ['bg', 'surface', 'raised'] as const;
-const statuses = ['running', 'success', 'warning', 'danger', 'info'] as const;
-const tints = ['runningTint', 'successTint', 'warningTint', 'dangerTint', 'infoTint'] as const;
+const SHADOW: Record<Mode, { pop: number; smoke: number }> = { dark: { pop: 0.32, smoke: 0.45 }, light: { pop: 0.12, smoke: 0.25 } };
 
-export type ContrastColour = keyof Palette | '#ffffff';
-export const CONTRAST_PAIRS: [ContrastColour, keyof Palette, number][] = [
-  ...(['text', 'muted', 'faint'] as const).flatMap((fg) => surfaces.map((bg) => [fg, bg, 4.5] as [keyof Palette, keyof Palette, number])),
+const kebab = (s: string) => s.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`);
+
+/** The variables that differ between the themes. */
+export function colourVars(mode: Mode, contrast: Contrast = 'normal'): Record<string, string> {
+  const v: Record<string, string> = {};
+  for (const [k, val] of Object.entries(palette(mode, contrast))) v[`--c-${kebab(k)}`] = val;
+  v['--c-playhead'] = 'var(--c-danger)';
+  v['--c-smoke'] = `rgb(0 0 0 / ${SHADOW[mode].smoke})`;
+  v['--e-pop'] = `0 8px 24px rgb(0 0 0 / ${SHADOW[mode].pop}), 0 0 0 1px var(--c-line)`;
+  v['--e-dialog'] = `0 24px 64px rgb(0 0 0 / ${SHADOW[mode].pop}), 0 0 0 1px var(--c-line)`;
+  return v;
+}
+/** The variables that are the same in both themes. */
+export function scaleVars(): Record<string, string> {
+  const v: Record<string, string> = {};
+  for (const [k, t] of Object.entries(TYPE)) {
+    v[`--fs-${k}`] = `${t.size}px`;
+    v[`--lh-${k}`] = `${t.line}px`;
+    v[`--fw-${k}`] = String(t.weight);
+  }
+  scale.space.forEach((px, i) => (v[`--s-${i + 1}`] = `${px}px`));
+  for (const [k, px] of Object.entries(scale.height)) v[`--h-${k}`] = `${px}px`;
+  for (const [k, px] of Object.entries(scale.radius)) v[`--r-${k}`] = `${px}px`;
+  for (const [k, val] of Object.entries(scale.motion)) v[`--m-${k}`] = val;
+  v['--ease'] = scale.ease.std;
+  v['--ease-exit'] = scale.ease.exit;
+  v['--ease-panel'] = scale.ease.panel;
+  for (const [k, px] of Object.entries(scale.layout)) v[`--w-${k}`] = `${px}px`;
+  return v;
+}
+export function cssVars(mode: Mode, contrast: Contrast = 'normal'): Record<string, string> {
+  return { ...scaleVars(), ...colourVars(mode, contrast) };
+}
+
+const block = (selector: string, vars: Record<string, string>, extra = '') => `${selector} { ${extra}${Object.entries(vars).map(([k, v]) => `${k}: ${v};`).join(' ')} }`;
+const only = (vars: Record<string, string>, base: Record<string, string>) => Object.fromEntries(Object.entries(vars).filter(([k, v]) => base[k] !== v));
+
+/**
+ * The token stylesheet. With no attribute on <html> the theme follows the system; `data-theme` picks one,
+ * `data-contrast="more"` and `data-density="comfortable"` are the two other appearance settings.
+ */
+export function tokensCss(): string {
+  const d = colourVars('dark');
+  const l = colourVars('light');
+  const dm = only(colourVars('dark', 'more'), d);
+  const lm = only(colourVars('light', 'more'), l);
+  const comfy = Object.fromEntries(COMFORTABLE.map((k) => [`--fs-${k}`, `${TYPE[k].size + 1}px`]));
+  return [
+    block(':root', { ...scaleVars(), ...d }, 'color-scheme: dark; '),
+    block(":root[data-theme='light']", l, 'color-scheme: light; '),
+    `@media (prefers-color-scheme: light) { ${block(':root:not([data-theme])', l, 'color-scheme: light; ')} }`,
+    block(":root[data-contrast='more']", dm),
+    block(":root[data-theme='light'][data-contrast='more']", lm),
+    `@media (prefers-color-scheme: light) { ${block(":root[data-contrast='more']:not([data-theme])", lm)} }`,
+    block(":root[data-density='comfortable']", comfy),
+  ].join('\n');
+}
+
+const surfaces = ['bg', 'surface', 'raised'] as const;
+const statuses = ['success', 'warning', 'danger'] as const;
+const tints = ['successTint', 'warningTint', 'dangerTint'] as const;
+
+type Pair = [keyof Palette | '#ffffff', keyof Palette, number];
+/**
+ * Every foreground / background pair the UI may draw, with its WCAG minimum. Text on `hover` (a selected row) is
+ * `text`, `muted` or `faint`; a status colour is text only on the three pane colours, and a graphic (an icon, a 2 px
+ * bar: 3:1) on its own tint, where the words are in `text`.
+ */
+export const CONTRAST_PAIRS: Pair[] = [
+  ...(['text', 'muted', 'faint'] as const).flatMap((fg) => [...surfaces, 'hover' as const].map((bg) => [fg, bg, 4.5] as Pair)),
   ['accent', 'bg', 4.5],
   ['accent', 'surface', 4.5],
   ['accentText', 'accent', 4.5],
-  ...statuses.flatMap((fg) => surfaces.map((bg) => [fg, bg, 4.5] as [keyof Palette, keyof Palette, number])),
-  ...statuses.map((fg, i) => [fg, tints[i], 4.5] as [keyof Palette, keyof Palette, number]),
-  ...tints.map((bg) => ['text', bg, 7] as [keyof Palette, keyof Palette, number]),
+  ...statuses.flatMap((fg) => surfaces.map((bg) => [fg, bg, 4.5] as Pair)),
+  ...statuses.map((fg, i) => [fg, tints[i], 3] as Pair),
+  ...tints.map((bg) => ['text', bg, 7] as Pair),
   ['#ffffff', 'dangerFill', 4.5],
   ['lineStrong', 'surface', 3],
 ];
@@ -126,24 +223,4 @@ export function luminance(hex: string): number {
 export function contrast(a: string, b: string): number {
   const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p);
   return (x + 0.05) / (y + 0.05);
-}
-
-const kebab = (s: string) => s.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`);
-
-export function cssVars(p: Palette): Record<string, string> {
-  const v: Record<string, string> = {};
-  for (const [k, val] of Object.entries(p)) v[`--c-${kebab(k)}`] = val;
-  for (const [k, val] of Object.entries(scale.font)) v[`--fs-${k}`] = val;
-  for (const [k, val] of Object.entries(scale.lineHeight)) v[`--lh-${k}`] = val;
-  for (const [k, val] of Object.entries(scale.space)) v[`--sp-${k}`] = val;
-  for (const [k, val] of Object.entries(scale.spacing)) v[`--s-${k}`] = val;
-  for (const [k, val] of Object.entries(scale.radius)) v[`--r-${k}`] = val;
-  for (const [k, val] of Object.entries(scale.elevation)) v[`--e-${k}`] = val;
-  for (const [k, val] of Object.entries(scale.motion)) v[`--m-${k}`] = val;
-  return v;
-}
-
-export function applyTheme(name: ThemeName, el: HTMLElement = document.documentElement): void {
-  for (const [k, v] of Object.entries(cssVars(THEMES[name]))) el.style.setProperty(k, v);
-  el.dataset.theme = name;
 }

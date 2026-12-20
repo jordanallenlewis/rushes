@@ -22,8 +22,8 @@
 <style>
   .src { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
   li { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: var(--fs-sm); }
-  .compact li { font-size: var(--fs-xs); gap: 6px; }
-  .role { flex: none; font-size: var(--fs-xs); font-weight: 600; padding: 1px 7px; border-radius: var(--r-pill); color: var(--c-muted); background: var(--c-raised); }
+  .compact li { font-size: var(--fs-sm); gap: 6px; }
+  .role { flex: none; font-size: var(--fs-sm); font-weight: 600; padding: 1px 7px; border-radius: var(--r-xs); color: var(--c-muted); background: var(--c-raised); }
   .role.cam, .role.screen, .role.program, .role.audio { color: var(--c-muted); background: var(--c-raised); }
   .file { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--c-text); }
   .meta { flex: none; color: var(--c-faint); }

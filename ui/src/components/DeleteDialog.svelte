@@ -69,21 +69,21 @@
 </div>
 
 <style>
-  .backdrop { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; padding: var(--s-16); background: color-mix(in srgb, var(--c-bg) 78%, transparent); }
-  .confirm { width: min(500px, 100%); padding: var(--s-24); box-shadow: var(--e-3); }
+  .backdrop { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; padding: var(--s-6); background: color-mix(in srgb, var(--c-bg) 78%, transparent); }
+  .confirm { width: min(500px, 100%); padding: var(--s-8); box-shadow: var(--e-dialog); }
   h2 { font-size: var(--fs-xl); line-height: var(--lh-xl); overflow-wrap: anywhere; }
-  p { margin-top: var(--s-8); color: var(--c-muted); }
+  p { margin-top: var(--s-4); color: var(--c-muted); }
   .frees { color: var(--c-text); }
-  .list { list-style: none; margin: var(--s-16) 0 0; padding: 0; max-height: 240px; overflow: auto; border: 1px solid var(--c-line); border-radius: var(--r-md); }
-  .list li { display: flex; gap: var(--s-8); justify-content: space-between; padding: var(--s-8) var(--s-12, 12px); border-top: 1px solid var(--c-line); }
+  .list { list-style: none; margin: var(--s-6) 0 0; padding: 0; max-height: 240px; overflow: auto; border: 1px solid var(--c-line); border-radius: var(--r-sm); }
+  .list li { display: flex; gap: var(--s-4); justify-content: space-between; padding: var(--s-4) var(--s-5); border-top: 1px solid var(--c-line); }
   .list li:first-child { border-top: 0; }
-  .n small { margin-left: var(--s-8); color: var(--c-faint); font-size: var(--fs-xs); }
+  .n small { margin-left: var(--s-4); color: var(--c-faint); font-size: var(--fs-sm); }
   .n { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .size { flex: none; color: var(--c-muted); font-size: var(--fs-sm); }
-  .also { display: flex; align-items: baseline; gap: var(--s-8); margin-top: var(--s-16); color: var(--c-text); cursor: pointer; }
+  .also { display: flex; align-items: baseline; gap: var(--s-4); margin-top: var(--s-6); color: var(--c-text); }
   .also small { color: var(--c-muted); }
   .also input { accent-color: var(--c-accent); }
   .busy .n { color: var(--c-muted); }
   .busy .size { color: var(--c-warning); }
-  .actions { display: flex; justify-content: flex-end; gap: var(--s-8); margin-top: var(--s-24); }
+  .actions { display: flex; justify-content: flex-end; gap: var(--s-4); margin-top: var(--s-8); }
 </style>

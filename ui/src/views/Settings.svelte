@@ -6,10 +6,10 @@
   import { choiceBody, currentChoice, holderText } from '../lib/setup';
   import AiChoice from '../components/AiChoice.svelte';
   import AppHeader from '../components/AppHeader.svelte';
+  import Appearance from '../components/Appearance.svelte';
   import EmptyState from '../components/EmptyState.svelte';
   import HardwareChoice from '../components/HardwareChoice.svelte';
   import Icon from '../components/Icon.svelte';
-  import ThemePicker from '../components/ThemePicker.svelte';
 
   let hw = $state<Hardware | null>(null); let choice = $state<Choice>({ gpu: true, worker: false, reserve: 'run' });
   let failed = $state(false); let said = $state(''); let busy = $state(false); let started = false; let saving = false; let again = false;
@@ -50,6 +50,10 @@
     <div><h1>{app.caps.setup ? 'Settings' : 'AI services'}</h1><p class="dim">{app.caps.setup ? 'What Rushes uses on this computer, for every project.' : 'Rushes works without AI. A service you turn on gets only what its row says.'}</p></div>
     {#if app.caps.setup}<a class="btn ghost again" href="#/setup">Run the setup again</a>{/if}
   </div>
+  <section aria-labelledby="appearance-title">
+    <h2 id="appearance-title">Appearance</h2>
+    <Appearance />
+  </section>
   {#if app.caps.setup}
     <section aria-labelledby="hardware-title">
       <div class="bar"><h2 id="hardware-title">Hardware</h2><p class="said" role="status" aria-live="polite">{#if said}<Icon name="check" size={14} /><span>{said}</span>{/if}</p></div>
@@ -65,31 +69,27 @@
     {#if app.caps.setup}<h2 id="ai-title">AI services</h2><p class="dim about">Rushes works without AI. A service you turn on gets only what its row says.</p>{:else}<h2 id="ai-title" class="sr-only">Services</h2>{/if}
     <AiChoice bind:current={ai} />
   </section>
-  <section aria-labelledby="appearance-title">
-    <h2 id="appearance-title">Appearance</h2>
-    <ThemePicker />
-  </section>
 </main>
 
 <style>
-  .settings { position: relative; flex: 1; overflow: auto; padding: var(--s-24) var(--s-32) var(--s-48); }
+  .settings { position: relative; flex: 1; overflow: auto; padding: var(--s-8) var(--s-9) var(--s-11); }
   .settings > * { max-width: 880px; margin-left: auto; margin-right: auto; }
-  .intro { display: flex; align-items: end; justify-content: space-between; gap: var(--s-16); margin-bottom: var(--s-32); }
+  .intro { display: flex; align-items: end; justify-content: space-between; gap: var(--s-6); margin-bottom: var(--s-9); }
   h1 { font-size: var(--fs-2xl); line-height: var(--lh-2xl); }
   .again { text-decoration: none; margin-right: -14px; }
-  #ai { scroll-margin-top: var(--s-24); }
-  .bar { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 0 var(--s-16); margin-bottom: var(--s-16); }
+  #ai { scroll-margin-top: var(--s-8); }
+  .bar { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 0 var(--s-6); margin-bottom: var(--s-6); }
   .bar h2 { margin-bottom: 0; }
-  h1 + p { margin-top: var(--s-4); }
-  h2 { font-size: var(--fs-xl); margin-bottom: var(--s-16); }
-  h2:has(+ .about) { margin-bottom: var(--s-4); }
-  .about { margin-bottom: var(--s-16); }
+  h1 + p { margin-top: var(--s-2); }
+  h2 { font-size: var(--fs-xl); margin-bottom: var(--s-6); }
+  h2:has(+ .about) { margin-bottom: var(--s-2); }
+  .about { margin-bottom: var(--s-6); }
   .dim { color: var(--c-muted); }
-  section + section { margin-top: var(--s-48); }
+  section + section { margin-top: var(--s-11); }
   .tall { height: 240px; }
-  .reserved { display: grid; grid-template-columns: 1fr auto; gap: var(--s-4) var(--s-16); align-items: center; margin-bottom: var(--s-16); padding: var(--s-16) var(--s-24); }
+  .reserved { display: grid; grid-template-columns: 1fr auto; gap: var(--s-2) var(--s-6); align-items: center; margin-bottom: var(--s-6); padding: var(--s-6) var(--s-8); }
   .reserved p { overflow-wrap: anywhere; }
   .reserved .btn { grid-area: 1 / 2 / 3 / 3; }
-  .said { display: flex; align-items: center; gap: var(--s-4); color: var(--c-success); }
-  @media (max-width: 600px) { .settings { padding: var(--s-16); }.intro { align-items: start; flex-direction: column; gap: var(--s-4); margin-bottom: var(--s-16); }.again { margin: 0 0 0 -14px; }.reserved { grid-template-columns: 1fr; padding: var(--s-16); }.reserved .btn { grid-area: auto; order: 1; justify-self: start; margin-top: var(--s-8); } }
+  .said { display: flex; align-items: center; gap: var(--s-2); color: var(--c-success); }
+  @media (max-width: 600px) { .settings { padding: var(--s-6); }.intro { align-items: start; flex-direction: column; gap: var(--s-2); margin-bottom: var(--s-6); }.again { margin: 0 0 0 -14px; }.reserved { grid-template-columns: 1fr; padding: var(--s-6); }.reserved .btn { grid-area: auto; order: 1; justify-self: start; margin-top: var(--s-4); } }
 </style>
