@@ -4,8 +4,10 @@
   import { appCommands, helpProvider, projectProvider } from './lib/appCommands.svelte';
   import { commands } from './lib/commands.svelte';
   import { SCREEN_SHORTCUTS } from './lib/shortcutCatalog';
-  import { markPlatform } from './lib/platform';
+  import { markPlatform, nativeMenus, nativeShell } from './lib/platform';
   import { shell } from './lib/shell.svelte';
+  import { appearance } from './lib/theme.svelte';
+  import { THEMES } from './lib/tokens';
   import Takes from './views/Takes.svelte';
   import TakeShell from './views/TakeShell.svelte';
   import NewProject from './views/NewProject.svelte';
@@ -19,13 +21,21 @@
   import StatusBar from './components/StatusBar.svelte';
   import TasksPopover from './components/TasksPopover.svelte';
   import Toasts from './components/Toasts.svelte';
+  import WindowControls from './components/WindowControls.svelte';
 
   onMount(() => {
     void app.init();
     commands.declare(SCREEN_SHORTCUTS);
     const off = [markPlatform(), shell.init(), commands.register(appCommands(), 'app'), commands.provide('#', projectProvider()), commands.provide('?', helpProvider())];
+    // a native menu item runs its command; a key the page already answered is not run again by the menu's accelerator
+    nativeShell?.onCommand?.((id) => { if (performance.now() - keyed > 120) commands.run(id); });
     return () => off.forEach((f) => f());
   });
+
+  // the native shell's menu bar and window background follow the registry and the theme
+  let keyed = -1000;
+  $effect(() => { nativeShell?.setMenus?.(nativeMenus(commands.menus)); });
+  $effect(() => { nativeShell?.setTheme?.(appearance.mode, THEMES[appearance.mode].bg); });
 
   // a toast that has left the screen stays readable in the status bar
   let shown: Toast[] = [];
@@ -37,7 +47,7 @@
   });
 </script>
 
-<svelte:window onkeydown={(e) => commands.dispatch(e)} />
+<svelte:window onkeydown={(e) => { if (commands.dispatch(e)) keyed = performance.now(); }} />
 
 <div class="app">
   <Sidebar />
@@ -77,10 +87,13 @@
   <TasksPopover />
 {/if}
 <Toasts />
+{#if nativeShell?.captionButtons}<WindowControls shell={nativeShell} />{/if}
 
 <style>
   /* the inverted L: the sidebar down the left, and beside it the toolbar, the view and the status bar */
   .app { height: 100%; display: flex; background: var(--c-bg); }
+  /* a native shell with a window material: the app's own ground gives way to it, the panes stay opaque */
+  :global(html[data-material]) .app { background: transparent; }
   .col { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--c-surface); }
   .view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 </style>

@@ -1,10 +1,10 @@
 <script lang="ts">
-  // The toolbar of every screen, 44 px, which is also the window's title bar in the desktop app. Three zones: where
-  // you are (the sidebar toggle and the breadcrumbs), the views of this place in the centre, and at the end the one
-  // main action and a "more" menu.
+  // The toolbar of every screen, 44 px, which is also the window's title bar in a desktop shell that draws none of its
+  // own. Three zones: where you are (the sidebar toggle and the breadcrumbs), the views of this place in the centre,
+  // and at the end the one main action and a "more" menu.
   import type { Snippet } from 'svelte';
   import { commands } from '../lib/commands.svelte';
-  import { DRAG } from '../lib/platform';
+  import { dragRegion } from '../lib/platform';
   import { shell } from '../lib/shell.svelte';
   import Icon from './Icon.svelte';
 
@@ -13,7 +13,7 @@
   const keys = $derived(commands.shown('view.sidebar', 'Mod+\\'));
 </script>
 
-<header class="toolbar" {...{ [DRAG]: '' }}>
+<header class="toolbar" {...dragRegion()}>
   <div class="lead">
     <button class="btn icon ghost side-toggle" data-command="view.sidebar" aria-label="{shell.rail ? 'Show' : 'Hide'} the sidebar" aria-expanded={!shell.rail} title="{shell.rail ? 'Show' : 'Hide'} the sidebar ({keys})" onclick={() => shell.toggleSidebar()}><Icon name="sidebar" /></button>
     <button class="btn icon ghost nav-open" aria-label="Open navigation" onclick={() => (shell.navOpen = true)}><Icon name="sidebar" /></button>
@@ -43,6 +43,11 @@
   .trail { grid-column: 3; display: flex; align-items: center; justify-content: flex-end; gap: var(--s-4); min-width: 0; }
   .nav-open { display: none; }
   :global(html[data-inactive]) .toolbar { color: var(--c-faint); }
+  /* native window chrome. macOS: the three window buttons reach 68 px from the left, past a 52 px rail and over a
+     hidden sidebar. Windows: the page's own caption buttons take 138 px at the end. Mica shows through the toolbar. */
+  :global(html[data-titlebar='overlay'][data-os='mac']:not([data-fullscreen]) .sidebar.rail ~ .col) .toolbar { padding-left: 28px; }
+  :global(html[data-captions='page']) .toolbar { padding-right: calc(138px + var(--s-4)); }
+  :global(html[data-material='mica']) .toolbar { background: transparent; }
   :global(html[data-inactive]) .c, :global(html[data-inactive]) .c.here { color: var(--c-faint); }
   @media (pointer: coarse) { .toolbar { height: auto; min-height: var(--w-toolbar); padding-top: var(--s-2); padding-bottom: var(--s-2); } }
   @media (max-width: 1099px) {
@@ -55,5 +60,6 @@
     .toolbar { padding: max(var(--s-2), env(safe-area-inset-top)) max(var(--s-5), env(safe-area-inset-right)) 0 max(var(--s-5), env(safe-area-inset-left)); }
     .side-toggle, .centre, .crumb a.c, .crumb > :global(svg) { display: none; }
     .nav-open { display: inline-flex; }
+    :global(html[data-titlebar='overlay'][data-os='mac']:not([data-fullscreen])) .toolbar { padding-left: 84px; }
   }
 </style>

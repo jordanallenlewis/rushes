@@ -37,6 +37,17 @@ node ../scripts/licence_check_js.mjs --lock package-lock.json   # production lic
   the stylesheet `virtual:tokens.css`, the `theme-color` metas and `dist/tokens.json` (the window background per
   theme, for a native shell). `public/theme.js` puts the saved theme on `<html>` before the first paint. Components
   use only token variables (`tests/unit/token-discipline.test.ts`).
+- Native shell: the same build runs in a browser tab and in a desktop window. Everything that differs is in
+  `src/lib/platform.ts`. A shell announces itself by defining `window.__RUSHES_SHELL__` before the page's scripts
+  run; every field is optional: `overlayTitleBar` (the toolbar and the sidebar's first row carry
+  `data-tauri-drag-region`, and on macOS room is kept for the window buttons), `captionButtons` with `minimize`,
+  `toggleMaximize` and `close` (the page draws 46 x 32 caption buttons), `material` (`vibrancy` or `mica`: the
+  sidebar, and with Mica the toolbar, let the window show through), `onWindowState(tell)` (maximised, full screen),
+  `setTheme(theme, background)` (the theme on screen and its window colour; `dist/tokens.json` has both colours for
+  the time before the page loads), `setMenus(menus)` and `onCommand(run)` (the menu bar from the command registry;
+  an item has `id`, `title`, `keys`, `accelerator` and `enabled`), `startDrag(path)` and `reveal(path)` (Outputs).
+  `<html>` carries `data-os`, `data-chrome`, `data-inactive` and what the shell said, and the stylesheet does the
+  rest (`tests/e2e/native-shell.spec.ts` stands in for a shell).
 - `src/views/`: take list, take shell, run view, review view. `src/components/`: everything they are built from.
 - `mock/`: a mock of the serve API (`server.mjs`) and the fixture builder (`make-fixture.mjs`); fixtures are derived
   from the CC0 sample take (see `mock/fixtures/MANIFEST.md`).

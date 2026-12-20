@@ -141,6 +141,9 @@ export function colourVars(mode: Mode, contrast: Contrast = 'normal'): Record<st
   // labels drawn over the picture: the picture does not change with the theme, so neither do these
   v['--c-media-scrim'] = 'rgb(0 0 0 / 0.72)';
   v['--c-on-media'] = 'oklch(0.97 0 0)';
+  // the close button of a Windows title bar the page draws: the system's own red, the same in both themes
+  v['--c-caption-close'] = '#c42b1c';
+  v['--c-on-caption-close'] = '#ffffff';
   v['--e-pop'] = `0 8px 24px rgb(0 0 0 / ${SHADOW[mode].pop}), 0 0 0 1px var(--c-line)`;
   v['--e-dialog'] = `0 24px 64px rgb(0 0 0 / ${SHADOW[mode].pop}), 0 0 0 1px var(--c-line)`;
   return v;

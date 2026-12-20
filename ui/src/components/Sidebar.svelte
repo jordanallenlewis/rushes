@@ -5,7 +5,7 @@
   import { app } from '../lib/app.svelte';
   import { commands } from '../lib/commands.svelte';
   import { projectState } from '../lib/home';
-  import { DRAG } from '../lib/platform';
+  import { dragRegion } from '../lib/platform';
   import { projectName } from '../lib/projects';
   import { leadRun, runTime, type RunRow } from '../lib/runs';
   import { shell } from '../lib/shell.svelte';
@@ -60,7 +60,7 @@
 {/snippet}
 
 <aside class="sidebar" class:rail={shell.rail} aria-label="Sidebar">
-  <div class="head" {...{ [DRAG]: '' }}>
+  <div class="head" {...dragRegion()}>
     <a href="#/" class="brand" aria-label="Rushes, all projects"><Logo size={16} /><span class="txt">Rushes</span></a>
   </div>
   <button class="row find" data-command="palette.toggle" aria-label="Search or run a command" title={shell.rail ? `Search or run a command (${paletteKeys})` : undefined} onclick={() => commands.toggle()}><Icon name="search" /><span class="txt">Search</span><kbd class="kbd txt">{paletteKeys}</kbd></button>
@@ -118,4 +118,6 @@
   @media (max-width: 600px) { .sidebar { display: none; } }
   /* the native macOS window draws its three window buttons over this row */
   :global(html[data-titlebar='overlay'][data-os='mac']) .brand { display: none; }
+  /* vibrancy (macOS) or Mica (Windows) shows through the sidebar; a window without the focus gets it flat from the system */
+  :global(html[data-material]) .sidebar { background: transparent; }
 </style>

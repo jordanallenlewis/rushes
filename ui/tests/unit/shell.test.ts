@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { keyName } from '../../src/lib/commands.svelte';
-import { detectChrome, detectOs, markPlatform } from '../../src/lib/platform';
+import { accelerator, detectChrome, detectOs, dragRegion, markPlatform, nativeMenus } from '../../src/lib/platform';
 import { clampWidth, INSPECTOR, shell } from '../../src/lib/shell.svelte';
 
 afterEach(() => localStorage.clear());
@@ -74,6 +74,12 @@ describe('platform', () => {
     expect(detectChrome({ __RUSHES_SHELL__: {} })).toBe('native');
     expect(detectChrome(undefined)).toBe('browser');
   });
+  it('drags the window from the page only when the page is the title bar', () => {
+    expect(dragRegion(null)).toEqual({});
+    expect(dragRegion({})).toEqual({}); // the desktop app: its native title bar drags the window
+    expect(dragRegion({ overlayTitleBar: false })).toEqual({});
+    expect(dragRegion({ overlayTitleBar: true })).toEqual({ 'data-tauri-drag-region': '' });
+  });
   it('marks the page with the platform and dims it while the window has no focus', () => {
     let focused = true;
     const doc = { documentElement: document.createElement('html'), hasFocus: () => focused } as unknown as Document;
@@ -101,5 +107,38 @@ describe('keys with Alt', () => {
     expect(keyName({ key: 'ˆ', code: 'KeyI', altKey: true, metaKey: true, ctrlKey: false, shiftKey: false }, true)).toBe('Mod+Alt+I');
     expect(keyName({ key: 'i', code: 'KeyI', altKey: true, metaKey: false, ctrlKey: true, shiftKey: false }, false)).toBe('Mod+Alt+I');
     expect(keyName({ key: '\\', code: 'Backslash', altKey: false, metaKey: false, ctrlKey: true, shiftKey: false }, false)).toBe('Mod+\\');
+  });
+});
+
+describe('native menus', () => {
+  it('a shortcut becomes an accelerator only when a modifier or a function key is in it', () => {
+    expect(accelerator('Mod+K')).toBe('CmdOrCtrl+K');
+    expect(accelerator('N / Mod+N')).toBe('CmdOrCtrl+N');
+    expect(accelerator('Mod+Alt+I / I')).toBe('CmdOrCtrl+Alt+I');
+    expect(accelerator('Mod+Shift+R')).toBe('CmdOrCtrl+Shift+R');
+    expect(accelerator('Mod+\\')).toBe('CmdOrCtrl+\\');
+    expect(accelerator('Mod++')).toBe('CmdOrCtrl+Plus');
+    expect(accelerator('F11')).toBe('F11');
+    // a bare key, also with Shift, would take typing away from fields
+    expect(accelerator('G')).toBeUndefined();
+    expect(accelerator('?')).toBeUndefined();
+    expect(accelerator('Shift+A')).toBeUndefined();
+    expect(accelerator('ArrowLeft / J')).toBeUndefined();
+    expect(accelerator(undefined)).toBeUndefined();
+  });
+  it('the registry\'s menus go to the shell as plain data, with what cannot run marked', () => {
+    let on = false;
+    const menus = [
+      { menu: 'File', items: [{ id: 'project.new', title: 'New project', keys: 'N / Mod+N', run: () => undefined }] },
+      { menu: 'View', items: [{ id: 'panel.inspector', get title() { return on ? 'Hide the inspector' : 'Show the inspector'; }, keys: 'I', when: () => on }, { id: 'nav.hardware', title: 'Hardware' }] },
+    ];
+    expect(nativeMenus(menus)).toEqual([
+      { menu: 'File', items: [{ id: 'project.new', title: 'New project', keys: 'N', accelerator: 'CmdOrCtrl+N', enabled: true }] },
+      { menu: 'View', items: [{ id: 'panel.inspector', title: 'Show the inspector', keys: 'I', enabled: false }, { id: 'nav.hardware', title: 'Hardware', enabled: true }] },
+    ]);
+    on = true;
+    expect(nativeMenus(menus)[1].items[0]).toEqual({ id: 'panel.inspector', title: 'Hide the inspector', keys: 'I', enabled: true });
+    // nothing but data: it must pass the bridge to the shell
+    expect(JSON.parse(JSON.stringify(nativeMenus(menus)))).toEqual(nativeMenus(menus));
   });
 });
