@@ -666,19 +666,24 @@ def _planned_worker_busy(ctx: Ctx, st: Stage) -> bool:
     if isinstance(bound.engine, RemoteEngine) and bound.engine.client.busy_reason():
         return True
     device = lease.device_id(bound.backend)
-    return device is not None and lease.busy(device)
+    run = ctx._shared.get("leases")
+    return device is not None and lease.busy(device, owner=run.owner if run else None)
 
 
-def cache_key(ctx: Ctx, st: Stage, engine_fp: str | None = None) -> str:
-    """The stage key. ``engine_fp`` replaces the planned engine part (`_engine_fp`) with what actually ran."""
+def cache_key(ctx: Ctx, st: Stage, engine_fp: str | None = None, *, frames_on: str | None = None) -> str:
+    """The stage key. Overrides record the engine and direct frame processing device that actually ran."""
     values = ctx.profile.subset(st.reads)
+    if st.key_values:
+        values = st.key_values(ctx, values)
+    if frames_on is not None:  # direct torch stages can fall back independently of their engine
+        values["frames_on"] = frames_on
     return stage_key(
         st.name,
         st.version,
         st.module or "rushes.pipeline",
         engine_fp if engine_fp is not None else _engine_fp(ctx, st),
         tool_fingerprint(st.tool),
-        st.key_values(ctx, values) if st.key_values else values,
+        values,
         _input_fps(ctx, st.input_paths(ctx), st.name),
     )
 
@@ -789,7 +794,7 @@ def mark(ctx: Ctx, name: str, status: str, **info: Any) -> None:
         st = load_state(ctx)
         s = st["stages"].setdefault(name, {})
         s.pop("planned_key", None)  # set again only by a run whose result is keyed by a fallback (run_stage)
-        for attr in ("title", "detail", "reportable", "failed_checks", "qa_inputs"):
+        for attr in ("title", "detail", "reportable", "failed_checks", "qa_inputs", "frames_on", "notices"):
             s.pop(attr, None)
         s.update(status=status, at=now(), **info)
         st["history"].append(
@@ -921,9 +926,10 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
         # post-run key: a stage may rewrite an input (scan -> edl)
         key = cache_key(ctx, st)
         ran = _ran_engine_fp(ctx, st, info)
-        if ran is not None:  # a fallback away from the planned remote worker: key the result by what ran
+        frames_on = info.get("frames_on")
+        if ran is not None or frames_on is not None:  # key a fallback by what ran
             info = {**info, "planned_key": key}
-            key = cache_key(ctx, st, ran)
+            key = cache_key(ctx, st, ran, frames_on=frames_on)
         mark(ctx, st.name, "done", key=key, secs=secs, inputs=_run_inputs(ctx, st), **info)
         _record_produced(ctx, st.name, key, before, st)
         if st.share:
@@ -1039,6 +1045,10 @@ def run_lock(outdir: Path, *ctxs: Ctx) -> Iterator[RunLock]:
     lock = RunLock(outdir)
     lock.__enter__()
     try:
+        if len(ctxs) > 1:  # draft contexts release independently but reserve the GPU together
+            owner = lease.open_run(ctxs[0]).owner
+            for ctx in ctxs[1:]:
+                lease.open_run(ctx, owner=owner)
         yield lock
     finally:
         _release_when_done(lock, list(ctxs))

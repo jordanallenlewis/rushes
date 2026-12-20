@@ -893,8 +893,22 @@ def _matte_reason(matte_doc: dict | None, role: str = "main") -> str | None:
     return None
 
 
+def _planned_device(ctx: Ctx):  # noqa: ANN202
+    from ..picture.bokeh_torch import torch_device  # noqa: PLC0415
+
+    return torch_device(str(ctx.p("hardware.accel", "auto") or "auto"))
+
+
+def _key_values(ctx: Ctx, values: dict) -> dict:
+    if not ctx.p("bokeh.enabled", False):
+        return values
+    device = _planned_device(ctx)
+    return {**values, "frames_on": f"torch:{device.type}" if device is not None else "cpu"}
+
+
 @stage(
     "bokeh",
+    key_values=_key_values,
     reads=[
         *("bokeh", "depth", *MEZZANINE_KEYS, "render.mezzanine", "cache.range_max_gb"),
         *("plugins.allow", "hardware.accel", "hardware.remote", "hardware.remote_families"),
@@ -962,9 +976,12 @@ def bokeh(ctx: Ctx) -> None:
         "face_sharpen": float(ctx.p("bokeh.face_sharpen", 0.0)),
     }
     writer = writes_mezzanine(ctx, "bokeh")
-    from ..picture.bokeh_torch import device_label, torch_device  # noqa: PLC0415
+    from ..picture.bokeh_torch import device_label  # noqa: PLC0415
+    from .skin import _reserve_gpu  # noqa: PLC0415
 
-    device = torch_device(str(ctx.p("hardware.accel", "auto") or "auto"))  # None: the numpy path on the CPU
+    device = _planned_device(ctx)
+    if device is not None and device.type != "cpu":
+        device, _ = _reserve_gpu(ctx, device, f"torch:{device.type}", "bokeh")
     if device is not None:
         log(f"bokeh: static-plate frames composite on {device_label(device)} (torch)")
         from ..hardware import cap_shared_gpu_memory  # noqa: PLC0415
