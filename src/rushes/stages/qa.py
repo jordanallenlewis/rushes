@@ -946,6 +946,14 @@ def broll_picture_gate(r: QARun) -> None:
         frames = frames[a - first : b - first]
         pic = sp.get("picture") or {}
         mot = B.motion(frames, fps)
+        # A dark continuation can look like bars. Inspect the picture inside just
+        # the planned margins, so actual bars in the picture still fail the gate.
+        fill = pic.get("fill") or {}
+        if fill.get("mode") == "solid" and fill["yuv"][0] < 16 + B.BAR_LUMA:
+            horizontal = fill["axis"] == "x"
+            margin = round(frames.shape[2 if horizontal else 1] * fill["share"])
+            if margin:
+                frames = frames[:, :, margin:-margin] if horizontal else frames[:, margin:-margin]
         bars = B.bar_shares(frames)
         row = {
             "id": sp.get("id"),
