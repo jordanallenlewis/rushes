@@ -367,3 +367,26 @@ def test_zero_stop_limit_still_reports_capped_step_with_static_lift():
     cut = cut_steps(rec, rows, pieces, FPS, "main")[0]
     assert cut["capped"]
     assert cut["after"] == round(float(np.ptp(apply_lut(np.array(cut["levels"]), rec))), 2)
+
+
+@pytest.mark.parametrize("view", ["hidden", "before", "after", "full", "card", "pip"])
+def test_subject_step_requires_camera_on_both_sides(ctx_factory, view):
+    from rushes.stages.qa import QARun, subject_exposure_family
+
+    pieces, _, rec, rows = plan(clip([25] * 30 + [175] * 60), [(0, 3), (3, 9)], "match")
+    ctx = ctx_factory()
+    run = QARun(ctx, {}, ctx.work / "master.mp4", {})
+    run._arts["work/picture.json"] = {
+        "layout": "pip" if view == "pip" else "single",
+        "exposure": {"roles": {"cam": rec}, "mode": "match"},
+    }
+    run._arts["work/edl.json"] = {"pieces": [asdict(piece) for piece in pieces], "out_fps": FPS}
+    run._arts["work/analysis.json"] = {"rushes": {"cam": {"light": rows}}}
+    spans = {"before": [(0, 30)], "after": [(30, 90)], "full": [(0, 90)]}
+    run._arts["work/layout.json"] = {"appearances": [dict(f0=a, f1=b) for a, b in spans.get(view, [])]}
+    run._arts["work/camoverlay.json"] = {"overlays": [dict(out0=2, out1=4)] if view == "card" else []}
+    subject_exposure_family(run)
+    if view in {"hidden", "before", "after"}:
+        assert "subject_step" not in run.gates
+    else:
+        assert run.gates["subject_step"] is False

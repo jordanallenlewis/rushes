@@ -66,6 +66,20 @@ def text_in_frame(img, ocr: Callable) -> list[Box]:  # noqa: ANN001
     return [bx for bx, conf in cand if conf >= SURE_CONFIDENCE or any(o is not bx and row(bx, o) for o, _ in cand)]
 
 
+def text_rows(boxes: Sequence[dict]) -> list[str]:
+    """The lines of text in one frame's OCR tokens (pixel ``box``, ``text``, ``confidence``): the tokens that read
+    clearly (``SURE_CONFIDENCE``), side by side on a row, left to right."""
+    rows: list[list[dict]] = []
+    for b in sorted((b for b in boxes if float(b.get("confidence", 100.0)) >= SURE_CONFIDENCE), key=lambda b: b["box"][1]):
+        mid = b["box"][1] + b["box"][3] / 2
+        row = next((r for r in rows if r[0]["box"][1] <= mid < r[0]["box"][1] + r[0]["box"][3]), None)
+        if row is None:
+            rows.append([b])
+        else:
+            row.append(b)
+    return [" ".join(str(b["text"]) for b in sorted(r, key=lambda b: b["box"][0])) for r in rows]
+
+
 def span_text(spans: Sequence[dict], read: Callable[[Path, list[float]], list], ocr: Callable) -> dict[int, list[Box]]:
     """``{span index: text boxes}`` for every B-roll span with a rendered ``clip``: the union of the text found in its
     sampled frames (``sample_offsets``; ``read(clip, seconds) -> [PIL images]``)."""

@@ -26,6 +26,7 @@ from ..contract import RushesError
 from ..pipeline import Ctx, StageFailed, stage
 from ..trims import UNALIGNED_TOLD
 from ..util import jload, log, run, which
+from ..vocab import shown_names, unique
 
 # Disfluent initial prompts: a recogniser primed with fillers writes them down instead of dropping them and stretching
 # the neighbouring words over them (OpenAI's prompting guide; measured on whisper.cpp large-v3-turbo: 0 -> 11 fillers
@@ -60,16 +61,33 @@ def verbatim_prompt(ctx: Ctx, align: str = "none") -> str | None:
 VOCAB_MAX = 40  # terms sent to the recogniser; faster-whisper keeps at most ~223 hotword tokens anyway
 
 
+# The profile text a run shows on screen: the names in it are the run's own vocabulary (``run_names``).
+CARD_KEYS = ("graphics.title_card", "graphics.lower_third", "graphics.end_card", "graphics.end_screen")
+NAME_KEYS = ("package.title", "graphics.callouts", "broll.inserts", *CARD_KEYS)
+
+
+def run_names(ctx: Ctx) -> list[str]:
+    """The names in the run's title, cards, callouts and B-roll phrases (``rushes.vocab.shown_names``)."""
+    cards = [ctx.p(k) for k in CARD_KEYS]
+    return shown_names(str(ctx.p("package.title") or ""), cards, ctx.p("graphics.callouts"), ctx.p("broll.inserts"))
+
+
+def names_key(ctx: Ctx, values: dict) -> dict:
+    """The key values with the ``NAME_KEYS`` settings replaced by the names in them: a card's hold or a reworded
+    subtitle does not transcribe the take again."""
+    names = run_names(ctx)
+    return {k: v for k, v in values.items() if not k.startswith(NAME_KEYS)} | ({"transcribe.names": names} if names else {})
+
+
+def listed_names(ctx: Ctx) -> list[str]:
+    """The spellings the user listed: ``transcribe.vocabulary``, then ``lint.proper``."""
+    return unique([*(ctx.p("transcribe.vocabulary") or []), *(ctx.p("lint.proper") or {}).values()])
+
+
 def asr_vocabulary(ctx: Ctx) -> tuple[list[str], int]:
-    """(terms, dropped): the vocabulary pack the recogniser is steered with (DESIGN 8.4): ``transcribe.vocabulary``
-    first, then the spellings in ``lint.proper``; deduplicated, in order, at most ``VOCAB_MAX``."""
-    terms: list[str] = []
-    seen: set[str] = set()
-    for t in [*(ctx.p("transcribe.vocabulary") or []), *(ctx.p("lint.proper") or {}).values()]:
-        t = " ".join(str(t).split())
-        if t and t.lower() not in seen:
-            seen.add(t.lower())
-            terms.append(t)
+    """(terms, dropped): the vocabulary pack the recogniser is steered with (DESIGN 8.4): the listed spellings first
+    (``listed_names``), then the run's own (``run_names``); deduplicated, in order, at most ``VOCAB_MAX``."""
+    terms = unique([*listed_names(ctx), *run_names(ctx)])
     return terms[:VOCAB_MAX], max(0, len(terms) - VOCAB_MAX)
 
 
@@ -199,6 +217,8 @@ def _key_values(ctx: Ctx, values: dict) -> dict:
     if asr_engine(ctx) == "whisper.cpp":
         model = _whisper_cpp_model(ctx)
         values = {**values, "whisper_cpp": (model, dtw_preset(model))}
+
+    values = names_key(ctx, values)
     if str(ctx.p("transcribe.align", "auto")) != "auto" or not trims_wanted(ctx) or align.language_note(_lang(ctx)):
         return values
     side = _sidecar(ctx.take)
@@ -664,7 +684,7 @@ def asr_engine(ctx: Ctx) -> str:
 @stage(
     "transcribe",
     reads=[
-        *("transcribe", "hardware.accel", "lint.proper", *TRIM_KEYS),
+        *("transcribe", "hardware.accel", "lint.proper", *TRIM_KEYS, *NAME_KEYS),
         *("asr", "plugins.allow", "hardware.remote", "hardware.remote_families"),
     ],
     inputs=_inputs,

@@ -259,9 +259,9 @@ class OpenAICompatibleProvider(Provider):
         if not is_loopback(base):
             from ..disclosure import refusal  # noqa: PLC0415
 
-            if why := refusal("image API off loopback", text=json.dumps(body)):
+            if why := refusal("image API off loopback", text=json.dumps(body, ensure_ascii=False)):
                 raise RuntimeError(f"refused before any outbound call: {why}")
-        req = urllib.request.Request(endpoint, data=json.dumps(body).encode(), headers=headers)
+        req = urllib.request.Request(endpoint, data=json.dumps(body, ensure_ascii=False).encode(), headers=headers)
         try:
             opener = (
                 urllib.request.build_opener(urllib.request.ProxyHandler({}))

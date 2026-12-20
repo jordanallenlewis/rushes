@@ -484,3 +484,12 @@ def test_shorts_are_blurred_too(sample_run):
     ]
     assert main([*args, "--out", str(out), "--json"]) == 0
     assert before >= 20 and top(short) <= 0.3 * before  # a sharp edge before; after, only the blur's soft blob
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+def test_redactions_reported_to_qa_mask_custom_patterns(ocr_ctx):
+    ocr_ctx.profile.values["scan.words"] = ["Settings"]
+    scan_mod.scan(ocr_ctx)
+    redacted = read_artifact(ocr_ctx.w("scan.json"), "scan")["redacted"]
+    assert any(h["kind"] == "word" for h in redacted)
+    assert "Settings" not in json.dumps(redacted)

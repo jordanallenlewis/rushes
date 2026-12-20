@@ -569,7 +569,7 @@ def broll(ctx: Ctx) -> None:
             log(f"broll: insert {k!r} focus track from {tracks[k][1]} ({len(tracks[k][0])} box(es))")
     screen_default = str(ctx.p("broll.screen", "flat") or "flat")
     max_tilt = float(ctx.p("broll.screen_max_tilt_deg", F.MAX_TILT_DEG))
-    fills: dict[str, dict] = {}
+    fills: dict[tuple, dict] = {}
     for n, sp in enumerate(p.spans):
         sp["file"] = found[sp["insert"]]["file"]
         if found[sp["insert"]].get("generated"):  # provenance: this span shows generated media (rushes#259)
@@ -588,10 +588,13 @@ def broll(ctx: Ctx) -> None:
             if not pic["fit"]:
                 pic["fit"] = "cover" if look["fit"] == "cover" or (look["fit"] == "auto" and fit == "crop") else "blur"
             if pic["fit"] == "blur":
-                key = sp["insert"]
+                axis = "x" if ratio < 1 else "y"
+                key = (sp["insert"], tuple(box or ()), axis)  # spans of one insert can crop and fit differently
                 if key not in fills:
-                    samples = sample_frames(sp["file"], float(found[key]["duration"]), width=MEASURE_W, border=True, box=box)
-                    fills[key] = B.side_fill(samples, "x" if ratio < 1 else "y", cropped=bool(box))
+                    samples = sample_frames(
+                        sp["file"], float(found[sp["insert"]]["duration"]), width=MEASURE_W, border=True, box=box
+                    )
+                    fills[key] = B.side_fill(samples, axis, cropped=bool(box))
                     fills[key]["share"] = round((1 - min(ratio, 1 / ratio)) / 2, 4)
                 pic["fill"] = fills[key]
         entries = tracks[sp["insert"]][0]

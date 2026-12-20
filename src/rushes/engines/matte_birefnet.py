@@ -738,12 +738,6 @@ def birefnet(req: MatteReq | MatteLowReq | MatteLowBatchReq, ctx: EngineCtx) -> 
         with ctx.infer_lock:  # two in-flight worker requests must not race the several-GB session construction
             sess = _session(*session_args)
     pipeline_ctx = replace(ctx, threads=pipeline_threads)
-    get = getattr(sess, "get_providers", None)
-    ctx.log(f"onnxruntime providers on {ctx.backend}: {', '.join(get()) if callable(get) else 'unknown'}")
-    ctx.log(f"effective precision on {ctx.backend}: {precision}")
-    if ctx.diagnostics is not None:
-        ctx.diagnostics({"ran": {"component": "birefnet", "model": name, "precision": precision, "cuda_algo": cuda_algo,
-                                 "trt": trt, "providers": list(get()) if callable(get) else []}})  # fmt: skip
     if precision == "fp16" and (why := _FP16_FALLBACKS.get(str(_model(name)))):
         ctx.log(f"warning: {why}")
         if ctx.warn is not None:
@@ -756,15 +750,29 @@ def birefnet(req: MatteReq | MatteLowReq | MatteLowBatchReq, ctx: EngineCtx) -> 
         if hardware.model_backend(ctx.backend) == "cuda"
         else None
     )
-    planned = "fp32" if precision == "fp16" and str(_model(name)) in _FP16_FALLBACKS else precision
+
+    def actual_precision() -> str:
+        # Only a live guarded session runs fp16. Conversion and runtime checks can both fall back.
+        return "fp16" if isinstance(sess, _GuardedFp16Session) and sess._fp16 is not None else "fp32"
+
+    planned = actual_precision()
     model = replace(
         model, frame_mib=batch_frame_mib(size, planned), vram_limit_mib=arena_limit
     )  # a worker sizes its CUDA batch with it
     if isinstance(req, MatteLowBatchReq):
-        return run_matte_low_batch(req, pipeline_ctx, model, in_size=(size, size))
-    if isinstance(req, MatteLowReq):  # a remote worker's half (protocol 3): the client sent the S x S proxy
-        return run_matte_low(req, pipeline_ctx, model, in_size=(size, size))
-    return run_matte(req, pipeline_ctx, model, work_width=size, in_size=lambda w, h: (size, size))
+        result = run_matte_low_batch(req, pipeline_ctx, model, in_size=(size, size))
+    elif isinstance(req, MatteLowReq):  # a remote worker's half (protocol 3): the client sent the S x S proxy
+        result = run_matte_low(req, pipeline_ctx, model, in_size=(size, size))
+    else:
+        result = run_matte(req, pipeline_ctx, model, work_width=size, in_size=lambda w, h: (size, size))
+    precision = actual_precision()
+    get = getattr(sess, "get_providers", None)
+    ctx.log(f"onnxruntime providers on {ctx.backend}: {', '.join(get()) if callable(get) else 'unknown'}")
+    ctx.log(f"effective precision on {ctx.backend}: {precision}")
+    if ctx.diagnostics is not None:
+        ctx.diagnostics({"ran": {"component": "birefnet", "model": name, "precision": precision, "cuda_algo": cuda_algo,
+                                 "trt": trt, "providers": list(get()) if callable(get) else []}})  # fmt: skip
+    return result
 
 
 def _remote_split(req: object, ctx: EngineCtx, send) -> object:  # noqa: ANN001

@@ -59,18 +59,32 @@ class SceneProvider(Provider):
     quality_rank = 70  # ahead of the generic local:diffusers (40), which needs a model named in the profile
 
     def __init__(self) -> None:
-        self._reasons: dict[str, str | None] = {}
+        self._reasons: dict[tuple[str, str], str | None] = {}
 
     @staticmethod
     def _model(settings: dict[str, Any] | None) -> str:
         return str((settings or {}).get("model") or MODEL)
 
     def unavailable_reason(self, settings: dict[str, Any] | None = None) -> str | None:
-        """Why this machine cannot run the scene model, with the command that fixes it (None: it can). Cached per
-        model for the process: torch's import and the GPU query are not free."""
+        """Cache the runtime probe, but recheck weights that may be installed between runs."""
         model = self._model(settings)
-        if model in self._reasons:
-            return self._reasons[model]
+        accel = str((settings or {}).get("accel") or "auto")
+        if accel == "cpu":
+            return "the scene model requires a GPU and hardware.accel is cpu"
+        key = (model, accel)
+        try:
+            if key not in self._reasons:
+                self._reasons[key] = self._runtime_reason()
+            if reason := self._reasons[key]:
+                return reason
+            if not _weights_on_disk(model):
+                return f"the {model} weights are not on this machine; {_fetch_hint(model)}"
+        except Exception:  # noqa: BLE001 - optional native libraries and lazy imports can fail during discovery
+            return f"the scene model runtime could not be loaded: {INSTALL}"
+        return None
+
+    @staticmethod
+    def _runtime_reason() -> str | None:
         reason: str | None = None
         try:
             have = all(importlib.util.find_spec(name) is not None for name in ("diffusers", "torch", "transformers"))
@@ -84,9 +98,6 @@ class SceneProvider(Provider):
             reason = f"the scene model needs a CUDA or ROCm GPU with {MIN_GPU_GB:.0f} GB" + (
                 f" (found {gb:.1f} GB)" if gb else " (none found)"
             )
-        elif not _weights_on_disk(model):
-            reason = f"the {model} weights are not on this machine; {_fetch_hint(model)}"
-        self._reasons[model] = reason
         return reason
 
     def available(self, settings: dict[str, Any] | None = None) -> bool:
@@ -103,6 +114,8 @@ class SceneProvider(Provider):
             return _PIPES[model]
 
     def generate(self, request: Request) -> Generated:
+        if reason := self.unavailable_reason(request.settings):
+            raise RuntimeError(reason)
         torch = importlib.import_module("torch")
         model = self._model(request.settings)
         pipe = self._pipe(model)

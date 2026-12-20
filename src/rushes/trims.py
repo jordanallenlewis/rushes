@@ -369,6 +369,31 @@ def caption_only(
     return dropped
 
 
+_LEADS = frozenset("a an the my your our his her its their this that of in on at to by for with from and".split())
+
+
+def broken_words(words: list[dict]) -> set[int]:
+    """Words broken off and said again whole within the next four ("a fi- It's the fifth"): the broken word, and the
+    articles and prepositions before it when the speaker started those again too. Captions leave them out, so no cue
+    shows half a word. A hanging hyphen ("pre- and post-war") is a written form and stays."""
+    out: set[int] = set()
+    nw = [norm(w["w"]) for w in words]
+    for k, w in enumerate(words):
+        if not re.fullmatch(r"[^\W\d_]+-", w["w"]) or nw[k + 1 : k + 2] in (["and"], ["or"], ["to"]):
+            continue
+        again = next((j for j in range(k + 1, min(k + 5, len(words))) if nw[j].startswith(nw[k]) and nw[j] != nw[k]), None)
+        if again is None:
+            continue
+        a = k
+        if again > k + 1:
+            while a > 0 and k - a < 3 and nw[a - 1] in _LEADS and not re.search(r"\W$", words[a - 1]["w"]):
+                a -= 1
+                if nw[a] == nw[k + 1]:  # "with a fi- a fifth": the restart goes back to "a" only
+                    break
+        out.update(range(a, k + 1))
+    return out
+
+
 def repeated_ngrams(texts: list[str], lang: str = "en", n_min: int = 3) -> list[dict]:
     """Phrases of at least ``n_min`` tokens said twice in a row in ``texts`` (contractions expanded, case and
     punctuation ignored: "we need to, we need to") -> ``{w0, w1, words}`` of the first copy (positions in ``texts``)."""

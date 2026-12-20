@@ -6,7 +6,7 @@ Generated from `components/registry.yaml`. Licence tiers: **core** (may be a har
 
 - **Tier:** core
 - **Licence:** Unlicense
-- **Pinned:** `31.12.0`  **Update source:** `pypi:auto-editor`
+- **Pinned:** `31.13.0`  **Update source:** `pypi:auto-editor`
 - **Repo:** https://github.com/WyattBlue/auto-editor  **Home:** https://auto-editor.com
 - **Install:** `pip install auto-editor`
 - **Used by:** cut  **Formats:** all  **Hardware:** cpu
