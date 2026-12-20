@@ -3,7 +3,7 @@
   import { onMount, tick } from 'svelte';
   import { app } from '../lib/app.svelte';
   import type { Session } from '../lib/session.svelte';
-  import { commands, showKeys } from '../lib/commands.svelte';
+  import { commands } from '../lib/commands.svelte';
   import { shell } from '../lib/shell.svelte';
   import { currentIndex, decisions, vote, type Decision } from '../lib/reviewModel';
   import { filterDecisions, isUnsure, joinAgent, nextOpen, rowState, worthIds, type FilterId } from '../lib/reviewFilters';
@@ -82,7 +82,7 @@
   const ended = $derived(s.run.ended);
   const activeId = $derived(s.active?.run_id);
   const cuts = $derived(!saving && !activeId && (!runId || ended) ? alignedCuts(pack, s.edl?.pieces ?? []) : null);
-  const saveKeys = showKeys('Mod+S')[0];
+  const saveKeys = $derived(commands.shown('review.save', 'Mod+S'));
   $effect(() => {
     // Refresh only the pack. Reloading feedback here would overwrite pending edits.
     void s.edl;

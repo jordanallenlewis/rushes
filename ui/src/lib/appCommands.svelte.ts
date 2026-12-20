@@ -4,6 +4,7 @@ import { commands, type Command, type PaletteItem, type Provider } from './comma
 import { DOCS_URL, FIRST_VIDEO_URL, profileName } from './home';
 import { projectName } from './projects';
 import { leadRun } from './runs';
+import { SETTINGS_SECTIONS, sectionShown } from './settings';
 import { shell } from './shell.svelte';
 import { appearance } from './theme.svelte';
 
@@ -20,7 +21,11 @@ export function appCommands(): Command[] {
     { id: 'nav.projects', title: 'Go to projects', group: 'General', keys: 'G', icon: 'home', menu: 'View', aliases: ['home', 'all projects', 'takes', 'back'], run: () => app.go({ view: 'takes', take: null }) },
     { id: 'project.new', title: 'New project', group: 'General', keys: 'N / Mod+N', icon: 'plus', menu: 'File', aliases: ['add footage', 'create', 'import'], when: () => !!app.caps.new_take, run: () => app.go({ view: 'new', take: null }) },
     { id: 'project.find', title: 'Open a project…', group: 'General', keys: 'Mod+P', icon: 'folder', menu: 'File', aliases: ['switch project', 'jump to'], inFields: true, palette: true, run: () => commands.toggle('#') },
-    { id: 'nav.settings', title: 'Settings', group: 'General', keys: 'Mod+,', icon: 'settings', inFields: true, aliases: ['preferences', 'options', 'hardware', 'ai services'], run: () => app.go({ view: 'settings', take: null }) },
+    { id: 'nav.settings', title: 'Settings', group: 'General', keys: 'Mod+,', icon: 'settings', inFields: true, aliases: ['preferences', 'options'], run: () => app.go({ view: 'settings', take: null, section: undefined }) },
+    ...SETTINGS_SECTIONS.filter((x) => x.id !== 'general').map((x): Command => ({ id: `settings.${x.id}`, title: `Settings: ${x.label}`, group: 'General', icon: x.icon, aliases: [...x.aliases], when: () => sectionShown(x.id, app.caps), run: () => app.go({ view: 'settings', take: null, section: x.id }) })),
+    { id: 'nav.hardware', title: 'Hardware: devices and workers', group: 'General', icon: 'chip', menu: 'View', aliases: ['gpu', 'graphics card', 'vram', 'memory', 'devices', 'workers'], when: () => !!app.caps.setup, run: () => app.go({ view: 'hardware', take: null }) },
+    { id: 'hardware.use-gpu', title: 'Use GPU…', group: 'Hardware', icon: 'chip', aliases: ['graphics card', 'cuda', 'cpu only', 'turn the gpu on or off'], when: () => !!app.caps.setup && app.route.view !== 'hardware', run: () => { shell.hardwareAsk = 'gpu'; app.go({ view: 'hardware', take: null }); } },
+    { id: 'hardware.add-worker', title: 'Add worker…', group: 'Hardware', icon: 'plus', aliases: ['remote gpu', 'second machine'], when: () => !!app.caps.setup, run: () => { shell.hardwareAsk = 'add-worker'; app.go({ view: 'hardware', take: null }); } },
     { id: 'nav.setup', title: 'Run the setup again', group: 'General', icon: 'rerun', aliases: ['first run', 'onboarding'], when: () => !!app.caps.setup, run: () => app.go({ view: 'setup', take: null }) },
     { id: 'view.sidebar', title: 'Show or hide the sidebar', group: 'General', keys: 'Mod+\\', icon: 'sidebar', menu: 'View', aliases: ['navigation', 'rail', 'collapse'], inFields: true, run: () => shell.toggleSidebar() },
     { id: 'tasks.open', title: 'Tasks: runs that are going', group: 'General', keys: 'Mod+9', icon: 'tasks', menu: 'Window', aliases: ['background', 'queue', 'running'], run: () => (shell.tasksOpen = !shell.tasksOpen) },

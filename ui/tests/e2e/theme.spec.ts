@@ -8,7 +8,7 @@ const pageBg = (page: Page) => page.evaluate(() => getComputedStyle(document.doc
 test('light and dark follow the system until one is picked, and the pick survives a restart on another port', async ({ page }) => {
   const group = page.getByRole('radiogroup', { name: 'Theme' });
   await page.emulateMedia({ colorScheme: 'light' });
-  await page.goto('#/settings');
+  await page.goto('#/settings/appearance');
   await expect(group.getByRole('radio', { name: 'System' })).toBeChecked();
   expect(await pageBg(page)).toBe(rgb(THEMES.light.bg));
   await page.emulateMedia({ colorScheme: 'dark' });

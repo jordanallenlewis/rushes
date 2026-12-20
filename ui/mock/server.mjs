@@ -605,7 +605,7 @@ setupRoute('POST', '/api/setup', 'serve setup', () => ({ done: (setupDone = true
 setupRoute('GET', '/api/hardware', 'serve hardware', () => hardware);
 setupRoute('POST', '/api/hardware', 'serve hardware', (b) => {
   if ('gpu' in b) hardware.gpu.chosen = b.gpu;
-  if ('worker' in b) hardware.worker.chosen = b.worker;
+  if ('worker' in b && hardware.worker) hardware.worker.chosen = b.worker;
   if ('reserve' in b) hardware.reserve = b.reserve;
   hardware.reserved.studio = hardware.gpu.chosen && hardware.reserve === 'studio';
   return hardware;
@@ -615,11 +615,69 @@ setupRoute('POST', '/api/hardware/release', 'serve hardware release', () => {
   hardware.reserved = { studio: false, run: null };
   return { released, kept: [] };
 });
+// Like a newer serve (capabilities.hardware_live and .workers): each device's meters about once a second with its last
+// jobs, and a worker added by its address. `--no-hardware-live` and `--no-workers`: a serve without them.
+// POST /mock/hardware {"worker":"offline"|"ok"} is the mock's own switch (the worker stops answering), for tests.
+CAPS.hardware_live = CAPS.setup && !argv.includes('--no-hardware-live');
+CAPS.workers = CAPS.setup && !argv.includes('--no-workers');
+const BOOT = Date.now() / 1000;
+let workerOffline = null;
+const JOBS = [['Matting', 96], ['Speech to text', 41], ['Eye contact', 133], ['Export', 58], ['Matting', 88], ['Speech to text', 39], ['Export', 61], ['Upscale', 204], ['Matting', 92], ['Speech to text', 44], ['Export', 57], ['Matting', 90]];
+const jobsOf = (from, count) => JOBS.slice(from, from + count).map(([what, seconds], i) => ({ what, project: i % 3 === 2 ? 'obs-take' : 'sample-take', seconds, ended: Math.round(BOOT - 600 * (i + 1)) }));
+function liveSample() {
+  const t = Date.now() / 1000;
+  const wave = (period, phase = 0) => (Math.sin((t / period + phase) * 2 * Math.PI) + 1) / 2;
+  const going = hardware.gpu.chosen && [...runs.values()].some((x) => x.state === 'running');
+  const other = hardware.programs.big.reduce((n, p) => n + p.mib, 0);
+  const none = { doing: null, since: null, used_mib: null, total_mib: null, util: null, temp_c: null };
+  const devices = [
+    { ...none, id: 'nvidia-0', state: going ? 'busy' : 'ready', doing: going ? 'Matting' : null, used_mib: Math.round(other + 620 + (going ? 5200 : 0) + 180 * wave(7)), total_mib: 16384, util: Math.round((going ? 62 : 9) + 24 * wave(5)), temp_c: Math.round((going ? 66 : 51) + 4 * wave(11)) },
+    { ...none, id: 'intel-0', state: 'ready', util: Math.round(3 + 5 * wave(9, 0.3)) },
+    { ...none, id: 'cpu', state: 'ready', used_mib: Math.round(9800 + 700 * wave(13)), total_mib: 32768, util: Math.round((going ? 38 : 7) + 12 * wave(4, 0.5)), temp_c: Math.round(47 + 5 * wave(17)) },
+  ];
+  if (hardware.worker) {
+    devices.push(workerOffline
+      ? { ...none, id: 'worker', state: 'offline', since: workerOffline }
+      : { ...none, id: 'worker', state: hardware.worker.state === 'busy' ? 'busy' : 'ready', doing: hardware.worker.state === 'busy' ? 'Matting' : null, used_mib: Math.round(1400 + 260 * wave(8, 0.2)), total_mib: (hardware.worker.memory_gb ?? 24) * 1024, util: Math.round(4 + 9 * wave(6, 0.7)), temp_c: Math.round(44 + 3 * wave(15)) });
+  }
+  return { at: t, devices, jobs: { 'nvidia-0': jobsOf(0, 10), worker: hardware.worker ? jobsOf(2, 4) : [], cpu: jobsOf(1, 3), 'intel-0': [] } };
+}
+function workerAnswer(url) {
+  let host = '';
+  try { const u = new URL(String(url ?? '')); if (/^https?:$/.test(u.protocol)) host = u.hostname; } catch { /* not an address */ }
+  if (!host) return { ok: false, name: '', memory_gb: null, ms: null, message: 'That is not an address. Use the form http://computer:8477' };
+  if (!host.endsWith('.example') || host.startsWith('down.')) return { ok: false, name: '', memory_gb: null, ms: null, message: `No answer from ${host} in 2 s. Check that the worker is started there.` };
+  return { ok: true, name: host.startsWith('gpu-box') ? 'Example GPU 24' : 'Example GPU 12', memory_gb: host.startsWith('gpu-box') ? 24 : 12, ms: 12, message: 'Answered in 12 ms. No footage was sent.' };
+}
+const liveRoute = (method, where, cap, command, answer) => route(method, where, async (req, res) => {
+  if (!CAPS[cap]) return fail(res, 404, 'serve', 'usage', `not found: ${where}`, 'update rushes');
+  const b = method === 'POST' ? await body(req) : {};
+  if (!b) return fail(res, 400, command, 'usage', 'bad JSON', 'send a JSON body');
+  const data = answer(b);
+  if (data.refused) return fail(res, 409, command, 'usage', data.refused, 'test the address first');
+  send(res, 200, env(command, data));
+});
+liveRoute('GET', '/api/hardware/live', 'hardware_live', 'serve hardware live', () => liveSample());
+liveRoute('POST', '/api/hardware/worker/test', 'workers', 'serve hardware worker test', (b) => workerAnswer(b.url));
+liveRoute('POST', '/api/hardware/worker', 'workers', 'serve hardware worker', (b) => {
+  const a = workerAnswer(b.url);
+  if (!a.ok) return { refused: a.message };
+  hardware.worker = { address: String(b.url).replace(/\/+$/, ''), name: a.name, memory_gb: a.memory_gb, state: 'ok', why: '', chosen: true };
+  workerOffline = null;
+  return hardware;
+});
+route('POST', '/mock/hardware', async (req, res) => {
+  const b = await body(req);
+  if (!b || !hardware.worker) return fail(res, 400, 'mock hardware', 'usage', 'bad JSON, or no worker', 'send {"worker":"offline"}');
+  workerOffline = b.worker === 'offline' ? Math.round(Date.now() / 1000) : null;
+  Object.assign(hardware.worker, workerOffline ? { state: 'missing', why: 'no answer in 2 s' } : { state: 'ok', why: '' });
+  send(res, 200, env('mock hardware', { worker: hardware.worker.state }));
+});
 setupRoute('POST', '/api/setup/check', 'serve setup check', () => ({
   rows: [
     { what: 'Model calculation', where: hardware.gpu.chosen ? 'Example GPU 16' : 'CPU', state: 'ok', text: 'Ran in 1.9 ms' },
     { what: 'Video export', where: hardware.gpu.chosen ? 'GPU' : 'CPU', state: 'ok', text: '2 s of 1080p video in 0.3 s (h264_nvenc)' },
-    ...(hardware.worker.chosen ? [{ what: 'Worker', where: 'Example GPU 24', state: 'ok', text: 'Answered in 12 ms. No footage was sent.' }] : []),
+    ...(hardware.worker?.chosen ? [{ what: 'Worker', where: hardware.worker.name, state: 'ok', text: 'Answered in 12 ms. No footage was sent.' }] : []),
     aiChoice.service === 'none' ? { what: 'AI', where: 'No AI', state: 'skipped', text: 'Off. Every step uses its own rules.' } : { what: 'AI', where: 'Local model server', state: 'ok', text: 'Answered in 0.4 s' },
   ],
   estimate: { speed: 6.67, encoder: 'h264_nvenc' },

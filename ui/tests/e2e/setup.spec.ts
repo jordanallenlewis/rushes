@@ -68,9 +68,10 @@ test('choosing in every step, then the check says what ran where', async ({ page
   await expect(sheet).toBeHidden();
 });
 
-test('the settings page changes the same choices and releases the GPU', async ({ page }) => {
-  await page.goto('#/settings');
-  const keep = page.getByRole('switch', { name: KEEP });
+test('the Hardware screen and the settings change the same choices, and the GPU can be released', async ({ page }) => {
+  await page.goto('#/hardware');
+  const details = page.getByRole('complementary', { name: 'Device' });
+  const keep = details.getByRole('switch', { name: KEEP });
   await expect(keep).toHaveAttribute('aria-checked', 'true'); // the test before this one chose the studio
   await keep.click();
   await expect(page.getByText('The GPU is reserved now for the open studio.')).toHaveCount(0);
@@ -79,10 +80,11 @@ test('the settings page changes the same choices and releases the GPU', async ({
   await expect(keep).toBeFocused();
   await page.getByRole('button', { name: 'Release the GPU' }).click();
   await expect(page.getByText('Released. Nothing was stopped.')).toBeVisible();
-  await page.getByRole('button', { name: 'Use this: OpenAI API' }).click();
+  await page.goto('#/settings/ai');
+  await page.getByRole('switch', { name: 'Use OpenAI API' }).click();
   await expect(page.getByLabel('Model name')).toBeFocused();
   await page.getByLabel('Model name').fill('demo-large');
-  await page.getByRole('button', { name: 'Use OpenAI API' }).click();
+  await page.getByRole('button', { name: 'Use OpenAI API', exact: true }).click();
   await expect(page.locator('[data-service="provider:openai"]')).toContainText('In use');
   await page.getByRole('button', { name: 'Use this: No AI' }).click();
   await expect(page.locator('[data-service="none"]')).toContainText('In use');

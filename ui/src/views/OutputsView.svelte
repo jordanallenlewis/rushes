@@ -5,7 +5,7 @@
   // A run still going shows what exists so far and keeps looking.
   import { onMount, tick } from 'svelte';
   import { app } from '../lib/app.svelte';
-  import { commands, showKeys } from '../lib/commands.svelte';
+  import { commands } from '../lib/commands.svelte';
   import { dragOut, nativeShell } from '../lib/platform';
   import { shell } from '../lib/shell.svelte';
   import type { Session } from '../lib/session.svelte';
@@ -220,7 +220,7 @@
     ]);
     return () => { clearInterval(timer); off(); shell.slots = {}; };
   });
-  const exportKeys = showKeys('Mod+E')[0];
+  const exportKeys = $derived(commands.shown('outputs.export', 'Mod+E'));
 </script>
 
 <svelte:window onpointerdown={(e) => { if (exporting && !(e.target as Element).closest('.export')) closeExport(false); }} />

@@ -2,11 +2,13 @@
 import { ApiError, Client } from './api';
 import type { Capabilities } from './types';
 
-export type View = 'takes' | 'new' | 'setup' | 'settings' | 'run' | 'review' | 'outputs';
+export type View = 'takes' | 'new' | 'setup' | 'settings' | 'hardware' | 'run' | 'review' | 'outputs';
 export interface Route {
   view: View;
   take: string | null;
   profile: string;
+  /** The part of the settings that is open (#/settings/appearance). */
+  section?: string;
 }
 
 export function parseHash(hash: string): Route {
@@ -18,8 +20,10 @@ export function parseHash(hash: string): Route {
   }
   if (parts[0] === 'new') return { view: 'new', take: parts[1] || null, profile: 'talking-head' };
   if (parts[0] === 'setup') return { view: 'setup', take: null, profile: 'talking-head' };
-  // #/ai is the settings page's AI part (and all of it on a serve without the setup)
-  if (parts[0] === 'settings' || parts[0] === 'ai') return { view: 'settings', take: null, profile: 'talking-head' };
+  if (parts[0] === 'hardware') return { view: 'hardware', take: null, profile: 'talking-head' };
+  // #/ai is the AI part of the settings (and all of them on a serve without the setup)
+  if (parts[0] === 'ai') return { view: 'settings', take: null, profile: 'talking-head', section: 'ai' };
+  if (parts[0] === 'settings') return { view: 'settings', take: null, profile: 'talking-head', section: parts[1] || undefined };
   if (parts[0] === 'take' && parts[1]) {
     const view = parts[3] === 'review' ? 'review' : parts[3] === 'outputs' ? 'outputs' : 'run';
     return { view, take: parts[1], profile: parts[2] || 'talking-head' };
@@ -29,7 +33,8 @@ export function parseHash(hash: string): Route {
 
 export function hashFor(r: Partial<Route>): string {
   if (r.view === 'new') return r.take ? `#/new/${encodeURIComponent(r.take)}` : '#/new';
-  if (r.view === 'setup' || r.view === 'settings') return `#/${r.view}`;
+  if (r.view === 'settings') return r.section ? `#/settings/${encodeURIComponent(r.section)}` : '#/settings';
+  if (r.view === 'setup' || r.view === 'hardware') return `#/${r.view}`;
   if (!r.take || r.view === 'takes') return '#/';
   return `#/take/${encodeURIComponent(r.take)}/${encodeURIComponent(r.profile ?? 'talking-head')}/${r.view ?? 'run'}`;
 }

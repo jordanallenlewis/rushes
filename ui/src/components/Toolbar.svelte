@@ -3,14 +3,14 @@
   // you are (the sidebar toggle and the breadcrumbs), the views of this place in the centre, and at the end the one
   // main action and a "more" menu.
   import type { Snippet } from 'svelte';
-  import { showKeys } from '../lib/commands.svelte';
+  import { commands } from '../lib/commands.svelte';
   import { DRAG } from '../lib/platform';
   import { shell } from '../lib/shell.svelte';
   import Icon from './Icon.svelte';
 
   export interface Crumb { label: string; href?: string; title?: string; testid?: string }
   let { crumbs, label = 'Where you are', tail, centre, trailing }: { crumbs: Crumb[]; label?: string; tail?: Snippet; centre?: Snippet; trailing?: Snippet } = $props();
-  const keys = showKeys('Mod+\\')[0];
+  const keys = $derived(commands.shown('view.sidebar', 'Mod+\\'));
 </script>
 
 <header class="toolbar" {...{ [DRAG]: '' }}>

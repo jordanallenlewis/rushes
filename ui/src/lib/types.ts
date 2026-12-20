@@ -41,6 +41,10 @@ export interface Capabilities {
   setup?: boolean;
   /** Run bodies take `hardware.where.<stage>` in `set`: "Where steps run" picks a device per heavy stage (#93). */
   stage_devices?: boolean;
+  /** GET /api/hardware/live: each device's meters and its last jobs, sampled about once a second. */
+  hardware_live?: boolean;
+  /** POST /api/hardware/worker and /api/hardware/worker/test: add a worker by its address from the studio. */
+  workers?: boolean;
 }
 
 /** GET /api/ai: what a profile's [llm] could use. Report only; a key is "set or not", never its value. */
@@ -74,6 +78,19 @@ export interface Hardware {
   /** `known` false: this GPU's driver does not report other programs. */
   programs: { known: boolean; big: { pid: number; name: string; mib: number }[] };
 }
+/** GET /api/hardware/live. A device is a GPU's id, "cpu" or "worker"; a number the device does not report is null. */
+export interface DeviceLive {
+  id: string; state: 'ready' | 'busy' | 'offline';
+  /** What it is busy with, as a step's name ("Matting"). */
+  doing: string | null;
+  /** Unix seconds since when it has been offline. */
+  since: number | null;
+  used_mib: number | null; total_mib: number | null; util: number | null; temp_c: number | null;
+}
+export interface DeviceJob { what: string; project: string; seconds: number; ended: number; }
+export interface HardwareLive { at: number; devices: DeviceLive[]; jobs: Record<string, DeviceJob[]>; }
+/** POST /api/hardware/worker/test: one request to the worker's address; no footage is sent. */
+export interface WorkerTest { ok: boolean; name: string; memory_gb: number | null; ms: number | null; message: string; }
 export interface HardwareChoice { gpu: boolean; worker: boolean; reserve: 'run' | 'studio'; }
 /** POST /api/setup/check: what ran where. `estimate` holds only a speed measured by this check. */
 export interface SetupCheck {

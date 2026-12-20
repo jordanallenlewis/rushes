@@ -3,7 +3,7 @@
   import { app } from '../lib/app.svelte';
   import { deviceSet } from '../lib/stageDevices.svelte';
   import { Session } from '../lib/session.svelte';
-  import { commands, showKeys } from '../lib/commands.svelte';
+  import { commands } from '../lib/commands.svelte';
   import { shell } from '../lib/shell.svelte';
   import { autonomy, runRequestFor } from '../lib/autonomy.svelte';
   import { interrupted } from '../lib/runs';
@@ -43,9 +43,9 @@
   let menu = $state<HTMLDivElement>();
   let confirmState = $state<null | { title: string; message: string; confirmLabel: string; cancelLabel?: string; destructive?: boolean; action: () => void }>(null);
   const inspectorOpen = $derived(shell.inspector());
-  const inspectorKeys = showKeys('Mod+Alt+I')[0];
-  const undoKeys = showKeys('Mod+Z')[0];
-  const redoKeys = showKeys('Mod+Shift+Z')[0];
+  const inspectorKeys = $derived(commands.shown('panel.inspector', 'Mod+Alt+I'));
+  const undoKeys = $derived(commands.shown('review.undo', 'Mod+Z'));
+  const redoKeys = $derived(commands.shown('review.redo', 'Mod+Shift+Z'));
   const onReview = $derived(app.route.view === 'review' && !s.loadError);
   const onOutputs = $derived(app.route.view === 'outputs' && !s.loadError);
   // the open view's own toolbar actions; a phone has no room for them up there, and the view shows them itself

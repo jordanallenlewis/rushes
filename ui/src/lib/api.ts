@@ -29,6 +29,8 @@ import type {
   AiTestResult,
   Hardware,
   HardwareChoice,
+  HardwareLive,
+  WorkerTest,
   SetupCheck,
 } from './types';
 
@@ -146,6 +148,8 @@ export class Client {
       ai_services: caps.ai_services === true,
       setup: caps.setup === true,
       stage_devices: caps.stage_devices === true,
+      hardware_live: caps.hardware_live === true,
+      workers: caps.workers === true,
     };
   }
   takes(): Promise<Take[]> {
@@ -221,6 +225,16 @@ export class Client {
   }
   chooseHardware(choice: Partial<HardwareChoice>): Promise<Hardware> {
     return this.post<Hardware>('api/hardware', choice);
+  }
+  hardwareLive(): Promise<HardwareLive> {
+    return this.get<HardwareLive>('api/hardware/live');
+  }
+  workerTest(url: string): Promise<WorkerTest> {
+    return this.post<WorkerTest>('api/hardware/worker/test', { url });
+  }
+  /** Use the worker at this address from now on (it replaces the one before). */
+  addWorker(url: string): Promise<Hardware> {
+    return this.post<Hardware>('api/hardware/worker', { url });
   }
   /** Give up every GPU reservation on this computer; stops no run. */
   releaseHardware(): Promise<{ released: string[]; kept: string[] }> {

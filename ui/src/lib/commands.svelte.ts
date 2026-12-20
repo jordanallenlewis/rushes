@@ -42,6 +42,51 @@ export type Scope = 'app' | 'project' | 'view';
 const NEAR: Record<Scope, number> = { app: 0, project: 1, view: 2 };
 export interface Listed extends Command {
   scope: Scope;
+  /** The keys the command came with, when the user gave it others. */
+  defaultKeys?: string;
+}
+
+/**
+ * Where a shortcut acts: everywhere (`app`), in an open project (`project`), or on one screen. Two commands can share a
+ * key when they never act at the same time.
+ */
+export type Where = 'app' | 'project' | 'projects' | 'run' | 'review' | 'outputs';
+/** A keyed command of a screen, known before the screen is opened: the Shortcuts settings list and rebind it. */
+export interface Known {
+  id: string;
+  title: string;
+  group: string;
+  keys: string;
+  where: Where;
+  /** Its keys say which way it goes (left or right): they cannot be changed. */
+  fixed?: boolean;
+}
+export interface ShortcutRow extends Known {
+  defaultKeys: string;
+  changed: boolean;
+}
+const IN_PROJECT: Where[] = ['run', 'review', 'outputs'];
+/** True when two shortcuts can be asked for on the same screen. */
+export function overlap(a: Where, b: Where): boolean {
+  if (a === b || a === 'app' || b === 'app') return true;
+  return (a === 'project' && IN_PROJECT.includes(b)) || (b === 'project' && IN_PROJECT.includes(a));
+}
+
+export const KEYS_STORE = 'rushes.keys';
+function readBound(): Record<string, string> {
+  try {
+    const v: unknown = JSON.parse(localStorage.getItem(KEYS_STORE) ?? '{}');
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return {};
+    return Object.fromEntries(Object.entries(v as Record<string, unknown>).filter((e): e is [string, string] => typeof e[1] === 'string'));
+  } catch {
+    return {}; // storage blocked or not JSON: every command keeps its own keys
+  }
+}
+const MODIFIERS = ['Shift', 'Control', 'Alt', 'Meta', 'AltGraph', 'CapsLock'];
+/** The registry's name for a key press that can be a shortcut; '' for a modifier alone and for Tab and Escape. */
+export function bindable(e: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey'> & { code?: string }, mac = isMac): string {
+  if (MODIFIERS.includes(e.key) || e.key === 'Tab' || e.key === 'Escape' || e.key === 'Dead' || e.key === 'Unidentified') return '';
+  return keyName(e, mac);
 }
 
 /** One row of the palette in a prefix mode (# projects, @ decisions, ? help). */
@@ -154,6 +199,9 @@ class Registry {
   /** The palette: open or not, and what it opens with ("" for commands, or a prefix). */
   open = $state(false);
   seed = $state('');
+  /** Shortcuts the user changed: a command's id to its keys ("" for none). Kept for this browser or app window. */
+  private bound = $state.raw<Record<string, string>>(readBound());
+  private known = $state.raw<Known[]>([]);
   private returnTo: HTMLElement | null = null;
 
   /** Add commands until the returned function is called. The nearer scope wins an id or a key; in one scope, the later set. */
@@ -180,7 +228,8 @@ class Registry {
       for (const c of set.list) {
         if (seen.has(c.id)) continue;
         seen.add(c.id);
-        out.push({ ...c, scope: set.scope });
+        const keys = this.bound[c.id];
+        out.push(keys === undefined ? { ...c, scope: set.scope } : { ...c, scope: set.scope, keys: keys || undefined, defaultKeys: c.keys });
       }
     }
     return out;
@@ -207,6 +256,59 @@ class Registry {
   get menus(): { menu: Menu; items: Listed[] }[] {
     const order: Menu[] = ['File', 'Edit', 'View', 'Run', 'Window', 'Help'];
     return order.map((menu) => ({ menu, items: this.all.filter((c) => c.menu === menu) })).filter((m) => m.items.length);
+  }
+
+  /** The keyed commands of the screens that are not open (the app's own are always registered). */
+  declare(list: Known[]): void {
+    this.known = list;
+  }
+  /** Every shortcut of the app, also of the screens that are not open: the app's own first, then screen by screen. */
+  get shortcuts(): ShortcutRow[] {
+    const rows = new Map<string, Known>();
+    for (const set of this.sets) if (set.scope === 'app') for (const c of set.list) if (c.keys && c.keys !== 'Escape') rows.set(c.id, { id: c.id, title: c.title, group: c.group, keys: c.keys, where: 'app' });
+    for (const k of this.known) rows.set(k.id, k);
+    return [...rows.values()].map((k) => {
+      const keys = this.bound[k.id];
+      return { ...k, keys: keys ?? k.keys, defaultKeys: k.keys, changed: keys !== undefined && keys !== k.keys };
+    });
+  }
+  /** The other shortcut that already answers to this key where `id` acts, if there is one. */
+  taken(id: string, key: string): ShortcutRow | null {
+    const rows = this.shortcuts;
+    const me = rows.find((r) => r.id === id);
+    if (!me) return null;
+    return rows.find((r) => r.id !== id && overlap(me.where, r.where) && r.keys.split(' / ').includes(key)) ?? null;
+  }
+  /** Give a command other keys ("" for none); null gives it its own keys back. */
+  rebind(id: string, keys: string | null): void {
+    const next = { ...this.bound };
+    if (keys === null) delete next[id];
+    else next[id] = keys;
+    this.setBound(next);
+  }
+  /** Take one key away from a command and keep its others (the key goes to another command). */
+  unbind(id: string, key: string): void {
+    const row = this.shortcuts.find((r) => r.id === id);
+    if (row) this.rebind(id, row.keys.split(' / ').filter((k) => k !== key).join(' / '));
+  }
+  /** A command's first shortcut as it is shown ("Ctrl+E"), with the user's change applied; '' when it has none. */
+  shown(id: string, own: string): string {
+    return showKeys(this.bound[id] ?? own)[0] ?? '';
+  }
+  get rebound(): number {
+    return this.shortcuts.filter((r) => r.changed).length;
+  }
+  resetKeys(): void {
+    this.setBound({});
+  }
+  private setBound(next: Record<string, string>): void {
+    this.bound = next;
+    try {
+      if (Object.keys(next).length) localStorage.setItem(KEYS_STORE, JSON.stringify(next));
+      else localStorage.removeItem(KEYS_STORE);
+    } catch {
+      /* not saved: it still applies to this page */
+    }
   }
 
   /** Handle a key press: the newest command bound to it that can run now. */

@@ -3,7 +3,7 @@
   // at the foot the runs that are going and help. It folds to a rail of icons; a phone gets the same list as a sheet.
   import { onMount } from 'svelte';
   import { app } from '../lib/app.svelte';
-  import { commands, showKeys } from '../lib/commands.svelte';
+  import { commands } from '../lib/commands.svelte';
   import { projectState } from '../lib/home';
   import { DRAG } from '../lib/platform';
   import { projectName } from '../lib/projects';
@@ -14,7 +14,8 @@
   import MobileSheet from './MobileSheet.svelte';
 
   const RECENT = 8;
-  const settings = $derived(app.caps.setup ? { href: '#/settings', label: 'Settings' } : app.caps.ai_services ? { href: '#/ai', label: 'AI services' } : null);
+  // the settings exist on every server: the appearance and the shortcuts are this window's own
+  const settings = { href: '#/settings', label: 'Settings' };
   const recent = $derived(
     shell.takes
       .filter((t) => !t.hidden)
@@ -30,11 +31,11 @@
       .slice(0, RECENT),
   );
   const going = $derived(shell.running.length);
-  const paletteKeys = showKeys('Mod+K')[0];
-  const tasksKeys = showKeys('Mod+9')[0];
+  const paletteKeys = $derived(commands.shown('palette.toggle', 'Mod+K'));
+  const tasksKeys = $derived(commands.shown('tasks.open', 'Mod+9'));
 
   onMount(() => shell.watch());
-  const onProjects = $derived(app.route.view === 'takes' || (!app.route.take && app.route.view !== 'new' && app.route.view !== 'settings' && app.route.view !== 'setup'));
+  const onProjects = $derived(app.route.view === 'takes' || (!app.route.take && app.route.view !== 'new' && app.route.view !== 'settings' && app.route.view !== 'hardware' && app.route.view !== 'setup'));
 </script>
 
 {#snippet nav(sheet: boolean)}
@@ -50,6 +51,7 @@
       </ul>
     {/if}
     <span class="grow"></span>
+    {#if app.caps.setup}<a class="row" href="#/hardware" aria-current={app.route.view === 'hardware' ? 'page' : undefined} title={shell.rail && !sheet ? 'Hardware' : undefined} onclick={() => (shell.navOpen = false)}><Icon name="chip" /><span class="txt">Hardware</span></a>{/if}
     {#if settings}<a class="row" href={settings.href} aria-current={app.route.view === 'settings' ? 'page' : undefined} title={shell.rail && !sheet ? settings.label : undefined} onclick={() => (shell.navOpen = false)}><Icon name="settings" /><span class="txt">{settings.label}</span></a>{/if}
     <button class="row" data-command="help.shortcuts" title={shell.rail && !sheet ? 'Keyboard shortcuts' : undefined} onclick={() => { shell.navOpen = false; app.sheet = true; }}><Icon name="keyboard" /><span class="txt">Keyboard shortcuts</span></button>
     <button class="row" data-command="help.open" title={shell.rail && !sheet ? 'Help' : undefined} onclick={() => { shell.navOpen = false; commands.toggle('?'); }}><Icon name="question" /><span class="txt">Help</span></button>

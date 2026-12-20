@@ -30,7 +30,7 @@ test.describe('theme', () => {
 
   test('the theme setting applies at once, with the keyboard too, and is kept', async ({ page }) => {
     await page.emulateMedia({ colorScheme: 'dark' });
-    await page.goto('#/settings');
+    await page.goto('#/settings/appearance');
     const group = page.getByRole('radiogroup', { name: 'Theme' });
     await expect(group.getByRole('radio', { name: 'System' })).toBeChecked();
     // under 100 ms, no reload: the click handler has set the attribute before it returns
@@ -93,7 +93,7 @@ test.describe('theme', () => {
   });
 
   test('higher contrast and comfortable density are one switch each', async ({ page }) => {
-    await page.goto('#/settings');
+    await page.goto('#/settings/appearance');
     const line = () => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--c-line').trim());
     const before = await line();
     await page.getByRole('switch', { name: 'Higher contrast' }).click();
@@ -213,7 +213,7 @@ test.describe('command palette', () => {
   });
 
   test('# lists the projects and opens one; Ctrl+P starts there', async ({ page }) => {
-    await page.goto('#/settings');
+    await page.goto('#/settings/appearance');
     await expect(page.getByRole('radiogroup', { name: 'Theme' })).toBeVisible();
     await page.keyboard.press('Control+p');
     await expect(field(page)).toHaveValue('#');
@@ -276,7 +276,7 @@ test.describe('command palette', () => {
     await expect(page.getByRole('dialog', { name: 'Keyboard shortcuts' })).toHaveCount(0);
   });
 
-  for (const path of ['', '#/settings', '#/take/sample-take/talking-head/run', '#/take/sample-take/talking-head/review', '#/take/sample-take/talking-head/outputs']) {
+  for (const path of ['', '#/settings', '#/hardware', '#/take/sample-take/talking-head/run', '#/take/sample-take/talking-head/review', '#/take/sample-take/talking-head/outputs']) {
     test(`every button that names a command has it in the registry: ${path || 'home'}`, async ({ page }) => {
       await page.goto(path);
       await expect(page.locator('#app button').first()).toBeVisible();

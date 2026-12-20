@@ -59,6 +59,8 @@ class Shell {
   /** Every run the server knows of, going or over: the tasks popover lists the day's. */
   runs = $state.raw<Run[]>([]);
   tasksOpen = $state(false);
+  /** What a command asked the Hardware screen for, when it was not the open screen yet. */
+  hardwareAsk = $state<'add-worker' | 'gpu' | null>(null);
   /** What the open view puts into the project's chrome: its own actions in the toolbar, the inspector's Item tab. */
   slots = $state.raw<{ actions?: Snippet; item?: Snippet }>({});
   private users = 0;

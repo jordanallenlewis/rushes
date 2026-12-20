@@ -3,11 +3,13 @@
   import { app, type Toast } from './lib/app.svelte';
   import { appCommands, helpProvider, projectProvider } from './lib/appCommands.svelte';
   import { commands } from './lib/commands.svelte';
+  import { SCREEN_SHORTCUTS } from './lib/shortcutCatalog';
   import { markPlatform } from './lib/platform';
   import { shell } from './lib/shell.svelte';
   import Takes from './views/Takes.svelte';
   import TakeShell from './views/TakeShell.svelte';
   import NewProject from './views/NewProject.svelte';
+  import Hardware from './views/Hardware.svelte';
   import Settings from './views/Settings.svelte';
   import Setup from './views/Setup.svelte';
   import CommandPalette from './components/CommandPalette.svelte';
@@ -19,6 +21,7 @@
 
   onMount(() => {
     void app.init();
+    commands.declare(SCREEN_SHORTCUTS);
     const off = [markPlatform(), shell.init(), commands.register(appCommands(), 'app'), commands.provide('#', projectProvider()), commands.provide('?', helpProvider())];
     return () => off.forEach((f) => f());
   });
@@ -43,6 +46,8 @@
         {#key app.route.take ?? ''}<NewProject take={app.route.take} />{/key}
       {:else if app.route.view === 'settings'}
         <Settings />
+      {:else if app.route.view === 'hardware'}
+        <Hardware />
       {:else if app.route.view === 'takes' || !app.route.take}
         <!-- the first-run sheet (#/setup) lies over the project list -->
         <Takes behind={app.route.view === 'setup'} />

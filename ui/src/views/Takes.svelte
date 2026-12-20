@@ -3,7 +3,7 @@
   // project's picture skims through its frames under the pointer. Footage dropped anywhere here starts a project.
   import { onMount } from 'svelte';
   import { app } from '../lib/app.svelte';
-  import { commands, showKeys } from '../lib/commands.svelte';
+  import { commands } from '../lib/commands.svelte';
   import type { Status, Take, TrashEntry } from '../lib/types';
   import { ago, leadRun, runTime, type RunRow } from '../lib/runs';
   import { DOCS_URL, FIRST_VIDEO_URL, HOME_FILTERS, fmtBytes, homeLayout, inFilter, profileName, projectState, stateTone, type HomeFilter, type HomeLayout, type ProjectState } from '../lib/home';
@@ -131,7 +131,7 @@
     e.preventDefault(); over = false;
     void projectFromFiles([...(e.dataTransfer?.files ?? [])]);
   }
-  const newKeys = showKeys('Mod+N')[0];
+  const newKeys = $derived(commands.shown('project.new', 'Mod+N'));
 </script>
 
 {#snippet trailing()}
