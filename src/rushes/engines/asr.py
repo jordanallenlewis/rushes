@@ -30,7 +30,6 @@ import functools
 import importlib.util
 import os
 import sys
-import types
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -246,7 +245,8 @@ def faster_whisper(req: AsrReq, ctx: EngineCtx) -> AsrRes:
             "hotwords": req.hotwords,
         }
         batched = req.batched == "on" or (req.batched == "auto" and device == "cuda")
-        if not batched:  # the batched pipeline has no hallucination_silence_threshold (upstream sets it to None)
+        clips = speech_clips(samples) if batched else []
+        if not clips:  # the batched pipeline has no hallucination_silence_threshold (upstream sets it to None)
             opts["hallucination_silence_threshold"] = HALLUCINATION_SILENCE_S
         if ctx.diagnostics is not None:  # what ran: never the prompt's or the hotwords' text
             flags = {k: v for k, v in opts.items() if k not in ("initial_prompt", "hotwords")} | {
@@ -255,17 +255,12 @@ def faster_whisper(req: AsrReq, ctx: EngineCtx) -> AsrRes:
             }
             ctx.diagnostics({"ran": {"component": "faster-whisper", "model": req.model, "device": device,
                                      "compute_type": ctype, "flags": flags}})  # fmt: skip
-        if batched:
+        if clips:
             from faster_whisper import BatchedInferencePipeline  # noqa: PLC0415
 
-            clips = speech_clips(samples)
             decode = f"batched: {len(clips)} clips"
             ctx.log(f"faster-whisper {decode} of at most {CLIP_MAX_S:g} s, batch {BATCH_SIZE}")
-            segs, info = (
-                BatchedInferencePipeline(model).transcribe(samples, clip_timestamps=clips, batch_size=BATCH_SIZE, **opts)
-                if clips
-                else ([], types.SimpleNamespace(language=req.language))
-            )
+            segs, info = BatchedInferencePipeline(model).transcribe(samples, clip_timestamps=clips, batch_size=BATCH_SIZE, **opts)
         else:
             decode = "sequential"
             segs, info = model.transcribe(samples, **opts)

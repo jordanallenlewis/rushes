@@ -71,3 +71,18 @@ def test_show_word_keeps_a_keyword_in_its_accent_colour():
 
 def test_entrance_without_an_animation_is_empty():
     assert entrance({"animate": "none"}, 960, 980, 54) == ("", 0)
+
+
+def test_word_mode_keeps_words_on_the_same_frame():
+    cap = _cap(show="word")
+    chunks = [[[0, 0.01, "Do"], [0.01, 0.02, "not"], [0.02, 1, "go"]]]
+    events = build_subs(chunks, {"captions": cap, "brand": BRAND}, 1920, 1080).events
+    assert [e.plaintext for e in events] == ["Do", "not", "go"]
+    assert all(e.start < e.end for e in events)
+    assert all(a.end <= b.start for a, b in zip(events, events[1:]))
+
+
+def test_word_mode_merges_when_only_one_frame_fits():
+    chunks = [[[0, 0.01, "Do"], [0.01, 0.02, "not"], [0.02, 0.03, "go"]]]
+    subs = build_subs(chunks, {"captions": _cap(show="word"), "brand": BRAND}, 1920, 1080, runtime=1 / 30)
+    assert [e.plaintext for e in subs.events] == ["Do not go"]
