@@ -488,7 +488,9 @@ class Ctx:
                     from .hardware import detect  # noqa: PLC0415
 
                     # hardware.encode picks the encoder apart from hardware.accel (ADR 0020): probe unless it says cpu
-                    self._shared["caps"] = detect(probe_encoders=self.p("hardware.encode", "auto") != "cpu")
+                    self._shared["caps"] = detect(
+                        probe_encoders=self.p("hardware.encode", "auto") != "cpu", accel=str(self.p("hardware.accel", "auto"))
+                    )
             self._caps = self._shared["caps"]
         return self._caps
 

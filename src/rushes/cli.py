@@ -648,7 +648,6 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     from .models import CORE_CMD  # noqa: PLC0415
     from .profiles import load  # noqa: PLC0415
 
-    caps = detect(probe_encoders=True)
     accel, encode = args.accel or "auto", "auto"
     try:  # the encoder the render will use: hardware.encode apart from accel (ADR 0020, finding 23)
         chosen = load(args.profile or "talking-head")
@@ -656,6 +655,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         encode = str(chosen.get("hardware.encode", "auto") or "auto")
     except ProfileError:
         pass
+    caps = detect(probe_encoders=True, accel=accel)
     enc = delivery_encoder(encode, accel, "h264", caps)
     plan = {
         "render/shorts encode": f"{enc[1]} ({enc[0]})",

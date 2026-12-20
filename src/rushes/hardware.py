@@ -106,15 +106,16 @@ def render_node() -> str | None:
     return str(nodes[0]) if nodes else None
 
 
-def detect(probe_encoders: bool = True) -> dict:
-    """Everything `rushes doctor` reports. Cheap except the optional live encoder probe (cached per ffmpeg build)."""
+def detect(probe_encoders: bool = True, accel: str = "auto") -> dict:
+    """Everything `rushes doctor` reports. Cheap except the optional live encoder probe (cached per ffmpeg build).
+    ``accel`` is the profile's ``hardware.accel``: with ``cpu`` the Vulkan driver is not asked at all."""
     from .compute import available_cores  # noqa: PLC0415
 
     sysname, mach = platform.system(), platform.machine()
     vendors = _pci_vendors()
     gpus: dict[str, dict] = {}
     if which("nvidia-smi"):
-        q = _cmd(["nvidia-smi", "--query-gpu=name,driver_version,memory.total", "--format=csv,noheader"]).strip()
+        q = _cmd_bounded(["nvidia-smi", "--query-gpu=name,driver_version,memory.total", "--format=csv,noheader"]).strip()
         if q and "failed" not in q.lower():
             gpus["nvidia"] = {"devices": [x.strip() for x in q.splitlines()]}
     if "0x10de" in vendors and "nvidia" not in gpus:
@@ -122,7 +123,7 @@ def detect(probe_encoders: bool = True) -> dict:
     if "0x1002" in vendors:
         info: dict = {"devices": ["AMD GPU"]}
         if which("rocminfo"):
-            names = re.findall(r"Marketing Name:\s+(.+)", _cmd(["rocminfo"]))
+            names = re.findall(r"Marketing Name:\s+(.+)", _cmd_bounded(["rocminfo"]))
             info["rocm"] = True
             if names:
                 info["devices"] = sorted(set(n.strip() for n in names if "CPU" not in n))
@@ -131,7 +132,8 @@ def detect(probe_encoders: bool = True) -> dict:
         gpus["intel"] = {"devices": ["Intel GPU"]}
     if sysname == "Darwin":
         gpus["apple"] = {"devices": [f"Apple {mach}"], "metal": mach == "arm64"}
-    vulkan = bool(which("vulkaninfo")) and "deviceName" in _cmd(["vulkaninfo", "--summary"])
+    # a wedged GPU driver holds vulkaninfo in the kernel for good: never wait for it, and never ask when the GPU is off
+    vulkan = accel != "cpu" and bool(which("vulkaninfo")) and "deviceName" in _cmd_bounded(["vulkaninfo", "--summary"])
 
     ff = {"present": bool(which("ffmpeg"))}
     if ff["present"]:

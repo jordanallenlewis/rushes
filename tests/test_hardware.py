@@ -268,7 +268,9 @@ def test_ort_session_accepts_requested_provider_and_cpu(monkeypatch, tmp_path):
 
 @pytest.mark.skipif(importlib.util.find_spec("onnxruntime") is None, reason="needs the matte extra (onnxruntime)")
 def test_doctor_json_carries_stage_plan(capsys, monkeypatch):
-    monkeypatch.setattr(hardware, "detect", lambda probe_encoders=True: dict(CPU_ONLY, tools={"ffmpeg": "/x/ffmpeg"}, python={}))
+    monkeypatch.setattr(
+        hardware, "detect", lambda probe_encoders=True, **_: dict(CPU_ONLY, tools={"ffmpeg": "/x/ffmpeg"}, python={})
+    )
     main(["doctor", "--json"])
     env = json.loads(capsys.readouterr().out)
     assert env["data"]["stage_plan"]["matte"]["backend"] == "cpu"
@@ -277,7 +279,9 @@ def test_doctor_json_carries_stage_plan(capsys, monkeypatch):
 
 
 def test_doctor_bad_profile_is_a_warning_not_a_crash(capsys, monkeypatch):
-    monkeypatch.setattr(hardware, "detect", lambda probe_encoders=True: dict(CPU_ONLY, tools={"ffmpeg": "/x/ffmpeg"}, python={}))
+    monkeypatch.setattr(
+        hardware, "detect", lambda probe_encoders=True, **_: dict(CPU_ONLY, tools={"ffmpeg": "/x/ffmpeg"}, python={})
+    )
     main(["doctor", "--json", "--profile", "no-such-profile"])
     env = json.loads(capsys.readouterr().out)
     assert env["ok"] is True and env["data"]["caps"]["cpu_count"] == 8
@@ -353,15 +357,53 @@ def test_budget_inside_a_cgroup_is_sixty_percent_of_the_cgroup_limit(tmp_path, m
     assert hardware.memory_source()[1] == "host RAM"
 
 
+def test_a_wedged_vulkan_driver_never_blocks_detection_and_cpu_never_asks_it(monkeypatch):
+    """#478: `vulkaninfo` on a wedged driver cannot even be killed, so the wait for it is bounded from outside."""
+    import threading
+    import time
+
+    asked, release = [], threading.Event()
+
+    def cmd(args, timeout=10):
+        asked.append(args[0])
+        if args[0] == "vulkaninfo":
+            release.wait(30)  # `subprocess.run` after its kill: waits for a process in state D
+        return ""
+
+    bounded = hardware._cmd_bounded
+    monkeypatch.setattr(hardware, "_cmd", cmd)
+    monkeypatch.setattr(hardware, "_cmd_bounded", lambda args, timeout=10: bounded(args, 0))
+    monkeypatch.setattr(hardware, "which", lambda name: "/x/vulkaninfo" if name == "vulkaninfo" else None)
+    try:
+        t0 = time.monotonic()
+        assert hardware.detect(probe_encoders=False)["vulkan"] is False
+        assert "vulkaninfo" in asked and time.monotonic() - t0 < 15
+        asked.clear()
+        assert hardware.detect(probe_encoders=False, accel="cpu")["vulkan"] is False and "vulkaninfo" not in asked
+    finally:
+        release.set()
+
+
+def test_a_run_tells_detection_its_accel(ctx_factory, monkeypatch):
+    seen = []
+    monkeypatch.setattr(hardware, "detect", lambda **k: seen.append(k) or {})
+    assert ctx_factory(**{"hardware.accel": "cpu", "hardware.encode": "cpu"}).caps == {}
+    assert seen == [{"probe_encoders": False, "accel": "cpu"}]
+
+
 def test_doctor_names_the_cgroup_behind_the_budget(capsys, monkeypatch):
-    monkeypatch.setattr(hardware, "detect", lambda probe_encoders=True: dict(CPU_ONLY, tools={"ffmpeg": "/x/ffmpeg"}, python={}))
+    monkeypatch.setattr(
+        hardware, "detect", lambda probe_encoders=True, **_: dict(CPU_ONLY, tools={"ffmpeg": "/x/ffmpeg"}, python={})
+    )
     monkeypatch.setattr(hardware, "memory_source", lambda *a: (10.0, "cgroup /sys/fs/cgroup/a/memory.high"))
     main(["doctor", "--json"])
     env = json.loads(capsys.readouterr().out)
     assert env["data"]["max_memory_gb"] == pytest.approx(6.0)
     assert env["data"]["memory_limit"] == {"gb": 10.0, "source": "cgroup /sys/fs/cgroup/a/memory.high"}
     monkeypatch.setattr(
-        hardware, "detect", lambda probe_encoders=True: dict(CPU_ONLY, ffmpeg={"present": False}, tools={}, python={}, node="")
+        hardware,
+        "detect",
+        lambda probe_encoders=True, **_: dict(CPU_ONLY, ffmpeg={"present": False}, tools={}, python={}, node=""),
     )
     main(["doctor"])
     out = capsys.readouterr().out
@@ -486,11 +528,13 @@ def test_nvidia_hint_and_a_group_member_without_access(probe_env, monkeypatch):
 def test_doctor_prints_the_device_hint(capsys, monkeypatch):
     hint = "VAAPI unavailable: /dev/dri/renderD128 is not accessible (not in group render): sudo usermod -aG render $USER"
     caps = dict(CPU_ONLY, tools={"ffmpeg": "/x/ffmpeg"}, python={}, gpu_devices=[], device_hints=[hint])
-    monkeypatch.setattr(hardware, "detect", lambda probe_encoders=True: caps)
+    monkeypatch.setattr(hardware, "detect", lambda probe_encoders=True, **_: caps)
     main(["doctor", "--json"])
     env = json.loads(capsys.readouterr().out)
     assert hint in env["warnings"]
-    monkeypatch.setattr(hardware, "detect", lambda probe_encoders=True: dict(caps, ffmpeg={"present": False}, tools={}, node=""))
+    monkeypatch.setattr(
+        hardware, "detect", lambda probe_encoders=True, **_: dict(caps, ffmpeg={"present": False}, tools={}, node="")
+    )
     main(["doctor"])
     assert hint in capsys.readouterr().out
 
