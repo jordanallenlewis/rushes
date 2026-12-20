@@ -1,27 +1,25 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { app } from './lib/app.svelte';
-  import { bindKeys, dispatchKey } from './lib/keys';
+  import { appCommands, helpProvider, projectProvider } from './lib/appCommands.svelte';
+  import { commands } from './lib/commands.svelte';
   import Takes from './views/Takes.svelte';
   import TakeShell from './views/TakeShell.svelte';
   import NewProject from './views/NewProject.svelte';
   import Settings from './views/Settings.svelte';
   import Setup from './views/Setup.svelte';
+  import CommandPalette from './components/CommandPalette.svelte';
   import ShortcutSheet from './components/ShortcutSheet.svelte';
   import Toasts from './components/Toasts.svelte';
 
   onMount(() => {
     void app.init();
-    return bindKeys([
-      { keys: '?', what: 'Show or hide this sheet', group: 'General', run: () => (app.sheet = !app.sheet) },
-      { keys: 'Escape', what: 'Close the sheet or a dialog', group: 'General', run: () => (app.sheet = false) },
-      { keys: 'G', what: 'Go to the take list', group: 'General', run: () => app.go({ view: 'takes', take: null }) },
-      { keys: 'N', what: 'New project', group: 'General', run: () => app.caps.new_take && app.go({ view: 'new', take: null }) },
-    ]);
+    const off = [commands.register(appCommands(), 'app'), commands.provide('#', projectProvider()), commands.provide('?', helpProvider())];
+    return () => off.forEach((f) => f());
   });
 </script>
 
-<svelte:window onkeydown={(e) => dispatchKey(e)} />
+<svelte:window onkeydown={(e) => commands.dispatch(e)} />
 
 <div class="shell">
   {#if app.route.view === 'new'}
@@ -41,6 +39,9 @@
 
 {#if app.sheet}
   <ShortcutSheet onclose={() => (app.sheet = false)} />
+{/if}
+{#if commands.open}
+  <CommandPalette />
 {/if}
 <Toasts />
 

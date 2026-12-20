@@ -3,7 +3,7 @@
   import { app } from '../lib/app.svelte';
   import { deviceSet } from '../lib/stageDevices.svelte';
   import { Session } from '../lib/session.svelte';
-  import { bindKeys } from '../lib/keys';
+  import { commands } from '../lib/commands.svelte';
   import { autonomy, runRequestFor } from '../lib/autonomy.svelte';
   import { interrupted } from '../lib/runs';
   import { summarize } from '../lib/runState';
@@ -76,14 +76,18 @@
   onMount(() => {
     s.open(); runs.open();
     const timer = setInterval(() => (now = Date.now() / 1000), 30_000);
-    const unbind = bindKeys([
-      { keys: '1', what: 'Run view', group: 'General', run: () => app.go({ view: 'run' }) },
-      { keys: '2', what: 'Review view', group: 'General', run: () => app.go({ view: 'review' }) },
-      { keys: '3', what: 'Outputs: everything the run made', group: 'General', run: () => app.go({ view: 'outputs' }) },
-      { keys: 'I', what: 'Show or hide the agent panel', group: 'General', run: () => (app.agentOpen = !app.agentOpen) },
-      { keys: 'P', what: 'Pause or resume this run', group: 'Run', run: () => void confirmKeyControl() },
-      { keys: 'O', what: 'Open the output folder', group: 'Run', run: () => (app.caps.open_folder ? void openOut() : undefined) },
-    ]);
+    const unbind = commands.register([
+      { id: 'view.run', title: 'Run view', group: 'Project', keys: '1', icon: 'gauge', menu: 'View', aliases: ['progress'], run: () => app.go({ view: 'run' }) },
+      { id: 'view.review', title: 'Review view', group: 'Project', keys: '2', icon: 'eye', menu: 'View', aliases: ['decisions', 'notes'], run: () => app.go({ view: 'review' }) },
+      { id: 'view.outputs', title: 'Outputs: everything the run made', group: 'Project', keys: '3', icon: 'film', menu: 'View', aliases: ['export', 'video', 'files', 'thumbnails'], run: () => app.go({ view: 'outputs' }) },
+      { id: 'panel.agent', title: 'Show or hide the agent panel', group: 'Project', keys: 'I', icon: 'bot', menu: 'View', aliases: ['inspector', 'assistant', 'sidebar'], run: () => (app.agentOpen = !app.agentOpen) },
+      { id: 'run.start', get title() { return hasRun ? (run.ended ? 'Run again' : 'Run from the start') : 'Start the run'; }, group: 'Run', icon: 'play', menu: 'Run', aliases: ['render', 'go', 'restart'], when: () => !s.active && !s.loadError, run: () => void startFromHeader() },
+      { id: 'run.pause', get title() { return paused ? 'Resume this run' : 'Pause this run'; }, group: 'Run', keys: 'P', icon: 'pause', menu: 'Run', when: () => !!s.active, run: () => void confirmKeyControl() },
+      { id: 'run.cancel', title: 'Cancel this run', group: 'Run', icon: 'stop', menu: 'Run', aliases: ['stop', 'abort'], when: () => !!s.active, run: () => cancelRun() },
+      { id: 'run.open-folder', title: 'Open the output folder', group: 'Run', keys: 'O', icon: 'folder', menu: 'File', aliases: ['reveal', 'finder', 'explorer', 'files'], when: () => !!app.caps.open_folder, run: () => void openOut() },
+      { id: 'project.rename', title: 'Rename project', group: 'Project', icon: 'pencil', menu: 'File', when: () => !!app.caps.projects && !!row, run: () => (renaming = true) },
+      { id: 'project.delete', title: 'Delete project…', group: 'Project', icon: 'trash', menu: 'File', aliases: ['remove', 'trash'], when: () => !!app.caps.projects && !!row, run: () => (deleting = true) },
+    ], 'project');
     return () => { clearInterval(timer); unbind(); s.close(); runs.close(); };
   });
 
@@ -172,7 +176,7 @@
   <ModeChip liveMode={modeLive ? runMode : null} />
   {#if live && !paused && !s.loadError}<button class="btn" disabled={busy} onclick={() => control('pause')}><Icon name="pause" />Pause</button>
   {:else if live && paused}<button class="btn primary" disabled={busy} onclick={() => control('resume')}><Icon name="play" />Resume</button>
-  {:else if summary.kind === 'idle' && !s.loadError}<button class="btn primary" disabled={busy} onclick={startFromHeader}><Icon name="play" />Run</button>{/if}
+  {:else if summary.kind === 'idle' && !s.loadError}<button class="btn primary" disabled={busy} data-command="run.start" onclick={startFromHeader}><Icon name="play" />Run</button>{/if}
   <div class="more-wrap">
     <button class="btn icon ghost" bind:this={moreButton} aria-label="More: cancel run, output folder, shortcuts" aria-haspopup="menu" aria-expanded={moreOpen} onclick={openMore}><Icon name="more" /></button>
     {#if moreOpen}
@@ -220,7 +224,7 @@
   {:else if summary.kind === 'failed' && app.route.view !== 'run'}<button class="btn primary primary-control" disabled={busy || summary.finishing} onclick={phoneAction}><Icon name="rerun" />Fix</button>
   {:else if summary.kind === 'stopped'}<button class="btn primary primary-control" disabled={busy} onclick={phoneAction}><Icon name="play" />Resume</button>
   {:else if summary.kind === 'done' && app.route.view !== 'outputs'}<button class="btn primary primary-control" onclick={() => app.go({ view: 'outputs' })}><Icon name="play" />Watch</button>
-  {:else if summary.kind === 'idle'}<button class="btn primary primary-control" disabled={busy} onclick={startFromHeader}><Icon name="play" />Run</button>{/if}
+  {:else if summary.kind === 'idle'}<button class="btn primary primary-control" disabled={busy} data-command="run.start" onclick={startFromHeader}><Icon name="play" />Run</button>{/if}
 </nav>
 
 {#if renaming && row}<RenameDialog current={named.name} title={row.title ?? null} manual={named.source === 'manual'} onsave={saveName} oncancel={() => (renaming = false)} />{/if}

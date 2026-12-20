@@ -18,7 +18,7 @@
   </nav>
   <span class="sp"></span>
   <a class="btn ghost docs" href={DOCS_URL} target="_blank" rel="noopener noreferrer"><Icon name="note" />Docs</a>
-  <button class="btn icon ghost shortcuts" onclick={() => (app.sheet = true)} aria-label="Keyboard shortcuts"><Icon name="keyboard" /></button>
+  <button class="btn icon ghost shortcuts" data-command="help.shortcuts" onclick={() => (app.sheet = true)} aria-label="Keyboard shortcuts"><Icon name="keyboard" /></button>
   <button class="btn icon ghost mobile-menu" onclick={() => (menu = true)} aria-label="Open navigation"><Icon name="more" /></button>
 </header>
 

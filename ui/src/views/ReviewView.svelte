@@ -3,7 +3,7 @@
   import { onMount } from 'svelte';
   import { app } from '../lib/app.svelte';
   import type { Session } from '../lib/session.svelte';
-  import { bindKeys } from '../lib/keys';
+  import { commands, showKeys } from '../lib/commands.svelte';
   import { addNote, currentIndex, decisions, KIND_COLOR, removeNote, vote, type Decision, type DecisionKind } from '../lib/reviewModel';
   import { fmtTime } from '../lib/runModel';
   import type { Box, ChangeFields, ReviewPack, SignoffStatus } from '../lib/types';
@@ -64,6 +64,8 @@
   const ended = $derived(s.run.ended);
   const activeId = $derived(s.active?.run_id);
   const cuts = $derived(!saving && !activeId && (!runId || ended) ? alignedCuts(pack, s.edl?.pieces ?? []) : null);
+  const undoKeys = showKeys('Mod+Z')[0];
+  const redoKeys = showKeys('Mod+Shift+Z')[0];
   $effect(() => {
     // Refresh only the pack. Reloading feedback here would overwrite pending edits.
     void s.edl;
@@ -97,24 +99,36 @@
   }
   onMount(() => {
     load();
-    return bindKeys([
-      { keys: 'Space / K', what: 'Play or pause', group: 'Review', run: () => toggle() },
-      { keys: 'J', what: 'Back 5 seconds', group: 'Review', run: () => seek(t - 5) },
-      { keys: 'L', what: 'Forward 5 seconds', group: 'Review', run: () => seek(t + 5) },
-      { keys: ', / .', what: 'One frame back or forward', group: 'Review', run: (e) => seek(t + (e.key === ',' ? -1 : 1) / fps) },
-      { keys: 'ArrowUp / ArrowDown', what: 'Previous or next decision', group: 'Review', run: (e) => jump(e.key === 'ArrowUp' ? -1 : 1) },
-      { keys: 'A', what: 'Approve the current decision', group: 'Review', run: () => curD && onvote(curD, 'approve') },
-      { keys: 'X', what: 'Reject the current decision', group: 'Review', run: () => curD && onvote(curD, 'reject') },
-      { keys: 'N', what: 'Note at the playhead', group: 'Review', run: () => noteBox?.focus() },
-      { keys: 'B', what: 'Before / after', group: 'Review', run: () => (source = source === 'ba' ? (draftOk ? 'draft' : 'master') : 'ba') },
-      { keys: 'D', what: 'Draft or master', group: 'Review', run: () => (source = source === 'draft' ? 'master' : draftOk ? 'draft' : 'master') },
-      { keys: 'Ctrl+Z', what: 'Undo a decision edit', group: 'Review', run: () => s.undo() },
-      { keys: 'Ctrl+Y', what: 'Redo', group: 'Review', run: () => s.redo() },
-      { keys: 'S', what: 'Save feedback', group: 'Review', run: () => void save() },
-      { keys: '+ / =', what: 'Zoom the picture in', group: 'Review', run: () => zoomBy(1.25) },
-      { keys: '-', what: 'Zoom the picture out', group: 'Review', run: () => zoomBy(0.8) },
-      { keys: '0', what: 'Fit the picture', group: 'Review', run: () => (view = FIT) },
-    ]);
+    const off = [
+      commands.register([
+        { id: 'review.play', title: 'Play or pause', group: 'Review', keys: 'Space / K', icon: 'play', hint: true, when: () => source !== 'ba', run: () => toggle() },
+        { id: 'review.back', title: 'Back 5 seconds', group: 'Review', keys: 'J', run: () => seek(t - 5) },
+        { id: 'review.forward', title: 'Forward 5 seconds', group: 'Review', keys: 'L', run: () => seek(t + 5) },
+        { id: 'review.frame', title: 'One frame back or forward', group: 'Review', keys: ', / .', unlisted: true, run: (e) => seek(t + (e?.key === ',' ? -1 : 1) / fps) },
+        { id: 'review.previous', title: 'Previous decision', group: 'Review', keys: 'ArrowUp', run: () => jump(-1) },
+        { id: 'review.next', title: 'Next decision', group: 'Review', keys: 'ArrowDown', run: () => jump(1) },
+        { id: 'review.keep', title: 'Keep decision', group: 'Review', keys: 'A', icon: 'check', hint: true, aliases: ['approve', 'accept', 'yes'], when: () => !!curD, run: () => curD && onvote(curD, 'approve') },
+        { id: 'review.reject', title: 'Reject decision', group: 'Review', keys: 'X', icon: 'x', hint: true, aliases: ['decline', 'no', 'remove'], when: () => !!curD, run: () => curD && onvote(curD, 'reject') },
+        { id: 'review.note', title: 'Note at the playhead', group: 'Review', keys: 'N', icon: 'note', aliases: ['comment', 'annotate'], run: () => noteBox?.focus() },
+        { id: 'review.before-after', title: 'Before / after', group: 'Review', keys: 'B', icon: 'split', aliases: ['compare', 'wipe'], run: () => (source = source === 'ba' ? (draftOk ? 'draft' : 'master') : 'ba') },
+        { id: 'review.source', title: 'Draft or master', group: 'Review', keys: 'D', icon: 'film', run: () => (source = source === 'draft' ? 'master' : draftOk ? 'draft' : 'master') },
+        { id: 'review.undo', title: 'Undo a decision edit', group: 'Review', keys: 'Mod+Z', icon: 'undo', menu: 'Edit', when: () => s.canUndo, run: () => s.undo() },
+        { id: 'review.redo', title: 'Redo', group: 'Review', keys: 'Mod+Shift+Z / Mod+Y', icon: 'redo', menu: 'Edit', when: () => s.canRedo, run: () => s.redo() },
+        { id: 'review.save', title: 'Save feedback', group: 'Review', keys: 'S', when: () => !!app.caps.feedback && s.fbAvailable !== false, run: () => void save() },
+        { id: 'review.apply', get title() { return rerunFrom ? `Apply and re-run from ${rerunFrom}` : rejects ? 'Apply and re-run' : 'Apply the feedback'; }, group: 'Review', icon: 'rerun', when: () => !!app.caps.feedback && s.fbAvailable !== false && !saving, run: () => void apply() },
+        { id: 'review.arrange', title: 'Arrange: drag graphics, the camera and captions', group: 'Review', aliases: ['move', 'layout', 'position'], when: () => source !== 'ba', run: () => (arrange = !arrange) },
+        { id: 'review.edit-cuts', title: 'Edit cuts', group: 'Review', aliases: ['trim', 'drag edges'], when: () => !!cuts, run: () => (editCuts = !editCuts) },
+        { id: 'review.zoom-in', title: 'Zoom the picture in', group: 'Review', keys: '+ / =', run: () => zoomBy(1.25) },
+        { id: 'review.zoom-out', title: 'Zoom the picture out', group: 'Review', keys: '-', run: () => zoomBy(0.8) },
+        { id: 'review.fit', title: 'Fit the picture', group: 'Review', keys: '0', run: () => (view = FIT) },
+      ]),
+      // "@" in the palette: jump to a decision by its time or its words
+      commands.provide('@', {
+        placeholder: 'Jump to a decision by time or text',
+        items: () => list.map((d) => ({ id: `decision:${d.id}`, title: `${d.label} · ${fmtTime(d.t0)}`, detail: d.text, run: () => pick(d) })),
+      }),
+    ];
+    return () => off.forEach((f) => f());
   });
 
   function toggle() {
@@ -525,8 +539,8 @@
   <div class="toolbar">
     <SignoffBar take={s.take} profile={s.profile} status={signoff} onchange={(v) => (signoff = v)} />
     <div class="sp"></div>
-    <button class="btn sm ghost icon" disabled={!s.canUndo} onclick={() => s.undo()} aria-label="Undo (Ctrl+Z)" title="Undo (Ctrl+Z)"><Icon name="undo" /></button>
-    <button class="btn sm ghost icon" disabled={!s.canRedo} onclick={() => s.redo()} aria-label="Redo (Ctrl+Y)" title="Redo (Ctrl+Y)"><Icon name="redo" /></button>
+    <button class="btn sm ghost icon" disabled={!s.canUndo} data-command="review.undo" onclick={() => s.undo()} aria-label="Undo ({undoKeys})" title="Undo ({undoKeys})"><Icon name="undo" /></button>
+    <button class="btn sm ghost icon" disabled={!s.canRedo} data-command="review.redo" onclick={() => s.redo()} aria-label="Redo ({redoKeys})" title="Redo ({redoKeys})"><Icon name="redo" /></button>
     {#if app.caps.feedback && s.fbAvailable !== false}
       <button class="btn sm" disabled={saving || !s.fb.dirty} onclick={save}>Save feedback {#if s.fb.dirty}<i class="dirty" aria-label="unsaved"></i>{/if}</button>
       <button class="btn sm primary" disabled={saving} onclick={apply} title={rerunFrom ? `Apply the feedback to edits.json, then run the take again from ${rerunFrom}` : rejects ? 'Apply the feedback to edits.json, then run the take again from the stage it touches' : 'Apply the feedback to edits.json'}><Icon name="rerun" size={14} />{rerunFrom ? `Apply and re-run from ${rerunFrom}` : rejects ? 'Apply and re-run' : 'Apply'}</button>
@@ -630,8 +644,8 @@
           <div class="ctrl">
             <button class="btn icon play" onclick={toggle} aria-label={playing ? 'Pause' : 'Play'} disabled={source === 'ba'}><Icon name={playing ? 'pause' : 'play'} /></button>
             <span class="tc mono num">{fmtTime(t + off, true)} <span>/ {fmtTime(duration + off, true)}</span></span>
-            <button class="btn sm ghost" class:on={arrange} aria-pressed={arrange} onclick={() => (arrange = !arrange)} disabled={!(boxes.some((b) => b.ar) || pack?.captions.length || pack?.moves?.length) || source === 'ba'} title="Drag graphics, the camera, the captions band and a camera move's crop">Arrange</button>
-            <button class="btn sm ghost" disabled={!cuts} class:on={editCuts} aria-pressed={editCuts} onclick={() => (editCuts = !editCuts)}>Edit cuts</button>
+            <button class="btn sm ghost" class:on={arrange} aria-pressed={arrange} data-command="review.arrange" onclick={() => (arrange = !arrange)} disabled={!(boxes.some((b) => b.ar) || pack?.captions.length || pack?.moves?.length) || source === 'ba'} title="Drag graphics, the camera, the captions band and a camera move's crop">Arrange</button>
+            <button class="btn sm ghost" disabled={!cuts} class:on={editCuts} aria-pressed={editCuts} data-command="review.edit-cuts" onclick={() => (editCuts = !editCuts)}>Edit cuts</button>
             <div class="sp"></div>
             <div class="zoom" role="group" aria-label="Picture zoom">
               <button class="btn sm ghost icon" onclick={() => zoomBy(0.8)} disabled={view.z <= 1 || source === 'ba'} aria-label="Zoom out (-)" title="Zoom out (-)">−</button>

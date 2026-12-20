@@ -1,27 +1,32 @@
 <script lang="ts">
-  import { activeShortcuts } from '../lib/keys';
+  // Every shortcut that works on this screen, read from the command registry (nothing is listed by hand).
+  import { commands, showKeys } from '../lib/commands.svelte';
+  import { popIn, popOut } from '../lib/motion';
   let { onclose }: { onclose: () => void } = $props();
   const groups = $derived.by(() => {
-    const m = new Map<string, { keys: string; what: string }[]>();
-    for (const s of activeShortcuts()) m.set(s.group, [...(m.get(s.group) ?? []), { keys: s.keys, what: s.what }]);
-    return [...m.entries()];
+    const m = new Map<string, { id: string; keys: string; what: string }[]>();
+    // the open view's groups first, each in the order its commands were registered
+    for (const c of [...commands.available].reverse()) if (c.keys) m.set(c.group, [{ id: c.id, keys: c.keys, what: c.title }, ...(m.get(c.group) ?? [])]);
+    return [...m.entries()].reverse();
   });
+  let sheet = $state<HTMLDivElement>();
+  $effect(() => sheet?.focus());
 </script>
 
-<div class="scrim" role="presentation" onclick={onclose}></div>
-<div class="sheet panel enter" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts">
+<div class="smoke scrim" role="presentation" onclick={onclose}></div>
+<div class="sheet dialog" bind:this={sheet} tabindex="-1" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts" in:popIn out:popOut>
   <header>
     <h2>Keyboard shortcuts</h2>
-    <button class="btn ghost icon sm" aria-label="Close" onclick={onclose}>&#x2715;</button>
+    <button class="btn ghost icon" aria-label="Close" onclick={onclose}>&#x2715;</button>
   </header>
   <div class="cols">
     {#each groups as [group, list] (group)}
       <section>
         <h3 class="label">{group}</h3>
-        {#each list as s (s.keys + s.what)}
+        {#each list as s (s.id)}
           <div class="row">
             <span>{s.what}</span>
-            <span class="keys">{#each s.keys.split(' / ') as k, i (k)}{#if i}<span class="or">or</span>{/if}<kbd class="kbd">{k}</kbd>{/each}</span>
+            <span class="keys">{#each showKeys(s.keys) as k, i (k)}{#if i}<span class="or">or</span>{/if}<kbd class="kbd">{k}</kbd>{/each}</span>
           </div>
         {/each}
       </section>
@@ -30,13 +35,15 @@
 </div>
 
 <style>
-  .scrim { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.6); backdrop-filter: blur(3px); z-index: 50; }
-  .sheet { position: fixed; z-index: 51; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(860px, 92vw); max-height: 80vh; overflow: auto; padding: 22px 26px; box-shadow: var(--e-dialog); }
-  header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
-  h2 { font-size: var(--fs-xl); }
-  .cols { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 18px 32px; }
-  h3 { margin-bottom: 6px; }
-  .row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--c-line); color: var(--c-muted); }
-  .keys { display: inline-flex; gap: 4px; align-items: center; }
+  .scrim { z-index: 50; }
+  .sheet { position: fixed; z-index: 51; left: 50%; top: 50%; translate: -50% -50%; width: min(860px, 92vw); max-height: 80vh; overflow: auto; padding: var(--s-7) var(--s-8); animation: none; outline: none; }
+  header { display: flex; align-items: center; justify-content: space-between; margin-bottom: var(--s-5); }
+  h2 { font-size: var(--fs-xl); line-height: var(--lh-xl); font-weight: var(--fw-xl); }
+  /* newspaper columns: a short group sits under a long one instead of leaving a hole beside it */
+  .cols { columns: 2 360px; column-gap: var(--s-9); }
+  section { break-inside: avoid; margin-bottom: var(--s-7); }
+  h3 { margin-bottom: var(--s-3); }
+  .row { display: flex; justify-content: space-between; align-items: center; gap: var(--s-5); min-height: var(--h-sm); border-bottom: 1px solid var(--c-line); color: var(--c-muted); }
+  .keys { display: inline-flex; gap: var(--s-2); align-items: center; }
   .or { color: var(--c-faint); font-size: var(--fs-sm); }
 </style>
