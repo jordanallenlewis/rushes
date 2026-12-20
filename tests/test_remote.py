@@ -258,7 +258,7 @@ def test_matte_temporal_reset_round_trips_and_is_optional_for_an_older_worker(sr
 
 @pytest.mark.parametrize(
     "bad",
-    ["/etc/hostname", "http://10.0.0.1/a.mp4", "concat:/a|/b", r"\\host\share\a.mp4", "a.mp4", 7, None, ["/a"], {"p": "/a"}],
+    ["/etc/hostname", "http://media.example/a.mp4", "concat:/a|/b", r"\\host\share\a.mp4", "a.mp4", 7, None, ["/a"], {"p": "/a"}],
 )
 @pytest.mark.parametrize(
     "name,field,rest",
