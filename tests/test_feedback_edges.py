@@ -162,3 +162,26 @@ def test_the_cut_stage_lengthens_the_piece_after_an_applied_drag(tmp_path):
     grown = next(x for x in after["pieces"] if 1 in (x.get("sids") or []))
     assert grown["src0"] < after_cut["src0"] - 1.0
     assert after["runtime"] > before["runtime"] + 1.0
+
+
+def test_retimed_sentence_conflicts_with_pinned_drag(monkeypatch):
+    before = _pack()["cuts"][1]
+    words, sents = _take()
+    sents[2]["t1"] -= 0.2
+    monkeypatch.setitem(globals(), "_take", lambda: (words, sents))
+    after = _pack()
+    assert after["cuts"][1]["id"] == before["id"]
+    doc = _doc({"id": before["id"], "rev": before["rev"], "action": "change", "edges": {"src1": 6}})
+    assert fb.apply(after, doc, {})["conflicts"]
+
+
+def test_drag_out_back_out_reapplies():
+    p = _pack()
+    doc = _doc({"id": p["cuts"][1]["id"], "action": "change", "edges": {"src0": 3}})
+    first = fb.apply(p, doc, {})
+    assert fb.apply(p, doc, first["edits"], log={"applied": first["applied"]})["already"]
+    expanded = _pack((0, 1, 2, 3))
+    back = fb.apply(expanded, _doc({"id": expanded["cuts"][0]["id"], "action": "change", "edges": {"src0": 4}}), first["edits"])
+    assert 1 not in back["edits"].get("keep", [])
+    again = fb.apply(p, doc, back["edits"], log={"applied": first["applied"] + back["applied"]})
+    assert again["applied"] and 1 in again["edits"]["keep"]

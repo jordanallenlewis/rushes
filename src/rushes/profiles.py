@@ -593,13 +593,16 @@ def known_keys() -> set[str]:
     return ks
 
 
-def with_take_values(prof: Profile, values: dict[str, Any], where: str) -> Profile:
+def with_take_values(prof: Profile, values: dict[str, Any], where: str, *, respect_locks: bool = True) -> Profile:
     """``prof`` with per-take values (edits.json ``profile``: ``{"<dotted key>": value}``) layered last, after
-    ``--set``. Each key must be a known profile key, and a value must not add a validation error the profile did not
+    ``--set``. Locked keys stay at their profile values except when validating an explicit profile edit. Each key must be a known profile key, and a value must not add a validation error the profile did not
     already have. Returns a new Profile (``prof`` is unchanged). A bad key or value is a usage error naming ``where``."""
     from .contract import RushesError  # noqa: PLC0415
     from .setkeys import is_safe_set_key  # noqa: PLC0415
 
+    if respect_locks:
+        locks = set(prof.get("locks") or [])
+        values = {k: v for k, v in values.items() if k not in locks}
     if not values:
         return prof
     known = known_keys()

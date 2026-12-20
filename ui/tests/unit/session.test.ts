@@ -75,3 +75,18 @@ describe('Session event stream', () => {
     s.close();
   });
 });
+
+it('keeps skipped profile keys pending after Apply', async () => {
+  const { app } = await import('../../src/lib/app.svelte');
+  const { Session } = await import('../../src/lib/session.svelte');
+  const s = new Session('t', 'p');
+  const save = vi.spyOn(app.client, 'saveFeedback').mockResolvedValue({});
+  try {
+    s.changes = [{ id: 'band', label: 'Move captions', profile: { 'captions.position': 0.8, 'captions.size': 0.05 } }];
+    await s.dropApplied([], [{ path: 'profile.captions.size', source: 'profile', op: 'set', value: 0.05 }]);
+    expect(s.feedbackFile().profile).toEqual({ 'captions.position': 0.8 });
+    expect(save).toHaveBeenCalledWith('t', 'p', s.feedbackFile());
+  } finally {
+    save.mockRestore();
+  }
+});
