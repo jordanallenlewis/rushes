@@ -2322,7 +2322,14 @@ def _overlay_frame(clip: Path, frame_i: int, fps: float) -> np.ndarray:
     return np.asarray(Image.open(io.BytesIO(p.stdout)).convert("RGBA"))
 
 
-def _content_present(frame: np.ndarray, min_variance: float, min_edge_density: float) -> bool:
+def overlay_blank(frame: np.ndarray, min_variance: float, min_edge_density: float) -> bool:
+    """A graphics frame that is on screen but flat and edgeless: a card without its content."""
+    visible = frame.shape[2] < 4 or float(np.mean(frame[..., 3])) >= 8.0
+    detail = overlay_detail(frame, (0.0, 0.0, 1.0, 1.0))
+    return visible and detail["variance"] < min_variance and detail["edge_density"] < min_edge_density
+
+
+def content_present(frame: np.ndarray, min_variance: float, min_edge_density: float) -> bool:
     visible = frame.shape[2] < 4 or float(np.mean(frame[..., 3])) >= 8.0
     detail = overlay_detail(frame, (0.0, 0.0, 1.0, 1.0))
     return visible and (detail["variance"] >= min_variance or detail["edge_density"] >= min_edge_density)
@@ -2375,7 +2382,7 @@ def overlays_not_blank(r: QARun, ovs: list[dict]) -> tuple[bool, dict, dict]:
                 (
                     k
                     for k in range(min(3, scan), scan)
-                    if _content_present(_overlay_frame(clip, k, fps), min_variance, min_edge_density)
+                    if content_present(_overlay_frame(clip, k, fps), min_variance, min_edge_density)
                 ),
                 None,
             )
@@ -2388,7 +2395,7 @@ def overlays_not_blank(r: QARun, ovs: list[dict]) -> tuple[bool, dict, dict]:
                 (
                     k
                     for k in range(min(3, scan), scan)
-                    if _content_present(_overlay_frame(clip, f1 - f0 - 1 - k, fps), min_variance, min_edge_density)
+                    if content_present(_overlay_frame(clip, f1 - f0 - 1 - k, fps), min_variance, min_edge_density)
                 ),
                 None,
             )

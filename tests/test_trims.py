@@ -956,7 +956,7 @@ def test_restart_runs_on_through_a_sentence_end_with_no_pause():
     break: the restart is found across it. The cut looks only inside sentences, so it kept this restart while QA,
     which reads the captions without sentences, failed it."""
     found = detect(words_of(RAN_ON), sent_of=RAN_ON_SENTS)
-    assert [(t["reason"], " ".join(t["words"])) for t in found] == [("false_start", "we are seeing the impacts of those.")]
+    assert [(t["reason"], " ".join(t["words"])) for t in found] == [("false_start", "and we are seeing the impacts of those.")]
 
 
 def test_a_paused_sentence_end_still_stops_a_restart():
@@ -1088,11 +1088,11 @@ def test_cut_removes_a_restart_across_a_sentence_end_it_ran_through(tmp_path):
     """The cut removes the run-on restart cleanly (no reject, every kept word whole) and QA, on the captions, agrees."""
     edl, items, text, r = _cut_then_qa(_ran_on_ctx(tmp_path))
     fs = [t for t in items if t["reason"] == "false_start"]
-    assert [(t["w0"], t["w1"], t["action"]) for t in fs] == [(1, 7, "cut")]
-    # both ends between words: after "and", and in the dip between "those." and "We're" (not into its onset)
-    assert 0.80 < fs[0]["cut0"] <= 1.40 and 3.28 <= fs[0]["cut1"] <= 3.34
+    assert [(t["w0"], t["w1"], t["action"]) for t in fs] == [(0, 7, "cut")]  # with the "and" that led into it
+    # the end lies in the dip between "those." and "We're" (not into its onset)
+    assert fs[0]["cut0"] <= 0.80 and 3.28 <= fs[0]["cut1"] <= 3.34
     assert not edl["reject"]
-    assert [text[0].lower(), *text[1:]] == ["and", "We're", "seeing", "those", "impacts", "in", "heat", "waves."]
+    assert text == ["We're", "seeing", "those", "impacts", "in", "heat", "waves."]
     assert r.gates["edit_no_repeats"] is True, r.info["disfluency"]
 
 
@@ -1382,3 +1382,20 @@ def test_removed_slack_respects_the_two_frame_cap():
     durations = (0.0, 0.05, 0.1, 0.2, 0.5, 1.0)
     slacks = [trims.removed_slack(duration) for duration in durations]
     assert slacks == sorted(slacks)
+
+
+def test_an_abandoned_sentence_takes_the_word_that_led_into_it():
+    """NASA 42-45 s: "Uh, and we are seeing the impacts of those. We're seeing those impacts" kept the "and" as a
+    0.6 s piece of its own between two jump cuts, and its lone caption failed QA."""
+    w = seq("the planet. Uh, and we are seeing the impacts of those. We're seeing those impacts in heat waves.")
+    sent_of = {k: 0 if k < 2 else 1 if k < 11 else 2 for k in range(len(w))}
+    assert [(t["reason"], " ".join(t["words"])) for t in detect(w, sent_of=sent_of)] == [
+        ("filler", "Uh,"),
+        ("false_start", "and we are seeing the impacts of those."),
+    ]
+
+
+def test_a_sentence_that_keeps_a_word_keeps_its_opener():
+    w = seq("And today we are seeing the impacts of those. We're seeing those impacts in heat waves.")
+    sent_of = {k: 0 if k < 9 else 1 for k in range(len(w))}
+    assert [" ".join(t["words"]) for t in detect(w, sent_of=sent_of)] == ["we are seeing the impacts of those."]

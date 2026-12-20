@@ -445,12 +445,13 @@ def test_doctor_warns_about_other_gpu_programs(monkeypatch, capsys):
 def test_gpu_programs_names_the_big_ones(monkeypatch):
     monkeypatch.setattr(hardware, "gpu_programs", REAL_GPU_PROGRAMS)
     monkeypatch.setattr(hardware, "which", lambda name: "/bin/true")
-    out = f"4242, /opt/game/bin/game.exe, 6144\n{os.getpid()}, python, 900\n77, C:\\Apps\\chat.exe, 300\n88, viewer, [N/A]\n"
+    # pids above any system's limit: a real run of this test once had pid 4242 itself
+    out = f"2000004242, /opt/game/bin/game.exe, 6144\n{os.getpid()}, python, 900\n2000000077, C:\\Apps\\chat.exe, 300\n88, viewer, [N/A]\n"
     monkeypatch.setattr(hardware, "_cmd", lambda args, timeout=10: out)
     progs = hardware.gpu_programs("cuda")
-    assert progs == [{"pid": 4242, "name": "game.exe", "mib": 6144}, {"pid": 77, "name": "chat.exe", "mib": 300}]
+    assert progs == [{"pid": 2000004242, "name": "game.exe", "mib": 6144}, {"pid": 2000000077, "name": "chat.exe", "mib": 300}]
     assert lease.gpu_program_lines(progs) == [
-        "game.exe (pid 4242) is using 6.0 GB of GPU memory; Rushes will share the GPU with it"
+        "game.exe (pid 2000004242) is using 6.0 GB of GPU memory; Rushes will share the GPU with it"
     ]
     assert hardware.gpu_programs("cpu") == []
 

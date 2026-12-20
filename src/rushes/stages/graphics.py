@@ -78,7 +78,7 @@ from ..engines.graphics import SUPPORTED_KINDS, GraphicsReq, fps_arg
 from ..engines.graphics_cinetic import cinetic_status
 from ..engines.ports import EngineError
 from ..generate import lumen
-from ..media import count_frames
+from ..media import cfr_filter, count_frames
 from ..pipeline import TAKE_EDITS, Ctx, StageFailed, stage
 from ..render.camera import moved_box
 from ..render.moves_io import load_segments, moves_input
@@ -698,8 +698,23 @@ def _inputs(ctx: Ctx) -> list[Path]:
     return [ctx.w(f"{n}.json") for n in names] + [ctx.w("qa-heal.json")] + moves_input(ctx) + edits + others + tpl + brand_fonts
 
 
-def _trim_clip(clip: Path, head: int, tail: int, frames: int) -> int:
-    """Remove QA-proven blank edge frames while preserving the alpha clip."""
+def _blank_head(clip: Path, frames: int, fps: float, min_variance: float, min_edge_density: float) -> int:
+    """Frames at the start of a rendered card that show its panel before its content (0: the content is there by the
+    third frame, where QA's ``overlays_not_blank`` looks). Found here, the card is trimmed before the render instead of
+    failing QA after it. 0 as well when nothing shows in the first second: QA decides about such a card."""
+    from .qa import _overlay_frame, content_present, overlay_blank  # noqa: PLC0415 - qa is the heavier module
+
+    if frames <= 3 or not overlay_blank(_overlay_frame(clip, 2, fps), min_variance, min_edge_density):
+        return 0
+    for k in range(3, min(max(4, round(fps)), frames // 2)):
+        if content_present(_overlay_frame(clip, k, fps), min_variance, min_edge_density):
+            return k
+    return 0
+
+
+def _trim_clip(clip: Path, head: int, tail: int, frames: int, fps: float) -> int:
+    """Remove blank edge frames while preserving the alpha clip. The output is conformed to the exact rate: without it
+    the container ends at the start of the last frame, and at many lengths readers drop that frame."""
     end = frames - tail
     if head < 0 or tail < 0 or end <= head:
         return 0
@@ -713,7 +728,7 @@ def _trim_clip(clip: Path, head: int, tail: int, frames: int) -> int:
             "-i",
             clip,
             "-vf",
-            f"trim=start_frame={head}:end_frame={end},setpts=PTS-STARTPTS",
+            f"trim=start_frame={head}:end_frame={end},setpts=PTS-STARTPTS,{cfr_filter(fps)}",
             "-an",
             "-c:v",
             "prores_ks",
@@ -907,7 +922,11 @@ def _record(ctx: Ctx, doc: dict) -> None:
 @stage(
     "graphics",
     version=6,
-    reads=["graphics", "brand_values", "render.width", "render.height", "generate.providers", *BAND_KEYS],
+    reads=[
+        *("graphics", "brand_values", "render.width", "render.height", "generate.providers"),
+        *("qa.overlay_min_variance", "qa.overlay_min_edge_density"),
+        *BAND_KEYS,
+    ],
     inputs=_inputs,
     outputs=["work/graphics.json"],
     engine="graphics",
@@ -1103,9 +1122,12 @@ def graphics(ctx: Ctx) -> None:
         if screen is not None and screen["background"] == "surface":
             # the fallback must really hide the face: measure the rendered clip's alpha under the element areas
             screen["surface_alpha"] = round(_slot_alpha(clip, n - 1, screen["slots"], W, H), 4)
-        head, tail = int(fix.get("head_frames", 0)), int(fix.get("tail_frames", 0))
+        blank = _blank_head(
+            clip, n, fps, float(ctx.p("qa.overlay_min_variance", 20.0)), float(ctx.p("qa.overlay_min_edge_density", 0.004))
+        )
+        head, tail = blank + int(fix.get("head_frames", 0)), int(fix.get("tail_frames", 0))
         if head or tail:
-            trimmed = _trim_clip(clip, head, tail, n)
+            trimmed = _trim_clip(clip, head, tail, n, fps)
             if trimmed <= 0:
                 clip.unlink(missing_ok=True)
                 skipped.append({"kind": c["kind"], "reason": f"{c['why']}: QA found no non-blank frames", "t": c["out0"]})
