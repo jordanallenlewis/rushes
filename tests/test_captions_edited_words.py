@@ -517,3 +517,55 @@ def test_filler_punctuation_preserves_words_and_times(tokens):
     ow = output_words(words, pieces, skipped)
     remove_filler_commas(ow, source_indices(words, pieces, skipped), words, skipped, [])
     assert [(a, b, bare(w)) for a, b, w in ow] == [(i, i + 0.5, bare(w)) for i, w in enumerate(tokens) if i not in skipped]
+
+
+def test_veto_survives_the_second_caption_cleanup(caption_take):
+    from rushes.artifacts import read_artifact, write_artifact
+    from rushes.stages.captions import captions
+
+    ctx = caption_take
+    trims = read_artifact(ctx.w("trims.json"), "trims")
+    trims["items"][0]["why"] = "veto"
+    write_artifact(ctx.w("trims.json"), "trims", trims)
+    captions(ctx)
+    assert "And And then look." in ctx.o("captions.srt").read_text()
+
+
+def test_restart_uses_first_attempt_even_after_a_short_cue():
+    from rushes.stages.captions import caption_stream
+
+    words = [
+        dict(i=i, w=text, t0=i * 0.25, t1=i * 0.25 + 0.2) for i, text in enumerate("It ended. In the, in the morning.".split())
+    ]
+    pieces = [vars(p) for p in frame_pieces([(0, 3)], 30)]
+    ow, idx, starts = caption_stream(words, {"pieces": pieces, "caption_dropped_words": [2, 3]}, [])
+    assert starts == {0.5} and idx == [0, 1, 4, 5, 6]
+    assert ow[2] == [0.5, 1.2, "In"]
+    rules = Reading(restart_frames=frozenset({15}))
+    first, second = cue_times(chunk_words(ow, rules=rules), rules, pictures=[0.6])
+    assert second[0] == 0.5 and second[1] >= 1.45
+    assert first[1] - first[0] >= 0.25 and first[1] < second[0]
+
+
+def test_sidecar_joins_reach_all_caption_tracks_and_description(caption_take):
+    import json
+
+    from rushes.stages.captions import captions
+    from rushes.stages.package import package
+    from rushes.stages.transcribe import transcribe
+
+    ctx = caption_take
+    ctx.profile.values.update({"package.llm": False, "transcribe.language": "fr"})
+    raw = [dict(w=w, t0=i * 0.25, t1=i * 0.25 + 0.2) for i, w in enumerate("L’ été dure 2 ,000 jours.".split())]
+    (ctx.take / "transcript.json").write_text(json.dumps(raw))
+    transcribe(ctx)
+    captions(ctx)
+    package(ctx)
+    for path in [
+        ctx.w("transcript.txt"),
+        ctx.w("captions.ass"),
+        ctx.o("captions.srt"),
+        ctx.o("captions.vtt"),
+        ctx.o("description.txt"),
+    ]:
+        assert "L’été dure 2,000 jours." in path.read_text()

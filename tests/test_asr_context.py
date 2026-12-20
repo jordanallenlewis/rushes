@@ -181,3 +181,74 @@ def test_whisper_cli_dtw_words_of_several_tokens_stay_ordered(ctx_factory, monke
     assert [(w["w"], w["t0"]) for w in words] == [("2023", 10.26), ("was", 12.04), ("hot", 12.3)]
     assert words[0]["t1"] == pytest.approx(10.88) and words[1]["t1"] == pytest.approx(12.06)
     assert all(a["t0"] < a["t1"] <= b["t0"] for a, b in zip(words, words[1:]))
+
+
+def test_token_boundaries_reach_alignment_and_transcript(monkeypatch, tmp_path, ctx_factory):
+    from rushes.artifacts import read_artifact
+
+    wav, _, run = _capture(monkeypatch, tmp_path)
+    parts = [" Some", "thing", " long", "-term", " costs", " 2", ",000.", " Next", " -option"]
+
+    def decode(*args, **kwargs):
+        words = [types.SimpleNamespace(word=w, start=i, end=i + 1) for i, w in enumerate(parts)]
+        return iter([types.SimpleNamespace(words=words)]), types.SimpleNamespace(language="en")
+
+    monkeypatch.setattr(sys.modules["faster_whisper"].WhisperModel, "transcribe", decode)
+    result = run(AsrReq(wav, "tiny", "en"))
+    ctx = ctx_factory(**{"transcribe.engine": "faster-whisper", "transcribe.language": "en"})
+    monkeypatch.setattr(tr, "run", lambda *a, **kw: None)
+    monkeypatch.setattr(tr, "faster_whisper", lambda *a, **kw: result.words)
+    monkeypatch.setattr(tr, "align_mode", lambda *a: ("ctc", "test"))
+
+    def align(ctx, path, words):
+        assert [w["w"] for w in words] == ["Something", "long-term", "costs", "2,000.", "Next", "-option"]
+        assert words[3] == {"w": "2,000.", "t0": 5, "t1": 7}
+        return [dict(w, aligned=True, asr_t0=w["t0"], asr_t1=w["t1"]) for w in words]
+
+    monkeypatch.setattr(tr, "align_ctc", align)
+    tr.transcribe(ctx)
+    words = read_artifact(ctx.w("words.json"), "words")
+    assert [w["i"] for w in words] == list(range(6))
+    assert [(s["w0"], s["w1"], s["text"]) for s in read_artifact(ctx.w("sentences.json"), "sentences")] == [
+        (0, 3, "Something long-term costs 2,000."),
+        (4, 5, "Next -option"),
+    ]
+    assert "Something long-term costs 2,000." in ctx.w("transcript.txt").read_text()
+
+
+def test_markerless_continuations_and_number_consumers():
+    from rushes.align import spell_number
+    from rushes.stages.captions import accent_marks
+    from rushes.stages.graphics import _phrase_times
+
+    parts = "D .C., long -term 2 ,000 100 ,000 years l’ été c ’est l 'heure a - b 3 -5".split()
+    words = tr.join_words([dict(w=w, i=i, t0=i, t1=i + 1) for i, w in enumerate(parts)])
+    assert [w["w"] for w in words] == [
+        "D.C.,",
+        "long-term",
+        "2,000",
+        "100,000",
+        "years",
+        "l’été",
+        "c’est",
+        "l'heure",
+        "a",
+        "-",
+        "b",
+        "3",
+        "-5",
+    ]
+    ow = [[w["t0"], w["t1"], w["w"]] for w in words]
+    assert _phrase_times(ow, "long-term 2,000") == [2]
+    assert _phrase_times(ow, "100,000 years") == _phrase_times(ow, "100000 years") == [6]
+    assert _phrase_times(ow, "100") == []
+    assert accent_marks(ow[:5], {"accent_numbers": True}) == {2, 3}
+    assert spell_number("100,000") == "one hundred thousand"
+
+
+def test_joined_alignment_is_conservative():
+    first = dict(w="long", i=0, t0=0, t1=1, asr_t0=0.1, asr_t1=1, aligned=True, gap_t0=0, gap_t1=1)
+    last = dict(w="-term", i=1, t0=1, t1=2, asr_t0=1, asr_t1=2.2, aligned=False, placed="asr")
+    assert tr.join_words([first, last]) == [
+        dict(w="long-term", i=0, t0=0, t1=2, asr_t0=0.1, asr_t1=2.2, aligned=False, placed="asr")
+    ]

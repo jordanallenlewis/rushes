@@ -1400,3 +1400,53 @@ def test_a_sentence_that_keeps_a_word_keeps_its_opener():
     w = seq("And today we are seeing the impacts of those. We're seeing those impacts in heat waves.")
     sent_of = {k: 0 if k < 9 else 1 for k in range(len(w))}
     assert [" ".join(t["words"]) for t in detect(w, sent_of=sent_of)] == ["we are seeing the impacts of those."]
+
+
+@pytest.mark.parametrize(
+    ("text", "count", "reason", "why", "expected"),
+    [
+        ("in the, in the late", 2, "repeat", "tight", {0, 1}),
+        ("We're still, we're still on", 2, "repeat", "min_piece", {0, 1}),
+        ("l’été dernier, l’été dernier ici", 2, "repeat", "unaligned", {0, 1}),
+        ("we are still, we're still on", 3, "false_start", "tight", {0, 1, 2}),
+        ("and the year before, and the year before that", 4, "false_start", "tight", set()),
+        ("we started, we stopped", 2, "false_start", "tight", set()),
+        ("very, very", 1, "repeat", "tight", set()),
+        ("no, no", 1, "repeat", "unaligned", set()),
+        ("many, many", 1, "repeat", "tight", set()),
+        ("in the, in the late", 2, "repeat", "veto", set()),
+        ("in the, in the late", 2, "repeat", "profile", set()),
+    ],
+)
+def test_caption_restart(text, count, reason, why, expected):
+    found = [dict(reason=reason, action="keep", why=why, w0=0, w1=count - 1)]
+    words = seq(text)
+    assert trims.caption_only(found, words, lang="fr" if text.startswith("l’été") else "en") == expected
+    assert not trims.caption_only(found, words, clean_repeats=False)
+    assert not trims.caption_only(found, words, protected={0})
+
+
+@pytest.mark.parametrize("clean", [True, False])
+def test_kept_restarts_cover_the_first_attempt(tmp_path, clean):
+    from rushes.artifacts import read_artifact
+    from rushes.stages.captions import captions
+    from rushes.stages.cut import build_edl
+
+    ctx = make_ctx(tmp_path, timing="asr", **{"cut.repeats": "remove", "captions.clean_repeats": clean, "captions.place": "off"})
+    words = read_artifact(ctx.w("words.json"), "words")
+    for w, text in zip(words, "We're still, we're still here. It is, is sitting.".split(), strict=True):
+        w["w"] = text
+    ctx.w("words.json").write_text(json.dumps({"schema": "rushes.words/1", "words": words}))
+    edl = build_edl(ctx)
+    assert edl.get("caption_dropped_words", []) == ([0, 1, 6] if clean else [])
+    assert not edl.get("trimmed_words")
+    captions(ctx)
+    ow = read_artifact(ctx.w("words_out.json"), "words_out")
+    assert ow[0][0] == pytest.approx(words[0]["t0"] - edl["pieces"][0]["src0"], abs=1e-6)
+    assert len(ow) == (6 if clean else 9)
+    if clean:
+        for path in [ctx.w("captions.ass"), ctx.o("captions.srt"), ctx.o("captions.vtt")]:
+            assert "still," not in path.read_text() and "is," not in path.read_text()
+        cues = read_artifact(ctx.w("captions.json"), "captions")["cues"]
+        assert cues[0]["t0"] <= ow[0][0] + 1 / 30
+        assert all(c["t1"] - c["t0"] >= 0.5 for c in cues)

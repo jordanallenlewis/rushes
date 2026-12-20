@@ -1434,16 +1434,15 @@ def caption_broll_text_gate(r: QARun, cj: dict) -> None:
 
 def caption_sentences_gate(r: QARun) -> None:
     """``caption_sentences`` on the captions stage's cues (`caption_sentences_check`)."""
-    from .captions import _wk, output_words, sentence_starts, source_indices  # noqa: PLC0415
+    from .captions import _wk, caption_stream, sentence_starts  # noqa: PLC0415
 
     cj = r.art("work/captions.json", "captions", {}) or {}
     if cj.get("mode") in ("emphasis", "off"):
         return
     words = r.art("work/words.json", "words", []) or []
     sents = r.art("work/sentences.json", "sentences", []) or []
-    trimmed = set(r.edl.get("trimmed_words") or [])
-    ow = output_words(words, r.edl.get("pieces") or [], trimmed) if words else []
-    idx = source_indices(words, r.edl.get("pieces") or [], trimmed) if words else []
+    items = (r.art("work/trims.json", "trims", {}) or {}).get("items", [])
+    ow, idx, _ = caption_stream(words, r.edl, items)
     starts = {_wk(ow[k]) for k in sentence_starts(idx, sents) if k < len(ow)}
     gap = int(r.ctx.p("captions.min_gap_frames", 2))
     ok, info = caption_sentences_check(cj.get("cues") or [], r.words_out, starts, r.fps, gap)

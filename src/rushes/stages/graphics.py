@@ -117,6 +117,7 @@ def _read(ctx: Ctx, name: str, default: Any) -> Any:
 
 
 def _toks(s: str) -> list[str]:
+    s = re.sub(r"(?<=\d),(?=\d{3}\b)", "", s)
     return [t for t in re.sub(r"[^\w']+", " ", s.lower()).split() if t]
 
 
@@ -138,11 +139,12 @@ def _fit(spec: dict, params: dict) -> dict:
 def _phrase_times(words: list[list], phrase: str) -> list[float]:
     """Output start times of every mention of ``phrase`` in output words ``[[t0, t1, w]]``."""
     want = _toks(phrase)
-    toks = [(_toks(w[2]) or [""])[0] for w in words]
+    parts = [(t, w[0]) for w in words for t in _toks(w[2])]
+    toks = [t for t, _ in parts]
     n = len(want)
     if not n:
         return []
-    return [float(words[i][0]) for i in range(len(toks) - n + 1) if toks[i : i + n] == want]
+    return [float(parts[i][1]) for i in range(len(toks) - n + 1) if toks[i : i + n] == want]
 
 
 def _next_number(words: list[list], start: float, end: float) -> tuple[float, str] | None:
