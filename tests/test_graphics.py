@@ -866,6 +866,26 @@ def test_callout_shows_a_stat_card_at_the_first_mention(ctx_factory):
     assert any(s["kind"] == "stat-card" and "never said" in s["reason"] for s in skipped)
 
 
+@pytest.mark.parametrize(
+    ("said", "phrase"),
+    [
+        ("this is Rushes 0.3. it ships", "Rushes 0.3"),  # a dotted version number
+        ("we cut the B-roll first", "the B-roll"),  # a hyphenated word
+        ("nine of thirty-nine passed", "nine of thirty-nine"),  # a hyphenated number
+        ("about 1,000 frames", "1,000 frames"),
+    ],
+)
+def test_callout_matches_words_with_inner_punctuation(ctx_factory, said, phrase):
+    from rushes.stages.graphics import _cues
+
+    callouts = {phrase: {"title": "x", "subtitle": ""}}
+    links = {phrase: {"label": "L", "url": "https://example.org"}}
+    keys = {"graphics.callouts": callouts, "graphics.links": links, "graphics.link_cards": True}
+    out, skipped = _cues(_ctx(ctx_factory, words=_said(said, 10.0), runtime=60.0, **keys))
+    assert sorted(c["kind"] for c in out) == ["link-card", "stat-card"], skipped
+    assert not any("never said" in s["reason"] for s in skipped)
+
+
 def test_a_callout_at_a_moment_of_the_recording_needs_no_words(ctx_factory):
     """``at``: seconds of the recording (take time), placed where the edit shows that moment; one the edit left out is
     skipped with the reason. Footage with no speech still gets its labels."""
