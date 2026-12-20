@@ -18,10 +18,10 @@ fix bugs. This page says what 1.0 means and where you can help. The live issue l
 5. **Private by default.** Nothing leaves your machine except to a model or worker you name, and that is tested.
 6. **Documented**: every page follows [Diátaxis](https://diataxis.fr/), with a check that catches drift.
 
-Not part of 1.0: short-form action reels and a desktop app. Both are planned for after 1.0, and neither blocks it. The
-desktop app is coming soon: planned, with no download yet ([design note](design/desktop-app.md)). Rushes Cloud, the
-hosted service at [rushes.cloud](https://rushes.cloud), is opening soon; it is separate from this roadmap, and the
-open-source project never depends on it. How the three compare: [which one to use](explanation/surfaces.md).
+Not part of 1.0: short-form action reels, planned for after it, and the [desktop app](desktop.md), which is in
+development and has no download yet. Neither blocks 1.0. Rushes Cloud, the hosted service at
+[rushes.cloud](https://rushes.cloud), is opening soon; it is separate from this roadmap, and the open-source project
+never depends on it. How the three compare: [which one to use](explanation/surfaces.md).
 
 ## Which milestones gate 1.0
 

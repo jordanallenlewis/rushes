@@ -1,0 +1,58 @@
+/* The studio's palette (ui/src/lib/tokens.ts: studio and studioLight). tests/test_desktop_sync.py fails when a value
+   here is not the one there. */
+:root {
+  --bg: #0b0b0c;
+  --raised: #1c1c1f;
+  --hover: #26262a;
+  --line: #2e2e33;
+  --lineStrong: #6b6b75;
+  --text: #ededef;
+  --muted: #a9a9b2;
+  --accent: #f4f4f5;
+  --accentText: #0b0b0c;
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    --bg: #fafafa;
+    --raised: #fafafa;
+    --hover: #e4e4e7;
+    --line: #e4e4e7;
+    --lineStrong: #71717a;
+    --text: #18181b;
+    --muted: #52525b;
+    --accent: #18181b;
+    --accentText: #ffffff;
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { height: 100%; margin: 0; }
+body {
+  display: grid;
+  place-items: center;
+  overflow: auto;
+  background: var(--bg);
+  color: var(--text);
+  font: 14px/20px system-ui, -apple-system, 'Segoe UI', sans-serif;
+  -webkit-user-select: none;
+  user-select: none;
+}
+main { width: min(520px, 100vw - 48px); padding: 32px 0; display: grid; gap: 16px; justify-items: start; }
+h1 { margin: 8px 0 0; font-size: 24px; line-height: 32px; font-weight: 650; letter-spacing: -0.01em; text-wrap: balance; outline: none; }
+p { margin: 0; color: var(--muted); white-space: pre-line; text-wrap: pretty; -webkit-user-select: text; user-select: text; }
+p:empty, #buttons:empty { display: none; }
+code, pre { width: 100%; margin: 0; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--raised); font: 12px/18px ui-monospace, Consolas, monospace; -webkit-user-select: text; user-select: text; }
+pre { min-height: 96px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted); }
+label { display: flex; gap: 8px; align-items: start; cursor: pointer; color: var(--muted); }
+input { accent-color: var(--accent); margin: 3px 0 0; }
+#buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+button { min-height: 36px; padding: 0 14px; border: 1px solid var(--lineStrong); border-radius: 10px; background: var(--raised); color: var(--text); font: inherit; font-weight: 500; cursor: pointer; }
+button:hover { background: var(--hover); }
+button.primary { border-color: transparent; background: var(--accent); color: var(--accentText); font-weight: 600; }
+button:disabled { opacity: 0.45; cursor: default; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+h1:focus-visible { outline: none; }
+.busy { width: 100%; height: 2px; overflow: hidden; border-radius: 2px; background: var(--line); }
+.busy span { display: block; width: 30%; height: 100%; background: var(--accent); animation: slide 1.4s ease-in-out infinite; }
+@keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(434%); } }
+@media (prefers-reduced-motion: reduce) { .busy span { width: 100%; animation: none; opacity: 0.4; } }

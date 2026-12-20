@@ -4,6 +4,14 @@ from __future__ import annotations
 
 from pathlib import Path
 
+# The version of this API: the routes, the ready line and the supervised start. A program that runs the server for its
+# user (the desktop app) states the version it speaks, `rushes serve --supervised N`. The server takes API_MIN to API
+# and refuses the rest; the app checks `api` in the ready line the same way (docs/desktop.md, "Always in sync"). Raise
+# API when a client must know about a change, and API_MIN when an older client would break. The desktop's own range is in
+# desktop/core/src/compat.rs; tests/test_desktop_sync.py keeps the two in step.
+API = 1
+API_MIN = 1
+
 # (method, path, the CLI command it mirrors or None for serve-only). docs/reference/serve-api.yaml is the full spec;
 # a test keeps the two and the app's routes in step.
 ENDPOINTS: list[tuple[str, str, str | None]] = [
@@ -108,11 +116,12 @@ def _example_bundled() -> bool:
 
 def describe(parser) -> dict:  # noqa: ANN001
     return {
-        "api": 1,
+        "api": API,
+        "api_min": API_MIN,
         "openapi": "docs/reference/serve-api.yaml",
         "bind": "127.0.0.1 by default; --host takes loopback or a private LAN address only (0.0.0.0 and :: refused)",
         "auth": {"bearer": "Authorization: Bearer <token>", "query": "t", "cookie": "rushes_t"},
-        "ready_line": ["url", "token", "port", "host", "root", "pid", "lan"],
+        "ready_line": ["url", "token", "port", "host", "root", "pid", "lan", "api", "api_min", "version"],
         "endpoints": [{"method": m, "path": p, "command": c} for m, p, c in ENDPOINTS],
         "capabilities": capabilities(parser),
     }
