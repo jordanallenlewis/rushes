@@ -109,3 +109,23 @@ def test_the_engine_passes_only_arguments_the_installed_faster_whisper_takes(mon
     for method, kw in (("__init__", calls["init"]), ("transcribe", calls["transcribe"])):
         named = {n for n, p in inspect.signature(getattr(real, method)).parameters.items() if p.kind is not p.VAR_KEYWORD}
         assert set(kw) <= named, (method, set(kw) - named)
+
+
+def test_the_plan_names_the_model_the_transcription_loads(ctx_factory, monkeypatch):
+    """`rushes doctor` (stage_plan) and the run's preflight plan show small.en, the model faster-whisper loads."""
+    import types
+
+    from rushes.engines import ports
+    from rushes.engines.asr import faster_whisper as engine
+    from rushes.hardware import stage_plan
+    from rushes.pipeline import _plan_model
+
+    monkeypatch.setattr(engine, "_probe", lambda backend: backend == "cpu")
+    ctx = ctx_factory(**{"transcribe.model": "small", "transcribe.language": "en", "transcribe.engine": "faster-whisper"})
+    plan = stage_plan(ctx.profile, {"onnxruntime_providers": [], "cpu_count": 2})
+    assert plan["asr"]["engine"] == "asr/faster-whisper" and plan["asr"]["model"] == "small.en"
+    monkeypatch.setattr(ports, "required_models", lambda engine, params, backend: ())
+    bound = types.SimpleNamespace(
+        manifest=types.SimpleNamespace(id="asr/faster-whisper"), engine=None, params=lambda ctx, backend, record=True: {}
+    )
+    assert _plan_model(ctx, bound, "cpu")[0] == "small.en"
