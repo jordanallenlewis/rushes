@@ -102,6 +102,10 @@
         "layout": {
           "type": "integer",
           "minimum": 0
+        },
+        "cold_open": {
+          "type": "integer",
+          "minimum": 0
         }
       },
       "additionalProperties": false
@@ -233,6 +237,10 @@
               },
               "additionalProperties": false
             }
+          },
+          "cold_open": {
+            "const": true,
+            "description": "the cold open's copy of a line that also plays in the body: steer it through the cold_open decision"
           }
         },
         "additionalProperties": false
@@ -1456,6 +1464,80 @@
         },
         "additionalProperties": false
       }
+    },
+    "cold_open": {
+      "type": "array",
+      "maxItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "rev",
+          "n",
+          "anchor",
+          "key",
+          "sids",
+          "source",
+          "reason",
+          "text",
+          "out0",
+          "out1",
+          "stale"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^cold_open:[0-9a-f]{10,64}(-[0-9]+)?$"
+          },
+          "rev": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}$"
+          },
+          "n": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "key": {
+            "type": "array",
+            "minItems": 1
+          },
+          "stale": {
+            "type": "boolean"
+          },
+          "anchor": {
+            "const": "take"
+          },
+          "sids": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            }
+          },
+          "source": {
+            "enum": [
+              "auto",
+              "phrase",
+              "edits"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "out0": {
+            "type": "number",
+            "minimum": 0
+          },
+          "out1": {
+            "type": "number",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "description": "The line the video opens on, copied from later in the take (cut.cold_open): reject for none, change with sid for another sentence"
     }
   },
   "additionalProperties": false

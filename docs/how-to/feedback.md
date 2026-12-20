@@ -31,6 +31,7 @@ Copy ids (and, to be safe, `rev` and `key`) from `work/draft/review.json`:
 | `removed:` (a sentence left out) | keeps it (`keep`, and out of `cut`) | nothing |
 | `chapter:` | drops it from the chapter list (no chapters left: `plan.chapters = false`) | `title` |
 | `intro:` | sets `intro.place = "start"` | — |
+| `cold_open:` (the line the video opens on) | no cold open (`edits.json` `cold_open: "off"`); the line stays in its place in the body | `sid`: the id of the sentence to open on instead (`edits.json` `cold_open`), from `work/transcript.txt`. The copied pieces are in `cuts` too, marked `cold_open`: steer them here, a `cut:` decision on one is listed as unmapped |
 | `caption:` | hides the cue (`captions` `{t, hide}`) | `text` |
 | `graphic:<kind>:` | hides the card (`graphics` `{kind, anchor, hide}`) | `params` (merged into the card's text), `hold` (seconds), `place` (`top-left`, `top-right`, `bottom-left`, `bottom-right`, `top-center`, `bottom-center`, `center`), `time` (output seconds) |
 | `overlay:<kind>:` | turns the owner stage off (`profile` `"<owner>.enabled": false`): every overlay of that stage | `params`: keys of the owner's profile section, e.g. `{"style": "circle"}` (again for every overlay of that stage) |

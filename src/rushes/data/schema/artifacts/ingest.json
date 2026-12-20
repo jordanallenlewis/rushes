@@ -85,6 +85,20 @@
       "type": "object",
       "additionalProperties": true
     },
+    "clips": {
+      "type": "array",
+      "description": "ingest.clips: the files joined into main, and where each lies in it (s)",
+      "items": {
+        "type": "object",
+        "required": ["file", "t0", "t1"],
+        "properties": {
+          "file": {"type": "string"},
+          "t0": {"type": "number"},
+          "t1": {"type": "number"}
+        },
+        "additionalProperties": false
+      }
+    },
     "broll": {
       "type": "object",
       "description": "B-roll insert name -> its file as probed (broll.inserts): file, duration, fps, frames, width, height, has_audio, muted; generated (provider, model, prompt, asset) when the clip was generated from the insert's generate prompt",

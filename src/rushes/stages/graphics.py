@@ -67,6 +67,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import overlays, tools
+from .. import voice_lead as VL
 from ..align import spell_number
 from ..artifacts import read_artifact, write_artifact
 from ..broll_text import card_blocks, clear_window, text_overlap
@@ -333,6 +334,8 @@ def _cues(ctx: Ctx) -> tuple[list[dict], list[dict]]:
     edits = ctx.edits() if (ctx.take / "edits.json").exists() else {}
     overrides = edits.get("graphics") or []
     ow = words_in_pieces(_read(ctx, "words", []), pieces)
+    sents = _read(ctx, "sentences", [])
+    lead = int(ctx.p("cut.voice_lead_frames", 0))
 
     def add(
         kind: str,
@@ -355,10 +358,18 @@ def _cues(ctx: Ctx) -> tuple[list[dict], list[dict]]:
             skipped.append({"kind": kind, "reason": f"{why}: hidden by edits.json", "t": round(t0, 3)})
             return True
         params = {**params, **(ov.get("params") or {})}
-        if "time" in ov:
-            t0 = float(ov["time"])
         tdir = resolve(template)
         spec = load_spec(tdir)
+        voice = None
+        if "time" in ov:
+            t0 = float(ov["time"])
+        elif lead and end_at is None and kind != "title-card" and float(spec["box"]["w"]) >= 1 and float(spec["box"]["h"]) >= 1:
+            # the card replaces the picture: it waits for the words it belongs to (cut.voice_lead_frames)
+            onset = _sentence_start(sents, pieces, int(anchor["sid"])) if anchor and "sid" in anchor else t0
+            onset = t0 if onset is None else onset
+            before = max((float(w[1]) for w in ow if float(w[0]) < onset - 1e-6), default=None)
+            if (at := VL.switch(before, onset, lead, fps)) is not None:
+                t0, voice = at / fps, VL.record(at, lead, onset, before)
         h = spec.get("hold") or {}
         lo, hi = float(h.get("min", 1.0)), float(h.get("max", 30.0))
         dur = min(max(float(ov.get("hold", hold if cue_hold is None else cue_hold)), lo), hi)
@@ -411,23 +422,26 @@ def _cues(ctx: Ctx) -> tuple[list[dict], list[dict]]:
                 "anchors": anchors,
                 "why": why,
                 **({"anchor": anchor} if anchor else {}),
+                **({"voice": voice} if voice else {}),
             }
         )
         return True
 
-    sents = _read(ctx, "sentences", [])
     title_end = 0.0  # where the title card ends (0 without one): lower_third.at = "after_title" waits for it
     tc = ctx.p("graphics.title_card") or {}
+    opening = float((edl.get("cold_open") or {}).get("end") or 0.0)  # the video proper starts after a cold open
+    if edl.get("cold_open") and (edl.get("intro") or {}).get("source") == "cold_open":
+        opening += float(edl["intro"]["duration"])  # and after the sting that follows it
     if tc.get("template") and tc.get("title"):
-        src = to_take(pieces, 0.0)
+        src = to_take(pieces, opening)
         th = tc.get("hold")
         if (
             add(
                 "title-card",
                 tc["template"],
                 {"title": tc["title"], "subtitle": tc.get("subtitle", "")},
-                0.0,
-                "start",
+                opening,
+                "start" if not opening else "after the cold open",
                 {"t": round(src, 6)} if src is not None else None,
                 cue_hold=float(th) if th else None,
             )
@@ -458,7 +472,7 @@ def _cues(ctx: Ctx) -> tuple[list[dict], list[dict]]:
         plan = (_read(ctx, "plan", {}) or {}).get("chapters") or []
         kept = {int(x) for x in edl.get("kept_sentences") or []}
         for i, ch in enumerate(edl.get("chapters") or [], 1):
-            if float(ch["t"]) > 0.5:  # the first chapter opens the video
+            if float(ch["t"]) > opening + 0.5:  # the first chapter opens the video
                 add(
                     "chapter-card",
                     f"chapter-card/{style}",
@@ -935,7 +949,7 @@ def _record(ctx: Ctx, doc: dict) -> None:
     "graphics",
     version=7,
     reads=[
-        *("graphics", "brand_values", "render.width", "render.height", "generate.providers"),
+        *("graphics", "brand_values", "render.width", "render.height", "generate.providers", "cut.voice_lead_frames"),
         *("qa.overlay_min_variance", "qa.overlay_min_edge_density"),
         *BAND_KEYS,
     ],
@@ -1197,7 +1211,7 @@ def graphics(ctx: Ctx) -> None:
         overlays.register(ctx, c["id"], "graphic", c["out0"], c["out1"], box, clip, Z, fade=fade, ease="smooth", text_px=tpx)
         bx = {"x": box[0], "y": box[1], "w": box[2], "h": box[3]}
         overlap = text.overlap(box, c["out0"], c["out1"]) if text is not None and not full_frame(c) else None
-        keep = ("id", "kind", "template", "params", "f0", "f1", "out0", "out1", "anchor", "want")
+        keep = ("id", "kind", "template", "params", "f0", "f1", "out0", "out1", "anchor", "want", "voice")
         keep += ("face_under_text", "text_surface_alpha")
         done.append(
             {

@@ -51,6 +51,7 @@ import math
 import re
 from dataclasses import dataclass, field
 
+from . import voice_lead as VL
 from .decision_id import decision_key, ms
 from .timeline import Piece, words_in_pieces
 
@@ -180,7 +181,8 @@ def kept_words(words: list[dict], pieces: list[Piece]) -> list[Kept]:
     for k, w in enumerate(words):
         got = words_in_pieces([w], pieces)
         if got:
-            out.append(Kept(int(w.get("i", k)), float(w["t0"]), float(got[0][0]), float(got[0][1]), norm(w["w"]), str(w["w"])))
+            t0, t1, _ = got[-1]  # in the body: a cold open's copy of the word comes before it
+            out.append(Kept(int(w.get("i", k)), float(w["t0"]), float(t0), float(t1), norm(w["w"]), str(w["w"])))
     return out
 
 
@@ -385,6 +387,7 @@ def plan(
     xfade: float = 0.2,
     details: dict[str, float] | None = None,
     clip_ids: dict[str, str] | None = None,
+    voice_lead: int = 0,
 ) -> Plan:
     """Place the B-roll spans of ``inserts`` (name -> settings) on the output of ``pieces`` (see the module rules).
 
@@ -394,7 +397,9 @@ def plan(
     measured read time (``read_time``, from its picture); ``xfade``: ``broll.transition_s``, the fade a span without its
     own ``transition_s`` gets (fades never count as read time); ``details``: each insert's measured picture detail
     (``detail``), which lengthens its on-screen floor; ``clip_ids``: the clip file each insert shows (inserts of one
-    file are one clip, shown once per video unless ``repeat``; by default each insert is its own clip)."""
+    file are one clip, shown once per video unless ``repeat``; by default each insert is its own clip); ``voice_lead``:
+    ``cut.voice_lead_frames``, which then places a span's start instead of ``lead_s`` and ``join_guard_s``
+    (``rushes.voice_lead``)."""
     c = {**DEFAULTS, **{k: v for k, v in (cfg or {}).items() if v is not None}}
     guard, lead, merge_gap = float(c["join_guard_s"]), float(c["lead_s"]), float(c["merge_gap_s"])
     min_gap, per_min = float(c["min_gap_s"]), float(c["max_per_min"])
@@ -435,7 +440,11 @@ def plan(
                 w = kept[k]
                 c0 = clause_start(kept, k, sent_of)
                 t0 = kept[c0].out0 - lead
-                f0 = _guard(max(0, round(t0 * fps)), joins, guard, fps)
+                onset, before = kept[c0].out0, kept[c0 - 1].out1 if c0 else None
+                if before is not None and any(before <= a / fps + 1e-6 and b / fps <= onset + 1e-6 for a, b in gaps):
+                    before = None  # an inserted intro lies between: nothing said before it finishes here
+                at = VL.switch(before, onset, voice_lead, fps)
+                f0 = _guard(max(0, round(t0 * fps)), joins, guard, fps) if at is None else at
                 end = _sentence_end(kept, k + len(pt) - 1, sent_of)
                 own_end = end  # a later match merged into an earlier span extends it to this sentence's end only
                 start = f0 / fps
@@ -523,6 +532,8 @@ def plan(
                         cand["length"] += f"; a data visual by its picture: read time {ic['read_measured_s']:g} s"
                     if ic["max_s"] > ic["max_s_set"] + 1e-9:
                         cand["length"] += f"; max_s {ic['max_s_set']:g} s raised to its read time"
+                if at is not None:
+                    cand["voice"] = VL.record(at, voice_lead, onset, before)
                 cand["key"] = [name, ms(w.src)]
                 cand["id"] = decision_key("broll", cand["key"])
                 if against:
@@ -700,6 +711,8 @@ def plan(
     # the clip window: a time hint, a spoken year, the end of a cumulative animation, else the playback position
     pos: dict[str, int] = {}
     for x in spans:
+        if x.get("voice") and x["voice"]["f"] != x["f0"]:
+            del x["voice"]  # its start was set in review
         ic = insert_cfg(inserts[x["insert"]])
         n = int((clip_frames or {}).get(x["insert"]) or 0)
         need = x["f1"] - x["f0"]

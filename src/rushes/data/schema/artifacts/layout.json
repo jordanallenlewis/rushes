@@ -203,6 +203,41 @@
     },
     "units": {
       "type": "array"
+    },
+    "switches": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "f",
+          "lead",
+          "onset",
+          "prev_end"
+        ],
+        "properties": {
+          "f": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "lead": {
+            "type": "integer"
+          },
+          "onset": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "prev_end": {
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "description": "cut.voice_lead_frames: the change's output frame, the set lead, and when the next words start and the last ones end (output s)"
+      }
     }
   },
   "additionalProperties": true

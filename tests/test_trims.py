@@ -807,6 +807,7 @@ def test_cut_fingerprint_leaves_out_the_review_pack():
         "rushes.edges",
         "rushes.decision_id",
         "rushes.intro",
+        "rushes.cold_open",  # cut.cold_open: a change to the pick must refingerprint cut
         "rushes.templates",
         "rushes.endscreen",  # the end screen's 5-20 s hold limits (end_card_hold)
         "rushes.fonts",  # the faces the end screen measures its text with
@@ -840,7 +841,7 @@ def test_pf5_profiles_remove_fillers_and_false_starts():
 
     for name in ("talking-head", "short-vertical", "screen-tutorial"):
         p = load(name, hardware="cpu")
-        assert (p.get("cut.fillers"), p.get("cut.false_starts"), p.get("cut.repeats")) == ("remove", "remove", "keep"), name
+        assert (p.get("cut.fillers"), p.get("cut.false_starts"), p.get("cut.repeats")) == ("remove", "remove", "remove"), name
     for name in ("base", "podcast-2cam", "vlog", "gameplay"):
         p = load(name, hardware="cpu")
         assert (p.get("cut.fillers"), p.get("cut.false_starts")) == ("keep", "keep"), name
@@ -885,7 +886,7 @@ def test_builtin_pf5_default_is_announced(tmp_path, capsys, monkeypatch):
     err = capsys.readouterr().err
     assert err.count("\n") == 1 and "talking-head" in err and "cut.fillers" in err and "keep" in err
     mine = tmp_path / "my-show.toml"
-    mine.write_text('extends = "talking-head"\n[cut]\nfillers = "remove"\nfalse_starts = "remove"\n')
+    mine.write_text('extends = "talking-head"\n[cut]\nfillers = "remove"\nfalse_starts = "remove"\nrepeats = "remove"\n')
     pf5_notice(load(str(mine), hardware="cpu"))
     assert capsys.readouterr().err == ""
     pf5_notice(load("podcast-2cam", hardware="cpu"))  # keeps both: nothing to say
@@ -1001,9 +1002,13 @@ def _qa(ctx, caption_words, trims_doc=None):
     from rushes.stages import qa
 
     ow = [[round(0.4 * k, 3), round(0.4 * k + 0.3, 3), w] for k, w in enumerate(caption_words.split())]
-    ctx.w("sentences.json").unlink()  # captions alone: no transcript sentences behind them
+    ctx.w("sentences.json").unlink()  # captions alone: no transcript behind them
+    ctx.w("words.json").unlink()
     ctx.w("words_out.json").write_text(json.dumps({"schema": "rushes.words_out/1", "words": ow}))
-    ctx.w("edl.json").write_text(json.dumps({"schema": "rushes.edl/2", "pieces": [], "runtime": 1.0}))
+    edl = {"engine": "words", "fps": 30.0, "out_fps": 30.0, "source": "take.mp4", "source_duration": 1.0, "runtime": 1.0}
+    edl["pieces"] = [{"rush": "main", "src0": 0.0, "src1": 1.0, "out0": 0.0, "out1": 1.0, "f0": 0, "f1": 30}]
+    edl |= {k: [] for k in ("cut_sentences", "kept_sentences", "chapters", "reject", "warnings")}
+    ctx.w("edl.json").write_text(json.dumps({"schema": "rushes.edl/2", **edl}))
     if trims_doc is not None:
         ctx.w("trims.json").write_text(json.dumps({"schema": "rushes.trims/1", **trims_doc}))
     r = qa.QARun(ctx=ctx, Q={}, master=_P("unused.mp4"), probe={})

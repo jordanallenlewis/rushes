@@ -102,6 +102,7 @@ no spaces) of the entry's `key`. Graphics and overlays carry their kind, normali
 | `move:` | the move's kind (`push-in`, `punch-in`, `ken-burns`), rush and the take-time start of its first frame; listed under `moves` only when the moves stage placed any (`work/moves.json`, the same ids); feedback `reject` vetoes the move |
 | `music:` | `["music", <section>]` (intro, body, outro); feedback `reject` sets `sound.music = "none"` for the whole video |
 | `intro:` | the clean take-time sentence boundary after the hook; feedback `reject` sets `intro.place = "start"` |
+| `cold_open:` | `["main", <start ms>, <end ms>]` of the copied line in take time; feedback `reject` turns the cold open off, `change` with `sid` opens on another sentence. Its copied pieces carry `cold_open: true` in `cuts`, and their `cut:` key ends in `"cold_open"` so it never equals the body piece's |
 | `ambience:` | `["ambience"]`; feedback `reject` sets `sound.ambience = "none"` |
 | `sfx:` | the event kind (graphic, transition, punch-in ...), rush and the take time of the event in ms; feedback `reject` adds the id to `sound.sfx_mute` |
 | `broll:` | the insert name and the take-time start of the span's anchor word (the first matched word); the same ids the broll stage writes to `work/broll.json`; feedback `reject` vetoes the span (edits.json `broll`), `change` is not supported |

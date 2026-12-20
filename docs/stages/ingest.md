@@ -31,6 +31,7 @@ The whole `[ingest]` and `[rushes]` sections.
 | Key | Default | Meaning |
 |---|---|---|
 | `ingest.main` | `""` | Glob (relative to the take folder) for the main video. Empty means the largest video file. |
+| `ingest.clips` | `""` | Glob for several recordings to join into the main one, in name order (`line2` before `line10`). Their streams are copied, not encoded again, so size, frame rate, codecs and audio format must be the same. `ingest.json` `clips` says where each lies. Not with `ingest.cam` or `ingest.audio`. |
 | `ingest.cam` | `""` | Glob for a separate camera file (picture-in-picture layouts). Empty means none. |
 | `ingest.cam_as_main_when_alone` | `false` | When true, a sole file matched by `ingest.cam` becomes the main video. `news-explainer` enables this for presenter-only takes; other built-in profiles keep the missing-main failure. |
 | `ingest.audio` | `""` | Glob for a separate audio recorder file to use as the master audio. Empty means the main file's own audio. |

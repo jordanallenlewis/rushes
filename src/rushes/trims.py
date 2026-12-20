@@ -38,7 +38,12 @@ _LEX = {
     "nl": {"eh", "ehm", "uh", "uhm", "hm", "m"},
 }
 # Grammatical doubles that are not stutters ("what it is is", "I had had enough").
-_DOUBLES = {"en": {"had", "that", "is", "very", "really", "so", "no", "yes", "bye", "ha", "now", "many", "far", "long", "well"}}
+_DOUBLES = {
+    "en": set(
+        """had that is very really so no yes bye ha now many far long well much more never ever way big right yeah okay ok
+        please wait""".split()
+    )
+}
 # English function words: shared ones are no evidence of a restart, and one after "so so" makes the double a stutter.
 # (Kept here, not imported from rushes.phrases, so the cut stage's code fingerprint stays its own.)
 FUNCTION_WORDS = frozenset(
@@ -56,6 +61,7 @@ _CONTRACT = {"can't": ["can", "not"], "won't": ["will", "not"], "shan't": ["shal
 _SUFFIX = (("n't", ["not"]), ("'re", ["are"]), ("'ve", ["have"]), ("'ll", ["will"]), ("'m", ["am"]), ("'d", ["would"]))
 _S_IS = {"it", "that", "there", "what", "here", "he", "she", "who", "where", "how", "this", "everything", "nothing"}
 _BREAK = re.compile(r"[,;:\-–—…]$|\.\.\.$")
+_CUT_OFF = re.compile(r"\W*([^\W\d_]+)-[,.…]*")  # "New-": the recogniser's mark for a word the speaker broke off
 BREAK_PAUSE = 0.15  # s: a pause this long before a restart counts as a break
 TAIL = 0.08  # s kept after a kept word's last letter onset (CTC spike), at least
 HEAD = 0.03  # s kept before a kept word's first letter onset, at least
@@ -120,6 +126,11 @@ def detect(
     recogniser's full stop is a guess, not a pause ("...impacts of those. We're seeing those impacts"). Parallel
     phrases with new content ("we're seeing heat waves, we're seeing floods") are not restarts. A discourse marker
     doubled before a function word ("and so so these are") is a repeat; "so-so" elsewhere is a word.
+
+    Speech that repeats on purpose stays: emphasis of any length ("very, very, very"), "again and again and again", a
+    list of three or more items with the same opening ("we saw heat, we saw rain, we saw wind": ``_list_items``), and
+    "the year before, and the year before that" (``_parallel``). A word the speaker broke off ("New- uh, Washington",
+    "cli- climate") is a false start of its own.
     """
     lng = (lang or "en").split("-")[0].lower()
     fil = [is_filler(w["w"], lang, extra_fillers) for w in words]
@@ -130,6 +141,7 @@ def detect(
     doubles = _DOUBLES.get(lng, set())
     found: list[dict] = []
     covered: set[int] = set()
+    listed: set[int] = set()  # positions in ``content`` where an item of a spoken list starts
 
     def brk(prev: int, nxt: int) -> bool:
         if _BREAK.search(words[prev]["w"]):
@@ -141,6 +153,7 @@ def detect(
     a = 0
     while a < len(content):
         best = None
+        on = a + 1  # where the search goes on when nothing is found here
         for k in (3, 2, 1):
             for L in range(k, max_fs_words + 1):
                 j = a + L
@@ -153,19 +166,32 @@ def detect(
                     continue
                 if not all(nw[content[a + m]] for m in range(k)):
                     continue
-                if L == k:  # the same word(s) twice in a row
-                    if k == 1 and nw[ia] in doubles and not _marker_stutter(nw, content, j, lng, same_sent):
+                said = [nw[x] for x in content[a : j + k]]
+                if len(set(said)) == 1 and (said[0] in doubles or re.fullmatch(r"\d", said[0])):
+                    # the same word over and over: emphasis or digits read out, unless the words around it say otherwise
+                    if L > 1 or not (
+                        _marker_stutter(nw, content, j, lng, same_sent) or _auxiliary_stutter(words, content, j, lng, same_sent)
+                    ):
                         continue
+                if L == k:  # the same word(s) twice in a row
+                    if k == 2 and said[1] == "and" and j + k < len(content) and nw[content[j + k]] == said[0]:
+                        on = j + k  # "again and again and again"
+                        break
                     kind = "repeat"
                 else:
-                    if k == 1 and L > 2:
+                    if k == 1 and (L > 2 or (said[1] == "and" and said[0] not in FUNCTION_WORDS)):
                         continue
                     if not brk(content[j - 1], ij):
+                        continue
+                    if a in listed or _parallel(said[:L], nw[content[j + L]] if j + L < len(content) else ""):
+                        continue
+                    if items := _list_items(words, nw, content, a, j, min(k, 2), max_fs_words + 1, same_sent):
+                        listed.update(items)
                         continue
                     kind = "false_start"
                 best = (kind, ia, content[j - 1], j)
                 break
-            if best:
+            if best or on > a + 1:
                 break
         if best:
             kind, w0, w1, j = best
@@ -174,8 +200,12 @@ def detect(
                 covered.update(range(w0, w1 + 1))
             a = j  # go on from the restart
             continue
-        a += 1
+        a = on
     if false_starts:
+        for k, nxt in zip(content, content[1:]):
+            if k not in covered and same_sent(k, nxt) and _broken_off(words, nw, k, nxt):
+                found.append(_cand(words, "false_start", k, k))
+                covered.add(k)
         for w0, w1 in _restarts(words, nw, content, covered, lang, max_restart_words, run_on):
             original = w0
             w0 = _with_opener(w0, w1, nw, fil, covered, sent_of)
@@ -220,6 +250,63 @@ def _marker_stutter(nw: list[str], content: list[int], j: int, lng: str, same_se
         return False
     nxt = content[j + 1]
     return same_sent(content[j], nxt) and nw[nxt] in FUNCTION_WORDS
+
+
+def _auxiliary_stutter(words: list[dict], content: list[int], j: int, lng: str, same_sent) -> bool:  # noqa: ANN001
+    """The double at ``content[j-1], content[j]`` is a broken-off progressive ("the probe is, is sitting"), not the
+    grammatical "what it is, is sitting"."""
+    if lng != "en" or j + 1 >= len(content):
+        return False
+    a, b, verb = content[j - 1], content[j], content[j + 1]
+    return (
+        words[a]["w"].lower() == "is,"
+        and words[b]["w"].lower() == "is"
+        and norm(words[verb]["w"]).endswith("ing")
+        and words[b]["t0"] - words[a]["t1"] <= 0.3
+        and same_sent(a, verb)
+        and not any(norm(words[k]["w"]) == "what" and same_sent(k, a) for k in range(a))
+    )
+
+
+def _parallel(run: list[str], after: str) -> bool:
+    """``run`` is an item that comes back to point further away: "and the year before, and the year before that"."""
+    return run[0] == "and" and run[-1] in {"before", "after"} and after in {"that", "it"}
+
+
+def _list_items(
+    words: list[dict],
+    nw: list[str],
+    content: list[int],
+    a: int,
+    j: int,
+    k: int,
+    max_words: int,
+    same_sent,  # noqa: ANN001
+) -> list[int]:
+    """The starts (positions in ``content``) of a spoken list's items when the runs at ``a`` and ``j`` are its first two:
+    the same ``k`` opening words come a third time, and both runs close on a comma with a content word and say
+    different things ("we saw heat, we saw rain, and we saw wind"). Else []: a restart that ends in the air ("we saw
+    the, we saw a, we saw the first") is none."""
+    opening = [nw[x] for x in content[a : a + k]]
+    for m in range(j + k + 1, min(j + max_words, len(content) - k) + 1):
+        if not same_sent(content[a], content[m + k - 1]):
+            break
+        if [nw[x] for x in content[m : m + k]] != opening:
+            continue
+        runs = [content[a + k : j], content[j + k : m]]
+        while runs[1] and nw[runs[1][-1]] in ("and", "or"):
+            runs[1].pop()
+        ok = all(r and words[r[-1]]["w"].endswith((",", ";")) and nw[r[-1]] not in FUNCTION_WORDS for r in runs)
+        return [a, j, m] if ok and [nw[x] for x in runs[0]] != [nw[x] for x in runs[1]] else []
+    return []
+
+
+def _broken_off(words: list[dict], nw: list[str], k: int, nxt: int) -> bool:
+    """Word ``k`` is marked as broken off ("New-") and the speaker went on with something else: after a filler, or with
+    the whole word ("cli- climate"). "pre- and post-war" is neither."""
+    if not _CUT_OFF.fullmatch(words[k]["w"]) or nw[nxt] in {"and", "or", "to"}:
+        return False
+    return nxt > k + 1 or (nw[nxt].startswith(nw[k]) and len(nw[nxt]) > len(nw[k]))
 
 
 def _restarts(
@@ -303,24 +390,6 @@ def _cand(words: list[dict], reason: str, w0: int, w1: int) -> dict:
 NO_ROOM = ("tight", "unaligned", "min_trim", "min_piece")
 
 
-def repeated_auxiliaries(words: list[dict], found: list[dict], sent_of: dict[int, int], eligible: set[int]) -> set[int]:
-    """Audio trims protect grammatical doubles ("what it is is"). For captions only, recognise
-    a broken-off progressive auxiliary ("is, is sitting") within one kept sentence."""
-    occupied = {k for t in found for k in range(t["w0"], t["w1"] + 1)}
-    return {
-        i
-        for i, (a, b, verb) in enumerate(zip(words, words[1:], words[2:]))
-        if a["w"].lower() == "is,"
-        and b["w"].lower() == "is"
-        and norm(verb["w"]).endswith("ing")
-        and b["t0"] - a["t1"] <= 0.3
-        and sent_of.get(i) in eligible
-        and sent_of[i] == sent_of.get(i + 2)
-        and occupied.isdisjoint(range(i, i + 3))
-        and not b.get("unheard")
-    }
-
-
 def caption_only(
     found: list[dict],
     words: list[dict] | None = None,
@@ -329,7 +398,8 @@ def caption_only(
     protected: set[int] | frozenset[int] = frozenset(),
     lang: str = "en",
 ) -> set[int]:
-    """Hide uncut fillers and the first copy of an immediate restart. Compare from the end so a
+    """Hide uncut fillers and, when the profile asks for it (``captions.clean_repeats``), the first copy of an
+    immediate restart that is still heard. Compare from the end so a
     chain of restarts must leave a complete copy on screen. A partial match never loses its tail."""
     candidates = [t for t in found if t["action"] == "keep" and t.get("why") in NO_ROOM]
     dropped = {k for t in candidates if t["reason"] == "filler" for k in range(t["w0"], t["w1"] + 1)}
@@ -359,15 +429,7 @@ def caption_only(
                 break
             second.extend(tokens(words[k]["w"].replace("’", "'"), lang))
             if len(second) >= len(first):
-                # Parallel list items can refer to different periods ("and the year
-                # before, and the year before that").
-                parallel = (
-                    first[0] == "and"
-                    and first[-1] in {"before", "after"}
-                    and k + 1 < len(words)
-                    and norm(words[k + 1]["w"]) in {"that", "it"}
-                )
-                if first == second and not parallel:
+                if first == second and not _parallel(first, norm(words[k + 1]["w"]) if k + 1 < len(words) else ""):
                     dropped.update(range(a, b))
                 break
     return dropped
@@ -400,19 +462,27 @@ def broken_words(words: list[dict]) -> set[int]:
 
 def repeated_ngrams(texts: list[str], lang: str = "en", n_min: int = 3) -> list[dict]:
     """Phrases of at least ``n_min`` tokens said twice in a row in ``texts`` (contractions expanded, case and
-    punctuation ignored: "we need to, we need to") -> ``{w0, w1, words}`` of the first copy (positions in ``texts``)."""
+    punctuation ignored: "we need to, we need to") -> ``{w0, w1, words}`` of the first copy (positions in ``texts``).
+    Emphasis ("very" six times) and "the year before, and the year before that" (``_parallel``) are no such phrase."""
+    emphasis = _DOUBLES.get((lang or "en").split("-")[0].lower(), set())
     toks: list[str] = []
     owner: list[int] = []
     for k, w in enumerate(texts):
         for t in tokens(w, lang):
             toks.append(t)
             owner.append(k)
+
+    def meant(i: int, n: int) -> bool:
+        if len(set(toks[i : i + n])) == 1 and toks[i] in emphasis:
+            return True
+        return any(_parallel(toks[i + r : i + r + n], (toks[i + r + 2 * n :] or [""])[0]) for r in range(n))
+
     out: list[dict] = []
     i = 0
     while i < len(toks):
         hit = 0
         for n in range(max(n_min, 1), (len(toks) - i) // 2 + 1):
-            if toks[i : i + n] == toks[i + n : i + 2 * n]:
+            if toks[i : i + n] == toks[i + n : i + 2 * n] and not meant(i, n):
                 hit = n
                 break
         if hit:
