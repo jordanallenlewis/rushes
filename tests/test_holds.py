@@ -225,8 +225,6 @@ def test_overshoot_survives_edl_round_trip():
     assert output_words(words, json.loads(json.dumps(pieces))) == [[0.5, 0.7, "Hello."]]
 
 
-
-
 # ------------------------------------------------------------------ #690: a held picture under speech
 
 
