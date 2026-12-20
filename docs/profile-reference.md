@@ -555,6 +555,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `matte_min_area` | number | 0..1 | matte_empty gate: the least share of the frame the subject must cover (alpha >= 0.5) on frames where the face track has a face. |
 | `overlay_margin` | number | 0..0.25 | overlay_safe gate: every overlay (camera picture-in-picture, graphics) keeps at least this share of the frame clear on each side, measured on its visible part (a camera card's shadow room may reach the edge); vertical masters also keep clear of each vertical platform's UI bands. |
 | `overlay_min_variance` | number | 0.. | overlays_not_blank gate: minimum greyscale variance inside a visible graphics box at its sampled frames. |
+| `max_static_s` | number | 0.. | static_stretch gate: the longest stretch (s) with no picture event (B-roll, card, graphic, layout change, a camera move that is not the slow flow); a creator edit keeps it near 20. 0 = off. |
 | `retranscribe` | boolean |  | master_speech gates: transcribe the finished master again and compare it with the plan (clipped or doubled words at joins, kept false starts, captions, word times). Needs a speech engine; skipped with a note without one. |
 | `max_word_shift_frames` | number | 0.. | master_speech_timing gate: the most frames a word may be heard from its planned time. |
 | `reocr_step` | number | 0..30 | privacy_reocr gate: with [scan] ocr on, seconds between re-reads of the master; no secret or personal datum may be readable in it. 0 = off. |

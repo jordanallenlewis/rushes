@@ -292,6 +292,15 @@ GATE_HELP: dict[str, GateHelp] = {
         "times in a transcript.json sidecar, or accept it by lowering qa.min_align_coverage / raising "
         "qa.max_align_spread.",
     ),
+    "static_stretch": GateHelp(
+        "The picture stays the same for too long.",
+        "qa.max_static_s",
+        "A stretch of the video longer than qa.max_static_s has no picture change: no B-roll, card, graphic, layout "
+        "change or camera move (slow flow moves do not count).",
+        "Add picture events there: raise broll.max_per_min or moves.max_per_min, turn on graphics.callouts, or add a "
+        "B-roll shot or card in edits.json; or raise qa.max_static_s.",
+        rerun_from="broll",
+    ),
     "master_speech": GateHelp(
         "A word is clipped, doubled or left in at a cut.",
         "cut.min_gap",

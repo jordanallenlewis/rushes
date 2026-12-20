@@ -3046,6 +3046,11 @@
      "description": "overlays_not_blank gate: minimum greyscale variance inside a visible graphics box at its sampled frames.",
      "minimum": 0
     },
+    "max_static_s": {
+     "type": "number",
+     "description": "static_stretch gate: the longest stretch (s) with no picture event (B-roll, card, graphic, layout change, a camera move that is not the slow flow); a creator edit keeps it near 20. 0 = off.",
+     "minimum": 0
+    },
     "retranscribe": {
      "type": "boolean",
      "description": "master_speech gates: transcribe the finished master again and compare it with the plan (clipped or doubled words at joins, kept false starts, captions, word times). Needs a speech engine; skipped with a note without one."

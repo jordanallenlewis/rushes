@@ -20,6 +20,8 @@ family function there, or, for a picture-layer stage with its own ``<stage>_gate
   ``info.redactions``, masked), caption lint, caption reading timing (``caption_timing``: cue duration, gaps, reading
   speed), sentence-bounded cues (``caption_sentences``: no cue runs from one sentence into the next), content lint on
   the captions.
+- ``static_stretch_gate``: ``static_stretch``, with ``qa.max_static_s`` set: no stretch longer than that without a
+  picture event (an overlay edge: B-roll, card, graphic, layout change; a camera move that is not the slow flow).
 - ``privacy_reocr_gate``: ``privacy_reocr``, with ``[scan] ocr`` on, the master is OCR'd again every ``qa.reocr_step``
   seconds and no secret or personal datum may be readable in it (``info.privacy_reocr``, masked).
 - ``disfluency_family``: ``captions_no_fillers``, ``edit_no_repeats``, ``edit_no_doubles``: no filler, repeated phrase,
@@ -1780,6 +1782,36 @@ def edit_gates(r: QARun) -> None:
     r.gates["lint"] = not hard
 
 
+def static_stretches(events: list[float], runtime: float, limit: float) -> list[dict]:
+    """Stretches ``{t0, t1, s}`` of ``[0, runtime]`` longer than ``limit`` seconds with no picture event in them."""
+    ts = sorted({0.0, runtime, *(t for t in events if 0.0 < t < runtime)})
+    return [{"t0": round(a, 3), "t1": round(b, 3), "s": round(b - a, 3)} for a, b in zip(ts, ts[1:]) if b - a > limit]
+
+
+def static_stretch_gate(r: QARun) -> None:
+    """``static_stretch`` (#409), with ``qa.max_static_s`` above 0: no stretch of the edit longer than that goes by
+    without a picture event, the pattern interrupt that keeps a long talk watched: an overlay starting or ending (a
+    B-roll shot or cut-away, a card, a graphic or callout, a chapter label, a layout change to or from the face or
+    camera), or a camera move starting that is not the slow flow (punch-in, push-in, cut cover, reframe). Plain cuts
+    and flow moves do not count. ``info.static_stretch``: the stretches over the limit (edit time) and the longest."""
+    from .. import overlays as overlays_mod  # noqa: PLC0415
+
+    limit = float(r.Q.get("max_static_s") or 0.0)
+    if limit <= 0:
+        return
+    fps, runtime = r.fps, float(r.edl.get("runtime") or 0.0)
+    events = [float(o[k]) for o in overlays_mod.load(r.ctx) for k in ("out0", "out1")]
+    moves = (r.art("work/moves.json", "moves", {}) or {}).get("moves") or []
+    events += [int(m["f0"]) / fps for m in moves if not m.get("flow")]
+    over = static_stretches(events, runtime, limit)
+    ts = sorted({0.0, runtime, *(t for t in events if 0.0 < t < runtime)})
+    longest = max((b - a for a, b in zip(ts, ts[1:])), default=0.0)
+    r.gates["static_stretch"] = not over
+    r.info["static_stretch"] = {"limit_s": limit, "longest_s": round(longest, 3), "events": len(ts) - 2, "stretches": over}
+    for st in over:
+        log(f"qa: static_stretch: {st['t0']:.1f}-{st['t1']:.1f} s ({st['s']:.0f} s) with no picture change")
+
+
 def scene_cut_in_piece_gate(r: QARun) -> None:
     """A kept piece whose source range crosses a hard picture cut into another shot (a transition, a card), or holds
     damaged frames, with no picture hold over them shows them in the master (``rushes.holds``)."""
@@ -3306,6 +3338,7 @@ GATE_FAMILIES: list[Callable[[QARun], None]] = [
     lip_sync_gate,
     screen_master_gates,
     edit_gates,
+    static_stretch_gate,
     privacy_reocr_gate,
     end_card_clear_of_speech_gate,
     card_reading_gate,
