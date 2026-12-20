@@ -10,6 +10,23 @@ async function startRun(page: Page) {
   await dialog.getByRole('button', { name: 'Run again' }).click();
 }
 
+// First in this file: the recorded run is finished, and the tests below start another one.
+test.describe('phone, finished run', () => {
+  test.use({ viewport: { width: 393, height: 852 }, hasTouch: true });
+  test('a finished run offers the video, with one name per button', async ({ page }) => {
+    await page.goto('#/take/sample-take/talking-head/run');
+    const bar = page.getByRole('navigation', { name: 'Take controls' });
+    await expect(bar.getByRole('button', { name: 'Watch' })).toBeVisible();
+    const names = (await bar.getByRole('button').or(bar.getByRole('tab')).allInnerTexts()).map((x) => x.trim());
+    expect(new Set(names).size).toBe(names.length);
+    await expect(page.getByText('Last frame rendered')).toHaveCount(0);
+    expect(await page.locator('.btn.primary:visible').count()).toBe(1);
+    await bar.getByRole('button', { name: 'Watch' }).click();
+    await expect(page.locator('video')).toBeVisible();
+    await expect(bar.getByRole('button', { name: 'Watch' })).toHaveCount(0);
+  });
+});
+
 test('running and paused states keep one clear action', async ({ page }) => {
   await startRun(page);
   const pill = page.getByRole('status').filter({ hasText: 'Running' });

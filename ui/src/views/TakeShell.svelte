@@ -148,10 +148,11 @@
   // The strip's own primary button holds the handler; make sure the Run view (and so the strip) is showing first.
   async function phoneAction() {
     if (app.route.view !== 'run') { app.go({ view: 'run' }); await tick(); await new Promise((resolve) => requestAnimationFrame(resolve)); }
-    if (summary.kind === 'done') { app.go({ view: 'review' }); return; }
     (document.querySelector('.status-strip .btn.primary') as HTMLButtonElement | null)?.click();
   }
   function chooseProfile() { closeMore(false); (document.querySelector('.crumb .cur') as HTMLButtonElement | null)?.click(); }
+  // "Done · checks passed": a phone shows only the first part, so the project's name keeps its room.
+  const pill = $derived.by(() => { const [main, ...rest] = summary.pill.label.split(' · '); return { main, detail: rest.join(' · ') }; });
   const statusIcon = $derived(summary.kind === 'failed' ? 'octagon' : summary.kind === 'needs-you' ? 'person' : summary.kind === 'done' ? 'check' : summary.kind === 'running' || summary.kind === 'starting' ? 'dot-lg' : 'pause');
 </script>
 
@@ -165,7 +166,7 @@
   </div>
   <div class="sp"></div>
   {#if s.conn !== 'live' && s.conn !== 'norun' && !s.loadError}<span class="conn">Reconnecting</span>{/if}
-  <span class="status-pill {summary.pill.tone}" role="status"><Icon name={statusIcon} size={13} />{summary.pill.label}</span>
+  <span class="status-pill {summary.pill.tone}" role="status"><Icon name={statusIcon} size={13} />{pill.main}{#if pill.detail}<span class="detail">{' · '}{pill.detail}</span>{/if}</span>
   <ModeChip liveMode={modeLive ? runMode : null} />
   {#if live && !paused && !s.loadError}<button class="btn" disabled={busy} onclick={() => control('pause')}><Icon name="pause" />Pause</button>
   {:else if live && paused}<button class="btn primary" disabled={busy} onclick={() => control('resume')}><Icon name="play" />Resume</button>
@@ -215,7 +216,7 @@
   {:else if summary.kind === 'needs-you'}<button class="btn primary primary-control" disabled={busy} onclick={phoneAction}><Icon name={summary.needsYou?.group ? 'check' : 'person'} />{summary.needsYou?.group ? 'Sign off' : 'Answer'}</button>
   {:else if summary.kind === 'failed'}<button class="btn primary primary-control" disabled={busy || summary.finishing} onclick={phoneAction}><Icon name="rerun" />Fix</button>
   {:else if summary.kind === 'stopped'}<button class="btn primary primary-control" disabled={busy} onclick={phoneAction}><Icon name="play" />Resume</button>
-  {:else if summary.kind === 'done'}<button class="btn primary primary-control" onclick={phoneAction}><Icon name="eye" />Review</button>
+  {:else if summary.kind === 'done' && app.route.view !== 'outputs'}<button class="btn primary primary-control" onclick={() => app.go({ view: 'outputs' })}><Icon name="play" />Watch</button>
   {:else if summary.kind === 'idle'}<button class="btn primary primary-control" disabled={busy} onclick={startFromHeader}><Icon name="play" />Run</button>{/if}
 </nav>
 
@@ -276,11 +277,12 @@
     .menu .agent-toggle { display: none; }
     .brand, .crumb :global(.cur), .tabs, .bar > :global(.mode), .bar > .btn, .conn { display: none; }
     .crumb { display: block; }
-    .take { display: block; max-width: 150px; }
+    .take { display: block; max-width: none; }
+    .bar > .sp, .status-pill .detail { display: none; }
     .body { display: block; padding: var(--s-16) var(--s-16) calc(88px + env(safe-area-inset-bottom)); overflow-x: hidden; }
     .view :global(.status-strip .actions) { display: none; }
     .side, .side.open { display: flex; position: static; width: auto; margin-top: var(--s-16); border-radius: var(--r-lg); box-shadow: none; }
-    .phone-bar { position: fixed; z-index: 60; right: 0; bottom: 0; left: 0; display: grid; grid-template-columns: repeat(4, 1fr); min-height: calc(72px + env(safe-area-inset-bottom)); padding: var(--s-8) var(--s-8) env(safe-area-inset-bottom); border-top: 1px solid var(--c-line); background: var(--c-surface); }
+    .phone-bar { position: fixed; z-index: 60; right: 0; bottom: 0; left: 0; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); min-height: calc(72px + env(safe-area-inset-bottom)); padding: var(--s-8) var(--s-8) env(safe-area-inset-bottom); border-top: 1px solid var(--c-line); background: var(--c-surface); }
     .phone-bar button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s-4); min-height: 56px; border: 0; border-radius: var(--r-md); background: transparent; color: var(--c-muted); font-size: var(--fs-xs); }
     .phone-bar button[aria-current='page'] { color: var(--c-text); }
     .phone-bar .primary-control { background: var(--c-accent); color: var(--c-accent-text); font-weight: 600; }
