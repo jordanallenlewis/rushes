@@ -61,6 +61,7 @@ from heapq import heappop, heappush
 
 import numpy as np
 
+from . import voice_lead as VL
 from .broll import Kept, kept_words, norm
 from .decision_id import decision_key, ms
 from .timeline import Piece
@@ -184,6 +185,7 @@ class Result:
     considered: list[dict] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
     warnings: list[dict] = field(default_factory=list)  # qa notices: {what, ids}
+    switches: list[dict] = field(default_factory=list)  # the changes the voice leads or trails (rushes.voice_lead)
 
 
 def config(raw: dict | None) -> dict:
@@ -223,9 +225,10 @@ def units_of(words: list[dict], sentences: list[dict], pieces: list[Piece]) -> l
     return out
 
 
-def frame_units(units: list[Unit], pieces: list[Piece], runtime: float, fps: float) -> None:
+def frame_units(units: list[Unit], pieces: list[Piece], runtime: float, fps: float, voice_lead: int = 0) -> None:
     """Give units back-to-back frames ``[f0, f1)`` over the whole runtime: each boundary is a cut join between the
-    two sentences (the one nearest the middle of the pause) or else the middle of the pause."""
+    two sentences (the one nearest the middle of the pause) or else the middle of the pause. With ``voice_lead``
+    (``cut.voice_lead_frames``) it is that many frames into the next sentence, or before the end of the last one."""
     total = round(runtime * fps)
     joins = sorted(p.out0 for p in pieces[1:])
     bounds = [0]
@@ -234,7 +237,8 @@ def frame_units(units: list[Unit], pieces: list[Piece], runtime: float, fps: flo
         mid = (lo + hi) / 2
         inside = [j for j in joins if lo - 1e-6 <= j <= hi + 1e-6]
         t = min(inside, key=lambda j: (abs(j - mid), j)) if inside else mid
-        bounds.append(min(total, max(bounds[-1], round(t * fps))))
+        at = VL.switch(a.out1, b.out0, voice_lead, fps)
+        bounds.append(min(total, max(bounds[-1], round(t * fps) if at is None else at)))
     bounds.append(total)
     for k, u in enumerate(units):
         u.f0, u.f1 = bounds[k], bounds[k + 1]
@@ -370,9 +374,13 @@ def solve(
     blocked: list[tuple[float, float, str]] | None = None,
     vetoes: list[dict] | None = None,
     pins: list[dict] | None = None,
+    voice_lead: int = 0,
+    fade_out_f: int = 0,
 ) -> Result:
     """Plan the presenter's appearances (see the module rules). ``blocked``: output intervals ``(out0, out1, why)``
-    where the face may not show (a B-roll span, no camera or no face in it): a unit touching one is forbidden."""
+    where the face may not show (a B-roll span, no camera or no face in it): a unit touching one is forbidden.
+    ``voice_lead``: ``cut.voice_lead_frames``; with it a beat's crossfade out (``fade_out_f`` frames) starts on the
+    switch instead of ending there, so the picture does not change before the voice."""
     c = config(cfg)
     res = Result(mode=c["mode"])
     total = round(float(runtime) * fps)
@@ -385,7 +393,7 @@ def solve(
                 {"what": "no face beat: no kept sentence (beats are whole sentences; is there a transcript?)", "ids": []}
             )
         return res
-    frame_units(units, pieces, runtime, fps)
+    frame_units(units, pieces, runtime, fps, voice_lead)
     cue_units(units, c, float(runtime), chapters, fps, salience, activity)
     for u in units:
         a, b = u.f0 / fps, u.f1 / fps
@@ -434,7 +442,7 @@ def solve(
         segs = _runs(units, lambda u: u.forbidden is None)
     else:
         segs = auto_plan or _search(units, fps, c, total) or [(0, len(units), "screen")]
-    _emit(res, units, segs, fps, c, total, vetoes)
+    _emit(res, units, segs, fps, c, total, vetoes, voice_lead, fade_out_f)
     if c["mode"] == "auto" and c["share"] > 0 and not res.appearances:
         res.warnings.append({"what": _why_none(units, c), "ids": []})
     return res
@@ -1331,16 +1339,29 @@ def _repair(units: list[Unit], fr, segs: list[tuple[int, int, str]], c: dict, fp
     )
 
 
-def _emit(res: Result, units: list[Unit], segs: list, fps: float, c: dict, total: int, vetoes: list[dict] | None) -> None:
+def _emit(
+    res: Result,
+    units: list[Unit],
+    segs: list,
+    fps: float,
+    c: dict,
+    total: int,
+    vetoes: list[dict] | None,
+    voice_lead: int = 0,
+    fade_out_f: int = 0,
+) -> None:
     vs = [float(v["t"]) for v in vetoes or [] if v.get("hide", True) and v.get("t") is not None]
     timeline: list[dict] = []
     prev_screen_frames = 0
     for i, j, lay in segs:
-        f0 = 0 if i == 0 else units[i].f0
+        f0 = 0 if i == 0 else timeline[-1]["f1"]  # = units[i].f0, or later by the crossfade out of a beat
         f1 = total if j == len(units) else units[j - 1].f1
         seg_units = units[i:j]
         if lay == "face":
             src = round(seg_units[0].src0, 6)
+            vetoed = any(abs(t - src) < VETO_TOL for t in vs)
+            if voice_lead and not vetoed and j < len(units):
+                f1 = min(total, f1 + min(fade_out_f, (f1 - f0) // 2))  # half: the fade is at most a third of the beat
             app = {
                 "key": ["face", ms(src)],
                 "f0": f0,
@@ -1354,13 +1375,17 @@ def _emit(res: Result, units: list[Unit], segs: list, fps: float, c: dict, total
             }
             app["id"] = decision_key("layout", app["key"])
             app["reason"], app["cues"] = _reason(seg_units, prev_screen_frames, c, fps)
-            if any(abs(t - src) < VETO_TOL for t in vs):
+            if vetoed:
                 res.dropped.append(app | {"dropped": f"vetoed in review ({app['id']})"})
                 lay = "screen"
             else:
                 res.appearances.append(app)
         if lay == "screen":
             prev_screen_frames = f1 - f0
+        if voice_lead and timeline and timeline[-1]["layout"] != lay:
+            a, b = units[i - 1], units[i]
+            if b.f0 == VL.switch(a.out1, b.out0, voice_lead, fps):
+                res.switches.append(VL.record(b.f0, voice_lead, b.out0, a.out1))
         if timeline and timeline[-1]["layout"] == lay:
             timeline[-1]["f1"] = f1
         else:

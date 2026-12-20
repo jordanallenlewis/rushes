@@ -108,6 +108,7 @@ selector_density = 0.015
 selector_target_s = 0.0      # earned-value: about this long (s); 0 = no target
 cold_open = "off"            # auto: copy the strongest line from later in the take to the head; or a phrase from it
 cold_open_max_s = 12.0
+voice_lead_frames = 0        # the voice starts this many frames before a new picture (b-roll, card, layout); negative: trails
 max_pause = 0.9              # a natural rhythm, not maximum tightness: shorter pauses stay as spoken
 pre_roll = 0.35
 post_roll = 0.45

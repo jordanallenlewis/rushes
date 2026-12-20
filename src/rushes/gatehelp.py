@@ -619,6 +619,13 @@ GATE_HELP: dict[str, GateHelp] = {
         "does; qa.json info.cold_open lists the words.",
         'Pick another line (edits.json cold_open: <sentence id>, or cut.cold_open = "<phrase>"), or set cut.cold_open = "off".',
     ),
+    "voice_lead": GateHelp(
+        "The sound and the picture change at the wrong moment.",
+        "cut.voice_lead_frames",
+        "At a change to another picture the voice does not lead (or trail) it as set: they change together, the voice starts "
+        "late or is cut short, or they are too far apart; qa.json info.voice_lead lists the measured frames.",
+        "Set cut.voice_lead_frames to 4 to 8 (negative to let the voice finish after the change), or 0 to turn it off.",
+    ),
     "scene_cut_in_piece": GateHelp(
         "An unexpected shot appears in the middle of a clip.",
         None,

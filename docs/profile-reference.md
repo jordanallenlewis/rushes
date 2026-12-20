@@ -174,6 +174,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `selector_target_s` | number | 0..36000 | With cut.selector = earned-value: bring the edit to about this many seconds (0 = no target). The selector keeps the sentences whose earned value is highest until the edit is near the target, whole sentences only, the first and last kept; each chapter keeps its share of the runtime. An edit already under it is not touched. For a long talk that must become a short (cut.engine = highlights does this for footage with little speech). |
 | `cold_open` | string |  | Open on the strongest line from later in the take, copied to the head (it stays in its place too): off, auto (one or two complete sentences that stand on their own, by salience) or a phrase from the line to use. The intro sting, the title card and chapter 1 then start after it. |
 | `cold_open_max_s` | number | 2..30 | The longest cold open (s). |
+| `voice_lead_frames` | integer | -12..12 | Frames the voice leads a change to B-roll, a full-frame card or the other layout (4 to 8 reads as natural); negative: the new picture comes first and the voice finishes over it. Replaces broll.lead_s and broll.join_guard_s there. 0 = off. |
 | `max_pause` | number | 0.1.. | Pauses longer than this (s) are tightened. |
 | `pre_roll` | number | 0.. | Seconds kept before speech starts (breath). |
 | `post_roll` | number | 0.. | Seconds kept after speech ends (beat). |

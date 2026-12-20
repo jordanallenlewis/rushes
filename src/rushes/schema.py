@@ -442,6 +442,13 @@ SPEC: dict[str, dict[str, tuple]] = {
             {"minLength": 1},
         ),
         "cold_open_max_s": (F, "The longest cold open (s).", {"minimum": 2, "maximum": 30}),
+        "voice_lead_frames": (
+            I,
+            "Frames the voice leads a change to B-roll, a full-frame card or the other layout (4 to 8 reads as natural); "
+            "negative: the new picture comes first and the voice finishes over it. Replaces broll.lead_s and "
+            "broll.join_guard_s there. 0 = off.",
+            {"minimum": -12, "maximum": 12},
+        ),
         "max_pause": (F, "Pauses longer than this (s) are tightened.", {"minimum": 0.1}),
         "pre_roll": (F, "Seconds kept before speech starts (breath).", {"minimum": 0}),
         "post_roll": (F, "Seconds kept after speech ends (beat).", {"minimum": 0}),

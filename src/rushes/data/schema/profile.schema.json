@@ -765,6 +765,12 @@
      "minimum": 2,
      "maximum": 30
     },
+    "voice_lead_frames": {
+     "type": "integer",
+     "description": "Frames the voice leads a change to B-roll, a full-frame card or the other layout (4 to 8 reads as natural); negative: the new picture comes first and the voice finishes over it. Replaces broll.lead_s and broll.join_guard_s there. 0 = off.",
+     "minimum": -12,
+     "maximum": 12
+    },
     "max_pause": {
      "type": "number",
      "description": "Pauses longer than this (s) are tightened.",

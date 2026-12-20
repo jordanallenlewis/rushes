@@ -75,6 +75,7 @@ from .. import cold_open
 from .. import edges as edgelib
 from .. import holds as holdslib
 from .. import trims as trimlib
+from .. import voice_lead as VL
 from ..artifacts import artifact_names, read_artifact, write_artifact
 from ..audiolab import BOOM_SOURCE_RISE, dynamics_gates, lag_samples, measure, speech_dynamics, tone_ratios
 from ..caption_band import Band
@@ -2762,6 +2763,55 @@ def final_picture_gate(doc: dict, edit_frames: int, ref: np.ndarray | None, last
     return {"final_picture_settled": not bad}, ({"final_picture": {"bad": bad}, **info} if bad else info)
 
 
+def voice_lead_gate(r: QARun) -> None:
+    """``voice_lead`` (``cut.voice_lead_frames``): at every picture change the stages tied to the voice (B-roll, layout
+    switches, full-frame cards), the voice leads the picture, or trails it, by more than 0 and at most
+    ``VL.LIMIT_FRAMES`` frames. Both are measured in the master: the voice's edge in its level, the picture's in the
+    difference between frames. A change with no pause at it, or with no visible step, is listed as not measured."""
+    if not int(r.ctx.p("cut.voice_lead_frames", 0)):
+        return
+    changes = [
+        dict(s["voice"], id=s["id"]) for s in (r.art("work/broll.json", "broll", {}) or {}).get("spans") or [] if s.get("voice")
+    ]
+    changes += [dict(s, id="layout") for s in (r.art("work/layout.json", "layout", {}) or {}).get("switches") or []]
+    changes += [
+        dict(c["voice"], id=c["id"])
+        for c in (r.art("work/graphics.json", "graphics", {}) or {}).get("cues") or []
+        if c.get("voice")
+    ]
+    if not changes:
+        return
+    sr, fps = 16000, r.fps
+    raw = run(
+        ["ffmpeg", "-v", "error", "-i", r.master, "-map", "0:a:0", "-ac", "1", "-ar", str(sr), "-f", "f32le", "-"],
+        capture_output=True,
+    ).stdout
+    env = trimlib.envelope(np.frombuffer(raw, np.float32), sr, 0.01)
+    thr = edgelib.speech_relative_floor(env) + edgelib.VOICED_DB
+    offset = master_offset_s(r.edl, r.master_json)
+    off = round(offset * fps)
+    rows = []
+    for c in sorted(changes, key=lambda c: c["f"]):
+        first = max(0, off + int(c["f"]) - VL.BEFORE)
+        seen = VL.measure_picture(gray_frames(r.master, first, VL.BEFORE + VL.AFTER, fps), first)
+        heard = VL.measure_voice(env, thr, c, fps, offset)
+        row = {
+            "id": c["id"],
+            "t": round(offset + int(c["f"]) / fps, 3),
+            "set_frames": abs(int(c["lead"])),
+            "measured_frames": None,
+        }
+        if seen is None or heard is None:
+            row["note"] = "no visible change" if seen is None else "no pause in the sound at this change"
+        else:
+            row["measured_frames"] = round((seen / fps - heard) * fps * (1 if c["lead"] > 0 else -1), 1)
+        rows.append(row)
+    r.info["voice_lead"] = {"limit_frames": VL.LIMIT_FRAMES, "changes": rows}
+    measured = [row["measured_frames"] for row in rows if row["measured_frames"] is not None]
+    if measured:
+        r.gates["voice_lead"] = all(0 < m <= VL.LIMIT_FRAMES for m in measured)
+
+
 def final_picture_family(r: QARun) -> None:
     """``final_picture_settled`` on the master's last frames (`final_picture_gate`); skipped when a bumper follows the edit."""
     doc = r.art("work/graphics.json", "graphics", {}) or {}
@@ -3110,6 +3160,7 @@ GATE_FAMILIES: list[Callable[[QARun], None]] = [
     edges_gates,
     picture_layer_family,
     broll_picture_gate,  # combines master flashes with the span-plan gate
+    voice_lead_gate,
     final_picture_family,
     interior_alpha_family,
     notice_family,
@@ -3455,7 +3506,7 @@ def cleanup_after_pass(ctx: Ctx) -> None:
         "picture.layout",
         *("broll.fit", "broll.max_static_s", "broll.static_motion"),
         *("cut.fillers", "cut.repeats", "cut.false_starts", "cut.filler_words", "cut.max_false_start_words"),
-        *("cut.max_restart_words", "transcribe.language"),
+        *("cut.max_restart_words", "cut.voice_lead_frames", "transcribe.language"),
     ],
     inputs=_inputs,
     outputs=["out/qa.json"],
