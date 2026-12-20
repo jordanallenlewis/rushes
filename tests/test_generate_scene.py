@@ -6,6 +6,7 @@ import sys
 import types
 from importlib.machinery import ModuleSpec
 
+import pytest
 from PIL import Image
 
 from rushes.generate import image, image_ready, providers
@@ -166,3 +167,53 @@ def test_image_ready_names_the_provider_or_says_why_not(monkeypatch):
         assert image_ready(off, local_only=True, prompted=True)[0] == "local:fixed-scene"
     finally:
         providers.unregister(local.id)
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_local_only_skips_remote_wangp(monkeypatch, tmp_path, enabled):
+    monkeypatch.setattr("importlib.util.find_spec", lambda name: None)
+    provider = providers.get("local:wangp")
+    calls = []
+    monkeypatch.setattr(provider, "generate", lambda request: calls.append(request))
+    monkeypatch.setenv("TEST_SCENE_URL", "https://example.invalid")
+    ctx = {
+        "generate": {"enabled": enabled, "provider": provider.id, "providers": {provider.id: {"base_url_env": "TEST_SCENE_URL"}}},
+        "hardware.accel": "cpu",
+    }
+    ready = image_ready(ctx, local_only=True, prompted=True)[0]
+    image("a street", (64, 36), ctx=ctx, cache_dir=tmp_path, local_only=True, prompted=True)
+    assert not calls and ready is None
+    monkeypatch.setenv("TEST_SCENE_URL", "http://127.0.0.1:9000")
+    assert image_ready(ctx, local_only=True, prompted=True)[0] == provider.id
+
+
+@pytest.mark.parametrize("broken_module", ["diffusers", "torch"])
+def test_broken_scene_import_is_unavailable(monkeypatch, broken_module):
+    _fake_stack(monkeypatch, gpu_gb=16)
+
+    original = scene_module.importlib.import_module
+
+    def broken(name):
+        if name == broken_module:
+            raise OSError("missing native library")
+        return original(name)
+
+    monkeypatch.setattr(scene_module.importlib, "import_module", broken)
+    assert not SceneProvider().available()
+
+
+def test_scene_cpu_policy_overrides_cached_gpu(monkeypatch, tmp_path):
+    _fake_stack(monkeypatch, gpu_gb=16)
+    provider = SceneProvider()
+    assert provider.available({"accel": "auto"})
+    assert not provider.available({"accel": "cpu"})
+    with pytest.raises(RuntimeError, match="cpu"):
+        provider.generate(Request(Capability.IMAGE, "street", (64, 36), tmp_path / "scene.png", settings={"accel": "cpu"}))
+
+
+def test_scene_availability_tracks_new_weights(monkeypatch):
+    _fake_stack(monkeypatch, gpu_gb=16, cached=False)
+    provider = SceneProvider()
+    assert not provider.available()
+    _fake_stack(monkeypatch, gpu_gb=16)
+    assert provider.available()

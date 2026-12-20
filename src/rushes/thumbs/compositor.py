@@ -16,6 +16,8 @@ import numpy as np
 from jsonschema import Draft202012Validator
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
+from ..mediapipe_runtime import mediapipe_available
+
 try:
     import cv2  # type: ignore[import-not-found]
 except ImportError as exc:  # pragma: no cover - exercised only without the thumbs image stack
@@ -458,9 +460,7 @@ def _face_zone(u8: np.ndarray) -> tuple[np.ndarray, float] | None:
 
     Returns (zone, chin_y), or None when no landmarker or no face is available: retouch then touches nothing (no guessed region).
     """
-    import importlib.util  # noqa: PLC0415
-
-    if importlib.util.find_spec("mediapipe") is None:
+    if not mediapipe_available():
         return None
     try:
         from ..models import model_path  # noqa: PLC0415

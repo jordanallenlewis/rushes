@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -214,7 +215,13 @@ def scan(folder: Path | None, origin: str, allowed_plugins: set[str] | frozenset
 
     files = sorted(p for p in Path(folder).rglob("*") if p.suffix.lower() in AUDIO_EXT and p.is_file())
     table = read_table(Path(folder))
-    return [read_asset(p, origin, allowed_plugins, root=Path(folder), table=table) for p in files]
+    assets = [read_asset(p, origin, allowed_plugins, root=Path(folder), table=table) for p in files]
+    # Keep existing profile selectors for unique names. Include the extension for alternate formats.
+    counts = Counter(a.id for a in assets)
+    for asset in assets:
+        if counts[asset.id] > 1:
+            asset.id = asset.path.relative_to(folder).as_posix()
+    return assets
 
 
 def catalogue(pack: Path, library: Path | None, allowed_plugins: set[str] | frozenset[str] = frozenset()) -> list[Asset]:
@@ -589,6 +596,7 @@ def ambience_bed(
     level_db: float,
     pack_ambience: np.ndarray | None,
     *,
+    exclude: Words | None = None,
     attack: float = 0.05,
     release: float = 0.05,
     hold: float = 0.0,
@@ -605,7 +613,7 @@ def ambience_bed(
     if mode in ("auto", "roomtone"):
         pool: dict = {}
         seed = int(hashlib.sha256(np.ascontiguousarray(voice[::997]).tobytes()).hexdigest()[:8], 16)  # the take's own
-        rt = room_tone(voice, sr, words or None, seconds=n / sr, seed=seed, info=pool)
+        rt = room_tone(voice, sr, words or None, seconds=n / sr, seed=seed, info=pool, exclude=exclude)
         lv = rms_db(rt) if rt.any() else -120.0
         gain = level_db - lv
         info |= {"roomtone_dbfs": round(lv, 1), "roomtone_gain_db": round(gain, 1), "roomtone_pool_s": pool.get("unique_s", 0.0)}

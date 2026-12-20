@@ -308,8 +308,9 @@ SPEC: dict[str, dict[str, tuple]] = {
         "vocabulary": (
             L,
             "Names and terms the recogniser should spell right (people, products, places). Sent to the recogniser with "
-            "the lint.proper spellings in every 30 s window (faster-whisper hotwords, whisper.cpp carried prompt); "
-            "at most 40 terms.",
+            "the lint.proper spellings and the names in the title, cards and B-roll phrases in every 30 s window "
+            "(faster-whisper hotwords, whisper.cpp carried prompt); at most 40 terms. Captions spell them this way "
+            "too ('ice sat' becomes ICESat).",
             {"items": {"type": S}},
         ),
         "batched": (
@@ -1820,6 +1821,17 @@ SPEC: dict[str, dict[str, tuple]] = {
             F,
             "edges_clean gate: the master runs at least this long (s) after its last word, so it never ends on the word.",
             {"minimum": 0},
+        ),
+        "card_reading_margin_s": (
+            F,
+            "card_reading_time gate: seconds a card stays up on top of its characters at captions.max_cps (the time to "
+            "notice it).",
+            {"minimum": 0, "maximum": 10},
+        ),
+        "end_card_must_read": (
+            B,
+            "card_reading_time gate: an end card too short to read fails the run (other cards only warn).",
+            {},
         ),
         "end_card_over_speech": (
             B,

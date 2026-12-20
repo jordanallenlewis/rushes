@@ -207,8 +207,12 @@ def detect(
                 found.append(_cand(words, "false_start", k, k))
                 covered.add(k)
         for w0, w1 in _restarts(words, nw, content, covered, lang, max_restart_words, run_on):
+            original = w0
             w0 = _with_opener(w0, w1, nw, fil, covered, sent_of)
-            found.append(_cand(words, "false_start", w0, w1))
+            candidate = _cand(words, "false_start", w0, w1)
+            if w0 != original:
+                candidate["restart_t0"] = float(words[original]["t0"])
+            found.append(candidate)
             covered.update(range(w0, w1 + 1))
     if fillers:
         k = 0
@@ -341,7 +345,7 @@ def _restarts(
                     break
                 tail = set(toks[p + m : q]) - FUNCTION_WORDS
                 after = toks[q + m : q + m + (q - p) + 2]
-                if tail & set(after):
+                if tail and tail.issubset(after):
                     hit = (owner[p], owner[q] - 1, q)
                 break  # the nearest restart of this prefix decides
         if hit:
@@ -429,6 +433,31 @@ def caption_only(
                     dropped.update(range(a, b))
                 break
     return dropped
+
+
+_LEADS = frozenset("a an the my your our his her its their this that of in on at to by for with from and".split())
+
+
+def broken_words(words: list[dict]) -> set[int]:
+    """Words broken off and said again whole within the next four ("a fi- It's the fifth"): the broken word, and the
+    articles and prepositions before it when the speaker started those again too. Captions leave them out, so no cue
+    shows half a word. A hanging hyphen ("pre- and post-war") is a written form and stays."""
+    out: set[int] = set()
+    nw = [norm(w["w"]) for w in words]
+    for k, w in enumerate(words):
+        if not re.fullmatch(r"[^\W\d_]+-", w["w"]) or nw[k + 1 : k + 2] in (["and"], ["or"], ["to"]):
+            continue
+        again = next((j for j in range(k + 1, min(k + 5, len(words))) if nw[j].startswith(nw[k]) and nw[j] != nw[k]), None)
+        if again is None:
+            continue
+        a = k
+        if again > k + 1:
+            while a > 0 and k - a < 3 and nw[a - 1] in _LEADS and not re.search(r"\W$", words[a - 1]["w"]):
+                a -= 1
+                if nw[a] == nw[k + 1]:  # "with a fi- a fifth": the restart goes back to "a" only
+                    break
+        out.update(range(a, k + 1))
+    return out
 
 
 def repeated_ngrams(texts: list[str], lang: str = "en", n_min: int = 3) -> list[dict]:
@@ -584,7 +613,11 @@ def annotate(
             t["action"], t["why"] = "keep", "profile"
     unmatched = []
     for ref in dict.fromkeys(keep or ()):  # each once, in the order given
-        hits = [t for t in found if _matches(ref, rush, t["t0"], t["t1"])]
+        hits = [
+            t
+            for t in found
+            if _matches(ref, rush, t["t0"], t["t1"]) or ("restart_t0" in t and _matches(ref, rush, t["restart_t0"], t["t1"]))
+        ]
         if not hits:
             old = [
                 p

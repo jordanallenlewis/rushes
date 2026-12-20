@@ -1169,9 +1169,6 @@ def graphics(ctx: Ctx) -> None:
         if screen is not None and screen["background"] == "surface":
             # the fallback must really hide the face: measure the rendered clip's alpha under the element areas
             screen["surface_alpha"] = round(_slot_alpha(clip, n - 1, screen["slots"], W, H), 4)
-        if face_band:
-            c["face_under_text"] = True
-            c["text_surface_alpha"] = round(_slot_alpha(clip, n // 2, [face_band], W, H), 4)
         # The scrim deliberately precedes the text. Keep those frames and avoid a second fade.
         blank = (
             0
@@ -1205,6 +1202,12 @@ def graphics(ctx: Ctx) -> None:
             if full_frame(c) and (not params.get("scrim") or bd is not None)
             else None
         )
+        if face_band:
+            # The face is clear only once the first text frame is up: measure there, under the composite fade-in.
+            first = min(n - 1, max(0, round(float(params.get("scrim") or 0.0) * fps) - head))
+            t = min(1.0, first / fps / fade[0]) if fade and fade[0] > 0 else 1.0
+            c["face_under_text"] = True
+            c["text_surface_alpha"] = round(_slot_alpha(clip, first, [face_band], W, H) * t * t * (3 - 2 * t), 4)
         overlays.register(ctx, c["id"], "graphic", c["out0"], c["out1"], box, clip, Z, fade=fade, ease="smooth", text_px=tpx)
         bx = {"x": box[0], "y": box[1], "w": box[2], "h": box[3]}
         overlap = text.overlap(box, c["out0"], c["out1"]) if text is not None and not full_frame(c) else None

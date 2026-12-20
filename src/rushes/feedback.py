@@ -44,7 +44,9 @@ the free text are listed for the agent driving Rushes (``for_agent``), each note
 time. ``propose`` (only on request, ``--propose``) asks the LLM port
 for decision entries from them, and for per-take ``profile`` values from whole-video style notes; every proposal is
 validated like a feedback entry (profile values like a feedback file's ``profile``) and returned, never applied
-(ADR 0002). Every operation is a set operation, so applying the same feedback twice changes nothing. ``apply`` is
+(ADR 0002). Every operation is a set operation, so applying the same feedback twice changes nothing. A note's ``t``
+belongs to the edit it was written on: a note whose time found no single target keeps that answer in the log
+(``unresolved``) and is not looked up again on the recut video, where ``t`` shows something else. ``apply`` is
 pure; the CLI writes ``edits.json`` and the applied-log ``<run>/feedback_log.json`` (``rushes.feedback_log/1``).
 """
 
@@ -649,6 +651,7 @@ def apply(
     the pack's is a conflict, reported and not applied unless ``force``. ``where`` names the feedback file in errors."""
     index = _index(pack)
     done = {r["entry"]: r for r in (log or {}).get("applied") or []}
+    missed = {r["entry"]: r["result"] for r in (log or {}).get("unresolved") or []}
     decisions = list(feedback.get("decisions") or [])
     seen: dict[str, int] = {}
     for n, entry in enumerate(decisions):
@@ -745,13 +748,18 @@ def apply(
                 prof[k] = v
                 changes.append({"path": f"profile.{k}", "op": "set", "value": v, "scope": "this take", "source": "profile"})
         ed["profile"] = dict(sorted(prof.items()))
-    note_report, always = [], []
+    note_report, always, unresolved = [], [], []
     for n in feedback.get("notes") or []:
         fp = note_fp(n)
         if fp in done:
             note_report.append({"t": float(n["t"]), "text": n["text"], "status": "already", "entry": fp})
             continue
+        if fp in missed:  # its time means the edit it was first applied to, not the recut one
+            note_report.append({**copy.deepcopy(missed[fp]), "entry": fp})
+            continue
         r = notes.resolve(n, pack, sentences, base or (lambda k: None), bounds or (lambda k: (None, None)))
+        if r.get("intent") in notes.LOCAL and r["status"] != "applied":
+            unresolved.append({"entry": fp, "result": copy.deepcopy(r)})
         r["entry"] = fp
         src = f"note@{float(n['t']):g}"
         if r["status"] == "applied":
@@ -811,6 +819,7 @@ def apply(
         "profile_changes": {c["path"].removeprefix("profile."): c["value"] for c in changes if c["path"].startswith("profile.")},
         "for_agent": {"notes": notes_left, "text": text, "unmapped": unmapped},
         "notes": note_report,
+        "unresolved": unresolved,
         "always": always,
         "warnings": warnings,
     }
@@ -998,8 +1007,12 @@ def apply_to_run(ctx: Any, base_profile: Any, *, force: bool = False, dry_run: b
                 written = write_always(base_profile, res["always"], take)  # after every check above: nothing half-written
                 if changed:
                     write_artifact(ep, "edits", new)
-                if recs:
-                    write_artifact(lp, "feedback_log", {"applied": [*(log.get("applied") or []), *recs]})
+                if recs or res["unresolved"]:
+                    new_log: dict[str, Any] = {"applied": [*(log.get("applied") or []), *recs]}
+                    missed = [*(log.get("unresolved") or []), *({**u, "at": now()} for u in res["unresolved"])]
+                    if missed:
+                        new_log["unresolved"] = missed
+                    write_artifact(lp, "feedback_log", new_log)
                 if not agent and doc.get("notes") and nlog_new["videos"] != nlog["videos"]:
                     np_.parent.mkdir(parents=True, exist_ok=True)
                     write_artifact(np_, "notes_log", nlog_new)

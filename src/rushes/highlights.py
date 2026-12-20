@@ -253,15 +253,24 @@ def choose(
         want = min(lmax, max(lmin, round((target_s - total) / STEP)))
         free = best_window(0.0, want)
         if free is None:
-            if total >= target_s / 2 or math.isinf(grow) or not barred.any():
-                break
-            grow, barred[:] = math.inf, False  # only sentences longer than a shot may be are left: take them whole
-            continue
+            if total < target_s / 2 and not math.isinf(grow) and barred.any():
+                grow, barred[:] = math.inf, False  # take long sentences whole
+                continue
+            if not picks and lmin > 1:
+                # A montage may have no scene as long as the requested minimum.
+                lmin, barred[:] = 1, False
+                continue
+            break
         spread = best_window(shot_max_s, want)  # a shot away from the others covers more of the take
         i, win, mean = spread if spread is not None and spread[2] >= free[2] - SPREAD_SLACK else free
         end = min(duration, (i + win) * STEP)
         a, b = _sentence_edges(i * STEP, end, sents, grow, duration)
-        if b - a < min(shot_min_s, end - i * STEP) - STEP or any(a < pb and pa < b for pa, pb, _ in picks):
+        if (
+            b <= a
+            or b - a < min(shot_min_s, end - i * STEP) - STEP
+            or faded[int(a / STEP) : math.ceil(b / STEP)].any()
+            or any(a < pb and pa < b for pa, pb, _ in picks)
+        ):
             barred[i + win // 2] = True  # the sentence rule left nothing usable here: look elsewhere, never split it
             continue
         picks.append((a, b, float(np.mean(score[int(a / STEP) : max(int(a / STEP) + 1, math.ceil(b / STEP))]))))

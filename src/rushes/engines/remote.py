@@ -74,6 +74,7 @@ Invariants:
 
 from __future__ import annotations
 
+import collections.abc
 import contextlib
 import dataclasses
 import hashlib
@@ -88,6 +89,8 @@ import shutil
 import socket
 import threading
 import time
+import types
+import typing
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -372,6 +375,10 @@ def command_waker(cmd: str) -> Callable[[], None]:
 
 
 # ------------------------------------------------------------------------------------------------- wire values
+# a model name ("small") or a Hugging Face id ("org/name"): no root, drive, "~", backslash or ".." part
+_WIRE_NAME = re.compile(r"[A-Za-z0-9][\w-]*(?:\.[\w-]+)*(?:/[A-Za-z0-9][\w-]*(?:\.[\w-]+)*)?")
+
+
 def type_name(cls: type) -> str:
     return f"{cls.__module__}:{cls.__qualname__}"
 
@@ -428,6 +435,42 @@ def encode_value(v: Any, blobs: dict[str, Path], *, files_root: Path | None = No
     raise EngineError("bad_input", f"cannot send a {type(v).__name__} to a remote worker")
 
 
+def _path_fits(hint: Any, value: Any) -> bool:
+    """False when ``hint`` wants a Path somewhere and ``value`` holds anything else there (text, a number)."""
+    origin, args = typing.get_origin(hint), typing.get_args(hint)
+    if hint is Path:
+        return isinstance(value, Path)
+    if origin in (typing.Union, types.UnionType):
+        if value is None:
+            return type(None) in args
+        return any(_path_fits(a, value) for a in args if a is not type(None))
+    if origin in (list, tuple, collections.abc.Sequence) and args:
+        return not isinstance(value, (str, Path)) and all(_path_fits(args[0], x) for x in value or ())
+    if origin in (dict, collections.abc.Mapping) and len(args) == 2:
+        return isinstance(value, dict) and all(_path_fits(args[1], x) for x in value.values())
+    return True
+
+
+def _has_path(hint: Any) -> bool:
+    return hint is Path or any(_has_path(a) for a in typing.get_args(hint))
+
+
+def _refuse_wire_paths(cls: type, name: str, values: dict[str, Any]) -> None:
+    """A Path field takes only a file that came with the message, never a path written as text: otherwise whoever holds
+    the token could name any file (or an ffmpeg address) on the other machine. A text field marked ``wire_name`` (a
+    model name the engine would also accept as a folder) refuses a value that is a path."""
+    hints = typing.get_type_hints(cls)
+    for f in dataclasses.fields(cls):
+        if f.name not in values:
+            continue
+        x = values[f.name]
+        if _has_path(hints[f.name]) and not _path_fits(hints[f.name], x):
+            raise EngineError("bad_input", redact_url(f"{name}: {f.name} must be a file sent with the request"))
+        if f.metadata.get("wire_name") and x is not None and not _WIRE_NAME.fullmatch(str(x)):
+            # unavailable: the client falls back to its own machine, where a model folder does exist
+            raise EngineError("unavailable", redact_url(f"{name}: {f.name} must be a name, not a path, on a remote worker"))
+
+
 def decode_value(v: Any, path_for: Callable[[str, Any], Path], prefixes: tuple[str, ...]) -> Any:
     """Inverse of `encode_value`: ``path_for(kind, ref)`` turns a ``$blob``/``$file``/``$dir`` ref into a local Path."""
     if isinstance(v, dict):
@@ -440,8 +483,10 @@ def decode_value(v: Any, path_for: Callable[[str, Any], Path], prefixes: tuple[s
             unexpected = unknown - optional
             if unexpected:
                 raise EngineError("bad_input", redact_url(f"{v['$type']}: unknown fields {', '.join(sorted(unexpected))}"))
+            values = {k: decode_value(x, path_for, prefixes) for k, x in fields.items() if k in names}
+            _refuse_wire_paths(cls, v["$type"], values)
             try:
-                return cls(**{k: decode_value(x, path_for, prefixes) for k, x in fields.items() if k in names})
+                return cls(**values)
             except TypeError as e:
                 raise EngineError("bad_input", redact_url(f"{v['$type']}: {e}")) from e
         for kind in ("$blob", "$file", "$dir"):
@@ -544,7 +589,7 @@ class Client:
         if body is not None:
             headers["Content-Type"] = "application/octet-stream"
         if why := worker_refusal(self.cfg):
-            raise EngineError("unavailable", why, fix="use a worker on your own network, or set RUSHES_REMOTE_TRUSTED=1")
+            raise EngineError("failed", why, fix="use a worker on your own network, or set RUSHES_REMOTE_TRUSTED=1")
         req = urllib.request.Request(self.cfg.url + path, data=body, method=method, headers=headers)
         try:
             return self._open(req, method, path, timeout)

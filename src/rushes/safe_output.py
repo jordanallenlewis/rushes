@@ -40,6 +40,14 @@ def safe_edl(sub: Ctx, what: str = "this cut") -> tuple[dict, list[dict]]:
         raise RushesError(
             "usage", f"{what}: {e}", fix=getattr(e, "fix", None) or "see work/scan.json of the run", stage="scan"
         ) from None
+    report = read_artifact(sub.w("scan.json"), "scan")
+    if report["review"] or "failed" in report["coverage"]["ocr"].values():
+        raise RushesError(
+            "usage",
+            f"{what}: unresolved privacy hits or failed OCR coverage",
+            fix="resolve the review hits or restore OCR coverage and re-run the scan",
+            stage="scan",
+        )
     return read_artifact(sub.w("edl.json"), "edl"), redact_mod.load(sub)
 
 

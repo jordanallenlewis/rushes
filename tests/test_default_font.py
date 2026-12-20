@@ -16,7 +16,7 @@ from rushes.fonts import BOLD, INTER_DIR, MEDIUM, REGULAR, covering_font, suppor
 from rushes.render.compose import ass_filter
 from rushes.stages import chapterstrip
 from rushes.stages.captions import build_subs
-from rushes.stages.render import caption_fontsdir
+from rushes.stages.render import burn_fontsdir, caption_fontsdir
 from rushes.templates import resolve
 
 from .conftest import has_ffmpeg
@@ -176,3 +176,15 @@ def test_card_title_face_is_one_cinetic_takes():
     entries = (data[12 + 16 * i : 28 + 16 * i] for i in range(int.from_bytes(data[4:6], "big")))
     os2 = next(int.from_bytes(e[8:12], "big") for e in entries if e[:4] == b"OS/2")
     assert int.from_bytes(data[os2 + 4 : os2 + 6], "big") == 500
+
+
+def test_burn_in_includes_brand_and_bundled_inter(ctx_factory, tmp_path):
+    brand = tmp_path / "brand"
+    brand.mkdir()
+    shutil.copyfile(INTER_DIR.parent / "Anton-Regular.ttf", brand / "brand.ttf")
+    ctx = ctx_factory(**{"brand_values.font_dir": str(brand)})
+    folder = Path(burn_fontsdir(ctx))
+    assert (folder / "brand.ttf").read_bytes() == (brand / "brand.ttf").read_bytes()
+    for face in (REGULAR, BOLD):
+        assert (folder / face.name).read_bytes() == face.read_bytes()
+    assert list(brand.iterdir()) == [brand / "brand.ttf"]

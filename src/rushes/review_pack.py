@@ -654,11 +654,26 @@ def _opt(work: Path, name: str, artifact: str, inputs: list[str], missing: list[
     return read_artifact(p, artifact)
 
 
-def _sound(work: Path, inputs: list[str]) -> list[dict]:
+def _sound(work: Path, inputs: list[str], runtime: float) -> list[dict]:
     """The soundscape's decisions: music sections and the ambience (work/audio.json), each placed SFX (work/sfx.json)."""
     out: list[dict] = []
     if (work / "audio.json").exists():
-        for d in (read_artifact(work / "audio.json", "audio").get("sound") or {}).get("decisions") or []:
+        audio = read_artifact(work / "audio.json", "audio")
+        generated = (audio.get("generated_music") or {}).get("generated")
+        # The simple chain records its explicit bed only in the list of completed steps.
+        bed = (audio.get("stages") or {}).get("music") or {}
+        if generated or bed or any(str(step).startswith("music bed ") for step in audio.get("steps", [])):
+            out.append(
+                {
+                    "kind": "music",
+                    "key": ["music", "full"],
+                    "t0": 0.0,
+                    "t1": runtime,
+                    "choice": "generated" if generated else bed.get("file") or "explicit",
+                    "reason": "audio.music_generate" if generated else "audio.music",
+                }
+            )
+        for d in (audio.get("sound") or {}).get("decisions") or []:
             cands = [c["id"] if isinstance(c, dict) else c for c in d.get("candidates") or []]
             out.append(
                 {
@@ -772,7 +787,7 @@ def build(
     flags = _opt(work, "flags", "flags", inputs, missing, "removed sentences carry no retake reasons")
     cap = _opt(decision_file("captions.json").parent, "captions", "captions", inputs, missing, "no caption cues or placement")
     gfx = _opt(decision_file("graphics.json").parent, "graphics", "graphics", inputs, missing, "no graphics")
-    sound = _sound(work, inputs)
+    sound = _sound(work, inputs, edl["runtime"])
     trims = None  # optional and quiet when absent: runs cut before word-level trims existed have none to list
     if (work / "trims.json").exists():
         trims = read_artifact(work / "trims.json", "trims")

@@ -629,8 +629,8 @@ GATE_HELP: dict[str, GateHelp] = {
     "scene_cut_in_piece": GateHelp(
         "An unexpected shot appears in the middle of a clip.",
         None,
-        "A kept piece runs across a hard picture cut in the source into another shot (a transition or a card) with no "
-        "picture hold over it, so the master shows that shot; qa.json info.scene_cut_in_piece lists the pieces and cuts.",
+        "A kept piece runs across a hard picture cut in the source into another shot (a transition or a card), or over "
+        "damaged source frames, with no picture hold over it, so the master shows that picture; qa.json info.scene_cut_in_piece lists the pieces and cuts.",
         "Re-run from cut (it holds the presenter's picture over speech that runs on past the cut), cut the sentence in "
         "edits.json, or cover the span with B-roll (broll.fit).",
         rerun_from="cut",
@@ -743,6 +743,15 @@ GATE_HELP: dict[str, GateHelp] = {
         "title or credit line was cut short; qa.json info.end_card says which.",
         'Use a full-frame end card template (graphics.end_card.template = "end-card/clean") and keep its title and '
         "subtitle within the template's lengths; re-run from graphics.",
+        rerun_from="graphics",
+    ),
+    "card_reading_time": GateHelp(
+        "A card disappears before its text can be read.",
+        "graphics.hold",
+        "A card shows more characters than a viewer reads in its time at captions.max_cps; qa.json "
+        "info.card_reading_time lists each card, its seconds and the seconds it needs.",
+        "Raise graphics.hold (or the card's own hold), or shorten its title and subtitle; re-run from graphics, or from "
+        "cut for the end card, whose time the cut reserves.",
         rerun_from="graphics",
     ),
     "end_card_clear_of_speech": GateHelp(

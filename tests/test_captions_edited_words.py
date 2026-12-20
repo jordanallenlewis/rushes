@@ -428,6 +428,7 @@ def test_saved_override_with_the_legacy_shifted_anchor_still_applies():
         ("people are being, uh, impacted very directly", "People are being impacted very directly."),
         ("emissions, uh, for centuries now", "Emissions for centuries now."),
         ("We saw, um, the change", "We saw the change."),
+        ("my parents, uh, the teachers", "My parents, the teachers."),
         ("We saw, er, erm, the change", "We saw the change."),
         (
             "in heat waves, uh, in intense rainfall, uh, in sea level rise",
@@ -569,3 +570,33 @@ def test_sidecar_joins_reach_all_caption_tracks_and_description(caption_take):
         ctx.o("description.txt"),
     ]:
         assert "L’été dure 2,000 jours." in path.read_text()
+
+
+def test_names_capitals_and_pauses_are_settled_in_every_caption_track(caption_take):
+    """#693, end to end through the stage: the title's name corrects "ice sat", and qa's sentence check still agrees."""
+    from types import SimpleNamespace
+
+    from rushes.artifacts import read_artifact, write_artifact
+    from rushes.stages.captions import captions
+    from rushes.stages.qa import caption_sentences_gate
+
+    ctx = caption_take
+    ctx.profile.values.update({"package.title": "What ICESat saw", "transcribe.language": "en"})
+    said = "we use the, ice sat data on All the ice."
+    words = [{"i": i, "w": w, "t0": i * 0.2, "t1": i * 0.2 + 0.15} for i, w in enumerate(said.split())]
+    write_artifact(ctx.w("words.json"), "words", words)
+    write_artifact(ctx.w("sentences.json"), "sentences", [{"id": 0, "w0": 0, "w1": 9, "t0": 0.0, "t1": 1.95, "text": said}])
+    captions(ctx)
+    expected = "We use the ICESat data on all the ice."
+    assert expected in ctx.o("captions.srt").read_text().replace("\n", " ")
+    ow = read_artifact(ctx.w("words_out.json"), "words_out")
+    assert " ".join(w[2] for w in ow) == expected
+    cues = read_artifact(ctx.w("captions.json"), "captions")["cues"]
+    assert (cues[0]["w0"], cues[-1]["w1"]) == (0, 9)
+    r = SimpleNamespace(
+        art=lambda p, kind, d=None: read_artifact(ctx.outdir / p, kind) if (ctx.outdir / p).exists() else d,
+        edl=read_artifact(ctx.w("edl.json"), "edl"),
+        **{"ctx": ctx, "fps": 30.0, "words_out": ow, "gates": {}, "info": {}},
+    )
+    caption_sentences_gate(r)
+    assert r.gates["caption_sentences"] is True and r.info["caption_sentences"]["cues"] == len(cues)

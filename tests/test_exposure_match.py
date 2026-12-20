@@ -140,6 +140,27 @@ def test_steady_no_match_even_with_one_flash(level):
         assert video_graph(pieces, FPS, p, None, None, False) == video_graph(pieces, FPS, dict(p, exposure={}), None, None, False)
 
 
+@pytest.mark.parametrize("seconds", [0.8, 1.4])
+def test_a_short_exposure_jump_inside_a_piece_is_evened_out(tmp_path, seconds):
+    """#696: the camera's exposure jumps mid-sentence and comes back a moment later."""
+    n = round(seconds * FPS)
+    level = [140] * 60 + [205] * n + [140] * 90
+    rgb = clip(level)
+    faces = [dict(t=i / 5, box=[0.4, 0.2, 0.2, 0.2]) for i in range(len(rgb) // 2)]
+    pieces, p, rec, rows = plan(rgb, faces=faces, scenes=[{"t": 6.0}, {"t": 6.0 + seconds}])
+    assert [s[:2] for s in timeline(p, "main", pieces, FPS)] == [(60, 60 + n)]  # split exactly at the step
+    y = pixels(video(tmp_path, rgb), video_graph(pieces, FPS, p, None, None, False))[:, 12:36, 24:40].mean(axis=(1, 2))
+    assert np.ptp(y) < 0.4 * 65 * 219 / 255
+
+
+def test_a_fade_or_a_passing_face_shadow_is_no_exposure_jump():
+    faces = [dict(t=i / 5, box=[0.4, 0.2, 0.2, 0.2]) for i in range(80)]
+    shadow = clip([140] * 60 + [70] * 12 + [140] * 88, [140] * 160)  # only the subject changes
+    fade = clip([140] * 148 + [int(v) for v in np.linspace(130, 0, 12)])
+    for rgb in (shadow, fade):
+        assert not plan(rgb, faces=faces)[2]["matched"]
+
+
 def gate(ctx_factory, p, rows, pieces, mode="auto"):
     from rushes.stages.qa import QARun, subject_exposure_family
 
@@ -161,6 +182,41 @@ def test_capped_step_warns_in_auto_and_off(mode, ctx_factory):
     assert ("subject_step" in run.warn_only) == (mode != "match")
     if mode == "auto":
         assert "match_max_stops" in run.notices[-1]
+
+
+def test_an_interview_whose_light_changes_matches_across_the_cut(tmp_path, ctx_factory, monkeypatch):
+    """#377, the issue's take through the picture stage, the render graph and QA: a darker, cooler first part, the
+    subject brightens at a cut between two answers and the room follows three seconds later."""
+    from rushes.artifacts import read_artifact
+    from rushes.gatehelp import GATE_HELP
+    from rushes.stages.picture import picture
+
+    rgb = clip([85] * 60 + [125] * 180, [75] * 90 + [110] * 150)
+    rgb[:60, ..., 2] += 8
+    path = video(tmp_path, rgb)
+    faces = [dict(t=i / 5, box=[0.4, 0.2, 0.2, 0.2]) for i in range(120)]
+    rows = samples(rgb[::2], faces, 5, 0)
+    track = dict(faces=faces, light=rows, scenes=[{"t": 6.0}, {"t": 9.0}])
+    inputs = dict(ingest=dict(main=str(path), duration=24, fps=FPS), analysis=dict(rushes=dict(main=track)))
+    monkeypatch.setattr("rushes.stages.picture.read_artifact", lambda path, name: inputs[name])
+    pieces = frame_pieces([(1, 6), (6.5, 20)], FPS)
+    steps, gates = {}, {}
+    for mode in ("off", "match"):
+        values = {"layout": "single", "fit": "pad", "denoise": "off", "lut": "", "eq": "", "exposure": mode}
+        ctx = ctx_factory(**{f"picture.{k}": v for k, v in values.items()}, **{"render.width": 64, "render.height": 36})
+        ctx.work.mkdir(parents=True, exist_ok=True)
+        ctx.w("analysis.json").touch()
+        picture(ctx)
+        doc = read_artifact(ctx.w("picture.json"), "picture")
+        y = pixels(path, video_graph(pieces, FPS, doc, None, None, False))[:, 12:36, 24:40].mean(axis=(1, 2))
+        steps[mode] = abs(y[50] - y[49])  # the delivered pixels on both sides of the cut
+        gates[mode] = gate(ctx_factory, doc, rows, pieces, mode).gates["subject_step"]
+    assert steps["off"] > 25 and steps["match"] < 5
+    assert gates == {"off": False, "match": True}
+    stretches = doc["exposure"]["roles"]["main"]["stretches"]
+    assert stretches[0]["start"][0] > 0 and max(abs(s["start"][0]) for s in stretches) <= 0.9  # recorded and bounded
+    assert all(s["before"]["subject"] and s["after"]["subject"] for s in stretches)
+    assert GATE_HELP["subject_step"].profile_key == "picture.exposure"
 
 
 def test_capped_step_does_not_hide_uncapped_failure(ctx_factory):
@@ -367,3 +423,26 @@ def test_zero_stop_limit_still_reports_capped_step_with_static_lift():
     cut = cut_steps(rec, rows, pieces, FPS, "main")[0]
     assert cut["capped"]
     assert cut["after"] == round(float(np.ptp(apply_lut(np.array(cut["levels"]), rec))), 2)
+
+
+@pytest.mark.parametrize("view", ["hidden", "before", "after", "full", "card", "pip"])
+def test_subject_step_requires_camera_on_both_sides(ctx_factory, view):
+    from rushes.stages.qa import QARun, subject_exposure_family
+
+    pieces, _, rec, rows = plan(clip([25] * 30 + [175] * 60), [(0, 3), (3, 9)], "match")
+    ctx = ctx_factory()
+    run = QARun(ctx, {}, ctx.work / "master.mp4", {})
+    run._arts["work/picture.json"] = {
+        "layout": "pip" if view == "pip" else "single",
+        "exposure": {"roles": {"cam": rec}, "mode": "match"},
+    }
+    run._arts["work/edl.json"] = {"pieces": [asdict(piece) for piece in pieces], "out_fps": FPS}
+    run._arts["work/analysis.json"] = {"rushes": {"cam": {"light": rows}}}
+    spans = {"before": [(0, 30)], "after": [(30, 90)], "full": [(0, 90)]}
+    run._arts["work/layout.json"] = {"appearances": [dict(f0=a, f1=b) for a, b in spans.get(view, [])]}
+    run._arts["work/camoverlay.json"] = {"overlays": [dict(out0=2, out1=4)] if view == "card" else []}
+    subject_exposure_family(run)
+    if view in {"hidden", "before", "after"}:
+        assert "subject_step" not in run.gates
+    else:
+        assert run.gates["subject_step"] is False

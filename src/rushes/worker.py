@@ -58,6 +58,10 @@ MAX_RUN_BODY = 8 << 20  # a run request is JSON with blob references, never file
 JOB_RE = re.compile(r"^[0-9a-f]{32}$")
 
 
+# Text files ffmpeg follows to other files (HLS, concat, DASH, XSPF): uploaded ones could name files of this machine.
+PLAYLIST_HEADS = (b"#extm3u", b"ffconcat", b"<?xml", b"<mpd")
+
+
 def _rmtree(path: Path, *, attempts: int = 6) -> None:
     """Remove a tree, retrying transient Windows sharing violations with a short bounded backoff."""
     delay = 0.01
@@ -1282,6 +1286,9 @@ class Worker:
                 sha = str(ref.get("$blob") or "")
                 if kind != "$blob" or not SHA_RE.match(sha) or not self.blob(sha).is_file():
                     raise EngineError("bad_input", "request refers to a file that was not uploaded")
+                with self.blob(sha).open("rb") as fh:
+                    if fh.read(256).lstrip(b"\xef\xbb\xbf \t\r\n").lower().startswith(PLAYLIST_HEADS):
+                        raise EngineError("bad_input", "a playlist cannot be sent to a worker: it names other files")
                 name = safe_relpath(str(ref.get("name") or "input")).name
                 dst = inputs / sha[:12] / name
                 dst.parent.mkdir(exist_ok=True)

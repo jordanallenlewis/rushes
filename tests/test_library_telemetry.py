@@ -87,3 +87,30 @@ def test_the_installed_mediapipe_holds_no_usage_logger():
     assert libs
     for lib in libs:
         assert b"play.googleapis.com/log" not in Path(lib.locate()).read_bytes(), lib
+
+
+def test_registry_install_excludes_reporting_builds():
+    installs = [
+        line
+        for line in (ROOT / "components/registry.yaml").read_text().splitlines()
+        if "install:" in line and "mediapipe" in line
+    ]
+    assert installs and all("mediapipe<0.10.34" in line for line in installs)
+
+
+def test_reporting_build_is_unavailable_before_import(monkeypatch, tmp_path):
+    from rushes.engines import face, matte_mediapipe
+    from rushes.thumbs import assemble, compositor, pick
+
+    monkeypatch.setattr(importlib.metadata, "version", lambda name: "0.10.34")
+    monkeypatch.setattr(importlib.util, "find_spec", lambda name: object())
+    monkeypatch.setattr(matte_mediapipe, "_model", lambda name: tmp_path)
+    monkeypatch.setattr("rushes.models.model_path", lambda name: tmp_path)
+    assert matte_mediapipe.unavailable_reason()
+    assert not matte_mediapipe._probe("cpu")
+    assert not face._have("mediapipe")
+    assert pick._landmarker_measure() is None
+    assert assemble.detect_landmarks(None) is None
+    assert compositor._face_zone(None) is None
+    monkeypatch.setattr(importlib.metadata, "version", lambda name: "0.10.33")
+    assert matte_mediapipe._probe("cpu")

@@ -37,6 +37,7 @@ class Piece:
     f0: int
     f1: int
     hold: tuple[tuple[int, int], ...] = ()  # [k0, k1) frame offsets shown as a still (``rushes.holds``)
+    word_ends: tuple[tuple[float, float, float], ...] = ()  # (original start, original end, corrected end) in take time
     copy: bool = False  # a cold open's copy of a line that also plays in the body
 
     @property
@@ -89,11 +90,13 @@ def words_in_pieces(words: list[dict], pieces: list[Piece], min_share: float = 0
     Output times are clipped to the kept part of the word. A zero-length word is kept when its instant is kept. A word
     of a cold open comes twice: in the copy, then in the body (``runs``).
     """
+    ends = {(a, b): end for p in pieces for a, b, end in p.word_ends}
     out: list[list] = []
     if len(split := runs(pieces)) > 1:
         return [w for run in split for w in words_in_pieces(words, [replace(p, copy=False) for p in run], min_share)]
     for w in words:
         a, b = float(w["t0"]), float(w["t1"])
+        b = ends.get((a, b), b)
         if b <= a:
             o = to_output(pieces, a)
             if o is not None:
@@ -108,6 +111,19 @@ def words_in_pieces(words: list[dict], pieces: list[Piece], min_share: float = 0
         t1 = min(p1.out1, p1.out0 + (z1 - p1.src0))
         out.append([round(t0, _NDIGITS), round(t1, _NDIGITS), w["w"]])
     return out
+
+
+def screen_indices(decisions: list[dict], pieces: list[Piece]) -> list[int] | None:
+    """Reuse a screen plan only when it covers the current EDL in piece order."""
+    if len(decisions) != len(pieces):
+        return None
+    for i, (d, p) in enumerate(zip(decisions, pieces)):
+        if (d.get("piece"), d.get("f0"), d.get("f1")) != (i, p.f0, p.f1):
+            return None
+        # Older plans only recorded output frames.
+        if (d.get("src0", p.src0), d.get("src1", p.src1)) != (p.src0, p.src1):
+            return None
+    return [i for i, d in enumerate(decisions) if d["source"] == "screen"]
 
 
 def output_fps(edl: dict, ing: dict | None = None) -> float:
@@ -197,6 +213,7 @@ def from_dicts(pieces: list[dict], fps: float = 30.0) -> list[Piece]:
             int(p["f0"]) if "f0" in p else round(float(p["out0"]) * fps),
             int(p["f1"]) if "f1" in p else round(float(p["out1"]) * fps),
             tuple((int(a), int(b)) for a, b in p.get("hold") or ()),
+            tuple((float(a), float(b), float(end)) for a, b, end in p.get("word_ends") or ()),
             bool(p.get("cold_open")),
         )
         for p in pieces

@@ -23,6 +23,7 @@ from .timeline import Piece
 FIELDS = ("subject", "background", "u", "v", "clipped", "face", "surround")
 TOLERANCE = np.array([12, 13, 6, 6])
 IDENTITY = (0.0, 1.0, 0, 0)
+JUMP_S = 0.6  # the shortest exposure jump the median over five samples lets through
 
 
 def sample(rgb: np.ndarray, box: list | None) -> list[float]:
@@ -342,6 +343,13 @@ def _plan_setup(
             if any(duration[a:b].sum() >= seconds - 1e-6 for a, b in runs):
                 sustained = True
                 break
+        # The camera's own exposure can jump for a moment: the subject and the room move together and come back
+        # within one visit (a fade leaves the visit, and a shadow or a hand moves only one of them).
+        shift = (trace[:, :2] - ref[:2]) / TOLERANCE[:2]
+        joint = np.where(shift[:, 0] * shift[:, 1] > 0, abs(shift).min(axis=1), 0) > 2
+        for a, b in np.flatnonzero(np.diff(np.r_[False, joint, False])).reshape(-1, 2):
+            if duration[a:b].sum() >= JUMP_S - 1e-6 and any(lo < a and b < hi for lo, hi, _ in indices):
+                sustained = True
     knots = _knots(trace, times) if sustained else [0]
     # Refine abrupt changes within a visit as well as changes of setup.
     visit_starts = {lo for lo, _, _ in indices}

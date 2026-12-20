@@ -41,7 +41,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .. import overlays
+from .. import overlays, redact
 from ..artifacts import read_artifact, write_artifact
 from ..caption_band import KEYS as BAND_KEYS
 from ..caption_band import lift_px, moved, reserved
@@ -83,6 +83,7 @@ def _needs(profile: object) -> list[str]:
         "work/edl.json",
         "work/analysis.json",
         "work/picture.json",
+        "work/redact.json",
         "work/moves.json",
         "work/broll.json",
         "work/layout.json",
@@ -96,7 +97,7 @@ def _needs(profile: object) -> list[str]:
 def _inputs(ctx: Ctx) -> list[Path]:
     # matte.json is keyed by the matte stage's own key (its rush, EDL, analysis, code and engine), which changes
     # whenever its alpha files can, so the piece files need no fingerprint of their own. Only the cut-out reads it.
-    paths = [ctx.w(n) for n in ("ingest.json", "edl.json", "analysis.json", "picture.json")]
+    paths = [ctx.w(n) for n in ("ingest.json", "edl.json", "analysis.json", "picture.json", "redact.json")]
     paths += [ctx.w("matte.json")] if _cutout(ctx.profile) else []
     paths += [ctx.w("skin.json")] if ctx.p("camoverlay.enabled", False) and ctx.p("skin.enabled", False) else []
     paths += moves_input(ctx)  # the corner scores follow the camera moves (only when one is placed)
@@ -530,6 +531,7 @@ def camoverlay(ctx: Ctx) -> None:
     tail_clone = video_tail_clone_frames(ing, role, fps)
     W, H = int(ctx.p("render.width")), int(ctx.p("render.height"))
     src_w, src_h = display_size(cam_path)
+    boxes = redact.load(ctx)
     n_rush = rush_frames(cam_path, fps)
     analysis = _read(ctx, "analysis")
     track = ((analysis or {}).get("rushes") or {}).get(role)
@@ -694,6 +696,7 @@ def camoverlay(ctx: Ctx) -> None:
                 src = dict(recs[f"{k:04d}"]["src"])
                 src["f0"] = int(src["f0"]) + (aa - p.f0)
                 src["frames"] = zz - aa
+                redact.camera_source(src, boxes, aa, fps, (src_w, src_h))
                 if s == "cutout":
                     alpha, alpha_f0, why = matte_asset(ctx, matte, role, k, aa, zz, p.f0, p.frames)
                     if why or alpha is None:
@@ -820,6 +823,8 @@ def _morphs(
         return []
     cam_path, cam_off = placed[0][1], placed[0][2]
     col = output_colour(video_stream(probe(cam_path)))
+    boxes = redact.load(ctx)
+    cam_size = tuple(lay.get("cam_size") or display_size(cam_path))
     out = []
     for i, b in enumerate(beats):
         f0, f1 = int(b["f0"]), int(b["f1"])
@@ -844,6 +849,7 @@ def _morphs(
                         "range": col.src_range,
                         "tail_clone": TAIL_CLONE if retouched is not None else tail_clone,
                     }
+                    redact.camera_source(src, boxes, aa, fps, cam_size)
                     covered.append((aa, zz, src))
             # An after-hook intro is a deliberate hole between EDL pieces.  The layout solver's sentence-sized beat
             # may reach into that hole; the sting covers it, so a partial overlap can safely hold the nearest camera
@@ -880,7 +886,7 @@ def _morphs(
                 "sources": sources,
                 "exposure": exposure,
             }
-            run |= {"cam_size": list(lay.get("cam_size") or display_size(cam_path)), "full_crop": list(lay["crop"]), "card": card}
+            run |= {"cam_size": list(cam_size), "full_crop": list(lay["crop"]), "card": card}
             try:
                 C.render_morph(run, dst)
             except RuntimeError as e:

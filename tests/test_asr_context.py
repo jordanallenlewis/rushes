@@ -252,3 +252,59 @@ def test_joined_alignment_is_conservative():
     assert tr.join_words([first, last]) == [
         dict(w="long-term", i=0, t0=0, t1=2, asr_t0=0.1, asr_t1=2.2, aligned=False, placed="asr")
     ]
+
+
+def test_equal_dtw_starts_keep_word_order(ctx_factory, monkeypatch, tmp_path):
+    ctx = ctx_factory()
+    model = tmp_path / "ggml-small.bin"
+    model.touch()
+    monkeypatch.setenv("RUSHES_WHISPER_MODEL", str(model))
+    monkeypatch.setenv("RUSHES_WHISPER_BIN", "whisper-cli")
+    monkeypatch.setattr(tr, "run", lambda *a, **kw: None)
+    tokens = [{"text": " " + w, "offsets": {"from": 0, "to": 500}, "t_dtw": t} for w, t in zip(["do", "not", "go"], [42, 42, -1])]
+    ctx.work.mkdir(parents=True, exist_ok=True)
+    ctx.w("whisper.json").write_text(json.dumps({"transcription": [{"tokens": tokens}]}))
+    words = tr.whisper_cpp(ctx, tmp_path / "v.wav", dtw=True)
+    assert [w["w"] for w in words] == ["do", "not", "go"]
+    assert all(w["t0"] < w["t1"] for w in words)
+    assert all(a["t1"] <= b["t0"] for a, b in zip(words, words[1:]))
+
+
+def test_whisper_model_override_changes_key(ctx_factory, monkeypatch):
+    ctx = ctx_factory(**{"transcribe.engine": "whisper.cpp", "transcribe.align": "off"})
+    monkeypatch.setenv("RUSHES_WHISPER_MODEL", "ggml-small.bin")
+    first = tr._key_values(ctx, {})
+    monkeypatch.setenv("RUSHES_WHISPER_MODEL", "ggml-medium.bin")
+    assert tr._key_values(ctx, {}) != first
+
+
+@pytest.mark.parametrize("ext", ["srt", "vtt"])
+def test_sidecar_preserves_option_spacing(tmp_path, ext):
+    side = tmp_path / f"transcript.{ext}"
+    side.write_text("00:00:00.000 --> 00:00:01.000\nls -l\n")
+    assert [w["w"] for w in tr.join_words(tr.read_sidecar(side))] == ["ls", "-l"]
+
+
+def test_names_the_run_shows_reach_the_recogniser(ctx_factory):
+    """#693: the title and the cards name missions and instruments; only those names are in the cache key."""
+    from rushes.pipeline import REGISTRY
+
+    st = REGISTRY["transcribe"]
+    shown = {"package.title": "What ICESat saw", "graphics.callouts": {"air": {"title": "AIRS", "hold": 3.0}}}
+    ctx = ctx_factory(**{"transcribe.vocabulary": ["Voyager"], **shown})
+    assert tr.asr_vocabulary(ctx) == (["Voyager", "ICESat", "AIRS"], 0)
+    values = {"transcribe": {}, **shown}
+    assert st.key_values(ctx, values) == {"transcribe": {}, "transcribe.names": ["ICESat", "AIRS"]}
+    assert st.key_values(ctx_factory(), {"transcribe": {}, "package.title": ""}) == {"transcribe": {}}
+
+
+def test_the_five_split_tokens_join_into_written_words():
+    """#369: the pairs faster-whisper splits, with and without its own word boundaries."""
+    want = ["long-term", "post-docs", "2,000", "20,000", "100,000"]
+    pairs = ["long -term", "post -docs", "2 ,000", "20 ,000", "100 ,000"]
+    raw = [dict(w=w, t0=i, t1=i + 1) for i, w in enumerate(" ".join(pairs).split())]
+    out = tr.join_words(raw)
+    assert [w["w"] for w in out] == want
+    assert [(w["t0"], w["t1"]) for w in out] == [(i, i + 2) for i in range(0, 10, 2)]
+    spaced = tr.join_words([dict(w, _space=i % 2 == 0) for i, w in enumerate(raw)])
+    assert [w["w"] for w in spaced] == want

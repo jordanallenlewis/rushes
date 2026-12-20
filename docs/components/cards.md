@@ -6,7 +6,7 @@ Generated from `components/registry.yaml`. Licence tiers: **core** (may be a har
 
 - **Tier:** core
 - **Licence:** Apache-2.0
-- **Pinned:** `1.66.0`  **Update source:** `pypi:playwright`
+- **Pinned:** `1.66.1`  **Update source:** `pypi:playwright`
 - **Repo:** https://github.com/microsoft/playwright  **Home:** https://playwright.dev
 - **Install:** `pip install 'rushes[cards]' && playwright install chromium`
 - **Used by:** cards  **Formats:** all  **Hardware:** cpu

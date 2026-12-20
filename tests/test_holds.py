@@ -214,6 +214,31 @@ def test_render_source_default_is_not_held():
     assert Source("x", 0, 1).hold is False
 
 
+def test_overshoot_survives_edl_round_trip():
+    from rushes.stages.captions import output_words
+
+    words = words_of([("Hello.", 1.5, 2.0)])
+    pieces = [dict(src0=1.0, src1=1.7, out0=0.0, out1=0.7)]
+    env = env_of(3, [(1.5, 1.68)])
+    heard = voiced_words(pieces, words, [1.704], env, edges.floor_db(env), 1 / 30)
+    assert heard[0]["t1"] == 1.7 and words[0]["t1"] == 2.0
+    assert output_words(words, json.loads(json.dumps(pieces))) == [[0.5, 0.7, "Hello."]]
+
+
+@pytest.mark.parametrize("indexed", [True, False])
+def test_overshot_word_survives_output_mapping(indexed):
+    from rushes.timeline import words_in_pieces
+
+    words = words_of([("stay", 1.5, 2.0)])
+    if not indexed:
+        del words[0]["i"]
+    env = env_of(4, [(1.5, 1.64)])
+    pieces = [dict(src0=1, src1=1.65, out0=0, out1=0.65)]
+    heard = voiced_words(pieces, words, [1.66], env, edges.floor_db(env), 1 / 30)
+    assert heard[0]["t1"] == 1.65 and words[0]["t1"] == 2
+    assert words_in_pieces(words, from_dicts(pieces)) == [[0.5, 0.65, "stay"]]
+
+
 # ------------------------------------------------------------------ #690: a held picture under speech
 
 

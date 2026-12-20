@@ -140,3 +140,50 @@ def test_the_cli_lists_untagged_files(tmp_path, pack, capsys):
     assert main(["style", "audio", str(d)]) == 0
     out = capsys.readouterr().out
     assert "untagged: 1" in out and "music/calm-pad.flac: untagged: fill its mood" in out
+
+
+@pytest.mark.parametrize("name", [lib.TAGS, lib.AUTO])
+def test_interrupted_tag_write_preserves_file(tmp_path, pack, monkeypatch, name):
+    from pathlib import Path
+
+    d = folder(tmp_path, pack, ("whoosh-soft",))
+    lib.import_library(d)
+    original = (d / name).read_text()
+    write = Path.write_text
+
+    def interrupt(path, data, *args, **kwargs):
+        if name in path.name:
+            write(path, data[:1])
+            raise OSError("interrupted")
+        return write(path, data, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "write_text", interrupt)
+    with pytest.raises(OSError, match="interrupted"):
+        lib.import_library(d)
+    assert (d / name).read_text() == original
+
+
+@pytest.mark.parametrize(
+    "field,value", [("kind", "musci"), ("bpm", "120 bpm"), ("bpm", "0"), ("beat0", "nan"), ("downbeat0", "bad")]
+)
+def test_bad_tag_only_refuses_its_row(tmp_path, pack, field, value):
+    d = folder(tmp_path, pack, ("upbeat-pulse", "whoosh-soft"))
+    lib.import_library(d)
+    rows = lib.read_table(d)
+    rel = "music/upbeat-pulse.flac"
+    rows[rel][field] = value
+    lib.write_table(d, list(rows.values()))
+    bad, good = ss.scan(d, "library")
+    assert good.licensed and not bad.licensed and field in bad.problem
+    result = lib.import_library(d)
+    assert [r["file"] for r in result["untagged"]] == [rel]
+    assert lib.read_table(d)[rel][field] == value
+
+
+def test_duplicate_stems_use_library_relative_ids(tmp_path):
+    names = ["a/song.wav", "a/song.flac", "b/song.wav"]
+    for name in names:
+        path = tmp_path / name
+        path.parent.mkdir(exist_ok=True)
+        path.touch()
+    assert {a.id for a in ss.scan(tmp_path, "library")} == set(names)

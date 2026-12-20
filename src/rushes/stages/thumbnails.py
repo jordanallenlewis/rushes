@@ -1,6 +1,7 @@
 """Thumbnail direction: distinct real frames, one matte each, validated creative briefs, and one compositor.
 
 Invariants:
+- Use only kept, cleared transcript words and check headlines before rendering. Test: tests/test_thumbs.py::test_only_cleared_headline_sources
 - Thumbnail exclusion windows cover scan-prohibited intervals. Test: tests/test_declared_reads.py::test_thumbnail_candidates_never_come_from_a_scan_drop
 - Keep only flattering candidates if any qualify, otherwise preserve the original order. Test: tests/test_thumbs.py::test_flattering_first_never_offers_an_unmeasured_or_mid_word_frame
 """
@@ -19,13 +20,15 @@ from PIL import Image, ImageDraw
 from .. import privacy, redact
 from ..artifacts import read_artifact, write_artifact
 from ..contract import RushesError
+from ..damage import hits, take_spans
+from ..detect import scan_text
 from ..engines.ports import BoundEngine
 from ..exposure_match import grade, source_filter
 from ..generate import image as generate_image
 from ..generate import image_ready
 from ..hardware import decoder_args
 from ..models import degraded
-from ..pipeline import TAKE_EDITS, Ctx, stage
+from ..pipeline import TAKE_EDITS, Ctx, StageFailed, stage
 from ..screen import main_role
 from ..thumbs import assemble as assemble_module
 from ..thumbs import staged as staged_module
@@ -50,7 +53,7 @@ from ..thumbs.pick import (
 from ..thumbs.pictures import phash as _phash
 from ..thumbs.score import Layout, layout_from_render, rank, study
 from ..thumbs.score import score as score_candidate
-from ..timeline import video_offset_s
+from ..timeline import from_dicts, screen_indices, video_offset_s
 from ..util import log, run
 
 DIR = "thumbs"
@@ -162,6 +165,15 @@ def _still_files(ctx: Ctx) -> list[Path]:
     return [path for _written, path in subject_still.resolve(ctx.p("thumbnails.subject_still", []), _still_bases(ctx)) if path]
 
 
+def _key_values(ctx: Ctx, values: dict) -> dict:
+    if not ctx.p("thumbnails.count", 0) or ctx.p("thumbnails.style") in ("band", "poster"):
+        return values
+    if ctx.p("thumbnails.provider_plate", True):
+        provider, _ = image_ready(ctx, local_only=True, prompted=True)
+        return {**values, "scene_provider": provider}
+    return values
+
+
 def _inputs(ctx: Ctx) -> list[Path]:
     names = ("edl", "ingest", "analysis", "picture", "redact", "scan", "words")
     optional = [ctx.w(name) for name in ("graphics.json", "broll.json", "screen.json") if ctx.w(name).is_file()]
@@ -231,8 +243,9 @@ def candidate_analysis(
         if whole_take
         else (lambda t: usable(t, pieces, redacted))
     )
-    rush["faces"] = [sample for sample in rush.get("faces") or [] if allowed(float(sample["t"]))]
-    rush["activity"] = [sample for sample in rush.get("activity") or [] if allowed(float(sample["t"]))]
+    bad = take_spans(rush, pad=0.2)  # damaged source frames make no picture
+    for key in ("faces", "activity"):
+        rush[key] = [s for s in rush.get(key) or [] if allowed(float(s["t"])) and not hits(bad, float(s["t"]), float(s["t"]))]
     return {"fps": analysis.get("fps", 1.0), "rushes": {role: rush}}
 
 
@@ -249,7 +262,9 @@ def _screen_pieces(ctx: Ctx, edl: dict, ingest: dict) -> list[dict]:
 
     screen = read_artifact(ctx.w("screen.json"), "screen") if ctx.w("screen.json").exists() else {}
     if "decisions" in screen:
-        return [edl["pieces"][d["piece"]] for d in screen["decisions"] if d["source"] == "screen"]
+        indices = screen_indices(screen["decisions"], from_dicts(edl["pieces"]))
+        if indices is not None:
+            return [edl["pieces"][i] for i in indices]
     role = main_role(ingest, ctx.p("picture.layout", "single"), ctx.p("screen.source", "auto"))
     path, offset, size = Path(ingest["main"]), video_offset_s(ingest, "main"), decoded_size(ingest)
     return [p for p in edl["pieces"] if classify_piece(path, offset, size, p, role)[0]["source"] == "screen"]
@@ -408,6 +423,33 @@ def _temperature_plate(plates: dict[str, dict], preferred: str, lines: list[dict
 
 def _plate_description(kind: str, path: Path, what: str) -> str:
     return f"{kind}, {_rough_colour(path)}, {what}"
+
+
+def _cleared(ctx: Ctx, text: str) -> bool:
+    return not scan_text(text, ctx.p("scan.secrets", True), ctx.p("scan.pii", True), ctx.p("scan.words"))
+
+
+def _headline_words(
+    ctx: Ctx, words: list[dict], windows: list[tuple[float, float]], redacted: list[tuple[float, float]]
+) -> list[dict]:
+    """A word must fit entirely inside a kept piece and touch no prohibited interval."""
+    kept = []
+    for word in words:
+        start, end = float(word["t0"]), float(word["t1"])
+        if not any(a <= start < end <= b for a, b in windows):
+            continue
+        if any(start < b and end > a for a, b in redacted):
+            continue
+        kept.append(word)
+    # Cuts can join previously separate words into a sensitive phrase.
+    return kept if _cleared(ctx, " ".join(str(w["w"]) for w in kept)) else []
+
+
+def _safe_title(ctx: Ctx, title: str) -> str:
+    for candidate in (title, "Video", "Watch"):
+        if _cleared(ctx, candidate):
+            return candidate
+    raise StageFailed("No thumbnail title passed the scan policy")
 
 
 def _transcript_excerpt(words: list[dict], at: float, limit: int = 2400) -> str:
@@ -776,7 +818,7 @@ def _band_thumbnails(
     ``style = "poster"``, the same frames with one to three big words straight on the picture (`rushes.thumbs.poster`)."""
     from ..thumbs.band import fallback_headlines, headline_words, render_band  # noqa: PLC0415
     from ..thumbs.cutout import detect_faces  # noqa: PLC0415
-    from ..thumbs.poster import render_poster, resolve_font  # noqa: PLC0415
+    from ..thumbs.poster import render_poster, resolve_font, trim_words  # noqa: PLC0415
 
     settings = ctx.profile.section("thumbnails")
     band = table(settings, "band")
@@ -861,6 +903,11 @@ def _band_thumbnails(
             line_words, accent = headline_words(lines, series, title)
         else:
             line_words, accent = fallbacks[(index - 1) % len(fallbacks)]
+        if style == "poster":
+            line_words, accent = trim_words(line_words, accent, max(1, int(poster.get("max_words") or 3)))
+        if not _cleared(ctx, " ".join(line_words)):
+            creative = CreativeResult(None, "fallback", flags=["headline blocked by scan"])
+            line_words, accent = [_safe_title(ctx, "VIDEO").upper()], set()
         render_started = time.monotonic()
         result = render(item, line_words, accent)
         # Try the actual first headline on the remaining ranked pictures before committing to a cover.
@@ -976,6 +1023,8 @@ def _staged_thumbnails(
         index = len(cards)
         if index >= count:
             break
+        if not _cleared(ctx, concept["words"]):
+            concept = {**concept, "words": ""}
         panels = ("before", "scene") if concept["layout"] == "before_after" else ("scene",)
         for attempt in range(SCENE_TRIES):
             seed = index + 1 + 100 * attempt
@@ -1141,6 +1190,9 @@ def _readable_first(cards: list[dict]) -> None:
     version=12,
     reads=[
         "thumbnails",
+        "scan.secrets",
+        "scan.pii",
+        "scan.words",
         "cut.include",
         "graphics.callouts",
         "screen.source",
@@ -1160,6 +1212,7 @@ def _readable_first(cards: list[dict]) -> None:
         "models.auto_fetch_core",
     ],
     inputs=_inputs,
+    key_values=_key_values,
     outputs=["out/thumbnails.json"],
     tool="ffmpeg",
     needs=[
@@ -1211,7 +1264,8 @@ def thumbnails(ctx: Ctx) -> None:
     plan = read_artifact(ctx.w("picture.json"), "picture") if ctx.w("picture.json").exists() else {}
     exposure = grade(plan, role)
     words = read_artifact(ctx.w("words.json"), "words") if ctx.w("words.json").exists() else []
-    title = _title(ctx)
+    headline_words = _headline_words(ctx, words, windows, redacted)
+    title = _safe_title(ctx, _title(ctx))
     graphics = read_artifact(ctx.w("graphics.json"), "graphics") if ctx.w("graphics.json").exists() else {}
     broll_doc = read_artifact(ctx.w("broll.json"), "broll") if ctx.w("broll.json").exists() else {}
     limits = {key: float(settings.get(key, value)) for key, value in LIMITS.items()}
@@ -1288,7 +1342,7 @@ def thumbnails(ctx: Ctx) -> None:
             exposure=exposure,
             presenter=presenter,
             offset=offset,
-            words=words,
+            words=headline_words,
             graphics=graphics,
             broll=broll_frames(broll_doc, ingest),
             title=title,
@@ -1412,7 +1466,7 @@ def thumbnails(ctx: Ctx) -> None:
         ctx,
         candidates=candidates[:count],
         title=title,
-        words=words,
+        words=headline_words,
         graphics=graphics,
         size=(width, height),
         work=work,
@@ -1450,7 +1504,7 @@ def thumbnails(ctx: Ctx) -> None:
         send_frames = not staged_cards and bool(ctx.p("thumbnails.creative.send_frames", False))
         request = CreativeRequest(
             title=title,
-            transcript_excerpt=_transcript_excerpt(words, float(candidate["t"] or 0.0)),
+            transcript_excerpt=_transcript_excerpt(headline_words, float(candidate["t"] or 0.0)),
             onscreen_text=_onscreen_text(graphics),
             frame_notes=_frame_notes(candidate["score"], prior_headlines),
             canvas={"width": width, "height": height},
@@ -1470,6 +1524,12 @@ def thumbnails(ctx: Ctx) -> None:
                     break
                 request.title = " ".join(tokens[start : start + 3])
                 creative_brief = plain_creative(request)
+        headline = " ".join(str(line.get("text") or "") for line in creative_brief.get("lines") or []).strip()
+        if not _cleared(ctx, headline):
+            creative = CreativeResult(None, "fallback", flags=["headline blocked by scan"])
+            headline = title
+            creative_brief = plain_creative(request)
+            creative_brief["lines"] = [{"text": headline, "emphasis": True, "color": "white"}]
         provider_id = None
         topic = creative_brief.get("plate_topic")
         if _provider_enabled(ctx) and isinstance(topic, str) and topic:
@@ -1528,6 +1588,7 @@ def thumbnails(ctx: Ctx) -> None:
         except (ValueError, OSError) as error:
             fallback_used = True
             asset_notes.append(f"creative assembly fell back: {error}")
+            headline = title
             assembled = plain_brief(title, inputs)
         rendered = render_brief(assembled.brief, base_dir=candidate_work, strict=False)
         brief_file = work / f"brief_{index}.json"
@@ -1582,7 +1643,6 @@ def thumbnails(ctx: Ctx) -> None:
         if "source edge visible: needs a look" in assembled.notes:
             reasons.append("source edge visible: needs a look")
         reasons.extend(note for note in asset_notes if note.startswith("provider plate unavailable"))
-        headline = " ".join(str(line.get("text") or "") for line in creative_brief.get("lines") or []).strip()
         if headline:
             prior_headlines.append(headline)
             prior_directions.append(

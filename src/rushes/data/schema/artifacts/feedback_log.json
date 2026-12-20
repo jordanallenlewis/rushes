@@ -83,6 +83,45 @@
         },
         "additionalProperties": false
       }
+    },
+    "unresolved": {
+      "type": "array",
+      "description": "Notes about one moment whose time found no single target. The time belongs to the edit the note was first applied to, so the answer is kept and not looked up again on a later edit.",
+      "items": {
+        "type": "object",
+        "required": [
+          "entry",
+          "result",
+          "at"
+        ],
+        "properties": {
+          "entry": {
+            "type": "string",
+            "description": "hash of the canonical note"
+          },
+          "result": {
+            "type": "object",
+            "description": "the note's report entry",
+            "required": [
+              "t",
+              "text",
+              "status"
+            ],
+            "properties": {
+              "status": {
+                "enum": [
+                  "needs_pick",
+                  "no_target"
+                ]
+              }
+            }
+          },
+          "at": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      }
     }
   },
   "additionalProperties": false

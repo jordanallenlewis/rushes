@@ -457,3 +457,36 @@ def test_gap_over_under_is_clamped_with_a_notice(ctx_factory, take):
     snd = read_artifact(ctx.w("audio.json"), "audio")["sound"]
     assert any("clamped" in n for n in snd["notices"])
     assert snd["levels"]["music"]["gap_db"] == 12.0 and snd["levels"]["music"]["duck_db"] == 0.0
+
+
+def test_ambience_excludes_mapped_prohibited_spans(ctx_factory, monkeypatch):
+    from rushes.audio import chain, soundrun
+
+    ctx = ctx_factory(**_values(**(OFF | {"sound.ambience": "roomtone"})))
+    _two_piece_edl(ctx, 4.0, 2.0)
+    monkeypatch.setattr("rushes.privacy.prohibited_spans", lambda ctx: [(1.0, 4.5)])
+    beds, _ = soundrun.plan_beds(ctx, {}, [], read_artifact(ctx.w("edl.json"), "edl"))
+    original = chain.room_tone
+    seen = []
+
+    def record(*args, **kwargs):
+        seen.extend(kwargs.get("exclude") or [])
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(chain, "room_tone", record)
+    beds(np.zeros(SR * 4, dtype=np.float32), SR, [])
+    assert seen == [(1.0, 2.0), (2.0, 2.5)]
+
+
+@pytest.mark.parametrize("name", ["music/licence.json", "rushes-tags.csv"])
+def test_library_metadata_invalidates_mix(ctx_factory, take, tmp_path, name):
+    from rushes.pipeline import cache_key
+
+    folder = tmp_path / "library"
+    (folder / "music").mkdir(parents=True)
+    ctx = _ctx(ctx_factory, *take, **{"sound.library": str(folder), "sound.music": "auto"})
+    stage = load_stages()["audio"]
+    (folder / name).write_text("before")
+    before = cache_key(ctx, stage)
+    (folder / name).write_text("after")
+    assert cache_key(ctx, stage) != before

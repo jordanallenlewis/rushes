@@ -212,3 +212,20 @@ def test_recovery_matches_gate_just_above_loss_limit():
     low = [(a * 65535).astype("<u2") for a in mattes]
     out = list(dropout.recovered(zip(low, pictures)))
     assert out[1][0][47, 72] == 65535
+
+
+def test_windowed_scan_preserves_repair_indices_across_windows(monkeypatch):
+    from pathlib import Path
+
+    from rushes.stages import matte
+
+    pictures, mattes = _shot(speed=0)
+    boundary = 2 * dropout.HISTORY
+    frames = (boundary - 1, boundary, 4 * dropout.HISTORY + 1)
+    alphas = _drop_hand([mattes[0]] * (frames[-1] + 4), frames)
+    monkeypatch.setattr(matte, "decode_range", lambda path, a, b, *args, **kwargs: [pictures[0]] * (b - a))
+    scan = matte._DropoutWindow(Path("clip"), 5, FPS, 2)
+    for alpha in alphas:
+        scan.append(alpha)
+    assert [d["frame"] for d in scan.finish()["dropouts"]] == list(frames)
+    assert list(scan.repairs) == list(frames)

@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 
 from .artifacts import read_artifact
 from .contract import RushesError
+from .holds import split
 
 if TYPE_CHECKING:
     from .pipeline import Ctx
@@ -31,13 +32,19 @@ def pad_box(box: dict, pad: float) -> dict:
     return {"x": x0, "y": y0, "w": x1 - x0, "h": y1 - y0}
 
 
-def to_output_windows(pieces: list[Piece], s0: float, s1: float) -> list[tuple[float, float]]:
-    """Source seconds ``[s0, s1)`` -> output second windows, one per kept piece it overlaps (cut parts drop out)."""
+def to_output_windows(pieces: list[Piece], s0: float, s1: float, hold_fps: float | None = None) -> list[tuple[float, float]]:
+    """Source seconds ``[s0, s1)`` -> output second windows, one per overlapping piece. With hold_fps, include every clone of a covered donor."""
     out = []
     for p in pieces:
         a, b = max(s0, p.src0), min(s1, p.src1)
         if b > a:
-            out.append((round(p.out0 + (a - p.src0), 6), round(p.out0 + (b - p.src0), 6)))
+            lo, hi = p.out0 + (a - p.src0), p.out0 + (b - p.src0)
+            if hold_fps and p.hold:
+                for k, donor, n, held in split(0, p.frames, p.hold):
+                    if held and s0 < p.src0 + (donor + 1) / hold_fps and s1 > p.src0 + donor / hold_fps:
+                        lo = min(lo, (p.f0 + k) / hold_fps)
+                        hi = max(hi, (p.f0 + k + n) / hold_fps)
+            out.append((round(lo, 6), round(hi, 6)))
     return out
 
 
@@ -103,6 +110,28 @@ def as_windows(boxes: list[dict], sw: int, sh: int) -> list[dict]:
         for i, b in enumerate(boxes)
         if b["t1"] > b["t0"]
     ]
+
+
+def camera_source(src: dict, boxes: list[dict], at: int, fps: float, size: tuple[int, int]) -> None:
+    """Attach camera boxes in file frames, so trimming, splitting or holding a run preserves its blur."""
+    offset = src["f0"] - at
+    for box in boxes:
+        if box.get("rush") != "cam":
+            continue
+        a, b = round(box["t0"] * fps), round(box["t1"] * fps)
+        if a < at + src["frames"] and b > at:
+            src.setdefault("blurs", []).append((a + offset, b + offset, box, size))
+
+
+def camera_filters(src: dict, tag: str) -> str:
+    """Insert timed source blurs after trimming and resetting PTS, before any camera crop."""
+    graph = ""
+    for i, (a, b, box, size) in enumerate(src.get("blurs", ())):
+        key = f"{tag}r{i}"
+        enable = f"between(n,{a - src['f0']},{b - src['f0'] - 1})"
+        lines = blur_filters(key + "in", key + "out", box, *size, key, enable)
+        graph += f"null[{key}in];" + ";".join(lines) + f";[{key}out]"
+    return graph
 
 
 def short_graph(boxes: list[dict], inp: str, out: str, sw: int, sh: int, t0: float, t1: float, fps: float) -> list[str]:

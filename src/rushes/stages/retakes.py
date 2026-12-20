@@ -15,6 +15,7 @@ from .. import script_takes, trims
 from ..artifacts import read_artifact, write_artifact
 from ..llm import LLMError, Provider, ask_json
 from ..pipeline import TAKE_EDITS, Ctx, StageFailed, stage
+from ..trims import is_filler
 from ..util import log, norm_words, restarts
 
 LLM_LABELS = ("false_start", "tangent", "aside_to_editor", "filler")
@@ -47,14 +48,14 @@ def flag_sentences(
 
     def opening(w: list[str]) -> list[str]:
         k = 0
-        while k < len(w) and w[k] in filler:
+        while k < len(w) and w[k] in filler and (is_filler(w[k]) or w[k] == "so"):
             k += 1
         return w[k:]
 
     spoken = [i for i, s in enumerate(sents) if not {"editor", "filler"} & set(flags[s["id"]])]
     for n, i in enumerate(spoken):
         for j in spoken[n + 1 : n + 3]:
-            if restarts(opening(words[i]), opening(words[j]), min_shared):
+            if restarts(words[i], words[j], min_shared) or restarts(opening(words[i]), opening(words[j]), min_shared):
                 flags[sents[i]["id"]].append("retake")
                 break
     for i, s in enumerate(sents):
@@ -135,7 +136,7 @@ def pick_takes(ctx: Ctx, script: Path, sents: list[dict], flags: dict[int, list[
 
 @stage(
     "retakes",
-    reads=["retakes", "llm", "transcribe.language"],
+    reads=["retakes", "llm", "transcribe.language", "scan.secrets", "scan.pii", "scan.words"],
     inputs=_inputs,
     outputs=["work/flags.json"],
     needs=["work/sentences.json", "work/words.json", "work/ingest.json", "work/voice.wav"],
