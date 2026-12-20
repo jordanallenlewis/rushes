@@ -1184,7 +1184,7 @@ def _plan_model(ctx: Ctx, bound: Any, backend: str) -> tuple[str, tuple[str, ...
     params = bound.params(ctx, backend, record=False)
     ids = required_models(bound.engine, params, backend)
     if bound.manifest.id == "asr/faster-whisper":
-        from .engines.asr import profile_model  # noqa: PLC0415
+        from .engines.asr_model import profile_model  # noqa: PLC0415
 
         return profile_model(ctx.p), (), params
     return (ids[0] if len(ids) == 1 else ", ".join(ids) if ids else "none"), ids, params

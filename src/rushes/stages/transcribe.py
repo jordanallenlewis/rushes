@@ -495,7 +495,7 @@ _ensure_hub_filter()
 
 def faster_whisper_model(ctx: Ctx) -> str:
     """The model faster-whisper loads: ``transcribe.model``, as its English-only variant for English takes."""
-    from ..engines.asr import profile_model  # noqa: PLC0415
+    from ..engines.asr_model import profile_model  # noqa: PLC0415
 
     return profile_model(ctx.p)
 

@@ -1081,7 +1081,7 @@ def stage_plan(profile, caps: dict, remote=None) -> dict[str, dict]:  # noqa: AN
     ``estimate`` from the DESIGN 13 budgets instead of the CPU warning; otherwise the local plan."""
     from .contract import RushesError  # noqa: PLC0415
     from .engines import PORTS  # noqa: PLC0415
-    from .engines.asr import profile_model  # noqa: PLC0415
+    from .engines.asr_model import profile_model  # noqa: PLC0415
     from .engines.ports import device_label, required_models  # noqa: PLC0415
     from .engines.select import plan_family  # noqa: PLC0415
 
