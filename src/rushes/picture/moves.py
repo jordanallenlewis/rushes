@@ -298,6 +298,10 @@ def plan(
     punch_ok = lo_p >= 1.0 + MIN_STEP - 1e-9
     if not punch_ok:
         out.warnings.append(f"no headroom for punch-ins (scale cap {cap:.3f})")
+    # A hard punch steps at most HARD_MAX at its cuts; under moves.min_cut_step ``_no_small_steps`` would drop it after
+    # selection, when it had already taken its piece and a budget slot from the push-ins and the flow (#452).
+    min_step = float(cfg.get("min_cut_step") or 0.0)
+    small_punch = punch_ok and min_step > HARD_MAX + 1e-9
 
     # edits.json moves: review rejects (hide) and framings (a crop centre and / or scale a reviewer set in the studio)
     vetoes = [(str(v["kind"]), float(v["t"])) for v in cfg.get("vetoes") or [] if v.get("hide")]
@@ -364,6 +368,11 @@ def plan(
                 jump = _face_jump(info[k - 1]["edge1"], i["edge0"])
                 if mo and flow and jump < SEE_PX and not i["after"]:  # a hard punch only covers a jump cut
                     out.considered.append(_skip(p, "punch-in", f"no visible jump to cover ({jump:.0f} px): the flow carries it"))
+                elif mo and small_punch:
+                    out.considered.append(
+                        _skip(p, "punch-in", f"a hard punch steps at most {HARD_MAX:.0%}, under moves.min_cut_step "
+                              f"({min_step:g}): the piece is left to a push-in or the flow")
+                    )  # fmt: skip
                 elif mo:
                     cands.append({"kind": "punch-in", "k": k, "score": mo["score"], "mo": mo, "t": i["o0"]})
             mo = inside(i)
@@ -521,8 +530,7 @@ def plan(
         if m["kind"] in ("punch-in", "cut-cover"):  # the vetoed piece shows wide, and so does the next: no cut reframes
             vetoed_punch.add(m["piece"])
     moves = kept
-    min_step = float(cfg.get("min_cut_step") or 0.0)  # moves.min_cut_step: 0 keeps the small hard punches
-    if min_step > 0:
+    if min_step > 0:  # moves.min_cut_step: 0 keeps the small hard punches
         moves = _no_small_steps(out, pieces, info, moves, fps, frames, opaque, head, rev_of, ms, min_step)
     opaque_cut = lambda f: hidden_cut(opaque, f)  # noqa: E731
     # Check the final camera path, including review edits. Cards show the unscaled source.
@@ -683,7 +691,28 @@ def plan(
         )
     out.moves = moves
     out.dissolves = dissolves
+    _say_why_empty(out, info, moves, S, thr, flow)
     return out
+
+
+def _say_why_empty(out: Plan, info: list[dict], moves: list[dict], S: Style, thr: float, flow: bool) -> None:
+    """An empty plan always says why (#452): with face pieces, no camera move and no planning warning already
+    explaining it, one warning sums up the refused candidates (their reasons are in ``considered``) or, when none was
+    tried, what every piece lacked."""
+    if out.style == "off" or out.warnings or any(m["kind"] not in COVER_KINDS for m in moves):
+        return
+    if not any(i["kind"] == "face" for i in info):
+        return
+    quiet = ("dissolve", *COVER_KINDS, "jump cut")
+    refused = [c for c in out.considered if c.get("chosen") is None and not c["subject"].startswith(quiet)]
+    if refused:
+        why = sorted({str(c["reason"]).split(": ", 1)[-1] for c in refused})
+        out.warnings.append(f"no camera moves: {len(refused)} candidate(s) refused ({'; '.join(why[:3])})")
+    else:
+        out.warnings.append(
+            f"no camera moves: none was tried (no sentence reaches moves.min_salience {thr:g} where a move fits, no face "
+            f"piece of {S.push_dur[0]:g} s for a push-in" + (")" if flow else ", and moves.flow is off)")
+        )
 
 
 def reframe(m: dict, fr: dict, cap: float, head: float) -> None:

@@ -28,7 +28,9 @@ is placed on something the speaker says, and its reason says what, in the speake
 | **Ken Burns** | a confirmed screen piece of at least 6 s with a salient sentence in it: the push starts 1 s before the sentence (or before its part in this piece) and ends on the piece's last frame | `ken-burns on the screen during a turn in the argument: 'But it turns out that...'` |
 
 Every move records its moment (`moment`: sentence id, score, salience reason, cues, text, delivery cues) in
-`work/moves.json`.
+`work/moves.json`. An empty plan always says why (#452): on a take with face pieces and no camera move, and no planning
+warning already explaining it, `warnings` gets one line, `no camera moves: N candidate(s) refused (...)` with the
+refusals' reasons (each is in the agent-mind decisions), or `no camera moves: none was tried (...)`.
 
 ### Flow: the camera is rarely still (`moves.flow`, on by default)
 
@@ -282,7 +284,9 @@ why.
 - **No accidental steps, morph cuts** (`moves.min_cut_step`, default 0.12, #195). An instant scale change at a face cut
   smaller than this (the 4-6% hard punches, a push-in's reset to wide at the cut) reads as an accident, not a new
   shot, so the planner makes none: a held punch-in or static cut cover that would make one is left out (its decision
-  says why), a move that starts on the cut starts from the framing before it and eases on (a slow push-in or
+  says why). A hard punch-in steps at most 6%, so above that value none is planned at all and the piece stays free for
+  a push-in or the flow (a punch-in dropped only after selection had already taken its piece and its per-minute slot,
+  so `energetic`, which finds more of them, could end with no move at all: #452). A move that starts on the cut starts from the framing before it and eases on (a slow push-in or
   pull-out), and a still piece after it gets a slow pull-out back over at least 1.5 s. Slow push-ins and the flow
   stay the way framing varies. A same-angle cut where the face still visibly jumps (`SEE_PX`, or a retake / filler /
   false start was cut there) and nothing covers it (no B-roll or card, no dissolve, a chapter start or a clean cut

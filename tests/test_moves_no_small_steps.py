@@ -20,7 +20,8 @@ def test_small_hard_punches_become_no_step():
     new = run(pieces, chapters=chapters, min_cut_step=0.12)
     assert all(s < 1e-4 or s >= 0.12 for s in _steps(new, pieces))
     assert not [m for m in new.moves if m["kind"] in ("punch-in", "cut-cover") and m.get("ease") == "hold"]
-    assert any("reads as an accident" in c.get("reason", "") for c in new.considered)
+    # a hard punch (at most 1.06x) can never step 0.12: it is not planned, and the reason names the key (#452)
+    assert any("under moves.min_cut_step" in c.get("reason", "") for c in new.considered)
 
 
 def _jumping_track(pieces, k, dx=0.04):
@@ -107,7 +108,9 @@ def test_morph_cuts_are_capped_per_minute():
         for x in track:
             if x["t"] >= pieces[k]["src0"]:
                 x["box"] = [x["box"][0] + (0.0035 if k % 2 else -0.0035), *x["box"][1:]]
-    plan = plan_(pieces, words_for(pieces), track, FPS, cfg(min_cut_step=0.12), chapters=[])
+    # chapter starts get no cut cover, so every cut is bare and wants a morph cut
+    chapters = [{"t": p["out0"], "title": f"c{k}"} for k, p in enumerate(pieces[1:], 1)]
+    plan = plan_(pieces, words_for(pieces), track, FPS, cfg(min_cut_step=0.12), chapters=chapters)
     morph = sorted(float(d["out0"]) for d in plan.dissolves if d.get("morph"))
     assert morph and all(sum(1 for t in morph if t0 <= t < t0 + 60) <= M.MORPH_PER_MIN for t0 in morph)
     assert any("morph cuts already in the last 60 s" in c["reason"] for c in plan.considered)
