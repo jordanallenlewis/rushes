@@ -1562,7 +1562,7 @@ components:
   licence: BSD-2-Clause
   licence_flags: []
   licence_fit_for_core: core
-  pinned_version: ImageHash 4.3.2
+  pinned_version: "5.0.3"
   update_source:
     type: pypi
     id: ImageHash
