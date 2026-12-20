@@ -811,6 +811,7 @@ def test_cut_fingerprint_leaves_out_the_review_pack():
         "rushes.endscreen",  # the end screen's 5-20 s hold limits (end_card_hold)
         "rushes.fonts",  # the faces the end screen measures its text with
         "rushes.highlights",  # cut.engine = highlights: a change to the shot picker must refingerprint cut
+        "rushes.damage",  # damaged source frames (#696): what counts as damage to avoid refingerprints cut
         "rushes.holds",  # picture holds over another shot in a kept piece (#400): a hold rule change refingerprints cut
         "rushes.decisions",  # the work/decisions.json writer the holds are logged with
         "rushes.selector",  # cut.selector = earned-value: a change to the selector must refingerprint cut

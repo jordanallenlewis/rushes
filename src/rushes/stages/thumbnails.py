@@ -19,6 +19,7 @@ from PIL import Image, ImageDraw
 from .. import privacy, redact
 from ..artifacts import read_artifact, write_artifact
 from ..contract import RushesError
+from ..damage import hits, take_spans
 from ..engines.ports import BoundEngine
 from ..exposure_match import grade, source_filter
 from ..generate import image as generate_image
@@ -231,8 +232,9 @@ def candidate_analysis(
         if whole_take
         else (lambda t: usable(t, pieces, redacted))
     )
-    rush["faces"] = [sample for sample in rush.get("faces") or [] if allowed(float(sample["t"]))]
-    rush["activity"] = [sample for sample in rush.get("activity") or [] if allowed(float(sample["t"]))]
+    bad = take_spans(rush, pad=0.2)  # damaged source frames make no picture
+    for key in ("faces", "activity"):
+        rush[key] = [s for s in rush.get(key) or [] if allowed(float(s["t"])) and not hits(bad, float(s["t"]), float(s["t"]))]
     return {"fps": analysis.get("fps", 1.0), "rushes": {role: rush}}
 
 

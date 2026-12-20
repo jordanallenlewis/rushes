@@ -140,6 +140,27 @@ def test_steady_no_match_even_with_one_flash(level):
         assert video_graph(pieces, FPS, p, None, None, False) == video_graph(pieces, FPS, dict(p, exposure={}), None, None, False)
 
 
+@pytest.mark.parametrize("seconds", [0.8, 1.4])
+def test_a_short_exposure_jump_inside_a_piece_is_evened_out(tmp_path, seconds):
+    """#696: the camera's exposure jumps mid-sentence and comes back a moment later."""
+    n = round(seconds * FPS)
+    level = [140] * 60 + [205] * n + [140] * 90
+    rgb = clip(level)
+    faces = [dict(t=i / 5, box=[0.4, 0.2, 0.2, 0.2]) for i in range(len(rgb) // 2)]
+    pieces, p, rec, rows = plan(rgb, faces=faces, scenes=[{"t": 6.0}, {"t": 6.0 + seconds}])
+    assert [s[:2] for s in timeline(p, "main", pieces, FPS)] == [(60, 60 + n)]  # split exactly at the step
+    y = pixels(video(tmp_path, rgb), video_graph(pieces, FPS, p, None, None, False))[:, 12:36, 24:40].mean(axis=(1, 2))
+    assert np.ptp(y) < 0.4 * 65 * 219 / 255
+
+
+def test_a_fade_or_a_passing_face_shadow_is_no_exposure_jump():
+    faces = [dict(t=i / 5, box=[0.4, 0.2, 0.2, 0.2]) for i in range(80)]
+    shadow = clip([140] * 60 + [70] * 12 + [140] * 88, [140] * 160)  # only the subject changes
+    fade = clip([140] * 148 + [int(v) for v in np.linspace(130, 0, 12)])
+    for rgb in (shadow, fade):
+        assert not plan(rgb, faces=faces)[2]["matched"]
+
+
 def gate(ctx_factory, p, rows, pieces, mode="auto"):
     from rushes.stages.qa import QARun, subject_exposure_family
 
