@@ -193,6 +193,17 @@ GATE_HELP: dict[str, GateHelp] = {
         "The picture freezes for longer than qa.max_freeze.",
         "Check the source footage at that time; cut it, or set qa.max_freeze = 0 to stop checking.",
     ),
+    "frozen_under_speech": GateHelp(
+        "The picture stands still while someone is talking.",
+        "qa.max_freeze_speech_s",
+        "The master repeats one frame for longer than qa.max_freeze_speech_s under spoken words and no B-roll covers it "
+        "(usually a picture hold the cut stage made over a corrupt or glitching stretch of the source); qa.json "
+        "info.frozen_under_speech lists the runs.",
+        "Cover the span with B-roll (broll.fit), cut the sentence in edits.json, trim the glitch from the source, or raise "
+        "qa.max_freeze_speech_s; "
+        "re-run from cut.",
+        rerun_from="cut",
+    ),
     "subject_step": GateHelp(
         "The person gets brighter or darker at a cut.",
         "picture.exposure",
