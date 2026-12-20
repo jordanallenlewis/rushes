@@ -1,10 +1,10 @@
 // The first run and the hardware settings as plain text and one request body. Pure, so each state is unit tested.
 import type { Hardware, HardwareChoice, SetupCheck } from './types';
 
+// The check of the choices is not a step of its own: it is offered from the AI step.
 export const SETUP_STEPS = [
   { id: 'hardware', label: 'Hardware' },
   { id: 'ai', label: 'AI' },
-  { id: 'check', label: 'Check' },
   { id: 'footage', label: 'Footage' },
 ] as const;
 export type SetupStep = (typeof SETUP_STEPS)[number]['id'];
@@ -32,6 +32,15 @@ export function programsText(hw: Hardware): string {
   const names = hw.programs.big.map((p) => `${p.name} (${(p.mib / 1024).toFixed(1)} GB)`);
   if (!names.length) return '';
   return `Using a lot of GPU memory now: ${names.join(', ')}. Rushes never closes another program, so close it yourself if you want the room.`;
+}
+
+/** The GPU's line in its row: ready, or which other programs hold a lot of its memory now. */
+export function gpuLine(hw: Hardware): { text: string; tone: 'ready' | 'busy' | 'warn' } {
+  if (hw.gpu.missing) return { text: 'Not found', tone: 'warn' };
+  const big = hw.programs.big;
+  if (!big.length) return { text: 'Ready', tone: 'ready' };
+  const gb = (big.reduce((n, p) => n + p.mib, 0) / 1024).toFixed(1);
+  return { text: `In use by ${big.length === 1 ? big[0].name : `${big.length} other apps`} (${gb} GB)`, tone: 'busy' };
 }
 
 /** Who holds the GPU, from the lease's own note ("pid 41: rushes run of talk (talking-head)"), in plain words. */

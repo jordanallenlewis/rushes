@@ -32,6 +32,33 @@ export function projectState(files: number, run: RunRow | undefined, status?: St
   return { kind: 'stopped', label: 'Part done', progress: null, action: { id: 'resume', label: 'Resume' } };
 }
 
+/** The project list's filters: every project, or the ones in one state. */
+export const HOME_FILTERS = [
+  { id: 'all', label: 'All' },
+  { id: 'running', label: 'Running' },
+  { id: 'review', label: 'Needs review' },
+  { id: 'done', label: 'Done' },
+] as const;
+export type HomeFilter = (typeof HOME_FILTERS)[number]['id'];
+export const inFilter = (filter: HomeFilter, kind: ProjectKind): boolean => filter === 'all' || filter === kind;
+
+/** From this many projects on, the list is rows unless the person chose the grid. */
+export const LIST_FROM = 8;
+export type HomeLayout = 'grid' | 'list';
+export function homeLayout(saved: string | null | undefined, count: number): HomeLayout {
+  if (saved === 'grid' || saved === 'list') return saved;
+  return count >= LIST_FROM ? 'list' : 'grid';
+}
+
+/** The dot beside a project's state: a colour only where the state asks for attention. */
+export function stateTone(kind: ProjectKind): 'run' | 'ok' | 'warn' | 'ask' | 'idle' {
+  if (kind === 'running') return 'run';
+  if (kind === 'done') return 'ok';
+  if (kind === 'stopped') return 'warn';
+  if (kind === 'review') return 'ask';
+  return 'idle';
+}
+
 export function takeNameProblem(name: string): string {
   if (!name) return 'Give the project a name.';
   if (name.length > 128) return 'Use at most 128 characters.';

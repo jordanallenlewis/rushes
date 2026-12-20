@@ -1,19 +1,28 @@
 <script lang="ts">
+  // The project list. A display row filters and sorts it and switches between a grid of cards and 56 px rows; a
+  // project's picture skims through its frames under the pointer. Footage dropped anywhere here starts a project.
   import { onMount } from 'svelte';
   import { app } from '../lib/app.svelte';
+  import { commands, showKeys } from '../lib/commands.svelte';
   import type { Status, Take, TrashEntry } from '../lib/types';
   import { ago, leadRun, runTime, type RunRow } from '../lib/runs';
-  import { DOCS_URL, FIRST_VIDEO_URL, fmtBytes, profileName, projectState, type ProjectState } from '../lib/home';
-  import { expiresText, projectName, tabTitle, visibleTakes } from '../lib/projects';
+  import { DOCS_URL, FIRST_VIDEO_URL, HOME_FILTERS, fmtBytes, homeLayout, inFilter, profileName, projectState, stateTone, type HomeFilter, type HomeLayout, type ProjectState } from '../lib/home';
+  import { expiresText, projectName, tabTitle, visibleTakes, type ProjectName } from '../lib/projects';
   import { deleteProjects, hideTake, restoreProjects, type DeleteItem, type DeleteTarget } from '../lib/projectActions';
-  import DeleteDialog from '../components/DeleteDialog.svelte';
-  import ProjectMenu from '../components/ProjectMenu.svelte';
-  import RenameDialog from '../components/RenameDialog.svelte';
+  import { projectFromFiles } from '../lib/dropped';
+  import { fmtTime } from '../lib/runModel';
   import { takeSources } from '../lib/sources';
-  import Toolbar from '../components/Toolbar.svelte';
+  import DeleteDialog from '../components/DeleteDialog.svelte';
   import EmptyState from '../components/EmptyState.svelte';
   import Icon from '../components/Icon.svelte';
+  import ProjectMenu from '../components/ProjectMenu.svelte';
+  import RenameDialog from '../components/RenameDialog.svelte';
+  import SkimThumb from '../components/SkimThumb.svelte';
   import SourceList from '../components/SourceList.svelte';
+  import Toolbar from '../components/Toolbar.svelte';
+
+  // `behind`: the list is the backdrop of the first-run sheet, which then owns the page title and the keys.
+  let { behind = false }: { behind?: boolean } = $props();
 
   let takes = $state<Take[] | null>(null); let failed = $state(false); let starting = $state<string | null>(null); let trying = $state(false);
   let live = $state<Record<string, Status>>({}); let times = $state<Record<string, Record<string, number | null>>>({});
@@ -23,11 +32,21 @@
       for (const t of takes) { const r = leadRun(t.runs, times[t.take]); if (r?.running) app.client.status(t.take, r.profile).then((s) => (live[t.take] = s)).catch(() => undefined); }
     } catch (e) { failed = true; app.error(e, 'Could not list the projects'); }
   }
+  const recall = (key: string): string | null => { try { return localStorage.getItem(key); } catch { return null; } };
+  const keep = (key: string, value: string) => { try { localStorage.setItem(key, value); } catch { /* private mode: the choice lasts for this visit */ } };
+
   // The first run is offered on a computer that has not finished or skipped it, and only before there is a project.
+  // It opens by itself once; after that the empty list offers it.
   let setup = $state(false);
   $effect(() => { if (app.caps.setup) app.client.setup().then((s) => (setup = !s.done)).catch(() => undefined); });
+  $effect(() => {
+    if (behind || !setup || takes?.length !== 0 || recall('rushes.firstrun')) return;
+    keep('rushes.firstrun', 'shown');
+    app.go({ view: 'setup', take: null });
+  });
   onMount(() => { void load(); void loadTrash(); const timer = setInterval(load, 4000); return () => clearInterval(timer); });
-  $effect(() => { document.title = tabTitle(null); });
+  $effect(() => { if (!behind) document.title = tabTitle(null); });
+
   // Projects (#256, #257): rename, delete one or several (select mode), and the trash of the last 7 days.
   let selecting = $state(false); let selected = $state<string[]>([]);
   let renaming = $state<{ take: string; run: RunRow } | null>(null); let deleting = $state<DeleteItem[] | null>(null);
@@ -37,6 +56,7 @@
   const itemsOf = (t: Take): DeleteItem[] => (t.runs as RunRow[]).map((r) => ({ take: t.take, profile: r.profile, name: projectName(t.take, r).name, running: !!r.running }));
   function toggle(take: string) { selected = selected.includes(take) ? selected.filter((x) => x !== take) : [...selected, take]; }
   function stopSelecting() { selecting = false; selected = []; }
+  function selectAll() { selecting = true; selected = shown.filter((r) => r.t.runs.length).map((r) => r.t.take); }
   async function confirmDelete(targets: DeleteTarget[], hide: boolean) { deleting = null; await deleteProjects(targets, refresh, hide); stopSelecting(); }
   // Hidden filter (#268): a take removed from the list stays on disk and comes back from here.
   let showHidden = $state(false);
@@ -49,11 +69,27 @@
   async function restore(e: TrashEntry) { await restoreProjects([{ take: e.take, dry_run: false, permanent: false, bytes: e.bytes, projects: [{ profile: e.profile, name: e.name, bytes: e.bytes, trash_id: e.trash_id }] }], refresh); }
   const asked = new Set<string>();
   $effect(() => { for (const t of takes ?? []) for (const r of t.runs as RunRow[]) { const k = `${t.take}/${r.profile}`; if (t.runs.length < 2 || typeof r.updated === 'number' || asked.has(k)) continue; asked.add(k); app.client.status(t.take, r.profile).then((s) => (times[t.take] = { ...times[t.take], [r.profile]: runTime(r, s) })).catch(() => undefined); } });
-  const sorted = $derived(visibleTakes([...(takes ?? [])], showHidden).sort((a, b) => { const ar = leadRun(a.runs, times[a.take]); const br = leadRun(b.runs, times[b.take]); return Number(!!br?.running) - Number(!!ar?.running) || (runTime(br ?? {} as RunRow) ?? 0) - (runTime(ar ?? {} as RunRow) ?? 0) || a.take.localeCompare(b.take); }));
+
+  // What the list shows: every visible project with its state, then the filter and the order chosen in the display row.
+  interface Row { t: Take; run: RunRow | undefined; state: ProjectState; profile: string; named: ProjectName; when: number }
+  let filter = $state<HomeFilter>('all');
+  let sort = $state<'recent' | 'name'>(recall('rushes.home.sort') === 'name' ? 'name' : 'recent');
+  let chosenLayout = $state<string | null>(recall('rushes.home.layout'));
+  const rows = $derived<Row[]>(visibleTakes([...(takes ?? [])], showHidden).map((t) => {
+    const run = leadRun(t.runs, times[t.take]);
+    return { t, run, state: projectState(t.videos.length, run, live[t.take]), profile: run?.profile ?? 'talking-head', named: projectName(t.take, run), when: (run && runTime(run)) || 0 };
+  }));
+  const counts = $derived(Object.fromEntries(HOME_FILTERS.map((f) => [f.id, rows.filter((r) => inFilter(f.id, r.state.kind)).length])) as Record<HomeFilter, number>);
+  const shown = $derived(rows.filter((r) => inFilter(filter, r.state.kind)).sort((a, b) => (sort === 'name' ? a.named.name.localeCompare(b.named.name) : Number(!!b.run?.running) - Number(!!a.run?.running) || b.when - a.when) || a.t.take.localeCompare(b.t.take)));
+  const layout = $derived<HomeLayout>(homeLayout(chosenLayout, rows.length));
+  function setLayout(next: HomeLayout) { chosenLayout = next; keep('rushes.home.layout', next); }
+  function setSort(next: string) { sort = next === 'name' ? 'name' : 'recent'; keep('rushes.home.sort', sort); }
+
   const hasSample = $derived(!!takes?.some((t) => t.take === 'sample-take'));
   async function start(take: string, profile: string) { starting = take; try { await app.client.run(take, { profile }); app.go({ view: 'run', take, profile }); } catch (e) { app.error(e, `Could not start ${take}`); } finally { starting = null; } }
-  function act(t: Take, run: RunRow | undefined, state: ProjectState) {
-    const profile = run?.profile ?? 'talking-head';
+  const needsNew = (state: ProjectState) => (state.action.id === 'add' || state.action.id === 'start') && !app.caps.new_take;
+  function act(r: Row) {
+    const { t, state, profile } = r;
     if (state.action.id === 'add' || state.action.id === 'start') return app.caps.new_take ? app.go({ view: 'new', take: t.take }) : undefined;
     if (state.action.id === 'watch') return app.go({ view: 'run', take: t.take, profile });
     if (state.action.id === 'review') return app.go({ view: 'review', take: t.take, profile });
@@ -61,59 +97,156 @@
     return void start(t.take, profile);
   }
   async function tryExample() { trying = true; try { const r = await app.client.example(); app.go({ view: 'new', take: r.take }); } catch (e) { app.error(e, 'Could not add the example'); } finally { trying = false; } }
-  const thumb = (t: Take, p: string) => app.client.preview(t.take, p, 'out/thumbnail_1.jpg');
-  function fallback(e: Event, t: Take, p: string) { const img = e.currentTarget as HTMLImageElement; const n = Number(img.dataset.fallback ?? 0); img.dataset.fallback = String(n + 1); if (!n) img.src = app.client.live(t.take, p, 'render', 0); else if (n === 1 && app.caps.source_media && t.videos[0]) img.src = app.client.poster(t.take, t.videos[0]); else img.style.visibility = 'hidden'; }
-  const STEPS = [
-    ['Add footage', 'Upload a recording or use files already in the project folder.'],
-    ['Pick a profile', 'Choose the format, look and how much review you want.'],
-    ['Review and export', 'Watch the work, review decisions and open the finished video.'],
-  ];
+  function metaText(r: Row): string {
+    const { t, run } = r;
+    const length = takeSources(t).find((s) => s.duration)?.duration;
+    return [`${t.videos.length} file${t.videos.length === 1 ? '' : 's'}`, t.profiles.map(profileName).join(', '), length ? fmtTime(length) : '', run && runTime(run) ? ago(runTime(run)) : ''].filter(Boolean).join(' · ');
+  }
+  function menuOf(r: Row) {
+    const { t, run, named } = r;
+    return [
+      ...(run && !t.hidden ? [{ label: 'Rename', icon: 'pencil', run: () => (renaming = { take: t.take, run }) }] : []),
+      t.hidden ? { label: 'Show in list', icon: 'eye', run: () => void hideTake(t.take, named.name, false, refresh) } : { label: 'Remove from list', icon: 'eye-off', run: () => void hideTake(t.take, named.name, true, refresh) },
+      ...(run && !t.hidden ? [{ label: t.runs.length > 1 ? `Delete (${t.runs.length} runs)` : 'Delete', icon: 'trash', danger: true, run: () => (deleting = itemsOf(t)) }] : []),
+    ];
+  }
+  const canSelect = $derived(!!app.caps.projects && !!takes?.some((t) => t.runs.length));
+  const listMenu = $derived([
+    ...(canSelect ? [{ label: selecting ? 'Stop selecting' : 'Select', icon: 'check', run: () => (selecting ? stopSelecting() : (selecting = true)) }] : []),
+    ...(app.caps.example && !hasSample ? [{ label: 'Try the example', icon: 'film', run: () => void tryExample() }] : []),
+    ...(app.caps.setup ? [{ label: 'Set up Rushes', icon: 'rerun', run: () => app.go({ view: 'setup', take: null }) }] : []),
+  ]);
+  onMount(() => commands.register([
+    { id: 'projects.select-all', title: 'Select every project', group: 'Projects', keys: 'Mod+A', icon: 'check', aliases: ['multi-select', 'delete several'], when: () => !behind && canSelect, run: () => selectAll() },
+    { id: 'projects.select-done', title: 'Stop selecting projects', group: 'Projects', keys: 'Escape', unlisted: true, when: () => !behind && selecting && !deleting, run: () => stopSelecting() },
+  ]));
+
+  // Footage dropped on the list starts a project with it.
+  let over = $state(false);
+  const canDrop = $derived(!behind && !!app.caps.new_take && !!app.caps.upload);
+  const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files');
+  function dragOver(e: DragEvent) { if (!canDrop || !hasFiles(e)) return; e.preventDefault(); over = true; }
+  function drop(e: DragEvent) {
+    if (!canDrop || !hasFiles(e)) return;
+    e.preventDefault(); over = false;
+    void projectFromFiles([...(e.dataTransfer?.files ?? [])]);
+  }
+  const newKeys = showKeys('Mod+N')[0];
 </script>
 
-<Toolbar crumbs={[{ label: 'Projects' }]} />
-<main class="home">
+{#snippet trailing()}
+  {#if takes?.length && listMenu.length}<ProjectMenu label="List options" items={listMenu} down />{/if}
+  {#if app.caps.new_take && takes?.length}<button class="btn" class:primary={!behind} data-command="project.new" title="New project ({newKeys})" onclick={() => app.go({ view: 'new', take: null })}><Icon name="plus" />New project</button>{/if}
+{/snippet}
+{#snippet status(state: ProjectState)}
+  <span class="state {stateTone(state.kind)}"><i class="dot" aria-hidden="true"></i><span data-testid="project-status">{state.label}</span></span>
+{/snippet}
+{#snippet title(r: Row, i: number)}
+  <h2 id="take-{i}" title={r.named.name}>{r.named.name}</h2>{#if r.named.untitled && r.run}<span class="untitled" title="Rushes names the project after the video's title once it has one">Untitled</span>{/if}
+{/snippet}
+{#snippet meta(r: Row)}
+  <p class="meta">{#if !r.named.untitled}<span class="take-id">{r.t.take}</span>{' · '}{/if}{metaText(r)}</p>
+{/snippet}
+{#snippet progress(r: Row)}
+  {#if r.state.kind === 'running'}<div class="bar" role="progressbar" aria-label="Progress of {r.t.take}" aria-valuemin="0" aria-valuemax="100" aria-valuenow={r.state.progress === null ? undefined : Math.round(r.state.progress * 100)}><i style="width:{(r.state.progress ?? 0) * 100}%"></i></div>{/if}
+{/snippet}
+{#snippet pick(r: Row)}
+  {#if selecting}<label class="pick" title={r.t.runs.length ? '' : 'Nothing to delete: this project has not run'}><input type="checkbox" disabled={!r.t.runs.length} checked={selected.includes(r.t.take)} onchange={() => toggle(r.t.take)} aria-label="Select {r.named.name}" /></label>{/if}
+{/snippet}
+{#snippet actions(r: Row)}
+  <button class="btn sm" disabled={starting === r.t.take || needsNew(r.state)} onclick={() => act(r)}>{r.state.action.label}</button>
+  {#if r.state.kind === 'done'}<button class="btn sm ghost" onclick={() => app.go({ view: 'review', take: r.t.take, profile: r.profile })}>Review</button>{/if}
+  {#if app.caps.projects && !selecting}<ProjectMenu label="More for {r.named.name}" items={menuOf(r)} />{/if}
+{/snippet}
+
+<Toolbar crumbs={[{ label: 'Projects' }]} {trailing} />
+{#if takes?.length}
+  <div class="display">
+    <div class="filters" role="group" aria-label="Show">
+      {#each HOME_FILTERS as f (f.id)}
+        <button class="chip" aria-pressed={filter === f.id} data-filter={f.id} onclick={() => (filter = f.id)}>{f.label}{#if f.id !== 'all' && counts[f.id]}<span class="num n">{counts[f.id]}</span>{/if}</button>
+      {/each}
+      {#if app.caps.projects && hiddenCount}<button class="chip" aria-pressed={showHidden} onclick={() => (showHidden = !showHidden)}><Icon name="eye-off" size={12} />Hidden<span class="num n">{hiddenCount}</span></button>{/if}
+    </div>
+    <span class="count num" aria-live="polite">{shown.length} {shown.length === 1 ? 'project' : 'projects'}</span>
+    <label class="sort"><span class="sr-only">Sort by</span>
+      <select class="input" value={sort} onchange={(e) => setSort(e.currentTarget.value)}><option value="recent">Last run</option><option value="name">Name</option></select>
+    </label>
+    <div class="seg" role="group" aria-label="Layout">
+      <button aria-pressed={layout === 'grid'} aria-label="Grid" title="Grid" onclick={() => setLayout('grid')}><Icon name="grid" size={14} /></button>
+      <button aria-pressed={layout === 'list'} aria-label="List" title="List" onclick={() => setLayout('list')}><Icon name="list" size={14} /></button>
+    </div>
+  </div>
+{/if}
+<main class="home" class:over ondragover={dragOver} ondragleave={() => (over = false)} ondrop={drop}>
   {#if takes === null && !failed}
-    <div class="grid" aria-busy="true">{#each [0,1,2] as n (n)}<div class="card panel"><div class="thumb skeleton"></div><div class="line skeleton"></div></div>{/each}</div>
+    <div class="grid" aria-busy="true">{#each [0, 1, 2] as n (n)}<div class="card"><div class="ph skeleton"></div><div class="line skeleton"></div></div>{/each}</div>
   {:else if failed && takes === null}
     <EmptyState icon="warn" title="Rushes is not reachable"><p>Start <span class="mono">rushes serve --open</span>, or check this page's address.</p><button class="btn retry" onclick={load}>Try again</button></EmptyState>
+  {:else if takes?.length === 0 && behind}
+    <!-- the first-run sheet lies over an empty shell -->
   {:else if takes?.length === 0}
     <section class="first enter" aria-labelledby="first-title">
-      <h1 id="first-title">Turn raw footage into a finished video</h1>
-      <p class="lede">Rushes edits a recording and shows every decision so you can change it.</p>
       {#if app.caps.new_take}
-        <div class="ctas">{#if setup}<button class="btn primary" onclick={() => app.go({ view: 'setup', take: null })}>Set up Rushes</button>{/if}<button class="btn" class:primary={!setup} onclick={() => app.go({ view: 'new', take: null })}><Icon name="plus" />New project</button>{#if app.caps.example}<button class="btn" disabled={trying} onclick={tryExample}>Try the example</button>{/if}</div>
-      {:else}<p class="cap-note">This server can list projects, but creating one in Studio is not available. Add a take folder under the served root.</p>{/if}
-      <ol class="steps" aria-label="How it works">{#each STEPS as step, i}<li class="panel"><span class="num">{i + 1}</span><h2>{step[0]}</h2><p>{step[1]}</p></li>{/each}</ol>
+        <h1 id="first-title">Drop footage to start a project</h1>
+        <p class="lede">Rushes makes a first edit and shows every decision, so you can change it.</p>
+        <div class="ctas"><button class="btn" class:primary={!behind} data-command="project.new" onclick={() => app.go({ view: 'new', take: null })}><Icon name="plus" />New project</button></div>
+        <p class="more">
+          {#if app.caps.example}<button class="btn ghost" disabled={trying} onclick={tryExample}>Open the example</button>{/if}
+          {#if setup}<button class="btn ghost" onclick={() => app.go({ view: 'setup', take: null })}>Set up Rushes</button>{/if}
+        </p>
+      {:else}
+        <h1 id="first-title">No projects yet</h1>
+        <p class="lede">This server can list projects, but creating one in Studio is not available. Add a take folder under the served root.</p>
+      {/if}
       <p class="docs"><a href={FIRST_VIDEO_URL} target="_blank" rel="noopener noreferrer">Your first video</a> · <a href={DOCS_URL} target="_blank" rel="noopener noreferrer">Documentation</a></p>
     </section>
   {:else if takes}
-    <div class="intro"><div><h1>Projects <span class="count num">{showHidden ? hiddenCount : takes.length - hiddenCount}</span></h1><p>Each project is a folder of footage.</p></div><div class="top-actions">{#if app.caps.projects && hiddenCount}<button class="btn" aria-pressed={showHidden} onclick={() => (showHidden = !showHidden)}><Icon name="eye" size={14} />Hidden <span class="num">{hiddenCount}</span></button>{/if}{#if app.caps.projects && takes.some((t) => t.runs.length)}<button class="btn" aria-pressed={selecting} onclick={() => (selecting ? stopSelecting() : (selecting = true))}>{selecting ? 'Done' : 'Select'}</button>{/if}{#if app.caps.example && !hasSample}<button class="btn" disabled={trying} onclick={tryExample}>Try the example</button>{/if}{#if app.caps.new_take}<button class="btn primary" onclick={() => app.go({ view: 'new', take: null })}><Icon name="plus" />New project</button>{/if}</div></div>
+    <h1 class="sr-only">Projects</h1>
     {#if !app.caps.new_take}<p class="cap-note">Creating projects is not available on this server. Existing projects remain available.</p>{/if}
-    <div class="grid">
-      {#each sorted as t, i (t.take)}
-        {@const run = leadRun(t.runs, times[t.take])}{@const state = projectState(t.videos.length, run, live[t.take])}{@const profile = run?.profile ?? 'talking-head'}{@const named = projectName(t.take, run)}
-        <article class="card panel enter" class:picked={selected.includes(t.take)} data-take={t.take} data-state={state.kind} aria-labelledby="take-{i}">
-          {#if selecting}<label class="pick" title={t.runs.length ? '' : 'Nothing to delete: this project has not run'}><input type="checkbox" disabled={!t.runs.length} checked={selected.includes(t.take)} onchange={() => toggle(t.take)} aria-label="Select {named.name}" /></label>{/if}
-          <button class="thumb" aria-label="{state.action.label}: {named.name}" disabled={(state.action.id === 'add' || state.action.id === 'start') && !app.caps.new_take} onclick={() => act(t, run, state)}>
-            <span class="placeholder"><Icon name={t.videos.length ? 'film' : 'folder'} size={22} /></span>
-            {#if run && run.status !== 'none'}<img src={thumb(t, run.profile)} alt="" loading="lazy" onerror={(e) => fallback(e, t, run.profile)} />{:else if app.caps.source_media && t.videos[0]}<img src={app.client.poster(t.take, t.videos[0])} alt="" loading="lazy" onerror={(e) => ((e.currentTarget as HTMLImageElement).style.visibility = 'hidden')} />{/if}
-          </button>
-          <div class="meta"><div class="head"><h2 id="take-{i}" title={named.name}>{named.name}</h2>{#if named.untitled && run}<span class="untitled" title="Rushes names the project after the video's title once it has one">Untitled</span>{/if}<span class="badge {state.kind}" data-testid="project-status">{state.label}</span></div><p>{#if !named.untitled}<span class="take-id">{t.take}</span>{' · '}{/if}{t.videos.length} file{t.videos.length === 1 ? '' : 's'}{#if t.profiles.length}{` · ${t.profiles.map(profileName).join(', ')}`}{/if}{#if run && runTime(run)}{` · ${ago(runTime(run))}`}{/if}</p>{#if state.kind === 'running'}<progress max="1" value={state.progress ?? undefined} aria-label="Progress of {t.take}"></progress>{/if}{#if t.videos.length > 1 || t.sources?.length}<div class="sources"><SourceList sources={takeSources(t)} compact /></div>{/if}</div>
-          <div class="actions"><button class="btn" disabled={starting === t.take || ((state.action.id === 'add' || state.action.id === 'start') && !app.caps.new_take)} onclick={() => act(t, run, state)}>{state.action.label}<Icon name="next" /></button>{#if state.kind === 'done'}<button class="btn ghost" onclick={() => app.go({ view: 'review', take: t.take, profile })}>Review</button>{/if}{#if app.caps.projects && !selecting}<ProjectMenu label="More for {named.name}" items={[...(run && !t.hidden ? [{ label: 'Rename', icon: 'pencil', run: () => (renaming = { take: t.take, run }) }] : []), ...(t.hidden ? [{ label: 'Show in list', icon: 'eye', run: () => void hideTake(t.take, named.name, false, refresh) }] : [{ label: 'Remove from list', icon: 'eye-off', run: () => void hideTake(t.take, named.name, true, refresh) }]), ...(run && !t.hidden ? [{ label: t.runs.length > 1 ? `Delete (${t.runs.length} runs)` : 'Delete', icon: 'trash', danger: true, run: () => (deleting = itemsOf(t)) }] : [])]} />{/if}</div>
-        </article>
-      {/each}
-    </div>
+    {#if !shown.length}
+      <p class="none">No project is in this state. <button class="btn sm" onclick={() => (filter = 'all')}>Show all</button></p>
+    {:else if layout === 'grid'}
+      <div class="grid" data-layout="grid">
+        {#each shown as r, i (r.t.take)}
+          <article class="card" class:picked={selected.includes(r.t.take)} data-take={r.t.take} data-state={r.state.kind} aria-labelledby="take-{i}">
+            {@render pick(r)}
+            <SkimThumb take={r.t} run={r.run} label="{r.state.action.label}: {r.named.name}" disabled={needsNew(r.state)} onclick={() => act(r)} />
+            <div class="body">
+              <div class="head">{@render title(r, i)}{@render status(r.state)}</div>
+              {@render meta(r)}
+              {@render progress(r)}
+              {#if r.t.videos.length > 1 || r.t.sources?.length}<div class="sources"><SourceList sources={takeSources(r.t)} compact /></div>{/if}
+            </div>
+            <div class="actions">{@render actions(r)}</div>
+          </article>
+        {/each}
+      </div>
+    {:else}
+      <div class="list" data-layout="list">
+        {#each shown as r, i (r.t.take)}
+          <article class="row" class:picked={selected.includes(r.t.take)} data-take={r.t.take} data-state={r.state.kind} aria-labelledby="take-{i}">
+            {@render pick(r)}
+            <div class="small"><SkimThumb take={r.t} run={r.run} label="{r.state.action.label}: {r.named.name}" disabled={needsNew(r.state)} onclick={() => act(r)} /></div>
+            <div class="body"><div class="head">{@render title(r, i)}</div>{@render meta(r)}{@render progress(r)}</div>
+            <div class="actions">{@render actions(r)}</div>
+            {@render status(r.state)}
+          </article>
+        {/each}
+      </div>
+    {/if}
     {#if trash.length}
       <details class="trash">
-        <summary>Recently deleted <span class="count num">{trash.length}</span></summary>
+        <summary>Recently deleted <span class="num">{trash.length}</span></summary>
         <ul>{#each trash as e (`${e.take}/${e.trash_id}`)}<li><span class="tn">{e.name}</span><span class="tm">{fmtBytes(e.bytes)} · {expiresText(e)}</span><button class="btn sm" onclick={() => restore(e)}><Icon name="undo" size={14} />Restore</button></li>{/each}</ul>
       </details>
     {/if}
   {/if}
+  {#if over}<div class="dropping" aria-hidden="true"><p><Icon name="upload" size={20} />Drop to start a project with this footage</p></div>{/if}
 </main>
 {#if selecting}
   {@const picked = (takes ?? []).filter((t) => selected.includes(t.take))}
-  <div class="select-bar panel" role="region" aria-label="Selected projects">
+  <div class="select-bar popover" role="region" aria-label="Selected projects">
     <span class="num">{picked.length ? `${picked.length} selected` : 'Select projects to delete'}</span>
     <button class="btn" onclick={stopSelecting}>Cancel</button>
     <button class="btn danger" disabled={!picked.length} onclick={() => (deleting = picked.flatMap(itemsOf))}><Icon name="trash" />Delete…</button>
@@ -123,32 +256,109 @@
 {#if deleting}<DeleteDialog items={deleting} onconfirm={confirmDelete} oncancel={() => (deleting = null)} />{/if}
 
 <style>
-  .home { flex: 1; overflow: auto; padding: var(--s-8) var(--s-9) var(--s-11); }
-  .intro { display: flex; align-items: end; justify-content: space-between; gap: var(--s-6); margin-bottom: var(--s-8); }
-  .intro h1 { display: flex; align-items: center; gap: var(--s-4); font-size: var(--fs-2xl); }
-  .intro p, .lede, .card p { color: var(--c-muted); }
-  .count, .badge { border: 1px solid var(--c-line); border-radius: var(--r-xs); background: var(--c-raised); color: var(--c-muted); font-size: var(--fs-sm); padding: 2px var(--s-4); }
-  .top-actions, .ctas { display: flex; gap: var(--s-4); flex-wrap: wrap; }
-  .cap-note { color: var(--c-muted); margin: 0 0 var(--s-6); }
-  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: var(--s-6); }
-  .card { padding: var(--s-4); display: flex; flex-direction: column; gap: var(--s-4); min-width: 0; }
-  .thumb { position: relative; aspect-ratio: 16/9; border: 0; padding: 0; overflow: hidden; border-radius: var(--r-sm); background: var(--c-raised); }
-  .thumb:disabled { cursor: default; }.thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }.placeholder { position: absolute; inset: 0; display: grid; place-items: center; color: var(--c-faint); }
-  .card { position: relative; }.card.picked { outline: 2px solid var(--c-accent); outline-offset: -1px; }
-  .pick { position: absolute; z-index: 2; top: var(--s-6); left: var(--s-6); display: grid; place-items: center; width: 32px; height: 32px; border-radius: var(--r-sm); background: color-mix(in srgb, var(--c-bg) 80%, transparent); }
-  .pick input { width: 18px; height: 18px; accent-color: var(--c-accent); }
+  /* the display row: what is shown, in which order, as a grid or as rows */
+  .display { flex: none; display: flex; align-items: center; gap: var(--s-5); height: 36px; padding: 0 var(--s-8); border-bottom: 1px solid var(--c-line); }
+  .filters { display: flex; align-items: center; gap: var(--s-2); margin-right: auto; min-width: 0; overflow: auto hidden; scrollbar-width: none; }
+  .chip { flex: none; border: 0; background: transparent; }
+  .chip:hover { color: var(--c-text); }
+  .chip[aria-pressed='true'] { background: var(--c-hover); color: var(--c-text); }
+  .chip .n { color: var(--c-faint); }
+  .count { flex: none; color: var(--c-faint); font-size: var(--fs-sm); }
+  .sort .input { height: var(--h-xs); padding: 0 var(--s-2); background: transparent; color: var(--c-muted); font-size: var(--fs-sm); }
+  .sort .input:hover { color: var(--c-text); }
+  .display .seg { height: var(--h-xs); padding: 0; background: transparent; }
+  .display .seg > button { width: var(--h-xs); height: var(--h-xs); padding: 0; justify-content: center; }
+
+  .home { position: relative; flex: 1; overflow: auto; padding: var(--s-6) var(--s-8) var(--s-11); }
+  .cap-note, .none { color: var(--c-muted); margin: 0 0 var(--s-6); }
+  .none { display: flex; align-items: center; gap: var(--s-5); margin-top: var(--s-6); }
+
+  /* cards: no border and no fill until pointed at; the picture carries the card */
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: var(--s-6); margin: 0 calc(-1 * var(--s-4)); }
+  .card { position: relative; display: flex; flex-direction: column; gap: var(--s-4); min-width: 0; padding: var(--s-4); border-radius: var(--r-md); background: var(--c-surface); transition: background-color var(--m-fast) var(--ease); }
+  .card:hover, .card:focus-within { background: var(--c-raised); }
+  .card.picked, .row.picked { background: var(--c-accent-soft); }
+  .ph { aspect-ratio: 16 / 9; border-radius: var(--r-sm); }
+  .line { height: 16px; }
+  .body { min-width: 0; }
+  .head { display: flex; align-items: center; gap: var(--s-4); min-width: 0; }
+  h2 { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-md); line-height: var(--lh-md); font-weight: 550; }
   .untitled { flex: none; color: var(--c-faint); font-size: var(--fs-sm); font-style: italic; }
-  .take-id { font-family: 'JetBrains Mono Variable', monospace; font-size: var(--fs-sm); }
-  .select-bar { position: fixed; z-index: 50; left: 50%; bottom: var(--s-8); transform: translateX(-50%); display: flex; align-items: center; gap: var(--s-4); padding: var(--s-4) var(--s-4) var(--s-4) var(--s-6); box-shadow: var(--e-dialog); }
+  .meta { overflow: hidden; color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); text-overflow: ellipsis; white-space: nowrap; }
+  .take-id { font-family: 'JetBrains Mono Variable', monospace; }
+  /* the state: a dot and a word, not a pill */
+  .state { flex: none; display: inline-flex; align-items: center; gap: var(--s-3); margin-left: auto; color: var(--c-muted); font-size: var(--fs-sm); white-space: nowrap; }
+  .state .dot { width: 6px; height: 6px; }
+  .state.run { color: var(--c-text); }
+  .state.run .dot { background: var(--c-text); animation: pulse 1.6s var(--ease) infinite; }
+  .state.ok .dot { background: var(--c-success); }
+  .state.warn .dot { background: var(--c-warning); }
+  .state.ask .dot { background: var(--c-text); }
+  .bar { height: 2px; margin-top: var(--s-3); border-radius: var(--r-xs); background: var(--c-line); overflow: hidden; }
+  .bar i { display: block; height: 100%; background: var(--c-text); transition: width var(--m-base) var(--ease); }
+  .sources { margin-top: var(--s-4); }
+  .actions { display: flex; align-items: center; gap: var(--s-2); }
+  .card .actions { margin-top: auto; }
+
+  /* rows: 56 px, the actions appear on the row that is pointed at or holds the focus */
+  .list { margin: 0 calc(-1 * var(--s-4)); }
+  .row { position: relative; display: flex; align-items: center; gap: var(--s-5); height: 56px; padding: 0 var(--s-4); border-radius: var(--r-sm); }
+  .row + .row::before { content: ''; position: absolute; left: var(--s-4); right: var(--s-4); top: 0; height: 1px; background: var(--c-line); }
+  .row:hover, .row:focus-within { background: var(--c-raised); }
+  .small { flex: none; width: 80px; }
+  .small :global(.thumb) { border-radius: var(--r-xs); }
+  .row .body { flex: 1; }
+  .row .actions { flex: none; opacity: 0; }
+  .row:hover .actions, .row:focus-within .actions { opacity: 1; }
+  .row .state { width: 132px; margin-left: 0; }
+  .row .bar { position: absolute; left: calc(80px + var(--s-4) + var(--s-5)); right: var(--s-4); bottom: 4px; margin: 0; }
+
+  .pick { position: absolute; z-index: 2; top: var(--s-6); left: var(--s-6); display: grid; place-items: center; width: var(--h-sm); height: var(--h-sm); border-radius: var(--r-sm); background: var(--c-media-scrim); }
+  .row .pick { position: static; flex: none; background: transparent; }
+  .pick input { width: 16px; height: 16px; margin: 0; accent-color: var(--c-text); }
+  .select-bar { position: fixed; z-index: 50; left: 50%; bottom: calc(var(--w-statusbar) + var(--s-6)); translate: -50% 0; display: flex; align-items: center; gap: var(--s-4); padding: var(--s-4) var(--s-4) var(--s-4) var(--s-6); }
   .select-bar .num { margin-right: var(--s-6); color: var(--c-muted); }
+
   .trash { margin-top: var(--s-9); color: var(--c-muted); }
   .trash summary { display: inline-flex; align-items: center; gap: var(--s-4); }
+  .trash summary .num { color: var(--c-faint); }
   .trash ul { list-style: none; margin: var(--s-4) 0 0; padding: 0; max-width: 720px; }
   .trash li { display: flex; align-items: center; gap: var(--s-6); padding: var(--s-4) 0; border-top: 1px solid var(--c-line); }
-  .tn { flex: 1; min-width: 0; overflow: hidden; color: var(--c-text); text-overflow: ellipsis; white-space: nowrap; }.tm { font-size: var(--fs-sm); }
-  .meta { padding: var(--s-2); }.head { display: flex; align-items: center; gap: var(--s-4); }.head h2 { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-lg); }
-  .badge.running { color: var(--c-text); }.badge.done { color: var(--c-success); }.badge.stopped { color: var(--c-warning); }.badge.review { color: var(--c-muted); }
-  progress { width: 100%; height: 5px; margin-top: var(--s-4); accent-color: var(--c-text); }.sources { margin-top: var(--s-4); }.actions { display: flex; gap: var(--s-4); padding: var(--s-2); }.line { height: 16px; margin: var(--s-4); }
-  .first { max-width: 1040px; margin: var(--s-11) auto; text-align: center; }.first h1 { font-size: var(--fs-3xl); }.lede { margin: var(--s-4) auto var(--s-8); font-size: var(--fs-lg); }.ctas { justify-content: center; }.steps { list-style: none; padding: 0; margin: var(--s-11) 0 var(--s-8); display: grid; grid-template-columns: repeat(3,1fr); gap: var(--s-6); text-align: left; }.steps li { padding: var(--s-8); }.steps .num { color: var(--c-faint); }.steps h2 { margin: var(--s-4) 0; font-size: var(--fs-lg); }.steps p { color: var(--c-muted); }.docs a { color: var(--c-text); }.retry { margin-top: var(--s-6); }
-  @media (max-width: 600px) { .home { padding: var(--s-6); }.intro { align-items: stretch; flex-direction: column; }.top-actions .btn { flex: 1; }.grid, .steps { grid-template-columns: 1fr; }.first { margin: var(--s-8) auto; }.first h1 { font-size: var(--fs-2xl); line-height: var(--lh-2xl); }.steps { margin-top: var(--s-9); }.card { width: 100%; }.actions .btn { flex: 1; } }
+  .tn { flex: 1; min-width: 0; overflow: hidden; color: var(--c-text); text-overflow: ellipsis; white-space: nowrap; }
+  .tm { font-size: var(--fs-sm); }
+
+  /* nothing yet: one line, one action */
+  .first { max-width: 560px; margin: 18vh auto 0; text-align: center; }
+  .first h1 { font-size: var(--fs-3xl); line-height: var(--lh-3xl); font-weight: var(--fw-3xl); }
+  .lede { margin: var(--s-4) auto var(--s-8); color: var(--c-muted); }
+  .ctas, .more { display: flex; justify-content: center; gap: var(--s-4); flex-wrap: wrap; }
+  .more { margin-top: var(--s-5); }
+  .more .btn { color: var(--c-muted); }
+  .more .btn:hover { color: var(--c-text); }
+  .docs { margin-top: var(--s-10); color: var(--c-faint); font-size: var(--fs-sm); }
+  .docs a { color: var(--c-muted); }
+  .retry { margin-top: var(--s-6); }
+  .dropping { position: absolute; z-index: 20; inset: var(--s-4); display: grid; place-items: center; border: 1px dashed var(--c-line-strong); border-radius: var(--r-md); background: var(--c-smoke); pointer-events: none; }
+  .dropping p { display: flex; align-items: center; gap: var(--s-4); padding: var(--s-4) var(--s-6); border-radius: var(--r-sm); background: var(--c-raised); color: var(--c-text); }
+
+  @media (pointer: coarse) {
+    .row { height: auto; min-height: 56px; flex-wrap: wrap; padding-top: var(--s-2); padding-bottom: var(--s-2); }
+    .row .actions { opacity: 1; }
+    .filters { gap: var(--s-4); }
+    .display { height: auto; min-height: var(--h-touch); padding-top: var(--s-4); padding-bottom: var(--s-4); gap: var(--s-4); }
+    .actions { gap: var(--s-4); }
+  }
+  @media (max-width: 600px) {
+    .home { padding: var(--s-5) var(--s-6) var(--s-10); }
+    .display { padding: 0 var(--s-6); }
+    .count, .sort { display: none; }
+    .grid { grid-template-columns: 1fr; }
+    .first { margin-top: var(--s-9); }
+    .first h1 { font-size: var(--fs-2xl); line-height: var(--lh-2xl); }
+    .row { height: auto; flex-wrap: wrap; padding: var(--s-4); }
+    .row .body { flex: 1 1 60%; }
+    .row .actions { opacity: 1; }
+    .row .state { width: auto; margin-left: auto; }
+    .card .actions .btn { flex: 1; }
+  }
 </style>

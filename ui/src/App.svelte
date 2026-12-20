@@ -41,12 +41,11 @@
     <div class="view">
       {#if app.route.view === 'new'}
         {#key app.route.take ?? ''}<NewProject take={app.route.take} />{/key}
-      {:else if app.route.view === 'setup'}
-        <Setup />
       {:else if app.route.view === 'settings'}
         <Settings />
       {:else if app.route.view === 'takes' || !app.route.take}
-        <Takes />
+        <!-- the first-run sheet (#/setup) lies over the project list -->
+        <Takes behind={app.route.view === 'setup'} />
       {:else}
         {#key `${app.route.take}/${app.route.profile}`}
           <TakeShell take={app.route.take} profile={app.route.profile} />
@@ -57,6 +56,9 @@
   </div>
 </div>
 
+{#if app.route.view === 'setup'}
+  <Setup />
+{/if}
 {#if app.sheet}
   <ShortcutSheet onclose={() => (app.sheet = false)} />
 {/if}

@@ -2,7 +2,8 @@
   // A project's "More" menu on the project list (#256, #257): rename and delete, out of the way until asked for.
   import Icon from './Icon.svelte';
 
-  let { label, items }: { label: string; items: { label: string; icon: string; danger?: boolean; run: () => void }[] } = $props();
+  // `down`: the menu opens below its button (a toolbar); otherwise above it (a card at the foot of the list).
+  let { label, items, down = false }: { label: string; items: { label: string; icon: string; danger?: boolean; run: () => void }[]; down?: boolean } = $props();
   let open = $state(false);
   let root = $state<HTMLElement | null>(null);
   let button: HTMLButtonElement;
@@ -31,7 +32,7 @@
 <div class="pm" bind:this={root}>
   <button class="btn icon ghost" bind:this={button} aria-label={label} aria-haspopup="menu" aria-expanded={open} onclick={toggle}><Icon name="more" /></button>
   {#if open}
-    <div class="menu panel" role="menu" tabindex="-1" onkeydown={key}>
+    <div class="menu popover" class:down role="menu" tabindex="-1" onkeydown={key}>
       {#each items as item (item.label)}
         <button role="menuitem" class:danger={item.danger} onclick={() => { close(false); item.run(); }}><Icon name={item.icon} size={14} />{item.label}</button>
       {/each}
@@ -41,8 +42,9 @@
 
 <style>
   .pm { position: relative; margin-left: auto; }
-  .menu { position: absolute; z-index: 40; right: 0; bottom: calc(100% + var(--s-2)); width: 200px; padding: var(--s-2); box-shadow: var(--e-pop); }
-  .menu button { display: flex; align-items: center; gap: var(--s-4); width: 100%; min-height: 40px; padding: 0 var(--s-4); border: 0; border-radius: var(--r-sm); background: transparent; color: var(--c-text); text-align: left; }
+  .menu { position: absolute; z-index: 40; right: 0; bottom: calc(100% + var(--s-2)); width: 200px; padding: var(--s-2); }
+  .menu.down { top: calc(100% + var(--s-2)); bottom: auto; }
+  .menu button { display: flex; align-items: center; gap: var(--s-4); width: 100%; min-height: var(--h-sm); padding: 0 var(--s-4); border: 0; border-radius: var(--r-sm); background: transparent; color: var(--c-text); text-align: left; }
   .menu button:hover, .menu button:focus-visible { background: var(--c-hover); }
   .menu button.danger { color: var(--c-danger); }
   @media (pointer: coarse) { .menu button { min-height: 44px; } }

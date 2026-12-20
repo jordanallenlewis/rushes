@@ -1,7 +1,32 @@
 import { describe, expect, it } from 'vitest';
-import { cleanProfileDescription, compareProfiles, fmtBytes, profileName, projectState, statusProgress, suggestTakeName, takeNameProblem } from '../../src/lib/home';
+import { HOME_FILTERS, LIST_FROM, cleanProfileDescription, compareProfiles, fmtBytes, homeLayout, inFilter, profileName, projectState, stateTone, statusProgress, suggestTakeName, takeNameProblem } from '../../src/lib/home';
+
 import { hashFor, parseHash } from '../../src/lib/app.svelte';
 import type { RunRow } from '../../src/lib/runs';
+describe('the project list display', () => {
+  it('filters by state, and All shows everything', () => {
+    expect(HOME_FILTERS.map((f) => f.label)).toEqual(['All', 'Running', 'Needs review', 'Done']);
+    expect(inFilter('all', 'stopped')).toBe(true);
+    expect(inFilter('running', 'running')).toBe(true);
+    expect(inFilter('review', 'done')).toBe(false);
+    expect(inFilter('done', 'done')).toBe(true);
+  });
+  it('is a grid for a few projects and rows from eight on, unless one was chosen', () => {
+    expect(homeLayout(null, LIST_FROM - 1)).toBe('grid');
+    expect(homeLayout(null, LIST_FROM)).toBe('list');
+    expect(homeLayout('grid', 40)).toBe('grid');
+    expect(homeLayout('list', 1)).toBe('list');
+    expect(homeLayout('tiles', 2)).toBe('grid');
+  });
+  it('colours the state dot only where the state says something', () => {
+    expect(stateTone('running')).toBe('run');
+    expect(stateTone('done')).toBe('ok');
+    expect(stateTone('stopped')).toBe('warn');
+    expect(stateTone('review')).toBe('ask');
+    expect(stateTone('new')).toBe('idle');
+    expect(stateTone('empty')).toBe('idle');
+  });
+});
 const row = (o: Partial<RunRow>): RunRow => ({ profile: 'talking-head', outdir: 'x', status: 'none', master: false, draft: false, running: null, ...o });
 describe('home project state', () => {
   it('chooses the next useful action', () => {

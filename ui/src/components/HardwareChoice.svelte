@@ -1,97 +1,105 @@
 <script lang="ts">
+  // The devices Rushes may use, one 40 px row each: its name, its memory, what it is doing now, and a switch.
+  // For the first run and the settings page.
   import type { Hardware, HardwareChoice } from '../lib/types';
-  import { hasGpu, programsText, workerState } from '../lib/setup';
+  import { gpuLine, hasGpu, programsText, workerState } from '../lib/setup';
   import { WORKERS_DOCS_URL } from '../lib/home';
   import Icon from './Icon.svelte';
 
-  let { hw, choice = $bindable(), onchange = () => {} }: { hw: Hardware; choice: HardwareChoice; onchange?: () => void } = $props();
+  // `more`: "More options" starts open (the settings page).
+  let { hw, choice = $bindable(), onchange = () => {}, more = false }: { hw: Hardware; choice: HardwareChoice; onchange?: () => void; more?: boolean } = $props();
   const uid = $props.id();
   const used = $derived(hw.gpus.find((g) => g.usable));
   const others = $derived(hw.gpus.filter((g) => !g.usable));
   const worker = $derived(workerState(hw));
-  const programs = $derived(programsText(hw));
+  const gpu = $derived(gpuLine(hw));
+  const canReserve = $derived(hasGpu(hw) && choice.gpu && !hw.gpu.missing);
+  // svelte-ignore state_referenced_locally
+  const startOpen = more || choice.reserve === 'studio';
   function set(next: Partial<HardwareChoice>) { choice = { ...choice, ...next }; onchange(); }
 </script>
 
-<ul class="devices panel" class:choices={hasGpu(hw) || hw.worker}>
+<ul class="devices">
   {#if hasGpu(hw)}
     <li class="device" data-device="gpu">
-      <label class="pick">
-        <input type="checkbox" checked={choice.gpu} aria-describedby="{uid}-gpu" onchange={(e) => set({ gpu: e.currentTarget.checked })} />
-        <span class="name">{used?.name ?? 'The GPU you chose'}</span>
+      <div class="row">
+        <span class="name" id="{uid}-gpu">{used?.name ?? 'The GPU you chose'}</span>
         {#if used?.memory_gb}<span class="dim num">{used.memory_gb} GB</span>{/if}
-      </label>
-      {#if hw.gpu.missing}
-        <p class="warn" id="{uid}-gpu"><Icon name="warn" size={14} />{hw.gpu.missing} Runs stop at the start until it is back or you turn it off here.</p>
-      {:else}
-        <p class="about" id="{uid}-gpu">Runs the models and the video export. Much faster than the CPU.</p>
-      {/if}
-      {#if choice.gpu && !hw.gpu.missing}
-        <fieldset aria-describedby="{uid}-res">
-          <legend>Reserve it for Rushes</legend>
-          <label><input type="radio" name="{uid}-reserve" checked={choice.reserve === 'run'} onchange={() => set({ reserve: 'run' })} />While a run is active</label>
-          <label><input type="radio" name="{uid}-reserve" checked={choice.reserve === 'studio'} onchange={() => set({ reserve: 'studio' })} />For as long as the studio is open</label>
-          <p class="about" id="{uid}-res">This keeps other Rushes runs off the GPU. Other programs can still use it.</p>
-        </fieldset>
-      {/if}
-      {#if programs}<p class="warn" data-testid="gpu-programs"><Icon name="warn" size={14} />{programs}</p>{:else if hw.gpu.available && !hw.programs.known}<p class="about">This GPU's driver does not say which other programs use its memory.</p>{/if}
+        <span class="live {gpu.tone}" id="{uid}-gpu-now" data-testid={gpu.tone === 'busy' ? 'gpu-programs' : undefined} title={programsText(hw) || undefined}>{gpu.text}</span>
+        <button class="switch" role="switch" aria-checked={choice.gpu} aria-labelledby="{uid}-gpu" aria-describedby="{uid}-gpu-now {uid}-gpu-about" onclick={() => set({ gpu: !choice.gpu })}></button>
+      </div>
+      <p class="about" id="{uid}-gpu-about">
+        {#if hw.gpu.missing}<span class="warn"><Icon name="warn" size={12} />{hw.gpu.missing} Runs stop at the start until it is back or you turn it off here.</span>
+        {:else if !choice.gpu}Off: the models and the export run on the CPU, which takes longer.
+        {:else}Runs the models and the export. Reserved for Rushes while a run is active; other programs can still use it.{#if gpu.tone === 'busy'}{' '}Rushes never closes another program, so close it yourself if you want the room.{:else if hw.gpu.available && !hw.programs.known}{' '}This GPU's driver does not say which other programs use its memory.{/if}{/if}
+      </p>
     </li>
   {/if}
   {#if hw.worker}
     <li class="device" data-device="worker">
-      <label class="pick">
-        <input type="checkbox" checked={choice.worker} aria-describedby="{uid}-worker" onchange={(e) => set({ worker: e.currentTarget.checked })} />
-        <span class="name">{hw.worker.name || 'Worker'}</span>
+      <div class="row">
+        <span class="name" id="{uid}-worker">{hw.worker.name || 'Worker'}</span>
         {#if hw.worker.memory_gb}<span class="dim num">{hw.worker.memory_gb} GB</span>{/if}
-        <span class="badge {worker.tone}">{worker.text}</span>
-      </label>
-      <p class="about" id="{uid}-worker">A worker on another computer{#if hw.worker.address}, at <span class="mono">{hw.worker.address}</span>{/if}. It gets the footage its models need. Rushes does not reserve it.</p>
-      {#if hw.worker.state === 'missing' && hw.worker.why}<p class="warn"><Icon name="warn" size={14} />{hw.worker.address ? `It did not answer: ${hw.worker.why}` : hw.worker.why}</p>{/if}
+        <span class="live {worker.tone}" id="{uid}-worker-now">{worker.text}</span>
+        <button class="switch" role="switch" aria-checked={choice.worker} aria-labelledby="{uid}-worker" aria-describedby="{uid}-worker-now {uid}-worker-about" onclick={() => set({ worker: !choice.worker })}></button>
+      </div>
+      <p class="about" id="{uid}-worker-about">On another computer{#if hw.worker.address}, at <span class="mono">{hw.worker.address}</span>{/if}. It gets the footage its models need. Rushes does not reserve it.
+        {#if hw.worker.state === 'missing' && hw.worker.why}<span class="warn"><Icon name="warn" size={12} />{hw.worker.address ? `It did not answer: ${hw.worker.why}` : hw.worker.why}</span>{/if}
+      </p>
     </li>
   {/if}
   <li class="device" data-device="cpu">
-    <p class="pick"><span class="name">CPU</span><span class="dim num">{hw.cpu.cores} cores</span><span class="badge">Always used</span></p>
+    <div class="row"><span class="name">CPU</span><span class="dim num">{hw.cpu.cores} cores</span><span class="live">Always used</span><span class="noswitch"></span></div>
   </li>
   {#each others as g (g.id)}
     <li class="device" data-device={g.id}>
-      <p class="pick"><span class="name">{g.name}</span>{#if g.memory_gb}<span class="dim num">{g.memory_gb} GB</span>{/if}<span class="badge">Not used for models</span></p>
-      <p class="about">{g.why}</p>
+      <div class="row"><span class="name">{g.name}</span>{#if g.memory_gb}<span class="dim num">{g.memory_gb} GB</span>{/if}<span class="live">Not used for models</span><span class="noswitch"></span></div>
+      {#if g.why}<p class="about">{g.why}</p>{/if}
     </li>
   {/each}
 </ul>
-{#if !hw.worker}
-  <details class="add"><summary>Use a GPU in another computer</summary><p>Start a Rushes worker there, set its address here in <span class="mono">RUSHES_REMOTE_URL</span>, then start the studio again. <a href={WORKERS_DOCS_URL} target="_blank" rel="noopener noreferrer">How to add a worker</a></p></details>
+{#if canReserve || !hw.worker}
+  <details class="more" open={startOpen}>
+    <summary>More options</summary>
+    {#if canReserve}
+      <div class="row">
+        <span class="opt" id="{uid}-keep">Keep the GPU reserved while the studio is open</span>
+        <button class="switch" role="switch" aria-checked={choice.reserve === 'studio'} aria-labelledby="{uid}-keep" aria-describedby="{uid}-keep-about" onclick={() => set({ reserve: choice.reserve === 'studio' ? 'run' : 'studio' })}></button>
+      </div>
+      <p class="about" id="{uid}-keep-about">Other Rushes runs stay off the GPU until the studio closes, not only during a run. Other programs can still use it.</p>
+    {/if}
+    {#if !hw.worker}
+      <p class="about add"><strong>Use a GPU in another computer.</strong> Start a Rushes worker there, set its address here in <span class="mono">RUSHES_REMOTE_URL</span>, then start the studio again. <a href={WORKERS_DOCS_URL} target="_blank" rel="noopener noreferrer">How to add a worker</a></p>
+    {/if}
+  </details>
 {/if}
 
 <style>
   .devices { list-style: none; margin: 0; padding: 0; }
-  .device { display: grid; gap: var(--s-4); padding: var(--s-6) var(--s-8); }
   .device + .device { border-top: 1px solid var(--c-line); }
-  .pick { display: flex; align-items: center; gap: var(--s-4); flex-wrap: wrap; }
-  .name { font-weight: 600; overflow-wrap: anywhere; }
-  input { width: 18px; height: 18px; flex: none; margin: 0; accent-color: var(--c-accent); }
-  .dim, .about, .add { color: var(--c-muted); }
-  .about { overflow-wrap: anywhere; }
-  /* the names line up, with or without a checkbox */
-  .device:has(input[type='checkbox']) > :is(.about, .warn, fieldset), .choices > .device:not(:has(input)) > p { margin-left: 26px; }
-  fieldset { border: 0; margin: 0; padding: var(--s-4) 0 0; display: grid; gap: var(--s-4); min-width: 0; }
-  legend { padding: 0; font-weight: 500; float: left; }
-  fieldset > label { display: flex; align-items: center; gap: var(--s-4); }
-  .warn { display: flex; align-items: start; gap: var(--s-4); color: var(--c-warning); }
-  .warn :global(svg) { flex: none; margin-top: 3px; }
-  .badge { border: 1px solid var(--c-line); border-radius: var(--r-xs); background: var(--c-raised); color: var(--c-muted); font-size: var(--fs-sm); padding: 2px var(--s-4); }
-  .badge.ready { color: var(--c-success); }.badge.warn { display: inline; color: var(--c-warning); }
-  .add { margin-top: var(--s-6); }
-  .add summary { width: fit-content; list-style: none; }
-  .add summary::after { content: ' ▾'; }
-  .add[open] summary::after { content: ' ▴'; }
-  .add p { margin-top: var(--s-4); }
+  .row { display: flex; align-items: center; gap: var(--s-4); min-height: 40px; }
+  .name { min-width: 0; overflow: hidden; font-weight: 550; text-overflow: ellipsis; white-space: nowrap; }
+  .dim { flex: none; color: var(--c-muted); }
+  .live { flex: none; margin-left: auto; color: var(--c-muted); font-size: var(--fs-sm); }
+  .live.warn { color: var(--c-warning); }
+  .noswitch { flex: none; width: 28px; }
+  .about { margin: calc(-1 * var(--s-2)) calc(28px + var(--s-4)) var(--s-4) 0; color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); overflow-wrap: anywhere; }
+  .warn { display: flex; align-items: start; gap: var(--s-2); color: var(--c-warning); }
+  .warn :global(svg) { flex: none; margin-top: 2px; }
+  .more { margin-top: var(--s-4); padding-top: var(--s-2); border-top: 1px solid var(--c-line); }
+  .more summary { display: inline-flex; align-items: center; min-height: var(--h-sm); color: var(--c-muted); font-size: var(--fs-sm); list-style: none; }
+  .more summary::-webkit-details-marker { display: none; }
+  .more summary::after { content: '▾'; margin-left: var(--s-2); }
+  .more[open] summary::after { content: '▴'; }
+  .more summary:hover { color: var(--c-text); }
+  .opt { margin-right: auto; }
+  .add { margin-top: var(--s-2); margin-right: 0; }
+  .add strong { color: var(--c-text); font-weight: 550; }
   .add a { color: var(--c-text); }
   @media (pointer: coarse) {
-    label { min-height: 44px; }
-    .add summary { padding: var(--s-4) 0; }
-    .device:has(input) { gap: var(--s-2); padding-top: var(--s-2); }
-    fieldset { gap: 0; }
+    .row { min-height: var(--h-touch); }
+    .more summary { min-height: var(--h-touch); }
+    .noswitch { width: 44px; }
+    .about { margin-right: 0; }
   }
-  @media (max-width: 600px) { .device { padding: var(--s-6); } }
 </style>

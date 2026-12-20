@@ -59,7 +59,7 @@
       <div class="bar"><h2 id="hardware-title">Hardware</h2><p class="said" role="status" aria-live="polite">{#if said}<Icon name="check" size={14} /><span>{said}</span>{/if}</p></div>
       {#if hw}
         {#if reserved}<div class="reserved panel"><p>{reserved}</p><button class="btn" disabled={busy} onclick={release}>Release the GPU</button><p class="dim">Releasing does not stop a run. Other Rushes runs may then use the GPU at the same time.</p></div>{/if}
-        <HardwareChoice {hw} bind:choice onchange={save} />
+        <HardwareChoice {hw} bind:choice onchange={save} more />
       {:else if failed}
         <EmptyState icon="warn" title="Could not look at the hardware"><button class="btn" onclick={load}>Try again</button></EmptyState>
       {:else}<div class="panel skeleton tall" aria-busy="true"></div>{/if}

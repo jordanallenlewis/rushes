@@ -5,6 +5,7 @@
   import type { ProfileRow, TakeFile } from '../lib/types';
   import { cleanProfileDescription, compareProfiles, fmtBytes, profileName, suggestTakeName, takeNameProblem } from '../lib/home';
   import { autonomy, runRequestFor } from '../lib/autonomy.svelte';
+  import { dropped } from '../lib/dropped';
   import { describeAutonomy } from '../lib/autonomy-text';
   import { pipelineLayout } from '../lib/pipelineGraph';
   import Toolbar from '../components/Toolbar.svelte';
@@ -50,6 +51,8 @@
   onMount(() => {
     if (!take) { if (!name) name = suggestTakeName(); queueMicrotask(() => nameInput?.select()); return; }
     void focusStep(step);
+    const waiting = dropped.take(); // footage dropped on the project list or the first-run sheet
+    if (waiting.length) { step = 'footage'; void send(waiting); }
     let timer: ReturnType<typeof setTimeout> | undefined; let stopped = false; const loop = async () => { await poll(); if (!stopped) timer = setTimeout(loop, 2000); }; void loop();
     return () => { stopped = true; clearTimeout(timer); };
   });

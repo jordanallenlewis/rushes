@@ -886,6 +886,209 @@ test.describe('background tasks', () => {
   });
 });
 
+// Step 6: the project list and the first run.
+const fakeTake = (i: number, over: Record<string, unknown> = {}) => ({
+  take: `take-${String(i).padStart(2, '0')}`, path: `take-${i}`, videos: ['take.mp4'], profiles: ['talking-head'],
+  runs: [{ profile: 'talking-head', outdir: 'run', status: 'done', master: true, draft: false, running: null, updated: 1_700_000_000 - i * 3600 }], ...over,
+});
+const fakeTakes = (page: Page, takes: unknown[]) => page.route(/\/api\/takes(\?|$)/, (route) => route.fulfill({ json: envelope(takes) }));
+
+test.describe('home', () => {
+  test.use({ viewport: { width: 1920, height: 1080 } });
+
+  test('the display row is 36 px with 24 px filter chips; New project is the one primary, in the toolbar', async ({ page }) => {
+    await home(page);
+    expect((await box(page, '.display')).height).toBe(36);
+    const chips = page.getByRole('group', { name: 'Show' }).getByRole('button');
+    await expect(chips).toHaveText([/^All$/, /^Running/, /^Needs review/, /^Done/]);
+    expect((await chips.first().boundingBox())!.height).toBe(24);
+    await expect(page.locator('.btn.primary')).toHaveCount(1);
+    await expect(page.locator('header.toolbar .btn.primary')).toHaveText('New project');
+    await expect(page.locator('header.toolbar .btn.primary')).toHaveAttribute('data-command', 'project.new');
+    // the state is a dot and a word, not a pill
+    const state = page.locator('article[data-take] .state').first();
+    expect(await state.evaluate((el) => { const s = getComputedStyle(el); return [s.borderTopWidth, s.backgroundColor, s.fontSize]; })).toEqual(['0px', 'rgba(0, 0, 0, 0)', '12px']);
+  });
+
+  test('the grid shows at least five cards in a row, without a border', async ({ page }) => {
+    await fakeTakes(page, [1, 2, 3, 4, 5, 6, 7].map((i) => fakeTake(i)));
+    await page.goto('');
+    const cards = page.locator('[data-layout="grid"] article[data-take]');
+    await expect(cards).toHaveCount(7);
+    const tops = await cards.evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().top)));
+    expect(tops.filter((t) => t === tops[0]).length).toBeGreaterThanOrEqual(5);
+    expect(await cards.first().evaluate((el) => { const s = getComputedStyle(el); return [s.borderTopWidth, s.borderTopLeftRadius]; })).toEqual(['0px', '8px']);
+    expect(await cards.first().locator('h2').evaluate((el) => { const s = getComputedStyle(el); return [s.fontSize, s.fontWeight]; })).toEqual(['13px', '550']);
+  });
+
+  test('from eight projects on the list is 56 px rows, at least fourteen without scrolling, with a 80 by 45 picture', async ({ page }) => {
+    await fakeTakes(page, Array.from({ length: 18 }, (_, i) => fakeTake(i + 1)));
+    await page.goto('');
+    const rows = page.locator('[data-layout="list"] article[data-take]');
+    await expect(rows).toHaveCount(18);
+    const boxes = await rows.evaluateAll((els) => els.map((el) => { const b = el.getBoundingClientRect(); return { h: b.height, bottom: b.bottom }; }));
+    expect(new Set(boxes.map((b) => b.h))).toEqual(new Set([56]));
+    const floor = (await box(page, '.statusbar')).y;
+    expect(boxes.filter((b) => b.bottom <= floor).length).toBeGreaterThanOrEqual(14);
+    const thumb = (await rows.first().locator('.thumb').boundingBox())!;
+    expect([thumb.width, thumb.height]).toEqual([80, 45]);
+    // the actions of a row show on the row that is pointed at or holds the focus
+    const actions = rows.nth(2).locator('.actions');
+    await expect(actions).toHaveCSS('opacity', '0');
+    await rows.nth(2).hover();
+    await expect(actions).toHaveCSS('opacity', '1');
+    await page.mouse.move(0, 0);
+    await rows.nth(2).getByRole('button', { name: 'Open video', exact: true }).focus();
+    await expect(actions).toHaveCSS('opacity', '1');
+  });
+
+  test('filters, the order and the layout: the layout chosen stays after a reload', async ({ page }) => {
+    await fakeTakes(page, [fakeTake(1), fakeTake(2, { runs: [{ profile: 'talking-head', outdir: 'run', status: 'partial', master: false, draft: true, running: null }] }), fakeTake(3, { runs: [] })]);
+    await page.goto('');
+    const cards = page.locator('article[data-take]');
+    await expect(cards).toHaveCount(3);
+    await page.getByRole('button', { name: /^Needs review/ }).click();
+    await expect(cards).toHaveCount(1);
+    await expect(cards.first()).toHaveAttribute('data-take', 'take-02');
+    await page.getByRole('button', { name: /^Running/ }).click();
+    await expect(page.getByText('No project is in this state.')).toBeVisible();
+    await page.getByRole('button', { name: 'Show all' }).click();
+    await expect(cards).toHaveCount(3);
+    await page.getByLabel('Sort by').selectOption('name');
+    await expect(cards.first()).toHaveAttribute('data-take', 'take-01');
+    await expect(page.locator('[data-layout="grid"]')).toBeVisible();
+    await page.getByRole('group', { name: 'Layout' }).getByRole('button', { name: 'List' }).click();
+    await expect(page.locator('[data-layout="list"]')).toBeVisible();
+    await page.reload();
+    await expect(page.locator('[data-layout="list"]')).toBeVisible();
+    await expect(page.getByRole('group', { name: 'Layout' }).getByRole('button', { name: 'List' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  test('the picture skims: frames change under the pointer, with a line where it is', async ({ page }) => {
+    await home(page);
+    const thumb = page.locator('article[data-take="sample-take"] .thumb');
+    const b = (await thumb.boundingBox())!;
+    await page.mouse.move(b.x + b.width * 0.15, b.y + b.height / 2);
+    await expect(thumb).toHaveAttribute('data-skim', /\d+/);
+    const early = await thumb.getAttribute('data-skim');
+    const first = await thumb.locator('img.skim').getAttribute('src');
+    await page.mouse.move(b.x + b.width * 0.9, b.y + b.height / 2);
+    await expect(thumb).not.toHaveAttribute('data-skim', early!);
+    expect(await thumb.locator('img.skim').getAttribute('src')).not.toBe(first);
+    const line = (await thumb.locator('.line').boundingBox())!;
+    expect(line.width).toBe(1);
+    expect(Math.abs(line.x - (b.x + b.width * 0.9))).toBeLessThan(2);
+    expect(await page.locator('video').count()).toBe(0); // pictures only: no video is opened
+    await page.mouse.move(0, 0);
+    await expect(thumb.locator('img.skim')).toHaveCount(0);
+  });
+
+  test('Ctrl+A selects every project that ran, Escape stops; Select is in the list options', async ({ page }) => {
+    await home(page);
+    await page.keyboard.press('Control+a');
+    const bar = page.getByRole('region', { name: 'Selected projects' });
+    await expect(bar).toContainText(/\d selected/);
+    await expect(page.getByRole('checkbox', { name: /^Select / }).first()).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(bar).toHaveCount(0);
+    await page.getByRole('button', { name: 'List options' }).click();
+    await page.getByRole('menuitem', { name: 'Select' }).click();
+    await expect(bar).toContainText('Select projects to delete');
+    await bar.getByRole('button', { name: 'Cancel' }).click();
+    await expect(bar).toHaveCount(0);
+  });
+});
+
+test.describe('first run', () => {
+  test.use({ viewport: { width: 1920, height: 1080 } });
+  const sheetOf = (page: Page) => page.getByRole('dialog', { name: 'Set up Rushes' });
+  const tabTo = async (page: Page, name: string) => {
+    for (let i = 0; i < 30; i++) {
+      await page.keyboard.press('Tab');
+      if (await page.evaluate((n) => document.activeElement?.textContent?.trim() === n, name)) return;
+    }
+    throw new Error(`Tab never reached ${name}`);
+  };
+
+  test('the sheet is at most 720 by 520 over the list, with one primary and switches for the devices', async ({ page }) => {
+    await page.goto('#/setup');
+    const sheet = sheetOf(page);
+    await expect(sheet.getByRole('switch').first()).toBeVisible();
+    await expect.poll(async () => (await sheet.boundingBox())!.width).toBe(720);
+    const b = (await sheet.boundingBox())!;
+    expect(b.height).toBe(520);
+    expect([Math.round(b.x), Math.round(b.y)]).toEqual([600, 280]);
+    expect(await sheet.evaluate((el) => getComputedStyle(el).borderTopLeftRadius)).toBe('12px');
+    expect((await sheet.locator('.side').boundingBox())!.width).toBe(240);
+    await expect(page.locator('.btn.primary')).toHaveCount(1);
+    await expect(sheet.locator('.btn.primary')).toHaveText('Continue');
+    await expect(sheet.getByRole('navigation', { name: 'Setup steps' }).getByRole('listitem')).toHaveText([/Hardware/, /AI/, /Footage/]);
+    await expect(sheet.locator('input[type="checkbox"], input[type="radio"]')).toHaveCount(0);
+    for (const row of await sheet.locator('.device .row').all()) expect((await row.boundingBox())!.height).toBe(40);
+    expect(await page.locator('.app').evaluate((el) => el.hasAttribute('inert'))).toBe(true); // the list behind is out of reach
+    // the skip is a quiet text button at the bottom left
+    const skip = (await sheet.getByRole('button', { name: 'Skip setup' }).boundingBox())!;
+    expect(skip.x).toBeLessThan(b.x + 240);
+    expect(skip.y).toBeGreaterThan(b.y + 520 - 60);
+  });
+
+  test('the device rows are there within 300 ms of the reply', async ({ page }) => {
+    await page.route(/\/api\/hardware$/, async (route) => { await new Promise((r) => setTimeout(r, 500)); await route.continue(); });
+    const reply = page.waitForResponse(/\/api\/hardware$/);
+    await page.goto('#/setup');
+    await expect(sheetOf(page).getByLabel("Looking at this computer's hardware")).toBeVisible(); // detection starts with the sheet
+    await reply;
+    await expect(sheetOf(page).locator('.device .row').first()).toBeVisible({ timeout: 300 });
+  });
+
+  test('the whole first run works with Tab, Space and Enter', async ({ page }) => {
+    await page.goto('#/setup');
+    const sheet = sheetOf(page);
+    const title = sheet.getByRole('heading', { level: 2 });
+    await expect(sheet.getByRole('switch').first()).toBeVisible();
+    await expect(title).toBeFocused();
+    await page.keyboard.press('Tab');
+    const gpu = sheet.getByRole('switch').first();
+    await expect(gpu).toBeFocused();
+    const before = await gpu.getAttribute('aria-checked');
+    await page.keyboard.press('Space');
+    await expect(gpu).not.toHaveAttribute('aria-checked', before!);
+    await page.keyboard.press('Space');
+    await expect(gpu).toHaveAttribute('aria-checked', before!);
+    await page.keyboard.press('n'); // a bare key is not a command while the sheet is open
+    await expect(page).toHaveURL(/#\/setup$/);
+    await tabTo(page, 'Continue');
+    await page.keyboard.press('Enter');
+    await expect(title).toHaveText('Choose an AI service, or none');
+    await expect(title).toBeFocused();
+    await expect(sheet.locator('[data-service="none"]')).toBeVisible(); // "No AI" is a row like the others
+    await tabTo(page, 'Continue');
+    await page.keyboard.press('Enter');
+    await expect(title).toHaveText('Add your footage');
+    expect((await sheet.getByTestId('setup-drop').boundingBox())!.height).toBe(160);
+    await expect(sheet.getByRole('button', { name: 'or try the example project' })).toBeVisible();
+    // Tab stays in the sheet
+    for (let i = 0; i < 12; i++) {
+      await page.keyboard.press('Tab');
+      expect(await page.evaluate(() => !!document.activeElement?.closest('[role="dialog"]'))).toBe(true);
+    }
+    await tabTo(page, 'Continue');
+    await page.keyboard.press('Enter');
+    await expect(page).toHaveURL(/#\/new$/);
+    expect(await page.locator('.app').evaluate((el) => el.hasAttribute('inert'))).toBe(false);
+  });
+
+  test('Escape closes the sheet and the list is back', async ({ page }) => {
+    await page.goto('#/setup');
+    await expect(sheetOf(page).getByRole('switch').first()).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(sheetOf(page)).toBeHidden();
+    await expect(page).toHaveURL(/#\/$/);
+    await expect(page.locator('article[data-take]').first()).toBeVisible();
+    await expect(page).toHaveTitle('Projects · Rushes');
+  });
+});
+
 test.describe('motion', () => {
   const cases: { name: string; selector: string; open: Key; close: Key }[] = [
     { name: 'the tasks popover', selector: '[role="dialog"][aria-label="Background tasks"]', open: { key: '9', ctrlKey: true }, close: { key: 'Escape' } },
