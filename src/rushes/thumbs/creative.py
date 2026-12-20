@@ -327,7 +327,7 @@ def build_prompt(request: CreativeRequest, *, include_frames: bool = False) -> t
         data[FRAMES_KEY] = [base64.b64encode(frame).decode("ascii") for frame in request.frames]
     user = (
         f"The data block is delimited by {delimiter}_BEGIN and {delimiter}_END.\n"
-        f"{delimiter}_BEGIN\n{json.dumps(data, ensure_ascii=True, separators=(',', ':'))}\n{delimiter}_END\n"
+        f"{delimiter}_BEGIN\n{json.dumps(data, ensure_ascii=False, separators=(',', ':'))}\n{delimiter}_END\n"
         "Write the creative brief as JSON only."
     )
     return SYSTEM_PROMPT, user

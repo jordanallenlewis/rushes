@@ -127,7 +127,7 @@ def build_prompt(request: CreativeRequest, taken: list[dict] | None = None, reje
         data["rejected"] = [safe(reason, 300) for reason in (rejected or [])[:10]]
     user = (
         f"The data block is delimited by {delimiter}_BEGIN and {delimiter}_END.\n"
-        f"{delimiter}_BEGIN\n{json.dumps(data, ensure_ascii=True, separators=(',', ':'))}\n{delimiter}_END\n"
+        f"{delimiter}_BEGIN\n{json.dumps(data, ensure_ascii=False, separators=(',', ':'))}\n{delimiter}_END\n"
         "Write the concepts as JSON only."
     )
     system = SYSTEM_PROMPT

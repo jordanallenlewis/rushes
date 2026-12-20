@@ -214,7 +214,7 @@ class McpClient:
             headers["Authorization"] = f"Bearer {self.token}"
         if self.session:
             headers["Mcp-Session-Id"] = self.session
-        payload = json.dumps(body)
+        payload = json.dumps(body, ensure_ascii=False)
         from ..disclosure import refusal  # noqa: PLC0415
         from ..llm import is_loopback  # noqa: PLC0415
 

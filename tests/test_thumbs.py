@@ -688,3 +688,63 @@ def test_plate_failure_recomposes_without_more_generation(ctx_factory, tmp_path,
         assert "plate unavailable" in card["notices"][0]
         assert card["staged"]["scenes"] == cards[0]["staged"]["scenes"]
         assert card["source_t"] != cards[0]["source_t"] or "no different presenter frame available" in card["notices"]
+
+
+def test_presenter_exclusive_end():
+    from rushes.thumbs.pick import presenter_faces
+
+    track = [{"t": 2.0, "box": [0.1, 0.2, 0.3, 0.4]}]
+    assert presenter_faces({"faces": track}, [(1, 2)]) == []
+    assert presenter_faces({"faces": track}, [(2, 3)]) == track
+
+
+def test_scene_availability_changes_thumbnail_key(ctx_factory, monkeypatch):
+    from rushes.pipeline import cache_key, load_stages
+    from rushes.stages import thumbnails
+
+    ctx = ctx_factory(**{"thumbnails.count": 1})
+    stage = load_stages()["thumbnails"]
+    monkeypatch.setattr(thumbnails, "image_ready", lambda *a, **kw: (None, []))
+    before = cache_key(ctx, stage)
+    monkeypatch.setattr(thumbnails, "image_ready", lambda *a, **kw: ("local:fixed", []))
+    assert cache_key(ctx, stage) != before
+
+
+@ffmpeg_only
+@pytest.mark.parametrize("style", ["face", "band", "poster"])
+def test_only_cleared_headline_sources(ctx_factory, tmp_path, monkeypatch, style):
+    from rushes.stages import thumbnails
+    from rushes.thumbs.concept import ConceptResult
+
+    ctx = _stage_ctx(
+        ctx_factory, tmp_path, face=False, **{"thumbnails.count": 1, "thumbnails.style": style, "scan.words": ["private phrase"]}
+    )
+    edl = read_artifact(ctx.w("edl.json"), "edl")
+    edl["pieces"][0]["src0"] = 0.3
+    write_artifact(ctx.w("edl.json"), "edl", edl)
+    ctx.w("scan.json").write_text(
+        json.dumps({"enabled": True, "hits": [], "review": [], "prohibited": [[0.5, 0.8, "scan"], [1.1, 1.2, "redact"]]})
+    )
+    seen = []
+
+    def concepts(cfg, request):
+        seen.append(request.transcript_excerpt)
+        return ConceptResult([], "fallback")
+
+    def propose(cfg, request):
+        seen.append(request.transcript_excerpt)
+        return thumbnails.CreativeResult({"lines": [{"text": "private phrase"}]}, "local")
+
+    monkeypatch.setattr(thumbnails, "image_ready", lambda *a, **kw: ("local:fixed", []))
+    monkeypatch.setattr(thumbnails, "write_concepts", concepts)
+    monkeypatch.setattr(thumbnails, "write_creative", propose)
+    thumbnails.thumbnails(ctx)
+    assert seen == ["distinct real frames and honest fallback layouts."] * (2 if style == "face" else 1)
+    assert "private phrase" not in read_artifact(ctx.o("thumbnails.json"), "thumbnails")[0]["text"].lower()
+
+
+@ffmpeg_only
+def test_staged_headline_is_rechecked_after_selection(ctx_factory, tmp_path, monkeypatch):
+    cards, _, _, _ = _staged_run(ctx_factory, tmp_path, monkeypatch, _CONCEPTS, **{"scan.words": ["^honest fallback$"]})
+    assert any(card["layout"] == "scene" and not card["text"] for card in cards)
+    assert all(card["text"].lower() != "honest fallback" for card in cards)

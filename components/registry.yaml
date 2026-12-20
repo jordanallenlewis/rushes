@@ -2128,7 +2128,7 @@ components:
   update_source:
     type: pypi
     id: rfdetr
-  install: pip install rfdetr mediapipe
+  install: pip install rfdetr "mediapipe<0.10.34"
   used_by:
   - reframe
   - shorts

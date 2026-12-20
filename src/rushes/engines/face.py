@@ -31,6 +31,7 @@ import numpy as np
 from ..events import tick
 from ..ffpipe import Pipe
 from ..media import fps_rational, probe, video_stream
+from ..mediapipe_runtime import mediapipe_available
 from .ports import EngineCtx, EngineError, FnEngine, Manifest, Port
 
 
@@ -203,6 +204,8 @@ def nms(boxes: np.ndarray, scores: np.ndarray, iou: float) -> list[int]:
 
 
 def _have(module: str) -> bool:
+    if module == "mediapipe":
+        return mediapipe_available()
     return importlib.util.find_spec(module) is not None
 
 
@@ -354,6 +357,8 @@ def _yunet_probe(backend: str) -> bool:
     mem_gb=0.5,
 )
 def mediapipe(req: FaceReq, ctx: EngineCtx) -> FaceRes:
+    if not mediapipe_available():
+        raise EngineError("unavailable", "requires mediapipe<0.10.34")
     import mediapipe as mp  # noqa: PLC0415 - optional extra
     from mediapipe.tasks.python import BaseOptions, vision  # noqa: PLC0415
 
