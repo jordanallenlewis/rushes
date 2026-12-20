@@ -104,7 +104,10 @@ def _make_take(root: Path) -> tuple[Path, Path]:
         "drawbox=x=48:y=38:w=64:h=64:color=0xd8a07a:t=fill,"
         "drawbox=x=35:y=102:w=90:h=75:color=0x28445f:t=fill,"
         "drawbox=x=63:y=60:w=8:h=6:color=black:t=fill,"
-        "drawbox=x=90:y=60:w=8:h=6:color=black:t=fill"
+        "drawbox=x=90:y=60:w=8:h=6:color=black:t=fill,"
+        # a real camera never repeats a frame exactly; without sensor noise this still drawing is a frozen picture
+        # under speech, which QA fails (frozen_under_speech, #690)
+        "noise=alls=8:allf=t"
     )
     _ff(
         "-f",

@@ -34,6 +34,12 @@ def test_a_mutated_argument_fails_the_contract(key):
     assert contracts.argv_mismatches(mutated, want) == [f"{flag}: '999' (contract: {want[flag]!r})"]
 
 
+def test_every_known_encoder_has_a_contract():
+    """hardware.ENCODERS (h264, hevc and av1 per accelerator) is what the registry's covered_by claims to cover."""
+    known = {f"{accel}/{enc}" for accel, by_codec in hardware.ENCODERS.items() for enc in by_codec.values()}
+    assert known <= set(CONTRACT), sorted(known - set(CONTRACT))
+
+
 def test_every_contract_has_its_test():
     """The coverage table starts here: each component with a contract names a test file that exists."""
     from pathlib import Path

@@ -2807,6 +2807,11 @@
      "description": "Longest allowed frozen-picture run (s); 0 = do not check.",
      "minimum": 0
     },
+    "max_freeze_speech_s": {
+     "type": "number",
+     "description": "Longest the picture may stand still under spoken words (s) outside B-roll and the end card; 0 = do not check.",
+     "minimum": 0
+    },
     "av_sync_ms": {
      "type": "number",
      "description": "Maximum audio/video duration difference (ms).",

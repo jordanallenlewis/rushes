@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -93,3 +94,36 @@ def test_a_draft_failure_names_its_stage_and_keeps_the_applied_edits(tmp_path, c
     env = json.loads(capsys.readouterr().out)
     assert rc != 0 and not env["ok"] and env["error"]["stage"] == "draft:render"
     assert read_artifact(take / "edits.json", "edits")["profile"]["captions.size"]  # the apply stays: re-run --draft
+
+
+def test_v2_pack_uses_draft_decisions(tmp_path, monkeypatch):
+    from rushes import draft, risks
+
+    from .test_feedback import _doc, _synthetic_run
+
+    take, run, old = _synthetic_run(tmp_path)
+    (take / "feedback.json").write_text(json.dumps(_doc()))
+    dest = run / "work" / "draft"
+
+    def render(ctx, height, force):
+        work = dest / "work"
+        work.mkdir()
+        (work / "captions.json").write_text(json.dumps({"schema": "rushes.captions/1", "chunks": 0, "lint": [], "cues": []}))
+        return {"video": {"file": str(dest / "draft.mp4"), "width": 640, "height": 480, "frames": 100}}
+
+    monkeypatch.setattr(draft, "run_draft", render)
+    monkeypatch.setattr(risks, "clips", lambda *args: [])
+    assert main(["feedback", "apply", str(take), "--out", str(run), "--draft", "--json"]) == 0
+    new = read_artifact(dest / "review.json", "review_pack")
+    assert old["captions"] and not new["captions"]
+    assert old["cuts"] == new["cuts"]
+    assert "work/draft/work/captions.json" in new["inputs"]
+    # A completed draft remains the source on the next review, until superseded by a master.
+    (dest / "draft.json").write_text("{}")
+    assert not build(run)["captions"]
+    (run / "out").mkdir(exist_ok=True)
+    master = run / "out" / "master.json"
+    master.write_text("{}")
+    later = (dest / "draft.json").stat().st_mtime + 1
+    os.utime(master, (later, later))
+    assert build(run)["captions"] == old["captions"]

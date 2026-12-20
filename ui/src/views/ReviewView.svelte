@@ -21,7 +21,7 @@
     gripX,
   } from '../lib/arrange';
   import type { MoveEntry } from '../lib/types';
-  import { dragEdge } from '../lib/cutEdges';
+  import { alignedCuts, dragEdge } from '../lib/cutEdges';
 
   let { s }: { s: Session } = $props();
 
@@ -60,14 +60,29 @@
   );
   const activeBoxes = $derived(boxes.filter((b) => (arrange ? !!b.ar : t >= b.t0 && t < b.t1)));
 
-  async function load() {
+  const runId = $derived(s.run.run);
+  const ended = $derived(s.run.ended);
+  const activeId = $derived(s.active?.run_id);
+  const cuts = $derived(!saving && !activeId && (!runId || ended) ? alignedCuts(pack, s.edl?.pieces ?? []) : null);
+  $effect(() => {
+    // Refresh only the pack. Reloading feedback here would overwrite pending edits.
+    void s.edl;
+    void runId;
+    void ended;
+    void activeId;
+    void draftN;
+    let current = true;
+    pack = null;
+    packError = null;
+    app.client.reviewPack(s.take, s.profile).then(
+      (value) => { if (current) pack = value; },
+      (error) => { if (current) packError = (error as Error).message; },
+    );
+    return () => { current = false; };
+  });
+
+  function load() {
     const c = app.client;
-    try {
-      pack = await c.reviewPack(s.take, s.profile);
-      packError = null;
-    } catch (e) {
-      packError = (e as Error).message;
-    }
     c.signoff(s.take, s.profile).then((v) => (signoff = v)).catch((e) => app.error(e, 'Could not read the sign-offs'));
     if (app.caps.draft) {
       // Probe the draft: play it when there is one (R1), else the master.
@@ -81,7 +96,7 @@
     void s.loadFeedback();
   }
   onMount(() => {
-    void load();
+    load();
     return bindKeys([
       { keys: 'Space / K', what: 'Play or pause', group: 'Review', run: () => toggle() },
       { keys: 'J', what: 'Back 5 seconds', group: 'Review', run: () => seek(t - 5) },
@@ -169,7 +184,7 @@
       const unmapped = r?.for_agent?.unmapped ?? [];
       if (unmapped.length) app.toast('info', `Not applied: ${unmapped.map((u) => u.reason).join('; ')}`);
       // what was applied leaves the pending list and the feedback file (a re-run renames the pieces it touched)
-      await s.dropApplied([...(r?.applied ?? []), ...(r?.already ?? [])].map((a) => a.id));
+      await s.dropApplied([...(r?.applied ?? []), ...(r?.already ?? [])].map((a) => a.id), r?.changes ?? []);
       // re-run only when edits.json changed (a reject or a restore too, #454), with no --from: the cache re-runs every
       // stage that is out of date, also one an earlier Apply left behind; rerun_from only says where this one starts
       if (r?.edits_changed) {
@@ -187,8 +202,8 @@
   // Edit cuts (#602): a dragged edge becomes a `cut:` change with `edges` (take seconds), which apply turns into the
   // sentences it keeps or leaves out. A drag that would change nothing is refused here, with the reason.
   function oncutdrag(i: number, edge: 'in' | 'out', tt: number) {
-    if (!pack) return;
-    const piece = pack.cuts.slice().sort((a, b) => a.out0 - b.out0)[i];
+    if (!pack || !cuts) return;
+    const piece = cuts[i];
     if (!piece) return;
     const take = edge === 'in' ? piece.src0 + (tt - piece.out0) : piece.src1 + (tt - piece.out1);
     const prev = s.changes.find((c) => c.id === piece.id);
@@ -616,7 +631,7 @@
             <button class="btn icon play" onclick={toggle} aria-label={playing ? 'Pause' : 'Play'} disabled={source === 'ba'}><Icon name={playing ? 'pause' : 'play'} /></button>
             <span class="tc mono num">{fmtTime(t + off, true)} <span>/ {fmtTime(duration + off, true)}</span></span>
             <button class="btn sm ghost" class:on={arrange} aria-pressed={arrange} onclick={() => (arrange = !arrange)} disabled={!(boxes.some((b) => b.ar) || pack?.captions.length || pack?.moves?.length) || source === 'ba'} title="Drag graphics, the camera, the captions band and a camera move's crop">Arrange</button>
-            <button class="btn sm ghost" class:on={editCuts} aria-pressed={editCuts} onclick={() => (editCuts = !editCuts)}>Edit cuts</button>
+            <button class="btn sm ghost" disabled={!cuts} class:on={editCuts} aria-pressed={editCuts} onclick={() => (editCuts = !editCuts)}>Edit cuts</button>
             <div class="sp"></div>
             <div class="zoom" role="group" aria-label="Picture zoom">
               <button class="btn sm ghost icon" onclick={() => zoomBy(0.8)} disabled={view.z <= 1 || source === 'ba'} aria-label="Zoom out (-)" title="Zoom out (-)">−</button>
@@ -664,7 +679,7 @@
     words={s.words}
     pieces={s.edl?.pieces ?? []}
     notes={s.fb.notes}
-    {editCuts}
+    editCuts={editCuts && !!cuts}
     {oncutdrag}
     markers={list.filter((d) => !kinds || kinds.has(d.kind)).map((d, i) => ({ id: d.id, t0: d.t0, t1: d.t1, color: KIND_COLOR[d.kind], current: d === curD, label: `${d.label} ${fmtTime(d.t0)}` }))}
     onmarker={(id) => {

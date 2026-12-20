@@ -1384,3 +1384,12 @@ def test_agent_ingest_refuses_media_outside_the_take(tmp_path, monkeypatch, caps
     env = json.loads(capsys.readouterr().out)
     assert rc != 0 and env["ok"] is False
     assert env["error"]["kind"] == "usage" and "outside" in env["error"]["message"] and env["error"]["fix"]
+
+
+def test_closing_stdout_does_not_cancel_the_agent_timeout(tmp_path, monkeypatch):
+    from rushes.agent import AgentSession, get_adapter
+
+    _fake_claude(tmp_path / "bin", "exec 1>&-\nexec sleep 2\n")
+    monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}")
+    res = get_adapter("claude-code").run(AgentSession(prompt="x", cwd=tmp_path, timeout_s=0.3))
+    assert not res.ok and "did not finish within" in res.error

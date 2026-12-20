@@ -844,3 +844,10 @@ def test_feedback_file_takes_broll_and_layout_ids(tmp_path):
     fb["decisions"].append({"id": "layout:abcdef0123", "action": "change", "move": {"out0": 1.0, "out1": 4.0}})
     (tmp_path / "feedback.json").write_text(json.dumps(fb))
     assert [d["id"] for d in FB.load(tmp_path)["decisions"]] == ["broll:0123456789", "layout:abcdef0123"]
+
+
+def test_locked_music_reject_is_unmapped():
+    music = {"id": "music:1234567890", "kind": "music", "rev": "01234567"}
+    r = fb.apply({"sound": [music]}, _doc({"id": music["id"], "action": "reject"}), {}, locks={"sound.music"})
+    assert not r["applied"] and not r["changes"] and not r["edits"]
+    assert "locked" in r["for_agent"]["unmapped"][0]["reason"]

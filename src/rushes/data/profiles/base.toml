@@ -415,6 +415,7 @@ loudness_tolerance = 1.0
 max_true_peak = "platform"   # the first listed platform's true_peak_dbtp (youtube: -1.0)
 max_black = 0.5
 max_freeze = 0.0
+max_freeze_speech_s = 0.5
 av_sync_ms = 100.0
 max_pause = 1.2
 min_lead_s = 0.1

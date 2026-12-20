@@ -1,0 +1,1 @@
+Background blur no longer shows a ghost of the speaker when the camera's light changes inside a shot (an exposure jump, or black or damaged frames in the footage). One shared clean plate mixed the two lightings and left a bright or black silhouette of the speaker behind him, so a shot whose background level steps is now filled frame by frame instead.

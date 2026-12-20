@@ -476,3 +476,19 @@ def test_ambience_excludes_mapped_prohibited_spans(ctx_factory, monkeypatch):
     monkeypatch.setattr(chain, "room_tone", record)
     beds(np.zeros(SR * 4, dtype=np.float32), SR, [])
     assert seen == [(1.0, 2.0), (2.0, 2.5)]
+
+
+
+
+@pytest.mark.parametrize("name", ["music/licence.json", "rushes-tags.csv"])
+def test_library_metadata_invalidates_mix(ctx_factory, take, tmp_path, name):
+    from rushes.pipeline import cache_key
+
+    folder = tmp_path / "library"
+    (folder / "music").mkdir(parents=True)
+    ctx = _ctx(ctx_factory, *take, **{"sound.library": str(folder), "sound.music": "auto"})
+    stage = load_stages()["audio"]
+    (folder / name).write_text("before")
+    before = cache_key(ctx, stage)
+    (folder / name).write_text("after")
+    assert cache_key(ctx, stage) != before

@@ -78,7 +78,16 @@ from ..picture.bokeh import (
     sharpen_face,
 )
 from ..picture.halo import halo_deviations
-from ..picture.plate import HOLE_ALPHA, clean_plate, fill_background, grow_for, hole_mask, recover_unseen_background, resize
+from ..picture.plate import (
+    HOLE_ALPHA,
+    clean_plate,
+    fill_background,
+    grow_for,
+    hole_mask,
+    lighting_steady,
+    recover_unseen_background,
+    resize,
+)
 from ..picture.yuv import (
     Layout,
     join_planes,
@@ -470,6 +479,9 @@ def _bokeh_piece(
         src_flicker.add(small, background, bool(static[i]) if i < len(static) else True)
         tick(PASS1_SHARE * (i + 1))  # progress inside the piece: the analysis pass is the first quarter
     still = sum(1 for s in static[:frames] if s) >= STATIC_SHARE * frames
+    if still and samples and not lighting_steady(samples, sample_a, grow):
+        still = False  # the light steps inside the piece: one shared plate would show the subject's ghost (issue 689)
+        log(f"bokeh: {dst.stem} changes light inside the piece; each frame's background is filled from itself")
     plate, unseen = clean_plate(samples, sample_a, grow, return_unseen=True) if still and samples else (None, None)
     del samples, sample_a
     sigma = float(np.median(sigmas)) if sigmas else 0.0
@@ -893,8 +905,22 @@ def _matte_reason(matte_doc: dict | None, role: str = "main") -> str | None:
     return None
 
 
+def _planned_device(ctx: Ctx):  # noqa: ANN202
+    from ..picture.bokeh_torch import torch_device  # noqa: PLC0415
+
+    return torch_device(str(ctx.p("hardware.accel", "auto") or "auto"))
+
+
+def _key_values(ctx: Ctx, values: dict) -> dict:
+    if not ctx.p("bokeh.enabled", False):
+        return values
+    device = _planned_device(ctx)
+    return {**values, "frames_on": f"torch:{device.type}" if device is not None else "cpu"}
+
+
 @stage(
     "bokeh",
+    key_values=_key_values,
     reads=[
         *("bokeh", "depth", *MEZZANINE_KEYS, "render.mezzanine", "cache.range_max_gb"),
         *("plugins.allow", "hardware.accel", "hardware.remote", "hardware.remote_families"),
@@ -963,9 +989,12 @@ def bokeh(ctx: Ctx) -> None:
         "face_sharpen": float(ctx.p("bokeh.face_sharpen", 0.0)),
     }
     writer = writes_mezzanine(ctx, "bokeh")
-    from ..picture.bokeh_torch import device_label, torch_device  # noqa: PLC0415
+    from ..picture.bokeh_torch import device_label  # noqa: PLC0415
+    from .skin import _reserve_gpu  # noqa: PLC0415
 
-    device = torch_device(str(ctx.p("hardware.accel", "auto") or "auto"))  # None: the numpy path on the CPU
+    device = _planned_device(ctx)
+    if device is not None and device.type != "cpu":
+        device, _ = _reserve_gpu(ctx, device, f"torch:{device.type}", "bokeh")
     if device is not None:
         log(f"bokeh: static-plate frames composite on {device_label(device)} (torch)")
         from ..hardware import cap_shared_gpu_memory  # noqa: PLC0415

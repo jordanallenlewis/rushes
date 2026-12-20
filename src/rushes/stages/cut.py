@@ -1134,6 +1134,7 @@ def build_edl(
                 cut=cut,
                 end_t=ing["duration"],
                 falls=falls,
+                pause=(lambda w: edgelib.pause_follows(env, w["t1"], floor)) if env is not None else None,
             )
             if trimmed:
                 last = next(x for x in sents if x["id"] == trimmed[-1])
