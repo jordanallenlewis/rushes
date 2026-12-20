@@ -42,7 +42,7 @@ uv run ruff check src tests
 uv run ruff format --check src tests
 uv run ty check src                  # non-blocking
 uv run pytest -q -n auto -m "not budget and not e2e and not smoke"  # units: what a PR's CI runs (fast tier)
-uv run pytest -q                     # everything incl. the e2e video edit (needs ffmpeg): what the merge queue runs
+uv run pytest -q                     # everything incl. the e2e video edit (needs ffmpeg): what runs on main after a merge
 scripts/scrub_check.sh        # must pass before every commit
 scripts/check-fast.sh            # run before every push: lint, format, lock, scrub, actionlint, zizmor (~1 min)
 ```
@@ -62,10 +62,11 @@ scripts/check-fast.sh            # run before every push: lint, format, lock, sc
 8. Pull requests: Conventional Commit title, one change per PR, tests and a `changelog.d/<PR number>.<type>.md` (or `+slug.<type>.md`) fragment (never a `CHANGELOG.md` edit) for `src/` changes, `scripts/scrub_check.sh` clean, the
    template filled in. CONTRIBUTING.md "How a PR gets merged" and "What the PR bot checks" are the merge rules; run
    `python3 scripts/pr_review.py --pr N --dry-run` to see what the PR bot will say. No tool trailers in commits or PRs.
-9. CI has two tiers with the same check names: a PR runs the fast tier (units only, minutes); the merge queue runs the
-   full tier (end-to-end video edit, smoke, budgets, coverage enforced) once per bundle of up to five PRs, and each PR
-   lands as its own squash commit. PRs are merged by adding them to the merge queue, never directly. The label
-   `full-ci` runs the full tier on one PR (for changes to the pipeline, stages or rendering, run it before review).
+9. CI has two tiers with the same check names: a PR runs the fast tier (units only, minutes); every push to `main`, so
+   every merge, runs the full tier (end-to-end video edit, smoke, budgets). The coverage limit is enforced only with `full-ci`. There is no merge queue:
+   a maintainer squash-merges a PR once its required checks are green. The full tier therefore sees your change only
+   after it landed, unless the PR carries the label `full-ci`: ask for it on changes to the pipeline, stages or
+   rendering. If the full tier fails on `main`, fixing or reverting comes before new work.
 10. Our best examples live in one hub, `docs/assets/showcase.toml`: the README picture, the edited video, thumbnails,
     studio pictures, the feature list. When your change makes a better one, or adds a feature or screen users will see,
     update the hub and every place it lists (README, docs, website) without being asked. `scripts/showcase_check.py`
