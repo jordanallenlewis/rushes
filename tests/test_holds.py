@@ -228,8 +228,6 @@ def test_overshot_word_survives_output_mapping(indexed):
     assert words_in_pieces(words, from_dicts(pieces)) == [[0.5, 0.65, "stay"]]
 
 
-
-
 # ------------------------------------------------------------------ #690: a held picture under speech
 
 
