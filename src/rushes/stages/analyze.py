@@ -37,6 +37,7 @@ from ..cache import code_fingerprint, hashes_memo, rush_hash
 from ..contract import RushesError
 from ..engines.face import FaceReq, decode, display_size, missing_models, proxy_size, unavailable_reason
 from ..events import relay
+from ..exposure_match import samples
 from ..hardware import max_memory_gb, workers_for
 from ..media import fps_of, fps_rational, probe, video_stream
 from ..models import degraded
@@ -680,12 +681,17 @@ def analyze_rush(
                 if scratch.parent == ctx.work / "scratch":
                     shutil.rmtree(scratch, ignore_errors=True)
         diffs = frame_diffs(decode(proxy, fps, max(2, width // 2), "gray"))
+        cuts = cut_samples(diffs)
+        track = build_track(rows, fps, cuts)
+        for s in track:
+            s["t"] = round(s["t"] - offset, 4)
+        light = (
+            samples(decode(proxy, min(fps, 5), 160), track, min(fps, 5), offset)
+            if role == "cam" or (role == "main" and any(r.get("box") for r in track))
+            else []
+        )
     finally:
         proxy.unlink(missing_ok=True)
-    cuts = cut_samples(diffs)
-    track = build_track(rows, fps, cuts)
-    for s in track:
-        s["t"] = round(s["t"] - offset, 4)
     stats = face_stats(rows, track)
     fr = [s for s in track if s["box"]]
     refined = list(refine_pool.map(lambda i: refine_cut(rush, *cut_span(i, fps), src_fps, disp, slots, ffmpeg_threads), cuts))
@@ -701,6 +707,7 @@ def analyze_rush(
         "face_engine": bound.manifest.id if bound is not None else None,
         "face_reason": reason,
         "faces": track,
+        "light": light,
         "face_stats": stats,
         "frontal": {
             "share": round(sum(s["frontal"] for s in fr) / len(track), 4) if track else 0.0,

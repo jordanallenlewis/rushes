@@ -11,6 +11,7 @@ from pathlib import Path
 
 from ..artifacts import read_artifact, write_artifact
 from ..exposure import filter_for, measure
+from ..exposure_match import plan_match, report_static
 from ..pipeline import Ctx, StageFailed, stage
 from ..timeline import video_offset_s
 from ..util import log
@@ -108,26 +109,40 @@ def picture(ctx: Ctx) -> None:
     exposure: dict[str, dict] = {}
     mode, strength = str(P.get("exposure", "auto")), float(P.get("exposure_strength", 1.0))
     rushes = analysis.get("rushes") or {}
-    # The whole recording, not the kept pieces: changing a cut must not change the look or re-run the picture stages.
     whole = [{"src0": 0.0, "src1": float(ing.get("duration") or 0.0)}]
-    # A separate cam file is semantically a camera even without landmarks.  A lone
-    # main file needs face evidence and no configured camera sidecar: screen-led
-    # profiles reserve that sidecar for the presenter and never grade the screen.
-    roles = exposure_roles(ing, analysis, bool(ctx.p("ingest.cam", "")))
-    for role in roles:
-        exposure[role] = (
-            {
-                "mode": "off",
-                "strength": strength,
-                "samples": 0,
-                "applied": False,
-                "stops": 0.0,
-                "gain": 1.0,
-                "reason": "picture.exposure = off",
-            }
-            if mode == "off"
-            else measure(Path(ing[role]), whole, rushes.get(role), video_offset_s(ing, role), mode, strength)
-        ) | {"role": role}
+    for role in exposure_roles(ing, analysis, bool(ctx.p("ingest.cam", ""))):
+        path, offset = Path(ing[role]), video_offset_s(ing, role)
+        track = rushes.get(role) or {}
+        result = plan_match(
+            track.get("light") or [],
+            mode,
+            strength,
+            float(P.get("match_max_stops", 0.9)),
+            offset,
+            float(ing.get("fps") or 30),
+            track.get("scenes") or [],
+        )
+        if mode == "auto" and not result.get("matched"):
+            # Nothing to match: the take-wide lift, exactly as without matching.
+            record = measure(path, whole, track, offset, mode, strength)
+            report_static(result, record)
+        else:
+            active = bool(result.get("matched"))
+            reason = (
+                result["reference_reason"]
+                if active
+                else ("picture.exposure = off" if mode == "off" else "no sustained light change")
+            )
+            record = dict(
+                mode=mode,
+                strength=strength,
+                samples=result.get("match_samples", 0),
+                applied=active,
+                stops=0.0,
+                gain=1.0,
+                reason=reason,
+            )
+        exposure[role] = record | result | {"role": role}
     main_exposure = filter_for(exposure.get("main"))
     if main_exposure:
         pre.append(main_exposure)

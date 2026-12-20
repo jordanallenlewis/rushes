@@ -44,7 +44,7 @@ from ..caption_band import lift_px, moved, reserved
 from ..captions_place import GAP as CAPTION_GAP
 from ..captions_place import SIDE as CAPTION_SIDE
 from ..engines.face import display_size, proxy_size
-from ..exposure import filter_for
+from ..exposure_match import grade
 from ..ffpipe import Pipe
 from ..media import fps_rational, output_colour, probe, video_stream
 from ..picture import camoverlay as C
@@ -483,7 +483,7 @@ def camoverlay(ctx: Ctx) -> None:
         return
     cfg = _cfg(ctx)
     plan = read_artifact(ctx.w("picture.json"), "picture") if ctx.w("picture.json").exists() else {}
-    cfg["exposure"] = filter_for(((plan.get("exposure") or {}).get("roles") or {}).get("main"))
+    cfg["exposure"] = grade(plan, "main")
     style = str(cfg["style"])
     if style not in C.STYLES:
         raise StageFailed(
@@ -508,7 +508,7 @@ def camoverlay(ctx: Ctx) -> None:
         return
     edl = read_artifact(ctx.w("edl.json"), "edl")
     role = "cam"
-    cfg["exposure"] = filter_for(((plan.get("exposure") or {}).get("roles") or {}).get(role))
+    cfg["exposure"] = grade(plan, role)
     placed = load_pieces(ctx, role)
     if not placed:
         _empty(ctx, "the edit has no pieces")
@@ -553,6 +553,7 @@ def camoverlay(ctx: Ctx) -> None:
         retouched = skinned_piece(ctx, role, key)
         src = {
             "path": str(retouched or cam_path),
+            "grade_offset": s0 if retouched else 0,
             "f0": 0 if retouched is not None else s0,
             "frames": p.frames,
             "matrix": col.matrix,
@@ -832,6 +833,7 @@ def _morphs(
                     retouched = skinned_piece(ctx, "cam", f"{k:04d}")
                     src = {
                         "path": str(retouched or cam_path),
+                        "grade_offset": s0 if retouched else 0,
                         "f0": (aa - p.f0) if retouched is not None else s0 + (aa - p.f0),
                         "frames": zz - aa,
                         "matrix": col.matrix,
@@ -865,7 +867,7 @@ def _morphs(
             oid = f"morph-{i:04d}-{direction}"
             dst = out_dir / f"{oid}.mov"
             plan = read_artifact(ctx.w("picture.json"), "picture") if ctx.w("picture.json").exists() else {}
-            exposure = filter_for(((plan.get("exposure") or {}).get("roles") or {}).get("cam"))
+            exposure = grade(plan, "cam")
             run = {
                 "size": list(size),
                 "fps": fps,
@@ -1055,6 +1057,7 @@ def _broll_cards(ctx: Ctx, cfg: dict, style: str, ing: dict, bspans: list[dict])
             retouched = skinned_piece(ctx, role, key)
             src = {
                 "path": str(retouched or main_path),
+                "grade_offset": s0 if retouched else 0,
                 "f0": (a - p.f0) if retouched is not None else s0 + (a - p.f0),
                 "frames": z - a,
                 "matrix": col.matrix,

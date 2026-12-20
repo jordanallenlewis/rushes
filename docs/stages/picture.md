@@ -4,15 +4,25 @@
 
 ## What it does
 
-Plans the look of the video: single camera or picture-in-picture, how a source with another aspect ratio fills the canvas, optional denoise, measured exposure, a LUT and a simple grade. It measures at most seven frames spread evenly over the whole recording of each camera (so changing a cut never changes the look), then writes a filter plan that `render` applies in the same single ffmpeg pass as the cut and captions. Screen recordings are never measured or corrected.
+The picture plan controls layout, fit, denoise, LUT, grade and camera exposure. Render applies exposure after the grade and before moves and fit. The same plan follows the camera into presenter clips, cards, Shorts and thumbnail frames. Screens and inserts keep their own look.
 
-Automatic exposure uses the face track's face-and-subject area when it exists, otherwise a robust centre subject area. It takes percentiles in each frame and then their median across frames, so an odd frame cannot set the look. A low face value alone is not a reason to lift: both the subject distribution and unused scene highlight range must agree. A dark-skinned subject in a scene that already spans the tonal range, and a deliberately low-key scene with bright highlights, are left unchanged.
+### Matching light
 
-One constant luma curve is chosen for the whole take and role. It fixes black and white, lifts midtones, rolls smoothly into the unused highlight range, changes no chroma, and is capped at 1.2 stops. The dead band leaves an already exposed camera byte-identical. The same recorded curve feeds the base render, camera picture-in-picture, full-screen presenter appearances, rounded and cut-out camera overlays, bokeh composites, and thumbnail presenter frames. `work/picture.json` records the samples, percentiles, gain and plain-language reason.
+With `picture.exposure = "auto"`, Rushes matches sustained lighting changes within each camera setup. Picture plans the entire recording from analysis, so changing a cut never changes the look or reruns the picture plan. A return to the same view shares its reference. Different angles, moving shots and uncertain views keep their own light. A take with nothing to match gets the whole-take lift instead: one constant curve from at most seven frames, capped at 1.2 stops, and none when the scene already spans the tonal range. Choose `"match"` to skip that lift.
+
+**For a deliberate lighting change**, such as switching off the lights during a scene, set `picture.exposure = "off"` to disable both matching and the whole-take lift. Rushes cannot infer intent within a fixed view. To keep matching but bound the exposure change, lower `picture.match_max_stops` from its default of 0.9.
+
+Analyze reads up to five 160-pixel-wide frames per second from its existing proxy. Run analyze again to enable matching on older analyses without light samples or setup numbers. Rushes looks for at least two seconds of similar background structure in small grayscale thumbnails, removing mean and contrast and giving less weight to the lower frame. A missing face uses the nearest known box in that setup, even across a long gap. A setup without a box uses background measurements. A lone main rush requires face evidence.
+
+Each setup uses the look covering the most recorded seconds in that view. A sustained alternative with over five percentage points less clipping takes precedence. A median filter rejects flashes. The correction holds between changes and interpolates across ramps, using refined scene boundaries for abrupt changes. The curve keeps sub-white luma below white and limits the lift at or below code 32 to five levels in 8-bit video. Chroma shifts by at most five levels per channel.
+
+In `work/picture.json`, each camera role records references and reasons under `setups`. Each stretch gives its setup number (zero for uncertain views) and take times. Start and end values give stops, gamma, U and V. The before and after values summarize proxy measurements before and after applying the planned curve. They exclude other grades, compositing and delivery compression.
+
+[QA](qa.md) combines the plan with the light samples in `work/analysis.json` and the final edit. It compares subject brightness only at cuts within one known setup. During a freeze, both QA and render use the held source frame. Source-range caches hold ungraded pixels. The renderer selects the correction by the original frame even when a window starts partway through a processed piece.
 
 ## Status
 
-**Simple.** Layout, fit, denoise, LUT and eq are implemented. Background blur and skin evening are their own stages
+**Simple.** Layout, fit, denoise, LUT, eq and exposure matching are implemented. Background blur and skin evening are their own stages
 now: [bokeh](bokeh.md) (`bokeh.enabled = true`, with the subject matte of [matte](matte.md)) and [skin](skin.md)
 (`skin.enabled = true`). Planned: auto-zoom for screen recordings, driven by a cursor and click log.
 
@@ -50,14 +60,15 @@ Alternatives:
 | `picture.denoise` | `"off"` | `off`, `light` or `medium` (ffmpeg `hqdn3d`). |
 | `picture.lut` | `""` | Path to a `.cube` LUT applied to the main video. The stage fails if the file is missing. |
 | `picture.eq` | `""` | Extra ffmpeg `eq` arguments, for example `contrast=1.03:saturation=1.05`. |
-| `picture.exposure` | `"auto"` | `auto` measures camera footage and applies one conservative take-wide curve; `off` gives the previous output exactly. |
-| `picture.exposure_strength` | `1.0` | Share of the automatic lift, 0 to 1; the full lift is capped at 1.2 stops. |
+| `picture.exposure` | `"auto"` | Use `auto` for automatic matching and take-wide lift, `match` for matching only or `off` to disable both. |
+| `picture.exposure_strength` | `1.0` | Strength of the camera correction from 0 to 1. |
+| `picture.match_max_stops` | `0.9` | Limit on the exposure adjustment in stops when matching. |
 | `picture.plugins` | `[]` | Reserved, keep empty: `bgblur` and `skin` are now `bokeh.enabled` and `skin.enabled`. |
 | `render.width`, `render.height` | `1920`, `1080` | Canvas size. |
 
 ## Inputs and outputs
 
-- Inputs: `work/ingest.json` and `work/analysis.json` (camera roles, recording length and face track).
+- Inputs: `work/ingest.json` and `work/analysis.json`.
 - `work/picture.json`: layout, fit, filter lists, exposure measurements and reasons by role, canvas size, picture-in-picture geometry and camera offset (`plugins_skipped` is always empty).
 
 ## GPU and hardware

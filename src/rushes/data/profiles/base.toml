@@ -151,6 +151,7 @@ denoise = "off"
 lut = ""
 eq = ""
 exposure = "auto"
+match_max_stops = 0.9
 exposure_strength = 1.0
 plugins = []
 
@@ -419,6 +420,7 @@ max_pause = 1.2
 min_lead_s = 0.1
 min_tail_s = 0.3
 end_card_over_speech = false  # true: speech under the end card is a warning, not a failure
+max_subject_step = 18.0
 tail_max_jump = 3.0
 caption_min_contrast = 4.5
 caption_legible_contrast = 3.0  # caption_legibility: text vs the brightest detail under a busy cue, after its scrim

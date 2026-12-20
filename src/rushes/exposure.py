@@ -176,7 +176,7 @@ def measure(path: Path, pieces: Sequence[dict], track: dict | None, offset: floa
 
 def filter_for(record: dict | None) -> str:
     """FFmpeg curve: fixed legal black/white, monotone Reinhard shoulder, luma only."""
-    if not record or not record.get("applied"):
+    if not record or record.get("matched") or not record.get("applied"):
         return ""
     g = float(record["gain"])
     # minval and maxval are the format's own legal black and white (16 and 235 in 8 bit, 64 and 940 in 10 bit).

@@ -267,6 +267,11 @@
           },
           "additionalProperties": false
         },
+        "light": {
+          "type": "array",
+          "description": "Whole-recording camera proxy samples in take seconds, subject Y, background Y, U and V offsets, clipped fraction, face Y, surrounding Y and setup number (zero when uncertain).",
+          "items": {"type": "array", "items": {"type": "number"}, "minItems": 9, "maxItems": 9}
+        },
         "activity": {
           "type": "array",
           "description": "Screen activity per whole second of the rush: mean absolute luma difference between consecutive samples (each difference belongs to the later sample's second), 0..1.",

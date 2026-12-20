@@ -12,6 +12,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from pathlib import Path
 
+from .. import exposure_match
 from ..hardware import ENCODERS, EncoderChoice, delivery_encoder
 from ..holds import split as split_holds
 from ..media import Colour, fps_rational
@@ -95,7 +96,11 @@ def video_graph(
     mv = move_filter(moves or [], 0, total)  # on output frames, after the picture plan, before the fit (window path)
     g = [
         cut_chain("0:v", piece_starts(pieces, fps, main_offset), fps, "cut", "m", colour, dissolves, main_tail_clone),
-        "[cut]null" + "".join("," + x for x in [*plan["pre"], *([mv] if mv else [])]) + "[in]",
+        "[cut]null"
+        + "".join("," + x for x in plan["pre"])
+        + exposure_match.filters(exposure_match.timeline(plan, "main", pieces, fps), 0, total)
+        + ("," + mv if mv else "")
+        + "[in]",
         fit_chain(plan["fit"], W, H),
     ]
     last = "out"
@@ -111,6 +116,7 @@ def video_graph(
             )
         )
         cam_pre = "".join("," + x for x in plan.get("cam_pre") or [])
+        cam_pre += exposure_match.filters(exposure_match.timeline(plan, "cam", pieces, fps), 0, total)
         g.append(f"[camcut]null{cam_pre},scale={cw}:-2:flags=lanczos[cam]")
         g.append(f"[out][cam]overlay={x}:{y}:eof_action=pass[pip]")
         last = "pip"

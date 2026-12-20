@@ -480,7 +480,7 @@ def render_layer(run_dir: Path, layer: Layer, window: Window, out: Path) -> Path
                     }
                 ],
             }
-            plan = {**plan, "pre": []}
+            plan = {**plan, "pre": [], "exposure": {}}
             ctx.w("moves.json").unlink(missing_ok=True)
             ctx.w("redact.json").unlink(missing_ok=True)
             raw_audio = ctx.w("voice.wav")
