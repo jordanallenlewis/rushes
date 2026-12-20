@@ -16,6 +16,7 @@ from rushes.stages.captions import (
     cue_records,
     cue_times,
     output_words,
+    remove_filler_commas,
     resolved_transcript_language,
     source_indices,
 )
@@ -188,13 +189,11 @@ def test_clean_verbatim_keeps_cue_timing_when_nothing_is_dropped():
     assert cue_times(cleaned) == cue_times(chunks)
 
 
-def test_caption_stage_uses_clean_text_for_ass_srt_vtt_and_shared_transcript(tmp_path):
-    import json
-
-    from rushes.artifacts import read_artifact, write_artifact
+@pytest.fixture
+def caption_take(tmp_path):
+    from rushes.artifacts import write_artifact
     from rushes.pipeline import Ctx
     from rushes.profiles import load
-    from rushes.stages.captions import captions
 
     take, out = tmp_path / "take", tmp_path / "out"
     take.mkdir()
@@ -257,6 +256,16 @@ def test_caption_stage_uses_clean_text_for_ass_srt_vtt_and_shared_transcript(tmp
             ],
         },
     )
+    return ctx
+
+
+def test_caption_stage_uses_clean_text_for_ass_srt_vtt_and_shared_transcript(caption_take):
+    import json
+
+    from rushes.artifacts import read_artifact
+    from rushes.stages.captions import captions
+
+    ctx = caption_take
     captions(ctx)
     expected = "And then look."
     assert expected in ctx.w("captions.ass").read_text()
@@ -329,6 +338,7 @@ def test_captions_show_only_the_edited_words_in_order(e):
     words, pieces, trimmed, fps, (max_chars, lines) = e
     ow = output_words(words, pieces, trimmed)
     src = source_indices(words, pieces, trimmed)
+    remove_filler_commas(ow, src, words, trimmed, [])
     kept = _kept_indices(words, pieces, trimmed)
     assert src == kept and len(ow) == len(kept)
     ps = from_dicts(pieces, fps)
@@ -406,3 +416,104 @@ def test_saved_override_with_the_legacy_shifted_anchor_still_applies():
     )
     preferred_recs = cue_records(preferred, corrected, 12, 1, spans=preferred_spans)
     assert preferred_recs[1]["text"].replace("\n", " ") == "Correct anchor"
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("climate, uh, with our fossil fuel emissions", "Climate with our fossil fuel emissions."),
+        ("temperature, uh, over time", "Temperature over time."),
+        ("other temperature changes, uh, that the planet has seen", "Other temperature changes that the planet has seen."),
+        ("The last ice ages, uh, were only about", "The last ice ages were only about."),
+        ("people are being, uh, impacted very directly", "People are being impacted very directly."),
+        ("emissions, uh, for centuries now", "Emissions for centuries now."),
+        ("We saw, um, the change", "We saw the change."),
+        ("We saw, er, erm, the change", "We saw the change."),
+        (
+            "in heat waves, uh, in intense rainfall, uh, in sea level rise",
+            "In heat waves, in intense rainfall, in sea level rise.",
+        ),
+        ("It changed, uh, but we stayed", "It changed, but we stayed."),
+        ("It changed, uh, because we left", "It changed, because we left."),
+        ("Well, uh, the planet", "Well, the planet."),
+        ("Please, Alex, uh, have a seat", "Please, Alex, have a seat."),
+        ("Ages? uh, were they", "Ages? Were they."),
+        ("Ages. uh, were they", "Ages. Were they."),
+        ("The ages, uh, perhaps", "The ages, perhaps."),
+        ("When it rains, uh, the road floods", "When it rains, the road floods."),
+        ("And when it rains, uh, the road floods", "And when it rains, the road floods."),
+        ("In 2020, uh, the planet warmed", "In 2020, the planet warmed."),
+        ("At the end, uh, that was it", "At the end, that was it."),
+        ("Tell me, uh, do you see it", "Tell me, do you see it."),
+    ],
+)
+def test_only_phrase_internal_filler_commas_go(source, expected):
+    words = [{"w": w, "t0": i * 0.3, "t1": i * 0.3 + 0.2} for i, w in enumerate(source.split())]
+    pieces = [vars(p) for p in frame_pieces([(0, 10)], 30)]
+    skipped = {i for i, w in enumerate(words) if bare(w["w"]) in {"uh", "um", "er", "erm"}}
+    ow = output_words(words, pieces, skipped)
+    remove_filler_commas(ow, source_indices(words, pieces, skipped), words, skipped, [])
+    assert " ".join(w[2] for w in ow) == expected
+    assert " ".join(w["w"] for w in words) == source
+
+
+@pytest.mark.parametrize(
+    ("language", "reason", "skip", "expected"),
+    [
+        ("en", "filler", [1, 2], "Ages were short."),
+        ("en", "false_start", [1, 2], "Ages, were short."),
+        ("de", "filler", [1, 2], "Ages, were short."),
+        ("en", "filler", [], "Ages, you know, were short."),
+    ],
+)
+def test_filler_trim_in_caption_tracks_and_shorts(caption_take, language, reason, skip, expected):
+    from rushes.artifacts import read_artifact, write_artifact
+    from rushes.stages.captions import captions
+    from rushes.stages.shorts import _caption_words
+
+    ctx = caption_take
+    ctx.profile.values.update({"transcribe.language": language, "captions.clean_repeats": False})
+    words = [{"i": i, "w": w, "t0": i * 0.15, "t1": i * 0.15 + 0.14} for i, w in enumerate("ages, you know, were short.".split())]
+    write_artifact(ctx.w("words.json"), "words", words)
+    edl = read_artifact(ctx.w("edl.json"), "edl")
+    edl["trimmed_words"] = skip
+    write_artifact(ctx.w("edl.json"), "edl", edl)
+    trims = read_artifact(ctx.w("trims.json"), "trims")
+    trims["items"][0].update(reason=reason, w0=1, w1=2, words=["you", "know,"], action="cut" if skip else "keep")
+    write_artifact(ctx.w("trims.json"), "trims", trims)
+    captions(ctx)
+    assert expected in ctx.w("captions.ass").read_text()
+    assert expected in ctx.o("captions.srt").read_text()
+    assert expected in ctx.o("captions.vtt").read_text()
+    assert " ".join(w[2] for w in _caption_words(ctx, 0, 2)) == expected
+    edit = "ages, were SHORT"
+    write_artifact(ctx.take / "edits.json", "edits", {"captions": [{"t": 0.0, "text": edit}]})
+    captions(ctx)
+    assert edit in ctx.o("captions.srt").read_text()
+
+
+@pytest.mark.parametrize("ending", ["...", "…", "...”"])
+@pytest.mark.parametrize("next_word", ["juicing", "Juicing"])
+def test_ellipsis_preserves_recogniser_case(ending, next_word):
+    from rushes.stages.captions import cue_sentence_breaks
+
+    text = f"We have been{ending} {next_word} the climate."
+    words = [{"w": w, "t0": i * 0.3, "t1": i * 0.3 + 0.2} for i, w in enumerate(text.split())]
+    ow = output_words(words, [vars(p) for p in frame_pieces([(0, 3)], 30)])
+    assert " ".join(w[2] for w in ow) == text
+    assert not cue_sentence_breaks([ow])
+    assert chunk_words(ow, 42, 1) == [ow]
+
+
+@given(
+    st.lists(
+        st.sampled_from(["ages,", "being,", "the", "climate,", "been...", "over", "were", "impacted", "that", "uh,"]), min_size=2
+    ),
+)
+def test_filler_punctuation_preserves_words_and_times(tokens):
+    words = [{"w": w, "t0": i, "t1": i + 0.5} for i, w in enumerate(tokens)]
+    skipped = {i for i, token in enumerate(tokens) if token == "uh,"}
+    pieces = [vars(p) for p in frame_pieces([(0, len(tokens))], 30)]
+    ow = output_words(words, pieces, skipped)
+    remove_filler_commas(ow, source_indices(words, pieces, skipped), words, skipped, [])
+    assert [(a, b, bare(w)) for a, b, w in ow] == [(i, i + 0.5, bare(w)) for i, w in enumerate(tokens) if i not in skipped]

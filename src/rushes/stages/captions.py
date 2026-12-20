@@ -405,12 +405,12 @@ def output_words(words: list[dict], pieces: list[dict], trimmed: set[int] | froz
     words = [w for k, w in enumerate(words) if not w.get("unheard") and int(w.get("i", k)) not in trimmed]
     ow = [[t0, t1, w] for t0, t1, w in words_in_pieces(words, from_dicts(pieces))]  # to the microsecond (timeline)
     for i, w in enumerate(ow[:-1]):  # a word before a long break (cut tail) closes the sentence
-        if ow[i + 1][0] - w[1] > 1.0 and not re.search(r"[.?!,;:]$", w[2]) and ow[i + 1][2][:1].isupper():
+        if ow[i + 1][0] - w[1] > 1.0 and not re.search(r"[.?!,;:…]$", w[2]) and ow[i + 1][2][:1].isupper():
             w[2] += "."
-    if ow and not re.search(r"[.?!]$", ow[-1][2]):
+    if ow and not re.search(r"[.?!…]$", ow[-1][2]):
         ow[-1][2] += "."
     for i, w in enumerate(ow):  # sentence-initial capital after a cut
-        if (i == 0 or re.search(r"[.?!]$", ow[i - 1][2])) and w[2][:1].islower():
+        if (i == 0 or _BARE_END.search(ow[i - 1][2])) and w[2][:1].islower():
             w[2] = w[2][:1].upper() + w[2][1:]
     return ow
 
@@ -419,6 +419,59 @@ def caption_skip(edl: dict) -> set[int]:
     """Word indices the captions leave out: the words a trim removed (``trimmed_words``) and the fillers the cut had to
     keep (``caption_dropped_words``: still heard, never written)."""
     return set(edl.get("trimmed_words") or []) | set(edl.get("caption_dropped_words") or [])
+
+
+_PREPOSITIONS = frozenset("of to in on at for with from by about across into over through under during without".split())
+_AUXILIARIES = frozenset("am is are was were be been being do does did have has had can could will would should must".split())
+_SUBORDINATORS = frozenset("when whenever if as because since while after before although though once until unless where".split())
+_SUBJECTS = frozenset("i we you he she it they there this that these those".split())
+_INTRO = frozenset("yes no well so now then first next finally however actually instead meanwhile also look okay right".split())
+
+
+def _one_phrase(ow: list[list], i: int, original: str) -> bool:
+    left, right = bare(ow[i][2]), bare(ow[i + 1][2])
+    if not left or left in _INTRO or left in {"sir", "ma'am", "folks", "everyone", "friends"}:
+        return False
+    # A possible name in direct address, or an item in a parallel list.
+    if original[:1].isupper() and left not in _AUXILIARIES and left != "i":
+        return False
+    if right == "for" and i + 2 < len(ow) and bare(ow[i + 2][2]) in {"i", "we", "you", "he", "she", "it", "they"}:
+        return False
+    # The words since the last punctuation: "When it rains, | the road floods", "In 2020, | it fell" need their comma.
+    start = i
+    while start > 0 and not re.search(r"[,;:.?!…]$", ow[start - 1][2]):
+        start -= 1
+    opens = {bare(ow[k][2]) for k in range(start, min(start + 2, i + 1))}  # "and when it rains" too
+    if opens & _SUBORDINATORS or (bare(ow[start][2]) in _PREPOSITIONS and right not in _PREPOSITIONS):
+        return False
+    after = bare(ow[i + 2][2]) if i + 2 < len(ow) else ""
+    if (right == "that" and after in _AUXILIARIES) or (right in _AUXILIARIES and after in _SUBJECTS):
+        return False  # a new clause: "in the end, | that was it", "so tell me, | do you"
+    if right in _PREPOSITIONS or right in {"a", "an", "the", "my", "our", "your", "their"}:
+        for j in range(i - 1, -1, -1):
+            token = ow[j]
+            if _ends_sentence(token[2]) or token[2].endswith(","):
+                break
+            if bare(token[2]) == right:
+                return False
+        return True
+    if right in _AUXILIARIES or right == "that":
+        return True
+    if left in _AUXILIARIES and right.endswith(("ed", "ing", "en")) and right not in {"when", "then"}:
+        return True
+    return right in {"him", "her", "them", "me", "us", "it"}
+
+
+def remove_filler_commas(ow: list[list], src: list[int], words: list[dict], skipped: set[int], items: list[dict]) -> None:
+    """Drop a comma only across a gap made entirely of skipped English fillers and inside a likely single phrase.
+    Keep uncertain boundaries, including clauses, parallel lists, introductions and possible direct addresses.
+    """
+    reasons = {k: t["reason"] for t in items for k in range(t["w0"], t["w1"] + 1)}
+    by_i = {int(w.get("i", j)): w["w"] for j, w in enumerate(words)}
+    fillers = {k for k in skipped if k in by_i and (reasons[k] == "filler" if k in reasons else trims_mod.is_filler(by_i[k]))}
+    for i, (a, b) in enumerate(zip(src, src[1:])):
+        if b > a + 1 and ow[i][2].endswith(",") and all(k in fillers for k in range(a + 1, b)) and _one_phrase(ow, i, by_i[a]):
+            ow[i][2] = ow[i][2][:-1]
 
 
 def source_indices(words: list[dict], pieces: list[dict], trimmed: set[int] | frozenset[int] = frozenset()) -> list[int]:
@@ -465,7 +518,11 @@ CLEAN_REPEAT_MAX_GAP = 0.3
 # never prepositions, so, it, you or my: they can double legitimately
 # ("sign in in Chrome", "what makes you you", "my my, look at that")
 CLEAN_REPEAT_WORDS = frozenset("a an the and but or i we he she they our your".split())
-_SENTENCE_END = re.compile(r"""[.?!]["'\N{RIGHT SINGLE QUOTATION MARK}\N{RIGHT DOUBLE QUOTATION MARK}»›)\]}>」』】〕〉》]*$""")
+_TERMINAL = r"(?:[?!]|(?<!\.\.)\.)"  # the last dot of an ellipsis does not end a sentence
+_BARE_END = re.compile(_TERMINAL + "$")
+_SENTENCE_END = re.compile(
+    _TERMINAL + r"""["'\N{RIGHT SINGLE QUOTATION MARK}\N{RIGHT DOUBLE QUOTATION MARK}»›)\]}>」』】〕〉》]*$"""
+)
 # Output word times are stored to the microsecond, so a piece shifted by a frame moves its words' differences by up to
 # 2 us. Every grouping decision in seconds compares with this tolerance, always in the same direction, so a time that
 # sits exactly on a threshold (a 0.5 s pause, a 1.2 s gap) is decided the same way before and after the shift.
@@ -570,7 +627,7 @@ def _break_cost(c: list[list], j: int) -> int:
     ("degrees | Fahrenheit"). A part that ends on punctuation (the speaker paused) is always clean, as is a number
     that ends a part before a clause or phrase opener."""
     last = c[j - 1][2]
-    if re.search(r"[.?!]$", last):
+    if _ends_sentence(last):
         return 0
     paused = bool(re.search(r"[,;:]$", last))
     nxt = bare(c[j][2])
@@ -588,7 +645,7 @@ def _clean_break(c: list[list], j: int) -> bool:
 
 def _tier(w: list) -> int:
     """How strong a boundary after word ``w`` is: 3 sentence end, 2 semicolon or colon, 1 comma, 0 none."""
-    return 3 if re.search(r"[.?!]$", w[2]) else 2 if re.search(r"[;:]$", w[2]) else 1 if w[2].endswith(",") else 0
+    return 3 if _ends_sentence(w[2]) else 2 if re.search(r"[;:]$", w[2]) else 1 if w[2].endswith(",") else 0
 
 
 # Capitalised, these open a sentence even without a full stop before them: the recogniser sometimes drops it ("clear
@@ -1279,7 +1336,7 @@ def chunk_words(
             len(last) > 1
             and nxt is not None
             and bare(last[-1][2]) in DANGLING
-            and not re.search(r"[.?!]$", last[-1][2])
+            and not _ends_sentence(last[-1][2])
             and not keep(last[-1], carry[0] if carry else nxt)
         ):
             carry.insert(0, last.pop())
@@ -1293,7 +1350,7 @@ def chunk_words(
         # a run that does not fit, so a short sentence stays one cue.
         if (
             nxt is None
-            or re.search(r"[.?!]$", w[2])
+            or _ends_sentence(w[2])
             or opener(nxt)
             or (nxt[0] - w[1] > (MERGE_GAP if cut_between(w, nxt) else rules.pause_s) + EPS_T)
         ):
@@ -1307,7 +1364,7 @@ def chunk_words(
         weak = weak_chunk(c)
         joins_next = (
             weak
-            and not re.search(r"[.?!]$", c[-1][2])
+            and not _ends_sentence(c[-1][2])
             and k + 1 < len(chunks)
             and not opener(chunks[k + 1][0])
             and chunks[k + 1][0][0] - c[-1][1] < MERGE_GAP
@@ -1316,7 +1373,7 @@ def chunk_words(
             chunks[k + 1] = c + chunks[k + 1]
             chunks.pop(k)
             continue
-        joins_prev = weak and k > 0 and not re.search(r"[.?!]$", chunks[k - 1][-1][2]) and not opener(c[0])
+        joins_prev = weak and k > 0 and not _ends_sentence(chunks[k - 1][-1][2]) and not opener(c[0])
         if joins_prev and ok(chunks[k - 1] + c):
             chunks[k - 1] += c
             chunks.pop(k)
@@ -1336,7 +1393,7 @@ def chunk_words(
         while (
             len(chunks[k]) > 1
             and bare(chunks[k][-1][2]) in DANGLING
-            and not re.search(r"[.?!]$", chunks[k][-1][2])
+            and not _ends_sentence(chunks[k][-1][2])
             and not keep(chunks[k][-1], chunks[k + 1][0])
         ):
             chunks[k + 1].insert(0, chunks[k].pop())
@@ -1780,6 +1837,7 @@ def _inputs(ctx: Ctx) -> list[Path]:
     paths = [
         ctx.w("edl.json"),
         ctx.w("words.json"),
+        ctx.w("trims.json"),
         ctx.w("sentences.json"),  # a sentence the transcript ends on a pause starts a cue (``chunk_words``)
         ctx.w("transcribe.json"),
         ctx.w("ingest.json"),
@@ -2203,12 +2261,13 @@ def _emphasis_captions(
 
 @stage(
     "captions",
-    version=2,
+    version=3,
     reads=["captions", "transcribe.language", "brand_values", "render.width", "render.height", "platforms"],
     inputs=_inputs,
     outputs=["work/words_out.json", "work/captions.ass"],
     needs=[
         *("work/edl.json", "work/words.json", "work/sentences.json", "work/transcribe.json", "work/ingest.json"),
+        "work/trims.json",
         "work/analysis.json",
         *("work/plan.json", "work/salience.json", "work/moves.json", "work/broll.json"),
         *("work/layout.json", "work/overlays/*.json"),
@@ -2233,8 +2292,19 @@ def captions(ctx: Ctx) -> None:
     pieces = from_dicts(edl["pieces"], fps)
     runtime = float(edl.get("runtime") or (pieces[-1].out1 if pieces else 0.0)) or None
     mode = str(C.get("mode", "running"))
+    src_idx = source_indices(words, edl["pieces"], trimmed)
+    record = read_artifact(ctx.w("transcribe.json"), "transcribe") if ctx.w("transcribe.json").exists() else {}
+    lang = resolved_transcript_language(str(ctx.p("transcribe.language", "en")), record)
+
+    def write_caption_words(display: list[list]) -> None:
+        # Chunks share ow's tokens. Change punctuation after grouping and stutter removal, before hand edits.
+        if lang == "en" and trimmed:
+            items = read_artifact(ctx.w("trims.json"), "trims")["items"] if ctx.w("trims.json").exists() else []
+            remove_filler_commas(ow, src_idx, words, trimmed, items)
+        write_artifact(ctx.w("words_out.json"), "words_out", display)
+
     if mode != "running":
-        write_artifact(ctx.w("words_out.json"), "words_out", ow)
+        write_caption_words(ow)
     if mode == "off":
         _empty_captions(ctx, C)
         return
@@ -2245,7 +2315,7 @@ def captions(ctx: Ctx) -> None:
             cfg,
             ow,
             words,
-            source_indices(words, edl["pieces"], trimmed),
+            src_idx,
             float(runtime or 0.0),
             W,
             H,
@@ -2253,7 +2323,6 @@ def captions(ctx: Ctx) -> None:
             ing_ok,
         )
         return
-    src_idx = source_indices(words, edl["pieces"], trimmed)
     sents = read_artifact(ctx.w("sentences.json"), "sentences") if ctx.w("sentences.json").exists() else []
     cut_at = [p.out1 for p in pieces[:-1]]
     chunks = chunk_words(ow, int(C["max_chars"]), int(C["lines"]), rules, cut_at, runtime, sentence_starts(src_idx, sents))
@@ -2262,16 +2331,15 @@ def captions(ctx: Ctx) -> None:
     spans = chunk_spans(chunks, src_idx)
     legacy_spans = chunk_spans(chunks, legacy_src_idx)
     if C.get("clean_repeats", True):
-        transcribe_record = read_artifact(ctx.w("transcribe.json"), "transcribe") if ctx.w("transcribe.json").exists() else {}
         chunks, spans = clean_caption_chunks(
             chunks,
             src_idx,
             words,
-            lang=resolved_transcript_language(str(ctx.p("transcribe.language", "en")), transcribe_record),
+            lang=lang,
             overrides=ov,
             cuts=[p.out1 for p in pieces[:-1]],
         )
-    write_artifact(ctx.w("words_out.json"), "words_out", [word for chunk in chunks for word in chunk])
+    write_caption_words([word for chunk in chunks for word in chunk])
     chunks, spans = apply_overrides(
         chunks,
         src_idx,
