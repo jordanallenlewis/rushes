@@ -97,6 +97,7 @@
           "waited_s": {"type": "number", "minimum": 0},
           "attempts": {"type": "integer", "minimum": 0},
           "remote_reason": {"type": "string"},
+          "why": {"type": "string"},
           "candidates": {
             "type": "array",
             "items": {"type": "object"}

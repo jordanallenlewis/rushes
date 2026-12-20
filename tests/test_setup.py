@@ -40,7 +40,7 @@ def gpu(monkeypatch):
     """One usable NVIDIA GPU; ``gpu["here"] = False`` unplugs it."""
     state = {"here": True}
     caps = {"gpus": {"nvidia": {"devices": ["Test GPU, 1.0, 8192 MiB", "Second GPU, 1.0, 4096 MiB"]}}, "cpu_count": 8}
-    monkeypatch.setattr(hardware, "detect", lambda probe_encoders=True: caps)
+    monkeypatch.setattr(hardware, "detect", lambda probe_encoders=True, **_: caps)
     monkeypatch.setattr(devices, "gpu_ready", lambda b: state["here"] and b == "cuda")
     return state
 

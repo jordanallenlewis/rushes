@@ -988,6 +988,25 @@ def test_clean_plate_raises_no_warning_and_touches_no_warning_filters(monkeypatc
     assert list(warnings.filters) == before
 
 
+@pytest.mark.parametrize("n", [1, 2, 5, 8])
+def test_the_plates_median_is_numpys_and_runs_on_every_core(monkeypatch, n):
+    """#318: the plate of a 4K shot was one core's work for ten seconds. Bands of rows on a pool, the same bits."""
+    import threading
+
+    from rushes.picture import plate
+
+    rng = np.random.default_rng(n)
+    F = rng.random((n, 77, 40, 3), dtype=np.float32)
+    hide = rng.random((n, 77, 40)) < 0.5
+    hide[0] &= ~hide.all(0)  # one frame at least shows every pixel, as `clean_plate` guarantees
+    used, take = set(), np.take_along_axis
+    monkeypatch.setattr(np, "take_along_axis", lambda *a, **k: (used.add(threading.current_thread().name), take(*a, **k))[1])
+    got = plate._hidden_median(F, hide)
+    monkeypatch.undo()
+    assert got.dtype == np.float32 and np.array_equal(got, np.nanmedian(np.where(hide[..., None], np.nan, F), axis=0))
+    assert used and all(name.startswith("rushes-plate") for name in used)
+
+
 def test_planar_composite_does_not_count_the_sources_own_footroom_as_clipped():
     """Camera footage often stores luma below code 16 (footroom). Clamping those codes to black is not something the
     composite did: only a sample the composite pushes further out of range than the source sample itself, by more

@@ -27,6 +27,14 @@ remote_busy = "wait"
 remote_wait_max = 1800
 remote_cold_start_s = 90
 
+[hardware.where]
+transcribe = "auto"
+analyze = "auto"
+matte = "auto"
+skin = "auto"
+bokeh = "auto"
+thumbnails = "auto"
+
 [plugins]
 allow = []
 

@@ -52,6 +52,10 @@ from .events import relay
 
 STREAM_HEARTBEAT_S = 5.0  # detects a disconnected streaming client promptly even when an engine is quiet
 CANCEL_GRACE_S = 10.0  # cooperative child cancellation before a stuck runtime is terminated
+STOP_JOIN_S = 5.0  # ... then this long for the terminated child to end, and again after a kill
+# The longest an aborted job (cancelled, or its lease expired) stays active: a model call that never looks at its flag
+# ends with its child process.
+ABORT_MAX_S = CANCEL_GRACE_S + 2 * STOP_JOIN_S
 MIN_LEASE_S = 2.0
 MAX_LEASE_S = 300.0
 MAX_CHUNK = 256 << 20
@@ -905,6 +909,23 @@ class Worker:
             total -= p.stat().st_size
             p.unlink(missing_ok=True)
 
+    def _keep_results(self, out: Path) -> None:
+        """Keep a job's result files as blobs too (a hard link each): the client's next request may name one as its
+        input, and then nothing is uploaded again. Within ``max_blob_gb``; a file that does not fit is left out."""
+        for p in sorted(q for q in out.rglob("*") if q.is_file()):
+            if p.stat().st_size > self.max_blob_bytes:
+                continue
+            h = hashlib.sha256()
+            with open(p, "rb") as f:
+                while c := f.read(1 << 20):
+                    h.update(c)
+            sha = h.hexdigest()
+            with self.blob_lock:
+                if not self.blob(sha).exists():
+                    with contextlib.suppress(OSError):  # no hard links here: the client uploads it, as before
+                        os.link(p, self.blob(sha))
+                        self._evict(keep=sha)
+
     # ---- jobs
     def _watch_leases(self) -> None:
         while True:
@@ -1007,10 +1028,10 @@ class Worker:
             process.join(2)
         if process.is_alive():
             process.terminate()
-            process.join(5)
+            process.join(STOP_JOIN_S)
         if process.is_alive():
             process.kill()
-            process.join(5)
+            process.join(STOP_JOIN_S)
         with contextlib.suppress(Exception):
             child.conn.close()
         with contextlib.suppress(Exception):
@@ -1417,6 +1438,8 @@ class Worker:
                     job_log(vram_line(vram))
                     emit({"diagnostics": {"vram": vram}})
             wire = encode_value(res, {}, files_root=out)
+            if getattr(eng, "keep_results", False):
+                self._keep_results(out)
             _rmtree(inputs)
             return {"ok": True, "job": control.jid, "res": wire, "vram": vram}
         except BaseException as e:

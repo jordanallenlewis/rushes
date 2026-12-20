@@ -8,6 +8,7 @@
   import SourceList from './SourceList.svelte';
   import Stepper from './Stepper.svelte';
   import WhereStepsRun from './WhereStepsRun.svelte';
+  import { app } from '../lib/app.svelte';
   let whereOpen = $state(false);
   let whereButton = $state<HTMLButtonElement>();
 
@@ -43,7 +44,7 @@
 <div class="details-panel panel" bind:this={panel} role="dialog" tabindex="-1" aria-label="Run details" aria-modal={phone ? true : undefined} onkeydown={trap}>
   <header><h2>Run details</h2><button class="btn icon ghost" bind:this={closeButton} aria-label="Close run details" onclick={onclose}><Icon name="x" /></button></header>
   <button bind:this={whereButton} class="btn sm where-link" onclick={() => (whereOpen = true)}><Icon name="chip" />Where steps run</button>
-  {#if whereOpen}<WhereStepsRun {run} lastSecs={s.lastSecs} returnTo={whereButton} onclose={() => (whereOpen = false)} />{/if}
+  {#if whereOpen}<WhereStepsRun {run} lastSecs={s.lastSecs} live={app.caps.stage_devices === true} returnTo={whereButton} onclose={() => (whereOpen = false)} />{/if}
   <div class="graph"><Stepper {run} {selected} onselect={(stage) => (selected = selected === stage ? null : stage)} /></div>
   <ul class="phone-stages" aria-label="Stage list">
     {#each run.order as name (name)}

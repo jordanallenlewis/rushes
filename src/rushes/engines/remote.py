@@ -120,6 +120,7 @@ POLL_S = 60.0  # seconds between tries when a busy answer gives no retry_after
 # and failed a 4K matte 135 s into a piece); the worker allows up to 300 s. Heartbeats stay every 5 s.
 LEASE_S = 90.0
 HEARTBEAT_S = 5.0
+IN_FLIGHT = 2  # matte pieces at the worker at once: one on its GPU while the other's files travel
 LEASE_RETRIES = 2  # a job whose lease expired while this client still wanted it is re-leased this many times
 _clock = time.monotonic  # the busy-wait clock and sleeper (tests replace them; nothing here sleeps in a test)
 _sleep = time.sleep
@@ -1330,6 +1331,9 @@ class RemoteEngine:
     profile's), ``notify`` gets a line for the progress events, ``local`` are the local backends after the remote one
     (the first is where a fallback goes, for the notice and its estimate), ``warn`` gets the worker's warnings."""
 
+    _infer_s = 0.0  # seconds the worker says its model ran for this wrapper's jobs
+    _span: tuple[float, float] | None = None  # first upload .. last download of those jobs
+
     def __init__(
         self,
         inner: Engine,
@@ -1350,17 +1354,44 @@ class RemoteEngine:
         self._tiny_lock = threading.Condition()
         self._tiny_pending: dict[tuple, list[_TinyCall]] = {}
         self._cancelled = threading.Event()
+        self._slots = threading.BoundedSemaphore(IN_FLIGHT)
+        self._busy_lock = threading.Lock()
+
+    @contextlib.contextmanager
+    def _in_flight(self, ctx: EngineCtx) -> Iterator[None]:
+        """One of the `IN_FLIGHT` places a matte has on the worker: upload, inference and download of a piece."""
+        if self.manifest.family != "matte":
+            yield
+            return
+        while not self._slots.acquire(timeout=0.2):
+            self._check_cancelled(ctx)
+        t0 = time.monotonic()
+        try:
+            yield
+        finally:
+            with self._busy_lock:
+                self._span = (min(t0, self._span[0]) if self._span else t0, time.monotonic())
+            self._slots.release()
 
     def _on_diagnostics(self, found: dict) -> None:
         if isinstance(found.get("ran"), dict):
             self._ran = dict(found["ran"])
+        seconds = found.get("inference_seconds")
+        if isinstance(seconds, (int, float)) and not isinstance(seconds, bool) and 0 <= seconds < math.inf:
+            with self._busy_lock:
+                self._infer_s += seconds
         batches = found.get("inference_batches")
         if isinstance(batches, list):
             self._batches.update(b for b in batches if isinstance(b, int) and not isinstance(b, bool) and 0 < b <= 32)
 
     def run_diagnostics(self) -> dict[str, Any]:
-        """For the stage's engine record (`BoundEngine.note_engine`): the worker's inference batch widths so far."""
+        """For the stage's engine record (`BoundEngine.note_engine`): the worker's inference batch widths so far, and the
+        share of the time from the first upload to the last download in which its model ran (``worker_gpu_busy``)."""
         out: dict[str, Any] = {"ran": self._ran} if getattr(self, "_ran", None) else {}
+        infer, span = self._infer_s, self._span
+        wall = span[1] - span[0] if span else 0.0
+        if 0 < infer <= wall:  # one model gate: more model time than time passed is a worker's wrong clock, not a share
+            out["worker_gpu_busy"] = round(infer / wall, 3)
         return {**out, "worker_inference_batches": sorted(self._batches, reverse=True)} if self._batches else out
 
     def cancel_all(self, reason: str = "the run was cancelled") -> None:
@@ -1562,7 +1593,8 @@ class RemoteEngine:
             try:
                 if deadline is not None:
                     self.client.ping()  # short timeout while offline, before attempting another large upload
-                return self._transfer(req, ctx, wait_s, timings, recheck=deadline is not None)
+                with self._in_flight(ctx):
+                    return self._transfer(req, ctx, wait_s, timings, recheck=deadline is not None)
             except WorkerDisconnected:
                 if self.manifest.family != "matte":
                     raise

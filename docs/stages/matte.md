@@ -136,7 +136,9 @@ piece even when tiny pieces share a transport job. The width is a performance se
 level between batch sizes (within one 8-bit code), and the range cache treats them as the same result, so it is not in
 the engine fingerprint (precision, model and stride are). It is recorded in `state.json` as
 `engines[].cache_material.inference_batch`, and the widths a worker actually used as
-`engines[].worker_inference_batches`, for diagnostics only. On a CUDA worker that width is an
+`engines[].worker_inference_batches`, for diagnostics only. At most two pieces are at the worker at once: one on its
+GPU while the other's files travel. `engines[].worker_gpu_busy` is the share of the time from the first upload to the
+last download in which the model ran. On a CUDA worker that width is an
 upper bound: the worker lowers it to what fits the GPU memory free when the job starts, and halves it when inference
 crawls under memory pressure, with a warning event either way (docs/remote-workers.md).
 

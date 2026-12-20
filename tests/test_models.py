@@ -254,17 +254,17 @@ def test_doctor_names_the_core_fetch_command(server, monkeypatch, capsys):
     caps = {"os": "Linux", "machine": "x86_64", "cpu_count": 4, "gpus": {}, "vulkan": False, "vaapi_device": None}
     caps |= {"ffmpeg": {"present": True, "working_encoders": {}}, "onnxruntime_providers": [], "tools": {"ffmpeg": "/x"}}
     caps |= {"python": {}, "node": ""}
-    monkeypatch.setattr(hardware, "detect", lambda probe_encoders=True: caps)
+    monkeypatch.setattr(hardware, "detect", lambda probe_encoders=True, **_: caps)
     monkeypatch.setattr(models, "load", lambda path=None: _core_reg(server))
     main(["doctor", "--json"])
     env = json.loads(capsys.readouterr().out)
     assert env["data"]["core_models"] == {"missing": ["toy"], "fix": "rushes models fetch --core"}
     assert any("rushes models fetch --core" in w for w in env["warnings"])
-    monkeypatch.setattr(hardware, "detect", lambda probe_encoders=True: dict(caps, ffmpeg={"present": False}))
+    monkeypatch.setattr(hardware, "detect", lambda probe_encoders=True, **_: dict(caps, ffmpeg={"present": False}))
     main(["doctor"])
     assert "core models missing (toy): rushes models fetch --core" in capsys.readouterr().out
     models.fetch("toy", registry=_core_reg(server))
-    monkeypatch.setattr(hardware, "detect", lambda probe_encoders=True: caps)
+    monkeypatch.setattr(hardware, "detect", lambda probe_encoders=True, **_: caps)
     main(["doctor", "--json"])
     assert json.loads(capsys.readouterr().out)["data"]["core_models"]["missing"] == []
 
@@ -275,7 +275,7 @@ def test_doctor_reports_filler_alignment_readiness(server, monkeypatch, capsys):
     caps = {"os": "Linux", "machine": "x86_64", "cpu_count": 4, "gpus": {}, "vulkan": False, "vaapi_device": None}
     caps |= {"ffmpeg": {"present": True, "working_encoders": {}}, "onnxruntime_providers": [], "tools": {"ffmpeg": "/x"}}
     caps |= {"python": {}, "node": ""}
-    monkeypatch.setattr(hardware, "detect", lambda probe_encoders=True: caps)
+    monkeypatch.setattr(hardware, "detect", lambda probe_encoders=True, **_: caps)
     monkeypatch.setattr(align, "have_onnxruntime", lambda: False)
     main(["doctor", "--json"])
     env = json.loads(capsys.readouterr().out)
@@ -283,16 +283,16 @@ def test_doctor_reports_filler_alignment_readiness(server, monkeypatch, capsys):
     assert fa["ready"] is False and fa["model"] == align.MODEL_ID and "onnxruntime" in fa["problem"]
     assert fa["fix"] == 'pip install "rushes[align]" && rushes models fetch --core'
     assert any("filler cuts" in w and fa["fix"] in w for w in env["warnings"])  # talking-head removes fillers
-    monkeypatch.setattr(hardware, "detect", lambda probe_encoders=True: dict(caps, ffmpeg={"present": False}))
+    monkeypatch.setattr(hardware, "detect", lambda probe_encoders=True, **_: dict(caps, ffmpeg={"present": False}))
     main(["doctor"])
     assert "filler cuts (word alignment): not ready" in capsys.readouterr().out
-    monkeypatch.setattr(hardware, "detect", lambda probe_encoders=True: caps)
+    monkeypatch.setattr(hardware, "detect", lambda probe_encoders=True, **_: caps)
     monkeypatch.setattr(align, "readiness", lambda registry=None: None)
     main(["doctor", "--json"])
     env = json.loads(capsys.readouterr().out)
     assert env["data"]["filler_alignment"] == {"ready": True, "model": align.MODEL_ID, "problem": None, "fix": None}
     assert not any("filler cuts" in w for w in env["warnings"])
-    monkeypatch.setattr(hardware, "detect", lambda probe_encoders=True: dict(caps, ffmpeg={"present": False}))
+    monkeypatch.setattr(hardware, "detect", lambda probe_encoders=True, **_: dict(caps, ffmpeg={"present": False}))
     main(["doctor"])
     assert "filler cuts (word alignment): ready" in capsys.readouterr().out
 

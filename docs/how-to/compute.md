@@ -1,0 +1,40 @@
+# Choose where the heavy work runs
+
+Transcription, the subject cut-out (matte), skin, background blur (bokeh) and thumbnails are the slow steps. Each can
+run on this computer's CPU, this computer's GPU, or a remote worker: another computer with a GPU that runs
+`rushes worker` ([remote-workers.md](../remote-workers.md)). `rushes setup` and the studio's first run ask once; this
+page is the same choice by hand.
+
+## Three setups
+
+**This computer only, with its GPU.** The default. `hardware.accel = "auto"` uses the fastest GPU backend each engine
+can use here, and the CPU otherwise. `rushes doctor` lists what it found and the backend of every stage.
+
+**A remote GPU.** Start `rushes worker` on the GPU machine and set `RUSHES_REMOTE_URL` and `RUSHES_REMOTE_TOKEN_FILE`
+here ([remote-workers.md](../remote-workers.md)). With `hardware.remote = "auto"` every stage whose engine the worker
+offers runs there. Media goes only to a worker on your own network. When the worker does not answer, the run says so
+and runs that work here (`hardware.missing = "fallback"`), or stops before any work (`"stop"`).
+
+**CPU only.** `hardware.accel = "cpu"` and `hardware.remote = "off"`. Nothing asks a GPU driver or a worker. The run
+plan gives the CPU time it expects, so a long job is never a surprise.
+
+## One step somewhere else
+
+`hardware.where.<step>` overrides the choice above for one step: `auto`, `cpu`, `gpu` (this computer's GPU) or
+`remote`. For example, skin on the worker and the cut-out here:
+
+```toml
+[hardware.where]
+skin = "remote"
+matte = "gpu"
+```
+
+Or for one run: `rushes run take --set hardware.where.matte=cpu`. In the studio, open **Where steps run** and pick a
+device per step; the next run you start uses it. A step whose chosen device cannot run it says so in the run, with the
+device it runs on instead. `remote` never overrides `hardware.remote = "off"`.
+
+## Measured speed
+
+`python -m rushes.stage_bench TAKE.mp4 --stages skin,bokeh --save` measures frames per second on every device for skin
+and blur. With the numbers saved, `auto` sends each of those steps to the device that was faster, and the run plan
+quotes the numbers.

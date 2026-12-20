@@ -468,7 +468,14 @@ class Ctx:
         return self.out / name
 
     def p(self, key: str, default: Any = None) -> Any:
-        return self.profile.get(key, default)
+        value = self.profile.get(key, default)
+        if key in ("hardware.accel", "hardware.remote") and self.stage:
+            where = str(self.profile.get(f"hardware.where.{self.stage}", "auto") or "auto")
+            if where != "auto":  # the device chosen for this stage (#93): every reader of the two keys follows it
+                from .hardware import where_value  # noqa: PLC0415
+
+                return where_value(key, where, value)
+        return value
 
     def compute_threads(self) -> int:
         """This stage's scheduler share of the run's affinity/cgroup-capped CPU budget."""
@@ -490,7 +497,10 @@ class Ctx:
                     from .hardware import detect  # noqa: PLC0415
 
                     # hardware.encode picks the encoder apart from hardware.accel (ADR 0020): probe unless it says cpu
-                    self._shared["caps"] = detect(probe_encoders=self.p("hardware.encode", "auto") != "cpu")
+                    self._shared["caps"] = detect(
+                        probe_encoders=self.p("hardware.encode", "auto") != "cpu",
+                        accel=str(self.profile.get("hardware.accel", "auto")),  # the run's, not one stage's
+                    )
             self._caps = self._shared["caps"]
         return self._caps
 
@@ -1190,6 +1200,13 @@ def placement(ctx: Ctx, st: Stage):  # noqa: ANN201 - rushes.sched.Placement
 
     if st.name in (ctx.p("stages.skip") or []) or not stage_enabled(ctx, st):
         return Placement("cpu", 0.0, free=True, cost=st.cpu_cost)
+    if st.name in FRAME_STAGES:  # their frames may run on a worker, whatever bokeh's depth engine does
+        try:
+            lane = importlib.import_module(f"rushes.stages.{st.name}")._worker_lane(ctx, probe=True)
+        except RushesError:
+            lane = None
+        if lane is not None:
+            return backend_placement(ctx, lane, lane.backend, cost=st.cpu_cost)
     if engine_in_use(ctx, st):
         try:
             bound = ctx.engines.select(st.engine, probe=True)
@@ -1227,11 +1244,13 @@ def backend_placement(ctx: Ctx, bound: Any, backend: str, *, cost: int = 1):  # 
 
 
 HEAVY_ENGINE_FAMILIES = frozenset({"matte", "depth", "asr"})
+FRAME_STAGES = ("skin", "bokeh")  # full-resolution frame work on a worker's GPU, a local GPU or the CPU (engines.frames)
 
 
 def _cold_start_remote(ctx: Ctx, stages: dict[str, Stage], names: list[str]):  # noqa: ANN201 - remote.Client | None
     """Give one configured worker its bounded cold-start window before any heavy stage chooses a lane."""
     heavy = [st.engine for n in names if (st := stages[n]).engine in HEAVY_ENGINE_FAMILIES and engine_in_use(ctx, st)]
+    heavy += [n for n in names if n in FRAME_STAGES and stage_enabled(ctx, stages[n])]
     remote = ctx.p("hardware.remote", "auto")
     if not heavy or remote == "off" or (ctx.p("hardware.accel", "auto") == "cpu" and remote != "on"):
         return None
@@ -1420,6 +1439,17 @@ def preflight_plan(ctx: Ctx, stages: dict[str, Stage], names: list[str]) -> dict
             plan["remote_reason"] = unused.get("reason")
         out[name] = plan
         _ensure_preflight_models(ctx, name, candidates)
+    skip = ctx.p("stages.skip") or []
+    for name in (n for n in names if n in FRAME_STAGES and n not in skip and stage_enabled(ctx, stages[n])):
+        depth = (out.get(name) or {}).get("engine")
+        if depth not in (None, "depth/flat"):  # bokeh with a depth model: that model's lane is the heavy part
+            continue
+        try:
+            out[name] = importlib.import_module("rushes.engines.frames").plan(ctx.for_stage(name), name)
+        except RushesError as e:  # the stage reports it when it runs
+            log(f"{name} preflight: {e.message}")
+            continue
+        log(f"{name}: frames on {out[name]['lane']} ({out[name]['why']})")
     return out
 
 

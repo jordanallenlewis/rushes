@@ -106,15 +106,16 @@ def render_node() -> str | None:
     return str(nodes[0]) if nodes else None
 
 
-def detect(probe_encoders: bool = True) -> dict:
-    """Everything `rushes doctor` reports. Cheap except the optional live encoder probe (cached per ffmpeg build)."""
+def detect(probe_encoders: bool = True, accel: str = "auto") -> dict:
+    """Everything `rushes doctor` reports. Cheap except the optional live encoder probe (cached per ffmpeg build).
+    ``accel`` is the profile's ``hardware.accel``: with ``cpu`` the Vulkan driver is not asked at all."""
     from .compute import available_cores  # noqa: PLC0415
 
     sysname, mach = platform.system(), platform.machine()
     vendors = _pci_vendors()
     gpus: dict[str, dict] = {}
     if which("nvidia-smi"):
-        q = _cmd(["nvidia-smi", "--query-gpu=name,driver_version,memory.total", "--format=csv,noheader"]).strip()
+        q = _cmd_bounded(["nvidia-smi", "--query-gpu=name,driver_version,memory.total", "--format=csv,noheader"]).strip()
         if q and "failed" not in q.lower():
             gpus["nvidia"] = {"devices": [x.strip() for x in q.splitlines()]}
     if "0x10de" in vendors and "nvidia" not in gpus:
@@ -122,7 +123,7 @@ def detect(probe_encoders: bool = True) -> dict:
     if "0x1002" in vendors:
         info: dict = {"devices": ["AMD GPU"]}
         if which("rocminfo"):
-            names = re.findall(r"Marketing Name:\s+(.+)", _cmd(["rocminfo"]))
+            names = re.findall(r"Marketing Name:\s+(.+)", _cmd_bounded(["rocminfo"]))
             info["rocm"] = True
             if names:
                 info["devices"] = sorted(set(n.strip() for n in names if "CPU" not in n))
@@ -131,7 +132,8 @@ def detect(probe_encoders: bool = True) -> dict:
         gpus["intel"] = {"devices": ["Intel GPU"]}
     if sysname == "Darwin":
         gpus["apple"] = {"devices": [f"Apple {mach}"], "metal": mach == "arm64"}
-    vulkan = bool(which("vulkaninfo")) and "deviceName" in _cmd(["vulkaninfo", "--summary"])
+    # a wedged GPU driver holds vulkaninfo in the kernel for good: never wait for it, and never ask when the GPU is off
+    vulkan = accel != "cpu" and bool(which("vulkaninfo")) and "deviceName" in _cmd_bounded(["vulkaninfo", "--summary"])
 
     ff = {"present": bool(which("ffmpeg"))}
     if ff["present"]:
@@ -443,6 +445,31 @@ def pick_encoder(pref: str, codec: str = "h264", caps: dict | None = None) -> tu
 
 
 ENCODES = ["auto", "cpu", "cuda", "vaapi", "qsv", "amf", "videotoolbox"]  # hardware.encode values
+WHERE = ("auto", "cpu", "gpu", "remote")  # hardware.where.<stage> values
+WHERE_STAGES = ("transcribe", "analyze", "matte", "skin", "bokeh", "thumbnails")  # stages a device can be chosen for
+
+
+def where_value(key: str, where: str, value: object) -> object:
+    """``hardware.accel`` or ``hardware.remote`` (``key``, its profile ``value``) for a stage whose
+    ``hardware.where.<stage>`` is ``where``. ``remote`` never overrides ``hardware.remote = "off"``: media goes to a
+    worker only when the user's own profile allows one (the stage says it, `where_problem`)."""
+    if where == "cpu":
+        return {"hardware.accel": "cpu", "hardware.remote": "off"}[key]
+    if where == "gpu":
+        return "off" if key == "hardware.remote" else ("auto" if value == "cpu" else value)
+    if where == "remote" and key == "hardware.remote":
+        return "off" if value == "off" else "on"
+    return value
+
+
+def where_problem(where: str, remote: object, backends: tuple[str, ...]) -> str | None:
+    """Why the device chosen for a stage (``hardware.where.<stage>``) is not what runs it, or None. ``remote`` is the
+    profile's own ``hardware.remote``, ``backends`` the stage engine's chosen order."""
+    if where == "remote" and remote == "off":
+        return "the remote worker was chosen for it, but hardware.remote = off keeps every stage on this computer"
+    if where == "gpu" and not any(b != "cpu" and not b.startswith("remote:") for b in backends):
+        return "this computer's GPU was chosen for it, but its engine can use no GPU here"
+    return None
 
 
 def delivery_encoder(encode: str, accel: str, codec: str = "h264", caps: dict | None = None) -> tuple[str, str]:

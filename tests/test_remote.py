@@ -1472,6 +1472,9 @@ def test_worker_accepts_two_split_requests_while_serializing_model_calls(tmp_pat
 
 
 def test_worker_jobs_abort_on_lease_expiry_and_explicit_cancel(tmp_path):
+    """Each step waits for its own signal, up to the worker's documented bound: a loaded machine is slow, not wrong (#701)."""
+    from rushes.worker import ABORT_MAX_S
+
     w = Worker(token=TOKEN, root=tmp_path / "worker", engines=["remotetest/wait-cancel"], type_prefixes=("rushes.",))
 
     def started(jid: str):
@@ -1497,7 +1500,7 @@ def test_worker_jobs_abort_on_lease_expiry_and_explicit_cancel(tmp_path):
 
         thread = threading.Thread(target=run)
         thread.start()
-        assert WAIT_STARTED.wait(1)
+        assert WAIT_STARTED.wait(ABORT_MAX_S)
         return thread, errors
 
     first_thread, first_errors = started("1" * 32)
@@ -1505,14 +1508,15 @@ def test_worker_jobs_abort_on_lease_expiry_and_explicit_cancel(tmp_path):
         first = w.active["1" * 32]
     with first.lock:
         first.deadline = time.monotonic() - 1
-    first_thread.join(1)
+    assert first.event.wait(ABORT_MAX_S)  # the lease watch aborted it
+    first_thread.join(ABORT_MAX_S)
     assert not first_thread.is_alive() and first.reason.startswith("lease expired: no heartbeat for ")
     assert str(first_errors[0]).startswith("worker ended the job: lease expired")
     assert not w.gpu.locked() and not w.active
 
     second_thread, second_errors = started("2" * 32)
     assert w.cancel_job("2" * 32)
-    second_thread.join(1)
+    second_thread.join(ABORT_MAX_S)
     assert not second_thread.is_alive() and "worker ended the job: client request" in str(second_errors[0])
     assert not w.gpu.locked() and not w.active
 
