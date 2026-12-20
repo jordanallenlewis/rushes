@@ -471,10 +471,15 @@ def _refuse_wire_paths(cls: type, name: str, values: dict[str, Any]) -> None:
             raise EngineError("unavailable", redact_url(f"{name}: {f.name} must be a name, not a path, on a remote worker"))
 
 
-def decode_value(v: Any, path_for: Callable[[str, Any], Path], prefixes: tuple[str, ...]) -> Any:
-    """Inverse of `encode_value`: ``path_for(kind, ref)`` turns a ``$blob``/``$file``/``$dir`` ref into a local Path."""
+def decode_value(
+    v: Any, path_for: Callable[[str, Any], Path], prefixes: tuple[str, ...], types: frozenset[str] | None = None
+) -> Any:
+    """Inverse of `encode_value`: ``path_for(kind, ref)`` turns a ``$blob``/``$file``/``$dir`` ref into a local Path.
+    ``types`` (the worker: the engine's request types, as `type_name` writes them) refuses any other before its import."""
     if isinstance(v, dict):
         if "$type" in v:
+            if types is not None and v["$type"] not in types:
+                raise EngineError("bad_input", redact_url(f"type {v['$type']!r} is not a request of this engine"))
             cls = resolve_type(v["$type"], prefixes)
             fields = v.get("fields") or {}
             names = {f.name for f in dataclasses.fields(cls)}
@@ -483,7 +488,7 @@ def decode_value(v: Any, path_for: Callable[[str, Any], Path], prefixes: tuple[s
             unexpected = unknown - optional
             if unexpected:
                 raise EngineError("bad_input", redact_url(f"{v['$type']}: unknown fields {', '.join(sorted(unexpected))}"))
-            values = {k: decode_value(x, path_for, prefixes) for k, x in fields.items() if k in names}
+            values = {k: decode_value(x, path_for, prefixes, types) for k, x in fields.items() if k in names}
             _refuse_wire_paths(cls, v["$type"], values)
             try:
                 return cls(**values)
@@ -492,9 +497,9 @@ def decode_value(v: Any, path_for: Callable[[str, Any], Path], prefixes: tuple[s
         for kind in ("$blob", "$file", "$dir"):
             if kind in v:
                 return path_for(kind, v)
-        return {k: decode_value(x, path_for, prefixes) for k, x in v.items()}
+        return {k: decode_value(x, path_for, prefixes, types) for k, x in v.items()}
     if isinstance(v, list):
-        return [decode_value(x, path_for, prefixes) for x in v]
+        return [decode_value(x, path_for, prefixes, types) for x in v]
     return v
 
 

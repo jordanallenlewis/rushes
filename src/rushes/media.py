@@ -15,8 +15,19 @@ VIDEO_EXT = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v", ".mts", ".mxf"}
 AUDIO_EXT = {".wav", ".flac", ".mp3", ".m4a", ".aac", ".ogg", ".opus"}
 
 
-def probe(p: str | Path) -> dict:
-    return json.loads(out(["ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json", p]))
+# ffmpeg/ffprobe options for an input that may come from another machine (the worker's engines): only the containers
+# above and those of older cameras. ffmpeg goes by content, not by name, so without this a sent HLS, DASH or concat list
+# is followed to the files it names. Each format here reads nothing but its own file; a list format never goes in.
+MEDIA_INPUT = ("-format_whitelist", "mov,matroska,avi,mpegts,mxf,mpeg,dv,asf,flv,wav,flac,mp3,aac,ogg")
+
+
+def probe(p: str | Path, *options: str) -> dict:
+    return json.loads(out(["ffprobe", "-v", "error", *options, "-show_streams", "-show_format", "-of", "json", p]))
+
+
+def probe_media(p: str | Path) -> dict:
+    """`probe` for a file that may come from another machine: refuses everything outside `MEDIA_INPUT`."""
+    return probe(p, *MEDIA_INPUT)
 
 
 def format_duration(pr: dict, p: str | Path) -> float:
