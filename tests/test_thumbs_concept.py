@@ -194,3 +194,10 @@ def test_tier_failover_and_repairs_share_the_budget(monkeypatch, request_, secon
     assert result.concepts == [_concept()] and result.source == "hosted"
     assert calls == [seconds - i for i in range(expected)]
     assert len(result.attempts) == expected
+
+
+def test_stopwords_are_not_video_specific_names(request_):
+    request_.transcript_excerpt += " He said: The best part. Then: Whatever happens."
+    scene = "the globe on a plate in the warm light, the table plain"
+    assert concept_errors(_concept(scene=scene), request_) == []
+    assert any("names something" in e for e in concept_errors(_concept(scene="a globe near Goddard, orange sky"), request_))

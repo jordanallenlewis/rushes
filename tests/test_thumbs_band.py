@@ -210,3 +210,30 @@ def test_a_series_text_from_a_profile_file_reaches_the_band(ctx_factory, tmp_pat
     assert run_stage(ctx, load_stages()["thumbnails"])
     cards = read_artifact(ctx.o("thumbnails.json"), "thumbnails")
     assert {card["text"] for card in cards} == {"THIS WEEK IN CODE"}
+
+
+def test_fallback_headlines_skip_filler_repeats_and_split_contractions():
+    cues = [
+        {"kind": "stat-card", "params": {"title": "that", "subtitle": "there"}},
+        {"kind": "stat-card", "params": {"title": "there", "subtitle": "there"}},
+        {"kind": "stat-card", "params": {"title": "we re", "subtitle": "we right"}},
+        {"kind": "stat-card", "params": {"title": "ice ice", "subtitle": "age"}},
+        {"kind": "title-card", "params": {"title": "Ice ages return"}},
+    ]
+    heads = fallback_headlines(cues, "Interview with a glaciologist")
+    assert [" ".join(words) for words, _ in heads] == ["ICE AGES RETURN", "INTERVIEW WITH A GLACIOLOGIST"]
+
+
+def test_fallback_headlines_use_title_when_nothing_qualifies():
+    cues = [{"kind": "stat-card", "params": {"title": "there", "subtitle": "there"}}]
+    assert [" ".join(w) for w, _ in fallback_headlines(cues, "The Big Thaw")] == ["THE BIG THAW"]
+
+
+def test_fallback_headline_ending_on_a_function_word_is_skipped():
+    from rushes.thumbs.band import _usable_headline
+
+    assert not _usable_headline(["ARE", "TIED", "THAT"])
+    assert not _usable_headline(["THERE", "THERE"])
+    assert not _usable_headline(["WE", "RE", "WE", "RIGHT"])
+    assert _usable_headline(["TREE", "RINGS"])
+    assert _usable_headline(["EARLY", "CLIMATE", "MEASUREMENTS"])
