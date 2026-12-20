@@ -46,7 +46,10 @@ browser never touches camera or screen footage (ADR 0008).
    `overlay_text_size` gate. The full-frame closing card fades in an 88% dark layer over 0.4 s before the text
    appears. With `graphics.backdrop = "lumen"`, a seamless LUMEN shader loop in the brand colours plays underneath
    and the cue records `backdrop`. Without LUMEN the card stays plain, with a notice
-   ([generate.md](../generate.md#shader-backdrops-lumen)).
+   ([generate.md](../generate.md#shader-backdrops-lumen)). The engine's ProRes render is the card's only lossy encode:
+   padding a render one frame short, the backdrop and the trim of blank edge frames rewrite the clip losslessly
+   (FFV1 with alpha, intra only), and the render blends cards in 4:4:4 and converts to the delivery format once, at
+   the end, so small text and brand colours are never chroma-subsampled before the blend.
 
 ## Templates
 

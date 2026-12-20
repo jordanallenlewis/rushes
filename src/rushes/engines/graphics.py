@@ -173,13 +173,19 @@ def prepare_project(req: GraphicsReq, dst: Path) -> dict[str, Any]:
 
 
 # ------------------------------------------------------------------------------------------------- clip checks
+# Every pass after the engine's own render writes this: FFV1 with alpha, lossless, in the same .mov. A card is then
+# encoded lossily once (the engine's ProRes 4444), never again for a pad, a backdrop or a trim (#386).
+# Intra only (``-g 1``) like the mezzanine, so a later cut or seek stays frame exact. ffmpeg decodes ProRes 4444 to
+# 12 bits, so the pixel format keeps every bit the engine wrote.
+LOSSLESS = ["-c:v", "ffv1", "-level", "3", "-g", "1", "-slices", "4", "-slicecrc", "1", "-pix_fmt", "yuva444p12le"]
 MAX_PAD = 1  # a render may come up at most this many frames short; the gap is filled with transparent frames
 
 
 def conform(clip: Path, n: int, fps: float) -> int:
     """Make ``clip`` hold exactly ``n`` frames: extra frames are dropped (stream copy; ProRes is intra-only). A clip
-    at most ``MAX_PAD`` frames short is padded with fully transparent frames (never a clone of a visible card); a
-    shorter one is an engine failure reported as ``gate_failed``. Returns the count before conforming."""
+    at most ``MAX_PAD`` frames short is padded with fully transparent frames (never a clone of a visible card),
+    losslessly (``LOSSLESS``); a shorter one is an engine failure reported as ``gate_failed``. Returns the count
+    before conforming."""
     have = count_frames(clip)
     if have == n:
         return have
@@ -194,9 +200,8 @@ def conform(clip: Path, n: int, fps: float) -> int:
     if have > n:
         cmd = ["-i", str(clip), "-map", "0:v:0", "-frames:v", str(n), "-c", "copy"]
     else:
-        pad = f"format=rgba,tpad=stop_mode=add:stop={n - have}:color=black@0"
-        cmd = ["-i", str(clip), "-map", "0:v:0", "-vf", pad, "-frames:v", str(n), "-c:v", "prores_ks", "-profile:v", "4444"]
-        cmd += ["-pix_fmt", "yuva444p10le"]
+        pad = f"format=yuva444p12le,tpad=stop_mode=add:stop={n - have}:color=black@0"
+        cmd = ["-i", str(clip), "-map", "0:v:0", "-vf", pad, "-frames:v", str(n), *LOSSLESS]
     subprocess.run(["ffmpeg", "-v", "error", "-y", *cmd, str(tmp)], check=True, capture_output=True)
     tmp.replace(clip)
     return have

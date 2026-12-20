@@ -85,7 +85,7 @@ from ..endscreen import MIN_VIDEO_S, fit_signoff
 from ..endscreen_place import band as end_screen_band
 from ..endscreen_place import choose as end_screen_slots
 from ..endscreen_place import norm as slot_norm
-from ..engines.graphics import SCRIM_S, SUPPORTED_KINDS, GraphicsReq, fps_arg
+from ..engines.graphics import LOSSLESS, SCRIM_S, SUPPORTED_KINDS, GraphicsReq, fps_arg
 from ..engines.graphics_cinetic import cinetic_status, face_problem
 from ..engines.ports import EngineError
 from ..generate import lumen
@@ -841,8 +841,9 @@ def _blank_head(clip: Path, frames: int, fps: float, min_variance: float, min_ed
 
 
 def _trim_clip(clip: Path, head: int, tail: int, frames: int, fps: float) -> int:
-    """Remove blank edge frames while preserving the alpha clip. The output is conformed to the exact rate: without it
-    the container ends at the start of the last frame, and at many lengths readers drop that frame."""
+    """Remove blank edge frames while preserving the alpha clip, losslessly (``LOSSLESS``: the card keeps its one lossy
+    encode, the engine's). The output is conformed to the exact rate: without it the container ends at the start of the
+    last frame, and at many lengths readers drop that frame."""
     end = frames - tail
     if head < 0 or tail < 0 or end <= head:
         return 0
@@ -858,12 +859,7 @@ def _trim_clip(clip: Path, head: int, tail: int, frames: int, fps: float) -> int
             "-vf",
             f"trim=start_frame={head}:end_frame={end},setpts=PTS-STARTPTS,{cfr_filter(fps)}",
             "-an",
-            "-c:v",
-            "prores_ks",
-            "-profile:v",
-            "4444",
-            "-pix_fmt",
-            "yuva444p10le",
+            *LOSSLESS,
             tmp,
         ]
     )
@@ -1029,7 +1025,7 @@ def _slot_alpha(clip: Path, frame: int, slots: list[dict], W: int, H: int) -> fl
 
 def _over_backdrop(clip: Path, loop: Path, frames: int, fps: float, W: int, H: int) -> None:
     """Composite the card clip over the LUMEN loop (scaled to the frame, repeated from its first frame as often as the
-    cue needs: the loop is seamless) into the same ProRes 4444 clip, exactly ``frames`` long."""
+    cue needs: the loop is seamless) into the same clip, exactly ``frames`` long, losslessly (``LOSSLESS``)."""
     tmp = clip.with_name(f"{clip.stem}.backdrop.mov")
     graph = (
         f"[0:v]scale={W}:{H}:flags=lanczos,setsar=1,format=yuva444p10le[b];"
@@ -1037,8 +1033,7 @@ def _over_backdrop(clip: Path, loop: Path, frames: int, fps: float, W: int, H: i
     )
     run(
         ["ffmpeg", "-v", "error", "-y", "-stream_loop", "-1", "-r", fps_arg(fps), "-i", loop, "-i", clip]
-        + ["-filter_complex", graph, "-frames:v", str(frames), "-an", "-c:v", "prores_ks", "-profile:v", "4444"]
-        + ["-pix_fmt", "yuva444p10le", tmp]
+        + ["-filter_complex", graph, "-frames:v", str(frames), "-an", *LOSSLESS, tmp]
     )
     tmp.replace(clip)
 

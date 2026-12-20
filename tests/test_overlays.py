@@ -245,3 +245,70 @@ def test_still_png_overlay_composes_frame_exact(tmp_path):
     fr = np.frombuffer(raw, np.uint8).reshape(-1, 180, 320)
     assert fr[:, 20:60, 20:100].mean(axis=(1, 2)).min() > 200  # white in the box on every frame
     assert fr[:, 120:170, 200:300].mean() < 150  # gray outside
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+@pytest.mark.parametrize("pix", ["yuv444p", "yuv444p10le"])
+def test_overlays_blend_in_full_chroma_before_the_one_conversion(tmp_path, pix):
+    """A card's sharpest pixels (a one-pixel brand-colour line) keep their colour: compose blends overlays in 4:4:4
+    and converts to the delivery format once, at the tail, never subsampling the card's chroma before the blend (#386)."""
+    from PIL import Image
+
+    from rushes.hardware import mezzanine_encoder
+    from rushes.render.compose import Source, WindowSources, compose_window
+    from rushes.render.windows import split_windows
+
+    base, png = tmp_path / "base.mkv", tmp_path / "line.png"
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=gray:s=320x180:r=30:d=1", "-c:v", "ffv1", base],
+        check=True,
+        capture_output=True,
+    )
+    img = np.zeros((64, 64, 4), np.uint8)
+    img[:, 33] = (255, 0, 0, 255)  # one red column on an odd x: 4:2:0 would share its colour with column 32
+    Image.fromarray(img, "RGBA").save(png)
+    ov = {"id": "p", "kind": "graphic", "out0": 0.0, "out1": 1.0, "box": {"x": 0, "y": 0, "w": 0.2, "h": 64 / 180}}
+    ov |= {"clip": str(png), "z": 0}
+    src = WindowSources(30.0, "30", 320, 180, pix, [(0, Source(str(base), 0, 30))], {"p": ov})
+    (w,) = split_windows(1.0, 30, [ov])
+    dst = tmp_path / "w.mkv"
+    compose_window(w, src, None, mezzanine_encoder("ffv1", pix), dst)
+    raw = subprocess.run(
+        ["ffmpeg", "-v", "error", "-i", str(dst), "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "yuv444p", "-"],
+        capture_output=True,
+        check=True,
+    ).stdout
+    y, u, v = np.frombuffer(raw, np.uint8).reshape(3, 180, 320).astype(int)
+    assert v[10:50, 33].mean() > 200  # the line is red
+    assert abs(v[10:50, 32].mean() - 128) < 6 and abs(v[10:50, 34].mean() - 128) < 6  # and only the line
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+@pytest.mark.parametrize("pix", ["yuv420p", "yuv420p10le"])
+def test_blending_in_full_chroma_leaves_the_picture_around_a_card_untouched(tmp_path, pix):
+    """The 4:4:4 blend costs the picture nothing: a 4:2:0 frame goes up to 4:4:4 and back bit for bit outside the card."""
+    from PIL import Image
+
+    from rushes.hardware import mezzanine_encoder
+    from rushes.render.compose import Source, WindowSources, compose_window
+    from rushes.render.windows import split_windows
+
+    base, png = tmp_path / "base.mkv", tmp_path / "dot.png"
+    pattern = f"testsrc2=s=320x180:r=30:d=1,format={pix}"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", pattern, "-c:v", "ffv1", base], check=True)
+    Image.fromarray(np.full((64, 64, 4), 255, np.uint8), "RGBA").save(png)
+    ov = {"id": "p", "kind": "graphic", "out0": 0.0, "out1": 1.0, "box": {"x": 0, "y": 0, "w": 0.2, "h": 64 / 180}}
+    ov |= {"clip": str(png), "z": 0}
+    src = WindowSources(30.0, "30", 320, 180, pix, [(0, Source(str(base), 0, 30))], {"p": ov})
+    (w,) = split_windows(1.0, 30, [ov])
+    dst = tmp_path / "w.mkv"
+    compose_window(w, src, None, mezzanine_encoder("ffv1", pix), dst)
+
+    def planes(p):  # noqa: ANN001, ANN202
+        cmd = ["ffmpeg", "-v", "error", "-i", str(p), "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", pix, "-"]
+        raw = subprocess.run(cmd, capture_output=True, check=True).stdout
+        a = np.frombuffer(raw, np.uint16 if "10" in pix else np.uint8)
+        return a[: 320 * 180].reshape(180, 320), a[320 * 180 :].reshape(2, 90, 160)
+
+    (y0, c0), (y1, c1) = planes(base), planes(dst)
+    assert (y1[:, 70:] == y0[:, 70:]).all() and (c1[:, :, 35:] == c0[:, :, 35:]).all()  # bit for bit beside the card
