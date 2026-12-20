@@ -16,7 +16,7 @@ Cues (`cues`), all in output time and snapped to the output frame grid:
 - **end card** (``graphics.end_card``: ``template``, ``title``, ``subtitle``): over the last ``graphics.hold`` seconds of
   the master, starting no earlier than the last word plus the cut's tail beat (``edl.json`` ``end_card_at``; the cut
   holds the last picture long enough for the template's ``hold.min`` after it, and the card runs on over that hold);
-  ``end-card/clean`` is a full-frame card (title and credit line) that fades in over the last shot (``END_FADE_S``);
+  ``end-card/clean`` is a full-frame card (title and credit line) over the last shot with a dark scrim;
 - **end screen** (``graphics.end_screen``, ``layout`` other than ``none``; #273): a YouTube end screen in the end
   card's place (an end-card cue drawn with ``end-screen/clean`` and an ``end_screen`` record) over the same window as
   the end card (``end_card_window``: from the cut's ``end_card_at`` to the end of the held last picture the cut
@@ -36,8 +36,8 @@ the reason.
 
 A cue lasts ``graphics.hold`` seconds, clamped to its template's ``hold`` window and to the end of the video.
 
-A template whose box is the whole frame (``end-card/clean``) is not placed: it covers the frame and fades in over the
-picture (``END_FADE_S``, smoothstep). Placement (`place`) tries the template's anchors in order and takes the first box that overlaps neither a face (the
+A full-frame template covers the frame. The closing scrim fades in before the text, other full-frame overlays
+use a smoothstep fade (``END_FADE_S``). Placement (`place`) tries the template's anchors in order and takes the first box that overlaps neither a face (the
 analyze face track of the main rush over the cue's window, padded) nor any overlay registered by other stages or by an
 earlier cue (``rushes.overlays``: a camera picture-in-picture, another card), and that stays out of the caption band
 (``rushes.caption_band``: an anchor whose box would reach into it is slid beside it or lifted just above it, a
@@ -74,7 +74,7 @@ from ..endscreen import MIN_VIDEO_S, fit_signoff
 from ..endscreen_place import band as end_screen_band
 from ..endscreen_place import choose as end_screen_slots
 from ..endscreen_place import norm as slot_norm
-from ..engines.graphics import SUPPORTED_KINDS, GraphicsReq, fps_arg
+from ..engines.graphics import SCRIM_S, SUPPORTED_KINDS, GraphicsReq, fps_arg
 from ..engines.graphics_cinetic import cinetic_status
 from ..engines.ports import EngineError
 from ..generate import lumen
@@ -650,17 +650,23 @@ def place(
     return None
 
 
-def _faces(ctx: Ctx, pieces: list[Piece], out0: float, out1: float, segs: list | None = None) -> list[tuple]:
+def _faces(
+    ctx: Ctx, pieces: list[Piece], out0: float, out1: float, segs: list | None = None, *, held: bool = False
+) -> list[tuple]:
     """Face boxes of the main rush shown between output times ``out0`` and ``out1`` (analyze face track); ``segs``,
     the base picture's camera moves, put each box where the moved frame shows it."""
     ana = _read(ctx, "analysis", {})
     rush = (ana.get("rushes") or {}).get("main") or {}
+    # A cue can begin beyond the last piece. Include the final sample interval of the held shot.
+    start = out0 - 0.5
+    if held and pieces and out1 > pieces[-1].out1:
+        start = min(start, pieces[-1].out1 - 1 / float(ana.get("fps") or 1))
     boxes = []
     for s in rush.get("faces") or []:
         if not s.get("box"):
             continue
         t = to_output(pieces, float(s["t"]))
-        if t is None or not out0 - 0.5 <= t <= out1 + 0.5:
+        if t is None or not start <= t <= out1 + 0.5:
             continue
         box = [float(v) for v in s["box"]]
         if segs:
@@ -921,7 +927,7 @@ def _record(ctx: Ctx, doc: dict) -> None:
 
 @stage(
     "graphics",
-    version=6,
+    version=7,
     reads=[
         *("graphics", "brand_values", "render.width", "render.height", "generate.providers"),
         *("qa.overlay_min_variance", "qa.overlay_min_edge_density"),
@@ -1023,7 +1029,7 @@ def graphics(ctx: Ctx) -> None:
         notes: list[dict] = []
         blocks = text.blocks(c["out0"], c["out1"]) if text is not None and not full_frame(c) else []
         avoid = bool(ctx.p("graphics.avoid_text", True))
-        faces = _faces(ctx, pieces, c["out0"], c["out1"], segs)
+        faces = _faces(ctx, pieces, c["out0"], c["out1"], segs, held=c["kind"] == "end-card")
         box = place(c, faces, others + ([b for _, _, b in blocks] if avoid else []), W, H, band, notes)
         if box is None and blocks and avoid:
             # no corner is clear of the clip's text: show the card only while no text-carrying B-roll is on screen
@@ -1048,7 +1054,7 @@ def graphics(ctx: Ctx) -> None:
         params = {**c["params"], **_extra_for(c, extra)}
         screen = None
         if c.get("end_screen"):
-            screen, bd = _end_screen(ctx, c, _faces(ctx, pieces, c["out0"], c["out1"], segs), fps, W, H, backdrops)
+            screen, bd = _end_screen(ctx, c, faces, fps, W, H, backdrops)
             # the sign-off wraps (two lines each, balanced) and steps its type down to fit the band; never cut short
             tb = screen["text_band"]
             screen["text_fit"] = fit_signoff(
@@ -1067,7 +1073,17 @@ def graphics(ctx: Ctx) -> None:
             bd = _backdrop(ctx, fps, W, H, backdrops)
         else:
             bd = None
-        if bd is not None and screen is None:
+        face_band = None
+        if c["kind"] == "end-card":
+            # Conservative bounds include wrapped lines and the travel during arrival.
+            region = screen["text_band"] if screen else {"x": 0.04, "y": 0.25, "w": 0.92, "h": 0.5}
+            has_text = bool(params.get("title") or params.get("subtitle"))
+            bounds = tuple(region[k] for k in ("x", "y", "w", "h"))
+            if has_text and any(_overlaps(bounds, f) for f in faces):
+                face_band = region
+            if c["template"] == "end-card/clean" or (screen and screen["background"] == "last_shot" and face_band):
+                params["scrim"] = c["params"]["scrim"] = SCRIM_S
+        if bd is not None and screen is None and not params.get("scrim"):
             surface = (params.get("colors") or {}).get("surface") or (load_spec(Path(c["template_dir"])).get("colors") or {}).get(
                 "surface", ""
             )
@@ -1122,8 +1138,16 @@ def graphics(ctx: Ctx) -> None:
         if screen is not None and screen["background"] == "surface":
             # the fallback must really hide the face: measure the rendered clip's alpha under the element areas
             screen["surface_alpha"] = round(_slot_alpha(clip, n - 1, screen["slots"], W, H), 4)
-        blank = _blank_head(
-            clip, n, fps, float(ctx.p("qa.overlay_min_variance", 20.0)), float(ctx.p("qa.overlay_min_edge_density", 0.004))
+        if face_band:
+            c["face_under_text"] = True
+            c["text_surface_alpha"] = round(_slot_alpha(clip, n // 2, [face_band], W, H), 4)
+        # The scrim deliberately precedes the text. Keep those frames and avoid a second fade.
+        blank = (
+            0
+            if params.get("scrim")
+            else _blank_head(
+                clip, n, fps, float(ctx.p("qa.overlay_min_variance", 20.0)), float(ctx.p("qa.overlay_min_edge_density", 0.004))
+            )
         )
         head, tail = blank + int(fix.get("head_frames", 0)), int(fix.get("tail_frames", 0))
         if head or tail:
@@ -1143,11 +1167,16 @@ def graphics(ctx: Ctx) -> None:
             c["out0"], c["out1"] = round(c["f0"] / fps, _NDIGITS), round(c["f1"] / fps, _NDIGITS)
             n = trimmed
         tpx = None if c.get("text_px") is None else round(float(c["text_px"]) * float(extra["scale"]), 3)
-        fade = (min(END_FADE_S, (c["out1"] - c["out0"]) / 3), 0.0) if full_frame(c) else None
+        fade = (
+            (min(END_FADE_S, (c["out1"] - c["out0"]) / 3), 0.0)
+            if full_frame(c) and (not params.get("scrim") or bd is not None)
+            else None
+        )
         overlays.register(ctx, c["id"], "graphic", c["out0"], c["out1"], box, clip, Z, fade=fade, ease="smooth", text_px=tpx)
         bx = {"x": box[0], "y": box[1], "w": box[2], "h": box[3]}
         overlap = text.overlap(box, c["out0"], c["out1"]) if text is not None and not full_frame(c) else None
         keep = ("id", "kind", "template", "params", "f0", "f1", "out0", "out1", "anchor", "want")
+        keep += ("face_under_text", "text_surface_alpha")
         done.append(
             {
                 **{k: c[k] for k in keep if k in c},
@@ -1238,6 +1267,12 @@ def _end_card_gates(doc: dict) -> tuple[dict, dict]:
         s for s in doc.get("skipped") or [] if s.get("kind") == "end-card" and not any(e in str(s.get("reason")) for e in excused)
     ]
     gates, info = end_screen_gate(ends)
+    overlaps = [c for c in ends if c.get("face_under_text")]
+    if overlaps:
+        uncovered = [c["id"] for c in overlaps if float(c.get("text_surface_alpha", 0)) < 0.85]
+        gates["end_card_face_clear"] = not uncovered
+        if uncovered:
+            info["end_card_face_clear"] = {"uncovered": uncovered}
     if not ends and not lost:
         return gates, info
     bad = [{"id": None, "why": f"skipped: {s.get('reason')}"} for s in lost]

@@ -18,6 +18,9 @@
   .solid { position: absolute; inset: 0; background: var(--surface); display: none; }
   .glow { position: absolute; width: 70%; height: 90%; left: 15%; top: 5%; opacity: 0.16; mix-blend-mode: screen;
     background: radial-gradient(closest-side, var(--accent), transparent); }
+  #root.scrim .grade, #root.scrim .glow { display: none; }
+  #root.scrim .solid { display: block; }
+  #root.scrim .subtitle { opacity: 1; }
   .stack { position: absolute; display: flex; align-items: center; justify-content: center; }
   .inner { position: relative; max-width: 100%; text-align: center; }
   .rule { display: block; width: calc(56px * var(--s)); height: calc(5px * var(--s)); background: var(--accent); margin: 0 auto calc(22px * var(--s)); }
@@ -28,7 +31,7 @@
 </head>
 <body>
 <div id="root" data-composition-id="main" data-start="0" data-duration="12" data-width="1920" data-height="1080">
-  <div class="solid"></div>
+  <div class="solid" data-scrim></div>
   <div class="grade"></div>
   <div class="glow"></div>
   <div class="stack" data-exit>
@@ -45,6 +48,7 @@
     "use strict";
     var V = window.RUSHES_VARS || {};
     var root = document.getElementById("root");
+    if (V.scrim) root.classList.add("scrim");
     var veil = Number(V.veil);
     root.style.setProperty("--veil", String(veil >= 0 && veil <= 1 ? veil : 0.55));
     if (veil >= 1) document.querySelector(".solid").style.display = "block";

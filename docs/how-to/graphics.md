@@ -53,7 +53,7 @@ end_card = { template = "end-card/clean", title = "Thanks for watching", subtitl
   the first and last 15 seconds. It never triggers a sound effect.
 - **End card**: a full-frame closing card (`end-card/clean`: the title and, below it, a credit or next-step line on
   a dark card) over the last `graphics.hold` seconds, starting after the last spoken word when at least 3 s remain.
-  It fades in over the last shot in 0.5 s and covers the whole frame; captions of any last words stay on top. Use the
+  A dark layer fades in over the last shot in 0.4 s before the centred text appears. Use the
   subtitle for a footage credit (`subtitle = "Footage: ..."`): qa's `end_card_full_frame` gate fails an end card that
   was skipped, drawn smaller than the frame, or had its title or credit cut short.
 - **YouTube end screen** (instead of an end card): most YouTube videos end on the channel's own end-screen elements
@@ -69,8 +69,8 @@ end_card = { template = "end-card/clean", title = "Thanks for watching", subtitl
   `graphics.backdrop = "lumen"` (or `background = "lumen"`) a LUMEN backdrop replaces it. `side = "auto"` puts the video
   element on the side clear of the speaker's face; a face that would sit under the elements either way is hidden by the
   LUMEN backdrop when it is installed, else by an opaque plain surface. An optional `title`/`subtitle` sign-off sits in the band
-  above the elements. The end screen starts after the last word and the cut's tail beat, like the end card, and the
-  cut holds the last picture for its `hold` (5-20 s); with less picture than 5 s after the speech, or on a video under 25 s (YouTube's minimum), there is none and a notice says why. The YouTube Data
+  above the elements. If a face enters this band, the picture darkens behind the sign-off.
+  The end screen starts after the last word and the cut's tail beat, like the end card, and the cut holds the last picture for its `hold` (5-20 s); with less picture than 5 s after the speech, or on a video under 25 s (YouTube's minimum), there is none and a notice says why. The YouTube Data
   API cannot place end-screen elements, so `out/meta.json` `end_screen` lists each element's position and size (as a
   percentage of the frame) and the start and end time, and `rushes publish` prints them as a checklist for YouTube
   Studio (Editor > End screen). qa's `end_screen_clear` gate checks the length, that the title and subtitle show in full (they wrap to at most two lines each and step down a size to fit the band; nothing is shortened), the text and the face (over a plain surface it measures the rendered
@@ -108,8 +108,8 @@ The same font is used by the thumbnails, so cards and thumbnails match.
 [Cinetic](https://github.com/Leonxlnx/cinetic) by Leonxlnx (MIT) is a motion-design toolkit for coding agents. Its
 Studio's type tools shape a line with HarfBuzz, centre it optically and bring each word into its final slot. With it,
 `graphics/cinetic` draws the same cards (lower third, chapter, link, stat, title and end cards): words arrive 3 to 4
-frames apart with a short focus shift, and the card leaves in 0.3 s. A stroke opens under the title except on stat
-cards, where a large bold number sits above a smaller label in a panel sized to the text.
+frames apart with a short focus shift, and the card leaves in 0.3 s. End cards bring both lines in together without
+a stroke and hold to the last frame. Stat cards show a large bold number above a smaller label in a panel sized to the text.
 
 Rushes does not include or copy any Cinetic code. Install it from its upstream, then the extra Rushes needs to call it:
 
@@ -127,13 +127,10 @@ enabled = true
 
 [graphics.params]
 palette = ["#f2c14e", "#ededef", "#8b8b95"]   # the stroke's colours; empty: the brand accent, else the Rushes palette
-endscreen_layout = "video+subscribe"           # or "2videos+subscribe"
 ```
 
-- **End screen.** An end card drawn on the whole frame becomes a YouTube end screen: the closing line sits in the band
-  above the end-screen elements, and the areas for the elements you add in YouTube Studio (watch-next videos,
-  subscribe) stay transparent, so the video (and your camera overlay) shows through. YouTube allows end screens of
-  5 to 20 s on videos of at least 25 s.
+- **End screen.** To reserve space for YouTube elements, set `graphics.end_screen.layout` to
+  `"video+subscribe"` or `"2videos+subscribe"`. A plain end card keeps the closing text centred.
 - **Fonts.** Cinetic shapes TrueType or OpenType files: the brand's `font_dir` is used when it holds a `.ttf` or
   `.otf`, otherwise Cinetic uses the bundled Inter Medium for titles and Inter Regular for secondary text.
 - **Cards Cinetic does not draw.** The subscribe click, the end-screen sign-off (`end-screen/clean`) and source cards

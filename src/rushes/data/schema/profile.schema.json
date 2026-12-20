@@ -1839,7 +1839,6 @@
         "video+subscribe",
         "2videos+subscribe"
        ],
-       "default": "video+subscribe",
        "description": "YouTube end-screen elements an end card given the whole frame keeps clear (#273)."
       }
      }

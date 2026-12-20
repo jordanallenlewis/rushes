@@ -8,11 +8,11 @@ extra) the engine is ``unavailable`` with the fix below, and the graphics stage 
 
 Each card is a :class:`Brief` (eyebrow, title, subtitle, palette, duration, optional beat times) rendered by
 :func:`render_brief` to a ProRes 4444 clip with alpha. Templates map onto briefs, so the same renderer serves the
-graphics stage today and a release profile's openers and feature cards later. ``end-card`` given the full frame is a
-YouTube end screen (#273): its line sits above the end-screen slots and the slots stay transparent.
+graphics stage today and a release profile's openers and feature cards later. Plain end cards centre the closing
+lines over a full-frame scrim. Only an explicit slot layout reserves the YouTube sign-off band.
 
 Look: one reading line, one accent stroke drawn from the palette, restrained motion (a 6-frame panel arrival, words
-3-4 frames apart with a short focus shift, a 0.3 s exit); never a full-screen effect.
+3-4 frames apart with a short focus shift, a 0.3 s exit).
 """
 
 from __future__ import annotations
@@ -32,7 +32,17 @@ from .. import endscreen
 from ..ffpipe import Pipe
 from ..fonts import MEDIUM, REGULAR, covering_font
 from ..templates import load_spec, text_px
-from .graphics import GRAPHICS, SUPPORTED_KINDS, GraphicsReq, GraphicsRes, check_clip, expected_frames, fps_arg
+from .graphics import (
+    GRAPHICS,
+    SCRIM_S,
+    SUPPORTED_KINDS,
+    GraphicsReq,
+    GraphicsRes,
+    check_clip,
+    closing_surface,
+    expected_frames,
+    fps_arg,
+)
 from .ports import EngineCtx, EngineError, FnEngine
 
 # Module seam: tests patch this name, never importlib.util.find_spec itself (a global patch breaks coverage's tracer).
@@ -162,8 +172,13 @@ def brief_from_request(req: GraphicsReq, params: dict) -> Brief:
         (str(colors["accent"]),) if (req.params.get("colors") or {}).get("accent") else DEFAULT_PALETTE
     )
     layout = ""
-    if kind == "end-card" and abs(req.width / max(1, req.height) - 16 / 9) < 0.02 and req.width >= 640:
-        layout = str(params.get("endscreen_layout") or "video+subscribe")  # the stage handed it the whole frame
+    if (
+        kind == "end-card"
+        and not req.params.get("scrim")
+        and abs(req.width / max(1, req.height) - 16 / 9) < 0.02
+        and req.width >= 640
+    ):
+        layout = str(params.get("endscreen_layout") or "")
     beats = tuple(float(b) for b in (req.params.get("beats") or ()) if 0 <= float(b) <= req.duration)
     scale = float(req.params.get("scale") or req.height / max(1.0, float((spec.get("box") or {}).get("h", 0.2)) * 1080))
     return Brief(
@@ -239,6 +254,10 @@ def plan(b: Brief, w: int, h: int) -> Layout:
     two = bool(b.subtitle or b.eyebrow)
     pad = 0.06 * min(w, h)
     panel = (pad * 0.5, pad * 0.5, w - pad, h - pad)
+    if b.kind == "end-card":
+        unit = min(w, h)
+        gap = 0.045 * unit / h if two else 0.0
+        return Layout(None, 0.5 - gap, 0.5 + gap, 0.082 * unit, 0.038 * unit, 0, (0.04 * w, 0.35 * h, 0.96 * w, 0.65 * h))
     if b.kind == "stat-card":
         return Layout(panel, 0.39 if two else 0.5, 0.77, 0.46 * h, 0.14 * h, 0, (pad, pad, w - pad, h - pad))
     if b.eyebrow:
@@ -304,25 +323,37 @@ def render_brief(b: Brief, width: int, height: int, fps: float, out: Path, kinet
     W, H = int(width), int(height)
     n = expected_frames(b.duration, fps)
     lay = plan(b, W, H)
+    closing = b.kind == "end-card" and not b.endscreen_layout
     title = _fit(kinetic, b.font, b.title, lay.title_px, W, H, lay.title_y, lay.band)
     second_text = b.subtitle or b.eyebrow
     second_font = str(REGULAR) if b.font == str(MEDIUM) else b.font
     second = (
-        _fit(kinetic, second_font, second_text, lay.second_px, W, H, lay.second_y, lay.band, b.min_px) if second_text else None
+        _fit(kinetic, second_font, second_text, lay.second_px, W, H, lay.second_y, lay.band, 0 if closing else b.min_px)
+        if second_text
+        else None
     )
-    t_on = onsets(len(title.parts), fps, b.beats, start=-1.0 if b.start_settled else 0.1)
-    s_on = onsets(len(second.parts), fps, (), start=t_on[-1] + 2 / fps, step_frames=2.0) if second else []
+    if closing:
+        # Bring the two lines in together once the picture has receded, even for a long credit.
+        start = -1.0 if b.start_settled else SCRIM_S
+        t_on = [start] * len(title.parts)
+        s_on = [start] * len(second.parts) if second else []
+    else:
+        t_on = onsets(len(title.parts), fps, b.beats, start=-1.0 if b.start_settled else 0.1)
+        s_on = onsets(len(second.parts), fps, (), start=t_on[-1] + 2 / fps, step_frames=2.0) if second else []
     t_open = -1.0 if b.start_settled else 0.0
     text = hex_rgba(b.text_color)
-    surface = hex_rgba(b.surface)
+    surface = hex_rgba(closing_surface(b.text_color, b.surface) if closing else b.surface)
     accents = [hex_rgba(c) for c in b.palette] or [text]
     ink = [r.box for r in title.read(10.0, [0.0] * len(title.parts), half=1.0)]
     x0, x1, ink_bottom = min(i[0] for i in ink), max(i[2] for i in ink), max(i[3] for i in ink)
+    dy = 0.0
+    if second and (closing or b.kind == "stat-card"):
+        ink.extend(r.box for r in second.read(10.0, [0.0] * len(second.parts), half=1.0))
+    if closing:
+        dy = (H - min(i[1] for i in ink) - max(i[3] for i in ink)) / 2
     panel = lay.panel
     if b.kind == "stat-card":
         # Pad the settled ink, keeping the panel fixed while the words arrive and leave.
-        if second:
-            ink.extend(r.box for r in second.read(10.0, [0.0] * len(second.parts), half=1.0))
         pad = H * 0.12
         left = max(0.0, min(i[0] for i in ink) - pad)
         top = max(0.0, min(i[1] for i in ink) - pad)
@@ -344,8 +375,10 @@ def render_brief(b: Brief, width: int, height: int, fps: float, out: Path, kinet
             surf = sk.Surface(arr, colorType=sk.kRGBA_8888_ColorType, alphaType=sk.kPremul_AlphaType)
             leave = ease_in4((t - exit_at) / max(1e-6, b.exit_s)) if t >= exit_at else 0.0
             with surf as c:
-                c.translate(0, 0.05 * H * leave)
                 fade = 1.0 - leave
+                if closing:
+                    c.clear(_argb(surface, ease_out((t - t_open) / SCRIM_S) * fade))
+                c.translate(0, dy + 0.05 * H * leave)
                 if panel is not None:
                     a = ease_out((t - t_open) / (6 / fps))
                     px, py, pw, ph = panel
@@ -358,7 +391,7 @@ def render_brief(b: Brief, width: int, height: int, fps: float, out: Path, kinet
                 if second is not None:
                     col = accents[0] if b.eyebrow else text
                     for r in second.read(t, s_on, half=half, offset=(0.0, 0.02 * H)):
-                        r.draw(c, _argb(col, 0.82 * fade), start_color=_argb(col, 0.0), blur=0.008 * H)
+                        r.draw(c, _argb(col, fade if closing else 0.82 * fade), start_color=_argb(col, 0.0), blur=0.008 * H)
                 # The accent: one stroke that opens from the centre under the title, coloured across the palette.
                 g = ease_out((t - t_on[-1]) / (10 / fps))
                 if g > 0 and lay.stroke_y:
@@ -398,7 +431,6 @@ PARAMS = {
     "endscreen_layout": {
         "type": "string",
         "enum": list(endscreen.LAYOUTS),
-        "default": "video+subscribe",
         "description": "YouTube end-screen elements an end card given the whole frame keeps clear (#273).",
     },
 }

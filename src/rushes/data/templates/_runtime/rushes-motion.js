@@ -47,7 +47,8 @@
   var easeIn = EASES[arrive.ease] || EASES["power4.out"];
   var easeOut = EASES[exit.ease] || EASES["power4.in"];
   var parts = [];
-  var t = Number(arrive.delay) || 0;
+  var scrim = V.scrim && document.querySelector("[data-scrim]");
+  var t = scrim ? V.scrim : Number(arrive.delay) || 0;
   Array.prototype.forEach.call(document.querySelectorAll("[data-part]"), function (el) {
     var holder = el.querySelector("[data-var]") || (el.hasAttribute("data-var") ? el : null);
     if (holder && holder.getAttribute("data-empty")) { el.style.visibility = "hidden"; return; }
@@ -69,6 +70,7 @@
   }
 
   function renderAt(time) {
+    if (scrim) scrim.style.opacity = V.startSettled ? "1" : String(1 - Math.pow(1 - clamp(time / V.scrim), 3));
     var exiting = time >= exitAt;
     var q = exiting ? easeOut(clamp((time - exitAt) / exitDur)) : 0;
     if (group) place(group, groupBase, exiting ? -dir * groupTravel * q : 0, exiting ? groupPeak * q : 0);

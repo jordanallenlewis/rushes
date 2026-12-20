@@ -158,7 +158,9 @@ def test_stage_keeps_the_speaker_clear_of_the_elements(ctx_factory, fake_graphic
         [es["text_band"][k] for k in ("x", "y", "w", "h")], abs=1e-4
     )
     g, _ = graphics_gates(doc)
-    assert g == {"end_card_full_frame": True, "end_screen_clear": True}
+    # The right face also touches the sign-off band. The fake clip leaves it transparent.
+    assert cue["params"]["scrim"] == 0.4
+    assert g == {"end_card_full_frame": True, "end_screen_clear": True, "end_card_face_clear": False}
 
 
 @ffmpeg_only
@@ -209,7 +211,7 @@ def test_end_screen_template_draws_an_opaque_surface_at_veil_one():
 
     html = (BUILTIN_DIR / "end-screen" / "clean" / "index.html").read_text()
     assert re.search(r"\.solid \{ position: absolute; inset: 0; background: var\(--surface\);", html)
-    assert '<div class="solid"></div>' in html
+    assert '<div class="solid" data-scrim></div>' in html
     assert 'if (veil >= 1) document.querySelector(".solid").style.display = "block";' in html
     surface = load_spec(resolve("end-screen/clean"))["colors"]["surface"]
     assert re.fullmatch(r"#[0-9a-fA-F]{6}", surface)  # no alpha channel: the fill is opaque
@@ -351,6 +353,7 @@ def test_stage_keeps_a_long_credit_whole_and_records_how_it_fits(ctx_factory, fa
     assert run_stage(ctx, load_stages()["graphics"])
     doc = read_artifact(ctx.w("graphics.json"), "graphics")
     (cue,) = [c for c in doc["cues"] if c["kind"] == "end-card"]
+    assert "scrim" not in cue["params"] and cue["params"]["veil"] == "0.55"
     assert cue["params"]["subtitle"] == CREDIT and "…" not in cue["params"]["title"]
     assert cue["end_screen"]["text_fit"]["fits"] and cue["params"]["size"] == "1"
     g, _ = graphics_gates(doc)

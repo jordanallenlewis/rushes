@@ -32,6 +32,7 @@ from ..ffpipe import Pipe
 from ..fonts import BOLD, REGULAR
 from ..media import count_frames, fps_rational, probe, video_stream
 from ..templates import ENGINE_FILES, FONTS_DIR, RUNTIME_DIR, fill_params, load_spec
+from ..templates.lint import MIN_CONTRAST, surface_contrast
 from .ports import EngineCtx, EngineError, FnEngine, Manifest, Port
 
 FONT_FALLBACK = "Inter"
@@ -110,6 +111,17 @@ def _css_str(s: str) -> str:
     return re.sub(r'["\\\n\r]', "", str(s))
 
 
+SCRIM_S = 0.4
+
+
+def closing_surface(text: str, surface: str) -> str:
+    """Use the surface RGB at 88% over even a white frame. Fall back when the brand only works opaque."""
+    color = surface[:7] + "e0"
+    if (surface_contrast(text, color) or 0) >= MIN_CONTRAST:
+        return color
+    return "#0f1216e0"
+
+
 def prepare_project(req: GraphicsReq, dst: Path) -> dict[str, Any]:
     """Copy the template to ``dst`` with the engine files (fonts.css, vars.js, rushes-motion.js), the root sized to the
     clip and timed to the cue. Returns the variables the page reads (``window.RUSHES_VARS``)."""
@@ -127,6 +139,9 @@ def prepare_project(req: GraphicsReq, dst: Path) -> dict[str, Any]:
         shutil.copyfile(src, dst / rel)
     text = fill_params(spec, {k: v for k, v in req.params.items() if k not in RESERVED})
     colors = {**(spec.get("colors") or {}), **(req.params.get("colors") or {})}
+    if spec.get("name") == "end-card/clean" or (spec.get("name") == "end-screen/clean" and text.get("scrim")):
+        colors["surface"] = closing_surface(colors["text"], colors["surface"])
+        text["scrim"] = SCRIM_S
     vars_ = {
         **text,
         "duration": float(req.duration),

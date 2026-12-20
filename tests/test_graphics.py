@@ -929,7 +929,7 @@ def test_end_card_starts_after_the_last_word_when_it_can(ctx_factory):
 
 @ffmpeg_only
 def test_end_card_stage_registers_a_full_frame_card_that_fades_in(ctx_factory, fake_graphics):
-    from rushes.stages.graphics import END_FADE_S, graphics_gates
+    from rushes.stages.graphics import graphics_gates
 
     sents = [{"id": 0, "t0": 1.0, "t1": 4.0, "text": "Hello there."}]
     ctx = _ctx(ctx_factory, sentences=sents, runtime=12.0, face=[0.35, 0.1, 0.3, 0.5], **{"graphics.end_card": END})
@@ -939,9 +939,15 @@ def test_end_card_stage_registers_a_full_frame_card_that_fades_in(ctx_factory, f
     assert cue["box"] == {"x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0}
     assert cue["params"]["subtitle"] == END["subtitle"] and cue["want"] == {k: END[k] for k in ("title", "subtitle")}
     (ov,) = [o for o in overlays.load(ctx) if o["id"] == cue["id"]]
-    assert ov["box"] == cue["box"] and ov["fade"] == {"in": END_FADE_S, "out": 0.0, "ease": "smooth"}
+    assert ov["box"] == cue["box"] and "fade" not in ov  # the clip already fades in
     g, _ = graphics_gates(doc)
     assert g["end_card_full_frame"] is True
+    assert cue["params"]["scrim"] == 0.4 and cue["face_under_text"]
+    assert not g["end_card_face_clear"]  # the fake draws only a small panel
+    cue["text_surface_alpha"] = 0.88
+    assert graphics_gates(doc)[0]["end_card_face_clear"]
+    del cue["text_surface_alpha"]
+    assert not graphics_gates(doc)[0]["end_card_face_clear"]
 
 
 def test_end_card_gate_fails_a_lower_third_sized_end_card_or_a_lost_credit():
@@ -1150,3 +1156,62 @@ def test_clear_window_and_card_blocks():
     spans = [{"out0": 0.0, "out1": 3.0}, {"out0": 8.0, "out1": 9.0}]
     [(a, b, box)] = card_blocks(spans, {0: [(0.1, 0.9, 0.2, 0.03)], 1: [(0.0, 0.0, 0.1, 0.1)]}, 1.0, 6.0)
     assert (a, b) == (0.0, 3.0) and box[0] == pytest.approx(0.1 - TEXT_MARGIN) and box[2] == pytest.approx(0.2 + 2 * TEXT_MARGIN)
+
+
+@pytest.mark.parametrize("surface", ["#281643", "#737373", "#ffffff"])
+def test_end_card_contrast_includes_the_picture_under_the_scrim(tmp_path, surface):
+    from rushes.engines.graphics import prepare_project
+    from rushes.templates.lint import surface_contrast
+
+    params = {"title": "Thanks", "subtitle": "Credits", "colors": {"surface": surface}}
+    req = GraphicsReq(resolve("end-card/clean"), params, 3, 30, 360, 640)
+    project = tmp_path / "project"
+    colors = prepare_project(req, project)["colors"]
+    if surface == "#281643":
+        assert colors["surface"][:7] == surface
+    assert 0.85 <= int(colors["surface"][7:], 16) / 255 <= 0.90
+    assert surface_contrast(colors["text"], colors["surface"]) >= 4.5
+    html = (project / "index.html").read_text()
+    assert "opacity" not in html and "rule" not in html and "data-scrim" in html
+
+
+def test_end_card_uses_the_final_face_sample_over_a_held_tail(ctx_factory):
+    from rushes.stages.graphics import _faces
+    from rushes.timeline import frame_pieces
+
+    face = (0.3, 0.1, 0.25, 0.3)
+    ctx = _ctx(ctx_factory, runtime=12, face=list(face))
+    pieces = frame_pieces([(0, 12)], 30)
+    assert _faces(ctx, pieces, 12.6, 17, held=True) == [face]
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs node")
+@pytest.mark.parametrize("template", ["end-card/clean", "end-screen/clean"])
+def test_html_closing_text_waits_for_the_scrim(tmp_path, template):
+    from rushes.engines.graphics import prepare_project
+
+    params = {"title": "Thanks", "subtitle": "Credits"}
+    if template == "end-screen/clean":
+        params["scrim"] = 0.4
+    req = GraphicsReq(resolve(template), params, 5, 30, 640, 360, end_settled=True)
+    project = tmp_path / "card"
+    prepare_project(req, project)
+    script = """
+    global.window = {addEventListener() {}};
+    const bg = {style: {}};
+    const parts = ["heavy","normal"].map(w => ({style: {}, querySelector: () => null,
+        getAttribute: () => w, hasAttribute: () => false}));
+    global.document = {documentElement: {style: {setProperty() {}}},
+        querySelector: s => s === "[data-scrim]" ? bg : null,
+        querySelectorAll: s => s === "[data-part]" ? parts : []};
+    require("./vars.js");
+    require("./rushes-motion.js");
+    console.log(JSON.stringify([0,0.1,0.3,1.5,4.99].map(t => {
+        window.__rushesRenderAt(t);
+        return [+bg.style.opacity,...parts.map(p => p.style.visibility)];
+    })));
+    """
+    rows = json.loads(subprocess.check_output(["node", "-e", script], cwd=project))
+    assert [r[0] for r in rows] == pytest.approx([0, 0.578125, 0.984375, 1, 1])
+    assert all(r[1:] == ["hidden", "hidden"] for r in rows[:3])
+    assert all(r[1:] == ["visible", "visible"] for r in rows[3:])
