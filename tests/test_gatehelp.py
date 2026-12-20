@@ -221,7 +221,7 @@ def test_failed_checks_keep_measurements_and_master_times():
     assert checks[2]["time"] == 0 and "0:00" in checks[2]["sentence"]
     assert checks[3]["value"] == 0.2 and checks[3]["limit"] == 0.8
     assert checks[3]["time"] == 62.5 and "1:02" in checks[3]["sentence"]
-    assert checks[4]["command"] == "rushes run . --profile talking-head --from render" and not checks[4]["fixable"]
+    assert checks[4]["command"] is None and checks[4]["rerun_from"] == "render" and not checks[4]["fixable"]
     assert check_summary(checks).splitlines() == [c["sentence"] for c in checks[:3]] + ["and 2 more"]
 
 
@@ -232,3 +232,10 @@ def test_unknown_check_names_itself_without_a_made_up_repair():
     assert check_summary(checks) == "The check for future check did not pass."
     assert not checks[0]["fixable"]
     assert all(checks[0][k] is None for k in ("profile_key", "command", "time", "value", "limit"))
+
+
+def test_no_rerun_command_without_run_location():
+    from rushes.failed_checks import failed_checks
+
+    (check,) = failed_checks(["frame_count"], {}, profile="custom")
+    assert check["rerun_from"] == "render" and check["command"] is None

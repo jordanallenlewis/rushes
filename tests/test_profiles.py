@@ -428,3 +428,11 @@ def test_documented_lumen_and_earshot_provider_keys_validate(tmp_path):
     assert not P.validate(P.load("prov", [str(tmp_path)], validate_it=False))
     (tmp_path / "bad.toml").write_text('[generate.providers."local:lumen"]\nstyle = "nope"\n')
     assert P.validate(P.load("bad", [str(tmp_path)], validate_it=False))
+
+
+def test_existing_take_values_cannot_override_locks():
+    prof = P.load("talking-head")
+    prof.values["locks"] = ["captions.size"]
+    result = P.with_take_values(prof, {"captions.size": 0.123, "captions.position": 0.75}, "edits.json")
+    assert result.get("captions.size") == prof.get("captions.size")
+    assert result.get("captions.position") == 0.75
