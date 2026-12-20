@@ -63,8 +63,13 @@ scripts/scrub_check.sh
 uvx prek install                         # optional: the fast checks on every commit (.pre-commit-config.yaml)
 ```
 
-While you work, run only what you touched, for example `uv run pytest -q tests/test_profiles.py` or
-`uv run pytest -q -k captions`. The full suite takes several minutes on a laptop.
+While you work, run `uv run python scripts/check-change.py` to choose and run fast tests for changes since the merge base with
+`origin/main`, including uncommitted and untracked files. Use `--base REF` to change the comparison or give explicit
+files, for example `uv run python scripts/check-change.py src/rushes/stages/picture.py -- -q`. In an activated
+environment use `python` directly. Add `--list` to preview the files and reasons. With `--json` the selection goes
+to stdout and pytest output goes to stderr. Arguments after `--` go to pytest.
+The selector caps importers and can miss runtime dependencies. CI still runs the wider suite.
+
 Tests that assert a time or CPU budget carry `@pytest.mark.budget`; CI runs them alone after the parallel suite
 (`pytest -m "not budget" -n auto`, then `pytest -m budget`), so a test that only measures speed never shares the CPU.
 The self-hosted runners share their machine with heavier work at a lower priority, so there the budgets are looser

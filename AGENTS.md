@@ -40,6 +40,7 @@ Instructions for AI coding agents working on this repository. (Agents that *use*
 uv sync --group dev --extra asr
 uv run ruff check src tests
 uv run ruff format --check src tests
+uv run python scripts/check-change.py  # fast tests for this change (add --list to preview)
 uv run ty check src                  # non-blocking
 uv run pytest -q -n auto -m "not budget and not e2e and not smoke"  # units: what a PR's CI runs (fast tier)
 uv run pytest -q                     # everything incl. the e2e video edit (needs ffmpeg): what runs on main after a merge
