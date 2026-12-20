@@ -133,8 +133,8 @@ Python: lengths, number of computers, and names through `remote.printable`.
 Guest Wi-Fi, some mesh routers, VLANs and VPNs drop multicast. A firewall on either computer can hide it: on the worker
 the question never arrives, on the studio the answer is dropped. The screen then offers, in this order:
 
-1. **Type its address.** The worker page shows it in large type, for example `192.168.1.20`. Port 8792 is implied. This
-   also covers private VPNs: `own_network` accepts the 100.64.0.0/10 range.
+1. **Type its address.** The worker page shows it in large type, for example `pc.local` or its numeric address. Port 8792 is implied. This
+   also covers private VPNs: `own_network` accepts the shared address range of RFC 6598, which such VPNs use.
 2. **Why can't it see my PC?** A short list: same network, worker running, network set to Public, guest network,
    firewall on that computer, firewall on this one. The studio names the system firewall it found and shows the exact
    command or settings page.
