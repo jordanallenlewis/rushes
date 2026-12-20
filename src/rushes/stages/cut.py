@@ -12,6 +12,7 @@ The words validator requires whole sentences and word boundaries. Other engines 
 so the scan covers every sentence overlapping a final piece.
 
 Invariants:
+- Persist verified word ends on the edit for output mapping. Test: tests/test_holds.py::test_overshot_word_survives_output_mapping
 - Both pass-through and silence cuts exclude scan-prohibited sentences. Test: tests/test_declared_reads.py::test_a_non_word_engine_never_keeps_a_scan_drop
 - No piece shows a damaged source frame: long damage leaves the edit, a held picture covers the rest. Test: tests/test_damage.py::test_no_damaged_frame_is_on_screen
 - Reject a piece that keeps only part of a required sentence. Test: tests/test_cut.py::test_validator_rejects_partial_sentence
@@ -570,6 +571,8 @@ def voiced_words(pieces: list[dict], words: list[dict], scenes: list[float], env
                 cut = edgelib.overshoot_cut(scenes, w, env, floor)
                 if cut is not None and abs(end - cut) <= frame + 1e-6:
                     out[k] = {**w, "t1": end}
+                    # The original span survives filtering and sidecars without word indices.
+                    p.setdefault("word_ends", []).append([w["t0"], w["t1"], end])
     return out
 
 

@@ -200,3 +200,35 @@ def test_single_usable_target_keeps_its_chrome_detection(ctx_factory, monkeypatc
     assert doc["chrome"]["samples"] == 1
     assert doc["content_rect"] == [0, 304, 3664, 1692]
     assert {m["piece"] for m in actions} == {1}
+
+
+@pytest.mark.parametrize("index", [0, 1])
+@pytest.mark.parametrize("consumer", ["captions", "thumbnails"])
+def test_stale_screen_decisions_are_ignored(ctx_factory, monkeypatch, index, consumer):
+    from rushes.stages import captions, thumbnails
+    from rushes.timeline import from_dicts
+
+    ctx = ctx_factory()
+    ctx.work.mkdir(parents=True, exist_ok=True)
+    ctx.w("screen.json").touch()
+    doc = {"decisions": [{"piece": index, "source": "screen", "f0": 0, "f1": 60}]}
+    pieces = [dict(src0=0, src1=1, out0=0, out1=1, f0=0, f1=30)]
+    if consumer == "captions":
+        monkeypatch.setattr(captions, "read_artifact", lambda *_: doc)
+        assert captions._screen_spans(ctx, from_dicts(pieces)) == []
+    else:
+        monkeypatch.setattr(thumbnails, "read_artifact", lambda *_: doc)
+        monkeypatch.setattr(moves, "classify_piece", lambda *_: ({"source": "camera"}, None))
+        assert thumbnails._screen_pieces(ctx, {"pieces": pieces}, {"main": "take.mp4"}) == []
+
+
+def test_screen_decision_tracks_the_source_span(ctx_factory, monkeypatch):
+    from rushes.stages import captions
+    from rushes.timeline import frame_pieces
+
+    ctx = ctx_factory(**{"screen.source": "screen", "screen.reframe": "off"})
+    doc, *_ = plan(ctx, monkeypatch, [ui("editor", 1)])
+    ctx.work.mkdir(parents=True, exist_ok=True)
+    write_artifact(ctx.w("screen.json"), "screen", doc)
+    assert captions._screen_spans(ctx, frame_pieces([(0, 2)], 30)) == [(0, 2)]
+    assert captions._screen_spans(ctx, frame_pieces([(2, 4)], 30)) == []

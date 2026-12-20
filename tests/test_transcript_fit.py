@@ -142,3 +142,9 @@ def test_missing_speech_stops_only_a_cut_that_would_lose_it():
         cut.check_missing_speech(gaps, [first, last], words)
     with pytest.raises(transcribe.StageFailed, match="2.00–7.00"):
         cut.check_missing_speech(gaps, [first], words[:1])
+
+
+def test_retry_cannot_drop_reliable_negation():
+    words = [word(0, 0.3, "Do"), word(0.3, 0.6, "not"), word(0.6, 3, "go")]
+    result, issues = fit.repair(words, [(0, 3)], 3, lambda *_: [word(0, 1.5, "go"), word(1.5, 3, "now")])
+    assert result == words and issues

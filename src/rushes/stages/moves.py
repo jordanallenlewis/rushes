@@ -442,13 +442,12 @@ def screen_plan(
     screen_pieces = set()
     pieces = edl.get("pieces") or []
     for k, p in enumerate(pieces):
+        span = {"piece": k, "f0": p["f0"], "f1": p["f1"], "src0": p["src0"], "src1": p["src1"]}
         if mode == "off":
-            base["decisions"].append(
-                {"piece": k, "f0": p["f0"], "f1": p["f1"], "source": role, "reason": "disabled", "measures": {}}
-            )
+            base["decisions"].append({**span, "source": role, "reason": "disabled", "measures": {}})
             continue
         decision, first = classify_piece(path, off, src, p, role)
-        decision.update(piece=k, f0=p["f0"], f1=p["f1"])
+        decision.update(span)
         base["decisions"].append(decision)
         if decision["source"] != "screen":
             continue

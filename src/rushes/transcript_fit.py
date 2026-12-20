@@ -98,6 +98,23 @@ def windows(words: list[dict], speech: list[Span], issues: list[Problem], durati
     return result
 
 
+def _keeps_neighbours(words: list[dict], new: list[dict], issues: list[Problem], a: float, b: float) -> bool:
+    """Reliable words must still occur in order, allowing punctuation changes and insertions."""
+
+    def token(w: dict) -> str:
+        return "".join(c for c in w["w"].casefold() if c.isalnum())
+
+    retry = (token(w) for w in new if not w.get("unheard"))
+    for w in words:
+        if w.get("unheard") or w["t0"] < a or w["t1"] > b:
+            continue
+        if any(not p.missing and p.start < w["t1"] and w["t0"] < p.end for p in issues):
+            continue
+        if (text := token(w)) and text not in retry:
+            return False
+    return True
+
+
 def repair(
     words: list[dict], speech: list[Span], duration: float, decode: Callable[[float, float], list[dict]]
 ) -> tuple[list[dict], list[Problem]]:
@@ -115,6 +132,8 @@ def repair(
         if not new or any(not a <= w["t0"] <= w["t1"] <= b for w in new):
             continue
         if any(x["t0"] > y["t0"] for x, y in zip(new, new[1:])):
+            continue
+        if not _keeps_neighbours(words, new, issues, a, b):
             continue
         candidate = [w for w in words if w["t1"] <= a and w["t0"] < a] + new + [w for w in words if w["t0"] >= b and w["t1"] > b]
         remaining = problems(candidate, speech)
