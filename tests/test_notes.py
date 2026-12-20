@@ -255,3 +255,22 @@ def test_feedback_apply_logs_notes_per_profile_and_proposes_on_the_third_video(t
     assert [v["repeat_rate"] for v in log["videos"].values()] == [0.0, 1.0, 1.0]
     rc, env = _cli(capsys, "feedback", "apply", str(take), "--out", str(run), *args, "--dry-run")
     assert env["data"]["repeats"] == rep and read_artifact(fb.notes_log_path("mine"), "notes_log") == log
+
+
+@pytest.mark.parametrize("scope", ["always", "video"])
+def test_agent_feedback_stays_in_take(tmp_path, capsys, monkeypatch, scope):
+    take, run, _ = _synthetic_run(tmp_path)
+    profile = tmp_path / "mine.toml"
+    profile.write_text(PROFILE)
+    log = tmp_path / "global.json"
+    monkeypatch.setattr(fb, "notes_log_path", lambda name: log)
+    monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
+    doc = _doc(notes=[{"t": 1.0, "text": "captions are too big", "scope": scope}])
+    (take / "feedback.json").write_text(json.dumps(doc))
+    rc, env = _cli(capsys, "feedback", "apply", str(take), "--out", str(run), "-p", str(profile))
+    assert profile.read_text() == PROFILE and not log.exists()
+    if scope == "always":
+        assert rc == 2 and "always" in env["error"]["message"]
+        assert not (run / "feedback_log.json").exists()
+    else:
+        assert rc == 0 and (take / "edits.json").exists()

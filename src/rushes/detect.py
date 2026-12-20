@@ -5,6 +5,7 @@ A leaf: the scan stage and the disclosure check (``rushes.privacy``) both use it
 
 from __future__ import annotations
 
+import json
 import re
 import subprocess
 
@@ -41,24 +42,30 @@ def scan_text(text: str, secrets: bool = True, pii: bool = True, words: list[str
 
 
 def gitleaks_scan(text: str) -> tuple[list[dict], str]:
-    """gitleaks over ``text``: (hits, state). State ``absent`` (not installed), ``ran`` or ``failed`` (it ran but
-    its report did not parse): ``failed`` is never read as "nothing found"."""
+    """gitleaks over ``text``: (hits, state). State ``absent`` (not installed), ``ran`` or ``failed`` (the process or its
+    report failed validation): ``failed`` is never read as "nothing found"."""
     if not which("gitleaks"):
         return [], "absent"
-    r = subprocess.run(
-        ["gitleaks", "stdin", "--no-banner", "--report-format", "json", "--report-path", "-", "--exit-code", "0"],
-        input=text,
-        capture_output=True,
-        text=True,
-    )
     try:
-        import json  # noqa: PLC0415
-
-        found = [
-            {"kind": "secret", "rule": f"gitleaks:{f.get('RuleID')}", "match": f.get("Secret", "")[:8] + "..."}
-            for f in json.loads(r.stdout or "[]")
-        ]
-    except (ValueError, AttributeError):
+        r = subprocess.run(
+            ["gitleaks", "stdin", "--no-banner", "--report-format", "json", "--report-path", "-", "--exit-code", "0"],
+            input=text,
+            capture_output=True,
+            text=True,
+        )
+        if r.returncode != 0:
+            return [], "failed"
+        report = json.loads(r.stdout)
+        if not isinstance(report, list) or any(
+            not isinstance(f, dict)
+            or not isinstance(f.get("RuleID"), str)
+            or not f["RuleID"]
+            or not isinstance(f.get("Secret"), str)
+            for f in report
+        ):
+            return [], "failed"
+        found = [{"kind": "secret", "rule": f"gitleaks:{f['RuleID']}", "match": f["Secret"][:8] + "..."} for f in report]
+    except (OSError, ValueError):
         return [], "failed"
     return found, "ran"
 

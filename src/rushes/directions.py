@@ -417,7 +417,7 @@ def parse_to_run(
     through ``feedback.propose``, each proposal checked like a feedback entry. Refuses a text over ``MAX_TEXT``
     characters and an ``at`` that is not a finite number of seconds. Writes no feedback and no edits; building the pack
     rewrites ``work/draft/review.json`` and ``review.md``, as ``rushes review-pack`` and GET review-pack do."""
-    from . import review_pack  # noqa: PLC0415
+    from . import disclosure, review_pack  # noqa: PLC0415
     from .artifacts import read_artifact  # noqa: PLC0415
     from .contract import RushesError  # noqa: PLC0415
     from .llm import Provider  # noqa: PLC0415
@@ -452,7 +452,8 @@ def parse_to_run(
     )
     t = float(at or 0.0)
     for_agent = {"notes": [{"t": t, "text": text, "near": fb._near(pack, t)}], "text": None, "unmapped": []}
-    props, prof, warns = fb.propose(provider, pack, for_agent, take_prof)
+    with disclosure.bound(ctx):
+        props, prof, warns = fb.propose(provider, pack, for_agent, take_prof)
     changes = []
     for p in props:
         entry = {k: v for k, v in p.items() if k not in ("why", "proposed")}
