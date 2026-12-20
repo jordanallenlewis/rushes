@@ -808,6 +808,14 @@ in the backlog in this order. Audible and visible fixes get before/after preview
 nightly), each with a tutorial or how-to page; zoom and multicam have property tests; no new non-permissive dependency
 in core.
 
+## Track: onboarding, home computers and profile sharing
+
+Design, not built. From install to a finished first video without a terminal:
+[plans/onboarding.md](plans/onboarding.md). Other computers on your network, paired and reserved:
+[plans/home-computers.md](plans/home-computers.md). Sharing, rating and improving styles:
+[plans/profile-sharing.md](plans/profile-sharing.md). Packages, dependencies and acceptance checks:
+[plans/onboarding-build-order.md](plans/onboarding-build-order.md).
+
 ## Milestone v0.4: publishing and the analytics feedback loop
 
 | Task | Deliverable | Acceptance test |
