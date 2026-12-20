@@ -1,0 +1,54 @@
+# Visible facts. View intervals are half-open seconds in the fixture.
+["rocket-stand.webm"]
+kind = "camera"
+faces = false
+view = "backlit tower across grass"
+keep_exposure = true
+
+["rocket-frost.webm"]
+kind = "camera"
+faces = false
+view = "frosted pipes venting vapour"
+
+["spacewalk-120.webm"]
+kind = "camera"
+faces = false
+view = "dark hardware against Earth's limb"
+
+["spacewalk-600.webm"]
+kind = "camera"
+faces = false
+view = "station modules over sunlit Earth"
+keep_exposure = true
+
+["spacewalk-1200.webm"]
+kind = "camera"
+faces = false
+view = "gold visor reflecting sunlight"
+
+["spacewalk-1800.webm"]
+kind = "camera"
+faces = false
+view = "solar array above clouds"
+
+["weld-90.webm"]
+kind = "camera"
+faces = false
+view = "bright seam between metal clamps"
+
+["studio.mp4"]
+kind = "screen"
+faces = false
+view = "Projects with the project menu opening"
+
+["engine.mp4"]
+kind = "camera"
+faces = false
+lead = "ignition"
+views = [
+    { name = "ignition", start = 0.0, end = 1.5 },
+    { name = "stand", start = 1.5, end = 2.75 },
+    { name = "frost", start = 3.25, end = 6.166667 },
+    { name = "shutdown", start = 6.166667, end = 7.666667 },
+]
+fades = [[2.75, 3.25]]

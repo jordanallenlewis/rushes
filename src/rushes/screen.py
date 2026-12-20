@@ -76,8 +76,10 @@ def screen_evidence(first: Image.Image, second: Image.Image) -> dict:
     strip = float((vertical[:, start:] & fixed[:, start:]).mean())
     # Each path needs all its cues. Scores are ratios to the limiting threshold.
     desktop = min(still / 0.65, uniform / 0.40, density / 0.0008)
+    # A dark, nearly empty app has few edges, but it is far stiller and flatter than any camera picture.
+    sparse = min(still / 0.90, uniform / 0.70, density / 0.0004)
     player = min(rail / 0.55, strip / 0.25)
-    score = max(desktop, player)
+    score = max(desktop, sparse, player)
     return {
         "still": still,
         "uniform": uniform,
