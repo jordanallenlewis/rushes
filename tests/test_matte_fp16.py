@@ -518,3 +518,35 @@ def test_prepare_fp16_is_the_cache_a_cuda_session_loads(tmp_path, monkeypatch):
     stamp = prepared.stat().st_mtime_ns
     assert prepared.is_file() and mb._fp16_model(source)[0] == prepared
     assert prepared.stat().st_mtime_ns == stamp  # the job-time lookup reuses it, no second conversion
+
+
+@pytest.mark.parametrize("failure", ["conversion", "numerics"])
+def test_birefnet_records_fp32_fallback(tmp_path, monkeypatch, failure):
+    from rushes.engines import EngineCtx
+    from rushes.engines import matte_birefnet as mb
+    from rushes.engines.matte import MatteReq, Model
+
+    records, logs = [], []
+    ctx = EngineCtx("cuda", tmp_path, {"model": "portrait", "precision": "fp16"}, logs.append, diagnostics=records.append)
+    monkeypatch.setattr(mb, "_model", lambda name: tmp_path / "model.onnx")
+    monkeypatch.setattr(mb, "_effective_precision", lambda *args: "fp16")
+    monkeypatch.setattr(mb, "_NUMERIC_CHECKS", {})
+    monkeypatch.setattr(mb, "_FP16_FALLBACKS", {})
+    session = _ArraySession(0.0)
+    if failure == "conversion":
+        mb._FP16_FALLBACKS[str(tmp_path / "model.onnx")] = "conversion failed"
+    else:
+        session = mb._GuardedFp16Session(
+            _ArraySession(1.0), lambda: _ArraySession(0.0), lambda: _ArraySession(0.0), ("a", "b", "c", False)
+        )
+    monkeypatch.setattr(mb, "_session", lambda *args: session)
+    monkeypatch.setattr(mb, "birefnet_model", lambda *args: (Model(lambda x: x), 1024))
+
+    def run(*args, **kwargs):
+        if failure == "numerics":
+            session.run_array("x", "y", np.zeros((1, 3, 2, 2), np.float32), logs.append)
+
+    monkeypatch.setattr(mb, "run_matte", run)
+    mb.birefnet.fn(MatteReq(tmp_path / "clip", 0, 1, 30), ctx)
+    assert records[-1]["ran"]["precision"] == "fp32"
+    assert "effective precision on cuda: fp32" in logs

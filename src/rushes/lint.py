@@ -10,6 +10,7 @@ import re
 from typing import Iterable
 
 PLATFORM_LIMITS = {"title": 100, "description": 5000, "tags_chars": 500}
+MAX_CPS = 17.0  # reading speed of any text on screen, characters per second (captions.max_cps; cards read at it too)
 MIN_FLASH_S = 0.25  # no caption cue is shown shorter than this (s), even one flagged short: shorter is a flash
 
 
@@ -79,6 +80,27 @@ def captions(
         if check_cps and cps > max_cps * 1.5 and dur > 0.3:
             errs.append(f"{t0:.2f}s: {cps:.0f} chars/s (max {max_cps})")
     return errs
+
+
+CARD_TEXT = ("eyebrow", "title", "subtitle", "label", "url", "source_caption")  # the card parameters a viewer reads
+
+
+def card_reading(cues: list[dict], max_cps: float, margin_s: float, frame_s: float = 1 / 30) -> list[dict]:
+    """The cards (``graphics.json`` ``cues``) on screen for less than their text takes to read: all the ``CARD_TEXT`` on
+    the card at ``max_cps`` characters per second, plus ``margin_s`` to find it. Within a frame is long enough."""
+    short = []
+    for c in cues:
+        params = c.get("params") or {}
+        chars = len(" ".join(str(params[k]).strip() for k in CARD_TEXT if str(params.get(k) or "").strip()))
+        seconds, need = float(c["out1"]) - float(c["out0"]), chars / max_cps + margin_s
+        if chars and seconds < need - frame_s:
+            short.append(
+                {
+                    **{"id": c.get("id"), "kind": c.get("kind"), "t0": round(float(c["out0"]), 3), "chars": chars},
+                    **{"seconds": round(seconds, 3), "need_s": round(need, 3)},
+                }
+            )
+    return short
 
 
 def _stranded(text: str) -> bool:

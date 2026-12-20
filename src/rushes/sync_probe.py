@@ -27,6 +27,8 @@ from pathlib import Path
 
 import numpy as np
 
+from .mediapipe_runtime import mediapipe_available
+
 FPS = 30.0
 WIDTH = 640
 SR = 16000
@@ -274,6 +276,8 @@ def measure(
     else:
         if landmarker is None:
             landmarker, fallback_reason = _default_landmarker()
+        if landmarker is not None and not mediapipe_available():
+            landmarker, fallback_reason = None, "requires mediapipe<0.10.34"
         if landmarker is not None:
             extractor, signal = lambda fr: _jaw_open(fr, landmarker), "jawOpen"
         elif allow_fallback:

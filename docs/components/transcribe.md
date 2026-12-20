@@ -66,7 +66,7 @@ Best filler/repeat recall and ~30 ms boundaries, but NC weights: never default, 
 
 - **Tier:** core
 - **Licence:** MIT
-- **Pinned:** `4.9.2`  **Update source:** `pypi:ctranslate2`
+- **Pinned:** `4.9.4`  **Update source:** `pypi:ctranslate2`
 - **Repo:** https://github.com/OpenNMT/CTranslate2  **Home:** https://opennmt.net/CTranslate2/
 - **Install:** `pip install 'rushes[asr]' (a dependency of faster-whisper)`
 - **Used by:** transcribe  **Formats:** all  **Hardware:** cpu, cuda

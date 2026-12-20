@@ -18,7 +18,7 @@ Only open tool with a SCREENCAST layout. Layout auto-pick/silent clips still wan
 
 - **Tier:** core
 - **Licence:** MIT
-- **Pinned:** `1.7.8`  **Update source:** `github:Zhouxiaoka/autoclip`
+- **Pinned:** `1.8.0`  **Update source:** `github:Zhouxiaoka/autoclip`
 - **Repo:** https://github.com/Zhouxiaoka/autoclip  **Home:** https://github.com/Zhouxiaoka/autoclip
 - **Install:** `CLI `autoclip produce ... --json`, MCP `uvx autoclip-mcp`; Docker API on 127.0.0.1`
 - **Used by:** shorts  **Formats:** vertical, podcast, talking-head, vlog  **Hardware:** cpu, cuda

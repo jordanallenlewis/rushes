@@ -731,6 +731,15 @@ GATE_HELP: dict[str, GateHelp] = {
         "subtitle within the template's lengths; re-run from graphics.",
         rerun_from="graphics",
     ),
+    "card_reading_time": GateHelp(
+        "A card disappears before its text can be read.",
+        "graphics.hold",
+        "A card shows more characters than a viewer reads in its time at captions.max_cps; qa.json "
+        "info.card_reading_time lists each card, its seconds and the seconds it needs.",
+        "Raise graphics.hold (or the card's own hold), or shorten its title and subtitle; re-run from graphics, or from "
+        "cut for the end card, whose time the cut reserves.",
+        rerun_from="graphics",
+    ),
     "end_card_clear_of_speech": GateHelp(
         "The closing card appears before the last word finishes.",
         "graphics.end_card",

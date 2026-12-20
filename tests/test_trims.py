@@ -1450,3 +1450,18 @@ def test_kept_restarts_cover_the_first_attempt(tmp_path, clean):
         cues = read_artifact(ctx.w("captions.json"), "captions")["cues"]
         assert cues[0]["t0"] <= ow[0][0] + 1 / 30
         assert all(c["t1"] - c["t0"] >= 0.5 for c in cues)
+
+
+@pytest.mark.parametrize(("clean", "keep", "want"), [(True, [], [0, 1]), (False, [], []), (True, [0], [])])
+def test_a_broken_word_leaves_the_captions(tmp_path, clean, keep, want):
+    """#693: the cut records it, so captions and qa agree; a sentence the user keeps stays as said."""
+    from rushes.artifacts import read_artifact
+    from rushes.stages.cut import build_edl
+
+    ctx = make_ctx(tmp_path, timing="asr", **{"captions.clean_repeats": clean})
+    words = read_artifact(ctx.w("words.json"), "words")
+    for w, text in zip(words, "A fi- it's the fifth one. Here we are.".split(), strict=True):
+        w["w"] = text
+    ctx.w("words.json").write_text(json.dumps({"schema": "rushes.words/1", "words": words}))
+    (ctx.take / "edits.json").write_text(json.dumps({"keep": keep}))
+    assert build_edl(ctx).get("caption_dropped_words", []) == want
