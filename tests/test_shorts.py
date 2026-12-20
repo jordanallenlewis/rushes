@@ -972,3 +972,19 @@ def test_a_stale_passed_verdict_never_releases_the_mezzanine(ctx_factory):
         write_artifact(ctx.o("qa.json"), "qa", {"pass": True, "gates": {}, "failed": []})  # stale: an earlier run's
         assert not mezzanine.release_after_run(ctx, states, ok), (values, states, ok)
         assert ctx.w(mezzanine.DIR).is_dir(), (values, states, ok)
+
+
+@ffmpeg_only
+def test_fit_short_inside_hold_clones_original_donor(tmp_path, monkeypatch):
+    from rushes.artifacts import read_artifact, write_artifact
+    from rushes.stages import shorts as shorts_mod
+
+    ctx = _take_ctx(tmp_path, fit="pad")
+    edl = read_artifact(ctx.w("edl.json"), "edl")
+    edl["pieces"][0]["hold"] = [[30, 120]]
+    write_artifact(ctx.w("edl.json"), "edl", edl)
+    graphs = []
+    monkeypatch.setattr(shorts_mod, "encode", lambda _, graph, *args: graphs.append(graph))
+    monkeypatch.setattr(shorts_mod, "_check", lambda *_: None)
+    shorts_mod.render_fit(ctx, 1, 2.0, 3.0, ctx.w("mix.wav"))
+    assert "trim=start_pts=44:end_pts=45,setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop=29" in graphs[0]

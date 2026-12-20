@@ -1,0 +1,1 @@
+Cuts now honor sentence edits, scan partial sentences, and clear stale timeline exports even when a rebuild fails. Redactions follow held frames and camera views, Shorts preserve held shots, and ambience excludes prohibited audio.

@@ -145,3 +145,20 @@ def test_frame_reader_reads_the_clip(tmp_path):
     )
     imgs = frame_reader(160)(clip, [0.2, 1.5])
     assert len(imgs) == 2 and imgs[0].size == (160, 90) and imgs[0].mode == "L"
+
+
+def test_names_in_the_broll_are_read_with_its_text(monkeypatch, tmp_path):
+    """#693: the OCR that finds text under the captions also gives the names that spell them."""
+    import rushes.broll_text as bt
+    import rushes.screen as screen
+    from rushes.stages.captions import _read_broll_text
+
+    clip = tmp_path / "span.mkv"
+    clip.write_bytes(b"x")
+    row = [("from", 0.5, 90), ("ICESat", 0.4, 90), ("Heights", 0.3, 90), ("M0DlS", 0.6, 60)]
+    tokens = [(t, (x, 0.9, 0.05, 0.02), c) for t, x, c in row]
+    monkeypatch.setattr(screen, "tesseract_available", lambda: True)
+    monkeypatch.setattr(screen, "ocr_boxes", ocr_of(tokens))
+    monkeypatch.setattr(bt, "frame_reader", lambda: lambda path, seconds: [Image.new("L", (W, H))])
+    text, names = _read_broll_text([{"out0": 0.0, "out1": 2.0, "clip": str(clip)}])
+    assert names == ["ICESat"] and len(text[0]) == 4
