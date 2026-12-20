@@ -212,6 +212,11 @@ def faster_whisper(req: AsrReq, ctx: EngineCtx) -> AsrRes:
     ctx.log(f"faster-whisper {req.model}{f'@{pin[:8]}' if pin else ' (unpinned)'} on {device}/{ctype}")
     from ..stages.transcribe import _quiet_hub  # noqa: PLC0415  (no HF_TOKEN nag while the model loads)
 
+    # Seed before CT2 creates its worker threads. Keep Whisper's temperature fallback for difficult windows.
+    with contextlib.suppress(ImportError):
+        from ctranslate2 import set_random_seed  # noqa: PLC0415
+
+        set_random_seed(42)
     with _quiet_hub():
         model = _aligned_model_class(WhisperModel)(
             req.model,

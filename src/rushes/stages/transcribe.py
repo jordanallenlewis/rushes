@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import re
+import subprocess
 import sys
 import threading
 import warnings
@@ -573,6 +574,51 @@ def align_ctc(ctx: Ctx, wav16: Path, words: list[dict]) -> list[dict]:
     return out  # in the recogniser's order: align_words keeps the times monotonic
 
 
+def _check_transcript(
+    ctx: Ctx, wav: Path, words: list[dict], engine: str, ctc: bool, vocabulary: list[str]
+) -> tuple[list[dict], list[dict]]:
+    import tempfile  # noqa: PLC0415
+
+    import soundfile as sf  # noqa: PLC0415
+
+    from ..transcript_fit import repair, speech_spans  # noqa: PLC0415
+
+    speech = speech_spans(wav)
+    duration = sf.info(wav).duration
+
+    def decode(start: float, end: float) -> list[dict]:
+        log(f"transcribe: checking speech again from {start:.2f}s to {end:.2f}s")
+        # Fresh window, no disfluency primer. Preserve user vocabulary and the take's time base.
+        context = asr_context(None, vocabulary)
+        with tempfile.TemporaryDirectory(dir=wav.parent) as tmp:
+            clip = Path(tmp) / "voice.wav"
+            samples, rate = sf.read(wav, start=round(start * 16000), stop=round(end * 16000), dtype="int16")
+            sf.write(clip, samples, rate)
+            try:
+                if engine == "faster-whisper":
+                    new = join_words(faster_whisper(ctx, clip, context=context))
+                else:
+                    new = whisper_cpp(ctx, clip, context=context, dtw=not ctc)
+                if ctc and new:
+                    new = align_ctc(ctx, clip, new)
+            except (StageFailed, subprocess.CalledProcessError) as exc:
+                log(f"transcribe: could not check this section again: {exc}")
+                return []
+        for word in new:
+            for key in ("t0", "t1", "asr_t0", "asr_t1", "gap_t0", "gap_t1"):
+                if key in word:
+                    word[key] += start
+        return new
+
+    result, issues = repair(words, speech, duration, decode)
+    for issue in issues[:5]:
+        message = f"Check the transcript at {issue.start:.2f}–{issue.end:.2f} seconds: {issue.reason}."
+        log(f"transcribe: {message}")
+        ctx.events.notice("warning", message)
+    gaps = [{"t0": p.start, "t1": p.end, "speech_s": p.seconds} for p in issues if p.missing]
+    return result, gaps
+
+
 def _voice_seconds(ctx: Ctx) -> float | None:
     """Duration of the take's voice (the source's end, for a recording that stops mid-sentence), None when unreadable."""
     try:
@@ -656,12 +702,17 @@ def transcribe(ctx: Ctx) -> None:
     words.sort(key=lambda w: w["t0"])  # the recogniser's order; alignment keeps it (never re-sorted after)
     if eng != "whisper.cpp":  # whisper.cpp has already joined its raw tokens, including DTW times
         words = join_words(words)
-    timing = "sidecar" if exact else "asr" if words else "none"
+    gaps: list[dict] = []
     unheard: list[dict] = []
     if amode == "ctc" and words:
         if exact:  # realigning a previous words.json replaces its old alignment and filler gaps
             words = [{k: w[k] for k in ("w", "t0", "t1")} for w in words]
-        words, timing = align_ctc(ctx, wav16, words), "aligned"
+        words = align_ctc(ctx, wav16, words)
+    if eng in ("whisper.cpp", "faster-whisper") and wav16.is_file():
+        words, gaps = _check_transcript(ctx, wav16, words, eng, amode == "ctc", vocabulary)
+    timing = "sidecar" if exact else "asr" if words else "none"
+    if amode == "ctc" and words:
+        timing = "aligned"
         # Possible recogniser insertions stay in canonical words/sentences so cuts and plans protect their original
         # audio. Captions filters the flag from words_out.json (and therefore the packaged description).
         unheard = [{"w": w["w"], "t0": w["asr_t0"], "t1": w["asr_t1"]} for w in words if w.get("unheard")]
@@ -695,6 +746,7 @@ def transcribe(ctx: Ctx) -> None:
             **({"model": faster_whisper_model(ctx)} if eng == "faster-whisper" else {}),
             **({"dtw": _whisper_cpp_dtw(ctx)} if eng == "whisper.cpp" and amode != "ctc" else {}),
             "unheard": unheard,
+            **({"speech_gaps": gaps} if gaps else {}),
             **({"alignment": align_quality(words)} if timing == "aligned" else {}),
             **_align_record(ctx, why),
             **({"ran": ran} if ran else {}),
