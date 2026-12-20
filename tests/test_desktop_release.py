@@ -1,0 +1,74 @@
+"""The desktop workflows: what is signed, where the secrets are, and that nothing unsigned is published (docs/desktop.md)."""
+
+import re
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import desktop_signing as signing  # noqa: E402
+
+WORKFLOWS = ROOT / ".github" / "workflows"
+RELEASE = (WORKFLOWS / "desktop-release.yml").read_text(encoding="utf-8")
+JOBS = yaml.safe_load(RELEASE)["jobs"]
+EVERYTHING = {f"HAS_{n}": "true" for names in signing.GROUPS.values() for n in names}
+
+
+def test_without_secrets_everything_is_skipped_and_nothing_is_wrong():
+    absent = dict.fromkeys(EVERYTHING, "false")
+    for env in ({}, absent):
+        assert signing.plan(env, "") == ({"apple": False, "windows": False, "updates": False, "all": False}, [])
+
+
+def test_with_every_secret_everything_is_signed():
+    signs, problems = signing.plan(EVERYTHING, "a public key")
+    assert problems == [] and all(signs.values())
+
+
+@pytest.mark.parametrize("group", signing.GROUPS)
+def test_half_a_setup_is_an_error(group):
+    name = signing.GROUPS[group][-1]
+    signs, problems = signing.plan({**EVERYTHING, f"HAS_{name}": "false"}, "a public key")
+    assert not signs["all"] and not signs[group]
+    assert any(name in p for p in problems)
+
+
+def test_the_two_halves_of_the_update_key_belong_together():
+    assert any("pubkey" in p for p in signing.plan(EVERYTHING, "")[1])
+    no_private = {k: v for k, v in EVERYTHING.items() if "TAURI" not in k}
+    assert any("private key is not set" in p for p in signing.plan(no_private, "a public key")[1])
+
+
+def test_the_workflow_and_the_docs_name_the_same_secrets():
+    names = {n for group in signing.GROUPS.values() for n in group}
+    assert set(re.findall(r"secrets\.(\w+)", RELEASE)) == names
+    assert set(re.findall(r"HAS_(\w+):", RELEASE)) == names
+    docs = (ROOT / "docs" / "desktop.md").read_text(encoding="utf-8")
+    assert [n for n in sorted(names) if f"`{n}`" not in docs] == []
+
+
+def test_no_other_desktop_workflow_has_a_secret():
+    for name in ("desktop-ci.yml", "desktop-rollout.yml"):
+        assert "secrets." not in (WORKFLOWS / name).read_text(encoding="utf-8")
+
+
+def test_only_a_fully_signed_tag_is_published():
+    assert JOBS["publish"]["if"] == "github.ref_type == 'tag' && needs.plan.outputs.all == 'true'"
+    assert [j for j, job in JOBS.items() if job["permissions"].get("contents") == "write"] == ["publish"]
+    # the secrets are in an environment that only tags use
+    for job in ("plan", "app"):
+        assert JOBS[job]["environment"] == "${{ github.ref_type == 'tag' && 'desktop-signing' || '' }}"
+
+
+def test_the_app_is_built_from_the_releases_own_wheel():
+    wheel = next(s for s in JOBS["wheel"]["steps"] if s.get("name") == "The release's own wheel")
+    assert "gh release download" in wheel["run"] and "sha256sum --check" in wheel["run"]
+    assert any("desktop_stage.py --wheel dist/" in s.get("run", "") for s in JOBS["app"]["steps"])
+    ours = {i["triple"] for i in JOBS["app"]["strategy"]["matrix"]["include"]}
+    import desktop_manifest  # noqa: PLC0415
+
+    assert ours == set(desktop_manifest.PLATFORMS), "latest.json needs a file for each platform"

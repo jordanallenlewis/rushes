@@ -31,8 +31,10 @@ Press **New project** (or `N`):
 3. **Pick a profile**, or **Make your own** by answering a few questions (it is saved for every video after this one).
 4. **Start run**, then watch it stage by stage and review each decision.
 
-In a source checkout, **Try the example** adds the bundled CC0 sample take. The theme switch in the header toggles
-between dark and light.
+In a source checkout, **Try the example** adds the bundled CC0 sample take. The studio is light or dark like your
+system; pick one yourself under **Settings**, **Appearance**.
+
+To use the studio without a terminal, install the [desktop app](../desktop.md): the same studio in its own window.
 
 At the top of a run, the pipeline is a graph built from the stages' real dependencies. Parallel stages share a
 branch, joining again before their dependant; every node says queued, running (with percent, speed and ETA), done,

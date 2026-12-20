@@ -84,8 +84,15 @@ class Run:
         if self.log is None or self.log.closed:
             return self.tail
         fd = self.log.fileno()
-        size = os.fstat(fd).st_size
-        return os.pread(fd, n, max(0, size - n)).decode(errors="replace")
+        at = max(0, os.fstat(fd).st_size - n)
+        if hasattr(os, "pread"):
+            return os.pread(fd, n, at).decode(errors="replace")
+        # Windows has no pread, and the run's process writes at this descriptor's position (they share one open file):
+        # moving it while the run lives would put the next log line in the wrong place, so the tail waits for the end.
+        if not self.done.is_set():
+            return ""
+        os.lseek(fd, at, os.SEEK_SET)
+        return os.read(fd, n).decode(errors="replace")
 
 
 def _locked(outdir: Path) -> RushesError | None:

@@ -108,6 +108,9 @@ machine without any GPU:
 - A worker that is unreachable or refuses the token is logged once (`remote: worker not used (...); ... run locally`)
   and the run stays on this machine.
 - The stage cache key records the same choice (a busy worker keeps its key from its last known health answer).
+- A finished stage stays finished when the worker goes away or comes back: its record keeps the engine, backend,
+  precision and model that were chosen (`chosen` in `state.json`), and a later run uses that record while the engine
+  version, the inputs and your settings are the same. To redo a stage on a worker that appeared later, use `--force`.
 - When the worker is busy and the stage falls back to this machine (possibly to another engine, when the worker's
   engine cannot run here), the result is keyed by what actually ran, and the state record keeps the planned key as
   `planned_key`. While the worker stays busy (a gate answers 503, or the worker's health says `busy` because its
@@ -390,8 +393,11 @@ number that counts; the other rows are CPU seconds summed over threads.
 - The worker checks a request's parameters against the engine's own params schema before it runs anything (an unknown
   key or a bad value is `bad_input`), and refuses a run request body over 8 MB (uploads go through the chunked blob
   endpoint, at most 256 MB a chunk).
-- Request and result types are imported only from `rushes.*`. Result paths must stay inside the job folder, and the
-  client refuses absolute paths or paths containing `..`.
+- The worker's ffmpeg opens a sent video only as a media container (MP4/MOV, MKV/WebM, AVI, MPEG-TS/MTS, MXF, MPEG, DV,
+  WMV, FLV) or an audio file. A list that names other files (HLS, DASH, concat) is refused whatever its name or first
+  bytes, so a request cannot read another file of the worker's computer through one.
+- Request and result types are imported only from `rushes.*`, and a request must be of a type its engine takes. Result
+  paths must stay inside the job folder, and the client refuses absolute paths or paths containing `..`.
 - Bind to a LAN address, restrict `--allow-ip`, and add a firewall rule scoped to the client. On Windows, give the
   worker its own Python interpreter: existing "allow Python" rules created by firewall prompts otherwise open the port
   to the whole network. The firewall matches the interpreter's resolved path: when its folder is a junction or a

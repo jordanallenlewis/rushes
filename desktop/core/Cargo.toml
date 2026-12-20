@@ -1,0 +1,18 @@
+[package]
+name = "rushes-desktop-core"
+description = "What the Rushes desktop app decides: engine supervision, versions, updates, links. No window code."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+serde = { version = "1", features = ["derive"] } # MIT / Apache-2.0
+serde_json = "1"                                 # MIT / Apache-2.0
+
+# A stand-in for `rushes serve`, so the supervision tests run real processes on every platform. Never bundled.
+[[bin]]
+name = "fake-engine"
+path = "fake-engine/main.rs"
+test = false

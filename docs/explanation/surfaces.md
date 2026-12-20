@@ -9,17 +9,18 @@ started in one can be opened in another.
 | **Command line** (`rushes run`, `--json`) | Available | Scripts, batch runs, CI, GPU machines with no screen |
 | **Studio** (`rushes serve`, in your browser) | Available | Watching a run, reviewing decisions, changing the look, signing off |
 | **Your AI agent** (the `rushes` skill, or `rushes mcp`) | Skill available; MCP server is a spike | Asking an agent to run and adjust an edit for you |
-| **Desktop app** | Coming soon: planned, no download yet; [design note](../design/desktop-app.md) | Editing on your own computer every day, without a terminal |
+| **[Desktop app](../desktop.md)** | Coming soon: in development, no download yet | Editing on your own computer every day, without a terminal |
 | **Rushes Cloud** ([rushes.cloud](https://rushes.cloud)) | Hosted, opening soon | People without a GPU, or who want to try it first |
 
 The command line, the studio and the agent skill are the open-source project, free and available now. The desktop app
-is planned for after 1.0 ([roadmap](../ROADMAP.md)). Rushes Cloud is a hosted service run on rented GPUs; it has its
-own mark, the `r` cut out of a cloud, so it is not mistaken for the project ([brand rules](../assets/brand/README.md)).
+is part of it too; its first installers come once they can be signed. Rushes Cloud is a hosted service run on rented
+GPUs; it has its own mark, the `r` cut out of a cloud, so it is not mistaken for the project
+([brand rules](../assets/brand/README.md)).
 
 ## The browser studio is not a website
 
 `rushes serve` runs on your machine. It reads your take folders, uses your GPU and reaches your local models, exactly
-as the command line does. The browser is only the window. So a desktop app would not unlock any editing capability that
+as the command line does. The browser is only the window. So the desktop app has no editing capability that
 the studio lacks: anything that looks at your machine, such as finding a local model, belongs in the engine, where
 every local surface gets it. Only a hosted service cannot see your machine.
 
@@ -33,17 +34,18 @@ every local surface gets it. Only a hosted service cannot see your machine.
 - **For:** the visual review loop with no second install. It also works from a laptop or phone while a GPU machine on
   your network does the work ([how to](../how-to/gui.md)).
 - **Against:** you start it from a terminal, playback is limited to formats your browser can decode, and a page cannot
-  do what an installed app can: start at login, sit in the tray, or watch a folder after you close it.
+  do what an installed app can: start the engine itself, open a folder you drop on it where it is, or tell you that a
+  run ended while you do something else.
 
 ## Desktop app (coming soon)
 
-The plan is a small native shell around the same studio, so there is one interface to maintain.
+A small native window around the same studio. It loads the page from the engine it carries, so the two are always the
+same version ([how](../desktop.md#always-in-sync)).
 
-- **For:** starts with a click; installs the engine and checks the setup on first run; progress in the tray and a
-  notification when a render ends; opens the finished file in its folder; keeps keys in the system keychain; keeps the
-  computer awake during a long render.
-- **Against:** it is tied to the computer it runs on. For the project it means installers, code signing and release
-  tests on three operating systems, which is why it comes after the engine and the studio.
+- **For:** starts with a click; installs the engine and looks for FFmpeg on the first start; opens footage by drop or
+  from the menu; a notification when a run ends; updates itself, engine included.
+- **Against:** it is tied to the computer it runs on, the first start downloads an engine that takes about 2 GB on disk, and closing it stops a run
+  (it asks first). For work on another machine's GPU, use the studio there.
 
 ## Rushes Cloud, hosted (opening soon)
 
@@ -58,5 +60,4 @@ The plan is a small native shell around the same studio, so there is one interfa
 - Already working inside an AI agent: give it the [`rushes` skill](../../skills/README.md).
 - The GPU is in another room: run the studio there and open it from your laptop.
 
-Want to help build the next one? The desktop app starts with the questions in its
-[design note](../design/desktop-app.md#spike-exit-criteria).
+Want to help? What the desktop app still lacks is in its [design](../design/desktop-app.md#what-is-open).

@@ -1,0 +1,206 @@
+# The desktop app
+
+The [studio](how-to/gui.md) in a window of its own, for Windows, macOS and Linux. It starts the engine for you, so you
+need no terminal and no Python. Your footage stays where it is and is never uploaded.
+
+**Status:** in development, not released. The code is complete, but it has not been tried on real Windows, Mac and Linux
+computers yet. The first installers come after that, and after the maintainer has set up [signing](#signing-setup). Until
+then you can [build it yourself](../desktop/README.md), or use the studio in a browser. This page describes the first
+release.
+
+## Install
+
+Take the file for your computer from the [newest release](https://github.com/jordanallenlewis/rushes/releases/latest)
+(`X` is the version):
+
+| Computer | File | How |
+|---|---|---|
+| Windows 10 or 11 | `Rushes-X-windows-x64-setup.exe` | Run it. It installs for you only and asks for no administrator |
+| Mac with Apple silicon, macOS 15 or newer | `Rushes-X-macos-arm64.dmg` | Open it and drag Rushes to Applications |
+| Linux from 2022 or newer (glibc 2.35) | `Rushes-X-linux-x86_64.AppImage` | `chmod +x` it and run it. Updates itself |
+| Debian, Ubuntu | `Rushes-X-linux-x86_64.deb` | `sudo apt install ./Rushes-X-linux-x86_64.deb`. Does not update itself |
+
+There is no app for Intel Macs: several packages the engine needs no longer come for them. On Linux older than
+Ubuntu 24.04 or Debian 13 the optional cut engine `auto-editor` is left out; the default one needs nothing extra.
+
+The first start does three things, each once:
+
+1. It says what it is about to do, and asks whether to look for updates.
+2. It looks for [FFmpeg](https://ffmpeg.org), which reads and writes the video files. If it is missing, the app installs
+   it with winget or Homebrew when you press the button, or shows the command for your Linux.
+3. It downloads the engine: Python, the tools it uses, and Rushes itself. About 2 GB on disk.
+
+Then the studio opens. Projects go to a folder `Rushes` in your videos folder until you open another one.
+
+**Open footage** by dropping a folder on the window, or with File, Open Footage. Files dropped while the studio asks for
+footage go into that project. A notification tells you when a run ends while the window is in the background.
+
+**Links.** `rushes://` opens the app, for example `rushes://take/holiday`. A link only shows a page: it cannot start a
+run or change anything.
+
+## Always in sync
+
+The app, the studio and the engine are one product with one version number, built from one commit. This is the rule:
+
+1. **The app has no studio.** Its window loads the page from the engine, as a browser does. A change in `ui/` is in both
+   without any more work. The only page of the app's own is the start page.
+2. **The app carries its engine:** the very wheel that is published on PyPI for that version, and the exact packages of
+   `uv.lock`. It installs them in a folder of its own and touches no other Python on the computer.
+3. **They update together.** An app update brings the engine of the same release. There is no second update to wait for.
+4. **Each side refuses the wrong other half.** The engine says which API version it speaks and the app says which one it
+   needs. If they do not fit, for example with an engine you installed yourself, the app says which of the two to update
+   and offers the button.
+
+`tests/test_desktop_sync.py` fails when a change breaks this: a studio build in the app, two version numbers, an app and
+an engine that would refuse each other, or other colours on the start page.
+
+**Use your own engine.** The app takes a `rushes` from your PATH when it is exactly the app's version. To use another
+one, for example with GPU packages you added, put its path in `state.json` (in the data folder below) as
+`"engine": "/path/to/rushes"`, or set `RUSHES_DESKTOP_ENGINE`.
+
+## Updates
+
+The app looks for an update soon after the start and every six hours. It downloads it quietly, checks its signature, and
+asks before it restarts. It never interrupts a run. Switch this off in the menu: Look for Updates Automatically. Check
+for Updates in the same menu always works.
+
+The check is one request to GitHub for `latest.json`. It says nothing about you, your computer's name or your videos;
+GitHub sees your IP address, as with any download.
+
+- **New versions arrive in stages.** A release is first offered to a share of the installed apps. Your app draws a random
+  number once, keeps it, and decides by itself when it is its turn. Check for Updates does not wait.
+- **If a new version does not work:** when two starts in a row did not show the studio, the third offers to go back to
+  the version that worked, and that computer does not take the bad one by itself again. If only the new engine fails, the app runs the one from
+  before and tells you.
+- **If the app does not open at all,** it cannot offer that. Install the version before from the
+  [releases page](https://github.com/jordanallenlewis/rushes/releases) over it. Your projects and settings stay.
+- **The `.deb`** is replaced by installing the newer one. The app tells you where it is.
+
+## Uninstall
+
+| Computer | The app | Its data: engine, settings, logs |
+|---|---|---|
+| Windows | Settings, Apps, Rushes, Uninstall | `%LOCALAPPDATA%\cloud.rushes.desktop` |
+| macOS | Drag Rushes from Applications to the Trash | `~/Library/Application Support/cloud.rushes.desktop` and `~/Library/Logs/cloud.rushes.desktop` |
+| Linux | Delete the AppImage, or `sudo apt remove rushes` | `~/.local/share/cloud.rushes.desktop` |
+
+Delete the data folder as well to get its space back. Your projects are in the folders you chose and are not touched.
+
+## What is signed, and how to check it
+
+| File | Signed with | Check it |
+|---|---|---|
+| Windows installer, app and everything in them | A certificate from Microsoft's signing service, with a time stamp | `Get-AuthenticodeSignature .\Rushes-X-windows-x64-setup.exe` in PowerShell says `Valid` |
+| macOS app and disk image | An Apple Developer ID, hardened runtime, notarized by Apple, ticket attached | `spctl --assess --type execute --verbose /Applications/Rushes.app` says `accepted` and `Notarized Developer ID` |
+| All installers | Their SHA-256 in `SHA256SUMS-desktop.txt`, signed with the update key | `sha256sum --check --ignore-missing SHA256SUMS-desktop.txt`, and `minisign -Vm SHA256SUMS-desktop.txt -P KEY` |
+| All installers | A statement by GitHub of the commit and workflow that built them | `gh attestation verify FILE --repo OWNER/rushes`, with the owner from this repository's address |
+| Updates | The update key. The app checks this before it installs anything | by the app |
+
+`KEY` is the second line of what `plugins.updater.pubkey` in
+[tauri.conf.json](../desktop/src-tauri/tauri.conf.json) holds, decoded from base64.
+
+Not signed: `latest.json` itself, the list of versions. Someone who could change it on GitHub could hide an update or
+offer an older one that was signed. They could not make an app install anything that the update key did not sign. The
+engine's packages come from PyPI and each must have the SHA-256 that is written in the signed app.
+
+## Signing setup
+
+For the maintainer, once. Nothing here is in the repository except the public update key. The workflow
+([desktop-release.yml](../.github/workflows/desktop-release.yml)) only names the secrets. With none of them it builds
+unsigned installers and keeps them with the run; with only some of a group it stops and says which are missing. **An
+installer goes on a release only when all three parts below are ready.**
+
+| What to get | Cost | For |
+|---|---|---|
+| [Apple Developer Program](https://developer.apple.com/programs/) | 99 USD a year | macOS: without it the app does not open with a double click |
+| [Azure Trusted Signing](https://azure.microsoft.com/products/trusted-signing), Basic | about 10 USD a month | Windows: the publisher's name instead of "unknown publisher" |
+| An update key | free | Updates, and the checksums |
+
+These prices are from memory and were not checked when this was written. Look at the linked pages before you pay.
+
+### 1. A protected place for the secrets
+
+In the repository's settings, under Environments, create `desktop-signing`. Under deployment branches and tags allow
+only the tag pattern `v*`. Add yourself as a required reviewer if you want to approve each signing. Every secret below
+goes into this environment, not into the repository's own secrets, so no branch and no pull request can read them.
+
+### 2. Updates
+
+```sh
+npm ci --prefix desktop
+node desktop/node_modules/@tauri-apps/cli/tauri.js signer generate -w ~/rushes-update.key
+```
+
+1. Choose a long password. Put the content of `rushes-update.key` into the secret `TAURI_SIGNING_PRIVATE_KEY` and the
+   password into `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`.
+2. Put the content of `rushes-update.key.pub` into `plugins.updater.pubkey` in `desktop/src-tauri/tauri.conf.json` and
+   commit that. It is public.
+3. Keep the key file and the password in two safe places offline, then delete the file. **If the key is lost, no
+   installed app can ever be updated again:** everybody has to install by hand. If it is stolen, whoever has it and can
+   write to the releases can send code to every installed app.
+
+### 3. Apple
+
+1. Join the Apple Developer Program. As an individual your name is shown as the developer; an organisation needs a
+   D-U-N-S number.
+2. In Certificates, Identifiers & Profiles, create a **Developer ID Application** certificate from a request made in
+   Keychain Access. Export it with its key as a `.p12` with a password.
+3. In App Store Connect, under Users and Access, Integrations, create a team key with the role Developer. Download the
+   `.p8`; it can be downloaded once.
+
+| Secret | Content |
+|---|---|
+| `APPLE_CERTIFICATE` | the `.p12`, as `base64 -i certificate.p12` |
+| `APPLE_CERTIFICATE_PASSWORD` | its password |
+| `APPLE_SIGNING_IDENTITY` | `Developer ID Application: NAME (TEAMID)`, as `security find-identity -v -p codesigning` shows it |
+| `APPLE_API_ISSUER` | the issuer ID above the list of keys |
+| `APPLE_API_KEY` | the key's ID |
+| `APPLE_API_KEY_P8` | the text of the `.p8` |
+
+### 4. Windows
+
+**Recommended: Azure Trusted Signing.** Microsoft now also calls it Artifact Signing.
+
+| | Trusted Signing | OV certificate | EV certificate |
+|---|---|---|---|
+| Cost (from memory, please check) | about 10 USD a month | about 200 to 400 USD a year | about 300 to 600 USD a year |
+| Where the key is | Microsoft's hardware, used through a login | a USB token or a paid cloud HSM | the same |
+| Works in GitHub Actions | yes, with no stored password | only with the cloud HSM | only with the cloud HSM |
+| SmartScreen | reputation belongs to the verified identity and carries over to each version | reputation starts at zero with each new certificate | the same: since 2024 EV no longer skips the warning |
+
+No certificate removes the SmartScreen warning on the first day. All of them need some weeks of downloads. Trusted
+Signing is the cheapest, has no key that can be stolen, and keeps its reputation when certificates are renewed.
+
+1. Check that your country and kind of account can use it: for individuals it has been limited to a few countries. If it
+   is not open to you, take an OV certificate with a cloud HSM and change `desktop/scripts/sign-windows.ps1`.
+2. In Azure, create a Trusted Signing account, finish the identity validation, and create a certificate profile of the
+   type Public Trust.
+3. In Entra ID, register an application. Under federated credentials add GitHub Actions with the account
+   that owns this repository, the repository `rushes` and the environment `desktop-signing`. No client secret is needed.
+4. Give that application the role Trusted Signing Certificate Profile Signer on the account.
+5. Choose the version of Microsoft's signing client, the package
+   [Microsoft.Trusted.Signing.Client](https://www.nuget.org/packages/Microsoft.Trusted.Signing.Client) on NuGet.
+   Download it and take its SHA-256. The workflow uses that file and no other.
+
+| Secret | Content |
+|---|---|
+| `AZURE_TENANT_ID` | the directory (tenant) ID |
+| `AZURE_CLIENT_ID` | the application (client) ID |
+| `AZURE_SIGNING_ENDPOINT` | the account's address, for example `https://eus.codesigning.azure.net` |
+| `AZURE_SIGNING_ACCOUNT` | the account's name |
+| `AZURE_SIGNING_PROFILE` | the certificate profile's name |
+| `AZURE_SIGNING_CLIENT_VERSION` | the version of the package from step 5 |
+| `AZURE_SIGNING_CLIENT_SHA256` | its SHA-256 |
+
+### 5. Try it, then release
+
+1. Commit `desktop/Cargo.lock`. The Desktop CI run offers it as the file `desktop-cargo-lock`.
+2. Run Desktop release by hand on a branch. It builds all four installers unsigned and publishes nothing.
+3. Tag a release candidate. Its installers are signed and attached, and no installed app is offered a pre-release.
+4. From then on every release starts the workflow by itself. It offers the new version to 10 percent of the installed
+   apps. Widen that with the workflow Desktop rollout: 50, then 100. **To call a version back, set it to 0.** That stops
+   new updates to it; computers that already have it go back by themselves only if it does not start, so publish a fixed
+   version as well.
+
+If a desktop release fails, the rest of the release is not affected. Start it again alone:
+`gh workflow run desktop-release.yml --ref vX.Y.Z`.

@@ -1,0 +1,1 @@
+The studio follows the light or dark setting of your system, and **Settings**, **Appearance** picks one for good. The choice, and the autonomy level, now survive a restart of `rushes serve` on another port.

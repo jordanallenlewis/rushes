@@ -12,12 +12,18 @@ import os
 import secrets
 import socket
 import sys
+import threading
+from collections.abc import Callable
 from pathlib import Path
 
-from ..contract import RushesError
+from .. import __version__
+from ..contract import RushesError, emit, envelope
 from ..util import user_data_dir
+from . import spec
 from .guard import TOKEN_BYTES, allowed_hosts, check_bind, is_lan
 from .tokens import load_or_create
+
+SUPERVISED_GRACE_S = 2  # how long a supervised server waits for open connections (event sockets) when it stops
 
 
 def token_path(root: Path) -> Path:
@@ -63,8 +69,43 @@ def _qr(url: str) -> None:
     segno.make(url, error="l").terminal(out=sys.stderr, compact=True)
 
 
+def refuse_supervisor(api: int) -> dict | None:
+    """The error envelope for a supervising program that speaks serve API ``api``; None when this server takes it.
+    ``data.update`` names the old side: ``engine`` (this program) or ``app`` (the caller)."""
+    if spec.API_MIN <= api <= spec.API:
+        return None
+    old = "engine" if api > spec.API else "app"
+    takes = str(spec.API) if spec.API_MIN == spec.API else f"{spec.API_MIN} to {spec.API}"
+    err = RushesError(
+        "usage",
+        f"the app speaks serve API {api}, and rushes {__version__} takes {takes}",
+        fix="update Rushes (the engine)" if old == "engine" else "update the Rushes app",
+    )
+    return envelope("serve", False, {"update": old, "api": spec.API, "api_min": spec.API_MIN, "version": __version__}, err)
+
+
+def stop_at_eof(fd: int, stop: Callable[[], None]) -> threading.Thread:
+    """Call ``stop`` once ``fd`` (a pipe) ends. The supervisor holds the other end: it closes it to stop the server, and
+    the system closes it when the supervisor dies, so no server outlives its app on any platform."""
+
+    def watch() -> None:
+        try:
+            while os.read(fd, 4096):
+                pass
+        except OSError:
+            pass  # a broken pipe has ended too
+        stop()
+
+    t = threading.Thread(target=watch, name="supervisor", daemon=True)
+    t.start()
+    return t
+
+
 def serve(args) -> int:  # noqa: ANN001
     host = check_bind(args.host)  # standard library only: a refused address is refused even without the extra
+    supervised = args.supervised is not None
+    if supervised and (refused := refuse_supervisor(args.supervised)):
+        return emit(refused, compact=True)
     _need_extra()
     import uvicorn  # noqa: PLC0415
 
@@ -84,13 +125,15 @@ def serve(args) -> int:  # noqa: ANN001
         raise RushesError("usage", f"cannot bind {host}:{args.port} ({e.strerror})", fix="pick another --port, or 0") from None
     sock.listen(64)
     port = sock.getsockname()[1]
-    token = server_token(root, new=args.new_token)
+    # Supervised: a token for this launch only. It is never written down, and the root's saved token is left alone, so a
+    # browser that is open on the same root keeps working.
+    token = secrets.token_urlsafe(TOKEN_BYTES) if supervised else server_token(root, new=args.new_token)
     hp = f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
     url = f"http://{hp}/?t={token}"
     cfg = Config(
         root=root,
         token=token,
-        token_file=token_path(root),
+        token_file=None if supervised else token_path(root),
         hosts=allowed_hosts(host, port),
         port=port,
         ui_dir=ui_dir(args.ui),
@@ -99,9 +142,11 @@ def serve(args) -> int:  # noqa: ANN001
     app = build_app(cfg)
     lan = is_lan(host)
     ready = {"url": url, "token": token, "port": port, "host": host, "root": str(root), "pid": os.getpid(), "lan": lan}
+    ready |= {"api": spec.API, "api_min": spec.API_MIN, "version": __version__}
     sys.stdout.write(json.dumps(ready) + "\n")
     sys.stdout.flush()
-    print(f"rushes serve: {url}", file=sys.stderr)
+    # A supervisor keeps stderr in a log file, so the token stays out of it.
+    print(f"rushes serve: {url.partition('?')[0] if supervised else url}", file=sys.stderr)
     if lan:
         print(
             "WARNING: rushes serve is listening on your local network. It is for a trusted LAN only: never forward this\n"
@@ -113,6 +158,18 @@ def serve(args) -> int:  # noqa: ANN001
         import webbrowser  # noqa: PLC0415
 
         webbrowser.open(url)
-    server = uvicorn.Server(uvicorn.Config(app, log_level="warning", ws="websockets-sansio", lifespan="on", proxy_headers=False))
+    grace = SUPERVISED_GRACE_S if supervised else None  # an open event socket must not hold up an app that is closing
+    server = uvicorn.Server(
+        uvicorn.Config(
+            app,
+            log_level="warning",
+            ws="websockets-sansio",
+            lifespan="on",
+            proxy_headers=False,
+            timeout_graceful_shutdown=grace,
+        )
+    )
+    if supervised:
+        stop_at_eof(sys.stdin.fileno(), lambda: setattr(server, "should_exit", True))
     server.run(sockets=[sock])
     return 0

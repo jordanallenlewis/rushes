@@ -1,0 +1,100 @@
+"""``rushes serve --supervised``: what the desktop app relies on (docs/desktop.md, "Always in sync")."""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import urllib.error
+import urllib.request
+
+import pytest
+
+from rushes import __version__
+from rushes.cli import build_parser
+from rushes.serve import main as serve_main
+from rushes.serve import runs, spec
+
+pytest.importorskip("uvicorn")
+pytest.importorskip("starlette")
+
+
+def _start(root, data, *flags):  # noqa: ANN001, ANN202
+    env = {**os.environ, "RUSHES_DATA": str(data)}
+    cmd = [sys.executable, "-m", "rushes", "serve", "--root", str(root), "--json", *flags]
+    return subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
+
+
+def _get(ready: dict, path: str, token: str | None) -> int:
+    req = urllib.request.Request(f"http://127.0.0.1:{ready['port']}{path}")
+    if token:
+        req.add_header("Authorization", f"Bearer {token}")
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return r.status
+    except urllib.error.HTTPError as e:
+        return e.code
+
+
+def test_supervised_server_lives_as_long_as_its_stdin(tmp_path):
+    root = tmp_path / "takes"
+    root.mkdir()
+    p = _start(root, tmp_path / "data", "--supervised", str(spec.API))
+    try:
+        ready = json.loads(p.stdout.readline())
+        assert ready["host"] == "127.0.0.1" and ready["port"] > 0 and not ready["lan"]
+        assert (ready["api"], ready["api_min"], ready["version"]) == (spec.API, spec.API_MIN, __version__)
+        assert _get(ready, "/api/runs", ready["token"]) == 200
+        assert _get(ready, "/api/runs", None) == 401
+        p.stdin.close()  # what happens when the app quits, or crashes
+        assert p.wait(timeout=20) == 0
+        assert ready["token"] not in p.stderr.read()  # the app keeps stderr in a log file
+    finally:
+        p.kill()
+        p.wait()
+
+
+def test_supervised_token_is_never_stored(tmp_path):
+    root = tmp_path / "takes"
+    root.mkdir()
+    data = tmp_path / "data"
+    tokens = []
+    for _ in range(2):
+        p = _start(root, data, "--supervised", str(spec.API))
+        tokens.append(json.loads(p.stdout.readline())["token"])
+        p.communicate(timeout=20)  # closes stdin
+    assert tokens[0] != tokens[1]
+    assert not (data / "serve" / "tokens").exists()
+
+
+@pytest.mark.parametrize(("api", "old"), [(spec.API + 1, "engine"), (spec.API_MIN - 1, "app")])
+def test_unsupported_api_is_refused_before_anything_starts(tmp_path, api, old):
+    p = _start(tmp_path, tmp_path / "data", f"--supervised={api}")
+    out, _ = p.communicate(timeout=20)
+    env = json.loads(out.splitlines()[0])  # one line, like the ready line
+    assert p.returncode == 2
+    assert not env["ok"] and env["error"]["kind"] == "usage"
+    assert env["data"] == {"update": old, "api": spec.API, "api_min": spec.API_MIN, "version": __version__}
+    assert "update" in env["error"]["fix"]
+
+
+def test_plain_serve_is_unchanged():
+    assert build_parser().parse_args(["serve"]).supervised is None
+    assert serve_main.refuse_supervisor(spec.API) is None
+
+
+def test_stderr_tail_without_pread(monkeypatch):
+    """Windows: no tail while the run's process may still write at the shared position, the real tail after."""
+    monkeypatch.delattr(os, "pread", raising=False)
+    run = runs.Run("r", "take", "talking-head", "out", [])
+    with tempfile.TemporaryFile() as log:
+        run.log = log
+        log.write(b"x" * 10 + b"the end")
+        log.flush()
+        assert run.stderr_tail() == ""
+        assert log.seek(0, io.SEEK_CUR) == 17
+        run.done.set()
+        assert run.stderr_tail(7) == "the end"

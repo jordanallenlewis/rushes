@@ -21,16 +21,30 @@ rushes serve --root ~/videos --open         # 127.0.0.1, a free port; opens the 
 | `--open` | off | open the default browser on the URL with the token |
 | `--ui DIR` | packaged UI | the built web UI (`index.html` and its assets). Without one, `/` is a placeholder page |
 | `--profile-path DIR` | - | extra profile folders. `<root>/profiles/` is always searched |
+| `--supervised API` | off | for a program that runs the server, such as the [desktop app](#under-the-desktop-app) |
 | `--json` | off | errors as a v1 envelope |
 
 When it is ready, it prints one JSON line on stdout and nothing else:
 
 ```json
-{"url": "http://127.0.0.1:41817/?t=...", "token": "...", "port": 41817, "host": "127.0.0.1", "root": "...", "pid": 1234, "lan": false}
+{"url": "http://127.0.0.1:41817/?t=...", "token": "...", "port": 41817, "host": "127.0.0.1", "root": "...", "pid": 1234, "lan": false, "api": 1, "api_min": 1, "version": "0.3.1"}
 ```
 
-A desktop shell or a script reads this line. Logs and the human URL line go to stderr. Stopping the server (Ctrl-C)
+The desktop app or a script reads this line. Logs and the human URL line go to stderr. Stopping the server (Ctrl-C)
 cancels the runs it started.
+
+### Under the desktop app
+
+`rushes serve --supervised N` is for a program that starts the server and owns it. `N` is the version of this API the
+program speaks.
+
+- The server takes versions `api_min` to `api` and refuses any other before it opens a port: one line of JSON on stdout,
+  an error envelope whose `data.update` is `"engine"` (this Rushes is the old side) or `"app"` (the caller is), and exit
+  code 2. The program checks `api` in the ready line the same way.
+- The token is made for this launch only. It is not written to disk or to stderr, and the root's saved token stays as it
+  is, so a browser that is open on the same root keeps working.
+- The server stops when its standard input closes. The program closes it to quit, and the system closes it when the
+  program crashes, so no server is left behind on any platform.
 
 ## Answers
 
