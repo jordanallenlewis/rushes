@@ -224,3 +224,22 @@ def test_named_pin_is_bumpable(monkeypatch):
     assert deps.check_one(c)["auto_bump"] is True
     other = dict(c, pinned_version="rapidocr 3.10.1; tesseract 5.5.5")
     assert deps.check_one(other)["auto_bump"] is False  # two things in one pin still need a person
+
+
+def test_every_model_with_an_update_source_is_pinned():
+    """A model checked against the Hub (or any source but a mutable URL) names the revision it was tested at, or the
+    update check reports it outdated for ever."""
+    for m in deps.load_models():
+        if (m.get("update_source") or {}).get("type") in ("hf", "github", "pypi"):
+            assert str(m.get("pinned_version", "")).strip(), m["id"]
+
+
+def test_the_nightly_installs_exactly_the_bumped_python_packages():
+    comps = [
+        {"id": "faster-whisper", "update_source": {"type": "pypi", "id": "faster-whisper"}},
+        {"id": "mediapipe-lib", "update_source": {"type": "pypi", "id": "mediapipe"}},
+        {"id": "ffmpeg", "update_source": {"type": "debian", "id": "ffmpeg"}},
+    ]
+    pins = "faster-whisper=1.3.0 ffmpeg=8.0 mediapipe-lib=0.11.1"
+    assert deps.pypi_requirements(pins, comps) == ["faster-whisper==1.3.0", "mediapipe==0.11.1"]
+    assert deps.pypi_requirements("", comps) == []

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import math
 import re
-import shlex
 from typing import Any
 
 from .gatehelp import explain, lookup, plain_detail
@@ -243,7 +242,8 @@ def failed_checks(
                 "fixable": bool(key),
                 "profile_key": key,
                 "fix": explain(gate)[1] if h else None,
-                "command": shlex.join(["rushes", "run", ".", "--profile", profile, "--from", step]) if step else None,
+                # A name alone cannot identify the take, profile search path or output folder.
+                "command": None,
                 "rerun_from": step,
             }
         )

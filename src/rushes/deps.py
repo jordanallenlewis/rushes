@@ -189,6 +189,19 @@ def bump_sets(rows: list[dict]) -> list[dict]:
     return ([one("deps/nightly", safe)] if safe else []) + [one(f"deps/major-{r['id']}", [r]) for r in out if r.get("major")]
 
 
+def pypi_requirements(pins: str, comps: list[dict] | None = None) -> list[str]:
+    """``<package>==<version>`` for each ``<id>=<version>`` pin of a bump set whose component comes from PyPI: the exact
+    set the nightly installs on top of uv.lock, so the suite tests what the branch publishes and nothing else."""
+    by = {c["id"]: c for c in (comps if comps is not None else load())}
+    out = []
+    for pin in pins.split():
+        cid, _, version = pin.partition("=")
+        src = (by.get(cid) or {}).get("update_source") or {}
+        if src.get("type") == "pypi" and version:
+            out.append(f"{src.get('id') or cid}=={version}")
+    return out
+
+
 def model_component(m: dict) -> dict:
     """A ``models:`` entry seen as a component for the update check. Its pin is the revision named in
     ``update_source`` (``pinned_version``) or, for a mutable URL (``url-size``), the recorded file size. Never bumped

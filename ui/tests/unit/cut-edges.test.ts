@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { dragEdge } from '../../src/lib/cutEdges';
+import { dragEdge, alignedCuts } from '../../src/lib/cutEdges';
 import { changesFrom, isDecisionChange, withChanges } from '../../src/lib/changes';
 import type { CutEntry, RemovedEntry, ReviewPack } from '../../src/lib/types';
 
@@ -90,4 +90,13 @@ describe('the shared cut-edge cases', () => {
       });
     }
   });
+});
+
+it('blocks cut drags until the pack matches the refreshed timeline', () => {
+  const pieces = [first, second];
+  expect(alignedCuts(pack, pieces)).toEqual(pieces);
+  expect(alignedCuts(null, pieces)).toBeNull();
+  expect(alignedCuts(pack, [second])).toBeNull();
+  expect(alignedCuts(pack, [first, { ...second, src0: 5 }])).toBeNull();
+  expect(alignedCuts(pack, [first, { ...second, sids: [3] }])).toBeNull();
 });

@@ -255,3 +255,105 @@ def test_feedback_apply_logs_notes_per_profile_and_proposes_on_the_third_video(t
     assert [v["repeat_rate"] for v in log["videos"].values()] == [0.0, 1.0, 1.0]
     rc, env = _cli(capsys, "feedback", "apply", str(take), "--out", str(run), *args, "--dry-run")
     assert env["data"]["repeats"] == rep and read_artifact(fb.notes_log_path("mine"), "notes_log") == log
+
+
+def test_negated_edits_do_not_remove_content():
+    assert notes.intent("do not cut this") == "keep_this"
+    for text in ("don't remove the music", "do not hide this caption", "don't drop the zoom"):
+        result = _apply(*_fixed(), _n(text))
+        assert result["notes"][0]["status"] == "needs_pick"
+        assert not result["changes"]
+
+
+def test_sentence_containment_precedes_tolerance():
+    pack = {"cuts": [{"out0": 0, "out1": 2, "src0": 0, "sids": [1, 2]}]}
+    sentences = [{"id": 1, "t0": 0, "t1": 1}, {"id": 2, "t0": 1, "t1": 2}]
+    assert notes.resolve(_n("cut this", 1.01), pack, sentences, BASE.get)["cut"] == [2]
+
+
+def test_always_batch_is_atomic_on_late_layout_error(tmp_path):
+    from rushes.contract import RushesError
+
+    path = tmp_path / "mine.toml"
+    original = "cut = { max_pause = 0.6 }\n" + PROFILE.split("[cut]")[0]
+    path.write_text(original)
+    profile = profiles.load("mine", extra=[str(tmp_path)])
+    batch = [{"key": k, "value": v, "note": _n("test")} for k, v in [("captions.size", 0.04), ("cut.max_pause", 0.4)]]
+    with pytest.raises(RushesError):
+        fb.write_always(profile, batch, tmp_path)
+    assert path.read_text() == original
+
+
+def test_always_keeps_parent_locks(tmp_path):
+    (tmp_path / "parent.toml").write_text('locks = ["sound.music"]\n' + PROFILE)
+    (tmp_path / "mine.toml").write_text('extends = "parent"\n')
+    profile = profiles.load("mine", extra=[str(tmp_path)])
+    fb.write_always(profile, [{"key": "captions.size", "value": 0.04, "note": _n("smaller captions")}], tmp_path)
+    assert profiles.load("mine", extra=[str(tmp_path)]).get("locks") == ["captions.size", "sound.music"]
+
+
+def test_dry_run_previews_always_note(tmp_path, capsys):
+    from rushes.cli import main
+
+    take, run, _ = _synthetic_run(tmp_path)
+    (take / "feedback.json").write_text(json.dumps(_doc(notes=[_n("bigger captions", scope="always")])))
+    assert main(["feedback", "apply", str(take), "--out", str(run), "--dry-run"]) == 0
+    assert "would lock" in capsys.readouterr().out
+    assert not (run / "feedback_log.json").exists()
+
+
+def test_note_history_hides_take_paths_including_legacy_keys(tmp_path):
+    log, _ = notes.record({}, str(tmp_path / "one"), [_n("no music")], "d")
+    legacy = {"videos": {str(tmp_path / "one"): next(iter(log["videos"].values()))}}
+    new, report = notes.record(legacy, str(tmp_path / "two"), [_n("no music")], "d")
+    assert report["rate"] == 1
+    assert str(tmp_path) not in json.dumps([log, new, report])
+
+
+def test_profile_log_locked_for_read_modify_write(tmp_path, monkeypatch, capsys):
+    from contextlib import contextmanager
+
+    from rushes import cache
+
+    take, run, _ = _synthetic_run(tmp_path)
+    (take / "feedback.json").write_text(json.dumps(_doc(notes=[_n("no music")])))
+    lock = cache.file_lock
+    held = set()
+
+    @contextmanager
+    def track(path):
+        with lock(path):
+            held.add(path)
+            yield
+            held.remove(path)
+
+    monkeypatch.setattr(cache, "file_lock", track)
+    record = notes.record
+    during = []
+
+    def observe(*args):
+        during.extend(held)
+        return record(*args)
+
+    monkeypatch.setattr(notes, "record", observe)
+    assert _cli(capsys, "feedback", "apply", str(take), "--out", str(run), "-p", "talking-head")[0] == 0
+    assert fb.notes_log_path("talking-head").with_suffix(".lock") in during
+
+
+@pytest.mark.parametrize("scope", ["always", "video"])
+def test_agent_feedback_stays_in_take(tmp_path, capsys, monkeypatch, scope):
+    take, run, _ = _synthetic_run(tmp_path)
+    profile = tmp_path / "mine.toml"
+    profile.write_text(PROFILE)
+    log = tmp_path / "global.json"
+    monkeypatch.setattr(fb, "notes_log_path", lambda name: log)
+    monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
+    doc = _doc(notes=[{"t": 1.0, "text": "captions are too big", "scope": scope}])
+    (take / "feedback.json").write_text(json.dumps(doc))
+    rc, env = _cli(capsys, "feedback", "apply", str(take), "--out", str(run), "-p", str(profile))
+    assert profile.read_text() == PROFILE and not log.exists()
+    if scope == "always":
+        assert rc == 2 and "always" in env["error"]["message"]
+        assert not (run / "feedback_log.json").exists()
+    else:
+        assert rc == 0 and (take / "edits.json").exists()

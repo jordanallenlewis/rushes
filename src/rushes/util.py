@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import json
 import os
 import re
@@ -10,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import time
+import urllib.parse
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Iterable
@@ -238,3 +240,13 @@ def remove_stale_temps(folder: Path) -> int:
             p.unlink(missing_ok=True)
             removed += 1
     return removed
+
+
+def is_loopback(url: str) -> bool:
+    host = (urllib.parse.urlsplit(url).hostname or "").lower()
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
