@@ -1353,8 +1353,16 @@ def build_edl(
         edl["scan_dropped"] = scan_dropped  # the scan rebuilds when its drops differ from these
     if removed:
         edl["trimmed_words"] = sorted(removed)  # word-level trims (work/trims.json): captions leave these words out
-    if dropped := trimlib.caption_only(found) - set(removed):
-        edl["caption_dropped_words"] = sorted(dropped)  # fillers the cut could not take out: the captions still do
+    clean = ctx.p("captions.clean_repeats", True)
+    protected = {i for i, sid in sent_of.items() if sid in keep_ids}
+    dropped = trimlib.caption_only(
+        found, words, clean_repeats=clean, protected=protected, lang=str(ctx.p("transcribe.language", "en"))
+    )
+    if clean and english and eng == "words" and ctx.p("cut.repeats") == "remove":
+        dropped.update(trimlib.repeated_auxiliaries(words, found, sent_of, kept - keep_ids))
+    dropped.difference_update(removed)
+    if dropped:
+        edl["caption_dropped_words"] = sorted(dropped)
     write_artifact(ctx.w("edl.json"), "edl", edl)
     joins = trim_joins(pieces, [(t["cut0"], t["cut1"]) for t in found if t["action"] == "cut"])
     share = aligned_share(words)
@@ -1452,6 +1460,7 @@ def end_card_hold(ctx: Ctx) -> float:
     version=5,
     reads=[
         "cut",
+        "captions.clean_repeats",
         "audio.joins",
         "audio.crossfade_ms",
         "plan.chapter_min_gap",

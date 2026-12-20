@@ -23,7 +23,7 @@ import math
 import re
 from collections import Counter
 from collections.abc import Callable, Collection, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from fractions import Fraction
 from pathlib import Path
 
@@ -403,8 +403,12 @@ def output_words(words: list[dict], pieces: list[dict], trimmed: set[int] | froz
     """[[t0, t1, text]] in output time for every word at least half inside kept pieces (timeline.words_in_pieces),
     except possible recogniser insertions (``unheard``) and words a word-level trim removed (the EDL's
     ``trimmed_words``). Canonical words and sentences keep ``unheard`` candidates so they cannot change the cut."""
-    words = [w for k, w in enumerate(words) if not w.get("unheard") and int(w.get("i", k)) not in trimmed]
-    ow = [[t0, t1, w] for t0, t1, w in words_in_pieces(words, from_dicts(pieces))]  # to the microsecond (timeline)
+    kept = [w for k, w in enumerate(words) if not w.get("unheard") and int(w.get("i", k)) not in trimmed]
+    return _punctuate(words_in_pieces(kept, from_dicts(pieces)))
+
+
+def _punctuate(ow: list[list]) -> list[list]:
+    """Infer sentence breaks only after accounting for the sound of repeated words."""
     for i, w in enumerate(ow[:-1]):  # a word before a long break (cut tail) closes the sentence
         if ow[i + 1][0] - w[1] > 1.0 and not re.search(r"[.?!,;:…]$", w[2]) and ow[i + 1][2][:1].isupper():
             w[2] += "."
@@ -417,7 +421,7 @@ def output_words(words: list[dict], pieces: list[dict], trimmed: set[int] | froz
 
 
 def caption_skip(edl: dict) -> set[int]:
-    """Word indices the captions leave out: the words a trim removed (``trimmed_words``) and the fillers the cut had to
+    """Word indices the captions leave out: the words a trim removed (``trimmed_words``) and the fillers or restarts the cut had to
     keep (``caption_dropped_words``: still heard, never written)."""
     return set(edl.get("trimmed_words") or []) | set(edl.get("caption_dropped_words") or [])
 
@@ -486,6 +490,34 @@ def source_indices(words: list[dict], pieces: list[dict], trimmed: set[int] | fr
     ]
 
 
+def caption_stream(words: list[dict], edl: dict, items: list[dict]) -> tuple[list[list], list[int], set[float]]:
+    """Start the surviving copy at the first audible attempt, before chunking and cue timing.
+    Keep the source index of the displayed word. Never reach back across a cut."""
+    skipped = caption_skip(edl)
+    pieces = edl.get("pieces") or []
+    ps = from_dicts(pieces)
+    src = source_indices(words, pieces, skipped)
+    by_i = {int(w.get("i", i)): w for i, w in enumerate(words)}
+    ow = words_in_pieces([by_i[i] for i in src], ps)
+    starts: set[float] = set()
+    dropped = set(edl.get("caption_dropped_words") or [])
+    if dropped:
+        fillers = {i for t in items if t["reason"] == "filler" for i in range(t["w0"], t["w1"] + 1)}
+        for token, i in zip(ow, src):
+            j = i
+            original = token[0]
+            while j - 1 in dropped:
+                j -= 1
+                if j in fillers or j not in by_i:
+                    continue
+                earlier = words_in_pieces([by_i[j]], ps)
+                if earlier and any(p.out0 <= earlier[0][0] <= token[0] < p.out1 for p in ps):
+                    token[0] = earlier[0][0]
+            if token[0] < original:
+                starts.add(token[0])
+    return _punctuate(ow), src, starts
+
+
 def sentence_starts(src_idx: Sequence[int], sentences: Sequence[dict]) -> list[int]:
     """Positions in the output words (``src_idx``: their source indices, ``source_indices``) where a transcript sentence
     starts: the first kept word of every sentence after the first kept one."""
@@ -512,6 +544,10 @@ class Reading:
     hold_s: float = 0.18  # a cue holds this long after its last word when there is room
     chain_s: float = 0.5  # a gap shorter than this closes to gap_frames (back-to-back cues)
     max_late_s: float = 0.25  # a cue never starts more than this after its first word
+    restart_frames: frozenset[int] = frozenset()  # the visible copy must cover the first attempt
+
+    def allowed_delay(self, start: int) -> int:
+        return 0 if start in self.restart_frames else max(0, math.floor(self.max_late_s * self.fps + 1e-6))
 
 
 MERGE_GAP = 1.2  # never merge two cues across a pause longer than this (s)
@@ -940,10 +976,10 @@ def _violation(out: list[list[list]], r: Reading, runtime: float | None) -> int 
     """A cue ``cue_frames`` can show only late (more than ``max_late_s`` after its first word) or as a flash: the
     first such cue of the forward pass, else (the runtime walk-back moved cues earlier to end by the runtime) the last
     cue the walk-back squeezed to a flash, where the crowding at the end starts."""
-    late_f = max(0, math.floor(r.max_late_s * r.fps + 1e-6))
     flash_f = flash_frames(r.fps)
     for k, (f0, f1, _) in enumerate(cue_frames(out, r)):
-        if (k and f0 > round(out[k][0][0] * r.fps) + late_f) or f1 - f0 < flash_f:
+        start = round(out[k][0][0] * r.fps)
+        if (k and f0 > start + r.allowed_delay(start)) or f1 - f0 < flash_f:
             return k
     if runtime is None:
         return None
@@ -1003,13 +1039,14 @@ def cue_frames(
     fps, g = r.fps, r.gap_frames
     fr = lambda t: round(t * fps)  # noqa: E731
     min_f, max_f = math.ceil(r.min_s * fps - 1e-6), math.floor(r.max_s * fps + 1e-6)
-    chain_f, late_f = round(r.chain_s * fps), max(0, math.floor(r.max_late_s * fps + 1e-6))
+    chain_f = round(r.chain_s * fps)
     rt = math.floor(runtime * fps + 1e-6) if runtime is not None else None
     flash_f = flash_frames(fps)
     floor_f = min(flash_f, max(1, rt)) if rt is not None else flash_f  # an edit shorter than a flash: the whole edit
     fs: list[list[int]] = []
     for i, c in enumerate(chunks):
         w0 = fr(c[0][0])
+        late_f = r.allowed_delay(w0)
         if fs:
             p = fs[-1]
             if p[1] + g > w0 + late_f:  # the previous cue would push this one too late: it gives way
@@ -1089,14 +1126,13 @@ def align_to_pictures(fs: list[list[int]], w0s: Sequence[int], changes: Sequence
     both pictures as a phrase. Order and gaps between cues are kept."""
     fps, g = r.fps, r.gap_frames
     sliver = math.floor(PICTURE_SLIVER_S * fps + 1e-6)
-    late_f = max(0, math.floor(r.max_late_s * fps + 1e-6))
     flash_f = flash_frames(fps)
     for b in changes:
         for k, p in enumerate(fs):
             if not p[0] < b < p[1]:
                 continue
             head, tail = b - p[0], p[1] - b
-            if head <= sliver and b <= w0s[k] + late_f and tail >= flash_f:
+            if head <= sliver and b <= w0s[k] + r.allowed_delay(w0s[k]) and tail >= flash_f:
                 if k and fs[k - 1][1] >= p[0] - g:  # back to back: the cue before keeps its picture to the change
                     fs[k - 1][1] = max(fs[k - 1][1], b - g)
                 p[0] = b
@@ -1189,6 +1225,7 @@ def clean_caption_chunks(
     lang: str = "en",
     overrides: list[dict] | None = None,
     cuts: Sequence[float] = (),
+    veto: set[int] | frozenset[int] = frozenset(),
 ) -> tuple[list[list[list]], list[tuple[int | None, int | None]]]:
     """Conservatively collapse English function-word stutters, retaining each cue's original source span.
 
@@ -1218,6 +1255,8 @@ def clean_caption_chunks(
                 and not protected
                 and previous is not None
                 and previous_i is not None
+                and previous_i not in veto
+                and source_i not in veto
                 and source_i == previous_i + 1
                 and n in CLEAN_REPEAT_WORDS
                 and n == trims_mod.norm(previous[2])
@@ -2271,6 +2310,7 @@ def _emphasis_captions(
 @stage(
     "captions",
     version=3,
+    key_values=lambda ctx, values: {**values, "keep": ctx.edits().get("keep", [])},
     reads=["captions", "transcribe.language", "brand_values", "render.width", "render.height", "platforms"],
     inputs=_inputs,
     outputs=["work/words_out.json", "work/captions.ass"],
@@ -2290,25 +2330,24 @@ def captions(ctx: Ctx) -> None:
     edl = read_artifact(ctx.w("edl.json"), "edl")
     words = read_artifact(ctx.w("words.json"), "words") if ctx.w("words.json").exists() else []
     trimmed = caption_skip(edl)  # one word source for the text and its source indices
-    ow = output_words(words, edl["pieces"], trimmed)
+    items = read_artifact(ctx.w("trims.json"), "trims")["items"] if ctx.w("trims.json").exists() else []
+    ow, src_idx, starts = caption_stream(words, edl, items)
     W, H = int(ctx.p("render.width")), int(ctx.p("render.height"))
     cfg = caption_cfg(ctx, W, H)
     C = cfg["captions"]
     ing_ok = ctx.w("ingest.json").exists()
     ing = read_artifact(ctx.w("ingest.json"), "ingest") if ing_ok else None
     fps = output_fps(edl, ing)
-    rules = reading_rules(C, fps)
+    rules = replace(reading_rules(C, fps), restart_frames=frozenset(round(t * fps) for t in starts))
     pieces = from_dicts(edl["pieces"], fps)
     runtime = float(edl.get("runtime") or (pieces[-1].out1 if pieces else 0.0)) or None
     mode = str(C.get("mode", "running"))
-    src_idx = source_indices(words, edl["pieces"], trimmed)
     record = read_artifact(ctx.w("transcribe.json"), "transcribe") if ctx.w("transcribe.json").exists() else {}
     lang = resolved_transcript_language(str(ctx.p("transcribe.language", "en")), record)
 
     def write_caption_words(display: list[list]) -> None:
         # Chunks share ow's tokens. Change punctuation after grouping and stutter removal, before hand edits.
         if lang == "en" and trimmed:
-            items = read_artifact(ctx.w("trims.json"), "trims")["items"] if ctx.w("trims.json").exists() else []
             remove_filler_commas(ow, src_idx, words, trimmed, items)
         write_artifact(ctx.w("words_out.json"), "words_out", display)
 
@@ -2340,12 +2379,16 @@ def captions(ctx: Ctx) -> None:
     spans = chunk_spans(chunks, src_idx)
     legacy_spans = chunk_spans(chunks, legacy_src_idx)
     if C.get("clean_repeats", True):
+        veto = {i for t in items if t.get("why") == "veto" for i in range(t["w0"], t["w1"] + 1)}
+        keep = {int(sid) for sid in ctx.edits().get("keep") or []}
+        veto.update(i for s in sents if s.get("id") in keep for i in range(s["w0"], s["w1"] + 1))
         chunks, spans = clean_caption_chunks(
             chunks,
             src_idx,
             words,
             lang=lang,
             overrides=ov,
+            veto=veto,
             cuts=[p.out1 for p in pieces[:-1]],
         )
     write_caption_words([word for chunk in chunks for word in chunk])
@@ -2453,7 +2496,7 @@ def captions(ctx: Ctx) -> None:
                 accent=C if highlight_mode(C) != "spoken" else None,
                 pictures=pictures,
             ),
-            "reading": asdict(rules),
+            "reading": {k: v for k, v in asdict(rules).items() if k != "restart_frames"},
             "fast": sum("fast" in f for *_, f in times),
             "late": sum("late" in f for *_, f in times),
             "short": sum("short" in f for *_, f in times),

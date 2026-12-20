@@ -299,17 +299,74 @@ def _cand(words: list[dict], reason: str, w0: int, w1: int) -> dict:
 NO_ROOM = ("tight", "unaligned", "min_trim", "min_piece")
 
 
-def caption_only(found: list[dict]) -> set[int]:
-    """Word indices of fillers and single-word repeats the profile removes but the cut kept (``NO_ROOM``): the
-    captions leave them out even though the picture and sound keep them. A longer kept run (a false start) stays in
-    the captions: text that left out seconds of speech would leave a gap the viewer hears filled."""
+def repeated_auxiliaries(words: list[dict], found: list[dict], sent_of: dict[int, int], eligible: set[int]) -> set[int]:
+    """Audio trims protect grammatical doubles ("what it is is"). For captions only, recognise
+    a broken-off progressive auxiliary ("is, is sitting") within one kept sentence."""
+    occupied = {k for t in found for k in range(t["w0"], t["w1"] + 1)}
     return {
-        k
-        for t in found
-        if t.get("action") == "keep" and t.get("why") in NO_ROOM
-        and (t["reason"] == "filler" or (t["reason"] == "repeat" and t["w0"] == t["w1"]))
-        for k in range(t["w0"], t["w1"] + 1)
-    }  # fmt: skip
+        i
+        for i, (a, b, verb) in enumerate(zip(words, words[1:], words[2:]))
+        if a["w"].lower() == "is,"
+        and b["w"].lower() == "is"
+        and norm(verb["w"]).endswith("ing")
+        and b["t0"] - a["t1"] <= 0.3
+        and sent_of.get(i) in eligible
+        and sent_of[i] == sent_of.get(i + 2)
+        and occupied.isdisjoint(range(i, i + 3))
+        and not b.get("unheard")
+    }
+
+
+def caption_only(
+    found: list[dict],
+    words: list[dict] | None = None,
+    *,
+    clean_repeats: bool = True,
+    protected: set[int] | frozenset[int] = frozenset(),
+    lang: str = "en",
+) -> set[int]:
+    """Hide uncut fillers and the first copy of an immediate restart. Compare from the end so a
+    chain of restarts must leave a complete copy on screen. A partial match never loses its tail."""
+    candidates = [t for t in found if t["action"] == "keep" and t.get("why") in NO_ROOM]
+    dropped = {k for t in candidates if t["reason"] == "filler" for k in range(t["w0"], t["w1"] + 1)}
+    if not clean_repeats:
+        return dropped
+    if words is None:  # without the transcript only single repeats are known to match
+        return dropped | {t["w0"] for t in candidates if t["reason"] == "repeat" and t["w0"] == t["w1"]}
+
+    removed = {k for t in found if t["action"] == "cut" for k in range(t["w0"], t["w1"] + 1)}
+    veto = {k for t in found if t.get("why") == "veto" for k in range(t["w0"], t["w1"] + 1)}
+    blocked = protected | veto | removed
+    emphasis = _DOUBLES["en"] - _MARKER_DOUBLES["en"] - {"is"}
+    for t in reversed(candidates):
+        if t["reason"] not in ("repeat", "false_start"):
+            continue
+        a, b = t["w0"], t["w1"] + 1
+        if not blocked.isdisjoint(range(a, b)):
+            continue
+        first = [token for w in words[a:b] for token in tokens(w["w"].replace("’", "'"), lang)]
+        if not first or (first[0] in emphasis and len(set(first)) == 1):
+            continue
+        second: list[str] = []
+        for k in range(b, len(words)):
+            if k in dropped:
+                continue
+            if k in removed or words[k].get("unheard"):
+                break
+            second.extend(tokens(words[k]["w"].replace("’", "'"), lang))
+            if len(second) >= len(first):
+                # Parallel list items can refer to different periods ("and the year
+                # before, and the year before that").
+                parallel = (
+                    first[0] == "and"
+                    and first[-1] in {"before", "after"}
+                    and k + 1 < len(words)
+                    and norm(words[k + 1]["w"]) in {"that", "it"}
+                )
+                if first == second and not parallel:
+                    dropped.update(range(a, b))
+                break
+    return dropped
 
 
 def repeated_ngrams(texts: list[str], lang: str = "en", n_min: int = 3) -> list[dict]:

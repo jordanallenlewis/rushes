@@ -24,7 +24,7 @@ from ..phrases import NEUTRAL_TITLE, human_title, proposal_problems, rules_title
 from ..pipeline import Ctx, StageFailed, stage
 from ..timeline import master_chapters, master_offset_s, master_runtime
 from ..util import log, mmss, norm_words
-from .captions import caption_skip, output_words
+from .captions import caption_stream
 
 DOCTRINE = (
     "Write packaging for a video from its transcript. Titles: 5 variants (curiosity, result, search with the keyword "
@@ -117,7 +117,7 @@ def end_screen_meta(ctx: Ctx, edl: dict) -> dict | None:
 @stage(
     "package",
     reads=["package", "llm", "brand_values", "publish", "lint", "platforms"],
-    inputs=["work/edl.json", "work/words.json", "work/plan.json", "work/graphics.json"],
+    inputs=["work/edl.json", "work/words.json", "work/trims.json", "work/plan.json", "work/graphics.json"],
     outputs=["out/meta.json"],
     writes=["work/copy.json", "work/titles.json", "out/description.txt"],
     mem_gb=0.5,
@@ -127,7 +127,8 @@ def package(ctx: Ctx) -> None:
     """Title variants (scored), description with chapters and links, tags, upload metadata with explicit privacy."""
     edl = read_artifact(ctx.w("edl.json"), "edl")
     words = read_artifact(ctx.w("words.json"), "words") if ctx.w("words.json").exists() else []
-    ow = output_words(words, edl["pieces"], caption_skip(edl))  # captions' words_out, made here
+    items = read_artifact(ctx.w("trims.json"), "trims")["items"] if ctx.w("trims.json").exists() else []
+    ow, _, _ = caption_stream(words, edl, items)
     plan = read_artifact(ctx.w("plan.json"), "plan") if ctx.w("plan.json").exists() else {}
     P = ctx.profile.section("package")
     keywords = plan.get("keywords", [])

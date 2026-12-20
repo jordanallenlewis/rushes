@@ -209,6 +209,61 @@ def asr_plan(ctx: Ctx, engine: str, exact: bool = False) -> tuple[str, str | Non
     return amode, verbatim_prompt(ctx, amode)
 
 
+def _continuation(left: str, right: str) -> bool:
+    """Conservative fallback for word lists without tokenizer boundaries."""
+    if not left or not right:
+        return False
+    if not left[-1].isalnum():
+        return bool(re.fullmatch(r"(?i)(?:[cdjlmnst]|qu|jusqu|lorsqu)['’]", left) and right[0].isalpha())
+    if re.match(r"[-‐‑]\w", right):
+        return right[1].isalpha()
+    if re.fullmatch(r"(?i)n['’]t\W*", right):
+        return left[-1].isalpha()
+    if right.startswith(("'", "’")):
+        return bool(
+            re.fullmatch(r"(?i)['’](?:s|m|d|re|ve|ll|t)\W*", right)
+            or (re.fullmatch(r"(?i)[cdjlmnst]|qu|jusqu|lorsqu", left) and re.match(r"['’]\w", right))
+        )
+    if right.startswith(".") and left[-1].isupper():
+        return bool(re.fullmatch(r"(?:[A-Z]\.)*[A-Z]", left) and re.fullmatch(r"(?:\.[A-Z])+\.?[,;:!?]?", right))
+    return bool(left[-1].isdigit() and re.fullmatch(r"[,.]\d+(?:[,.]\d+)*%?[.,;:!?]?", right))
+
+
+def join_words(words: list[dict]) -> list[dict]:
+    """Combine timed pieces before alignment. Also accept already aligned word lists."""
+    out: list[dict] = []
+    for source in words:
+        word = source.copy()
+        raw = word["w"]
+        word["w"] = raw.strip()
+        space = word.pop("_space", True if raw[:1].isspace() else None)
+        if (
+            not out
+            or space
+            or (space is None and (word["t0"] - out[-1]["t1"] > 0.3 or not _continuation(out[-1]["w"], word["w"])))
+        ):
+            if "i" in word:
+                word["i"] = len(out)
+            out.append(word)
+            continue
+        prev = out[-1]
+        prev["w"] += word["w"]
+        prev["t1"] = max(prev["t1"], word["t1"])
+        if "asr_t0" in prev or "asr_t0" in word:
+            prev.setdefault("asr_t0", prev["t0"])
+            prev["asr_t1"] = max(prev.get("asr_t1", 0), word.get("asr_t1", word["t1"]))
+        if "aligned" in prev or "aligned" in word:
+            prev["aligned"] = bool(prev.get("aligned") and word.get("aligned"))
+        if "placed" in word:
+            prev["placed"] = word["placed"]
+        if not word.get("unheard"):
+            prev.pop("unheard", None)
+        # A filler's gap is not a timing estimate for the combined word.
+        prev.pop("gap_t0", None)
+        prev.pop("gap_t1", None)
+    return out
+
+
 def sentences_from_words(words: list[dict], gap: float = 1.6, end_t: float | None = None) -> list[dict]:
     """End a sentence on . ? ! or on a long pause after at least 4 words (unscripted speech runs on). ``end_t`` (the
     source's duration): a last sentence that runs to it is split at its last long pause (``edges.split_open_tail``), so
@@ -257,7 +312,12 @@ def read_sidecar(p: Path) -> list[dict]:
     if p.suffix == ".json":
         d = jload(p)
         ws = d.get("words", d) if isinstance(d, dict) else d
-        return [{"w": str(w["w"]).strip(), "t0": float(w["t0"]), "t1": float(w["t1"])} for w in ws if str(w["w"]).strip()]
+        fields = ("aligned", "placed", "asr_t0", "asr_t1", "gap_t0", "gap_t1")
+        return [
+            {"w": str(w["w"]), "t0": float(w["t0"]), "t1": float(w["t1"])} | {k: w[k] for k in fields if k in w}
+            for w in ws
+            if str(w["w"]).strip()
+        ]
     words = []
     blocks = re.split(r"\n\s*\n", p.read_text().replace("\r", ""))
     for b in blocks:
@@ -350,21 +410,17 @@ def whisper_cpp(
             tx = t["text"]
             if tx.startswith("[") or not tx.strip():
                 continue
-            if not re.search(r"[A-Za-z0-9]", tx):
-                if words:
-                    words[-1]["w"] += tx.strip()
-                continue
             t0, t1 = t["offsets"]["from"] / 1000, t["offsets"]["to"] / 1000
             at = t.get("t_dtw", -1) if preset else -1
             at = at / 100 if at is not None and at >= 0 else None  # centiseconds, like the other token times
-            if tx.startswith(" ") or not words:
+            if tx[0].isspace() or not words:
                 if at is not None:
                     t0 = max(at, words[-1]["t0"] if words else 0.0)
                     t1 = max(t1, t0 + 0.02)
                 words.append({"w": tx.strip(), "t0": t0, "t1": t1})
             else:  # a later token of the same word ("20" + "23"): its end, never before the word's DTW start
                 words[-1]["w"] += tx
-                words[-1]["t1"] = max(t1, words[-1]["t0"] + 0.02, at + 0.02 if at is not None else 0.0)
+                words[-1]["t1"] = max(t1, words[-1]["t1"], words[-1]["t0"] + 0.02, at + 0.02 if at is not None else 0.0)
     if preset:  # heuristic ends can run past the next word's DTW start
         for a, b in zip(words, words[1:]):
             a["t1"] = max(a["t0"] + 0.02, min(a["t1"], b["t0"]))
@@ -598,9 +654,13 @@ def transcribe(ctx: Ctx) -> None:
         words = []
         log("transcribe: no ASR available; word-based stages fall back to silence detection (install rushes[asr] or whisper.cpp)")
     words.sort(key=lambda w: w["t0"])  # the recogniser's order; alignment keeps it (never re-sorted after)
+    if eng != "whisper.cpp":  # whisper.cpp has already joined its raw tokens, including DTW times
+        words = join_words(words)
     timing = "sidecar" if exact else "asr" if words else "none"
     unheard: list[dict] = []
     if amode == "ctc" and words:
+        if exact:  # realigning a previous words.json replaces its old alignment and filler gaps
+            words = [{k: w[k] for k in ("w", "t0", "t1")} for w in words]
         words, timing = align_ctc(ctx, wav16, words), "aligned"
         # Possible recogniser insertions stay in canonical words/sentences so cuts and plans protect their original
         # audio. Captions filters the flag from words_out.json (and therefore the packaged description).
