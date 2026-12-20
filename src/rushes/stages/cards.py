@@ -252,7 +252,7 @@ def cards(ctx: Ctx) -> None:
             dropped=dropped,
             notice={"message": msg, "fix": INSTALL_FIX},
         )
-        raise StageFailed(msg, fix=INSTALL_FIX)
+        raise StageFailed(msg, fix=INSTALL_FIX, detail="The browser needed to create source cards is unavailable.")
     try:
         engine = ctx.engines.select("graphics")
     except EngineError as e:
@@ -270,7 +270,10 @@ def cards(ctx: Ctx) -> None:
     errors = lint_template(template)
     if errors:
         raise StageFailed(
-            f"template {template} fails the lint: {'; '.join(errors[:5])}", kind="gate_failed", fix="fix the template"
+            f"template {template} fails the lint: {'; '.join(errors[:5])}",
+            kind="gate_failed",
+            fix="fix the template",
+            detail="Check the design selected for the source cards.",
         )
     spec = load_spec(template)
     W, H = int(ctx.p("render.width")), int(ctx.p("render.height"))
@@ -332,7 +335,12 @@ def cards(ctx: Ctx) -> None:
                 shutil.rmtree(scratch, ignore_errors=True)
             expected = card["f1"] - card["f0"]
             if count_frames(clip) != expected:
-                raise StageFailed(f"{clip.name}: source card clip is not {expected} frames", kind="gate_failed")
+                raise StageFailed(
+                    f"{clip.name}: source card clip is not {expected} frames",
+                    kind="gate_failed",
+                    detail="A processed clip no longer matches the length of the original.",
+                    reportable=True,
+                )
             overlay_id = f"source-card-{n:04d}"
             overlays.register(
                 ctx,
@@ -385,5 +393,9 @@ def cards(ctx: Ctx) -> None:
     reason = None if done else "no source material could be captured and rendered"
     _record(ctx, reason, done, dropped, engine=engine.manifest.id, fps=fps)
     if browser_failure:
-        raise StageFailed(f"cards: browser unavailable: {browser_failure}", fix=INSTALL_FIX)
+        raise StageFailed(
+            f"cards: browser unavailable: {browser_failure}",
+            fix=INSTALL_FIX,
+            detail="The browser needed to create source cards is unavailable.",
+        )
     log(f"cards: {len(done)} placed, {len(dropped)} skipped")

@@ -239,7 +239,11 @@ def _ffmpeg(
         ).stdout
     except subprocess.CalledProcessError as e:
         err = (e.stderr or b"").decode(errors="replace").strip()[-400:]
-        raise StageFailed(f"ffmpeg failed in analyze: {err}", fix="check that the rush plays; re-run ingest") from e
+        raise StageFailed(
+            f"ffmpeg failed in analyze: {err}",
+            fix="check that the rush plays; re-run ingest",
+            detail="Check that the main recording plays and shows a picture.",
+        ) from e
     finally:
         if slots is not None:
             slots.release()
@@ -374,18 +378,25 @@ def validate_proxy(path: Path, *, expected_samples: int, fps: float) -> None:
         pts = [float(line.strip().strip(",")) for line in r.stdout.splitlines() if line.strip().strip(",")]
     except (OSError, ValueError, subprocess.CalledProcessError) as e:
         raise StageFailed(
-            f"ffmpeg produced an invalid analyze proxy ({e})", fix="check that the rush plays; re-run ingest"
+            f"ffmpeg produced an invalid analyze proxy ({e})",
+            fix="check that the rush plays; re-run ingest",
+            detail="Check that the main recording plays and shows a picture.",
         ) from e
     if len(pts) != expected_samples:
         raise StageFailed(
             f"ffmpeg produced {len(pts)} analyze samples; expected {expected_samples}",
             fix="check the rush for corrupt frames; re-run ingest",
+            detail="Check that the main recording plays and shows a picture.",
         )
     step = 1.0 / fps
     start = pts[0] if pts else 0.0
     tolerance = max(0.002, step / 50)
     if any(abs((t - start) - i * step) > tolerance for i, t in enumerate(pts)):
-        raise StageFailed("ffmpeg produced irregular analyze sample timestamps", fix="check that the rush plays; re-run ingest")
+        raise StageFailed(
+            "ffmpeg produced irregular analyze sample timestamps",
+            fix="check that the rush plays; re-run ingest",
+            detail="Check that the main recording plays and shows a picture.",
+        )
 
 
 def _proxy(
@@ -417,7 +428,11 @@ def _proxy(
                 out.unlink(missing_ok=True)
                 raise _RestartDecode
         errors.append(f"{dec}: {(r.stderr or '').strip()[-300:]}")
-    raise StageFailed(f"ffmpeg failed in analyze: {'; '.join(errors)[-600:]}", fix="check that the rush plays; re-run ingest")
+    raise StageFailed(
+        f"ffmpeg failed in analyze: {'; '.join(errors)[-600:]}",
+        fix="check that the rush plays; re-run ingest",
+        detail="Check that the main recording plays and shows a picture.",
+    )
 
 
 class _Progress:
@@ -536,7 +551,7 @@ def _decode_rush(
     fps, width = float(ctx.p("analyze.fps")), int(ctx.p("analyze.width"))
     vs = video_stream(probe(rush))
     if vs is None:
-        raise StageFailed(f"{rush.name} has no video stream")
+        raise StageFailed(f"{rush.name} has no video stream", detail="Check that the main recording plays and shows a picture.")
     disp = display_size(rush)
     size = proxy_size(disp, width)
     used: list[str] = []

@@ -100,16 +100,9 @@
         <p class="h">{headline(s.run.current)}</p>
         <p class="sub">The picture appears here when a stage that works on frames starts.</p>
       {:else if s.run.ended}
-        {@const fe = s.run.failed ? s.run.stages[s.run.failed]?.error : null}
-        {@const err = fe ?? s.run.endError}
-        <p class="h">{s.run.ok ? 'Finished' : `Stopped${s.run.failed ? ` at ${s.run.failed}` : ''}`}</p>
+        <p class="h">{s.run.ok ? 'Finished' : 'No preview available'}</p>
         {#if s.run.ok}
           <button class="btn primary" onclick={() => app.go({ view: 'outputs' })}><Icon name="play" />Watch the video</button>
-        {:else if err}
-          <p class="sub err">{err.message}</p>
-          {#if err.fix}<p class="sub">Fix: <code class="mono">{err.fix}</code></p>{/if}
-        {:else}
-          <p class="sub">See the stage marked red above.</p>
         {/if}
       {:else}
         <p class="h">Nothing running</p>
@@ -141,6 +134,4 @@
   .h { font-size: var(--fs-xl); font-weight: 600; }
   .sub { color: var(--c-muted); }
   .spinner { width: 28px; height: 28px; border-radius: 50%; border: 3px solid var(--c-hover); border-top-color: var(--c-running); animation: spin 0.9s linear infinite; margin-bottom: 4px; }
-  .err { color: var(--c-danger); }
-  code { background: var(--c-raised); padding: 2px 6px; border-radius: 6px; font-size: var(--fs-sm); color: var(--c-text); user-select: all; }
 </style>

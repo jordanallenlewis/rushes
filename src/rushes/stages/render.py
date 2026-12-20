@@ -79,7 +79,11 @@ def master_audio(ctx: Ctx, strict: bool = True) -> Path:
         mix = str(read_artifact(rec, "sfx").get("mix") or "")
         if mix.startswith("work/") and mix != "work/mix.wav":
             if strict and not (ctx.outdir / mix).exists():  # never a silent fallback to the master without its SFX
-                raise StageFailed(f"{mix} is missing, but work/sfx.json says the master carries it", fix="rushes run --from sfx")
+                raise StageFailed(
+                    f"{mix} is missing, but work/sfx.json says the master carries it",
+                    fix="rushes run --from sfx",
+                    detail="The finished sound mix is missing. Recreate the sound effects.",
+                )
             return ctx.outdir / mix
     return ctx.w("mix.wav")
 
@@ -146,7 +150,15 @@ def _gate_fail(ctx: Ctx, gate: str, message: str, fix: str) -> None:
     res = {"pass": False, "gates": {gate: False}, "failed": [gate], "warned": [], "info": {gate: message}}
     write_artifact(ctx.o("qa.json"), "qa", res | {"file": str(ctx.o("master.mp4"))})
     ctx.events.gate(gate, False)
-    raise StageFailed(message, kind="gate_failed", fix=fix)
+    raise StageFailed(
+        message,
+        kind="gate_failed",
+        fix=fix,
+        detail="The finished video has an unexpected length."
+        if gate == "render.frame_count"
+        else "The sound and picture end at different times.",
+        reportable=gate == "render.frame_count",
+    )
 
 
 def lead_pad_frames(edl: dict, fps: float) -> int:
@@ -210,7 +222,11 @@ def _bumpers(ctx: Ctx) -> list[tuple[str, Path]]:
         if v:
             p = Path(v).expanduser()
             if not p.exists():
-                raise StageFailed(f"{role} clip not found: {p}", fix=f"fix render.{role} or set it to an empty string")
+                raise StageFailed(
+                    f"{role} clip not found: {p}",
+                    fix=f"fix render.{role} or set it to an empty string",
+                    detail=f"Check that the selected {role} clip is still available.",
+                )
             out.append((role, p))
     return out
 
@@ -247,7 +263,7 @@ def window_path(
     try:  # work/mezz only when a writer is enabled, and only the pieces its manifest lists
         mezz = mezzanine.resolve(ctx, writer, pieces, fps) if writer else {}
     except RushesError as e:
-        raise StageFailed(e.message, fix=e.fix) from None
+        raise StageFailed(e.message, fix=e.fix, detail="Check the video export settings.") from None
     for k, p in enumerate(pieces):
         if p.frames <= 0:
             continue
@@ -259,6 +275,8 @@ def window_path(
                     f"mezzanine {m.name} has {got} frames; piece {k} needs exactly {p.frames}",
                     kind="gate_failed",
                     fix=f"re-run the {writer} stage: every per-piece writer produces f1 - f0 frames at the output rate",
+                    detail="A processed clip no longer matches the length of the original.",
+                    reportable=True,
                 )
             base += held_runs(p.f0, str(m), 0, p.frames, p.hold)
             mezz_used += 1
@@ -317,7 +335,11 @@ def window_path(
         total = round(float(edl["runtime"]) * fps)
         lo, hi = max(0, lo), min(total, hi)
         if hi <= lo:
-            raise StageFailed(f"render range {lo}-{hi} is empty", kind="gate_failed")
+            raise StageFailed(
+                f"render range {lo}-{hi} is empty",
+                kind="gate_failed",
+                detail="Choose a range that includes some of the recording.",
+            )
         selected = (lo, hi)
         windows = [
             Window(max(lo, w.f0) / fps, min(hi, w.f1) / fps, max(lo, w.f0), min(hi, w.f1), w.overlays)
@@ -329,6 +351,7 @@ def window_path(
         raise StageFailed(
             f"render range {selected[0]}-{selected[1]} contains only the configured intro",
             kind="gate_failed",
+            detail="Choose a range that includes some of the recording.",
         )
     parts: list[tuple[Path, int]] = []
     for i, w in enumerate(windows):
@@ -376,6 +399,8 @@ def window_path(
                         f"conformed intro has {n} frames; the EDL planned {planned}",
                         kind="gate_failed",
                         fix="re-run cut so the intro duration and output frame rate are current",
+                        detail="A processed clip no longer matches the length of the original.",
+                        reportable=True,
                     )
                 a, b = intro_frame_range(edl) or (0, 0)
                 k = sum(w.f1 <= a for w in windows)
@@ -463,7 +488,7 @@ def window_path(
                     + ("falling back to CPU" if choice.accel != "cpu" else "no fallback left")
                 )
     if used is None:
-        raise last or StageFailed("delivery encode failed")
+        raise last or StageFailed("delivery encode failed", detail="The finished video could not be saved.")
     ctx.events.progress(fraction=1.0, frames=frames, message="delivery encode")
     result = {
         "encoder": used,

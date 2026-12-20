@@ -76,7 +76,7 @@ from ..caption_band import Band
 from ..contract import RushesError
 from ..exposure import decide as exposure_decide
 from ..exposure import decode_frame, measure_arrays, sample_times
-from ..gatehelp import failure, track_hint
+from ..gatehelp import failure, plain_detail, track_hint
 from ..intro import speech_floor_db
 from ..lint import MIN_FLASH_S, caption_timing, lint_text
 from ..media import count_frames, detect_runs, probe, video_stream
@@ -3363,4 +3363,6 @@ def qa(ctx: Ctx) -> None:
             if heal:
                 ctx._shared["qa_heal"] = heal
         msg, fix = failure("QA", failed, _facts(r), "details: out/qa.json; nothing made from a failing master can be published")
-        raise StageFailed(msg, kind="gate_failed", fix=fix + " Then re-run.")
+        raise StageFailed(
+            msg, kind="gate_failed", fix=fix + " Then re-run.", title="The final check failed", detail=plain_detail(failed[0])
+        )

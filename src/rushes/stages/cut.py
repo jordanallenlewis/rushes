@@ -37,7 +37,7 @@ from ..pipeline import Ctx, StageFailed, stage
 from ..templates import load_spec
 from ..templates import resolve as resolve_template
 from ..timeline import frame_pieces, from_dicts, master_offset_s, planned_bumpers, to_output
-from ..util import jload, jsave, log, run, stderr_of, which
+from ..util import jload, jsave, log, mmss, run, stderr_of, which
 
 CUT_FLAGS = {"retake", "filler", "editor", "fragment", "false_start", "tangent", "aside_to_editor", "scan"}
 
@@ -154,7 +154,10 @@ def highlight_pieces(ctx: Ctx, duration: float, sents: list[dict]) -> list[dict]
 def auto_editor_pieces(src: Path, ctx: Ctx, E: dict, db: float) -> list[dict]:
     if not which("auto-editor"):
         raise StageFailed(
-            'cut engine auto-editor: install it (pip install "rushes[cut]")', kind="missing_tool", fix='pip install "rushes[cut]"'
+            'cut engine auto-editor: install it (pip install "rushes[cut]")',
+            kind="missing_tool",
+            fix='pip install "rushes[cut]"',
+            detail="The selected cutting tool is missing.",
         )
     thr = round(10 ** (db / 20), 4)
     v3 = ctx.w("auto-editor.v3")
@@ -281,7 +284,11 @@ def protect_joins(
                 if v is not None:
                     on = _voice_after(env, v, suffix[0]["t1"], floor + edgelib.VOICED_DB)
             if not i or on - left[i - 1]["t1"] < trimlib.TAIL + 1 / fps:
-                raise StageFailed(f"Stranded hesitation at {suffix[0]['t0']:.2f}s", fix="Keep the complete phrase in edits.json.")
+                raise StageFailed(
+                    f"Stranded hesitation at {suffix[0]['t0']:.2f}s",
+                    fix="Keep the complete phrase in edits.json.",
+                    detail=f"A cut at {mmss(suffix[0]['t0'])} would leave a hesitation on its own.",
+                )
             removed.update(w["i"] for w in suffix)
             left = left[:i]
             # The suffix's sound can start well before its aligned letter onset (an unwritten "uh" run into "and"):
@@ -350,6 +357,7 @@ def protect_joins(
                     raise StageFailed(
                         f"No room for the release of '{last['w']}' at {end:.2f}s",
                         fix="Keep the adjacent phrase in edits.json.",
+                        detail=f"A cut at {mmss(end)} would clip the end of '{last['w']}'.",
                     )
             else:
                 kind = "release"
@@ -534,16 +542,23 @@ def validate(
     E: dict,
     removed: set[int] | None = None,
     trim_spans: list[tuple[float, float]] | None = None,
+    *,
+    details: list[str] | None = None,
 ) -> tuple[list[str], list[str]]:
     """``removed``: indices of words a word-level trim takes out of a kept sentence: none may lie half or more inside
     the pieces, beyond ``rushes.trims.removed_slack`` (two frames, at most a quarter of the word)."""
     removed = removed or set()
     rej, warn = [], []
+    if details is None:
+        details = []
     for a, b in zip(pieces, pieces[1:]):
         if b["src0"] < a["src1"] - 1e-6:
             rej.append(f"pieces overlap at {b['src0']:.2f}s")
-    if any(p["src1"] - p["src0"] < 0.12 - 1e-6 for p in pieces):
+            details.append(f"Two clips overlap at {mmss(b['src0'])}.")
+    short = next((p for p in pieces if p["src1"] - p["src0"] < 0.12 - 1e-6), None)
+    if short:
         rej.append("stutter: a piece shorter than 120 ms")
+        details.append(f"A clip at {mmss(short['src0'])} is too short to play smoothly.")
     for i in sorted(removed):
         w = words[i]
         t0, t1 = trimlib.sound_span(w)
@@ -551,6 +566,7 @@ def validate(
         inside = sum(max(0.0, min(p["src1"], t1) - max(p["src0"], t0)) for p in pieces)
         if d > 0 and inside - trimlib.removed_slack(d) >= 0.5 * d:
             rej.append(f"removed word '{w['w']}' at {w['t0']:.2f}s is at least half inside the pieces")
+            details.append(f"Part of the word '{w['w']}' at {mmss(w['t0'])} would still be audible.")
             break
     S = {s["id"]: s for s in sents}
     tol = max(0.01, float(E.get("frame", 0.0)))  # a frame snap may move an edge by up to one frame
@@ -561,7 +577,9 @@ def validate(
                 continue
             if not any(p["src0"] - tol <= w["t0"] and w["t1"] <= p["src1"] + tol for p in pieces):
                 rej.append(f"sentence {sid} is only partly kept (word '{w['w']}' at {w['t0']:.2f}s)")
+                details.append(f"The cut would leave out part of a phrase at {mmss(w['t0'])}.")
                 break
+    split_word = None
     for p in pieces:
         for b in (p["src0"], p["src1"]):
             for w in words:
@@ -571,7 +589,13 @@ def validate(
                     and any(s["w0"] <= w["i"] <= s["w1"] for s in sents if s["id"] in kept_sids)
                 ):
                     rej.append(f"boundary {b:.2f}s falls inside kept word '{w['w']}'")
+                    if split_word is None:
+                        word = w["w"]
+                        stop = "" if word.endswith((".", "?", "!")) else "."
+                        split_word = f"A cut at {mmss(b)} would land inside the word '{word}'{stop}"
                     break
+    if split_word:
+        details.insert(0, split_word)
     keys, sid_of = E.get("key_sids") or set(), {i: s["id"] for s in sents for i in range(s["w0"], s["w1"] + 1)}
 
     def allowed(w1: dict, w2: dict) -> float:  # a key point's closing pause may be longer (cut.key_pause)
@@ -579,13 +603,14 @@ def validate(
         return max(E["max_pause"], E.get("key_pause", 0.0)) if key else E["max_pause"]
 
     inside = [
-        round(w2["t0"] - w1["t1"], 2)
+        (w1["t1"], round(w2["t0"] - w1["t1"], 2))
         for p in pieces
         for w1, w2 in zip(words, words[1:])
         if p["src0"] <= w1["t1"] and w2["t0"] <= p["src1"] and w2["t0"] - w1["t1"] > allowed(w1, w2) + 0.05
     ]
     if inside:
-        rej.append(f"{len(inside)} pauses above {E['max_pause']}s left inside pieces: {inside[:5]}")
+        rej.append(f"{len(inside)} pauses above {E['max_pause']}s left inside pieces: {[duration for _, duration in inside[:5]]}")
+        details.append(f"A pause at {mmss(inside[0][0])} is longer than the selected limit.")
     runtime = sum(p["src1"] - p["src0"] for p in pieces)
     cpm = (len(pieces) - 1 - trim_joins(pieces, trim_spans)) / max(runtime / 60, 1e-6)  # trim joins: their own count
     if runtime > 60 and cpm > E["max_cuts_per_min"]:
@@ -1150,7 +1175,10 @@ def build_edl(
     kept_words = [w for w in words if sent_of.get(w["i"]) in kept and w["i"] not in removed]
     pieces = drop_slivers(pieces, kept_words, ing["fps"], ing["duration"], forbidden)
     if not pieces:
-        raise StageFailed("the edit is empty (everything was cut); check edits.json, [retakes] and the transcript")
+        raise StageFailed(
+            "the edit is empty (everything was cut); check edits.json, [retakes] and the transcript",
+            detail="The current cuts leave no video to play. Keep a longer section.",
+        )
     if eng == "words" and env is not None and len(pieces) > 1:
         protected = {i for i, sid in sent_of.items() if not english or sid in keep_ids}
         protected.update(i for t in found if t.get("why") == "veto" for i in range(t["w0"], t["w1"] + 1))
@@ -1189,12 +1217,16 @@ def build_edl(
     E["frame"] = 1.0 / max(float(ing["fps"]), out_fps)
     pieces = place(pieces, out_fps)  # no piece with zero output frames
     if not pieces:
-        raise StageFailed("the edit is empty (every kept piece is shorter than one frame)")
+        raise StageFailed(
+            "the edit is empty (every kept piece is shorter than one frame)",
+            detail="The current cuts leave no video to play. Keep a longer section.",
+        )
     total = pieces[-1]["out1"]
+    details: list[str] = []
     if eng == "words":
         spans = [(t["cut0"], t["cut1"]) for t in found if t["action"] == "cut"]
         heard = voiced_words(pieces, words, scenes, env, floor, E["frame"]) if env is not None else words
-        rej, warn = validate(pieces, heard, kept, sents, E, removed, spans)
+        rej, warn = validate(pieces, heard, kept, sents, E, removed, spans, details=details)
     else:
         rej, warn = [], []
         kept = {s["id"] for s in sents if any(p["src0"] - 0.01 <= s["t0"] and s["t1"] <= p["src1"] + 0.01 for p in pieces)}
@@ -1220,13 +1252,20 @@ def build_edl(
     if ctx.p("intro.place", "after_hook") == "after_hook" and intro_file:
         ip = Path(intro_file).expanduser()
         if not ip.exists():
-            raise StageFailed(f"intro clip not found: {ip}", fix="fix render.intro or set it to an empty string")
+            raise StageFailed(
+                f"intro clip not found: {ip}",
+                fix="fix render.intro or set it to an empty string",
+                detail="Check that the selected intro clip is in the project folder.",
+            )
         pr = probe(ip)
         if video_stream(pr) is None:
-            raise StageFailed(f"intro clip has no video stream: {ip}")
+            raise StageFailed(f"intro clip has no video stream: {ip}", detail="Choose an intro clip with playable video.")
         intro_frames = conformed_frame_count(ip, out_fps)
         if intro_frames <= 0:
-            raise StageFailed(f"intro clip has no video frames after conforming to {out_fps:g} fps: {ip}")
+            raise StageFailed(
+                f"intro clip has no video frames after conforming to {out_fps:g} fps: {ip}",
+                detail="Choose an intro clip with playable video.",
+            )
         salience = jload(ctx.w("salience.json")) if ctx.w("salience.json").exists() else None
         pieces, intro = place_intro(
             words, sents, pieces, out_fps, intro_frames, requested="after_hook", salience=salience, energy=env
@@ -1353,6 +1392,9 @@ def build_edl(
     if rej:
         raise StageFailed(
             "EDL rejected by the validator:\n  " + "\n  ".join(rej),
+            title="Rushes could not finish the cut",
+            detail=details[0] if details else "",
+            reportable=True,
             fix="a word is only partly inside the edit: check edits.json keep/cut for that sentence, or raise cut.pre_roll",
         )
     if ctx.p("render.export_timeline", True) and not restricted:  # only a validated, unrestricted EDL is exported

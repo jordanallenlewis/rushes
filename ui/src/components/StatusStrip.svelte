@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { RunSummary, RemedyAction } from '../lib/runState';
-  import { computeLine, failureMeta, phases as phaseViews, remedyCostLine } from '../lib/runState';
+  import { computeLine, costLine, failureMeta, phases as phaseViews } from '../lib/runState';
   import { leadStage, type RunView } from '../lib/runModel';
   import Icon from './Icon.svelte';
   import PhaseBar from './PhaseBar.svelte';
@@ -21,6 +21,37 @@
   const icon = $derived(summary.kind === 'failed' ? 'octagon' : summary.kind === 'needs-you' ? 'person' : summary.kind === 'done' ? 'check' : summary.kind === 'running' || summary.kind === 'starting' ? 'dot-lg' : 'pause');
   let whereOpen = $state(false);
   let whereButton = $state<HTMLButtonElement>();
+  let technical = $state<HTMLDetailsElement>();
+  let reportText = $state<HTMLPreElement>();
+  let copyStatus = $state('');
+  const report = $derived.by(() => {
+    const failure = summary.failure;
+    if (!failure) return '';
+    const t = failure.technical;
+    const settings = failure.remedy ? [...failure.remedy.primary.set, ...(failure.remedy.fallback?.set ?? [])] : [];
+    return [
+      t.stage && `Stage: ${t.stage}`,
+      t.kind && `Kind: ${t.kind}`,
+      t.message,
+      t.fix && `Fix: ${t.fix}`,
+      t.gates.length && `Gates: ${t.gates.join(', ')}`,
+      settings.length && `Config: ${settings.join(', ')}`,
+      failureMeta(failure),
+    ].filter(Boolean).join('\n');
+  });
+
+  async function copyReport() {
+    try {
+      await navigator.clipboard.writeText(report);
+      copyStatus = 'Report copied';
+    } catch {
+      if (technical && reportText) {
+        technical.open = true;
+        getSelection()?.selectAllChildren(reportText);
+        copyStatus = 'Report selected. Use Copy on your device.';
+      }
+    }
+  }
 </script>
 
 <section class="status-strip panel {summary.kind}">
@@ -36,32 +67,34 @@
     </div>
     <div class="timing">
       {#if summary.eta.text}{#if /^estimating/i.test(summary.eta.text)}<small class="unknown">estimating time</small>{:else}<b class="num">{summary.eta.text}</b>{/if}{/if}
-      {#if started && summary.kind !== 'needs-you'}<small>Started {started}{summary.eta.finish ? ` · ${summary.eta.finish}` : ''}</small>{/if}
+      {#if started && summary.kind !== 'needs-you' && summary.kind !== 'failed'}<small>Started {started}{summary.eta.finish ? ` · ${summary.eta.finish}` : ''}</small>{/if}
     </div>
     <button class="details btn ghost" aria-expanded={detailsOpen} onclick={ontoggle} title="Details (G)">Details <Icon name="chevron-down" size={14} /></button>
   </div>
 
   {#if summary.kind === 'failed' && summary.failure}
     <p class="why">{summary.failure.why}</p>
-    <p class="meta num">{failureMeta(summary.failure)}</p>
     {#if summary.failure.remedy}
       <div class="actions">
         <button class="btn primary" disabled={busy || summary.finishing} onclick={() => onremedy(summary.failure!.remedy!.primary)}><Icon name="rerun" />{summary.failure.remedy.primary.label}</button>
         {#if summary.failure.remedy.fallback}<button class="btn" disabled={busy || summary.finishing} onclick={() => onremedy(summary.failure!.remedy!.fallback!)}>{summary.failure.remedy.fallback.label}</button>{/if}
       </div>
-      <p class="cost">{remedyCostLine(summary.failure.remedy.primary, run)}</p>
-      {#if summary.finishing}<p class="finishing">The run is finishing the remaining steps, but this video can't be published. The fix is ready when it ends.</p>{/if}
+      {#if summary.finishing}<p class="finishing">You can try again when the remaining steps finish.</p>{/if}
+      <p class="cost">Rushes reuses finished work that hasn’t changed. {costLine(summary.failure.remedy.primary)}</p>
     {/if}
-    <details class="technical">
+    {#if summary.failure.technical.reportable}
+      <p class="why">If it stops here again, the fault is in Rushes. Copy the report and open an issue.</p>
+      <button class="btn sm" onclick={copyReport}><Icon name="copy" size={14} />Copy report</button>
+    {/if}
+    <p class="meta">Your recording is untouched. Finished steps are kept.</p>
+    <details class="technical" bind:this={technical}>
       <summary>Technical details</summary>
-      <div class="mono">
-        {#if summary.failure.technical.gates.length}<p>Gates: {summary.failure.technical.gates.join(', ')}</p>{/if}
-        {#if summary.failure.remedy}<p>Config: {[...summary.failure.remedy.primary.set, ...(summary.failure.remedy.fallback?.set ?? [])].join(', ') || 'none'}</p>{/if}
-        {#if summary.failure.technical.stage}<p>Stage: {summary.failure.technical.stage}</p>{/if}
-        {#if summary.failure.technical.log}<p>Log: {summary.failure.technical.log}</p>{/if}
-        {#if summary.failure.technical.fix}<p>Server: {summary.failure.technical.fix}</p>{/if}
-      </div>
+      <pre class="mono" bind:this={reportText}>{report}</pre>
+      {#if !summary.failure.technical.reportable}
+        <button class="btn sm" onclick={copyReport}><Icon name="copy" size={14} />Copy report</button>
+      {/if}
     </details>
+    <span role="status">{copyStatus}</span>
   {:else if summary.kind === 'needs-you' && summary.needsYou}
     {#if summary.needsYou.covers}<p class="why">{summary.needsYou.waits} This covers {summary.needsYou.covers}.</p>{:else}<p class="why">{summary.needsYou.waits}</p>{/if}
     {#if summary.needsYou.group}
@@ -112,8 +145,10 @@
   .cost, .finishing { margin-top: var(--s-8); }
   .finishing { color: var(--c-danger); }
   .technical { margin-top: var(--s-16); color: var(--c-muted); font-size: var(--fs-xs); }
+  .failed .btn.sm { margin-top: var(--s-8); }
+  .failed .why { overflow-wrap: anywhere; }
   .technical summary { cursor: pointer; }
-  .technical div { margin-top: var(--s-8); padding: var(--s-8); border-radius: var(--r-sm); background: var(--c-raised); overflow-wrap: anywhere; }
+  .technical pre { white-space: pre-wrap; user-select: text; margin-top: var(--s-8); padding: var(--s-8); border-radius: var(--r-sm); background: var(--c-raised); overflow-wrap: anywhere; }
   .needs-grid { display: grid; grid-template-columns: 1fr auto; gap: var(--s-16); align-items: center; }
   .sign-steps { display: flex; gap: var(--s-8); list-style: none; margin: var(--s-16) 0 0; padding: 0; color: var(--c-muted); font-size: var(--fs-xs); }
   .sign-steps .signed { color: var(--c-success); }
@@ -126,6 +161,8 @@
     .status-strip { padding: var(--s-16); }
     .top { grid-template-columns: minmax(0, 1fr) auto; }
     h1 { font-size: var(--fs-xl); line-height: var(--lh-xl); }
+    .failed .headline-wrap { grid-column: 1 / -1; }
+    .failed .timing { display: none; }
     .timing { grid-column: 1 / -1; text-align: left; }
     .details { position: absolute; right: var(--s-8); bottom: var(--s-8); font-size: 0; min-width: 44px; }
     .needs-grid { display: block; }

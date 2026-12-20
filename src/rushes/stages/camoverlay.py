@@ -486,10 +486,18 @@ def camoverlay(ctx: Ctx) -> None:
     cfg["exposure"] = filter_for(((plan.get("exposure") or {}).get("roles") or {}).get("main"))
     style = str(cfg["style"])
     if style not in C.STYLES:
-        raise StageFailed(f"camoverlay.style {style!r} is unknown", fix=f"use one of {', '.join(C.STYLES)}")
+        raise StageFailed(
+            f"camoverlay.style {style!r} is unknown",
+            fix=f"use one of {', '.join(C.STYLES)}",
+            detail="Choose an available style and corner for the camera view.",
+        )
     corner = str(cfg["corner"])
     if corner not in C.CORNER_VALUES:
-        raise StageFailed(f"camoverlay.corner {corner!r} is unknown", fix=f"use one of {', '.join(C.CORNER_VALUES)}")
+        raise StageFailed(
+            f"camoverlay.corner {corner!r} is unknown",
+            fix=f"use one of {', '.join(C.CORNER_VALUES)}",
+            detail="Choose an available style and corner for the camera view.",
+        )
     ing = read_artifact(ctx.w("ingest.json"), "ingest")
     if not ing.get("cam"):
         bspans = [b for b in load_spans(ctx) if b.get("layout") == "screen+cam"]
@@ -508,7 +516,11 @@ def camoverlay(ctx: Ctx) -> None:
     cam_path, cam_off = placed[0][1], placed[0][2]
     vs = video_stream(probe(cam_path))
     if vs is None:
-        raise StageFailed(f"camoverlay: {cam_path.name} has no video stream", fix="check the camera file; re-run ingest")
+        raise StageFailed(
+            f"camoverlay: {cam_path.name} has no video stream",
+            fix="check the camera file; re-run ingest",
+            detail="Check that the camera recording plays and shows a picture.",
+        )
     col = output_colour(vs)
     fps = output_fps(edl, ing)
     tail_clone = video_tail_clone_frames(ing, role, fps)
@@ -680,7 +692,10 @@ def camoverlay(ctx: Ctx) -> None:
                 if s == "cutout":
                     alpha, alpha_f0, why = matte_asset(ctx, matte, role, k, aa, zz, p.f0, p.frames)
                     if why or alpha is None:
-                        raise StageFailed(f"camoverlay: planned cut-out range {aa}..{zz} has no matte ({why})")
+                        raise StageFailed(
+                            f"camoverlay: planned cut-out range {aa}..{zz} has no matte ({why})",
+                            detail="The outline of the person is missing for part of the video.",
+                        )
                     src["alpha"], src["alpha_f0"] = str(alpha), alpha_f0
                     matte_rec = (matte or {}).get("pieces", {}).get(Path(alpha).stem, {})
                     if matte_rec.get("foreground_flicker") is not None:
@@ -707,7 +722,9 @@ def camoverlay(ctx: Ctx) -> None:
             try:
                 edge = C.render_run(run, cfg, dst)
             except RuntimeError as e:
-                raise StageFailed(f"camoverlay: span {oid}: {e}") from e
+                raise StageFailed(
+                    f"camoverlay: span {oid}: {e}", detail="The camera view could not be added to part of the video."
+                ) from e
             box = (bx / W, by / H, bw / W, bh / H)
             card = (
                 (min(x, geo[s][move["from"]][0]) / W, y / H, (abs(x - geo[s][move["from"]][0]) + w) / W, h / H)
@@ -861,7 +878,9 @@ def _morphs(
             try:
                 C.render_morph(run, dst)
             except RuntimeError as e:
-                raise StageFailed(f"camoverlay: {oid}: {e}") from e
+                raise StageFailed(
+                    f"camoverlay: {oid}: {e}", detail="The camera view could not be added to part of the video."
+                ) from e
             overlays.register(ctx, oid, "camera", a / fps, z / fps, (0.0, 0.0, 1.0, 1.0), dst, Z, layer="base")
             kind = "fade" if card is None or card.get("style") == "cutout" else "morph"
             out.append({"id": oid, "beat": b["id"], "direction": direction, "f0": a, "f1": z, "kind": kind, "clip": str(dst)})
@@ -1002,7 +1021,11 @@ def _broll_cards(ctx: Ctx, cfg: dict, style: str, ing: dict, bspans: list[dict])
     main_path, main_off = placed[0][1], placed[0][2]
     vs = video_stream(probe(main_path))
     if vs is None:
-        raise StageFailed(f"camoverlay: {main_path.name} has no video stream", fix="check the main file; re-run ingest")
+        raise StageFailed(
+            f"camoverlay: {main_path.name} has no video stream",
+            fix="check the main file; re-run ingest",
+            detail="Check that the main recording plays and shows a picture.",
+        )
     col = output_colour(vs)
     fps = output_fps(edl, ing)
     tail_clone = video_tail_clone_frames(ing, role, fps)
@@ -1142,7 +1165,9 @@ def _broll_cards(ctx: Ctx, cfg: dict, style: str, ing: dict, bspans: list[dict])
         try:
             edge = C.render_run(run, cfg, dst)
         except RuntimeError as e:
-            raise StageFailed(f"camoverlay: span {oid}: {e}") from e
+            raise StageFailed(
+                f"camoverlay: span {oid}: {e}", detail="The camera view could not be added to part of the video."
+            ) from e
         box = (bx / W, by / H, bw / W, bh / H)
         card = (x / W, y / H, w / W, h / H)
         shown_corner = C.normalise_corner(c)

@@ -20,7 +20,7 @@ from ..detect import PII, gitleaks, luhn, scan_text  # noqa: F401 - the text det
 from ..pipeline import TAKE_EDITS, Ctx, StageFailed, stage
 from ..privacy import transcript_digest
 from ..timeline import from_dicts, video_offset_s
-from ..util import log, run, stderr_of
+from ..util import log, mmss, run, stderr_of
 
 # OCR samples of each kept piece (`sample_times`): its first and last frame, a frame every ``[scan] ocr_step`` seconds
 # (default 3), and a frame after every picture change (a scroll, pan, zoom or cut-away: `scene_times`). A hit stands
@@ -222,12 +222,14 @@ def build_redactions(ctx: Ctx, edl: dict, hits: list[dict], blur_hits: bool) -> 
                 f"edits.json redact[{i}]: {bad}",
                 fix='each redact entry is {"rush": "main", "t0": s, "t1": s, "x": 0..1, "y": 0..1, "w": 0..1, "h": 0..1} '
                 "with t1 after t0 and the box inside the frame",
+                detail="Check the area and time selected for hiding private information.",
             )
         role = _role(str(r["rush"]), roles)
         if role is None:
             raise StageFailed(
                 f"edits.json redact[{i}]: rush {r['rush']!r} is not a picture rush of this take",
                 fix=f"name one of: {', '.join(role for role, _, _ in roles)}",
+                detail="Choose a recording in this project for the area to hide.",
             )
         add((r["t0"], r["t1"]), {k: float(r[k]) for k in "xywh"}, role, origin="edits")
     if blur_hits:
@@ -402,6 +404,8 @@ def scan(ctx: Ctx) -> None:
         raise StageFailed(
             f"{len(review)} secret/personal-data hit(s) in the kept edit. Add the sentence ids to edits.json "
             f'{{"cut": [...]}} in the take folder (or set [scan] on_hit = "cut"), then re-run. Details: work/scan.json',
+            title="The edit may include private information",
+            detail=f"Check the recording at {mmss(review[0]['src_t'])} before continuing.",
             fix='add the flagged sentence ids to edits.json {"cut": [...]} in the take folder, or set [scan] on_hit = "cut", then re-run',
         )
     log(f"scan: {len(hits)} hit(s), policy {policy}, {len(boxes)} redaction box(es)")

@@ -340,7 +340,11 @@ def _repair_dropouts(path: Path, repairs: dict[int, np.ndarray], fps: float, exp
     try:
         n = write_alpha(tmp, frames(), size, fps, raw=True)
         if n != expected:
-            raise StageFailed(f"matte: dropout repair for {path.stem} gave {n} frames; the piece has {expected}")
+            raise StageFailed(
+                f"matte: dropout repair for {path.stem} gave {n} frames; the piece has {expected}",
+                detail="A processed clip no longer matches the length of the original.",
+                reportable=True,
+            )
         tmp.replace(path)
     finally:
         tmp.unlink(missing_ok=True)
@@ -846,7 +850,11 @@ def _refine_piece(
     n = write_alpha(tmp, refined(), display_size(rush), fps, threads_=enc_t)
     if n != s1 - s0:
         tmp.unlink(missing_ok=True)
-        raise StageFailed(f"matte: refining piece {dst.stem} gave {n} frames; the piece has {s1 - s0}")
+        raise StageFailed(
+            f"matte: refining piece {dst.stem} gave {n} frames; the piece has {s1 - s0}",
+            detail="A processed clip no longer matches the length of the original.",
+            reportable=True,
+        )
     _link(tmp, dst)
     cache.put(key, tmp, meta=dict(worst))
     return False, worst
@@ -903,7 +911,11 @@ def matte(ctx: Ctx) -> None:
     rush_path, offset = (placed[0][1], placed[0][2]) if placed else (Path(ing[role]), 0.0)
     stream = video_stream(probe(rush_path))
     if stream is None:
-        raise StageFailed(f"matte: {rush_path.name} has no video stream", fix="check the camera file; re-run ingest")
+        raise StageFailed(
+            f"matte: {rush_path.name} has no video stream",
+            fix="check the camera file; re-run ingest",
+            detail="Check that the camera recording plays and shows a picture.",
+        )
     out_fps = output_fps(edl, ing)
     tail_clone = video_tail_clone_frames(ing, role, out_fps)
     n_rush = rush_frames(rush_path, out_fps)
@@ -1100,7 +1112,11 @@ def matte(ctx: Ctx) -> None:
                     active_ranges.discard((s0, s1))
                     fill()
                 if int(res.frames) != p.frames:
-                    raise StageFailed(f"matte: piece {key} has {res.frames} alpha frames; the piece has {p.frames}")
+                    raise StageFailed(
+                        f"matte: piece {key} has {res.frames} alpha frames; the piece has {p.frames}",
+                        detail="A processed clip no longer matches the length of the original.",
+                        reportable=True,
+                    )
                 _link(Path(res.alpha), dst)
                 if method != "off":
                     assert cache is not None
@@ -1158,7 +1174,11 @@ def matte(ctx: Ctx) -> None:
                         continue
                     if result.pop("frames") != p.frames:
                         tmp.unlink(missing_ok=True)
-                        raise StageFailed(f"matte: foreground clamp for {key} did not preserve {p.frames} frames")
+                        raise StageFailed(
+                            f"matte: foreground clamp for {key} did not preserve {p.frames} frames",
+                            detail="A processed clip no longer matches the length of the original.",
+                            reportable=True,
+                        )
                     _link(tmp, src)
                     rec.update(result)
                 log(

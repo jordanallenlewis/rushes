@@ -1,5 +1,7 @@
 // Folds the rushes.event/1 stream (docs/reference/events.md) into what the run view shows. Pure: no DOM, no I/O.
-import type { RushesEvent } from './types';
+import type { RushesEvent, FailureText } from './types';
+
+type RunError = FailureText & { kind: string; message: string; fix: string };
 
 export type StageStatus = 'waiting' | 'running' | 'done' | 'failed';
 
@@ -23,7 +25,7 @@ export interface StageView {
   started: number | null;
   frame: { path: string; kind: string; t_out: number | null; seq: number; captioned: boolean } | null;
   previews: { path: string; kind: string; seq: number }[];
-  error: { kind: string; message: string; fix: string } | null;
+  error: RunError | null;
   /** SCHED: the machine lane the stage runs on (`local-cpu`, `local-vaapi`, `worker-5080`), when the API says. */
   lane: string | null;
   /** SCHED: what the stage waits on before it can start (stage names or short reasons); empty when not waiting. */
@@ -60,7 +62,7 @@ export interface RunView {
   ok: boolean | null;
   failed: string | null;
   secs: number | null;
-  endError: { kind: string; message: string; fix: string } | null;
+  endError: RunError | null;
   /** Stages that went on degraded (notice events), newest last; one per stage and message. */
   notices: { stage: string; kind: string; message: string; fix: string | null; t: number }[];
 }
@@ -125,7 +127,7 @@ export function reduce(s: RunView, ev: RushesEvent): RunView {
     next.failed = ev.failed;
     next.secs = ev.secs ?? null;
     next.current = null;
-    if (ev.kind) next.endError = { kind: ev.kind, message: ev.message ?? '', fix: ev.fix ?? '' };
+    if (ev.kind) next.endError = { title: ev.title, detail: ev.detail, reportable: ev.reportable, kind: ev.kind, message: ev.message ?? '', fix: ev.fix ?? '' };
     next.log = log(s, ev, ev.ok ? `run finished in ${fmtSecs(ev.secs ?? 0)}` : `run stopped${ev.failed ? ` at ${ev.failed}` : ''}`);
     return next;
   }
@@ -206,9 +208,9 @@ export function reduce(s: RunView, ev: RushesEvent): RunView {
     }
     case 'error':
       st.status = 'failed';
-      st.error = { kind: ev.kind, message: ev.message, fix: ev.fix };
+      st.error = { title: ev.title, detail: ev.detail, reportable: ev.reportable, kind: ev.kind, message: ev.message, fix: ev.fix };
       if (ev.secs !== undefined) st.secs = ev.secs;
-      next.log = log(s, ev, `${ev.kind}: ${ev.message}`);
+      next.log = log(s, ev, ev.title ?? 'The edit stopped');
       break;
   }
   // Parallel stages can start and finish in any order. Keep `current` on the running stage with the most work left,

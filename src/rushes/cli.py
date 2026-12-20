@@ -153,11 +153,13 @@ def cmd_run(args: argparse.Namespace) -> int:
     f = st["stages"].get(name, {})
     summary["error"] = f.get("error")
     err = RushesError(f.get("kind") or "stage_failed", f.get("error") or "", fix=f.get("fix") or "", stage=name)
+    if human:
+        for field in ("title", "detail"):
+            if f.get(field):
+                print(f[field], file=sys.stderr)
+        print(f"FAILED: {ctx.outdir}\n{name}: {err.message}" + (f"\nfix: {err.fix}" if err.fix else ""), file=sys.stderr)
     if args.json:
-        if human:
-            print(f"FAILED: {ctx.outdir}\n{name}: {err.message}" + (f"\nfix: {err.fix}" if err.fix else ""), file=sys.stderr)
         return emit(envelope("run", False, summary, err, warnings=warns), compact=args.events == "-")
-    print(f"FAILED: {ctx.outdir}\n{name}: {err.message}" + (f"\nfix: {err.fix}" if err.fix else ""), file=sys.stderr)
     return EXIT[err.kind]
 
 

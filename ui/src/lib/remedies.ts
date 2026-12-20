@@ -42,6 +42,14 @@ const STAGE_NAMES: Record<string, string> = {
   shorts: 'the shorts',
 };
 
+export function failureTitle(stage: string | null): string {
+  if (stage === 'matte') return 'Rushes could not separate the subject from the background';
+  if (stage === 'skin') return 'Rushes could not retouch the face';
+  if (stage === 'render') return 'Rushes could not create the finished video';
+  const task = stage && Object.hasOwn(STAGE_NAMES, stage) ? STAGE_NAMES[stage] : 'the edit';
+  return `Rushes could not finish ${task}`;
+}
+
 export function plainStage(name: string): string {
   return STAGE_NAMES[name] ?? name;
 }
@@ -98,21 +106,11 @@ export function remedyFor(failedGates: string[], failedStage: string | null, r: 
     return { primary: action('Re-run the matte', 'matte', [], r, lastSecs), fallback: null };
   }
   const from = failedStage ?? 'qa';
-  const stage = plainStage(from).replace(/^the /, '');
-  return { primary: action(`Retry from ${stage}`, from, [], r, lastSecs), fallback: null };
+  return { primary: action('Try again', from, [], r, lastSecs), fallback: null };
 }
 
-export function costText(secs: number | null): string {
-  if (secs == null || !Number.isFinite(secs)) return 'time unknown';
-  if (secs < 60) return 'under a minute';
-  const minutes = Math.max(1, Math.round(secs / 60));
-  return `about ${minutes} min`;
+export function costLine(action: RemedyAction): string {
+  const secs = action.costSecs;
+  if (secs == null || !Number.isFinite(secs)) return '';
+  return `About ${Math.max(1, Math.round(secs / 60))} min left`;
 }
-
-export function costLine(a: RemedyAction, r: RunView): string {
-  if (!r.order.includes(a.from)) return `time unknown: re-runs ${plainStage(a.from).replace(/^the /, '')} and what follows it.`;
-  const names = stagesFrom(a.from, r).map((name) => name === 'qa' ? 'check' : plainStage(name).replace(/^the /, ''));
-  return `${costText(a.costSecs)}: ${names.join(', ')}. Everything else is reused.`;
-}
-
-export const remedyCostLine = costLine;

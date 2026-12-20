@@ -256,4 +256,7 @@ def package(ctx: Ctx) -> None:
     ctx.o("description.txt").write_text(title + "\n\n" + desc + "\n")
     log(f"package: '{title}' ({len(desc)} chars, {len(tags)} tags, privacy {privacy})")
     if errs or hard:
-        raise StageFailed(f"metadata fails platform rules or lint: {errs + [h[1] for h in hard]}")
+        raise StageFailed(
+            f"metadata fails platform rules or lint: {errs + [h[1] for h in hard]}",
+            detail="Check the title and description against the selected platform’s rules.",
+        )

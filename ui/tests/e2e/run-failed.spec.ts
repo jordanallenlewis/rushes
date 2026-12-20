@@ -7,7 +7,7 @@ test('a failed check explains the problem and sends the named repair', async ({ 
   await page.getByRole('alertdialog').getByRole('button', { name: 'Run again' }).click();
   await expect(page.getByRole('status').filter({ hasText: 'Failed a check' })).toBeVisible({ timeout: 30_000 });
   await expect(page.getByRole('alert')).toContainText('The final check failed');
-  await expect(page.locator('.status-strip')).toContainText('Nothing was published');
+  await expect(page.locator('.status-strip')).not.toContainText('Nothing was published');
   await expect(page.getByRole('button', { name: 'Re-run with softer blur' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Turn blur off and re-run' })).toBeVisible();
   // The body adds only what is new; the headline is not said twice.
@@ -33,3 +33,51 @@ test('a failed check explains the problem and sends the named repair', async ({ 
   await page.getByRole('button', { name: 'Re-run with softer blur' }).click();
   expect((await request).postDataJSON()).toEqual({ profile: 'talking-head', from: 'bokeh', set: ['bokeh.strength=0.3'] });
 });
+
+for (const width of [390, 1440]) {
+  test(`a stopped cut gives a short explanation and one keyboard-accessible report at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const message = "EDL rejected by the validator:\n  sentence 17 is only partly kept (word 'effectively.' at 181.32s)\n  boundary 181.78s falls inside kept word 'effectively.'";
+    const fix = 'check edits.json keep/cut for that sentence, or raise cut.pre_roll';
+    const title = 'Rushes could not finish the cut';
+    const detail = "A cut at 3:01 would land inside the word 'effectively.'";
+    await page.routeWebSocket(/\/api\/events\//, (socket) => {
+      const events = [
+        { type: 'run_start', stage: null, stages: ['ingest', 'cut', 'scan', 'render'], take: 'sample-take', profile: 'talking-head', outdir: '.' },
+        { type: 'start', stage: 'ingest', index: 0, of: 4 },
+        { type: 'done', stage: 'ingest', cache: 'hit', secs: 1 },
+        { type: 'start', stage: 'cut', index: 1, of: 4 },
+        { type: 'error', stage: 'cut', kind: 'stage_failed', title, detail, reportable: true, message, fix, secs: 1 },
+        { type: 'run_end', stage: null, failed: 'cut', ok: false, secs: 2 },
+      ];
+      events.forEach((event, seq) => socket.send(JSON.stringify({ schema: 'rushes.event/1', run: 'cut-test', seq, t: 1000 + seq, ...event })));
+    });
+    await page.goto('#/take/sample-take/talking-head/run');
+    const strip = page.locator('.status-strip');
+    const headline = strip.getByRole('alert');
+    await expect(headline).toHaveText(title);
+    await page.evaluate(() => document.fonts.ready);
+    expect((await headline.innerText()).length).toBeLessThanOrEqual(70);
+    expect(await headline.evaluate(el => el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight))).toBeLessThanOrEqual(3.05);
+    await expect(strip).toContainText(detail);
+    await expect(strip).toContainText('Your recording is untouched. Finished steps are kept.');
+    expect(await page.locator('body').innerText()).not.toMatch(/EDL rejected|time unknown|Nothing was published|cut\.pre_roll/);
+    const retry = strip.getByRole('button', { name: 'Try again' });
+    await expect(retry).toBeEnabled();
+    await strip.locator('button.details').focus();
+    await page.keyboard.press('Tab');
+    await expect(retry).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(strip.getByRole('button', { name: 'Copy report' })).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(strip.locator('summary')).toBeFocused();
+    await page.keyboard.press('Enter');
+    const report = strip.locator('.technical pre');
+    await expect(report).toBeVisible();
+    for (const text of [message, fix, 'Stage: cut']) {
+      expect(await report.textContent()).toContain(text);
+      expect((await page.locator('body').textContent())!.split(text)).toHaveLength(2);
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  });
+}

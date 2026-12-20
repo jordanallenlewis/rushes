@@ -589,7 +589,11 @@ def _bokeh_piece(
             if maps is not None:
                 d = next(maps, None)
                 if d is None:
-                    raise StageFailed(f"bokeh: the depth map of {dst.stem} ends at frame {i}; the piece has {frames}")
+                    raise StageFailed(
+                        f"bokeh: the depth map of {dst.stem} ends at frame {i}; the piece has {frames}",
+                        detail="A processed clip no longer matches the length of the original.",
+                        reportable=True,
+                    )
                 t, near, focus = defocus(resize(d, work), a_s, p["keep_sharp"], focus)
             subject = a_s if near is None else np.maximum(a_s, near)
             plate_frame = plate
@@ -700,10 +704,17 @@ def _bokeh_piece(
     code, err = proc.finish()
     if code != 0:
         tmp.unlink(missing_ok=True)
-        raise StageFailed(f"bokeh: encoding {dst.name} failed: {err[-400:]}")
+        raise StageFailed(
+            f"bokeh: encoding {dst.name} failed: {err[-400:]}", detail="A clip could not be saved with background blur."
+        )
     if n != frames:
         tmp.unlink(missing_ok=True)
-        raise StageFailed(f"bokeh: piece {dst.stem} decoded {n} frames; the piece has {frames}", kind="gate_failed")
+        raise StageFailed(
+            f"bokeh: piece {dst.stem} decoded {n} frames; the piece has {frames}",
+            kind="gate_failed",
+            detail="A processed clip no longer matches the length of the original.",
+            reportable=True,
+        )
     os.replace(tmp, dst)
     changed = _subject_changed(dst, base, b0, frames, fps, alpha, fmt, p, track, t0, budget, tail_clone)
     return {
@@ -905,7 +916,11 @@ def bokeh(ctx: Ctx) -> None:
     rush_path, offset = (placed[0][1], placed[0][2]) if placed else (Path(ing[role]), 0.0)
     vs = video_stream(probe(rush_path))
     if vs is None:
-        raise StageFailed(f"bokeh: {rush_path.name} has no video stream", fix="check the camera file; re-run ingest")
+        raise StageFailed(
+            f"bokeh: {rush_path.name} has no video stream",
+            fix="check the camera file; re-run ingest",
+            detail="Check that the camera recording plays and shows a picture.",
+        )
     out_fps = output_fps(edl, ing)
     tail_clone = video_tail_clone_frames(ing, role, out_fps)
     n_rush = rush_frames(rush_path, out_fps)
@@ -990,12 +1005,14 @@ def bokeh(ctx: Ctx) -> None:
                         raise StageFailed(
                             f"bokeh: the matte of piece {key} is missing or stale ({matte_why})",
                             fix="re-run the matte stage: rushes run <take> --from matte --force",
+                            detail="The outline of the subject needs to be created again.",
                         )
                     reason = f"no matte for this piece: {matte_why}"
                 elif alpha is None or alpha_f0 != 0:
                     raise StageFailed(
                         f"bokeh: the matte of piece {key} is missing, stale, or does not begin at the piece boundary",
                         fix="re-run the matte stage: rushes run <take> --from matte --force",
+                        detail="The outline of the subject needs to be created again.",
                     )
             if reason:
                 dst.unlink(missing_ok=True)
@@ -1015,7 +1032,11 @@ def bokeh(ctx: Ctx) -> None:
             assert alpha is not None
             dres = bound.run(DepthReq(rush=rush_path, f0=s0, f1=s1, fps=out_fps, tail_clone=tail_clone), ctx)
             if int(dres.frames) != p.frames:
-                raise StageFailed(f"bokeh: depth of piece {key} has {dres.frames} frames; the piece has {p.frames}")
+                raise StageFailed(
+                    f"bokeh: depth of piece {key} has {dres.frames} frames; the piece has {p.frames}",
+                    detail="A processed clip no longer matches the length of the original.",
+                    reportable=True,
+                )
             depth = Path(dres.depth) if dres.depth is not None else None
             base, b0 = (skin_file, 0) if skin_file is not None else (rush_path, s0)
             material = {

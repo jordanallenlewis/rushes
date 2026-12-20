@@ -101,11 +101,30 @@ describe('run summaries', () => {
     expect(summary.kind).toBe('failed');
     expect(summary.pill.label).toBe('Failed a check');
     expect(summary.finishing).toBe(true);
-    expect(summary.failure?.title).toBe("The final check failed: the blur's edge band around the person is too wide or too narrow in places");
-    expect(summary.failure?.why).not.toContain('blur');  // the headline already says it; the body adds only what is new
-    expect(summary.failure?.why).toContain('Nothing was published');
-    expect(summary.failure?.technical.log).toBe('out/qa.json');
+    expect(summary.failure?.title).toBe('The final check failed');
+    expect(summary.failure?.why).toContain('blur edge width');
+    expect(summary.failure?.technical.message).toBe(message);
     expect(summary.failure?.remedy?.primary.label).toBe('Re-run with softer blur');
+  });
+
+  it('uses only structured explanations and gives older events a short fallback', () => {
+    const error = { kind: 'stage_failed', message: 'EDL rejected by the validator', fix: 'original command' };
+    const old = fold([start(['cut']), begin('cut'), event('error', 'cut', error), end(false, 'cut')]);
+    const previous = summarize(baseInput(old));
+    expect(previous.headline).toBe('Rushes could not finish the cut');
+    expect(previous.failure?.why).not.toContain(error.message);
+    expect(previous.failure?.technical).toMatchObject(error);
+    expect(previous.failure?.remedy?.primary.label).toBe('Try again');
+    const fields = { ...error, title: 'The cut stopped', detail: 'A word would be split at 3:01.', reportable: true };
+    for (const run of [
+      fold([start(['cut']), begin('cut'), event('error', 'cut', fields), end(false, 'cut')]),
+      fold([start(['cut']), end(false, 'cut', fields)]),
+    ]) {
+      const summary = summarize(baseInput(run));
+      expect(summary.headline).toBe(fields.title);
+      expect(summary.failure?.why).toBe(fields.detail);
+      expect(summary.failure?.technical.reportable).toBe(true);
+    }
   });
 
   it('recognises a sign-off hold, including signed/current/next and stale steps', () => {
@@ -141,7 +160,7 @@ describe('run summaries', () => {
     const r = fold([start(['qa']), begin('qa'), event('gate', 'qa', { gate: 'bokeh_band_range', ok: false, warn_only: false }), event('error', 'qa', { kind: 'quality', message: 'QA: x.', fix: 'y' }), end(false, 'qa')]);
     const remedy = summarize({ ...baseInput(r) }).failure?.remedy;
     expect(remedy?.primary.costSecs).toBeNull();
-    expect(costLine(remedy!.primary, r)).toContain('time unknown');
+    expect(costLine(remedy!.primary)).toBe('');
   });
 
   it('formats known, short, and unknown ETAs', () => {
@@ -162,7 +181,7 @@ describe('failures and remedies', () => {
     const r = fold([start(Object.keys(deps), deps)]);
     const remedy = remedyFor(['bokeh_band_range'], 'qa', r, { bokeh: 120, captions: 20, render: 240, qa: 60 });
     expect(remedy.primary).toMatchObject({ label: 'Re-run with softer blur', from: 'bokeh', set: ['bokeh.strength=0.3'], costSecs: 420 });
-    expect(costLine(remedy.primary, r)).toBe('about 7 min: blur, render, check. Everything else is reused.');
+    expect(costLine(remedy.primary)).toBe('About 7 min left');
     const skin = remedyFor(['skin_tone'], 'qa', r, {});
     const actions = [remedy.primary, remedy.fallback!, skin.primary, skin.fallback!];
     for (const action of actions) {

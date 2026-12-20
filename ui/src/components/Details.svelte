@@ -56,7 +56,6 @@
     <section class="stage-card" aria-label="Stage {focus.name}">
       <h3>{focus.name}</h3>
       <dl><dt>Status</dt><dd>{focus.status}</dd>{#if focus.secs != null}<dt>Took</dt><dd>{fmtSecs(focus.secs)}</dd>{/if}{#if focus.backend || focus.lane}<dt>Device</dt><dd>{deviceLabel(focus.backend ?? focus.lane).name}</dd>{/if}{#if focus.fps}<dt>Speed</dt><dd>{focus.fps.toFixed(1)} fps</dd>{/if}{#if focus.message}<dt>Note</dt><dd>{focus.message}</dd>{/if}</dl>
-      {#if focus.error}<p class="error">{focus.error.message}</p>{/if}
       {#if picture.has(focus.name) && focus.status === 'done'}<BeforeAfter take={s.take} profile={s.profile} stage={focus.name} at={0} compact />{/if}
       <button class="btn" disabled={!!s.active} onclick={onrerun}><Icon name="rerun" />Re-run {focus.name}</button>
     </section>
@@ -79,7 +78,7 @@
   .stage-card, .block { padding: var(--s-16); border: 1px solid var(--c-line); border-radius: var(--r-md); background: var(--c-raised); }
   dl { display: grid; grid-template-columns: 80px 1fr; gap: var(--s-4) var(--s-8); }
   dt { color: var(--c-faint); } dd { margin: 0; }
-  .error, .bad { color: var(--c-danger); }
+  .bad { color: var(--c-danger); }
   .stage-card .btn { margin-top: var(--s-8); }
   .gates ul { list-style: none; margin: var(--s-8) 0; padding: 0; }
   .gates li { display: flex; align-items: center; gap: var(--s-8); min-height: 36px; }

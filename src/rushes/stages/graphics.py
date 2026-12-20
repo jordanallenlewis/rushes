@@ -973,7 +973,10 @@ def graphics(ctx: Ctx) -> None:
         errs = lint_template(Path(tdir))
         if errs:
             raise StageFailed(
-                f"template {tdir} fails the lint: {'; '.join(errs[:5])}", kind="gate_failed", fix="fix the template"
+                f"template {tdir} fails the lint: {'; '.join(errs[:5])}",
+                kind="gate_failed",
+                fix="fix the template",
+                detail="Check the selected graphics template.",
             )
     eng = None
     try:
@@ -1132,7 +1135,13 @@ def graphics(ctx: Ctx) -> None:
             shutil.rmtree(scratch, ignore_errors=True)
         got = count_frames(clip)
         if got != n:
-            raise StageFailed(f"{clip.name}: {got} frames, the cue needs {n}", kind="gate_failed", fix="report the engine bug")
+            raise StageFailed(
+                f"{clip.name}: {got} frames, the cue needs {n}",
+                kind="gate_failed",
+                fix="report the engine bug",
+                detail="A processed clip no longer matches the length of the original.",
+                reportable=True,
+            )
         if bd is not None:
             _over_backdrop(clip, bd[0], n, fps, round(box[2] * W), round(box[3] * H))
         if screen is not None and screen["background"] == "surface":
@@ -1162,6 +1171,8 @@ def graphics(ctx: Ctx) -> None:
                     f"{clip.name}: QA trim made {got} frames, expected {trimmed}",
                     kind="gate_failed",
                     fix="report the ffmpeg trim bug",
+                    detail="A processed clip no longer matches the length of the original.",
+                    reportable=True,
                 )
             c["f0"], c["f1"] = c["f0"] + head, c["f1"] - tail
             c["out0"], c["out1"] = round(c["f0"] / fps, _NDIGITS), round(c["f1"] / fps, _NDIGITS)

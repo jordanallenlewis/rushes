@@ -31,6 +31,11 @@
       "type": "object",
       "additionalProperties": {
         "type": "object",
+        "properties": {
+          "title": { "type": "string" },
+          "detail": { "type": "string" },
+          "reportable": { "type": "boolean" }
+        },
         "additionalProperties": true
       }
     },

@@ -105,6 +105,7 @@ def align_mode(ctx: Ctx, engine: str, exact: bool = False) -> tuple[str, str]:
                 kind="missing_tool",
                 fix=f"set transcribe.align = auto (or none) for this {lang!r} take: word-level trims then stay in; "
                 "or give exact word times in a transcript.json sidecar",
+                detail="Word timing is unavailable. Choose automatic timing.",
             )
         _unaligned_notice(ctx, "notice", f"{ALIGN_WHAT} ({note[0]})", note[1], None)
         log(f"transcribe: {note[0]}; word-level trims stay in")
@@ -120,7 +121,12 @@ def align_mode(ctx: Ctx, engine: str, exact: bool = False) -> tuple[str, str]:
     if blocked:
         problem, fix = blocked
         if mode == "ctc":
-            raise StageFailed(f"transcribe.align = ctc: {problem}", kind="missing_tool", fix=fix)
+            raise StageFailed(
+                f"transcribe.align = ctc: {problem}",
+                kind="missing_tool",
+                fix=fix,
+                detail="Word timing is unavailable. Choose automatic timing.",
+            )
         if problem == "model not fetched":  # only the model: degraded's notice (dedup on subject and fix)
             if not auto_fetch:
                 degraded(ctx, [align.MODEL_ID], ALIGN_WHAT)
@@ -314,7 +320,8 @@ def whisper_cpp(
     binp = os.environ.get("RUSHES_WHISPER_BIN") or which("whisper-cli")
     if not binp or not model or not Path(model).expanduser().exists():
         raise StageFailed(
-            "whisper.cpp needs whisper-cli on PATH (or RUSHES_WHISPER_BIN) and a ggml model (RUSHES_WHISPER_MODEL or [transcribe] whisper_cpp_model)"
+            "whisper.cpp needs whisper-cli on PATH (or RUSHES_WHISPER_BIN) and a ggml model (RUSHES_WHISPER_MODEL or [transcribe] whisper_cpp_model)",
+            detail="Install the speech recognition tool or add a transcript.",
         )
     from ..compute import share  # noqa: PLC0415
 
@@ -448,6 +455,7 @@ def faster_whisper(
             'faster-whisper is not installed: pip install "rushes[asr]"',
             kind="missing_tool",
             fix='pip install "rushes[asr]" or put a transcript.json in the take folder',
+            detail="Install the speech recognition tool or add a transcript.",
         )
     req = AsrReq(
         wav16,
@@ -468,7 +476,12 @@ def faster_whisper(
     try:
         result = bound.run(req, ctx)
     except EngineError as e:
-        raise StageFailed(f"transcribe: {e.message}", kind=e.envelope_kind, fix=e.fix) from e
+        raise StageFailed(
+            f"transcribe: {e.message}",
+            kind=e.envelope_kind,
+            fix=e.fix,
+            detail="The speech recognition tool could not read the recording.",
+        ) from e
     if language_out is not None and result.language:
         language_out["language"] = result.language
     if language_out is not None and result.decode:
@@ -572,7 +585,10 @@ def transcribe(ctx: Ctx) -> None:
     ran: dict[str, Any] = {}
     if eng == "sidecar":
         if not side:
-            raise StageFailed("engine sidecar: put transcript.json / transcript.srt / transcript.vtt in the take folder")
+            raise StageFailed(
+                "engine sidecar: put transcript.json / transcript.srt / transcript.vtt in the take folder",
+                detail="Add a transcript to the project folder.",
+            )
         words = read_sidecar(side)
     elif eng == "whisper.cpp":
         words = whisper_cpp(ctx, wav16, prompt, language_out=language_record, context=context, dtw=amode != "ctc", ran_out=ran)

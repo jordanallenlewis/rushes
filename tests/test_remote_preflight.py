@@ -168,6 +168,9 @@ def test_missing_auto_model_fails_in_preflight_with_exact_command(ctx_factory, m
     assert "preflight" in rec["error"] and rec["secs"] == 0.0
     events = [json.loads(line) for line in ctx.w("events.ndjson").read_text().splitlines()]
     assert [event["type"] for event in events] == ["run_start", "run_end"]
+    assert events[-1]["message"] == rec["error"]
+    for key in ("kind", "title", "detail", "fix"):
+        assert events[-1][key] == rec[key]
     assert events[0]["stage_plan"]["matte"]["model"] == "birefnet-general-lite"
     scheduled = load_schedule(ctx.outdir)["stages"]["matte"]
     assert scheduled["state"] == "failed" and scheduled["model"] == "birefnet-general-lite"
