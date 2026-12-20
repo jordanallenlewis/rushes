@@ -134,3 +134,16 @@ jobs:
             gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag \
               --title "Rushes $version" --notes-file notes.md "${pre[@]}"
           fi
+
+  desktop:
+    name: Start the desktop release
+    # A run of its own (desktop-release.yml) on the same tag: it puts this release's wheel into the desktop app, signs the
+    # installers and adds them to the release. It can fail and be run again without touching what is published here.
+    needs: github-release
+    runs-on: ubuntu-latest
+    permissions: {actions: write}  # starts that workflow
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh workflow run desktop-release.yml --repo "$GITHUB_REPOSITORY" --ref "$TAG"

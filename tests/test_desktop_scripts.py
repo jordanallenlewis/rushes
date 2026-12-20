@@ -1,0 +1,187 @@
+"""scripts/app_version.py, desktop_stage.py and desktop_manifest.py: what a desktop release is made of."""
+
+import base64
+import json
+import shutil
+import sys
+import zipfile
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import app_version  # noqa: E402
+import desktop_manifest as dm  # noqa: E402
+import desktop_stage  # noqa: E402
+
+# ---------------------------------------------------------------------------------------------------- app_version
+
+
+@pytest.mark.parametrize(
+    ("python", "sem"),
+    [("0.4.0", "0.4.0"), ("0.4.0rc1", "0.4.0-rc.1"), ("1.0.0b12", "1.0.0-beta.12"), ("1.0.0a2", "1.0.0-alpha.2")],
+)
+def test_versions_are_written_both_ways(python, sem):
+    assert app_version.semver(python) == sem
+    assert app_version.python_version(sem) == python
+
+
+@pytest.mark.parametrize("bad", ["0.4", "v0.4.0", "0.4.0.dev1", "0.4.0-rc.1", "0.4.0\n"])
+def test_other_versions_are_refused(bad):
+    with pytest.raises(ValueError):
+        app_version.semver(bad)
+
+
+@pytest.fixture
+def tree(tmp_path):
+    for name in {p[0] for p in app_version.PLACES}:
+        if (ROOT / name).is_file():
+            (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ROOT / name, tmp_path / name)
+    return tmp_path
+
+
+def test_set_writes_every_copy_and_nothing_else(tree):
+    before = {name: (tree / name).read_text(encoding="utf-8") for name, *_ in app_version.PLACES if (tree / name).is_file()}
+    old = app_version._find(before["pyproject.toml"], app_version.PLACES[0][1])
+    app_version.write("9.8.7rc6", tree)
+    assert app_version.differing(tree) == []
+    for name, text in before.items():
+        changed = [
+            (a, b)
+            for a, b in zip(text.splitlines(), (tree / name).read_text(encoding="utf-8").splitlines(), strict=True)
+            if a != b
+        ]
+        assert 1 <= len(changed) <= 2, name
+        assert all(old.split("rc")[0] in a and "9.8.7" in b for a, b in changed), name
+
+
+def test_check_names_the_file_that_differs(tree):
+    path = tree / "desktop" / "package.json"
+    path.write_text(path.read_text(encoding="utf-8").replace('"version": "', '"version": "9', 1), encoding="utf-8")
+    (line,) = app_version.differing(tree)
+    assert line.startswith("desktop/package.json: 9")
+
+
+# ---------------------------------------------------------------------------------------------------- desktop_stage
+
+
+def _wheel(folder, version="1.2.3", studio=True):
+    path = folder / f"rushes-{version}-py3-none-any.whl"
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("rushes/__init__.py", "")
+        if studio:
+            z.writestr("rushes/data/ui/index.html", "<html>")
+    return path
+
+
+def test_a_wheel_of_another_version_or_without_the_studio_is_refused(tmp_path):
+    desktop_stage.check_wheel(_wheel(tmp_path), "1.2.3")
+    with pytest.raises(desktop_stage.Refused, match="one commit"):
+        desktop_stage.check_wheel(_wheel(tmp_path), "1.2.4")
+    with pytest.raises(desktop_stage.Refused, match="no studio"):
+        desktop_stage.check_wheel(_wheel(tmp_path, "2.0.0", studio=False), "2.0.0")
+    with pytest.raises(desktop_stage.Refused, match="not a rushes wheel"):
+        desktop_stage.check_wheel(tmp_path / "other-1.2.3-py3-none-any.whl", "1.2.3")
+
+
+def test_each_computer_has_its_target():
+    assert desktop_stage.host_triple("Linux", "x86_64") == "x86_64-unknown-linux-gnu"
+    assert desktop_stage.host_triple("Darwin", "arm64") == "aarch64-apple-darwin"
+    assert desktop_stage.host_triple("Windows", "AMD64") == "x86_64-pc-windows-msvc"
+    with pytest.raises(desktop_stage.Refused):
+        desktop_stage.host_triple("Linux", "riscv64")
+
+
+# ---------------------------------------------------------------------------------------------------- desktop_manifest
+
+
+def _minisign(key: bytes, signature: bool) -> str:
+    """The shape of Tauri's signature or public key, for a key that does not exist."""
+    body = base64.b64encode((b"ED" if signature else b"Ed") + key + bytes(64 if signature else 32)).decode()
+    text = f"untrusted comment: x\n{body}\n" + (
+        f"trusted comment: y\n{base64.b64encode(bytes(64)).decode()}\n" if signature else ""
+    )
+    return base64.b64encode(text.encode()).decode()
+
+
+KEY, OTHER = b"12345678", b"87654321"
+
+
+@pytest.fixture
+def files(tmp_path):
+    """What the four builds hand in, as `tauri build` leaves it and `collect` names it."""
+    made = {
+        "x86_64-unknown-linux-gnu": ["appimage/Rushes_1.2.3_amd64.AppImage*", "deb/Rushes_1.2.3_amd64.deb"],
+        "aarch64-apple-darwin": ["dmg/Rushes_1.2.3_aarch64.dmg", "macos/Rushes.app.tar.gz*"],
+        "x86_64-apple-darwin": ["dmg/Rushes_1.2.3_x64.dmg", "macos/Rushes.app.tar.gz*"],
+        "x86_64-pc-windows-msvc": ["nsis/Rushes_1.2.3_x64-setup.exe*"],
+    }
+    out = tmp_path / "out"
+    for triple, names in made.items():
+        bundle = tmp_path / triple
+        for name in names:
+            path = bundle / name.rstrip("*")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(triple)
+            if name.endswith("*"):
+                path.with_name(path.name + ".sig").write_text(_minisign(KEY, True))
+        dm.collect(bundle, triple, "1.2.3", out)
+    return out
+
+
+def test_the_files_have_one_name_per_platform(files):
+    assert sorted(p.name for p in files.iterdir() if p.suffix != ".sig") == [
+        "Rushes-1.2.3-linux-x86_64.AppImage",
+        "Rushes-1.2.3-linux-x86_64.deb",
+        "Rushes-1.2.3-macos-arm64.app.tar.gz",
+        "Rushes-1.2.3-macos-arm64.dmg",
+        "Rushes-1.2.3-macos-x64.app.tar.gz",
+        "Rushes-1.2.3-macos-x64.dmg",
+        "Rushes-1.2.3-windows-x64-setup.exe",
+    ]
+
+
+def test_an_unsigned_build_has_installers_only(tmp_path):
+    (tmp_path / "dmg").mkdir()
+    (tmp_path / "dmg" / "Rushes_1.2.3_x64.dmg").write_text("x")
+    assert dm.collect(tmp_path, "x86_64-apple-darwin", "1.2.3", tmp_path / "out") == ["Rushes-1.2.3-macos-x64.dmg"]
+    with pytest.raises(dm.Refused, match="0 files"):
+        dm.collect(tmp_path, "x86_64-unknown-linux-gnu", "1.2.3", tmp_path / "out")
+
+
+def test_the_manifest_is_what_the_updater_reads(files):
+    m = dm.make(files, "v1.2.3", 10, _minisign(KEY, False), datetime(2027, 1, 2, tzinfo=UTC))
+    assert (m["version"], m["pub_date"], m["rollout"]) == ("1.2.3", "2027-01-02T00:00:00Z", {"percent": 10})
+    assert set(m["platforms"]) == {"linux-x86_64", "darwin-aarch64", "darwin-x86_64", "windows-x86_64"}
+    for p in m["platforms"].values():
+        assert p["url"].startswith("https://github.com/jordanallenlewis/rushes/releases/download/v1.2.3/")
+        assert (files / p["url"].rsplit("/", 1)[1]).is_file()
+        assert p["signature"] == _minisign(KEY, True)
+
+
+def test_a_manifest_no_app_could_use_is_not_written(files):
+    with pytest.raises(dm.Refused, match="no updater public key"):
+        dm.make(files, "v1.2.3", 10, "")
+    with pytest.raises(dm.Refused, match="another key"):
+        dm.make(files, "v1.2.3", 10, _minisign(OTHER, False))
+    (files / "Rushes-1.2.3-windows-x64-setup.exe.sig").unlink()
+    with pytest.raises(dm.Refused, match="windows-x64-setup.exe or its signature is missing"):
+        dm.make(files, "v1.2.3", 10, _minisign(KEY, False))
+
+
+def test_the_rollout_changes_only_the_percentage(files, capsys):
+    path = files / "latest.json"
+    dm.write(path, dm.make(files, "v1.2.3", 10, _minisign(KEY, False)))
+    before = json.loads(path.read_text())
+    assert dm.main(["rollout", str(path), "--percent", "50"]) == 0
+    after = json.loads(path.read_text())
+    assert after.pop("rollout") == {"percent": 50}
+    before.pop("rollout")
+    assert after == before
+    assert "10% -> 50%" in capsys.readouterr().out
+    with pytest.raises(SystemExit):
+        dm.main(["rollout", str(path), "--percent", "101"])

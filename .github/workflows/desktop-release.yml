@@ -1,0 +1,265 @@
+name: Desktop release
+# The desktop app (desktop/) for macOS, Windows and Linux, signed, with the update manifest (docs/desktop.md).
+#
+# release.yml starts this for its tag once the GitHub Release exists. It runs by itself, so a problem here never holds
+# back PyPI, and it can be run again alone: `gh workflow run desktop-release.yml --ref vX.Y.Z`. The engine inside the
+# app is the very wheel of that release, downloaded and checked, with the studio that is in it: no second build.
+#
+# On a branch the same jobs build everything from that commit and publish nothing.
+#
+# Signing uses the secrets of the GitHub environment `desktop-signing`, which only v* tags can use. They are named here
+# and nowhere else. Without them every step that signs is skipped and the installers stay with the run: an unsigned
+# installer is never put on a release. With only some of them the run fails (scripts/desktop_signing.py).
+on:
+  workflow_dispatch:
+    inputs:
+      percent:
+        description: "Share of installed apps that are offered this version at first (0 to 100)"
+        type: number
+        default: 10
+permissions: {}
+concurrency:
+  group: desktop-release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  plan:
+    name: What to build and what can be signed
+    runs-on: ubuntu-latest
+    permissions: {contents: read}
+    timeout-minutes: 15
+    environment: ${{ github.ref_type == 'tag' && 'desktop-signing' || '' }}
+    outputs:
+      apple: ${{ steps.signing.outputs.apple }}
+      windows: ${{ steps.signing.outputs.windows }}
+      updates: ${{ steps.signing.outputs.updates }}
+      all: ${{ steps.signing.outputs.all }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false, fetch-depth: 0}
+      - name: The tagged commit is on main (a tag on an unreviewed commit is never signed)
+        if: github.ref_type == 'tag'
+        run: |
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+      - name: One version number, and Rust's lockfile
+        run: |
+          python3 scripts/app_version.py check
+          test -f desktop/Cargo.lock || { echo "::error::desktop/Cargo.lock is not committed: take it from a desktop-ci run"; exit 1; }
+      - name: Which secrets exist (only whether, never what)
+        id: signing
+        env:
+          HAS_APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE != '' }}
+          HAS_APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD != '' }}
+          HAS_APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY != '' }}
+          HAS_APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER != '' }}
+          HAS_APPLE_API_KEY: ${{ secrets.APPLE_API_KEY != '' }}
+          HAS_APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 != '' }}
+          HAS_AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID != '' }}
+          HAS_AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID != '' }}
+          HAS_AZURE_SIGNING_ENDPOINT: ${{ secrets.AZURE_SIGNING_ENDPOINT != '' }}
+          HAS_AZURE_SIGNING_ACCOUNT: ${{ secrets.AZURE_SIGNING_ACCOUNT != '' }}
+          HAS_AZURE_SIGNING_PROFILE: ${{ secrets.AZURE_SIGNING_PROFILE != '' }}
+          HAS_AZURE_SIGNING_CLIENT_VERSION: ${{ secrets.AZURE_SIGNING_CLIENT_VERSION != '' }}
+          HAS_AZURE_SIGNING_CLIENT_SHA256: ${{ secrets.AZURE_SIGNING_CLIENT_SHA256 != '' }}
+          HAS_TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+          HAS_TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD != '' }}
+        run: python3 scripts/desktop_signing.py
+
+  wheel:
+    name: The engine and the studio
+    needs: plan
+    runs-on: ubuntu-latest
+    permissions: {contents: read}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - name: The release's own wheel
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern 'rushes-*.whl' --pattern SHA256SUMS --dir dist
+          cd dist
+          sha256sum --check --ignore-missing --strict SHA256SUMS
+          rm SHA256SUMS
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        if: github.ref_type != 'tag'
+        with: {version: "0.13.7", enable-cache: false}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0  # zizmor: ignore[cache-poisoning]
+        if: github.ref_type != 'tag'
+        with: {node-version: "22.24.0", package-manager-cache: false}
+      - name: This branch's wheel
+        if: github.ref_type != 'tag'
+        run: uv build --wheel -o dist --build-constraint scripts/build-constraints.txt --require-hashes
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: {name: engine-wheel, path: dist/*.whl, if-no-files-found: error, retention-days: 7}
+
+  app:
+    name: App (${{ matrix.triple }})
+    needs: [plan, wheel]
+    runs-on: ${{ matrix.os }}
+    permissions: {contents: read, id-token: write}  # id-token: the Azure login of sign-windows.ps1
+    timeout-minutes: 90
+    environment: ${{ github.ref_type == 'tag' && 'desktop-signing' || '' }}
+    defaults: {run: {shell: bash}}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-22.04, triple: x86_64-unknown-linux-gnu, bundles: "appimage,deb"}  # the oldest glibc we support
+          - {os: macos-15, triple: aarch64-apple-darwin, bundles: "app,dmg"}
+          - {os: macos-15-intel, triple: x86_64-apple-darwin, bundles: "app,dmg"}
+          - {os: windows-latest, triple: x86_64-pc-windows-msvc, bundles: nsis}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      # No caches: nothing in a signed app comes from a cache another workflow could have written.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with: {version: "0.13.7", enable-cache: false}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0  # zizmor: ignore[cache-poisoning]
+        with: {node-version: "22.24.0", package-manager-cache: false}
+      - name: Tauri's system packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential libwebkit2gtk-4.1-dev libssl-dev librsvg2-dev libxdo-dev patchelf xdg-utils file
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustc --version
+      - name: The Tauri CLI (lockfile, no install scripts)
+        run: npm ci --prefix desktop --ignore-scripts --no-fund --no-audit
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: {name: engine-wheel, path: dist/}
+      - name: Engine, uv and icons into the app
+        env: {TRIPLE: "${{ matrix.triple }}"}
+        run: uv run --no-project --python 3.13 python scripts/desktop_stage.py --wheel dist/rushes-*.whl --triple "$TRIPLE"
+      - name: Test the core
+        run: cargo test --locked --manifest-path desktop/Cargo.toml
+      - name: Build, sign and notarize
+        working-directory: desktop
+        env:
+          BUNDLES: ${{ matrix.bundles }}
+          SIGN_APPLE: ${{ needs.plan.outputs.apple }}
+          SIGN_WINDOWS: ${{ needs.plan.outputs.windows }}
+          SIGN_UPDATES: ${{ needs.plan.outputs.updates }}
+          APPLE_CERTIFICATE: ${{ runner.os == 'macOS' && secrets.APPLE_CERTIFICATE || '' }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ runner.os == 'macOS' && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
+          APPLE_SIGNING_IDENTITY: ${{ runner.os == 'macOS' && secrets.APPLE_SIGNING_IDENTITY || '' }}
+          APPLE_API_ISSUER: ${{ runner.os == 'macOS' && secrets.APPLE_API_ISSUER || '' }}
+          APPLE_API_KEY: ${{ runner.os == 'macOS' && secrets.APPLE_API_KEY || '' }}
+          APPLE_API_KEY_P8: ${{ runner.os == 'macOS' && secrets.APPLE_API_KEY_P8 || '' }}
+          AZURE_TENANT_ID: ${{ runner.os == 'Windows' && secrets.AZURE_TENANT_ID || '' }}
+          AZURE_CLIENT_ID: ${{ runner.os == 'Windows' && secrets.AZURE_CLIENT_ID || '' }}
+          AZURE_SIGNING_ENDPOINT: ${{ runner.os == 'Windows' && secrets.AZURE_SIGNING_ENDPOINT || '' }}
+          AZURE_SIGNING_ACCOUNT: ${{ runner.os == 'Windows' && secrets.AZURE_SIGNING_ACCOUNT || '' }}
+          AZURE_SIGNING_PROFILE: ${{ runner.os == 'Windows' && secrets.AZURE_SIGNING_PROFILE || '' }}
+          AZURE_SIGNING_CLIENT_VERSION: ${{ runner.os == 'Windows' && secrets.AZURE_SIGNING_CLIENT_VERSION || '' }}
+          AZURE_SIGNING_CLIENT_SHA256: ${{ runner.os == 'Windows' && secrets.AZURE_SIGNING_CLIENT_SHA256 || '' }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          args=(--bundles "$BUNDLES")
+          # Tauri takes an empty variable for a value that is there
+          for name in "${!APPLE_@}" "${!AZURE_@}" "${!TAURI_SIGNING_@}"; do
+            if [ -z "${!name}" ]; then unset "$name"; fi
+          done
+          if [ "$RUNNER_OS" = macOS ]; then
+            if [ "$SIGN_APPLE" = true ]; then
+              export APPLE_API_KEY_PATH="$RUNNER_TEMP/notary.p8"
+              (umask 077 && printf '%s' "$APPLE_API_KEY_P8" > "$APPLE_API_KEY_PATH")
+              trap 'rm -f "$APPLE_API_KEY_PATH"' EXIT
+            else
+              export APPLE_SIGNING_IDENTITY=-  # ad hoc: an Apple silicon Mac runs nothing without any signature
+            fi
+          fi
+          if [ "$RUNNER_OS" = Windows ] && [ "$SIGN_WINDOWS" = true ]; then
+            script="$(cygpath -m "$GITHUB_WORKSPACE/desktop/scripts/sign-windows.ps1")"
+            args+=(--config "{\"bundle\":{\"windows\":{\"signCommand\":{\"cmd\":\"pwsh\",\"args\":[\"-NoProfile\",\"-File\",\"$script\",\"%1\"]}}}}")
+          fi
+          if [ "$SIGN_UPDATES" = true ]; then args+=(--config '{"bundle":{"createUpdaterArtifacts":true}}'); fi
+          node node_modules/@tauri-apps/cli/tauri.js build "${args[@]}" -- --locked
+          if [ "$RUNNER_OS" = macOS ] && [ "$SIGN_APPLE" = true ]; then
+            # Tauri notarizes and staples the app; the disk image around it needs its own ticket to open offline
+            dmg="$(ls target/release/bundle/dmg/*.dmg)"
+            xcrun notarytool submit "$dmg" --key "$APPLE_API_KEY_PATH" --key-id "$APPLE_API_KEY" --issuer "$APPLE_API_ISSUER" --wait --timeout 45m
+            xcrun stapler staple "$dmg"
+          fi
+      - name: The signatures hold (macOS)
+        if: runner.os == 'macOS' && needs.plan.outputs.apple == 'true'
+        run: |
+          set -euo pipefail
+          app=desktop/target/release/bundle/macos/Rushes.app
+          codesign --verify --deep --strict --verbose=2 "$app"
+          spctl --assess --type execute --verbose=2 "$app"
+          xcrun stapler validate "$app"
+          xcrun stapler validate desktop/target/release/bundle/dmg/*.dmg
+      - name: The signatures hold (Windows)
+        if: runner.os == 'Windows' && needs.plan.outputs.windows == 'true'
+        shell: pwsh
+        run: |
+          foreach ($file in @(Get-ChildItem desktop/target/release/bundle/nsis/*-setup.exe) + @(Get-Item desktop/target/release/rushes-desktop.exe)) {
+            $signature = Get-AuthenticodeSignature $file
+            "$($file.Name): $($signature.Status)"
+            if ($signature.Status -ne 'Valid') { exit 1 }
+          }
+      - name: The names people download
+        env: {TRIPLE: "${{ matrix.triple }}"}
+        run: uv run --no-project --python 3.13 python scripts/desktop_manifest.py collect desktop/target/release/bundle --triple "$TRIPLE" --out out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: {name: "desktop-${{ matrix.triple }}", path: out/, if-no-files-found: error, retention-days: 14}
+
+  publish:
+    name: Put it on the release
+    # All of it or nothing: no unsigned installer, and no release that only some computers can update to.
+    if: github.ref_type == 'tag' && needs.plan.outputs.all == 'true'
+    needs: [plan, app]
+    runs-on: ubuntu-latest
+    permissions: {contents: write, id-token: write, attestations: write}  # the release's files; build provenance
+    timeout-minutes: 20
+    environment: desktop-signing
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0  # zizmor: ignore[cache-poisoning]
+        with: {node-version: "22.24.0", package-manager-cache: false}
+      - run: npm ci --prefix desktop --ignore-scripts --no-fund --no-audit
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: {pattern: "desktop-*", path: out/, merge-multiple: true}
+      - name: The update manifest
+        env:
+          TAG: ${{ github.ref_name }}
+          PERCENT: ${{ inputs.percent }}
+        run: python3 scripts/desktop_manifest.py make out --tag "$TAG" --percent "$PERCENT"
+      - name: Checksums, signed with the update key
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          (cd out && sha256sum -- *.AppImage *.deb *.dmg *.exe > SHA256SUMS-desktop.txt)
+          node desktop/node_modules/@tauri-apps/cli/tauri.js signer sign out/SHA256SUMS-desktop.txt > /dev/null
+          # as minisign itself reads it; Tauri writes the same text in base64
+          base64 -d out/SHA256SUMS-desktop.txt.sig > out/SHA256SUMS-desktop.txt.minisig
+          rm out/SHA256SUMS-desktop.txt.sig
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            out/*.AppImage
+            out/*.deb
+            out/*.dmg
+            out/*.exe
+      - name: Upload, the manifest last (from then on apps see the update)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          mv out/latest.json latest.json
+          gh release upload "$TAG" out/* --repo "$GITHUB_REPOSITORY" --clobber
+          gh release upload "$TAG" latest.json --repo "$GITHUB_REPOSITORY" --clobber
+          echo "Offered to $(jq .rollout.percent latest.json)% of installed apps. Widen it with desktop-rollout.yml." >> "$GITHUB_STEP_SUMMARY"

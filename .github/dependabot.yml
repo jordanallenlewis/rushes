@@ -36,6 +36,19 @@ updates:
       # TypeScript 7 is the native compiler without the JavaScript API that svelte-check uses; revisit when
       # svelte-check supports it.
       - {dependency-name: typescript, update-types: [version-update:semver-major]}
+  - package-ecosystem: cargo  # the desktop app (desktop/Cargo.toml + Cargo.lock)
+    directory: /desktop
+    schedule: {interval: weekly}
+    cooldown: {default-days: 7}
+    open-pull-requests-limit: 3
+    groups:
+      desktop-minor-patch: {update-types: [minor, patch]}
+      desktop-major: {update-types: [major]}
+  - package-ecosystem: npm  # the Tauri CLI that builds it (desktop/package.json + package-lock.json)
+    directory: /desktop
+    schedule: {interval: weekly}
+    cooldown: {default-days: 7}
+    open-pull-requests-limit: 3
   - package-ecosystem: docker  # the Dockerfile's base images (python, node, uv), pinned by digest
     directory: /
     schedule: {interval: weekly}
