@@ -34,6 +34,7 @@ from ..render.moves_io import load_segments, moves_input  # noqa: F401 (re-expor
 from ..screen import (
     MIN_FILL,
     content_fill,
+    cut_text,
     main_role,
     median_chrome_bounds,
     ocr_boxes,
@@ -41,6 +42,7 @@ from ..screen import (
     screen_evidence,
     select_readable_region,
     smooth_reframes,
+    snap_view,
 )
 from ..timeline import output_fps, video_offset_s
 from ..util import jsonable, log, run
@@ -412,6 +414,8 @@ def _moves_for_targets(
         if t.get("review"):
             m["reason"] += f"; {t['review']}"
             m["rev"] = rev_of([m["scale0"], m["scale1"], m["ease"], m["f1"] - m["f0"], m["centre"]])
+        if hold and t.get("fill") is not None:
+            m["fill"] = t["fill"]  # the share of the held view that holds content (#484: qa notices a sparse long hold)
         out.append(m)
         tags.append(t)
 
@@ -465,6 +469,8 @@ def _review_targets(targets: list[dict], moves: list[dict], shown: list[dict], e
             s = min(max(1.0, float(v.get("scale", t["zoom"]))), max(1.0, max_zoom))
             c = clamp_centre(tuple(float(x) for x in v.get("centre", t["centre"])), s)
             t.update(zoom=round(s, 6), centre=[round(c[0], 6), round(c[1], 6)], review="framed in review")
+            t.pop("fill", None)  # measured on the planned view, not the reviewer's
+            t.pop("cut_text", None)
     return vetoed
 
 
@@ -634,6 +640,17 @@ def screen_plan(
             zoom, centre = alt[0], clamp_centre(alt[1], alt[0])
             region = _view(frame.size, zoom, centre)
             fill = content_fill(frame, region)
+        # no crop edge through a line of text (#484): the view moves a little until its edges lie in empty gutters
+        view = _view(frame.size, zoom, centre)
+        inside = proxy_rect[0] <= view[0] and proxy_rect[1] <= view[1]
+        inside = (
+            inside and view[0] + view[2] <= proxy_rect[0] + proxy_rect[2] and view[1] + view[3] <= proxy_rect[1] + proxy_rect[3]
+        )
+        snapped = snap_view(frame, view, proxy_rect if inside else None)
+        if snapped != view:
+            centre = clamp_centre(((snapped[0] + snapped[2] / 2) / pw, (snapped[1] + snapped[3] / 2) / ph), zoom)
+            region, fill = snapped, content_fill(frame, snapped)
+        edge = cut_text(frame, _view(frame.size, zoom, centre))
         prior = held_by_piece.get(int(q["piece"]))
         held_score = None
         if prior is not None:
@@ -647,7 +664,7 @@ def screen_plan(
                 nested=float(prior["zoom"]) > float(prior["start_zoom"]) + 0.01,
             )
         content_changed = bool(changed is not None and float(np.mean(changed >= 0.5)) >= 0.25)
-        row = {**q, "t": q["out"], "zoom": zoom, "centre": list(centre), "score": picked["score"], "line_px": picked["line_px"], "ocr_words": picked["ocr_words"], "text_height_share": picked["text_height_share"], "text_height_method": picked["text_height_method"], "readability_limited": picked["readability_limited"], "region": region, "start_zoom": desired, "content_changed": content_changed, "fill": fill}  # fmt: skip
+        row = {**q, "t": q["out"], "zoom": zoom, "centre": list(centre), "score": picked["score"], "line_px": picked["line_px"], "ocr_words": picked["ocr_words"], "text_height_share": picked["text_height_share"], "text_height_method": picked["text_height_method"], "readability_limited": picked["readability_limited"], "region": region, "start_zoom": desired, "content_changed": content_changed, "fill": fill, "cut_text": edge}  # fmt: skip
         if held_score is not None:
             row["held_score"] = held_score
             # the held view went blank on this frame (#468): it must give way, whatever the scores say
@@ -685,6 +702,7 @@ def screen_plan(
             "line_px": q["line_px"],
             "text_height_share": q["text_height_share"],
             "text_height_method": q["text_height_method"],
+            **{k: q[k] for k in ("fill", "cut_text") if q.get(k) is not None},
         }
         for q in planned
     ]

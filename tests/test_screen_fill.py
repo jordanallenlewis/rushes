@@ -6,7 +6,7 @@ from PIL import Image, ImageDraw
 
 from rushes.pipeline import Ctx
 from rushes.profiles import load
-from rushes.screen import MIN_FILL, content_fill
+from rushes.screen import MIN_FILL, content_fill, snap_view
 from rushes.stages import moves as moves_stage
 
 
@@ -70,6 +70,55 @@ def test_a_flat_crop_is_refused_at_planning_time(tmp_path, monkeypatch):
     assert any("flat" in str(r.get("reason")) for r in doc["rejected"])
 
 
+def _edge_content(im: Image.Image, region: list[int]) -> int:
+    """Non-flat pixels on the four edge lines of ``region``: what a crop edge cuts through."""
+    x, y, w, h = region
+    lines = [[x, y, w, 1], [x, y + h - 1, w, 1], [x, y, 1, h], [x + w - 1, y, 1, h]]
+    return sum(round(content_fill(im, r) * r[2] * r[3]) for r in lines)
+
+
+def test_a_crop_edge_through_a_line_of_text_snaps_to_the_gutter():
+    """#484: text lines 2 px tall every 14 px, words 40 px wide every 60 px; a view whose edges cut through them moves
+    (at most 8% of its size) until every edge lies in an empty gutter."""
+    im = page(range(20, 520, 14))
+    cut = [45, 21, 600, 338]  # left edge through a word, top edge through a text line
+    assert _edge_content(im, cut) > 0
+    got = snap_view(im, cut)
+    assert got[2:] == cut[2:] and _edge_content(im, got) == 0
+    assert abs(got[0] - cut[0]) <= round(0.08 * cut[2]) and abs(got[1] - cut[1]) <= round(0.08 * cut[3])
+    clean = [85, 24, 600, 337]
+    assert _edge_content(im, clean) == 0 and snap_view(im, clean) == clean  # already in the gutters: kept exactly
+
+
+def test_screen_plan_snaps_views_and_records_fill_and_cut_text(tmp_path, monkeypatch):
+    im = page(range(20, 520, 14))
+    extra = {"line_px": None, "ocr_words": 0, "text_height_share": 0.014, "text_height_method": "edge",
+             "readability_limited": False, "warning": None}  # fmt: skip
+    pick = {"region": [45, 21, 600, 338], "centre": [(45 + 300) / 960, (21 + 169) / 540], "zoom": 1.6, "score": 9.0}
+    monkeypatch.setattr(moves_stage, "select_readable_region", lambda *_a, **_k: pick | extra)
+    doc, moves, _screen = _plan(tmp_path, monkeypatch, im, [0, 0, 960, 540], seconds=6.0)
+    (hold,) = [m for m in moves if m["ease"] == "hold"]
+    assert _edge_content(im, _crop(hold, im.size, 0)) == 0
+    sample = doc["samples"][0]
+    assert sample["cut_text"] == 0.0 and sample["fill"] > 0.1 and hold["fill"] == sample["fill"]
+
+
+def test_qa_notices_a_long_hold_on_a_sparse_view():
+    from rushes.picture import moves as M
+
+    def doc(fill: float, seconds: float) -> dict:
+        m = {"id": "move:aaaaaaaaaa", "kind": "screen-reframe", "piece": 0, "f0": 0, "f1": round(seconds * 30),
+             "out0": 0.0, "out1": seconds, "scale0": 1.6, "scale1": 1.6, "centre": [[0.5, 0.5], [0.5, 0.5]],
+             "ease": "hold", "reason": "screen reframe", "fill": fill}  # fmt: skip
+        return {"moves": [m], "cuts": [], "headroom": 2.0, "max_upscale": 1.1, "frames": round(seconds * 30)}
+
+    (note,) = [n for n in M.notices(doc(0.03, 12.0)) if "sparse" in n]
+    assert "12.0 s" in note and "3%" in note
+    assert M.gates(doc(0.03, 12.0))[1]["moves"]["sparse_screen_holds"] == [{"out": 0.0, "s": 12.0, "fill": 0.03}]
+    assert not [n for n in M.notices(doc(0.30, 12.0)) if "sparse" in n]  # a full view
+    assert not [n for n in M.notices(doc(0.03, 3.0)) if "sparse" in n]  # a short hold
+
+
 def _picks(monkeypatch) -> None:  # noqa: ANN001
     """The selector holds a lower view first, then offers the top one; the held view always scores as fine."""
     picks = iter(
@@ -82,6 +131,7 @@ def _picks(monkeypatch) -> None:  # noqa: ANN001
              "readability_limited": False, "warning": None}  # fmt: skip
     monkeypatch.setattr(moves_stage, "select_readable_region", lambda *_a, **_k: next(picks) | extra)
     monkeypatch.setattr(moves_stage, "score_salient_region", lambda *_a, **_k: 30.0)
+    monkeypatch.setattr(moves_stage, "snap_view", lambda _f, view, _b=None: view)  # the views as picked, exactly
 
 
 def test_a_held_view_that_goes_blank_gives_way(tmp_path, monkeypatch):

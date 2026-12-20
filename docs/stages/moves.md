@@ -113,6 +113,12 @@ The main source file is a stage input, so a changed screen recording invalidates
   rect instead, or the whole frame when that is blank too, and `work/screen.json` `rejected` records the refused view
   with its fill and reason. A held view whose area goes blank on a later sample gives way to the new target whatever
   the scores say.
+- What a view contains (#484). Every sample records `fill` (the share of the view holding content) and `cut_text`
+  (the share of its four edges that run through content) in `work/screen.json` `samples`, and each hold carries its
+  `fill` in `work/moves.json`. Before that, a view whose edge cuts through a line of text moves (same zoom, at most 8%
+  of its size, inside the content rect when it was inside it) to the nearest position where its edges lie in empty
+  gutters; a view already clean is kept exactly. qa notices a hold of 8 s or more on a view under 5% fill
+  (`info.moves.sparse_screen_holds`): `moves: sparse screen view at 12.40 s: held 9.0 s with 3% of it holding content`.
 - Review decisions apply to screen reframes too (#469). Each hold and pan is a `move:` id of kind `screen-reframe` in
   the review pack; an edits.json `moves` veto (`rushes feedback apply` of a reject) leaves the view that move shows
   out (the source shows as recorded; a pan into it or out of it still eases), and a framing (`centre`, `scale`) gives

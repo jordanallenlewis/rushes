@@ -380,6 +380,54 @@ def content_fill(frame: Image.Image, region: Sequence[int | float]) -> float:
     return round(float((inner > FLAT_STEP).mean()), 6)
 
 
+SNAP_SHARE = 0.08  # a screen view's edges move at most this share of its size to reach an empty gutter (#484)
+
+
+def _non_flat(frame: Image.Image) -> np.ndarray:
+    gray = np.asarray(frame.convert("L"), np.float32)
+    return (ndi.maximum_filter(gray, size=3) - ndi.minimum_filter(gray, size=3)) > FLAT_STEP
+
+
+def cut_text(frame: Image.Image, region: Sequence[int | float], mask: np.ndarray | None = None) -> float:
+    """The share of the four edge lines of ``region`` that run through content (non-flat pixels, as ``content_fill``
+    counts them): 0.0 when every edge lies in an empty gutter, so the crop cuts through no text."""
+    m = _non_flat(frame) if mask is None else mask
+    x, y, w, h = (round(float(v)) for v in region)
+    x, y = max(0, x), max(0, y)
+    w, h = min(m.shape[1] - x, w), min(m.shape[0] - y, h)
+    if w < 1 or h < 1:
+        return 0.0
+    hit = int(m[y, x : x + w].sum() + m[y + h - 1, x : x + w].sum() + m[y : y + h, x].sum() + m[y : y + h, x + w - 1].sum())
+    return round(hit / (2 * (w + h)), 6)
+
+
+def snap_view(frame: Image.Image, region: Sequence[int | float], bounds: Sequence[int | float] | None = None) -> list[int]:
+    """Move a crop ``[x, y, w, h]`` (same size) by at most ``SNAP_SHARE`` of its size so its edges lie in empty gutters
+    instead of cutting through text (#484): per axis the position whose two edge lines cross the fewest non-flat
+    pixels, the nearest one on a tie; kept inside ``bounds`` (default the frame). A crop already clean is kept exactly."""
+    m = _non_flat(frame)
+    x, y, w, h = (round(float(v)) for v in region)
+    bx, by, bw, bh = (round(float(v)) for v in (bounds or (0, 0, m.shape[1], m.shape[0])))
+    lo_x, hi_x = max(bx, x - round(SNAP_SHARE * w)), min(bx + bw - w, x + round(SNAP_SHARE * w))
+    lo_y, hi_y = max(by, y - round(SNAP_SHARE * h)), min(by + bh - h, y + round(SNAP_SHARE * h))
+    if w < 2 or h < 2 or cut_text(frame, [x, y, w, h], m) == 0.0:
+        return [x, y, w, h]
+    cols, rows = np.cumsum(np.pad(m, ((1, 0), (0, 0))), axis=0), np.cumsum(np.pad(m, ((0, 0), (1, 0))), axis=1)
+
+    def col(c: int, top: int) -> int:  # non-flat pixels of column c over rows top..top+h-1
+        return int(cols[top + h, c] - cols[top, c])
+
+    def row(r: int, left: int) -> int:
+        return int(rows[r, left + w] - rows[r, left])
+
+    for _ in range(2):  # x with the current y, then y with that x, once more each so the two settle together
+        if lo_x <= hi_x:
+            x = min(range(lo_x, hi_x + 1), key=lambda nx: (col(nx, y) + col(nx + w - 1, y), abs(nx - round(float(region[0])))))
+        if lo_y <= hi_y:
+            y = min(range(lo_y, hi_y + 1), key=lambda ny: (row(ny, x) + row(ny + h - 1, x), abs(ny - round(float(region[1])))))
+    return [int(x), int(y), w, h]
+
+
 def _fit_window(content: Sequence[int], zoom: float, aspect: float, frame_size: tuple[int, int] | None = None) -> tuple[int, int]:
     _cx, _cy, cw, ch = (int(v) for v in content)
     fw = frame_size[0] if frame_size else cw

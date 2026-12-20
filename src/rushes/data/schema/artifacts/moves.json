@@ -207,6 +207,12 @@
               "minimum": 0
             },
             "description": "A flow move that runs across cuts is written as one part per piece: [part, parts]."
+          },
+          "fill": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "description": "A screen-reframe hold: the share of its view that holds content (non-flat pixels, #484); qa notices a long hold under 5%."
           }
         },
         "additionalProperties": true

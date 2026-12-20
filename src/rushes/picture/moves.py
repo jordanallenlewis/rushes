@@ -103,6 +103,9 @@ DRIFT = 0.25  # a drift pans this share of the crop's free room (1 - 1/scale), h
 EDGE = 2e-6  # flow centres keep this far inside the crop bounds (moves.json rounds to 6 decimals)
 DRIFT_MIN = 0.004  # a drift the face leaves less room for than this (8 px at 1080p) is a pull-out instead
 FLOW_KINDS = ("push-in", "pull-out", "drift")
+# a screen-reframe hold this long whose view holds content on under this share (``fill``) gets a qa notice (#484)
+SPARSE_FILL = 0.05
+SPARSE_HOLD_S = 8.0
 
 
 @dataclass(frozen=True)
@@ -1720,6 +1723,12 @@ def gates(doc: dict) -> tuple[dict[str, bool], dict]:
         elif px > MATCH_PX + 1e-9:
             mixed.append(int(d["f"]))
     mixed, unmeasured = sorted(mixed), sorted(unmeasured)
+    sparse = [  # #484: a long screen hold on a view that is mostly empty canvas reads as a mistake (a notice)
+        {"out": _round(m.get("out0", 0.0)), "s": round((int(m["f1"]) - int(m["f0"])) / fps_of(m), 2), "fill": float(m["fill"])}
+        for m in moves
+        if m.get("kind") == "screen-reframe" and m.get("ease") == "hold" and isinstance(m.get("fill"), int | float)
+        and float(m["fill"]) < SPARSE_FILL and (int(m["f1"]) - int(m["f0"])) / fps_of(m) >= SPARSE_HOLD_S - 1e-9
+    ]  # fmt: skip
     g = {
         "moves_smooth": smooth,
         "moves_softness": up <= max_up + 1e-9,
@@ -1742,9 +1751,16 @@ def gates(doc: dict) -> tuple[dict[str, bool], dict]:
             "uncovered_jumps": uncovered,
             "mixed_pose_dissolves": mixed,
             "unmeasured_pose_dissolves": unmeasured,
+            "sparse_screen_holds": sparse,
         }
     }
     return g, info
+
+
+def fps_of(m: dict) -> float:
+    """A move's frame rate from its own output times and frames (30 when they cannot tell)."""
+    n, secs = int(m["f1"]) - int(m["f0"]), float(m.get("out1", 0.0)) - float(m.get("out0", 0.0))
+    return n / secs if n > 0 and secs > 1e-9 else 30.0
 
 
 def uncovered_jumps(doc: dict, sc: list[float] | None = None) -> list[dict]:
@@ -1779,4 +1795,9 @@ def notices(doc: dict) -> list[str]:
         out.append(f"moves: visible jump cut at {float(u['out'] or 0):.2f} s (the face moves {u['jump_px']:.0f} px): {u['why']}")
     if info["moves"]["upscaled"]:
         out.append(f"moves: effective upscale {info['moves']['max_upscale']:.3f}x past the source resolution")
+    for h in info["moves"]["sparse_screen_holds"]:
+        out.append(
+            f"moves: sparse screen view at {h['out']:.2f} s: held {h['s']:.1f} s with {h['fill']:.0%} of it holding content "
+            f"(under {SPARSE_FILL:.0%}); veto or re-frame it in review"
+        )
     return out
