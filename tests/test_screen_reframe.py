@@ -148,6 +148,7 @@ def test_screen_plan_rescores_held_crop_on_sparser_current_page(tmp_path, monkey
     frame = Image.new("RGB", (960, 540), "white")
     draw = ImageDraw.Draw(frame)
     draw.rectangle((80, 80, 400, 300), outline="black", width=3)
+    draw.rectangle((560, 330, 880, 500), outline="black", width=3)  # the second pick holds content too (#468)
     monkeypatch.setattr(moves_stage, "_decode_screen_frame", lambda *_args: frame.copy())
     monkeypatch.setattr(moves_stage, "ocr_boxes", lambda _frame: ([], "heuristic"))
     monkeypatch.setattr(

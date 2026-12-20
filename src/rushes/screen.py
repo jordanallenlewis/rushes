@@ -361,6 +361,25 @@ def _app_words(boxes: list[dict], area: tuple[float, float, float, float]) -> li
     return out
 
 
+MIN_FILL = 0.02  # a screen crop with less than this share of non-flat pixels is empty canvas: never planned (#468)
+FLAT_STEP = 6.0  # a pixel whose 3x3 neighbourhood spans more than this (luma 0..255) is not flat
+
+
+def content_fill(frame: Image.Image, region: Sequence[int | float]) -> float:
+    """The share of ``region`` (``[x, y, w, h]`` in ``frame`` pixels, clamped to the frame) that holds content: pixels
+    whose 3x3 neighbourhood is not flat (luma range over ``FLAT_STEP``). 0.0 for an empty or blank region."""
+    gray = np.asarray(frame.convert("L"), np.float32)
+    x, y, w, h = (round(float(v)) for v in region)
+    x0, y0 = max(0, x), max(0, y)
+    x1, y1 = min(gray.shape[1], x + w), min(gray.shape[0], y + h)
+    if x1 <= x0 or y1 <= y0:
+        return 0.0
+    sub = gray[max(0, y0 - 1) : y1 + 1, max(0, x0 - 1) : x1 + 1]
+    spread = ndi.maximum_filter(sub, size=3) - ndi.minimum_filter(sub, size=3)
+    inner = spread[y0 - max(0, y0 - 1) :, x0 - max(0, x0 - 1) :][: y1 - y0, : x1 - x0]
+    return round(float((inner > FLAT_STEP).mean()), 6)
+
+
 def _fit_window(content: Sequence[int], zoom: float, aspect: float, frame_size: tuple[int, int] | None = None) -> tuple[int, int]:
     _cx, _cy, cw, ch = (int(v) for v in content)
     fw = frame_size[0] if frame_size else cw
@@ -931,7 +950,7 @@ def smooth_reframes(
             held_score = float(row.get("held_score", previous.get("score", 0.0)))
             improvement = float(row.get("score", 0.0)) - held_score
             clearly_better = improvement >= max(1.0, abs(held_score) * 0.08)
-            changed = bool(row.get("content_changed", False))
+            changed = bool(row.get("content_changed", False) or row.get("held_flat", False))  # a blank held view gives way
             if same or (row["t"] - previous["t"] >= min_interval_s and not (clearly_better or changed)):
                 continue
         if out and row["t"] - out[-1]["t"] < min_interval_s:

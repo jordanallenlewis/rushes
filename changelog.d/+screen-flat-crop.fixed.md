@@ -1,0 +1,1 @@
+A screen reframe no longer zooms into empty canvas and holds it: a crop with under 2% non-flat pixels is refused at planning time (the content rect, or the whole frame, shows instead, and `work/screen.json` `rejected` says why), and a held view whose area goes blank gives way.

@@ -32,6 +32,8 @@ from ..pipeline import Ctx, stage
 from ..render.camera import clamp_centre
 from ..render.moves_io import load_segments, moves_input  # noqa: F401 (re-exported)
 from ..screen import (
+    MIN_FILL,
+    content_fill,
     main_role,
     median_chrome_bounds,
     ocr_boxes,
@@ -354,6 +356,13 @@ def _overlay_box(ctx: Ctx, *, legacy: bool = False) -> list[float] | None:
     return [margin if left else 1 - margin - size, 1 - height if style == "cutout" else 1 - margin - height, size, height]
 
 
+def _view(size: tuple[int, int], zoom: float, centre) -> list[int]:  # noqa: ANN001
+    """The crop ``[x, y, w, h]`` (``size`` pixels) a screen framing of ``zoom`` around ``centre`` shows."""
+    z = max(1.0, float(zoom))
+    w, h = size[0] / z, size[1] / z
+    return [round(float(centre[0]) * size[0] - w / 2), round(float(centre[1]) * size[1] - h / 2), round(w), round(h)]
+
+
 def _terms(words: list[dict], t: float) -> list[str]:
     return [str(w.get("w") or "") for w in words if float(w.get("t0", -99)) <= t + 3 and float(w.get("t1", 99)) >= t - 3]
 
@@ -464,6 +473,7 @@ def screen_plan(
         "segments": [],
         "decisions": [],
         "warnings": [],
+        "rejected": [],  # screen views refused at planning time, with the reason (#468: a flat crop)
     }
 
     path = Path(str(ing.get("main") or ""))
@@ -554,6 +564,34 @@ def screen_plan(
         )
         zoom = min(max_zoom, max(chrome_scale, float(picked["zoom"])))
         centre = clamp_centre(tuple(picked["centre"]), zoom)
+        region = picked["region"]
+        fill = content_fill(frame, _view(frame.size, zoom, centre))
+        if fill < MIN_FILL:  # empty canvas (#468): the content rect, else the whole frame, never a blank crop
+            wide = clamp_centre(
+                ((proxy_rect[0] + proxy_rect[2] / 2) / pw, (proxy_rect[1] + proxy_rect[3] / 2) / ph), chrome_scale
+            )
+            alt = next(
+                (
+                    (z, c)
+                    for z, c in ((chrome_scale, wide), (1.0, (0.5, 0.5)))
+                    if content_fill(frame, _view(frame.size, z, c)) >= MIN_FILL
+                ),
+                (1.0, (0.5, 0.5)),
+            )
+            base["rejected"].append(
+                {
+                    "piece": int(q["piece"]),
+                    "out_t": round(q["out"], 3),
+                    "zoom": round(zoom, 4),
+                    "centre": [round(v, 4) for v in centre],
+                    "fill": fill,
+                    "reason": f"flat crop: {fill:.1%} of the view holds content (under {MIN_FILL:.0%}); "
+                    f"{'the content rect' if alt[0] > 1.0 else 'the whole frame'} instead",
+                }
+            )
+            zoom, centre = alt[0], clamp_centre(alt[1], alt[0])
+            region = _view(frame.size, zoom, centre)
+            fill = content_fill(frame, region)
         prior = held_by_piece.get(int(q["piece"]))
         held_score = None
         if prior is not None:
@@ -567,9 +605,11 @@ def screen_plan(
                 nested=float(prior["zoom"]) > float(prior["start_zoom"]) + 0.01,
             )
         content_changed = bool(changed is not None and float(np.mean(changed >= 0.5)) >= 0.25)
-        row = {**q, "t": q["out"], "zoom": zoom, "centre": list(centre), "score": picked["score"], "line_px": picked["line_px"], "ocr_words": picked["ocr_words"], "text_height_share": picked["text_height_share"], "text_height_method": picked["text_height_method"], "readability_limited": picked["readability_limited"], "region": picked["region"], "start_zoom": desired, "content_changed": content_changed}  # fmt: skip
+        row = {**q, "t": q["out"], "zoom": zoom, "centre": list(centre), "score": picked["score"], "line_px": picked["line_px"], "ocr_words": picked["ocr_words"], "text_height_share": picked["text_height_share"], "text_height_method": picked["text_height_method"], "readability_limited": picked["readability_limited"], "region": region, "start_zoom": desired, "content_changed": content_changed, "fill": fill}  # fmt: skip
         if held_score is not None:
             row["held_score"] = held_score
+            # the held view went blank on this frame (#468): it must give way, whatever the scores say
+            row["held_flat"] = content_fill(frame, _view(frame.size, float(prior["zoom"]), prior["centre"])) < MIN_FILL
         planned.append(row)
         if prior is None:
             held_by_piece[int(q["piece"])] = row
@@ -580,7 +620,7 @@ def screen_plan(
             )
             improvement = float(row["score"]) - float(held_score)
             clearly_better = improvement >= max(1.0, abs(float(held_score)) * 0.08)
-            if not same and (clearly_better or content_changed):
+            if not same and (clearly_better or content_changed or row.get("held_flat")):
                 held_by_piece[int(q["piece"])] = row
         if picked["warning"] and picked["warning"] not in base["warnings"]:
             base["warnings"].append(picked["warning"])

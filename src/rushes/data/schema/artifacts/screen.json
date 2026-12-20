@@ -38,7 +38,23 @@
     },
     "samples": {"type": "array", "items": {"type": "object", "additionalProperties": true}},
     "segments": {"type": "array", "items": {"type": "object", "additionalProperties": true}},
-    "warnings": {"type": "array", "items": {"type": "string"}}
+    "warnings": {"type": "array", "items": {"type": "string"}},
+    "rejected": {
+      "description": "Screen views refused at planning time, each with its reason (a flat crop of empty canvas, #468).",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["piece", "out_t", "reason"],
+        "properties": {
+          "piece": {"type": "integer", "minimum": 0},
+          "out_t": {"type": "number"},
+          "zoom": {"type": "number"},
+          "centre": {"type": "array", "items": {"type": "number"}},
+          "fill": {"type": "number", "minimum": 0, "maximum": 1},
+          "reason": {"type": "string"}
+        }
+      }
+    }
   },
   "additionalProperties": false
 }

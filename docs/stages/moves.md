@@ -106,6 +106,11 @@ The main source file is a stage input, so a changed screen recording invalidates
 - Identical consecutive samples collapse to one held framing. A different target produces a short eased pan only
   when its score is clearly better than the held crop rescored on that same current frame; a large page change takes
   the new target directly. The minimum interval remains about four seconds, and the camera never continuously wanders.
+- No view of empty canvas (#468). A crop whose region has under 2% non-flat pixels (a pixel is flat when its 3x3
+  neighbourhood spans 6 luma levels or less) is refused at planning time: the sample shows the chrome-free content
+  rect instead, or the whole frame when that is blank too, and `work/screen.json` `rejected` records the refused view
+  with its fill and reason. A held view whose area goes blank on a later sample gives way to the new target whatever
+  the scores say.
 
 These absolute `screen-reframe` holds and pans replace the older decorative Ken Burns/cut-cover transform on the same
 screen piece. They live in `work/moves.json`, so render still has one authoritative transform path and applies one
