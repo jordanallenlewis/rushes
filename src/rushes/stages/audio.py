@@ -25,7 +25,7 @@ from ..audio.chain import room_tone
 from ..audio.dsp import TAIL_FADE_S
 from ..audiolab import dynamics_gates, measure
 from ..edges import click_spans
-from ..gatehelp import explain, failure, track_hint
+from ..gatehelp import explain, failure, plain_detail, track_hint
 from ..pipeline import Ctx, StageFailed, stage
 from ..timeline import from_dicts, intro_frame_range, output_fps, words_in_pieces
 from ..util import filter_script_flag, log, run, stderr_of, which
@@ -386,14 +386,19 @@ def check_buses(ctx: Ctx) -> None:
         bad = int((~np.isfinite(x)).sum())
         if bad:
             cause, fix = explain("finite", {"bus": f"{b.replace('_', ' ')} (work/{b}.wav)", "track_hint": _hint(ctx)})
-            raise StageFailed(f"audio: {cause} ({bad} of {x.size} samples are not a number)", kind="gate_failed", fix=fix)
+            raise StageFailed(
+                f"audio: {cause} ({bad} of {x.size} samples are not a number)",
+                kind="gate_failed",
+                fix=fix,
+                detail="Part of the sound could not be read. Check the voice recording.",
+            )
 
 
 def _gate_failure(ctx: Ctx, failed: list[str], facts: dict, details: str) -> StageFailed:
     msg, fix = failure("audio", failed, {**facts, "track_hint": _hint(ctx)}, details)
     for g in failed:
         ctx.events.gate(g, False)
-    return StageFailed(msg, kind="gate_failed", fix=fix + " Details: work/audio.json.")
+    return StageFailed(msg, kind="gate_failed", fix=fix + " Details: work/audio.json.", detail=plain_detail(failed[0]))
 
 
 def _voice(ctx: Ctx, A: dict, edit: Path, words: list[tuple[float, float]], edl: dict) -> None:
@@ -404,6 +409,7 @@ def _voice(ctx: Ctx, A: dict, edit: Path, words: list[tuple[float, float]], edl:
             "audio denoise deepfilternet: the deep-filter binary is not on PATH (see docs/stages/audio.md)",
             kind="missing_tool",
             fix="install deep-filter or set [audio] denoise to a built-in engine",
+            detail="The selected noise removal tool is missing.",
         )
     max_floor = float(ctx.p("qa.max_pause_floor", -55.0))
     max_boom = float(ctx.p("qa.max_boom", -6.0))
@@ -423,7 +429,12 @@ def _voice(ctx: Ctx, A: dict, edit: Path, words: list[tuple[float, float]], edl:
         )
     except voice_chain.NonFiniteAudio as e:
         cause, fix = explain("finite", {"bus": f"voice after the {e.step} step", "track_hint": _hint(ctx)})
-        raise StageFailed(f"audio: {cause} ({e})", kind="gate_failed", fix=fix) from e
+        raise StageFailed(
+            f"audio: {cause} ({e})",
+            kind="gate_failed",
+            fix=fix,
+            detail="Part of the sound could not be read. Check the voice recording.",
+        ) from e
     check_buses(ctx)
     rep["sound"] = soundrun.finish_report(ctx, sound, rep["stages"].pop("sound", None))
     if "generated_music" in made:
@@ -601,6 +612,7 @@ def audio(ctx: Ctx) -> None:
                 "audio denoise deepfilternet: the deep-filter binary is not on PATH (see docs/stages/audio.md)",
                 kind="missing_tool",
                 fix="install deep-filter or set [audio] denoise to a built-in engine",
+                detail="The selected noise removal tool is missing.",
             )
         d = ctx.w("df")
         d.mkdir(exist_ok=True)
@@ -637,7 +649,7 @@ def audio(ctx: Ctx) -> None:
         import soundfile as sf  # noqa: PLC0415
 
         if not mp.exists():
-            raise StageFailed(f"music bed not found: {mp}")
+            raise StageFailed(f"music bed not found: {mp}", detail="Choose a music file that is still available.")
         mixed = ctx.w("voice_music.wav")
         duck = float(A["music_duck_db"])
         # the bed runs on under the held tail (the end card) and fades out at the master's end, after the last word

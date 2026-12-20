@@ -81,8 +81,13 @@ def picture(ctx: Ctx) -> None:
             raise StageFailed(
                 f"picture.plugins '{pl}' is now its own stage",
                 fix=f"remove it from picture.plugins and set {REPLACED_PLUGINS[pl]}",
+                detail="The selected picture effect is unavailable.",
             )
-        raise StageFailed(f"unknown picture plugin '{pl}' (there are none)", fix="set picture.plugins = []")
+        raise StageFailed(
+            f"unknown picture plugin '{pl}' (there are none)",
+            fix="set picture.plugins = []",
+            detail="The selected picture effect is unavailable.",
+        )
     layout = P["layout"]
     if layout == "pip" and not ing.get("cam"):
         log("picture: layout pip but no camera file was found; using single")
@@ -96,7 +101,7 @@ def picture(ctx: Ctx) -> None:
     if P["lut"]:
         lut = Path(P["lut"]).expanduser()
         if not lut.exists():
-            raise StageFailed(f"LUT not found: {lut}")
+            raise StageFailed(f"LUT not found: {lut}", detail="Choose a colour filter file that is still available.")
         pre.append(f"lut3d=file='{lut}'")
     if P["eq"]:
         pre.append(f"eq={P['eq']}")

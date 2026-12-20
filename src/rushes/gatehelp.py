@@ -759,3 +759,43 @@ def track_hint(ingest: dict | None) -> str:
         listing = ", ".join(f"{c['index']}: {c.get('title') or '(untitled)'}" for c in cands)
         return f"setting ingest.audio_track by hand to the stream that holds only the microphone ({listing})"
     return "a raw microphone recording of the voice (ingest.audio_track, or ingest.audio for a separate file)"
+
+
+def plain_detail(gate: str) -> str:
+    """The first failed check gives the short reason. The report keeps every measurement."""
+    reasons = {
+        "integrated": "The sound level is outside the selected range.",
+        "loudness": "The sound level is outside the selected range.",
+        "true_peak": "The loudest sounds may distort on playback.",
+        "no_clipping": "The loudest sounds are distorted.",
+        "crest": "The voice sounds too compressed.",
+        "finite": "Part of the sound could not be read.",
+        "limiter": "The loudest sounds had to be turned down too often.",
+        "pause_floor": "Background noise is too loud between words.",
+        "word_endings": "A cut may have clipped the end of a word.",
+        "lip_sync": "The voice and lip movements do not match.",
+        "av_sync": "The sound and picture are out of sync.",
+        "frame_count": "The finished video has an unexpected length.",
+        "no_black": "Part of the picture went black.",
+        "no_freeze": "The picture appears to freeze.",
+        "edges_clean": "A cut may leave a fragment of speech.",
+        "bokeh_band_range": "The blur around the person looks uneven.",
+        "bokeh_subject": "The background blur softened the person too.",
+        "bokeh_plate_flicker": "The blurred background flickers.",
+        "caption_timing": "The captions do not match the timing of the speech.",
+        "scan_clean": "The edit may still contain private information.",
+    }
+    if gate in reasons:
+        return reasons[gate]
+    for prefix, reason in (
+        ("bokeh_", "The background blur leaves a visible edge around the person."),
+        ("skin_", "The face retouching may look unnatural."),
+        ("matte_", "The outline of the person may be uneven or incomplete."),
+        ("caption", "The captions need a closer look."),
+        ("broll_", "An extra clip may be hard to follow."),
+        ("moves_", "A camera move may make the picture hard to follow."),
+        ("platform_", "The video length is outside the platform’s limits."),
+    ):
+        if gate.startswith(prefix):
+            return reason
+    return "The result did not pass a quality check."

@@ -108,6 +108,7 @@ def choose_audio_track(streams: list[dict], setting: object) -> TrackChoice:
                 f"ingest.audio_track = {i}, but the file has {len(streams)} audio stream(s) ({listing})",
                 kind="usage",
                 fix=f"set ingest.audio_track to auto, a number from 0 to {len(streams) - 1}, or part of a stream title",
+                detail="Choose an available audio track or use automatic selection.",
             )
         return TrackChoice(i, labels[i], "index", f"ingest.audio_track = {i}", cands)
     for c in cands:
@@ -117,6 +118,7 @@ def choose_audio_track(streams: list[dict], setting: object) -> TrackChoice:
         f"ingest.audio_track = '{raw}': no audio stream title contains it ({listing})",
         kind="usage",
         fix="set ingest.audio_track to auto, a stream number, or part of one of the titles listed",
+        detail="Choose an available audio track or use automatic selection.",
     )
 
 
@@ -294,6 +296,7 @@ def delay_record(
             f"video delay for {rush.name} must be a number or 'auto', got {setting!r}",
             kind="usage",
             fix="set rushes.main.video_delay_ms or rushes.cam.video_delay_ms to auto or a number",
+            detail="Set the video delay to a number or choose automatic timing.",
         )
     if landmarker is None:
         return _no_delay(model_reason or "face-landmarker model is missing; automatic lip-sync measurement skipped")
@@ -380,6 +383,7 @@ def choose_rushes(ctx: Ctx, files: list[Path]) -> tuple[Path, Path | None, dict[
         raise StageFailed(
             f"no video files in {ctx.take} (looked for {', '.join(sorted(VIDEO_EXT))})",
             fix="put the take's video file in the take folder",
+            detail="Add a video file to the project folder.",
         )
     brolls = broll_files(ctx, videos)
     inserts = {f for f in brolls.values() if f is not None}
@@ -388,6 +392,7 @@ def choose_rushes(ctx: Ctx, files: list[Path]) -> tuple[Path, Path | None, dict[
         raise StageFailed(
             f"every video in {ctx.take} is a B-roll insert ({', '.join(sorted(f.name for f in inserts))})",
             fix="add the A-roll (the take with the voice) or narrow the broll.inserts file globs",
+            detail="Choose a main recording to go with the other clips.",
         )
     cam_pat, main_pat = ctx.p("ingest.cam"), ctx.p("ingest.main")
     cam = pick(videos, cam_pat, set()) if cam_pat else None
@@ -399,7 +404,9 @@ def choose_rushes(ctx: Ctx, files: list[Path]) -> tuple[Path, Path | None, dict[
                 # Opt-in for formats where the camera may be either a presenter rush or the whole A-roll.
                 main, cam = cam, None
             else:
-                raise StageFailed("only a camera file matched; set [ingest] main")
+                raise StageFailed(
+                    "only a camera file matched; set [ingest] main", detail="Choose a main recording to go with the other clips."
+                )
         else:
             # An OBS-style program*.* file is the finished composite (camera already in it): it is the base only when
             # nothing else is left, so a cam + screen + program take puts the screen under the camera, not the camera twice.
@@ -430,6 +437,7 @@ def ingest(ctx: Ctx) -> None:
             f"agent session: {', '.join(f.name for f in bad)} in {ctx.take} resolves to a file outside the take folder",
             kind="usage",
             fix="copy the media into the take folder instead of linking to it, or run the take yourself without the agent",
+            detail="Copy the linked recordings into the project folder.",
         )
     main, cam, brolls = choose_rushes(ctx, files)
     inserts = {f for f in brolls.values() if f is not None}
@@ -438,7 +446,7 @@ def ingest(ctx: Ctx) -> None:
     pr = probe(main)
     vs = video_stream(pr)
     if vs is None:
-        raise StageFailed(f"{main.name} has no video stream")
+        raise StageFailed(f"{main.name} has no video stream", detail="Check that the main recording plays and shows a picture.")
     aud = audio_streams(pr)
     info = {
         "main": str(main),
@@ -493,10 +501,13 @@ def ingest(ctx: Ctx) -> None:
         log("ingest: WARNING: " + msg)
     src_audio = ext_audio or main
     if not ext_audio and not aud:
-        raise StageFailed(f"{main.name} has no audio stream and no [ingest] audio file was found")
+        raise StageFailed(
+            f"{main.name} has no audio stream and no [ingest] audio file was found",
+            detail="The video has no sound. Add a separate audio recording.",
+        )
     src_streams = audio_streams(probe(ext_audio)) if ext_audio else aud
     if not src_streams:
-        raise StageFailed(f"{src_audio.name} has no audio stream")
+        raise StageFailed(f"{src_audio.name} has no audio stream", detail="Choose a file with an audio track.")
     choice = choose_audio_track(src_streams, ctx.p("ingest.audio_track", "auto"))
     track = choice.index
     info["audio_track"] = choice.record(Path(src_audio))

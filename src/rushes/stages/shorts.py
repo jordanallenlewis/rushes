@@ -344,11 +344,20 @@ def _check(dst: Path, frames: int, fps: float) -> None:
     """The frame-exact and A/V gates of the master, on the Short."""
     got = count_frames(dst)
     if got != frames:
-        raise StageFailed(f"{dst.name} has {got} frames, the window needs exactly {frames}", kind="gate_failed")
+        raise StageFailed(
+            f"{dst.name} has {got} frames, the window needs exactly {frames}",
+            kind="gate_failed",
+            detail="A processed clip no longer matches the length of the original.",
+            reportable=True,
+        )
     a = (audio_streams(probe(dst)) or [{}])[0]
     da, dv = float(a.get("duration") or 0), frames / float(fps_rational(fps))
     if abs(dv - da) > 1 / fps:
-        raise StageFailed(f"{dst.name}: audio lasts {da:.3f} s, the picture {dv:.3f} s", kind="gate_failed")
+        raise StageFailed(
+            f"{dst.name}: audio lasts {da:.3f} s, the picture {dv:.3f} s",
+            kind="gate_failed",
+            detail="The sound and picture end at different times.",
+        )
 
 
 def _intro_run(ctx: Ctx, edl: dict, f0: int, f1: int) -> tuple[int, Source] | None:
@@ -358,7 +367,11 @@ def _intro_run(ctx: Ctx, edl: dict, f0: int, f1: int) -> tuple[int, Source] | No
         return None
     clip = Path(str(ctx.p("render.intro") or "")).expanduser()
     if not clip.is_file():
-        raise StageFailed(f"intro clip not found: {clip}", fix="fix render.intro or set it to an empty string")
+        raise StageFailed(
+            f"intro clip not found: {clip}",
+            fix="fix render.intro or set it to an empty string",
+            detail="Check that the selected intro clip is in the project folder.",
+        )
     a, b = max(f0, span[0]), min(f1, span[1])
     if b <= a:
         return None
@@ -688,7 +701,7 @@ def render_reframe(ctx: Ctx, k: int, win: dict, S0: int, S1: int, spans: list[di
                     + ("falling back to CPU" if choice.accel != "cpu" else "no fallback left")
                 )
         if used is None:
-            raise last or StageFailed("delivery encode failed")
+            raise last or StageFailed("delivery encode failed", detail="A short video could not be saved.")
     finally:
         shutil.rmtree(rd, ignore_errors=True)  # window parts and the concat list (it names absolute paths)
     _check(dst, N, fps)

@@ -197,11 +197,18 @@ def render_face(
     r = ff.ffmpeg(cmd)
     if r.returncode != 0:
         tmp.unlink(missing_ok=True)
-        raise StageFailed(f"layout: face clip {dst.name} failed:\n{r.stderr[-1500:]}")
+        raise StageFailed(
+            f"layout: face clip {dst.name} failed:\n{r.stderr[-1500:]}", detail="The close-up clip could not be saved."
+        )
     got = count_frames(tmp)
     if got != n:
         tmp.unlink(missing_ok=True)
-        raise StageFailed(f"layout: face clip {dst.name} has {got} frames, the span needs {n}", kind="gate_failed")
+        raise StageFailed(
+            f"layout: face clip {dst.name} has {got} frames, the span needs {n}",
+            kind="gate_failed",
+            detail="A processed clip no longer matches the length of the original.",
+            reportable=True,
+        )
     tmp.replace(dst)
     gf.unlink(missing_ok=True)
 
@@ -276,7 +283,11 @@ def refresh_face_clips(ctx: Ctx, prefer: str) -> None:
     cam_path, cam_off = placed[0][1], placed[0][2]
     vs = video_stream(probe(cam_path))
     if vs is None:
-        raise StageFailed(f"layout: {cam_path.name} has no video stream", fix="check the camera file; re-run ingest")
+        raise StageFailed(
+            f"layout: {cam_path.name} has no video stream",
+            fix="check the camera file; re-run ingest",
+            detail="Check that the camera recording plays and shows a picture.",
+        )
     col = output_colour(vs)
     size = (int(ctx.p("render.width")), int(ctx.p("render.height")))
     crop = tuple(doc["crop"])
@@ -312,7 +323,9 @@ def layout(ctx: Ctx) -> None:
     try:
         cfg = LAY.config(cfg)
     except ValueError as e:
-        raise StageFailed(str(e), fix=f"use one of {', '.join(LAY.MODES)}") from None
+        raise StageFailed(
+            str(e), fix=f"use one of {', '.join(LAY.MODES)}", detail="Choose an available layout for the recordings."
+        ) from None
     ing = read_artifact(ctx.w("ingest.json"), "ingest")
     if not ing.get("cam"):
         _empty(
@@ -363,7 +376,11 @@ def layout(ctx: Ctx) -> None:
     cam_path, cam_off = placed[0][1], placed[0][2]
     vs = video_stream(probe(cam_path))
     if vs is None:
-        raise StageFailed(f"layout: {cam_path.name} has no video stream", fix="check the camera file; re-run ingest")
+        raise StageFailed(
+            f"layout: {cam_path.name} has no video stream",
+            fix="check the camera file; re-run ingest",
+            detail="Check that the camera recording plays and shows a picture.",
+        )
     col = output_colour(vs)
     sw, sh = display_size(cam_path)
     crop = LAY.fill_crop(track, sw, sh, W, H, cfg["face_height"])

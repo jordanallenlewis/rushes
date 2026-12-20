@@ -227,9 +227,17 @@ def chapterstrip(ctx: Ctx) -> None:
     corner = str(ctx.p("chapters.strip_screen_corner", "bottom-left") if screen else ctx.p("chapters.strip_corner"))
     style = str(ctx.p("chapters.strip_style"))
     if corner not in CORNERS:
-        raise StageFailed(f"chapters.strip_corner {corner!r} is unknown", fix=f"use one of {', '.join(CORNERS)}")
+        raise StageFailed(
+            f"chapters.strip_corner {corner!r} is unknown",
+            fix=f"use one of {', '.join(CORNERS)}",
+            detail="Choose an available style and corner for the chapter bar.",
+        )
     if style not in STYLES:
-        raise StageFailed(f"chapters.strip_style {style!r} is unknown", fix=f"use one of {', '.join(STYLES)}")
+        raise StageFailed(
+            f"chapters.strip_style {style!r} is unknown",
+            fix=f"use one of {', '.join(STYLES)}",
+            detail="Choose an available style and corner for the chapter bar.",
+        )
     edl = read_artifact(ctx.w("edl.json"), "edl")
     W, H = int(ctx.p("render.width")), int(ctx.p("render.height"))
     blockers = overlays.load(ctx, owners=_PRIOR_OVERLAY_OWNERS)

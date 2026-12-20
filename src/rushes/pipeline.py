@@ -221,8 +221,64 @@ EDITS_KEY_EXCLUDED = ("moves", "broll", "cards", "layout")
 class StageFailed(RushesError):
     """A stage could not finish. ``kind`` and ``fix`` reach the JSON envelope."""
 
-    def __init__(self, message: str, kind: str = "stage_failed", fix: str = ""):
+    def __init__(
+        self,
+        message: str,
+        kind: str = "stage_failed",
+        fix: str = "",
+        *,
+        title: str = "",
+        detail: str = "",
+        reportable: bool = False,
+    ):
         super().__init__(kind, message, fix=fix)
+        self.title = title
+        self.detail = detail
+        self.reportable = reportable
+
+
+_FAILURE_TASKS = {
+    "ingest": "import the recording",
+    "analyze": "check the picture",
+    "transcribe": "write the transcript",
+    "retakes": "check for retakes",
+    "plan": "plan the edit",
+    "cut": "finish the cut",
+    "scan": "check for private information",
+    "picture": "adjust the picture",
+    "broll": "add the extra clips",
+    "cards": "add the source cards",
+    "layout": "arrange the video clips",
+    "audio": "mix the sound",
+    "moves": "add camera moves",
+    "matte": "separate the subject from the background",
+    "skin": "retouch the face",
+    "bokeh": "blur the background",
+    "camoverlay": "add the camera view",
+    "graphics": "add the graphics",
+    "chapterstrip": "add the chapter bar",
+    "captions": "add the captions",
+    "sfx": "add sound effects",
+    "render": "create the finished video",
+    "qa": "finish checking the video",
+    "package": "prepare the video description",
+    "thumbnails": "create the thumbnails",
+    "shorts": "create the short videos",
+}
+
+
+def failure_fields(stage: str, kind: str, error: RushesError | None = None) -> dict[str, Any]:
+    failure = error if isinstance(error, StageFailed) else None
+    task = _FAILURE_TASKS.get(stage, "finish the edit")
+    title = (failure and failure.title) or f"Rushes could not {task}"
+    detail = (failure and failure.detail) or {
+        "missing_tool": "A tool needed for this edit is missing.",
+        "engine_unavailable": "A tool needed for this edit is unavailable.",
+        "usage": "Check the settings for this edit.",
+        "gate_failed": "The result did not pass a quality check.",
+        "internal": "An unexpected error interrupted the edit.",
+    }.get(kind, "Rushes stopped before this part of the edit was ready.")
+    return {"title": title, "detail": detail, "reportable": kind == "internal" or bool(failure and failure.reportable)}
 
 
 @dataclass
@@ -711,6 +767,8 @@ def mark(ctx: Ctx, name: str, status: str, **info: Any) -> None:
         st = load_state(ctx)
         s = st["stages"].setdefault(name, {})
         s.pop("planned_key", None)  # set again only by a run whose result is keyed by a fallback (run_stage)
+        for attr in ("title", "detail", "reportable"):
+            s.pop(attr, None)
         s.update(status=status, at=now(), **info)
         st["history"].append(
             {"at": now(), "stage": name, "status": status, **{k: v for k, v in info.items() if k in ("note", "error")}}
@@ -810,7 +868,7 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
         st.fn(ctx)
         ok, err, info = True, None, {}
     except RushesError as e:  # StageFailed, EngineError, licence_blocked, ...
-        ok, err, info = False, str(e), {"kind": e.envelope_kind, "fix": e.fix}
+        ok, err, info = False, str(e), {"kind": e.envelope_kind, "fix": e.fix, **failure_fields(st.name, e.envelope_kind, e)}
     except KeyboardInterrupt:  # Ctrl-C: record it (never leave "running" behind), then let the CLI report it
         ctx.stage = None
         mark(ctx, st.name, "failed", key=None, secs=round(time.time() - t, 1), error="interrupted", kind="interrupted")
@@ -819,7 +877,11 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
         ok, err, info = (
             False,
             f"{type(e).__name__}: {e}\n{traceback.format_exc(limit=-_TRACEBACK_FRAMES)}",
-            {"kind": "internal", "fix": "read the traceback in state.json, then report a bug"},
+            {
+                "kind": "internal",
+                "fix": "read the traceback in state.json, then report a bug",
+                **failure_fields(st.name, "internal"),
+            },
         )
     finally:
         RUN.reset(run_token)
@@ -849,9 +911,16 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
         log(f"{st.name}: done in {secs}s")
         ctx.events.done("miss")
     else:
-        mark(ctx, st.name, "failed", key=None, secs=secs, error=(err or "")[:2000], **info)
-        log(f"{st.name}: FAILED in {secs}s: {err}")
-        ctx.events.error(info.get("kind") or "stage_failed", err or "", info.get("fix") or "")
+        mark(ctx, st.name, "failed", key=None, secs=secs, error=err or "", **info)
+        log(f"{st.name}: FAILED in {secs}s")
+        ctx.events.error(
+            info.get("kind") or "stage_failed",
+            err or "",
+            info.get("fix") or "",
+            title=info["title"],
+            detail=info["detail"],
+            reportable=info["reportable"],
+        )
     return ok
 
 
@@ -1406,11 +1475,21 @@ def _run(
         sched = Schedule(ctx, names, deps, mode, plans)
         if ctx.failed in sched.doc["stages"]:
             sched.update(ctx.failed, "failed", None, [])
+        fields = failure_fields(ctx.failed or "", e.envelope_kind, e)
         if ctx.failed:
             mark(
-                ctx, ctx.failed, "failed", key=None, secs=0.0, error=e.message, kind=e.envelope_kind, fix=e.fix, phase="preflight"
+                ctx,
+                ctx.failed,
+                "failed",
+                key=None,
+                secs=0.0,
+                error=e.message,
+                kind=e.envelope_kind,
+                fix=e.fix,
+                phase="preflight",
+                **fields,
             )
-        ctx.events.end_run(False, ctx.failed)
+        ctx.events.end_run(False, ctx.failed, kind=e.envelope_kind, message=e.message, fix=e.fix, **fields)
         return False
     ctx.events.start_run(
         ctx.outdir,

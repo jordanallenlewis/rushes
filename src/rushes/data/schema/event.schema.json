@@ -209,6 +209,9 @@
     "note": {
       "type": "string"
     },
+    "title": { "type": "string", "description": "Short explanation of what stopped." },
+    "detail": { "type": "string", "description": "Plain reason with recording time when known." },
+    "reportable": { "type": "boolean", "description": "The failure suggests a problem in Rushes." },
     "fix": {
       "type": "string",
       "description": "error / notice / run_end (could not start): what to do about it (notice: one command)."

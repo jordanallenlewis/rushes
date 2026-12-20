@@ -214,7 +214,7 @@
   {#if live && !paused && !s.loadError}<button class="btn" disabled={busy} onclick={() => control('pause')}><Icon name="pause" />Pause</button>
   {:else if summary.kind === 'paused'}<button class="btn primary primary-control" disabled={busy} onclick={() => control('resume')}><Icon name="play" />Resume</button>
   {:else if summary.kind === 'needs-you'}<button class="btn primary primary-control" disabled={busy} onclick={phoneAction}><Icon name={summary.needsYou?.group ? 'check' : 'person'} />{summary.needsYou?.group ? 'Sign off' : 'Answer'}</button>
-  {:else if summary.kind === 'failed'}<button class="btn primary primary-control" disabled={busy || summary.finishing} onclick={phoneAction}><Icon name="rerun" />Fix</button>
+  {:else if summary.kind === 'failed' && app.route.view !== 'run'}<button class="btn primary primary-control" disabled={busy || summary.finishing} onclick={phoneAction}><Icon name="rerun" />Fix</button>
   {:else if summary.kind === 'stopped'}<button class="btn primary primary-control" disabled={busy} onclick={phoneAction}><Icon name="play" />Resume</button>
   {:else if summary.kind === 'done' && app.route.view !== 'outputs'}<button class="btn primary primary-control" onclick={() => app.go({ view: 'outputs' })}><Icon name="play" />Watch</button>
   {:else if summary.kind === 'idle'}<button class="btn primary primary-control" disabled={busy} onclick={startFromHeader}><Icon name="play" />Run</button>{/if}
@@ -280,7 +280,7 @@
     .take { display: block; max-width: none; }
     .bar > .sp, .status-pill .detail { display: none; }
     .body { display: block; padding: var(--s-16) var(--s-16) calc(88px + env(safe-area-inset-bottom)); overflow-x: hidden; }
-    .view :global(.status-strip .actions) { display: none; }
+    .view :global(.status-strip:not(.failed) .actions) { display: none; }
     .side, .side.open { display: flex; position: static; width: auto; margin-top: var(--s-16); border-radius: var(--r-lg); box-shadow: none; }
     .phone-bar { position: fixed; z-index: 60; right: 0; bottom: 0; left: 0; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); min-height: calc(72px + env(safe-area-inset-bottom)); padding: var(--s-8) var(--s-8) env(safe-area-inset-bottom); border-top: 1px solid var(--c-line); background: var(--c-surface); }
     .phone-bar button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s-4); min-height: 56px; border: 0; border-radius: var(--r-md); background: transparent; color: var(--c-muted); font-size: var(--fs-xs); }

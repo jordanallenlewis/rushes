@@ -273,7 +273,12 @@ export interface DoneEvent extends EventBase {
   cache: 'hit' | 'miss' | 'skip';
   note?: string;
 }
-export interface ErrorEvent extends EventBase {
+export interface FailureText {
+  title?: string;
+  detail?: string;
+  reportable?: boolean;
+}
+export interface ErrorEvent extends EventBase, FailureText {
   type: 'error';
   stage: string;
   kind: string;
@@ -281,7 +286,7 @@ export interface ErrorEvent extends EventBase {
   fix: string;
   secs?: number;
 }
-export interface RunEndEvent extends EventBase {
+export interface RunEndEvent extends EventBase, FailureText {
   type: 'run_end';
   ok: boolean;
   failed: string | null;

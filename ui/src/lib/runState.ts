@@ -2,11 +2,11 @@ import type { Uncertain } from './agentModel';
 import { deviceLabel, fmtSecs, headline, leadStage, runEta } from './runModel';
 import type { RunView, StageStatus, StageView } from './runModel';
 import type { SignoffGroupName, SignoffStatus } from './types';
-import { plainStage, remedyFor } from './remedies';
+import { failureTitle, plainStage, remedyFor } from './remedies';
 import type { Remedy, RemedyAction } from './remedies';
 
 export type { Remedy, RemedyAction } from './remedies';
-export { costLine, costText, plainStage, remedyCostLine, remedyFor } from './remedies';
+export { costLine, plainStage, remedyFor } from './remedies';
 
 export type PhaseId = 'cut' | 'look' | 'package' | 'deliver';
 
@@ -89,7 +89,7 @@ export interface Failure {
   kept: { done: number; total: number };
   gates: { name: string; plain: string; kind: 'failed' | 'warn' }[];
   passed: number;
-  technical: { stage: string | null; kind: string | null; gates: string[]; fix: string | null; log: string | null };
+  technical: { stage: string | null; kind: string | null; gates: string[]; fix: string | null; message: string; reportable: boolean };
   remedy: Remedy | null;
 }
 
@@ -143,21 +143,6 @@ function questionNeed(questions: Uncertain[]): NeedsYou | null {
   return question ? { title: question.question, covers: '', waits: 'The run waits for you.', group: null, steps: [] } : null;
 }
 
-function lowerFirst(text: string): string {
-  return text ? text.charAt(0).toLowerCase() + text.slice(1) : text;
-}
-
-function cleanCause(message: string): string {
-  return message
-    .replace(/^\s*(?:QA|check|error)\s*:\s*/i, '')
-    .replace(/\s*\(gates? failed:[\s\S]*$/i, '')
-    .trim();
-}
-
-function withoutPeriod(text: string): string {
-  return text.replace(/[.!?]+\s*$/, '');
-}
-
 function gateName(name: string): string {
   const known: Record<string, string> = {
     bokeh_band_range: 'blur edge width',
@@ -203,23 +188,20 @@ function makeFailure(r: RunView, lastSecs: Record<string, number>): Failure | nu
 
   const stageName = bad.length ? bad[0].stage : (errored?.name ?? r.failed);
   const error = (stageName ? r.stages[stageName]?.error : null) ?? r.endError;
-  const fallbackCause = bad.length ? `The ${gateName(bad[0].gate)} did not pass.` : 'The step did not finish.';
-  const rawCause = cleanCause(error?.message ?? fallbackCause);
-  const cause = rawCause || 'The check did not pass.';
-  const isGate = bad.length > 0;
-  const title = isGate
-    ? `The final check failed: ${lowerFirst(withoutPeriod(cause))}`
-    : `${stageSubject(stageName ?? 'run')} step stopped: ${withoutPeriod(cause)}`;
-  const log = error?.message.match(/details:\s*([^;)]+)/i)?.[1]?.trim() ?? null;
+  const fallback = bad.length && stageName === 'qa' ? 'The final check failed' : failureTitle(stageName);
+  const title = error?.title && error.title.length <= 70 ? error.title : fallback;
+  const why = error?.detail || (bad.length
+    ? `The check for ${gateName(bad[0].gate)} did not pass.`
+    : 'Rushes stopped before this part of the edit was ready.');
   return {
     title,
-    why: isGate ? "Nothing was published: a video that fails a check can't be." : 'Nothing was published.',
+    why,
     stoppedAt: r.lastT == null ? '' : new Date(r.lastT * 1000).toISOString(),
     ranSecs: runSeconds(r),
     kept: { done: r.doneCount, total: r.order.length },
     gates: [...bad.map((gate) => ({ name: gate.gate, plain: gateName(gate.gate), kind: 'failed' as const })), ...warns.map((gate) => ({ name: gate.gate, plain: gateName(gate.gate), kind: 'warn' as const }))],
     passed: r.gates.filter((gate) => gate.ok).length,
-    technical: { stage: stageName ?? null, kind: error?.kind ?? null, gates: bad.map((gate) => gate.gate), fix: error?.fix || null, log },
+    technical: { stage: stageName ?? null, kind: error?.kind ?? null, gates: bad.map((gate) => gate.gate), fix: error?.fix || null, message: error?.message ?? '', reportable: error?.reportable || error?.kind === 'internal' },
     remedy: remedyFor(bad.map((gate) => gate.gate), stageName ?? null, r, lastSecs),
   };
 }
@@ -228,20 +210,10 @@ function capitalize(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-function stageSubject(name: string): string {
-  const plain = plainStage(name);
-  return /^the\s/i.test(plain) ? capitalize(plain) : `The ${plain}`;
-}
-
-function mentionsSignoff(r: RunView): boolean {
-  const text = `${r.endError?.kind ?? ''} ${r.endError?.message ?? ''} ${r.stages.render?.error?.kind ?? ''} ${r.stages.render?.error?.message ?? ''}`;
-  return /sign[ -]?off/i.test(text);
-}
-
 function signoffHold(r: RunView, signoff: SignoffStatus | null): NeedsYou | null {
   const need = signoffNeed(signoff);
   if (!need || !r.ended || r.ok !== false) return null;
-  return r.failed === 'render' || mentionsSignoff(r) ? need : null;
+  return r.failed === 'render' || r.endError?.kind === 'signoff' || r.stages.render?.error?.kind === 'signoff' ? need : null;
 }
 
 function pieceText(stage: StageView | null): string {

@@ -72,7 +72,10 @@ def insert_files(ctx: Ctx, ing: dict) -> dict[str, dict]:
             work = ctx.work.resolve()
             f = (work / asset).resolve()
             if not f.is_relative_to(work):
-                raise StageFailed(f"broll insert {name!r}: generated asset {asset!r} is outside the work folder")
+                raise StageFailed(
+                    f"broll insert {name!r}: generated asset {asset!r} is outside the work folder",
+                    detail="Choose a clip saved in this project.",
+                )
             rec = {**rec, "file": str(f)}
         out[name] = rec
     return out
@@ -257,11 +260,19 @@ def render_clip(
     r = ff.ffmpeg(cmd)
     if r.returncode != 0:
         tmp.unlink(missing_ok=True)
-        raise StageFailed(f"broll: span {sp['id']} clip failed:\n{r.stderr[-1500:]}")
+        raise StageFailed(
+            f"broll: span {sp['id']} clip failed:\n{r.stderr[-1500:]}",
+            detail="Check that the extra clip plays all the way through.",
+        )
     got = count_frames(tmp)
     if got != n:
         tmp.unlink(missing_ok=True)
-        raise StageFailed(f"broll: span {sp['id']} clip has {got} frames, the span needs {n}", kind="gate_failed")
+        raise StageFailed(
+            f"broll: span {sp['id']} clip has {got} frames, the span needs {n}",
+            kind="gate_failed",
+            detail="A processed clip no longer matches the length of the original.",
+            reportable=True,
+        )
     tmp.replace(dst)
     gf.unlink(missing_ok=True)
 
@@ -296,7 +307,11 @@ def clip_rgb(clip: Path, f0: int, count: int, size: tuple[int, int], colour):  #
     ).stdout
     k = len(raw) // (W * H * 3)
     if k != count:
-        raise StageFailed(f"broll: {clip.name}: read {k} of {count} seam frames", kind="internal")
+        raise StageFailed(
+            f"broll: {clip.name}: read {k} of {count} seam frames",
+            kind="internal",
+            detail="Check that the extra clip plays all the way through.",
+        )
     return np.frombuffer(raw, np.uint8).reshape(count, H, W, 3)
 
 
@@ -340,11 +355,18 @@ def bake_seams(clip: Path, n: int, fps: float, rate: str, colour, head: list, ta
     shutil.rmtree(work, ignore_errors=True)
     if r.returncode != 0:
         tmp.unlink(missing_ok=True)
-        raise StageFailed(f"broll: {clip.name} seams failed:\n{r.stderr[-1500:]}")
+        raise StageFailed(
+            f"broll: {clip.name} seams failed:\n{r.stderr[-1500:]}", detail="Check that the extra clip plays all the way through."
+        )
     got = count_frames(tmp)
     if got != n:
         tmp.unlink(missing_ok=True)
-        raise StageFailed(f"broll: {clip.name} with seams has {got} frames, the span needs {n}", kind="gate_failed")
+        raise StageFailed(
+            f"broll: {clip.name} with seams has {got} frames, the span needs {n}",
+            kind="gate_failed",
+            detail="A processed clip no longer matches the length of the original.",
+            reportable=True,
+        )
     tmp.replace(clip)
 
 
@@ -535,7 +557,9 @@ def broll(ctx: Ctx) -> None:
             tracks[k] = F.track(usable[k].get("focus"), found[k]["file"])
         except ValueError as e:
             raise StageFailed(
-                f"broll insert {k!r}: {e}", fix="fix the focus box (broll.inserts.<name>.focus) or the clip's .focus.json"
+                f"broll insert {k!r}: {e}",
+                fix="fix the focus box (broll.inserts.<name>.focus) or the clip's .focus.json",
+                detail="Check the area selected to stay in view in the extra clip.",
             ) from None
         if tracks[k][1]:
             log(f"broll: insert {k!r} focus track from {tracks[k][1]} ({len(tracks[k][0])} box(es))")

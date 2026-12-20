@@ -283,7 +283,11 @@ def skin_device(setting: str = "auto", accel: str = "auto"):  # noqa: ANN201 - (
         return None, "cpu"
     if importlib.util.find_spec("torch") is None:
         if setting == "torch":
-            raise StageFailed("skin.device = torch needs PyTorch", fix="pip install 'rushes[gpu]', or set skin.device = auto")
+            raise StageFailed(
+                "skin.device = torch needs PyTorch",
+                fix="pip install 'rushes[gpu]', or set skin.device = auto",
+                detail="Choose automatic processing to use an available device.",
+            )
         return None, "cpu"
     from ..picture.skin_torch import pick_device  # noqa: PLC0415
 
@@ -305,7 +309,9 @@ def _reserve_gpu(ctx: Ctx, device, name: str):  # noqa: ANN001, ANN202 - (torch.
         lease.for_stage(ctx, device.type)
     except EngineError as e:
         if not e.fallback or e.notice is None:
-            raise StageFailed(e.message, kind="engine_unavailable", fix=e.fix or "") from None
+            raise StageFailed(
+                e.message, kind="engine_unavailable", fix=e.fix or "", detail="The selected retouching tool is unavailable."
+            ) from None
         note = lease.fallback_notice(ctx, e.notice, "skin", None, name, "cpu")
         notices = ctx.state.setdefault("stages", {}).setdefault(ctx.stage or "skin", {}).setdefault("notices", [])
         notices.append(note)
@@ -342,11 +348,19 @@ def open_models(ctx: Ctx):  # noqa: ANN201
     from ..models import model_path  # noqa: PLC0415
 
     if importlib.util.find_spec("mediapipe") is None:
-        raise StageFailed("skin needs mediapipe for face landmarks", fix="install the face extra: pip install 'rushes[face]'")
+        raise StageFailed(
+            "skin needs mediapipe for face landmarks",
+            fix="install the face extra: pip install 'rushes[face]'",
+            detail="The tool that finds faces is missing.",
+        )
     try:
         lm_path = model_path(LANDMARKER_MODEL)
     except Exception as e:  # noqa: BLE001 - missing_tool and registry problems alike
-        raise StageFailed(f"skin needs the {LANDMARKER_MODEL} model", fix=f"rushes models fetch {LANDMARKER_MODEL}") from e
+        raise StageFailed(
+            f"skin needs the {LANDMARKER_MODEL} model",
+            fix=f"rushes models fetch {LANDMARKER_MODEL}",
+            detail="The tool that finds faces is missing.",
+        ) from e
     try:
         seg_path: Path | None = model_path(SEGMENTER_MODEL)
     except Exception:  # noqa: BLE001
@@ -604,7 +618,11 @@ def _outside_changed(
                 diff[c][cy0:cy1, cx0:cx1] &= kc
         bad += sum(int(np.count_nonzero(dm)) for dm in diff)
     if n != frames:
-        raise StageFailed(f"skin: {written.name} decoded {n} frames for the outside check; the piece has {frames}")
+        raise StageFailed(
+            f"skin: {written.name} decoded {n} frames for the outside check; the piece has {frames}",
+            detail="A processed clip no longer matches the length of the original.",
+            reportable=True,
+        )
     return bad
 
 
@@ -922,10 +940,18 @@ def _retouch_piece(
         if proc.wait() != 0:
             err.seek(0)
             tmp.unlink(missing_ok=True)
-            raise StageFailed(f"skin: encoding {dst.name} failed: {err.read().decode(errors='replace').strip()[-400:]}")
+            raise StageFailed(
+                f"skin: encoding {dst.name} failed: {err.read().decode(errors='replace').strip()[-400:]}",
+                detail="A retouched clip could not be saved.",
+            )
     if n != frames:
         tmp.unlink(missing_ok=True)
-        raise StageFailed(f"skin: piece {dst.stem} decoded {n} frames; the piece has {frames}", kind="gate_failed")
+        raise StageFailed(
+            f"skin: piece {dst.stem} decoded {n} frames; the piece has {frames}",
+            kind="gate_failed",
+            detail="A processed clip no longer matches the length of the original.",
+            reportable=True,
+        )
     lossless = mezzanine_encoder(kind, ypix).lossless
     outside = _outside_changed(tmp, rush, s0, frames, fps, fmt, keeps, budget, tail_clone) if lossless else None
     os.replace(tmp, dst)
@@ -1139,10 +1165,18 @@ def _retouch_piece_torch(
         if proc.wait() != 0:
             err.seek(0)
             tmp.unlink(missing_ok=True)
-            raise StageFailed(f"skin: encoding {dst.name} failed: {err.read().decode(errors='replace').strip()[-400:]}")
+            raise StageFailed(
+                f"skin: encoding {dst.name} failed: {err.read().decode(errors='replace').strip()[-400:]}",
+                detail="A retouched clip could not be saved.",
+            )
         if n != frames:
             tmp.unlink(missing_ok=True)
-            raise StageFailed(f"skin: piece {dst.stem} decoded {n} frames; the piece has {frames}", kind="gate_failed")
+            raise StageFailed(
+                f"skin: piece {dst.stem} decoded {n} frames; the piece has {frames}",
+                kind="gate_failed",
+                detail="A processed clip no longer matches the length of the original.",
+                reportable=True,
+            )
         outside = None
         if lossless:
             outside = _outside_changed_torch(eng, tmp, fmt, digests, budget)
@@ -1228,9 +1262,12 @@ def _retouch_piece_proc(models, device, **args) -> dict:  # noqa: ANN001, ANN003
             else:
                 name, message, fix, tb = val
                 log(f"skin: the piece's process failed:\n{tb}")
-                raise StageFailed(f"skin: {name}: {message}", fix=fix or "")
+                raise StageFailed(f"skin: {name}: {message}", fix=fix or "", detail="Retouching stopped before a clip was ready.")
         proc.join()
-        raise StageFailed(f"skin: the process retouching a piece ended without a result (exit code {proc.exitcode})")
+        raise StageFailed(
+            f"skin: the process retouching a piece ended without a result (exit code {proc.exitcode})",
+            detail="Retouching stopped before a clip was ready.",
+        )
     finally:
         recv.close()
         if proc.is_alive():
@@ -1434,7 +1471,11 @@ class _Writer:
         while True:
             self._check()
             if not self.thread.is_alive():
-                raise StageFailed("skin: the frame writer stopped early")
+                raise StageFailed(
+                    "skin: the frame writer stopped early",
+                    detail="A processed clip no longer matches the length of the original.",
+                    reportable=True,
+                )
             try:
                 self.q.put(job, timeout=0.2)
                 return
@@ -1601,7 +1642,11 @@ def skin(ctx: Ctx) -> None:
     rush_path, offset = (placed[0][1], placed[0][2]) if placed else (Path(ing[role]), 0.0)
     vs = video_stream(probe(rush_path))
     if vs is None:
-        raise StageFailed(f"skin: {rush_path.name} has no video stream", fix="check the camera file; re-run ingest")
+        raise StageFailed(
+            f"skin: {rush_path.name} has no video stream",
+            fix="check the camera file; re-run ingest",
+            detail="Check that the camera recording plays and shows a picture.",
+        )
     out_fps = output_fps(edl, ing)
     tail_clone = video_tail_clone_frames(ing, role, out_fps)
     n_rush = rush_frames(rush_path, out_fps)

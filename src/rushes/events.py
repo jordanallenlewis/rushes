@@ -455,14 +455,35 @@ class Events:
             lane = self._lane.get(s)
             self.emit("done", s, secs=self._close(s), cache=cache, note=note, lane=lane)
 
-    def error(self, kind: str, message: str, fix: str = "", *, stage: str | None = None) -> None:
+    def error(
+        self,
+        kind: str,
+        message: str,
+        fix: str = "",
+        *,
+        stage: str | None = None,
+        title: str = "",
+        detail: str = "",
+        reportable: bool = False,
+    ) -> None:
         with self._lock:
             s = self._current(stage)
             if s is None:
                 return
             kind = kind if kind in ERROR_KINDS else "internal"
             lane = self._lane.get(s)
-            self.emit("error", s, kind=kind, message=(message or kind)[:2000], fix=fix, secs=self._close(s), lane=lane)
+            self.emit(
+                "error",
+                s,
+                kind=kind,
+                message=message or kind,
+                fix=fix,
+                secs=self._close(s),
+                lane=lane,
+                title=title or None,
+                detail=detail or None,
+                reportable=reportable or None,
+            )
 
     def abort(self, exc: BaseException) -> None:
         """An exception left the runner while stages were open: give every open stage its ``error`` event."""
@@ -476,13 +497,13 @@ class Events:
             for s in list(self._open):
                 self.error(kind, message, fix, stage=s)
 
-    def end_run(self, ok: bool, failed: str | None) -> None:
+    def end_run(self, ok: bool, failed: str | None, **fields: Any) -> None:
         with self._lock:
             if self._run is None:
                 return
             for s in list(self._open):
                 self.error("internal", f"{s} never finished", stage=s)
-            self.emit("run_end", None, ok=ok, failed=None if ok else failed, secs=self._secs(self._t_run))
+            self.emit("run_end", None, ok=ok, failed=None if ok else failed, secs=self._secs(self._t_run), **fields)
             self._run = None
             if self._work:
                 self._work.close()
