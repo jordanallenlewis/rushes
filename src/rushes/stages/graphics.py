@@ -55,7 +55,12 @@ then only an empty record is written. On, with cues, but HyperFrames not ready (
 ``notice`` event (kind warning, fix ``rushes tools install hyperframes``), a WARNING, and every cue skipped with the
 reason; never silently empty.
 
+The credit line (``graphics.credit``, `rushes.credit`) is a still overlay (``work/graphics/credit.png``, z 30) over every
+interval credited footage is on screen, drawn whether or not any card is; qa's ``credit_shown`` gate checks it covers
+them.
+
 Invariants:
+- Show the credit line over credited footage, clear of the caption band. Test: tests/test_credit.py::test_the_credit_shows_over_credited_footage_clear_of_the_caption_band
 - Lift lower thirds clear of the reserved caption band and record the move. Test: tests/test_graphics.py::test_graphics_stage_keeps_the_band_and_records_the_move
 - Warn with an install command when an old Node version prevents rendering. Test: tests/test_graphics.py::test_graphics_on_without_hyperframes_is_a_loud_notice_not_silence
 """
@@ -71,6 +76,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from .. import credit as CR
 from .. import overlays, tools
 from .. import phrase_cards as PC
 from .. import voice_lead as VL
@@ -1044,7 +1050,7 @@ def _record(ctx: Ctx, doc: dict) -> None:
 
 @stage(
     "graphics",
-    version=7,
+    version=8,
     reads=[
         *("graphics", "brand_values", "render.width", "render.height", "generate.providers", "cut.voice_lead_frames"),
         *("qa.overlay_min_variance", "qa.overlay_min_edge_density", "qa.card_reading_margin_s", "captions.max_cps"),
@@ -1062,13 +1068,84 @@ def _record(ctx: Ctx, doc: dict) -> None:
     writes=["work/graphics/**", "work/overlays/graphics.json", "work/generate/lumen/**"],
 )
 def graphics(ctx: Ctx) -> None:
-    """Designed cards (lower third, link, chapter, end) as alpha clips placed clear of the face and other overlays."""
+    """Designed cards (lower third, link, chapter, end) as alpha clips placed clear of the face and other overlays, and
+    the credit line over credited footage (``graphics.credit``)."""
+    doc = _cards(ctx)
+    if ctx.p("graphics.enabled", False) and (rec := _credit(ctx, doc["cues"])) is not None:
+        doc["credit"] = rec
+    _record(ctx, doc)
+
+
+def _credit(ctx: Ctx, cards: list[dict]) -> dict | None:
+    """Draw the ``graphics.credit`` line and register it over every interval credited footage is on screen (or the
+    whole video, ``when = "always"``), at the right of the top or bottom title-safe edge, clear of the caption band
+    (`caption_band.clear_of`) and of the boxes of other overlays shown meanwhile (it takes the left side, else that
+    interval is skipped with the reason, and qa's ``credit_shown`` gate fails). None without a credit text."""
+    from .broll import load_spans  # noqa: PLC0415
+
+    cfg = CR.config(ctx.p("graphics.credit", {}))
+    if not cfg["text"]:
+        return None
+    edl = read_artifact(ctx.w("edl.json"), "edl")
+    fps, runtime = output_fps(edl), float(edl["runtime"])
+    W, H = int(ctx.p("render.width")), int(ctx.p("render.height"))
+    bdoc = _read(ctx, "broll", {}) or {}
+    spans = load_spans(ctx)
+    if cfg["when"] == "always":
+        plan: list[CR.Interval] = [(0.0, runtime, ("always",))] if runtime > 0 else []
+    else:
+        plan = CR.needed(spans, bdoc.get("inserts") or {}, runtime, bool(cfg["main"]), gap=1.5 / fps)
+    px = CR.text_size(float(cfg["size"]), H)
+    rec: dict[str, Any] = {k: cfg[k] for k in ("text", "place", "when", "main")} | {"text_px": px, "shown": [], "skipped": []}
+    if not plan:
+        rec["reason"] = "no credited footage on screen (no insert with credit = true, graphics.credit.main = false)"
+        log(f"graphics: credit: {rec['reason']}")
+        return rec
+    w, h = CR.measure(cfg["text"], px)
+    if w > W * (1 - 2 * MARGIN_X) or h > H * MARGIN_Y * 2:
+        why = f"the credit line is {w} px wide at {px} px, wider than the title-safe width; shorten graphics.credit.text"
+        rec["skipped"] = [{"t0": round(a, 3), "t1": round(b, 3), "reason": why} for a, b, _ in plan]
+        log(f"WARNING: graphics: {why}")
+        ctx.events.notice("warning", f"graphics: credit not shown: {why}", fix="shorten graphics.credit.text")
+        return rec
+    clip = ctx.w(DIR) / "credit.png"
+    CR.draw(cfg["text"], px, clip)
+    band = reserved(ctx, "graphics")
+    vert = str(cfg["place"])
+    for i, (a, b, src) in enumerate(plan):
+        others = _overlay_boxes(ctx, a, b) + [
+            tuple(c["box"][k] for k in ("x", "y", "w", "h")) for c in cards if c["out0"] < b and a < c["out1"]
+        ]
+        box = None
+        for side in ("right", "left"):
+            box0 = _anchor_box(f"{vert}-{side}", w / W, h / H)
+            moved_box, how = clear_of(box0, band, top=MARGIN_Y, left=MARGIN_X, right=1 - MARGIN_X)
+            if moved_box is not None and not any(_overlaps(moved_box, o) for o in others):
+                if how:
+                    moved(ctx, f"credit line {i} ({vert}-{side})", how, box0, moved_box, band)
+                box = moved_box
+                break
+        if box is None:
+            why = "no place at the top or bottom edge clear of the caption band and the other overlays"
+            rec["skipped"].append({"t0": round(a, 3), "t1": round(b, 3), "sources": list(src), "reason": why})
+            log(f"WARNING: graphics: credit {a:.2f}-{b:.2f}s not shown: {why}")
+            continue
+        oid = f"credit-{i:03d}"
+        overlays.register(ctx, oid, CR.KIND, a, b, box, clip, CR.Z, text_px=px, reason=f"credit: {', '.join(src)}")
+        bx = {"x": box[0], "y": box[1], "w": box[2], "h": box[3]}
+        rec["shown"].append({"id": oid, "out0": round(a, 6), "out1": round(b, 6), "sources": list(src), "box": bx})
+    rec["clip"] = str(clip)
+    log(f"graphics: credit shown over {len(rec['shown'])} interval(s), {len(rec['skipped'])} skipped")
+    return rec
+
+
+def _cards(ctx: Ctx) -> dict:
+    """The cards of work/graphics.json: drawn, placed and registered as overlays; returns the record."""
     gdir = ctx.w(DIR)
     if not ctx.p("graphics.enabled", False):
         shutil.rmtree(gdir, ignore_errors=True)
-        _record(ctx, {"engine": None, "reason": "graphics.enabled = false", "cues": [], "skipped": []})
         log("graphics: disabled (graphics.enabled = false)")
-        return
+        return {"engine": None, "reason": "graphics.enabled = false", "cues": [], "skipped": []}
     edl = read_artifact(ctx.w("edl.json"), "edl")
     fps = output_fps(edl)
     pieces = from_dicts(edl["pieces"], fps)
@@ -1083,9 +1160,8 @@ def graphics(ctx: Ctx) -> None:
             ctx.events.notice("warning", msg, fix=fix)
     shutil.rmtree(gdir, ignore_errors=True)
     if not todo:
-        _record(ctx, {"engine": None, "reason": "no cues", "cues": [], "skipped": skipped})
         log(f"graphics: no cues ({len(skipped)} skipped)")
-        return
+        return {"engine": None, "reason": "no cues", "cues": [], "skipped": skipped}
     for tdir in sorted({c["template_dir"] for c in todo}):
         errs = lint_template(Path(tdir))
         if errs:
@@ -1121,8 +1197,7 @@ def graphics(ctx: Ctx) -> None:
             log(f"WARNING: {msg}; run: {g['fix']}")
             ctx.events.notice("warning", msg, fix=g["fix"])
             skipped += [{"kind": c["kind"], "reason": f"{c['why']}: {g['reason']}", "t": c["out0"]} for c in todo]
-            _record(ctx, {"engine": None, "reason": msg, "cues": [], "skipped": skipped})
-            return
+            return {"engine": None, "reason": msg, "cues": [], "skipped": skipped}
     named = (ctx.p("graphics.engine", "auto") or "auto") != "auto"
     brand = ctx.profile.section("brand_values")
     extra: dict[str, Any] = {"scale": min(W, H) / 1080}  # the short side: a portrait card is not drawn 1.8x
@@ -1334,8 +1409,8 @@ def graphics(ctx: Ctx) -> None:
         )
         log(f"graphics: {c['id']} {c['out0']:.2f}-{c['out1']:.2f}s at ({box[0]:.2f}, {box[1]:.2f})")
     probe = text.probe if text is not None else "none"
-    _record(ctx, {"engine": eng.manifest.id, "reason": None, "cues": done, "skipped": skipped, "text_probe": probe})
     log(f"graphics: {len(done)} placed, {len(skipped)} skipped")
+    return {"engine": eng.manifest.id, "reason": None, "cues": done, "skipped": skipped, "text_probe": probe}
 
 
 class _BrollText:

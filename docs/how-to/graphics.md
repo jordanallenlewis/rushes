@@ -188,5 +188,8 @@ feedback can change `time` (output seconds) to move it while retaining the origi
 Every template is linted before it is used: no remote references, the motion rules (eased arrivals and exits, short
 overlaps, limited travel and blur) and text contrast of at least 4.5:1.
 
+To burn a credit line over footage used under attribution terms, see
+[credit-footage.md](credit-footage.md).
+
 Reference: [stages/graphics.md](../stages/graphics.md) (templates, motion rules, keys), the brand file in
 [profiles.md](../profiles.md).

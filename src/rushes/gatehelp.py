@@ -770,6 +770,17 @@ GATE_HELP: dict[str, GateHelp] = {
         "subtitle within the template's lengths; re-run from graphics.",
         rerun_from="graphics",
     ),
+    "credit_shown": GateHelp(
+        "Credited footage is on screen without its credit line.",
+        "graphics.credit",
+        "Footage that must carry its credit (a B-roll insert with credit = true, or the main source with "
+        "graphics.credit.main) is on screen while no credit line shows: graphics.credit.text is empty, graphics is off, "
+        "the line is too long for the frame, or no place at its edge was clear of the caption band and the other "
+        "overlays; qa.json info.credit lists the uncovered times and work/graphics.json credit.skipped says why.",
+        "Set graphics.enabled = true and graphics.credit.text, shorten the text, or try graphics.credit.place = "
+        '"top"; re-run from graphics.',
+        rerun_from="graphics",
+    ),
     "phrase_cards": GateHelp(
         "A spoken-phrase card breaks the phrase-card rules.",
         "graphics.phrase_cards",

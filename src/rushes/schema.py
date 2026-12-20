@@ -1170,6 +1170,25 @@ SPEC: dict[str, dict[str, tuple]] = {
             "Show one silent, subtle subscribe-and-bell click animation after value has landed, clear of B-roll and other graphics.",
             {},
         ),
+        "credit": (
+            D,
+            "On-screen credit line for footage used under attribution terms: text (empty = none), place (top or bottom: "
+            "the right of that title-safe edge, the left when another overlay is there, clear of the caption band), size "
+            "(font px at 1080 lines, scaled), when (with_source = while credited footage is on screen: the B-roll spans "
+            "of an insert with credit = true in broll.inserts, and with main = true the main source whenever a screen "
+            'span does not hide it; always = the whole video), e.g. { text = "Footage: NASA. NASA does not endorse '
+            "this video.\" }. Needs graphics.enabled; qa's credit_shown gate fails when credited footage shows without it.",
+            {
+                "additionalProperties": False,
+                "properties": {
+                    "text": {"type": S},
+                    "place": {"type": S, "enum": ["top", "bottom"]},
+                    "size": {"type": F, "minimum": 16, "maximum": 80},
+                    "when": {"type": S, "enum": ["always", "with_source"]},
+                    "main": {"type": B},
+                },
+            },
+        ),
         "end_card": (
             D,
             'End card over the last graphics.hold seconds: template ("" = none), title, subtitle.',
@@ -1254,7 +1273,8 @@ SPEC: dict[str, dict[str, tuple]] = {
             'insert\'s entry (default broll.screen); shows: the places and things the clip shows (e.g. ["Greenland", '
             '"Arctic"]): where the words name known places or what another insert shows and none of these, the clip is '
             "left out, and a span stops before such a sentence (empty = not checked); repeat: the clip may show more "
-            "than once per video (default false; playback continue implies it; inserts of one file are one clip).",
+            "than once per video (default false; playback continue implies it; inserts of one file are one clip); "
+            "credit: the clip carries its credit on screen (graphics.credit) while it shows (default false).",
             {
                 "additionalProperties": {
                     "type": "object",
@@ -1262,6 +1282,7 @@ SPEC: dict[str, dict[str, tuple]] = {
                     "required": ["phrases"],
                     "properties": {
                         "file": {"type": S},
+                        "credit": {"type": B},
                         "generate": {"type": S},
                         "generate_s": {"type": F, "minimum": 1, "maximum": 30},
                         "phrases": {"type": L, "items": {"type": S}},

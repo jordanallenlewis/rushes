@@ -48,9 +48,12 @@ def _vertical_master(ctx: Ctx) -> bool:
 
 
 def _covered(o: dict) -> bool:
-    """Whether an existing overlay should replace the quiet always-on label."""
+    """Whether an existing overlay should replace the quiet always-on label. A credit line does not: the label only
+    keeps clear of its box."""
     if o.get("layer") == "base":
         return True
+    if o.get("kind") == "credit":
+        return False
     if o.get("owner") in ("cards", "graphics"):
         return True
     if str(o.get("kind", "")).endswith("-card"):

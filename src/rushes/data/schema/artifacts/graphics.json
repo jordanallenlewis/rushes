@@ -10,6 +10,38 @@
     "engine": {"type": ["string", "null"], "description": "The graphics engine used, null when nothing was rendered."},
     "reason": {"type": ["string", "null"], "description": "Why nothing was rendered (disabled, no cues), else null."},
     "text_probe": {"type": "string", "description": "How text inside the B-roll under floating cards was read: tesseract, or none (no OCR engine or no B-roll clip: not judged)."},
+    "credit": {
+      "type": "object",
+      "description": "The on-screen credit line (graphics.credit, with a text): the intervals it shows over (registered as kind credit in work/overlays/graphics.json, the still clip) and those it could not, with the reason.",
+      "required": ["text", "place", "when", "main", "text_px", "shown", "skipped"],
+      "properties": {
+        "text": {"type": "string"},
+        "place": {"enum": ["top", "bottom"]},
+        "when": {"enum": ["always", "with_source"]},
+        "main": {"type": "boolean"},
+        "text_px": {"type": "integer", "minimum": 1},
+        "reason": {"type": "string", "description": "Why it shows nowhere (no credited footage)."},
+        "clip": {"type": "string"},
+        "shown": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "out0", "out1", "sources", "box"],
+            "properties": {
+              "id": {"type": "string"},
+              "out0": {"type": "number", "minimum": 0},
+              "out1": {"type": "number", "exclusiveMinimum": 0},
+              "sources": {"type": "array", "items": {"type": "string"}, "description": "The credited inserts on screen, main, or always."},
+              "box": {"type": "object"}
+            }
+          }
+        },
+        "skipped": {
+          "type": "array",
+          "items": {"type": "object", "required": ["t0", "t1", "reason"], "properties": {"reason": {"type": "string"}}}
+        }
+      }
+    },
     "cues": {
       "type": "array",
       "items": {

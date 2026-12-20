@@ -209,6 +209,7 @@ _DICT_KEYS = {
     "graphics.callouts",
     "graphics.quotes",
     "graphics.type",
+    "graphics.credit",
     "style.targets",
 }
 
