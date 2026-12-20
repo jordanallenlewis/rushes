@@ -128,6 +128,19 @@ class QARun:
         return self.art("work/words_out.json", "words_out", [])
 
     @property
+    def speech_words(self) -> list:
+        """Audible words in edit time, including fillers and restarts hidden only from captions."""
+        from .captions import output_words  # noqa: PLC0415
+
+        if "speech" not in self._arts:
+            words = self.art("work/words.json", "words", [])
+            pieces = (self.edl or {}).get("pieces")
+            self._arts["speech"] = (
+                output_words(words, pieces, set(self.edl.get("trimmed_words") or [])) if words and pieces else self.words_out
+            )
+        return self._arts["speech"]
+
+    @property
     def fps(self) -> float:
         return output_fps(self.edl)
 
@@ -228,7 +241,7 @@ def voice_dynamics_info(r: QARun) -> None:
         r.info["voice_dynamics"] = "not measured (no voice bus)"
         return
     x, sr = sf.read(str(voice), dtype="float32", always_2d=True)
-    words = [(float(w[0]), float(w[1])) for w in r.words_out]
+    words = [(float(w[0]), float(w[1])) for w in r.speech_words]
     if not words:
         note = "not measured (no word timings; speech not confirmed)"
         r.info["voice_dynamics"] = note
@@ -404,11 +417,7 @@ def delivery_audio_gates(r: QARun, wav: Path, env: np.ndarray) -> None:
     silence = (len(env) - (int(live[-1]) + 1 if live.size else 0)) / 100
     r.gates["audible_tail"] = silence <= 0.25
     r.info["end_silence_s"] = silence
-    words = r.words_out
-    if not words:
-        from .audio import _words_out
-
-        words = _words_out(r.ctx, r.edl["pieces"], set(r.edl.get("trimmed_words") or []))
+    words = r.speech_words
     end_card_music_gate(r, env, offset, words)
     joins = [p["out1"] for p in r.edl["pieces"][:-1]]
     drops = word_end_drops(env[round(offset * 100) :], words, joins, source_levels(r.ctx, r.edl["pieces"]))
@@ -450,7 +459,7 @@ def sound_gates(r: QARun) -> None:
     ctx, Q = r.ctx, r.Q
     wav = ctx.w("qa_audio.wav")
     run(["ffmpeg", "-v", "error", "-y", "-i", r.master, "-map", "0:a:0", "-c:a", "pcm_f32le", wav])
-    ow = r.words_out
+    ow = r.speech_words
     m = measure(wav, [(w[0], w[1]) for w in ow] or None)
     audio_offset_check(r, wav)
     harshness_check(r, wav)
@@ -503,11 +512,11 @@ def _intro_master_range(r: QARun) -> tuple[int, int] | None:
 def sting_clear_of_speech_gate(r: QARun, envelope: np.ndarray) -> None:
     """Fail when a sting begins within 120 ms of a word end and the preceding master audio is still live."""
     span = _intro_master_range(r)
-    if span is None or not r.words_out or not len(envelope):
+    if span is None or not r.speech_words or not len(envelope):
         return
     boundary = span[0] / r.fps  # master time; the output words are in edit time, after what the master carries in front
     offset = master_offset_s(r.edl, r.master_json)
-    before = [float(w[1]) + offset for w in r.words_out if float(w[1]) + offset <= boundary + 1e-6]
+    before = [float(w[1]) + offset for w in r.speech_words if float(w[1]) + offset <= boundary + 1e-6]
     if not before:
         return
     word_end = max(before)
@@ -532,7 +541,7 @@ END_CARD_RELEASE_S = 0.12  # an end card starts at least this long after the las
 
 def end_card_speech_check(cues: list[dict], words: list, release: float = END_CARD_RELEASE_S) -> tuple[bool | None, dict]:
     """``end_card_clear_of_speech``: the end card (``graphics.json`` cue of kind ``end-card``, edit time) starts at least
-    ``release`` after the last word before it and no word (``words_out``, ``[t0, t1, text]``) plays under it. ``(None,
+    ``release`` after the last word before it and no audible word (``[t0, t1, text]``) plays under it. ``(None,
     {})`` without an end card or words."""
     ends = [c for c in cues if c.get("kind") == "end-card"]
     if not ends or not words:
@@ -553,7 +562,7 @@ def end_card_clear_of_speech_gate(r: QARun) -> None:
     """``end_card_clear_of_speech`` (`end_card_speech_check`) on ``work/graphics.json``; a warning only when the profile
     allows speech under the end card (``qa.end_card_over_speech``)."""
     doc = r.art("work/graphics.json", "graphics", {}) or {}
-    ok, info = end_card_speech_check(doc.get("cues") or [], r.words_out)
+    ok, info = end_card_speech_check(doc.get("cues") or [], r.speech_words)
     if ok is None:
         return
     r.gates["end_card_clear_of_speech"] = ok
@@ -624,8 +633,7 @@ def end_card_music_gate(r: QARun, env: np.ndarray, offset: float, words: list) -
 
 
 def sfx_speech_check(events: list[dict], words: list, tol: float = 1e-3) -> tuple[bool | None, dict]:
-    """``sfx_clear_of_speech``: no placed sound (``sfx.json`` events with their ``span``, edit time) overlaps a word
-    (``words_out``). ``(None, {})`` without placed sounds that record a span."""
+    """``sfx_clear_of_speech``: no placed sound (``sfx.json`` events with their ``span``, edit time) overlaps an audible word. ``(None, {})`` without placed sounds that record a span."""
     spans = [e for e in events if e.get("span")]
     if not spans:
         return None, {}
@@ -643,7 +651,7 @@ def sfx_clear_of_speech_gate(r: QARun) -> None:
     doc = r.art("work/sfx.json", "sfx", {}) or {}
     if "sfx" in (r.ctx.p("stages.skip") or []):
         return
-    ok, info = sfx_speech_check(doc.get("events") or [], r.words_out)
+    ok, info = sfx_speech_check(doc.get("events") or [], r.speech_words)
     if ok is None:
         return
     r.gates["sfx_clear_of_speech"] = ok
@@ -1585,7 +1593,8 @@ def edit_gates(r: QARun) -> None:
     intro = r.edl.get("intro") or {}
     sting = (float(intro["at"]), float(intro["at"]) + float(intro["duration"])) if intro.get("place") == "after_hook" else None
     pauses = []
-    for a_, b in zip(ow, ow[1:]):
+    speech = r.speech_words
+    for a_, b in zip(speech, speech[1:]):
         gap = float(b[0]) - float(a_[1])
         if sting:
             gap -= max(0.0, min(float(b[0]), sting[1]) - max(float(a_[1]), sting[0]))
@@ -1775,7 +1784,7 @@ def edges_gates(r: QARun) -> None:
     tail_hold_ok = None
     if tpad > 0:
         tail_hold_ok = int(r.master_json.get("tail_pad_frames") or 0) == round(tpad * r.fps)
-    ow = r.words_out
+    ow = r.speech_words
     runtime = float(edl.get("runtime") or r.duration)
     ok, info = edgelib.edges_gate(
         edl,

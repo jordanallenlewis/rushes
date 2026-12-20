@@ -805,7 +805,7 @@ def test_sting_clear_of_speech_uses_master_energy_and_aligned_word_end():
         "edl": {"out_fps": 100.0, "intro": {"place": "after_hook", "at_frame": 460, "frames": 50}},
         "master_json": {"insert_edges": [{"frame": 460}], "timeline_intro_frames": 50},
         "fps": 100.0,
-        "words_out": [[4.0, 4.5, "word"]],
+        "speech_words": [[4.0, 4.5, "word"]],
         "gates": {},
         "info": {},
     }
@@ -819,12 +819,12 @@ def test_sting_clear_of_speech_uses_master_energy_and_aligned_word_end():
         "window_level_dbfs": -12.0,
         "floor_dbfs": -47.0,
     }
-    r = SimpleNamespace(**{**base, "gates": {}, "info": {}, "words_out": [[4.0, 4.4, "word"]]})
+    r = SimpleNamespace(**{**base, "gates": {}, "info": {}, "speech_words": [[4.0, 4.4, "word"]]})
     sting_clear_of_speech_gate(r, energy)
     assert r.gates["sting_clear_of_speech"] is True
     # a held lead-in picture in front of the edit: the edit's word ends move by it in master time (#90)
     edl = {**base["edl"], "lead_pad_s": 0.1, "master_offset_s": 0.1}
-    r = SimpleNamespace(**{**base, "edl": edl, "gates": {}, "info": {}, "words_out": [[3.9, 4.4, "word"]]})
+    r = SimpleNamespace(**{**base, "edl": edl, "gates": {}, "info": {}, "speech_words": [[3.9, 4.4, "word"]]})
     sting_clear_of_speech_gate(r, energy)
     assert r.info["sting_clear_of_speech"]["word_end_s"] == 4.5 and r.gates["sting_clear_of_speech"] is False
 

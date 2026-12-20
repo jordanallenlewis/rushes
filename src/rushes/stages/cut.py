@@ -1025,6 +1025,25 @@ def hold_foreign_shots(ctx: Ctx, pieces: list[dict], out_fps: float) -> list[dic
 PARTLY_KEPT = re.compile(r"sentence (\d+) is only partly kept")
 
 
+def check_missing_speech(gaps: list[dict], pieces: list[dict], words: list[dict]) -> None:
+    """Stop only when the word cut itself discards substantial untranscribed speech between retained words
+    or at a retained edge. A deliberate sentence removal can also cross a flagged gap."""
+    for gap in gaps:
+        a, b = gap["t0"], gap["t1"]
+        # Even counting every retained second as speech, at least three voiced seconds would disappear.
+        retained = sum(max(0, min(b, p["src1"]) - max(a, p["src0"])) for p in pieces)
+        if gap["speech_s"] - retained < 3:
+            continue
+        before = next((w for w in reversed(words) if w["t1"] <= a), None)
+        after = next((w for w in words if w["t0"] >= b), None)
+        if any(w and out_time(pieces, (w["t0"] + w["t1"]) / 2) is None for w in (before, after)):
+            continue
+        raise StageFailed(
+            f"The cut would remove speech missing from the transcript at {a:.2f}–{b:.2f} seconds.",
+            fix="Check this section and supply a corrected transcript.json or try a different transcription model.",
+        )
+
+
 def build_edl(
     ctx: Ctx,
     extra_cut: set[int] | None = None,
@@ -1261,6 +1280,9 @@ def build_edl(
         spans = [(t["cut0"], t["cut1"]) for t in found if t["action"] == "cut"]
         heard = voiced_words(pieces, words, scenes, env, floor, E["frame"]) if env is not None else words
         rej, warn = validate(pieces, heard, kept, sents, E, removed, spans, details=details)
+        if ctx.w("transcribe.json").exists():
+            record = read_artifact(ctx.w("transcribe.json"), "transcribe")
+            check_missing_speech(record.get("speech_gaps", []), pieces, words)
     else:
         rej, warn = [], []
         kept = {s["id"] for s in sents if any(p["src0"] - 0.01 <= s["t0"] and s["t1"] <= p["src1"] + 0.01 for p in pieces)}
