@@ -808,6 +808,33 @@ def motion(frames, fps: float) -> float:  # noqa: ANN001
     return round(float(np.median([np.abs(f[i + lag] - f[i]).mean() for i in range(len(f) - lag)])), 3)
 
 
+def side_fill(samples, axis: str, *, cropped: bool = False) -> dict:  # noqa: ANN001
+    """Compare both exposed edges in every sampled YUV frame (n, 3, h, w). Allow a small
+    amount of compression noise and isolated detail such as a globe touching the edge."""
+    import numpy as np  # noqa: PLC0415
+
+    blur = {"mode": "blur", "axis": axis}
+    if not len(samples):
+        return blur | {"reason": "no border samples"}
+    if axis == "y":
+        samples = samples.swapaxes(-1, -2)
+    edges = samples[..., [0, -1]].astype(float)
+    colours = np.median(edges, axis=2)
+    # A tight bar crop may intersect the rim of a round subject near the
+    # midpoint. Require the rest of that border to agree on both sides.
+    if cropped:
+        h = edges.shape[2]
+        edges = np.concatenate((edges[:, :, : h // 3], edges[:, :, 2 * h // 3 :]), axis=2)
+    if np.percentile(abs(edges - colours[:, :, None, :]), 90, axis=2).max() > 8:
+        return blur | {"reason": "textured border"}
+    if abs(colours[..., 0] - colours[..., 1]).max() > 6:
+        return blur | {"reason": "opposite borders differ"}
+    if np.ptp(colours, axis=0).max() > 6:
+        return blur | {"reason": "border changes over time"}
+    yuv = np.median(colours, axis=(0, 2)).round().astype(int).tolist()
+    return {"mode": "solid", "axis": axis, "yuv": yuv, "reason": "matching steady plain borders"}
+
+
 def picture_plan(bars: dict[str, float], mot: float, dur_s: float, src: tuple[int, int], out: tuple[int, int], cfg: dict) -> dict:
     """How one span's clip is fitted and moved. ``cfg``: ``fit`` (auto | cover | blur | contain), ``push_in`` (the end
     scale of a still picture's push-in; 1 = none), ``static_motion``.

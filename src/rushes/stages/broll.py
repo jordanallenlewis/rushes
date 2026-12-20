@@ -39,6 +39,7 @@ from .picture import fit_chain
 
 DIR = "broll"
 Z = 5  # the base layer's top: under the camera card (10), graphics and captions
+FILL_TOLERANCE = 0.002  # a clip's shape this close to the frame's fills it
 MEASURE_W = 320  # an insert's window is measured (black bars, motion) at this width
 
 
@@ -115,6 +116,13 @@ def _empty(ctx: Ctx, reason: str) -> None:
     log(f"broll: {reason}")
 
 
+def _crop(box: list | None) -> str:
+    if not box:
+        return ""
+    x, y, w, h = box
+    return f"crop=w=floor(iw*{w:.4f}/2)*2:h=floor(ih*{h:.4f}/2)*2:x=floor(iw*{x:.4f}):y=floor(ih*{y:.4f}),"
+
+
 def clip_filter(
     sp: dict, clip_frames: int, fps: float, fit: str, W: int, H: int, colour_tag: str, xfade_s: float
 ) -> tuple[list, str]:
@@ -159,11 +167,10 @@ def clip_filter(
             f"trim=start_pts={s0}:end_pts={s0 + n},setpts=PTS-STARTPTS,{colour_tag}[in]"
         )
     pic = sp.get("picture") or {}
-    chain = fit_chain({"cover": "crop", "blur": "blur"}.get(pic.get("fit") or "", fit), W, H).replace("[out]", "[fit]")
-    if pic.get("fit") and pic.get("box"):  # the picture inside its black bars, then filled (cover) or over its own blur
-        x, y, w, h = (float(v) for v in pic["box"])
-        crop = f"crop=w=floor(iw*{w:.4f}/2)*2:h=floor(ih*{h:.4f}/2)*2:x=floor(iw*{x:.4f}):y=floor(ih*{y:.4f}),"
-        chain = chain.replace("[in]", f"[in]{crop}", 1)
+    how = {"cover": "crop", "blur": "blur"}.get(pic.get("fit") or "", fit)
+    chain = fit_chain(how, W, H, pic.get("fill")).replace("[out]", "[fit]")
+    if pic.get("fit") and pic.get("box"):
+        chain = chain.replace("[in]", "[in]" + _crop(pic["box"]), 1)
     g.append(chain)
     push = pic.get("push")
     focus = (pic.get("focus") or {}).get("moves")
@@ -202,27 +209,32 @@ def window_frames(sp: dict, clip_frames: int, fps: float, width: int = MEASURE_W
     return np.frombuffer(raw[: k * width * h], np.uint8).reshape(k, h, width), (sw, sh)
 
 
-def sample_frames(path: str, duration: float, n: int = 6, width: int = B.DETAIL_W):  # noqa: ANN201
+def sample_frames(
+    path: str, duration: float, n: int = 6, width: int = B.DETAIL_W, *, border: bool = False, box: list | None = None
+):  # noqa: ANN201
     """``n`` gray frames spread evenly over a clip (at ``(k + 0.5) / n`` of it), ``width`` px wide: what ``B.detail``
-    measures."""
+    measures. For border analysis sample the cropped picture in planar YUV instead."""
     import numpy as np  # noqa: PLC0415
 
     out = []
+    fmt = "yuv444p" if border else "gray"
+    vf = f"{_crop(box)}scale={width}:-2:flags=area,format={fmt}"
     for k in range(n):
         t = max(0.0, float(duration)) * (k + 0.5) / n
-        vf = f"scale={width}:-2:flags=area,format=gray"
         raw = run(
             ["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{t:.3f}", "-i", str(path), "-frames:v", "1", "-vf", vf]
             + ["-f", "rawvideo", "-"],
             capture_output=True,
         ).stdout
-        h = len(raw) // width
-        if h >= 2:
+        h = len(raw) // width // (3 if border else 1)
+        if border and h >= 2:
+            out.append(np.frombuffer(raw, np.uint8).reshape(3, h, width))
+        elif h >= 2:
             out.append(np.frombuffer(raw[: h * width], np.uint8).reshape(h, width))
     if not out:
         return np.zeros((0, 2, 2), np.uint8)
-    h = min(f.shape[0] for f in out)
-    return np.stack([f[:h] for f in out])
+    h = min(f.shape[-2] for f in out)
+    return np.stack([f[..., :h, :] for f in out])
 
 
 def render_clip(
@@ -432,7 +444,7 @@ def matched_seams(
 
 @stage(
     "broll",
-    version=2,
+    version=3,
     reads=["broll", "transitions", "render.width", "render.height", "picture.fit", *BAND_KEYS],
     inputs=_inputs,
     outputs=["work/broll.json"],
@@ -529,6 +541,7 @@ def broll(ctx: Ctx) -> None:
             log(f"broll: insert {k!r} focus track from {tracks[k][1]} ({len(tracks[k][0])} box(es))")
     screen_default = str(ctx.p("broll.screen", "flat") or "flat")
     max_tilt = float(ctx.p("broll.screen_max_tilt_deg", F.MAX_TILT_DEG))
+    fills: dict[str, dict] = {}
     for n, sp in enumerate(p.spans):
         sp["file"] = found[sp["insert"]]["file"]
         if found[sp["insert"]].get("generated"):  # provenance: this span shows generated media (rushes#259)
@@ -537,6 +550,22 @@ def broll(ctx: Ctx) -> None:
         dur = (int(sp["f1"]) - int(sp["f0"])) / fps
         sp["picture"] = B.picture_plan(B.bar_shares(frames), B.motion(frames, fps), dur, src_size, (W, H), look)
         pic = sp["picture"]
+        box = pic["box"]
+        sw, sh = src_size
+        if box:
+            sw, sh = int(sw * box[2] / 2) * 2, int(sh * box[3] / 2) * 2
+        ratio = (sw * H) / (sh * W)
+        # a draft rounds its size to even pixels: that difference (under FILL_TOLERANCE) is no gap to fill
+        if abs(ratio - 1) > FILL_TOLERANCE and look["fit"] != "contain":
+            if not pic["fit"]:
+                pic["fit"] = "cover" if look["fit"] == "cover" or (look["fit"] == "auto" and fit == "crop") else "blur"
+            if pic["fit"] == "blur":
+                key = sp["insert"]
+                if key not in fills:
+                    samples = sample_frames(sp["file"], float(found[key]["duration"]), width=MEASURE_W, border=True, box=box)
+                    fills[key] = B.side_fill(samples, "x" if ratio < 1 else "y", cropped=bool(box))
+                    fills[key]["share"] = round((1 - min(ratio, 1 / ratio)) / 2, 4)
+                pic["fill"] = fills[key]
         entries = tracks[sp["insert"]][0]
         if entries:
             how = {"cover": "crop", "blur": "blur"}.get(pic.get("fit") or "", fit)

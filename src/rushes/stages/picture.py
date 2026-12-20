@@ -22,10 +22,31 @@ REPLACED_PLUGINS = {
 }
 
 
-def fit_chain(fit: str, w: int, h: int) -> str:
+def fit_chain(fit: str, w: int, h: int, fill: dict | None = None) -> str:
     """Filtergraph fragment from [in] to [out] that fills a w x h canvas."""
     if fit == "crop":
         return f"[in]scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,crop={w}:{h},setsar=1[out]"
+    if fit == "blur" and fill:
+        fg = f"[b]scale={w}:{h}:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos,format=yuv420p"
+        if fill["mode"] == "solid":
+            # Stay in the sampled colour space, including for saturated backgrounds.
+            y, u, v = fill["yuv"]
+            bg = f"scale=2:2,format=yuv420p,lutyuv=y={y}:u={u}:v={v},scale={w}:{h}"
+        else:
+            bg = (
+                f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},"
+                "boxblur=20:2,eq=brightness=-0.10:saturation=0.55"
+            )
+            # Compute one smoothstep mask at foreground size. alphamerge repeats it for the whole span.
+            d = "min(X,W-1-X)" if fill["axis"] == "x" else "min(Y,H-1-Y)"
+            # Keep the first chroma pair transparent on 4:2:0 output.
+            ramp = max(2, round(w * 0.02) - 1)
+            fg += (
+                f",split[sharp][mask];[mask]trim=end_frame=1,format=gray,"
+                f"geq=lum='st(0,clip(({d}-1)/{ramp},0,1));255*ld(0)*ld(0)*(3-2*ld(0))'[alpha];"
+                "[sharp][alpha]alphamerge"
+            )
+        return f"[in]split[a][b];[a]{bg}[bg];{fg}[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1[out]"
     if fit == "blur":
         return (
             f"[in]split[a][b];[a]scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},boxblur=20:2,eq=brightness=-0.06[bg];"

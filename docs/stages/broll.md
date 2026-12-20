@@ -129,9 +129,13 @@ the span's `picture` in `work/broll.json`:
 
 - A **pillarbox or letterbox** (a matched pair of black bars, centred as a fit pads them, while the picture reaches the
   other two edges) is cropped away, and the picture then fills the frame. `broll.fit = "auto"` (the default) crops it
-  to fill (`cover`) when that loses at most 12% of it, else lays it over a blurred, dimmed fill of itself (`blur`,
-  like `picture.fit = "blur"`); `"cover"` or `"blur"` forces one; `"contain"` keeps `picture.fit` and the bars. A chart
-  or globe on its own black background with margins all round (or off-centre) has no bars and is left as it is.
+  to fill (`cover`) when that loses at most 12% of it, else uses `blur`. You can force `"cover"` or `"blur"`.
+  The `"contain"` setting keeps `picture.fit` and the bars. A chart
+  or globe on its own black background with margins all round (or off-centre) has no bars and keeps those margins.
+- When the picture needs space filled on two sides, Rushes samples both edges after cropping across six points
+  in the insert. If both edges share a steady plain colour, that colour extends to the frame edges. Otherwise the
+  picture blends into a dimmer, less saturated blur over about 2% of the frame width. The choice and reason appear
+  in `picture.fill` and apply to every use of the insert. A dark colour extended this way counts as part of the picture.
 - A **still picture** (mean luma change over one second under `broll.static_motion`, 10 on 0..255: a slowly turning
   globe, a held chart) gets a slow push-in, eased in and out (`ease-in-out`, centred, the moves stage's sub-pixel
   `perspective` path) from 1.0 to `broll.push_in` (1.06) over the span, never faster than 0.02 scale per second, so a

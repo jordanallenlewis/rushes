@@ -175,6 +175,7 @@ def test_render_places_the_broll_frame_exact_and_holds_the_last_frame(tmp_path):
     doc = read_artifact(out / "work" / "broll.json", "broll")
     assert len(doc["spans"]) == 1
     sp = doc["spans"][0]
+    assert "fill" not in sp["picture"]  # already 16:9
     assert sp["id"].startswith("broll:") and sp["f1"] - sp["f0"] == 90  # 3 s at 30 fps (max_s)
     assert sp["overrun_frames"] == 30  # a 2 s clip over a 3 s span: the last second holds
     fr = _frames(out / "out" / "master.mp4")
@@ -419,11 +420,12 @@ def test_a_pillarboxed_still_insert_fills_the_frame_and_pushes_in(tmp_path):
     sp = read_artifact(out / "work" / "broll.json", "broll")["spans"][0]
     pic = sp["picture"]
     assert pic["bars"]["left"] == pytest.approx(0.375, abs=0.01) and pic["fit"] == "blur" and pic["still"]
+    assert pic["fill"]["mode"] == "solid"
     assert pic["push"] == [1.0, 1.06]
     fr = _frames(out / "out" / "master.mp4")
     lead = int(read_artifact(out / "out" / "master.json", "master").get("intro_frames") or 0)
     mid = fr[sp["f0"] + lead + 45]
-    assert mid[:, :12].reshape(-1, 3).mean(0)[0] > 60  # the left edge shows the picture's blur, not a black bar
+    assert mid[:, :12].reshape(-1, 3).mean(0)[0] > 230  # the red picture continues to the left edge
     r = _broll_qa(tmp_path, out, take)
     assert r.gates == {"broll_no_flash": True, "broll_no_bars": True, "broll_not_static": True}, r.info
 
@@ -502,3 +504,103 @@ def test_material_style_carries_the_aroll_shape_into_the_insert(tmp_path):
     assert yellow(fr[f0 + 6], 150, 90)  # halfway: the insert's panel is between the two places, fully opaque
     assert not yellow(fr[f0 + 6], 70, 82)
     assert yellow(fr[f0 + 20], 230, 97) and not yellow(fr[f0 + 20], 150, 90)  # at rest in its own place
+
+
+def _disc(path: Path, background: int, width: int = 180, height: int = 180, radius: int = 70) -> None:
+    from .conftest import atomic_ffmpeg
+
+    y, x = np.ogrid[:height, :width]
+    rgb = np.full((height, width, 3), background, np.uint8)
+    rgb[(x - width / 2) ** 2 + (y - height / 2) ** 2 < radius**2] = (255, 126, 24)
+    atomic_ffmpeg(
+        path,
+        "-f",
+        "rawvideo",
+        "-pix_fmt",
+        "rgb24",
+        "-s",
+        f"{width}x{height}",
+        "-r",
+        "30",
+        "-i",
+        "-",
+        "-c:v",
+        "libx264",
+        "-pix_fmt",
+        "yuv420p",
+        input=rgb.tobytes() * 60,
+    )
+
+
+@ffmpeg_only
+@pytest.mark.parametrize("background,width,radius", [(0, 180, 70), (255, 180, 70), (0, 320, 86)])
+def test_disc_continues_its_background_after_any_bar_crop(tmp_path, background, width, radius):
+    from rushes.artifacts import read_artifact
+
+    take = _take(tmp_path)
+    _disc(take / "screen-map.mp4", background, width, radius=radius)
+    out = _run(tmp_path, take, "picture.fit=blur")
+    sp = read_artifact(out / "work" / "broll.json", "broll")["spans"][0]
+    pic = sp["picture"]
+    assert bool(pic["box"]) == (width == 320)
+    assert pic["fill"]["mode"] == "solid", pic
+    assert pic["fill"]["reason"]
+    frame = _frames(Path(sp["clip"]))[0]
+    assert abs(frame[:, :65] - background).max() < 5
+    assert frame[90, 160, 0] > 240
+    # Check both joins away from the disc itself when the bar crop touches its rim.
+    edge = 74 if width == 320 else 70
+    for x in (edge, -edge):
+        assert abs(frame[:30, x - 1] - frame[:30, x]).max() < 5
+    assert _broll_qa(tmp_path, out, take).gates["broll_no_bars"]
+
+
+@ffmpeg_only
+@pytest.mark.parametrize(
+    "size,source,reason,edge",
+    [
+        (
+            "180x180",
+            "testsrc2=s=180x180:r=30,noise=alls=35:all_seed=42,trim=end_frame=1,tpad=stop_mode=clone:stop=59",
+            "textured border",
+            70,
+        ),
+        ("100x180", "color=red:s=100x180:r=30:d=2,drawbox=x=50:w=50:h=ih:c=blue:t=fill", "opposite borders differ", 110),
+        (
+            "180x180",
+            "color=red:s=180x180:r=30:d=2,drawbox=w=iw:h=ih:c=blue:t=fill:enable='gte(t,1)'",
+            "border changes over time",
+            70,
+        ),
+        ("320x100", "testsrc2=s=320x100:r=30:d=2", "textured border", 40),
+    ],
+)
+def test_blur_softens_only_the_exposed_edges(tmp_path, size, source, reason, edge):
+    from rushes.artifacts import read_artifact
+
+    take = _take(tmp_path)
+    path = take / "screen-map.mp4"
+    _ff("-f", "lavfi", "-i", source, "-c:v", "libx264", "-pix_fmt", "yuv420p", path)
+    out = _run(tmp_path, take, "picture.fit=blur", "broll.push_in=1.0")
+    sp = read_artifact(out / "work" / "broll.json", "broll")["spans"][0]
+    fill = sp["picture"]["fill"]
+    assert fill["mode"] == "blur" and fill["reason"] == reason, fill
+    frames = _frames(Path(sp["clip"]))
+    if size == "320x100":
+        frames = frames.swapaxes(1, 2)
+    for x in (edge, -edge):
+        assert abs(frames[:, :, x] - frames[:, :, x - 1]).mean() < 4
+    if "changes" in reason:
+        # On a uniform red frame the backdrop should be dimmer and less saturated.
+        bg, fg = frames[0, 90, 10], frames[0, 90, 160]
+        assert bg.mean() < fg.mean() and np.ptp(bg) < np.ptp(fg)
+    raw = subprocess.run(
+        ["ffmpeg", "-v", "error", "-i", path, "-frames:v", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"],
+        capture_output=True,
+        check=True,
+    ).stdout
+    w, h = map(int, size.split("x"))
+    original = np.frombuffer(raw, np.uint8).reshape(h, w, 3)
+    if size == "320x100":
+        original = original.swapaxes(0, 1)
+    assert abs(frames[0, :, edge + 8 : -edge - 8] - original[:, 8:-8]).mean() < 2
