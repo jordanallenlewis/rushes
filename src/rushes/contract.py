@@ -105,6 +105,37 @@ def emit(env: dict, compact: bool = False) -> int:
 STABLE = {"run", "status", "profile", "doctor", "publish"}
 
 
+def _input_schema(parser: argparse.ArgumentParser) -> dict | None:
+    """Describe flat commands with standard argument types. Nested commands have separate option sets."""
+    props = {}
+    required = []
+    for a in parser._actions:  # noqa: SLF001
+        if a.dest == "help":
+            continue
+        if isinstance(a, argparse._SubParsersAction) or a.type not in (None, str, int, float):  # noqa: SLF001
+            return None
+        flag = next((f for f in a.option_strings if f.startswith("--")), None)
+        key = flag[2:].replace("-", "_") if flag else a.dest
+        kind = {int: "integer", float: "number"}.get(a.type, "string")
+        if isinstance(a, argparse._StoreTrueAction):  # noqa: SLF001
+            kind = "boolean"
+        prop: dict[str, Any] = {"type": kind}
+        if a.choices:
+            prop["enum"] = list(a.choices)
+        if isinstance(a, argparse._AppendAction) or a.nargs in ("+", "*"):  # noqa: SLF001
+            prop = {"type": "array", "items": prop}
+            if a.nargs == "+":
+                prop["minItems"] = 1
+        if a.help:
+            prop["description"] = a.help
+        if a.default is not None:
+            prop["default"] = a.default
+        if a.required and a.nargs != "*":
+            required.append(key)
+        props[key] = prop
+    return {"type": "object", "properties": props, "required": required, "additionalProperties": False}
+
+
 def _command_info(p: argparse.ArgumentParser) -> dict:
     flags, positionals = [], []
 
@@ -135,6 +166,8 @@ def contract(parser: argparse.ArgumentParser) -> dict:
     cmds = {}
     for name, p in sub.choices.items():
         info = _command_info(p)
+        if schema := _input_schema(p):
+            info["inputSchema"] = schema
         info["help"] = helps.get(name) or info["help"]
         cmds[name] = info
     events = events_contract()

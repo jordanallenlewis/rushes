@@ -33,13 +33,15 @@ import re
 import subprocess
 import sys
 import tomllib
-from dataclasses import dataclass, field
+from copy import deepcopy
+from dataclasses import dataclass
+from functools import cache, cached_property
 from pathlib import Path
 from typing import Any, Callable
 
 import jsonschema
 
-from ..contract import RushesError, envelope
+from ..contract import RushesError, contract, envelope
 from ..setkeys import SAFE_SET_KEYS
 from . import gate, procs
 
@@ -51,156 +53,158 @@ AGENT_SET_KEYS: frozenset[str] = SAFE_SET_KEYS
 
 _BARE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")  # fullmatch: a profile or preset name (no /, no ., no newline)
 
-_PATH = {"type": "string", "minLength": 1, "pattern": "^[^-]"}  # never an option in disguise
-_SETS = {"type": "array", "items": {"type": "string", "pattern": "^[^=-][^=]*=.*$"}, "description": "KEY=VALUE overrides"}
+# Transport flags, unsafe overrides and arguments for other CLI actions stay off the tool surface.
+_OMIT = {
+    "contract": {"markdown"},
+    "doctor": {"run", "target", "rush", "landmarker", "accel", "profile", "wake_remote"},
+    "profile": {"action", "other", "keys", "extends", "dir", "description", "ask", "answers", "markdown"},
+    "run": {"events", "no_signoff"},
+    "feedback": {"action", "file", "text", "at", "id", "propose"},  # propose asks a second model; the agent is one
+}
 
 
-def _stage() -> dict:
-    from ..pipeline import STAGE_NAMES  # noqa: PLC0415
+@cache
+def _commands() -> dict:
+    from ..cli import build_parser  # noqa: PLC0415
 
-    return {"type": "string", "enum": list(STAGE_NAMES)}
-
-
-def _take_props() -> dict[str, dict]:
-    return {
-        "take": {**_PATH, "description": "the take folder (holds the take's video file)"},
-        "profile": {**_PATH, "description": "profile name or path (default talking-head)"},
-        "out": {**_PATH, "description": "run folder (default <take>/_rushes/<profile>)"},
-        "hardware": {**_PATH, "description": "hardware preset to overlay (cpu, nvidia, amd, intel, apple)"},
-        "set": _SETS,
-    }
-
-
-def _profile_argv(a: dict) -> list[str]:
-    out: list[str] = []
-    for k, flag in (("profile", "--profile"), ("hardware", "--hardware"), ("out", "--out")):
-        if k in a:
-            out += [flag, a[k]]
-    out += [f"--set={s}" for s in a.get("set", [])]
-    return out
+    return contract(build_parser())["commands"]
 
 
 @dataclass(frozen=True)
 class ToolSpec:
     name: str
     description: str
-    props: Callable[[], dict[str, dict]]
-    argv: Callable[[dict], list[str]]
-    required: tuple[str, ...] = ()
-    schema_cache: dict = field(default_factory=dict, compare=False, repr=False)
+    command: str
+    action: str = ""
 
-    @property
+    @cached_property
     def schema(self) -> dict:
-        if not self.schema_cache:
-            self.schema_cache.update(
-                {"type": "object", "properties": self.props(), "required": list(self.required), "additionalProperties": False}
-            )
-        return self.schema_cache
+        from ..pipeline import STAGE_NAMES  # noqa: PLC0415
 
+        schema = deepcopy(_commands()[self.command]["inputSchema"])
+        props = schema["properties"]
+        omit = {"json", "profile_path"} | _OMIT.get(self.command, set())
+        if self.name in ("rushes_run_stage", "rushes_export"):
+            omit.update(("from", "to", "only", "tier", "height"))
+            if self.name == "rushes_run_stage":
+                props["stage"] = props["only"]["items"]
+                schema["required"].append("stage")
+        for key in omit:
+            props.pop(key, None)
+        schema["required"] = [k for k in schema["required"] if k not in omit]
 
-def _run_argv(a: dict) -> list[str]:
-    argv = ["run", a["take"], *_profile_argv(a)]
-    if "from" in a:
-        argv += ["--from", a["from"]]
-    if "to" in a:
-        argv += ["--to", a["to"]]
-    if a.get("only"):
-        argv += ["--only", *a["only"]]
-    return argv + (["--force"] if a.get("force") else [])
+        # Agent-only restrictions and the historical shorthand for a missing profile name.
+        for key in ("take", "out", "dest", "name", "profile", "hardware"):
+            if key in props:
+                props[key].update(minLength=1, pattern="^[^-]")
+        if "name" in props:
+            props["name"]["default"] = _commands()["run"]["inputSchema"]["properties"]["profile"]["default"]
+        for key in ("profile", "name"):
+            if key in props:
+                props[key]["description"] = "Built-in or user-config profile name"
+        if "set" in props:
+            props["set"]["items"]["pattern"] = "^[^=-][^=]*=.*$"
+        if "frames" in props:
+            props["frames"]["minimum"] = 1
+        for key in ("from", "to", "stage", "only"):
+            if key in props:
+                props[key].get("items", props[key])["enum"] = list(STAGE_NAMES)
+        return schema
 
-
-def _profile_cmd(action: str) -> Callable[[dict], list[str]]:
-    def f(a: dict) -> list[str]:
-        argv = ["profile", action, a.get("name", "talking-head")]
-        if "hardware" in a:
-            argv += ["--hardware", a["hardware"]]
-        return argv + [f"--set={s}" for s in a.get("set", [])]
-
-    return f
-
-
-def _profile_props() -> dict[str, dict]:
-    p = _take_props()
-    return {
-        "name": {**_PATH, "description": "profile name or path (default talking-head)"},
-        **{k: p[k] for k in ("hardware", "set")},
-    }
+    def argv(self, args: dict) -> list[str]:
+        argv = [self.command]
+        if self.action:
+            argv.append(self.action)
+        if "take" in args:
+            argv.append(args["take"])
+        if self.command == "profile":
+            argv.append(args.get("name", self.schema["properties"]["name"]["default"]))
+        if self.name == "rushes_export":
+            argv += ["--only", "render"]
+        if self.name == "rushes_run_stage":
+            argv += ["--only", args["stage"]]
+        for key in self.schema["properties"]:
+            if key not in args or key in ("take", "name", "stage"):
+                continue
+            value = args[key]
+            flag = "--" + key.replace("_", "-")
+            if key == "set":
+                argv.extend(f"--set={item}" for item in value)
+            elif isinstance(value, bool):
+                if value:
+                    argv.append(flag)
+            elif isinstance(value, list):
+                argv += [flag, *value]
+            else:
+                argv += [flag, str(value)]
+        return argv
 
 
 _T: list[ToolSpec] = [
-    ToolSpec("rushes_contract", "The CLI/JSON contract: commands, flags, error kinds, exit codes.", dict, lambda a: ["contract"]),
+    ToolSpec("rushes_contract", "The CLI/JSON contract: commands, flags, error kinds, exit codes.", "contract"),
     ToolSpec(
         "rushes_stages",
         "The pipeline stages in order, with their layer and the profile keys each reads.",
-        dict,
-        lambda a: ["stages"],
+        "stages",
     ),
     ToolSpec(
         "rushes_doctor",
         "What this machine can run: hardware, missing tools, and data.best_tools, the first-choice tool for each editing job "
         "with the command that installs it. Call it before the first run.",
-        dict,
-        lambda a: ["doctor"],
+        "doctor",
     ),
     ToolSpec(
         "rushes_run",
         "Run the pipeline on a take (cached: re-runs only what changed). `from`/`to` bound the stages, `only` runs just those.",
-        lambda: {
-            **_take_props(),
-            "from": _stage(),
-            "to": _stage(),
-            "only": {"type": "array", "items": _stage(), "minItems": 1},
-            "force": {"type": "boolean"},
-        },
-        _run_argv,
-        ("take",),
+        "run",
     ),
     ToolSpec(
         "rushes_run_stage",
         "Run one stage of a take (`rushes run --only <stage>`); its inputs must already exist.",
-        lambda: {**_take_props(), "stage": _stage(), "force": {"type": "boolean"}},
-        lambda a: _run_argv({**a, "only": [a["stage"]]}),
-        ("take", "stage"),
+        "run",
     ),
     ToolSpec(
         "rushes_status",
         "The stage table of a take's run: status, time, cache key per stage.",
-        _take_props,
-        lambda a: ["status", a["take"], *_profile_argv(a)],
-        ("take",),
+        "status",
     ),
     ToolSpec(
         "rushes_profile_show",
         "A profile's resolved keys (after extends, hardware and --set).",
-        _profile_props,
-        _profile_cmd("show"),
+        "profile",
+        "show",
     ),
     ToolSpec(
         "rushes_profile_validate",
         "Validate a profile (unknown keys with a did-you-mean, bad values).",
-        _profile_props,
-        _profile_cmd("validate"),
+        "profile",
+        "validate",
     ),
     ToolSpec(
         "rushes_qa_result",
         "The QA verdict of a take's run (out/qa.json): pass, failed and warned gates.",
-        _take_props,
-        lambda a: ["qa", a["take"], *_profile_argv(a)],
-        ("take",),
+        "qa",
     ),
     ToolSpec(
         "rushes_review",
         "Write out/review/ (contact sheet, a filmstrip and waveform at each cut, gate table) and return its index.",
-        lambda: {**_take_props(), "frames": {"type": "integer", "minimum": 1}},
-        lambda a: ["review", a["take"], *_profile_argv(a), *(["--frames", str(a["frames"])] if "frames" in a else [])],
-        ("take",),
+        "review",
     ),
     ToolSpec(
         "rushes_review_pack",
         "Write the review pack (work/draft/review.json + review.md): every decision of the edit with a stable id.",
-        lambda: {**_take_props(), "dest": {**_PATH, "description": "folder for review.json (default <run>/work/draft)"}},
-        lambda a: ["review-pack", a["take"], *_profile_argv(a), *(["--dest", a["dest"]] if "dest" in a else [])],
-        ("take",),
+        "review-pack",
+    ),
+    ToolSpec(
+        "rushes_feedback_apply",
+        "Apply decisions from the take's feedback.json to edits.json. Check data.conflicts even on success.",
+        "feedback",
+        "apply",
+    ),
+    ToolSpec(
+        "rushes_export",
+        "Render the local master from existing stage outputs (rushes run --only render).",
+        "run",
     ),
 ]
 TOOLS: dict[str, ToolSpec] = {t.name: t for t in _T}
