@@ -215,7 +215,7 @@ def pack(
         sids = [int(x) for x in raw.get("sids") or []]
         e = entry(
             [p.rush, ms(p.src0), ms(p.src1)],
-            [sids],
+            [sids, [[s, _r(S[s]["t0"]), _r(S[s]["t1"])] for s in sids if s in S]],
             "take",
             rush=p.rush,
             src0=_r(p.src0),
@@ -708,12 +708,14 @@ def build(
     max_chars: int = 32,
     lines: int = 1,
     live: Callable[[str], bool] | None = None,
+    draft: bool = False,
 ) -> dict:
     """Read a run folder's work files, write ``<dest>/review.json`` and ``<dest>/review.md`` (``dest`` defaults to
     ``<run>/work/draft``) and return the pack with ``path`` and ``summary``. ``take`` is the take folder (its
     ``edits.json`` names sentences a person cut); ``max_chars``/``lines`` rebuild caption cues for runs whose
     captions.json has no cue list; ``live(owner)`` filters overlay files the way the render does. Needs
-    ``work/edl.json``; everything else is optional and listed under ``missing`` when absent."""
+    ``work/edl.json``; everything else is optional and listed under ``missing`` when absent. Use draft decisions for
+    an explicit draft or when the last completed draft is newer than the edit and master."""
     run = Path(run)
     work = run / "work"
     edl_path = work / "edl.json"
@@ -724,32 +726,52 @@ def build(
             fix="run the pipeline up to the cut first: rushes run <take> --to cut (or rushes draft <take>)",
             file=str(edl_path),
         )
+    # Shared stages (including the cut) run in the parent. Picture stages run in the draft subtree.
+    subtree = work / DRAFT_DIR
+    draft_work = subtree / "work"
+    record = subtree / "draft.json"
+    if record.is_file() and record.stat().st_mtime_ns >= edl_path.stat().st_mtime_ns:
+        master = run / "out" / "master.json"
+        draft = draft or not master.exists() or record.stat().st_mtime_ns >= master.stat().st_mtime_ns
+
+    draft_inputs: set[str] = set()
+
+    def decision_file(name: str) -> Path:
+        if draft and (draft_work / name).is_file():
+            draft_inputs.add(f"work/{name}")
+            return draft_work / name
+        return work / name
+
+    def optional(name: str) -> dict | None:
+        path = decision_file(f"{name}.json")
+        return read_artifact(path, name) if path.exists() else None
+
     inputs, missing, warnings = ["work/edl.json"], [], []
     edl = read_artifact(edl_path, "edl")
     words = _opt(work, "words", "words", inputs, missing, "caption and graphic anchors fall back to snapped times")
     sentences = _opt(work, "sentences", "sentences", inputs, missing, "no sentence text or removed sentences")
     plan = _opt(work, "plan", "plan", inputs, missing, "chapters are anchored on their first kept sentence")
     flags = _opt(work, "flags", "flags", inputs, missing, "removed sentences carry no retake reasons")
-    cap = _opt(work, "captions", "captions", inputs, missing, "no caption cues or placement")
-    gfx = _opt(work, "graphics", "graphics", inputs, missing, "no graphics")
+    cap = _opt(decision_file("captions.json").parent, "captions", "captions", inputs, missing, "no caption cues or placement")
+    gfx = _opt(decision_file("graphics.json").parent, "graphics", "graphics", inputs, missing, "no graphics")
     sound = _sound(work, inputs)
     trims = None  # optional and quiet when absent: runs cut before word-level trims existed have none to list
     if (work / "trims.json").exists():
         trims = read_artifact(work / "trims.json", "trims")
         inputs.append("work/trims.json")
-    mvs = read_artifact(work / "moves.json", "moves") if (work / "moves.json").exists() else None
+    mvs = optional("moves")
     if mvs and mvs.get("dissolves"):  # the quiet cut covers by dissolve are listed (and vetoable) beside the moves
         flat = {"scale0": 1.0, "scale1": 1.0, "ease": "hold", "centre": [[0.5, 0.5], [0.5, 0.5]]}
         mvs = {**mvs, "moves": [*(mvs.get("moves") or []), *({**flat, **d} for d in mvs["dissolves"])]}
     if mvs and mvs.get("moves"):
         inputs.append("work/moves.json")
-    brs = read_artifact(work / "broll.json", "broll") if (work / "broll.json").exists() else None
+    brs = optional("broll")
     if brs and brs.get("spans"):
         inputs.append("work/broll.json")
-    cards_doc = read_artifact(work / "cards.json", "cards") if (work / "cards.json").exists() else None
+    cards_doc = optional("cards")
     if cards_doc and cards_doc.get("cards"):
         inputs.append("work/cards.json")
-    lay = read_artifact(work / "layout.json", "layout") if (work / "layout.json").exists() else None
+    lay = optional("layout")
     if lay and lay.get("appearances"):
         inputs.append("work/layout.json")
     edits_cut: set[int] = set()
@@ -758,10 +780,17 @@ def build(
         inputs.append("<take>/edits.json")
 
     state = _state(run)
+    draft_state = _state(subtree) if draft else {}
     stale: set[str] = set()
 
     def check(rel: str, section: str, what: str) -> None:
-        old, stage, how = stale_against_edl(run, rel, state)
+        if rel in draft_inputs:
+            if (draft_work / "edl.json").exists():
+                old, stage, how = stale_against_edl(subtree, rel, draft_state)
+            else:
+                old, stage, how = (subtree / rel).stat().st_mtime_ns < edl_path.stat().st_mtime_ns, Path(rel).stem, "mtime"
+        else:
+            old, stage, how = stale_against_edl(run, rel, state)
         if old:
             stale.add(section)
             why = "ran on an older work/edl.json" if how == "inputs" else "is older than work/edl.json"
@@ -773,7 +802,7 @@ def build(
     cues = (cap or {}).get("cues")
     cap_src = "work/captions.json"
     if cap is not None and cues is None:
-        wp = work / "words_out.json"
+        wp = decision_file("words_out.json")
         if wp.exists():
             cuts = [float(p["out1"]) for p in edl["pieces"][:-1]]
             cues = caption_cues(read_artifact(wp, "words_out"), max_chars, lines, cuts)
@@ -804,10 +833,15 @@ def build(
     placement = ((cap or {}).get("placement") or {}).get("cues") or None
     ovs = []
     odir = work / "overlays"
-    for f in sorted(odir.glob("*.json")) if odir.is_dir() else []:
+    overlays = {f.name: f for f in odir.glob("*.json")}
+    if draft:
+        overlays.update({f.name: f for f in (draft_work / "overlays").glob("*.json")})
+    for _, f in sorted(overlays.items()):
         if f.stem in ("graphics", "broll", "cards", "layout", "captions") or (live is not None and not live(f.stem)):
             continue  # these stages are listed from their own artifacts, with their own ids
         rel = f"work/overlays/{f.name}"
+        if f.parent.parent == draft_work:
+            draft_inputs.add(rel)
         inputs.append(rel)
         got = [dict(o, owner=o.get("owner") or f.stem) for o in read_artifact(f, "overlays").get("overlays") or []]
         if got:
@@ -845,13 +879,14 @@ def build(
                     f"short {e.get('id') or e.get('file')}: built from the source, not the mezzanine ({e['mezzanine_fallback']})"
                 )
     dest = Path(dest) if dest else work / DRAFT_DIR
-    draft = sorted((work / DRAFT_DIR).glob("*.mp4")) if (work / DRAFT_DIR).is_dir() else []
+    inputs = [f"work/{DRAFT_DIR}/{rel}" if rel in draft_inputs else rel for rel in inputs]
+    videos = sorted((work / DRAFT_DIR).glob("*.mp4")) if (work / DRAFT_DIR).is_dir() else []
     review_md = run / "out" / "review" / "review.md"
     p["warnings"] = warnings + p["warnings"]
     p["inputs"] = inputs
     p["missing"] = missing
     p["links"] = {
-        "draft": str(draft[0].relative_to(run)) if draft else None,
+        "draft": str(videos[0].relative_to(run)) if videos else None,
         "review": str(review_md.relative_to(run)) if review_md.exists() else None,
     }
     dest.mkdir(parents=True, exist_ok=True)

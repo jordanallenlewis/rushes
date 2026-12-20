@@ -14,6 +14,7 @@ Arrays: float32 frames (H, W, C) in any one unit, alphas float (H, W) in [0, 1].
 
 Invariants:
 - Exclude subject colour from the clean plate even where the subject never moves. Test: tests/test_bokeh.py::test_no_subject_colour_in_plate
+- One clean plate only serves a shot whose background keeps its light; a step in the background level (an exposure jump, damaged or black frames) means per-frame fill. Test: tests/test_bokeh.py::test_lighting_steps_are_found_from_the_background_levels
 - Recover visible background in a soft matte gap without changing the opaque subject. Test: tests/test_bokeh.py::test_unseen_plate_fill_does_not_make_a_seam_across_a_bright_background_gap
 """
 
@@ -30,6 +31,7 @@ __all__ = [
     "edge_background",
     "fill_background",
     "grow_for",
+    "lighting_steady",
     "hole_mask",
     "push_pull",
     "recover_unseen_background",
@@ -37,6 +39,7 @@ __all__ = [
 ]
 
 HOLE_ALPHA = 0.02  # alpha above this is subject (its colour would show in the plate)
+LIGHT_SPREAD = 0.08  # background levels of one shot may differ by at most this share of their median
 GROW_SHARE = 0.004  # the hole grows by this share of the frame width (4 px at 960 wide), at least 2 px
 
 
@@ -132,6 +135,28 @@ def clean_plate(
     med = np.where(valid[..., None], med, 0.0).astype(np.float32)
     plate = push_pull(med, valid.astype(np.float32))
     return (plate, ~valid) if return_unseen else plate
+
+
+def lighting_steady(
+    frames: Iterable[np.ndarray], alphas: Iterable[np.ndarray], grow_px: int | None = None, spread: float = LIGHT_SPREAD
+) -> bool:
+    """Whether the background of the sampled frames keeps one light, so one clean plate can serve them all.
+
+    The level of a frame is the mean luma of the pixels outside the subject's hole. A shot whose level steps or
+    ramps (an exposure jump, a light switched on, black or damaged frames) has a plate that mixes the lightings: the
+    dominant one everywhere and the other where the subject uncovered the background, which shows as a ghost of the
+    subject. Levels spread over more than ``spread`` of their median are not steady."""
+    levels = []
+    for f, a in zip(frames, alphas, strict=True):
+        f = np.asarray(f, np.float32)
+        a = np.asarray(a, np.float32)
+        out = ~hole_mask(a, grow_for(f.shape[1]) if grow_px is None else int(grow_px))
+        if out.any():
+            levels.append(float((f[out].mean(-1) if f.ndim == 3 else f[out]).mean()))
+    if len(levels) < 2:
+        return True
+    med = max(float(np.median(levels)), 1e-3)
+    return (max(levels) - min(levels)) <= spread * med
 
 
 def recover_unseen_background(

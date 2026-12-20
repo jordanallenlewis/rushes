@@ -30,7 +30,7 @@ The Apache-2.0 Python adapter calls the Apache-2.0 Tesseract program as a subpro
 
 - **Tier:** core
 - **Licence:** BSD-2-Clause
-- **Pinned:** `ImageHash 4.3.2`  **Update source:** `pypi:ImageHash`
+- **Pinned:** `5.0.3`  **Update source:** `pypi:ImageHash`
 - **Repo:** https://github.com/JohannesBuchner/imagehash  **Home:** https://github.com/JohannesBuchner/imagehash
 - **Install:** `pip install ImageHash`
 - **Used by:** thumbnail near-duplicate gate  **Formats:** all  **Hardware:** cpu

@@ -778,18 +778,67 @@ def insert_picture_gates(r: QARun, frames: np.ndarray) -> None:
 
 def picture_detector_gates(r: QARun) -> None:
     Q = r.Q
+    max_freeze = float(Q["max_freeze"])
+    speech_freeze = float(Q.get("max_freeze_speech_s", 0.0) or 0.0)
+    shortest = min((x for x in (max_freeze, speech_freeze) if x > 0), default=0.0)
     vf = f"scale=320:-2,blackdetect=d={max(0.1, float(Q['max_black'])):.2f}:pix_th=0.06"
-    if float(Q["max_freeze"]) > 0:
-        vf += f",freezedetect=n=0.002:d={float(Q['max_freeze']):.2f}"
+    if shortest > 0:
+        vf += f",freezedetect=n=0.002:d={shortest:.2f}"
     e = detect_runs(r.master, vf)
     blacks = [(float(x), float(y)) for x, y in re.findall(r"black_start:([\d.]+) black_end:([\d.]+)", e)]
     r.info["black_runs"] = blacks
     r.gates["no_black"] = all(b0 > r.duration - 3 for b0, _ in blacks)
-    if float(Q["max_freeze"]) > 0:
-        fr = [float(x) for x in re.findall(r"freeze_start: ([\d.]+)", e)]
+    freezes = _freeze_runs(e, r.duration)
+    if max_freeze > 0:
+        fr = [a for a, b in freezes if b - a >= max_freeze - 1e-6]
         r.info["freeze_starts"] = fr
         r.gates["no_freeze"] = not fr
+    if speech_freeze > 0:
+        off = master_offset_s(r.edl, r.master_json)
+        words = [(float(w[0]) + off, float(w[1]) + off) for w in r.speech_words]
+        bad = holdslib.frozen_speech_runs(
+            freezes, words, _authored_still_spans(r, off), speech_freeze, within=_camera_picture_spans(r, off)
+        )
+        r.info["frozen_under_speech"] = [{"start": a, "end": b, "frames": round((b - a) * r.fps)} for a, b in bad[:20]]
+        r.gates["frozen_under_speech"] = not bad
     insert_picture_gates(r, _qa_gray_frames(r.master))
+
+
+def _freeze_runs(detector_stderr: str, duration: float) -> list[tuple[float, float]]:
+    """``(start, end)`` of every still run ``freezedetect`` printed (a run to the end of the file has no end line)."""
+    starts = [float(x) for x in re.findall(r"freeze_start: ([\d.]+)", detector_stderr)]
+    ends = [float(x) for x in re.findall(r"freeze_end: ([\d.]+)", detector_stderr)]
+    return [(a, ends[i] if i < len(ends) else float(duration)) for i, a in enumerate(starts)]
+
+
+def _camera_picture_spans(r: QARun, offset: float) -> list[tuple[float, float]]:
+    """Master-time stretches where a camera fills the frame: the layout's full-frame presenter shots or, for a
+    single-camera take without a layout, the kept pieces of a face-tracked main camera. Screen recordings are left out:
+    a still screen under speech is normal."""
+    layout = r.art("work/layout.json", "layout", {}) or {}
+    appearances = layout.get("appearances") or []
+    if not appearances and not (r.art("work/ingest.json", "ingest", {}) or {}).get("cam"):
+        analysis = r.art("work/analysis.json", "analysis", {}) or {}
+        appearances = edl_presenter_appearances(r.edl, analysis, r.fps)
+    spans = []
+    for appearance in appearances:
+        f0, f1 = (appearance.get("body") or (appearance.get("f0"), appearance.get("f1")))[:2]
+        if f0 is not None and f1 is not None:
+            spans.append((float(f0) / r.fps + offset, float(f1) / r.fps + offset))
+    return spans
+
+
+def _authored_still_spans(r: QARun, offset: float) -> list[tuple[float, float]]:
+    """Master-time stretches where a still picture is the edit's own doing: B-roll and the end card onwards."""
+    spans = [
+        (float(s["out0"]) + offset, float(s["out1"]) + offset)
+        for s in (r.art("work/broll.json", "broll", {}) or {}).get("spans") or []
+        if "out0" in s and "out1" in s
+    ]
+    end_card = r.edl.get("end_card_at")
+    if end_card is not None:
+        spans.append((float(end_card) + offset, float(r.duration) + 1.0))
+    return spans
 
 
 def subject_exposure_family(r: QARun) -> None:

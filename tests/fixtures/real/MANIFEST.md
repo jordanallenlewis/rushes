@@ -49,4 +49,4 @@ encoding fidelity. The tests use the visible facts in `facts.toml`.
 
 `studio.mp4` (SHA-256 `4c4067e0438a26208055c47c55c99604907e7cffe200176e0eb4001e11a251c6`) is our own: Rushes Studio with its mock server
 and the CC0 sample take, 36 frames at 24 fps, 1280x720, made with `node record-studio.mjs` in `ui/` (needs the UI's
-dependencies and Playwright's Chromium). Licence: Apache-2.0, like the studio. No person, file path or hostname is shown.
+dependencies and Playwright's Chromium). Licence: CC0 1.0, dedicated by the author for the recording (the studio's code stays Apache-2.0); the sample take it shows is CC0 too. No person, file path or hostname is shown.

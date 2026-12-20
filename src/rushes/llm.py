@@ -25,7 +25,6 @@ reads ``api_key_env`` and never sends an authorization header; attempt records a
 
 from __future__ import annotations
 
-import ipaddress
 import json
 import os
 import threading
@@ -38,7 +37,7 @@ from typing import Any, Callable
 
 import jsonschema
 
-from .util import extract_json, log
+from .util import extract_json, is_loopback, log
 
 
 class LLMError(Exception):
@@ -333,16 +332,6 @@ def reset_probes() -> None:
         _PROBES.clear()
         _ANNOUNCED.clear()
         _REFUSED.clear()
-
-
-def is_loopback(url: str) -> bool:
-    host = (urllib.parse.urlsplit(url).hostname or "").lower()
-    if host == "localhost":
-        return True
-    try:
-        return ipaddress.ip_address(host).is_loopback
-    except ValueError:
-        return False
 
 
 def probe(base_url: str, timeout: float, *, strict: bool) -> tuple[bool, str | None]:

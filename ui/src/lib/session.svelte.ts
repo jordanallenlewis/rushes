@@ -5,7 +5,7 @@ import { app } from './app.svelte';
 import { changesFrom, plainText, withChanges, type Change } from './changes';
 import { emptyRun, reduce, type RunView } from './runModel';
 import { agentReduce, emptyAgent, type AgentView } from './agentModel';
-import type { Edl, Feedback, Peaks, Run, RushesEvent, SignoffStatus, Source, Status, WordsOut } from './types';
+import type { Edl, Feedback, FeedbackApplied, Peaks, Run, RushesEvent, SignoffStatus, Source, Status, WordsOut } from './types';
 import { takeSources } from './sources';
 import { emptyFeedback, fromFeedback, toFeedback, type FeedbackState } from './reviewModel';
 import { ApiError } from './api';
@@ -275,12 +275,23 @@ export class Session {
 
   /** After Apply: the changes it applied, or found already applied, leave the studio and the feedback file, so neither
    * a reload nor the next save brings them back (a re-run gives kept pieces new ids, so an applied `cut:` change would
-   * name a piece that no longer exists). Per-take profile values are in edits.json by then, so they go too. Saved at
+   * name a piece that no longer exists). Keep profile keys the backend skipped. Saved at
    * once; not an undo step (undo cannot take back an Apply). False when the save failed. */
-  async dropApplied(ids: Iterable<string>): Promise<boolean> {
+  async dropApplied(ids: Iterable<string>, applied: FeedbackApplied['changes']): Promise<boolean> {
     const done = new Set(ids);
-    const left = this.changes.filter((c) => !done.has(c.id) && !c.profile);
-    if (left.length === this.changes.length) return true;
+    const keys = new Set(applied.filter((c) => c.source === 'profile').map((c) => c.path));
+    const left: Change[] = [];
+    for (const c of this.changes) {
+      if (done.has(c.id)) continue;
+      if (!c.profile) {
+        left.push(c);
+        continue;
+      }
+      const remaining = Object.entries(c.profile).filter(([k]) => !keys.has(`profile.${k}`));
+      if (remaining.length === Object.keys(c.profile).length) left.push(c);
+      else if (remaining.length) left.push({ ...c, profile: Object.fromEntries(remaining) });
+    }
+    if (left.length === this.changes.length && left.every((c, i) => c === this.changes[i])) return true;
     this.changes = left;
     this.undoStack = [];
     this.redoStack = [];

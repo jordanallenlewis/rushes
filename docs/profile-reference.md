@@ -523,6 +523,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `max_true_peak` | number or string | ..0 or `platform` | Master true peak must be at or below this (dBTP), or "platform": the first listed platform's true_peak_dbtp (youtube: -1.0). |
 | `max_black` | number | 0.. | Longest allowed black run (s) outside the last 3 s. |
 | `max_freeze` | number | 0.. | Longest allowed frozen-picture run (s); 0 = do not check. |
+| `max_freeze_speech_s` | number | 0.. | Longest the picture may stand still under spoken words (s) outside B-roll and the end card; 0 = do not check. |
 | `av_sync_ms` | number | 0.. | Maximum audio/video duration difference (ms). |
 | `max_pause` | number | 0.. | Longest pause left between words in the master (s). |
 | `min_tail_s` | number | 0.. | edges_clean gate: the master runs at least this long (s) after its last word, so it never ends on the word. |
