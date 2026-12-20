@@ -1910,3 +1910,73 @@ def test_probe_selection_stays_silent(worker_factory, ctx_factory, monkeypatch):
     monkeypatch.setattr(ctx.events, "notice", lambda kind, msg, **kw: notes.append(msg))
     assert select("fake", ctx, probe=True).notices == []
     assert notes == []
+
+
+def _resetting_response(exc: BaseException):
+    class _Resp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            raise exc
+
+    return _Resp()
+
+
+def test_health_body_read_reset_raises_unavailable_and_triggers_wake(monkeypatch):
+    """A connection reset while reading a 200 /v1/health body becomes EngineError('unavailable')
+    and goes through the wake-and-retry path (#719)."""
+    cfg = rm.RemoteConfig(url="http://127.0.0.1:1", token=TOKEN, wake_timeout=2.0)
+
+    # Without wake: raises EngineError('unavailable'), not a raw ConnectionResetError.
+    c_no_wake = rm.Client(cfg)
+    monkeypatch.setattr(c_no_wake, "_req", lambda *a, **kw: _resetting_response(ConnectionResetError(104, "reset")))
+    with pytest.raises(EngineError) as ei:
+        c_no_wake.health(max_age=0.0)
+    assert ei.value.kind == "unavailable"
+
+    # With wake: first read resets, wake() runs, retry succeeds.
+    woken: list[int] = []
+    attempts = 0
+    ok_body = json.dumps({"rushes_worker": rm.PROTOCOL, "engines": {}}).encode()
+
+    class _OkResp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return ok_body
+
+    c_wake = rm.Client(cfg, wake=lambda: woken.append(1))
+
+    def fake_req(*args, **kwargs):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            return _resetting_response(ConnectionResetError(104, "reset"))
+        return _OkResp()
+
+    monkeypatch.setattr(c_wake, "_req", fake_req)
+    h = c_wake.health(max_age=0.0)
+    assert h["rushes_worker"] == rm.PROTOCOL
+    assert woken == [1]
+    assert attempts == 2
+
+
+def test_heartbeat_body_read_reset_raises_unavailable(monkeypatch):
+    """A reset or HTTPException while reading a 200 heartbeat body becomes EngineError('unavailable')."""
+    import http.client
+
+    cfg = rm.RemoteConfig(url="http://127.0.0.1:1", token=TOKEN)
+    for exc in (ConnectionResetError(104, "reset"), http.client.IncompleteRead(b"")):
+        c = rm.Client(cfg)
+        monkeypatch.setattr(c, "_req", lambda *a, _e=exc, **kw: _resetting_response(_e))
+        with pytest.raises(EngineError) as ei:
+            c.heartbeat_job("job-1")
+        assert ei.value.kind == "unavailable"
