@@ -241,7 +241,7 @@ def test_an_empty_title_is_bad_input():
     assert e.value.kind == "bad_input"
 
 
-def test_end_card_on_the_whole_frame_is_an_end_screen_clear_of_the_slots():
+def test_explicit_end_screen_layout_keeps_the_slots_clear():
     req = GraphicsReq(resolve("end-card/clean"), {"title": "Thanks for watching"}, 8.0, 30.0, 1920, 1080)
     b = gc.brief_from_request(req, {"endscreen_layout": "2videos+subscribe"})
     assert b.endscreen_layout == "2videos+subscribe"
@@ -306,12 +306,35 @@ def test_settled_cards_open_drawn_and_hold_to_the_end(stand_in, monkeypatch, tmp
 
 
 @ffmpeg_only
+@pytest.mark.parametrize(("w", "h"), [(640, 360), (360, 640), (480, 480)])
+def test_plain_end_card_centres_both_lines_over_an_even_scrim(stand_in, monkeypatch, tmp_path, w, h):
+    monkeypatch.setattr(gc, "_find_spec", lambda m: object())
+    params = {"title": "Thank you", "subtitle": "Watch again", "colors": {"surface": "#281643"}}
+    req = GraphicsReq(resolve("end-card/clean"), params, 1.6, 30, w, h, end_settled=True)
+    defaults = gc.cinetic.manifest.param_defaults()
+    brief = gc.brief_from_request(req, defaults)
+    layout = gc.plan(brief, w, h)
+    assert not brief.endscreen_layout and not layout.stroke_y
+    assert layout.title_y < 0.5 < layout.second_y
+    assert gc.plan(gc.Brief("end-card", "Bye"), w, h).title_y == 0.5
+    clip = gc.cinetic.run(req, _ctx(tmp_path, defaults)).clip
+    opening, arriving, held = (_rgba(clip, i) for i in (3, 9, 47))
+    assert 0 < opening[..., 3].max() < arriving[..., 3].min() < held[..., 3].min()
+    assert 0.85 <= held[..., 3].min() / 255 <= 0.90
+    np.testing.assert_allclose(held[0, 0, :3], [40, 22, 67], atol=3)
+    y, x = np.where(held[..., 3] > 245)
+    assert abs((x.min() + x.max()) / 2 - w / 2) < w * 0.03
+    assert abs((y.min() + y.max()) / 2 - h / 2) < h * 0.03
+    assert held[: h // 2, :, 3].max() == held[h // 2 :, :, 3].max() == 255
+
+
+@ffmpeg_only
 def test_end_screen_keeps_every_slot_transparent(stand_in, monkeypatch, tmp_path):
     monkeypatch.setattr(gc, "_find_spec", lambda m: object())
     _font()
     W, H = 640, 360
     req = GraphicsReq(resolve("end-card/clean"), {"title": "Thanks for watching", "subtitle": "More below"}, 1.0, 30.0, W, H)
-    res = gc.cinetic.run(req, _ctx(tmp_path))
+    res = gc.cinetic.run(req, _ctx(tmp_path, {"endscreen_layout": "video+subscribe"}))
     for n in (5, 20):
         a = _rgba(res.clip, n)[..., 3]
         assert a.max() == 255
@@ -426,3 +449,41 @@ def test_auto_never_picks_an_explicit_only_engine(ctx_factory):
     finally:
         GRAPHICS._engines.clear()  # noqa: SLF001
         GRAPHICS._engines.update(saved)  # noqa: SLF001
+
+
+@ffmpeg_only
+def test_closing_scrim_survives_stage_and_blank_frame_qa(ctx_factory, stand_in, monkeypatch):
+    from types import SimpleNamespace
+
+    from rushes import overlays
+    from rushes.artifacts import read_artifact
+    from rushes.pipeline import load_stages, run_stage
+    from rushes.stages import qa
+    from rushes.stages.graphics import graphics_gates
+
+    from .test_graphics import END
+    from .test_graphics import _ctx as graphics_ctx
+
+    monkeypatch.setattr(gc, "_find_spec", lambda m: object())
+    ctx = graphics_ctx(
+        ctx_factory,
+        runtime=8,
+        face=[0.4, 0.3, 0.2, 0.3],
+        **{
+            "graphics.engine": "graphics/cinetic",
+            "graphics.end_card": END,
+            "render.width": 640,
+            "render.height": 360,
+            "graphics.params.endscreen_layout": "video+subscribe",
+        },
+    )
+    assert run_stage(ctx, load_stages()["graphics"])
+    doc = read_artifact(ctx.w("graphics.json"), "graphics")
+    (cue,) = doc["cues"]
+    assert "auto_trim" not in cue and cue["end_settled"]
+    assert 0.85 <= cue["text_surface_alpha"] <= 0.9
+    assert graphics_gates(doc)[0]["end_card_face_clear"]
+    monkeypatch.setattr(qa, "_master_frame", lambda *_: np.zeros((360, 640, 3), np.uint8))
+    run = SimpleNamespace(art=lambda *_: doc, edl={"fps": 30}, fps=30, Q={}, master=None)
+    ok, info, heal = qa.overlays_not_blank(run, overlays.load(ctx))
+    assert ok and not heal, info

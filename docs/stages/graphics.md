@@ -32,10 +32,10 @@ browser never touches camera or screen footage (ADR 0008).
    the cue's frames at the output rate. The clip goes to `work/graphics/<id>.mov` and the box to
    `work/overlays/graphics.json` (z 20), which the render composites (PTS-shifted, output time), with the card's
    smallest text size in output pixels (`text_px`, from the template's `font-size` at the output height) for qa's
-   `overlay_text_size` gate. A template whose box is the whole frame (`end-card/clean`) is not placed: it covers the
-   frame and fades in over the picture (0.5 s, smoothstep). With `graphics.backdrop = "lumen"` such a card is drawn over
-   a seamless LUMEN shader loop in the brand colours, its surface at 62% opacity, and the cue records `backdrop`; without
-   LUMEN it stays plain, with a notice ([generate.md](../generate.md#shader-backdrops-lumen)).
+   `overlay_text_size` gate. The full-frame closing card fades in an 88% dark layer over 0.4 s before the text
+   appears. With `graphics.backdrop = "lumen"`, a seamless LUMEN shader loop in the brand colours plays underneath
+   and the cue records `backdrop`. Without LUMEN the card stays plain, with a notice
+   ([generate.md](../generate.md#shader-backdrops-lumen)).
 
 ## Templates
 
@@ -99,7 +99,7 @@ Alternatives: Remotion 4.x (plugin only, source-available), Playwright stills (t
 | `graphics.links` | `{}` | Spoken phrase -> `{ label, url }`. |
 | `graphics.chapter_cards` | `true` | A card at each chapter after the first. |
 | `graphics.subscribe` | `false` | One silent three-second subscribe-and-bell click after value has landed. |
-| `graphics.end_card` | `{ template = "", title = "", subtitle = "" }` | End card (off while template or title is empty): `end-card/clean` covers the whole frame for the last `graphics.hold` seconds, starting after the last word and the cut's tail beat (`cut.tail`); the cut holds the last picture so its 3 s minimum always fits there and the card runs on over that hold; it fades in over 0.5 s; the subtitle carries a credit line. |
+| `graphics.end_card` | `{ template = "", title = "", subtitle = "" }` | End card (off while template or title is empty): `end-card/clean` covers the whole frame for the last `graphics.hold` seconds, starting after the last word and the cut's tail beat (`cut.tail`); the cut holds the last picture so its 3 s minimum always fits there and the card runs on over that hold; the background darkens over 0.4 s; the subtitle carries a credit line. |
 | `graphics.end_screen` | `{ layout = "none", side = "auto", hold = 12.0, title = "", subtitle = "", background = "auto" }` | YouTube end screen in place of the end card (`layout = "video+subscribe"` or `"2videos+subscribe"`): `end-screen/clean` over the end card's window (after the last word and the cut's tail beat, over the held last picture the cut reserves for `hold`), 5-20 s, the last shot under a soft grade (or a LUMEN backdrop, or an opaque surface when a face would sit under the elements) with the element areas of `rushes.endscreen` left clear, the video element on the side clear of the face, an optional sign-off line above them. The positions go to `out/meta.json` `end_screen` for YouTube Studio; qa gate `end_screen_clear`. |
 | `graphics.backdrop` | `"plain"` | `lumen`: full-frame cards over a looping LUMEN shader backdrop (`rushes tools install lumen`); `plain`: the template's own surface. |
 | `graphics.title_card` | `{ template = "", title = "", subtitle = "", hold = 0.0 }` | Title card from the first frame for `hold` seconds (0 = `graphics.hold`); off while template or title is empty. Built-in: `title-card/clean`. |

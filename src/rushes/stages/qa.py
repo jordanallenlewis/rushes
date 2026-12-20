@@ -2336,10 +2336,17 @@ def content_present(frame: np.ndarray, min_variance: float, min_edge_density: fl
 
 
 def overlays_not_blank(r: QARun, ovs: list[dict]) -> tuple[bool, dict, dict]:
-    """Sample graphics at the third intro frame, midpoint, and third frame before their outro."""
+    """Sample graphics at the intro (after any closing scrim), midpoint and third frame before the outro."""
     graphics = [o for o in ovs if o.get("owner") == "graphics" and o.get("box")]
     if not graphics:
         return True, {"samples": [], "blank": []}, {}
+    # An end card brings up its scrim first. Check the opening once the lettering has arrived.
+    doc = r.art("work/graphics.json", "graphics", {}) or {}
+    scrims = {
+        c["id"]: c["params"]["scrim"]
+        for c in doc.get("cues") or []
+        if c.get("kind") == "end-card" and (c.get("params") or {}).get("scrim")
+    }
     off, fps = master_offset_s(r.edl), r.fps
     min_variance = float(r.Q.get("overlay_min_variance", 20.0))
     min_edge_density = float(r.Q.get("overlay_min_edge_density", 0.004))
@@ -2347,8 +2354,9 @@ def overlays_not_blank(r: QARun, ovs: list[dict]) -> tuple[bool, dict, dict]:
     cache: dict[int, np.ndarray] = {}
     for o in graphics:
         f0, f1 = round(float(o["out0"]) * fps), round(float(o["out1"]) * fps)
+        intro = round((scrims[o["id"]] + 0.3) * fps) if o["id"] in scrims else 2
         points = {
-            "intro": min(f1 - 1, f0 + 2),
+            "intro": min(f1 - 1, f0 + intro),
             "mid": (f0 + f1 - 1) // 2,
             "outro": max(f0, f1 - 3),
         }

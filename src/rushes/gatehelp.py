@@ -482,6 +482,11 @@ GATE_HELP: dict[str, GateHelp] = {
         'graphics.end_screen.layout = "none". For long sign-off text shorten graphics.end_screen.subtitle (or '
         "graphics.end_screen.title).",
     ),
+    "end_card_face_clear": GateHelp(
+        "A face is visible behind the closing text. The rendered background covers less than 85% of the picture.",
+        'Set graphics.end_card.template = "end-card/clean" or graphics.end_screen.background = "surface" '
+        "and re-run from graphics.",
+    ),
     "end_card_full_frame": GateHelp(
         "The end card is not a full-frame closing card: it was skipped, drawn as a small card over the speaker, or its "
         "title or credit line was cut short; qa.json info.end_card says which.",
