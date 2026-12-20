@@ -58,6 +58,7 @@ KINDS = (
     "cards",
     "layout",
     "intro",
+    "cold_open",
 )
 PREFIX = {
     "cuts": "cut",
@@ -66,6 +67,7 @@ PREFIX = {
     "chapters": "chapter",
     "captions": "caption",
     "intro": "intro",
+    "cold_open": "cold_open",
 }
 SNAP_TOL = 0.005  # a take time within 5 ms of a word start is that word
 DRAFT_DIR = "draft"  # work/draft/: where the draft tier (R1) writes, and the pack's default home
@@ -214,7 +216,7 @@ def pack(
     for p, raw in zip(pieces, edl["pieces"]):
         sids = [int(x) for x in raw.get("sids") or []]
         e = entry(
-            [p.rush, ms(p.src0), ms(p.src1)],
+            [p.rush, ms(p.src0), ms(p.src1), *(["cold_open"] if p.copy else [])],
             [sids, [[s, _r(S[s]["t0"]), _r(S[s]["t1"])] for s in sids if s in S]],
             "take",
             rush=p.rush,
@@ -227,6 +229,7 @@ def pack(
             frames=p.frames,
             sids=sids,
             stale=False,
+            **({"cold_open": True} if p.copy else {}),
         )
         if S and sids:
             e["text"] = " ".join(str(S[s].get("text", "")) for s in sids if s in S)
@@ -459,6 +462,21 @@ def pack(
                 hook_sid=intro.get("hook_sid"),
                 duration=float(intro["duration"]),
                 reason=str(intro["reason"]),
+                stale=False,
+            )
+        ]
+    if cold := edl.get("cold_open"):
+        out["cold_open"] = [
+            entry(
+                list(cold["key"]),
+                [cold["sids"], cold["reason"]],
+                "take",
+                sids=[int(i) for i in cold["sids"]],
+                source=str(cold["source"]),
+                reason=str(cold["reason"]),
+                text=str(cold["text"]),
+                out0=0.0,
+                out1=_r(cold["end"]),
                 stale=False,
             )
         ]

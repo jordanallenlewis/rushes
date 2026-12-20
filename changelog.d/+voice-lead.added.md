@@ -1,0 +1,1 @@
+Let the voice lead or trail a picture change: `cut.voice_lead_frames` (off by default) starts B-roll, full-frame cards and layout switches that many frames after the next words start, or with a negative number before the last words end. QA measures the lead in the finished video (`voice_lead`).

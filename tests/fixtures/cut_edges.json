@@ -229,6 +229,121 @@
      "ref": "trim:main:2100-2300"
     }
    ]
+  },
+  "cold_open": {
+   "source_duration": 10.0,
+   "cuts": [
+    {
+     "id": "cut:c01d09e411",
+     "rev": "24227028",
+     "rush": "main",
+     "src0": 4.3,
+     "src1": 5.2,
+     "out0": 0.0,
+     "out1": 0.9,
+     "sids": [
+      2
+     ],
+     "sentences": [
+      {
+       "sid": 2,
+       "src0": 4.5,
+       "src1": 5.925
+      }
+     ],
+     "cold_open": true
+    },
+    {
+     "id": "cut:0186d7ed38",
+     "rev": "db407f11",
+     "rush": "main",
+     "src0": 0.4,
+     "src1": 2.12,
+     "out0": 0.9,
+     "out1": 2.62,
+     "sids": [
+      0
+     ],
+     "sentences": [
+      {
+       "sid": 0,
+       "src0": 0.5,
+       "src1": 1.925
+      }
+     ]
+    },
+    {
+     "id": "cut:4d901b4ab2",
+     "rev": "24227028",
+     "rush": "main",
+     "src0": 4.4,
+     "src1": 5.2,
+     "out0": 2.62,
+     "out1": 3.42,
+     "sids": [
+      2
+     ],
+     "sentences": [
+      {
+       "sid": 2,
+       "src0": 4.5,
+       "src1": 5.925
+      }
+     ]
+    },
+    {
+     "id": "cut:20e678acc1",
+     "rev": "265048dd",
+     "rush": "main",
+     "src0": 5.4,
+     "src1": 8.0,
+     "out0": 3.42,
+     "out1": 6.02,
+     "sids": [
+      2,
+      3
+     ],
+     "sentences": [
+      {
+       "sid": 2,
+       "src0": 4.5,
+       "src1": 5.925
+      },
+      {
+       "sid": 3,
+       "src0": 6.5,
+       "src1": 7.925
+      }
+     ]
+    }
+   ],
+   "removed": [
+    {
+     "id": "removed:1b90226ed2",
+     "rev": "1d3eaaac",
+     "sid": 1,
+     "src0": 2.5,
+     "src1": 3.925,
+     "text": "five six seven eight.",
+     "reasons": [
+      "retake"
+     ]
+    }
+   ],
+   "trims": [
+    {
+     "id": "trim:3e0abccc13",
+     "rev": "69f49480",
+     "rush": "main",
+     "action": "cut",
+     "why": null,
+     "src0": 5.2,
+     "src1": 5.4,
+     "cut0": 5.2,
+     "cut1": 5.4,
+     "ref": "trim:main:5200-5400"
+    }
+   ]
   }
  },
  "cases": [
@@ -553,6 +668,29 @@
     "edits": {
      "cut": [
       3
+     ]
+    }
+   }
+  },
+  {
+   "name": "a cold open's copy is no neighbour: the end goes up to the body's next piece",
+   "pack": "cold_open",
+   "edits": {},
+   "piece": 1,
+   "edge": "out",
+   "t": 4.35,
+   "expect": {
+    "refuse": null,
+    "back": [
+     1
+    ],
+    "gone": [],
+    "trims": [],
+    "drop_trims": [],
+    "clamped": false,
+    "edits": {
+     "keep": [
+      1
      ]
     }
    }

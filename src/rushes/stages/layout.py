@@ -322,7 +322,7 @@ def refresh_face_clips(ctx: Ctx, prefer: str) -> None:
 
 @stage(
     "layout",
-    reads=["layout", "render.width", "render.height", "camoverlay.enabled", "stages.skip"],
+    reads=["layout", "render.width", "render.height", "camoverlay.enabled", "stages.skip", "cut.voice_lead_frames"],
     inputs=_inputs,
     outputs=["work/layout.json"],
     tool="ffmpeg",
@@ -376,6 +376,8 @@ def layout(ctx: Ctx) -> None:
     res = LAY.solve(
         words, sents, pieces, edl.get("chapters") or [], runtime, fps, cfg,
         salience=salience, activity=activity, blocked=blocked, vetoes=vetoes, pins=pins,
+        voice_lead=int(ctx.p("cut.voice_lead_frames", 0)),
+        fade_out_f=round(float(ctx.p("layout.transition_s", 0.25) or 0.0) * fps),
     )  # fmt: skip
     for k, c in enumerate(res.considered):  # agent mind: one considering + decided pair per appearance
         ctx.events.considering(c["subject"], c["candidates"], c["criteria"], c["scores"])
@@ -446,6 +448,7 @@ def layout(ctx: Ctx) -> None:
         "dropped": res.dropped,
         "notes": res.notes,
         "warnings": res.warnings,
+        **({"switches": res.switches} if res.switches else {}),
         "units": [
             {"sid": u.sid, "f0": u.f0, "f1": u.f1, "src0": round(u.src0, 6), "value": u.value, "cues": [c["cue"] for c in u.cues]}
             | ({"forbidden": u.forbidden} if u.forbidden else {})

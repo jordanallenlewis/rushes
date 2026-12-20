@@ -53,7 +53,7 @@ export function pieceRoom(pack: ReviewPack, piece: CutEntry): { lo: number; hi: 
   let before: CutEntry | undefined;
   let after: CutEntry | undefined;
   for (const c of pack.cuts) {
-    if (c.id === piece.id || c.rush !== piece.rush) continue;
+    if (c.id === piece.id || c.rush !== piece.rush || c.cold_open) continue; // a cold open's copy is no neighbour
     if (c.src1 <= piece.src0 + EPS && c.src1 >= lo) [lo, before] = [c.src1, c];
     else if (c.src0 >= piece.src1 - EPS && c.src0 <= hi) [hi, after] = [c.src0, c];
   }
@@ -65,7 +65,7 @@ export function edgeEffect(pack: ReviewPack, piece: CutEntry, n0: number, n1: nu
   const { lo, hi } = pieceRoom(pack, piece);
   const [a0, a1] = [piece.src0, piece.src1];
   const none = { back: [], gone: [], trims: [], dropTrims: [] };
-  if (!piece.sids?.length) return { ...none, refuse: 'nothing' };
+  if (!piece.sids?.length || piece.cold_open) return { ...none, refuse: 'nothing' };
   if (Math.abs(n0 - a0) <= EPS && Math.abs(n1 - a1) <= EPS) return { ...none, refuse: 'nothing' };
   const comesBack = (m: number) => !(a0 <= m && m <= a1) && lo <= m && m <= hi && n0 <= m && m <= n1;
   const leftOut = (m: number) => a0 <= m && m <= a1 && !(n0 <= m && m <= n1);

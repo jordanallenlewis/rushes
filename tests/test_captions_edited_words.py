@@ -200,7 +200,7 @@ def caption_take(tmp_path):
     profile = load(
         "base",
         hardware="cpu",
-        overrides=["captions.place=off", "render.width=640", "render.height=360"],
+        overrides=["captions.place=off", "render.width=640", "render.height=360", "captions.clean_repeats=true"],
     )
     ctx = Ctx(take=take, outdir=out, profile=profile)
     words = [

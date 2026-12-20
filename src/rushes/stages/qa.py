@@ -71,10 +71,11 @@ from typing import Any
 import numpy as np
 from PIL import Image
 
-from .. import damage
+from .. import cold_open, damage
 from .. import edges as edgelib
 from .. import holds as holdslib
 from .. import trims as trimlib
+from .. import voice_lead as VL
 from ..artifacts import artifact_names, read_artifact, write_artifact
 from ..audiolab import BOOM_SOURCE_RISE, dynamics_gates, lag_samples, measure, speech_dynamics, tone_ratios
 from ..caption_band import Band
@@ -1747,6 +1748,7 @@ def edit_gates(r: QARun) -> None:
             r.gates[f"platform_{name}"] = r.duration <= float(plat["max_duration_s"])
     r.gates["edl_valid"] = not r.edl.get("reject")
     scene_cut_in_piece_gate(r)
+    cold_open_gate(r)
     scan = r.art("work/scan.json", "scan", {"review": []})
     r.gates["scan_clean"] = not scan.get("review")
     if scan.get("redacted"):  # on-screen hits the render blurred: listed with what they were, masked, never the text
@@ -1789,41 +1791,64 @@ def scene_cut_in_piece_gate(r: QARun) -> None:
     r.gates["scene_cut_in_piece"] = not bad
 
 
+def cold_open_gate(r: QARun) -> None:
+    """``cold_open_complete``: a cold open plays whole sentences, with no word cut off (``rushes.cold_open.gate``)."""
+    if not r.edl.get("cold_open"):
+        return
+    words, sents = r.art("work/words.json", "words", []), r.art("work/sentences.json", "sentences", [])
+    ok, errs = cold_open.gate(r.edl, words, sents, 1 / r.fps)
+    r.gates["cold_open_complete"] = ok
+    r.info["cold_open"] = {"sids": r.edl["cold_open"]["sids"], "errors": errs[:20]}
+
+
 DISFLUENCY_GATES = ("captions_no_fillers", "edit_no_repeats", "edit_no_doubles")
 
 
 def disfluency_family(r: QARun) -> None:
     """``captions_no_fillers``, ``edit_no_repeats``, ``edit_no_doubles``: what the profile's word-level trims remove
-    (``cut.fillers``, ``cut.repeats``, ``cut.false_starts``) is gone from the final captions (``work/words_out.json``),
-    by the same rules as the cut (``rushes.trims.leftovers``, with the transcript sentences behind the captions:
-    ``_caption_sentences``). A filler the cut had to keep is still never written
-    (``caption_dropped_words``), so a filler in the captions is a miss. ``edit_no_repeats``: no phrase of 3+ words twice
-    in a row and, with the matching key on, no false start or repeated phrase. ``edit_no_doubles``: no doubled word
-    ("so so these"); a warning only while ``cut.repeats`` keeps them. Words an edits.json ``keep_trims`` veto keeps
-    are allowed. A take with no trim key on has none of these gates."""
+    (``cut.fillers``, ``cut.repeats``, ``cut.false_starts``) is gone, by the same rules as the cut
+    (``rushes.trims.leftovers``, with the transcript sentences behind the words: ``_caption_sentences``). Fillers are
+    looked for in the final captions (``work/words_out.json``): one the cut had to keep is still never written
+    (``caption_dropped_words``), so a filler there is a miss. Repeats and false starts are looked for in the words that
+    are heard (``speech_words``), so captions that show a phrase once (``captions.clean_repeats``) never hide one.
+    ``edit_no_repeats``: no phrase of 3+ words twice in a row and, with the matching key on, no false start or repeated
+    phrase. ``edit_no_doubles``: no doubled word ("so so these"); a warning only while ``cut.repeats`` keeps them or
+    when the cut had no clean place for them (trims.json ``why``). Words an edits.json ``keep_trims`` veto keeps are
+    allowed. A take with no trim key on has none of these gates."""
     ctx, ow = r.ctx, r.words_out
     kinds = {k for k, key in (("filler", "fillers"), ("repeat", "repeats"), ("false_start", "false_starts"))
              if ctx.p(f"cut.{key}", "keep") == "remove"}  # fmt: skip
     if not kinds or not ow:
         return
-    words = [{"w": str(w[2]), "t0": float(w[0]), "t1": float(w[1])} for w in ow]
-    allowed = _vetoed_positions(r, len(words))
-    left = trimlib.leftovers(
-        words,
-        str(ctx.p("transcribe.language", "en")),
-        extra_fillers=list(ctx.p("cut.filler_words") or []),
-        max_fs_words=int(ctx.p("cut.max_false_start_words", 5)),
-        max_restart_words=int(ctx.p("cut.max_restart_words", 8)),
-        allowed=allowed,
-        sent_of=_caption_sentences(r, len(words)),
-    )
+
+    def leftovers(ow: list, skip: set[int], extra: set[int] | frozenset[int] = frozenset()) -> tuple[dict, set[int]]:
+        words = [{"w": str(w[2]), "t0": float(w[0]), "t1": float(w[1])} for w in ow]
+        allowed = _trim_positions(r, len(words), skip, ("veto",)) | extra
+        left = trimlib.leftovers(
+            words,
+            str(ctx.p("transcribe.language", "en")),
+            extra_fillers=list(ctx.p("cut.filler_words") or []),
+            max_fs_words=int(ctx.p("cut.max_false_start_words", 5)),
+            max_restart_words=int(ctx.p("cut.max_restart_words", 8)),
+            allowed=allowed,
+            sent_of=_caption_sentences(r, len(words), skip),
+        )
+        return left, allowed
+
+    from .captions import caption_skip  # noqa: PLC0415
+
+    trimmed = set(r.edl.get("trimmed_words") or [])
+    heard = r.speech_words
+    left, allowed = leftovers(heard, trimmed)
+    left["fillers"] = leftovers(ow, caption_skip(r.edl))[0]["fillers"]
     if "filler" in kinds:
         r.gates["captions_no_fillers"] = not left["fillers"]
     rep_ = left["repeated"] + (left["repeats"] if "repeat" in kinds else [])
     rep_ += left["false_starts"] if "false_start" in kinds else []
     r.gates["edit_no_repeats"] = not rep_
     r.gates["edit_no_doubles"] = not left["doubles"]
-    if "repeat" not in kinds:
+    no_room = _trim_positions(r, len(heard), trimmed, trimlib.NO_ROOM)
+    if "repeat" not in kinds or not leftovers(heard, trimmed, no_room)[0]["doubles"]:
         r.warn_only.add("edit_no_doubles")
     r.info["disfluency"] = {"kinds": sorted(kinds), **{k: v[:20] for k, v in left.items()}, "allowed": len(allowed)}
 
@@ -1852,34 +1877,35 @@ def align_family(r: QARun) -> None:
             r.warn_only.add("align_coverage")
 
 
-def _vetoed_positions(r: QARun, n: int) -> set[int]:
-    """Positions in the caption words of words an edits.json ``keep_trims`` veto kept (``work/trims.json`` items with
-    ``why: veto``), when the caption words line up with the transcript (``captions.source_indices``)."""
+def _trim_positions(r: QARun, n: int, skip: set[int], whys: tuple[str, ...]) -> set[int]:
+    """Positions in ``n`` output words (the transcript less the word indices ``skip``) of words a trim kept for one of
+    ``whys`` (``work/trims.json``; ``veto``: an edits.json ``keep_trims`` entry), when the words line up with the
+    transcript (``captions.source_indices``)."""
     trims = r.art("work/trims.json", "trims", {}) or {}
-    vetoed = {k for t in trims.get("items") or [] if t.get("why") == "veto" for k in range(t["w0"], t["w1"] + 1)}
-    if not vetoed or not (r.ctx.outdir / "work/words.json").exists():
+    kept = {k for t in trims.get("items") or [] if t.get("why") in whys for k in range(t["w0"], t["w1"] + 1)}
+    if not kept or not (r.ctx.outdir / "work/words.json").exists():
         return set()
-    from .captions import caption_skip, source_indices  # noqa: PLC0415
+    from .captions import source_indices  # noqa: PLC0415
 
     words = r.art("work/words.json", "words", [])
     words = words.get("words", []) if isinstance(words, dict) else words
-    idx = source_indices(words, r.edl["pieces"], caption_skip(r.edl))
-    return {p for p, i in enumerate(idx) if i in vetoed} if len(idx) == n else set()
+    idx = source_indices(words, r.edl["pieces"], skip)
+    return {p for p, i in enumerate(idx) if i in kept} if len(idx) == n else set()
 
 
-def _caption_sentences(r: QARun, n: int) -> dict[int, int] | None:
-    """Caption word position -> transcript sentence (``work/sentences.json``), so the disfluency gates read sentences
-    as the cut did (``rushes.trims.detect`` ``sent_of``). None (no sentences: stricter) when the caption words do not
-    line up with the transcript."""
+def _caption_sentences(r: QARun, n: int, skip: set[int]) -> dict[int, int] | None:
+    """Output word position (the transcript less the word indices ``skip``) -> transcript sentence
+    (``work/sentences.json``), so the disfluency gates read sentences as the cut did (``rushes.trims.detect``
+    ``sent_of``). None (no sentences: stricter) when the words do not line up with the transcript."""
     if not (r.ctx.outdir / "work/words.json").exists() or not (r.ctx.outdir / "work/sentences.json").exists():
         return None
-    from .captions import caption_skip, source_indices  # noqa: PLC0415
+    from .captions import source_indices  # noqa: PLC0415
 
     words = r.art("work/words.json", "words", [])
     words = words.get("words", []) if isinstance(words, dict) else words
     sents = r.art("work/sentences.json", "sentences", [])
     sents = sents.get("sentences", []) if isinstance(sents, dict) else sents
-    idx = source_indices(words, r.edl.get("pieces") or [], caption_skip(r.edl))
+    idx = source_indices(words, r.edl.get("pieces") or [], skip)
     if len(idx) != n or not sents:
         return None
     sid = {i: int(s["id"]) for s in sents for i in range(int(s["w0"]), int(s["w1"]) + 1)}
@@ -2822,6 +2848,55 @@ def final_picture_gate(doc: dict, edit_frames: int, ref: np.ndarray | None, last
     return {"final_picture_settled": not bad}, ({"final_picture": {"bad": bad}, **info} if bad else info)
 
 
+def voice_lead_gate(r: QARun) -> None:
+    """``voice_lead`` (``cut.voice_lead_frames``): at every picture change the stages tied to the voice (B-roll, layout
+    switches, full-frame cards), the voice leads the picture, or trails it, by more than 0 and at most
+    ``VL.LIMIT_FRAMES`` frames. Both are measured in the master: the voice's edge in its level, the picture's in the
+    difference between frames. A change with no pause at it, or with no visible step, is listed as not measured."""
+    if not int(r.ctx.p("cut.voice_lead_frames", 0)):
+        return
+    changes = [
+        dict(s["voice"], id=s["id"]) for s in (r.art("work/broll.json", "broll", {}) or {}).get("spans") or [] if s.get("voice")
+    ]
+    changes += [dict(s, id="layout") for s in (r.art("work/layout.json", "layout", {}) or {}).get("switches") or []]
+    changes += [
+        dict(c["voice"], id=c["id"])
+        for c in (r.art("work/graphics.json", "graphics", {}) or {}).get("cues") or []
+        if c.get("voice")
+    ]
+    if not changes:
+        return
+    sr, fps = 16000, r.fps
+    raw = run(
+        ["ffmpeg", "-v", "error", "-i", r.master, "-map", "0:a:0", "-ac", "1", "-ar", str(sr), "-f", "f32le", "-"],
+        capture_output=True,
+    ).stdout
+    env = trimlib.envelope(np.frombuffer(raw, np.float32), sr, 0.01)
+    thr = edgelib.speech_relative_floor(env) + edgelib.VOICED_DB
+    offset = master_offset_s(r.edl, r.master_json)
+    off = round(offset * fps)
+    rows = []
+    for c in sorted(changes, key=lambda c: c["f"]):
+        first = max(0, off + int(c["f"]) - VL.BEFORE)
+        seen = VL.measure_picture(gray_frames(r.master, first, VL.BEFORE + VL.AFTER, fps), first)
+        heard = VL.measure_voice(env, thr, c, fps, offset)
+        row = {
+            "id": c["id"],
+            "t": round(offset + int(c["f"]) / fps, 3),
+            "set_frames": abs(int(c["lead"])),
+            "measured_frames": None,
+        }
+        if seen is None or heard is None:
+            row["note"] = "no visible change" if seen is None else "no pause in the sound at this change"
+        else:
+            row["measured_frames"] = round((seen / fps - heard) * fps * (1 if c["lead"] > 0 else -1), 1)
+        rows.append(row)
+    r.info["voice_lead"] = {"limit_frames": VL.LIMIT_FRAMES, "changes": rows}
+    measured = [row["measured_frames"] for row in rows if row["measured_frames"] is not None]
+    if measured:
+        r.gates["voice_lead"] = all(0 < m <= VL.LIMIT_FRAMES for m in measured)
+
+
 def final_picture_family(r: QARun) -> None:
     """``final_picture_settled`` on the master's last frames (`final_picture_gate`); skipped when a bumper follows the edit."""
     doc = r.art("work/graphics.json", "graphics", {}) or {}
@@ -3171,6 +3246,7 @@ GATE_FAMILIES: list[Callable[[QARun], None]] = [
     edges_gates,
     picture_layer_family,
     broll_picture_gate,  # combines master flashes with the span-plan gate
+    voice_lead_gate,
     final_picture_family,
     interior_alpha_family,
     notice_family,
@@ -3517,7 +3593,7 @@ def cleanup_after_pass(ctx: Ctx) -> None:
         "picture.layout",
         *("broll.fit", "broll.max_static_s", "broll.static_motion"),
         *("cut.fillers", "cut.repeats", "cut.false_starts", "cut.filler_words", "cut.max_false_start_words"),
-        *("cut.max_restart_words", "transcribe.language"),
+        *("cut.max_restart_words", "cut.voice_lead_frames", "transcribe.language"),
     ],
     inputs=_inputs,
     outputs=["out/qa.json"],

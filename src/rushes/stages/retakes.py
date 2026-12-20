@@ -9,10 +9,12 @@ Invariants:
 from __future__ import annotations
 
 import re
+from pathlib import Path
 
+from .. import script_takes, trims
 from ..artifacts import read_artifact, write_artifact
 from ..llm import LLMError, Provider, ask_json
-from ..pipeline import Ctx, stage
+from ..pipeline import TAKE_EDITS, Ctx, StageFailed, stage
 from ..trims import is_filler
 from ..util import log, norm_words, restarts
 
@@ -63,14 +65,85 @@ def flag_sentences(
     return flags
 
 
+def script_file(ctx: Ctx) -> Path | None:
+    """``retakes.script`` in the take folder (never outside it), or None when the key is empty."""
+    name = str(ctx.p("retakes.script") or "")
+    if not name:
+        return None
+    f = ctx.take / name
+    if not f.resolve().is_relative_to(ctx.take.resolve()) or not f.is_file():
+        raise StageFailed(
+            f"retakes.script {name!r} is not a file in the take folder",
+            kind="usage",
+            fix="put the script (one line per text line) in the take folder, or set retakes.script to its name",
+            detail="Add the script file to the project folder.",
+        )
+    return f
+
+
+def _inputs(ctx: Ctx) -> list[Path]:
+    """The transcript; with a script also the script, the voice (its level), the joined clips and the chosen takes."""
+    out = [ctx.w("sentences.json")]
+    if ctx.p("retakes.enabled", True) and (name := str(ctx.p("retakes.script") or "")):
+        out += [
+            ctx.take / name,
+            ctx.w("words.json"),
+            ctx.w("ingest.json"),
+            ctx.w("voice.wav"),
+            ctx.take / TAKE_EDITS.removeprefix("<take>/"),
+        ]
+    return out
+
+
+def pick_takes(ctx: Ctx, script: Path, sents: list[dict], flags: dict[int, list[str]]) -> dict:
+    """One take per script line (``rushes.script_takes``): flags the others, logs the table, returns the plan."""
+    lines = script_takes.read_lines(script.read_text(encoding="utf-8-sig"))
+    if not lines:
+        raise StageFailed(
+            f"retakes.script {script.name!r} has no lines",
+            kind="usage",
+            fix="write one line of the script per text line",
+            detail="The script file is empty.",
+        )
+    doc = script_takes.match(
+        lines,
+        read_artifact(ctx.w("words.json"), "words"),
+        sents,
+        read_artifact(ctx.w("ingest.json"), "ingest").get("clips"),
+        mode=str(ctx.p("retakes.script_pick", "last")),
+        takes=ctx.edits().get("takes"),
+        env=trims.envelope_file(ctx.w("voice.wav"), 0.01) if ctx.w("voice.wav").exists() else None,
+        lang=str(ctx.p("transcribe.language", "en")),
+    )
+    script_takes.apply(flags, doc)
+    for row in script_takes.table(doc):
+        log(f"retakes: {row}")
+    for row in doc["lines"]:
+        takes = [{"t": a["t"], "clip": a["clip"]} for a in row["attempts"]]
+        chosen = None if row["chosen"] is None else takes[row["chosen"]]
+        rejected = [t for t in takes if t is not chosen]
+        ctx.events.decided(f"take of line {row['line']}", row["why"], chosen=chosen, rejected=rejected, confidence=1.0)
+    if missing := [str(row["line"]) for row in doc["lines"] if row["chosen"] is None]:
+        ctx.events.notice("warning", f"retakes: script line(s) {', '.join(missing)} never said in the recording")
+    if not doc["in_order"]:
+        ctx.events.notice(
+            "warning",
+            "retakes: the chosen takes were not recorded in script order; the edit plays them in the order they were recorded",
+            fix="choose other takes in edits.json takes, or name the clips in script order (ingest.clips)",
+        )
+    return doc
+
+
 @stage(
     "retakes",
-    reads=["retakes", "llm", "scan.secrets", "scan.pii", "scan.words"],
-    inputs=["work/sentences.json"],
+    reads=["retakes", "llm", "transcribe.language", "scan.secrets", "scan.pii", "scan.words"],
+    inputs=_inputs,
     outputs=["work/flags.json"],
+    needs=["work/sentences.json", "work/words.json", "work/ingest.json", "work/voice.wav"],
 )
 def retakes(ctx: Ctx) -> None:
-    """Flag retakes (last take wins), false starts, pure-filler sentences and talk aimed at the editor."""
+    """Flag retakes (last take wins), false starts, pure-filler sentences and talk aimed at the editor; with a script,
+    every take of a line but the chosen one."""
     sents = read_artifact(ctx.w("sentences.json"), "sentences")
     if not ctx.p("retakes.enabled", True):
         write_artifact(ctx.w("flags.json"), "flags", {})
@@ -109,8 +182,10 @@ def retakes(ctx: Ctx) -> None:
                             flags[int(sid)].append(lab)
             except LLMError as e:
                 log(f"retakes: LLM batch skipped ({e}); deterministic flags kept")
+    script = script_file(ctx)
+    plan = pick_takes(ctx, script, sents, flags) if script is not None else None
     out = {str(k): v for k, v in flags.items() if v}
-    write_artifact(ctx.w("flags.json"), "flags", out)
+    write_artifact(ctx.w("flags.json"), "flags", {"flags": out, "script": plan} if plan else out)
     counts: dict[str, int] = {}
     for v in out.values():
         for f in v:

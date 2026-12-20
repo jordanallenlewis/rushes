@@ -20,6 +20,142 @@
           "type": "string"
         }
       }
+    },
+    "script": {
+      "type": "object",
+      "description": "retakes.script: every take of each script line, the one kept and why",
+      "required": [
+        "pick",
+        "lines",
+        "off_script",
+        "in_order"
+      ],
+      "properties": {
+        "pick": {
+          "enum": [
+            "last",
+            "best"
+          ]
+        },
+        "off_script": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          },
+          "description": "sentences of no line (left as they are)"
+        },
+        "in_order": {
+          "type": "boolean",
+          "description": "the chosen takes were recorded in script order"
+        },
+        "lines": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "line",
+              "text",
+              "attempts",
+              "chosen",
+              "runner_up",
+              "by",
+              "why"
+            ],
+            "properties": {
+              "line": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "text": {
+                "type": "string"
+              },
+              "attempts": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "clip",
+                    "t",
+                    "t1",
+                    "sids",
+                    "text",
+                    "complete",
+                    "coverage",
+                    "score"
+                  ],
+                  "properties": {
+                    "clip": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "the file it is in, when ingest joined several"
+                    },
+                    "t": {
+                      "type": "number",
+                      "description": "where it starts in the recording (take s): edits.json takes t"
+                    },
+                    "t1": {
+                      "type": "number"
+                    },
+                    "sids": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer"
+                      }
+                    },
+                    "text": {
+                      "type": "string"
+                    },
+                    "complete": {
+                      "type": "boolean"
+                    },
+                    "coverage": {
+                      "type": "number",
+                      "description": "share of the line's words it has"
+                    },
+                    "score": {
+                      "type": "number"
+                    },
+                    "level_spread_db": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    }
+                  },
+                  "additionalProperties": {
+                    "type": "integer"
+                  }
+                }
+              },
+              "chosen": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "runner_up": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "by": {
+                "enum": [
+                  "rule",
+                  "edits"
+                ]
+              },
+              "why": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
     }
   },
   "additionalProperties": true

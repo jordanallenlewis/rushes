@@ -1,0 +1,1 @@
+Open on the strongest line: `cut.cold_open = "auto"` copies one self-contained sentence or two from later in the take to the head of the edit (up to `cut.cold_open_max_s`, 12 s), then the title card or intro clip and chapter 1 follow. Pick the line yourself with `cut.cold_open = "<words from it>"` or a `cold_open:` decision in feedback. Off by default.

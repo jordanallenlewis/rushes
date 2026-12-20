@@ -1,0 +1,285 @@
+"""#562: the best take of each scripted line, across several clips."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+
+import numpy as np
+import pytest
+
+from rushes import script_takes as ST
+from rushes.artifacts import read_artifact, write_artifact
+
+from .conftest import has_ffmpeg
+
+LINES = [
+    "Satellites measure the temperature of the ocean every single day.",
+    "The mirror inside spins and reads a strip of the ground.",
+    "Each strip joins the next one to build a full map.",
+    "That map tells farmers when the rain will come.",
+    "Subscribe to see what we measure next week.",
+]
+# 14 attempts in 4 clips; one of them is heard as two sentences
+CLIPS = {
+    "a.mp4": [
+        ["Satellites measure the temperature of"],
+        ["Satellites measure the temperature of the ocean every single day."],
+        ["The mirror um inside spins and uh reads a strip of the ground."],
+        ["The mirror inside spins.", "And reads a strip of the ground."],
+    ],
+    "b.mp4": [
+        ["The mirror inside, the mirror inside spins and reads a strip of the ground."],
+        ["Each strip joins the next one to build a full map."],
+        ["Each strip joins the next"],
+        ["That map tells farmers when the rain will come."],
+    ],
+    "c.mp4": [
+        ["Satellites um measure the temperature of the ocean every single day."],
+        ["That map tells farmers when"],
+        ["Each strip joins the next one to build a full map."],
+    ],
+    "d.mp4": [
+        ["That map tells farmers when the rain will come."],
+        ["Subscribe to see what"],
+        ["Subscribe to see what we measure next week."],
+    ],
+}
+LAST = {1: ("c.mp4", 0), 2: ("b.mp4", 0), 3: ("c.mp4", 2), 4: ("d.mp4", 0), 5: ("d.mp4", 2)}
+BEST = {1: ("a.mp4", 1), 2: ("a.mp4", 3), 3: ("c.mp4", 2), 4: ("d.mp4", 0), 5: ("d.mp4", 2)}
+
+
+def recording(clips=CLIPS):
+    """words, sentences, clips and {(clip, attempt): (first sentence id, take time)} of the clips played in a row."""
+    words, sents, spans, at = [], [], [], {}
+    t = 0.0
+    for name, attempts in clips.items():
+        t0 = t
+        t += 0.5
+        for k, parts in enumerate(attempts):
+            at[name, k] = (len(sents), round(t, 3))
+            for text in parts:
+                w0 = len(words)
+                for tok in text.split():
+                    words.append({"i": len(words), "w": tok, "t0": round(t, 3), "t1": round(t + 0.3, 3), "aligned": True})
+                    t += 0.4
+                s = {"id": len(sents), "w0": w0, "w1": len(words) - 1, "text": text}
+                sents.append(s | {"t0": words[w0]["t0"], "t1": words[-1]["t1"]})
+            t += 1.0
+        t = round(t + 0.5, 3)
+        spans.append({"file": name, "t0": t0, "t1": t})
+    return words, sents, spans, at
+
+
+def chosen(doc):
+    return {row["line"]: row["attempts"][row["chosen"]] for row in doc["lines"] if row["chosen"] is not None}
+
+
+@pytest.mark.parametrize(("mode", "want"), [("last", LAST), ("best", BEST)])
+def test_the_expected_take_of_every_line(mode, want):
+    words, sents, clips, at = recording()
+    doc = ST.match(LINES, words, sents, clips, mode=mode)
+    assert [len(row["attempts"]) for row in doc["lines"]] == [3, 3, 3, 3, 2]
+    got = {n: (a["clip"], a["sids"][0]) for n, a in chosen(doc).items()}
+    assert got == {n: (clip, at[clip, k][0]) for n, (clip, k) in want.items()}
+    for row in doc["lines"]:
+        assert row["why"] and row["runner_up"] != row["chosen"] and row["by"] == "rule"
+
+
+def test_a_take_heard_as_two_sentences_is_one_attempt():
+    words, sents, clips, at = recording()
+    a = chosen(ST.match(LINES, words, sents, clips, mode="best"))[2]
+    first = at["a.mp4", 3][0]
+    assert a["sids"] == [first, first + 1] and a["complete"]
+
+
+def test_a_steady_level_breaks_a_tie():
+    words, sents, clips, at = recording({"a.mp4": [[LINES[0]], [LINES[0]]]})
+    env = np.full(round(clips[-1]["t1"] * 100), -60.0)
+    for k, w in enumerate(words):
+        env[round(w["t0"] * 100) : round(w["t1"] * 100)] = -20.0 - (24.0 if w["i"] >= 10 and k % 2 else 0.0)
+    doc = ST.match(LINES[:1], words, sents, clips, mode="best", env=env)
+    assert chosen(doc)[1]["sids"] == [0]
+
+
+def test_a_line_nobody_says_whole_takes_the_fullest_attempt_and_says_so():
+    words, sents, clips, _ = recording({"a.mp4": [["Subscribe to see what we"], ["Subscribe to see"]]})
+    doc = ST.match([LINES[4], LINES[0]], words, sents, clips)
+    row, missing = doc["lines"]
+    assert chosen(doc)[1]["sids"] == [0] and "no complete take" in row["why"]
+    assert missing["chosen"] is None and missing["why"] == "never said"
+
+
+def test_off_script_speech_is_left_alone():
+    words, sents, clips, _ = recording({"a.mp4": [[LINES[0]], ["Okay here comes something else entirely."], [LINES[1]]]})
+    doc = ST.match(LINES[:2], words, sents, clips)
+    assert doc["off_script"] == [1] and doc["in_order"]
+
+
+def test_the_order_of_the_takes_is_checked():
+    words, sents, clips, _ = recording({"a.mp4": [[LINES[1]], [LINES[0]]]})
+    assert ST.match(LINES[:2], words, sents, clips)["in_order"] is False
+
+
+def test_the_table_names_line_attempts_take_why_and_runner_up():
+    words, sents, clips, at = recording()
+    rows = ST.table(ST.match(LINES, words, sents, clips))
+    assert rows[0].split() == ["line", "attempts", "take", "why", "runner-up"]
+    assert len(rows) == 6
+    assert f"c.mp4 t={at['c.mp4', 0][1]:.2f}" in rows[1] and f"a.mp4 t={at['a.mp4', 1][1]:.2f}" in rows[1]
+
+
+# --- the stage ------------------------------------------------------------------------------------------------------
+
+
+def ctx_of(tmp_path, *, edits=None, **values):
+    from rushes.pipeline import Ctx
+    from rushes.profiles import load
+
+    words, sents, clips, at = recording()
+    prof = load("talking-head", hardware="cpu")
+    prof.values.update({"retakes.script": "script.txt", **values})
+    ctx = Ctx(take=tmp_path, outdir=tmp_path / "run", profile=prof)
+    (tmp_path / "script.txt").write_text("# the script\n" + "\n\n".join(LINES) + "\n")
+    write_artifact(ctx.w("words.json"), "words", words)
+    write_artifact(ctx.w("sentences.json"), "sentences", sents)
+    ing = {"main": "joined.mp4", "duration": clips[-1]["t1"], "fps": 30.0, "clips": clips}
+    ing |= {"cam": None, "audio_file": None, "width": 320, "height": 180, "codec": "h264", "rotation": 0}
+    ing |= {"audio_streams": 1, "offsets": {}, "warnings": []}
+    write_artifact(ctx.w("ingest.json"), "ingest", ing)
+    if edits is not None:
+        write_artifact(tmp_path / "edits.json", "edits", edits)
+    return ctx, at
+
+
+def run_stage(ctx):
+    from rushes.stages.retakes import retakes
+
+    ctx.stage = "retakes"
+    retakes(ctx)
+    return read_artifact(ctx.w("flags.json"), "flags"), json.loads(ctx.w("flags.json").read_text())["script"]
+
+
+def kept(ctx, flags):
+    from rushes.stages.cut import CUT_FLAGS
+
+    sents = read_artifact(ctx.w("sentences.json"), "sentences")
+    return [s["id"] for s in sents if not CUT_FLAGS & set(flags.get(str(s["id"]), []))]
+
+
+def test_flags_keep_one_take_per_line_and_record_why(tmp_path):
+    ctx, at = ctx_of(tmp_path)
+    flags, script = run_stage(ctx)
+    assert kept(ctx, flags) == sorted(at[c][0] for c in LAST.values())
+    assert [row["text"] for row in script["lines"]] == LINES
+    assert all(row["why"] for row in script["lines"]) and script["lines"][0]["attempts"][0]["clip"] == "a.mp4"
+
+
+def test_a_take_set_in_edits_survives_a_new_run(tmp_path):
+    t = recording()[3]["a.mp4", 3][1]
+    ctx, at = ctx_of(tmp_path, edits={"takes": [{"line": 2, "t": t + 0.5}]})
+    for _ in range(2):
+        flags, script = run_stage(ctx)
+        row = script["lines"][1]
+        assert row["by"] == "edits" and row["attempts"][row["chosen"]]["sids"][0] == at["a.mp4", 3][0]
+        first = at["a.mp4", 3][0]
+        assert {first, first + 1} <= set(kept(ctx, flags)) and at["b.mp4", 0][0] not in kept(ctx, flags)
+
+
+def test_an_override_that_names_no_take_is_said_and_the_rule_decides(tmp_path):
+    ctx, at = ctx_of(tmp_path, edits={"takes": [{"line": 5, "t": 0.6}]})
+    _, script = run_stage(ctx)
+    row = script["lines"][4]
+    assert row["by"] == "rule" and "edits.json" in row["why"]
+    assert row["attempts"][row["chosen"]]["sids"][0] == at["d.mp4", 2][0]
+
+
+def test_without_a_script_nothing_changes(tmp_path):
+    ctx, _ = ctx_of(tmp_path, **{"retakes.script": ""})
+    from rushes.stages.retakes import flag_sentences, retakes
+
+    ctx.stage = "retakes"
+    retakes(ctx)
+    doc = json.loads(ctx.w("flags.json").read_text())
+    assert "script" not in doc
+    sents = read_artifact(ctx.w("sentences.json"), "sentences")
+    prof = ctx.p
+    want = flag_sentences(sents, set(prof("retakes.filler_words")), prof("retakes.editor_phrases"), 3, False)
+    assert doc["flags"] == {str(k): v for k, v in want.items() if v}
+
+
+@pytest.mark.parametrize("name", ["missing.txt", "../outside.txt"])
+def test_a_script_that_cannot_be_read_stops_the_run(tmp_path, name):
+    from rushes.pipeline import StageFailed
+
+    (tmp_path / "take").mkdir()
+    (tmp_path / "outside.txt").write_text("A line.\n")
+    ctx, _ = ctx_of(tmp_path / "take", **{"retakes.script": name})
+    with pytest.raises(StageFailed, match="retakes.script"):
+        run_stage(ctx)
+
+
+def test_the_stage_waits_for_the_transcript_and_reruns_on_a_choice(tmp_path):
+    from rushes.pipeline import load_stages
+
+    st = load_stages()["retakes"]
+    ctx, _ = ctx_of(tmp_path, edits={"takes": [{"line": 2, "t": 1.0}]})
+    assert {"work/sentences.json", "work/words.json"} <= set(st.need_list(ctx.profile))
+    assert {tmp_path / "script.txt", tmp_path / "edits.json"} <= set(st.input_paths(ctx))
+
+
+# --- several files --------------------------------------------------------------------------------------------------
+
+
+def clip(path, seconds, tone, size="320x180"):
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"testsrc2=s={size}:r=30:d={seconds}", "-f", "lavfi", "-i"]
+        + [f"sine=f={tone}:sample_rate=48000:d={seconds}", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p"]
+        + ["-c:a", "aac", "-shortest", str(path)],
+        check=True,
+        capture_output=True,
+    )
+
+
+def ingest_of(tmp_path, **values):
+    from rushes.pipeline import Ctx
+    from rushes.profiles import load
+    from rushes.stages.ingest import ingest
+
+    prof = load("talking-head", hardware="cpu")
+    prof.values.update({"ingest.clips": "line*", **values})
+    ctx = Ctx(take=tmp_path, outdir=tmp_path / "run", profile=prof)
+    ctx.stage = "ingest"
+    ingest(ctx)
+    return ctx, read_artifact(ctx.w("ingest.json"), "ingest")
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+def test_clips_are_joined_in_name_order(tmp_path):
+    import soundfile as sf
+
+    from rushes.media import count_frames
+
+    clip(tmp_path / "line10.mp4", 2, 1200)
+    clip(tmp_path / "line2.mp4", 1, 600)
+    clip(tmp_path / "line1.mp4", 1, 300)
+    clip(tmp_path / "other.mp4", 3, 300)
+    ctx, ing = ingest_of(tmp_path)
+    assert [c["file"] for c in ing["clips"]] == ["line1.mp4", "line2.mp4", "line10.mp4"]
+    assert ing["duration"] == pytest.approx(4.0, abs=0.15)
+    assert count_frames(ing["main"]) == 120
+    x, sr = sf.read(ctx.w("voice.wav"))
+    for c, tone in zip(ing["clips"], (300, 600, 1200)):
+        mid = round((c["t0"] + c["t1"]) / 2 * sr)
+        part = x[mid - sr // 8 : mid + sr // 8]
+        assert np.argmax(np.abs(np.fft.rfft(part))) * 4 == pytest.approx(tone, abs=8)
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+def test_clips_that_do_not_match_are_refused(tmp_path):
+    from rushes.pipeline import StageFailed
+
+    clip(tmp_path / "line1.mp4", 1, 300)
+    clip(tmp_path / "line2.mp4", 1, 300, size="640x360")
+    with pytest.raises(StageFailed, match="line2.mp4"):
+        ingest_of(tmp_path)
