@@ -75,7 +75,7 @@ from ..endscreen_place import band as end_screen_band
 from ..endscreen_place import choose as end_screen_slots
 from ..endscreen_place import norm as slot_norm
 from ..engines.graphics import SCRIM_S, SUPPORTED_KINDS, GraphicsReq, fps_arg
-from ..engines.graphics_cinetic import cinetic_status
+from ..engines.graphics_cinetic import cinetic_status, face_problem
 from ..engines.ports import EngineError
 from ..generate import lumen
 from ..media import cfr_filter, count_frames
@@ -1021,6 +1021,7 @@ def graphics(ctx: Ctx) -> None:
     done = []
     backdrops: dict = {}
     builtin: Any = None  # the built-in renderer, picked on the first card the chosen engine does not draw
+    face = face_problem(extra) if eng.manifest.id == "graphics/cinetic" else ""
     told: set[str] = set()
     text = _BrollText(ctx) if any(not full_frame(c) for c in todo) else None  # B-roll text under floating cards
     for c in todo:
@@ -1103,8 +1104,9 @@ def graphics(ctx: Ctx) -> None:
         )
         use = eng
         kind = str(load_spec(Path(c["template_dir"])).get("kind") or "")
-        if eng.manifest.id in SUPPORTED_KINDS and kind not in SUPPORTED_KINDS[eng.manifest.id]:
-            # The chosen engine does not draw this card kind: the built-in renderer does, and the run goes on.
+        if face or (eng.manifest.id in SUPPORTED_KINDS and kind not in SUPPORTED_KINDS[eng.manifest.id]):
+            # The chosen engine does not draw this card kind or font: the built-in renderer does, and the run goes on.
+            what = f"the brand font ({face})" if face else f"{kind} cards"
             if builtin is None:
                 try:
                     builtin = ctx.engines.select("graphics", choice="graphics/hyperframes")
@@ -1114,15 +1116,15 @@ def graphics(ctx: Ctx) -> None:
                 skipped.append(
                     {
                         "kind": c["kind"],
-                        "reason": f"{c['why']}: {eng.manifest.id} does not draw {kind} and {builtin}",
+                        "reason": f"{c['why']}: {eng.manifest.id} does not draw {what} and {builtin}",
                         "t": c["out0"],
                     }
                 )
                 continue
             use = builtin
-            if kind not in told:
-                told.add(kind)
-                msg = f"graphics: {eng.manifest.id} does not draw {kind} cards; using the built-in renderer for them"
+            if what not in told:
+                told.add(what)
+                msg = f"graphics: {eng.manifest.id} does not draw {what}; using the built-in renderer"
                 if named:  # the profile asked for this engine by name; with "auto" the mix is the plan, not a problem
                     log(f"WARNING: {msg}")
                     ctx.events.notice("warning", msg)

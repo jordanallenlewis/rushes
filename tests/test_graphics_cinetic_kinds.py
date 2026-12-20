@@ -89,3 +89,54 @@ def test_stage_draws_the_subscribe_card_with_the_builtin_renderer_when_cinetic_i
     finally:
         GRAPHICS._engines.clear()  # noqa: SLF001
         GRAPHICS._engines.update(saved)  # noqa: SLF001
+
+
+def test_a_brand_font_cinetic_refuses_sends_every_card_to_the_builtin_renderer(ctx_factory, monkeypatch):
+    """Cinetic's lettering draws sans faces only: a serif brand keeps its typeface, drawn by the built-in renderer."""
+    from types import SimpleNamespace
+
+    from rushes.stages import graphics as gstage
+
+    from .test_graphics import _ctx as gctx
+
+    if not has_ffmpeg():
+        pytest.skip("needs ffmpeg")
+
+    def shape(*_a):
+        raise ValueError("A Serif is flagged as serif. Choose a sans face for all on-screen type.")
+
+    monkeypatch.setattr(gc, "cinetic_status", lambda: {"ok": True, "reason": "", "dir": "", "fix": ""})
+    monkeypatch.setattr(gc, "load_cinetic", lambda _d: SimpleNamespace(lt=SimpleNamespace(shape=shape)))
+    assert "serif" in gc.face_problem({})
+    used: list[str] = []
+
+    def tracking(eid: str):
+        eng = fake_engine(eid)
+        inner = eng.fn
+
+        def run(req, ectx):
+            used.append(eid)
+            return inner(req, ectx)
+
+        eng.fn = run
+        return eng
+
+    saved = dict(GRAPHICS._engines)  # noqa: SLF001
+    try:
+        for eid in ("graphics/hyperframes", "graphics/cinetic"):
+            GRAPHICS._engines[eid] = tracking(eid)  # noqa: SLF001
+        lt = {"template": "lower-third/clean", "at": "first_sentence", "title": "Title", "subtitle": ""}
+        sents = [{"id": 0, "t0": 1.0, "t1": 4.0, "text": "Hello there."}]
+        ctx = gctx(
+            ctx_factory,
+            sentences=sents,
+            runtime=40.0,
+            **{"graphics.engine": "graphics/cinetic", "graphics.lower_third": lt},
+        )
+        ctx.stage = "graphics"
+        gstage.graphics(ctx)
+        assert json.loads(ctx.w("graphics.json").read_text())["cues"]
+        assert used and set(used) == {"graphics/hyperframes"}
+    finally:
+        GRAPHICS._engines.clear()  # noqa: SLF001
+        GRAPHICS._engines.update(saved)  # noqa: SLF001

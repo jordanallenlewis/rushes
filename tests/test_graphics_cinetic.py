@@ -1,7 +1,7 @@
 """graphics/cinetic: the optional Cinetic renderer for cards (#271) and the YouTube end-screen geometry (#273).
 
 Cinetic Studio is never part of this repository. Most tests load a small stand-in with the same calls Rushes makes
-(``kinetic.title``, ``kinetic.Phrase(...).read``, ``Reading.draw``, ``lettering.shape(...).width``); one test uses the
+(``lettering.shape(...).width`` and ``.place``, ``kinetic.Phrase(...).read``, ``Reading.draw``); one test uses the
 real install when the machine has it.
 """
 
@@ -39,13 +39,8 @@ class Line:
     def width(self, size):
         return sk.Font(sk.Typeface.MakeFromFile(self.file), size).measureText(self.text)
 
-
-def shape(file, text, **kw):
-    return Line(file, text)
-"""
-STAND_IN_KINETIC = """
-import skia as sk
-import lettering as lt
+    def place(self, size, x, y, *, align=0.0, center_ink=False):
+        return Run(self.file, self.text, size, x, y)
 
 
 class Run:
@@ -53,6 +48,17 @@ class Run:
         self.font = sk.Font(sk.Typeface.MakeFromFile(file), px)
         self.text, self.px, self.cx, self.cy = text, px, cx, cy
         self.left = cx - self.font.measureText(text) / 2
+
+    def fits(self, box):
+        return self.left >= box[0] and self.left + self.font.measureText(self.text) <= box[2]
+
+
+def shape(file, text, **kw):
+    return Line(file, text)
+"""
+STAND_IN_KINETIC = """
+import skia as sk
+import lettering as lt
 
 
 class Part:
@@ -94,13 +100,8 @@ class Phrase:
         return tuple(out)
 
 
-def title(file, text, *, size=88, frame=(1920, 1080), center=(0.5, 0.5), margin=0.09, tracking=0.0, axes=None):
-    w, h = frame
-    px = size * min(w, h) / 1080
-    run = Run(file, text, px, w * center[0], h * center[1])
-    if run.left < w * margin or run.left + run.font.measureText(text) > w * (1 - margin):
-        raise ValueError("Display ink leaves the safe area.")
-    return run
+def title(*_a, **_k):
+    raise ValueError("This face looks heavy or narrow at this setting.")
 """
 
 

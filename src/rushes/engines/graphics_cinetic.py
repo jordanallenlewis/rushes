@@ -278,6 +278,21 @@ def find_font(params: dict) -> str:
     return str(MEDIUM)
 
 
+def face_problem(params: dict) -> str:
+    """Why Cinetic cannot draw with this brand's font ("" = it can). Its lettering takes sans faces only, so a serif
+    brand gets its cards from the built-in renderer rather than in another typeface."""
+    st = cinetic_status()
+    if not st["ok"]:
+        return ""
+    try:
+        load_cinetic(st["dir"]).lt.shape(find_font(params), "Aa").width(100.0)
+    except EngineError:
+        return ""  # the install itself is broken: drawing reports that, with its fix
+    except ValueError as e:
+        return str(e)
+    return ""
+
+
 # ------------------------------------------------------------------------------------------------- drawing (Cinetic)
 def _fit(kinetic: Any, font: str, text: str, px: float, w: int, h: int, cy: float, band, min_px: float = 0.0) -> Any:
     font = str(covering_font(Path(font), text))
@@ -297,13 +312,14 @@ def _fit(kinetic: Any, font: str, text: str, px: float, w: int, h: int, cy: floa
         width_at = lt.shape(font, text).width(100.0)
     px = max(8.0, min_px, min(px, room * 100.0 / max(1e-6, width_at)))
     for _ in range(12):
-        try:
-            run = kinetic.title(font, text, size=px * 1080.0 / min(w, h), frame=(w, h), center=(0.5, cy), margin=0.02)
+        # Shape directly, not through kinetic.title: that refuses heavy and narrow faces, and the brand's face is its
+        # owner's choice. Its refusal also read as "does not fit" at every size.
+        run = lt.shape(font, text).place(px, w * 0.5, h * cy, align=0.5, center_ink=True)
+        if run.fits((w * 0.02, h * 0.02, w * 0.98, h * 0.98)):
             return kinetic.Phrase(run)
-        except ValueError:
-            if px <= min_px:
-                break
-            px = max(min_px, px * 0.9)
+        if px <= min_px:
+            break
+        px = max(min_px, px * 0.9)
     raise EngineError("bad_input", f"{text!r} does not fit a {w}x{h} card", fix="shorten the text")
 
 
@@ -472,6 +488,7 @@ __all__ = [
     "Layout",
     "brief_from_request",
     "cinetic_status",
+    "face_problem",
     "load_cinetic",
     "onsets",
     "plan",
