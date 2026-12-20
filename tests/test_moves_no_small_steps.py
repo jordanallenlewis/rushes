@@ -25,8 +25,9 @@ def test_small_hard_punches_become_no_step():
 
 
 def _jumping_track(pieces, k, dx=0.04):
-    """A face that sits ``dx`` of the frame further right from piece ``k`` on (a pose change at that cut)."""
-    track = face_track(pieces)
+    """A face that sits ``dx`` of the frame further right from piece ``k`` on (a pose change at that cut), sampled at
+    the analyze.fps default (5 per second): a join is measured only from samples within 0.25 s of it (#440)."""
+    track = face_track(pieces, rate=5)
     at = pieces[k]["src0"]
     for x in track:
         if x["t"] >= at:
@@ -103,7 +104,7 @@ def test_the_morph_join_matrix(name, r2, r3, extra, measured):
 
 def test_morph_cuts_are_capped_per_minute():
     pieces = make_pieces([2.0] * 30)  # a 6 px jump at every cut
-    track = face_track(pieces)
+    track = face_track(pieces, rate=5)
     for k in range(1, len(pieces)):
         for x in track:
             if x["t"] >= pieces[k]["src0"]:
@@ -145,7 +146,7 @@ def test_a_still_piece_after_a_push_in_reset_gets_the_slow_glide():
 def test_a_big_height_change_blocks_the_morph_though_the_eye_line_barely_moves():
     """The cap is the largest move of any face-box edge (as the soft cuts measure), not the eye-line jump (#426 review)."""
     pieces = make_pieces([3.0] * 5)
-    track = face_track(pieces)
+    track = face_track(pieces, rate=5)
     for x in track:
         if x["t"] >= pieces[3]["src0"]:
             b = list(x["box"])

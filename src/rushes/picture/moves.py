@@ -64,8 +64,8 @@ STATIC_PX = 30.0  # from this much a jump gets a static reframe when possible
 MATCH_PX = 8.0  # maximum displacement of any face box edge at 1080p for a dissolve
 DISSOLVE_FRAMES = 2  # the two frames around the cut are mixed (a morph cut): no frame is added or lost
 EDGE_S = 1.0  # the face is compared over this long before and after the cut
-JOIN_REACH_S = 0.5  # a join is measured only from face samples this close to it (no distant sample stands in for one)
 SOFT_EDGE_S = 0.25  # a soft cut's dissolve mixes the frames at the join, so its poses are compared this close to the cut
+JOIN_REACH_S = SOFT_EDGE_S  # a join is measured only from face samples this close to it (#440: no stale sample counts)
 OPEN_S = 2.5  # a cut-in lands on a salient sentence that starts within this many seconds of the piece start
 PUSH_LEAD_S = 1.0  # a push-in starts at least this long before the salient sentence it builds toward
 STRONG = 0.75  # a moment at least this strong takes the larger punch-in scale
@@ -1090,13 +1090,11 @@ def _boxes_match(a: list[float], b: list[float]) -> bool:
 
 
 def _near_box(track: list[dict], t0: float, t1: float, at: float) -> list[float] | None:
-    """The median face box of the samples of ``track`` inside ``[t0, t1)`` around the join at ``at`` (a strict window:
-    ``_face`` falls back to the nearest sample anywhere, which is no measurement of this join). Those within
-    ``SOFT_EDGE_S`` of the join count when there are any; ``None`` without a sample there, or without a face in most."""
-    inside = [s for s in track if t0 <= float(s["t"]) < t1]
-    close = [s for s in inside if abs(float(s["t"]) - at) <= SOFT_EDGE_S + 1e-9]
-    use = close or inside
-    return _face(use, t0, t1)[0] if use else None
+    """The median face box of the samples of ``track`` inside ``[t0, t1)`` and within ``SOFT_EDGE_S`` of the join at
+    ``at`` (a strict window: ``_face`` falls back to the nearest sample anywhere, and a sample further from the cut is
+    no measurement of the frames a dissolve mixes, #440); ``None`` without a sample there, or without a face in most."""
+    close = [s for s in track if t0 <= float(s["t"]) < t1 and abs(float(s["t"]) - at) <= SOFT_EDGE_S + 1e-9]
+    return _face(close, t0, t1)[0] if close else None
 
 
 def _join_gap(pieces, tracks: dict[str, list[dict]], k: int) -> float | None:  # noqa: ANN001
