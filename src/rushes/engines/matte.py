@@ -391,8 +391,10 @@ def decode_range(
     threads_: int | None = None,
     *,
     tail_clone: int = TAIL_CLONE,
+    size: tuple[int, int] | None = None,
 ) -> Iterator[np.ndarray]:
     """RGB frames ``[f0, f1)`` of ``rush`` conformed to ``fps``, at its display size, exactly as render cuts them.
+    ``size`` (w, h): scaled to it inside the decode, so a model with a small input never sees full-size RGB frames.
 
     The conform (`rushes.media.cfr_filter`) runs on the rush's own timestamps from its start, so frame ``k`` is the one
     render's ``run_chain`` takes for index ``k`` (VFR sources and rate changes included): the input seek lands
@@ -406,6 +408,9 @@ def decode_range(
         f"{cfr_filter(fps)},tpad=stop_mode=clone:stop={max(0, int(tail_clone))},"
         f"trim=start_pts={f0}:end_pts={f1},setpts=PTS-STARTPTS"
     )
+    if size is not None and tuple(size) != (w, h):
+        w, h = size
+        vf += f",scale={w}:{h}:flags=bilinear+accurate_rnd+full_chroma_int"
     from ..compute import split  # noqa: PLC0415
 
     dec, filt, enc = split((1, 1, 1), total=threads(threads_))
@@ -1503,6 +1508,7 @@ def _run_matte_low_many(
                     yield piece, x
 
         pres = omap(pool, pre, prefetch(_timed(frames(), t, "decode"), n_dec), n_pre)
+        model_s = [0.0]  # the model's own time, without the wait for another job's batch: the GPU's duty cycle
 
         def ran() -> Iterator[object]:
             width = batch
@@ -1522,6 +1528,7 @@ def _run_matte_low_many(
                     ys = model.batch(xs) if model.batch is not None and len(xs) > 1 else [model.run(x) for x in xs]
                     c1 = _clock()
                 t.add("infer", time.perf_counter() - s)
+                model_s[0] += c1 - c0
                 per_frame = (c1 - c0) / len(xs)
                 _log_batch_call(ctx, model, len(xs), lo, per_frame)
                 if len(ys) != len(xs):
@@ -1568,6 +1575,8 @@ def _run_matte_low_many(
         if count == 0:
             raise EngineError("bad_input", f"{Path(req.proxy).name} has no frames")
     ctx.log(t.line(n, time.perf_counter() - t0))
+    if ctx.diagnostics is not None:
+        ctx.diagnostics({"inference_seconds": round(model_s[0], 3)})
     used = sorted(widths, reverse=True)
     if model.batch is not None and used:  # diagnostics only: the batch is not part of the result's cache key
         ctx.log(f"inference batches used: {', '.join(map(str, used))}")

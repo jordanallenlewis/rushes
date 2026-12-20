@@ -49,3 +49,8 @@ def test_restarts_survive_leading_fillers_and_a_split_aside(lead, split):
     aside = ["Oops.", "Let me say that again."] if split else ["Oops. Let me say that again."]
     f = _flags([first, *aside, "The first thing you need is a plan."])
     assert f[0] == ["retake"] and f[-1] == []
+
+
+def test_shared_opening_counts_leading_filler():
+    assert _flags(["And we can go.", "And we can stay."]) == [["retake"], []]
+    assert _flags(["And we can go.", "We can go now."]) == [[], []]

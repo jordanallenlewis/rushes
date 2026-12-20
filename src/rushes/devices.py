@@ -129,7 +129,7 @@ def report() -> dict[str, Any]:
     """What the hardware step shows: the devices, what is chosen, who holds the GPU and what else is using it."""
     chosen = settings.read()
     accel, remote = chosen.get("hardware.accel", "auto"), chosen.get("hardware.remote", "auto")
-    caps = hardware.detect(probe_encoders=False)
+    caps = hardware.detect(probe_encoders=False, accel=str(accel))
     usable = usable_gpu()
     named = named_gpu(accel)
     gone = named is not None and not gpu_ready(named)
@@ -293,7 +293,7 @@ def _check_encode(prof: Any) -> dict[str, Any]:
     what = "Video export"
     if not hardware.which("ffmpeg"):
         return _row(what, "CPU", "failed", "ffmpeg was not found. Install ffmpeg 6 or newer.")
-    caps = hardware.detect(probe_encoders=prof.get("hardware.encode") != "cpu")
+    caps = hardware.detect(probe_encoders=prof.get("hardware.encode") != "cpu", accel=str(prof.get("hardware.accel")))
     accel, enc = hardware.delivery_encoder(str(prof.get("hardware.encode")), str(prof.get("hardware.accel")), "h264", caps)
     pre, tail, cargs = hardware.encoder_args(accel, enc, int(prof.get("hardware.quality", 20)))
     src = f"testsrc2=s=1920x1080:r=30:d={ENCODE_S}"

@@ -2026,6 +2026,57 @@ def test_matte_worker_reconnect_or_resume(ctx_factory, tmp_path, monkeypatch, sc
         assert not cpu and sorted(finished) == [0, 9, 18]
 
 
+@ffmpeg_only
+def test_two_pieces_at_the_worker_results_in_order_and_its_duty_cycle(ctx_factory, tmp_path, monkeypatch):
+    """#315: the next piece travels while one is on the GPU, never a third, and the record says how busy the GPU was."""
+    import threading
+    import time
+
+    from rushes.engines import BoundEngine, Engines, Manifest
+    from rushes.engines import remote as rm
+    from rushes.engines.matte import MatteRes
+    from rushes.stages import matte as stage
+
+    main = _ramp_clip(tmp_path / "take.mp4")
+    spans = [(i * 0.3, i * 0.3 + 0.2) for i in range(6)]
+    ctx, _ = _ctx(ctx_factory, main, 2, spans, **{"cache.range_max_gb": 0})
+    lock, gpu = threading.Lock(), threading.Lock()
+    live, peak, done = 0, 0, []
+
+    class Fake:
+        manifest = Manifest("matte/test", "matte", "1", "MIT", "inproc", ("cuda", "cpu"), {}, unit="range")
+
+    class FakeWorker(rm.RemoteEngine):
+        def _transfer(self, req, ctx, wait_s, timings, *, recheck):
+            nonlocal live, peak
+            with lock:
+                live += 1
+                peak = max(peak, live)
+            time.sleep(0.15 if req.f0 == 0 else 0.02)  # the first upload is slow: the second piece overtakes it
+            with gpu:
+                time.sleep(0.1)
+                self._on_diagnostics({"inference_seconds": 0.1})
+            alpha = ctx.scratch / "alpha.mkv"
+            write_alpha(alpha, [np.full((90, 160), (req.f0 + 10) / 100, np.float32)] * (req.f1 - req.f0), (160, 90), FPS)
+            with lock:
+                live -= 1
+                done.append(req.f0)
+            return MatteRes(alpha, req.f1 - req.f0)
+
+    client = rm.Client(rm.RemoteConfig("fake:", trusted=True))
+    monkeypatch.setattr(client, "health_or_known", lambda: {})
+    monkeypatch.setattr(client, "ping", lambda: None)
+    engine = BoundEngine(FakeWorker(Fake(), client), ("remote:cuda",))
+    monkeypatch.setattr(Engines, "select", lambda *a, **k: engine)
+    stage.matte(ctx)
+    assert peak == rm.IN_FLIGHT == 2 and done[0] != 0 and sorted(done) == [0, 9, 18, 27, 36, 45]
+    pieces = sorted(ctx.w("matte").glob("0*.mkv"))
+    got = [float(next(iter(read_alpha(p))).mean()) for p in pieces]
+    assert got == pytest.approx([(f0 + 10) / 100 for f0 in sorted(done)], abs=0.01)
+    entry = ctx.state["stages"]["matte"]["engines"][0]
+    assert 0.3 < entry["worker_gpu_busy"] <= 1.0
+
+
 def test_matte_keep_alive_stops_on_cancel(monkeypatch):
     import io
     import threading

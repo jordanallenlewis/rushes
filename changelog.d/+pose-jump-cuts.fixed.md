@@ -1,0 +1,1 @@
+Jump cuts where the speaker's hands or posture moved are no longer dissolved into ghosted double hands and faces: they stay straight cuts, and a big pose jump between near-identical framings gets a deliberate punch-in when the picture has room for one.

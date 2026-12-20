@@ -6,6 +6,10 @@ output seconds, and ``f0``/``f1`` are frame indices at the **output** frame rate
 deliberate gap: its conformed frame count separates the pieces around the hook, and the EDL records that insertion.
 Stored output frames are authoritative, so separately rendered parts never drift against the voice.
 
+A cold open (``rushes.cold_open``) copies a line from the body to the head: its pieces carry ``copy``, and the same
+take time then plays twice. Take time maps to the body (``to_output``), and the copies are a run of their own, before the
+body, wherever words are placed (``runs``).
+
 A word belongs to the output when at least ``min_share`` (default half) of its duration lies inside kept pieces; its
 output times are clipped to the piece(s) it lands in. A word that spans a cut between two kept pieces maps to one
 contiguous output interval, because the pieces are adjacent on the output.
@@ -14,11 +18,12 @@ contiguous output interval, because the pieces are adjacent on the output.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 _EPS = 1e-6  # tolerance at piece edges, in seconds (far below one frame)
 _NDIGITS = 6  # output times are stored to the microsecond, so JSON round-trips them exactly
+MIN_CHAPTER_S = 10.0  # the shortest chapter YouTube takes
 TAIL_CLONE = 2  # baseline rounding guard past a rush's last conformed frame
 
 
@@ -33,6 +38,7 @@ class Piece:
     f1: int
     hold: tuple[tuple[int, int], ...] = ()  # [k0, k1) frame offsets shown as a still (``rushes.holds``)
     word_ends: tuple[tuple[float, float, float], ...] = ()  # (original start, original end, corrected end) in take time
+    copy: bool = False  # a cold open's copy of a line that also plays in the body
 
     @property
     def frames(self) -> int:
@@ -54,9 +60,16 @@ def frame_pieces(spans: list[tuple[float, float]], fps: float, rush: str = "main
     return pieces
 
 
+def runs(pieces: list[Piece]) -> list[list[Piece]]:
+    """The pieces as runs that each play the take once, in output order: the cold open's copies, then the body."""
+    copies = [p for p in pieces if p.copy]
+    return [copies, [p for p in pieces if not p.copy]] if copies else [pieces]
+
+
 def to_output(pieces: list[Piece], t_take: float) -> float | None:
-    """Take time -> output time; None when the instant was cut. At a source instant shared by two pieces, the first."""
-    for p in pieces:
+    """Take time -> output time in the body; None when the instant was cut. At a source instant shared by two pieces,
+    the first."""
+    for p in runs(pieces)[-1]:
         if p.src0 - _EPS <= t_take <= p.src1 + _EPS:
             return min(p.out1, max(p.out0, p.out0 + (t_take - p.src0)))
     return None
@@ -74,10 +87,13 @@ def to_take(pieces: list[Piece], t_out: float) -> float | None:
 def words_in_pieces(words: list[dict], pieces: list[Piece], min_share: float = 0.5) -> list[list]:
     """Words ``{w, t0, t1}`` in take time -> ``[[t0_out, t1_out, w]]`` for every word at least ``min_share`` inside.
 
-    Output times are clipped to the kept part of the word. A zero-length word is kept when its instant is kept.
+    Output times are clipped to the kept part of the word. A zero-length word is kept when its instant is kept. A word
+    of a cold open comes twice: in the copy, then in the body (``runs``).
     """
     ends = {(a, b): end for p in pieces for a, b, end in p.word_ends}
     out: list[list] = []
+    if len(split := runs(pieces)) > 1:
+        return [w for run in split for w in words_in_pieces(words, [replace(p, copy=False) for p in run], min_share)]
     for w in words:
         a, b = float(w["t0"]), float(w["t1"])
         b = ends.get((a, b), b)
@@ -154,9 +170,16 @@ def master_tail_s(edl: dict, master: dict | None = None) -> float:
 
 
 def master_chapters(edl: dict, master: dict | None = None) -> list[dict]:
-    """The EDL's chapters in master time (each ``t`` plus ``master_offset_s``)."""
+    """The EDL's chapters in master time (each ``t`` plus ``master_offset_s``). After a cold open chapter 1 starts at the
+    join, but a published list must start at 0:00: the opening is its own chapter when it is long enough
+    (``MIN_CHAPTER_S``), else it belongs to chapter 1."""
     off = master_offset_s(edl, master)
-    return [{**c, "t": round(float(c["t"]) + off, 3)} for c in edl.get("chapters", [])]
+    chs = [{**c, "t": round(float(c["t"]) + off, 3)} for c in edl.get("chapters", [])]
+    if chs and edl.get("cold_open") and float(edl["chapters"][0]["t"]) > 0:
+        if float(edl["chapters"][0]["t"]) >= MIN_CHAPTER_S:
+            return [{"t": round(off, 3), "title": "Intro"}, *chs]
+        chs[0]["t"] = round(off, 3)
+    return chs
 
 
 def master_runtime(edl: dict, master: dict | None = None) -> float:
@@ -191,6 +214,7 @@ def from_dicts(pieces: list[dict], fps: float = 30.0) -> list[Piece]:
             int(p["f1"]) if "f1" in p else round(float(p["out1"]) * fps),
             tuple((int(a), int(b)) for a, b in p.get("hold") or ()),
             tuple((float(a), float(b), float(end)) for a, b, end in p.get("word_ends") or ()),
+            bool(p.get("cold_open")),
         )
         for p in pieces
     ]
@@ -206,9 +230,14 @@ def video_tail_clone_frames(ingest: dict, role: str, fps: float) -> int:
     """Last-frame clones every picture consumer allows for ``role`` at ``fps``.
 
     Positive picture delay reads later source frames, including past a recording's nominal end. Keep the baseline
-    rounding guard in addition to the whole shifted-frame span. Negative delay needs no extra tail.
+    rounding guard in addition to the whole shifted-frame span. Negative delay needs no extra tail. A picture that ends
+    before the take does (``ingest.json`` ``picture_end``: the sound runs on past the last video frame) holds its last
+    frame to the take's end, so a piece that keeps the end of the last line is never short.
     """
     shifted = max(0.0, video_delay_ms(ingest, role)) * float(fps) / 1000.0
+    end = (ingest.get("picture_end") or {}).get(role)
+    if end is not None and ingest.get("duration") is not None:
+        shifted = max(shifted, (float(ingest["duration"]) + video_offset_s(ingest, role) - float(end)) * float(fps))
     return TAIL_CLONE + math.ceil(shifted - 1e-9)
 
 

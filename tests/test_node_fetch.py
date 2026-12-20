@@ -293,7 +293,7 @@ def test_graphics_status_without_any_node(data_home, monkeypatch):
 @posix_only
 def test_doctor_reports_graphics_off_with_the_fix(data_home, old_system_node, monkeypatch, capsys):
     caps = dict(CPU_ONLY, tools={"ffmpeg": "/x/ffmpeg"}, python={}, ffmpeg={"present": False}, node="v20.19.2", device_hints=[])
-    monkeypatch.setattr(hardware, "detect", lambda probe_encoders=True: caps)
+    monkeypatch.setattr(hardware, "detect", lambda probe_encoders=True, **_: caps)
     main(["doctor", "--json"])
     env = json.loads(capsys.readouterr().out)
     assert env["data"]["graphics"]["on"] is False and "Node 20 is too old" in env["data"]["graphics"]["reason"]

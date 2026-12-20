@@ -265,6 +265,11 @@
       "type": "string",
       "description": "Why the screen could not be read for corner scoring (every corner then counts as calm)."
     },
+    "text_probe": {
+      "type": "string",
+      "enum": ["tesseract", "none"],
+      "description": "Cards over B-roll: what read the clip's own text (a legend, a label) that a card keeps off; none = no OCR engine, nothing checked."
+    },
     "dissolves": {
       "type": "array",
       "description": "Cuts inside a B-roll presenter card that got the 2-frame dissolve (the cut covers the moves planned under a screen+cam span).",

@@ -63,7 +63,7 @@ def worker_factory(tmp_path):
 @pytest.fixture
 def cpu_box(monkeypatch):
     caps = dict(CPU_ONLY, tools={"ffmpeg": "/x/ffmpeg"}, python={}, ffmpeg={"present": False}, node="", device_hints=[])
-    monkeypatch.setattr(hardware, "detect", lambda probe_encoders=True: caps)
+    monkeypatch.setattr(hardware, "detect", lambda probe_encoders=True, **_: caps)
     for k in ("RUSHES_REMOTE_URL", "RUSHES_REMOTE_TOKEN", "RUSHES_REMOTE_TOKEN_FILE", "RUSHES_REMOTE_WAKE"):
         monkeypatch.delenv(k, raising=False)
 

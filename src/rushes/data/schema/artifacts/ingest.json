@@ -72,6 +72,11 @@
         "additionalProperties": true
       }
     },
+    "picture_end": {
+      "type": "object",
+      "description": "Per picture rush (main/cam): seconds from the file's start to the end of its video. Where the take's sound runs on past it, every picture read holds the last frame to the take's end.",
+      "additionalProperties": {"type": "number"}
+    },
     "warnings": {
       "type": "array",
       "items": {
@@ -84,6 +89,20 @@
     "frame_rate_probe": {
       "type": "object",
       "additionalProperties": true
+    },
+    "clips": {
+      "type": "array",
+      "description": "ingest.clips: the files joined into main, and where each lies in it (s)",
+      "items": {
+        "type": "object",
+        "required": ["file", "t0", "t1"],
+        "properties": {
+          "file": {"type": "string"},
+          "t0": {"type": "number"},
+          "t1": {"type": "number"}
+        },
+        "additionalProperties": false
+      }
     },
     "broll": {
       "type": "object",

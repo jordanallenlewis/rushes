@@ -3,6 +3,7 @@
 Invariants:
 - Automatic track selection prefers the raw edit microphone over the mix. Test: tests/test_ingest_tracks.py::test_auto_prefers_the_raw_edit_mic_track_over_the_mix
 - Record an explicit picture delay without looking up a probe model. Test: tests/test_ingest_tracks.py::test_picture_delay_override_wins_and_is_recorded_without_a_probe
+- Record where each picture ends and warn when the sound runs past it (the render holds the last frame). Test: tests/test_render_timing.py::test_last_picture_held_while_the_sound_runs_past_the_video
 """
 
 from __future__ import annotations
@@ -218,6 +219,8 @@ def _wants_generation(values: dict) -> bool:
 def _key_values(ctx: Ctx, values: dict) -> dict:
     """broll keys enter ingest's key only when broll places something: off, or no inserts, keeps the old key. The
     generate keys enter it only when an insert asks for a generated clip (rushes#259)."""
+    if not values.get("ingest.clips"):  # one recording: the key a take had before ingest.clips existed
+        values = {k: v for k, v in values.items() if k != "ingest.clips"}
     if not _wants_generation(values):
         values = {k: v for k, v in values.items() if not k.startswith("generate.")}
     if not values.get("broll.enabled", True) or not values.get("broll.inserts"):
@@ -379,6 +382,76 @@ def video_delays(ctx: Ctx, main: Path, cam: Path | None, main_fps: float) -> dic
     return records
 
 
+CLIPS_DIR = "clips"  # work/clips: several recordings joined into the main one (ingest.clips)
+
+
+def clip_files(ctx: Ctx, videos: list[Path]) -> list[Path]:
+    """The videos ``ingest.clips`` matches, in name order with numbers by value (line2 before line10)."""
+    pattern = str(ctx.p("ingest.clips") or "").lower()
+    got = [v for v in videos if pattern and fnmatch.fnmatch(v.name.lower(), pattern)]
+    return sorted(
+        got, key=lambda v: ([(not x.isdigit(), int(x) if x.isdigit() else 0, x) for x in re.split(r"(\d+)", v.name.lower())])
+    )
+
+
+def _format_of(pr: dict) -> dict:
+    """What must be equal for files to be joined without encoding them again."""
+    v = video_stream(pr) or {}
+    out = {
+        k: v.get(k)
+        for k in ("codec_name", "profile", "width", "height", "pix_fmt", "r_frame_rate", "color_space", "color_transfer")
+    }
+    out["rotation"] = (v.get("tags") or {}).get("rotate") or [d.get("rotation") for d in v.get("side_data_list") or []]
+    out["audio"] = [(a.get("codec_name"), a.get("sample_rate"), a.get("channels")) for a in audio_streams(pr)]
+    return out
+
+
+def join_clips(ctx: Ctx, clips: list[Path]) -> tuple[Path, list[dict]]:
+    """``clips`` one after the other in one file, streams copied, and where each lies in it (``{file, t0, t1}``)."""
+    probes = [probe(c) for c in clips]
+    first = _format_of(probes[0])
+    for c, pr in zip(clips[1:], probes[1:]):
+        if bad := [k for k, v in _format_of(pr).items() if v != first[k]]:
+            raise StageFailed(
+                f"ingest.clips: {c.name} differs from {clips[0].name} ({', '.join(bad)}), so they cannot be joined as they are",
+                kind="bad_input",
+                fix="export every clip with the same size, frame rate, codec and audio format",
+                detail="Record or export all clips with the same settings.",
+            )
+    out_dir = ctx.w(CLIPS_DIR)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    listing, dst = out_dir / "clips.txt", out_dir / f"joined{clips[0].suffix.lower()}"
+    listing.write_text("".join("file '" + str(c.resolve()).replace("'", "'\\''") + "'\n" for c in clips), encoding="utf-8")
+    run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-y",
+            "-f",
+            "concat",
+            "-safe",
+            "0",
+            "-i",
+            listing,
+            "-map",
+            "0:v:0",
+            "-map",
+            "0:a?",
+            "-c",
+            "copy",
+            dst,
+        ]
+    )
+    spans, t = [], 0.0
+    for c, pr in zip(clips, probes):
+        d = format_duration(pr, c)
+        spans.append({"file": c.name, "t0": round(t, 6), "t1": round(t + d, 6)})
+        t += d
+    log(f"ingest: joined {len(clips)} clips ({', '.join(c.name for c in clips)})")
+    return dst, spans
+
+
 def choose_rushes(ctx: Ctx, files: list[Path]) -> tuple[Path, Path | None, dict[str, Path | None]]:
     """``(main, cam, brolls)`` of the take's media ``files``: the main rush, the camera rush (or None) and the B-roll
     inserts' files. Raises ``StageFailed`` when the take has no usable main rush. The render size (``rushes.canvas``)
@@ -399,6 +472,8 @@ def choose_rushes(ctx: Ctx, files: list[Path]) -> tuple[Path, Path | None, dict[
             fix="add the A-roll (the take with the voice) or narrow the broll.inserts file globs",
             detail="Choose a main recording to go with the other clips.",
         )
+    if clips := clip_files(ctx, videos):  # joined by ingest; until then the first one stands for them (its size)
+        return clips[0], None, brolls
     cam_pat, main_pat = ctx.p("ingest.cam"), ctx.p("ingest.main")
     cam = pick(videos, cam_pat, set()) if cam_pat else None
     main = pick(videos, main_pat, {cam} if cam else set()) if main_pat else None
@@ -430,7 +505,7 @@ def choose_rushes(ctx: Ctx, files: list[Path]) -> tuple[Path, Path | None, dict[
     tool="ffmpeg",
     key_values=_key_values,
     needs=[],
-    writes=["work/cam_audio.wav", "work/main_audio.wav", f"work/{GENERATED_DIR}/**"],
+    writes=["work/cam_audio.wav", "work/main_audio.wav", f"work/{GENERATED_DIR}/**", f"work/{CLIPS_DIR}/**"],
     share=True,
 )
 def ingest(ctx: Ctx) -> None:
@@ -446,6 +521,17 @@ def ingest(ctx: Ctx) -> None:
         )
     main, cam, brolls = choose_rushes(ctx, files)
     inserts = {f for f in brolls.values() if f is not None}
+    clips = clip_files(ctx, [f for f in files if f.suffix.lower() in VIDEO_EXT and f not in inserts])
+    spans: list[dict] = []
+    if clips and (ctx.p("ingest.cam") or ctx.p("ingest.audio")):
+        raise StageFailed(
+            "ingest.clips cannot be used with a separate camera or audio file (ingest.cam, ingest.audio)",
+            kind="usage",
+            fix="leave ingest.cam and ingest.audio empty, or record each clip with its own sound",
+            detail="Use either several clips or a separate camera or sound recording.",
+        )
+    if len(clips) > 1:
+        main, spans = join_clips(ctx, clips)
     aud_pat = ctx.p("ingest.audio")
     ext_audio = pick([f for f in files if f not in inserts], aud_pat, {main, cam}) if aud_pat else None
     pr = probe(main)
@@ -467,6 +553,8 @@ def ingest(ctx: Ctx) -> None:
         "offsets": {},
         "warnings": [],
     }
+    if spans:
+        info["clips"] = spans
     if brolls:
         info["broll"] = {}
         inserts_cfg = ctx.p("broll.inserts") or {}
@@ -603,4 +691,27 @@ def ingest(ctx: Ctx) -> None:
     else:
         info["offsets"] = {k: 0.0 for k, f in extras.items() if f}
     info["video_delays"] = video_delays(ctx, main, cam, float(info["fps"]))
+    hold_short_pictures(info, {"main": pr} | ({"cam": probe(cam)} if cam else {}))
     write_artifact(ctx.w("ingest.json"), "ingest", info)
+
+
+def hold_short_pictures(info: dict, probes: dict[str, dict]) -> None:
+    """Record where each picture rush's video ends (``picture_end``, rush seconds). A picture that stops before the
+    take's sound does (a final line spoken after the last video frame) has its last frame held to the take's end by
+    every picture read (``timeline.video_tail_clone_frames``); say so, so the freeze is never a surprise."""
+    from ..media import picture_end  # noqa: PLC0415
+    from ..timeline import video_offset_s  # noqa: PLC0415
+
+    ends = {role: end for role, pr in probes.items() if (end := picture_end(pr)) is not None}
+    if not ends:
+        return
+    info["picture_end"] = ends
+    for role, end in ends.items():
+        gap = float(info["duration"]) + video_offset_s(info, role) - end
+        if gap > 1.0 / float(info["fps"]):
+            msg = (
+                f"the {role} picture ends {gap:.2f}s before the take's sound; "
+                "a kept line there shows the last picture held (a freeze frame) until the sound ends"
+            )
+            info["warnings"].append(msg)
+            log("ingest: WARNING: " + msg)

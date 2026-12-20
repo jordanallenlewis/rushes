@@ -33,7 +33,7 @@ KEPT = "It stays a note for whoever drives Rushes."
 CAPTION_PLACES = {"top": 0.2, "middle": 0.55, "bottom": 0.915}
 # the stage that draws each kind of decision (what a re-run starts from; feedback.EDIT_STAGE for what apply writes)
 STAGE = {"cuts": "cut", "removed": "cut", "graphics": "graphics", "broll": "broll", "moves": "moves"}
-STAGE |= {"captions": "captions", "chapters": "plan", "cards": "cards", "layout": "layout", "intro": "cut"}
+STAGE |= {"captions": "captions", "chapters": "plan", "cards": "cards", "layout": "layout", "intro": "cut", "cold_open": "cut"}
 # on screen at the playhead, in the order a "this" picks them: what lies on top first, the piece of the cut last
 ON_SCREEN = ("graphics", "broll", "cards", "moves", "overlays", "layout", "captions", "cuts")
 LENGTHS = ("graphics", "broll", "cuts")

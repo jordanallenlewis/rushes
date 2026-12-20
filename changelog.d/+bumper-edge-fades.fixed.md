@@ -1,0 +1,1 @@
+The edit's fade-up and fade-down no longer black out a `render.intro` or `render.outro` clip. Where the insert crossfade already softens the join, the fade is left out. After a hard cut, the edit still fades up from black and down to black, but only over its own frames.

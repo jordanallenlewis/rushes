@@ -1,0 +1,39 @@
+import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import safeSetKeys from '../../../mock/safe-set-keys.json';
+import WhereStepsRun from '../../../src/components/WhereStepsRun.svelte';
+import { emptyRun, type RunView } from '../../../src/lib/runModel';
+import { DEVICE_STAGES, deviceSet, stageDevices } from '../../../src/lib/stageDevices.svelte';
+
+function run(): RunView {
+  const r = emptyRun();
+  r.take = 'take1';
+  r.order = ['transcribe', 'matte', 'render'];
+  return r;
+}
+
+describe('WhereStepsRun (#93)', () => {
+  afterEach(() => {
+    cleanup();
+    for (const s of DEVICE_STAGES) stageDevices.set('take1', s, 'auto');
+  });
+
+  it('keeps every select disabled on a server without the capability', () => {
+    render(WhereStepsRun, { run: run(), lastSecs: {}, onclose: vi.fn() });
+    for (const s of screen.getAllByRole('combobox')) expect(s).toBeDisabled();
+    expect(screen.getByText('This server cannot choose a device per step yet.')).toBeVisible();
+  });
+
+  it('chooses a device per step and the next run sends it as a reviewed set key', async () => {
+    render(WhereStepsRun, { run: run(), lastSecs: {}, onclose: vi.fn(), live: true });
+    const matte = screen.getByRole('combobox', { name: 'Device for Matting' });
+    expect(matte).toBeEnabled();
+    expect(screen.getByRole('combobox', { name: 'Device for Render' })).toBeDisabled();  // its encoder is in Settings
+    await fireEvent.change(matte, { target: { value: 'cpu' } });
+    expect(deviceSet('take1')).toEqual(['hardware.where.matte=cpu']);
+    expect(deviceSet('other')).toEqual([]);
+    for (const s of DEVICE_STAGES) expect(safeSetKeys).toContain(`hardware.where.${s}`);
+    await fireEvent.change(matte, { target: { value: 'auto' } });
+    expect(deviceSet('take1')).toEqual([]);  // Auto sends nothing
+  });
+});

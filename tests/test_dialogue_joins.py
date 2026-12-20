@@ -418,3 +418,10 @@ def test_no_join_is_longer_than_the_limit_or_cuts_the_last_word(pause, pre, post
     _, after, _, pieces = _stranded_and(pause, pre, post)
     assert after <= 0.9 + 1 / 30 + 1e-3
     assert pieces[0]["src1"] >= 1.0 + trims.TAIL - 1e-3 and pieces[1]["src0"] <= 5.0
+
+
+@pytest.mark.parametrize("pre,post", [(0.7, 0.7), (0.04, 1.5)])
+def test_oversized_rolls_share_the_pause_budget(pre, post):
+    before, after, _, pieces = _stranded_and(1.4, pre=pre, post=post)
+    assert before > 1.2 and after <= 0.9 + 1e-6
+    assert pieces[0]["src1"] >= 1 + trims.TAIL and pieces[1]["src0"] <= 5 - trims.HEAD

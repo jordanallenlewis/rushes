@@ -21,9 +21,12 @@ Invariants:
 from __future__ import annotations
 
 from collections.abc import Iterable
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 from scipy import ndimage as ndi
+
+from ..compute import thread_count
 
 __all__ = [
     "HOLE_ALPHA",
@@ -39,6 +42,7 @@ __all__ = [
 ]
 
 HOLE_ALPHA = 0.02  # alpha above this is subject (its colour would show in the plate)
+BAND_ROWS = 32  # rows per thread job of the plate's median
 LIGHT_SPREAD = 0.08  # background levels of one shot may differ by at most this share of their median
 GROW_SHARE = 0.004  # the hole grows by this share of the frame width (4 px at 960 wide), at least 2 px
 
@@ -107,6 +111,25 @@ def push_pull(img: np.ndarray, weight: np.ndarray, levels: int = 12, confidence:
     return out.astype(np.float32)
 
 
+def _hidden_median(F: np.ndarray, hide: np.ndarray) -> np.ndarray:
+    """The median over the frames of ``F`` (N, H, W, C) that ``hide`` (N, H, W) leaves in; every pixel keeps one at
+    least. The values are those of ``np.nanmedian``, which takes ten seconds on one core for a 4K shot's samples: this
+    sorts bands of rows on every core."""
+    out = np.empty(F.shape[1:], F.dtype)
+
+    def band(y: int) -> None:
+        rows = slice(y, y + BAND_ROWS)
+        s = np.where(hide[:, rows, :, None], np.inf, F[:, rows])
+        s.sort(axis=0)
+        n = (~hide[:, rows]).sum(0)[None, ..., None]
+        lo, hi = (np.take_along_axis(s, i, axis=0)[0] for i in ((n - 1) // 2, n // 2))
+        out[rows] = (lo + hi) / F.dtype.type(2)
+
+    with ThreadPoolExecutor(thread_count(), thread_name_prefix="rushes-plate") as pool:
+        list(pool.map(band, range(0, F.shape[1], BAND_ROWS)))
+    return out
+
+
 def clean_plate(
     frames: Iterable[np.ndarray],
     alphas: Iterable[np.ndarray],
@@ -130,7 +153,7 @@ def clean_plate(
     # a pixel never seen keeps its own values (no all-NaN column, so no warning: stages overlap, ADR 0020, and the
     # process-wide warning filters are never swapped); it is not valid below and is filled by push-pull
     hide = holes & (seen > 0)[None]
-    med = np.nanmedian(np.where(hide[..., None], np.nan, F), axis=0)
+    med = _hidden_median(F, hide)
     valid = seen >= need
     med = np.where(valid[..., None], med, 0.0).astype(np.float32)
     plate = push_pull(med, valid.astype(np.float32))

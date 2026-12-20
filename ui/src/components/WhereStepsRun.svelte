@@ -2,10 +2,12 @@
   import { onMount } from 'svelte';
   import type { RunView } from '../lib/runModel';
   import { computeRows } from '../lib/runState';
+  import { DEVICE_CHOICES, DEVICE_STAGES, stageDevices, type DeviceChoice } from '../lib/stageDevices.svelte';
   import Icon from './Icon.svelte';
 
-  let { run, lastSecs, onclose, returnTo }: { run: RunView; lastSecs: Record<string, number>; onclose: () => void; returnTo?: HTMLElement } = $props();
+  let { run, lastSecs, onclose, returnTo, live = false }: { run: RunView; lastSecs: Record<string, number>; onclose: () => void; returnTo?: HTMLElement; live?: boolean } = $props();
   const rows = $derived(computeRows(run, lastSecs));
+  const choosable = (stage: string) => live && !!run.take && (DEVICE_STAGES as readonly string[]).includes(stage);
   let dialog: HTMLDivElement;
   let closeButton: HTMLButtonElement;
 
@@ -37,12 +39,21 @@
       {#each rows as row (row.stage)}
         <li>
           <div><b>{row.name}</b><span>{row.device} · {row.timing}</span></div>
-          <label>Device<select aria-label="Device for {row.name}" disabled title="Choosing a device comes with the compute setup (#93)"><option>Auto</option></select></label>
+          {#if choosable(row.stage)}
+            <label>Device<select aria-label="Device for {row.name}" value={stageDevices.get(run.take, row.stage)} onchange={(e) => stageDevices.set(run.take ?? '', row.stage, e.currentTarget.value as DeviceChoice)}>
+              {#each DEVICE_CHOICES as c (c.value)}<option value={c.value}>{c.label}</option>{/each}
+            </select></label>
+          {:else}
+            <label>Device<select aria-label="Device for {row.name}" disabled title={live ? 'This step picks its encoder in Settings' : 'This server cannot choose a device per step yet'}><option>Auto</option></select></label>
+          {/if}
         </li>
       {/each}
     </ul>
-    <p class="explain">Choosing a device comes with the compute setup (#93).</p>
-    <p class="note">A change would apply from the next step that has not started.</p>
+    {#if live}
+      <p class="explain">A choice applies from the next run you start. If the device is missing or cannot run a step, the run says so and where that step runs instead.</p>
+    {:else}
+      <p class="explain">This server cannot choose a device per step yet.</p>
+    {/if}
   </div>
 </div>
 
@@ -51,14 +62,14 @@
   .where-panel { width: min(600px, 100%); max-height: min(720px, calc(100vh - 32px)); overflow: auto; padding: var(--s-24); box-shadow: var(--e-3); }
   header { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--s-16); }
   h2 { font-size: var(--fs-xl); }
-  header p, .explain, .note { color: var(--c-muted); font-size: var(--fs-sm); }
+  header p, .explain { color: var(--c-muted); font-size: var(--fs-sm); }
   ul { list-style: none; margin: var(--s-16) 0; padding: 0; }
   li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--s-16); min-height: 64px; border-bottom: 1px solid var(--c-line); }
   li div { display: flex; flex-direction: column; }
   li span { color: var(--c-muted); font-size: var(--fs-sm); }
   label { display: flex; align-items: center; gap: var(--s-8); color: var(--c-muted); font-size: var(--fs-xs); }
   select { min-height: 36px; padding: 0 var(--s-8); border: 1px solid var(--c-line); border-radius: var(--r-sm); background: var(--c-raised); color: var(--c-muted); }
-  .note { margin-top: var(--s-8); }
+  select:not([disabled]) { color: var(--c-text); border-color: var(--c-line-strong); }
   @media (max-width: 600px) {
     .scrim { place-items: end stretch; padding: 0; }
     .where-panel { width: auto; max-height: 82vh; padding: var(--s-16); border-radius: var(--r-lg) var(--r-lg) 0 0; }

@@ -490,6 +490,40 @@
         ]
       },
       "description": "Presenter appearance vetoes and pins (rushes feedback on a layout: id): a veto leaves that beat on the screen, a pin puts the sentences starting in [t0, t1) on the face or keeps them on the screen"
+    },
+    "cold_open": {
+      "oneOf": [
+        {
+          "type": "integer",
+          "minimum": 0
+        },
+        {
+          "const": "off"
+        }
+      ],
+      "description": "the sentence (id) copied to the head of the edit, whatever cut.cold_open says; off: none"
+    },
+    "takes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "line",
+          "t"
+        ],
+        "properties": {
+          "line": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "t": {
+            "type": "number",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "description": "retakes.script: the take of a script line to keep, by a moment inside it (recording s)"
     }
   },
   "additionalProperties": false

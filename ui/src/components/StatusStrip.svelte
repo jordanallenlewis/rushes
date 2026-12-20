@@ -6,6 +6,7 @@
   import Icon from './Icon.svelte';
   import PhaseBar from './PhaseBar.svelte';
   import WhereStepsRun from './WhereStepsRun.svelte';
+  import { app } from '../lib/app.svelte';
 
   let {
     summary, run, lastSecs, detailsOpen = false, allSigned = false, busy = false,
@@ -158,7 +159,7 @@
   {#if ps.length}<PhaseBar phases={ps} waitingForSignoff={summary.kind === 'needs-you'} />{/if}
   {#if compute}<p class="compute"><Icon name="chip" />{compute} <button bind:this={whereButton} class="where" aria-label="Where steps run" onclick={() => (whereOpen = true)}>Devices</button></p>{/if}
 </section>
-{#if whereOpen}<WhereStepsRun {run} {lastSecs} returnTo={whereButton} onclose={() => (whereOpen = false)} />{/if}
+{#if whereOpen}<WhereStepsRun {run} {lastSecs} live={app.caps.stage_devices === true} returnTo={whereButton} onclose={() => (whereOpen = false)} />{/if}
 
 <style>
   .status-strip { position: relative; padding: var(--s-16) var(--s-24); border-radius: var(--r-lg); overflow: hidden; }

@@ -31,6 +31,7 @@ The whole `[ingest]` and `[rushes]` sections.
 | Key | Default | Meaning |
 |---|---|---|
 | `ingest.main` | `""` | Glob (relative to the take folder) for the main video. Empty means the largest video file. |
+| `ingest.clips` | `""` | Glob for several recordings to join into the main one, in name order (`line2` before `line10`). Their streams are copied, not encoded again, so size, frame rate, codecs and audio format must be the same. `ingest.json` `clips` says where each lies. Not with `ingest.cam` or `ingest.audio`. |
 | `ingest.cam` | `""` | Glob for a separate camera file (picture-in-picture layouts). Empty means none. |
 | `ingest.cam_as_main_when_alone` | `false` | When true, a sole file matched by `ingest.cam` becomes the main video. `news-explainer` enables this for presenter-only takes; other built-in profiles keep the missing-main failure. |
 | `ingest.audio` | `""` | Glob for a separate audio recorder file to use as the master audio. Empty means the main file's own audio. |
@@ -67,7 +68,7 @@ The choice and the reason are logged and recorded in `work/ingest.json` under `a
 ## Inputs and outputs
 
 - Input: the video and audio files in the take folder (the folder itself, not subfolders).
-- `work/ingest.json`: chosen files, duration, size, frame rate, codec, rotation, audio stream count, the voice track choice (`audio_track`), audio `offsets` (seconds, plus a `_confidence` value per measured file), and picture-only `video_delays`.
+- `work/ingest.json`: chosen files, duration, size, frame rate, codec, rotation, audio stream count, the voice track choice (`audio_track`), audio `offsets` (seconds, plus a `_confidence` value per measured file), picture-only `video_delays`, and `picture_end`: where each picture rush's video ends. When the take's sound runs on past that point (a last line spoken after the final video frame), ingest warns, and the render holds the last picture until the sound ends.
 - `work/voice.wav`: the master audio, 48 kHz mono.
 - Helper files `work/cam_audio.wav` or `work/main_audio.wav` (8 kHz copies used for sync) when extra files exist.
 

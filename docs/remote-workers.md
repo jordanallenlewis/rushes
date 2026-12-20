@@ -58,6 +58,13 @@ input files), and the token is sent over **plain HTTP** unless a TLS proxy is in
    (into `RUSHES_MODELS` when set).
    While the worker transcribes or mattes, this machine runs the stages that do not need it (audio, captions) at the
    same time (ADR 0020).
+   Skin evening and background blur run there too (`skin/torch`, `bokeh/torch`; add them to `--engines` when you use
+   that option). They need PyTorch for the worker's GPU (from pytorch.org), and skin also needs the face runtime and its
+   two models: `uv pip install --python worker-venv "rushes[face]"`, then `rushes models fetch mediapipe-face-landmarker`
+   and `rushes models fetch mediapipe-selfie-multiclass`. The camera file is uploaded once and each finished piece comes
+   back lossless, so use a wired network for 4K. The worker keeps the skin pieces it made (within `--max-blob-gb`), so
+   the blur does not upload them again. When the worker stops answering, the pieces left run on this machine and the run
+   warns with the reason.
 5. Allow TCP 8792 **from the client's address only** in the host firewall. Never forward the port from your router.
    The worker speaks plain HTTP: keep it on a network you trust, or put it behind a TLS proxy.
 
@@ -340,7 +347,8 @@ GPU per backend it offers (`null` when unknown), which the client uses to resolv
   trips the same cooperative cancel flag. Cancellation stops that run's heartbeats before DELETE, retries a failed
   DELETE once, and never cancels another run that shares the process-global client. Thus lease expiry remains the
   backstop when DELETE fails. It stops matte decode and inference no later than the current model call plus the
-  lease-check interval.
+  lease-check interval. A GPU job that does not react runs in its own process, which is ended: an aborted job is gone
+  after at most 20 seconds (`ABORT_MAX_S` in `rushes.worker`).
 - **Sleep.** On Windows the worker holds a "system required" power request while a job runs and releases it when the
   job ends, so the machine cannot sleep mid-job and an idle worker never keeps it awake. If it sleeps or the worker
   is stopped anyway, the broken connection counts as `unavailable` and the run falls back to local backends.
@@ -379,6 +387,17 @@ python -m rushes.matte_bench main.mp4 --engine matte/birefnet --backend cuda --m
 
 Rows prefixed `worker` are the worker's own timings. `wall` is the elapsed time of the piece, and its fps is the
 number that counts; the other rows are CPU seconds summed over threads.
+
+`python -m rushes.stage_bench` measures skin and bokeh on this machine's CPU, its GPU and the worker, one short piece
+each, transfers included:
+
+```bash
+python -m rushes.stage_bench take/main.mp4 --frames 120 --save
+```
+
+`--save` keeps the numbers on this machine. From then on a run sends each of the two stages to the device that measured
+faster, and the run plan quotes the numbers. Without them a GPU goes before the CPU. `hardware.remote = "on"` always
+means the worker.
 
 ## Security notes
 

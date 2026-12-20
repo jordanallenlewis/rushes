@@ -127,6 +127,26 @@ def _split_and_shift(
     return out
 
 
+def after_cold_open(pieces: list[dict], cold: dict, fps: float, intro_frames: int) -> tuple[list[dict], dict]:
+    """The sting at the join behind a cold open (``rushes.cold_open``): the line has landed, the video proper starts."""
+    at = int(cold["end_frame"])
+    key = ["main", "cold_open", int(cold["key"][1])]
+    return _split_and_shift(pieces, [], at, 0.0, intro_frames, fps), {
+        "id": decision_key("intro", key),
+        "key": key,
+        "place": "after_hook",
+        "requested": "after_hook",
+        "fallback": False,
+        "source": "cold_open",
+        "hook_sid": int(cold["sids"][-1]),
+        "at_frame": at,
+        "at": round(at / fps, 6),
+        "frames": int(intro_frames),
+        "duration": round(intro_frames / fps, 6),
+        "reason": f"the sting follows the cold open at {at / fps:.2f} s",
+    }
+
+
 def place_intro(
     words: list[dict],
     sentences: list[dict],

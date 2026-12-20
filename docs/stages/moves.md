@@ -146,6 +146,17 @@ must land within 8 pixels at 1920×1080, both in the source and after applying t
 either side of the cut. This applies to two-frame covers, soft cuts and presenter cards, including after retakes.
 Otherwise the existing reframe or plain cut stands. Transitions to other rushes and screen crossfades are unchanged.
 
+**The body across the cut** (#695). A still face says nothing about the hands: a dissolve between two talking-head
+pieces whose hands, arms or shoulders moved shows two poses at once (ghosted hands and faces). So the stage measures
+every join of two main-rush pieces (screen pieces aside): the last frame before the cut against the first after it,
+160 px wide in gray, as the share of the picture whose luma changes by more than 24 (`pose_distance`, recorded as
+`cuts[].pose`). Over 0.03 (`POSE_MATCH`) no dissolve of any kind is made there (cover, soft cut, morph cut or card
+dissolve): the cut stays straight, with `clean cut: the body moves at the cut (5% of the picture changes)...` as its
+reason. From 0.08 (`POSE_JUMP`) the pose visibly jumps however still the face is: the cut gets the static reframe
+(a deliberate 1.06x punch-in, which a 4K source still allows on a 4K master within `moves.max_upscale`) when the
+piece and its neighbours leave room, the cover records `pose`, and the flow counts it as a big jump; without room
+it stays a straight cut. A join that cannot be read is unmeasured and keeps the face rules alone.
+
 Chapter starts and cuts hidden under the opaque part of a B-roll span get no
 cover (a cover under a span's opaque part is dropped; a hidden cut is exempt as before). Covers are
 decisions with ids `cover:<hash>`, listed in the review pack's moves section next to the moves; rejecting one writes
