@@ -142,6 +142,35 @@ def test_an_applied_note_in_the_log_is_not_applied_again():
     assert r["notes"][0]["status"] == "already" and r["edits"] == {}
 
 
+def test_a_note_that_found_nothing_is_not_looked_up_again_on_a_recut_video():
+    cuts = [
+        {"id": "cut:a", "rev": "1", "sids": [0], "src0": 0.0, "src1": 10.0, "out0": 0.0, "out1": 10.0},
+        {"id": "cut:b", "rev": "1", "sids": [1], "src0": 10.0, "src1": 20.0, "out0": 10.0, "out1": 20.0},
+    ]
+    removed = [{"id": "removed:c", "rev": "1", "sid": 2, "src0": 20.0, "src1": 21.0, "text": "s2"}]
+    note = {"t": 10.0, "text": "put it back"}
+    v1 = {"cuts": cuts, "removed": removed}
+    first = _apply(v1, {}, note)
+    assert first["notes"][0]["status"] == "no_target" and first["edits"] == {}
+    # the recut video is one piece long, so the same time is now its end, where a sentence was removed
+    v2 = {"cuts": cuts[:1], "removed": removed}
+    assert _apply(v2, {}, note)["notes"][0]["status"] == "applied"  # a new note there does apply
+    again = _apply(v2, {}, note, log={"applied": [], "unresolved": first["unresolved"]})
+    assert again["notes"] == first["notes"] and again["changes"] == again["unresolved"] == [] and again["edits"] == {}
+
+
+def test_the_log_keeps_an_unresolved_note_once_and_leaves_the_others_to_be_tried_again(tmp_path, capsys):
+    take, run, _p = _synthetic_run(tmp_path)
+    (take / "feedback.json").write_text(
+        json.dumps(_doc(notes=[{"t": 9999.0, "text": "no zoom here"}, {"t": 1.0, "text": "hmm"}]))
+    )
+    for _ in range(2):
+        rc, env = _cli(capsys, "feedback", "apply", str(take), "--out", str(run), "-p", "talking-head")
+        assert rc == 0 and [n["status"] for n in env["data"]["notes"]] == ["no_target", "not_understood"]
+        log = read_artifact(run / "feedback_log.json", "feedback_log")
+        assert log["applied"] == [] and [u["result"]["text"] for u in log["unresolved"]] == ["no zoom here"]
+
+
 PROFILE = """# my show: comments stay
 description = "mine"
 extends = "talking-head"

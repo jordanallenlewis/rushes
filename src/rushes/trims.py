@@ -177,8 +177,12 @@ def detect(
         a += 1
     if false_starts:
         for w0, w1 in _restarts(words, nw, content, covered, lang, max_restart_words, run_on):
+            original = w0
             w0 = _with_opener(w0, w1, nw, fil, covered, sent_of)
-            found.append(_cand(words, "false_start", w0, w1))
+            candidate = _cand(words, "false_start", w0, w1)
+            if w0 != original:
+                candidate["restart_t0"] = float(words[original]["t0"])
+            found.append(candidate)
             covered.update(range(w0, w1 + 1))
     if fillers:
         k = 0
@@ -254,7 +258,7 @@ def _restarts(
                     break
                 tail = set(toks[p + m : q]) - FUNCTION_WORDS
                 after = toks[q + m : q + m + (q - p) + 2]
-                if tail & set(after):
+                if tail and tail.issubset(after):
                     hit = (owner[p], owner[q] - 1, q)
                 break  # the nearest restart of this prefix decides
         if hit:
@@ -539,7 +543,11 @@ def annotate(
             t["action"], t["why"] = "keep", "profile"
     unmatched = []
     for ref in dict.fromkeys(keep or ()):  # each once, in the order given
-        hits = [t for t in found if _matches(ref, rush, t["t0"], t["t1"])]
+        hits = [
+            t
+            for t in found
+            if _matches(ref, rush, t["t0"], t["t1"]) or ("restart_t0" in t and _matches(ref, rush, t["restart_t0"], t["t1"]))
+        ]
         if not hits:
             old = [
                 p

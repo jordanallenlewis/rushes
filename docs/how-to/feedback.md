@@ -207,8 +207,10 @@ for them.
   at, its changes, the time). An entry already in the log is reported under `already` and skipped, even when its
   decision has since left the pack (a rejected piece). `rushes feedback save` (the studio's save) skips those entries
   too, so a file that still holds a change applied before a re-run renamed its piece saves. After **Apply**, the
-  studio drops what was applied from its proposed edits and from `feedback.json`. Delete the log to apply everything
-  again.
+  studio drops what was applied from its proposed edits and from `feedback.json`. A note about
+  one moment that found no single target (`no_target`, `needs_pick`) is logged under `unresolved` and keeps that
+  answer: its time belongs to the video it was written on, and the same second of the recut video shows something else.
+  Delete the log to apply everything again.
 - **Sign-offs follow the normal cascade.** Applying feedback only edits `edits.json`. The next run re-keys the stages
   that read what changed, and the sign-offs over those stages go stale ([sign-off.md](sign-off.md)): a rejected piece
   re-opens `cut` (and every later group whose stages read the EDL), a changed caption re-opens `package`.
