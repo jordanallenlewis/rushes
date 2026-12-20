@@ -84,7 +84,7 @@ from ..exposure_match import cut_steps
 from ..failed_checks import check_summary, failed_checks
 from ..gatehelp import failure, track_hint
 from ..intro import speech_floor_db
-from ..lint import MIN_FLASH_S, caption_timing, lint_text
+from ..lint import MAX_CPS, MIN_FLASH_S, caption_timing, card_reading, lint_text
 from ..media import count_frames, detect_runs, probe, video_stream
 from ..pipeline import MEZZ_DIR, STAGE_NAMES, Ctx, StageFailed, load_stages, load_state, stage, tool_fingerprint
 from ..render.camera import Seg, transform_at, unzoom_region
@@ -561,6 +561,24 @@ def end_card_speech_check(cues: list[dict], words: list, release: float = END_CA
         "under": [{"t0": round(float(w[0]), 3), "text": str(w[2]) if len(w) > 2 else ""} for w in under][:10],
     }
     return not under, info
+
+
+def card_reading_gate(r: QARun) -> None:
+    """``card_reading_time`` (``rushes.lint.card_reading``): every card in ``work/graphics.json`` stays up long enough to
+    read its text at the captions' reading speed (``captions.max_cps``). A warning, unless an end card is too short and
+    the profile asks for a failure (``qa.end_card_must_read``)."""
+    cues = (r.art("work/graphics.json", "graphics", {}) or {}).get("cues") or []
+    if not cues:
+        return
+    cps, margin = float(r.ctx.p("captions.max_cps", MAX_CPS)), float(r.Q.get("card_reading_margin_s", 0.3))
+    short = card_reading(cues, cps, margin, 1 / (r.fps or 30.0))
+    strict = bool(r.Q.get("end_card_must_read", False)) and any(c["kind"] == "end-card" for c in short)
+    if strict:  # the card that fails the run comes first
+        short.sort(key=lambda c: c["kind"] != "end-card")
+    else:
+        r.warn_only.add("card_reading_time")
+    r.gates["card_reading_time"] = not short
+    r.info["card_reading_time"] = {"max_cps": cps, "margin_s": margin, "short": short[:20]}
 
 
 def end_card_clear_of_speech_gate(r: QARun) -> None:
@@ -1433,7 +1451,7 @@ def caption_timing_gate(ctx: Ctx, fps: float, runtime: float | None = None) -> t
     path = ctx.w("captions.json")
     cues = ((read_artifact(path, "captions") or {}).get("cues") or []) if path.exists() else []
     fps = float(fps or 30.0)
-    max_cps = float(p("max_cps", 17.0))
+    max_cps = float(p("max_cps", MAX_CPS))
     gap_s = int(p("min_gap_frames", 2)) / fps
     errs = caption_timing(
         cues,
@@ -1680,7 +1698,7 @@ def edit_gates(r: QARun) -> None:
     caption_sentences_gate(r)
     caption_picture_gate(r, cj)
     caption_broll_text_gate(r, cj)
-    if note := caption_fast_notice(tinfo, float(ctx.p("captions.max_cps", 17.0))):
+    if note := caption_fast_notice(tinfo, float(ctx.p("captions.max_cps", MAX_CPS))):
         r.notices.append(note)  # a warning, never a failure: the speech itself outruns the reading speed
     if note := caption_rows_notice(tinfo, int(ctx.p("captions.lines", 1))):
         r.notices.append(note)
@@ -3079,6 +3097,7 @@ GATE_FAMILIES: list[Callable[[QARun], None]] = [
     edit_gates,
     privacy_reocr_gate,
     end_card_clear_of_speech_gate,
+    card_reading_gate,
     sfx_clear_of_speech_gate,
     disfluency_family,
     align_family,

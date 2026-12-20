@@ -41,7 +41,7 @@ from ..caption_band import band_for, emphasis_cfg, resolve, vertical_limit
 from ..captions_place import BOX_PAD, HALO_BLUR, HALO_OUTLINE, SOFT_BLUR, cue_box, intersection, place_cues, text_measurer
 from ..contract import RushesError
 from ..fonts import BOLD, REGULAR
-from ..lint import MIN_FLASH_S
+from ..lint import MAX_CPS, MIN_FLASH_S
 from ..lint import captions as lint_captions
 from ..phrases import is_function
 from ..pipeline import Ctx, stage
@@ -625,7 +625,7 @@ class Reading:
 
     min_s: float = 0.83  # shortest cue (5/6 s)
     max_s: float = 7.0  # longest cue
-    max_cps: float = 17.0  # reading speed, characters per second (spaces count)
+    max_cps: float = MAX_CPS  # reading speed, characters per second (spaces count)
     gap_frames: int = 2  # smallest gap between consecutive cues
     fps: float = 30.0  # output frame rate: cue times snap to its frames
     pause_s: float = 0.5  # a pause longer than this ends a phrase

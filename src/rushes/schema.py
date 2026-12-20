@@ -1782,6 +1782,17 @@ SPEC: dict[str, dict[str, tuple]] = {
             "edges_clean gate: the master runs at least this long (s) after its last word, so it never ends on the word.",
             {"minimum": 0},
         ),
+        "card_reading_margin_s": (
+            F,
+            "card_reading_time gate: seconds a card stays up on top of its characters at captions.max_cps (the time to "
+            "notice it).",
+            {"minimum": 0, "maximum": 10},
+        ),
+        "end_card_must_read": (
+            B,
+            "card_reading_time gate: an end card too short to read fails the run (other cards only warn).",
+            {},
+        ),
         "end_card_over_speech": (
             B,
             "end_card_clear_of_speech gate as a warning only: allow speech under the end card (a closing line read over it).",

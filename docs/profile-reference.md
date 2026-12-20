@@ -527,6 +527,8 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `av_sync_ms` | number | 0.. | Maximum audio/video duration difference (ms). |
 | `max_pause` | number | 0.. | Longest pause left between words in the master (s). |
 | `min_tail_s` | number | 0.. | edges_clean gate: the master runs at least this long (s) after its last word, so it never ends on the word. |
+| `card_reading_margin_s` | number | 0..10 | card_reading_time gate: seconds a card stays up on top of its characters at captions.max_cps (the time to notice it). |
+| `end_card_must_read` | boolean |  | card_reading_time gate: an end card too short to read fails the run (other cards only warn). |
 | `end_card_over_speech` | boolean |  | end_card_clear_of_speech gate as a warning only: allow speech under the end card (a closing line read over it). |
 | `max_subject_step` | number | 0..255 | Largest allowed subject luma change at a cut, in 8-bit video levels. |
 | `tail_max_jump` | number | 0.. | tail_continuity gate: the largest step in mean luma (8-bit levels; chroma half of it) between two frames of the master's last second that no planned cut, fade or overlay edge explains. |
