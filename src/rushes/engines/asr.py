@@ -41,7 +41,7 @@ from .ports import EngineCtx, EngineError, Port
 @dataclass(frozen=True)
 class AsrReq:
     audio: Path
-    model: str = "small"
+    model: str = field(default="small", metadata={"wire_name": True})  # faster-whisper also takes a folder: not from the wire
     language: str = "en"  # "auto": detect
     prompt: str | None = None  # initial prompt: conditions the first 30 s window only (faster-whisper 1.2.1, see below)
     # text that conditions EVERY window (faster-whisper ``hotwords``): the verbatim primer and the vocabulary pack.
