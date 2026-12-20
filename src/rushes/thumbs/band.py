@@ -31,6 +31,8 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageEnhance, ImageFont
 
+from ..phrases import FUNCTION_WORDS
+
 FONT = Path(__file__).parents[1] / "data" / "fonts" / "Anton-Regular.ttf"
 BAND_OPACITY = 0.85
 BAND_HEIGHT = 0.245  # of the canvas height (the style's 22-27 %)
@@ -130,6 +132,54 @@ def _auto_accent(words: list[str]) -> set[int]:
     return set(tail)
 
 
+_SPLIT_CONTRACTION = {"RE", "S", "LL", "VE", "D", "M", "T", "NT"}
+# words that cannot end a headline: articles, demonstratives, pronouns, conjunctions, prepositions that need an object
+_DANGLING = {
+    "a",
+    "an",
+    "the",
+    "that",
+    "this",
+    "these",
+    "those",
+    "and",
+    "or",
+    "but",
+    "so",
+    "of",
+    "to",
+    "for",
+    "with",
+    "we",
+    "you",
+    "they",
+    "he",
+    "she",
+    "it",
+    "i",
+    "there",
+    "is",
+    "are",
+    "was",
+    "were",
+    "be",
+    "if",
+    "because",
+}
+
+
+def _usable_headline(words: list[str]) -> bool:
+    """A headline from an edit's own text needs a content word, no repeated word and no split contraction ("WE RE")."""
+    bare = [re.sub(r"[^0-9A-Z]", "", word.upper()) for word in words]
+    bare = [word for word in bare if word]
+    if any(word in _SPLIT_CONTRACTION or word.startswith("'") for word in bare):
+        return False
+    if len(set(bare)) < len(bare):
+        return False
+    # "ARE TIED THAT": a headline that ends on a word that needs a continuation reads as a fragment (#115)
+    return any(word.lower() not in FUNCTION_WORDS for word in bare) and bare[-1].lower() not in _DANGLING
+
+
 def fallback_headlines(cues: list[dict[str, Any]], title: str) -> list[tuple[list[str], set[int]]]:
     """Deterministic band headlines when no creative model answers, most specific first: the edit's own stat cards
     (the number and its line), then its title card, then the video title. Lower thirds and end cards (labels and
@@ -147,13 +197,15 @@ def fallback_headlines(cues: list[dict[str, Any]], title: str) -> list[tuple[lis
     texts.append(title)
     out: list[tuple[list[str], set[int]]] = []
     seen: set[str] = set()
-    for text in texts:
+    for position, text in enumerate(texts):
         words = [word for word in (_clean(raw) for raw in _WORD.findall(text)) if word.strip(":,;.")][:MAX_WORDS]
         while len(words) > 1 and words[-1].rstrip(":,;.") in _CONNECTORS:
             words.pop()
         if words:
             words[-1] = words[-1].rstrip(":,;.")
         key = " ".join(words)
+        if position < len(texts) - 1 and not _usable_headline(words):  # the title is the last resort
+            continue
         if words and key not in seen:
             seen.add(key)
             out.append((words, _auto_accent(words)))

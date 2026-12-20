@@ -148,7 +148,7 @@ def _key_values(ctx: Ctx, values: dict) -> dict:
 
 @stage(
     "plan",
-    reads=["plan", "llm", "retakes.enabled"],
+    reads=["plan", "llm", "retakes.enabled", "scan.secrets", "scan.pii", "scan.words"],
     inputs=["work/sentences.json", "work/flags.json", TAKE_EDITS],
     outputs=["work/plan.json", "work/salience.json"],
     writes=["work/plan_llm.json"],

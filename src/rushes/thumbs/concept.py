@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ..llm import TierBudget, ask_tiers
+from ..phrases import FUNCTION_WORDS
 from ..util import log
 from .creative import (
     CreativeRequest,
@@ -127,7 +128,7 @@ def build_prompt(request: CreativeRequest, taken: list[dict] | None = None, reje
         data["rejected"] = [safe(reason, 300) for reason in (rejected or [])[:10]]
     user = (
         f"The data block is delimited by {delimiter}_BEGIN and {delimiter}_END.\n"
-        f"{delimiter}_BEGIN\n{json.dumps(data, ensure_ascii=True, separators=(',', ':'))}\n{delimiter}_END\n"
+        f"{delimiter}_BEGIN\n{json.dumps(data, ensure_ascii=False, separators=(',', ':'))}\n{delimiter}_END\n"
         "Write the concepts as JSON only."
     )
     system = SYSTEM_PROMPT
@@ -142,7 +143,11 @@ def _named_tokens(request: CreativeRequest) -> set[str]:
     for source in [request.title, request.transcript_excerpt, *request.onscreen_text]:
         for sentence in re.split(r"(?<=[.!?])\s+|[|\n]+", source):
             tokens = re.findall(r"[A-Za-z][A-Za-z'-]*", sentence)
-            named.update(token.lower() for index, token in enumerate(tokens) if index and token[:1].isupper())
+            named.update(
+                token.lower()
+                for index, token in enumerate(tokens)
+                if index and token[:1].isupper() and token.lower() not in FUNCTION_WORDS
+            )
     return named
 
 
