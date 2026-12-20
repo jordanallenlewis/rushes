@@ -205,6 +205,7 @@ export interface StageState {
 }
 
 export interface Status {
+  qa_inputs_changed?: boolean;
   schema: string;
   take: string;
   profile: string;
@@ -273,7 +274,21 @@ export interface DoneEvent extends EventBase {
   cache: 'hit' | 'miss' | 'skip';
   note?: string;
 }
+export interface FailedCheck {
+  id: string;
+  sentence: string;
+  time: number | null;
+  value: number | number[] | null;
+  limit: number | number[] | null;
+  fixable: boolean;
+  profile_key: string | null;
+  command: string | null;
+  rerun_from?: string | null;
+  fix?: string | null;
+}
+
 export interface FailureText {
+  failed_checks?: FailedCheck[];
   title?: string;
   detail?: string;
   reportable?: boolean;

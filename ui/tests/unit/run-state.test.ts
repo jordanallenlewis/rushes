@@ -189,6 +189,18 @@ describe('failures and remedies', () => {
     }
   });
 
+  it('uses the repair stage from the error event and never invents a retry for a new gate', () => {
+    for (const from of ['render', null]) {
+      const check = { id: 'new_gate', sentence: 'Server explanation.', rerun_from: from };
+      const r = fold([start(['qa']), begin('qa'), event('gate', 'qa', { gate: check.id, ok: false, warn_only: false }),
+        event('error', 'qa', { kind: 'gate_failed', message: 'technical', fix: '', failed_checks: [check] }), end(false, 'qa')]);
+      const { failure } = summarize(baseInput(r));
+      expect(failure?.why).toBe(check.sentence);
+      if (from) expect(failure?.remedy?.primary.from).toBe(from);
+      else expect(failure?.remedy).toBeNull();
+    }
+  });
+
   it('renders failure metadata', () => {
     const f = summarize(baseInput(fold([start(['matte']), begin('matte'), done('matte', 10), end(false, 'matte', { kind: 'tool', message: 'stopped', secs: 1140 })]))).failure!;
     expect(failureMeta(f)).toContain('Ran 19 min');

@@ -14,7 +14,7 @@
   import SourceList from '../components/SourceList.svelte';
   import StatusStrip from '../components/StatusStrip.svelte';
 
-  let { s, summary, startRun }: { s: Session; summary: RunSummary; startRun: (opts?: { from?: string; set?: string[] }) => Promise<void> } = $props();
+  let { s, summary, startRun, master }: { master: boolean; s: Session; summary: RunSummary; startRun: (opts?: { from?: string; set?: string[] }) => Promise<void> } = $props();
   const r = $derived(withSchedStatus(s.run, s.status?.stages, s.status?.schedule?.deps, s.status?.schedule?.mode));
   let selected = $state<string | null>(null);
   let detailsOpen = $state(false);
@@ -101,6 +101,7 @@
   <div class="run-view">
     <div class="top">
     <StatusStrip
+      {master} changed={s.status?.qa_inputs_changed === true} onretry={() => startRun()}
       {summary} run={r} lastSecs={s.lastSecs} {detailsOpen} {busy}
       allSigned={!!s.signoff?.groups.length && s.signoff.groups.every((group) => group.state === 'signed')}
       ontoggle={() => (detailsOpen = !detailsOpen)} onremedy={remedy} onsign={signOff}
@@ -117,7 +118,7 @@
   .fill { flex: 1; }
   .sources { width: min(440px, 100%); margin: var(--s-16) auto 0; text-align: left; }
   .run-view { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: var(--s-16); min-height: 0; height: 100%; overflow-y: auto; }
-  .top { display: grid; gap: var(--s-16); }
+  .top { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr); gap: var(--s-16); }
   .preview { min-height: 320px; display: grid; place-items: center; }
   .preview :global(.frame) { max-width: 100%; max-height: 100%; }
   @media (max-width: 1099px) { .run-view { height: auto; grid-template-rows: auto auto auto; overflow: visible; } .preview { min-height: 0; } }

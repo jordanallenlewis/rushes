@@ -211,6 +211,26 @@
     },
     "title": { "type": "string", "description": "Short explanation of what stopped." },
     "detail": { "type": "string", "description": "Plain reason with recording time when known." },
+    "failed_checks": {
+      "description": "Failed final checks, in report order. Times are seconds in the finished video.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "sentence", "time", "value", "limit", "fixable", "profile_key", "command"],
+        "properties": {
+          "id": { "type": "string" },
+          "sentence": { "type": "string" },
+          "time": { "type": ["number", "null"], "minimum": 0 },
+          "value": { "type": ["number", "array", "null"], "items": { "type": "number" } },
+          "limit": { "type": ["number", "array", "null"], "items": { "type": "number" } },
+          "fixable": { "type": "boolean", "description": "A profile setting can address the problem." },
+          "fix": { "type": ["string", "null"] },
+          "profile_key": { "type": ["string", "null"] },
+          "rerun_from": { "type": ["string", "null"] },
+          "command": { "type": ["string", "null"], "description": "Run from the take directory after applying the fix." }
+        }
+      }
+    },
     "reportable": { "type": "boolean", "description": "The failure suggests a problem in Rushes." },
     "fix": {
       "type": "string",

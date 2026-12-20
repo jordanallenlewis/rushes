@@ -567,6 +567,9 @@ def test_publish_refused_when_render_gate_fails_after_a_pass(tmp_path, monkeypat
     assert not run_stage(ctx, st, force=True)
     qa = json.loads(ctx.o("qa.json").read_text())
     assert qa["pass"] is False and qa["failed"] == ["render.frame_count"]
+    (check,) = qa["failed_checks"]
+    assert check["id"] == "render.frame_count" and check["value"] == check["limit"] + 1
+    assert not check["fixable"] and check["command"] is None
     assert ctx.o("master.mp4").exists()  # kept for inspection
     rc = main(pub)
     env = json.loads(capsys.readouterr().out)

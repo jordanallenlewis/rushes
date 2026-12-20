@@ -137,13 +137,17 @@ def contract(parser: argparse.ArgumentParser) -> dict:
         info = _command_info(p)
         info["help"] = helps.get(name) or info["help"]
         cmds[name] = info
+    events = events_contract()
+    cmds["status"]["data_properties"] = {"qa_inputs_changed": {"type": "boolean"}}
+    for command in ("run", "qa"):
+        cmds[command]["data_properties"] = {"failed_checks": events["json_schema"]["properties"]["failed_checks"]}
     return {
         "rushes_json": CONTRACT_VERSION,
         "version": __version__,
         "error_kinds": sorted(ERROR_KINDS),
         "exit_codes": EXIT,
         "commands": cmds,
-        "events": events_contract(),
+        "events": events,
         "serve": serve_contract(parser),
     }
 
@@ -182,7 +186,7 @@ _EVENT_MEANING = {
     "considering": "agent mind: options a stage weighs: `message`, `candidates`, `criteria`, `scores`",
     "decided": "agent mind: the choice: `message`, `reason`, `chosen`, `rejected`, `confidence`, `decision_id` (R2 id)",
     "done": "terminal: `secs`, `cache` (`hit`, `miss` or `skip`)",
-    "error": "terminal: `kind` (an error kind above), `message`, `fix`, `secs`",
+    "error": "terminal: `kind` (an error kind above), `message`, `fix`, `secs`, optional `failed_checks`",
     "run_end": "`ok`, `failed` (the stage, or null), `secs`; a run that could not start (`locked`): `kind`, `message`, `fix`",
 }
 
@@ -229,6 +233,13 @@ def contract_markdown(parser: argparse.ArgumentParser) -> str:
         "",
         "`rushes run --tier draft --json` is `rushes draft --json` under the `run` command: its `data` is the draft record",
         "(`draft`, `video`, `placeholders`, `seconds`, ...), not the full tier's stage summary (ADR 0012 addendum).",
+        "",
+        "When final checks fail, `run` and `qa` include `data.failed_checks` in report order. Each entry has an `id`,",
+        "a `sentence`, `time` in seconds in the finished video, measured `value`, `limit`, and whether a setting can",
+        "help (`fixable`). Follow `fix` and `profile_key` before running `command` from the take folder. The first stage",
+        "to repeat is `rerun_from`. Unknown values are null.",
+        "The same list appears on the stage error event. See `commands.run.data_properties` for its schema.",
+        "After a failed check, `status` reports `qa_inputs_changed` when a comparison is available.",
     ]
     L += ["", "## Error kinds and exit codes", "", "| Kind | Exit code | Meaning |", "|---|---|---|"]
     for k in c["error_kinds"]:

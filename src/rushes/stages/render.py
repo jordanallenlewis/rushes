@@ -18,6 +18,7 @@ from .. import overlays as overlays_mod
 from .. import redact as redact_mod
 from ..artifacts import read_artifact, write_artifact
 from ..contract import RushesError
+from ..failed_checks import failed_checks
 from ..fonts import INTER_DIR
 from ..hardware import EncoderChoice, mezzanine_encoder, mezzanine_pix_fmt
 from ..media import Colour, audio_streams, count_frames, fps_rational, output_colour, probe, video_stream
@@ -145,18 +146,20 @@ def _delivery_choices(ctx: Ctx) -> list[EncoderChoice]:
     return fastpath.delivery_choices(ctx)
 
 
-def _gate_fail(ctx: Ctx, gate: str, message: str, fix: str) -> None:
+def _gate_fail(ctx: Ctx, gate: str, message: str, value: float, limit: float) -> None:
     """A render gate failed: the master on disk is not publishable. qa.json says so (publish refuses), then fail."""
     res = {"pass": False, "gates": {gate: False}, "failed": [gate], "warned": [], "info": {gate: message}}
+    checks = failed_checks([gate], {})
+    checks[0].update(value=value, limit=limit)
+    res["failed_checks"] = checks
     write_artifact(ctx.o("qa.json"), "qa", res | {"file": str(ctx.o("master.mp4"))})
     ctx.events.gate(gate, False)
     raise StageFailed(
         message,
         kind="gate_failed",
-        fix=fix,
-        detail="The finished video has an unexpected length."
-        if gate == "render.frame_count"
-        else "The sound and picture end at different times.",
+        fix=checks[0]["fix"],
+        failed_checks=checks,
+        detail=checks[0]["sentence"],
         reportable=gate == "render.frame_count",
     )
 
@@ -620,7 +623,8 @@ def render(ctx: Ctx) -> None:
                 ctx,
                 "render.frame_count",
                 f"master has {got} frames; the EDL (and bumpers) need exactly {info['frames']}",
-                "report a bug with work/edl.json and the render filter scripts in work/",
+                got,
+                info["frames"],
             )
         pr = probe(dst)
         vs = video_stream(pr)
@@ -632,7 +636,8 @@ def render(ctx: Ctx) -> None:
                 ctx,
                 "render.av_duration",
                 f"master audio lasts {da:.3f} s, the picture {dv:.3f} s (more than one frame apart)",
-                "check work/mix.wav (the audio stage) and the bumpers' audio",
+                abs(dv - da),
+                1 / fps,
             )
         ctx.events.preview(dst)
     finally:

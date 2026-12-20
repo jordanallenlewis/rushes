@@ -1,8 +1,8 @@
 import type { Uncertain } from './agentModel';
 import { deviceLabel, fmtSecs, headline, leadStage, runEta } from './runModel';
 import type { RunView, StageStatus, StageView } from './runModel';
-import type { SignoffGroupName, SignoffStatus } from './types';
-import { failureTitle, plainStage, remedyFor } from './remedies';
+import type { FailedCheck, SignoffGroupName, SignoffStatus } from './types';
+import { checkRemedy, failureTitle, plainStage, remedyFor } from './remedies';
 import type { Remedy, RemedyAction } from './remedies';
 
 export type { Remedy, RemedyAction } from './remedies';
@@ -82,6 +82,8 @@ export interface NeedsYou {
 }
 
 export interface Failure {
+  checks?: FailedCheck[];
+  repair?: FailedCheck;
   title: string;
   why: string;
   stoppedAt: string;
@@ -188,9 +190,12 @@ function makeFailure(r: RunView, lastSecs: Record<string, number>): Failure | nu
 
   const stageName = bad.length ? bad[0].stage : (errored?.name ?? r.failed);
   const error = (stageName ? r.stages[stageName]?.error : null) ?? r.endError;
-  const fallback = bad.length && stageName === 'qa' ? 'The final check failed' : failureTitle(stageName);
+  const checks = error?.failed_checks ?? [];
+  const finalCheck = stageName === 'qa' && (bad.length > 0 || checks.length > 0 || error?.kind === 'gate_failed');
+  const fallback = finalCheck ? 'The final check failed' : failureTitle(stageName);
   const title = error?.title && error.title.length <= 70 ? error.title : fallback;
-  const why = error?.detail || (bad.length
+  const gates = checks.length ? checks.map((check) => check.id) : bad.map((gate) => gate.gate);
+  const why = error?.detail || checks[0]?.sentence || (bad.length
     ? `The check for ${gateName(bad[0].gate)} did not pass.`
     : 'Rushes stopped before this part of the edit was ready.');
   return {
@@ -199,10 +204,12 @@ function makeFailure(r: RunView, lastSecs: Record<string, number>): Failure | nu
     stoppedAt: r.lastT == null ? '' : new Date(r.lastT * 1000).toISOString(),
     ranSecs: runSeconds(r),
     kept: { done: r.doneCount, total: r.order.length },
-    gates: [...bad.map((gate) => ({ name: gate.gate, plain: gateName(gate.gate), kind: 'failed' as const })), ...warns.map((gate) => ({ name: gate.gate, plain: gateName(gate.gate), kind: 'warn' as const }))],
+    gates: [...gates.map((gate) => ({ name: gate, plain: gateName(gate), kind: 'failed' as const })), ...warns.map((gate) => ({ name: gate.gate, plain: gateName(gate.gate), kind: 'warn' as const }))],
     passed: r.gates.filter((gate) => gate.ok).length,
-    technical: { stage: stageName ?? null, kind: error?.kind ?? null, gates: bad.map((gate) => gate.gate), fix: error?.fix || null, message: error?.message ?? '', reportable: error?.reportable || error?.kind === 'internal' },
-    remedy: remedyFor(bad.map((gate) => gate.gate), stageName ?? null, r, lastSecs),
+    technical: { stage: stageName ?? null, kind: error?.kind ?? null, gates, fix: error?.fix || null, message: error?.message ?? '', reportable: error?.reportable || error?.kind === 'internal' },
+    ...(finalCheck
+      ? { checks, ...checkRemedy(checks, gates, r, lastSecs) }
+      : { remedy: remedyFor(gates, stageName ?? null, r, lastSecs) }),
   };
 }
 

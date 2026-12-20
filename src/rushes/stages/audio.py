@@ -25,6 +25,7 @@ from ..audio.chain import room_tone
 from ..audio.dsp import TAIL_FADE_S
 from ..audiolab import dynamics_gates, measure
 from ..edges import click_spans
+from ..failed_checks import check_summary, failed_checks
 from ..gatehelp import explain, failure, plain_detail, track_hint
 from ..pipeline import Ctx, StageFailed, stage
 from ..timeline import from_dicts, intro_frame_range, output_fps, words_in_pieces
@@ -390,7 +391,8 @@ def check_buses(ctx: Ctx) -> None:
                 f"audio: {cause} ({bad} of {x.size} samples are not a number)",
                 kind="gate_failed",
                 fix=fix,
-                detail="Part of the sound could not be read. Check the voice recording.",
+                detail=plain_detail("finite"),
+                failed_checks=failed_checks(["finite"], {"finite": {"value": bad, "limit": 0}}),
             )
 
 
@@ -398,7 +400,11 @@ def _gate_failure(ctx: Ctx, failed: list[str], facts: dict, details: str) -> Sta
     msg, fix = failure("audio", failed, {**facts, "track_hint": _hint(ctx)}, details)
     for g in failed:
         ctx.events.gate(g, False)
-    return StageFailed(msg, kind="gate_failed", fix=fix + " Details: work/audio.json.", detail=plain_detail(failed[0]))
+    keys = ("loudness_tolerance", "max_true_peak", "min_crest", "max_limiter_share", "max_pause_floor")
+    checks = failed_checks(failed, {"loudness": facts}, {k: ctx.p(f"qa.{k}") for k in keys}, profile=ctx.profile.name)
+    return StageFailed(
+        msg, kind="gate_failed", fix=fix + " Details: work/audio.json.", detail=check_summary(checks), failed_checks=checks
+    )
 
 
 def _voice(ctx: Ctx, A: dict, edit: Path, words: list[tuple[float, float]], edl: dict) -> None:
@@ -433,7 +439,8 @@ def _voice(ctx: Ctx, A: dict, edit: Path, words: list[tuple[float, float]], edl:
             f"audio: {cause} ({e})",
             kind="gate_failed",
             fix=fix,
-            detail="Part of the sound could not be read. Check the voice recording.",
+            detail=plain_detail("finite"),
+            failed_checks=failed_checks(["finite"], {}),
         ) from e
     check_buses(ctx)
     rep["sound"] = soundrun.finish_report(ctx, sound, rep["stages"].pop("sound", None))
@@ -477,6 +484,7 @@ def _voice(ctx: Ctx, A: dict, edit: Path, words: list[tuple[float, float]], edl:
     )
     if failed:
         facts = {**fin, "target": target, "crest": v.get("crest"), "min_crest": lim["min_crest"]}
+        facts.update(crest_med=v.get("crest_med"), limiter_share=rep["limiter_share"], floor_pause=floor_src.get("floor_pause"))
         facts["limiter"] = f"{rep['limiter_share'] * 100:.1f} %"
         details = (
             f"measured I={fin['I']}, TP={fin['TP']}, crest={v.get('crest')}/{v.get('crest_med')}, "

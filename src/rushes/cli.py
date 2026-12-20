@@ -100,8 +100,12 @@ def cmd_run(args: argparse.Namespace) -> int:
         if s and s not in STAGE_NAMES:
             raise RushesError("usage", f"unknown stage {s}; stages: {' '.join(STAGE_NAMES)}", fix="use one of `rushes stages`")
     ctx = Ctx(take=take, outdir=_outdir(take, prof.name, args.out), profile=prof, no_signoff=args.no_signoff, serial=args.serial)
+    # Status loads the saved profile without one-run flags (including the studio's sign-off mode).
+    # Compare like with like. Changes to per-take overrides are covered by edits.json itself.
+    from .profiles import load  # noqa: PLC0415
     from .reply_cache import ReplyStore  # noqa: PLC0415
 
+    ctx._shared["saved_profile"] = load(args.profile, args.profile_path, validate_it=False) if args.set or args.hardware else prof
     replay = {None: "record", "on": "replay", "strict": "strict"}[getattr(args, "replay", None)]
     ctx._shared["reply_cache"] = store = ReplyStore(ctx.work / "reply-cache", replay)
     from .profiles import warnings as profile_warnings  # noqa: PLC0415
@@ -152,12 +156,21 @@ def cmd_run(args: argparse.Namespace) -> int:
     name = ctx.failed or "?"  # the stage that failed in this run, never an older failure left in state.json
     f = st["stages"].get(name, {})
     summary["error"] = f.get("error")
+    if f.get("failed_checks"):
+        summary["failed_checks"] = f["failed_checks"]
     err = RushesError(f.get("kind") or "stage_failed", f.get("error") or "", fix=f.get("fix") or "", stage=name)
     if human:
         for field in ("title", "detail"):
             if f.get(field):
                 print(f[field], file=sys.stderr)
-        print(f"FAILED: {ctx.outdir}\n{name}: {err.message}" + (f"\nfix: {err.fix}" if err.fix else ""), file=sys.stderr)
+        if name == "qa" and f.get("failed_checks"):
+            if summary["master"]:
+                print(f"Watch the video: {summary['master']}", file=sys.stderr)
+            if fix := f["failed_checks"][0].get("fix"):
+                print(f"Next step: {fix}", file=sys.stderr)
+            print(f"Full report: {ctx.outdir / 'out' / 'qa.json'}", file=sys.stderr)
+        else:
+            print(f"FAILED: {ctx.outdir}\n{name}: {err.message}" + (f"\nfix: {err.fix}" if err.fix else ""), file=sys.stderr)
     if args.json:
         return emit(envelope("run", False, summary, err, warnings=warns), compact=args.events == "-")
     return EXIT[err.kind]
@@ -294,14 +307,19 @@ def cmd_style_audio(args: argparse.Namespace) -> int:
 
 
 def cmd_status(args: argparse.Namespace) -> int:
-    from .pipeline import STAGE_NAMES, Ctx, load_schedule, load_state  # noqa: PLC0415
+    from .pipeline import STAGE_NAMES, Ctx, load_schedule, load_state, qa_inputs  # noqa: PLC0415
 
     take = Path(args.take).resolve()
     if not take.is_dir():
         raise RushesError("usage", f"take folder not found: {take}", fix="pass the folder that holds the take's video file")
     prof = _load(args)
     outdir = _outdir(take, prof.name, args.out)
-    st = load_state(Ctx(take=take, outdir=outdir, profile=prof))
+    ctx = Ctx(take=take, outdir=outdir, profile=prof)
+    st = load_state(ctx)
+    previous = st["stages"].get("qa", {}).get("qa_inputs")
+    if previous:
+        current = qa_inputs(take, prof)
+        st["qa_inputs_changed"] = current is not None and current != previous
     # the lanes of the last (or the running) run, for the GUI (ADR 0020): lane, what it waits on, its schedule state
     sched = load_schedule(outdir)
     for k, rec in (sched.get("stages") or {}).items():
@@ -1324,9 +1342,21 @@ def cmd_qa(args: argparse.Namespace) -> int:
         "render_at": r.get("at"),
         "current": current,
     }
-    verdict = "pass" if qa.get("pass") else f"FAIL {qa.get('failed') or []}"
-    stale = "" if current else " (STALE: not checked against the latest render; re-run qa)"
-    _out(args, data, f"qa {verdict} ({qa_p}){stale}" + (f"; warned {qa['warned']}" if qa.get("warned") else ""))
+    from .failed_checks import check_summary, failed_checks  # noqa: PLC0415
+
+    checks = qa.get("failed_checks") or failed_checks(qa.get("failed") or [], qa.get("info") or {}, profile=prof.name)
+    if checks:
+        data["failed_checks"] = checks
+    verdict = "pass" if qa.get("pass") else "FAIL"
+    latest_failure = checks and q.get("status") == "failed" and str(q.get("at", "")) >= str(r.get("at", ""))
+    stale = "" if current or latest_failure else " (STALE: not checked against the latest render; re-run qa)"
+    _out(
+        args,
+        data,
+        f"qa {verdict} ({qa_p}){stale}"
+        + (f"; warned {qa['warned']}" if qa.get("warned") else "")
+        + ("\n" + check_summary(checks) if checks else ""),
+    )
     return 0
 
 

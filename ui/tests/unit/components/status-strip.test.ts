@@ -27,6 +27,34 @@ describe('StatusStrip', () => {
     expect(screen.getByRole('button', { name: 'Re-run with softer blur' })).toHaveClass('primary');
     expect(screen.getByRole('button', { name: 'Turn blur off and re-run' })).toBeInTheDocument();
   });
+  it('shows the first three server sentences and only offers a retry after a change', async () => {
+    const run = emptyRun();
+    const checks = Array.from({ length: 5 }, (_, i) => ({
+      id: `check_${i}`, sentence: `Server sentence ${i}.`, time: null, value: null, limit: null,
+      fixable: true, profile_key: 'screen.crop_chrome', command: null, fix: 'Inspect the crop.',
+    }));
+    run.ended = true;
+    run.ok = false;
+    run.failed = 'qa';
+    run.endError = { kind: 'gate_failed', message: 'diagnostic', fix: '', failed_checks: checks };
+    const summary = summarize({ r: run, active: false, paused: false, lastSecs: {}, now: 0, signoff: null, questions: [], stopped: null });
+    const onretry = vi.fn();
+    const props = { summary, run, lastSecs: {}, ...callbacks, onretry };
+    const { rerender } = render(StatusStrip, props);
+    expect(screen.queryByText('Watch the video')).toBeNull();
+    expect(screen.queryByText('Try again')).toBeNull();
+    expect(screen.getByText('Check screen.crop_chrome')).toBeVisible();
+    expect(screen.getAllByText(/Server sentence/)).toHaveLength(3);
+    expect(screen.getByText('and 2 more')).toBeVisible();
+    await rerender({ ...props, master: true, changed: true });
+    const watch = screen.getByRole('button', { name: 'Watch the video' });
+    expect(watch).toHaveClass('primary');
+    await fireEvent.click(watch);
+    expect(callbacks.onoutputs).toHaveBeenCalledOnce();
+    await fireEvent.click(screen.getByText('Try again'));
+    expect(onretry).toHaveBeenCalledOnce();
+  });
+
   it('keeps the complete diagnostic in one closed report and copies it', async () => {
     const run = emptyRun();
     const message = "EDL rejected by the validator:\n  boundary 181.78s falls inside kept word 'effectively.'";

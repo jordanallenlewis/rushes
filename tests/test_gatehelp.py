@@ -19,6 +19,10 @@ def _gate_names_in_source() -> set[str]:
     names: set[str] = set()
     for f in SRC.rglob("*.py"):
         t = f.read_text()
+        names |= set(re.findall(r'_gate_fail\(\s*ctx,\s*"([\w.]+)"', t))
+        if f.name in {"qa.py", "graphics.py"}:
+            names |= set(re.findall(r'return \{"(\w+)": (?:not |bool\()', t))
+
         names |= set(re.findall(r"gates\[\"(\w+)\"\]", t))
         names |= {p + "_*" for p in re.findall(r"gates\[f\"(\w+?)_\{", t)}
         for block in re.findall(r"(?:rep\[\"gates\"\]|\bgates|\bg) (?:=|\|=) \{([^{}]*)\}", t):
@@ -73,10 +77,30 @@ def test_every_gate_has_a_plain_language_entry():
     from rushes.gatehelp import GATE_HELP, lookup
 
     names = _gate_names_in_source() | _gate_names_from_functions()
-    assert {"crest", "harshness", "integrated", "resolution", "overlay_safe", "skin_texture", "platform_*"} <= names
+    assert {
+        "render.av_duration",
+        "render.frame_count",
+        "overlay_text_size",
+        "crest",
+        "harshness",
+        "integrated",
+        "resolution",
+        "overlay_safe",
+        "skin_texture",
+        "platform_*",
+    } <= names
     missing = sorted(n for n in names if lookup(n.removesuffix("*") + "x" if n.endswith("*") else n) is None)
     assert not missing, f"gates without a GATE_HELP entry: {missing}"
+    missing = sorted(name for name, h in GATE_HELP.items() if not h.sentence.strip())
+    assert not missing, f"gates without a viewer sentence: {missing}"
+    from rushes.pipeline import STAGE_NAMES
+    from rushes.profiles import load
+
+    profile = load("talking-head")
     for name, h in GATE_HELP.items():
+        assert h.rerun_from is None or h.rerun_from in STAGE_NAMES, name
+        assert h.profile_key is None or h.profile_key in profile.values, name
+        assert h.profile_key is None or h.profile_key in h.fix, name
         assert h.cause and h.fix, name
         assert re.search(r"\b[a-z_]+\.[a-z_]+\b", h.fix), f"{name}: the fix names no profile key"
 
@@ -157,6 +181,7 @@ def test_non_finite_bus_fails_the_stage_early_with_a_clear_message(ctx_factory, 
     with pytest.raises(StageFailed, match="voice_bus") as e:
         check_buses(ctx)
     assert e.value.envelope_kind == "gate_failed" and "not a number" in str(e.value) and e.value.fix
+    assert e.value.failed_checks[0]["value"] == 1 and e.value.failed_checks[0]["limit"] == 0
 
 
 def test_chain_nonfinite_becomes_a_plain_stage_failure(ctx_factory, tmp_path, monkeypatch):
@@ -172,3 +197,38 @@ def test_chain_nonfinite_becomes_a_plain_stage_failure(ctx_factory, tmp_path, mo
     assert not run_stage(ctx, load_stages()["audio"])
     st = load_state(ctx)["stages"]["audio"]
     assert "de-esser" in st["error"] and "audio.deesser = false" in st["fix"]
+
+
+def test_failed_checks_keep_measurements_and_master_times():
+    from rushes.failed_checks import check_summary, failed_checks
+
+    info = {
+        "screen": {"chrome_hits": [["title"]], "chrome_time": 23.7},
+        "loudness": {"TP": -0.2},
+        "black_runs": [[0, 1.25]],
+        "caption_timing": ["60.50s: cue lasts 0.20s (min 0.8s)"],
+        "frame_count": {"value": 109, "expected": 110},
+    }
+    checks = failed_checks(
+        ["no_os_chrome", "true_peak", "no_black", "caption_timing", "frame_count"],
+        info,
+        {"max_true_peak": -1, "max_black": 0.5},
+        offset=2,
+    )
+    assert checks[0]["profile_key"] == "screen.crop_chrome" and checks[0]["fixable"]
+    assert checks[0]["sentence"] == "The edges of a window are still visible at 0:23."
+    assert checks[1]["time"] is None and checks[1]["value"] == -0.2 and checks[1]["limit"] == -1
+    assert checks[2]["time"] == 0 and "0:00" in checks[2]["sentence"]
+    assert checks[3]["value"] == 0.2 and checks[3]["limit"] == 0.8
+    assert checks[3]["time"] == 62.5 and "1:02" in checks[3]["sentence"]
+    assert checks[4]["command"] == "rushes run . --profile talking-head --from render" and not checks[4]["fixable"]
+    assert check_summary(checks).splitlines() == [c["sentence"] for c in checks[:3]] + ["and 2 more"]
+
+
+def test_unknown_check_names_itself_without_a_made_up_repair():
+    from rushes.failed_checks import check_summary, failed_checks
+
+    checks = failed_checks(["future_check"], {})
+    assert check_summary(checks) == "The check for future check did not pass."
+    assert not checks[0]["fixable"]
+    assert all(checks[0][k] is None for k in ("profile_key", "command", "time", "value", "limit"))

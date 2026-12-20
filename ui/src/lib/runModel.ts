@@ -127,7 +127,7 @@ export function reduce(s: RunView, ev: RushesEvent): RunView {
     next.failed = ev.failed;
     next.secs = ev.secs ?? null;
     next.current = null;
-    if (ev.kind) next.endError = { title: ev.title, detail: ev.detail, reportable: ev.reportable, kind: ev.kind, message: ev.message ?? '', fix: ev.fix ?? '' };
+    if (ev.kind) next.endError = { title: ev.title, detail: ev.detail, failed_checks: ev.failed_checks, reportable: ev.reportable, kind: ev.kind, message: ev.message ?? '', fix: ev.fix ?? '' };
     next.log = log(s, ev, ev.ok ? `run finished in ${fmtSecs(ev.secs ?? 0)}` : `run stopped${ev.failed ? ` at ${ev.failed}` : ''}`);
     return next;
   }
@@ -208,7 +208,7 @@ export function reduce(s: RunView, ev: RushesEvent): RunView {
     }
     case 'error':
       st.status = 'failed';
-      st.error = { title: ev.title, detail: ev.detail, reportable: ev.reportable, kind: ev.kind, message: ev.message, fix: ev.fix };
+      st.error = { title: ev.title, detail: ev.detail, failed_checks: ev.failed_checks, reportable: ev.reportable, kind: ev.kind, message: ev.message, fix: ev.fix };
       if (ev.secs !== undefined) st.secs = ev.secs;
       next.log = log(s, ev, ev.title ?? 'The edit stopped');
       break;

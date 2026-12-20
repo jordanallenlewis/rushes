@@ -197,7 +197,10 @@ export class Session {
       // The stream was refused because nothing had run yet: open it now that a run exists.
       if (this.active && this.conn === 'norun') this.connect();
       // SCHED: run state carries each stage's lane and what it waits on; re-read it now and then while a run goes.
-      if (this.active && ++this.statusTick % 3 === 0) {
+      if (!this.active && this.run.failed === 'qa' && ++this.statusTick % 3 === 0) {
+        // Edits, notes or a replacement recording can arrive while the strip stays open.
+        this.status = await app.client.status(this.take, this.profile);
+      } else if (this.active && ++this.statusTick % 3 === 0) {
         try {
           const [status, signoff] = await Promise.all([app.client.status(this.take, this.profile), app.client.signoff(this.take, this.profile)]);
           this.status = status;

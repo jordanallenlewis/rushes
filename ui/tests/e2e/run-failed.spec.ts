@@ -1,10 +1,30 @@
 import { expect, test } from '@playwright/test';
 
+test('both final checks and the video come before details on a phone', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('#/take/sample-take/talking-head/run');
+  await page.getByRole('button', { name: 'More: cancel run, output folder, shortcuts' }).click();
+  await page.getByRole('menuitem', { name: /Run again|Run from the start/ }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Run again' }).click();
+  await expect(page.locator('.status-strip').getByRole('alert')).toHaveCount(0); // the run before this one failed too
+  const strip = page.locator('.status-strip');
+  await expect(strip.getByText(/blur around the person/)).toBeInViewport({ timeout: 30_000 });
+  await expect(strip.getByText(/window.*0:23/)).toBeInViewport();
+  await expect(strip.locator('.technical')).not.toHaveAttribute('open', '');
+  await expect(strip.getByRole('button', { name: 'Try again' })).toHaveCount(0);
+  const watch = strip.locator('.actions button').first();
+  await expect(watch).toHaveText('Watch the video');
+  expect(await strip.evaluate(el => el.scrollWidth <= el.clientWidth && document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await watch.click();
+  await expect(page).toHaveURL(/\/outputs$/);
+});
+
 test('a failed check explains the problem and sends the named repair', async ({ page }) => {
   await page.goto('#/take/sample-take/talking-head/run');
   await page.getByRole('button', { name: 'More: cancel run, output folder, shortcuts' }).click();
   await page.getByRole('menuitem', { name: /Run again|Run from the start/ }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Run again' }).click();
+  await expect(page.locator('.status-strip').getByRole('alert')).toHaveCount(0); // the run before this one failed too
   await expect(page.getByRole('status').filter({ hasText: 'Failed a check' })).toBeVisible({ timeout: 30_000 });
   await expect(page.getByRole('alert')).toContainText('The final check failed');
   await expect(page.locator('.status-strip')).not.toContainText('Nothing was published');
@@ -12,7 +32,8 @@ test('a failed check explains the problem and sends the named repair', async ({ 
   await expect(page.getByRole('button', { name: 'Turn blur off and re-run' })).toBeVisible();
   // The body adds only what is new; the headline is not said twice.
   const headline = (await page.getByRole('alert').innerText()).trim();
-  expect(await page.locator('.status-strip .why').innerText()).not.toContain(headline.slice(0, 30));
+  const reasons = await page.locator('.status-strip .why').allInnerTexts();
+  expect(reasons.join(' ')).not.toContain(headline.slice(0, 30));
   // One call to action: no stopped-run card, questions folded away, no Live badge, jargon only in details.
   await expect(page.getByTestId('agent-now')).toHaveCount(0);
   await expect(page.getByRole('button', { name: /^Questions for you/ })).toBeVisible();

@@ -44,6 +44,13 @@ minor release.
 `rushes run --tier draft --json` is `rushes draft --json` under the `run` command: its `data` is the draft record
 (`draft`, `video`, `placeholders`, `seconds`, ...), not the full tier's stage summary (ADR 0012 addendum).
 
+When final checks fail, `run` and `qa` include `data.failed_checks` in report order. Each entry has an `id`,
+a `sentence`, `time` in seconds in the finished video, measured `value`, `limit`, and whether a setting can
+help (`fixable`). Follow `fix` and `profile_key` before running `command` from the take folder. The first stage
+to repeat is `rerun_from`. Unknown values are null.
+The same list appears on the stage error event. See `commands.run.data_properties` for its schema.
+After a failed check, `status` reports `qa_inputs_changed` when a comparison is available.
+
 ## Error kinds and exit codes
 
 | Kind | Exit code | Meaning |
@@ -79,7 +86,7 @@ With `--events -` stdout holds the events, then the envelope as the last line, o
 | `considering` | agent mind: options a stage weighs: `message`, `candidates`, `criteria`, `scores` |
 | `decided` | agent mind: the choice: `message`, `reason`, `chosen`, `rejected`, `confidence`, `decision_id` (R2 id) |
 | `done` | terminal: `secs`, `cache` (`hit`, `miss` or `skip`) |
-| `error` | terminal: `kind` (an error kind above), `message`, `fix`, `secs` |
+| `error` | terminal: `kind` (an error kind above), `message`, `fix`, `secs`, optional `failed_checks` |
 | `frame` | a live frame: `path` (work/live/<stage>.jpg), `kind` (frame / matte / overlay), `t_out`, `piece` |
 | `device` | where the stage's engine runs: `backend` (cpu, gpu:<backend>, remote:<machine>), `engine` |
 | `notice` | the stage goes on degraded: `kind` (warning / notice), `message`, `fix` (one command), `models` |

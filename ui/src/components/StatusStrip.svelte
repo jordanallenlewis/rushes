@@ -8,12 +8,16 @@
 
   let {
     summary, run, lastSecs, detailsOpen = false, allSigned = false, busy = false,
-    ontoggle, onremedy, onsign, onreview, onoutputs, onresume,
+    ontoggle, onremedy, onsign, onreview, onoutputs, onresume, master = false, changed = false, onretry,
   }: {
     summary: RunSummary; run: RunView; lastSecs: Record<string, number>; detailsOpen?: boolean; allSigned?: boolean; busy?: boolean;
     ontoggle: () => void; onremedy: (action: RemedyAction) => void; onsign: () => void; onreview: () => void;
     onoutputs: () => void; onresume: () => void;
+    master?: boolean; changed?: boolean; onretry?: () => void;
   } = $props();
+  const finalCheck = $derived(!!summary.failure?.checks);
+  const watch = $derived(finalCheck && master);
+  const repair = $derived(summary.failure?.repair);
   const ps = $derived(phaseViews(run));
   const cur = $derived(leadStage(run, lastSecs));
   const compute = $derived(computeLine(run, lastSecs));
@@ -73,14 +77,36 @@
   </div>
 
   {#if summary.kind === 'failed' && summary.failure}
-    <p class="why">{summary.failure.why}</p>
-    {#if summary.failure.remedy}
+    {#if summary.failure.checks?.length}
+      {#each summary.failure.checks.slice(0, 3) as check}
+        <p class="why">{check.sentence}</p>
+      {/each}
+      {#if summary.failure.checks.length > 3}<p class="why">and {summary.failure.checks.length - 3} more</p>{/if}
+    {:else}
+      <p class="why">{summary.failure.why}</p>
+    {/if}
+    {#if finalCheck || summary.failure.remedy}
       <div class="actions">
-        <button class="btn primary" disabled={busy || summary.finishing} onclick={() => onremedy(summary.failure!.remedy!.primary)}><Icon name="rerun" />{summary.failure.remedy.primary.label}</button>
-        {#if summary.failure.remedy.fallback}<button class="btn" disabled={busy || summary.finishing} onclick={() => onremedy(summary.failure!.remedy!.fallback!)}>{summary.failure.remedy.fallback.label}</button>{/if}
+        {#if watch}<button class="btn primary" onclick={onoutputs}><Icon name="play" />Watch the video</button>{/if}
+        {#if summary.failure.remedy}
+          <button class="btn" class:primary={!watch} disabled={busy || summary.finishing} onclick={() => onremedy(summary.failure!.remedy!.primary)}><Icon name="rerun" />{summary.failure.remedy.primary.label}</button>
+          {#if summary.failure.remedy.fallback}<button class="btn" disabled={busy || summary.finishing} onclick={() => onremedy(summary.failure!.remedy!.fallback!)}>{summary.failure.remedy.fallback.label}</button>{/if}
+        {:else if repair}
+          <details class="repair">
+            <summary class="btn" class:primary={!watch}>{repair.profile_key ? `Check ${repair.profile_key}` : 'See the repair step'}</summary>
+            <p class="why">{repair.fix ?? repair.command}</p>
+          </details>
+        {:else if finalCheck}
+          <button class="btn" class:primary={!watch} onclick={onreview}>Review the edit</button>
+        {/if}
+        {#if finalCheck && changed && onretry}
+          <button class="btn" disabled={busy || summary.finishing} onclick={onretry}>Try again</button>
+        {/if}
       </div>
-      {#if summary.finishing}<p class="finishing">You can try again when the remaining steps finish.</p>{/if}
-      <p class="cost">Rushes reuses finished work that hasn’t changed. {costLine(summary.failure.remedy.primary)}</p>
+      {#if summary.failure.remedy}
+        {#if summary.finishing}<p class="finishing">The remaining steps are finishing.</p>{/if}
+        <p class="cost">Rushes reuses finished work that hasn’t changed. {costLine(summary.failure.remedy.primary)}</p>
+      {/if}
     {/if}
     {#if summary.failure.technical.reportable}
       <p class="why">If it stops here again, the fault is in Rushes. Copy the report and open an issue.</p>
@@ -147,6 +173,9 @@
   .technical { margin-top: var(--s-16); color: var(--c-muted); font-size: var(--fs-xs); }
   .failed .btn.sm { margin-top: var(--s-8); }
   .failed .why { overflow-wrap: anywhere; }
+  .failed .actions .btn { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+  .repair { min-width: 0; max-width: 100%; }
+  .repair summary { cursor: pointer; }
   .technical summary { cursor: pointer; }
   .technical pre { white-space: pre-wrap; user-select: text; margin-top: var(--s-8); padding: var(--s-8); border-radius: var(--r-sm); background: var(--c-raised); overflow-wrap: anywhere; }
   .needs-grid { display: grid; grid-template-columns: 1fr auto; gap: var(--s-16); align-items: center; }
