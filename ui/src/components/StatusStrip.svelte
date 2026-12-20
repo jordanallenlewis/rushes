@@ -1,8 +1,11 @@
 <script lang="ts">
-  import { tick } from 'svelte';
+  // The head of the run screen, with no card around it: what is happening now in one large line, a quiet line of
+  // where it is and how long it has left, then whatever the state needs (the fix for a failure, the sign-off, the
+  // way on to the review) and the phase rail.
+  import { onMount, tick } from 'svelte';
   import type { RunSummary, RemedyAction } from '../lib/runState';
   import { computeLine, costLine, failureMeta, phases as phaseViews } from '../lib/runState';
-  import { leadStage, type RunView } from '../lib/runModel';
+  import { fmtTime, leadStage, type RunView } from '../lib/runModel';
   import Icon from './Icon.svelte';
   import PhaseBar from './PhaseBar.svelte';
   import WhereStepsRun from './WhereStepsRun.svelte';
@@ -20,11 +23,27 @@
   const finalCheck = $derived(!!summary.failure?.checks);
   const watch = $derived(finalCheck && master);
   const repair = $derived(summary.failure?.repair);
-  const ps = $derived(phaseViews(run));
+  const ps = $derived(phaseViews(run, lastSecs));
   const cur = $derived(leadStage(run, lastSecs));
   const compute = $derived(computeLine(run, lastSecs));
   const started = $derived(run.started == null ? null : new Date(run.started * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }));
-  const icon = $derived(summary.kind === 'failed' ? 'octagon' : summary.kind === 'needs-you' ? 'person' : summary.kind === 'done' ? 'check' : summary.kind === 'running' || summary.kind === 'starting' ? 'dot-lg' : 'pause');
+  const going = $derived(summary.kind === 'running' || summary.kind === 'starting' || summary.kind === 'paused');
+  // A run that is going needs no icon: the headline says what it does. The others say their state with one.
+  const icon = $derived(summary.kind === 'failed' ? 'octagon' : summary.kind === 'needs-you' ? 'person' : summary.kind === 'done' ? 'check' : summary.kind === 'running' || summary.kind === 'starting' ? null : 'pause');
+  // The clock for "elapsed": a tick a second, only while this is on screen.
+  let now = $state(Date.now() / 1000);
+  onMount(() => {
+    const timer = setInterval(() => (now = Date.now() / 1000), 1000);
+    return () => clearInterval(timer);
+  });
+  const elapsed = $derived(going && run.started != null ? fmtTime(Math.max(0, now - run.started)) : '');
+  const eta = $derived.by(() => {
+    const text = summary.eta.text;
+    if (!text) return summary.kind === 'starting' ? { text: 'estimating…', known: false } : null;
+    if (/^estimating/i.test(text)) return { text: 'estimating…', known: false };
+    return { text: `${text.charAt(0).toLowerCase()}${text.slice(1)}${/left$/.test(text) ? '' : ' left'}`, known: true };
+  });
+  const phaseName = $derived(cur ? (ps.find((p) => p.segments.some((x) => x.stage === cur.name))?.name ?? 'Run') : null);
   let whereOpen = $state(false);
   let whereButton = $state<HTMLButtonElement>();
   let reportText = $state<HTMLPreElement>();
@@ -72,25 +91,27 @@
   }
 </script>
 
-<section class="status-strip panel {summary.kind}">
+<section class="status-strip {summary.kind}">
   <div class="top">
     <div class="headline-wrap">
-      <span class="state-icon" aria-hidden="true"><Icon name={icon} size={22} /></span>
-      <div>
+      {#if icon}<span class="state-icon" aria-hidden="true"><Icon name={icon} size={20} /></span>{/if}
+      <div class="heads">
         <h1 role={summary.kind === 'failed' ? 'alert' : undefined}>{summary.headline}</h1>
-        {#if summary.kind === 'running' && cur}
-          <p class="sub">{ps.find((p) => p.segments.some((x) => x.stage === cur.name))?.name ?? 'Run'} · stage {cur.index + 1} of {run.order.length}</p>
+        {#if going || (summary.kind === 'done' && started)}
+          <p class="sub" title={started ? `Started ${started}${summary.eta.finish ? `, ${summary.eta.finish}` : ''}` : undefined}>
+            {#if going && cur && phaseName}<span>{phaseName}</span><span class="num">step {cur.index + 1} of {run.order.length}</span>{/if}
+            {#if elapsed}<span class="num elapsed">{elapsed} elapsed</span>{/if}
+            {#if going && eta}<span class="num eta" class:unknown={!eta.known}>{eta.text}</span>{/if}
+            {#if summary.kind === 'done'}<span class="num">Started {started}</span>{/if}
+          </p>
         {/if}
       </div>
-    </div>
-    <div class="timing">
-      {#if summary.eta.text}{#if /^estimating/i.test(summary.eta.text)}<small class="unknown">estimating time</small>{:else}<b class="num">{summary.eta.text}</b>{/if}{/if}
-      {#if started && summary.kind !== 'needs-you' && summary.kind !== 'failed'}<small>Started {started}{summary.eta.finish ? ` · ${summary.eta.finish}` : ''}</small>{/if}
     </div>
     <button class="details btn ghost" aria-expanded={detailsOpen} onclick={ontoggle} title="Details (G)">Details <Icon name="chevron-down" size={14} /></button>
   </div>
 
   {#if summary.kind === 'failed' && summary.failure}
+    <div class="block">
     {#if summary.failure.checks?.length}
       {#each summary.failure.checks.slice(0, 3) as check}
         <p class="why">{check.sentence}</p>
@@ -136,6 +157,7 @@
       {/if}
     </details>
     <span role="status">{copyStatus}</span>
+    </div>
   {:else if summary.kind === 'needs-you' && summary.needsYou}
     {#if summary.needsYou.covers}<p class="why">{summary.needsYou.waits} This covers {summary.needsYou.covers}.</p>{:else}<p class="why">{summary.needsYou.waits}</p>{/if}
     {#if summary.needsYou.group}
@@ -151,37 +173,36 @@
       <div class="actions"><button class="btn primary" onclick={onsign}><Icon name="person" />Open the agent panel</button></div>
     {/if}
   {:else if summary.kind === 'done'}
-    <div class="actions"><button class="btn primary" onclick={allSigned ? onoutputs : onreview}>{allSigned ? 'Publish' : 'Review'}</button><button class="btn" onclick={onoutputs}>Open outputs</button></div>
+    <div class="actions"><button class="btn primary" onclick={allSigned ? onoutputs : onreview}>{allSigned ? 'Publish' : 'Review'}</button><button class="btn" onclick={onoutputs}><Icon name="play" />Open video</button></div>
   {:else if summary.kind === 'stopped'}
     <div class="actions"><button class="btn primary" disabled={busy} onclick={onresume}><Icon name="play" />Resume from {summary.stoppedStage ?? run.failed ?? run.current ?? 'the stopped stage'}</button></div>
   {/if}
 
-  {#if ps.length}<PhaseBar phases={ps} waitingForSignoff={summary.kind === 'needs-you'} />{/if}
+  <!-- a finished run folds the rail into its one headline; Details still lists every step -->
+  {#if ps.length && summary.kind !== 'done'}<PhaseBar phases={ps} waitingForSignoff={summary.kind === 'needs-you'} />{/if}
   {#if compute}<p class="compute"><Icon name="chip" />{compute} <button bind:this={whereButton} class="where" aria-label="Where steps run" onclick={() => (whereOpen = true)}>Devices</button></p>{/if}
 </section>
 {#if whereOpen}<WhereStepsRun {run} {lastSecs} live={app.caps.stage_devices === true} returnTo={whereButton} onclose={() => (whereOpen = false)} />{/if}
 
 <style>
-  .status-strip { position: relative; padding: var(--s-6) var(--s-8); border-radius: var(--r-md); overflow: hidden; }
-  .status-strip.failed { border-color: var(--c-danger); }
-  .status-strip.failed::before { content: ''; position: absolute; inset: 0 auto 0 0; width: 4px; background: var(--c-danger-tint); }
-  .status-strip.needs-you { border-color: var(--c-muted); }
-  .top { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: start; gap: var(--s-6); }
+  .status-strip { position: relative; min-width: 0; }
+  .top { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: var(--s-6); }
   .headline-wrap { display: flex; min-width: 0; gap: var(--s-4); }
-  .state-icon { display: grid; place-items: center; width: 28px; height: 28px; color: var(--c-muted); }
-  .running .state-icon, .starting .state-icon { color: var(--c-text); }
+  .heads { min-width: 0; }
+  .state-icon { flex: none; display: grid; place-items: center; width: 24px; height: var(--lh-3xl); color: var(--c-muted); }
   .failed .state-icon { color: var(--c-danger); }
-  .needs-you .state-icon { color: var(--c-muted); }
   .done .state-icon { color: var(--c-success); }
-  h1 { font-size: var(--fs-2xl); line-height: var(--lh-2xl); font-weight: 600; }
+  h1 { font-size: var(--fs-3xl); line-height: var(--lh-3xl); font-weight: var(--fw-3xl); letter-spacing: -0.01em; }
   .sub, .why { color: var(--c-muted); font-size: var(--fs-md); line-height: var(--lh-md); }
-  .sub { margin-top: var(--s-2); }
-  .timing { text-align: right; }
-  .timing b { display: block; font-size: var(--fs-xl); line-height: var(--lh-xl); font-weight: 600; }
-  .timing small { display: block; }
-  .timing .unknown { color: var(--c-muted); font-size: var(--fs-sm); }
-  .timing small, .meta, .cost, .finishing { color: var(--c-faint); font-size: var(--fs-sm); line-height: var(--lh-sm); }
+  .sub { display: flex; flex-wrap: wrap; margin-top: var(--s-2); }
+  .sub span { white-space: nowrap; }
+  .sub span + span::before { content: '·'; margin: 0 var(--s-3); color: var(--c-faint); }
+  .sub .unknown { color: var(--c-faint); }
+  .meta, .cost, .finishing { color: var(--c-faint); font-size: var(--fs-sm); line-height: var(--lh-sm); }
   .why, .meta { margin-top: var(--s-4); }
+  /* a failure is one block: what stopped, why in a line, and the fix as the one primary */
+  .block { margin-top: var(--s-6); padding: var(--s-5) var(--s-6); border-left: 2px solid var(--c-danger); border-radius: var(--r-xs); background: var(--c-raised); }
+  .block > :first-child { margin-top: 0; }
   .actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-4); margin-top: var(--s-6); }
   .cost, .finishing { margin-top: var(--s-4); }
   .finishing { color: var(--c-danger); }
@@ -196,17 +217,14 @@
   .sign-steps .signed { color: var(--c-success); }
   .sign-steps .current { color: var(--c-muted); }
   .sign-steps .stale { color: var(--c-warning); }
-  .compute { display: flex; align-items: center; gap: var(--s-4); margin-top: var(--s-6); color: var(--c-muted); font-size: var(--fs-md); }
+  .compute { display: flex; align-items: center; gap: var(--s-4); margin-top: var(--s-5); color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); }
   .where { min-height: 28px; padding: 0 var(--s-4); border: 1px solid var(--c-line); border-radius: var(--r-xs); background: var(--c-raised); color: var(--c-muted); font: inherit; font-size: var(--fs-sm); }
   @media (pointer: coarse) { .where { min-height: 44px; } }
   @media (max-width: 600px) {
-    .status-strip { padding: var(--s-6); }
-    .top { grid-template-columns: minmax(0, 1fr) auto; }
     h1 { font-size: var(--fs-xl); line-height: var(--lh-xl); }
-    .failed .headline-wrap { grid-column: 1 / -1; }
-    .failed .timing { display: none; }
-    .timing { grid-column: 1 / -1; text-align: left; }
-    .details { position: absolute; right: var(--s-4); bottom: var(--s-4); font-size: 0; min-width: 44px; }
+    .state-icon { height: var(--lh-xl); }
+    .block { padding: var(--s-5); }
+    .details { font-size: 0; min-width: 44px; }
     .needs-grid { display: block; }
     .sign-steps { flex-wrap: wrap; }
   }

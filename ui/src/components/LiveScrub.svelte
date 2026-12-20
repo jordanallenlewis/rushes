@@ -6,6 +6,7 @@
   import type { Peaks } from '../lib/types';
   import Icon from './Icon.svelte';
   import { nearestFrame, newestFrame, renderedSpans, stepFrame, type KeptFrame } from '../lib/frameStrip';
+  import { popIn, popOut } from '../lib/motion';
 
   let {
     frames,
@@ -27,7 +28,6 @@
   } = $props();
 
   const newest = $derived(newestFrame(frames));
-  const reducedMotion = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
   const last = $derived(frames.length ? frames[frames.length - 1].t_out : 0);
   const span = $derived(Math.max(duration, last * 1.02, 1));
   // A window is a few seconds; frames further apart than this leave a visible gap.
@@ -104,8 +104,9 @@
 </script>
 
 <div class="scrub" role="group" aria-label="Live scrub">
-  <button class="play btn icon" aria-label={following ? 'Pause preview' : 'Play preview'} onclick={togglePlayback}><Icon name={following ? 'pause' : 'play'} /></button>
+  <button class="play btn icon ghost" aria-label={following ? 'Pause preview' : 'Play preview'} onclick={togglePlayback}><Icon name={following ? 'pause' : 'play'} /></button>
   <span class="tc mono num" aria-hidden="true">{fmtTime(headT, true)}</span>
+  <div class="wrap">
   <div
     class="track"
     bind:this={track}
@@ -122,7 +123,6 @@
     onpointercancel={up}
     onkeydown={key}
   >
-    <span class="rail" aria-hidden="true"></span>
     {#if wave}<svg class="wave" viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true"><path d={wave} /></svg>{/if}
     {#each spans as [a, b], i (i)}
       <span class="rendered" style="left:{pct(a)};width:max(4px, calc({pct(b)} - {pct(a)}))" aria-hidden="true"></span>
@@ -131,44 +131,31 @@
     {#each markers as marker}<i class="decision" class:unsure={marker.unsure} style="left:{pct(marker.t)}" aria-hidden="true"></i>{/each}
     <span class="head" class:following={following && dragT === null} style="left:{pct(headT)}" aria-hidden="true"></span>
   </div>
-  {#if reducedMotion}
-    <button class="follow jump" onclick={goLive} disabled={following} title="Jump to the newest rendered frame">Jump to live</button>
-  {:else}
-    <button class="follow" role="switch" aria-checked={following} onclick={() => following ? (following = false) : goLive()} title="Follow the newest rendered frame"><span aria-hidden="true"></span><em class="lbl"><b class="pre">Follow&nbsp;</b>live</em></button>
+  <!-- only once you have scrubbed away from the newest frame -->
+  {#if !following && frames.length}
+    <button class="live btn sm" data-command="run.live" onclick={goLive} title="Follow the newest rendered frame (L)" in:popIn out:popOut>Jump to live <kbd class="kbd">L</kbd></button>
   {/if}
+  </div>
 </div>
 
 <style>
-  .scrub { display: flex; align-items: center; gap: 12px; flex: none; padding: 0 4px; }
+  /* the same strip as the overview on Review (the whole video, a faint waveform, a tick per decision), with what
+     has been rendered so far filled in and the playhead in the danger colour */
+  .scrub { display: flex; align-items: center; gap: var(--s-4); flex: none; }
   .play { flex: none; }
-  .tc { flex: none; min-width: 7ch; text-align: right; font-variant-numeric: tabular-nums; }
-  .track { position: relative; flex: 1; margin-left: var(--s-4); height: 44px; touch-action: none; user-select: none; }
-  .rail, .rendered { position: absolute; top: 38%; height: 6px; margin-top: -3px; border-radius: var(--r-xs); }
-  .rail { left: 0; right: 0; background: var(--c-raised); }
-  .rendered { background: var(--c-hover); }
-  .tick { position: absolute; top: 50%; width: 2px; height: 14px; margin: -7px 0 0 -1px; border-radius: var(--r-xs); background: var(--c-text); opacity: 0.8; }
-  .decision { position: absolute; top: 2px; width: 2px; height: 10px; background: var(--c-muted); }
+  .tc { flex: none; min-width: 7ch; text-align: right; font-size: var(--fs-sm); color: var(--c-text); }
+  .wrap { position: relative; flex: 1; min-width: 0; }
+  .track { position: relative; height: var(--h-touch); overflow: hidden; border-radius: var(--r-xs); background: var(--c-raised); cursor: ew-resize; touch-action: none; user-select: none; }
+  .rendered { position: absolute; top: 0; bottom: 0; background: var(--c-hover); }
+  .wave { position: absolute; z-index: 1; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .tick, .decision, .head { z-index: 2; }
+  .wave path { stroke: var(--c-faint); stroke-width: 1; vector-effect: non-scaling-stroke; opacity: 0.45; }
+  .tick { position: absolute; bottom: 0; width: 1px; height: 6px; background: var(--c-faint); }
+  .decision { position: absolute; top: 12px; bottom: 12px; width: 2px; margin-left: -1px; background: var(--c-faint); }
   .decision.unsure { background: var(--c-warning); }
-  .wave { position: absolute; left: 0; right: 0; bottom: 0; width: 100%; height: 18px; }
-  .wave path { stroke: var(--c-muted); stroke-width: 1; opacity: .55; }
-  .head { position: absolute; top: 50%; width: 22px; height: 22px; margin: -11px 0 0 -11px; border-radius: 50%; background: var(--c-text); box-shadow: 0 1px 6px rgba(0, 0, 0, 0.5); transition: left var(--m-fast) var(--ease); }
-  .head.following { box-shadow: 0 0 0 4px var(--c-hover), 0 1px 6px rgba(0, 0, 0, 0.5); }
+  .head { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--c-danger); transition: left var(--m-fast) var(--ease); }
+  .head::before { content: ''; position: absolute; top: 0; left: -3px; width: 7px; height: 5px; background: var(--c-danger); clip-path: polygon(0 0, 100% 0, 50% 100%); }
   .track:active .head { transition: none; }
-  .tc { flex: none; font-size: var(--fs-sm); color: var(--c-text); }
-  .follow { display: flex; align-items: center; gap: var(--s-4); border: 0; min-height: 44px; padding: 0 var(--s-4); background: transparent; color: var(--c-muted); white-space: nowrap; }
-  .follow .lbl { font-style: normal; }
-  .follow .pre { font-weight: inherit; }
-  .follow span { width: 30px; height: 18px; padding: 2px; border-radius: var(--r-lg); background: var(--c-hover); }
-  .follow span::after { content: ''; display: block; width: 14px; height: 14px; border-radius: 50%; background: var(--c-muted); transition: transform var(--m-fast); }
-  .follow[aria-checked='true'] span::after { transform: translateX(12px); background: var(--c-text); }
-  .jump { min-height: 36px; padding: 0 var(--s-4); border: 1px solid var(--c-line-strong); border-radius: var(--r-sm); }
-  @media (prefers-reduced-motion: reduce) {
-    .head { transition: none; }
-    .follow span::after { transition: none; }
-  }
-  @media (max-width: 600px) {
-    .scrub { gap: 8px; }
-    .follow { gap: var(--s-2); font-size: var(--fs-sm); }
-    .follow .pre { display: none; }
-  }
+  .live { position: absolute; top: 50%; right: var(--s-4); gap: var(--s-3); translate: 0 -50%; background: var(--c-surface); box-shadow: var(--e-pop); }
+  @media (prefers-reduced-motion: reduce) { .head { transition: none; } }
 </style>

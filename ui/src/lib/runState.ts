@@ -36,7 +36,13 @@ export interface PhaseView {
   total: number;
   done: number;
   state: 'waiting' | 'running' | 'done' | 'failed';
-  segments: { stage: string; status: StageStatus; fraction: number | null }[];
+  segments: { stage: string; status: StageStatus; fraction: number | null; secs?: number | null }[];
+  /** Seconds the phase is expected to take: each step's time in the last run, else in this one, else the average. */
+  expected?: number;
+  /** How far the phase is, 0 to 1, by time. */
+  progress?: number;
+  /** Seconds the phase took, once every step in it is done. */
+  secs?: number | null;
 }
 
 // A stage cut short by a cancel or a restart is stopped, not failed: it shows as unfinished.
@@ -45,13 +51,22 @@ function stageStatus(stage: StageView | undefined): StageStatus {
   return stage.status === 'failed' && stage.error?.kind === 'interrupted' ? 'waiting' : stage.status;
 }
 
-export function phases(r: RunView): PhaseView[] {
+export function phases(r: RunView, lastSecs: Record<string, number> = {}): PhaseView[] {
+  // A step's weight is the time it took last time; one never timed counts as an average step.
+  const known = r.order.map((name) => lastSecs[name] ?? r.stages[name]?.secs).filter((v): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0);
+  const average = known.length ? known.reduce((a, b) => a + b, 0) / known.length : 1;
+  const weight = (name: string) => {
+    const secs = lastSecs[name] ?? r.stages[name]?.secs;
+    return typeof secs === 'number' && Number.isFinite(secs) && secs > 0 ? secs : average;
+  };
   return PHASES.flatMap((phase) => {
     const segments = r.order
       .filter((stage) => phaseOf(stage, r.order) === phase.id)
-      .map((stage) => ({ stage, status: stageStatus(r.stages[stage]), fraction: r.stages[stage]?.fraction ?? null }));
+      .map((stage) => ({ stage, status: stageStatus(r.stages[stage]), fraction: r.stages[stage]?.fraction ?? null, secs: r.stages[stage]?.secs ?? null }));
     if (!segments.length) return [];
     const done = segments.filter((segment) => segment.status === 'done').length;
+    const expected = segments.reduce((sum, segment) => sum + weight(segment.stage), 0);
+    const worked = segments.reduce((sum, segment) => sum + weight(segment.stage) * (segment.status === 'done' ? 1 : segment.status === 'running' ? (segment.fraction ?? 0) : 0), 0);
     const state = segments.some((segment) => segment.status === 'failed')
       ? 'failed'
       : done === segments.length
@@ -59,8 +74,21 @@ export function phases(r: RunView): PhaseView[] {
         : segments.some((segment) => segment.status === 'running') || done > 0
           ? 'running'
           : 'waiting';
-    return [{ id: phase.id, name: phase.name, total: segments.length, done, state, segments } satisfies PhaseView];
+    return [{
+      id: phase.id, name: phase.name, total: segments.length, done, state, segments, expected,
+      progress: expected ? Math.min(1, worked / expected) : 0,
+      secs: done === segments.length ? segments.reduce((sum, segment) => sum + (segment.secs ?? 0), 0) : null,
+    } satisfies PhaseView];
   });
+}
+
+/** The share of the rail each phase gets: its expected time over the whole, never under `floor` so its name fits. */
+export function phaseShares(ps: PhaseView[], floor = 0.08): number[] {
+  const total = ps.reduce((sum, phase) => sum + (phase.expected ?? phase.total), 0);
+  if (!ps.length || !total) return ps.map(() => 1 / Math.max(1, ps.length));
+  const raw = ps.map((phase) => Math.max(floor, (phase.expected ?? phase.total) / total));
+  const sum = raw.reduce((a, b) => a + b, 0);
+  return raw.map((share) => share / sum);
 }
 
 export function currentPhase(ps: PhaseView[]): PhaseView | null {
@@ -292,7 +320,8 @@ export function summarize(i: {
   else if (kind === 'done') {
     const parts = [`Finished in ${fmtSecs(r.secs) || '0.0s'}`];
     if (i.videoSecs != null) parts.push(`${Math.round(i.videoSecs)} s video`);
-    parts.push(`${r.gates.filter((gate) => gate.ok).length} checks passed`);
+    const passed = r.gates.filter((gate) => gate.ok).length;
+    parts.push(`${passed} of ${r.gates.length} checks passed`);
     text = parts.join(' · ');
   } else text = 'Idle';
 

@@ -14,6 +14,7 @@
   import ShortcutSheet from './components/ShortcutSheet.svelte';
   import Sidebar from './components/Sidebar.svelte';
   import StatusBar from './components/StatusBar.svelte';
+  import TasksPopover from './components/TasksPopover.svelte';
   import Toasts from './components/Toasts.svelte';
 
   onMount(() => {
@@ -61,6 +62,9 @@
 {/if}
 {#if commands.open}
   <CommandPalette />
+{/if}
+{#if shell.tasksOpen}
+  <TasksPopover />
 {/if}
 <Toasts />
 

@@ -473,7 +473,7 @@ test.describe('app shell', () => {
     await tasks.click();
     const pop = page.getByRole('dialog', { name: 'Background tasks' });
     await expect(pop).toBeVisible();
-    await expect(pop).toContainText(/Nothing is running|Running|Paused/);
+    await expect(pop).toContainText(/Nothing is running|Running|Finished today/);
     await page.keyboard.press('Escape');
     await expect(pop).toBeHidden();
     await expect(tasks).toBeFocused();
@@ -685,8 +685,210 @@ test.describe('review', () => {
   });
 });
 
+// A run that is going, shown to the page without the mock starting one (the files that start runs own the mock's run
+// folder): its place in /api/runs, its event stream, and the time each step took the last time.
+const STEPS = { ingest: 10, picture: 60, graphics: 20, render: 10 }; // one step per phase: Cut, Look & sound, Package, Deliver
+const envelope = (data: unknown) => ({ rushes_json: 1, command: 'mock', ok: true, data, error: null, warnings: [] });
+interface FakeRun { run_id: string; state: string; take: string; profile: string; started: number; ended: number | null; events_run: string | null; last_event: null }
+async function fakeRuns(page: Page, take: string, list: () => FakeRun[]) {
+  const t0 = Date.now() / 1000 - 30;
+  await page.route(/\/api\/runs(\?|$)/, (route) => route.fulfill({ json: envelope(list()) }));
+  await page.route(new RegExp(`/api/takes/${take}/status`), (route) =>
+    route.fulfill({ json: envelope({ schema: 'rushes.status/1', take, profile: 'talking-head', stages: Object.fromEntries(Object.entries(STEPS).map(([name, secs]) => [name, { status: 'done', secs }])) }) }));
+  await page.routeWebSocket(new RegExp(`/api/events/${take}`), (socket) => {
+    const events = [
+      { type: 'run_start', stage: null, stages: Object.keys(STEPS), take, profile: 'talking-head', outdir: '.' },
+      { type: 'start', stage: 'ingest', layer: 'source', index: 0, of: 4 },
+      { type: 'done', stage: 'ingest', cache: 'miss', secs: 10 },
+      { type: 'start', stage: 'picture', layer: 'picture', index: 1, of: 4 },
+      { type: 'progress', stage: 'picture', fraction: 0.5, piece: null, pieces: null, message: null },
+    ];
+    events.forEach((event, seq) => socket.send(JSON.stringify({ schema: 'rushes.event/1', run: 'fake-events', seq, t: t0 + seq, ...event })));
+  });
+  return t0;
+}
+const going = (take: string, started: number, over: Partial<FakeRun> = {}): FakeRun => ({ run_id: `fake-${take}`, state: 'running', take, profile: 'talking-head', started, ended: null, events_run: 'fake-events', last_event: null, ...over });
+
+test.describe('run', () => {
+  test.use({ viewport: { width: 1920, height: 1080 } });
+  const open = async (page: Page) => {
+    let t0 = 0;
+    t0 = await fakeRuns(page, 'sample-take', () => [going('sample-take', t0)]);
+    await page.goto('#/take/sample-take/talking-head/run');
+    await expect(page.locator('.phases li.running')).toBeVisible();
+  };
+
+  test('the head is one 28 px line and a quiet one: phase, step, time elapsed and time left; no card around it', async ({ page }) => {
+    await open(page);
+    const strip = page.locator('.status-strip');
+    await expect(strip.locator('h1')).toHaveText('Planning the picture');
+    expect(await strip.locator('h1').evaluate((el) => getComputedStyle(el).fontSize)).toBe('28px');
+    await expect(strip.locator('.sub')).toHaveText(/^Look & sound\s*step 2 of 4\s*\d:\d\d elapsed\s*(about \d+ min left|less than 2 min left|estimating…)\s*$/);
+    expect(await strip.locator('.sub').evaluate((el) => getComputedStyle(el).fontSize)).toBe('13px');
+    expect(await strip.evaluate((el) => { const s = getComputedStyle(el); return [s.borderTopWidth, s.backgroundColor, s.boxShadow]; })).toEqual(['0px', 'rgba(0, 0, 0, 0)', 'none']);
+  });
+
+  test('the phase rail: four columns as wide as their expected time (10/60/20/10), 4 px bars, steps on focus', async ({ page }) => {
+    await open(page);
+    const columns = page.getByRole('list', { name: 'Phases' }).getByRole('listitem');
+    await expect(columns).toHaveCount(4);
+    const widths = await columns.evaluateAll((els) => els.map((el) => el.getBoundingClientRect().width));
+    const all = widths.reduce((a, b) => a + b, 0);
+    [0.1, 0.6, 0.2, 0.1].forEach((share, i) => expect(Math.abs(widths[i] / all - share)).toBeLessThanOrEqual(0.02));
+    expect(await page.locator('.phases .bar').evaluateAll((els) => els.map((el) => el.getBoundingClientRect().height))).toEqual([4, 4, 4, 4]);
+    // done is full, the current one is half way by time, the rest are empty
+    const fill = await page.locator('.phases .bar').evaluateAll((els) => els.map((el) => Math.round((el.firstElementChild!.getBoundingClientRect().width / el.getBoundingClientRect().width) * 100)));
+    expect(fill).toEqual([100, 50, 0, 0]);
+    await expect(columns.nth(0)).toContainText(/Cut\s*1 of 1\s*10s/);
+    await columns.nth(1).getByRole('button').focus();
+    const steps = page.getByRole('group', { name: 'Look and sound: steps' });
+    await expect(steps).toContainText('Planning the picture');
+    await expect(steps).toContainText('50%');
+    await page.keyboard.press('Escape');
+    await expect(steps).toBeHidden();
+  });
+
+  test('the elapsed time ticks every second in tabular numerals: nothing in the head changes width', async ({ page }) => {
+    await open(page);
+    const read = () => page.evaluate(() => {
+      const strip = document.querySelector('.status-strip')!;
+      const elapsed = strip.querySelector<HTMLElement>('.elapsed')!;
+      return { text: elapsed.innerText, elapsed: elapsed.getBoundingClientRect().width, h1: strip.querySelector('h1')!.getBoundingClientRect().width, numeric: getComputedStyle(elapsed).fontVariantNumeric };
+    });
+    const seen = [await read()];
+    for (let i = 0; i < 5; i++) {
+      await page.waitForTimeout(1000);
+      seen.push(await read());
+    }
+    expect(new Set(seen.map((s) => s.text)).size).toBeGreaterThanOrEqual(5);
+    expect(new Set(seen.map((s) => s.elapsed)).size).toBe(1);
+    expect(new Set(seen.map((s) => s.h1)).size).toBe(1);
+    expect(seen[0].numeric).toContain('tabular-nums');
+  });
+
+  test('dark mode: nothing on the run screen is blue or purple; colour is only success, warning, danger', async ({ page }) => {
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await open(page);
+    await page.getByRole('button', { name: 'Details' }).click(); // the steps and the lanes too
+    await expect(page.getByLabel('Pipeline stages')).toBeVisible();
+    const media = await page.getByLabel('Live frame').boundingBox();
+    const shot = (await page.screenshot()).toString('base64');
+    const found = await page.evaluate(async ({ png, skip }) => {
+      const bitmap = await createImageBitmap(new Blob([Uint8Array.from(atob(png), (c) => c.charCodeAt(0))], { type: 'image/png' }));
+      const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+      const ctx = canvas.getContext('2d')!;
+      ctx.drawImage(bitmap, 0, 0);
+      const { data, width, height } = ctx.getImageData(0, 0, bitmap.width, bitmap.height);
+      const lin = (v: number) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+      const lch = (r: number, g: number, b: number) => {
+        const [R, G, B] = [lin(r / 255), lin(g / 255), lin(b / 255)];
+        const l = Math.cbrt(0.4122214708 * R + 0.5363325363 * G + 0.0514459929 * B);
+        const m = Math.cbrt(0.2119034982 * R + 0.6806995451 * G + 0.1073969566 * B);
+        const s = Math.cbrt(0.0883024619 * R + 0.2817188376 * G + 0.6299787005 * B);
+        const A = 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s;
+        const Bb = 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s;
+        return { c: Math.hypot(A, Bb), h: (Math.atan2(Bb, A) * 180 / Math.PI + 360) % 360 };
+      };
+      // the hues that are allowed to carry colour, read from the tokens themselves
+      const probe = new OffscreenCanvas(1, 1).getContext('2d')!;
+      const allowed = ['--c-success', '--c-warning', '--c-danger', '--c-playhead'].map((name) => {
+        probe.fillStyle = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+        probe.fillRect(0, 0, 1, 1);
+        const [r, g, b] = probe.getImageData(0, 0, 1, 1).data;
+        return lch(r, g, b).h;
+      });
+      const apart = (a: number, b: number) => Math.min(Math.abs(a - b), 360 - Math.abs(a - b));
+      let coloured = 0; let stray = 0; let cool = 0; let example = '';
+      for (let y = 0; y < height; y += 2) {
+        for (let x = 0; x < width; x += 2) {
+          if (skip && x >= skip.x && x < skip.x + skip.width && y >= skip.y && y < skip.y + skip.height) continue;
+          const i = (y * width + x) * 4;
+          const { c, h } = lch(data[i], data[i + 1], data[i + 2]);
+          if (c <= 0.03) continue;
+          coloured++;
+          if (h > 200 && h < 340) cool++;
+          if (!allowed.some((hue) => apart(hue, h) <= 30)) { stray++; example ||= `${x},${y} rgb(${data[i]}, ${data[i + 1]}, ${data[i + 2]}) hue ${Math.round(h)}`; }
+        }
+      }
+      return { coloured, stray, cool, example };
+    }, { png: shot, skip: media });
+    expect(found.example).toBe('');
+    expect(found.cool).toBe(0);
+    expect(found.stray).toBe(0);
+  });
+});
+
+test.describe('background tasks', () => {
+  test.use({ viewport: { width: 1920, height: 1080 } });
+
+  test('Ctrl+9 lists a run started from another project within a second: phase, bar, times, pause and cancel', async ({ page }) => {
+    let list: FakeRun[] = [];
+    let t0 = 0;
+    t0 = await fakeRuns(page, 'obs-take', () => list);
+    const posts: string[] = [];
+    await page.route(/\/api\/runs\/fake-obs-take\/(pause|resume|cancel)$/, (route) => {
+      const action = route.request().url().split('/').pop()!;
+      posts.push(action);
+      list = [going('obs-take', t0, action === 'cancel' ? { state: 'cancelled', ended: Date.now() / 1000 } : { state: action === 'pause' ? 'paused' : 'running' })];
+      return route.fulfill({ json: envelope(list[0]) });
+    });
+    await review(page);
+    const pop = page.getByRole('dialog', { name: 'Background tasks' });
+    // the run starts in the other project; the popover is asked for the moment after
+    list = [going('obs-take', t0)];
+    await page.keyboard.press('Control+9');
+    const row = pop.locator('.task[data-run="fake-obs-take"]');
+    await expect(row).toBeVisible({ timeout: 1000 });
+    await expect.poll(async () => (await pop.boundingBox())!.width).toBe(360); // once it has come in
+    expect((await row.boundingBox())!.height).toBe(48);
+    await expect(row.locator('.meta')).toHaveText('Look & sound · Planning the picture');
+    await expect(row.locator('.time')).toHaveText(/^\d:\d\d( · (~\d+ min|under 1 min) left)?$/);
+    const bar = row.getByRole('progressbar');
+    await expect(bar).toHaveAttribute('aria-valuenow', '40'); // 10 s of 100 done, and half of the 60 s step
+    expect(await bar.evaluate((el) => el.getBoundingClientRect().height)).toBe(2);
+    // the sidebar counts it too
+    await expect(page.getByRole('button', { name: 'Tasks: 1 running' })).toBeVisible();
+
+    await row.getByRole('button', { name: /^Pause / }).click();
+    await expect(row).toHaveAttribute('data-state', 'paused');
+    await row.getByRole('button', { name: /^Resume / }).click();
+    await expect(row).toHaveAttribute('data-state', 'running');
+    // cancel asks first, in the row; Escape takes the question back and leaves the popover open
+    await row.getByRole('button', { name: /^Cancel / }).click();
+    await expect(row).toContainText('Cancel this run?');
+    await page.keyboard.press('Escape');
+    await expect(row).not.toContainText('Cancel this run?');
+    await expect(pop).toBeVisible();
+    await row.getByRole('button', { name: /^Cancel / }).click();
+    await row.getByRole('button', { name: 'Cancel run' }).click();
+    expect(posts).toEqual(['pause', 'resume', 'cancel']);
+    // over, it stays in the list for the day
+    await expect(row).toHaveAttribute('data-state', 'cancelled');
+    await expect(row).toContainText(/Cancelled just now/);
+    await expect(row.getByRole('button', { name: 'Open video' })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(pop).toBeHidden();
+  });
+
+  test('a run that finished today stays listed with Review and Open video', async ({ page }) => {
+    const now = Date.now() / 1000;
+    await fakeRuns(page, 'obs-take', () => [going('sample-take', now - 400, { state: 'done', ended: now - 300 }), going('obs-take', now - 2 * 86400, { state: 'done', ended: now - 86400 - 60 })]);
+    await home(page);
+    await page.getByRole('button', { name: /^Tasks/ }).click();
+    const pop = page.getByRole('dialog', { name: 'Background tasks' });
+    await expect(pop.locator('.task')).toHaveCount(1);
+    const row = pop.locator('.task[data-run="fake-sample-take"]');
+    await expect(row).toContainText('Finished 5 min ago');
+    await expect(row.getByRole('button', { name: 'Open video' })).toBeVisible();
+    await row.getByRole('button', { name: 'Review' }).click();
+    await expect(page).toHaveURL(/\/take\/sample-take\/talking-head\/review$/);
+    await expect(pop).toBeHidden();
+  });
+});
+
 test.describe('motion', () => {
   const cases: { name: string; selector: string; open: Key; close: Key }[] = [
+    { name: 'the tasks popover', selector: '[role="dialog"][aria-label="Background tasks"]', open: { key: '9', ctrlKey: true }, close: { key: 'Escape' } },
     { name: 'the command palette', selector: '[role="dialog"][aria-label="Command palette"]', open: { key: 'k', ctrlKey: true }, close: { key: 'k', ctrlKey: true } },
     { name: 'the shortcut sheet', selector: '[role="dialog"][aria-label="Keyboard shortcuts"]', open: { key: '?', shiftKey: true }, close: { key: 'Escape' } },
   ];

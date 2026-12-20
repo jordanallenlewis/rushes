@@ -29,21 +29,13 @@
       .sort((a, b) => Number(b.live) - Number(a.live) || b.at - a.at || a.take.localeCompare(b.take))
       .slice(0, RECENT),
   );
-  const tasks = $derived(shell.running.map((r) => ({ id: r.run_id, take: r.take, profile: r.profile, name: projectName(r.take, shell.takes.find((t) => t.take === r.take)?.runs.find((x) => x.profile === r.profile) as RunRow | undefined).name, state: r.state === 'paused' ? 'Paused' : 'Running' })));
+  const going = $derived(shell.running.length);
   const paletteKeys = showKeys('Mod+K')[0];
+  const tasksKeys = showKeys('Mod+9')[0];
 
-  let foot = $state<HTMLElement>();
   onMount(() => shell.watch());
-  function outside(e: PointerEvent) {
-    if (shell.tasksOpen && foot && !foot.contains(e.target as Node)) shell.tasksOpen = false;
-  }
-  function key(e: KeyboardEvent) {
-    if (shell.tasksOpen && e.key === 'Escape') { e.stopPropagation(); shell.tasksOpen = false; foot?.querySelector<HTMLElement>('.tasks')?.focus(); }
-  }
   const onProjects = $derived(app.route.view === 'takes' || (!app.route.take && app.route.view !== 'new' && app.route.view !== 'settings' && app.route.view !== 'setup'));
 </script>
-
-<svelte:window onpointerdown={outside} onkeydown={key} />
 
 {#snippet nav(sheet: boolean)}
   <nav aria-label={sheet ? 'Mobile' : 'Main'}>
@@ -70,24 +62,10 @@
   </div>
   <button class="row find" data-command="palette.toggle" aria-label="Search or run a command" title={shell.rail ? `Search or run a command (${paletteKeys})` : undefined} onclick={() => commands.toggle()}><Icon name="search" /><span class="txt">Search</span><kbd class="kbd txt">{paletteKeys}</kbd></button>
   {@render nav(false)}
-  <div class="foot" bind:this={foot}>
-    <button class="row tasks" data-command="tasks.open" aria-haspopup="dialog" aria-expanded={shell.tasksOpen} aria-label="Tasks: {tasks.length ? `${tasks.length} running` : 'nothing running'}" title={shell.rail ? 'Tasks' : undefined} onclick={() => (shell.tasksOpen = !shell.tasksOpen)}>
-      <Icon name="tasks" /><span class="txt">Tasks</span>{#if tasks.length}<span class="count num">{tasks.length}</span>{/if}
+  <div class="foot">
+    <button class="row tasks" data-command="tasks.open" aria-haspopup="dialog" aria-expanded={shell.tasksOpen} aria-label="Tasks: {going ? `${going} running` : 'nothing running'}" title="Background tasks ({tasksKeys})" onclick={() => (shell.tasksOpen = !shell.tasksOpen)}>
+      <Icon name="tasks" /><span class="txt">Tasks</span>{#if going}<span class="count num">{going}</span>{/if}
     </button>
-    {#if shell.tasksOpen}
-      <div class="tasks-pop popover" role="dialog" aria-label="Background tasks">
-        <h2 class="label">Running now</h2>
-        {#if tasks.length}
-          <ul>
-            {#each tasks as t (t.id)}
-              <li><button class="row" onclick={() => { shell.tasksOpen = false; app.go({ view: 'run', take: t.take, profile: t.profile }); }}><i class="dot {t.state === 'Paused' ? 'warning' : 'live'}" aria-hidden="true"></i><span class="txt">{t.name}</span><span class="state">{t.state}</span></button></li>
-            {/each}
-          </ul>
-        {:else}
-          <p class="none">Nothing is running. A run you start keeps going here while you work on something else.</p>
-        {/if}
-      </div>
-    {/if}
   </div>
 </aside>
 
@@ -120,11 +98,6 @@
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .foot { position: relative; flex: none; margin-top: var(--s-2); padding-top: var(--s-4); border-top: 1px solid var(--c-line); }
   .count { flex: none; min-width: 18px; padding: 0 var(--s-2); border-radius: var(--r-xs); background: var(--c-hover); color: var(--c-text); font-size: var(--fs-micro); line-height: 18px; text-align: center; }
-  .tasks-pop { position: fixed; z-index: 60; left: var(--s-4); bottom: calc(var(--h-sm) + var(--s-6)); width: 320px; padding: var(--s-4); }
-  .tasks-pop .label { margin-top: var(--s-2); }
-  .tasks-pop ul { list-style: none; margin: 0; padding: 0; }
-  .tasks-pop .state { flex: none; color: var(--c-muted); font-size: var(--fs-sm); }
-  .tasks-pop .none { margin: 0; padding: var(--s-2) var(--s-4) var(--s-4); color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); }
   /* the rail: icons only, centred in 52 px */
   .rail { padding-right: var(--s-3); padding-left: var(--s-3); }
   .rail .txt, .rail .label, .rail .recent { display: none; }
@@ -138,8 +111,6 @@
     nav, .recent { gap: var(--s-4); }
     .row { height: var(--h-touch); }
     .find { margin-bottom: var(--s-4); }
-    .tasks-pop { bottom: calc(var(--h-touch) + var(--s-6)); }
-    .tasks-pop ul { display: grid; gap: var(--s-4); }
   }
   @media (max-width: 600px) { .sidebar { display: none; } }
   /* the native macOS window draws its three window buttons over this row */

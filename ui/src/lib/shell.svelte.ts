@@ -56,6 +56,8 @@ class Shell {
   lastMessage = $state<string | null>(null);
   takes = $state.raw<Take[]>([]);
   running = $state.raw<Run[]>([]);
+  /** Every run the server knows of, going or over: the tasks popover lists the day's. */
+  runs = $state.raw<Run[]>([]);
   tasksOpen = $state(false);
   /** What the open view puts into the project's chrome: its own actions in the toolbar, the inspector's Item tab. */
   slots = $state.raw<{ actions?: Snippet; item?: Snippet }>({});
@@ -116,7 +118,10 @@ class Shell {
   async refresh(): Promise<void> {
     const [takes, runs] = await Promise.allSettled([app.client.takes(), app.client.runs()]);
     if (takes.status === 'fulfilled') this.takes = takes.value;
-    if (runs.status === 'fulfilled') this.running = runs.value.filter((r) => r.state === 'running' || r.state === 'paused');
+    if (runs.status === 'fulfilled') {
+      this.runs = runs.value;
+      this.running = runs.value.filter((r) => r.state === 'running' || r.state === 'paused');
+    }
   }
   watch(every = 5000): () => void {
     if (!this.users++) {

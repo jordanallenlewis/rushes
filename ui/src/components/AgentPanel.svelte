@@ -123,10 +123,12 @@
           {#each c.candidates as cand (cand.id)}
             <div class="cand">
               {#if preview(cand.preview)}<img src={preview(cand.preview)} alt="" />{/if}
-              <b>{cand.label}</b>
-              {#if cand.score != null}<span class="score num"><i style="width:{Math.round(cand.score * 100)}%"></i>{Math.round(cand.score * 100)}</span>{/if}
-              {#if cand.evidence}<small>{cand.evidence}</small>{/if}
-              <button class="btn sm" onclick={() => pick(c.id, cand)}>Pick this instead</button>
+              <div class="what">
+                <b>{cand.label}</b>
+                {#if cand.score != null}<span class="score num" role="meter" aria-label="Score of {cand.label}" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(cand.score * 100)}><span class="meter"><i style="width:{Math.round(cand.score * 100)}%"></i></span>{Math.round(cand.score * 100)}</span>{/if}
+                {#if cand.evidence}<small>{cand.evidence}</small>{/if}
+              </div>
+              <button class="btn" aria-label="Pick this: {cand.label}" onclick={() => pick(c.id, cand)}>Pick this</button>
             </div>
           {/each}
         </div>
@@ -226,16 +228,20 @@
   .quiet { color: var(--c-muted); font-size: var(--fs-sm); }
   .queue { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
   .queue li { display: flex; flex-direction: column; padding: 8px 10px; border-left: 2px solid var(--c-line); }
-  .deciding { padding: 12px; border-radius: var(--r-md); border: 1px solid var(--c-muted); background: var(--c-raised); }
+  /* the choice the agent is weighing: one row per candidate, its score as a bar, and a plain button to overrule */
+  .deciding { padding: var(--s-5); border-radius: var(--r-md); border: 1px solid var(--c-line); }
   .deciding h3 { margin-top: 0; }
   .q { font-weight: 600; }
-  .crit { color: var(--c-muted); font-size: var(--fs-sm); margin-bottom: 8px; }
-  .cands { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-  .cand { display: flex; flex-direction: column; gap: 6px; padding: 8px; border-radius: var(--r-sm); background: var(--c-surface); border: 1px solid var(--c-line); }
-  .cand img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: var(--r-sm); }
+  .crit { color: var(--c-muted); font-size: var(--fs-sm); margin-bottom: var(--s-4); }
+  .cands { display: grid; }
+  .cand { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--s-2) var(--s-5); padding: var(--s-4) 0; border-top: 1px solid var(--c-line); }
+  .cand:last-child { padding-bottom: 0; }
+  .cand img { grid-column: 1 / -1; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: var(--r-sm); }
+  .cand .what { display: grid; gap: var(--s-1); min-width: 0; }
   .cand small { color: var(--c-muted); font-size: var(--fs-sm); }
-  .score { position: relative; display: flex; align-items: center; gap: 6px; font-size: var(--fs-sm); color: var(--c-muted); }
-  .score i { height: 4px; border-radius: var(--r-xs); background: var(--c-muted); }
+  .score { display: flex; align-items: center; gap: var(--s-4); font-size: var(--fs-sm); color: var(--c-muted); }
+  .meter { flex: 1; height: 4px; background: var(--c-line); }
+  .meter i { display: block; height: 100%; background: var(--c-text); }
   .ask { padding: 10px; border-radius: var(--r-sm); background: var(--c-raised); border: 1px solid var(--c-line); margin-bottom: 8px; }
   .ask p { display: flex; gap: 6px; align-items: flex-start; font-weight: 500; }
   .ask small { color: var(--c-muted); display: block; margin: 4px 0 8px; }
