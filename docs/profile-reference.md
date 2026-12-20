@@ -421,6 +421,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `source` | string | `auto`, `screen`, `camera` | Main picture type. Auto checks each piece for stable, sharp UI detail and leaves uncertain footage as camera. Choose screen or camera to override detection. A separate camera file or picture.layout set to pip always makes the main recording a screen. |
 | `reframe` | string | `auto`, `off` | Screen layouts: auto removes stable browser/OS chrome and follows readable cursor, changed-region, OCR and transcript salience with held framings and eased pans; off leaves screen framing unchanged. |
 | `max_zoom` | number | 1..4 | Largest absolute screen zoom. Auto also clamps this for source resolution; 2.5 is intended for 4K screen captures, which tolerate more upscale than camera footage. |
+| `max_upscale` | number | 1..2 | High-DPI screen sources only (at least 3840x2160): the zoom may go past max_zoom's cap up to this upscale past the source resolution (zoom / headroom), so a small panel fills more of the frame instead of a sparse view. 1.0 = never past max_zoom's cap. Lower sources keep the resolution clamp alone. |
 | `crop_chrome` | boolean |  | Crop stable browser tab/address/bookmark bars, window title bars and OS taskbars before choosing the salient screen region. The crop keeps the source/output aspect inside the detected content rectangle. |
 
 ## [moves]

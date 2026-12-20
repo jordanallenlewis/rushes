@@ -104,7 +104,10 @@ The main source file is a stage input, so a changed screen recording invalidates
   gate and tightens only as far as needed inside its first region. There are at most five extra region
   evaluations and no extra OCR pass. The absolute zoom is capped by `screen.max_zoom` (2.5x by default) and scaled
   down for sources below 4K; if the cap cannot reach the target, the best framing is kept and `work/screen.json`
-  records a warning instead of failing moves.
+  records a warning instead of failing moves. On a high-DPI source (at least 3840x2160) the cap is at least
+  headroom x `screen.max_upscale` (1.3 by default, #485): a 4K screen on a 1080p master may zoom to 2.6x, a small
+  upscale that reads better than a sparse view of a small panel. `1.0` keeps the `screen.max_zoom` cap; sources
+  below 4K never get it. `work/screen.json` `zoom_cap` records the cap used.
 - Identical consecutive samples collapse to one held framing. A different target produces a short eased pan only
   when its score is clearly better than the held crop rescored on that same current frame; a large page change takes
   the new target directly. The minimum interval remains about four seconds, and the camera never continuously wanders.

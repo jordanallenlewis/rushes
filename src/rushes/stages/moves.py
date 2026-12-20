@@ -56,6 +56,8 @@ SCREEN_CHROME_SAMPLES = 7
 SCREEN_REFLOW_S = 4.0
 SCREEN_TRANSITION_S = 0.8
 SCREEN_TEXT_SHARE = 0.012
+HIGH_DPI = (3840, 2160)  # a screen source at least this large may upscale a little past the zoom cap (screen.max_upscale)
+MAX_SCREEN_ZOOM = 4.0  # the largest screen zoom at all (screen.max_zoom's own limit)
 
 
 def _read(ctx: Ctx, name: str):  # noqa: ANN202
@@ -583,7 +585,10 @@ def screen_plan(
     base["ocr_engine"] = "tesseract" if "tesseract" in engines else "heuristic"
     chrome_scale = max(pw / max(1, proxy_rect[2]), ph / max(1, proxy_rect[3]))
     quality_cap = max(1.0, base["max_zoom"] * min(1.0, src[0] / 3840, src[1] / 2160))
+    if src[0] >= HIGH_DPI[0] and src[1] >= HIGH_DPI[1]:  # #485: a small capped upscale past it on high-DPI sources
+        quality_cap = max(quality_cap, min(MAX_SCREEN_ZOOM, head * float(ctx.p("screen.max_upscale", 1.3))))
     max_zoom = max(chrome_scale, quality_cap)
+    base["zoom_cap"] = round(max_zoom, 6)
     planned = []
     prev_gray = None
     held_by_piece: dict[int, dict] = {}
