@@ -254,6 +254,18 @@ def _layout(src, avoid, plats=PLATS):
     return sb, band["top"], place_overlays(src, MASTER, W, H, sb, band["top"], avoid=avoid)
 
 
+def test_text_cards_sharing_an_insert_take_different_corners_or_are_left_out():
+    full, low = (0.0, 0.0, 1.0, 1.0), (0.0, 0.5, 0.25, 0.5)
+    src = [_ov("a", "broll", full, z=5), _ov("b", "broll", full, z=5)]
+    src += [_ov(f"t{n}", "graphic", low, text_px=30.0) for n in range(3)]
+    sb, band_top, placed = _layout(src, None)
+    cards = [p for p in placed if p["id"].startswith("t")]
+    assert len({p["px"][1] for p in cards if p["px"]}) == len([p for p in cards if p["px"]])
+    assert all(p["px"] or p["skipped"] for p in cards) and cards[0]["px"]
+    gates, info = layout_gates(placed, sb, band_top, None)
+    assert all(gates.values()), info
+
+
 @settings(max_examples=400, deadline=None)
 @given(
     ovs=st.lists(

@@ -9,8 +9,8 @@ them in half or drop them, so the Short lays each one out again instead of cropp
   their side and sit in the free zone nearest their own band (top or bottom half of the master).
 - **Full-frame inserts** (B-roll, a screen): fill the width in their own zone, the largest free stretch between the top
   safe zone and the captions that is clear of the face and of what else shows. They never cover the face. A text card
-  shown with an insert that has no room beside it sits in the insert's corner (``host``) when it covers at most
-  ``HOST_MAX`` of it.
+  shown with an insert that has no room beside it sits in a free corner of the insert (``host``) when it covers at
+  most ``HOST_MAX`` of it.
 - **The presenter cut-out** (camera card) is left out: the Short's own picture already is the presenter, face-centred.
   Without a face track it is re-placed like any other small overlay.
 - **Anything else** (a picture, a callout without text): scaled like the picture, capped at ``OVERLAY_MAX_W`` of the safe
@@ -136,6 +136,25 @@ def place_overlays(
         y = min(max(y, _up(y0)), _down(floor - h))
         placed[i] = {**o, "px": (int(x), int(y), int(w), int(h)), **extra}
 
+    def inside_all(hosts: list[dict], xy: tuple[int, int], w: int, h: int) -> bool:
+        """Inside every insert that shows while the card does (inserts may follow one another)."""
+        return all(_inside((*xy, w, h), p["px"]) for p in hosts)
+
+    def clear(xy: tuple[int, int], w: int, h: int, t0: float, t1: float) -> bool:
+        """No other card already sits there meanwhile: two cards can share one insert."""
+        x, y = xy
+        return not any(
+            p["px"]
+            and not p.get("insert")
+            and p["out0"] < t1
+            and t0 < p["out1"]
+            and x < p["px"][0] + p["px"][2] + GAP
+            and p["px"][0] < x + w + GAP
+            and y < p["px"][1] + p["px"][3] + GAP
+            and p["px"][1] < y + h + GAP
+            for p in placed.values()
+        )
+
     def is_insert(o: dict) -> bool:
         b = o.get("box") or {}
         return o.get("text_px") is None and float(b.get("w", 1)) >= 0.98 and float(b.get("h", 1)) >= 0.98
@@ -196,12 +215,12 @@ def place_overlays(
                         continue
                     x = hx + GAP // 2 if left else hx + hw - w - GAP // 2
                     x = min(max(x, x0), x1 - w)  # the insert may reach past the safe width, the card stays inside it
-                    y = hy + GAP // 2 if top else hy + hh - h - GAP // 2
-                    x, y = _up(x), _up(y)
-                    if all(  # inside every insert that shows while it does (inserts may follow one another)
-                        a <= x and b <= y and x + w <= a + c and y + h <= b + d for a, b, c, d in (p["px"] for p in hosts)
-                    ):
-                        placed[i] = {**o, "px": (int(x), int(y), int(w), int(h)), "host": h_["id"], "short_text_px": tp * s}
+                    corners = [hy + GAP // 2, hy + hh - h - GAP // 2]
+                    spots = [(_up(x), _up(y)) for y in (corners if top else corners[::-1])]
+                    spot = next((xy for xy in spots if inside_all(hosts, xy, w, h) and clear(xy, w, h, t0, t1)), None)
+                    if spot:
+                        px = (int(spot[0]), int(spot[1]), int(w), int(h))
+                        placed[i] = {**o, "px": px, "host": h_["id"], "short_text_px": tp * s}
                         break
                 else:
                     skip(i, o, "no room for it at a readable size clear of the face and the other overlays")
