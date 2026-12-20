@@ -421,6 +421,8 @@ class Ctx:
     # ``park(why)``: a context manager the runner sets for a running stage that waits for something outside the run (a
     # GPU another run holds, ``rushes.lease``); the stage gives up its lane slot and memory claim meanwhile
     park: Callable[[str], contextlib.AbstractContextManager] | None = field(default=None, repr=False)
+    # set while ``finished_key`` checks a finished stage's record: the engine that record names, for ``key_values``
+    chosen_engine: str | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         """Per-take profile values (edits.json ``profile``, written by ``rushes feedback apply`` or by hand) are
@@ -547,6 +549,79 @@ def _engine_fp(ctx: Ctx, st: Stage) -> str | None:
         return f"{fp}:{json.dumps(changed, sort_keys=True)}" if changed else fp
     except RushesError as e:
         return f"unavailable:{e.kind}"
+
+
+def _engine_choice(ctx: Ctx, st: Stage) -> dict[str, Any] | None:
+    """What ``_engine_fp`` decided from the devices in front, recorded as ``chosen`` when the stage is done: the engine,
+    its backend (the kind of device), its backend material (precision) and the resolved ``"auto"`` params (model)."""
+    from .engines.ports import PERFORMANCE_MATERIAL, engine_cache_material  # noqa: PLC0415
+
+    if not engine_in_use(ctx, st):
+        return None
+    try:
+        bound = ctx.engines.select(st.engine, probe=True)
+        material = engine_cache_material(bound.engine, bound.backend)
+        return {
+            "engine": bound.manifest.id,
+            "backend": bound.backend,
+            "material": {k: v for k, v in material.items() if k not in PERFORMANCE_MATERIAL},
+            "params": bound.resolved_changes(ctx),
+        }
+    except RushesError:
+        return None
+
+
+def finished_key(ctx: Ctx, st: Stage, record: dict) -> str | None:
+    """The recorded key of a finished stage while its result still stands, else None. The devices in front decide
+    ``"auto"`` values, so a key computed now changes when a worker comes or goes. Here the recorded choice
+    (``_engine_choice``) stands in for them, and everything else is as it is now: engine version and weights, stage
+    code, inputs, settings. Asks no worker anything."""
+    chosen = record.get("chosen")
+    if record.get("status") != "done" or not record.get("key") or not chosen or not engine_in_use(ctx, st):
+        return None
+    from .engines import builtin_ports  # noqa: PLC0415
+    from .engines.ports import material_fingerprint, port  # noqa: PLC0415
+
+    builtin_ports()
+    eng = port(st.engine or "").engines().get(chosen["engine"])
+    if eng is None:
+        return None
+    material = {**chosen["material"], **getattr(eng, "code_material", {})}
+    fp = material_fingerprint(eng.manifest, chosen["backend"], material)
+    if chosen["params"]:
+        fp = f"{fp}:{json.dumps(chosen['params'], sort_keys=True)}"
+    view = ctx.for_stage(st.name)
+    view.chosen_engine = chosen["engine"]
+    return record["key"] if cache_key(view, st, fp) == record["key"] else None
+
+
+def _standing(ctx: Ctx, stages: dict[str, Stage], names: list[str], deps: dict[str, set[str]]) -> set[str]:
+    """The engine stages of this run that will not run: finished (``finished_key``), their outputs in place, and every
+    stage they depend on in this run finished or skipped too (one that runs again may change their input)."""
+    records = load_state(ctx)["stages"]
+    skip = ctx.p("stages.skip") or []
+    memo: dict[str, bool] = {}
+
+    def finished(n: str) -> bool:
+        st, rec = stages[n], records.get(n) or {}
+        outputs = [ctx.outdir / o for o in [*st.outputs, *(rec.get("made") or [])]]
+        try:
+            return (
+                rec.get("status") == "done"
+                and all(p.exists() for p in outputs)
+                and not any(stale_reason(ctx.outdir / o) for o in st.outputs)
+                and all(stands(d) for d in deps.get(n, ()))
+                and (finished_key(ctx, st, rec) or cache_key(ctx, st)) == rec.get("key")
+            )
+        except (OSError, RushesError):  # an input that cannot be read: the stage itself reports it
+            return False
+
+    def stands(n: str) -> bool:
+        if n not in memo:
+            memo[n] = n in skip or finished(n)
+        return memo[n]
+
+    return {n for n in names if (records.get(n) or {}).get("chosen") and stands(n)}
 
 
 def _file_id(p: Path) -> list[int] | None:
@@ -794,7 +869,7 @@ def mark(ctx: Ctx, name: str, status: str, **info: Any) -> None:
         st = load_state(ctx)
         s = st["stages"].setdefault(name, {})
         s.pop("planned_key", None)  # set again only by a run whose result is keyed by a fallback (run_stage)
-        for attr in ("title", "detail", "reportable", "failed_checks", "qa_inputs", "frames_on", "notices"):
+        for attr in ("title", "detail", "reportable", "failed_checks", "qa_inputs", "frames_on", "notices", "chosen"):
             s.pop(attr, None)
         s.update(status=status, at=now(), **info)
         st["history"].append(
@@ -846,8 +921,8 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
             st.idle(ctx)
         ctx.events.done("skip", note="stages.skip")
         return True
-    key = cache_key(ctx, st)
     prev = load_state(ctx)["stages"].get(st.name, {})
+    key = finished_key(ctx, st, prev) or cache_key(ctx, st)  # finished work stays finished, whatever devices are here now
     # a result made by a local fallback while the planned remote worker was busy is keyed by what ran; it stands for
     # the planned key as long as that worker is still busy (no CPU re-run per run), and is redone once it is free
     if prev.get("planned_key") == key and prev.get("key") != key and _planned_worker_busy(ctx, st):
@@ -930,6 +1005,8 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
         if ran is not None or frames_on is not None:  # key a fallback by what ran
             info = {**info, "planned_key": key}
             key = cache_key(ctx, st, ran, frames_on=frames_on)
+        elif chosen := _engine_choice(ctx, st):  # a fallback has none: it is redone once its device is free
+            info = {**info, "chosen": chosen}
         mark(ctx, st.name, "done", key=key, secs=secs, inputs=_run_inputs(ctx, st), **info)
         _record_produced(ctx, st.name, key, before, st)
         if st.share:
@@ -1496,7 +1573,9 @@ def _run(
     ctx._shared.pop("utilization_warning", None)
     lease.open_run(ctx)  # held until the run lock goes (``_release_when_done``), across a QA repair re-run too
     try:
-        plans = preflight_plan(ctx, stages, names)
+        # a finished stage needs no device: a missing worker or model never stops the run over it
+        done = set() if force else _standing(ctx, stages, names, deps)
+        plans = preflight_plan(ctx, stages, [n for n in names if n not in done])
     except RushesError as e:
         plans = ctx._shared.get("stage_plan") or {}
         ctx.failed = e.stage or next(iter(plans), names[0] if names else None)

@@ -108,6 +108,9 @@ machine without any GPU:
 - A worker that is unreachable or refuses the token is logged once (`remote: worker not used (...); ... run locally`)
   and the run stays on this machine.
 - The stage cache key records the same choice (a busy worker keeps its key from its last known health answer).
+- A finished stage stays finished when the worker goes away or comes back: its record keeps the engine, backend,
+  precision and model that were chosen (`chosen` in `state.json`), and a later run uses that record while the engine
+  version, the inputs and your settings are the same. To redo a stage on a worker that appeared later, use `--force`.
 - When the worker is busy and the stage falls back to this machine (possibly to another engine, when the worker's
   engine cannot run here), the result is keyed by what actually ran, and the state record keeps the planned key as
   `planned_key`. While the worker stays busy (a gate answers 503, or the worker's health says `busy` because its

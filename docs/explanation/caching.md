@@ -39,6 +39,18 @@ GPU and CPU kernels can differ in the last bits, so a key holds the backend **cl
 run on another NVIDIA card reuses results, a CPU fallback does not. A machine whose "auto" resolves to another model
 (a 16 GB GPU picks BiRefNet `portrait`, an 8 GB one `general-lite`) gets another key, never someone else's result.
 
+### Finished work stays finished
+
+Devices come and go: a worker is switched off, a GPU is added. When a stage is done, `state.json` records what was
+decided from the devices present then, under `chosen`: the engine, its backend, its precision and the model behind
+`"auto"`. A later run first checks the stage with that record instead of deciding again. While the engine version, the
+inputs and your settings are the same, the stage is a cache hit and no device is needed for it, so a caption change
+with the worker off does not redo the matte. If the stage must run again, the device is chosen fresh.
+
+The same holds in the other direction: a result made on the CPU stays when a worker or a better engine appears. Use
+`--force` to redo it. The exception is a fallback from a busy worker or GPU, which is redone once the device is free
+(see [remote workers](../remote-workers.md)).
+
 ## The take store: "has another profile of this take made it already?"
 
 Run folders are per profile (`<take>/_rushes/<profile>/`), but some results depend only on the take and the stage's
