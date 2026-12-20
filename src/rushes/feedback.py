@@ -597,6 +597,21 @@ def _near(pack: dict, t: float) -> list[str]:
     return out
 
 
+def _superseded(fp: str, decisions: list[dict], log: dict | None) -> bool:
+    """A done decision is not re-applied when this same file holds a decision applied after it (by the applied-log) on
+    the same edit path: the file itself records that it was undone on purpose (drag in, then back out)."""
+    order = {r["entry"]: n for n, r in enumerate((log or {}).get("applied") or [])}
+    if fp not in order:
+        return False
+    paths = {c["path"] for c in (log["applied"][order[fp]].get("changes") or [])}
+    for other in decisions:
+        ofp = entry_fp(other)
+        if ofp != fp and order.get(ofp, -1) > order[fp]:
+            if paths & {c["path"] for c in log["applied"][order[ofp]].get("changes") or []}:
+                return True
+    return False
+
+
 def apply(
     pack: dict,
     feedback: dict,
@@ -633,7 +648,7 @@ def apply(
         fp = entry_fp(entry)
         if fp in done:
             # A reverse drag can have a different piece id after a recut. Check the actual set edits.
-            if "edges" not in entry or i not in index:
+            if "edges" not in entry or i not in index or _superseded(fp, decisions, log):
                 continue
             for change in done[fp].get("changes") or []:
                 current = set((edits or {}).get(change["path"]) or [])
