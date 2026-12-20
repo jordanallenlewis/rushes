@@ -141,7 +141,7 @@ def test_refine_off_key_never_selects_an_engine():
         calls.append((family, kw.get("probe", False)))
         return types.SimpleNamespace(manifest=types.SimpleNamespace(id="matte/mediapipe-selfie"))
 
-    ctx = types.SimpleNamespace(engines=types.SimpleNamespace(select=select))
+    ctx = types.SimpleNamespace(engines=types.SimpleNamespace(select=select), chosen_engine=None)
     consumer = {"matte.enabled": True, "matte.engine": "auto", "bokeh.enabled": True}
     for raw in ("off", None):
         vals = consumer | ({"matte.refine": raw} if raw else {})
