@@ -1,0 +1,1 @@
+In the camera cut-out, the faint outer half of a fast, motion-blurred hand keeps as much of the hand as the camera shows there, so fingertips no longer look cut short, still without hard steps in the edge.
