@@ -2638,7 +2638,8 @@ def final_picture_family(r: QARun) -> None:
     outro -= int(mj.get("timeline_intro_frames") or 0)
     if outro > 0 or not any(int(c.get("f1") or 0) >= edit_frames for c in doc.get("cues") or []):
         return
-    total = int(mj.get("frames") or 0)
+    # the edit's own fade to black dims the whole last picture: judge the card on the last frame before it
+    total = int(mj.get("frames") or 0) - math.ceil(float(r.edl.get("fade_out_s") or 0.0) * r.fps)
     ref = last = None
     if total > round(r.fps) + 1:
         try:
