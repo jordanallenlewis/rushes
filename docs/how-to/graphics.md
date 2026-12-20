@@ -108,7 +108,8 @@ The same font is used by the thumbnails, so cards and thumbnails match.
 [Cinetic](https://github.com/Leonxlnx/cinetic) by Leonxlnx (MIT) is a motion-design toolkit for coding agents. Its
 Studio's type tools shape a line with HarfBuzz, centre it optically and bring each word into its final slot. With it,
 `graphics/cinetic` draws the same cards (lower third, chapter, link, stat, title and end cards): words arrive 3 to 4
-frames apart with a short focus shift, one accent stroke opens under the title, and the card leaves in 0.3 s.
+frames apart with a short focus shift, and the card leaves in 0.3 s. A stroke opens under the title except on stat
+cards, where a large bold number sits above a smaller label in a panel sized to the text.
 
 Rushes does not include or copy any Cinetic code. Install it from its upstream, then the extra Rushes needs to call it:
 
@@ -134,7 +135,7 @@ endscreen_layout = "video+subscribe"           # or "2videos+subscribe"
   subscribe) stay transparent, so the video (and your camera overlay) shows through. YouTube allows end screens of
   5 to 20 s on videos of at least 25 s.
 - **Fonts.** Cinetic shapes TrueType or OpenType files: the brand's `font_dir` is used when it holds a `.ttf` or
-  `.otf`, else the system's sans-serif (fontconfig).
+  `.otf`, otherwise Cinetic uses the bundled Inter Medium for titles and Inter Regular for secondary text.
 - **Cards Cinetic does not draw.** The subscribe click, the end-screen sign-off (`end-screen/clean`) and source cards
   are drawn by the built-in renderer. With `graphics.engine = "graphics/cinetic"` the run says so once per card
   kind (a `notice`); it never fails because of it.

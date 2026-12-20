@@ -8,6 +8,10 @@ Maps the transcript words onto output time, groups them into readable caption ch
 
 `captions.mode` selects `running` (that full-caption path, unchanged), `emphasis` (sparse spoken-word cards), or `off`.
 
+Burned captions use bundled Inter (Regular or Bold) by default. A brand font takes precedence.
+For characters outside the bundled Latin subset, libass uses the system’s fallback fonts.
+Install a font covering the script or supply it in the brand’s `font_dir` when the machine lacks one.
+
 ## Status
 
 **Full.** Chunking rules, ASS styling, SRT and VTT, the lint report and placement (below) are done.

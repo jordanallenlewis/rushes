@@ -1,0 +1,80 @@
+"""Inter faces shared by libass, Pillow, Cinetic and the HTML templates."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import sys
+from functools import lru_cache
+from pathlib import Path
+
+from PIL import ImageFont
+
+INTER_DIR = Path(__file__).resolve().parent / "data" / "fonts" / "inter"
+REGULAR = INTER_DIR / "Inter-400.ttf"
+MEDIUM = INTER_DIR / "Inter-500.ttf"  # card titles: Cinetic takes regular or medium text faces only
+BOLD = INTER_DIR / "Inter-700.ttf"
+
+
+@lru_cache(maxsize=128)
+def _probe(path: Path) -> ImageFont.FreeTypeFont:
+    return ImageFont.truetype(str(path), 32)
+
+
+@lru_cache(maxsize=4096)
+def supports(path: Path, char: str) -> bool:
+    """Pillow exposes no cmap. Compare the raster with the font's missing-character glyph."""
+    if path in (REGULAR, MEDIUM, BOLD) and " " <= char <= "~":
+        return True
+    font = _probe(path)
+    return bytes(font.getmask(char)) != bytes(font.getmask("\U0010ffff"))
+
+
+@lru_cache(maxsize=128)
+def _candidates(char: str, bold: bool) -> tuple[Path, ...]:
+    # Reuse the provider's ordered list across words. Check coverage of the entire run below.
+    files = []
+    if shutil.which("fc-match"):
+        pattern = f"Inter:{'bold' if bold else 'regular'}:charset={ord(char):x}"
+        try:
+            result = subprocess.run(
+                ["fc-match", "-s", "-f", "%{file}\\n", pattern], capture_output=True, text=True, timeout=10, check=False
+            )
+        except (OSError, subprocess.SubprocessError):
+            pass
+        else:
+            files.extend(map(Path, result.stdout.splitlines()))
+    # DirectWrite and CoreText do not require fontconfig.
+    if sys.platform == "win32":
+        roots = [Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts"]
+    elif sys.platform == "darwin":
+        roots = [Path("/System/Library/Fonts"), Path("/Library/Fonts")]
+    else:
+        roots = []
+    for root in roots:
+        files.extend(sorted(root.rglob("*"), key=lambda p: (("bold" in p.stem.lower()) != bold, p)))
+    return tuple(files)
+
+
+@lru_cache(maxsize=256)
+def covering_font(path: Path, text: str) -> Path:
+    """One file for the whole line, including any Latin text in it, for shapers that take a single face.
+    When no font has every character (an emoji in a title), the one that misses the fewest: a card never stops a run."""
+    chars = "".join(sorted(set(text)))
+    missing = next((c for c in chars if not supports(path, c)), None)
+    if missing is None:
+        return path
+    best, fewest = path, sum(not supports(path, c) for c in chars)
+    for candidate in _candidates(missing, path == BOLD):
+        if candidate.suffix.lower() not in {".ttf", ".ttc", ".otf"}:
+            continue
+        try:
+            lacks = sum(not supports(candidate, c) for c in chars)
+        except OSError:
+            continue
+        if lacks == 0:
+            return candidate
+        if lacks < fewest:
+            best, fewest = candidate, lacks
+    return best

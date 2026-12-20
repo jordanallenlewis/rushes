@@ -1,0 +1,1 @@
+Captions, cards and chapter labels now use Inter by default, from files that ship with Rushes, so a video looks the same on every system. Stat cards show a large number above its label in a box that fits.

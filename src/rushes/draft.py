@@ -31,11 +31,11 @@ from .artifacts import read_artifact, write_artifact
 from .caption_band import reserved
 from .contract import ERROR_KINDS, RushesError
 from .draft_held import DIR, HELD, draft_dir
+from .fonts import BOLD, REGULAR, covering_font
 from .hardware import EncoderChoice
 from .media import audio_streams, count_frames, output_colour, probe, video_stream
 from .pipeline import Ctx, StageFailed, _edits_lock, _file_id, _run, load_state, run_lock, state_path
 from .profiles import Profile
-from .templates import FONTS_DIR
 from .util import jsave, log, now
 
 HEIGHTS = (480, 720)
@@ -153,8 +153,8 @@ def seed(ctx: Ctx, dctx: Ctx) -> list[str]:
 
 
 # ------------------------------------------------------------------------------------------------- placeholders
-def _font(size: int, bold: bool) -> ImageFont.FreeTypeFont:
-    return ImageFont.truetype(str(FONTS_DIR / ("Inter-700.woff2" if bold else "Inter-400.woff2")), max(6, int(size)))
+def _font(size: int, bold: bool, text: str = "") -> ImageFont.FreeTypeFont:
+    return ImageFont.truetype(str(covering_font(BOLD if bold else REGULAR, text)), max(6, int(size)))
 
 
 def placeholder_png(dst: Path, w: int, h: int, kind: str, lines: list[str]) -> None:
@@ -170,9 +170,9 @@ def placeholder_png(dst: Path, w: int, h: int, kind: str, lines: list[str]) -> N
     shown = [s for s in lines if s]
     size = max(8, min(h * 0.22, (h - y - pad) / max(1, len(shown)) / 1.25))
     for i, s in enumerate(shown):
-        f = _font(size, bold=(i == 0))
+        f = _font(size, bold=(i == 0), text=s)
         while f.size > 8 and d.textlength(s, font=f) > w - 2 * pad:  # shrink to fit the box width
-            f = _font(f.size - 1, bold=(i == 0))
+            f = _font(f.size - 1, bold=(i == 0), text=s)
         d.text((pad, y), s, font=f, fill=TEXT)
         y += f.size * 1.25
     dst.parent.mkdir(parents=True, exist_ok=True)
@@ -249,6 +249,7 @@ def render_draft(dctx: Ctx) -> dict:
     from .stages.render import (
         RENDER_DIR,
         _bumpers,
+        caption_fontsdir,
         in_source_order,
         lead_pad_frames,
         load_moves,
@@ -278,7 +279,7 @@ def render_draft(dctx: Ctx) -> dict:
             pieces = from_dicts(edl["pieces"], fps)
             cam = bool(plan.get("pip") and ing.get("cam"))
             off = video_offset_s(ing, "main")
-            fontsdir = dctx.p("brand_values.font_dir") or None
+            fontsdir = caption_fontsdir(dctx)
             fades = edge_fades(
                 float(edl.get("fade_in_s") or 0),
                 float(edl.get("fade_out_s") or 0),

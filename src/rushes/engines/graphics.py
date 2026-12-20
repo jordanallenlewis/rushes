@@ -29,12 +29,13 @@ import numpy as np
 
 from .. import tools
 from ..ffpipe import Pipe
+from ..fonts import BOLD, REGULAR
 from ..media import count_frames, fps_rational, probe, video_stream
 from ..templates import ENGINE_FILES, FONTS_DIR, RUNTIME_DIR, fill_params, load_spec
 from .ports import EngineCtx, EngineError, FnEngine, Manifest, Port
 
 FONT_FALLBACK = "Inter"
-BUNDLED_FONTS = (("Inter-400.woff2", 400), ("Inter-700.woff2", 700))
+BUNDLED_FONTS = ((REGULAR, 400), (BOLD, 700))
 FONT_SUFFIXES = {".woff2": "woff2", ".woff": "woff", ".ttf": "truetype", ".otf": "opentype"}
 RESERVED = ("scale", "colors", "font_family", "font_dir")
 
@@ -91,13 +92,15 @@ def _font_css(params: dict, dst: Path) -> str:
                 f"font-weight: {weight}; font-style: {style}; }}"
             )
     brand = bool(rules)
-    for name, weight in BUNDLED_FONTS:
-        shutil.copyfile(FONTS_DIR / name, dst / "fonts" / name)
+    fallback = "Rushes Inter" if family.casefold() == "inter" else FONT_FALLBACK
+    for path, weight in BUNDLED_FONTS:
+        name = "rushes-" + path.name
+        shutil.copyfile(path, dst / "fonts" / name)
         rules.append(
-            f'@font-face {{ font-family: "{FONT_FALLBACK}"; src: url("fonts/{name}") format("woff2"); font-weight: {weight}; }}'
+            f'@font-face {{ font-family: "{fallback}"; src: url("fonts/{name}") format("truetype"); font-weight: {weight}; }}'
         )
     shutil.copyfile(FONTS_DIR / "OFL-inter.txt", dst / "fonts" / "OFL-inter.txt")
-    stack = (f'"{_css_str(family)}", ' if brand else "") + f'"{FONT_FALLBACK}", sans-serif'
+    stack = (f'"{_css_str(family)}", ' if brand else "") + f'"{fallback}", sans-serif'
     return (
         "\n".join(rules) + f"\n:root {{ --font: {stack}; --s: 1; --text: #ffffff; --surface: #15181de6; --accent: #d9dde3; }}\n"
     )

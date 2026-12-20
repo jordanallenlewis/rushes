@@ -18,6 +18,7 @@ from .. import overlays
 from ..artifacts import read_artifact, write_artifact
 from ..caption_band import KEYS as BAND_KEYS
 from ..caption_band import Band, clear_of, moved, reserved
+from ..fonts import REGULAR, covering_font
 from ..pipeline import Ctx, StageFailed, stage
 from ..util import log
 
@@ -26,8 +27,7 @@ FADE_S = 0.2
 MARGIN = 0.035  # from the frame edges, a share of the frame
 TEXT_PX = 34  # the label's font size at 1080 lines (the lower third's second line is 30): readable at a glance
 Z = 25
-FONTS = Path(__file__).resolve().parents[1] / "data" / "fonts"
-FONT = FONTS / "Inter-400.woff2"
+FONT = REGULAR
 CORNERS = ("top-left", "top-right", "bottom-left", "bottom-right")
 STYLES = ("pill", "plain")
 _PRIOR_OVERLAY_OWNERS = frozenset({"broll", "cards", "camoverlay", "graphics"})
@@ -90,8 +90,8 @@ def spans(chapters: list[dict], runtime: float, blockers: list[dict], duration: 
     return out
 
 
-def _font(size: int) -> ImageFont.FreeTypeFont:
-    return ImageFont.truetype(str(FONT), size)
+def _font(size: int, title: str = "") -> ImageFont.FreeTypeFont:
+    return ImageFont.truetype(str(covering_font(FONT, title)), size)
 
 
 def text_size(height: int) -> int:
@@ -101,7 +101,7 @@ def text_size(height: int) -> int:
 
 def _draw(title: str, style: str, width: int, height: int, dst: Path) -> tuple[int, int]:
     size = text_size(height)
-    font = _font(size)
+    font = _font(size, title)
     probe = Image.new("L", (1, 1))
     measure = ImageDraw.Draw(probe)
     limit = width * 0.42

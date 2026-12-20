@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from .contract import RushesError
+from .fonts import INTER_DIR
 from .range_cache import DEFAULT_MAX_GB, RangeCache, default_root
 from .timeline import intro_frame_range, output_fps
 from .util import fhash, jload, jsave
@@ -503,7 +504,7 @@ def _ass_label(path: Path, label: str, width: int, height: int, duration: float)
         f"PlayResX: {width}\nPlayResY: {height}\n"
         "[V4+ Styles]\n"
         "Format: Name,Fontname,Fontsize,PrimaryColour,BackColour,Bold,Alignment,MarginL,MarginR,MarginV,BorderStyle,Outline,Shadow\n"
-        f"Style: Label,Arial,{max(20, height // 28)},&H00FFFFFF,&H80000000,-1,7,28,28,28,3,1,0\n"
+        f"Style: Label,Inter,{max(20, height // 28)},&H00FFFFFF,&H80000000,-1,7,28,28,28,3,1,0\n"
         "[Events]\nFormat: Layer, Start, End, Style, Text\n"
         f"Dialogue: 0,0:00:00.00,{stamp},Label,{safe}\n"
     )
@@ -516,7 +517,7 @@ def assemble(clips: list[Path], labels: list[str], out: Path) -> Path:
     from .hardware import ENCODERS, EncoderChoice  # noqa: PLC0415
     from .media import probe, video_stream  # noqa: PLC0415
     from .render import ff  # noqa: PLC0415
-    from .render.compose import _esc  # noqa: PLC0415
+    from .render.compose import ass_filter  # noqa: PLC0415
 
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -531,7 +532,7 @@ def assemble(clips: list[Path], labels: list[str], out: Path) -> Path:
         ass = out.parent / f".{out.stem}-label-{i}.ass"
         _ass_label(ass, label, int(stream.get("width") or 1920), int(stream.get("height") or 1080), duration)
         cmd += ["-i", str(clip)]
-        filters.append(f"[{i}:v]tpad=start_mode=clone:start_duration={LABEL_HOLD},ass='{_esc(ass)}'[lv{i}]")
+        filters.append(f"[{i}:v]tpad=start_mode=clone:start_duration={LABEL_HOLD},{ass_filter(ass, str(INTER_DIR))}[lv{i}]")
         filters.append(f"[{i}:a]aresample=48000,adelay={round(LABEL_HOLD * 1000)}:all=1[la{i}]")
     video, audio = "lv0", "la0"
     elapsed = durations[0]

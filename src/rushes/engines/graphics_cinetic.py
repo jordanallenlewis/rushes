@@ -21,8 +21,6 @@ import importlib
 import importlib.util
 import math
 import os
-import shutil
-import subprocess
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -32,7 +30,8 @@ import numpy as np
 
 from .. import endscreen
 from ..ffpipe import Pipe
-from ..templates import load_spec
+from ..fonts import MEDIUM, REGULAR, covering_font
+from ..templates import load_spec, text_px
 from .graphics import GRAPHICS, SUPPORTED_KINDS, GraphicsReq, GraphicsRes, check_clip, expected_frames, fps_arg
 from .ports import EngineCtx, EngineError, FnEngine
 
@@ -129,6 +128,7 @@ class Brief:
     start_settled: bool = False  # the clip opens the video: drawn in full from frame 0
     end_settled: bool = False  # the clip is the video's last picture: it holds, never exits
     extra: dict = field(default_factory=dict, hash=False)
+    min_px: float = 0.0
 
 
 TEXT_KEYS = {
@@ -165,6 +165,7 @@ def brief_from_request(req: GraphicsReq, params: dict) -> Brief:
     if kind == "end-card" and abs(req.width / max(1, req.height) - 16 / 9) < 0.02 and req.width >= 640:
         layout = str(params.get("endscreen_layout") or "video+subscribe")  # the stage handed it the whole frame
     beats = tuple(float(b) for b in (req.params.get("beats") or ()) if 0 <= float(b) <= req.duration)
+    scale = float(req.params.get("scale") or req.height / max(1.0, float((spec.get("box") or {}).get("h", 0.2)) * 1080))
     return Brief(
         kind=kind,
         title=title.strip(),
@@ -178,6 +179,7 @@ def brief_from_request(req: GraphicsReq, params: dict) -> Brief:
         exit_s=float((spec.get("motion") or {}).get("exit", {}).get("duration", 0.3)),
         endscreen_layout=layout,
         font=find_font(req.params),
+        min_px=text_px(req.template, scale) or 0.0,
         start_settled=bool(req.start_settled),
         end_settled=bool(req.end_settled),
     )
@@ -237,6 +239,8 @@ def plan(b: Brief, w: int, h: int) -> Layout:
     two = bool(b.subtitle or b.eyebrow)
     pad = 0.06 * min(w, h)
     panel = (pad * 0.5, pad * 0.5, w - pad, h - pad)
+    if b.kind == "stat-card":
+        return Layout(panel, 0.39 if two else 0.5, 0.77, 0.46 * h, 0.14 * h, 0, (pad, pad, w - pad, h - pad))
     if b.eyebrow:
         return Layout(panel, 0.58, 0.32, 0.26 * h, 0.12 * h, 0.80, (pad, pad, w - pad, h - pad))
     if two:
@@ -245,33 +249,42 @@ def plan(b: Brief, w: int, h: int) -> Layout:
 
 
 def find_font(params: dict) -> str:
-    """A TrueType/OpenType file for Cinetic's shaper: the brand's font folder first, then the system's sans-serif."""
+    """A TrueType/OpenType file for Cinetic's shaper: the brand's font folder first, then bundled Inter Medium."""
     fd = Path(params["font_dir"]) if params.get("font_dir") else None
     if fd and fd.is_dir():
         files = sorted(p for p in fd.iterdir() if p.suffix.lower() in (".ttf", ".otf"))
         regular = [p for p in files if not any(k in p.stem.lower() for k in ("bold", "black", "italic", "light", "thin"))]
         if regular or files:
             return str((regular or files)[0])
-    fc = shutil.which("fc-match")
-    if fc:
-        r = subprocess.run([fc, "-f", "%{file}", "sans-serif:weight=80"], capture_output=True, text=True, check=False)
-        if r.returncode == 0 and Path(r.stdout.strip()).suffix.lower() in (".ttf", ".otf"):
-            return r.stdout.strip()
-    return ""
+    return str(MEDIUM)
 
 
 # ------------------------------------------------------------------------------------------------- drawing (Cinetic)
-def _fit(kinetic: Any, font: str, text: str, px: float, w: int, h: int, cy: float, band) -> Any:
+def _fit(kinetic: Any, font: str, text: str, px: float, w: int, h: int, cy: float, band, min_px: float = 0.0) -> Any:
+    font = str(covering_font(Path(font), text))
     lt = kinetic.lt
     width_at = lt.shape(font, text).width(100.0)
     room = (band[2] - band[0]) * 0.94
-    px = max(8.0, min(px, room * 100.0 / max(1e-6, width_at)))
+    # Keep the minimum advertised to overlay_text_size. Like HTML cards, elide an overlong label.
+    if min_px and width_at * min_px > room * 100:
+        lo, hi = 0, len(text)
+        while lo < hi:
+            mid = (lo + hi + 1) // 2
+            if lt.shape(font, text[:mid].rstrip() + "…").width(min_px) <= room:
+                lo = mid
+            else:
+                hi = mid - 1
+        text = text[:lo].rstrip() + "…"
+        width_at = lt.shape(font, text).width(100.0)
+    px = max(8.0, min_px, min(px, room * 100.0 / max(1e-6, width_at)))
     for _ in range(12):
         try:
             run = kinetic.title(font, text, size=px * 1080.0 / min(w, h), frame=(w, h), center=(0.5, cy), margin=0.02)
             return kinetic.Phrase(run)
         except ValueError:
-            px *= 0.9
+            if px <= min_px:
+                break
+            px = max(min_px, px * 0.9)
     raise EngineError("bad_input", f"{text!r} does not fit a {w}x{h} card", fix="shorten the text")
 
 
@@ -293,7 +306,10 @@ def render_brief(b: Brief, width: int, height: int, fps: float, out: Path, kinet
     lay = plan(b, W, H)
     title = _fit(kinetic, b.font, b.title, lay.title_px, W, H, lay.title_y, lay.band)
     second_text = b.subtitle or b.eyebrow
-    second = _fit(kinetic, b.font, second_text, lay.second_px, W, H, lay.second_y, lay.band) if second_text else None
+    second_font = str(REGULAR) if b.font == str(MEDIUM) else b.font
+    second = (
+        _fit(kinetic, second_font, second_text, lay.second_px, W, H, lay.second_y, lay.band, b.min_px) if second_text else None
+    )
     t_on = onsets(len(title.parts), fps, b.beats, start=-1.0 if b.start_settled else 0.1)
     s_on = onsets(len(second.parts), fps, (), start=t_on[-1] + 2 / fps, step_frames=2.0) if second else []
     t_open = -1.0 if b.start_settled else 0.0
@@ -302,6 +318,17 @@ def render_brief(b: Brief, width: int, height: int, fps: float, out: Path, kinet
     accents = [hex_rgba(c) for c in b.palette] or [text]
     ink = [r.box for r in title.read(10.0, [0.0] * len(title.parts), half=1.0)]
     x0, x1, ink_bottom = min(i[0] for i in ink), max(i[2] for i in ink), max(i[3] for i in ink)
+    panel = lay.panel
+    if b.kind == "stat-card":
+        # Pad the settled ink, keeping the panel fixed while the words arrive and leave.
+        if second:
+            ink.extend(r.box for r in second.read(10.0, [0.0] * len(second.parts), half=1.0))
+        pad = H * 0.12
+        left = max(0.0, min(i[0] for i in ink) - pad)
+        top = max(0.0, min(i[1] for i in ink) - pad)
+        right = min(W, max(i[2] for i in ink) + pad)
+        bottom = min(H, max(i[3] for i in ink) + pad)
+        panel = (left, top, right - left, bottom - top)
     stroke_h = max(2.0, (0.005 * H) if lay.panel is None else (0.025 * H))
     half = 2.4 / fps
     exit_at = math.inf if b.end_settled else b.duration - b.exit_s
@@ -319,9 +346,9 @@ def render_brief(b: Brief, width: int, height: int, fps: float, out: Path, kinet
             with surf as c:
                 c.translate(0, 0.05 * H * leave)
                 fade = 1.0 - leave
-                if lay.panel is not None:
+                if panel is not None:
                     a = ease_out((t - t_open) / (6 / fps))
-                    px, py, pw, ph = lay.panel
+                    px, py, pw, ph = panel
                     paint = sk.Paint(AntiAlias=True, Color=_argb(surface, a * fade))
                     c.drawRRect(
                         sk.RRect.MakeRectXY(sk.Rect.MakeXYWH(px, py + (1 - a) * 0.04 * H, pw, ph), 0.08 * ph, 0.08 * ph), paint
@@ -334,7 +361,7 @@ def render_brief(b: Brief, width: int, height: int, fps: float, out: Path, kinet
                         r.draw(c, _argb(col, 0.82 * fade), start_color=_argb(col, 0.0), blur=0.008 * H)
                 # The accent: one stroke that opens from the centre under the title, coloured across the palette.
                 g = ease_out((t - t_on[-1]) / (10 / fps))
-                if g > 0:
+                if g > 0 and lay.stroke_y:
                     cx = (x0 + x1) / 2
                     half_w = (x1 - x0) / 2 * g
                     y = ink_bottom + 0.045 * (H if lay.panel is not None else 0.4 * H)
