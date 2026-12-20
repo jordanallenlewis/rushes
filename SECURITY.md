@@ -27,9 +27,32 @@ third-party tools Rushes calls (report those upstream; we will update the pin in
   (`[llm] api_key_env`), YouTube OAuth tokens live in the user's config directory with mode 0600.
 - Uploads are private by default; privacy is always sent explicitly and read back after the upload.
 - The scan stage looks for secrets and personal data in what an edit keeps before anything is rendered.
-- `rushes run` makes no network call except an LLM endpoint the profile names and, only when `RUSHES_REMOTE_URL` is
-  set in the environment, a remote worker (`hardware.remote = "off"` in a profile overrides the variable). A remote
-  worker receives the engine's inputs, **whole rush files** included, and the shared token is sent as a bearer header
-  over **plain HTTP** unless you put a TLS proxy in front of the worker. Run it only on your own machine on a trusted
-  local network: bind a LAN address, restrict `--allow-ip`, scope a firewall rule to the client, never forward the
-  port. See docs/remote-workers.md.
+
+## What can use the network
+
+An ordinary `rushes run` works without any network connection. These are all the things that can use one, and what sets
+each of them off:
+
+| What | When | What is sent |
+|---|---|---|
+| A hosted AI service | you name one in the profile (`[llm]`, `[generate]`, `thumbnails.creative`) | parts of the transcript, checked for secrets and private passages first; frames only with `send_frames` |
+| A remote worker | you set `RUSHES_REMOTE_URL` | the engine's inputs, **whole rush files** included (see below) |
+| Source cards | you turn on `[cards]` | a request to the page you list, or whose address is spoken in the recording |
+| An AI agent you connect (`rushes agent`, `rushes mcp`) | you start it | what the Rushes tools return, after the same check; files the agent opens by itself are not covered |
+| Publishing | you run `rushes publish` | the finished video and its text |
+| Downloads | `rushes models fetch`, `rushes tools install`, example footage, update checks; a speech model the first time it is used | no take data |
+
+Rushes looks for a language model server on your own machine (ports 8080, 11434 and 1234 on `127.0.0.1`) unless
+`llm.provider = "none"`.
+
+Rushes has no telemetry. Two libraries it uses do, in their newer releases, and Rushes keeps both quiet: ONNX Runtime
+reports usage to Microsoft unless `ORT_DISABLE_TELEMETRY=1` is set, so Rushes sets it (a value you set yourself is
+kept); MediaPipe reports usage to Google from 0.10.34 on and has no off switch, so Rushes installs 0.10.33.
+
+To check it yourself on Linux: `strace -f -e trace=connect rushes run my-take --profile talking-head` lists every
+connection, and `unshare -rn rushes run ...` runs with no network at all.
+
+**Remote workers.** A remote worker receives the engine's inputs, and the shared token is sent as a bearer header over
+**plain HTTP** unless you put a TLS proxy in front of the worker. Run it only on your own machine on a trusted local
+network: bind a LAN address, restrict `--allow-ip`, scope a firewall rule to the client, never forward the port.
+`hardware.remote = "off"` in a profile overrides the variable. See docs/remote-workers.md.

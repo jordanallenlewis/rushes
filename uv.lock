@@ -2100,11 +2100,10 @@ wheels = [
 
 [[package]]
 name = "mediapipe"
-version = "1.4.0"
+version = "0.10.33"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "absl-py" },
-    { name = "certifi" },
     { name = "flatbuffers" },
     { name = "matplotlib" },
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
@@ -2113,11 +2112,9 @@ dependencies = [
     { name = "sounddevice" },
 ]
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/7f/28/e8553478aa3690c3c6fe23ea8e75c997742facc8a534b39f978b69a7c01d/mediapipe-1.4.0-py3-none-macosx_11_0_arm64.whl", hash = "sha256:375da7a3b4e4d5ffbcdbef53b849bc51e029c0d8a306da961df43a2964710b31", size = 33531870, upload-time = "2026-12-11T21:38:59.009Z" },
-    { url = "https://files.pythonhosted.org/packages/c8/e1/f2382e6b0fc13d9224d2c6b93a8d95b127e81fe7bb9e3ffc2534d8f7a573/mediapipe-1.4.0-py3-none-manylinux_2_28_aarch64.whl", hash = "sha256:ade464874424f2ac2b6562f20fa66e28b9107792bfa123073fe29e6bd698a835", size = 39258183, upload-time = "2026-12-11T21:39:02.235Z" },
-    { url = "https://files.pythonhosted.org/packages/14/e0/bbdf6948cc8013ba8fd694c3ea91759b2d077d1fb91fe71eef91e19cb6cf/mediapipe-1.4.0-py3-none-manylinux_2_28_x86_64.whl", hash = "sha256:cb7847db594a20f00b057105000508492d00af1036824528c9a206e29a8f6b76", size = 41896337, upload-time = "2026-12-11T21:39:05.231Z" },
-    { url = "https://files.pythonhosted.org/packages/e2/d7/39833dd73c62f82802000b98c579a7e0beabb0b0a67b26c2536ccb0f1582/mediapipe-1.4.0-py3-none-win_amd64.whl", hash = "sha256:584822d48995141ba4ee0611b710258dfbe06ec8e413ccbe0de52a903d20daef", size = 34730902, upload-time = "2026-12-11T21:39:07.988Z" },
-    { url = "https://files.pythonhosted.org/packages/f7/74/e6cca479c5d10a8116f058f5a6664276e693b1065bf6dc7837897e165453/mediapipe-1.4.0-py3-none-win_arm64.whl", hash = "sha256:63aad82bec623f9a94f5a685432b2d9af4948eb6c14d282774f447e1babb2162", size = 32502986, upload-time = "2026-12-11T21:39:10.913Z" },
+    { url = "https://files.pythonhosted.org/packages/a7/10/593aa6429e6e2dc309b19761804b7992d61a0ef485339435f164b83c2759/mediapipe-0.10.33-py3-none-macosx_11_0_arm64.whl", hash = "sha256:f8dd00affe7d02479cb2e5af8ca5899d2618d6cbc316507a56d41cf62cdbc4d2", size = 29397266, upload-time = "2026-03-18T22:15:58.627Z" },
+    { url = "https://files.pythonhosted.org/packages/7b/bc/0695a2af4e35a8cbeaf0957eb2342acc1541ab363f36e8b51018193e05df/mediapipe-0.10.33-py3-none-manylinux_2_28_x86_64.whl", hash = "sha256:410e796215d9eb2cf1fdd6aecbf416abab6e74a5eea5572f4b6da94658c764d9", size = 11377495, upload-time = "2026-03-18T22:16:01.08Z" },
+    { url = "https://files.pythonhosted.org/packages/a3/e9/c11a67dfffc2e2d9f9e68e790fc1f1342962669a0d8546c9a479a18c07a2/mediapipe-0.10.33-py3-none-win_amd64.whl", hash = "sha256:25c336c1697d51dddde99dd4568f2a22a1ac46f3f28f5a5bf583a4edf55a282d", size = 10574424, upload-time = "2026-03-18T22:16:03.087Z" },
 ]
 
 [[package]]
@@ -3853,7 +3850,7 @@ all = [
     { name = "google-api-python-client" },
     { name = "google-auth-oauthlib" },
     { name = "h11" },
-    { name = "mediapipe" },
+    { name = "mediapipe", marker = "platform_machine != 'ARM64' and platform_machine != 'aarch64'" },
     { name = "onnxconverter-common" },
     { name = "onnxruntime" },
     { name = "playwright" },
@@ -3897,7 +3894,7 @@ directml = [
     { name = "onnxruntime-directml", marker = "sys_platform == 'win32'" },
 ]
 face = [
-    { name = "mediapipe" },
+    { name = "mediapipe", marker = "platform_machine != 'ARM64' and platform_machine != 'aarch64'" },
     { name = "onnxruntime" },
 ]
 generate-local = [
@@ -3918,7 +3915,7 @@ llm-anthropic = [
     { name = "anthropic" },
 ]
 matte = [
-    { name = "mediapipe" },
+    { name = "mediapipe", marker = "platform_machine != 'ARM64' and platform_machine != 'aarch64'" },
     { name = "onnxconverter-common" },
     { name = "onnxruntime" },
 ]
@@ -3972,8 +3969,8 @@ requires-dist = [
     { name = "h11", marker = "extra == 'cards'", specifier = ">=0.14,<1" },
     { name = "jsonschema", specifier = ">=4.20" },
     { name = "mcp", marker = "extra == 'agent'", specifier = ">=2.3,<3" },
-    { name = "mediapipe", marker = "extra == 'face'", specifier = ">=1.4.0" },
-    { name = "mediapipe", marker = "extra == 'matte'", specifier = ">=1.4.0" },
+    { name = "mediapipe", marker = "platform_machine != 'ARM64' and platform_machine != 'aarch64' and extra == 'face'", specifier = ">=0.10.14,<0.10.34" },
+    { name = "mediapipe", marker = "platform_machine != 'ARM64' and platform_machine != 'aarch64' and extra == 'matte'", specifier = ">=0.10.14,<0.10.34" },
     { name = "numpy", specifier = ">=1.26" },
     { name = "onnxconverter-common", marker = "extra == 'matte'", specifier = ">=1.16" },
     { name = "onnxruntime", marker = "extra == 'align'", specifier = ">=1.18" },
