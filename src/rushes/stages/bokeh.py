@@ -78,7 +78,16 @@ from ..picture.bokeh import (
     sharpen_face,
 )
 from ..picture.halo import halo_deviations
-from ..picture.plate import HOLE_ALPHA, clean_plate, fill_background, grow_for, hole_mask, recover_unseen_background, resize
+from ..picture.plate import (
+    HOLE_ALPHA,
+    clean_plate,
+    fill_background,
+    grow_for,
+    hole_mask,
+    lighting_steady,
+    recover_unseen_background,
+    resize,
+)
 from ..picture.yuv import (
     Layout,
     join_planes,
@@ -470,6 +479,9 @@ def _bokeh_piece(
         src_flicker.add(small, background, bool(static[i]) if i < len(static) else True)
         tick(PASS1_SHARE * (i + 1))  # progress inside the piece: the analysis pass is the first quarter
     still = sum(1 for s in static[:frames] if s) >= STATIC_SHARE * frames
+    if still and samples and not lighting_steady(samples, sample_a, grow):
+        still = False  # the light steps inside the piece: one shared plate would show the subject's ghost (issue 689)
+        log(f"bokeh: {dst.stem} changes light inside the piece; each frame's background is filled from itself")
     plate, unseen = clean_plate(samples, sample_a, grow, return_unseen=True) if still and samples else (None, None)
     del samples, sample_a
     sigma = float(np.median(sigmas)) if sigmas else 0.0

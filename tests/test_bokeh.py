@@ -751,6 +751,36 @@ def test_subject_pixels_unchanged_where_alpha_one(ctx_factory, tmp_path):
 
 
 @ffmpeg_only
+def test_a_lighting_step_inside_a_piece_never_shares_one_plate(ctx_factory, tmp_path):
+    """Issue 689: the camera's exposure jumped part-way through a piece. One clean plate for the piece then mixes both
+    lightings (the dominant one everywhere, the other only where the subject uncovered the background), so a bright
+    silhouette of the subject's old place showed behind him and the background no longer followed the picture. A piece
+    whose background level steps is filled per frame instead, and the last frame's background follows its own light."""
+    main = _clip(tmp_path / "take.mkv", 40)
+    stepped = tmp_path / "stepped.mkv"
+    _ff("-i", main, "-vf", "lutyuv=y=val+50:enable='gte(n,24)'", "-c:v", "ffv1", stepped)
+    ctx, _ = _ctx(ctx_factory, main, 1.3, [(0.1, 1.2)], skin=lambda k: stepped)
+    assert run_stage(ctx, load_stages()["bokeh"])
+    rec = read_artifact(ctx.w("bokeh.json"), "bokeh")["pieces"]["0000"]
+    assert rec["plate"] == "fill"
+    out = _yuv(ctx.w("mezz") / "0000.mkv", 1, start=31)[0][0].astype(np.float64)
+    base = _yuv(stepped, 1, start=34)[0][0].astype(np.float64)
+    assert abs(out[:, 110:].mean() - base[:, 110:].mean()) < 6.0  # the right side is background on every frame
+
+
+def test_lighting_steps_are_found_from_the_background_levels():
+    from rushes.picture.plate import lighting_steady
+
+    frames, alphas = zip(*(_frame(i) for i in range(24)))
+    frames = [f.astype(np.float32) / 255.0 for f in frames]
+    assert lighting_steady(frames, list(alphas))
+    lit = [f * (1.0 if i < 16 else 1.5) for i, f in enumerate(frames)]
+    assert not lighting_steady(lit, list(alphas))
+    dead = [np.zeros_like(f) if i in (5, 6, 7, 8, 9, 10, 11) else f for i, f in enumerate(frames)]
+    assert not lighting_steady(dead, [np.zeros_like(a) if i in (5, 6, 7, 8, 9, 10, 11) else a for i, a in enumerate(alphas)])
+
+
+@ffmpeg_only
 def test_bokeh_composites_over_skin_output(ctx_factory, tmp_path):
     """With skin on, bokeh's base for a retouched piece is work/skin/<piece>.mkv: the delivered subject is the
     retouched one, not the source's (neither stage's output is lost)."""
