@@ -149,6 +149,36 @@ def test_back_to_back_scrim_cues_never_blink_between_them():
             assert a.end == b.start
 
 
+@pytest.mark.parametrize(
+    "look", [{}, {"highlight": "spoken"}, {"highlight": "both", "accent_words": ["two"]}, {"show": "word"}], ids=str
+)
+def test_a_caption_plate_is_never_empty_between_back_to_back_cues(look):
+    """#542: the scrim runs on over the gap between two chained cues, so the outgoing words stay on it too."""
+    ws = _words("one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen", step=0.35)
+    chunks = chunk_words(ws, 16, 1)
+    rules = Reading()
+    recs = cue_records(chunks, [], 16, 1, rules)
+    assert any(b["t0"] > a["t1"] for a, b in zip(recs, recs[1:]))  # the cue files keep their gap
+
+    def subs(scrim):
+        box = lambda r: cue_box({"text": r["text"]}, 0.915, BASE, W, H)  # noqa: E731
+        placed = [{"baseline": 0.915, "box": box(r), "style": "plain", "scrim": scrim} for r in recs]
+        return build_subs(chunks, {"captions": BASE | look, "brand": {}}, W, H, placed, rules).events
+
+    events = subs(0.55)
+    text = sorted((e.start, e.end) for e in events if "\\p1" not in e.text)
+    assert len(text) >= len(chunks) >= 3
+    for plate in (e for e in events if "\\p1" in e.text):
+        at = plate.start
+        for a, b in text:
+            if a <= at < b:
+                at = b
+        assert at >= plate.end, f"empty plate at {at} ms of {plate.start}-{plate.end}"
+    assert all(a[1] <= b[0] for a, b in zip(text, text[1:]))  # never two cues at once
+    bare_text = sorted((e.start, e.end) for e in subs(0.0))
+    assert any(b[0] > a[1] for a, b in zip(bare_text, bare_text[1:]))  # without a plate the gap stays
+
+
 # ------------------------------------------------------------------------------------------------ qa gates
 def _cue(t0, t1, scrim=0.0):
     return {"t0": t0, "t1": t1, "baseline": 0.915, "box": list(BOX), "style": "plain"} | ({"scrim": scrim} if scrim else {})

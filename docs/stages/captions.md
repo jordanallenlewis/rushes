@@ -132,7 +132,8 @@ The picture probe samples the picture under the captions at 320 px wide: the mai
   - consecutive cues are at least `captions.min_gap_frames` (2) output frames apart; a gap under 0.5 s closes to exactly
     that (chained cues). Cue times snap to the output frame grid, and the ASS event edges are written frame-exactly
     (a whole centisecond 2-12 ms before the frame time), so libass shows exactly the planned blank frames at any rate
-    up to 60 fps (tested by rendering at 24, 29.97 and 60 fps);
+    up to 60 fps (tested by rendering at 24, 29.97 and 60 fps). The gap is for cue files and bare text: where two
+    chained cues both sit on a scrim, the burned-in words stay until the next ones, so the plate is never empty;
   - reading speed is at most `captions.max_cps` (17 characters per second, spaces counted). A cue extends into the gap
     after it to meet its minimum and its reading speed; when the gap is too short it merges with the neighbour across
     the smaller pause, if the merged text still fits the line limit, the pause is under 1.2 s, the two are not two

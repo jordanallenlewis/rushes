@@ -1867,10 +1867,13 @@ def build_subs(
         wrap = (placed[ci].get("wrap") if placed else None) or C["max_chars"]  # a cue narrowed beside a B-roll card
         lines = split_lines(c, wrap, C["lines"])
         f0, f1 = frs[ci][0], frs[ci][1]
+        # both cues sit on a scrim that runs on over the gap between them: these words stay on it, never an empty plate
+        run_on = ci < len(touch) and touch[ci] and whole(ci) and whole(ci + 1)
+        if run_on:
+            f1 = frs[ci + 1][0]
         pos, sty = at(ci)
         if scrim(ci) > 0:  # behind the text (layer 0): runs on across a back-to-back cue that has one too, never blinks
             on = ci > 0 and touch[ci - 1] and whole(ci - 1)
-            run_on = ci < len(touch) and touch[ci] and whole(ci + 1)
             x, y, w, h = placed[ci]["box"]
             shape = scrim_mod.rounded_rect(W * x, H * y, W * (x + w), H * (y + h), fs * SCRIM_RADIUS)
             s0, s1, fin_ms, fout_ms = f0, f1, 0 if on else 80, 0 if run_on else 80
@@ -1880,13 +1883,12 @@ def build_subs(
                 s1 = max(s0 + 1, min(f1, round(float(placed[ci]["scrim_t1"]) * rules.fps)))
                 lead, tail = placed[ci].get("scrim_fade") or (0.08, 0.08)
                 fin_ms, fout_ms = round(1000 * float(lead)), round(1000 * float(tail))
-                run_on = False
             fad = f"\\fad({fin_ms},{fout_ms})" if mode == "keywords" else ""
             alpha = f"&H{round(255 * (1 - scrim(ci))):02X}&"
             subs.append(
                 pysubs2.SSAEvent(
                     start=ms(s0),
-                    end=ms(frs[ci + 1][0] if run_on else s1),
+                    end=ms(s1),
                     style=sty,
                     layer=0,
                     text=f"{{\\an7\\pos(0,0)\\bord0\\shad0\\blur{round(fs * SCRIM_BLUR, 1)}"
