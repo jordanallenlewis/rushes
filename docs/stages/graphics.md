@@ -53,7 +53,8 @@ browser never touches camera or screen footage (ADR 0008).
 `<kind>/<style>` folders with `index.html` and `params.json` (`rushes/data/templates`): `lower-third/clean`,
 `lower-third/bar` (the name and role on one line in a bar across the lower edge, under a thin accent rule:
 `lower_third = { template = "lower-third/bar" }`), `link-card/clean`, `chapter-card/clean`, `end-card/clean`,
-`title-card/clean`, `stat-card/clean`, `subscribe/clean`, `phrase-card/clean`. Text comes from parameters with neutral defaults; fonts from
+`title-card/clean`, `stat-card/clean`, `subscribe/clean`, `phrase-card/clean`, `quote-card/clean` (a pulled quote,
+up to three lines, with who said it; the Cinetic renderer does not draw it, so it always comes from the built-in one). Text comes from parameters with neutral defaults; fonts from
 the brand (`brand_values.font` + `font_dir`) or the bundled Inter (OFL-1.1, `rushes/data/fonts/OFL-inter.txt`); the
 accent colour from `brand_values.accent_color` (kept out of a template that paints text in the accent when it would
 read under 4.5:1 on the surface); the card surface from `brand_values.card_color`, keeping the template's own
@@ -119,6 +120,7 @@ Alternatives: Remotion 4.x (plugin only, source-available), Playwright stills (t
 | `graphics.backdrop` | `"plain"` | `lumen`: full-frame cards over a looping LUMEN shader backdrop (`rushes tools install lumen`); `plain`: the template's own surface. |
 | `graphics.title_card` | `{ template = "", title = "", subtitle = "", hold = 0.0 }` | Title card from the first frame for `hold` seconds (0 = `graphics.hold`); off while template or title is empty. Built-in: `title-card/clean`. |
 | `graphics.callouts` | `{}` | Spoken phrase -> `{ title, subtitle, template, hold, at }`: a card (default `stat-card/<style>`, a big figure and a label) at the first mention that can be shown. With `at` (seconds of the recording) the card is placed where the edit shows that moment instead, so footage with little or no speech gets labels too (`orbit = { title = "400 km", subtitle = "above the Pacific", at = 754 }`); a moment the edit leaves out is skipped with the reason in `work/graphics.json`. |
+| `graphics.quotes` | `{}` | Spoken phrase -> `{ title, subtitle, template, hold }`: a pulled quote (default `quote-card/<style>`) from the start of the first kept sentence that says it and can show it; an empty title is that sentence (skipped with the reason when it is longer than the card's 90 characters); no clear box: skipped with the reason. |
 | `graphics.min_gap` | `20.0` | Seconds between link cards. |
 | `graphics.hold` | `5.0` | Seconds a card stays. |
 

@@ -90,6 +90,17 @@ end_card = { template = "end-card/clean", title = "Thanks for watching", subtitl
   "two degrees fahrenheit" = { title = "+2°F", subtitle = "since the 1800s", hold = 4.5 }
   ```
 
+- **Quote cards**: a sentence in large type with who said it, from the start of the first sentence that says the
+  phrase (an empty `title` shows that sentence itself, up to 90 characters):
+
+  ```toml
+  [graphics.quotes]
+  "keep looking" = { title = "We keep looking.", subtitle = "Mission team", hold = 6.0 }
+  ```
+
+  The card is placed like the others (clear of the face and the caption band; skipped with the reason in
+  `work/graphics.json` when no corner is clear). `edits.json` can ask for one at a sentence too:
+  `{"sid": 7, "kind": "quote-card", "params": {"title": "...", "subtitle": "..."}}`.
 - **Spoken-phrase cards**: the key phrase of each section (between chapters) said back on screen as the speaker says
   it, one line of 2-5 words, each word group arriving in its final place within 2 frames of being spoken:
 

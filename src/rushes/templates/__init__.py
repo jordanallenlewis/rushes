@@ -49,6 +49,7 @@ KINDS = (
     "title-card",
     "stat-card",
     "phrase-card",
+    "quote-card",
 )
 
 

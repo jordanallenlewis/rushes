@@ -370,6 +370,8 @@ hold = 5.0
 
 [graphics.callouts]
 
+[graphics.quotes]
+
 [captions]
 mode = "running"
 burn = true

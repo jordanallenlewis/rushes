@@ -9,6 +9,9 @@ Cues (`cues`), all in output time and snapped to the output frame grid:
   first one that starts after the title card);
 - **callouts** (``graphics.callouts``: phrase -> ``{title, subtitle, template, hold}``): a card, by default
   ``stat-card/<style>``, at the first mention of the phrase that can be shown;
+- **quote cards** (``graphics.quotes``: phrase -> ``{title, subtitle, template, hold}``): a pulled quote, by default
+  ``quote-card/<style>``, from the start of the first kept sentence that says the phrase and can show it (an empty
+  title is that sentence; one too long for the card is skipped with the reason);
 - **link cards** (``graphics.link_cards``, phrases in ``graphics.links``: phrase -> ``{label, url}``): when a
   registered phrase is spoken, at most once per link and at least ``graphics.min_gap`` seconds after the previous
   link card (a mention too soon waits for the link's next mention); the address is shown without its scheme;
@@ -188,6 +191,12 @@ def _sentence_start(sents: list[dict], pieces: list[Piece], sid: int) -> float |
         if int(s["id"]) == int(sid):
             return to_output(pieces, float(s["t0"]))
     return None
+
+
+def _sentence_holds(s: dict, pieces: list[Piece], t: float) -> bool:
+    """Sentence ``s`` (take time) is in the edit and output time ``t`` falls within it."""
+    t0, t1 = to_output(pieces, float(s["t0"])), to_output(pieces, float(s["t1"]))
+    return t0 is not None and t1 is not None and t0 - 1e-6 <= t <= t1 + 1e-6
 
 
 def _override(overrides: list[dict], kind: str, anchor: dict | None) -> dict | None:
@@ -533,6 +542,30 @@ def _cues(ctx: Ctx) -> tuple[list[dict], list[dict]]:
                     break
             if not times:
                 skipped.append({"kind": kind, "reason": f"callout {phrase!r}: never said in the edit"})
+
+    for phrase, q in (ctx.p("graphics.quotes") or {}).items():  # a pulled quote at the first sentence that says it
+        q = q or {}
+        template = str(q.get("template") or f"quote-card/{style}")
+        kind = template.split("/", 1)[0]
+        times = _phrase_times(ow, phrase)
+        if not times:
+            skipped.append({"kind": kind, "reason": f"quote {phrase!r}: never said in the edit"})
+            continue
+        n = int(((load_spec(resolve(template)).get("params") or {}).get("title") or {}).get("maxLength") or 0)
+        qh = q.get("hold")
+        for t in times:
+            sent = next((s for s in sents if _sentence_holds(s, pieces, t)), None)
+            if sent is None:
+                continue
+            sid, title = int(sent["id"]), str(q.get("title") or "").strip() or str(sent.get("text") or "").strip()
+            why = f"quote {phrase!r}: sentence {sid}"
+            if n and len(title) > n:
+                skipped.append({"kind": kind, "reason": f"{why}: {len(title)} characters, the card holds {n}; set a title"})
+                break
+            t0 = _sentence_start(sents, pieces, sid)
+            if add(kind, template, {"title": title, "subtitle": q.get("subtitle", "")}, t0, why, {"sid": sid, "k": 0},
+                   cue_hold=float(qh) if qh else None):  # fmt: skip
+                break
 
     ec = ctx.p("graphics.end_card") or {}
     es = ctx.p("graphics.end_screen") or {}

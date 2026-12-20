@@ -26,6 +26,7 @@ GOLDEN = Path(__file__).parent / "golden"
 FPS = 30.0
 KINDS = (
     "lower-third", "link-card", "chapter-card", "end-card", "source-card", "subscribe", "title-card", "stat-card", "phrase-card",
+    "quote-card",
 )  # fmt: skip
 
 
@@ -921,6 +922,91 @@ def test_callout_matches_words_with_inner_punctuation(ctx_factory, said, phrase)
     out, skipped = _cues(_ctx(ctx_factory, words=_said(said, 10.0), runtime=60.0, **keys))
     assert sorted(c["kind"] for c in out) == ["link-card", "stat-card"], skipped
     assert not any("never said" in s["reason"] for s in skipped)
+
+
+def _quote_ctx(ctx_factory, quotes: dict, **extra):  # noqa: ANN001, ANN003, ANN202
+    a = _said("We started small.", 2.0)
+    b = _said("Somewhere something incredible is waiting to be known.", 10.0)
+    c = _said("That is why we keep looking, and something incredible keeps turning up.", 30.0)
+    sents = [{"id": i, "t0": w[0]["t0"], "t1": w[-1]["t1"], "text": " ".join(x["w"] for x in w)} for i, w in enumerate((a, b, c))]
+    return _ctx(ctx_factory, words=a + b + c, sentences=sents, runtime=60.0, **{"graphics.quotes": quotes, **extra})
+
+
+def test_quote_card_at_the_first_sentence_containing_the_phrase(ctx_factory):
+    from rushes.stages.graphics import _cues
+
+    quotes = {
+        "something incredible": {"subtitle": "A scientist"},  # no title: the sentence itself
+        "keep looking": {"title": "We keep looking.", "subtitle": "Mission team", "hold": 6.0},
+        "never said at all": {"title": "x"},
+    }
+    out, skipped = _cues(_quote_ctx(ctx_factory, quotes))
+    got = [(c["kind"], c["template"], c["params"]["title"], c["params"]["subtitle"], c["out0"], c["why"]) for c in out]
+    assert got[0] == (
+        "quote-card",
+        "quote-card/clean",
+        "Somewhere something incredible is waiting to be known.",
+        "A scientist",
+        10.0,  # the start of the first sentence that says it, not the second mention
+        "quote 'something incredible': sentence 1",
+    )
+    assert got[1][2:5] == ("We keep looking.", "Mission team", 30.0)
+    assert out[1]["out1"] - out[1]["out0"] == pytest.approx(6.0)
+    assert any(s["kind"] == "quote-card" and "never said in the edit" in s["reason"] for s in skipped)
+
+
+def test_a_quote_too_long_for_the_card_needs_its_own_title(ctx_factory):
+    from rushes.stages.graphics import _cues
+    from rushes.templates import load_spec
+
+    n = load_spec(resolve("quote-card/clean"))["params"]["title"]["maxLength"]
+    long = " ".join(["word"] * (n // 4)) + " keep looking"
+    ctx = _ctx(
+        ctx_factory,
+        words=_said(long, 5.0),
+        sentences=[{"id": 0, "t0": 5.0, "t1": 30.0, "text": long}],
+        runtime=60.0,
+        **{"graphics.quotes": {"keep looking": {"subtitle": "Team"}}},
+    )
+    out, skipped = _cues(ctx)
+    assert not out
+    assert any(s["kind"] == "quote-card" and "set a title" in s["reason"] for s in skipped)
+
+
+def test_quote_card_with_no_clear_box_is_skipped_with_the_reason(ctx_factory, fake_graphics):
+    if not has_ffmpeg():
+        pytest.skip("needs ffmpeg")
+    quotes = {"keep looking": {"title": "We keep looking.", "subtitle": "Team"}}
+    ctx = _quote_ctx(ctx_factory, quotes, face=[0.0, 0.0, 1.0, 1.0])  # a face that fills the frame
+    assert run_stage(ctx, load_stages()["graphics"])
+    doc = read_artifact(ctx.w("graphics.json"), "graphics")
+    assert not doc["cues"]
+    (sk,) = [s for s in doc["skipped"] if s["kind"] == "quote-card"]
+    assert sk["reason"].startswith("quote 'keep looking': sentence 2: no anchor clear of the face")
+
+
+def test_quote_card_renders_and_registers_like_any_card(ctx_factory, fake_graphics):
+    from rushes.stages.graphics import graphics_gates
+
+    if not has_ffmpeg():
+        pytest.skip("needs ffmpeg")
+    ctx = _quote_ctx(ctx_factory, {"keep looking": {"title": "We keep looking.", "subtitle": "Team"}})
+    assert run_stage(ctx, load_stages()["graphics"])
+    doc = read_artifact(ctx.w("graphics.json"), "graphics")
+    (cue,) = doc["cues"]
+    assert cue["kind"] == "quote-card" and cue["text_px"] >= 30 * 720 / 1080 - 1e-6
+    assert [o["id"] for o in overlays.load(ctx) if o["owner"] == "graphics"] == [cue["id"]]
+    assert graphics_gates(doc)[0] == {}
+
+
+def test_an_edits_overlay_can_ask_for_a_quote_card(ctx_factory):
+    from rushes.stages.graphics import cues
+
+    ctx = _quote_ctx(ctx_factory, {})
+    ov = {"sid": 2, "kind": "quote-card", "params": {"title": "We keep looking.", "subtitle": "Team"}}
+    (ctx.take / "edits.json").write_text(json.dumps({"overlays": [ov]}))
+    (cue,) = cues(ctx)
+    assert cue["template"] == "quote-card/clean" and cue["out0"] == 30.0 and cue["anchor"] == {"sid": 2, "k": 0}
 
 
 def test_a_callout_at_a_moment_of_the_recording_needs_no_words(ctx_factory):

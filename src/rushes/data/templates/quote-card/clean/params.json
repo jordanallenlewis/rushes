@@ -1,0 +1,64 @@
+{
+  "name": "quote-card/clean",
+  "kind": "quote-card",
+  "licence": "Apache-2.0",
+  "description": "A pulled quote in large type (up to three lines) with who said it below (graphics.quotes).",
+  "params": {
+    "title": {
+      "type": "string",
+      "default": "A short pulled quote from the video",
+      "maxLength": 90,
+      "description": "The quote, without quotation marks (the card adds them); up to three lines."
+    },
+    "subtitle": {
+      "type": "string",
+      "default": "Speaker name",
+      "maxLength": 48,
+      "description": "Who said it; empty hides it."
+    }
+  },
+  "box": {
+    "w": 0.48,
+    "h": 0.28
+  },
+  "anchors": [
+    "top-right",
+    "top-left",
+    "center"
+  ],
+  "hold": {
+    "min": 3.0,
+    "max": 10.0
+  },
+  "colors": {
+    "text": "#ffffff",
+    "surface": "#15181de6",
+    "accent": "#d9dde3"
+  },
+  "motion": {
+    "arrive": {
+      "ease": "power4.out",
+      "from": "below",
+      "overlap_frames": 1,
+      "delay": 0.0
+    },
+    "exit": {
+      "ease": "power4.in",
+      "duration": 0.3
+    },
+    "weights": {
+      "heavy": {
+        "travel": 0.065,
+        "duration": 0.18
+      },
+      "normal": {
+        "travel": 0.042,
+        "duration": 0.145
+      }
+    },
+    "blur": {
+      "text": 10,
+      "surface": 18
+    }
+  }
+}

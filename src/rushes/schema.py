@@ -1129,6 +1129,27 @@ SPEC: dict[str, dict[str, tuple]] = {
                 },
             },
         ),
+        "quotes": (
+            D,
+            "Spoken phrase -> { title, subtitle, template, hold }: a pulled quote (default quote-card/<graphics.style>: "
+            "the quote in large type, up to three lines, who said it below) from the start of the first kept sentence "
+            "that says the phrase and can show it. title: the quote (empty = that sentence, skipped with the reason when "
+            'it is longer than the card holds); subtitle: who said it; hold: seconds (0 = graphics.hold), e.g. "keep '
+            'looking" = { title = "We keep looking.", subtitle = "Mission team" }. Placed clear of the face and the '
+            "caption band like any card; with no clear box it is skipped with the reason.",
+            {
+                "additionalProperties": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "properties": {
+                        "title": {"type": S},
+                        "subtitle": {"type": S},
+                        "template": {"type": S},
+                        "hold": {"type": F, "minimum": 0, "maximum": 60},
+                    },
+                }
+            },
+        ),
         "link_cards": (B, "Show a link card when a phrase in graphics.links is spoken (once per link).", {}),
         "links": (
             D,

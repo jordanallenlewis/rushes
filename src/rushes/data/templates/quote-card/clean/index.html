@@ -1,0 +1,40 @@
+<!doctype html>
+<!-- Rushes built-in template quote-card/clean (Apache-2.0). A pulled quote in large type with who said it below. -->
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="fonts.css">
+<style>
+  html, body { margin: 0; background: transparent; }
+  #root { position: absolute; inset: 0; overflow: hidden; font-family: var(--font); }
+  .stack { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
+  .inner { position: relative; width: 100%; }
+  .card { position: absolute; inset: 0; background: var(--surface); border-radius: calc(12px * var(--s)); }
+  .text { position: relative; padding: calc(28px * var(--s)) calc(40px * var(--s)) calc(30px * var(--s)) calc(52px * var(--s)); }
+  .title, .subtitle { display: block; color: var(--text); }
+  .title { font-weight: 700; font-size: calc(44px * var(--s)); line-height: 1.2; letter-spacing: -0.01em; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .title::before { content: "\201C"; }
+  .title::after { content: "\201D"; }
+  .subtitle { font-weight: 400; font-size: calc(30px * var(--s)); line-height: 1.3; margin-top: calc(14px * var(--s)); opacity: 0.86; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .subtitle::before { content: "\2014\00a0"; }
+  .subtitle:has([data-empty]) { display: none; }
+  .rule { position: absolute; left: calc(26px * var(--s)); top: calc(28px * var(--s)); bottom: calc(30px * var(--s)); width: calc(5px * var(--s)); background: var(--accent); }
+</style>
+</head>
+<body>
+<div id="root" data-composition-id="main" data-start="0" data-duration="5" data-width="922" data-height="302">
+  <div class="stack" data-exit>
+  <div class="inner">
+    <div class="card" data-part="heavy" data-surface></div>
+    <div class="rule" data-part="heavy" data-surface></div>
+    <div class="text">
+      <span class="title" data-part="heavy"><span data-var="title"></span></span>
+      <span class="subtitle" data-part="normal"><span data-var="subtitle"></span></span>
+    </div>
+  </div>
+  </div>
+</div>
+<script src="vars.js"></script>
+<script src="rushes-motion.js"></script>
+</body>
+</html>
