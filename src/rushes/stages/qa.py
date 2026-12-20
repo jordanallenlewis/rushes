@@ -1549,7 +1549,8 @@ def caption_sentences_gate(r: QARun) -> None:
     sents = r.art("work/sentences.json", "sentences", []) or []
     items = (r.art("work/trims.json", "trims", {}) or {}).get("items", [])
     ow, idx, _ = caption_stream(words, r.edl, items)
-    starts = {_wk(ow[k]) for k in sentence_starts(idx, sents) if k < len(ow)}
+    at = {_wk(ow[k])[0] for k in sentence_starts(idx, sents) if k < len(ow)}  # by time: captions respell words
+    starts = {k for k in map(_wk, r.words_out) if k[0] in at}
     gap = int(r.ctx.p("captions.min_gap_frames", 2))
     ok, info = caption_sentences_check(cj.get("cues") or [], r.words_out, starts, r.fps, gap)
     if ok is None:

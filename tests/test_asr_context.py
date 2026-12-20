@@ -252,3 +252,16 @@ def test_joined_alignment_is_conservative():
     assert tr.join_words([first, last]) == [
         dict(w="long-term", i=0, t0=0, t1=2, asr_t0=0.1, asr_t1=2.2, aligned=False, placed="asr")
     ]
+
+
+def test_names_the_run_shows_reach_the_recogniser(ctx_factory):
+    """#693: the title and the cards name missions and instruments; only those names are in the cache key."""
+    from rushes.pipeline import REGISTRY
+
+    st = REGISTRY["transcribe"]
+    shown = {"package.title": "What ICESat saw", "graphics.callouts": {"air": {"title": "AIRS", "hold": 3.0}}}
+    ctx = ctx_factory(**{"transcribe.vocabulary": ["Voyager"], **shown})
+    assert tr.asr_vocabulary(ctx) == (["Voyager", "ICESat", "AIRS"], 0)
+    values = {"transcribe": {}, **shown}
+    assert st.key_values(ctx, values) == {"transcribe": {}, "transcribe.names": ["ICESat", "AIRS"]}
+    assert st.key_values(ctx_factory(), {"transcribe": {}, "package.title": ""}) == {"transcribe": {}}
