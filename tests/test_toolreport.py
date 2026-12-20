@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import jsonschema
 import pytest
@@ -107,3 +108,24 @@ def test_an_empty_run_has_every_job_and_fits_the_schema(tmp_path):
 def test_this_machine_answers_for_every_first_choice():
     ready = toolreport.machine(_cfg())
     assert set(ready) == set(NAMES) and all(how for _, how in ready.values())
+
+
+def test_the_simple_audio_chain_reports_its_denoise_in_steps(tmp_path):
+    """The simple chain writes work/audio.json ``steps`` (a list), the voice chain ``stages`` (a dict)."""
+    _put(tmp_path, "work/audio.json", {"steps": ["highpass=f=80:poles=2", "denoise: DeepFilterNet"]})
+    assert _rows(tmp_path, ALL)["voice clean-up"]["status"] == "best"
+    _put(tmp_path, "work/audio.json", {"steps": ["denoise: ffmpeg afftdn"]})
+    row = _rows(tmp_path, ALL, audio__denoise="afftdn")["voice clean-up"]
+    assert row["status"] == "fallback" and row["used"] == "ffmpeg afftdn"
+
+
+def test_the_machine_reads_the_generate_section_of_a_flat_profile(monkeypatch):
+    from rushes import generate
+    from rushes.profiles import Profile
+
+    seen = []
+    monkeypatch.setattr(generate, "provider_status", lambda settings=None: seen.append(settings) or [])
+    prof = Profile(name="t", path=None, values={"generate.enabled": True, "generate.prefer": "local"})
+    toolreport.machine(prof.get, section=prof.section)
+    assert seen == [{"enabled": True, "prefer": "local"}]
+    toolreport.collect(Path("."), prof.get, dict.fromkeys(NAMES, (True, "")), section=prof.section)  # accepted here too

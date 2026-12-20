@@ -47,7 +47,7 @@ FIX = (
     "or take the finding out of the footage"
 )
 # Cache keys and digests: 16 or 64 hex digits with a letter. Their digit runs would read as phone numbers.
-_DIGEST = re.compile(r"(?<![0-9A-Za-z])(?=[0-9]*[a-f])(?:[0-9a-f]{64}|[0-9a-f]{16})(?![0-9A-Za-z])")
+_DIGEST = re.compile(r"(?=[0-9]*[a-f])(?:[0-9a-f]{64}|[0-9a-f]{16})")
 _ENV_LOCK = threading.Lock()
 
 
@@ -67,11 +67,25 @@ def _agent_env() -> Iterator[None]:
                     os.environ[k] = v
 
 
-def _strings(value: Any) -> Iterator[str]:
+def _strings(value: Any, field: str = "") -> Iterator[str]:
     if isinstance(value, dict):
         for k, v in value.items():
-            yield str(k)
-            yield from _strings(v)
+            # Thumbnail cache paths in state.files use a SHA-256 filename.
+            if field == "files" and isinstance(v, dict) and v.get("stage") == "thumbnails":
+                yield re.sub(r"^(work/thumbs/candidate-\d+/generated/[\w-]+/)[a-f0-9]{64}(?=\.png(?:\.json)?$)", r"\1", str(k))
+            else:
+                yield str(k)
+            if isinstance(v, str):
+                if (
+                    field == "inputs" or k in {"key", "planned_key", "qa_inputs", "rev", "digest", "sha256"}
+                ) and _DIGEST.fullmatch(v):
+                    continue
+                if field == "inputs" or k == "input":
+                    prefix, _, digest = v.rpartition(":")
+                    if re.fullmatch(r"[\w.-]+:[\w-]+", prefix) and _DIGEST.fullmatch(digest):
+                        yield prefix
+                        continue
+            yield from _strings(v, k)
     elif isinstance(value, (list, tuple)):
         for v in value:
             yield from _strings(v)
@@ -85,7 +99,7 @@ def outgoing_text(env: dict, paths: tuple[str, ...] = ()) -> str:
     text = "\n|\n".join(_strings(env))
     for p in paths:
         text = text.replace(p, "")
-    return _DIGEST.sub("", text)
+    return text
 
 
 def hide_words(value: Any) -> Any:
@@ -113,7 +127,7 @@ def refusal(tool: str, args: dict, env: dict) -> str | None:
 
 def _take_refusal(tool: str, args: dict, env: dict) -> str | None:
     from .. import disclosure, profiles  # noqa: PLC0415
-    from ..pipeline import Ctx  # noqa: PLC0415
+    from ..pipeline import Ctx, load_state  # noqa: PLC0415
     from ..privacy import restricted  # noqa: PLC0415
 
     try:
@@ -128,13 +142,18 @@ def _take_refusal(tool: str, args: dict, env: dict) -> str | None:
     ctx = Ctx(take=take, outdir=outdir, profile=prof, apply_take_profile=False)
     text = outgoing_text(env, (str(outdir), str(take)))
     work = outdir / "work"  # not ctx.work, which creates the folder
-    if (work / "sentences.json").exists():
+    transcript = (work / "sentences.json").exists()
+    if any(next(work.glob(n), None) for n in LEFTOVERS):
+        # A failed retry can leave the previous sentences alongside new, unchecked words. The pipeline records
+        # "running" before it starts, so a run folder with no transcribe record was not written by a retry.
+        status = load_state(ctx)["stages"].get("transcribe", {}).get("status")
+        if not transcript or status not in (None, "done"):
+            return "transcribe did not finish, so the words it left are unchecked"
+    if transcript:
         return disclosure.refusal(TARGET, ctx, text=text)
 
     if env.get("ok") and tool not in STATE_TOOLS:
         return "there is no work/sentences.json yet, so the take text in this result is unchecked"
-    if any(next(work.glob(n), None) for n in LEFTOVERS):
-        return "transcribe did not finish, so the words it left are unchecked"
     if why := _sidecar_refusal(ctx):
         return why
     rules, state = disclosure._text_hits(ctx, text)  # noqa: SLF001

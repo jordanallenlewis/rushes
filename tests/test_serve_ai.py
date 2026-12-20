@@ -94,7 +94,10 @@ def test_lists_every_kind_the_same_way_and_never_a_key(setup, server, monkeypatc
     d = r.json()["data"]
     assert d["profile"] == "aitest" and d["provider"] == "auto"
     assert d["none"] == {"sends": "nothing", "in_use": False}
-    assert d["local"]["url"] == server and d["local"]["model"] == "fake-model" and d["local"]["in_use"] is True
+    # only the origin is shown: the path of the base URL (and anything private in it) is never reported
+    assert (
+        d["local"]["url"] == server.removesuffix("/v1") and d["local"]["model"] == "fake-model" and d["local"]["in_use"] is True
+    )
     assert d["local"]["sends"] == "text"
     rows = {p["id"]: p for p in d["providers"]}
     assert set(rows) == {p.id for p in ai.PROVIDERS}

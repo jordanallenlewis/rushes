@@ -338,3 +338,22 @@ def test_profile_log_locked_for_read_modify_write(tmp_path, monkeypatch, capsys)
     monkeypatch.setattr(notes, "record", observe)
     assert _cli(capsys, "feedback", "apply", str(take), "--out", str(run), "-p", "talking-head")[0] == 0
     assert fb.notes_log_path("talking-head").with_suffix(".lock") in during
+
+
+@pytest.mark.parametrize("scope", ["always", "video"])
+def test_agent_feedback_stays_in_take(tmp_path, capsys, monkeypatch, scope):
+    take, run, _ = _synthetic_run(tmp_path)
+    profile = tmp_path / "mine.toml"
+    profile.write_text(PROFILE)
+    log = tmp_path / "global.json"
+    monkeypatch.setattr(fb, "notes_log_path", lambda name: log)
+    monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
+    doc = _doc(notes=[{"t": 1.0, "text": "captions are too big", "scope": scope}])
+    (take / "feedback.json").write_text(json.dumps(doc))
+    rc, env = _cli(capsys, "feedback", "apply", str(take), "--out", str(run), "-p", str(profile))
+    assert profile.read_text() == PROFILE and not log.exists()
+    if scope == "always":
+        assert rc == 2 and "always" in env["error"]["message"]
+        assert not (run / "feedback_log.json").exists()
+    else:
+        assert rc == 0 and (take / "edits.json").exists()

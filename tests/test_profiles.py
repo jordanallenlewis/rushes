@@ -436,3 +436,16 @@ def test_existing_take_values_cannot_override_locks():
     result = P.with_take_values(prof, {"captions.size": 0.123, "captions.position": 0.75}, "edits.json")
     assert result.get("captions.size") == prof.get("captions.size")
     assert result.get("captions.position") == 0.75
+
+
+@pytest.mark.parametrize("override", ["llm.provider=anthropic", "llm.base_url=https://other.invalid/v1"])
+def test_llm_credential_layer(tmp_path, monkeypatch, override):
+    settings = {"llm": {"provider": "openai-compatible", "base_url": "https://first.invalid/v1", "api_key_env": "MODEL_KEY"}}
+    monkeypatch.setattr(P, "_settings_layer", lambda: (settings, "settings.toml"))
+    assert P.load("talking-head").get("llm.api_key_env") == "MODEL_KEY"
+    assert P.load("talking-head", overrides=[override]).get("llm.api_key_env") == ""
+    path = tmp_path / "other.toml"
+    path.write_text('[llm]\nbase_url = "https://other.invalid/v1"\n')
+    assert P.load(str(path)).get("llm.api_key_env") == ""
+    path.write_text(path.read_text() + 'api_key_env = "OTHER_KEY"\n')
+    assert P.load(str(path)).get("llm.api_key_env") == "OTHER_KEY"
