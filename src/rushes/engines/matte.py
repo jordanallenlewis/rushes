@@ -34,6 +34,7 @@ import os
 import threading
 import time
 from collections.abc import Callable, Iterable, Iterator, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PureWindowsPath
 from typing import ClassVar
@@ -311,9 +312,9 @@ def read_alpha(path: Path, raw: bool = False, threads_: int | None = None) -> It
         "-",
     ]
     n = w * h * 2
-    for buf in _frames_from(cmd, n, f"ffmpeg could not read {Path(path).name}"):
+    for buf in _frames_from(cmd, n, f"ffmpeg could not read {Path(path).name}", reuse=True):
         a = np.frombuffer(buf, "<u2").reshape(h, w)
-        yield a.copy() if raw else a.astype(np.float32) / np.float32(65535)
+        yield a.copy() if raw else np.divide(a, np.float32(65535), dtype=np.float32)
 
 
 def write_alpha(
@@ -350,17 +351,19 @@ def write_alpha(
     return n
 
 
-def _frames_from(cmd: list[str], size: int, what: str) -> Iterator[bytes]:
+def _frames_from(cmd: list[str], size: int, what: str, *, reuse: bool = False) -> Iterator[bytes | bytearray]:
     """Fixed-size raw frames from an ffmpeg pipe. A consumer that stops early kills ffmpeg quietly; a failed decode
     raises ``EngineError(failed)`` once the stream ends."""
     proc = Pipe(cmd, stdout=True)
     assert proc.stdout is not None
     try:
-        while True:
-            buf = proc.stdout.read(size)
-            if len(buf) < size:
-                break
-            yield buf
+        if reuse:  # read_alpha copies or converts before yielding. RGB consumers retain views of their buffers.
+            frame = bytearray(size)
+            while proc.stdout.readinto(frame) == size:
+                yield frame
+        else:
+            while len(buf := proc.stdout.read(size)) == size:
+                yield buf
     except BaseException:
         proc.abort()
         raise
@@ -571,6 +574,13 @@ class Timings:
 MATTE_FRAME_BUDGET = 384 * 2**20  # default bytes of frames all of a matte's queues may hold together
 MIN_FRAMES = 9  # the smallest pipeline: one frame in each queue, the decoder's and the post-processing's own
 _FRAME_BUDGET: contextvars.ContextVar[int | None] = contextvars.ContextVar("rushes_matte_frame_budget", default=None)
+_FRAME_POOL: contextvars.ContextVar[ThreadPoolExecutor | None] = contextvars.ContextVar("rushes_matte_pool", default=None)
+
+
+def _frame_pool(n: int) -> contextlib.AbstractContextManager[ThreadPoolExecutor]:
+    """Borrow the stage pool, or own a temporary one for standalone calls."""
+    pool = _FRAME_POOL.get()
+    return contextlib.nullcontext(pool) if pool is not None else ThreadPoolExecutor(n, thread_name_prefix="rushes-matte")
 
 
 def matte_budget() -> int:
@@ -587,13 +597,15 @@ def matte_budget() -> int:
 
 
 @contextlib.contextmanager
-def frame_budget(limit: int) -> Iterator[None]:
+def frame_budget(limit: int, pool: ThreadPoolExecutor | None = None) -> Iterator[None]:
     """Limit `matte_budget` in this piece task so concurrent client pipelines share one aggregate byte budget."""
+    shared = _FRAME_POOL.set(pool)
     token = _FRAME_BUDGET.set(max(1, int(limit)))
     try:
         yield
     finally:
         _FRAME_BUDGET.reset(token)
+        _FRAME_POOL.reset(shared)
 
 
 @dataclass(frozen=True)
@@ -858,15 +870,16 @@ def _finish(
     """Lift, smooth, feather and encode the low-resolution alphas ``lows(pool, t)`` yields as ``(alpha_u16, frame RGB,
     luma_lo)`` per frame, in order."""
     import time  # noqa: PLC0415
-    from concurrent.futures import ThreadPoolExecutor  # noqa: PLC0415
 
     from ..picture.alpha import MattePost  # noqa: PLC0415
 
     W, H, lo, r, px, strength = _geometry(req, ctx, work_width)
     n_thr = threads(pool_threads or ctx.threads)
     out = ctx.scratch / "alpha.mkv"
-    with ThreadPoolExecutor(n_thr, thread_name_prefix="rushes-matte") as pool:
-        post = MattePost((H, W), (lo[1], lo[0]), r, GUIDED_EPS, strength, px, pool, timings=t.d, near=FILL_NEAR, cpu=t.c)
+    with _frame_pool(n_thr) as pool:
+        post = MattePost(
+            (H, W), (lo[1], lo[0]), r, GUIDED_EPS, strength, px, pool, timings=t.d, chunks=2 * n_thr, near=FILL_NEAR, cpu=t.c
+        )
 
         def prepared(item: tuple) -> tuple:
             a16, y, g = item
@@ -949,7 +962,6 @@ def run_matte(req: MatteReq, ctx: EngineCtx, infer: Infer | Model, work_width: i
     splits ``infer`` so its CPU steps run on the pool while the model runs. Decode, preparation, inference and the
     tiled post-processing (`rushes.picture.alpha.MattePost`) run concurrently; per-stage timings are logged."""
     import time  # noqa: PLC0415
-    from concurrent.futures import ThreadPoolExecutor  # noqa: PLC0415
 
     t0 = time.perf_counter()
     t = Timings()
@@ -1425,7 +1437,6 @@ def _run_matte_low_many(
 ) -> list[MatteLowRes]:
     """Run one ordered worker pipeline over one or more proxy pieces, then split its lossless low alpha by piece."""
     import time  # noqa: PLC0415
-    from concurrent.futures import ThreadPoolExecutor  # noqa: PLC0415
     from contextlib import nullcontext  # noqa: PLC0415
 
     if not requests:
@@ -1593,7 +1604,6 @@ def run_matte_remote(req: MatteReq, ctx: EngineCtx, send: Send, work_width: int,
     and the client lifts it onto its own full-resolution frames. Same frames, same result as `run_matte` on the
     worker's backend; only the proxy and the low-resolution alpha cross the network."""
     import time  # noqa: PLC0415
-    from concurrent.futures import ThreadPoolExecutor  # noqa: PLC0415
 
     t0 = time.perf_counter()
     t = Timings()
@@ -1640,7 +1650,7 @@ def run_matte_remote(req: MatteReq, ctx: EngineCtx, send: Send, work_width: int,
                     seen["tail"] = held[0]
                     yield held[1]
 
-        with ThreadPoolExecutor(nthreads, thread_name_prefix="rushes-matte") as pool:
+        with _frame_pool(nthreads) as pool:
             decoded = _timed(
                 decode_range(req.rush, req.f0, req.f1, req.fps, decode_threads, tail_clone=req.tail_clone), t, "decode"
             )
@@ -1702,7 +1712,7 @@ def run_matte_remote(req: MatteReq, ctx: EngineCtx, send: Send, work_width: int,
         candidate = ctx.scratch / f"alpha-candidate-{req.f0}-{req.f1}.mkv"
 
         def candidates() -> Iterator[np.ndarray]:
-            with ThreadPoolExecutor(nthreads, thread_name_prefix="rushes-matte") as pool:
+            with _frame_pool(nthreads) as pool:
                 task = _luma_task(lo, None, t)
                 decoded = prefetch(
                     _timed(

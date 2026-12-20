@@ -330,7 +330,7 @@ def _link_or_copy(src: Any, dst: Any) -> Any:
     return dst
 
 
-def run_range(bound: BoundEngine, req: Any, ctx: Ctx) -> Any:
+def run_range(bound: BoundEngine, req: Any, ctx: Ctx, *, cache_only: bool = False) -> Any:
     """``BoundEngine.run`` for ``unit = "range"`` engines: pad, serve hits, run misses, trim exactly, store."""
     from .engines.ports import PORTS, EngineCtx, EngineError  # noqa: PLC0415
 
@@ -386,6 +386,8 @@ def run_range(bound: BoundEngine, req: Any, ctx: Ctx) -> Any:
         res = _rebuild(meta, path)
         if res is None:
             return None
+        if cache_only:
+            return res  # existence check only, no hand-out or hit recorded
         mine = _hand_out(path, ctx, path.parent.name, path.name)
         if mine is None:
             log(f"{m.id}: cache entry {k} was pruned while being read; running the range again")
@@ -394,6 +396,8 @@ def run_range(bound: BoundEngine, req: Any, ctx: Ctx) -> Any:
         bound.note_engine(ctx, str(meta.get("backend", backend)), req)
         return dataclasses.replace(res, **{type(res).range_field: mine})
 
+    if cache_only:  # a disconnected worker may have finished a later piece on a previous run
+        return lookup(bound.backend)
     padded = {"f0": p0, "f1": p1}
     if "temporal_reset" in getattr(req, "__dataclass_fields__", {}):
         padded["temporal_reset"] = lead

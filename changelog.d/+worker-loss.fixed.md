@@ -1,0 +1,1 @@
+Long cut-outs now keep the remote worker awake and retry lost connections for up to three minutes. If the worker stays offline, you can restart it and continue from saved pieces. Rushes warns you before restarting locally and estimates how long the CPU would take.
