@@ -149,3 +149,99 @@ def test_included_moments_are_always_in_the_edit_and_count_towards_the_target():
     assert shots[-1]["sids"] == [3]
     assert 40.0 <= sum(b - a for a, b in spans) < 42.0  # over by less than one shortest shot
     assert all(200 <= a < b <= 300 for a, b in spans[1:-1])
+
+
+# ---- variety, detail and fades: small frames of made-up cameras
+def _camera(seed: int) -> np.ndarray:
+    """A still view with structure in it: coloured blocks, different per seed."""
+    rng = np.random.default_rng(seed)
+    w, h = highlights.LOOK_SIZE
+    return np.kron(rng.uniform(20, 235, (h // 6, w // 8, 3)), np.ones((6, 8, 1)))
+
+
+def _film(parts: list[tuple[np.ndarray, float]], fade_s: float = 0.0) -> np.ndarray:
+    """The small frames of cameras played one after the other, dissolving over ``fade_s`` into the next."""
+    rng = np.random.default_rng(0)
+    out: list[np.ndarray] = []
+    k = round(fade_s / highlights.STEP)
+    for i, (img, secs) in enumerate(parts):
+        n = round(secs / highlights.STEP)
+        for j in range(n):
+            mix = (j + 1) / (k + 1) if i and j < k else 1.0
+            f = img * mix + (parts[i - 1][0] * (1 - mix) if i else 0)
+            out.append(f + rng.normal(0, 2, f.shape))
+    return np.clip(np.stack(out), 0, 255).astype(np.uint8)
+
+
+def _camera_of(shot: dict, secs: float) -> int:
+    return int(((shot["src0"] + shot["src1"]) / 2) // secs)
+
+
+def test_a_busy_camera_does_not_fill_the_edit_while_others_are_never_seen():
+    """Four cameras of 30 s, the second busiest by far: every one of them is in the edit, none follows itself."""
+    cams = [_camera(i) for i in range(4)]
+    frames = _film([(cams[k % 4], 30.0) for k in range(8)])
+    score = np.repeat([0.3, 0.9, 0.4, 0.35] * 2, round(30 / highlights.STEP))
+    kw = {"target_s": 24.0, "shot_min_s": 2.0, "shot_max_s": 4.0, "scenes": [30.0 * k for k in range(1, 8)]}
+    plain = [_camera_of(s, 30.0) % 4 for s in highlights.choose(240.0, score, **kw)]
+    assert set(plain) == {1}
+    varied = [_camera_of(s, 30.0) % 4 for s in highlights.choose(240.0, score, picture=highlights.look(frames), **kw)]
+    assert set(varied) == {0, 1, 2, 3}
+    assert all(a != b for a, b in zip(varied, varied[1:]))
+
+
+def test_one_steady_camera_is_judged_by_the_score_alone():
+    score = np.random.default_rng(3).random(round(120 / highlights.STEP))
+    kw = {"target_s": 12.0, "shot_min_s": 2.0, "shot_max_s": 3.0}
+    look = highlights.look(_film([(_camera(5), 120.0)]))
+    assert not look["fade"].any()
+    plain, seen = highlights.choose(120.0, score, **kw), highlights.choose(120.0, score, picture=look, **kw)
+    assert [s["src0"] for s in plain[:1]] and abs(sum(s["score"] for s in plain) - sum(s["score"] for s in seen)) < 0.15
+
+
+def test_a_bare_picture_is_chosen_only_when_nothing_else_is_left():
+    """Plain smoke moves the most, so the score alone loves it."""
+    w, h = highlights.LOOK_SIZE
+    smoke = np.full((h, w, 3), 210.0)
+    frames = _film([(_camera(1), 30.0), (smoke, 20.0), (_camera(2), 30.0)])
+    score = np.concatenate([np.full(120, 0.3), np.full(80, 1.0), np.full(120, 0.3)])
+    shots = highlights.choose(80.0, score, target_s=12.0, shot_min_s=2.0, shot_max_s=4.0, picture=highlights.look(frames))
+    assert len(shots) >= 3 and not any(s["src0"] < 50.0 and s["src1"] > 30.0 for s in shots)
+
+
+@pytest.mark.parametrize("fade_s", [0.5, 1.0, 1.5])
+def test_no_shot_runs_across_a_dissolve(fade_s):
+    frames = _film([(_camera(1), 20.0), (_camera(2), 20.0), (_camera(3), 20.0)], fade_s)
+    look = highlights.look(frames)
+    score = np.full(240, 0.2)
+    score[78:90] = 1.0  # the best sound is right on the first dissolve
+    for s in highlights.choose(60.0, score, target_s=14.0, shot_min_s=2.0, shot_max_s=4.0, picture=look):
+        assert not any(s["src0"] < t + fade_s and s["src1"] > t + highlights.STEP for t in (20.0, 40.0)), s
+
+
+def test_a_moving_camera_and_a_hard_cut_are_no_dissolves():
+    rng = np.random.default_rng(2)
+    w, h = highlights.LOOK_SIZE
+    wide = np.kron(rng.uniform(20, 235, (h // 4, 200, 3)), np.ones((4, 4, 1)))  # a pan over a long wall
+    pan = np.stack([wide[:, 3 * i : 3 * i + w] for i in range(200)]).astype(np.uint8)
+    assert highlights.look(pan)["fade"].mean() < 0.02
+    assert not highlights.look(_film([(_camera(1), 10.0), (_camera(2), 10.0)]))["fade"].any()
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="ffmpeg")
+def test_the_stage_reads_small_frames_and_goes_on_without_them(tmp_path):
+    import subprocess
+
+    from rushes.stages.cut import highlight_frames
+
+    ctx = _cut_ctx(tmp_path, [], [], 12.0)
+    clip = tmp_path / "a.mp4"
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=12", "-pix_fmt", "yuv420p", str(clip)],
+        check=True,
+    )
+    ctx.w("ingest.json").write_text(json.dumps({"main": str(clip)}))
+    frames = highlight_frames(ctx, 12.0)
+    assert frames is not None and abs(len(frames) - 48) <= 1 and frames.shape[1:] == (36, 64, 3)
+    ctx.w("ingest.json").write_text(json.dumps({"main": str(tmp_path / "gone.mp4")}))
+    assert highlight_frames(ctx, 12.0) is None
