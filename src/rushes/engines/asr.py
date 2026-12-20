@@ -16,6 +16,10 @@ Engines (``asr.engine``, default ``auto``):
   CTranslate2's device count and then fails the first transcription, so a worker without them offers CPU only.
 
 whisper.cpp and sidecar transcripts are not engines: they stay local programs of the transcribe stage.
+
+Invariants:
+- Feed faster-whisper a one-dimensional float32 waveform. Test: tests/test_transcribe_audio.py::test_faster_whisper_is_given_float32_mono_samples
+- Skip alignment for a one-frame remainder without losing earlier words. Test: tests/test_transcribe_audio.py::test_a_last_window_too_short_to_align_gets_no_words_instead_of_failing
 """
 
 from __future__ import annotations

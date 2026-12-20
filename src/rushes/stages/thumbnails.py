@@ -1,4 +1,9 @@
-"""Thumbnail direction: distinct real frames, one matte each, validated creative briefs, and one compositor."""
+"""Thumbnail direction: distinct real frames, one matte each, validated creative briefs, and one compositor.
+
+Invariants:
+- Thumbnail exclusion windows cover scan-prohibited intervals. Test: tests/test_declared_reads.py::test_thumbnail_candidates_never_come_from_a_scan_drop
+- Keep only flattering candidates if any qualify, otherwise preserve the original order. Test: tests/test_thumbs.py::test_flattering_first_never_offers_an_unmeasured_or_mid_word_frame
+"""
 
 from __future__ import annotations
 

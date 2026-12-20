@@ -39,6 +39,10 @@ the matte skipped: no face, outside the rush) and pieces outside the rush. A
 passed-through piece that skin retouched still reaches the mezzanine: its skin file is delivered as it is.
 With a separate camera, only layout's full-frame face bodies consume the camera bokeh files; camera cards keep skin's
 unblurred-background files. Off in the base profile: then only an empty record is written.
+
+Invariants:
+- Disabled bokeh writes an empty record and no mezzanine. Test: tests/test_bokeh.py::test_bokeh_disabled_writes_an_empty_record
+- Preserve skin output when skipping a piece without a face. Test: tests/test_bokeh.py::test_bokeh_skips_pieces_without_face_or_matte
 """
 
 from __future__ import annotations

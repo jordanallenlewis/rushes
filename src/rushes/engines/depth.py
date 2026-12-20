@@ -16,6 +16,10 @@ Engines (``depth.engine``; the profile's default is ``depth/flat``):
   by 10 frames and each one's scale and shift is fitted to the previous one on the overlap (`stitch_windows`), so a
   range comes back on one relative scale. ONNX Runtime on CUDA, ROCm, CoreML, DirectML or CPU; a remote worker runs it
   on its GPU like any other engine. ``unit = "range"``: cached per source range.
+
+Invariants:
+- Match overlapping windows to a common disparity scale and return exactly the requested frames. Test: tests/test_bokeh.py::test_vda_windows_stitch_to_one_scale
+- Flat depth reports the requested frame count without a depth map. Test: tests/test_bokeh.py::test_flat_depth_engine_contract
 """
 
 from __future__ import annotations

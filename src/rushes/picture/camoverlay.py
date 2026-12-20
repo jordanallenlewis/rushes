@@ -23,6 +23,10 @@ Pure functions the ``camoverlay`` stage strings together; no profile or run fold
   shows its alpha is raised toward the least value that explains it: the same physics and bounds as the bokeh
   composite. The raise is a smooth, monotonic remap of the matte (`smooth_raise`), so it adds no hard step to the
   blur of a fast hand (`rushes.picture.alpha_health.added_edge_steps` measures that on every drawn frame).
+
+Invariants:
+- Screen activity cannot move or hide a pinned corner. Test: tests/test_camoverlay.py::test_explicit_corner_is_never_moved_or_hidden_by_busyness
+- Keep one corner state throughout each sentence. Test: tests/test_camoverlay.py::test_never_moves_mid_sentence
 """
 
 from __future__ import annotations

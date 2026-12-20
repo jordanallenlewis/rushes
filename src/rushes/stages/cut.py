@@ -10,6 +10,10 @@ Engines:
 
 Every engine's result goes through the same validator: whole sentences only, no boundary inside a kept word, no pause
 left above max_pause, no stutter pieces, frame-accurate boundaries (so picture and sound stay in sync after the cut).
+
+Invariants:
+- Both pass-through and silence cuts exclude scan-prohibited sentences. Test: tests/test_declared_reads.py::test_a_non_word_engine_never_keeps_a_scan_drop
+- Reject a piece that keeps only part of a required sentence. Test: tests/test_cut.py::test_validator_rejects_partial_sentence
 """
 
 from __future__ import annotations

@@ -49,6 +49,10 @@ for qa's ``overlay_text_size`` gate. Every template used passes the template lin
 then only an empty record is written. On, with cues, but HyperFrames not ready (no Node 22.19+, not installed): a
 ``notice`` event (kind warning, fix ``rushes tools install hyperframes``), a WARNING, and every cue skipped with the
 reason; never silently empty.
+
+Invariants:
+- Lift lower thirds clear of the reserved caption band and record the move. Test: tests/test_graphics.py::test_graphics_stage_keeps_the_band_and_records_the_move
+- Warn with an install command when an old Node version prevents rendering. Test: tests/test_graphics.py::test_graphics_on_without_hyperframes_is_a_loud_notice_not_silence
 """
 
 from __future__ import annotations

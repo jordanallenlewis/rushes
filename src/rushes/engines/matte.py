@@ -23,6 +23,10 @@ piece a ``timings`` log line gives the seconds per stage. On a remote worker (pr
 low-resolution alpha, and the client lifts it.
 Engines: ``matte/birefnet`` (``matte_birefnet``) and ``matte/mediapipe`` (``matte_mediapipe``), registered in that
 (``auto``) order. ``fake_engine`` builds a weightless test engine.
+
+Invariants:
+- Keep all frame queues within the effective byte budget or refuse the request. Test: tests/test_matte.py::test_matte_plan_fits_its_byte_budget_or_refuses
+- Low-resolution luma must equal block means of full-frame luma bit for bit. Test: tests/test_matte.py::test_luma_lo_is_the_block_mean_of_the_whole_frame_luma
 """
 
 from __future__ import annotations

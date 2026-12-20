@@ -12,6 +12,10 @@ same dtype: ``out = I + strength x (tone_mask x d_tone + red_mask x d_red)``, ex
 All radii are shares of the measured face width, so a 720p proxy, a 4K camera and a still behave alike. Frames are RGB
 uint8 (or uint16 for 10-bit sources), gamma-encoded as decoded; the work runs in float32 on that signal (no 8-bit
 rounding between steps), the redness pull in CIE Lab through linear light. NumPy, SciPy and Pillow only.
+
+Invariants:
+- Retouching preserves pixels outside both masks exactly. Test: tests/test_skin.py::test_no_change_outside_mask
+- Beard protection suppresses tone correction on the chin while retaining it on the cheek. Test: tests/test_skin.py::test_protect_beard_keeps_the_lower_face_out_of_tone_evening
 """
 
 from __future__ import annotations

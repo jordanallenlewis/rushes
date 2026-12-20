@@ -15,6 +15,10 @@ provider; docs/generate.md) each placed sound is generated from its plain-words 
 the profile's ``sound.sfx_character``: as long as the pack sound, or shorter to fit the pause around its event
 (``soundscape.fit_length``), and placed inside that pause. Its provenance (provider, version, prompt, seed, length,
 cache key) is recorded on the event and in ``assets``. A generator failure keeps the pack sound for that event.
+
+Invariants:
+- Disabled effects leave the original mix selected and create no effects mix. Test: tests/test_sound_stage.py::test_sfx_off_leaves_the_mix_untouched
+- Place sounds only at eligible picture events within the configured rate limit. Test: tests/test_sound_stage.py::test_sfx_on_picture_events_within_the_cap_never_on_a_cut
 """
 
 from __future__ import annotations

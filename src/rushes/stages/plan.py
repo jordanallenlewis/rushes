@@ -5,6 +5,10 @@ real transcript phrase (``rushes.phrases``), and a topic that is the best transc
 ``plan.llm`` the model tier (``rushes.llm.ask_tiers``: a local server first, then a configured hosted provider) may
 propose chapters and a topic; code checks the ids, the order and every title, and keeps the rules result when no tier
 gives a valid proposal. ``plan.json`` records which tier produced the text and why; so do ``decided`` events.
+
+Invariants:
+- After a failed repair, keep the rules plan and save no model proposal. Test: tests/test_plan_package_text.py::test_plan_bad_proposal_rejected_keeps_rules
+- Fall back to rules when the model endpoint is down. Test: tests/test_plan_package_text.py::test_plan_endpoint_down_falls_back_without_delay
 """
 
 from __future__ import annotations

@@ -11,6 +11,9 @@
 Engines, in ``auto`` order: ``face/yunet`` (YuNet 2023mar ONNX on onnxruntime, decoded with numpy: no OpenCV needed)
 and ``face/mediapipe`` (MediaPipe Tasks face detector, BlazeFace short range). Both need the ``face`` extra and their
 model (``rushes models fetch yunet`` / ``mediapipe-face-detector``). ``fake_engine`` builds a weightless test engine.
+
+Invariants:
+- A nose left of the eye midpoint in the image gives negative yaw. Test: tests/test_camoverlay.py::test_landmark_yaw_sign_maps_image_left_nose_to_left_corner
 """
 
 from __future__ import annotations

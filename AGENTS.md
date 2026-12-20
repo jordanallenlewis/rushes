@@ -33,6 +33,7 @@ Instructions for AI coding agents working on this repository. (Agents that *use*
 - `components/registry.yaml` every third-party component; `rushes deps docs` renders `docs/components/`.
 - `skills/` agent skills (ours in `skills/rushes/`, vendored ones keep their LICENSE and UPSTREAM.md).
 - `examples/sample-take/` CC0 test media used by the end-to-end test.
+- Read a module's Invariants block before editing it and update each changed rule together with its test.
 
 ## Commands
 

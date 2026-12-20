@@ -16,6 +16,10 @@ Hard subject samples (alpha 1) are copied from the base exactly as on the CPU pa
 
 Optional: PyTorch is not a core dependency (``pip install torch`` from pytorch.org for your GPU: CUDA, ROCm (seen by
 torch as ``cuda``), Apple ``mps`` or Intel ``xpu``). Without it, or without a GPU, the stage runs the numpy path.
+
+Invariants:
+- Seeded grain must repeat exactly and leave opaque subject luma unchanged. Test: tests/test_bokeh_torch.py::test_torch_grain_is_seeded_and_spares_the_subject
+- Automatic selection skips shared-memory CUDA devices unless the skip is disabled. Test: tests/test_bokeh_torch.py::test_auto_leaves_an_integrated_gpu_to_the_cpu_path
 """
 
 from __future__ import annotations

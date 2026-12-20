@@ -17,6 +17,10 @@ Everything here is pure (numpy and OpenCV on frames, no file access) and determi
 - ``layer(b, u, seam)``: the insert's frame as an RGBA overlay at progress ``u`` (0 = on the A region, invisible;
   1 = at rest, opaque). ``enter(a, b, t, seam)`` / ``leave(b, a, t, seam)`` composite it over the A-roll frame:
   ``enter`` is exactly ``a`` at ``t = 0`` and exactly ``b`` at ``t = 1``, ``leave`` the reverse.
+
+Invariants:
+- Both transition directions reproduce the exact input frames at their endpoints. Test: tests/test_transitions.py::test_enter_and_leave_are_exact_at_the_ends
+- A flat frame supplies no salient region for a matched seam. Test: tests/test_transitions.py::test_flat_frame_has_no_region_and_no_seam
 """
 
 from __future__ import annotations

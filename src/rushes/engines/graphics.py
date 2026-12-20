@@ -13,6 +13,10 @@ Engines: ``graphics/hyperframes`` (the default; the pinned, telemetry-free insta
 of process in headless Chrome; Apache-2.0) and ``fake_engine()`` (numpy rectangles on the same motion schedule, for
 tests; not registered: tests call ``GRAPHICS.register``). A missing Node or install is ``unavailable`` with the fix
 ``rushes tools install hyperframes``; ``rushes run`` never installs or downloads anything.
+
+Invariants:
+- Pad a one-frame shortfall with transparency and reject a three-frame shortfall. Test: tests/test_graphics.py::test_conform_pads_short_render_with_transparent_frame_and_fails_beyond
+- Run the installed HyperFrames renderer with telemetry disabled. Test: tests/test_graphics.py::test_hyperframes_env_disables_telemetry
 """
 
 from __future__ import annotations

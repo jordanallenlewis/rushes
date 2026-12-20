@@ -11,6 +11,10 @@ screen-space pattern. Results match the reference to float32 rounding (tests/tes
 same frames). Images are (C, H, W) float32 tensors on one device; landmarks and polygons stay NumPy (tiny).
 
 PyTorch is optional (the ``gpu`` extra); nothing imports this module unless the skin stage chose a torch device.
+
+Invariants:
+- Zero strength produces no replacement frames. Test: tests/test_skin_torch.py::test_no_face_and_zero_strength_change_nothing
+- Match NumPy gradients and the reference mask edge width. Test: tests/test_skin_torch.py::test_quantile_and_gradient_match_numpy
 """
 
 from __future__ import annotations

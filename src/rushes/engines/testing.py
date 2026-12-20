@@ -1,4 +1,9 @@
-"""Fake engines and the engine contract every adapter and third-party engine must pass on CPU without weights."""
+"""Fake engines and the engine contract every adapter and third-party engine must pass on CPU without weights.
+
+Invariants:
+- The flaky GPU fixture reports negative inputs as bad input before simulating driver failure. Test: tests/test_engines.py::test_bad_input_does_not_fall_back
+- The exception fixture must simulate GPU memory exhaustion on request. Test: tests/test_engines.py::test_inproc_exception_on_cpu_propagates_and_gpu_oom_maps
+"""
 
 from __future__ import annotations
 

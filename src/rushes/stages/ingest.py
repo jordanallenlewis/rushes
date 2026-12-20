@@ -1,4 +1,9 @@
-"""ingest: find the media in the take folder, probe it, extract the master audio and sync any extra files."""
+"""ingest: find the media in the take folder, probe it, extract the master audio and sync any extra files.
+
+Invariants:
+- Automatic track selection prefers the raw edit microphone over the mix. Test: tests/test_ingest_tracks.py::test_auto_prefers_the_raw_edit_mic_track_over_the_mix
+- Record an explicit picture delay without looking up a probe model. Test: tests/test_ingest_tracks.py::test_picture_delay_override_wins_and_is_recorded_without_a_probe
+"""
 
 from __future__ import annotations
 

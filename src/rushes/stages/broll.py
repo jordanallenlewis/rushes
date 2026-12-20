@@ -13,6 +13,10 @@ base-layer overlay (``layer = "base"``: full frame, under the camera card, graph
 not treat it as a floating box) with a ``broll.transition_s`` crossfade in and out, or, with ``transitions.style =
 "material"``, a matched seam chosen from the frames (``rushes.picture.transitions``) baked into the clip's alpha. The voice is the A-roll's audio
 throughout; a B-roll's own sound is never mixed.
+
+Invariants:
+- Disabled B-roll contributes no overlay or downstream cache input. Test: tests/test_broll_stage.py::test_broll_off_keeps_every_key_and_writes_no_overlay
+- A review veto removes the matching insert and records why. Test: tests/test_broll_stage.py::test_review_pack_lists_the_span_and_a_reject_vetoes_exactly_it
 """
 
 from __future__ import annotations

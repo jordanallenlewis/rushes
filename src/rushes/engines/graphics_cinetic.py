@@ -13,6 +13,10 @@ lines over a full-frame scrim. Only an explicit slot layout reserves the YouTube
 
 Look: one reading line, one accent stroke drawn from the palette, restrained motion (a 6-frame panel arrival, words
 3-4 frames apart with a short focus shift, a 0.3 s exit).
+
+Invariants:
+- Restore straight colour from premultiplied pixels without changing alpha. Test: tests/test_graphics_cinetic.py::test_unpremultiply_restores_straight_alpha
+- Leave timing unchanged when no beat falls within the snap window. Test: tests/test_graphics_cinetic.py::test_snap_and_onsets_follow_the_beat_only_when_close
 """
 
 from __future__ import annotations

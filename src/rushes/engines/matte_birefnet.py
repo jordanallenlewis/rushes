@@ -21,6 +21,10 @@ On a remote worker (protocol 3) only the squashed S x S frames travel, as a loss
 only the low-resolution alpha comes back (`rushes.engines.matte.run_matte_remote`); the client lifts it onto its own
 full-resolution frames. The session's providers are logged with every piece; a GPU backend that onnxruntime cannot
 really run on is ``unavailable`` (`rushes.hardware.ort_session`), never a silent CPU run.
+
+Invariants:
+- Automatic model selection uses general-lite on CPU and honours explicit overrides. Test: tests/test_matte.py::test_birefnet_auto_model_follows_backend_and_gpu_memory
+- Enable low-memory session options only on CPU. Test: tests/test_matte.py::test_birefnet_low_memory_session_only_on_cpu
 """
 
 from __future__ import annotations

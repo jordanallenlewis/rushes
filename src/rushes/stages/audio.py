@@ -6,6 +6,10 @@
 ``audio.chain = "simple"`` (the v0.1 chain, unchanged): high-pass -> denoise (DeepFilterNet when installed, else ffmpeg afftdn; only when the room tone needs it) ->
 optional de-esser -> gentle 2:1 compressor -> optional ducked music bed -> two-pass loudness normalisation with a true-peak
 ceiling (ffmpeg-normalize when installed, else ffmpeg loudnorm) -> measured and gated.
+
+Invariants:
+- Stop the intro tail at the first prohibited sample. Test: tests/test_declared_reads.py::test_the_intro_tail_stops_at_a_prohibited_span
+- Changing audio inside a dropped sentence must leave the splice unchanged. Test: tests/test_declared_reads.py::test_a_planted_signal_in_a_dropped_sentence_reaches_no_audio_output
 """
 
 from __future__ import annotations

@@ -11,6 +11,10 @@ base layer only, before the overlays (``rushes.render.camera``); camoverlay, gra
 Every move is an R2 decision (``move:<hash>``) with a reason, listed in the review pack, and reported as a
 ``considering`` / ``decided`` event pair (the agent mind). qa runs ``moves_gates`` (jitter, softness, jump-cut
 framing, the scale step per cut) and ``notices`` (effective upscale, planning warnings) on the artifact.
+
+Invariants:
+- Turning moves off leaves both moves and cuts empty and emits no decisions. Test: tests/test_moves_stage.py::test_off_writes_no_moves_and_no_decisions
+- Include the voice track in stage inputs whenever it exists. Test: tests/test_moves_stage.py::test_the_voice_track_is_a_moves_input_so_a_new_track_re_plans
 """
 
 from __future__ import annotations

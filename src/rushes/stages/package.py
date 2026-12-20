@@ -9,6 +9,10 @@ never a label such as "take_03" or "Project test". With ``package.llm`` the mode
 description lead and tags; every string is validated and bad ones are dropped. Code scores the titles, writes the
 chapters (the model never supplies timestamps), enforces platform field rules and lints every string.
 ``work/copy.json`` and ``titles.json`` record which tier produced the text and why; so do ``decided`` events.
+
+Invariants:
+- Without a model or explicit title, prefer a usable content phrase over the folder name. Test: tests/test_plan_package_text.py::test_package_without_model_uses_a_transcript_title
+- Record rejected titles separately when accepting a mixed set of proposals. Test: tests/test_plan_package_text.py::test_package_local_proposal_accepted_and_bad_titles_dropped
 """
 
 from __future__ import annotations
