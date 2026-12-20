@@ -478,8 +478,6 @@ def test_ambience_excludes_mapped_prohibited_spans(ctx_factory, monkeypatch):
     assert seen == [(1.0, 2.0), (2.0, 2.5)]
 
 
-
-
 @pytest.mark.parametrize("name", ["music/licence.json", "rushes-tags.csv"])
 def test_library_metadata_invalidates_mix(ctx_factory, take, tmp_path, name):
     from rushes.pipeline import cache_key
