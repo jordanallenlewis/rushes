@@ -822,6 +822,12 @@ def test_cut_fingerprint_leaves_out_the_review_pack():
         "rushes.direct.select.takes",
         "rushes.phrases",
         "rushes.privacy",  # the scan's persisted drops, applied after user keeps
+        # cut re-scans partly kept sentences (scan.on_hit = cut, #670): a scanner rule change must refingerprint cut
+        "rushes.stages.scan",
+        "rushes.detect",
+        "rushes.redact",
+        "rushes.secrets",
+        "rushes.disclosure",
     }, extra
     import rushes.decision_id as leaf
 
