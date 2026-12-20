@@ -269,11 +269,16 @@ class Profile:
 
 
 def _layer(flat: dict[str, Any], source: dict[str, str], data: dict[str, Any], label: str) -> None:
-    for k, v in flatten(data).items():
-        if k in ("extends",) or k.startswith("provenance."):
-            continue
-        flat[k] = v
-        source[k] = label
+    layer = {k: v for k, v in flatten(data).items() if k != "extends" and not k.startswith("provenance.")}
+    _merge_values(flat, source, layer, label)
+
+
+def _merge_values(flat: dict[str, Any], source: dict[str, str], layer: dict[str, Any], label: str) -> None:
+    # A credential belongs to the provider that selected it.
+    if "llm.provider" in layer and layer["llm.provider"] != flat.get("llm.provider") and flat.get("llm.api_key_env"):
+        layer.setdefault("llm.api_key_env", "")
+    flat.update(layer)
+    source.update(dict.fromkeys(layer, label))
 
 
 def load(
@@ -334,6 +339,7 @@ def load(
         hp = find(hardware, extra, sub="hardware")
         _agent_guard([hp])
         _layer(flat, source, {k: v for k, v in _read(hp).items() if k not in ("name", "description")}, str(hp))
+    cli_values = {}
     for o in overrides or []:
         if "=" not in o:
             raise ProfileError(f"--set needs key=value, got '{o}'")
@@ -342,8 +348,18 @@ def load(
             val = tomllib.loads(f"v = {v}")["v"]
         except tomllib.TOMLDecodeError:
             val = v
-        flat[k.strip()] = val
-        source[k.strip()] = "--set"
+        cli_values[k.strip()] = val
+    _merge_values(flat, source, cli_values, "--set")
+    if (
+        flat.get("llm.provider") == "openai-compatible"
+        and flat.get("llm.api_key_env")
+        and source.get("llm.base_url") != source.get("llm.api_key_env")
+    ):
+        from .llm import is_loopback  # noqa: PLC0415
+
+        if not is_loopback(flat.get("llm.base_url") or ""):
+            flat["llm.api_key_env"] = ""
+            source["llm.api_key_env"] = source["llm.base_url"]
     for key in sorted(DEPRECATED_THUMBNAIL_KEYS & flat.keys()):
         flat.pop(key)
         source.pop(key, None)
