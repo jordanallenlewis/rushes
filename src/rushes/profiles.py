@@ -24,7 +24,7 @@ from typing import Any
 import jsonschema
 
 from .schema import BRAND, SPEC, TOP, json_schema
-from .util import log
+from .util import is_loopback, log
 
 DATA = Path(__file__).resolve().parent / "data"
 BUILTIN = DATA / "profiles"
@@ -355,8 +355,6 @@ def load(
         and flat.get("llm.api_key_env")
         and source.get("llm.base_url") != source.get("llm.api_key_env")
     ):
-        from .llm import is_loopback  # noqa: PLC0415
-
         if not is_loopback(flat.get("llm.base_url") or ""):
             flat["llm.api_key_env"] = ""
             source["llm.api_key_env"] = source["llm.base_url"]
