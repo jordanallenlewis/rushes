@@ -266,7 +266,7 @@ def _audiotag(folder: Path, scratch: Path, engine: str):  # noqa: ANN202
     from .util import log  # noqa: PLC0415
 
     over = [f'audiotag.engine="{engine}"', 'hardware.remote="off"']  # a library import runs on this machine
-    ctx = Ctx(take=folder, outdir=scratch, profile=profiles.load("base", overrides=over))
+    ctx = Ctx(take=folder, outdir=scratch, profile=profiles.load("base", overrides=over), apply_take_profile=False)
     used["note"] = "no audio files"
     state: dict = {}
 

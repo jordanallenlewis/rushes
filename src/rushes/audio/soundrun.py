@@ -14,6 +14,7 @@ import numpy as np
 from ..decision_id import decision_key
 from . import soundpack
 from . import soundscape as ss
+from .library import FOLDER_LICENCE, TAGS
 
 if TYPE_CHECKING:
     from ..pipeline import Ctx
@@ -55,13 +56,16 @@ def wants_assets(S: dict) -> bool:
 
 
 def library_files(ctx: Ctx, kinds: tuple[str, ...] = ("music", "ambience")) -> list[Path]:
-    """The library files a stage depends on (audio and licence files), for its input fingerprint."""
+    """The library files a stage depends on (audio, licences and tags), for its input fingerprint."""
     S = section(ctx)
     lib = library(ctx)
     files: list[Path] = []
     if lib and lib.is_dir() and wants_assets(S):
         files += sorted(
-            p for p in lib.rglob("*") if p.is_file() and (p.suffix.lower() in ss.AUDIO_EXT or p.name.endswith(".licence.json"))
+            p
+            for p in lib.rglob("*")
+            if p.is_file()
+            and (p.suffix.lower() in ss.AUDIO_EXT or p.name.endswith(".licence.json") or p.name in (FOLDER_LICENCE, TAGS))
         )
     if "music" in kinds and ctx.p("audio.music"):
         mp = Path(str(ctx.p("audio.music"))).expanduser()
