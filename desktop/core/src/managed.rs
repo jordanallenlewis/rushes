@@ -31,6 +31,9 @@ pub struct Bundle {
     pub wheel: String,
     pub wheel_sha256: String,
     pub requirements: String,
+    /// Tools the engine works without, in a file of their own: not every supported system has a package for them.
+    #[serde(default)]
+    pub optional: Option<String>,
 }
 
 impl Bundle {
@@ -45,6 +48,8 @@ impl Bundle {
 pub struct Step {
     pub says: &'static str,
     pub invocation: Invocation,
+    /// The install goes on when this step fails.
+    pub optional: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -109,9 +114,10 @@ impl Engines {
                 .env("UV_PYTHON_PREFERENCE", "only-managed")
         };
         let python = self.python(&bundle.version);
-        Ok(vec![
+        let mut steps = vec![
             Step {
                 says: "Getting Python",
+                optional: false,
                 invocation: uv()
                     .args(["venv", "--no-project", "--python"])
                     .arg(&bundle.python)
@@ -119,6 +125,7 @@ impl Engines {
             },
             Step {
                 says: "Getting what the engine needs",
+                optional: false,
                 invocation: uv()
                     .args(["pip", "install", "--python"])
                     .arg(&python)
@@ -127,13 +134,27 @@ impl Engines {
             },
             Step {
                 says: "Installing the engine",
+                optional: false,
                 invocation: uv()
                     .args(["pip", "install", "--python"])
                     .arg(&python)
                     .arg("--no-deps")
                     .arg(resources.join(&bundle.wheel)),
             },
-        ])
+        ];
+        if let Some(optional) = &bundle.optional {
+            steps.push(Step {
+                says: "Getting extra tools",
+                optional: true,
+                invocation: uv()
+                    .args(["pip", "install", "--python"])
+                    .arg(&python)
+                    .args(["--no-deps", "--only-binary", ":all:"])
+                    .args(["--require-hashes", "-r"])
+                    .arg(resources.join(optional)),
+            });
+        }
+        Ok(steps)
     }
 
     /// The last thing an install does.
@@ -247,6 +268,27 @@ mod tests {
         for step in &steps {
             assert!(step.invocation.env.iter().any(|(k, _)| k == "UV_NO_CONFIG"));
         }
+    }
+
+    #[test]
+    fn only_the_extra_tools_may_fail() {
+        let engines = Engines::new(folder("optional"));
+        let with = Bundle {
+            optional: Some("optional.txt".into()),
+            ..bundle()
+        };
+        let steps = engines
+            .install_steps(&with, Path::new("res"), Path::new("uv"))
+            .unwrap();
+        let may_fail: Vec<bool> = steps.iter().map(|s| s.optional).collect();
+        assert_eq!(may_fail, [false, false, false, true]);
+        let args = &steps[3].invocation.args;
+        assert!(args.iter().any(|a| a == "--require-hashes"));
+        assert!(args
+            .last()
+            .unwrap()
+            .to_string_lossy()
+            .ends_with("optional.txt"));
     }
 
     #[test]

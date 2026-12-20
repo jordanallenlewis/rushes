@@ -27,7 +27,7 @@
     "resources": { "resources/engine/*": "engine/" },
     "createUpdaterArtifacts": false,
     "macOS": {
-      "minimumSystemVersion": "12.0",
+      "minimumSystemVersion": "15.0",
       "hardenedRuntime": true
     },
     "windows": {

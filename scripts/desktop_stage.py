@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import platform
 import re
 import shutil
@@ -30,6 +31,14 @@ APP = ROOT / "desktop" / "src-tauri"
 ICON = ROOT / "docs" / "assets" / "brand" / "icon-512-dark.png"
 PYTHON = "3.13"  # the version docs/how-to/install.md recommends: every extra has packages for it
 EXTRAS = ("all", "serve")
+# Tools the engine works without, and that have no package for every system below: the app goes on when they fail.
+OPTIONAL = ("auto-editor",)
+# The oldest systems the app promises (docs/desktop.md) as uv names them, with the macOS version where it counts.
+SUPPORTED = (
+    ("x86_64-manylinux_2_35", None),
+    ("x86_64-pc-windows-msvc", None),
+    ("aarch64-apple-darwin", "15.0"),
+)
 
 
 class Refused(Exception):
@@ -68,6 +77,26 @@ def fresh(folder: Path) -> Path:
     return folder
 
 
+def split_optional(requirements: str) -> tuple[str, str]:
+    """An exported requirements file as (what the engine needs, the ``OPTIONAL`` tools); each keeps its hashes."""
+    blocks = re.split(r"\n(?=\S)", requirements.rstrip("\n"))
+    extra = [b for b in blocks if re.split(r"[=\s;\[]", b, maxsplit=1)[0] in OPTIONAL]
+    return "\n".join(b for b in blocks if b not in extra) + "\n", "\n".join(extra) + "\n"
+
+
+def check_platforms(requirements: Path) -> None:
+    """Refuse when a system the app promises has no package for something the engine needs (asks PyPI)."""
+    python = ["--python-version", PYTHON]
+    cmd = ["uv", "pip", "install", "--dry-run", "--target", str(requirements.parent / "none"), *python, "--require-hashes"]
+    for name, macos in SUPPORTED:
+        env = os.environ | ({"MACOSX_DEPLOYMENT_TARGET": macos} if macos else {})
+        args = [*cmd, "--only-binary", ":all:", "--python-platform", name, "-r", str(requirements)]
+        r = subprocess.run(args, env=env, capture_output=True, text=True)
+        if r.returncode:
+            raise Refused(f"the engine cannot be installed on {name} {macos or ''}: {r.stderr.strip()}")
+        print(f"the engine's packages exist for {name} {macos or ''}".rstrip())
+
+
 def stage_engine(wheel: Path, out: Path, version: str) -> dict:
     """Wheel, requirements and engine.json into ``out``; returns engine.json's content."""
     check_wheel(wheel, version)
@@ -76,12 +105,16 @@ def stage_engine(wheel: Path, out: Path, version: str) -> dict:
     extras = [x for e in EXTRAS for x in ("--extra", e)]
     export = ["uv", "export", "--quiet", "--frozen", "--no-dev", "--no-emit-project", "--no-header", "--no-annotate"]
     subprocess.run([*export, *extras, "--format", "requirements-txt", "-o", str(out / "requirements.txt")], cwd=ROOT, check=True)
+    needed, optional = split_optional((out / "requirements.txt").read_text(encoding="utf-8"))
+    (out / "requirements.txt").write_text(needed, encoding="utf-8")
+    (out / "optional.txt").write_text(optional, encoding="utf-8")
     about = {
         "version": version,
         "python": PYTHON,
         "wheel": wheel.name,
         "wheel_sha256": hashlib.sha256(wheel.read_bytes()).hexdigest(),
         "requirements": "requirements.txt",
+        "optional": "optional.txt",
     }
     (out / "engine.json").write_text(json.dumps(about, indent=2) + "\n", encoding="utf-8")
     return about
@@ -111,9 +144,12 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--wheel", type=Path, required=True, help="the rushes wheel of this commit (uv build --wheel)")
     ap.add_argument("--triple", help="the Rust target (default: this machine's)")
+    ap.add_argument("--check-platforms", action="store_true", help="also check that every promised system has the packages")
     args = ap.parse_args(argv)
     try:
         about = stage_engine(args.wheel, APP / "resources" / "engine", app_version())
+        if args.check_platforms:
+            check_platforms(APP / "resources" / "engine" / "requirements.txt")
         uv = stage_uv(APP / "binaries", args.triple or host_triple())
         stage_icons(APP / "icons")
     except (Refused, subprocess.CalledProcessError, OSError) as e:

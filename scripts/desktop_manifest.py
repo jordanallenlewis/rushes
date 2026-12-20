@@ -29,7 +29,6 @@ DOWNLOADS = "https://github.com/jordanallenlewis/rushes/releases/download"
 PLATFORMS = {
     "x86_64-unknown-linux-gnu": ("linux-x86_64", "linux-x86_64"),
     "aarch64-apple-darwin": ("macos-arm64", "darwin-aarch64"),
-    "x86_64-apple-darwin": ("macos-x64", "darwin-x86_64"),
     "x86_64-pc-windows-msvc": ("windows-x64", "windows-x86_64"),
 }
 # per system: where Tauri puts a file, the end of our name for it, and whether the updater downloads it

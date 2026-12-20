@@ -61,7 +61,7 @@ jobs:
       - name: This commit's engine and studio into the app
         run: |
           uv build --wheel -o dist --build-constraint scripts/build-constraints.txt --require-hashes
-          python3 scripts/desktop_stage.py --wheel dist/rushes-*.whl
+          python3 scripts/desktop_stage.py --wheel dist/rushes-*.whl --check-platforms
       - name: Build
         working-directory: desktop
         run: |

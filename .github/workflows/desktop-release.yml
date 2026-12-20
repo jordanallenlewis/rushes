@@ -110,7 +110,6 @@ jobs:
         include:
           - {os: ubuntu-22.04, triple: x86_64-unknown-linux-gnu, bundles: "appimage,deb"}  # the oldest glibc we support
           - {os: macos-15, triple: aarch64-apple-darwin, bundles: "app,dmg"}
-          - {os: macos-15-intel, triple: x86_64-apple-darwin, bundles: "app,dmg"}
           - {os: windows-latest, triple: x86_64-pc-windows-msvc, bundles: nsis}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

@@ -482,7 +482,10 @@ fn install(shared: &Shared, bundle: &Bundle) -> Result<(), String> {
         show(shared, Screen::busy(title, step.says));
         let mut invocation = shared.outside(step.invocation);
         invocation.env.push(("NO_COLOR".into(), "1".into()));
-        run_shown(shared, &mut invocation.command())?;
+        match run_shown(shared, &mut invocation.command()) {
+            Err(why) if step.optional => shared.log(&format!("{}, skipped: {why}", step.says)),
+            result => result?,
+        }
     }
     shared
         .engines

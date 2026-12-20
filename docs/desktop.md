@@ -16,10 +16,12 @@ Take the file for your computer from the [newest release](https://github.com/jor
 | Computer | File | How |
 |---|---|---|
 | Windows 10 or 11 | `Rushes-X-windows-x64-setup.exe` | Run it. It installs for you only and asks for no administrator |
-| Mac with Apple silicon, macOS 12 or newer | `Rushes-X-macos-arm64.dmg` | Open it and drag Rushes to Applications |
-| Mac with Intel | `Rushes-X-macos-x64.dmg` | The same |
-| Linux, any distribution | `Rushes-X-linux-x86_64.AppImage` | `chmod +x` it and run it. Updates itself |
+| Mac with Apple silicon, macOS 15 or newer | `Rushes-X-macos-arm64.dmg` | Open it and drag Rushes to Applications |
+| Linux from 2022 or newer (glibc 2.35) | `Rushes-X-linux-x86_64.AppImage` | `chmod +x` it and run it. Updates itself |
 | Debian, Ubuntu | `Rushes-X-linux-x86_64.deb` | `sudo apt install ./Rushes-X-linux-x86_64.deb`. Does not update itself |
+
+There is no app for Intel Macs: several packages the engine needs no longer come for them. On Linux older than
+Ubuntu 24.04 or Debian 13 the optional cut engine `auto-editor` is left out; the default one needs nothing extra.
 
 The first start does three things, each once:
 

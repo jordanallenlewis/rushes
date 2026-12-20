@@ -3,6 +3,7 @@
 import base64
 import json
 import shutil
+import subprocess
 import sys
 import zipfile
 from datetime import UTC, datetime
@@ -113,11 +114,10 @@ KEY, OTHER = b"12345678", b"87654321"
 
 @pytest.fixture
 def files(tmp_path):
-    """What the four builds hand in, as `tauri build` leaves it and `collect` names it."""
+    """What the three builds hand in, as `tauri build` leaves it and `collect` names it."""
     made = {
         "x86_64-unknown-linux-gnu": ["appimage/Rushes_1.2.3_amd64.AppImage*", "deb/Rushes_1.2.3_amd64.deb"],
         "aarch64-apple-darwin": ["dmg/Rushes_1.2.3_aarch64.dmg", "macos/Rushes.app.tar.gz*"],
-        "x86_64-apple-darwin": ["dmg/Rushes_1.2.3_x64.dmg", "macos/Rushes.app.tar.gz*"],
         "x86_64-pc-windows-msvc": ["nsis/Rushes_1.2.3_x64-setup.exe*"],
     }
     out = tmp_path / "out"
@@ -139,16 +139,14 @@ def test_the_files_have_one_name_per_platform(files):
         "Rushes-1.2.3-linux-x86_64.deb",
         "Rushes-1.2.3-macos-arm64.app.tar.gz",
         "Rushes-1.2.3-macos-arm64.dmg",
-        "Rushes-1.2.3-macos-x64.app.tar.gz",
-        "Rushes-1.2.3-macos-x64.dmg",
         "Rushes-1.2.3-windows-x64-setup.exe",
     ]
 
 
 def test_an_unsigned_build_has_installers_only(tmp_path):
     (tmp_path / "dmg").mkdir()
-    (tmp_path / "dmg" / "Rushes_1.2.3_x64.dmg").write_text("x")
-    assert dm.collect(tmp_path, "x86_64-apple-darwin", "1.2.3", tmp_path / "out") == ["Rushes-1.2.3-macos-x64.dmg"]
+    (tmp_path / "dmg" / "Rushes_1.2.3_aarch64.dmg").write_text("x")
+    assert dm.collect(tmp_path, "aarch64-apple-darwin", "1.2.3", tmp_path / "out") == ["Rushes-1.2.3-macos-arm64.dmg"]
     with pytest.raises(dm.Refused, match="0 files"):
         dm.collect(tmp_path, "x86_64-unknown-linux-gnu", "1.2.3", tmp_path / "out")
 
@@ -156,7 +154,7 @@ def test_an_unsigned_build_has_installers_only(tmp_path):
 def test_the_manifest_is_what_the_updater_reads(files):
     m = dm.make(files, "v1.2.3", 10, _minisign(KEY, False), datetime(2027, 1, 2, tzinfo=UTC))
     assert (m["version"], m["pub_date"], m["rollout"]) == ("1.2.3", "2027-01-02T00:00:00Z", {"percent": 10})
-    assert set(m["platforms"]) == {"linux-x86_64", "darwin-aarch64", "darwin-x86_64", "windows-x86_64"}
+    assert set(m["platforms"]) == {"linux-x86_64", "darwin-aarch64", "windows-x86_64"}
     for p in m["platforms"].values():
         assert p["url"].startswith("https://github.com/jordanallenlewis/rushes/releases/download/v1.2.3/")
         assert (files / p["url"].rsplit("/", 1)[1]).is_file()
@@ -185,3 +183,23 @@ def test_the_rollout_changes_only_the_percentage(files, capsys):
     assert "10% -> 50%" in capsys.readouterr().out
     with pytest.raises(SystemExit):
         dm.main(["rollout", str(path), "--percent", "101"])
+
+
+def test_a_tool_the_engine_works_without_is_listed_apart():
+    text = "anyio==4.0 \\\n    --hash=sha256:aa\nauto-editor==31.12.0 \\\n    --hash=sha256:bb\nav==19.0.2 ; python_version >= '3.11' \\\n    --hash=sha256:cc\n"
+    needed, optional = desktop_stage.split_optional(text)
+    assert optional == "auto-editor==31.12.0 \\\n    --hash=sha256:bb\n"
+    assert "auto-editor" not in needed and needed.count("--hash") == 2
+
+
+def test_a_system_without_the_packages_is_refused(tmp_path, monkeypatch):
+    seen = []
+
+    def run(cmd, env, **kw):  # noqa: ANN001, ANN003, ANN202
+        seen.append((cmd[cmd.index("--python-platform") + 1], env.get("MACOSX_DEPLOYMENT_TARGET")))
+        return subprocess.CompletedProcess(cmd, int("darwin" in seen[-1][0]), "", "no wheels for av")
+
+    monkeypatch.setattr(desktop_stage.subprocess, "run", run)
+    with pytest.raises(desktop_stage.Refused, match=r"aarch64-apple-darwin 15\.0: no wheels for av"):
+        desktop_stage.check_platforms(tmp_path / "requirements.txt")
+    assert seen == list(desktop_stage.SUPPORTED)
