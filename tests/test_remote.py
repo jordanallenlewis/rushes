@@ -18,7 +18,7 @@ from rushes.engines import EngineCtx, EngineError, Port, select
 from rushes.engines import remote as rm
 from rushes.engines.asr import AsrReq
 from rushes.engines.graphics import GraphicsReq
-from rushes.engines.matte import MatteReq
+from rushes.engines.matte import MatteLowReq, MatteReq
 from rushes.engines.ports import PORTS
 from rushes.engines.testing import FakeReq, engine_contract
 from rushes.worker import Worker, make_server
@@ -124,7 +124,7 @@ INFER_SPANS: list[tuple[float, float]] = []
 if "remotetest/split-inflight" not in PORT.engines():
 
     @PORT.engine("remotetest/split-inflight", licence="MIT", backends=("cuda",), params={}, version="1")
-    def split_inflight_engine(req, ctx):  # noqa: ANN001,ANN202
+    def split_inflight_engine(req: MatteLowReq, ctx):  # noqa: ANN001,ANN202
         from rushes.engines.matte import MatteLowRes
 
         assert INFLIGHT_BARRIER is not None and ctx.infer_lock is not None
@@ -1228,7 +1228,7 @@ def _split_engine():
     @mt.MATTE.engine(
         "matte/fakesplit", licence="MIT", backends=("cuda", "cpu"), params=dict(mt.TEMPORAL), unit="range", version="1"
     )
-    def fakesplit(req, ctx):
+    def fakesplit(req: MatteReq | MatteLowReq, ctx):
         if isinstance(req, mt.MatteLowReq):
             return mt.run_matte_low(req, ctx, model())
         return mt.run_matte(req, ctx, model(), work_width=40, in_size=lambda w, h: (S, S))

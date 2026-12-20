@@ -47,7 +47,7 @@ import numpy as np
 
 from ..events import tick
 from ..ffpipe import Pipe
-from ..media import cfr_filter, fps_rational, probe, video_stream
+from ..media import MEDIA_INPUT, cfr_filter, fps_rational, probe_media, video_stream
 from ..picture.alpha import TEMPORAL_VERSION
 from ..picture.dropout import DROPOUT_VERSION, recovered
 from ..picture.strands import STRAND_VERSION, drop_strands
@@ -116,7 +116,7 @@ class MatteRes:
 
     def trim(self, lead: int, keep: int, dst: Path) -> MatteRes:
         """Frames ``[lead, lead + keep)`` copied losslessly to ``dst`` (FFV1 is intra-only: every frame is a key)."""
-        vs = video_stream(probe(self.alpha)) or {}
+        vs = video_stream(probe_media(self.alpha)) or {}
         size = (int(vs.get("width") or 0), int(vs.get("height") or 0))
         fps = float(fps_rational(_rate(vs)))
         n = write_alpha(dst, itertools.islice(read_alpha(self.alpha, raw=True), lead, lead + keep), size, fps, raw=True)
@@ -287,7 +287,7 @@ def _rate(vs: dict) -> float:
 # ------------------------------------------------------------------------------------------------- alpha files
 def read_alpha(path: Path, raw: bool = False, threads_: int | None = None) -> Iterator[np.ndarray]:
     """Frames of an alpha file as float32 0..1 (HxW), or as the stored uint16 with ``raw``."""
-    vs = video_stream(probe(path))
+    vs = video_stream(probe_media(path))
     if vs is None:
         raise EngineError("bad_input", f"{Path(path).name} has no video stream")
     w, h = int(vs["width"]), int(vs["height"])
@@ -301,6 +301,7 @@ def read_alpha(path: Path, raw: bool = False, threads_: int | None = None) -> It
         "-nostdin",
         "-threads",
         str(dec),
+        *MEDIA_INPUT,
         "-i",
         str(path),
         "-map",
@@ -408,7 +409,8 @@ def decode_range(
     from ..compute import split  # noqa: PLC0415
 
     dec, filt, enc = split((1, 1, 1), total=threads(threads_))
-    cmd = ["ffmpeg", "-v", "error", "-nostdin", "-threads", str(dec), *seek, "-i", str(rush), "-map", "0:v:0", "-an"]
+    cmd = ["ffmpeg", "-v", "error", "-nostdin", "-threads", str(dec), *seek, *MEDIA_INPUT, "-i", str(rush)]
+    cmd += ["-map", "0:v:0", "-an"]
     cmd += ["-filter_threads", str(filt), "-vf", vf, "-fps_mode", "passthrough", "-frames:v", str(f1 - f0)]
     cmd += ["-threads", str(enc), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
     try:
@@ -1143,14 +1145,14 @@ def write_rgb(path: Path, frames: Iterable[np.ndarray], fps: float, threads_: in
 
 def read_rgb(path: Path, threads_: int | None = None) -> Iterator[np.ndarray]:
     """Frames of an RGB file (a `write_rgb` proxy) as uint8 HxWx3, in stored order."""
-    vs = video_stream(probe(path))
+    vs = video_stream(probe_media(path))
     if vs is None:
         raise EngineError("bad_input", f"{Path(path).name} has no video stream")
     w, h = int(vs["width"]), int(vs["height"])
     from ..compute import split  # noqa: PLC0415
 
     dec, filt, enc = split((1, 1, 1), total=threads(threads_))
-    cmd = ["ffmpeg", "-v", "error", "-nostdin", "-threads", str(dec), "-i", str(path), "-map", "0:v:0"]
+    cmd = ["ffmpeg", "-v", "error", "-nostdin", "-threads", str(dec), *MEDIA_INPUT, "-i", str(path), "-map", "0:v:0"]
     cmd += ["-filter_threads", str(filt), "-threads", str(enc), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
     for buf in _frames_from(cmd, w * h * 3, f"ffmpeg could not read {Path(path).name}"):
         yield np.frombuffer(buf, np.uint8).reshape(h, w, 3)
@@ -1244,7 +1246,7 @@ def _check_low(req: MatteLowReq, in_size: tuple[int, int] | None) -> tuple[int, 
     if not (math.isfinite(fps) and 1.0 <= fps <= 1000.0):
         raise EngineError("bad_input", f"bad frame rate {req.fps!r}")
     if in_size is not None:
-        vs = video_stream(probe(req.proxy))
+        vs = video_stream(probe_media(req.proxy))
         got = (int(vs["width"]), int(vs["height"])) if vs else None
         if got != tuple(in_size):
             g = f"{got[0]}x{got[1]}" if got else "no video"
@@ -1454,7 +1456,7 @@ def _run_matte_low_many(
         raise EngineError("bad_input", "every proxy in a matte low batch must have the same size and frame rate")
     side = in_size[0] if in_size else 0
     if not side:
-        vs = video_stream(probe(requests[0].proxy))
+        vs = video_stream(probe_media(requests[0].proxy))
         side = max(int(vs["width"]), int(vs["height"])) if vs else 2
     from ..compute import split  # noqa: PLC0415
 
