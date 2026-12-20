@@ -2,12 +2,12 @@
 import { ApiError, Client } from './api';
 import type { Capabilities } from './types';
 
-export type View = 'takes' | 'new' | 'setup' | 'settings' | 'hardware' | 'run' | 'review' | 'outputs';
+export type View = 'takes' | 'new' | 'setup' | 'settings' | 'hardware' | 'profiles' | 'run' | 'review' | 'outputs';
 export interface Route {
   view: View;
   take: string | null;
   profile: string;
-  /** The part of the settings that is open (#/settings/appearance). */
+  /** The part of the settings that is open (#/settings/appearance), or the profile that is (#/profiles/vlog). */
   section?: string;
 }
 
@@ -21,6 +21,7 @@ export function parseHash(hash: string): Route {
   if (parts[0] === 'new') return { view: 'new', take: parts[1] || null, profile: 'talking-head' };
   if (parts[0] === 'setup') return { view: 'setup', take: null, profile: 'talking-head' };
   if (parts[0] === 'hardware') return { view: 'hardware', take: null, profile: 'talking-head' };
+  if (parts[0] === 'profiles') return { view: 'profiles', take: null, profile: 'talking-head', section: parts[1] || undefined };
   // #/ai is the AI part of the settings (and all of them on a serve without the setup)
   if (parts[0] === 'ai') return { view: 'settings', take: null, profile: 'talking-head', section: 'ai' };
   if (parts[0] === 'settings') return { view: 'settings', take: null, profile: 'talking-head', section: parts[1] || undefined };
@@ -33,7 +34,7 @@ export function parseHash(hash: string): Route {
 
 export function hashFor(r: Partial<Route>): string {
   if (r.view === 'new') return r.take ? `#/new/${encodeURIComponent(r.take)}` : '#/new';
-  if (r.view === 'settings') return r.section ? `#/settings/${encodeURIComponent(r.section)}` : '#/settings';
+  if (r.view === 'settings' || r.view === 'profiles') return r.section ? `#/${r.view}/${encodeURIComponent(r.section)}` : `#/${r.view}`;
   if (r.view === 'setup' || r.view === 'hardware') return `#/${r.view}`;
   if (!r.take || r.view === 'takes') return '#/';
   return `#/take/${encodeURIComponent(r.take)}/${encodeURIComponent(r.profile ?? 'talking-head')}/${r.view ?? 'run'}`;

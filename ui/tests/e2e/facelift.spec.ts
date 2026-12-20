@@ -276,7 +276,7 @@ test.describe('command palette', () => {
     await expect(page.getByRole('dialog', { name: 'Keyboard shortcuts' })).toHaveCount(0);
   });
 
-  for (const path of ['', '#/settings', '#/hardware', '#/take/sample-take/talking-head/run', '#/take/sample-take/talking-head/review', '#/take/sample-take/talking-head/outputs']) {
+  for (const path of ['', '#/settings', '#/hardware', '#/profiles', '#/take/sample-take/talking-head/run', '#/take/sample-take/talking-head/review', '#/take/sample-take/talking-head/outputs']) {
     test(`every button that names a command has it in the registry: ${path || 'home'}`, async ({ page }) => {
       await page.goto(path);
       await expect(page.locator('#app button').first()).toBeVisible();

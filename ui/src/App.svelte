@@ -10,6 +10,7 @@
   import TakeShell from './views/TakeShell.svelte';
   import NewProject from './views/NewProject.svelte';
   import Hardware from './views/Hardware.svelte';
+  import Profiles from './views/Profiles.svelte';
   import Settings from './views/Settings.svelte';
   import Setup from './views/Setup.svelte';
   import CommandPalette from './components/CommandPalette.svelte';
@@ -48,6 +49,8 @@
         <Settings />
       {:else if app.route.view === 'hardware'}
         <Hardware />
+      {:else if app.route.view === 'profiles'}
+        <Profiles />
       {:else if app.route.view === 'takes' || !app.route.take}
         <!-- the first-run sheet (#/setup) lies over the project list -->
         <Takes behind={app.route.view === 'setup'} />

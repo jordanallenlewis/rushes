@@ -50,7 +50,7 @@ export interface Listed extends Command {
  * Where a shortcut acts: everywhere (`app`), in an open project (`project`), or on one screen. Two commands can share a
  * key when they never act at the same time.
  */
-export type Where = 'app' | 'project' | 'projects' | 'run' | 'review' | 'outputs';
+export type Where = 'app' | 'project' | 'projects' | 'profiles' | 'run' | 'review' | 'outputs';
 /** A keyed command of a screen, known before the screen is opened: the Shortcuts settings list and rebind it. */
 export interface Known {
   id: string;

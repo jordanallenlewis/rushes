@@ -22,7 +22,7 @@ export default defineConfig({
   projects: real
     ? [{ name: 'real', testMatch: /real\.spec\.ts/, use: { baseURL: real } }]
     : [
-        { name: 'mock', testIgnore: /(soon|real|run-failed|run-hold|run-states|home\.empty|new-project\.no-capability|projects|setup|review|facelift|hardware-settings)\.spec\.ts/, use: { baseURL: `http://127.0.0.1:${P}/?t=e2e` } },
+        { name: 'mock', testIgnore: /(soon|real|run-failed|run-hold|run-states|home\.empty|new-project\.no-capability|projects|setup|review|facelift|hardware-settings|profiles)\.spec\.ts/, use: { baseURL: `http://127.0.0.1:${P}/?t=e2e` } },
         // it reads the recorded run and its decisions from start to end: a run another file starts would change both
         { name: 'facelift', testMatch: /facelift\.spec\.ts/, use: { baseURL: `http://127.0.0.1:${P + 11}/?t=e2e` } },
         { name: 'soon', testMatch: /(?<!runs\.)soon\.spec\.ts/, use: { baseURL: `http://127.0.0.1:${P + 1}/?t=e2e` } },
@@ -40,6 +40,8 @@ export default defineConfig({
         { name: 'setup', testMatch: /setup\.spec\.ts/, use: { baseURL: `http://127.0.0.1:${P + 9}/?t=e2e` } },
         // the Hardware screen drops the worker and turns devices off, and the settings turn AI off
         { name: 'hardware', testMatch: /hardware-settings\.spec\.ts/, use: { baseURL: `http://127.0.0.1:${P + 12}/?t=e2e` } },
+        // the profile editor saves profiles, and every profile picker lists them
+        { name: 'profiles', testMatch: /(?<![\w.-])profiles\.spec\.ts/, use: { baseURL: `http://127.0.0.1:${P + 13}/?t=e2e` } },
       ],
   webServer: real
     ? undefined
@@ -57,5 +59,6 @@ export default defineConfig({
         { command: `node mock/server.mjs --port ${P + 8} --token e2e --ui ${dist}`, url: `http://127.0.0.1:${P + 8}/`, reuseExistingServer: false, stdout: 'ignore' },
         { command: `node mock/server.mjs --port ${P + 9} --token e2e --empty --ui ${dist}`, url: `http://127.0.0.1:${P + 9}/`, reuseExistingServer: false, stdout: 'ignore' },
         { command: `node mock/server.mjs --port ${P + 12} --token e2e --ui ${dist}`, url: `http://127.0.0.1:${P + 12}/`, reuseExistingServer: false, stdout: 'ignore' },
+        { command: `node mock/server.mjs --port ${P + 13} --token e2e --ui ${dist}`, url: `http://127.0.0.1:${P + 13}/`, reuseExistingServer: false, stdout: 'ignore' },
       ],
 });

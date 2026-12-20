@@ -433,25 +433,101 @@ route('GET', '/media/{take}/{profile}/live/{stage}/{file}', (req, res, p) => {
 // First-run profile builder. The mock keeps saves in memory, but uses the real API's question and response shapes.
 const mockProfiles = new Map();
 route('GET', '/api/profile/questions', (req, res) => send(res, 200, env('profile questions', PROFILE_QUESTIONS)));
+// Like a newer serve (capabilities.profile_keys and .profile_preview): a draft or a save may carry "set", reviewed
+// keys written into the profile after the answers' own, and a profile that is not saved yet can be rendered on one
+// sample piece at draft quality. `--no-profile-keys` and `--no-profile-preview`: a serve without them.
+CAPS.profile_keys = !argv.includes('--no-profile-keys');
+CAPS.profile_preview = !argv.includes('--no-profile-preview');
+function takeSet(b) {
+  if (!b || typeof b !== 'object' || Array.isArray(b) || !('set' in b)) return { set: {}, rest: b, error: null };
+  const { set, ...rest } = b;
+  if (!CAPS.profile_keys) return { error: "unknown profile field 'set'" };
+  if (!set || typeof set !== 'object' || Array.isArray(set)) return { error: 'set must be an object of profile keys' };
+  for (const [key, value] of Object.entries(set)) {
+    if (!MOCK_SAFE_SET.has(key)) return { error: `'${key}' is not a key the studio may set` };
+    if (!['string', 'number', 'boolean'].includes(typeof value)) return { error: `${key} must be text, a number, or true or false` };
+  }
+  return { set, rest, error: null };
+}
+/** The profile text with the set keys in their sections (a key the answers wrote is replaced). */
+function withSet(toml, set) {
+  const lines = toml.replace(/\n$/, '').split('\n');
+  for (const [key, value] of Object.entries(set)) {
+    const dot = key.indexOf('.');
+    const section = key.slice(0, dot);
+    const name = key.slice(dot + 1);
+    const line = `${name} = ${typeof value === 'string' ? JSON.stringify(value) : String(value)}`;
+    const at = lines.indexOf(`[${section}]`);
+    if (at < 0) { lines.push('', `[${section}]`, line); continue; }
+    let end = at + 1;
+    while (end < lines.length && lines[end] !== '' && !lines[end].startsWith('[')) end++;
+    const had = lines.slice(at + 1, end).findIndex((l) => l.startsWith(`${name} =`));
+    if (had >= 0) lines[at + 1 + had] = line; else lines.splice(end, 0, line);
+  }
+  return `${lines.join('\n')}\n`;
+}
+function draftOf(b) {
+  const got = takeSet(b);
+  if (got.error) return { error: got.error };
+  const checked = validateDraftBody(got.rest);
+  if (checked.error) return { error: checked.error };
+  const draft = profileDraft(checked.answers);
+  if (draft.toml && Object.keys(got.set).length) draft.toml = withSet(draft.toml, got.set);
+  return { draft, set: got.set, answers: checked.answers, error: null };
+}
 route('POST', '/api/profile/draft', async (req, res) => {
   const b = await body(req);
   if (!b) return fail(res, 400, 'profile draft', 'usage', 'bad JSON', 'send a JSON body');
-  const draft = validateDraftBody(b);
-  if (draft.error) return fail(res, 400, 'profile draft', 'usage', draft.error, 'send an object of profile answers');
-  send(res, 200, env('profile draft', profileDraft(draft.answers)));
+  const got = draftOf(b);
+  if (got.error) return fail(res, 400, 'profile draft', 'usage', got.error, 'send an object of profile answers');
+  send(res, 200, env('profile draft', got.draft));
 });
 route('POST', '/api/profile/save', async (req, res) => {
   const b = await body(req);
   if (!b) return fail(res, 400, 'profile save', 'usage', 'bad JSON', 'send a JSON body');
-  const save = validateSaveBody(b);
+  const set = takeSet(b);
+  if (set.error) return fail(res, 400, 'profile save', 'usage', set.error, 'send answers and overwrite only');
+  const save = validateSaveBody(set.rest);
   if (save.error) return fail(res, 400, 'profile save', 'usage', save.error, 'send answers and overwrite only');
   const { answers } = save;
   const draft = profileDraft(answers);
   if (draft.errors.length) return fail(res, 400, 'profile save', 'usage', draft.errors[0], 'fix the profile answers and preview them again');
   const slug = profileSlug(answers.name);
+  if (BUILT_IN.includes(slug)) return fail(res, 409, 'profile save', 'locked', `'${slug}' is a built-in profile`, 'save it under another name');
   if (mockProfiles.has(slug) && !save.overwrite) return fail(res, 409, 'profile save', 'locked', `Profile '${slug}' already exists`, 'send "overwrite": true to replace it');
-  mockProfiles.set(slug, draft.toml);
+  mockProfiles.set(slug, Object.keys(set.set).length ? withSet(draft.toml, set.set) : draft.toml);
   send(res, 200, env('profile save', { path: path.join(ROOT, '.config', 'rushes', 'profiles', `${slug}.toml`), name: slug }));
+});
+const BUILT_IN = PROFILE_QUESTIONS.find((q) => q.id === 'base_profile')?.choices ?? ['talking-head'];
+const previews = new Map();
+const PREVIEW_MS = 1500;
+route('POST', '/api/profile/preview', async (req, res) => {
+  if (!CAPS.profile_preview) return fail(res, 404, 'serve', 'usage', 'not found: /api/profile/preview', 'update rushes');
+  const b = await body(req);
+  if (!b) return fail(res, 400, 'profile preview', 'usage', 'bad JSON', 'send a JSON body');
+  // {"profile": name}: a profile as it is saved; otherwise the answers (and set) of one that is not saved yet
+  let stage = 'render';
+  if (typeof b.profile === 'string') {
+    if (!BUILT_IN.includes(b.profile) && !mockProfiles.has(b.profile)) return fail(res, 404, 'profile preview', 'missing', `no profile ${b.profile}`, 'choose a profile from the list');
+    if (/^enabled = true$/m.test((mockProfiles.get(b.profile) ?? '').split('[bokeh]')[1]?.split('[')[0] ?? '')) stage = 'bokeh';
+  } else {
+    const got = draftOf(b);
+    if (got.error || got.draft.errors.length) return fail(res, 400, 'profile preview', 'usage', got.error ?? got.draft.errors[0], 'fix the profile answers');
+    if (got.set['bokeh.enabled'] === true) stage = 'bokeh';
+  }
+  const id = `pv-${previews.size + 1}`;
+  previews.set(id, { started: Date.now(), stage });
+  send(res, 200, env('profile preview', { id, expect_s: PREVIEW_MS / 1000 }));
+});
+route('GET', '/api/profile/preview/{id}', (req, res, p) => {
+  const pv = previews.get(p.id);
+  if (!CAPS.profile_preview || !pv) return fail(res, 404, 'profile preview', 'usage', `no preview ${p.id}`, 'ask for a new one');
+  const progress = Math.min(1, (Date.now() - pv.started) / PREVIEW_MS);
+  const done = progress >= 1;
+  send(res, 200, env('profile preview', {
+    id: p.id, state: done ? 'done' : 'rendering', progress, piece: 'Piece 3 of the sample take', seconds: done ? PREVIEW_MS / 1000 : null,
+    picture: done ? { take: 'sample-take', profile: 'talking-head', stage: pv.stage, at: 0 } : null,
+  }));
 });
 
 const MEDIA_RE = /\.(mp4|mov|mkv|webm|m4v|avi|mts|wav|flac|m4a|mp3|aac|ogg|opus)$/i;

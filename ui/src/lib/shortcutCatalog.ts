@@ -5,6 +5,8 @@ import type { Known } from './commands.svelte';
 export const SCREEN_SHORTCUTS: Known[] = [
   { id: 'projects.select-all', title: 'Select every project', group: 'Projects', keys: 'Mod+A', where: 'projects' },
 
+  { id: 'profiles.save', title: 'Save the profile as…', group: 'Profiles', keys: 'Mod+S', where: 'profiles' },
+
   { id: 'view.run', title: 'Run view', group: 'Project', keys: '1', where: 'project' },
   { id: 'view.review', title: 'Review view', group: 'Project', keys: '2', where: 'project' },
   { id: 'view.outputs', title: 'Outputs: everything the run made', group: 'Project', keys: '3', where: 'project' },

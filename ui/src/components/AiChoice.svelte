@@ -2,7 +2,8 @@
   // The AI services as rows, for the first run and the settings page. "No AI" is a row like the others.
   import { onMount, tick } from 'svelte';
   import { app } from '../lib/app.svelte';
-  import type { AiServices, AiTestResult, ProfileRow } from '../lib/types';
+  import { shell } from '../lib/shell.svelte';
+  import type { AiServices, AiTestResult } from '../lib/types';
   import { SENDS_TEXT, serviceGroups, testText, type ServiceRow } from '../lib/aiServices';
   import { AGENTS_DOCS_URL, profileName } from '../lib/home';
   import EmptyState from './EmptyState.svelte';
@@ -11,7 +12,8 @@
   // `setup`: the first run, where the choice is for every profile, the next step tests it, and what is not ready stays behind a disclosure.
   let { setup = false, current = $bindable(null) }: { setup?: boolean; current?: string | null } = $props();
   let data = $state<AiServices | null>(null); let failed = $state(false); let loading = $state(false);
-  let profile = $state('talking-head'); let profiles = $state<ProfileRow[]>([]);
+  // the settings show one profile's service: the default one, or the one the profile editor asked about
+  const profile = $derived(setup ? 'talking-head' : shell.aiProfile);
   let open = $state<string | null>(null); let copied = $state<string | null>(null);
   let testing = $state<string | null>(null); let results = $state<Record<string, AiTestResult>>({});
   let saving = $state(false); let said = $state(''); let models = $state<Record<string, string>>({});
@@ -25,7 +27,7 @@
     loading = true;
     try { data = await app.client.aiServices(profile); failed = false; results = {}; } catch (e) { failed = true; app.error(e, 'Could not list the AI services'); } finally { loading = false; }
   }
-  onMount(() => { void load(); if (!setup) app.client.profiles().then((p) => (profiles = p)).catch(() => undefined); });
+  onMount(() => { void load(); });
 
   async function test(r: ServiceRow) {
     if (!r.test || testing) return;
@@ -139,7 +141,7 @@
         <span id="current-title">In use for {profileName(data.profile)}</span>
         <small class="now"><strong>{groups.current.name}</strong>{#if groups.current.id !== 'none'}{' · '}{groups.current.detail}{/if}{' · '}{SENDS_TEXT[groups.current.sends]}</small>
       </div>
-      {#if profiles.length}<label class="pick">Profile <select class="input" value={profile} onchange={(e) => { profile = e.currentTarget.value; void load(); }}>{#each profiles as p (p.name)}<option value={p.name}>{profileName(p.name)}</option>{/each}</select></label>{/if}
+      <a class="btn" href="#/profiles/{encodeURIComponent(data.profile)}" title="Choose another profile in Profiles">Open the profile</a>
     </section>
     <div class="bar"><h3 class="group">Models Rushes can ask</h3><button class="btn ghost" disabled={loading} onclick={load}><Icon name="rerun" size={14} />Check again</button></div>
     <p class="hint">{#if data.own}The profile {profileName(data.profile)} names its own AI service, so change it in its <span class="mono">[llm]</span> section.{:else}The choice is for every profile that does not name its own.{/if} Rushes never asks for a key or a password.</p>
@@ -162,8 +164,6 @@
   .hint, .detail, .dim { color: var(--c-muted); }
   .bar { display: flex; align-items: center; justify-content: space-between; gap: var(--s-4); margin-top: var(--s-8); }
   .bar .btn { margin-right: -14px; }
-  .pick { display: inline-flex; align-items: center; gap: var(--s-4); color: var(--c-muted); }
-  .pick select { width: auto; }
   .model { flex: 1; display: grid; gap: var(--s-2); color: var(--c-muted); }
   .tall { height: 240px; }
   .current { flex-wrap: wrap; margin-bottom: var(--s-6); border-bottom: 1px solid var(--c-line); }

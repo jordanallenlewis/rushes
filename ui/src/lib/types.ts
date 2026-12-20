@@ -45,6 +45,10 @@ export interface Capabilities {
   hardware_live?: boolean;
   /** POST /api/hardware/worker and /api/hardware/worker/test: add a worker by its address from the studio. */
   workers?: boolean;
+  /** POST /api/profile/draft and /save take "set": reviewed profile keys beside the builder's answers. */
+  profile_keys?: boolean;
+  /** POST /api/profile/preview: one sample piece at draft quality for a profile that is not saved yet. */
+  profile_preview?: boolean;
 }
 
 /** GET /api/ai: what a profile's [llm] could use. Report only; a key is "set or not", never its value. */
@@ -105,6 +109,13 @@ export interface ProfileRow { name: string; description: string; }
 export interface ProfileQuestion {
   id: string; label: string; kind: 'text' | 'choice' | 'boolean' | 'colour' | 'file' | string;
   choices: (string | boolean)[]; default: string | boolean | number | null; help: string;
+}
+/** A reviewed profile key's value, as `--set key=value` takes it. */
+export type KeyValue = string | number | boolean;
+/** GET /api/profile/preview/{id}: the draft render of one sample piece; `picture` names its before / after pair when done. */
+export interface ProfilePreview {
+  id: string; state: 'rendering' | 'done' | 'failed'; progress: number; piece: string; seconds: number | null;
+  picture: { take: string; profile: string; stage: string; at: number } | null; message?: string;
 }
 export interface NewTake { take: string; path: string; created: boolean; }
 export interface TakeFile { name: string; size: number; mtime: number; kind: 'video' | 'audio'; }
